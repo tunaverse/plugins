@@ -1,5 +1,5 @@
 #!tuna
-(import (options) (tables) (ask) (processes) (test-runner) (downloads))
+(import (options) (tables) (ask) (processes) (test-runner) (downloads) (downloads-test server))
 
 ;; A test file another test launches has a home of its own two folders
 ;; below the launching test's, and shares its fixtures and downloads.
@@ -35,9 +35,31 @@
 
 (define (size path) (call-with-port (open-file-input-port path) port-length))
 
-(define (address path) (string-append "file://" path))
-
 (define (fixture name) (string-append (base) "/fixtures/" name))
+
+;; A launched test's Tuna downloads from the launching test's server, so
+;; the port is kept in a file the two share.
+(define %server #f)
+
+(define (port-file) (string-append (base) "/server-port"))
+
+(define (serve!)
+  (set! %server (start-file-server (string-append (base) "/fixtures")))
+  (on-exit (lambda () (file-server-stop! %server)))
+  (write-file! (port-file) (number->string (file-server-port %server))))
+
+(define (host) (format "127.0.0.1:~a" (call-with-input-file (port-file) read)))
+
+(define (fixture-name path) (substring path (string-length (fixture "")) (string-length path)))
+
+(define address
+  (case-lambda
+    [(path) (address "files" path)]
+    [(route path) (format "http://~a/~a/~a" (host) route (fixture-name path))]))
+
+(define (requests route path) (file-server-requests %server route (fixture-name path)))
+
+(define (open-gates!) (file-server-open-gates! %server))
 
 (define (archive! name files)
   (let ([folder (fixture (string-append name ".d"))] [path (fixture name)])
@@ -55,17 +77,16 @@
 
 (define (make-tool-archive!) (archive! "tool.tar.gz" tool-files))
 
-(define (define-tool! version)
-  (tables:set! downloads:artifacts 'test:tool
-    (downloads:artifact "the test tool" version
-      [linux-x86_64 (downloads:archive (address (tool-archive)) (sha256 (tool-archive)) (size (tool-archive))
-                      (unpacked-size tool-files) "bin/tool")]
-      [linux-aarch64 (downloads:archive (address (tool-archive)) (sha256 (tool-archive)) (size (tool-archive))
-                       (unpacked-size tool-files) "bin/tool")]
-      [macos-x86_64 (downloads:archive (address (tool-archive)) (sha256 (tool-archive)) (size (tool-archive))
-                      (unpacked-size tool-files) "bin/tool")]
-      [macos-aarch64 (downloads:archive (address (tool-archive)) (sha256 (tool-archive)) (size (tool-archive))
-                       (unpacked-size tool-files) "bin/tool")])))
+(define define-tool!
+  (case-lambda
+    [(version) (define-tool! version "files")]
+    [(version route)
+     (let ([entry (lambda ()
+                    (downloads:archive (address route (tool-archive)) (sha256 (tool-archive)) (size (tool-archive))
+                      (unpacked-size tool-files) "bin/tool"))])
+       (tables:set! downloads:artifacts 'test:tool
+         (downloads:artifact "the test tool" version
+           [linux-x86_64 (entry)] [linux-aarch64 (entry)] [macos-x86_64 (entry)] [macos-aarch64 (entry)])))]))
 
 (define (path-of! name programs)
   (let ([folder (string-append (getenv "HOME") "/" name)])
@@ -83,21 +104,6 @@
     (let ([result (guard (c [#t (putenv "PATH" before) (raise c)]) (thunk))])
       (putenv "PATH" before)
       result)))
-
-(define (logging-curl! folder log seconds)
-  (let ([real (processes:program-path "curl")])
-    (write-file! (string-append folder "/curl")
-      (format "#!/bin/sh\necho start >> '~a'\nsleep ~a\n'~a' \"$@\"\nstatus=$?\necho end >> '~a'\nexit $status\n"
-        log seconds real log))
-    (chmod (string-append folder "/curl") #o755)
-    folder))
-
-(define (gated-curl! folder gate log)
-  (let ([real (processes:program-path "curl")])
-    (write-file! (string-append folder "/curl")
-      (format "#!/bin/sh\necho start >> '~a'\nwhile [ ! -e '~a' ]; do sleep 0.02; done\nexec '~a' \"$@\"\n" log gate real))
-    (chmod (string-append folder "/curl") #o755)
-    folder))
 
 (define %asked '())
 (define %told '())

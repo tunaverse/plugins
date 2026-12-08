@@ -4,15 +4,20 @@
 
 (define (prefix? p text) (and (fx>= (string-length text) (string-length p)) (string=? p (substring text 0 (string-length p)))))
 
+(define (log-lines name)
+  (let ([p (open-string-input-port (downloads-test:read-file (string-append (downloads-test:downloads-folder) "/" name ".log")))])
+    (let loop () (let ([line (get-line p)]) (if (eof-object? line) '() (cons line (loop)))))))
+
 (define (executable? path) (not (fx= 0 (fxand (get-mode path) #o100))))
 (define shown-folder "~/.cache/tuna/downloads/")
 
+(downloads-test:serve!)
 (downloads-test:make-tool-archive!)
 (downloads-test:define-tool! "1")
 
 (define tool-file (string-append (downloads-test:version-folder 'test:tool "1") "/bin/tool"))
 (define tool-question
-  (format "Download the test tool 1 from ~a (0 MB, 0 MB on disk) into ~a? " (downloads-test:address (downloads-test:tool-archive)) shown-folder))
+  (format "Download the test tool 1 from ~a (0 MB, 0 MB on disk) into ~a? " (downloads-test:host) shown-folder))
 
 (test "an archive not on disk is asked about, fetched, checked and unpacked; fetch! returns the file inside it, and the archive is deleted"
   (check-equal? #f (downloads:path 'test:tool))
@@ -43,7 +48,7 @@
 (define model-file (string-append model-folder "/model.bin"))
 (define model-part (string-append model-folder ".part"))
 (define model-question
-  (format "Download the test model 1 from ~a (0 MB) into ~a? " (downloads-test:address model) shown-folder))
+  (format "Download the test model 1 from ~a (0 MB) into ~a? " (downloads-test:host) shown-folder))
 
 (test "a no raises refused, and the next fetch! asks again"
   (downloads-test:answer! #f)
@@ -66,13 +71,10 @@
   (check-equal? '(() ()) (list (downloads-test:take-asked!) (downloads-test:take-told!)))
   (options:unset! downloads:when-missing))
 
-(test "without curl, sha256sum, or tar for an archive, on the PATH, fetch! raises no-tool, naming the program, and asks nothing"
-  (let ([curl-only (downloads-test:path-of! "curl-only" '("curl"))]
-        [no-tar (downloads-test:path-of! "no-tar" '("curl" "sha256sum"))])
-    (check-equal? (list (downloads:reason no-tool) "Downloading the test model needs curl, which is not on the PATH")
-      (downloads-test:with-path (string-append home "/nowhere") (lambda () (downloads-test:fetch 'test:model))))
+(test "without sha256sum, or tar for an archive, on the PATH, fetch! raises no-tool, naming the program, and asks nothing"
+  (let ([no-tar (downloads-test:path-of! "no-tar" '("sha256sum"))])
     (check-equal? (list (downloads:reason no-tool) "Downloading the test model needs sha256sum, which is not on the PATH")
-      (downloads-test:with-path curl-only (lambda () (downloads-test:fetch 'test:model))))
+      (downloads-test:with-path (string-append home "/nowhere") (lambda () (downloads-test:fetch 'test:model))))
     (downloads-test:define-tool! "2")
     (check-equal? (list (downloads:reason no-tool) "Downloading the test tool needs tar, which is not on the PATH")
       (downloads-test:with-path no-tar (lambda () (downloads-test:fetch 'test:tool))))
@@ -92,15 +94,47 @@
            (and (string? log) (fx> (string-length log) 0))))
   (downloads-test:take-told!))
 
-(test "a failed download raises failed with the last line of curl's error, and keeps its partial"
-  (define-model! "1" model)
+(test "an HTTP error raises failed with the client's message, naming the status, and logs it"
   (tables:set! downloads:artifacts 'test:model
     (downloads:artifact "the test model" "1"
-      [any (downloads:file (downloads-test:address (string-append home "/nothing")) (downloads-test:sha256 model) 9 "model.bin")]))
+      [any (downloads:file (downloads-test:address (downloads-test:fixture "nothing")) (downloads-test:sha256 model) 9 "model.bin")]))
+  (check-equal? (list (downloads:reason failed) "Downloading the test model failed: the server answered 404")
+    (downloads-test:fetch 'test:model))
+  (check-equal? "the server answered 404" (car (reverse (log-lines "test:model"))))
+  (downloads-test:take-told!))
+
+(test "an HTTP error answering a resume raises failed naming the status, and keeps the partial download"
+  (downloads-test:write-file! model-part "the mo")
+  (check-equal? (list (downloads:reason failed) "Downloading the test model failed: the server answered 404")
+    (downloads-test:fetch 'test:model))
+  (check-equal? "the mo" (downloads-test:read-file model-part))
+  (check (member "Resuming at byte 6" (log-lines "test:model")))
+  (downloads-test:take-told!))
+
+(test "a partial download that cannot be written raises failed with the system's message"
+  (let ([folder (string-append (downloads-test:downloads-folder) "/test:unwritable")])
+    (tables:set! downloads:artifacts 'test:unwritable
+      (downloads:artifact "the unwritable model" "1"
+        [any (downloads:file (downloads-test:address model) (downloads-test:sha256 model) 9 "model.bin")]))
+    (downloads-test:write-file! (string-append folder "/1.lock") "")
+    (downloads-test:write-file! (string-append folder "/1.build.lock") "")
+    (chmod folder #o555)
+    (let ([outcome (guard (c [#t c]) (downloads-test:fetch 'test:unwritable))])
+      (chmod folder #o755)
+      (check-equal? (downloads:reason failed) (and (pair? outcome) (car outcome)))
+      (check (and (pair? outcome) (prefix? "Downloading the unwritable model failed: failed for " (cadr outcome)))))
+    (check-equal? #f (file-exists? (string-append folder "/1.part"))))
+  (downloads-test:take-told!))
+
+(test "a server that cannot be reached raises failed with the client's message, and keeps the partial download"
+  (tables:set! downloads:artifacts 'test:model
+    (downloads:artifact "the test model" "1"
+      [any (downloads:file "http://127.0.0.1:1/model.bin" (downloads-test:sha256 model) 9 "model.bin")]))
   (downloads-test:write-file! model-part "the mo")
   (let ([outcome (downloads-test:fetch 'test:model)])
     (check-equal? (downloads:reason failed) (car outcome))
-    (check (prefix? "Downloading the test model failed: curl: (37) " (cadr outcome))))
+    (check (prefix? "Downloading the test model failed: " (cadr outcome)))
+    (check (fx> (string-length (cadr outcome)) (string-length "Downloading the test model failed: "))))
   (check-equal? "the mo" (downloads-test:read-file model-part))
   (downloads-test:take-told!))
 
@@ -119,11 +153,22 @@
     (check-equal? #f (file-exists? model-part))
     (check-equal? '("Downloading the test model 1…" "Downloaded the test model 1") (downloads-test:take-told!))))
 
-(test "a partial download already whole is taken as done"
+(test "a partial download already whole, which the server answers 416, is taken as done"
   (define-model! "2" model)
   (downloads-test:write-file! (string-append (downloads-test:version-folder 'test:model "2") ".part") "the model")
   (check-equal? (string-append (downloads-test:version-folder 'test:model "2") "/model.bin") (downloads-test:fetch 'test:model))
   (check-equal? "the model" (downloads-test:read-file (string-append (downloads-test:version-folder 'test:model "2") "/model.bin")))
+  (check (let ([resumed (member "Resuming at byte 9" (log-lines "test:model"))])
+           (and resumed (equal? "status 416" (cadr resumed)))))
+  (downloads-test:take-told!))
+
+(test "a redirect is followed to the file"
+  (tables:set! downloads:artifacts 'test:moved
+    (downloads:artifact "the moved model" "1"
+      [any (downloads:file (downloads-test:address "moved" model) (downloads-test:sha256 model) 9 "model.bin")]))
+  (check-equal? (string-append (downloads-test:version-folder 'test:moved "1") "/model.bin") (downloads-test:fetch 'test:moved))
+  (check-equal? "the model" (downloads-test:read-file (string-append (downloads-test:version-folder 'test:moved "1") "/model.bin")))
+  (check-equal? 1 (downloads-test:requests "moved" model))
   (downloads-test:take-told!))
 
 (test "a fetch deletes the artifact's other versions and their partials, but not those this Tuna holds"
@@ -139,8 +184,7 @@
   (options:unset! downloads:when-missing)
   (downloads-test:answer! #t)
   (downloads-test:fetch 'test:tool)
-  (check-equal? (list (format "Update the test tool to 2 from ~a (0 MB, 0 MB on disk) into ~a? "
-                        (downloads-test:address (downloads-test:tool-archive)) shown-folder))
+  (check-equal? (list (format "Update the test tool to 2 from ~a (0 MB, 0 MB on disk) into ~a? " (downloads-test:host) shown-folder))
     (downloads-test:take-asked!))
   (check (file-exists? tool-file))
   (downloads-test:take-told!))
@@ -164,23 +208,39 @@
     (downloads-test:answer! #t)))
 
 (test "a caller that joins a download past its question is told that it is still downloading"
-  (define-model! "5" model)
-  (let* ([gate (string-append home "/gate")] [log (string-append home "/gated.log")]
-         [bin (downloads-test:gated-curl! (string-append home "/gated-curl") gate log)]
-         [before (getenv "PATH")])
-    (putenv "PATH" (string-append bin ":" before))
-    (let ([first (spawn-task (lambda (restore) (downloads-test:fetch 'test:model)))])
-      (test-runner:wait-until (lambda () (file-exists? log)))
-      (let ([second (spawn-task (lambda (restore) (downloads-test:fetch 'test:model)))])
-        (test-runner:wait-for-batch)
-        (check-equal? '("Downloading the test model 5…" "The test model 5 is still downloading") (downloads-test:take-told!))
-        (downloads-test:write-file! gate "")
-        (let ([file (string-append (downloads-test:version-folder 'test:model "5") "/model.bin")])
-          (check-equal? (list file file) (map test-runner:join (list first second))))))
-    (putenv "PATH" before)
-    (check-equal? '("Downloaded the test model 5") (downloads-test:take-told!))
-    (check-equal? "start\n" (downloads-test:read-file log))
-    (check-equal? 1 (length (downloads-test:take-asked!)))))
+  (tables:set! downloads:artifacts 'test:model
+    (downloads:artifact "the test model" "5"
+      [any (downloads:file (downloads-test:address "gated" model) (downloads-test:sha256 model) 9 "model.bin")]))
+  (let ([first (spawn-task (lambda (restore) (downloads-test:fetch 'test:model)))])
+    (test-runner:wait-until (lambda () (fx= 1 (downloads-test:requests "gated" model))))
+    (let ([second (spawn-task (lambda (restore) (downloads-test:fetch 'test:model)))])
+      (test-runner:wait-for-batch)
+      (check-equal? '("Downloading the test model 5…" "The test model 5 is still downloading") (downloads-test:take-told!))
+      (downloads-test:open-gates!)
+      (let ([file (string-append (downloads-test:version-folder 'test:model "5") "/model.bin")])
+        (check-equal? (list file file) (map test-runner:join (list first second))))))
+  (check-equal? '("Downloaded the test model 5") (downloads-test:take-told!))
+  (check-equal? 1 (downloads-test:requests "gated" model))
+  (check-equal? 1 (length (downloads-test:take-asked!))))
+
+(define (downloads-tasks) (filter (lambda (t) (equal? '(downloads) (task-owner t))) (live-tasks)))
+
+(test "a stop of the tasks that wait on a transfer ends the transfer at once, and keeps the partial download"
+  (let ([big (downloads-test:fixture "big.bin")])
+    (downloads-test:write-file! big (make-string 100000 #\b))
+    (tables:set! downloads:artifacts 'test:big
+      (downloads:artifact "the big model" "1"
+        [any (downloads:file (downloads-test:address "stalled" big) (downloads-test:sha256 big) 100000 "big.bin")]))
+    (let ([caller (spawn-task (lambda (restore) (downloads-test:fetch 'test:big)))]
+          [part (string-append (downloads-test:version-folder 'test:big "1") ".part")])
+      (test-runner:wait-until (lambda () (and (file-exists? part) (fx= 50000 (downloads-test:size part)))))
+      (for-each stop-task (downloads-tasks))
+      (test-runner:wait-until (lambda () (null? (downloads-tasks))))
+      (let-values ([(how detail) (join-task caller)])
+        (check-equal? '(cancelled stopped) (list how detail)))
+      (check-equal? (make-string 50000 #\b) (downloads-test:read-file part))))
+  (downloads-test:take-asked!)
+  (downloads-test:take-told!))
 
 (test "an artifact whose program is on the PATH gives that program, asking, fetching and holding nothing; path never looks at the PATH"
   (let ([bin (string-append home "/programs")])
@@ -236,6 +296,15 @@
         (downloads:path name)))
     '(.. |a/b| |.hidden|))
   (check-raises (test-runner:raised-with 'downloads:file "not a file name") (downloads-test:file-entry model "../x")))
+
+(test "an address that is not https or http, or names no host, is refused"
+  (for-each
+    (lambda (address)
+      (check-raises (test-runner:raised-with 'downloads:file "not an https or http address")
+        (downloads:file address (downloads-test:sha256 model) 9 "model.bin"))
+      (check-raises (test-runner:raised-with 'downloads:archive "not an https or http address")
+        (downloads:archive address (downloads-test:sha256 model) 9 9 "model.bin")))
+    (list (string-append "file://" model) "ftp://example.com/model.bin" "https://" "https:///model.bin" "http:///model.bin")))
 
 (test "the title, version and program of an artifact are read by name"
   (check-equal? '("the test program" "1" "test-program")

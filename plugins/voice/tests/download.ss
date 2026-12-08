@@ -1,4 +1,5 @@
-(import (tuna) (test) (test-runner) (test-user) (options) (tables) (processes) (ask) (downloads) (voice) (voice-test))
+(import (tuna) (test) (test-runner) (test-user) (options) (tables) (processes) (ask) (downloads) (voice) (voice-test)
+        (downloads-test server))
 
 (override-set! voice:%start-recognizer voice-test:start-scripted)
 
@@ -21,13 +22,16 @@
     (list (downloads:artifact-title voice:default-model) (downloads:artifact-version voice:default-model))))
 
 ;; No test downloads the model: its artifact's address and hash are a
-;; local file's.
+;; local server's file's.
 (define source (string-append home "/source.gguf"))
 (write-file! source "the model")
 
+(define server (start-file-server home))
+(on-exit (lambda () (file-server-stop! server)))
+
 (tables:set! downloads:artifacts voice:default-model
   (downloads:artifact "the speech model nemotron" "07a08a3a405d"
-    [any (downloads:file (string-append "file://" source) (sha256 source) 9 "nemotron-3.5-asr-streaming-0.6b-q8_0.gguf")]))
+    [any (downloads:file (file-server-url server "files" "source.gguf") (sha256 source) 9 "nemotron-3.5-asr-streaming-0.6b-q8_0.gguf")]))
 
 (define stored (string-append home "/.cache/tuna/downloads/voice:default-model/07a08a3a405d/nemotron-3.5-asr-streaming-0.6b-q8_0.gguf"))
 
@@ -48,7 +52,8 @@
   (set! answer #f)
   (check-equal? #f (listen laptop))
   (wait-told "Voice input could not start: the speech model nemotron was not downloaded")
-  (check-equal? (list (format "Download the speech model nemotron 07a08a3a405d from file://~a (0 MB) into ~~/.cache/tuna/downloads/? " source))
+  (check-equal? (list (format "Download the speech model nemotron 07a08a3a405d from 127.0.0.1:~a (0 MB) into ~~/.cache/tuna/downloads/? "
+                        (file-server-port server)))
                 (take-asked!))
   (check-equal? '("Voice input could not start: the speech model nemotron was not downloaded") (take-told!))
   (check-equal? '() (voice-test:calls-named laptop "voice-start")))
@@ -68,7 +73,7 @@
 
 (test "voice:model may name another artifact, which is downloaded the same way; a refusal of downloads is told after voice's prefix"
   (tables:set! downloads:artifacts 'test:model
-    (downloads:artifact "the test model" "1" [any (downloads:file (string-append "file://" source) (sha256 source) 9 "model.gguf")]))
+    (downloads:artifact "the test model" "1" [any (downloads:file (file-server-url server "files" "source.gguf") (sha256 source) 9 "model.gguf")]))
   (options:set! voice:model 'test:model)
   (options:set! downloads:when-missing (downloads:missing never))
   (check-equal? #f (listen laptop))
@@ -85,28 +90,19 @@
   (options:unset! downloads:when-missing voice:model))
 
 (test "a listening while the model downloads is told that it is still downloading, and opens no microphone"
-  (let* ([gate (string-append home "/gate")] [log (string-append home "/curl.log")] [bin (string-append home "/gated-curl")]
-         [before (getenv "PATH")])
-    (mkdir bin)
-    (write-file! (string-append bin "/curl")
-      (format "#!/bin/sh\necho start >> '~a'\nwhile [ ! -e '~a' ]; do sleep 0.02; done\nexec '~a' \"$@\"\n"
-        log gate (processes:program-path "curl")))
-    (chmod (string-append bin "/curl") #o755)
-    (putenv "PATH" (string-append bin ":" before))
-    (tables:set! downloads:artifacts 'test:slow-model
-      (downloads:artifact "the slow test model" "1" [any (downloads:file (string-append "file://" source) (sha256 source) 9 "model.gguf")]))
-    (options:set! voice:model 'test:slow-model)
-    (set! answer #t)
-    (voice-test:forget-page-calls! laptop)
-    (check-equal? #f (listen laptop))
-    (test-runner:wait-until (lambda () (file-exists? log)))
-    (check-equal? #f (listen laptop))
-    (wait-told "The slow test model 1 is still downloading")
-    (write-file! gate "")
-    (wait-told "Downloaded the slow test model 1")
-    (putenv "PATH" before)
-    (check-equal? '("Downloading the slow test model 1…" "The slow test model 1 is still downloading" "Downloaded the slow test model 1")
-                  (take-told!))
-    (check-equal? '() (voice-test:calls-named laptop "voice-start"))
-    (take-asked!)
-    (options:unset! voice:model)))
+  (tables:set! downloads:artifacts 'test:slow-model
+    (downloads:artifact "the slow test model" "1" [any (downloads:file (file-server-url server "gated" "source.gguf") (sha256 source) 9 "model.gguf")]))
+  (options:set! voice:model 'test:slow-model)
+  (set! answer #t)
+  (voice-test:forget-page-calls! laptop)
+  (check-equal? #f (listen laptop))
+  (test-runner:wait-until (lambda () (fx= 1 (file-server-requests server "gated" "source.gguf"))))
+  (check-equal? #f (listen laptop))
+  (wait-told "The slow test model 1 is still downloading")
+  (file-server-open-gates! server)
+  (wait-told "Downloaded the slow test model 1")
+  (check-equal? '("Downloading the slow test model 1…" "The slow test model 1 is still downloading" "Downloaded the slow test model 1")
+                (take-told!))
+  (check-equal? '() (voice-test:calls-named laptop "voice-start"))
+  (take-asked!)
+  (options:unset! voice:model))

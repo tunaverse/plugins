@@ -1,4 +1,5 @@
-(import (tuna) (test) (test-runner) (options) (tables) (processes) (ask) (downloads) (acp) (acp-test) (acp-test fake))
+(import (tuna) (test) (test-runner) (options) (tables) (processes) (ask) (downloads) (acp) (acp-test) (acp-test fake)
+        (downloads-test server))
 
 (define home (getenv "HOME"))
 
@@ -19,9 +20,12 @@
 (define archive (string-append home "/fake-acp.tar.gz"))
 (run! "tar" "-czf" archive "-C" packed "fake-acp")
 
+(define server (start-file-server home))
+(on-exit (lambda () (file-server-stop! server)))
+
 (define (fake-adapter version)
   (downloads:artifact "the fake adapter" version [program "fake-acp"]
-    [any (downloads:archive (string-append "file://" archive) (substring (run! "sha256sum" archive) 0 64)
+    [any (downloads:archive (file-server-url server "files" "fake-acp.tar.gz") (substring (run! "sha256sum" archive) 0 64)
            (call-with-port (open-file-input-port archive) port-length) (string-length program-text) "fake-acp")]))
 
 (tables:set! downloads:artifacts 'test:fake-adapter (fake-adapter "1"))

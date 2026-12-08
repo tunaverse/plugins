@@ -2,6 +2,7 @@
 
 (define home (getenv "HOME"))
 
+(downloads-test:serve!)
 (downloads-test:make-tool-archive!)
 (downloads-test:define-tool! "1")
 

@@ -1,0 +1,7 @@
+;; (libcurl layout) does not exist until the build generates it in
+;; build/gen, so that folder is a root beside src.
+(library chez-libcurl
+  (git "https://github.com/jaybonthius/chez-libcurl.git")
+  (commit "6d4c59722df30e6e5e1c26bb954857ed6dd8a38a")
+  (library-directories ("src" . "build/obj/src") ("build/gen" . "build/obj/gen"))
+  (build "make" "-s" "curl"))

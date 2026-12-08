@@ -4,6 +4,8 @@
 (define held (string-append home "/held"))
 (define stop (string-append home "/stop"))
 
+(downloads-test:serve!)
+
 (define model (downloads-test:fixture "model.bin"))
 (downloads-test:write-file! model "the model")
 

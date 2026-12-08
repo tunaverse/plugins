@@ -1,28 +1,18 @@
-(import (tuna) (test) (test-runner) (processes) (downloads-test))
+(import (tuna) (test) (test-runner) (options) (downloads) (downloads-test))
 
-(define home (getenv "HOME"))
-(define pid-file (string-append home "/curl.pid"))
-
+(downloads-test:serve!)
 (downloads-test:make-tool-archive!)
 
-(downloads-test:write-file! (string-append home "/stalling-curl/curl")
-  (format "#!/bin/sh\necho $$ > '~a'\nwhile [ $# -gt 1 ]; do if [ \"$1\" = --output ]; then out=$2; fi; shift; done\nprintf partial >> \"$out\"\nexec sleep 60\n"
-    pid-file))
-(chmod (string-append home "/stalling-curl/curl") #o755)
+(define part (string-append (downloads-test:version-folder 'test:tool "1") ".part"))
 
-;; A zombie is listed until its parent reaps it; ps prints nothing for a
-;; process that is gone.
-(define (running? pid)
-  (let-values ([(status output errors) (processes:run "ps" (list "-o" "stat=" "-p" (number->string pid)))])
-    (let ([state (find char-alphabetic? (string->list (utf8->string output)))])
-      (and state (not (char=? state #\Z))))))
-
-(test "a quit while a download runs ends curl at once, and keeps the partial download for the next fetch to resume"
+(test "a quit while a download runs ends it at once, and keeps the partial download, which the next fetch resumes"
   (let ([started (real-time)])
-    (let-values ([(status errors) (test-runner:run-file "quitting/fetcher.ss" (string-append home "/children/quitting"))])
+    (let-values ([(status errors) (test-runner:run-file "quitting/fetcher.ss" (string-append (getenv "HOME") "/children/quitting"))])
       (check-equal? '(0 "") (list status errors)))
-    (check (< (- (real-time) started) 30000))
-    (let ([pid (call-with-input-file pid-file read)])
-      (test-runner:wait-until (lambda () (not (running? pid)))))
-    (check-equal? "partial" (downloads-test:read-file (string-append (downloads-test:version-folder 'test:tool "1") ".part")))
-    (check-equal? #f (file-exists? (downloads-test:version-folder 'test:tool "1")))))
+    (check (< (- (real-time) started) 30000)))
+  (check-equal? (fxquotient (downloads-test:size (downloads-test:tool-archive)) 2) (downloads-test:size part))
+  (check-equal? #f (file-exists? (downloads-test:version-folder 'test:tool "1")))
+  (downloads-test:define-tool! "1")
+  (options:set! downloads:when-missing (downloads:missing always))
+  (check-equal? (string-append (downloads-test:version-folder 'test:tool "1") "/bin/tool") (downloads-test:fetch 'test:tool))
+  (check-equal? #f (file-exists? part)))

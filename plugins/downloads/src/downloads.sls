@@ -1,5 +1,5 @@
 #!tuna
-(import (ask) (processes) (commands) (options) (tables)
+(import (ask) (processes) (commands) (options) (tables) (libcurl)
         (only (plugins store) use-entry! try-use-entry entry-built? prune-entry!)
         (only (plugins installs) call-off-main install-id?)
         (only (plugins files) make-folders! string-prefix?))
@@ -37,8 +37,13 @@
 (define (%folder-name? s) (and (string? s) (install-id? (string->symbol s))))
 
 (define (%check-entry who address sha256 size)
-  (unless (and (string? address) (or (string-prefix? "https://" address) (string-prefix? "file://" address)))
-    (assertion-violation who "not an https or file address" address))
+  (unless (and (string? address)
+               (exists (lambda (scheme)
+                         (and (string-prefix? scheme address)
+                              (fx> (string-length address) (string-length scheme))
+                              (not (char=? #\/ (string-ref address (string-length scheme))))))
+                       '("https://" "http://")))
+    (assertion-violation who "not an https or http address" address))
   (unless (and (string? sha256) (fx= (string-length sha256) 64)
                (for-all (lambda (c) (or (char<=? #\0 c #\9) (char<=? #\a c #\f) (char<=? #\A c #\F))) (string->list sha256)))
     (assertion-violation who "not a SHA-256 in hexadecimal" sha256))
@@ -220,7 +225,7 @@
 (define (%host address)
   (let* ([start (fx+ 3 (let loop ([i 0]) (if (string=? "://" (substring address i (fx+ i 3))) i (loop (fx+ i 1)))))]
          [end (let loop ([i start]) (if (or (fx= i (string-length address)) (char=? (string-ref address i) #\/)) i (loop (fx+ i 1))))])
-    (if (fx= start end) address (substring address start end))))
+    (substring address start end)))
 
 (define (%sizes entry)
   (if (%archive? entry)
@@ -263,18 +268,61 @@
       (%append-log! log (format "$ ~a~{ ~a~}\n~astatus ~a\n" program arguments (utf8->string output) status))
       (values status output))))
 
+;; A transfer waits in (libcurl)'s own condition wait, where no cancel or
+;; stop lands, so it runs on a thread of its own while the fill's thread
+;; waits in a pause, where a stop lands and closes the client, which ends
+;; the transfer. A pause on a thread of its own runs no winder, so the
+;; client is closed only when the fill's task ends.
+(define (%download! log address part)
+  (let ([client #f] [from (%size part)])
+    (when (> from 0) (%append-log! log (format "Resuming at byte ~a\n" from)))
+    (dynamic-wind
+      (lambda () (unless client (set! client (make-http-client))))
+      (lambda ()
+        (call-off-main
+          (lambda ()
+            (call-with-http-response client "GET" address '() #f
+              ;; The bytes kept are the file's, as its hash and a resume's
+              ;; offset count them.
+              (http-options [fail-on-error #t] [resume-from (and (> from 0) from)] [decompress #f])
+              (lambda (response body)
+                (%append-log! log (format "status ~a\n" (http-response-status response)))
+                ;; A complete partial is answered 416, which carries
+                ;; nothing to keep.
+                (unless (= (http-response-status response) 416)
+                  (%append-body! body part)))))))
+      (lambda () (http-client-close! client)))))
+
+(define (%append-body! body part)
+  (let ([out #f])
+    (dynamic-wind
+      ;; Unbuffered, so a stop keeps every piece that came.
+      (lambda ()
+        (unless out
+          (set! out (open-file-output-port part (file-options no-fail no-truncate append) (buffer-mode none)))))
+      (lambda ()
+        (let copy ()
+          (let ([bytes (get-bytevector-some body)])
+            (unless (eof-object? bytes)
+              (put-bytevector out bytes)
+              (copy)))))
+      (lambda () (close-port out)))))
+
 ;; A partial download stays for the next fetch to resume, unless its
 ;; hash is wrong: a resume keeps what it had, so every resume would keep
-;; the wrong bytes. A complete partial is answered 416, which curl takes
-;; as done.
+;; the wrong bytes.
 (define (%fill! name a entry folder)
   (let ([part (%part folder)] [log (%log-file name)] [title (%artifact-title a)] [address (%entry-address entry)])
-    (define (fail-with output)
-      (%not-fetched (reason failed) (format "Downloading ~a failed: ~a" title (%last-line output))))
+    (define (fail-with text)
+      (%not-fetched (reason failed) (format "Downloading ~a failed: ~a" title text)))
     (%append-log! log (format "Downloading ~a ~a from ~a\n" name (%artifact-version a) address))
-    (let-values ([(status output)
-                  (%run log "curl" (list "--fail" "--silent" "--show-error" "--location" "--continue-at" "-" "--output" part address) #f)])
-      (unless (eqv? status 0) (fail-with output)))
+    (guard (c [(i/o-error? c)
+               (let ([text (if (format-condition? c)
+                               (apply format (condition-message c) (condition-irritants c))
+                               (condition-message c))])
+                 (%append-log! log (format "~a\n" text))
+                 (fail-with text))])
+      (%download! log address part))
     ;; macOS's sha256sum fails a --check list read from its input, so the
     ;; hash it prints is compared here.
     (let*-values ([(status output) (%run log "sha256sum" (list part) #f)]
@@ -286,10 +334,10 @@
     (make-folders! folder)
     (if (%archive? entry)
         (let-values ([(status output) (%run log "tar" (list "-xf" part "-C" folder) #f)])
-          (unless (eqv? status 0) (fail-with output))
+          (unless (eqv? status 0) (fail-with (%last-line output)))
           (delete-file part)
           (unless (file-exists? (%file-in folder entry))
-            (%not-fetched (reason failed) (format "Downloading ~a failed: the archive holds no ~a" title (%archive-path entry)))))
+            (fail-with (format "the archive holds no ~a" (%archive-path entry)))))
         (let ([target (%file-in folder entry)])
           (rename-file part target)
           (when (%artifact-program a) (chmod target #o755))))))
@@ -301,7 +349,7 @@
 
 (define (%missing-tool entry)
   (find (lambda (tool) (not (processes:program-path tool)))
-        (if (%archive? entry) '("curl" "sha256sum" "tar") '("curl" "sha256sum"))))
+        (if (%archive? entry) '("sha256sum" "tar") '("sha256sum"))))
 
 (define (%fetch name a entry choice)
   (let ([title (%artifact-title a)] [version (%artifact-version a)] [folder (%version-folder name a)])

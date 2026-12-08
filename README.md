@@ -16,7 +16,7 @@ Some plugins need other programs installed:
 |---|---|
 | ansi-colors, terminal | Zig 0.16.x (macOS 13) |
 | difftastic | difft 0.68 |
-| downloads | curl, sha256sum, tar |
+| downloads | sha256sum, tar; CMake 3.18, a C compiler, pkg-config, OpenSSL, zlib, brotli and zstd development files (macOS: Homebrew's cmake, pkg-config, openssl@3, brotli, zstd) |
 | git | git 2.38 |
 | grep | rg |
 | pi | Pi 1.5.0 |
