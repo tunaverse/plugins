@@ -1,5 +1,5 @@
 #!tuna
-(import (views) (web) (test-user) (views-test text))
+(import (views) (web) (buffers) (test-user) (views-test text))
 
 (define-record-type %page
   (sealed #t)
@@ -57,7 +57,7 @@
 
 (define (spacer-lines element side)
   (let ([s (spacer element side)])
-    (if s (list (number s "data-lines")) '())))
+    (if s (list (number s "data-blocks")) '())))
 
 (define (drawn page view)
   (let* ([e (view-element page view)] [ls (map car (line-marks e))])
@@ -102,7 +102,7 @@
         ("placement" . ,(number e "data-placement")) ("report" . ,%reports)
         ("version" . ,(number e "data-version"))
         ("top" . ,(mark top)) ("spacer" . ,(not (assv top marks))) ("fraction" . ,(inexact (/ offset 20)))
-        ("left" . ,(mark top)) ("past" . 0) ("sides" . #())
+        ("left" . ,(mark top)) ("length" . null) ("sides" . #())
         ("shownStart" . null) ("shownEnd" . null)
         ("start" . ,(append (mark whole-from) '(("count" . 0))))
         ("end" . ,(append (mark (max whole-from whole-to)) '(("count" . 0))))
@@ -110,8 +110,7 @@
         ("atEnd" . ,(and (test-user:element-attribute e "data-run-at-end") (not (spacer e "below"))
                          (>= (+ top (quotient (+ h offset) 20)) (car (car (last-pair marks)))) #t))
         ("columns" . 80) ("rows" . ,(quotient h 20)) ("pointVisible" . #t) ("lost" . #f)
-        ("wanted" . (("aboveLines" . ,wanted-lines) ("aboveChars" . ,(* wanted-lines 80))
-                     ("belowLines" . ,wanted-lines) ("belowChars" . ,(* wanted-lines 80))
+        ("wanted" . (("above" . ,wanted-lines) ("below" . ,wanted-lines)
                      ("side" . ,(exact (ceiling (* screens 80))))))
         ("settled" . ,settled?) ("hand" . #t) ("edge" . "top")))))
 
@@ -120,9 +119,17 @@
     `(("report" . (("type" . "scroll") ("view" . ,(views:id view))
                    ("placement" . ,(number (shown-element page view) "data-placement"))
                    ("version" . 0) ("top" . (("line" . ,top))) ("spacer" . #f) ("fraction" . 0) ("left" . null)
-                   ("past" . 0) ("sides" . #()) ("start" . (("line" . ,start))) ("end" . (("line" . ,end)))
+                   ("length" . null) ("sides" . #()) ("start" . (("line" . ,start))) ("end" . (("line" . ,end)))
                    ("shownStart" . null) ("shownEnd" . null)
                    ("atStart" . #f) ("atEnd" . #f) ("columns" . 80) ("rows" . 20) ("pointVisible" . #f)
-                   ("wanted" . (("aboveLines" . 41) ("aboveChars" . 3280) ("belowLines" . 41) ("belowChars" . 3280)
-                                ("side" . 160)))
+                   ("wanted" . (("above" . 41) ("below" . 41) ("side" . 160)))
                    ("hand" . #t) ("settled" . #t) ("edge" . "top") ("report" . 500))))))
+
+;; The blocks a view no page has asked for is drawn below a place at its
+;; top edge, as a fresh view of a long buffer shows them.
+(define (first-guess)
+  (let* ([b (buffers:make (buffers:free-name "first guess") (views-test/text:lines 10000))] [v (views:make b)]
+         [n (fx- (length (line-marks (element-for-no-client v))) 1)])
+    (views:drop! v)
+    (buffers:kill! b)
+    n))

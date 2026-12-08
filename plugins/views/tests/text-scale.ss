@@ -87,19 +87,18 @@
     (hooks:remove! views:text-scale-adjusted note!)
     (check-equal? '((#t #t #f) (#t #t 1)) seen)))
 
-(test "a scaled buffer's views carry data-text-scale and --views-text-scale, the step to the power of the steps; an unscaled one carries neither"
+(test "a scaled buffer's views carry data-text-scale, the step to the power of the steps, and no style; an unscaled one carries neither"
   (fresh!)
   (let* ([b (shown-buffer)] [v (layout:selected-view)])
     (let ([plain (views-test/page:element-for-no-client v)])
       (check-equal? '(#f #f) (list (test-user:element-attribute plain "data-text-scale") (test-user:element-attribute plain "style"))))
     (views:set-text-scale! b 2)
     (let ([scaled (views-test/page:element-for-no-client v)])
-      (check (test-user:element-attribute scaled "data-text-scale"))
-      (check-equal? "--views-text-scale: 1.44" (test-user:element-attribute scaled "style")))
+      (check-equal? '("1.44" #f) (list (test-user:element-attribute scaled "data-text-scale") (test-user:element-attribute scaled "style"))))
     (options:with ([views:text-scale-step 1.5])
-      (check-equal? "--views-text-scale: 2.25" (test-user:element-attribute (views-test/page:element-for-no-client v) "style")))
+      (check-equal? "2.25" (test-user:element-attribute (views-test/page:element-for-no-client v) "data-text-scale")))
     (views:set-text-scale! b -1)
-    (check-equal? "--views-text-scale: 0.8333" (test-user:element-attribute (views-test/page:element-for-no-client v) "style"))))
+    (check-equal? "0.8333" (test-user:element-attribute (views-test/page:element-for-no-client v) "data-text-scale"))))
 
 (test "the options refuse what is not steps, a step or limits around 0"
   (check-raises assertion-violation? (options:set! views:text-scale 0.5))

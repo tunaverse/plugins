@@ -98,6 +98,23 @@
     (check-equal? "a4" (minibuffer-test/reading:result r)))
   (options:unset! completion-list:lines))
 
+(test "a group's title takes a line of the list, as a row does, and rows that cannot all show take every line"
+  (define (read-grouped)
+    (minibuffer-test/reading:start!
+      (lambda ()
+        (completion:read "File: "
+          (list (completion:source (candidates (vector "a.txt:1" "a.txt:2" "b.txt:1")) (in-order)
+                                   (group (lambda (text value) (substring text 0 5)))))
+          #f))))
+  (let ([r (read-grouped)])
+    (check-equal? 5 (frame-lines))
+    (quit! r))
+  (options:set! completion-list:lines 4)
+  (let ([r (read-grouped)])
+    (check-equal? 4 (frame-lines))
+    (quit! r))
+  (options:unset! completion-list:lines))
+
 (define (read-from-a1)
   (minibuffer-test/reading:start!
     (lambda ()

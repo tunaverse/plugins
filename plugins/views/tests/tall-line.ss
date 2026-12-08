@@ -52,9 +52,9 @@
     (and s (number s name))))
 
 (define (lay-out e)
-  (let loop ([xs (classed e)] [i 0] [y (* 20 (or (spacer-field e "above" "data-lines") 0))] [acc '()])
+  (let loop ([xs (classed e)] [i 0] [y (* 20 (or (spacer-field e "above" "data-blocks") 0))] [acc '()])
     (cond
-      [(null? xs) (values (reverse acc) (+ y (* 20 (or (spacer-field e "below" "data-lines") 0))))]
+      [(null? xs) (values (reverse acc) (+ y (* 20 (or (spacer-field e "below" "data-blocks") 0))))]
       [(or (line-item? (car xs)) (whole-item? (car xs)))
        (let* ([x (car xs)]
               [mark (if (number x "data-at") (list (cons "at" (number x "data-at"))) (list (cons "line" (number x "data-line"))))]
@@ -147,12 +147,12 @@
 (define (place-at e boxes y)
   (let ([first (car boxes)] [last (car (last-pair boxes))])
     (cond
-      [(and (< y (item-box-top first)) (spacer-field e "above" "data-line"))
-       => (lambda (line) (values (list (cons "line" (+ line (exact (floor (/ y 20)))))) (/ (mod y 20) 20) #t #f))]
-      [(and (>= y (item-box-bottom last)) (spacer-field e "below" "data-line"))
-       => (lambda (line)
+      [(and (< y (item-box-top first)) (spacer-field e "above" "data-block"))
+       => (lambda (block) (values (list (cons "block" (+ block (exact (floor (/ y 20)))))) (/ (mod y 20) 20) #t #f))]
+      [(and (>= y (item-box-bottom last)) (spacer-field e "below" "data-block"))
+       => (lambda (block)
             (let ([d (- y (item-box-bottom last))])
-              (values (list (cons "line" (+ line (exact (floor (/ d 20)))))) (/ (mod d 20) 20) #t #f)))]
+              (values (list (cons "block" (+ block (exact (floor (/ d 20)))))) (/ (mod d 20) 20) #t #f)))]
       [else (let ([b (find (lambda (b) (> (item-box-bottom b) y)) boxes)])
               (values (item-box-mark b) (/ (- y (item-box-top b)) (item-box-height b)) #f b))])))
 
@@ -172,12 +172,12 @@
     (let-values ([(top fraction spacer? b) (place-at e boxes scroll-top)])
       `(("type" . "scroll") ("view" . ,(views:id v)) ("placement" . ,(number e "data-placement"))
         ("version" . ,(number e "data-version"))
-        ("top" . ,top) ("spacer" . ,spacer?) ("fraction" . ,(inexact fraction)) ("left" . null) ("past" . 0) ("sides" . #())
+        ("top" . ,top) ("spacer" . ,spacer?) ("fraction" . ,(inexact fraction)) ("left" . null) ("length" . null) ("sides" . #())
         ("start" . ,(row (+ scroll-top margin) #t)) ("end" . ,(row (- (+ scroll-top h) margin 1) #f))
         ("shownStart" . null) ("shownEnd" . null)
         ("atStart" . ,(<= scroll-top 0)) ("atEnd" . #f) ("columns" . 80) ("rows" . ,(quotient h 20))
         ("pointVisible" . ,(and p (>= (item-box-top p) scroll-top) (<= (item-box-bottom p) (+ scroll-top h)) #t))
-        ("wanted" . (("aboveLines" . 41) ("aboveChars" . 3280) ("belowLines" . 41) ("belowChars" . 3280) ("side" . 160)))
+        ("wanted" . (("above" . 41) ("below" . 41) ("side" . 160)))
         ("hand" . ,hand?) ("edge" . "top")))))
 
 (define reports 0)

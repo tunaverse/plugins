@@ -34,10 +34,16 @@
   (let ([b (open! "large.py" (treesit-test:grown-text 1000000))])
     (views:scroll-to! v (treesit-test:line-start b 20000) (views:align top))
     (test-user:settle)
-    (check-equal? '((19900 20100)) (map (lambda (r) (treesit-test:lines-of b r)) (views:drawn-ranges v)))
-    (modes:set-major-mode python:mode b)
-    (test-runner:wait-until (lambda () first-drawn))
-    (check-equal? '(19900 20098) (treesit-test:lines-of b (apply cons (car (treesit-test:sets b)))))
+    ;; How far views draws beyond the place is its own; the job's first
+    ;; answer starts where the drawn range starts and ends within it.
+    (let ([drawn (map (lambda (r) (treesit-test:lines-of b r)) (views:drawn-ranges v))])
+      (check-equal? 1 (length drawn))
+      (check (<= (car (car drawn)) 20000 (cadr (car drawn))))
+      (modes:set-major-mode python:mode b)
+      (test-runner:wait-until (lambda () first-drawn))
+      (let ([set (treesit-test:lines-of b (apply cons (car (treesit-test:sets b))))])
+        (check-equal? (car (car drawn)) (car set))
+        (check (<= (cadr set) (cadr (car drawn))))))
     (check-equal? '() first-start)
     (treesit-test:runs-become
       b

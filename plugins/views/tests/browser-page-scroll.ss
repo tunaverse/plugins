@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-browser) (cdp page) (views) (layout) (buffers) (document) (options) (commands)
+(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (document) (options) (commands)
         (editing) (echo-area) (status-line) (minibuffer))
 
 (define page (test-browser:open (page-options [width 1200] [height 900] [color-scheme (color-scheme light)])))
@@ -12,6 +12,16 @@
 (define (px text) (string->number (substring text 0 (- (string-length text) 2))))
 
 (define (view-element) (car (page-query page (format "#view-~a" (views:id v)))))
+
+;; The view keeps a gutter for its scroll bar, which the text never
+;; reaches.
+(define (client-right)
+  (let ([answer (test-browser:call
+                  (lambda ()
+                    (cdp-call (page-session page) "Runtime.evaluate"
+                      (list (cons "expression" (format "(() => { const v = document.getElementById('view-~a'); return v.getBoundingClientRect().left + v.clientLeft + v.clientWidth; })()" (views:id v)))
+                            (cons "returnByValue" #t)))))])
+    (cdr (assoc "value" (cdr (assoc "result" answer))))))
 
 (define (cursor-box) (element-box (car (page-query page (format "#view-~a .cursor.primary, #view-~a .cursor-on.primary" (views:id v) (views:id v))))))
 
@@ -68,10 +78,7 @@
         (views:set-point! v 195)
         (test-browser:wait-for-applied page)
         (let* ([column (/ (- (rectangle-x at-200) (rectangle-x (test-browser:call cursor-box))) 5)]
-               [right (test-browser:call
-                        (lambda ()
-                          (let* ([view (view-element)] [box (element-box view)])
-                            (- (+ (rectangle-x box) (rectangle-width box)) (px (element-style view "padding-right"))))))]
+               [right (- (client-right) (test-browser:call (lambda () (px (element-style (view-element) "padding-right")))))]
                [gap (- right (+ (rectangle-x at-200) (rectangle-width at-200)))])
           (check (< (abs (- gap (* margin column))) 2))
           (views:set-point! v 30)

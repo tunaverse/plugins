@@ -36,22 +36,40 @@
 (define b (make-buffer "long" (views-test/text:lines 300)))
 (views:set-buffer! v b)
 
-(test "before its page reports a client is drawn 100 lines beyond each edge, and a new client is placed where the view is"
-  (check-equal? '(1 101 101 () (199)) (drawn desktop v))
+(define first-guess (views-test/page:first-guess))
+
+(test "before its page reports a client is drawn a first guess of blocks on the side its place shows, half each side of a centre, and a new client is placed where the view is"
+  (let ([n first-guess] [h (quotient first-guess 2)] [w (views:make b)])
+    (check (< 0 n 300))
+    (check-equal? (list 1 (+ n 1) (+ n 1) '() (list (- 301 n 1))) (drawn desktop v))
+    (views:scroll-to! w (line-start w 150) (views:align bottom))
+    (check-equal? (list (- 150 n) 151 (+ n 2)) (list-head (drawn desktop w) 3))
+    (views:scroll-to! w (line-start w 150) (views:align center))
+    (check-equal? (list (- 150 h) (+ 150 h) (+ (* 2 h) 1)) (list-head (drawn desktop w) 3))
+    (views:drop! w))
   (check-equal? '((new position 1) (new position 1)) (list (placement desktop v) (placement phone v))))
 
+;; A page 400 px tall shows lines 1 to 20 and asks for 41 more below; one
+;; 200 px tall shows 1 to 10 and asks for 21. A run is kept while it holds
+;; that and no more than twice it.
 (test "a report names what the page wants beyond each edge, and its client is drawn that far"
   (report! desktop v 1 0 #f)
-  (check-equal? '(1 59 59 () (241)) (drawn desktop v))
+  (check (<= 59 (cadr (drawn desktop v)) 100))
   (report! phone v 1 0 #f)
-  (check-equal? '(1 29 29 () (271)) (drawn phone v)))
+  (check (<= 29 (cadr (drawn phone v)) 50)))
+
+(test "a view made from another, as C-x 2 makes it, starts with each client's ask"
+  (let ([w (views:make b)])
+    (views:copy-state! v w)
+    (check-equal? '(1 42 42 () (259)) (drawn desktop w))
+    (views:drop! w)))
 
 (test "a page whose top edge lies in a spacer names the line its counts put there, and is placed and drawn there"
   (report! desktop v 150 0 #f)
-  (check-equal? '((new position 150) (same position 1) 1 (109 191 83 (108) (109)))
+  (check-equal? '((new position 150) (same position 1) 1 (109 191 83 (108) (110)))
     (list (placement desktop v) (placement phone v) (line-of v (views:top v #f)) (drawn desktop v)))
   (report! desktop v 150 0 #f)
-  (check-equal? '((same position 150) (111 208 98 (110) (92))) (list (placement desktop v) (drawn desktop v))))
+  (check-equal? '((same position 150) (111 208 98 (110) (93))) (list (placement desktop v) (drawn desktop v))))
 
 (test "once a hand scroll comes to rest the view's place moves, every other client is placed there once, and point comes into view"
   (report! desktop v 151 5 #t)
@@ -76,9 +94,9 @@
 
 (test "a fling past what is drawn above reports from the spacer, and at rest the view goes there, point to the last line wholly in view"
   (report! desktop v 200 0 #f)
-  (check-equal? '(161 258 98 (160) (42)) (drawn desktop v))
+  (check-equal? '(161 258 98 (160) (43)) (drawn desktop v))
   (report! desktop v 60 7 #f)
-  (check-equal? '((new position 60) (19 101 83 (18) (199)) 200 60)
+  (check-equal? '((new position 60) (19 101 83 (18) (200)) 200 60)
     (list (placement desktop v) (drawn desktop v) (line-of v (views:top v #f)) (line-of v (views:top v (client desktop)))))
   (report! desktop v 60 7 #t)
   (check-equal? '(60 (new position 60) 77)
@@ -94,7 +112,7 @@
 
 (test "a page that scrolled past every drawn line while following point names the place in the spacer, and leaves following"
   (report! desktop v 250 0 #f)
-  (check-equal? '((new position 250) (209 291 83 (208) (9))) (list (placement desktop v) (drawn desktop v))))
+  (check-equal? '((new position 250) (209 291 83 (208) (10))) (list (placement desktop v) (drawn desktop v))))
 
 (test "C-v asks the commanding client's page to scroll by its height, drawing more and asking again when it has too little"
   (let* ([asked '()] [report-answer (views-test/page:report-answer desktop v 268 270 285)])
@@ -118,76 +136,6 @@
     (test-user:press! (client desktop) "M-- 3 C-v")
     (test-user:press! (client desktop) "M-- C-v")
     (check-equal? '((#t 3) (#f 3) (#f null)) (reverse steps))))
-
-(test "a view draws a vertical scroll bar, and each drawn item counts the characters before it, from which the page sizes the thumb"
-  (let* ([e (views-test/page:view-element desktop v)]
-         [bars (lambda (e) (map (lambda (bar) (test-user:element-attribute bar "data-scroll-bar"))
-                                (test-user:elements e "view-scroll-bar")))]
-         [first-line (car (filter (lambda (l) (equal? "line" (test-user:element-attribute l "class")))
-                                  (test-user:elements e "line")))])
-    (check-equal? '("vertical") (bars e))
-    (check-equal? (document:offset (buffers:document b) (line-start v (number first-line "data-line")) (document:unit characters))
-                  (number first-line "data-before"))
-    (views:set-option! v views:vertical-scroll-bar #f)
-    (views:set-option! v views:horizontal-scroll-bar #t)
-    (check-equal? '("horizontal") (bars (views-test/page:view-element desktop v)))
-    (views:remove-option! v views:vertical-scroll-bar)
-    (views:remove-option! v views:horizontal-scroll-bar)))
-
-(define (mark-number keymap) (read (open-input-string (views:keymap-mark keymap))))
-
-(define (press-bar! page part keymap)
-  (for-each
-    (lambda (action)
-      (web:post-input! (client page)
-        `(("type" . "mouse") ("action" . ,action) ("button" . 1) ("clicks" . 1) ("modifiers" . #())
-          ("view" . ,(views:id v)) ("version" . ,(buffers:version b)) ("showing" . ,(views:shown-count v))
-          ("line" . 100) ("chars" . 3) ("keymaps" . ,(vector (mark-number keymap)))
-          ,@(if part `(("part" . ,part)) '())))
-      (test-user:settle))
-    '("down" "click")))
-
-(test "a press on the bar off its thumb scrolls a page toward its part, as Emacs's toolkit bar does; a press with no part does nothing"
-  (let* ([steps '()] [report-answer (views-test/page:report-answer desktop v 268 270 285)])
-    (views-test/page:set-answer! desktop
-      (lambda (name value)
-        (set! steps (cons (map (lambda (key) (cdr (assoc key value))) '("forward" "by")) steps))
-        (report-answer name value)))
-    (press-bar! desktop "below-handle" views:scroll-bar-keymap)
-    (press-bar! desktop "above-handle" views:scroll-bar-keymap)
-    (press-bar! desktop #f views:scroll-bar-keymap)
-    (check-equal? '((#t null) (#f null)) (reverse steps))))
-
-(test "a press on the bar off its thumb keeps views:page-overlap rows in view, as C-v does"
-  (let* ([overlaps '()] [report-answer (views-test/page:report-answer desktop v 268 270 285)])
-    (views-test/page:set-answer! desktop
-      (lambda (name value)
-        (set! overlaps (cons (cdr (assoc "context" value)) overlaps))
-        (report-answer name value)))
-    (options:set! views:page-overlap 0)
-    (press-bar! desktop "below-handle" views:scroll-bar-keymap)
-    (options:set! views:page-overlap 2)
-    (check-equal? '(0) overlaps)))
-
-(test "a press on the horizontal bar off its thumb scrolls the lines sideways toward its part, as C-x < and C-x > do; a press with no part does nothing"
-  (let* ([steps '()] [report-answer (views-test/page:report-answer desktop v 268 270 285)])
-    (views-test/page:set-answer! desktop
-      (lambda (name value)
-        (set! steps (cons (map (lambda (key) (cdr (assoc key value))) '("sideways" "forward" "context" "by")) steps))
-        (report-answer name value)))
-    (press-bar! desktop "after-handle" views:horizontal-scroll-bar-keymap)
-    (press-bar! desktop "before-handle" views:horizontal-scroll-bar-keymap)
-    (press-bar! desktop #f views:horizontal-scroll-bar-keymap)
-    (check-equal? '((#t #t 2 null) (#t #f 2 null)) (reverse steps))))
-
-(test "a mouse key on the bar names the part the page drew it in"
-  (let* ([parts '()]
-         [note (lambda (next event) (set! parts (cons (views:posn-part (keys:event-start event)) parts)) (next event))])
-    (views-test/page:set-answer! desktop (views-test/page:report-answer desktop v 268 270 285))
-    (advice-add! views:scroll-bar-scroll note)
-    (press-bar! desktop "above-handle" views:scroll-bar-keymap)
-    (advice-remove! views:scroll-bar-scroll note)
-    (check-equal? (list (views:bar-part above-handle)) parts)))
 
 (test "M-r moves point to the middle row the page names, then the top and bottom rows past the scroll margin; with a prefix, that row"
   (let ([rows-asked '()])
@@ -237,11 +185,46 @@
   (views:scroll-to! v (line-start v 10) (views:align top))
   (check-equal? '((new top 10) (new top 10)) (list (placement desktop v) (placement phone v))))
 
-(test "showing another buffer forgets what every page reported"
+(test "showing another buffer forgets what every page reported and asked, so a buffer of fewer blocks than the first guess is drawn whole"
   (report! phone v 100 0 #f)
   (views:set-buffer! v (make-buffer "short" (views-test/text:lines 30)))
+  (check (< 31 first-guess))
   (check-equal? '(1 31 31 () ()) (drawn phone v))
   (views:set-buffer! v b))
+
+(test "a view drawn again with no edit since is the same, its unchanged counts named from the version its previous screen showed"
+  (report! phone v 1 0 #f)
+  (views-test/page:view-element phone v)
+  (buffers:insert! b (line-start v 200) "x")
+  (let* ([then (- (buffers:version b) 1)]
+         [counts (lambda (e) (list (test-user:element-attribute e "data-unchanged") (test-user:element-attribute e "data-unchanged-since")))]
+         [first (counts (views-test/page:view-element phone v))])
+    (check-equal? (number->string then) (cadr first))
+    (check-equal? first (counts (views-test/page:view-element phone v))))
+  (buffers:replace! b (line-start v 200) (+ (line-start v 200) 1) ""))
+
+(test "a view tells its page the most it may ask, which Tuna refuses, and how far past its ask Tuna keeps a run"
+  (let* ([e (views-test/page:view-element phone v)]
+         [most (string->number (test-user:element-attribute e "data-most-wanted"))]
+         [refused (lambda (n)
+                    (let* ([reported '()] [keep (lambda (next c) (set! reported (cons c reported)))])
+                      (advice-add! report keep)
+                      (report! phone v 1 0 #f (cons "wanted" `(("above" . ,n) ("below" . 1) ("side" . 1))))
+                      (advice-remove! report keep)
+                      (pair? reported)))])
+    (check-equal? '(#f #t) (list (refused (- most 1)) (refused most)))
+    (check (fixnum? (string->number (test-user:element-attribute e "data-kept-past-ask"))))
+    (report! phone v 1 0 #f)))
+
+(test "a narrowed view's unchanged counts end where it ends, as its block count does"
+  (let* ([n (make-buffer "narrowed" (views-test/text:lines 100))] [w (views:make n)])
+    (views:narrow! w (line-start w 11) (line-start w 21))
+    (views-test/page:view-element phone w)
+    (buffers:insert! n (line-start w 15) "x")
+    (let ([e (views-test/page:view-element phone w)])
+      (check-equal? '("20" "14 5") (list (test-user:element-attribute e "data-blocks") (test-user:element-attribute e "data-unchanged"))))
+    (views:drop! w)
+    (buffers:kill! n)))
 
 (test "an item keeps its element's id while text is inserted above it"
   (let ([id-of-line (lambda (line)
@@ -256,8 +239,7 @@
 
 (test "with a huge drawn-screens a client draws every item"
   (views:set-option! v views:drawn-screens 1e300)
-  (report! phone v 1 0 #f (cons "wanted" '(("aboveLines" . 99999999) ("aboveChars" . 99999999) ("belowLines" . 99999999)
-                                           ("belowChars" . 99999999) ("side" . 99999999))))
+  (report! phone v 1 0 #f (cons "wanted" '(("above" . 99999999) ("below" . 99999999) ("side" . 99999999))))
   (check-equal? '(1 303 303 () ()) (drawn phone v))
   (views:remove-option! v views:drawn-screens))
 
@@ -314,11 +296,10 @@
         `(("report" . (("type" . "scroll") ("view" . ,(views:id v))
                        ("placement" . ,(number (views-test/page:shown-element desktop v) "data-placement"))
                        ("version" . 0) ("top" . (("line" . 1))) ("spacer" . #f) ("fraction" . 0)
-                       ("left" . (("at" . 1) ("count" . 2078))) ("past" . 0) ("sides" . #()) ("shownStart" . null) ("shownEnd" . null) ("start" . (("line" . 1)))
+                       ("left" . (("at" . 1) ("count" . 2078))) ("length" . null) ("sides" . #()) ("shownStart" . null) ("shownEnd" . null) ("start" . (("line" . 1)))
                        ("end" . (("line" . 3))) ("atStart" . #t) ("atEnd" . #t) ("columns" . 80) ("rows" . 20)
                        ("pointVisible" . #t)
-                       ("wanted" . (("aboveLines" . 41) ("aboveChars" . 3280) ("belowLines" . 41) ("belowChars" . 3280)
-                                    ("side" . 160)))
+                       ("wanted" . (("above" . 41) ("below" . 41) ("side" . 160)))
                        ("hand" . #t) ("settled" . #t) ("edge" . "top") ("report" . 501))))))
     (test-user:press! (client desktop) "C-x <")
     (check-equal? '(#t #t 2 null) asked)
@@ -329,15 +310,14 @@
     (check-equal? '(#t #f 2 5) asked)
     (views:set-buffer! v b)))
 
-(test "where lines wrap, a run that starts at a later segment of a long line draws a gap standing for the characters before it"
+(test "where lines wrap, each piece of a long line is a block, so a run that starts at a later piece draws from it, with nothing standing for the pieces before it on its row"
   (let ([one-line (make-buffer "one-line" (string-append (make-string 100000 #\a) "\n"))])
     (views:set-buffer! v one-line)
     (views:set-option! v views:wrap-lines #t)
     (go-to! desktop 60000)
-    (let* ([e (views-test/page:view-element desktop v)] [gap (car (test-user:elements e "view-gap"))])
-      (check-equal? '("1" "39424") (list (test-user:element-attribute gap "data-line") (test-user:element-attribute gap "data-chars")))
-      (check-equal? 77 (number (car (test-user:elements-with e "data-segment")) "data-segment"))
-      (check-equal? '(1 100001) (list (number e "data-lines") (number e "data-chars"))))
+    (let ([e (views-test/page:view-element desktop v)])
+      (check-equal? '() (test-user:elements e "view-gap"))
+      (check (< 0 (number (car (test-user:elements-with e "data-segment")) "data-segment") 117)))
     (views:remove-option! v views:wrap-lines)
     (views:set-buffer! v b)))
 
@@ -354,12 +334,12 @@
          [w (views:make long)])
     (views:set-option! w views:drawn-screens 0.5)
     (report! phone w 1 0 #f)
-    (check-equal? '(1 15 15 () (115)) (drawn phone w))
+    (check-equal? '(1 14 14 () (87)) (drawn phone w))
     (report! phone w 40 0 #f)
     (report! phone w 40 0 #f)
-    (check-equal? '(36 80 45 (35) (50)) (drawn phone w))
+    (check-equal? '(36 82 47 (35) (48)) (drawn phone w))
     (report! phone w 82 0 #f)
-    (check-equal? '(51 89 39 (50) (41)) (drawn phone w))))
+    (check-equal? '(49 95 47 (48) (35)) (drawn phone w))))
 
 (test "following? holds while the view follows point, and not after a hand scroll at rest or an alignment"
   (views:set-buffer! v b)

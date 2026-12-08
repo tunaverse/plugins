@@ -6,11 +6,8 @@
 (options:define-option lines 10 (lambda (v) (and (fixnum? v) (fx> v 0)))
   "How many lines a popup shows at most, its rows and their group titles.")
 
-(options:define-option min-width 15 (lambda (v) (and (fixnum? v) (fx> v 0)))
-  "How many columns a popup is wide at least.")
-
-(options:define-option max-width 100 (lambda (v) (and (fixnum? v) (fx> v 0)))
-  "How many columns a popup is wide at most.")
+(options:define-option width 50 (lambda (v) (and (fixnum? v) (fx> v 0)))
+  "How many columns a popup is wide, whatever its rows; a row wider is cut.")
 
 (options:define-option auto-delay #f (lambda (v) (or (not v) (and (real? v) (>= v 0))))
   "Seconds after a command of completion-popup:auto-commands before completion at point starts by itself; #f never.")
@@ -29,11 +26,10 @@
 
 (modes:define-major-mode mode (parent completion/rows:mode) (keymap mode-keymap) (hook mode-hook) (plugin-only #t))
 
-;; The popup is as wide as its rows, which only the page measures, so its
-;; bounds go to the page too.
+;; A width from the rows would need every row drawn to know it, and would
+;; change as the popup scrolls to rows not drawn before.
 (define (%draw-root node view)
-  (haml (:div.completion-popup ([style (string-append "--completion-popup-min-width:" (number->string (min-width))
-                                                      "ch;--completion-popup-max-width:" (number->string (max-width)) "ch")])
+  (haml (:div.completion-popup ([style (string-append "--completion-popup-width:" (number->string (width)) "ch")])
           (views:draw-children view node))))
 
 (buffers:define-kind %root (content nodes) (draw %draw-root))

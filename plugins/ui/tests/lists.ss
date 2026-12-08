@@ -37,14 +37,15 @@
     (views:with-view (view) (commands:run ui:next-row 500))
     (check-equal? (list 99 0) (list (selected) (- (buffers:version b) v0)))))
 
-(test "only the rows a view draws are drawn: before its page reports, 100 each side of point"
+(test "only the rows a view draws are drawn: before its page reports, the row above point's and a run below it"
   (let ([drawn-rows (make-eqv-hashtable)])
     (ui:set-rows! b (lst) 1000 (lambda (i) (hashtable-set! drawn-rows i #t) (number-row i)) choose)
     (ui:select-row! (lst) (view) 500)
     (hashtable-clear! drawn-rows)
     (ui-test:drawn (view))
     (let ([rows (vector->list (hashtable-keys drawn-rows))])
-      (check-equal? '(201 400 600) (list (length rows) (apply min rows) (apply max rows))))))
+      (check-equal? (list 499 (+ (- (apply max rows) 499) 1)) (list (apply min rows) (length rows)))
+      (check (< 510 (apply max rows) 999)))))
 
 (test "a million rows are one edit, and new rows keep each view's index clamped"
   (ui:set-rows! b (lst) 1000000 number-row choose)
@@ -58,6 +59,9 @@
   (check (views:following? (view))))
 
 (test "RET, or a click or middle click on a row, calls choose with the row, the click first moving point to it"
+  ;; The page here never reports, so rows above the selected one are
+  ;; drawn once the view is scrolled above it.
+  (views:scroll-to! (view) 91 (views:align top))
   (test-user:press! "RET")
   (ui-test:click-token! (view) 97)
   (check-equal? '((96 99) 96) (list chosen (selected)))
@@ -120,10 +124,8 @@
   (check-raises (ui-test:raised? 'ui:set-rows! "not a procedure") (ui:set-rows! t (mixed-list) 0 number-row choose 'x))
   (check-raises (ui-test:raised? 'ui:add-rows! "not a count") (ui:add-rows! t (mixed-list) (vector)))
   (check-raises (ui-test:raised? 'ui:add-rows! "not a list of the buffer") (ui:add-rows! t (lst) 1))
-  (check-raises (ui-test:raised? 'ui:select-row! "not a row index") (ui:select-row! (mixed-list) (view) -1))
-  (check-raises (ui-test:raised? 'ui:selected-row "not a view") (ui:selected-row (mixed-list) 'view))
-  (check-raises (ui-test:raised? 'ui:list-lines "not a buffer") (ui:list-lines 'b (mixed-list) 5))
-  (check-raises (ui-test:raised? 'ui:list-lines "not a positive count") (ui:list-lines t (mixed-list) 0)))
+  (check-raises (ui-test:raised? 'ui:select-row! "not a row index or #f") (ui:select-row! (mixed-list) (view) -1))
+  (check-raises (ui-test:raised? 'ui:selected-row "not a view") (ui:selected-row (mixed-list) 'view)))
 
 
 (define f (buffers:make "*failing*" (ui:list '())))
@@ -151,8 +153,7 @@
   (let ([e (buffers:make "*empty*" (ui:list '()))])
     (views:set-buffer! (view) e)
     (check-equal? #f (ui:describe-list (document:token (buffers:document e) 0) (view)))
-    (check-raises (ui-test:raised? 'ui:describe-list "not a list of the buffer") (ui:describe-list (lst) (view)))
-    (check-equal? 0 (ui:list-lines e (document:token (buffers:document e) 0) 5))))
+    (check-raises (ui-test:raised? 'ui:describe-list "not a list of the buffer") (ui:describe-list (lst) (view)))))
 
 (define h (buffers:make "*headed*" (ui:list '())))
 (define (hl) (document:token (buffers:document h) 0))
@@ -184,16 +185,8 @@
 
 (test "the first row a view draws inside a group names the group"
   (ui:set-rows! h (hl) 1000 number-row choose (lambda (i) (string-append "from " (number->string (* 100 (quotient i 100))))))
-  (ui:select-row! (hl) (view) 550)
-  (check-equal? '("from 400" "from 500" "from 600") (headings (view))))
-
-(test "list-lines gives the lines the first rows and their headings take, at most the count given"
-  (ui:set-rows! h (hl) 3 (lambda (i) (number-row (vector-ref (vector 0 1 3) i))) choose (lambda (i) (band (vector-ref (vector 0 1 3) i))))
-  (check-equal? '(5 5) (list (ui:list-lines h (hl) 5) (ui:list-lines h (hl) 10)))
-  (ui:set-rows! h (hl) 3 number-row choose (lambda (i) (band (vector-ref (vector 0 3 9) i))))
-  (check-equal? '(5 4) (list (ui:list-lines h (hl) 5) (ui:list-lines h (hl) 4)))
-  (ui:set-rows! h (hl) 2 number-row choose)
-  (check-equal? '(() 2) (list (headings (view)) (ui:list-lines h (hl) 10))))
+  (ui:select-row! (hl) (view) 595)
+  (check-equal? '("from 500" "from 600") (headings (view))))
 
 (test "a heading procedure that returns neither a string nor #f fails the list as a draw procedure does"
   (ui:set-rows! h (hl) 2 number-row choose (lambda (n) 'x))
@@ -240,3 +233,15 @@
     (ui:add-rows! r (document:token (buffers:document r) 0) 17)
     (test-user:click-element! (ui-test:innermost (ui-test:token-element 3)))
     (check-equal? '(2) chosen)))
+
+(test "a view can select no row, as Vertico's prompt can be selected: no row is drawn current, the view follows the list's start, and the next row from none is the first"
+  (ui-test:show! b)
+  (ui:set-rows! b (lst) 3 number-row choose)
+  (ui:select-row! (lst) (view) 2)
+  (views:scroll-to! (view) (views:point (view)) (views:align top))
+  (check (not (views:following? (view))))
+  (ui:select-row! (lst) (view) #f)
+  (check-equal? '(#f (("0" #f clickable) ("1" #f clickable) ("2" #f clickable))) (list (selected) (rows-drawn (view))))
+  (check (views:following? (view)))
+  (test-user:press! "C-n")
+  (check-equal? 0 (selected)))

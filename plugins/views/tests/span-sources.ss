@@ -86,10 +86,10 @@
     (tables:set! views:span-sources each-line 1000)
     (views-test/page:report! desktop lv 1 0 #t)
     (drawn desktop lv)
-    (check-equal? '(1 60) (car runs))
+    (check-equal? 1 (car (car runs)))
     (views-test/page:report! desktop lv 151 0 #t)
     (drawn desktop lv)
-    (check-equal? '(110 193) (car runs))
+    (check (< 1 (car (car runs)) 151 (cadr (car runs))))
     (tables:remove! views:span-sources each-line)))
 
 (test "a span covering a node standing alone puts its face on the node's element"

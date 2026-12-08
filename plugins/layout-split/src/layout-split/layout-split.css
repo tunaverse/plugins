@@ -32,6 +32,10 @@
     line-height: var(--tuna-line-height-code);
   }
 
+  .split-child.split-content-block-size {
+    --views-scroll-bar-gutter: auto;
+  }
+
   /* Out of the flow, so it changes no part's length, and centred on the
      rule or the gap, with more room for a press than the rule has; it
      lies over the next part's edge. Its press starts a drag, so the

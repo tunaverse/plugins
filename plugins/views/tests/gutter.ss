@@ -61,13 +61,7 @@
 
 (define (lines-of e) (filter (lambda (l) (test-user:element-attribute l "data-line")) (test-user:elements e "line")))
 
-(define (gutter-size e)
-  (let ([style (test-user:element-attribute e "style")])
-    (and style (let loop ([i 0])
-                 (cond
-                   [(> (+ i 20) (string-length style)) #f]
-                   [(string=? "--views-gutter-size:" (substring style i (+ i 20))) (substring style (+ i 21) (string-length style))]
-                   [else (loop (+ i 1))])))))
+(define (gutter-size e) (test-user:element-attribute e "data-gutter-size"))
 
 (test "each line starting in the drawn run holds one cell per drawn column, in column order, empty where its source has no entry"
   (tables:set! views:gutter-sources authors (views:gutter-column 20 "authors" 4))

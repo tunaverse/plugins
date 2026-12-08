@@ -50,7 +50,7 @@
          [column (lambda (face) (find (lambda (i) (faces-test:has-class? shot i "completion-column")) (faces-test:with-face shot face)))]
          [font (lambda (i) (list (faces-test:family shot i) (faces-test:style shot i "font-size")))])
     (check-equal? '(("Fira Sans" "13px") ("Fira Sans" "13px") ("Fira Sans" "11px"))
-                  (list (font (column faces:keyword)) (font (column faces:shadow)) (font (classed shot "completion-list-count"))))))
+                  (list (font (column completion-annotations:key)) (font (column faces:shadow)) (font (classed shot "completion-list-count"))))))
 
 (test "a chat notice draws in the interface font and size, and an added line in diff.plus's background"
   (layout:switch-to-buffer

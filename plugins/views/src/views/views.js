@@ -2,20 +2,20 @@ import { send, define } from "tuna";
 
 const { number, box, viewItems, contentTop, contentLeft, extent, own, lineHeight, setScroll, byHand, forgetWrite, sideways,
         textLeft, textRight, pieces, longLines, textBox, pointExtent, margin, follow, keepAt, charWidth, contentSize,
-        charsPerRow, px, setBlock, setGap, rowGaps, sizeSpacers, placeView, firstEdge, extentOf } = window.tunaViews;
+        setGap, sizeSpacers, placeView, firstEdge, extentOf, content, standIn, setStandIn, standInSize, writeTop,
+        tableOf, meanReach, writeFacts, uncovered, covered, setUnseen } = window.tunaViews;
 
 // Kept by element, so a view element the morph makes anew is placed
 // again.
 const states = new WeakMap();
 let reports = 0;
-let screens = 0;
 
 function newState() {
   return {
-    placed: null, hand: false, moving: false, scrolling: false, drag: null, handMoved: 0,
+    placed: null, hand: false, moving: false, scrolling: false, pin: null, into: 0, unseen: false,
     held: null, wasAtEnd: false, edge: "top", edgeReported: null, pointShown: false,
     sent: null, owed: false, last: null, ask: null, named: null, showing: null,
-    reportedCells: null, reportedLeft: 0, reportedTop: 0, currentCells: null, map: null, lines: null, input: "mouse",
+    reportedCells: null, reportedLeft: 0, reportedTop: 0, currentCells: null, lines: null, widest: 0, widestBasis: null,
   };
 }
 
@@ -36,25 +36,45 @@ function mark(element) {
   return at !== null ? { at } : { line: number(element, "data-line") };
 }
 
-// A spacer or a gap stands for text never drawn, so a place in it is the
-// character its share counts to, as its share of the scroll bar is.
-function markInto(element, into) {
-  const chars = number(element, "data-chars") ?? 0;
-  return { ...mark(element), chars: Math.min(Math.max(0, chars - 1), Math.max(0, Math.floor(into))) };
+// A stand-in or a gap stands for blocks never drawn, so a place in it
+// is the block, or the piece of a long line, its share names. A
+// stand-in's pieces of a long line the run cuts lie between its blocks
+// and the run.
+function standInUnits(spacer) {
+  const first = number(spacer, "data-block") ?? 0;
+  const blocks = Math.max(0, (number(spacer, "data-end-block") ?? first) - first);
+  const pieces = number(spacer, "data-pieces") ?? 0;
+  return { first, blocks, pieces, piecesFirst: spacer.getAttribute("data-spacer") === "below" };
 }
 
-function markAtShare(element, share) {
-  return markInto(element, Math.min(1, Math.max(0, share)) * (number(element, "data-chars") ?? 0));
+function standInUnit(spacer, share) {
+  const u = standInUnits(spacer);
+  const total = Math.max(1, u.blocks + u.pieces);
+  const k = Math.min(1, Math.max(0, share)) * total;
+  return { u, total, k: Math.min(total - 1, Math.floor(k)), into: Math.min(1, k - Math.floor(k)) };
 }
 
-function spacerMark(view, spacer, k) {
-  const before = spacer.getAttribute("data-spacer") === "above" ? 0
-    : (number(view, "data-chars") ?? 0) - (number(spacer, "data-chars") ?? 0);
-  return markInto(spacer, k - before);
+function standInMark(spacer, share) {
+  const { u, k } = standInUnit(spacer, share);
+  const piece = u.piecesFirst ? k : k - u.blocks;
+  if (piece >= 0 && piece < u.pieces) {
+    return { at: number(spacer, "data-line-at"), piece: (number(spacer, "data-piece") ?? 0) + piece };
+  }
+  const block = u.piecesFirst ? k - u.pieces : k;
+  return { block: u.first + Math.max(0, Math.min(block, u.blocks - 1)) };
+}
+
+function standInInto(spacer, share) {
+  return standInUnit(spacer, share).into;
+}
+
+function gapMark(gap, share) {
+  const pieces = number(gap, "data-pieces") ?? 1;
+  return { at: number(gap, "data-at"), piece: Math.min(pieces - 1, Math.floor(Math.min(1, Math.max(0, share)) * pieces)) };
 }
 
 function spacerAt(view, y) {
-  for (const spacer of view.querySelectorAll(":scope > [data-spacer]")) {
+  for (const spacer of view.querySelectorAll(":scope > .view-content > [data-spacer]")) {
     const b = spacer.getBoundingClientRect();
     if (b.height > 0 && b.top <= y && y < b.bottom) return spacer;
   }
@@ -63,37 +83,12 @@ function spacerAt(view, y) {
 
 function spacerMarkAtY(spacer, y) {
   const b = spacer.getBoundingClientRect();
-  return markAtShare(spacer, (y - b.top) / Math.max(1, b.height));
+  return standInMark(spacer, (y - b.top) / Math.max(1, b.height));
 }
 
-// A place inside a part, a spacer or an item, is the same share of its
-// characters as of its height. Parts are measured only where a search
-// lands, since a screen holds hundreds and a search reads a few.
-function textMap(view) {
-  const total = number(view, "data-chars") ?? 0;
-  const above = view.querySelector(':scope > [data-spacer="above"]');
-  const below = view.querySelector(':scope > [data-spacer="below"]');
-  const found = [];
-  if (above !== null) found.push([above, 0]);
-  for (const item of viewItems(view)) {
-    const before = number(item, "data-before");
-    if (before !== null) found.push([item, before]);
-  }
-  if (below !== null) found.push([below, total - (number(below, "data-chars") ?? 0)]);
-  const parts = found.map(([element, before], i) => ({
-    element, before, chars: Math.max(0, (i + 1 < found.length ? found[i + 1][1] : total) - before),
-    spacer: element.hasAttribute("data-spacer"), extent: undefined,
-  }));
-  return { view, total, parts };
-}
-
-function mapOf(view, st) {
-  return st.map ?? (st.map = textMap(view));
-}
-
-function partExtent(map, part) {
-  if (part.extent === undefined) part.extent = extent(map.view, part.element);
-  return part.extent;
+function intoAtY(spacer, y) {
+  const b = spacer.getBoundingClientRect();
+  return standInInto(spacer, (y - b.top) / Math.max(1, b.height));
 }
 
 function firstNotBefore(all, before) {
@@ -106,38 +101,6 @@ function firstNotBefore(all, before) {
   return low;
 }
 
-// Y counts in the view's scrolling, not on the screen.
-function partAtY(map, y) {
-  const end = firstNotBefore(map.parts, (part) => {
-    const e = partExtent(map, part);
-    return e === null || e.top <= y;
-  });
-  for (let i = end - 1; i >= 0; i--) {
-    if (partExtent(map, map.parts[i]) !== null) return i;
-  }
-  return -1;
-}
-
-function charsAtY(map, y) {
-  const i = partAtY(map, y);
-  if (i < 0) return 0;
-  const part = map.parts[i];
-  const e = partExtent(map, part);
-  return part.before + Math.min(1, Math.max(0, (y - e.top) / Math.max(1, e.height))) * part.chars;
-}
-
-function yAtChars(map, k) {
-  const end = firstNotBefore(map.parts, (part) => part.before <= k);
-  for (let i = end - 1; i >= 0; i--) {
-    const part = map.parts[i];
-    const e = partExtent(map, part);
-    if (e !== null) {
-      return { top: e.top + (part.chars > 0 ? Math.min(1, (k - part.before) / part.chars) * e.height : 0), part };
-    }
-  }
-  return { top: 0, part: null };
-}
-
 function topItem(view) {
   const top = contentTop(view);
   for (const item of viewItems(view)) {
@@ -147,69 +110,19 @@ function topItem(view) {
   return null;
 }
 
-// The drawn item at the top edge, or, where the top edge lies in a
-// spacer, the drawn one nearest it, so a new run moves nothing drawn.
+// The drawn item at the top edge; where the top edge lies in a stand-in
+// nothing drawn is held, since a stand-in is an estimate, and a block
+// drawn there goes where its share puts it.
 function heldItem(view) {
   const found = topItem(view);
-  if (found !== null) return found;
-  const all = viewItems(view);
-  for (let i = all.length - 1; i >= 0; i--) {
-    const b = box(all[i]);
-    if (b !== null) return { item: all[i], box: b };
-  }
-  return null;
+  if (found === null || spacerAt(view, contentTop(view)) !== null) return null;
+  return found;
 }
 
 // What the estimates are made in: a resize, a font that loads or another
 // buffer makes them anew.
 function basis(view) {
   return `${lineHeight(view)} ${contentSize(view).width} ${charWidth(view)} ${view.getAttribute("data-showing")}`;
-}
-
-function measureRows(view) {
-  const starts = new Map();
-  if (sideways(view)) return starts;
-  const left = textLeft(view);
-  for (const segment of view.querySelectorAll(".line[data-segment]")) {
-    if (!segment.id || !own(view, segment)) continue;
-    const first = segment.getClientRects()[0];
-    if (first) starts.set(segment.id, first.left - left);
-  }
-  return starts;
-}
-
-// A long line's rows all wrap from where its first drawn segment
-// starts, so the gap before that segment puts the first segment drawn
-// before at the x it had, and every row after wraps as it did. A
-// segment drawn before others that are new is found by steps, since
-// where words wrap the x does not follow the gap's width exactly; each
-// step must come closer.
-function holdRows(view, starts) {
-  const left = textLeft(view);
-  const width = charsPerRow(view) * charWidth(view);
-  for (const gap of rowGaps(view)) {
-    let segment = gap.nextElementSibling;
-    while (segment !== null && !(segment.hasAttribute("data-segment") && starts.has(segment.id))) {
-      segment = segment.getAttribute("data-line") === gap.getAttribute("data-line") ? segment.nextElementSibling : null;
-    }
-    if (segment === null) continue;
-    const want = starts.get(segment.id);
-    let size = parseFloat(gap.style.getPropertyValue("--views-gap")) || 0;
-    let best = { size, miss: Infinity };
-    for (;;) {
-      const first = segment.getClientRects()[0];
-      if (!first) break;
-      const off = want - (first.left - left);
-      if (Math.abs(off) >= best.miss) {
-        setGap(gap, best.size);
-        break;
-      }
-      best = { size, miss: Math.abs(off) };
-      if (Math.abs(off) < 0.5) break;
-      size = (((size + off) % width) + width) % width;
-      setGap(gap, size);
-    }
-  }
 }
 
 // Sideways the offset holds the drawn segment at the left edge, as it
@@ -230,16 +143,16 @@ function measureSide(view) {
   return null;
 }
 
-function holdSide(view, side, same, owned) {
+function holdSide(view, side, same, owned, scrolled) {
   if (side === null) return;
   const segment = document.getElementById(side.id);
   if (segment === null || !own(view, segment)) return;
   const b = segment.getBoundingClientRect();
   const edge = textLeft(view);
-  const shift = same ? b.left - (edge + side.from) : b.left + side.fraction * b.width - edge;
+  const shift = (same ? b.left - (edge + side.from) : b.left + side.fraction * b.width - edge) + (owned ? scrolled : 0);
   if (Math.abs(shift) <= 0.5) return;
   if (!owned) {
-    setScroll(view, view.scrollTop, view.scrollLeft + shift);
+    setScroll(view, view.scrollTop, Math.round(view.scrollLeft + shift));
     return;
   }
   let gap = segment.previousElementSibling;
@@ -261,16 +174,12 @@ function capture(view, st) {
     handScrolled(view, st);
     st.scrolling = true;
   }
-  // What the hand scrolled since the last capture: the page's own writes
-  // come before a capture, so they are never counted, nor a resize.
-  if (h !== null && byHand(view)) st.handMoved += view.scrollTop - h.top;
   const found = heldItem(view);
   st.held = {
     top: view.scrollTop,
     left: view.scrollLeft,
     item: found && found.item.id ? { id: found.item.id, offset: found.box.top - contentTop(view) } : null,
     basis: basis(view),
-    rows: measureRows(view),
     side: measureSide(view),
   };
   st.wasAtEnd = atEnd(view);
@@ -282,50 +191,55 @@ function capture(view, st) {
 // hand's scroll runs, the spacer above takes the shift instead, until
 // the scroll ends: Safari ends a fling's momentum at any write to the
 // offset, and WebKit ends a wheel turn's animation.
+// A resize can come before the event of a hand's scroll since the held
+// block was found, so under a hand what moved the block is told apart
+// from what the hand scrolled.
 function hold(view, st) {
   const h = st.held;
   if (h === null) return;
-  const same = h.basis === basis(view);
-  holdRows(view, same ? h.rows : new Map());
-  holdSide(view, h.side, same, handOwns(st));
-  if (h.item === null) return;
+  const owned = handOwns(st);
+  holdSide(view, h.side, h.basis === basis(view), owned, view.scrollLeft - h.left);
+  moveDrawn(view, st, heldShift(view, st) + (owned ? view.scrollTop - h.top : 0));
+}
+
+function heldShift(view, st) {
+  const h = st.held;
+  if (h === null || h.item === null) return 0;
   const item = document.getElementById(h.item.id);
   const b = item && own(view, item) ? box(item) : null;
-  if (b === null) return;
-  moveDrawn(view, st, b.top - contentTop(view) - h.item.offset);
+  return b === null ? 0 : b.top - contentTop(view) - h.item.offset;
 }
 
-// While the hand owns the offset, what no spacer above can take, as when
-// the run reaches the start, moves the drawn text once: the few rows
-// drawn in the last spacer's place are its only error, and a write
-// would stop the hand's scroll short of the top.
+// Both engines lay out in units of 1/64 px, so a shift smaller than one
+// is rounding, not a move.
+const layoutUnit = 1 / 64;
+
+// While the hand owns the offset the stand-in above takes what would
+// move the drawn blocks, below zero if it must: a write to the offset
+// would end a fling in Safari and drop a thumb drag's move in Chromium.
+// Otherwise the offset takes it, in one write of whole pixels.
 function moveDrawn(view, st, shift) {
-  if (Math.abs(shift) <= 0.5) return;
-  if (handOwns(st)) growAbove(view, -shift);
-  else setScroll(view, view.scrollTop + shift);
+  if (Math.abs(shift) < layoutUnit) return;
+  if (handOwns(st)) {
+    const above = standIn(view, "above");
+    if (above !== null) setStandIn(above, standInSize(above) - shift);
+  } else {
+    writeTop(view, view.scrollTop + shift);
+  }
 }
 
-// A spacer is a guess, and no thumb is drawn from its pixels, so it can
-// take what would move the drawn text while the hand's scroll owns the
-// offset.
-function growAbove(view, by) {
-  const above = view.querySelector(':scope > [data-spacer="above"]');
-  if (above !== null) setBlock(above, Math.max(0, above.getBoundingClientRect().height + by));
-}
-
-// A thumb the page drags writes the offset itself.
 function handOwns(st) {
-  return st.scrolling && st.drag === null;
+  return st.pin !== null;
 }
 
-// The placement that answers this page's report from a spacer: the
-// place it named is drawn now, and goes where the page named it, moved
-// as far as the hand has scrolled since.
-function namedPlace(view, st, placement) {
+function namedPlace(view, st) {
   const n = st.named;
-  if (n === null || placement === st.placed || view.getAttribute("data-place-kind") !== "position"
+  if (n === null || number(view, "data-placement") === st.placed || view.getAttribute("data-place-kind") !== "position"
       || number(view, "data-reported") !== n.report) return null;
-  return n;
+  const item = viewItems(view).find((element) => number(element, "data-block") === n.block);
+  if (item === undefined) return null;
+  const b = box(item);
+  return b === null ? null : { item, box: b };
 }
 
 function following(view, st) {
@@ -336,7 +250,7 @@ function following(view, st) {
 // The boxes count in the scroll width, so an extent read from it would
 // hold the scroll width up after the widest line shrank.
 function writeTextExtent(view) {
-  if (!sideways(view) || view.querySelector(":scope > .view-lines .view-gutter") === null) return;
+  if (!sideways(view) || view.querySelector(":scope > .view-content > .view-lines .view-gutter") === null) return;
   const start = textLeft(view) - view.scrollLeft;
   let widest = 0;
   for (const line of ownLines(view)) {
@@ -344,28 +258,137 @@ function writeTextExtent(view) {
     const right = all.length > 0 ? all[all.length - 1].getBoundingClientRect().right : textBox(line).right;
     widest = Math.max(widest, right - start);
   }
-  setStyle(view, "--views-text-extent", px(widest));
+  setStyle(view, "--views-text-extent", `${widest}px`);
 }
 
+function setStyle(element, name, value) {
+  if (element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value);
+}
+
+// Where lines do not wrap, the content is as wide as the widest block
+// this page measured since the last edit, and never narrower than the
+// sideways place and the view's width, so the place holds as the widest
+// block leaves the drawn run. An edit may have shrunk the widest block.
+function sizeSideways(view, st) {
+  const c = content(view);
+  if (c === null || !sideways(view)) return;
+  const b = `${basis(view)} ${view.getAttribute("data-version")}`;
+  if (st.widestBasis !== b) {
+    st.widest = 0;
+    st.widestBasis = b;
+  }
+  const lines = c.querySelector(":scope > .view-lines");
+  st.widest = Math.max(st.widest, lines === null ? 0 : lines.scrollWidth);
+  const width = contentSize(view).width;
+  const size = Math.ceil(Math.max(st.widest, view.scrollLeft + width));
+  setStyle(c, "--views-content-reach", `${Math.max(0, size - width)}px`);
+  // The gutter's cells keep to the view's edge only inside the gutter's
+  // box, which must reach as far as the view can scroll.
+  const extent = parseFloat(view.style.getPropertyValue("--views-text-extent"));
+  if (Number.isFinite(extent) && extent < size) setStyle(view, "--views-text-extent", `${size}px`);
+}
+
+// Under a hand the scroller under it and every one around it keep their
+// boxes and their content's, on both axes, from the first input to rest:
+// Chromium drops a thumb drag's move whenever the scroll length changes,
+// even by a pixel, and never regains it. Content past the pinned size is
+// clipped. The page owns the view's style and the morph keeps it.
+function pinsOf(view) {
+  const all = [];
+  for (let v = view; v !== null; v = v.parentElement?.closest(".view[data-placement]") ?? null) all.push(v);
+  return all;
+}
+
+function pin(view) {
+  for (const v of pinsOf(view)) {
+    const st = states.get(v);
+    if (st === undefined || st.pin !== null) continue;
+    const c = content(v);
+    const outer = v.getBoundingClientRect();
+    // The view's scroll extents are rounded to whole pixels, so pinned to
+    // them a content of fractional size would overflow its view by the
+    // fraction and give it a scroll range of its own while the hand is
+    // on another scroller. The content's border box is the extent itself.
+    const box = c === null ? null : c.getBoundingClientRect();
+    st.pin = { block: outer.height, inline: outer.width };
+    setStyle(v, "box-sizing", "border-box");
+    setStyle(v, "block-size", `${outer.height}px`);
+    setStyle(v, "inline-size", `${outer.width}px`);
+    setStyle(v, "flex", "none");
+    // The content keeps its border box, which it clips to; its end
+    // padding keeps its content box, and so the lines, as wide as the
+    // view.
+    if (c !== null) {
+      setStyle(c, "box-sizing", "border-box");
+      setStyle(c, "block-size", `${box.height}px`);
+      setStyle(c, "inline-size", `${box.width}px`);
+      setStyle(c, "overflow", "clip");
+    }
+  }
+}
+
+// At rest the stand-ins take their sizes, and the offset that holds the
+// block at the top edge is found, while the boxes are still pinned; the
+// pin then goes and the offset is written with no layout between, so the
+// browser never sees content shorter than an offset the page is about
+// to move.
+function unpin(view, st) {
+  if (st.pin === null) return;
+  sizeSpacers(view, false);
+  const target = view.scrollTop + heldShift(view, st);
+  const left = view.scrollLeft;
+  st.pin = null;
+  for (const name of ["box-sizing", "block-size", "inline-size", "flex"]) view.style.removeProperty(name);
+  const c = content(view);
+  if (c !== null) for (const name of ["box-sizing", "block-size", "inline-size", "overflow"]) c.style.removeProperty(name);
+  writeTop(view, target, left);
+}
+
+// As plain HTML shows at a point as far down the view as the thumb is
+// down its track the content at the thumb's share of the whole, a block
+// named under a hand where only stand-in lies goes to that point.
+function keptPoint(view) {
+  const range = view.scrollHeight - view.clientHeight;
+  const share = range > 0 ? view.scrollTop / range : 0;
+  return contentTop(view) + share * view.clientHeight;
+}
+
+// A view is unseen from its first screen, and from one that shows it
+// another buffer, until what is drawn covers it.
 function afterChange(view, st, fresh) {
-  writeTextExtent(view);
-  const lines = view.querySelector(":scope > .view-lines");
+  if (fresh || (st.showing !== null && view.getAttribute("data-showing") !== st.showing)) st.unseen = true;
+  if (!handOwns(st)) writeFacts(view);
+  const lines = view.querySelector(":scope > .view-content > .view-lines");
   if (lines !== st.lines) {
     if (st.lines) sizes.unobserve(st.lines);
     if (lines) sizes.observe(lines);
     st.lines = lines;
   }
-  sizeSpacers(view, handOwns(st));
+  writeTextExtent(view);
+  // Under a hand the stand-in above keeps its size while a block drawn
+  // at the top edge is held; where only stand-in lay there, nothing seen
+  // moves, so it takes its estimate and the blocks drawn go where the
+  // estimate puts them, as they would at the kept point that named them
+  // had the hand stood still.
+  const holding = handOwns(st) && st.held !== null && st.held.item !== null;
+  sizeSpacers(view, holding);
   const placement = number(view, "data-placement");
-  const named = fresh ? null : namedPlace(view, st, placement);
+  // A place this page named from a stand-in is laid only by the
+  // placement Tuna made from that report; any later screen ends it.
+  const named = fresh || handOwns(st) ? null : namedPlace(view, st);
+  if (st.named !== null && (number(view, "data-reported") ?? -1) >= st.named.report && named === null) st.named = null;
   if (!fresh) hold(view, st);
-  st.map = textMap(view);
   if (named !== null) {
-    moveDrawn(view, st, yAtChars(st.map, named.chars).top + (st.handMoved - named.hand) - view.scrollTop);
-    if (handOwns(st)) st.map = textMap(view);
+    const at = named.box.top + st.named.into * named.box.height;
+    moveDrawn(view, st, at - contentTop(view));
+    st.named = null;
     st.placed = placement;
     st.pointShown = false;
     st.owed = st.moving ? true : "settled";
+  } else if (placement !== st.placed && handOwns(st) && !fresh) {
+    // Under a hand another placement waits for rest, when this page's
+    // own place wins: a key or a press here brings rest before its own.
+    st.placed = placement;
   } else if (fresh || placement !== st.placed) {
     // A placement the first screen's script carried out is carried out
     // again, since a web font may have loaded since and moved the text.
@@ -379,7 +402,7 @@ function afterChange(view, st, fresh) {
     st.edge = (fresh ? firstEdge(view, placement) : null) ?? placed;
     st.owed = true;
   } else {
-    if (view.hasAttribute("data-tail") && st.wasAtEnd) toEnd(view);
+    if (view.hasAttribute("data-tail") && st.wasAtEnd && !handOwns(st)) toEnd(view);
     // Point stays in view after every change while the view follows it,
     // as Emacs's redisplay keeps it, not only after a command moved it.
     if (following(view, st)) {
@@ -387,15 +410,14 @@ function afterChange(view, st, fresh) {
       else keepAt(view, view.getAttribute("data-place-edge") ?? "top");
     }
   }
+  if (!handOwns(st)) sizeSideways(view, st);
+  if (st.unseen && covered(view)) st.unseen = false;
+  setUnseen(view, st.unseen);
   st.showing = view.getAttribute("data-showing");
-  if (st.drag !== null) dragTo(view, st);
   const reported = number(view, "data-reported");
   if (st.sent !== null && reported === st.sent) st.sent = null;
-  if (st.named !== null && reported !== null && reported >= st.named.report) st.named = null;
   capture(view, st);
-  drawBars(view, st);
   if (!sendMove(view)) reportIfDue(view, st, false);
-  if (st.drag !== null && st.drag.released && st.drag.drawn) dragEnded(view, st);
 }
 
 function elementOf(node) {
@@ -538,7 +560,7 @@ function markAtX(line, x, y) {
   for (const piece of pieces(line)) {
     const b = piece.getBoundingClientRect();
     if (x < b.left || x >= b.right) continue;
-    if (piece.hasAttribute("data-gap")) return markAtShare(piece, (x - b.left) / Math.max(1, b.width));
+    if (piece.hasAttribute("data-gap")) return gapMark(piece, (x - b.left) / Math.max(1, b.width));
     const caret = caretAt(x, y);
     if (caret && piece.contains(caret.node)) return placeIn(piece, caret.node, caret.offset);
     const at = number(piece, "data-at");
@@ -548,9 +570,7 @@ function markAtX(line, x, y) {
   const all = pieces(line);
   if (all.length > 0) {
     const last = all[all.length - 1];
-    return last.hasAttribute("data-gap")
-      ? { at: number(last, "data-at"), chars: Math.max(0, (number(last, "data-chars") ?? 1) - 1) }
-      : { at: number(last, "data-to") - 1 };
+    return last.hasAttribute("data-gap") ? gapMark(last, 1) : { at: number(last, "data-to") - 1 };
   }
   const caret = caretAt(x, y);
   return caret && line.contains(caret.node) ? placeIn(line, caret.node, caret.offset) : placeIn(line, line, line.childNodes.length);
@@ -582,25 +602,27 @@ function rowAt(view, x, y) {
   return at ? { at, top: b.top, bottom: b.bottom, caret } : null;
 }
 
+// In a stand-in the row at y is the block its share names, over the
+// stretch of the stand-in that share gives it.
 function rowAtY(view, x, y) {
   const spacer = spacerAt(view, y);
   if (spacer === null) return rowAt(view, x, y);
-  const lh = lineHeight(view);
   const b = spacer.getBoundingClientRect();
-  const top = b.top + Math.floor((y - b.top) / lh) * lh;
-  return { at: spacerMarkAtY(spacer, top), top, bottom: top + lh };
+  const share = (y - b.top) / Math.max(1, b.height);
+  const { total, k } = standInUnit(spacer, share);
+  const top = b.top + (k * b.height) / total;
+  return { at: standInMark(spacer, share), top, bottom: top + b.height / total };
 }
 
 function rowsInView(view) {
-  const lh = lineHeight(view);
   const top = contentTop(view);
   const bottom = top + view.clientHeight;
   const m = margin(view);
   const x = textLeft(view) + 1;
   let first = rowAtY(view, x, top + m + 1);
-  if (first !== null && first.top < top + m - 0.5) first = rowAtY(view, x, first.top + 1.5 * lh) ?? first;
+  if (first !== null && first.top < top + m - 0.5) first = rowAtY(view, x, first.bottom + 1) ?? first;
   let last = rowAtY(view, x, bottom - m - 1);
-  if (last !== null && last.bottom > bottom - m + 0.5) last = rowAtY(view, x, last.bottom - 1.5 * lh) ?? last;
+  if (last !== null && last.bottom > bottom - m + 0.5) last = rowAtY(view, x, last.top - 1) ?? last;
   return { start: first?.at ?? null, end: last?.at ?? null };
 }
 
@@ -724,22 +746,15 @@ function cuts(b, x) {
 }
 
 // The column at the left edge is counted on the first line in view that
-// it cuts, in positions from its start; else past the end of the first
-// line in view, in cells, as Emacs counts columns past a line's end.
-// Where the first line in view starts at or right of the edge, as a
-// listing's name does after its columns, no line names the column, and
-// it is the cells the view is scrolled by.
+// it cuts, in positions from its start. Where it cuts none, as when lines
+// start right of the edge or end left of it, or the content is a node
+// such as a table, the place is the length the view is scrolled by.
 function columnOf(view) {
-  if (!sideways(view)) return { left: null, past: 0 };
+  if (!sideways(view)) return { left: null, length: null };
   const left = textLeft(view);
-  const shown = ownLines(view).filter((line) => inViewRows(view, line));
-  if (shown.length === 0) return { left: null, past: 0 };
-  const cut = shown.find((line) => cuts(textBox(line), left));
-  if (cut) return { left: markAtX(cut, left + 0.5, rowY(view, textBox(cut))), past: 0 };
-  const line = shown[0];
-  const b = textBox(line);
-  if (b.left >= left - 0.5) return { left: null, past: Math.round(view.scrollLeft / charWidth(view)) };
-  return { left: markAtX(line, b.right - 0.5, rowY(view, b)), past: Math.max(0, Math.round((left - b.right) / charWidth(view))) };
+  const cut = ownLines(view).find((line) => inViewRows(view, line) && cuts(textBox(line), left));
+  if (cut) return { left: markAtX(cut, left + 0.5, rowY(view, textBox(cut))), length: null };
+  return { left: null, length: view.scrollLeft };
 }
 
 // Each line in view, and each long line drawn, names where the view's
@@ -768,9 +783,9 @@ function sidesOf(view) {
   });
 }
 
-function gapNearSides(view, columns) {
+function gapNearSides(view) {
   if (!sideways(view)) return false;
-  const reach = (columns * charWidth(view)) / 2;
+  const reach = (drawnScreens(view) * contentSize(view).width) / 2;
   const from = textLeft(view) - reach;
   const to = textRight(view) + reach;
   return longLines(view).some((line) => inViewRows(view, line) && pieces(line).some((piece) => {
@@ -818,103 +833,101 @@ function cells(view) {
   return { columns: Math.max(1, Math.floor(width / cell.width)), rows: Math.max(1, Math.floor(height / cell.height)) };
 }
 
-// What the page wants drawn beyond each edge, in the counts the spacers
-// are sized by: as many lines as fill the screens it keeps, at the
-// height its drawn lines beyond that edge take on average and never
-// less than one row, or as many characters as fill those rows,
-// whichever the text reaches first. A row holds no more characters than
-// fit it, so the characters fill the screens however the lines wrap;
-// and beyond each side of a line that does not wrap, the screens'
-// columns. The lines beyond an edge are those a new run continues; an
-// average over the whole run asks for too few where shorter lines lie
-// beyond an edge, and the page then finds itself short of the run it
-// asked for and reports again for nothing.
+// The reach: views:drawn-screens view heights beyond each edge, in
+// blocks at the advance this page measured of them on average; with no
+// block measured, twice the last ask where the view is not
+// covered, and nothing, null, where it is, since there is nothing to
+// count by. Beyond each side of a line that does not wrap, the screens'
+// width in positions at the width this page measured the pieces drawn to
+// take, or, with none measured, null, which Tuna takes as one piece.
 function wanted(view, st) {
   const count = drawnScreens(view);
-  const { columns } = st.reportedCells ?? cells(view);
-  const lh = lineHeight(view);
-  const top = contentTop(view);
-  const bottom = top + view.clientHeight;
-  const ends = viewItems(view)
-    .filter((item) => !item.hasAttribute("data-segment") || item.nextElementSibling?.getAttribute("data-line") !== item.getAttribute("data-line"))
-    .map(box).filter((b) => b !== null);
-  const perLine = (beyond) => {
-    const all = beyond.length > 0 ? beyond : ends;
-    if (all.length === 0) return lh;
-    const from = Math.min(...all.map((b) => b.top));
-    const to = Math.max(...all.map((b) => b.bottom));
-    return Math.max(lh, (to - from) / all.length);
-  };
-  const want = count * view.clientHeight;
-  const rows = Math.ceil(want / lh) + 1;
-  return {
-    aboveLines: Math.ceil(want / perLine(ends.filter((b) => b.bottom <= top))) + 1,
-    aboveChars: rows * columns,
-    belowLines: Math.ceil(want / perLine(ends.filter((b) => b.top >= bottom))) + 1,
-    belowChars: rows * columns,
-    side: Math.max(1, Math.ceil(count * columns)),
-  };
+  const mean = meanReach(tableOf(view));
+  const blocks = mean !== null ? Math.ceil((count * view.clientHeight) / Math.max(1, mean)) + 1
+    : covered(view) ? null
+    : Math.min(mostAsked(view), 2 * Math.max(1, st.ask?.above ?? 0, st.ask?.below ?? 0, drawnBlocks(view)));
+  const perPx = positionsPerPx(view);
+  return { above: blocks, below: blocks, side: perPx === null ? null : Math.max(1, Math.ceil(count * contentSize(view).width * perPx)) };
 }
 
-// Counted from the items holding the rows a report names, as Tuna counts
-// when it draws a run, so a run drawn for an ask always holds it.
-function drawnCounts(view, st) {
-  const map = mapOf(view, st);
-  const all = map.parts;
-  const line = (part) => number(part.element, "data-line") ?? 0;
-  const m = margin(view);
-  const first = partAtY(map, view.scrollTop + m + 1);
-  const last = partAtY(map, view.scrollTop + view.clientHeight - m - 1);
-  // A long line's segments are one item, as Tuna counts items.
-  const items = (from, to) => {
-    let n = 0;
-    for (let i = from; i < to; i++) {
-      const e = all[i].element;
-      const prev = i > from ? all[i - 1].element : null;
-      if (!(e.hasAttribute("data-segment") && prev !== null && prev.hasAttribute("data-segment")
-            && prev.getAttribute("data-line") === e.getAttribute("data-line"))) n++;
+// Tuna refuses an ask of its most or more.
+function mostAsked(view) {
+  return number(view, "data-most-wanted") - 1;
+}
+
+function drawnBlocks(view) {
+  return viewItems(view).filter((item) => number(item, "data-block") !== null).length;
+}
+
+// While a view is unseen, an answer that left a side uncovered at the
+// same mean is asked again for twice that side, so each answer draws
+// more or reaches the buffer's end and the view is shown.
+function widened(view, st, ask) {
+  if (!st.unseen || st.ask === null) return ask;
+  const gap = uncovered(view);
+  const w = { ...ask };
+  for (const side of ["above", "below"]) {
+    if (gap[side] && w[side] <= st.ask[side]) w[side] = Math.min(mostAsked(view), 2 * st.ask[side]);
+  }
+  return w;
+}
+
+function positionsPerPx(view) {
+  let positions = 0;
+  let width = 0;
+  for (const line of longLines(view)) {
+    for (const piece of pieces(line)) {
+      if (piece.hasAttribute("data-gap")) continue;
+      positions += number(piece, "data-to") - number(piece, "data-at");
+      width += piece.getBoundingClientRect().width;
     }
-    return n;
-  };
-  const none = { lines: -1, chars: -1, items: -1 };
-  const unbounded = { lines: Infinity, chars: Infinity, items: Infinity };
-  const startPart = all[0]?.element.getAttribute("data-spacer") === "above" ? all[1] : null;
-  const endPart = all.length > 0 && all[all.length - 1].spacer && all[all.length - 1].element.getAttribute("data-spacer") === "below"
-    ? all[all.length - 1] : null;
-  let above = unbounded;
-  if (!view.hasAttribute("data-run-at-start") && startPart) {
-    const at = all[first];
-    above = at === undefined || at.spacer ? none
-      : { lines: line(at) - line(startPart), chars: at.before - startPart.before, items: items(1, first) };
   }
-  let below = unbounded;
-  if (!view.hasAttribute("data-run-at-end") && endPart) {
-    const at = all[last];
-    const next = all[last + 1];
-    below = at === undefined || at.spacer || next === undefined ? none
-      : { lines: line(endPart) - line(next), chars: endPart.before - next.before, items: items(last + 1, all.length - 1) };
-  }
-  return { above, below };
+  return width > 0 ? positions / width : null;
 }
 
-// A run answers the ask it was drawn for by construction, so a run that
-// holds less than half of it beyond an edge is short only because the
-// rows in view moved; the ask is not made again from the new run, or
-// two runs whose lines differ in height could each ask for the other
-// forever.
-function shortOf(view, counts, ask) {
-  const lacks = (c, lines, chars) => c.lines < lines / 2 && c.items < lines / 2 && (sideways(view) || c.chars < chars / 2);
-  return lacks(counts.above, ask.aboveLines, ask.aboveChars) || lacks(counts.below, ask.belowLines, ask.belowChars);
+function drawnBeyond(view) {
+  const lines = content(view)?.querySelector(":scope > .view-lines");
+  if (!lines) return null;
+  const b = lines.getBoundingClientRect();
+  const top = contentTop(view);
+  return { above: top - b.top, below: b.bottom - (top + view.clientHeight) };
 }
 
-// Where the top edge lies in a spacer, the top is the place its counts
-// put there, so every scroll offset names a place in the text; while the
-// thumb is dragged, the place at its share.
+// Less than half the reach drawn beyond an edge the run does not reach
+// the buffer's end at, so a scroll asks again well before it reaches
+// what is not drawn, and a run drawn for the reach asks nothing. A run
+// drawn for an ask that still falls short, as when its blocks are
+// smaller than the mean, is asked again only once the mean has changed
+// the ask, since a report that tells nothing new is not sent.
+function short(view) {
+  const d = drawnBeyond(view);
+  if (d === null) return false;
+  const need = (drawnScreens(view) * view.clientHeight) / 2;
+  return (!view.hasAttribute("data-run-at-start") && d.above < need)
+    || (!view.hasAttribute("data-run-at-end") && d.below < need);
+}
+
+// More drawn beyond an edge than Tuna keeps a run for, as a first guess
+// larger than the view needs is: every later screen would carry it.
+function excess(view) {
+  const d = drawnBeyond(view);
+  if (d === null || meanReach(tableOf(view)) === null) return false;
+  const most = number(view, "data-kept-past-ask") * drawnScreens(view) * view.clientHeight;
+  return d.above > most || d.below > most;
+}
+
+// Where the top edge lies in a stand-in, the top is the block its share
+// names; under a hand, where only stand-in lies at the kept point, the
+// block named there.
 function topPlace(view, st) {
+  if (handOwns(st)) {
+    const kept = keptPoint(view);
+    const spacer = spacerAt(view, kept);
+    if (spacer !== null) return { mark: spacerMarkAtY(spacer, kept), fraction: 0, spacer: true, into: intoAtY(spacer, kept), kept: true };
+  }
   const top = contentTop(view);
   const spacer = spacerAt(view, top);
-  if (spacer !== null && st.drag?.vertical) return { mark: spacerMark(view, spacer, st.drag.target), fraction: 0, spacer: true };
-  if (spacer !== null) return { mark: spacerMarkAtY(spacer, top), fraction: 0, spacer: true };
+  if (spacer !== null) return { mark: spacerMarkAtY(spacer, top), fraction: 0, spacer: true, into: intoAtY(spacer, top) };
   const found = topItem(view);
   return found
     ? { mark: mark(found.item), fraction: Math.min(1, Math.max(0, (top - found.box.top) / Math.max(1, found.box.height))), spacer: false }
@@ -923,10 +936,12 @@ function topPlace(view, st) {
 
 function measure(view, st, settled, reask) {
   const at = topPlace(view, st);
-  const { start, end } = rowsInView(view);
+  st.into = at.into ?? 0;
+  // The rows Tuna draws around are those the named block will show.
+  const { start, end } = at.kept ? { start: at.mark, end: at.mark } : rowsInView(view);
   const shown = rangeShown(view);
   const { columns, rows } = st.reportedCells ?? cells(view);
-  const { left, past } = columnOf(view);
+  const { left, length } = columnOf(view);
   return {
     type: "scroll",
     view: number(view, "data-view"),
@@ -936,7 +951,7 @@ function measure(view, st, settled, reask) {
     spacer: at.spacer,
     fraction: at.fraction,
     left,
-    past,
+    length,
     sides: sidesOf(view),
     start,
     end,
@@ -947,7 +962,7 @@ function measure(view, st, settled, reask) {
     columns,
     rows,
     pointVisible: pointVisible(view),
-    wanted: reask || st.ask === null ? wanted(view, st) : st.ask,
+    wanted: reask || st.ask === null ? widened(view, st, wanted(view, st)) : st.ask,
     hand: st.moving || settled,
     settled,
     edge: st.edge,
@@ -965,13 +980,18 @@ function reportIfDue(view, st, settled) {
 
 function decideReport(view, st, settled) {
   if (!view.isConnected || view.clientHeight === 0) return;
-  const short = st.ask !== null && shortOf(view, drawnCounts(view, st), st.ask);
+  const lacking = short(view);
+  const trim = excess(view);
   // A view's size is the cells of text that fit it: in WebKit a view in
   // a flex column, sized from content of hundreds of thousands of px,
   // is 1/64 px taller or shorter with each run, and its whole px flip.
-  const fit = st.currentCells ?? (st.currentCells = cells(view));
+  // A screen can resize the view before the observer's callback forgets
+  // the cells, so they are kept only for the size they were counted in.
+  const size = `${view.clientWidth} ${view.clientHeight}`;
+  if (st.currentCells === null || st.currentCells.size !== size) st.currentCells = { ...cells(view), size };
+  const fit = st.currentCells;
   const resized = st.reportedCells?.columns !== fit.columns || st.reportedCells?.rows !== fit.rows;
-  const gapNear = gapNearSides(view, fit.columns * drawnScreens(view));
+  const gapNear = gapNearSides(view);
   const lead = view.hasAttribute("data-lead");
   // The other devices keep point at the edge following it brought it to.
   const turned = lead && following(view, st) && st.edge !== st.edgeReported;
@@ -989,12 +1009,12 @@ function decideReport(view, st, settled) {
   // Tuna keeps the top line following point brings the leading view to,
   // for the pages that show the view after it.
   const followed = lead && following(view, st) && Math.abs(view.scrollTop - st.reportedTop) >= 0.5;
-  if (!(st.owed || short || gapNear || resized || turned || settled || lost || slid || followed)) return;
+  if (!(st.owed || lacking || trim || gapNear || resized || turned || settled || lost || slid || followed)) return;
   st.reportedCells = fit;
   st.reportedLeft = view.scrollLeft;
   st.reportedTop = view.scrollTop;
   // The page asks anew only with the hand, a size or a placement.
-  const reask = Boolean(st.owed) || resized || settled || st.moving;
+  const reask = Boolean(st.owed) || resized || settled || st.moving || lacking || trim;
   const report = { ...measure(view, st, settled || st.owed === "settled", reask), lost };
   const text = JSON.stringify(report);
   if (text === st.last) return;
@@ -1005,14 +1025,11 @@ function decideReport(view, st, settled) {
   send(numbered(view, st, report));
 }
 
-// A report whose top lies in a spacer names a place there; the page
-// keeps where it named it, to put the place there once it is drawn.
+// A report whose top lies in a stand-in names a block there; the page
+// keeps it, to put the block where it named it once it is drawn.
 function numbered(view, st, report) {
   st.sent = ++reports;
-  if (report.spacer) {
-    const chars = st.drag?.vertical ? st.drag.target : charsAtY(mapOf(view, st), view.scrollTop);
-    st.named = { report: st.sent, hand: st.handMoved, chars };
-  }
+  if (report.spacer && report.top?.block !== undefined) st.named = { report: st.sent, block: report.top.block, into: st.into };
   return { ...report, report: st.sent };
 }
 
@@ -1045,7 +1062,6 @@ window.addEventListener("datastar-fetch", (event) => {
 
 document.addEventListener("datastar-fetch", (event) => {
   if (event.detail.type !== "datastar-patch-elements") return;
-  screens++;
   forgetCells();
   eachView((view) => {
     const st = states.get(view);
@@ -1059,7 +1075,7 @@ const sizes = new ResizeObserver((entries) => {
   forgetCells();
   const changed = new Set();
   for (const entry of entries) {
-    const view = states.has(entry.target) ? entry.target : entry.target.parentElement;
+    const view = entry.target.closest(".view[data-placement]");
     if (!entry.target.isConnected || !states.has(view)) {
       sizes.unobserve(entry.target);
       continue;
@@ -1096,12 +1112,12 @@ document.addEventListener("scroll", (event) => {
     st.scrolling = true;
   }
   capture(view, st);
-  drawBars(view, st);
   reportIfDue(view, st, false);
 }, { capture: true, passive: true });
 
 function handScrolled(view, st) {
   if (!st.moving) st.owed ||= true;
+  pin(view);
   st.pointShown = false;
   st.hand = true;
   st.moving = true;
@@ -1109,417 +1125,93 @@ function handScrolled(view, st) {
   forgetWrite(view);
 }
 
-// Only a scroll the hand made and that came to rest moves the other
-// clients, so a fling moves them once, where it ends. A scroll made of
-// steps, as a wheel's notches are, ends at each step, and each end is a
-// place the view stood still.
+// Rest: the scroll has ended and no button or finger is down. The page
+// unpins, sizes the stand-ins from what it measured, holds the block at
+// the top edge with one write of whole pixels, and reports the place, so
+// a fling moves the other clients once, where it ends. A scroll made of
+// steps, as a wheel's notches are, ends at each step.
+let pressed = false;
+let touches = 0;
+
+function rest(view, st, now) {
+  if (st.pin === null && !st.moving) return;
+  st.scrolling = false;
+  for (const v of pinsOf(view)) {
+    const outer = states.get(v);
+    if (outer !== undefined && (v === view || !outer.moving)) unpin(v, outer);
+  }
+  afterChange(view, st, false);
+  if (!st.moving) return;
+  st.moving = false;
+  if (now) decideReport(view, st, true); else reportIfDue(view, st, true);
+}
+
+function restIdle() {
+  if (pressed || touches > 0) return;
+  restScrollers();
+  eachView((view) => {
+    const st = states.get(view);
+    if (st !== undefined && !st.scrolling) rest(view, st, false);
+  });
+}
+
 document.addEventListener("scrollend", (event) => {
   const view = event.target;
   if (!(view instanceof Element) || !view.hasAttribute("data-placement")) return;
   const st = states.get(view);
   if (st === undefined) return;
-  const owned = handOwns(st);
   st.scrolling = false;
-  // The spacer above goes back to its guess, and the offset takes what
-  // the scroll left in it, in one write.
-  if (owned) afterChange(view, st, false);
-  showBars(view, st);
-  if (!st.moving || st.drag !== null) return;
-  st.moving = false;
-  reportIfDue(view, st, true);
+  if (!pressed && touches === 0) rest(view, st, false);
 }, { capture: true, passive: true });
 
-// A key or a press may make the view element anew, as a tab switch
-// does, and the new element is placed where the last report left it, so
-// a hand's scroll not yet at rest is reported at rest first, even past
-// the report in flight, whose screen the element may not live to see.
-function restBeforeInput() {
+// The view's content covers the whole of its padding box, so the only
+// press whose target is the view element itself is one on its own scroll
+// bars, classic or overlay, or the corner between them: the browser hit
+// tests those parts as the scroller, and an overlay bar only while it
+// shows, when it would take the press.
+function barPressed(event) {
+  const target = event.target;
+  return target instanceof Element && target.matches(".view[data-placement]") ? target : null;
+}
+
+// A key or a press elsewhere brings rest first: it may make the view
+// element anew, as a tab switch does, and the new element is placed
+// where the last report left it, so a hand's scroll not yet at rest is
+// reported at rest first, even past the report in flight, whose screen
+// the element may not live to see.
+function restBeforeInput(except) {
   eachView((view) => {
     const st = states.get(view);
-    if (st === undefined || !st.moving || st.drag !== null) return;
-    st.moving = false;
-    decideReport(view, st, true);
+    if (st === undefined || (except !== null && pinsOf(except).includes(view))) return;
+    rest(view, st, true);
   });
 }
 
-document.addEventListener("keydown", restBeforeInput, { capture: true });
-document.addEventListener("pointerdown", restBeforeInput, { capture: true, passive: true });
-
-function barOf(view, axis) {
-  return view.querySelector(`:scope > .view-bars > [data-scroll-bar="${axis}"]`);
-}
-
-function setStyle(element, name, value) {
-  if (element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value);
-}
-
-function leastSize(bar, vertical) {
-  const thumb = bar.firstElementChild;
-  if (thumb === null) return 0;
-  const style = getComputedStyle(thumb);
-  return parseFloat(vertical ? style.minBlockSize : style.minInlineSize) || 0;
-}
-
-// Only the free length of the bar is the text's, so both ends of the
-// text are under the thumb at both ends of the bar.
-function thumbFor(track, least, { start, visible, whole }) {
-  const size = Math.min(track, Math.max(least, whole > 0 ? (track * visible) / whole : track));
-  const at = whole > visible ? (track - size) * Math.min(1, Math.max(0, start / (whole - visible))) : 0;
-  return { at, size };
-}
-
-function shareStart(at, free, { visible, whole }) {
-  return free > 0 ? Math.min(1, at / free) * Math.max(0, whole - visible) : 0;
-}
-
-function verticalShare(view, st) {
-  const map = mapOf(view, st);
-  const start = charsAtY(map, view.scrollTop);
-  const end = charsAtY(map, view.scrollTop + view.clientHeight);
-  return { start, visible: Math.max(0, end - start), whole: map.total };
-}
-
-// A line's stretches on the screen, each with the characters before it
-// on the line and its own: a long line's segments and gaps, or a short
-// line's text. A place inside one is the same share of its characters
-// as of its width.
-function lineSpans(line, chars) {
-  const all = pieces(line);
-  if (all.length === 0) {
-    const b = textBox(line);
-    return [{ left: b.left, right: b.right, from: 0, chars }];
-  }
-  let from = 0;
-  return all.map((piece) => {
-    const b = piece.getBoundingClientRect();
-    const n = number(piece, "data-chars") ?? 0;
-    const span = { left: b.left, right: b.right, from, chars: n };
-    from += n;
-    return span;
-  });
-}
-
-function spansChars(spans) {
-  const last = spans[spans.length - 1];
-  return last.from + last.chars;
-}
-
-function charsAtX(spans, x) {
-  for (const s of spans) {
-    if (x < s.left) return s.from;
-    if (x < s.right) return s.from + ((x - s.left) / Math.max(1, s.right - s.left)) * s.chars;
-  }
-  return spansChars(spans);
-}
-
-function xAtChars(spans, k) {
-  for (const s of spans) {
-    if (k < s.from + s.chars || s === spans[spans.length - 1]) {
-      return s.left + (s.chars > 0 ? Math.min(1, Math.max(0, (k - s.from) / s.chars)) : 0) * (s.right - s.left);
-    }
-  }
-  return 0;
-}
-
-// The line in view with the most characters, as Emacs's horizontal bar
-// spans the widest line in the window.
-function widestLine(view, st) {
-  const shown = new Set(ownLines(view).filter((line) => inViewRows(view, line)));
-  let best = null;
-  for (const part of mapOf(view, st).parts) {
-    if (shown.has(part.element) && (best === null || part.chars > best.chars)) best = part;
-  }
-  return best === null ? null : { line: best.element, spans: lineSpans(best.element, best.chars) };
-}
-
-function lineChars(view, st, line) {
-  return mapOf(view, st).parts.find((part) => part.element === line)?.chars ?? 0;
-}
-
-function horizontalShare(view, st, line) {
-  const found = line ? { line, spans: lineSpans(line, lineChars(view, st, line)) } : widestLine(view, st);
-  if (found === null) return { start: 0, visible: 1, whole: 1, line: null };
-  const start = charsAtX(found.spans, textLeft(view));
-  const end = charsAtX(found.spans, textRight(view));
-  return { start, visible: Math.max(0, end - start), whole: spansChars(found.spans), line: found.line, spans: found.spans };
-}
-
-// The thumbs show shares of the text's characters, as Emacs's vertical
-// one does, since the browser's bars measure pixels and the pixels of
-// text never drawn are guesses: the vertical one of the view's text, the
-// horizontal one of the widest line in view.
-function drawBars(view, st) {
-  const vertical = barOf(view, "vertical");
-  const horizontal = barOf(view, "horizontal");
-  if (vertical === null && horizontal === null) return;
-  const r = view.getBoundingClientRect();
-  const b = (vertical ?? horizontal).parentElement.getBoundingClientRect();
-  const x = r.left + view.clientLeft - b.left;
-  const y = r.top + view.clientTop - b.top;
-  const thumb = (bar, isVertical, track) => {
-    const d = st.drag;
-    if (d !== null && d.vertical === isVertical) return { at: d.at, size: d.size };
-    return thumbFor(track, leastSize(bar, isVertical), isVertical ? verticalShare(view, st) : horizontalShare(view, st, null));
-  };
-  if (vertical !== null) {
-    const fits = view.scrollHeight <= view.clientHeight + 0.5;
-    drawBar(vertical, x + view.clientWidth, y, view.clientHeight, fits ? null : thumb(vertical, true, view.clientHeight));
-  }
-  if (horizontal !== null) {
-    const fits = view.scrollWidth <= view.clientWidth + 0.5;
-    drawBar(horizontal, x, y + view.clientHeight, view.clientWidth, fits ? null : thumb(horizontal, false, view.clientWidth));
-  }
-  showBars(view, st);
-}
-
-function drawBar(bar, x, y, track, thumb) {
-  setStyle(bar, "--views-bar-x", px(x));
-  setStyle(bar, "--views-bar-y", px(y));
-  setStyle(bar, "--views-bar-length", px(track));
-  bar.toggleAttribute("data-fits", thumb === null);
-  if (thumb === null) return;
-  setStyle(bar, "--views-thumb-start", px(thumb.at));
-  setStyle(bar, "--views-thumb-size", px(thumb.size));
-}
-
-function showBars(view, st) {
-  const bars = view.querySelector(":scope > .view-bars");
-  if (bars === null) return;
-  const shown = st.drag !== null || st.scrolling || pointedView === view ? st.input : null;
-  if (shown === null) bars.removeAttribute("data-shown");
-  else if (bars.getAttribute("data-shown") !== shown) bars.setAttribute("data-shown", shown);
-}
-
-// A touch screen keeps :hover on the element last tapped, so the bars
-// would stay shown after a tap; a mouse's own pointer events say when it
-// is over a view.
-let pointedView = null;
-
-function pointAt(view) {
-  const st = view && states.get(view);
-  if (!st) return;
-  st.input = "mouse";
-  showBars(view, st);
-}
-
-document.addEventListener("pointermove", (event) => {
-  if (event.pointerType !== "mouse") return;
-  const view = event.target instanceof Element ? event.target.closest(".view[data-placement]") : null;
-  if (view === pointedView) return;
-  const left = pointedView;
-  pointedView = view;
-  const st = left && states.get(left);
-  if (st) showBars(left, st);
-  pointAt(view);
-}, { capture: true, passive: true });
-
-document.addEventListener("pointerout", (event) => {
-  if (event.pointerType !== "mouse" || event.relatedTarget !== null) return;
-  const left = pointedView;
-  pointedView = null;
-  const st = left && states.get(left);
-  if (st) showBars(left, st);
-}, { capture: true, passive: true });
+document.addEventListener("keydown", () => restBeforeInput(null), { capture: true });
 
 document.addEventListener("pointerdown", (event) => {
-  const view = event.target instanceof Element ? event.target.closest(".view[data-placement]") : null;
-  const st = view && states.get(view);
-  if (st) st.input = event.pointerType === "touch" ? "touch" : "mouse";
+  if (event.pointerType !== "touch") pressed = true;
+  const bar = barPressed(event);
+  restBeforeInput(bar);
+  if (bar !== null) pin(bar);
 }, { capture: true, passive: true });
 
-// Dragging a thumb is a hand scroll in text: the thumb stays under the
-// pointer, and the view goes to the place at the thumb's share, which,
-// where it is not drawn, the page names to Tuna as it names any place
-// in a spacer.
-let dragged = null;
-
-document.addEventListener("pointerdown", (event) => {
-  if (event.button !== 0 || dragged !== null || !(event.target instanceof Element)) return;
-  const thumb = event.target.closest(".view-thumb");
-  const bar = thumb?.parentElement;
-  const view = bar?.closest("[data-view]");
-  const st = view ? states.get(view) : undefined;
-  if (st === undefined) return;
-  event.preventDefault();
-  const vertical = bar.getAttribute("data-scroll-bar") === "vertical";
-  const share = vertical ? verticalShare(view, st) : horizontalShare(view, st, null);
-  const t = thumb.getBoundingClientRect();
-  const b = bar.getBoundingClientRect();
-  const size = vertical ? t.height : t.width;
-  st.drag = {
-    vertical,
-    at: vertical ? t.top - b.top : t.left - b.left,
-    grab: vertical ? event.clientY - t.top : event.clientX - t.left,
-    size,
-    free: Math.max(0, (vertical ? view.clientHeight : view.clientWidth) - size),
-    visible: share.visible,
-    whole: share.whole,
-    target: share.start,
-    line: vertical ? null : share.line?.id ?? null,
-    released: false,
-    drawn: true,
-  };
-  dragged = { view, st, bar, pointer: event.pointerId };
-  bar.setAttribute("data-held", "");
-  showBars(view, st);
-}, true);
-
-document.addEventListener("pointermove", (event) => {
-  if (dragged === null || event.pointerId !== dragged.pointer) return;
-  const { view, st, bar } = dragged;
-  const d = st.drag;
-  const b = bar.getBoundingClientRect();
-  d.at = Math.min(d.free, Math.max(0, (d.vertical ? event.clientY - b.top : event.clientX - b.left) - d.grab));
-  d.target = shareStart(d.at, d.free, d);
-  handScrolled(view, st);
-  dragTo(view, st);
-  capture(view, st);
-  drawBars(view, st);
-  reportIfDue(view, st, false);
-}, { capture: true, passive: true });
-
-function released(event) {
-  if (dragged === null || event.pointerId !== dragged.pointer) return;
-  const { view, st } = dragged;
-  dragged = null;
-  st.drag.released = true;
-  if (st.drag.drawn) dragEnded(view, st);
+for (const type of ["pointerup", "pointercancel"]) {
+  window.addEventListener(type, (event) => {
+    if (event.pointerType === "touch") return;
+    pressed = false;
+    restIdle();
+  }, { capture: true, passive: true });
 }
 
-document.addEventListener("pointerup", released, true);
-document.addEventListener("pointercancel", released, true);
-
-// The thumb's size follows the characters in view at the place it
-// names, so two places can each give the other's thumb; the search for
-// the place stops after a few rounds.
-const dragRounds = 4;
-
-// Where the place is not drawn yet, the view waits in the spacer for
-// the screen that draws it. Where it is drawn, the characters in view
-// there decide the thumb's size and free length, so the place is found
-// again from them until the thumb drawn from it is where the hand left
-// it.
-function dragTo(view, st) {
-  const d = st.drag;
-  if (!d.vertical) {
-    dragSideways(view, st);
-    return;
-  }
-  const map = mapOf(view, st);
-  const bar = barOf(view, "vertical");
-  for (let i = 0; i < dragRounds; i++) {
-    const { top, part } = yAtChars(map, d.target);
-    d.drawn = part !== null && !part.spacer;
-    if (Math.abs(view.scrollTop - top) > 0.5) setScroll(view, top);
-    if (!d.drawn || bar === null) return;
-    const share = verticalShare(view, st);
-    const { size } = thumbFor(view.clientHeight, leastSize(bar, true), share);
-    const target = shareStart(d.at, view.clientHeight - size, share);
-    if (Math.abs(target - d.target) < 0.5) return;
-    d.target = target;
-  }
+for (const type of ["touchstart", "touchend", "touchcancel"]) {
+  window.addEventListener(type, (event) => {
+    touches = event.touches.length;
+    restIdle();
+  }, { capture: true, passive: true });
 }
 
-// Sideways the place is the character at the thumb's share of the line
-// the drag began on, which a gap stands for where it is not drawn.
-function dragSideways(view, st) {
-  const d = st.drag;
-  const line = d.line === null ? null : document.getElementById(d.line);
-  if (line === null || !own(view, line)) return;
-  for (let i = 0; i < dragRounds; i++) {
-    const share = horizontalShare(view, st, line);
-    const shift = xAtChars(share.spans, d.target) - textLeft(view);
-    if (Math.abs(shift) > 0.5) setScroll(view, view.scrollTop, view.scrollLeft + shift);
-    const bar = barOf(view, "horizontal");
-    if (bar === null) return;
-    const { size } = thumbFor(view.clientWidth, leastSize(bar, false), share);
-    const target = shareStart(d.at, view.clientWidth - size, share);
-    if (Math.abs(target - d.target) < 0.5) return;
-    d.target = target;
-  }
-}
-
-function dragEnded(view, st) {
-  barOf(view, st.drag.vertical ? "vertical" : "horizontal")?.removeAttribute("data-held");
-  st.drag = null;
-  st.moving = false;
-  drawBars(view, st);
-  reportIfDue(view, st, true);
-}
-
-// A press on a bar off its thumb names the place at its share of the
-// bar, as Emacs's scroll bar event carries its portion of the whole.
-function barPlace(view, bar, x, y) {
-  const st = states.get(view);
-  const b = bar.getBoundingClientRect();
-  if (bar.getAttribute("data-scroll-bar") === "horizontal") {
-    const share = Math.min(1, Math.max(0, (x - b.left) / Math.max(1, b.width)));
-    const found = st ? horizontalShare(view, st, null) : null;
-    return found === null || found.line === null ? null : sidePlace(found.line, share * found.whole, found.spans);
-  }
-  const map = st ? mapOf(view, st) : textMap(view);
-  const k = Math.min(1, Math.max(0, (y - b.top) / Math.max(1, b.height))) * map.total;
-  const { part } = yAtChars(map, k);
-  if (part === null) return null;
-  if (part.spacer) return markInto(part.element, k - part.before);
-  return { ...mark(part.element), chars: Math.max(0, Math.floor(k - part.before)) };
-}
-
-// The place K characters into LINE: a long line names it in its
-// segments and gaps, a short one by its share of the line, since the
-// place may lie outside the view, where the browser names no caret.
-function sidePlace(line, k, spans) {
-  if (pieces(line).length > 0) {
-    const b = line.getBoundingClientRect();
-    return markAtX(line, xAtChars(spans, k), b.top + b.height / 2);
-  }
-  return { ...mark(line), chars: Math.max(0, Math.min(Math.round(k), spansChars(spans) - 1)) };
-}
-
-// Where a press on a scroll bar lies against the thumb as drawn, named
-// as Emacs's scroll bar events name the parts: a command pages toward
-// what the user saw.
-function barPart(bar, x, y) {
-  const t = bar.firstElementChild.getBoundingClientRect();
-  if (bar.getAttribute("data-scroll-bar") === "vertical") {
-    return y < t.top ? "above-handle" : y >= t.bottom ? "below-handle" : null;
-  }
-  return x < t.left ? "before-handle" : x >= t.right ? "after-handle" : null;
-}
-
-function partField(bar, x, y) {
-  const part = bar === null ? null : barPart(bar, x, y);
-  return part === null ? {} : { part };
-}
-
-// A press held on a scroll bar off its thumb presses again, as GTK's
-// trough repeats its step: after 500 ms, then every 250 ms, until the
-// thumb as drawn covers the pointer. Each waits for a screen since the
-// last, so presses do not queue behind a slow answer and page past the
-// thumb. A view element made anew is still the view the press is on.
-function repeatPress(p, place, fields) {
-  let seen = screens;
-  const again = (ms) => {
-    p.repeat = setTimeout(() => {
-      if (press !== p) return;
-      if (!p.bar.isConnected) {
-        const view = document.getElementById(p.view.id);
-        const bar = view && barOf(view, p.bar.getAttribute("data-scroll-bar"));
-        if (!bar) return;
-        p.view = view;
-        p.bar = bar;
-      }
-      const part = partField(p.bar, p.x, p.y);
-      if (part.part === undefined) return;
-      if (screens !== seen) {
-        seen = screens;
-        sendMouse(p.view, "down", place, { ...fields, ...part });
-      }
-      again(250);
-    }, ms);
-  };
-  again(500);
-}
+window.addEventListener("resize", () => restBeforeInput(null), { passive: true });
 
 // C-v's step: the view's height less the context lines, as Emacs
 // scrolls by the window's height less next-screen-context-lines. A page
@@ -1624,13 +1316,7 @@ define("views-shown", ({ view: id }) => {
   return start === null || end === null ? null : { version: number(view, "data-version"), start, end, sides: sidesOf(view) };
 });
 
-// A strip comes to rest when no scroll has come for restMs, not at
-// scrollend: its rest moves the focus in the other clients, and a
-// scroll made of steps, as a wheel's notches are, ends at each step.
-const restMs = 200;
-
 const scrollers = new WeakMap();
-const scrollerResting = new WeakMap();
 
 // What a browser rounds an edge to.
 const itemTolerance = 1;
@@ -1719,7 +1405,7 @@ function placeScroller(scroller, placement) {
   setScrollPosition(scroller, at);
   scrollers.set(scroller, {
     placed: placement, at: scrollPosition(scroller), gesture: false,
-    sent: null, owed: true, reported: null,
+    sent: null, owed: true, reported: null, scrolling: false,
   });
   checkScroller(scroller, false);
 }
@@ -1805,23 +1491,43 @@ function scrollersArrived() {
 
 // Only a scroll the hand began moves the focus or, at rest, the view in
 // the other clients: a placement, or a browser holding its scroll anchor
-// or a snap position as the page changes, scrolls too. A hand's scroll
-// starts within handMs of its wheel, touch or press.
-const handMs = 500;
-let handAt = -Infinity;
-
+// or a snap position as the page changes, scrolls too. The hand's wheel,
+// touch or press lands inside the scroller it scrolls.
 for (const type of ["wheel", "touchstart", "pointerdown"]) {
-  document.addEventListener(type, () => { handAt = performance.now(); }, { capture: true, passive: true });
+  document.addEventListener(type, (event) => {
+    for (let e = event.target instanceof Element ? event.target.closest("[data-scroller]") : null; e !== null;
+         e = e.parentElement?.closest("[data-scroller]") ?? null) {
+      const state = scrollers.get(e);
+      if (state !== undefined) state.gesture = true;
+    }
+  }, { capture: true, passive: true });
 }
 
 document.addEventListener("scroll", (event) => {
   const scroller = event.target;
   if (!(scroller instanceof Element) || !scroller.hasAttribute("data-scroller")) return;
   const state = scrollers.get(scroller);
-  if (state !== undefined && performance.now() - handAt < handMs) state.gesture = true;
+  if (state !== undefined) state.scrolling = true;
   checkScroller(scroller, false);
-  clearTimeout(scrollerResting.get(scroller));
-  scrollerResting.set(scroller, setTimeout(() => checkScroller(scroller, true), restMs));
+}, { capture: true, passive: true });
+
+// A strip rests as a view does: its scroll has ended and no button or
+// finger is down.
+function restScrollers() {
+  if (pressed || touches > 0) return;
+  for (const scroller of document.querySelectorAll("[data-scroller][data-placement]")) {
+    const state = scrollers.get(scroller);
+    if (state !== undefined && !state.scrolling && state.gesture) checkScroller(scroller, true);
+  }
+}
+
+document.addEventListener("scrollend", (event) => {
+  const scroller = event.target;
+  if (!(scroller instanceof Element) || !scroller.hasAttribute("data-scroller")) return;
+  const state = scrollers.get(scroller);
+  if (state === undefined) return;
+  state.scrolling = false;
+  if (!pressed && touches === 0) checkScroller(scroller, true);
 }, { capture: true, passive: true });
 
 let scheduled = false;
@@ -1882,8 +1588,6 @@ function takenWithin(target, view, attribute, event) {
 // An event in a grid names the node it stands for, never a character,
 // so it is never stale while the node lives.
 function placeFor(view, grid, target, x, y) {
-  const bar = target instanceof Element ? target.closest("[data-scroll-bar]") : null;
-  if (bar !== null && own(view, bar)) return barPlace(view, bar, x, y);
   if (grid !== null) {
     const marked = markedAncestor(grid, view, true);
     return marked === null ? null : placeIn(marked);
@@ -1988,13 +1692,11 @@ function namedField(named) {
 function release(event) {
   const p = press;
   press = null;
-  clearTimeout(p.repeat);
   const inView = event.target instanceof Element && own(p.view, event.target);
   const place = inView ? placeFor(p.view, p.grid, event.target, event.clientX, event.clientY) : null;
   sendMouse(p.view, p.dragging ? "drag" : "click", place ?? {},
     { button: p.button, clicks: p.clicks, modifiers: modifierNames(event), ...keymapsField(p.keymaps),
-      ...(inView ? pointer(p.reference, event) : {}), ...partField(p.bar, event.clientX, event.clientY),
-      ...namedField(partAgain(p, event)) });
+      ...(inView ? pointer(p.reference, event) : {}), ...namedField(partAgain(p, event)) });
 }
 
 // Tuna numbers the buttons as Emacs does on X: the left, middle and
@@ -2014,7 +1716,7 @@ function cancel(event) {
 }
 
 // Taking a press keeps the browser from selecting text and the keyboard
-// focus where it is. A press on a thumb is the page's own drag.
+// focus where it is. A press on a view's bar is the browser's.
 document.addEventListener("mousedown", (event) => {
   if (press !== null) {
     event.preventDefault();
@@ -2024,24 +1726,21 @@ document.addEventListener("mousedown", (event) => {
   const button = buttonNumbers[event.button];
   if (button === undefined || !(event.target instanceof Element)) return;
   const view = event.target.closest("[data-view]");
-  if (view === null) return;
+  if (view === null || barPressed(event) !== null) return;
   event.preventDefault();
   taken = true;
-  if (event.target.closest(".view-thumb") !== null) return;
   const grid = takenWithin(event.target, view, "data-grid", event);
   const keymaps = keymapsOf(event.target, view);
   const reference = referenceOf(event.target, view, grid);
-  const bar = event.target.closest(".view-scroll-bar");
-  const part = bar === null ? askedPart(event.target, reference, event) : null;
+  const part = askedPart(event.target, reference, event);
   const asked = part === null ? null : event.target;
-  const named = bar !== null ? null : part ?? namedPart(event.target, view);
+  const named = part ?? namedPart(event.target, view);
   press = { view, x: event.clientX, y: event.clientY, clicks: event.detail, button, mask: buttonMasks[event.button],
-            keymaps, grid, reference, dragging: false, pending: null, repeat: null, bar, named, asked };
+            keymaps, grid, reference, dragging: false, pending: null, named, asked };
   const fields = { button, clicks: event.detail, modifiers: modifierNames(event), ...keymapsField(keymaps),
-                   ...pointer(reference, event), ...partField(bar, event.clientX, event.clientY), ...namedField(named) };
+                   ...pointer(reference, event), ...namedField(named) };
   const place = placeFor(view, grid, event.target, event.clientX, event.clientY) ?? {};
   sendMouse(view, "down", place, fields);
-  if (bar !== null) repeatPress(press, place, fields);
 }, true);
 
 // A release outside the window sends no mouseup, so a move with the

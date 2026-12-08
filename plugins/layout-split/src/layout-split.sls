@@ -260,7 +260,8 @@
               (if (null? cs)
                   '()
                   (let ([c (car cs)])
-                    (cons (haml (:div.split-child ([style "--layout-split-flex:" (flex-text node c least (%shows-a-view? c))])
+                    (cons (haml (:div.split-child ([class (and (column? node) (eq? (document:node-attribute c 'size #f) 'content) "split-content-block-size")]
+                                                   [style "--layout-split-flex:" (flex-text node c least (%shows-a-view? c))])
                                   (draw-child c)
                                   (when (pair? (cdr cs))
                                     (%draw-divider node (cadr cs) (if (%movable? node (cons c before) (cdr cs)) movable fixed)))))

@@ -1,6 +1,12 @@
 (import (tuna) (test) (test-user) (test-runner) (pi) (chat) (pi-chat) (test-pi) (pi-chat-test))
 
-(test "a session's whole history comes in at once, its Markdown made on chat's thread, every message drawn"
+(define (reply-numbers)
+  (fold-right (lambda (reply acc)
+                (let ([strong (test-user:elements reply "markdown-strong")])
+                  (if (pair? strong) (cons (string->number (test-user:element-text (car strong))) acc) acc)))
+              '() (pi-chat-test:elements "chat-reply")))
+
+(test "a session's whole history comes in at once, its Markdown made on chat's thread, the messages drawn in order to the last"
   (test-pi:save-session! "long-session"
     (apply append
       (map (lambda (n)
@@ -11,9 +17,8 @@
   (let ([chat (pi:start (getenv "HOME") "long-session")])
     (test-runner:wait-until (lambda () (= 100 (length (pi:chat-transcript chat)))))
     (chat:show! chat)
-    (test-runner:wait-until
-      (lambda ()
-        (let ([replies (pi-chat-test:elements "chat-reply")])
-          (and (= 50 (length replies))
-               (equal? '("49") (map test-user:element-text (test-user:elements (car (last-pair replies)) "markdown-strong")))))))
-    (check-equal? 50 (length (pi-chat-test:elements "chat-user-message")))))
+    ;; How many messages a first screen draws is views' to decide; those it
+    ;; draws are the history's last, in order.
+    (test-runner:wait-until (lambda () (let ([ns (reply-numbers)]) (and (pair? ns) (= 49 (car (last-pair ns)))))))
+    (let ([ns (reply-numbers)])
+      (check-equal? (map (lambda (i) (+ i (- 50 (length ns)))) (iota (length ns))) ns))))

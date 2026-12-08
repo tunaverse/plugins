@@ -131,3 +131,38 @@
                1))
     (tables:set! web:input-handlers "scroll" scroll-report)
     (wheel! -2000)))
+
+(define (wide-box node view) (haml (:div ([style "inline-size: 3000px"]) (views:draw-children view node))))
+
+(buffers:define-kind wide (whole) (draw wide-box))
+
+(define (scroll-left p id)
+  (let ([answer (test-browser:call
+                  (lambda ()
+                    (cdp-call (page-session p) "Runtime.evaluate"
+                      (list (cons "expression" (format "document.getElementById('view-~a').scrollLeft" id)) (cons "returnByValue" #t)))))])
+    (cdr (assoc "value" (cdr (assoc "result" answer))))))
+
+(test "where no line is cut at the left edge, the sideways place is the length scrolled, which a page opened after shows"
+  (let ([w (buffers:make (buffers:free-name "wide") (views-test/md:doc '() (views-test/md:para '() "short\n") (wide '() "a table\n")))]
+        [settled? #f])
+    (buffers:with-buffer w (options:set-local! views:wrap-lines #f))
+    (layout:switch-to-buffer w)
+    (test-browser:wait-for-applied page)
+    (tables:set! web:input-handlers "scroll"
+      (lambda (c item)
+        (when (eq? #t (cdr (assoc "settled" item))) (set! settled? #t))
+        (scroll-report c item)))
+    (let ([view (box (format "#view-~a" (views:id v)))])
+      (test-browser:call
+        (lambda ()
+          (page-wheel! page (make-point (+ (rectangle-x view) (/ (rectangle-width view) 2)) (+ (rectangle-y view) 20)) 777 0))))
+    (test-runner:wait-until (lambda () settled?))
+    (tables:set! web:input-handlers "scroll" scroll-report)
+    (test-browser:wait-for-applied page)
+    (let ([left (scroll-left page (views:id v))] [second (test-browser:open (page-options [width 1000] [height 600]))])
+      (check (> left 100))
+      (check-equal? 0 (column))
+      (test-runner:wait-until (lambda () (< (abs (- left (scroll-left second (views:id v)))) 0.5))))
+    (layout:switch-to-buffer b)
+    (test-browser:wait-for-applied page)))

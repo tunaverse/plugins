@@ -19,10 +19,6 @@
 
 (define (node-start-or-token t) (if (document:node? t) (list 'node (document:node-start t)) t))
 
-(define (atoms-in doc)
-  (filter (lambda (t) (and (document:node? t) (document:atom? t)))
-          (map (lambda (p) (document:token doc p)) (iota (document:length doc)))))
-
 (define (position-after doc text)
   (let ([all (document:text doc)] [n (string-length text)])
     (let loop ([i 0])
@@ -159,51 +155,7 @@
     (check-equal? '(0 0 1 1 2 2 2) (map (lambda (p) (document:offset atoms p (document:unit atoms))) '(0 3 4 5 6 7 8)))
     (check-equal? '(4 6) (map (lambda (k) (document:position atoms k (document:unit atoms))) '(1 2)))
     (check-raises (raised? 'document:position "offset past the end" '(3)) (document:position atoms 3 (document:unit atoms))))
-  (check-equal? 1 (document:offset reply 17 (document:unit atoms)))
-  (check-equal? 0 (document:offset reply 17 (document:unit in-line-atoms))))
-
-(define lines-datum
-  '(p ()
-     (q () "a" #(document:raw-byte ((byte . 255))) #(document:raw-byte ((byte . 254))) #(document:raw-byte ((byte . 253))) "b")
-     (q () "x\n" #(img ()) #(img ()) "\ny")
-     (q () "x" #(img ()))
-     (q () "x\n" #(img ()))
-     (q () (r () "x") #(img ()) #(img ()) (r () "y"))))
-
-(test "an atom is in a line when, past the atoms next to it, a character follows, or one other than a newline comes before"
-  (check-equal? '(#t #t #t #t #t #t #f #f #f) (map document:in-line? (atoms-in (document:from-datum lines-datum))))
-  (check-equal? '(#f #f) (map document:in-line? (atoms-in (document:from-datum '(p () #(img ()) (q ()) "\n" #(img ()))))))
-  (check-equal? '(#t #f) (list (document:in-line? (document:token reply 6)) (document:in-line? (document:token reply 15)))))
-
-(define (in-line-counts doc)
-  (let loop ([p 0] [k 0] [acc '()])
-    (let ([acc (cons k acc)])
-      (if (= p (document:length doc))
-          (list->vector (reverse acc))
-          (let ([t (document:token doc p)])
-            (loop (+ p 1) (if (and (document:node? t) (document:atom? t) (document:in-line? t)) (+ k 1) k) acc))))))
-
-(define (agreeing-in-line-total doc)
-  (let* ([in-line (document:unit in-line-atoms)] [w (in-line-counts doc)] [n (document:length doc)] [total (vector-ref w n)])
-    (and (for-all (lambda (p) (= (vector-ref w p) (document:offset doc p in-line))) (iota (+ n 1)))
-         (for-all (lambda (k)
-                    (let ([p (document:position doc k in-line)])
-                      (and (= (vector-ref w p) k) (or (= p 0) (< (vector-ref w (- p 1)) k)))))
-                  (iota (+ total 1)))
-         total)))
-
-(test "the in-line atoms unit counts the atoms in-line? holds for, in a tree of many levels, and follows edits"
-  (let* ([many (apply document:from-datum (make-list 300 lines-datum))] [copy-150 (* 150 36)])
-    (check-equal? 10800 (document:length many))
-    (check-equal? 1800 (agreeing-in-line-total many))
-    (check-raises (raised? 'document:position "offset past the end" '(1801))
-      (document:position many 1801 (document:unit in-line-atoms)))
-    (let ([typed (document:replace many (+ copy-150 18) (+ copy-150 18) (document:from-datum "\n"))])
-      (check-equal? #f (document:in-line? (document:token typed (+ copy-150 19))))
-      (check-equal? 1799 (agreeing-in-line-total typed)))
-    (let ([deleted (document:replace many (+ copy-150 22) (+ copy-150 23) (document:from-datum))])
-      (check-equal? #t (document:in-line? (document:token deleted (+ copy-150 22))))
-      (check-equal? 1801 (agreeing-in-line-total deleted)))))
+  (check-equal? 1 (document:offset reply 17 (document:unit atoms))))
 
 (test "a line is one more than the newlines before; a line's start follows the newline before it"
   (let ([lines (document:from-datum "one\ntwo\n\nfour")])

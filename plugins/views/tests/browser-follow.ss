@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp page) (views) (layout) (buffers) (document) (editing) (echo-area)
-        (status-line) (minibuffer))
+        (status-line) (minibuffer) (options))
 
 (define options (page-options [width 1200] [height 900] [color-scheme (color-scheme light)]))
 
@@ -37,3 +37,20 @@
   (let ([row (point-row first-page)] [second-page (test-browser:open options)])
     (check (> row 20))
     (check-equal? row (point-row second-page))))
+
+(test "where cursors are not drawn, following point brings the block holding it into view"
+  (let ([quiet (buffers:make (buffers:free-name "quiet") (apply string-append (map (lambda (i) (format "row ~a\n" (+ i 1))) (iota 300))))])
+    (buffers:with-buffer quiet (options:set-local! views:cursor-visible #f))
+    (layout:switch-to-buffer quiet)
+    (test-browser:wait-for-applied first-page)
+    (test-browser:press! first-page "M->")
+    (let ([id (views:id (layout:selected-view))])
+      (define (point-block-shown?)
+        (let* ([view (car (page-query first-page (format "#view-~a" id)))]
+               [block (element-attribute view "data-point-block")]
+               [rows (and block (page-query first-page (format "#view-~a .line[data-block=\"~a\"]" id block)))])
+          (and (pair? rows)
+               (let ([r (element-box (car rows))] [w (element-box view)])
+                 (and (>= (rectangle-y r) (rectangle-y w))
+                      (<= (+ (rectangle-y r) (rectangle-height r)) (+ (rectangle-y w) (rectangle-height w))))))))
+      (test-runner:wait-until (lambda () (test-browser:call point-block-shown?))))))

@@ -1,16 +1,6 @@
 #!tuna
 (import (completion) (minibuffer) (ui) (buffers) (document) (views) (commands) (modes) (web) (haml) (hooks) (options) (tables))
 
-;; Point rests before an atom that draws nothing while nothing is
-;; selected, since a list's selected row is the row at point: the start
-;; of an atom is a stop of its own, where the inside of an empty node is
-;; one place with the first row's.
-(define (%draw-nothing node view) '())
-
-(buffers:define-kind %none (content atom) (draw %draw-nothing))
-
-(define %none-kind (buffers:kind-name (buffers:constructor-kind %none)))
-
 (define %list-kind (buffers:kind-name (buffers:constructor-kind ui:list)))
 
 (tables:define-table mode-keymap
@@ -28,8 +18,11 @@
   (options:set-local! views:cursor-visible #f)
   (options:set-local! views:hand-scroll-moves-point #f))
 
-;; The widths are of the rows drawn in the session, and only grow, so a
-;; screen's columns line up and nothing jitters as the rows scroll.
+;; The widths are of the candidates and of each annotation column over
+;; the rows drawn in the session, as Marginalia aligns the candidates
+;; Vertico shows, and only grow, so a screen's annotations start at one
+;; edge and nothing jitters as the rows scroll. They align text inside a
+;; row, which the row's CSS cuts; no list's size depends on them.
 (define-record-type %rows
   (sealed #t)
   (fields session buffer most (mutable matches) (mutable count) (mutable widths) (mutable text-width)))
@@ -68,7 +61,7 @@
        (assertion-violation 'completion/rows:make "not a procedure" root))
      (unless (and (symbol? display-mode) (modes:derived? display-mode mode))
        (assertion-violation 'completion/rows:make "not a mode derived from completion/rows:mode" display-mode))
-     (let ([b (buffers:make (%next-name) (root (list (%none '()) (%frame '() (ui:list '())))))])
+     (let ([b (buffers:make (%next-name) (root (list (%frame '() (ui:list '())))))])
        (modes:set-major-mode display-mode b)
        (let ([r (make-%rows session b most #f 0 '() 0)])
          (set! %all (cons r %all))
@@ -87,13 +80,6 @@
         (if (and (document:node? t) (eq? (document:node-kind t) %list-kind))
             t
             (loop (fx+ p 1)))))))
-
-(define (%empty-position b)
-  (let ([doc (buffers:document b)] [found #f])
-    (document:for-each-child (document:token doc 0) 1 (fx- (document:length doc) 1)
-      (lambda (c at) (when (and (document:node? c) (not found) (eq? (document:node-kind c) %none-kind))
-                       (set! found (document:node-start c)))))
-    found))
 
 (define (%match-attributes face)
   (cons (cons "class" "completion-match") (if face (list (cons "data-face" (symbol->string face))) '())))
@@ -125,11 +111,11 @@
                     (cons (fxmax (string-length (%column-text (car cs))) (if (pair? ws) (car ws) 0)) acc))]))))
 
 (define (%widths-style r)
-  (let loop ([ws (%rows-widths r)] [k 1] [total (%rows-text-width r)] [acc '()])
+  (let loop ([ws (%rows-widths r)] [k 1]
+             [acc (list (string-append "--completion-text-size:" (number->string (%rows-text-width r)) "ch;"))])
     (if (null? ws)
-        (apply string-append
-          (reverse (cons (string-append "--completion-rows-width:" (number->string total) "ch") acc)))
-        (loop (cdr ws) (fx+ k 1) (fx+ total 1 (car ws))
+        (apply string-append (reverse acc))
+        (loop (cdr ws) (fx+ k 1)
               (cons (string-append "--completion-column-" (number->string k) "-size:" (number->string (car ws)) "ch;")
                     acc)))))
 
@@ -139,7 +125,7 @@
          [spans (append (completion:row-faces s m)
                         (map (lambda (sp) (list (car sp) (cadr sp) (list (cons 'completion-match (caddr sp)))))
                              (completion:spans s m)))])
-    (%grow-widths! r (if prefix (string-append (%column-text prefix) " " text) text) columns)
+    (%grow-widths! r text columns)
     (haml
       (:div.completion-row
         (when prefix (%draw-prefix prefix))
@@ -154,17 +140,16 @@
     (completion:select! s m)
     (views:call-with-view (completion:session-view s) completion:exit)))
 
-;; A list's selected row is the row at a view's point, and each view has
-;; its own, so every view a display places of the rows follows.
+;; Each view of the rows selects its own row, so every view a display
+;; places of them follows; with no match selected, none selects a row, as
+;; Vertico's prompt is selected.
 (define (follow-selection! r)
   (%check 'completion/rows:follow-selection! r)
   (let* ([s (%rows-session r)] [b (%rows-buffer r)] [m (completion:selected s)]
          [k (and m (completion:matches-index (completion:session-matches s) m))])
     (for-each
       (lambda (v)
-        (if k
-            (ui:select-row! (%list-node b) v k)
-            (views:set-point! v (%empty-position b))))
+        (ui:select-row! (%list-node b) v k))
       (views:showing b))))
 
 ;; A stream's round, which runs no command, leaves a view scrolled by hand
@@ -190,10 +175,19 @@
       (follow-selection! r))
     afresh?))
 
+;; Each row is one line, as is each group's title above its first row.
+;; Rows that cannot all show in most lines take them all, since the line
+;; a title needs may be the one left over.
 (define (lines r)
   (%check 'completion/rows:lines r)
-  (let ([b (%rows-buffer r)])
-    (ui:list-lines b (%list-node b) ((%rows-most r)))))
+  (let ([s (%rows-session r)] [matches (%rows-matches r)] [n (%rows-count r)] [most ((%rows-most r))])
+    (let loop ([i 0] [lines 0] [before #f])
+      (cond
+        [(fx> lines most) most]
+        [(fx= i n) lines]
+        [else
+         (let ([title (completion:title s (completion:matches-ref matches i))])
+           (loop (fx+ i 1) (fx+ lines 1 (if (and title (not (and before (string=? before title)))) 1 0)) title))]))))
 
 (define (drop! r)
   (%check 'completion/rows:drop! r)

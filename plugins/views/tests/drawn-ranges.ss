@@ -55,6 +55,16 @@
 (define (observed-positions v)
   (let ([t (told)]) (list (views:drawn-ranges v) t)))
 
+;; The lines a client's screen draws of V, as ranges names them: how far
+;; a first screen or an ask reaches is the drawing's to decide, and these
+;; tests are about the ranges following it.
+(define (drawn-element page v)
+  (views-test/page:view-in (views-test/page:shown (views:draw v (client page))) v))
+
+(define (screen-range page v)
+  (let ([lines (map car (views-test/page:line-marks (drawn-element page v)))])
+    (list (car lines) (min (car (last-pair lines)) (line-of v (- (document:length (buffers:document (views:buffer v))) 2))))))
+
 (define b (make-buffer "long" (views-test/text:lines 300)))
 (define long-name (buffers:name b))
 (define v (views:make b))
@@ -64,15 +74,16 @@
   (check-equal? '(() ()) (observed-positions v))
   (check-equal? #f (views:drawn? b)))
 
-(test "a client's first screen draws 100 lines beyond each edge, and the hook runs once, with the view and its buffer current"
+(test "a client's first screen draws a first guess of blocks below a place at the top edge, and the hook runs once, with the view and its buffer current"
   (show! desktop v)
-  (check-equal? `(((1 101)) ((v ,long-name #t))) (observed v))
+  (check-equal? `(((1 ,(+ 1 (views-test/page:first-guess)))) ((v ,long-name #t))) (observed v))
   (check-equal? #t (views:drawn? b))
   (check-raises assertion-violation? (views:drawn? 'long)))
 
-(test "the page's first report sets the range to what it asks, and each report of a moved page moves it"
+(test "the page's first report sets the range to what it draws for the ask, and each report of a moved page moves it"
   (report! desktop v 1 0 #f)
-  (check-equal? `(((1 59)) ((v ,long-name #t))) (observed v))
+  (let ([seen (observed v)])
+    (check-equal? (list (screen-range desktop v)) (car seen)))
   (report! desktop v 150 0 #f)
   (check-equal? `(((109 191)) ((v ,long-name #t))) (observed v))
   (report! desktop v 150 0 #f)
@@ -159,7 +170,7 @@
   (check-equal? `(((211 308)) ((v ,long-name #t))) (observed v)))
 
 (define taller
-  '(("aboveLines" . 81) ("aboveChars" . 6480) ("belowLines" . 81) ("belowChars" . 6480) ("side" . 160)))
+  '(("above" . 81) ("below" . 81) ("side" . 160)))
 
 (test "a taller page asks for more, which moves the range, and new columns that leave the ask as it was keep it"
   (report! desktop v 250 0 #f (cons "rows" 40) (cons "wanted" taller))
@@ -169,7 +180,10 @@
 
 (test "each client has a range of its own, and ranges of one view that change in one batch run the hook once"
   (show! phone v)
-  (check-equal? `(((150 350) (171 348)) ((v ,long-name #t))) (observed v))
+  (let ([seen (observed v)])
+    (check-equal? `(,(list-sort (lambda (a b) (< (car a) (car b))) (list (screen-range desktop v) (screen-range phone v)))
+                    ((v ,long-name #t)))
+                  seen))
   (report! phone v 250 0 #f)
   (check-equal? `(((171 348) (231 278)) ((v ,long-name #t))) (observed v))
   (views-test/page:post-report! desktop v 240 0 #f)
@@ -182,12 +196,24 @@
   (check-equal? `(((201 298)) ((v ,long-name #t))) (observed v))
   (let ([laptop (views-test/page:open 400)])
     (show! laptop v)
-    (check-equal? `(((150 350) (201 298)) ((v ,long-name #t))) (observed v))
+    (let ([seen (observed v)])
+      (check-equal? `(,(list-sort (lambda (a b) (< (car a) (car b))) (list (screen-range desktop v) (screen-range laptop v)))
+                      ((v ,long-name #t)))
+                    seen))
+    ;; Each page reports a place far from what either drew, so each is
+    ;; drawn anew for the same ask.
+    (views-test/page:post-report! desktop v 100 0 #f)
+    (report! laptop v 100 0 #f)
+    (let* ([seen (observed v)] [r (screen-range desktop v)])
+      (check-equal? `((,r ,r) ((v ,long-name #t))) seen)
+      (check-equal? r (screen-range laptop v)))
+    (views-test/page:post-report! desktop v 240 0 #f)
     (report! laptop v 240 0 #f)
-    (check-equal? `(((201 298) (201 298)) ((v ,long-name #t))) (observed v))
+    (told)
     (show! laptop)
     (web:close-client! (client laptop))
-    (check-equal? `(((201 298)) ((v ,long-name #t))) (observed v))))
+    (let ([seen (observed v)])
+      (check-equal? `((,(screen-range desktop v)) ((v ,long-name #t))) seen))))
 
 (define o (make-buffer "other" (views-test/text:lines 50)))
 (define w (views:make o))
@@ -196,35 +222,44 @@
 (test "a draw for no client adds no range"
   (views:draw w #f)
   (let ([t (told)])
-    (check-equal? '(() ((201 298)) ()) (list (views:drawn-ranges w) (ranges v) t))))
+    (check-equal? `(() (,(screen-range desktop v)) ()) (list (views:drawn-ranges w) (ranges v) t))))
 
 (test "a screen that leaves a view out holds no range of it from then on, and the hook runs for it a batch later"
   (let* ([seen #f] [look (lambda (view buffer) (when (eq? view w) (set! seen (views:drawn-ranges v))))])
     (hooks:add! views:drawn-ranges-changed look)
     (show! desktop w)
     (let ([t (told)])
-      (check-equal? `(((1 50)) () () ((w ,(buffers:name o) #t) (v ,long-name #t))) (list (ranges w) (ranges v) seen t))
+      (let ([now (list (ranges w) (ranges v) seen t)])
+        (check-equal? `((,(screen-range desktop w)) () () ((w ,(buffers:name o) #t) (v ,long-name #t))) now))
       (check-equal? '(#f #t) (list (views:drawn? b) (views:drawn? o))))
     (hooks:remove! views:drawn-ranges-changed look)
     (show! desktop v w)
     (let ([t (told)])
-      (check-equal? `(((1 50)) ((201 298)) ((v ,long-name #t))) (list (ranges w) (ranges v) t)))))
+      (let ([now (list (ranges w) (ranges v) t)])
+        (check-equal? `((,(screen-range desktop w)) (,(screen-range desktop v)) ((v ,long-name #t))) now)))))
 
 (test "a view that shows another buffer runs the hook for the buffer it left, then for the one it shows, each current"
   (let ([t (make-buffer "third" (views-test/text:lines 100))])
+    (define (shown-now) (list (screen-range desktop v)))
     (views:set-buffer! v t)
-    (check-equal? `(((1 100)) ((v ,long-name #t) (v ,(buffers:name t) #t))) (observed v))
+    (check-equal? `((v ,long-name #t) (v ,(buffers:name t) #t)) (cadr (observed v)))
+    (check-equal? (shown-now) (ranges v))
     (views:previous-buffer! v)
-    (check-equal? `(((150 350)) ((v ,(buffers:name t) #t) (v ,long-name #t))) (observed v))
+    (check-equal? `((v ,(buffers:name t) #t) (v ,long-name #t)) (cadr (observed v)))
+    (check-equal? (shown-now) (ranges v))
     (views:preview-buffer! v o)
-    (check-equal? `(((1 50)) ((v ,long-name #t) (v ,(buffers:name o) #t))) (observed v))
+    (check-equal? `((v ,long-name #t) (v ,(buffers:name o) #t)) (cadr (observed v)))
+    (check-equal? (shown-now) (ranges v))
     (views:end-preview! v)
-    (check-equal? `(((150 350)) ((v ,(buffers:name o) #t) (v ,long-name #t))) (observed v))
+    (check-equal? `((v ,(buffers:name o) #t) (v ,long-name #t)) (cadr (observed v)))
+    (check-equal? (shown-now) (ranges v))
     (views:set-buffer! v t)
-    (check-equal? `(((1 100)) ((v ,long-name #t) (v ,(buffers:name t) #t))) (observed v))
+    (check-equal? `((v ,long-name #t) (v ,(buffers:name t) #t)) (cadr (observed v)))
+    (check-equal? (shown-now) (ranges v))
     (buffers:kill! t)
     (let ([t (told)])
-      (check-equal? `(,long-name ((150 350)) ((v ,long-name #t))) (list (buffers:name (views:buffer v)) (ranges v) t)))))
+      (check-equal? `(,long-name ((v ,long-name #t))) (list (buffers:name (views:buffer v)) t))
+      (check-equal? (shown-now) (ranges v)))))
 
 (test "a killed buffer that no buffer replaces in a view is never told of"
   (let* ([k (make-buffer "kept" (views-test/text:lines 10))] [x (views:make k)])
@@ -241,11 +276,12 @@
     (hooks:add! views:drawn-ranges-changed fails -1)
     (let ([reported (test-runner:reports-during (lambda () (views:scroll-to! v (line-start v 20) (views:align top)) (told)))])
       (check-equal? '(car) (map condition-who reported)))
-    (check-equal? '((1 120)) (ranges v))
+    (check-equal? (list (screen-range desktop v)) (ranges v))
     (let* ([seen #f]
            [reported (test-runner:reports-during (lambda () (views:scroll-to! v (line-start v 200) (views:align top)) (set! seen (told))))])
       (check-equal? '(car) (map condition-who reported))
-      (check-equal? `(((100 300)) ((v ,long-name #t))) (list (ranges v) seen)))
+      (let ([now (list (ranges v) seen)])
+        (check-equal? `((,(screen-range desktop v)) ((v ,long-name #t))) now)))
     (hooks:remove! views:drawn-ranges-changed fails)))
 
 (test "an entry that moves the range it is told of runs the hook again once the move is drawn; moving it once, it runs twice"
@@ -257,10 +293,11 @@
     (hooks:add! views:drawn-ranges-changed move-once)
     (views:scroll-to! v (line-start v 20) (views:align top))
     (test-user:settle)
-    (let ([t (told)])
-      (check-equal? `(((1 200)) 1 ((v ,long-name #t) (v ,long-name #t))) (list (ranges v) moves t)))
-    (let ([t (told)])
-      (check-equal? '(((1 200)) 1 ()) (list (ranges v) moves t)))
+    (let* ([t (told)] [now (list (ranges v) moves t)])
+      (check-equal? `((,(screen-range desktop v)) 1 ((v ,long-name #t) (v ,long-name #t))) now)
+      (check (<= (car (screen-range desktop v)) 100 (cadr (screen-range desktop v)))))
+    (let* ([t (told)] [now (list (ranges v) moves t)])
+      (check-equal? `((,(screen-range desktop v)) 1 ()) now))
     (hooks:remove! views:drawn-ranges-changed move-once)))
 
 (test "an entry that moves the range on every call runs the hook every batch, and other tasks still run between rounds"
@@ -301,4 +338,8 @@
     (show! desktop w y)
     (check-equal? `(((1 . 100001)) ((y ,(buffers:name m) #t))) (observed-positions y))
     (views:set-option! y views:wrap-lines #t)
-    (check-equal? `(((1 . 20993)) ((y ,(buffers:name m) #t))) (observed-positions y))))
+    ;; The pieces drawn from the line's start, each 512 positions.
+    (let* ([seen (observed-positions y)]
+           [drawn-to (+ 1 (* 512 (length (test-user:elements-with (drawn-element desktop y) "data-segment"))))])
+      (check-equal? `(((1 . ,drawn-to)) ((y ,(buffers:name m) #t))) seen)
+      (check (< drawn-to 100001)))))

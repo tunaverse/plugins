@@ -73,6 +73,40 @@
     (check-equal? '(0 32) (bounds v))
     (check-raises (test-runner:raised-with 'views:narrow! "the start is after the end") (views:narrow! v 10 5))))
 
+;; A narrowing that starts on a frame's opening or closing holds no
+;; block there, so no block is cut, and the blocks are counted from what
+;; the narrowing holds.
+(test "a view narrowed to a frame that holds no block, after a block, draws, standing for nothing above it"
+  (let* ([b (buffers:make (buffers:free-name "frames") (document:from-datum '(r () (f () "ab") (g ()))))]
+         [v (views:make b)])
+    (views:narrow! v 5 7)
+    (let ([e (views-test/page:element-for-no-client v)])
+      (check-equal? '() (filter (lambda (x) (equal? "line" (test-user:element-attribute x "class")))
+                                (test-user:elements-with e "data-block")))
+      (check-equal? '() (test-user:elements e "view-spacer")))
+    (views:drop! v)
+    (buffers:kill! b)))
+
+(test "a view narrowed to start on a frame's opening counts no block before the narrowing in the stand-in above what it draws"
+  (let* ([b (buffers:make (buffers:free-name "frames")
+              (document:from-datum (list 'r '() '(f () "ab\n") (cons* 'g '() (map (lambda (i) (format "line ~a\n" i)) (iota 300))))))]
+         [v (views:make b)]
+         [doc (buffers:document b)]
+         [g 6])
+    (views:narrow! v g (document:node-end (document:token doc g)))
+    (views:scroll-to! v (document:line-start doc 290) (views:align top))
+    (let* ([e (views-test/page:element-for-no-client v)]
+           [above (find (lambda (x) (equal? "above" (test-user:element-attribute x "data-spacer")))
+                        (test-user:elements e "view-spacer"))]
+           [first (string->number (test-user:element-attribute
+                                    (find (lambda (x) (equal? "line" (test-user:element-attribute x "class")))
+                                          (test-user:elements-with e "data-block"))
+                                    "data-block"))])
+      (check-equal? "1" (test-user:element-attribute above "data-block"))
+      (check-equal? (number->string (- first 1)) (test-user:element-attribute above "data-blocks")))
+    (views:drop! v)
+    (buffers:kill! b)))
+
 (test "a fold that ends inside a node's text joins the lines around it"
   (let ([t (views:make (make-text "one\ntwo\nthree\n"))])
     (views:fold! t 3 9)
@@ -104,7 +138,8 @@
     (let ([texts (map test-user:element-text
                    (filter (lambda (l) (equal? "line" (test-user:element-attribute l "class")))
                            (test-user:elements (views-test/page:view-element desktop v) "line")))])
-      (check-equal? '(1 304 102 () (5694)) (views-test/page:drawn desktop v))
+      (let ([n (views-test/page:first-guess)])
+        (check-equal? (list 1 (+ 1 (* 3 n)) (+ n 1) '() (list (- 2000 n 1))) (views-test/page:drawn desktop v)))
       (check-equal? "head 1…" (cadr texts))
       (check (not (member "head 1999…" texts))))))
 

@@ -99,7 +99,7 @@
 
 (completion:define-category sized-category "Words annotated with their length.")
 
-(test "the rows' columns are as wide as the widest drawn in the session, written on the rows' element, and only grow"
+(test "the rows' candidates and columns are as wide as the widest of the rows drawn in the session, and only grow, written on the rows' element"
   (tables:set! completion:annotators sized-category
     (lambda (session) (lambda (word details) (list (number->string (string-length word))))))
   (let ([r (minibuffer-test/reading:start!
@@ -107,12 +107,12 @@
                (minibuffer:call-with-setup (lambda (p) (minibuffer:set-input! p "q"))
                  (lambda () (completion:read "Word: " (list (completion:source (candidates (vector "q" "abcdefghij")) (category sized-category))) #f)))))]
         [style (lambda () (test-user:element-attribute (rows-element) "style"))])
-    (check-equal? "--completion-column-1-size:1ch;--completion-rows-width:3ch" (style))
+    (check-equal? "--completion-text-size:1ch;--completion-column-1-size:1ch;" (style))
     (check-equal? '("1") (map test-user:element-text (test-user:elements (rows-element) "completion-annotation")))
     (test-user:press! "DEL")
-    (check-equal? "--completion-column-1-size:2ch;--completion-rows-width:13ch" (style))
+    (check-equal? "--completion-text-size:10ch;--completion-column-1-size:2ch;" (style))
     (test-user:type! "q")
-    (check-equal? "--completion-column-1-size:2ch;--completion-rows-width:13ch" (style))
+    (check-equal? "--completion-text-size:10ch;--completion-column-1-size:2ch;" (style))
     (quit! r))
   (tables:remove! completion:annotators sized-category))
 
@@ -161,10 +161,10 @@
     (web:post-input! (test-user:client)
       `(("type" . "scroll") ("view" . ,(views:id v)) ("placement" . ,(string->number (placement)))
         ("report" . ,%reports) ("version" . ,(buffers:version (views:buffer v)))
-        ("top" . ,(at row)) ("spacer" . #f) ("fraction" . 0) ("left" . null) ("past" . 0) ("sides" . #())
+        ("top" . ,(at row)) ("spacer" . #f) ("fraction" . 0) ("left" . null) ("length" . null) ("sides" . #())
         ("start" . ,(at row)) ("end" . ,(at (+ row 9))) ("shownStart" . null) ("shownEnd" . null) ("atStart" . #f) ("atEnd" . #f)
         ("columns" . 40) ("rows" . 10) ("pointVisible" . #t)
-        ("wanted" . (("aboveLines" . 41) ("aboveChars" . 1640) ("belowLines" . 41) ("belowChars" . 1640) ("side" . 80)))
+        ("wanted" . (("above" . 41) ("below" . 41) ("side" . 80)))
         ("settled" . #t) ("hand" . #t) ("edge" . "top")))
     (test-user:settle)))
 

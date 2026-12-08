@@ -14,7 +14,7 @@
      rows, and block elements and box drawing break there. The view
      counts and scrolls rows by its own line height, so it takes the
      cells'. */
-  .view:has(> .view-lines > .terminal) {
+  .view:has(> .view-content > .view-lines > .terminal) {
     line-height: normal;
   }
 

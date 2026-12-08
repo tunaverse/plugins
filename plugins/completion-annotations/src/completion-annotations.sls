@@ -15,6 +15,10 @@
         [(char=? (string-ref s i) #\newline) (substring s 0 i)]
         [else (loop (fx+ i 1))]))))
 
+;; A face of its own, which a theme can style apart, as Marginalia's
+;; marginalia-key; its name makes it take key-binding's look until then.
+(define key 'key-binding.completion)
+
 ;; keys:where-is walks every keymap, so each command's keys are looked up
 ;; once per session, and only for the rows drawn.
 (define (command session)
@@ -27,7 +31,7 @@
                         (eq-hashtable-set! found cmd k)
                         k))]
             [doc (and (commands:command? cmd) (%command-documentation cmd))])
-        (list (cons faces:keyword keys) (cons faces:shadow (if doc (%first-line doc) "")))))))
+        (list (cons key keys) (cons faces:shadow (if doc (%first-line doc) "")))))))
 
 (define (buffer session)
   (lambda (b details)

@@ -10,8 +10,21 @@
     overflow: hidden;
   }
 
+  /* A group's title takes one line of the list's height, as a row does,
+     so a list shown in a number of lines holds them; its text is smaller
+     inside that line. */
+  .completion-rows .ui-list-heading {
+    block-size: 1lh;
+  }
+
+  /* The annotations give way first; a candidate wider than the whole
+     row is cut at the row's edge and marked, so the list's width never
+     follows its rows. */
   .completion-text {
     flex: none;
+    max-inline-size: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: pre;
   }
 
@@ -37,6 +50,13 @@
     text-decoration: underline;
     text-decoration-thickness: 1px;
     text-underline-offset: 0.15em;
+  }
+
+  /* The candidates take the widest one's room, so every annotation starts
+     at one edge, as Marginalia aligns them; a row too narrow for it cuts
+     the annotations first. */
+  .completion-row:has(> .completion-column) > .completion-text {
+    min-inline-size: min(100%, var(--completion-text-size, 0ch));
   }
 
   /* Annotations are what the program says about a candidate, so they are
@@ -70,7 +90,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: pre;
-    text-align: end;
   }
 
   /* Marginalia truncates the last annotation, such as a command's
@@ -79,8 +98,4 @@
     flex-shrink: 1;
   }
 
-  /* As Marginalia aligns them, the annotations sit at the row's end. */
-  .completion-text + .completion-column {
-    margin-inline-start: auto;
-  }
 }

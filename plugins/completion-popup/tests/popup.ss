@@ -70,15 +70,15 @@
       (check-equal? "almond" (selected))))
   (options:unset! completion-popup:lines))
 
-(test "the popup's root carries completion-popup:min-width and completion-popup:max-width for the page"
-  (options:set! completion-popup:min-width 20 completion-popup:max-width 30)
+(test "the popup's root carries completion-popup:width for the page"
+  (options:set! completion-popup:width 30)
   (with-region greek
     (lambda ()
       (test-user:show! "alp|")
       (test-user:press! "C-M-i")
-      (check-equal? "--completion-popup-min-width:20ch;--completion-popup-max-width:30ch"
+      (check-equal? "--completion-popup-width:30ch"
                     (test-user:element-attribute (car (popup-roots)) "style"))))
-  (options:unset! completion-popup:min-width completion-popup:max-width))
+  (options:unset! completion-popup:width))
 
 (test "a popup grows taller as a stream adds rows while fewer than fit are shown"
   (let* ([feed #f]

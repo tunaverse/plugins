@@ -21,10 +21,10 @@
 (test "a command is annotated with its first key for the session's client, in the keyword face, and its documentation's first line in the shadow face"
   (let ([r (read-of completion:command-category (vector (cons "wave" completion-annotations-test/gestures:wave)
                                                         (cons "nod" completion-annotations-test/gestures:nod)))])
-    (check-equal? (list (list "wave" (cons faces:keyword "C-c w") (cons faces:shadow "Waves a hand."))
-                        (list "nod" (cons faces:keyword "") (cons faces:shadow "Nods.")))
+    (check-equal? (list (list "wave" (cons completion-annotations:key "C-c w") (cons faces:shadow "Waves a hand."))
+                        (list "nod" (cons completion-annotations:key "") (cons faces:shadow "Nods.")))
                   (annotations))
-    (check-equal? (list (list "C-c w" (symbol->string faces:keyword)) (list "Waves a hand." (symbol->string faces:shadow)))
+    (check-equal? (list (list "C-c w" (symbol->string completion-annotations:key)) (list "Waves a hand." (symbol->string faces:shadow)))
                   (list-head (drawn-annotations) 2))
     (quit! r)))
 

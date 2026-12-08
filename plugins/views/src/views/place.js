@@ -202,21 +202,6 @@
     return new DOMRect(left, top, right - left, bottom - top);
   }
 
-  // A gap stands for characters of its line never drawn, so its first
-  // size is the width that line's drawn characters take on average: a
-  // line of wide characters, or of raw bytes drawn four cells each, then
-  // needs no correction for them.
-  function charWidthOf(view, line) {
-    let width = 0;
-    let n = 0;
-    for (const piece of pieces(line)) {
-      if (piece.hasAttribute("data-gap")) continue;
-      width += piece.getBoundingClientRect().width;
-      n += number(piece, "data-to") - number(piece, "data-at");
-    }
-    return n > 0 && width > 0 ? width / n : charWidth(view);
-  }
-
   function columnLine(view) {
     const item = number(view, "data-place-column-item");
     return item === null ? null : findItem(view, item, number(view, "data-place-column-line"));
@@ -238,7 +223,7 @@
       const into = column - offsets[i];
       if (piece.hasAttribute("data-gap")) {
         const b = piece.getBoundingClientRect();
-        x = b.left + (into / Math.max(1, number(piece, "data-chars") ?? 0)) * b.width;
+        x = b.left + (into / Math.max(1, number(piece, "data-to") - number(piece, "data-at"))) * b.width;
       } else {
         const length = number(piece, "data-to") - number(piece, "data-at");
         const found = xAt(piece, Math.min(into, length));
@@ -250,18 +235,35 @@
 
   // A position is an item and the fraction of its height above the top
   // edge, so each device shows the same part of the item, and the column
-  // at the left edge, so each shows the same text sideways.
+  // at the left edge, so each shows the same text sideways, or, where no
+  // line named the column, the length scrolled.
   function toPosition(view) {
     const item = findItem(view, number(view, "data-place-item"), number(view, "data-place-line"));
     const e = item && extent(view, item);
     if (!e) return false;
-    setScroll(view, e.top + (number(view, "data-place-fraction") ?? 0) * e.height);
-    if (sideways(view)) setScroll(view, view.scrollTop, leftOf(view, number(view, "data-place-column") ?? 0));
+    writeTop(view, e.top + (number(view, "data-place-fraction") ?? 0) * e.height);
+    if (sideways(view)) {
+      setScroll(view, view.scrollTop, number(view, "data-place-length") ?? leftOf(view, number(view, "data-place-column") ?? 0));
+    }
     return true;
   }
 
+  // Where no caret marks point, as on a node standing alone or where
+  // cursors are not drawn, point is the box of the block holding it, as
+  // much of it as is drawn.
   function pointExtent(view) {
-    return extentOf(view, ".cursor.primary, .cursor-on.primary", null);
+    const caret = extentOf(view, ".cursor.primary, .cursor-on.primary", null);
+    if (caret !== null) return caret;
+    const n = number(view, "data-point-block");
+    if (n === null) return null;
+    const boxes = viewItems(view).filter((item) => number(item, "data-block") === n)
+      .map((item) => extent(view, item)).filter((e) => e !== null);
+    if (boxes.length === 0) return null;
+    const top = Math.min(...boxes.map((e) => e.top));
+    const left = Math.min(...boxes.map((e) => e.left));
+    const bottom = Math.max(...boxes.map((e) => e.top + e.height));
+    const right = Math.max(...boxes.map((e) => e.left + e.width));
+    return { top, height: bottom - top, left, width: right - left };
   }
 
   // Emacs keeps the scroll margin under a quarter of the view, so a short
@@ -342,92 +344,298 @@
     };
   }
 
-  // Firefox lays out nothing past 17,895,697 px and Chrome nothing past
-  // 33,554,428, so the spacers of a larger text share what is left.
-  const mostSpacerPx = 16000000;
-
-  function charsPerRow(view) {
-    return sideways(view) ? Infinity : Math.max(1, Math.floor(contentSize(view).width / charWidth(view)));
-  }
-
-  function extraRows(perRow, lines, chars) {
-    return perRow === Infinity ? 0 : Math.max(0, Math.ceil((chars - lines * perRow * 0.5) / perRow));
-  }
-
-  function rows(view, lines, chars) {
-    return lines + extraRows(charsPerRow(view), lines, chars);
-  }
-
-  // A spacer stands for text never drawn here, so its height is a guess
-  // from its counts, as CodeMirror's height oracle guesses a gap: a row
-  // per line, a wrapped line counting a row more for each row of
-  // characters past half its first, at the height the drawn text's rows,
-  // counted the same way, take on average. It keeps nothing of what was
-  // drawn before, so a place in it is always the same share of its
-  // counts, and the page holds what is drawn still by the scroll offset.
-  function rowHeight(view, spacers) {
-    const all = viewItems(view);
-    const first = all.length > 0 ? box(all[0]) : null;
-    const last = all.length > 0 ? box(all[all.length - 1]) : null;
-    if (first === null || last === null) return lineHeight(view);
-    let lines = number(view, "data-lines") ?? 0;
-    let chars = number(view, "data-chars") ?? 0;
-    for (const spacer of spacers) {
-      lines -= number(spacer, "data-lines") ?? 0;
-      chars -= number(spacer, "data-chars") ?? 0;
+  function writeFacts(view) {
+    for (const [name, attribute] of [["--views-text-scale", "data-text-scale"], ["--views-gutter-size", "data-gutter-size"]]) {
+      const value = view.getAttribute(attribute);
+      if (value === null) view.style.removeProperty(name);
+      else if (view.style.getPropertyValue(name) !== value) view.style.setProperty(name, value);
     }
-    return Math.max(1, last.bottom - first.top) / Math.max(1, rows(view, lines, chars));
   }
 
-  // Chrome lays out in 1/64 px, so a finer size draws nothing different
-  // and would only be written again.
-  function px(n) {
-    return `${Math.round(n * 64) / 64}px`;
+  function content(view) {
+    return view.querySelector(":scope > .view-content");
   }
 
-  function setBlock(element, n) {
-    const size = px(n);
-    if (element.style.blockSize !== size) element.style.blockSize = size;
+  function standIns(view) {
+    return Array.from(view.querySelectorAll(":scope > .view-content > [data-spacer]"));
+  }
+
+  function standIn(view, side) {
+    return view.querySelector(`:scope > .view-content > [data-spacer="${side}"]`);
+  }
+
+  // A stand-in's whole CSS pixels are its block size and the rest its
+  // margin: a large CSS length loses its fraction, which shifted the
+  // block held below it by up to 1.27 device px, and a margin under a
+  // pixel keeps it.
+  // The style serializes a length past a million pixels to six digits,
+  // so the size written is kept here rather than read back.
+  const standInSizes = new WeakMap();
+
+  function setStandIn(element, size) {
+    if (standInSizes.get(element) === size) return;
+    standInSizes.set(element, size);
+    const whole = Math.max(0, Math.floor(size));
+    element.style.blockSize = `${whole}px`;
+    element.style.marginBlockEnd = `${size - whole}px`;
+  }
+
+  function standInSize(element) {
+    return standInSizes.get(element) ?? 0;
+  }
+
+  // Both engines keep a written offset only in whole CSS pixels, Chromium
+  // rounding and WebKit truncating, so the page writes whole pixels and
+  // the stand-in above takes the fraction left, which holds what is
+  // drawn exactly where it was meant to be.
+  function writeTop(view, top, left) {
+    const whole = Math.max(0, Math.round(top));
+    const above = standIn(view, "above");
+    if (above !== null && whole > 0) setStandIn(above, standInSize(above) - (top - whole));
+    setScroll(view, whole, left);
+  }
+
+  // The frames' tops above block 0 are no block's; they are measured once
+  // as LEAD.
+  const tables = new WeakMap();
+
+  function basisOf(view) {
+    const style = getComputedStyle(view);
+    return `${style.font} ${style.lineHeight} ${contentSize(view).width} ${view.className} ${view.getAttribute("data-showing")}`;
+  }
+
+  function emptyTable(basis) {
+    return { basis, advances: new Map(), sum: 0, pieces: new Map(), lead: null, total: null, version: null };
+  }
+
+  function record(table, n, advance) {
+    const old = table.advances.get(n);
+    if (old !== undefined) table.sum -= old;
+    table.advances.set(n, advance);
+    table.sum += advance;
+  }
+
+  function recordPiece(table, n, i, advance) {
+    let line = table.pieces.get(n);
+    if (line === undefined) table.pieces.set(n, line = new Map());
+    line.set(i, advance);
+  }
+
+  function keepUnchanged(view, table) {
+    const total = number(view, "data-blocks");
+    const version = number(view, "data-version");
+    const kept = view.getAttribute("data-unchanged");
+    if (table.version !== null && version !== table.version) {
+      const counts = kept === null ? null : kept.split(" ").map(Number);
+      if (kept === "none" || table.total === null || (counts === null && total !== table.total)
+          || (counts !== null && number(view, "data-unchanged-since") !== table.version)) {
+        Object.assign(table, emptyTable(table.basis));
+      } else if (counts !== null) {
+        const [before, after] = counts;
+        const from = table.total - after;
+        const shift = total - table.total;
+        const advances = Array.from(table.advances);
+        const pieces = Array.from(table.pieces);
+        const lead = before > 0 ? table.lead : null;
+        Object.assign(table, emptyTable(table.basis));
+        table.lead = lead;
+        for (const [n, advance] of advances) {
+          if (n < before) record(table, n, advance);
+          else if (n >= from) record(table, n + shift, advance);
+        }
+        for (const [n, line] of pieces) {
+          if (n < before) table.pieces.set(n, line);
+          else if (n >= from) table.pieces.set(n + shift, line);
+        }
+      }
+    }
+    table.total = total;
+    table.version = version;
+  }
+
+  function tableOf(view) {
+    const basis = basisOf(view);
+    let table = tables.get(view);
+    if (table === undefined || table.basis !== basis) {
+      table = emptyTable(basis);
+      tables.set(view, table);
+    }
+    return table;
+  }
+
+  // A block never measured has no size; with none measured there is no
+  // mean, and the view stays unseen until one is.
+  function meanAdvance(table) {
+    return table.advances.size > 0 ? table.sum / table.advances.size : null;
+  }
+
+  function meanPiece(table) {
+    let sum = 0;
+    let n = 0;
+    for (const line of table.pieces.values()) {
+      for (const advance of line.values()) {
+        sum += advance;
+        n++;
+      }
+    }
+    return n > 0 ? sum / n : null;
+  }
+
+  // Where lines wrap Tuna counts each piece of a long line as a block in
+  // the reach, so a view of long lines alone reaches by its pieces.
+  function meanReach(table) {
+    return meanAdvance(table) ?? meanPiece(table);
+  }
+
+  // A line's own advance is its pieces' together only where no stand-in
+  // holds pieces of it, which it counts apart.
+  function measureBlocks(view) {
+    const table = tableOf(view);
+    keepUnchanged(view, table);
+    const items = viewItems(view);
+    const boxes = items.map(box);
+    const lines = view.querySelector(":scope > .view-content > .view-lines");
+    if (lines === null) return table;
+    const cut = new Set(standIns(view).map((spacer) => number(spacer, "data-piece-block")).filter((n) => n !== null));
+    const end = lines.getBoundingClientRect().bottom;
+    const advances = new Map();
+    // A block its kind's CSS does not render, as a hidden section's fold
+    // line is, takes no room, which it says of the blocks like it not
+    // drawn; in a view not rendered nothing is measured.
+    const rendered = view.getClientRects().length > 0;
+    let first = true;
+    for (let i = 0; i < items.length; i++) {
+      const b = boxes[i];
+      const n = number(items[i], "data-block");
+      if (b === null && n !== null && rendered && !cut.has(n) && !advances.has(n)) advances.set(n, 0);
+      if (b === null || n === null) continue;
+      if (first && n === 0) table.lead = b.top - lines.getBoundingClientRect().top;
+      first = false;
+      let j = i + 1;
+      while (j < items.length && boxes[j] === null) j++;
+      const next = j < items.length ? boxes[j].top : end;
+      const advance = Math.max(0, next - b.top);
+      const piece = number(items[i], "data-segment");
+      if (piece !== null) recordPiece(table, n, piece, advance);
+      if (!cut.has(n)) advances.set(n, (advances.get(n) ?? 0) + advance);
+    }
+    for (const [n, advance] of advances) record(table, n, advance);
+    return table;
+  }
+
+  function estimate(view, table, element) {
+    const first = number(element, "data-block") ?? 0;
+    const end = number(element, "data-end-block") ?? first;
+    const count = number(element, "data-blocks") ?? 0;
+    let advance = first === 0 && table.lead !== null ? table.lead : 0;
+    let measured = 0;
+    for (const [n, a] of table.advances) {
+      if (n >= first && n < end) {
+        advance += a;
+        measured++;
+      }
+    }
+    return advance + Math.max(0, count - measured) * (meanAdvance(table) ?? 0) + piecesEstimate(view, table, element);
+  }
+
+  function piecesEstimate(view, table, element) {
+    const count = number(element, "data-pieces") ?? 0;
+    if (count === 0) return 0;
+    const from = number(element, "data-piece") ?? 0;
+    const line = table.pieces.get(number(element, "data-piece-block")) ?? new Map();
+    let advance = 0;
+    let measured = 0;
+    for (const [i, a] of line) {
+      if (i >= from && i < from + count) {
+        advance += a;
+        measured++;
+      }
+    }
+    return advance + (count - measured) * (meanPiece(table) ?? meanAdvance(table) ?? 0);
+  }
+
+  // 2^24 px is the largest whole number single precision holds exactly:
+  // past it Chromium shifted a held block a CSS pixel at each correction,
+  // and layout stops at 2^25. The stand-ins shrink by one factor, so the
+  // drawn blocks keep their sizes.
+  const mostContentPx = 2 ** 24;
+
+  // Under a hand the stand-in above keeps its size, which the hold then
+  // changes by what would move the drawn blocks.
+  function sizeSpacers(view, keepAbove) {
+    const table = measureBlocks(view);
+    const spacers = standIns(view);
+    if (spacers.length > 0) {
+      const lines = view.querySelector(":scope > .view-content > .view-lines");
+      const drawn = lines === null ? 0 : lines.getBoundingClientRect().height;
+      const sizes = spacers.map((spacer) => estimate(view, table, spacer));
+      const sum = sizes.reduce((a, b) => a + b, 0);
+      const scale = sum + drawn > mostContentPx && sum > 0 ? Math.max(0, mostContentPx - drawn) / sum : 1;
+      spacers.forEach((spacer, i) => {
+        if (!(keepAbove && spacer.getAttribute("data-spacer") === "above")) setStandIn(spacer, sizes[i] * scale);
+      });
+    }
+    sizeGaps(view);
+    return table;
+  }
+
+  function sizeGaps(view) {
+    if (!sideways(view)) return;
+    const all = longLines(view);
+    let width = 0;
+    let n = 0;
+    for (const line of all) {
+      for (const piece of pieces(line)) {
+        if (piece.hasAttribute("data-gap")) continue;
+        width += piece.getBoundingClientRect().width;
+        n++;
+      }
+    }
+    if (n === 0) return;
+    for (const line of all) {
+      const gaps = pieces(line).filter((piece) => piece.hasAttribute("data-gap"));
+      const sizes = gaps.map((gap) => (number(gap, "data-pieces") ?? 0) * (width / n));
+      const sum = sizes.reduce((a, b) => a + b, 0);
+      const drawn = line.getBoundingClientRect().width - gaps.reduce((a, gap) => a + gap.getBoundingClientRect().width, 0);
+      const scale = sum + drawn > mostContentPx && sum > 0 ? Math.max(0, mostContentPx - drawn) / sum : 1;
+      gaps.forEach((gap, i) => setGap(gap, sizes[i] * scale));
+    }
   }
 
   function setGap(gap, n) {
-    const size = px(n);
+    const size = `${n}px`;
     if (gap.style.getPropertyValue("--views-gap") !== size) gap.style.setProperty("--views-gap", size);
   }
 
-  function rowGaps(view) {
-    return sideways(view) ? []
-      : Array.from(view.querySelectorAll(".view-gap")).filter((gap) => own(view, gap) && !gap.closest(".line"));
+  // A view is covered once what is drawn reaches both its edges, or the
+  // buffer's own ends there. Until then it is unseen: a guess that fell
+  // short costs a round trip of an empty view, never a view shown cut.
+  function uncovered(view) {
+    const lines = view.querySelector(":scope > .view-content > .view-lines");
+    if (lines === null || view.clientHeight === 0) return { above: false, below: false };
+    const b = lines.getBoundingClientRect();
+    const top = contentTop(view);
+    return {
+      above: !view.hasAttribute("data-run-at-start") && b.top > top + 0.5,
+      below: !view.hasAttribute("data-run-at-end") && b.bottom < top + view.clientHeight - 0.5,
+    };
   }
 
-  // While the hand owns the offset the spacer above keeps its size, and
-  // the hold then changes it by what would move the drawn text: sized
-  // first from its counts, a smaller spacer could leave the view shorter
-  // than its offset for a moment, and the browser would move the offset
-  // to fit, away from the hand's.
-  function sizeSpacers(view, keepAbove) {
-    const spacers = Array.from(view.querySelectorAll(":scope > [data-spacer]"));
-    const row = spacers.length > 0 ? rowHeight(view, spacers) : 0;
-    const heights = spacers.map((spacer) => row * rows(view, number(spacer, "data-lines") ?? 0, number(spacer, "data-chars") ?? 0));
-    const total = heights.reduce((a, b) => a + b, 0);
-    const scale = total > mostSpacerPx ? mostSpacerPx / total : 1;
-    spacers.forEach((spacer, i) => {
-      if (!(keepAbove && spacer.getAttribute("data-spacer") === "above")) setBlock(spacer, Math.round(heights[i] * scale));
-    });
-    if (!sideways(view)) {
-      // A long line's first drawn segment starts on the row that ends the
-      // characters before it, so its gap holds only those past whole rows.
-      const perRow = charsPerRow(view);
-      for (const gap of rowGaps(view)) setGap(gap, ((number(gap, "data-chars") ?? 0) % perRow) * charWidth(view));
-      return;
-    }
-    // Every width is read before any gap is written, or each write would
-    // make the next read lay the whole view out again.
-    const widths = longLines(view).map((line) => [line, charWidthOf(view, line)]);
-    for (const [line, width] of widths) {
-      for (const gap of pieces(line)) {
-        if (gap.hasAttribute("data-gap")) setGap(gap, Math.round(Math.min(mostSpacerPx, (number(gap, "data-chars") ?? 0) * width)));
-      }
+  function covered(view) {
+    const { above, below } = uncovered(view);
+    return !above && !below;
+  }
+
+  // The morph keeps the content's style, and under opacity 0 both
+  // engines measure and keep a written offset as when shown; a kind's
+  // own visibility: visible would show through visibility: hidden.
+  function setUnseen(view, unseen) {
+    const c = content(view);
+    if (c === null) return;
+    if (unseen) {
+      if (c.style.getPropertyValue("opacity") !== "0") c.style.setProperty("opacity", "0");
+    } else {
+      c.style.removeProperty("opacity");
     }
   }
 
@@ -453,9 +661,9 @@
         // between it and the box are in view.
         const counted = view.hasAttribute("data-place-rows");
         const atTop = kind === "top" ? !counted : kind === "bottom" && counted;
-        setScroll(view, kind === "center" ? b.top + b.height / 2 - view.clientHeight / 2
+        writeTop(view, kind === "center" ? b.top + b.height / 2 - view.clientHeight / 2
           : atTop ? b.top
-          : b.top + b.height - view.clientHeight);
+          : b.top + b.height - view.clientHeight, view.scrollLeft);
       }
       return kind;
     }
@@ -473,15 +681,17 @@
   // what it shares with the first screen from this global.
   window.tunaViews = { number, box, viewItems, contentTop, contentLeft, extent, own, lineHeight, setScroll, byHand, forgetWrite,
                        sideways, textLeft, textRight, pieces, longLines, textBox, pointExtent, extentOf, margin, follow, keepAt,
-                       charWidth, contentSize, charsPerRow, px, setBlock, setGap, rowGaps, sizeSpacers, placeView,
-                       firstEdge };
+                       charWidth, contentSize, setGap, sizeSpacers, placeView, firstEdge, content, standIn, setStandIn,
+                       standInSize, writeTop, tableOf, meanReach, writeFacts, uncovered, covered, setUnseen };
 
   // The first screen comes inside the page and is placed by this classic
   // script before the browser paints it; a module runs too late for that.
   document.addEventListener("tuna-first-screen", () => {
     for (const view of document.querySelectorAll(".view[data-placement]")) {
+      writeFacts(view);
       sizeSpacers(view);
       firstEdges.set(view, { edge: placeView(view, true), placement: number(view, "data-placement") });
+      setUnseen(view, !covered(view));
     }
   });
 })();

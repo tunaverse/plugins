@@ -16,7 +16,7 @@
 
 (module %internals
   (draw-labelled button-at disabled? list-node? row-atom? list-state set-list-state! rows-count rows-count-set! rows-draw
-   rows-choose rows-generation rows-failed? rows-failed?-set! failure? heading-of row-count selected-index index-position
+   rows-choose rows-generation rows-failed? rows-failed?-set! failure? heading-of row-count selected-index view-selected-index index-position
    row-datum list-at chooses? drawing-rows drawing-selected drawing-start drawing-row-mark drawing-last drawing-last-set!
    drawing-last-heading drawing-last-heading-set! current-drawing with-drawing place clicked-posn posn-or-point
    forget-buffer!)
@@ -115,6 +115,13 @@
       (and (fx> n 0) (fx< (document:node-start node) p (document:node-end node))
            (fxmin (row-index node p) (fx- n 1)))))
 
+  ;; A view may select no row of a list, as Vertico's prompt is selected
+  ;; while its index is -1: the view's point stays on a row, which is not
+  ;; the selected one until a row is selected again.
+  (define (view-selected-index node view)
+    (and (not (eq? (views:node-state view node #f) 'none))
+         (selected-index node (views:point view))))
+
   (define (failure? c)
     (not (or (cancelled? c) (warning-only? c))))
 
@@ -149,7 +156,7 @@
 
   (define (with-drawing node view thunk)
     (let ([b (views:buffer view)])
-      (parameterize ([current-drawing (make-drawing (list-state b node) (selected-index node (views:point view))
+      (parameterize ([current-drawing (make-drawing (list-state b node) (view-selected-index node view)
                                                     (document:node-start node)
                                                     (and (chooses? node) (views:keymap-mark row-keys)) #f #f)])
         (thunk))))
@@ -370,36 +377,24 @@
 
 (define (selected-row node view)
   (let ([b (%check-view 'ui:selected-row view)])
-    (selected-index (%check-list 'ui:selected-row b node) (views:point view))))
+    (view-selected-index (%check-list 'ui:selected-row b node) view)))
 
 (define (select-row! node view index)
   (let ([b (%check-view 'ui:select-row! view)])
-    (unless (and (fixnum? index) (fx>= index 0))
-      (assertion-violation 'ui:select-row! "not a row index" index))
+    (unless (or (not index) (and (fixnum? index) (fx>= index 0)))
+      (assertion-violation 'ui:select-row! "not a row index or #f" index))
+    ;; With no row selected point rests on the first, so the view shows
+    ;; the list's start, as Vertico shows it while its prompt is selected,
+    ;; and follows point as it does with a row selected.
     (let* ([node (%check-list 'ui:select-row! b node)] [n (row-count node)])
-      (unless (fx= n 0)
-        (views:set-point! view (index-position node (fxmin index (fx- n 1))))))))
-
-;; A list that cannot show all its first rows in most lines takes them
-;; all, since the line a heading needs may be the one left over.
-(define (list-lines buffer node most)
-  (unless (buffers:buffer? buffer)
-    (assertion-violation 'ui:list-lines "not a buffer" buffer))
-  (unless (and (fixnum? most) (fx> most 0))
-    (assertion-violation 'ui:list-lines "not a positive count" most))
-  (let* ([node (%check-list 'ui:list-lines buffer node)] [state (list-state buffer node)]
-         [n (if state (fxmin (rows-count state) (row-count node)) 0)])
-    (let loop ([i 0] [lines 0] [before #f])
+      (views:set-node-state! view node (and (not index) 'none))
       (cond
-        [(fx> lines most) most]
-        [(fx= i n) lines]
-        [else
-         (let ([h (heading-of state i)])
-           (loop (fx+ i 1) (fx+ lines 1 (if (and h (not (and before (string=? before h)))) 1 0)) h))]))))
+        [(not index) (views:set-point! view (index-position node 0))]
+        [(fx> n 0) (views:set-point! view (index-position node (fxmin index (fx- n 1))))]))))
 
 (define (describe-list node view)
   (let* ([b (%check-view 'ui:describe-list view)] [node (%check-list 'ui:describe-list b node)]
-         [i (selected-index node (views:point view))])
+         [i (view-selected-index node view)])
     (and i (format "row ~a of ~a" (fx+ i 1) (row-count node)))))
 
 (define (%list-here who)
@@ -416,7 +411,9 @@
     (assertion-violation who "not a count" n))
   (let-values ([(v node) (%list-here who)])
     (let ([i (selected-row node v)])
-      (when i (select-row! node v (fxmax 0 (fx+ i n)))))))
+      (cond
+        [i (select-row! node v (fxmax 0 (fx+ i n)))]
+        [(fx> n 0) (select-row! node v (fx- n 1))]))))
 
 (commands:define-command (next-row [n (commands:prefix-number)])
   "Selects the row n after the selected one in the list holding the cursor, stopping at the last."
@@ -446,6 +443,7 @@
                [node (and b p (row-atom? (views:posn-node posn)) (list-at v p))]
                [i (and node (selected-index node p))])
           (when i
+            (views:set-node-state! v node #f)
             (views:set-point! v p)
             (%choose! v node i)))
         (let-values ([(v node) (%list-here 'ui:choose-row)])
