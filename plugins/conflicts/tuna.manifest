@@ -1,5 +1,10 @@
 (library chez-haml
   (git "https://github.com/jaybonthius/chez-haml.git")
-  (commit "2dcde95b747ad3e011ae1ed60c7cadfff9b24ade")
+  (commit "ec84c27bc73ce1b5972279c54def256e15d86ea8")
+  (library-directories ("src" . "build/obj/src"))
+  (build))
+(library chez-html
+  (git "https://github.com/jaybonthius/chez-html.git")
+  (commit "844d5df519c3eff41cd05422b0eb7ef0343e0c9f")
   (library-directories ("src" . "build/obj/src"))
   (build))
