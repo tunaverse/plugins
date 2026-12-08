@@ -136,6 +136,8 @@
 (use-plugin chez-scheme)
 (use-plugin chez-scheme-completion)
 (use-plugin eval)
+(use-plugin profiler-commands)
+(use-plugin profiler-report)
 
 ;;; Help
 (use-plugin lossage)
