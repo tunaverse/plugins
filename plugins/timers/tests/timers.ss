@@ -284,6 +284,35 @@
         (timers:set-idle! #f)
         (timers:cancel! t)))))
 
+(define (batches-during thunk)
+  (let* ([batches 0] [count! (lambda (next) (set! batches (+ batches 1)) (next))])
+    (advice-add! batch-ended count!)
+    (thunk)
+    (advice-remove! batch-ended count!)
+    batches))
+
+;; Waiting first, so the cancel finds an entry to leave behind.
+(define (cancel-waiting! t)
+  (timers:advance! 0)
+  (timers:cancel! t)
+  (test-runner:wait-until (lambda () (null? (timers:live)))))
+
+;; A stale wake resumes a task that has ended, which runs nothing but
+;; still makes a batch.
+(test "a cancelled timer, waiting for a time or for idleness, leaves nothing for the clock to wake"
+  (with-held-clock
+    (lambda ()
+      (timers:set-idle! #t)
+      (cancel-waiting! (timers:run-after 0.5 void))
+      (let ([after-sleeper (batches-during (lambda () (timers:advance! 1)))])
+        (timers:set-idle! #f)
+        (timers:set-idle! #t)
+        (cancel-waiting! (timers:run-when-idle 0.5 void))
+        (let* ([after-idler (batches-during (lambda () (timers:advance! 1)))]
+               [quiet (batches-during (lambda () (timers:advance! 1)))])
+          (check-equal? (list quiet quiet) (list after-sleeper after-idler))))
+      (timers:set-idle! #f))))
+
 (test "a released clock goes on from the time it was held at, so a timer made while it was held keeps its delay"
   (let ([ran #f])
     (timers:hold-clock!)

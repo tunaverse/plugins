@@ -69,21 +69,30 @@
           (and next (not (unbox %held)) (%ns->duration (max 0 (- next (%now-ns))))))
         (loop)))))
 
+;; A wait a cancel ends takes its entry with it, or the clock would later
+;; resume a task that has ended, which runs nothing but still makes a
+;; batch.
+(define (%wait! waiting entry-for)
+  (let ([entry #f])
+    (with-exception-handler
+      (lambda (c)
+        (with-mutex %mutex (set-box! waiting (remq entry (unbox waiting))))
+        (raise-continuable c))
+      (lambda ()
+        (suspend
+          (lambda (resume)
+            (with-mutex %mutex
+              (set! entry (entry-for resume))
+              (set-box! waiting (cons entry (unbox waiting)))
+              (condition-signal %changed))))))))
+
 (define (%wait-until! due)
-  (suspend
-    (lambda (resume)
-      (with-mutex %mutex
-        (set-box! %sleepers (cons (cons due resume) (unbox %sleepers)))
-        (condition-signal %changed)))))
+  (%wait! %sleepers (lambda (resume) (cons due resume))))
 
 ;; A timer that has run in this idle period, which began at last, waits
 ;; for the next one.
 (define (%wait-idle! ns last)
-  (suspend
-    (lambda (resume)
-      (with-mutex %mutex
-        (set-box! %idlers (cons (list ns resume last) (unbox %idlers)))
-        (condition-signal %changed)))))
+  (%wait! %idlers (lambda (resume) (list ns resume last))))
 
 (define (%remove-live! t)
   (with-mutex %mutex (set-box! %live (remq t (unbox %live)))))
