@@ -40,6 +40,7 @@
       (lambda (line) (check (has? text line)))
       '("the profiler's own allocation 0.42 MB, left out of every figure"
         "Totals: 50.00 MB allocated (all threads); 3 collections, 4.50 ms"
+        "Sampling was on, so allocation and collection figures include its cost"
         "Not seen: tasks that call no changeable procedure"
         "with no name, counted in the self time of the named piece around it: (keys), (web)"
         "Batch 1  at 0.001 s  2.00 ms  2.00 MB  1 collection 0.50 ms  jobs: #<job highlight>"

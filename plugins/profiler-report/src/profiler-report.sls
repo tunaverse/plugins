@@ -93,7 +93,7 @@
     (unless (= 0 (total 'dropped-batches))
       (fprintf p "~a older batches were dropped (profiler:kept-batches)\n" (total 'dropped-batches)))
     (when (and (pair? (recording-samples r)) (pair? (%of-kind r 'batch)))
-      (fprintf p "Samples were taken, so allocation and collection figures are disturbed\n"))
+      (fprintf p "Sampling was on, so allocation and collection figures include its cost\n"))
     (fprintf p "Not seen: ~a\n" (%joined (recording-unseen r) "; "))
     (let ([unnamed (cond [(assq 'unnamed-advice settings) => cdr] [else '()])])
       (unless (null? unnamed)

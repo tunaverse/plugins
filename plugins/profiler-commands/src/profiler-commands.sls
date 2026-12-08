@@ -6,11 +6,13 @@
   (profiler:start-sampling!))
 
 (define (%read-start)
-  (ask:choice "Record: "
-    (list (cons "timeline" profiler:start!) (cons "samples" profiler:start-sampling!) (cons "both" %start-both!))))
+  (if (commands:prefix-argument)
+      (ask:choice "Record: "
+        (list (cons "timeline" profiler:start!) (cons "samples" profiler:start-sampling!) (cons "both" %start-both!)))
+      %start-both!))
 
 (commands:define-command (profiler-start [start (%read-start)])
-  "Starts recording what START starts: the timeline of batches, tasks and timings; samples of the main thread's stacks; or both. Allocation figures taken while samples are taken are disturbed by the sampling."
+  "Starts recording what START starts. Interactively it starts both the timeline of batches, tasks and timings and samples of the main thread's stacks; with a prefix argument it asks for the timeline, samples or both. Allocation and collection figures taken while samples are taken include the sampling's cost."
   (unless (procedure? start) (assertion-violation 'profiler-start "not a procedure" start))
   (start))
 
