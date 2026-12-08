@@ -31,8 +31,9 @@
     (check (for-all (lambda (text) (contains? text "1299")) (completion-test/sessions:texts s)))
     (quit! r)))
 
-(jobs:define-worker (one-at-a-time n emit)
-  (do ([i 0 (+ i 1)]) ((= i n)) (emit (vector (format "item-~a" i)))))
+(jobs:define-worker (one-at-a-time count emit receive)
+  (let ([n (car (receive))])
+    (do ([i 0 (+ i 1)]) ((= i count)) (emit (cons n (vector (format "item-~a" i)))))))
 
 (test "a job that emits its candidates one at a time has every one matched, in order once it ends, while typing keeps the newest input's"
   (let* ([r (minibuffer-test/reading:start! (lambda () (completion:read "Item: " (list (completion:source (job one-at-a-time 5000) (styles (list completion:substring)))) #f)))]
@@ -76,3 +77,73 @@
     (check-equal? #f (minibuffer:current-prompt))
     (check-equal? '() (completions-buffers))
     (check-equal? '() (test-user:elements (test-user:screen) "completion-list"))))
+
+(define (after-slash input)
+  (let loop ([i (string-length input)])
+    (cond [(= i 0) 0] [(char=? (string-ref input (- i 1)) #\/) i] [else (loop (- i 1))])))
+
+;; It answers a prefix only when the next value comes, a newer prefix or
+;; release, so its answer to the first prefix comes after the second is
+;; sent, as a slow job's queued answer does.
+(jobs:define-worker (held-answers input emit receive)
+  (let loop ([held (receive)])
+    (let ([next (receive)])
+      (for-each (lambda (v) (emit (cons (car held) v)))
+                (list 'clear (vector (string-append "under-" (cdr held))) 'done))
+      (loop (if (pair? next) next (receive))))))
+
+(test "a job's answer to an older prefix, coming after a newer prefix is sent, neither shows nor ends the session's wait"
+  (let* ([held-job #f] [arrived '()]
+         [watch (lambda (start worker input on-result . on-end)
+                  (if (eq? worker held-answers)
+                      (let ([j (apply start worker input (lambda (v) (on-result v) (set! arrived (cons v arrived))) on-end)])
+                        (set! held-job j)
+                        j)
+                      (apply start worker input on-result on-end)))])
+    (advice-add! jobs:start watch)
+    (let* ([r (minibuffer-test/reading:start! (lambda () (completion:read "? " (list (completion:source (job held-answers #f) (split after-slash))) #f)))]
+           [s (completion-test/sessions:session)])
+      (test-user:type! "new/")
+      (test-runner:wait-until (lambda () (exists (lambda (v) (eq? (cdr v) 'done)) arrived)))
+      (check-equal? #t (completion:session-busy? s))
+      (check-equal? '() (completion-test/sessions:texts s))
+      (jobs:send! held-job 'release)
+      (completion-test/sessions:wait-matches s)
+      (check-equal? '("under-new/") (completion-test/sessions:texts s))
+      (quit! r))
+    (advice-remove! jobs:start watch)))
+
+;; Its answer to the empty prefix waits for the next prefix, which it
+;; never reads, so it ends with a newer prefix unanswered, as a one-shot
+;; worker overtaken by typing does.
+(jobs:define-worker (answers-once how emit receive)
+  (let ([request (receive)])
+    (when (string=? (cdr request) "") (receive))
+    (if (eq? how 'answer)
+        (emit (cons (car request) (vector (string-append "under-" (cdr request)))))
+        (error 'answers-once "no answer" (cdr request)))))
+
+(define (reading-answers-once how)
+  (let* ([starts 0]
+         [count-starts (lambda (start worker input . rest)
+                         (when (eq? worker answers-once) (set! starts (+ starts 1)))
+                         (apply start worker input rest))])
+    (advice-add! jobs:start count-starts)
+    (let* ([r (minibuffer-test/reading:start! (lambda () (completion:read "? " (list (completion:source (job answers-once how) (split after-slash))) #f)))]
+           [s (completion-test/sessions:session)])
+      (test-user:type! "new/")
+      (completion-test/sessions:wait-matches s)
+      (let ([texts (completion-test/sessions:texts s)])
+        (quit! r)
+        (advice-remove! jobs:start count-starts)
+        (list starts texts)))))
+
+(test "a job that ends with a newer prefix unanswered starts again on it, once"
+  (check-equal? '(2 ("under-new/")) (reading-answers-once 'answer))
+  (let* ([reported '()]
+         [keep (lambda (next c) (set! reported (cons (condition-message c) reported)))])
+    (advice-add! report keep)
+    (let ([seen (reading-answers-once 'raise)])
+      (advice-remove! report keep)
+      (check-equal? '(2 ()) seen)
+      (check-equal? '("no answer" "no answer") reported))))

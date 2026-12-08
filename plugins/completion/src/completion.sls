@@ -290,23 +290,42 @@
   (unless (jobs:worker? worker)
     (assertion-violation 'completion:source "not a worker" worker))
   (lambda (emit)
-    (let ([job #f])
+    (let ([job #f] [newest 0] [newest-prefix #f] [first-sent 0] [answered 0] [ended? #f])
+      ;; What the job emitted for an older prefix may still wait for the
+      ;; main thread when a newer prefix is sent, and its done would end
+      ;; the newer prefix's wait with the older candidates.
+      (define (take! v)
+        (unless (and (pair? v) (fixnum? (car v)))
+          (assertion-violation 'completion:source "a job emitted what is not a pair of a prefix's number and an emission" v))
+        (when (fx= (car v) newest)
+          (set! answered newest)
+          (emit (cdr v))))
+      ;; A job may end leaving a newer prefix than its first unanswered,
+      ;; sent too late for it to read or never read, so it starts again
+      ;; on that prefix; only once, since the new job's first is the newest.
+      (define (job-ended! how)
+        (set! job #f)
+        (unless ended?
+          (if (and (fx> newest first-sent) (fx< answered newest))
+              (start-job!)
+              (emit 'done))))
+      (define (start-job!)
+        (set! first-sent newest)
+        (set! job (call-as-owner %self (lambda () (jobs:start worker input take! job-ended!))))
+        (jobs:send! job (cons newest newest-prefix)))
       (lambda (prefix)
         (cond
           [(eof-object? prefix)
+           (set! ended? #t)
            (when job
              (jobs:stop! job)
              (set! job #f))]
           [else
-           (unless job
-             (set! job
-               (call-as-owner %self
-                 (lambda ()
-                   (jobs:start worker input emit
-                     (lambda (how)
-                       (set! job #f)
-                       (emit 'done)))))))
-           (jobs:send! job prefix)])))))
+           (set! newest (fx+ newest 1))
+           (set! newest-prefix prefix)
+           (if job
+               (jobs:send! job (cons newest prefix))
+               (start-job!))])))))
 
 (define (hidden-source source char label)
   (define who 'completion:hidden-source)

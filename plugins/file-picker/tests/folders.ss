@@ -1,5 +1,6 @@
 (import (tuna) (test) (test-user) (test-runner) (options) (saved) (keys) (faces) (files) (minibuffer) (completion) (projects)
-        (file-picker) (minibuffer-test reading) (completion-test picking) (file-picker-test tree))
+        (file-picker) (minibuffer-test reading) (completion-test picking) (file-picker-test tree)
+        (only (file-picker folders) newest-received))
 
 (define (home name) (file-picker-test/tree:path name))
 
@@ -109,3 +110,12 @@
       (check-raises assertion-violation? (source "~/notes"))
       (check-raises assertion-violation? (source 'notes)))
     (list file-picker:this-folder-and-project file-picker:known-projects file-picker:recent-folders)))
+
+(test "a folder worker takes only the newest of the prefixes waiting for it"
+  (let* ([waiting '(b c)]
+         [receive (lambda (seconds)
+                    (if (null? waiting)
+                        (eof-object)
+                        (let ([v (car waiting)]) (set! waiting (cdr waiting)) v)))])
+    (check-equal? 'c (newest-received receive 'a))
+    (check-equal? 'a (newest-received receive 'a))))

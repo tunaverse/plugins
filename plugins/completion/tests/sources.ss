@@ -120,10 +120,10 @@
     (check-equal? 1 calls)))
 
 (jobs:define-worker (two-rounds input emit receive)
-  (receive)
-  (emit (vector "one" "two"))
-  (emit 'clear)
-  (emit (vector "three")))
+  (let ([n (car (receive))])
+    (emit (cons n (vector "one" "two")))
+    (emit (cons n 'clear))
+    (emit (cons n (vector "three")))))
 
 (test "a job's clear drops what it emitted before, whose matches then name nothing"
   (let* ([r (minibuffer-test/reading:start! (lambda () (completion:read "? " (list (completion:source (job two-rounds #f))) #f)))]
@@ -327,9 +327,10 @@
 (define (annotations s)
   (map (lambda (m) (cons (completion:text s m) (completion:annotation s m))) (completion-test/sessions:matches s)))
 
-(jobs:define-worker (details-stream n emit)
-  (emit (vector (vector "one" 1 'first)))
-  (emit (vector "two")))
+(jobs:define-worker (details-stream input emit receive)
+  (let ([n (car (receive))])
+    (emit (cons n (vector (vector "one" 1 'first))))
+    (emit (cons n (vector "two")))))
 
 (test "a candidate's details, its third element, reach its category's annotator with its value; one without gives #f"
   (tables:set! completion:annotators probe-category
@@ -350,13 +351,14 @@
     (quit! r))
   (tables:remove! completion:annotators probe-category))
 
-(jobs:define-worker (project-files root emit)
-  (let walk ([dir root])
-    (let*-values ([(paths) (map (lambda (name) (string-append dir "/" name))
-                                (remp (lambda (name) (char=? (string-ref name 0) #\.)) (directory-list dir)))]
-                  [(dirs files) (partition (lambda (path) (and (not (file-symbolic-link? path)) (file-directory? path))) paths)])
-      (emit (list->vector files))
-      (for-each walk dirs))))
+(jobs:define-worker (project-files root emit receive)
+  (let ([n (car (receive))])
+    (let walk ([dir root])
+      (let*-values ([(paths) (map (lambda (name) (string-append dir "/" name))
+                                  (remp (lambda (name) (char=? (string-ref name 0) #\.)) (directory-list dir)))]
+                    [(dirs files) (partition (lambda (path) (and (not (file-symbolic-link? path)) (file-directory? path))) paths)])
+        (emit (cons n (list->vector files)))
+        (for-each walk dirs)))))
 
 (test "a job streams its worker's candidates, and the session is busy until the worker ends"
   (let ([root (string-append (getenv "HOME") "/project")])
@@ -370,6 +372,22 @@
       (completion-test/sessions:wait-matches s)
       (check-equal? (list (string-append root "/a.txt") (string-append root "/sub/b.sls")) (list-sort string<? (completion-test/sessions:texts s)))
       (check-equal? (list completion:file-category) (completion:session-categories s))
+      (quit! r))))
+
+(jobs:define-worker (unnumbered input emit receive)
+  (receive)
+  (emit (vector "x")))
+
+(test "a job's emission that is not a pair of its prefix's number and an emission is reported, and shows nothing"
+  (let* ([reported '()]
+         [keep (lambda (next c) (set! reported (cons (condition-message c) reported)))])
+    (advice-add! report keep)
+    (let* ([r (minibuffer-test/reading:start! (lambda () (completion:read "? " (list (completion:source (job unnumbered #f))) #f)))]
+           [s (completion-test/sessions:session)])
+      (test-runner:wait-until (lambda () (pair? reported)))
+      (advice-remove! report keep)
+      (check-equal? '("a job emitted what is not a pair of a prefix's number and an emission") reported)
+      (check-equal? '() (completion-test/sessions:texts s))
       (quit! r))))
 
 (test "a search that asks as you type waits for 3 characters and 0.2 seconds without typing by default"

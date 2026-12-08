@@ -1,6 +1,6 @@
 (library (file-picker folders)
   (export discarded-length restarted-name expand-path directory? folder-entries prefix-base-length partial-expansions
-          existing-files)
+          existing-files newest-received)
   (import (chezscheme) (completion matcher) (files attributes))
 
   (define (discarded-length name)
@@ -93,4 +93,10 @@
                             (cons (vector-ref item 1) (vector-ref item 2)))
                         kept)
                   kept)))
-          '() items)))))
+          '() items))))
+
+  ;; Typing faster than folders list queues prefixes whose answers would
+  ;; be dropped, so only the newest is listed.
+  (define (newest-received receive v)
+    (let ([newer (receive 0)])
+      (if (eof-object? newer) v (newest-received receive newer)))))

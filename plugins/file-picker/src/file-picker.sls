@@ -27,22 +27,24 @@
 (jobs:define-worker (%list-directory places emit receive)
   (import (file-picker folders))
   (let ([home (car places)] [start (cdr places)])
-    (let loop ([prefix (receive)])
-      (emit 'clear)
-      (let ([folder (expand-path home start prefix)])
-        (cond
-          [(string=? prefix "") (emit (list->vector (folder-entries folder "")))]
-          [(directory? folder)
-           (emit (list 'base (string-length prefix)))
-           (emit 'prefer-input)
-           (emit (list->vector (folder-entries folder "")))]
-          [else
-           (let ([n (prefix-base-length home start prefix)])
-             (emit (list 'base n))
-             (emit (list->vector (apply append (map (lambda (dir) (folder-entries (car dir) (cdr dir)))
-                                                    (partial-expansions home start n prefix))))))]))
-      (emit 'done)
-      (loop (receive)))))
+    (let loop ([request (newest-received receive (receive))])
+      (let ([prefix (cdr request)])
+        (define (answer v) (emit (cons (car request) v)))
+        (answer 'clear)
+        (let ([folder (expand-path home start prefix)])
+          (cond
+            [(string=? prefix "") (answer (list->vector (folder-entries folder "")))]
+            [(directory? folder)
+             (answer (list 'base (string-length prefix)))
+             (answer 'prefer-input)
+             (answer (list->vector (folder-entries folder "")))]
+            [else
+             (let ([n (prefix-base-length home start prefix)])
+               (answer (list 'base n))
+               (answer (list->vector (apply append (map (lambda (dir) (folder-entries (car dir) (cdr dir)))
+                                                        (partial-expansions home start n prefix))))))]))
+        (answer 'done))
+      (loop (newest-received receive (receive))))))
 
 ;; A name at point lists only a folder that exists, as Cape's
 ;; cape-file-directory-must-exist, so the region gives way to the next
@@ -50,13 +52,14 @@
 (jobs:define-worker (%list-existing-folder places emit receive)
   (import (file-picker folders))
   (let ([home (car places)] [start (cdr places)])
-    (let loop ([prefix (receive)])
-      (emit 'clear)
-      (let ([folder (expand-path home start prefix)])
+    (let loop ([request (newest-received receive (receive))])
+      (define (answer v) (emit (cons (car request) v)))
+      (answer 'clear)
+      (let ([folder (expand-path home start (cdr request))])
         (when (directory? folder)
-          (emit (list->vector (folder-entries folder "")))))
-      (emit 'done)
-      (loop (receive)))))
+          (answer (list->vector (folder-entries folder "")))))
+      (answer 'done)
+      (loop (newest-received receive (receive))))))
 
 (define discarded 'file-picker.discarded)
 
@@ -170,8 +173,9 @@
 
 (jobs:define-worker (%existing-files input emit receive)
   (import (file-picker folders))
-  (emit (existing-files (cdr input) (car input)))
-  (emit 'done)
+  (let ([answering (car (receive))])
+    (emit (cons answering (existing-files (cdr input) (car input))))
+    (emit (cons answering 'done)))
   (let loop () (receive) (loop)))
 
 (define (%recent-items value-of text-of paths)

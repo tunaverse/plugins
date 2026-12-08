@@ -274,10 +274,11 @@
     (check-raises (lambda (c) (and (who-condition? c) (eq? 'buffer-picker:buffers (condition-who c))))
                   (buffer-picker:buffers 'view))))
 
-(jobs:define-worker (notes-files directory emit)
-  (emit (list->vector
-          (map (lambda (name) (cons name (cons* (string-append directory "/" name) 1 0)))
-               (directory-list directory)))))
+(jobs:define-worker (notes-files directory emit receive)
+  (emit (cons (car (receive))
+              (list->vector
+                (map (lambda (name) (cons name (cons* (string-append directory "/" name) 1 0)))
+                     (directory-list directory))))))
 
 (define (notes-source view)
   (completion:source

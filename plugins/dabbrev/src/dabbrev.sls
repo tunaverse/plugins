@@ -60,11 +60,12 @@
             (loop (cdr items) (fx+ index 1))))))
     input))
 
-(jobs:define-worker (%completions input emit)
+(jobs:define-worker (%completions input emit receive)
   (import (dabbrev words))
   (apply
     (lambda (abbrev fold? distinct? recase? items)
-      (let* ([find (make-expansion-finder abbrev fold? distinct?)]
+      (let* ([answering (car (receive))]
+             [find (make-expansion-finder abbrev fold? distinct?)]
              [capitalize (lambda (word)
                            (let ([out (string-downcase word)])
                              (let loop ([i 0] [after-word? #f])
@@ -81,7 +82,7 @@
         (for-each
           (lambda (item)
             (apply search-words
-              (append item (list find (lambda (found) (emit (list->vector (map cased found))))))))
+              (append item (list find (lambda (found) (emit (cons answering (list->vector (map cased found)))))))))
           items)))
     input))
 
