@@ -107,7 +107,17 @@
            [(inside-itself) (make-inside-itself filename)]
            [else (make-i/o-filename-error filename)])])))
 
+  ;; Opening a pipe with no writer waits for one, and a device such as
+  ;; /dev/zero never ends, so only a regular file is opened. A path
+  ;; swapped for a pipe between the check and the open still waits.
+  (define (check-regular path)
+    (unless (or (file-regular? path) (not (file-exists? path)))
+      (raise (condition (make-i/o-filename-error path) (make-format-condition)
+                        (make-message-condition "~a is not a regular file")
+                        (make-irritants-condition (list path))))))
+
   (define (read-bytes path)
+    (check-regular path)
     (let ([bytes (call-with-port (open-file-input-port path) get-bytevector-all)])
       (if (eof-object? bytes) (make-bytevector 0) bytes)))
 
