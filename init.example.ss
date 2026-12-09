@@ -178,6 +178,13 @@
 (use-plugin difftastic)
 (use-plugin askpass)
 
+;;; Mail
+(use-plugin mail
+  (config
+    ;; (tables:set! mail/store:accounts "purelymail"
+    ;;   (mail/store:account [maildir "purelymail"] [addresses "jay@example.org"]))
+    ))
+
 ;;; Chats
 (use-plugin pi)
 (use-plugin chat)

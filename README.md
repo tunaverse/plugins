@@ -19,6 +19,7 @@ Some plugins need other programs installed:
 | downloads | sha256sum, tar; CMake 3.18, a C compiler, pkg-config, OpenSSL, zlib, brotli and zstd development files (macOS: Homebrew's cmake, pkg-config, openssl@3, brotli, zstd) |
 | git | git 2.38 |
 | grep | rg |
+| mail | notmuch 0.34 built with sexp queries; isync 1.4.4, not 1.5.0; on Debian, Ubuntu and Mint, libsecret-tools for secret-tool, which reads passwords from the keyring (macOS: Homebrew's notmuch, isync) |
 | pi | Pi 1.5.0 |
 | processes | Linux 5.4, or macOS 11 |
 | system-processes | Linux 5.4 |
