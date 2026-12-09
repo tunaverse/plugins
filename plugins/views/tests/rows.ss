@@ -70,14 +70,38 @@
             [(and (char? (document:token doc p)) (fx> (document:node-start (document:enclosing doc p)) 0)) (list p 0 boundary)]
             [else (loop (fx+ 1 (mod p (fxmax 1 (fx- n 2)))) (fx+ tries 1))])))))
 
-(define (same? idx fresh doc)
+(define (same-rows? idx fresh doc)
   (and (fx= (row-index-rows idx) (row-index-rows fresh))
        (for-all (lambda (p) (fx= (row-index-starts-before idx doc p) (row-index-starts-before fresh doc p)))
                 (iota (fx+ (document:length doc) 1)))
        (for-all (lambda (n) (fx= (row-index-row-start idx doc n) (row-index-row-start fresh doc n)))
                 (iota (row-index-rows fresh)))))
 
-(test "the row index after each of many random edits, replacements and edits that move a boundary between two nodes among them, is the index built afresh"
+(define (long-lines-and-index idx doc a z)
+  (call-with-values (lambda () (row-index-long-lines idx doc a z)) list))
+
+(define (long-lines idx doc a z) (car (long-lines-and-index idx doc a z)))
+
+(define (read-between idx doc a z) (cadr (long-lines-and-index idx doc a z)))
+
+(define (random-range doc)
+  (let* ([n (document:length doc)] [a (rand n)])
+    (values a (+ a (rand (- (+ n 1) a))))))
+
+;; Reading the long lines of part of the text keeps the rows as they were
+;; and finds the same lines when read again, there or anywhere.
+(define (same? idx fresh doc)
+  (let*-values ([(n) (document:length doc)] [(a z) (random-range doc)] [(read-index) (read-between idx doc a z)])
+    (and (same-rows? idx fresh doc)
+         (same-rows? read-index fresh doc)
+         (equal? (long-lines idx doc a z) (long-lines fresh doc a z))
+         (equal? (long-lines read-index doc a z) (long-lines fresh doc a z))
+         (equal? (long-lines read-index doc 0 n) (long-lines fresh doc 0 n)))))
+
+;; A limit this low makes many of the random lines long.
+(define long 4)
+
+(test "the row index after each of many random edits, replacements and edits that move a boundary between two nodes among them, is the index built afresh, with the same long lines, whether its text was unread, read in part or read whole"
   (let ([mismatches '()] [edits 0] [unbalanced 0])
     (do ([d 0 (fx+ d 1)]) ((fx= d 300))
       (let* ([wholes (make-eq-hashtable)]
@@ -88,7 +112,7 @@
           (when (fx< i 20)
             (when (fx= (rand 10) 0)
               (if (hashtable-contains? wholes 'g) (hashtable-delete! wholes 'g) (hashtable-set! wholes 'g #t)))
-            (let ([idx (if (or (not idx) (row-index-kinds-changed? idx kind-whole?)) (make-row-index doc version whole?) idx)])
+            (let ([idx (if (or (not idx) (row-index-kinds-changed? idx kind-whole?)) (make-row-index doc version whole? long) idx)])
               (let-values ([(s r piece) (let ([u (and (fx= (rand 4) 0) (unbalanced-edit doc))])
                                           (if u
                                               (begin (set! unbalanced (fx+ unbalanced 1)) (apply values u))
@@ -96,9 +120,14 @@
                 (let* ([new (document:replace doc s (fx+ s r) piece)])
                   (let-values ([(next before after) (row-index-update idx new (fx+ version 1) s r (document:length piece) (document:slice doc s (fx+ s r)) piece whole?)])
                     (set! edits (fx+ edits 1))
-                    (unless (or (pair? mismatches) (same? next (make-row-index new (fx+ version 1) whole?) new))
+                    (unless (or (pair? mismatches) (same? next (make-row-index new (fx+ version 1) whole? long) new))
                       (set! mismatches (list (document:datums doc) s r (document:datums piece))))
-                    (loop new next (fx+ version 1) (fx+ i 1))))))))))
+                    (loop new
+                          (case (rand 3)
+                            [(0) next]
+                            [(1) (let-values ([(a z) (random-range new)]) (read-between next new a z))]
+                            [else (read-between next new 0 (document:length new))])
+                          (fx+ version 1) (fx+ i 1))))))))))
     (check-equal? '() mismatches)
     (check (> edits 5000))
     (check (> unbalanced 500))))
@@ -111,8 +140,24 @@
          [piece (document:slice (document:from-datum '(r () (w () "x") "y" (w () "z"))) 2 6)]
          [new (document:replace doc 3 3 piece)])
     (let-values ([(idx before after)
-                  (row-index-update (make-row-index doc 0 whole?) new 1 3 0 (document:length piece) (document:slice doc 3 3) piece whole?)])
-      (check (same? idx (make-row-index new 1 whole?) new)))))
+                  (row-index-update (make-row-index doc 0 whole? 512) new 1 3 0 (document:length piece) (document:slice doc 3 3) piece whole?)])
+      (check (same? idx (make-row-index new 1 whole? 512) new)))))
+
+;; A line is read only up to a limit past its start before its end is
+;; looked up instead, so lines on either side of that limit, and of the
+;; index's, are found alike. A line's length counts its newline.
+(test "reading a text finds every line longer than the limit that meets the range, of any length and in any characters"
+  (let* ([lengths '(3 0 511 512 1023 1024 1025 1026 2100 4000 10 700)]
+         [line (lambda (k n) (list->string (map (lambda (i) (if (fx= (mod (+ i k) 7) 0) #\x00e9 #\a)) (iota n))))]
+         [text (apply string-append (map (lambda (n k) (string-append (line k n) "\n")) lengths (iota (length lengths))))]
+         [doc (document:from-datum (list 'r '() (string-append text (line 0 1500))))]
+         [spans (let loop ([ns (append (map (lambda (n) (+ n 1)) lengths) '(1500))] [at 1] [acc '()])
+                  (if (null? ns) (reverse acc) (loop (cdr ns) (+ at (car ns)) (cons (cons at (+ at (car ns))) acc))))]
+         [long-meeting (lambda (a z) (map car (filter (lambda (s) (and (> (- (cdr s) (car s)) 512) (< (car s) z) (> (cdr s) a))) spans)))])
+    (for-each
+      (lambda (a z) (check-equal? (long-meeting a z) (long-lines (make-row-index doc 0 (lambda (n) #f) 512) doc a z)))
+      (list 1 3000 5000 (- (document:length doc) 2))
+      (list (- (document:length doc) 1) 9000 5001 (- (document:length doc) 1)))))
 
 ;; Each edit replaces the index's entries over what it touched, so what
 ;; an edit costs stays the same however many came before it.
@@ -121,7 +166,7 @@
          [x (document:slice (document:from-datum "x") 0 1)]
          [p (document:line-start doc0 20)])
     (define (typed n)
-      (let loop ([i 0] [doc doc0] [idx (make-row-index doc0 0 (lambda (n) #f))])
+      (let loop ([i 0] [doc doc0] [idx (make-row-index doc0 0 (lambda (n) #f) 512)])
         (if (= i n)
             (values doc idx)
             (let ([next (document:replace doc p p x)])

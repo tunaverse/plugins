@@ -1222,15 +1222,22 @@
   ;; never kept for the buffer.
   (define (buffer-index b doc)
     (if (not (eq? doc (buffers:document b)))
-        (make-row-index doc 0 whole-node?)
+        (make-row-index doc 0 whole-node? segment-length)
         (let ([idx (hashtable-ref row-indexes b #f)])
           (if (and idx (fx= (row-index-version idx) (buffers:version b)))
               idx
-              (let ([idx (make-row-index doc (buffers:version b) whole-node?)])
+              (let ([idx (make-row-index doc (buffers:version b) whole-node? segment-length)])
                 (hashtable-set! row-indexes b idx)
                 idx)))))
 
   (define (index-of v doc) (buffer-index (view-record-buffer v) doc))
+
+  (define (long-line-starts v doc a z)
+    (let ([b (view-record-buffer v)])
+      (let-values ([(starts idx) (row-index-long-lines (buffer-index b doc) doc a z)])
+        (when (eq? doc (buffers:document b))
+          (hashtable-set! row-indexes b idx))
+        starts)))
 
   (define (check-row-index! b)
     (let ([idx (hashtable-ref row-indexes b #f)])
@@ -1311,14 +1318,15 @@
   ;; block after a fold, which hides the blocks starting inside it, are
   ;; looked up in the row index.
   (define (drawn-block-number ctx p)
-    (let ([last (context-numbered ctx)] [spans (context-folds ctx)])
+    (let ([last (context-numbered-at ctx)] [spans (context-folds ctx)])
       (let ([n (cond
                  [(not last) (block-number (context-view ctx) (context-doc ctx) p)]
-                 [(fx= p (car last)) (cdr last)]
-                 [(fx> (count-below spans p car) (count-below spans (car last) car))
+                 [(fx= p last) (context-numbered ctx)]
+                 [(fx> (count-below spans p car) (count-below spans last car))
                   (block-number (context-view ctx) (context-doc ctx) p)]
-                 [else (fx+ (cdr last) 1)])])
-        (context-numbered-set! ctx (cons p n))
+                 [else (fx+ (context-numbered ctx) 1)])])
+        (context-numbered-at-set! ctx p)
+        (context-numbered-set! ctx n)
         n)))
 
   (define (blocks-to v doc z)
@@ -1460,16 +1468,14 @@
   (define (long-lines-between v doc a z)
     (if (not (wrap-lines))
         '()
-        (let ([idx (index-of v doc)])
-          (let loop ([p a] [acc '()])
-            (if (fx>= p z)
-                (reverse acc)
-                (let-values ([(kind s e) (row-index-block-at idx doc p)])
-                  (if (and (eq? kind 'line) (fx> (fx- e s) segment-length))
-                      (let-values ([(ls le n) (line-at v doc (fxmax s a))])
-                        (loop (fxmax e le (fx+ p 1))
-                              (if (and (long-line? n ls le) (fx< ls z) (fx< a le)) (cons (list ls le n) acc) acc)))
-                      (loop (fxmax e (fx+ p 1)) acc))))))))
+        (let loop ([starts (long-line-starts v doc a z)] [past 0] [acc '()])
+          (cond
+            [(null? starts) (reverse acc)]
+            [(fx< (car starts) past) (loop (cdr starts) past acc)]
+            [else
+             (let-values ([(ls le n) (line-at v doc (fxmax (car starts) a))])
+               (loop (cdr starts) (fxmax le (fx+ (car starts) 1))
+                     (if (and (long-line? n ls le) (fx< ls z) (fx< a le)) (cons (list ls le n) acc) acc)))]))))
 
   (define (segment-index v doc n s e p)
     (let-values ([(a z i) (segment-bounds v doc n s e p)]) i))
@@ -1999,7 +2005,7 @@
   (define-record-type (context new-context context?)
     (sealed #t)
     (fields view client doc lo hi ws we root cursors anchors regions spans longest folds (mutable shown) item-ids marks? ends
-            marker pieces gaps (mutable numbered) gutter))
+            marker pieces gaps (mutable numbered-at) (mutable numbered) gutter))
 
   (define-record-type gutter
     (sealed #t)
@@ -2384,7 +2390,7 @@
                                             (sideways-pieces v doc ws we (side-windows v doc cs) marks))])
               (new-context v client doc lo hi ws we (document:token doc 0) (shown (cursor-points v doc replacing)) (shown (anchor-points v))
                            regions spans (longest-span spans) (fold-index-spans (fold-index-of v)) '() (item-ids v b) #t (make-eqv-hashtable)
-                           marker pieces gaps #f
+                           marker pieces gaps #f #f
                            (and client (gutter-of v doc client ws we)))))))))
 
   (define (gutter-entries? entries)
@@ -2892,49 +2898,69 @@
                                              (exists text-piece? run) #f #t))
                       acc))]
           [else (one-line run rs re class line at-start? #f #t acc)]))
-      (define (own-newline-end? r)
-        (let ([p (fx- (frame-run-end r) 1)])
+      (define (own-newline-end? end)
+        (let ([p (fx- end 1)])
           (and (eqv? (document:token doc p) #\newline)
                (fx= (document:node-start (document:enclosing doc p)) (document:node-start node)))))
       (define (folded? p)
         (let* ([spans (context-folds ctx)] [i (fx- (count-below spans (fx+ p 1) car) 1)])
           (and (fx>= i 0) (fx< p (cdr (vector-ref spans i))))))
-      (define (joined runs)
-        (let loop ([runs runs] [acc '()])
-          (cond
-            [(null? runs) (reverse acc)]
-            [(and (pair? (cdr runs)) (frame-run-line? (car runs)) (folded? (fx- (frame-run-end (car runs)) 1))
-                  (own-newline-end? (car runs)))
-             (let ([a (car runs)] [b (cadr runs)])
-               (loop (cons (make-frame-run (frame-run-start a) (frame-run-end b) #t '()) (cddr runs)) acc))]
-            [else (loop (cdr runs) (cons (car runs) acc))])))
       (define (empty-run at acc)
         (cond
           [(and root? (fx= at ce)) (one-line '() at at #f (document:line doc at) #f #f #t acc)]
           [(and (fx= at ce) (or (pair? (cursors-in ctx at at)) (pair? (anchors-in ctx at at))))
            (one-line '() at at #f (document:line doc at) #f #f #f acc)]
           [else acc]))
-      (let ([runs (joined (frame-runs doc node s e))])
-        (if (null? runs)
-            (reverse (empty-run s '()))
-            (let loop ([runs runs] [known #f] [rest (items-of ctx node s e)] [off 0] [acc '()])
-              (let*-values ([(r) (car runs)] [(rs) (frame-run-start r)]
-                            [(newline?) (or (pair? (cdr runs)) (own-newline-end? r))]
-                            [(re) (if newline? (fx- (frame-run-end r) 1) (frame-run-end r))]
-                            [(items rest off) (take-items rest off re)]
-                            [(newline rest off) (take-items rest off (frame-run-end r))])
-                (let* ([line (and (frame-run-line? r) (or known (document:line doc rs)))]
-                       [acc (cond
-                              [(and (null? items) (folded? rs)) acc]
-                              [line (as-line items rs re (and newline? (held-line-class ctx rs (fx+ re 1))) line (and known #t) acc)]
-                              [else (append (reverse (block-items ctx items rs re wrapped)) acc)])])
-                  (cond
-                    [(pair? (cdr runs))
-                     (loop (cdr runs)
-                           (and line newline? (null? (frame-run-children r)) (for-all text-piece? items) (fx+ line 1))
-                           rest off acc)]
-                    [(and newline? (fx= (frame-run-end r) e)) (reverse (empty-run e acc))]
-                    [else (reverse acc)]))))))))
+      (define (draw-run rs end line? children newline? known rest off acc)
+        (let*-values ([(re) (if newline? (fx- end 1) end)]
+                      [(items rest off) (take-items rest off re)]
+                      [(rest off) (drop-items rest off end)])
+          (let ([line (and line? (or known (document:line doc rs)))])
+            (values (and line newline? (null? children) (for-all text-piece? items) (fx+ line 1))
+                    rest off
+                    (cond
+                      [(and (null? items) (folded? rs)) acc]
+                      [line (as-line items rs re (and newline? (held-line-class ctx rs (fx+ re 1))) line (and known #t) acc)]
+                      [else (append (reverse (block-items ctx items rs re wrapped)) acc)])))))
+      ;; Most frames hold one line of their own text, as a paragraph or a
+      ;; list's item does, which their drawn items show without a lookup
+      ;; in the document, and draw it without the state the walk of many
+      ;; runs keeps.
+      (let ([items (items-of ctx node s e)])
+        (if (one-text-line? items s e)
+            (let*-values ([(newline?) (ends-in-newline? items)]
+                          [(known rest off acc) (draw-run s e #t '() newline? #f items 0 '())])
+              (reverse (if newline? (empty-run e acc) acc)))
+            (let ([known #f] [rest items] [off 0] [acc '()] [last-end #f])
+              (for-each-frame-run doc node s e
+                (lambda (end) (and (folded? (fx- end 1)) (own-newline-end? end)))
+                (lambda (rs end line? children more?)
+                  (let-values ([(k r o a) (draw-run rs end line? children (or more? (own-newline-end? end)) known rest off acc)])
+                    (set! known k)
+                    (set! rest r)
+                    (set! off o)
+                    (set! acc a)
+                    (set! last-end end))))
+              (cond
+                [(not last-end) (reverse (empty-run s '()))]
+                [(and (fx= last-end e) (own-newline-end? last-end)) (reverse (empty-run e acc))]
+                [else (reverse acc)]))))))
+
+  ;; ITEMS, drawn from S to E, hold text only, all of it, with no newline
+  ;; but at E, and so are one row as the row splitter cuts them: a node
+  ;; among them is no text, and a fold hides text that may hold newlines.
+  (define (one-text-line? items s e)
+    (let loop ([items items] [at s])
+      (and (pair? items)
+           (text-piece? (car items))
+           (fx= (text-piece-at (car items)) at)
+           (let* ([str (text-piece-string (car items))] [n (string-length str)] [end (fx+ at n)] [last? (fx= end e)])
+             (and (let scan ([i 0]) (or (fx>= i (if last? (fx- n 1) n)) (and (not (char=? (string-ref str i) #\newline)) (scan (fx+ i 1)))))
+                  (if last? (null? (cdr items)) (loop (cdr items) end)))))))
+
+  (define (ends-in-newline? items)
+    (let* ([str (text-piece-string (car (last-pair items)))] [n (string-length str)])
+      (and (fx> n 0) (char=? (string-ref str (fx- n 1)) #\newline))))
 
   ;; The items of RUN before AT, and those from AT on, RUN's first item a
   ;; text piece whose first OFF characters are taken already: a text piece
@@ -2957,6 +2983,23 @@
                 (if (fx>= (item-start item) at)
                     (values (reverse acc) run 0)
                     (loop (cdr run) 0 (cons item acc))))))))
+
+  ;; What take-items leaves of RUN from AT on, without copying what it
+  ;; passes: a line's newline is taken from the text but never drawn.
+  (define (drop-items run off at)
+    (let loop ([run run] [off off])
+      (if (null? run)
+          (values '() 0)
+          (let ([item (car run)])
+            (if (text-piece? item)
+                (let ([a (text-piece-at item)] [n (string-length (text-piece-string item))])
+                  (cond
+                    [(fx>= (fx+ a off) at) (values run off)]
+                    [(fx<= (fx+ a n) at) (loop (cdr run) 0)]
+                    [else (values run (fx- at a))]))
+                (if (fx>= (item-start item) at)
+                    (values run 0)
+                    (loop (cdr run) 0)))))))
 
   (define (split-run run at)
     (let loop ([run run] [acc '()])
@@ -3113,7 +3156,7 @@
         datum
         (guard (c [(not (cancelled? c)) (report c) '()])
           (let* ([doc (document:from-datum datum)] [n (document:length doc)]
-                 [sub (new-context (context-view ctx) (context-client ctx) doc 0 n 0 n #f '() '() '#() '#() 0 '() '() #f #f (make-eqv-hashtable) #f #f '() #f #f)])
+                 [sub (new-context (context-view ctx) (context-client ctx) doc 0 n 0 n #f '() '() '#() '#() 0 '() '() #f #f (make-eqv-hashtable) #f #f '() #f #f #f)])
             (parameterize ([current-context sub])
               (let loop ([p 0] [acc '()])
                 (if (fx>= p n)
@@ -3280,7 +3323,7 @@
                                   (cons (styled-entry (style (caddr s) '() #f) (car s) (cadr s) rank) acc)))))]
            [sorted (list->vector (list-sort (lambda (a b) (fx< (span-entry-start a) (span-entry-start b))) entries))]
            [ctx (new-context v client #f 0 n 0 n #f '() '() '#() sorted (longest-span sorted) '() '() #f #f
-                             (make-eqv-hashtable) #f #f '() #f #f)])
+                             (make-eqv-hashtable) #f #f '() #f #f #f)])
       (parameterize ([current-context ctx] [enclosing-regions '()])
         (line-content ctx (list (make-text-piece 0 text)) 0 n #f))))
 

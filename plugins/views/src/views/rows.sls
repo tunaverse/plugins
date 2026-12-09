@@ -1,17 +1,27 @@
-;; views draws by frame-runs too, so what the index counts and what is
-;; drawn cannot disagree.
+;; views draws by for-each-frame-run too, so what the index counts and
+;; what is drawn agree; a frame of one line of its own text it draws
+;; without the walk, as the one run the walk would find there.
 (library (views rows)
-  (export frame-runs make-frame-run frame-run-start frame-run-end frame-run-line? frame-run-children
+  (export for-each-frame-run
           make-row-index row-index? row-index-version row-index-update row-index-rows row-index-starts-before
-          row-index-row-start row-index-block-at row-index-kinds-changed?)
+          row-index-row-start row-index-block-at row-index-long-lines row-index-kinds-changed?)
   (import (chezscheme) (document))
 
   (define gap 0)
   (define line 1)
   (define whole 2)
+  ;; Text is not read for long lines until a draw asks for them, so making
+  ;; an index reads none. Short text holds no line longer than the index's
+  ;; limit: reading text for long lines makes each longer line a line entry
+  ;; of its own.
   (define text 3)
   (define atoms 4)
   (define last-line 5)
+  (define short 6)
+
+  (define (text-kind? kind) (or (fx= kind text) (fx= kind short)))
+
+  (define (joinable? kind) (or (fx= kind gap) (fx= kind atoms) (text-kind? kind)))
 
   (define (chars-in doc a b)
     (fx- (document:offset doc b (document:unit characters)) (document:offset doc a (document:unit characters))))
@@ -26,47 +36,102 @@
         0
         (fx+ (newlines-in doc a b) (if (eqv? (document:token doc (fx- b 1)) #\newline) 0 1))))
 
-  (define-record-type frame-run
-    (sealed #t)
-    (fields start end line? children))
+  ;; A lookup in the document's line index reads up to a run of its text,
+  ;; so a line is read only this far before its end is looked up instead.
+  (define line-read-limit 1024)
 
-  ;; A newline is counted by the document's own line index, so a string
-  ;; costs its newlines, not its characters, and a stretch that is all
-  ;; text, as a plain file's is, is cut by the index without a walk.
-  (define (frame-runs doc F from to)
-    (if (and (fx< from to) (fx= (chars-in doc from to) (fx- to from)) (fx= (atoms-in doc from to) 0))
-        (let ([l0 (document:line doc from)] [l1 (document:line doc to)])
-          (let loop ([i l1] [end to] [runs '()])
-            (if (fx= i l0)
-                (if (fx< from end) (cons (make-frame-run from end #t '()) runs) runs)
-                (let ([s (document:line-start doc i)])
-                  (loop (fx- i 1) s (if (fx< s end) (cons (make-frame-run s end #t '()) runs) runs))))))
-        (walked-runs doc F from to)))
+  ;; FROM to TO holds characters only, so each position is one character,
+  ;; and its lines' ends are found from one walk of its bytes rather than
+  ;; a lookup each. Each walk ends at most a read limit past the last line
+  ;; start, as the chunk walk cannot stop early; a window with no line end
+  ;; lies in a long line, which is skipped by a lookup, not read whole.
+  (define (for-each-line-break doc from to proc)
+    (let next ([start from] [p from])
+      (when (fx< p to)
+        (let* ([end (fxmin to (fx+ start line-read-limit 1))]
+               [last (last-line-start doc p end start proc)])
+          (cond
+            [(fx> last start) (next last end)]
+            [(fx= end to)]
+            [else
+             (let ([n (document:line doc start)])
+               (unless (fx= n (document:line doc to))
+                 (let ([b (document:line-start doc (fx+ n 1))])
+                   (proc b)
+                   (next b b))))])))))
 
-  (define (walked-runs doc F from to)
-    (let ([runs '()] [start from] [has-text? #f] [children '()])
+  ;; PROC gets each line start after a newline in [FROM, TO); the last
+  ;; one, or START if none, is returned.
+  (define (last-line-start doc from to start proc)
+    (let ([p from] [start start])
+      (document:for-each-utf8-chunk doc from to
+        (lambda (bv s e)
+          (let loop ([j s] [q p] [st start])
+            (if (fx= j e)
+                (begin (set! p q) (set! start st))
+                (let ([x (bytevector-u8-ref bv j)])
+                  (cond
+                    [(fx= (fxlogand x #xC0) #x80) (loop (fx+ j 1) q st)]
+                    [(fx= x 10) (let ([q (fx+ q 1)]) (proc q) (loop (fx+ j 1) q q))]
+                    [else (loop (fx+ j 1) (fx+ q 1) st)]))))))
+      start))
+
+  (define (text-only? doc from to)
+    (and (fx< from to) (fx= (chars-in doc from to) (fx- to from)) (fx= (atoms-in doc from to) 0)))
+
+  ;; Each run goes to PROC as it is found, with whether another follows,
+  ;; so a draw makes no list of its runs. A line run whose end JOINS? is
+  ;; one with the run after it, as a fold that hides a newline joins two.
+  (define (for-each-frame-run doc F from to joins? proc)
+    (define (pending-runs walk)
+      (let ([ps #f] [pe #f] [pl #f] [pc '()])
+        (walk
+          (lambda (s e line? children)
+            (cond
+              [(not ps) (set! ps s) (set! pe e) (set! pl line?) (set! pc children)]
+              [(and pl (joins? pe)) (set! pe e) (set! pc '())]
+              [else (proc ps pe pl pc #t) (set! ps s) (set! pe e) (set! pl line?) (set! pc children)])))
+        (when ps (proc ps pe pl pc #f))))
+    (cond
+      [(not (text-only? doc from to)) (pending-runs (lambda (run!) (walk-runs doc F from to run!)))]
+      [(fx= (text-rows doc from to) 1) (proc from to #t '() #f)]
+      [else
+       (pending-runs
+         (lambda (run!)
+           (let ([start from])
+             (for-each-line-break doc from to
+               (lambda (b)
+                 (when (fx< b to)
+                   (run! start b #t '())
+                   (set! start b))))
+             (run! start to #t '()))))]))
+
+  (define (walk-runs doc F from to run!)
+    (let ([start from] [has-text? #f] [children '()])
       (define (end-run! at line?)
-        (set! runs (cons (make-frame-run start at line? (reverse children)) runs))
+        (run! start at line? (reverse children))
         (set! start at)
         (set! has-text? #f)
         (set! children '()))
       (document:for-each-child F from to
         (lambda (child at)
           (if (string? child)
-              (let* ([n (string-length child)] [l0 (document:line doc at)] [nls (fx- (document:line doc (fx+ at n)) l0)])
-                (do ([i 1 (fx+ i 1)]) ((fx> i nls))
-                  (end-run! (document:line-start doc (fx+ l0 i)) #t))
+              (let ([n (string-length child)])
+                (do ([i 0 (fx+ i 1)]) ((fx= i n))
+                  (when (char=? (string-ref child i) #\newline)
+                    (end-run! (fx+ at i 1) #t)))
                 (unless (fx= (fx+ at n) start) (set! has-text? #t)))
               (set! children (cons child children)))))
-      (when (fx< start to) (end-run! to has-text?))
-      (reverse runs)))
+      (when (fx< start to) (end-run! to has-text?))))
 
-  (define (make-acc) (list '()))
+  (define (make-acc limit) (cons '() limit))
+
+  (define (acc-limit acc) (cdr acc))
 
   (define (emit! acc kind len rows)
     (when (fx> len 0)
       (let ([l (car acc)])
-        (if (and (pair? l) (fx= (vector-ref (car l) 0) kind) (memv kind (list gap text atoms)))
+        (if (and (pair? l) (fx= (vector-ref (car l) 0) kind) (joinable? kind))
             (let ([e (car l)])
               (vector-set! e 1 (fx+ (vector-ref e 1) len))
               (vector-set! e 2 (fx+ (vector-ref e 2) rows)))
@@ -74,19 +139,42 @@
 
   (define (acc-entries acc) (reverse (car acc)))
 
+  (define (emit-text! acc doc from to)
+    (emit! acc (if (fx<= (fx- to from) (acc-limit acc)) short text) (fx- to from) (text-rows doc from to)))
+
+  (define (emit-read-text! acc doc from to)
+    (let ([limit (acc-limit acc)])
+      (if (fx<= (fx- to from) limit)
+          (emit! acc short (fx- to from) (text-rows doc from to))
+          (let ([text-start from] [start from] [rows 0])
+            (define (line! e)
+              (if (fx> (fx- e start) limit)
+                  (begin
+                    (emit! acc short (fx- start text-start) rows)
+                    (emit! acc line (fx- e start) 1)
+                    (set! text-start e)
+                    (set! rows 0))
+                  (set! rows (fx+ rows 1)))
+              (set! start e))
+            (for-each-line-break doc from to line!)
+            (when (fx< start to) (line! to))
+            (emit! acc short (fx- to text-start) rows)))))
+
+  (define (run-kind acc children start end)
+    (if (and (null? children) (fx<= (fx- end start) (acc-limit acc))) short line))
+
   (define (split! acc doc F from to whole?)
     (let ([len (fx- to from)] [content-end (fx- (document:node-end F) 1)])
       (cond
         [(fx= len 0)]
         [(and (fx= to content-end) (fx= (atoms-in doc from to) len)) (emit! acc atoms len len)]
-        [(and (fx= (chars-in doc from to) len) (fx= (atoms-in doc from to) 0)) (emit! acc text len (text-rows doc from to))]
+        [(and (fx= (chars-in doc from to) len) (fx= (atoms-in doc from to) 0)) (emit-text! acc doc from to)]
         [else
-         (for-each
-           (lambda (r)
-             (if (frame-run-line? r)
-                 (emit! acc (if (null? (frame-run-children r)) text line) (fx- (frame-run-end r) (frame-run-start r)) 1)
-                 (for-each (lambda (n) (emit-block! acc doc n whole?)) (frame-run-children r))))
-           (frame-runs doc F from to))])))
+         (for-each-frame-run doc F from to (lambda (end) #f)
+           (lambda (start end line? children more?)
+             (if line?
+                 (emit! acc (run-kind acc children start end) (fx- end start) 1)
+                 (for-each (lambda (n) (emit-block! acc doc n whole?)) children))))])))
 
   (define (emit-block! acc doc n whole?)
     (let ([s (document:node-start n)] [e (document:node-end n)])
@@ -104,8 +192,8 @@
           (and (eqv? (document:token doc (fx- ce 1)) #\newline)
                (fx= (document:node-start (document:enclosing doc (fx- ce 1))) 0)))))
 
-  (define (build-entries doc whole?)
-    (let ([acc (make-acc)] [n (document:length doc)])
+  (define (build-entries doc whole? limit)
+    (let ([acc (make-acc limit)] [n (document:length doc)])
       (emit! acc gap 1 0)
       (split! acc doc (document:token doc 0) 1 (fx- n 1) whole?)
       (if (root-last-empty? doc) (emit! acc last-line 1 1) (emit! acc gap 1 0))
@@ -158,10 +246,11 @@
     (if (null? entries) (make-branch '()) (make-branch (list (raise-up (map make-leaf (chunks entries leaf-max)))))))
 
   ;; KINDS holds each kind the rule asked about with its answer, so a kind
-  ;; redefined to be whole, or no longer, is noticed.
+  ;; redefined to be whole, or no longer, is noticed. A line longer than
+  ;; LIMIT positions is long.
   (define-record-type (row-index new-row-index row-index?)
     (sealed #t)
-    (fields tree version kinds))
+    (fields tree version kinds limit))
 
   (define (asking whole? kinds)
     (lambda (n)
@@ -169,9 +258,9 @@
         (hashtable-set! kinds (document:node-kind n) answer)
         answer)))
 
-  (define (make-row-index doc version whole?)
+  (define (make-row-index doc version whole? limit)
     (let ([kinds (make-eq-hashtable)])
-      (new-row-index (tree-from-entries (build-entries doc (asking whole? kinds))) version kinds)))
+      (new-row-index (tree-from-entries (build-entries doc (asking whole? kinds) limit)) version kinds limit)))
 
   (define (row-index-kinds-changed? idx kind-whole?)
     (let-values ([(ks vs) (hashtable-entries (row-index-kinds idx))])
@@ -184,7 +273,7 @@
       [(fx= o 0) 0]
       [(fx= kind gap) 0]
       [(fx= kind atoms) o]
-      [(fx= kind text) (fx+ 1 (newlines-in doc start (fx- (fx+ start o) 1)))]
+      [(text-kind? kind) (fx+ 1 (newlines-in doc start (fx- (fx+ start o) 1)))]
       [else 1]))
 
   (define (starts-before t doc p)
@@ -239,13 +328,59 @@
                 [next (if (fx= l (document:line doc (document:length doc))) end (document:line-start doc (fx+ l 1)))])
            (values 'line s (fxmin end next)))])))
 
+  (define (for-each-entry t a z proc)
+    (let down ([x t] [off 0])
+      (let ([lens (vector-ref x 1)] [k (size-of x)])
+        (let loop ([i 0] [off off])
+          (when (and (fx< i k) (fx< off z))
+            (let ([e (fx+ off (fxvector-ref lens i))])
+              (when (fx> e a)
+                (if (leaf? x)
+                    (proc (bytevector-u8-ref (vector-ref x 0) i) off (fxvector-ref lens i))
+                    (down (vector-ref (vector-ref x 0) i) off)))
+              (loop (fx+ i 1) e)))))))
+
+  ;; The starts, in order, of the long lines in [A, Z), as
+  ;; row-index-block-at gives them, and the index with the text it read
+  ;; for them kept as read, so that no later draw reads it again.
+  (define (row-index-long-lines idx doc a z)
+    (if (fx>= a z)
+        (values '() idx)
+        (let ([limit (row-index-limit idx)] [found '()] [reads '()])
+          (define (long! at len) (when (fx> len limit) (set! found (cons at found))))
+          (for-each-entry (row-index-tree idx) a z
+            (lambda (kind start len)
+              (cond
+                [(fx= kind line) (long! start len)]
+                [(fx= kind text)
+                 (let ([from (line-start-at idx doc (fxmax a start))]
+                       [to (line-end-at idx doc (fx- (fxmin z (fx+ start len)) 1))]
+                       [acc (make-acc limit)])
+                   (emit-read-text! acc doc from to)
+                   (let ([es (acc-entries acc)])
+                     (let loop ([es es] [at from])
+                       (unless (null? es)
+                         (when (fx= (vector-ref (car es) 0) line) (long! at (vector-ref (car es) 1)))
+                         (loop (cdr es) (fx+ at (vector-ref (car es) 1)))))
+                     (set! reads (cons (vector from to es) reads))))])))
+          (values (reverse found)
+                  (if (null? reads)
+                      idx
+                      (new-row-index
+                        (fold-left (lambda (t r) (splice t doc (vector-ref r 0) (vector-ref r 1) (vector-ref r 2) 0)) (row-index-tree idx) reads)
+                        (row-index-version idx) (row-index-kinds idx) limit))))))
+
+  (define (line-start-at idx doc p) (let-values ([(kind s e) (row-index-block-at idx doc p)]) s))
+
+  (define (line-end-at idx doc p) (let-values ([(kind s e) (row-index-block-at idx doc p)]) e))
+
   (define (piece doc kind start a b shift)
     (let ([len (fx- b a)])
       (cond
         [(fx= len 0) #f]
         [(fx= kind gap) (vector gap len 0)]
         [(fx= kind atoms) (vector atoms len len)]
-        [(fx= kind text) (vector text len (text-rows doc (fx+ start a shift) (fx+ start b shift)))]
+        [(text-kind? kind) (vector kind len (text-rows doc (fx+ start a shift) (fx+ start b shift)))]
         [(fx= a 0) (vector kind len 1)]
         [else (assertion-violation 'views "a row cut inside" kind a b)])))
 
@@ -253,7 +388,7 @@
     (let loop ([es es] [acc '()])
       (cond
         [(null? es) (reverse acc)]
-        [(and (pair? acc) (fx= (vector-ref (car acc) 0) (vector-ref (car es) 0)) (memv (vector-ref (car es) 0) (list gap text atoms)))
+        [(and (pair? acc) (fx= (vector-ref (car acc) 0) (vector-ref (car es) 0)) (joinable? (vector-ref (car es) 0)))
          (loop (cdr es) (cons (vector (vector-ref (car es) 0) (fx+ (vector-ref (car acc) 1) (vector-ref (car es) 1))
                                       (fx+ (vector-ref (car acc) 2) (vector-ref (car es) 2)))
                               (cdr acc)))]
@@ -360,7 +495,7 @@
                              (up (document:enclosing doc o)))))))])
       (if F
           (update-in idx doc version s r k whole? F)
-          (values (make-row-index doc version whole?) 0 0))))
+          (values (make-row-index doc version whole? (row-index-limit idx)) 0 0))))
 
   (define (update-in idx doc version s r k whole? F)
     (let* ([t (row-index-tree idx)]
@@ -371,13 +506,22 @@
            [ce (fx- (document:node-end F) 1)]
            [own-text? #f]
            [own-newline? #f])
+      ;; Only an insertion of text and nodes together walks its children,
+      ;; so a list's rows set anew, all atoms, cost no walk of the rows.
       (when (fx> k 0)
-        (document:for-each-child F s (fx+ s k)
-          (lambda (child at)
-            (when (string? child)
-              (set! own-text? #t)
-              (when (fx< (document:line doc at) (document:line doc (fx+ at (string-length child))))
-                (set! own-newline? #t))))))
+        (let ([text-chars (fx- (chars-in doc s (fx+ s k)) (atoms-in doc s (fx+ s k)))])
+          (cond
+            [(fx= text-chars 0)]
+            [(and (fx= text-chars k) (own? doc F s))
+             (set! own-text? #t)
+             (set! own-newline? (fx> (newlines-in doc s (fx+ s k)) 0))]
+            [else
+             (document:for-each-child F s (fx+ s k)
+               (lambda (child at)
+                 (when (string? child)
+                   (set! own-text? #t)
+                   (when (fx< (document:line doc at) (document:line doc (fx+ at (string-length child))))
+                     (set! own-newline? #t)))))])))
       ;; A last run without text stays without text unless the edit puts
       ;; text of F's own into it; then only the children it touched change.
       ;; Text put in a run without a newline leaves one run, so one row.
@@ -393,10 +537,11 @@
         (let-values ([(a b) (if textless?
                                 (values (child-start s) (if (fx> k 0) (child-end (fx+ s k -1)) (if (own? doc F s) s (child-end s))))
                                 (values (holding-run-start doc F s) (holding-run-end doc F (fx+ s k))))])
-          (let ([acc (make-acc)])
+          (let ([acc (make-acc (row-index-limit idx))])
             (cond
+              [(and textless? (fx= (atoms-in doc a b) (fx- b a))) (emit! acc atoms (fx- b a) (fx- b a))]
               [textless? (document:for-each-child F a b (lambda (c at) (emit-block! acc doc c whole?)))]
-              [one-line? (emit! acc (if (and (fx= (chars-in doc a b) (fx- b a)) (fx= (atoms-in doc a b) 0)) text line) (fx- b a) 1)]
+              [one-line? (emit! acc (if (and (fx= (chars-in doc a b) (fx- b a)) (fx= (atoms-in doc a b) 0)) (run-kind acc '() a b) line) (fx- b a) 1)]
               [else (split! acc doc F a b whole?)])
             (let ([tail? (and root? (fx= b ce))])
               (when tail?
@@ -405,4 +550,4 @@
                      [before (starts-before t doc a)]
                      [t2 (splice t doc a (fx- b delta) (acc-entries acc) delta)]
                      [after (fx- (rows-of t2) (starts-before t2 doc b))])
-                (values (new-row-index t2 version kinds) before after)))))))))
+                (values (new-row-index t2 version kinds (row-index-limit idx)) before after)))))))))
