@@ -2,7 +2,7 @@
 (import (buffers) (document) (languages) (modes) (syntax characters) (hooks) (tables))
 
 (tables:define-table lexers
-  "Maps a major mode to its lexer, a procedure of a document that returns the document's lexemes.")
+  "Maps a major mode to its lexer, a procedure of a document that returns the document's lexemes. A list's text read alone from its opening bracket must lex as it does within the document.")
 
 (tables:define-table resumers
   "Maps a lexer to the procedure that lexes a document from a line start, given the lexer's state there: called with the document, the line start, the state, #f at the start of the text, and a position, it returns the lexemes up to the first line start at or after the position that no lexeme spans, or the end of the text, the position it stopped at, and a vector of its state at each line start it passed. The plugin keeps a buffer's states and lexes from the last line it holds.")
@@ -314,13 +314,15 @@
         (assertion-violation who "the lexer did not return lexemes in order within the document" mode lexer))
       v))
 
-  (define (shifted v by)
-    (if (fx= by 0)
+  (define (shifted v by) (moved-lexemes v by 0))
+
+  (define (moved-lexemes v by deeper)
+    (if (and (fx= by 0) (fx= deeper 0))
         v
         (vector-map
           (lambda (l)
             (make-lexeme-record (lexeme-record-class l) (fx+ (lexeme-record-start l) by)
-              (fx+ (lexeme-record-end l) by) (lexeme-record-depth l)
+              (fx+ (lexeme-record-end l) by) (fx+ (lexeme-record-depth l) deeper)
               (lexeme-record-open-ended? l) (lexeme-record-mismatched? l)))
           v)))
 
@@ -401,9 +403,19 @@
     (sealed #t)
     (fields lexer (mutable lexemes) (mutable end) (mutable line) (mutable states) (mutable lexed)))
 
+  ;; A local lex whose form an edit after it joined to the next line
+  ;; is outgrown: it answers no question, as a list left open in it may
+  ;; now close, but its text is unchanged, so the lex of the grown form
+  ;; reads only what the form gained.
   (define-record-type lex
     (sealed #t)
     (fields kind lexer start end lexed))
+
+  ;; The old lexed is read again only when a question needs it, since a
+  ;; command may make many edits between two questions.
+  (define-record-type edited
+    (sealed #t)
+    (fields lexed start removed inserted))
 
   (define-record-type walk
     (sealed #t)
@@ -419,9 +431,20 @@
             (eq-hashtable-set! known-by-buffer buffer k)
             k))))
 
-  (define (known-lex k kind lexer covers? make)
-    (let ([found (find (lambda (l) (and (eq? (lex-kind l) kind) (eq? (lex-lexer l) lexer) (covers? (lex-start l) (lex-end l))))
-                       (known-lexes k))])
+  (define (known-lex k kind lexer covers? make relex)
+    (let ([found (let loop ([ls (known-lexes k)])
+                   (cond
+                     [(null? ls) #f]
+                     [(not (and (eq? (lex-kind (car ls)) kind) (eq? (lex-lexer (car ls)) lexer)
+                                (covers? (lex-start (car ls)) (lex-end (car ls)))))
+                      (loop (cdr ls))]
+                     [(edited? (lex-lexed (car ls)))
+                      (let* ([old (car ls)] [l (relex old)])
+                        (cond
+                          [(eq? l old) (loop (cdr ls))]
+                          [l (known-lexes-set! k (map (lambda (x) (if (eq? x old) l x)) (known-lexes k))) l]
+                          [else (known-lexes-set! k (remq old (known-lexes k))) (loop (cdr ls))]))]
+                     [else (car ls)]))])
       (if found
           (lex-lexed found)
           (let-values ([(start end lexed keep?) (make)])
@@ -431,7 +454,8 @@
               (known-lexes-set! k
                 (cons (make-lex kind lexer start end lexed)
                       (filter (lambda (l)
-                                (not (and (eq? (lex-kind l) kind) (eq? (lex-lexer l) lexer)
+                                (not (and (memq (lex-kind l) '(local outgrown)) (eq? (lex-lexer l) lexer)
+                                          (not (edited? (lex-lexed l)))
                                           (eq? kind 'local) (fx< (lex-start l) end) (fx< start (lex-end l)))))
                               (known-lexes k)))))
             lexed))))
@@ -487,19 +511,27 @@
   ;; either side of it moves the lexemes after it and changes none, so a
   ;; local lex follows it rather than lexing again, as indenting each line
   ;; of a form does. An edit that may change where a form starts, at or
-  ;; before its first line or putting an opening bracket at the start of a
-  ;; line, drops it, as does one at its end when its last lexeme is left
-  ;; open there, since the lex may then end later and that lexeme with it.
-  (define (followed l edit doc)
+  ;; before its first line, on a line it leaves starting a form, or on the
+  ;; line after the lex, drops it or leaves it outgrown, as does one at its
+  ;; end when its last lexeme is left open there, since the lex may then
+  ;; end later and that lexeme with it.
+  (define (followed l edit doc mode)
     (let* ([e (buffers:edit-start edit)]
            [removed (buffers:piece-length (buffers:edit-removed edit))]
            [inserted (buffers:piece-length (buffers:edit-inserted edit))]
            [by (fx- inserted removed)]
            [start (lex-start l)] [end (lex-end l)]
            [lexed (lex-lexed l)] [v (lexed-lexemes lexed)]
-           [old-length (fx- (document:length doc) by)])
+           [old-length (fx- (document:length doc) by)]
+           [new-end (if (fx<= end e) end (fx+ end by))])
       (cond
-        [(not (eq? (lex-kind l) 'local)) #f]
+        [(and (fx< end old-length)
+              (let ([line (document:line doc new-end)])
+                (and (fx<= (document:line doc e) line (document:line doc (fx+ e inserted)))
+                     (not (and (fx= (document:line-start doc line) new-end)
+                               (top-line? 'syntax:follow-edit mode (lex-lexer l) doc line
+                                 (document:line doc (document:length doc))))))))
+         (and (fx<= end e) (make-lex 'outgrown (lex-lexer l) start end lexed))]
         [(and (fx<= end e) (fx< end old-length))
          (let ([n (vector-length v)])
            (and (not (and (fx= e end) (fx> n 0)
@@ -513,13 +545,17 @@
                   (or (fx> (lexeme-record-end x) e)
                       (and (lexeme-record-open-ended? x) (fx= (lexeme-record-end x) e))))))
          #f]
-        [(let ([after (fx+ e inserted)])
-           (and (fx< after (document:length doc))
-                (or (fx= after 0) (eqv? (document:token doc (fx- after 1)) #\newline))
-                (let ([i (fx+ (last-before v (fx+ e removed)) 1)])
-                  (and (fx< i (vector-length v))
-                       (fx= (lexeme-record-start (vector-ref v i)) (fx+ e removed))
-                       (open? (vector-ref v i))))))
+        ;; Deleting every blank between two lexemes can join them into one,
+        ;; as `foo bar` becomes `foobar`, or an escaped line break and the
+        ;; symbol after it, which no shift of the old lexemes gives.
+        [(and (fx= inserted 0)
+              (let ([i (last-before v e)] [j (fx+ (last-before v (fx+ e removed)) 1)])
+                (and (fx>= i 0) (fx= (lexeme-record-end (vector-ref v i)) e)
+                     (fx< j (vector-length v)) (fx= (lexeme-record-start (vector-ref v j)) (fx+ e removed)))))
+         #f]
+        [(makes-form-start? 'syntax:follow-edit mode (lex-lexer l) doc
+           (fxmax (fx+ start 1) (document:line-start doc (document:line doc e)))
+           (fxmin (fx+ e inserted) (fx- new-end 1)))
          #f]
         [else
          (let ([moved (vector-map
@@ -534,16 +570,6 @@
              (new-lexed doc moved (lexed-matches lexed) (lexed-openers lexed)
                (if (fx< (lexed-last-end lexed) e) (lexed-last-end lexed) (fx+ (lexed-last-end lexed) by))
                #f)))])))
-
-  ;; Deleting the only blank between two lexemes can join them into one,
-  ;; as `foo bar` becomes `foobar`, which no shift of the old lexemes
-  ;; gives.
-  (define (joins? edit doc)
-    (let ([e (buffers:edit-start edit)])
-      (and (fx= (buffers:piece-length (buffers:edit-inserted edit)) 0)
-           (fx< 0 e (document:length doc))
-           (not (blank-token? (document:token doc (fx- e 1))))
-           (not (blank-token? (document:token doc e))))))
 
   ;; The lexemes that end before the start of the edited line stay, with
   ;; the states through that line, whose text before them is unchanged. A
@@ -570,16 +596,133 @@
           [(eq? (known-document k) doc) (known-version-set! k (buffers:version buffer))]
           [(not (fx= (fx+ (known-version k) 1) (buffers:edit-version edit))) (eq-hashtable-delete! known-by-buffer buffer)]
           [else
-           (let ([ls (known-lines k)])
+           (let ([ls (known-lines k)]
+                 [blank? (and (whitespace? (buffers:edit-removed edit)) (whitespace? (buffers:edit-inserted edit)))])
              (when ls (lines-above! ls doc (buffers:edit-start edit)))
              (known-document-set! k doc)
              (known-version-set! k (buffers:edit-version edit))
              (known-walks-set! k '())
              (known-lexes-set! k
-               (if (and (whitespace? (buffers:edit-removed edit)) (whitespace? (buffers:edit-inserted edit))
-                        (not (joins? edit doc)))
-                   (filter values (map (lambda (l) (followed l edit doc)) (known-lexes k)))
-                   '())))]))))
+               (filter values
+                 (map (lambda (l)
+                        (or (and blank? (eq? (lex-kind l) 'local) (lexed? (lex-lexed l)) (followed l edit doc (modes:major-mode buffer)))
+                            (and (eq? (lex-kind l) 'local) (edited-lex l edit))))
+                      (known-lexes k)))))]))))
+
+  ;; No line inside a local lex starts a form, as its end is the next
+  ;; line that does, so an edit makes a form start only on a line whose
+  ;; text it changed: the line it starts in, as deleting the a of #a(
+  ;; does, or one starting in the text it inserted. Checked when the lex
+  ;; is read again, since a command's edits may pass through such a line,
+  ;; as reindenting a line does.
+  (define (makes-form-start? who mode lexer doc from to)
+    (let ([size (document:length doc)] [last-line (document:line doc (document:length doc))])
+      (let loop ([p from])
+        (and (fx<= p to)
+             (or (and (fx< p size)
+                      (or (fx= p 0) (eqv? (document:token doc (fx- p 1)) #\newline))
+                      (top-line? who mode lexer doc (document:line doc p) last-line))
+                 (loop (fx+ p 1)))))))
+
+  ;; An edited lex holds the edits since its lexed as one range of the
+  ;; lexed's text, so edits made between two questions are read again
+  ;; together.
+  (define (edited-lex l edit)
+    (let ([e (buffers:edit-start edit)]
+          [removed (buffers:piece-length (buffers:edit-removed edit))]
+          [inserted (buffers:piece-length (buffers:edit-inserted edit))]
+          [x (lex-lexed l)])
+      (and (fx< (lex-start l) e)
+           (fx< (fx+ e removed) (lex-end l))
+           (make-lex 'local (lex-lexer l) (lex-start l) (fx+ (lex-end l) (fx- inserted removed))
+             (if (edited? x)
+                 (let* ([s (edited-start x)] [moved (fx- (edited-inserted x) (edited-removed x))]
+                        [a (fxmin s e)] [b (fxmax (fx+ s (edited-inserted x)) (fx+ e removed))])
+                   (make-edited (edited-lexed x) a (fx- (fx- b moved) a) (fx+ (fx- (fx- b a) removed) inserted)))
+                 (make-edited x e removed inserted))))))
+
+  ;; Only the innermost closed list holding the edit is read again, so an
+  ;; edit costs that list rather than its whole form. Text read from an
+  ;; opening bracket outside strings and comments reads as it does within
+  ;; the form, and a list that still reads as one list leaves the brackets
+  ;; open after it as they were, so the lexemes after it stand. One that
+  ;; no longer does, as when a bracket was typed, gives way to the list
+  ;; around it. While the edits leave a line starting a form, the lex is
+  ;; returned as it is: a line break typed before a list puts its bracket
+  ;; in column 0 only until the line is indented.
+  (define (relexed who mode doc l)
+    (let* ([x (lex-lexed l)] [old (edited-lexed x)] [e (edited-start x)]
+           [edit-end (fx+ e (edited-removed x))] [by (fx- (edited-inserted x) (edited-removed x))]
+           [v (lexed-lexemes old)] [matches (lexed-matches old)])
+      (if (makes-form-start? who mode (lex-lexer l) doc
+            (fxmax (fx+ (lex-start l) 1) (document:line-start doc (document:line doc e)))
+            (fx+ e (edited-inserted x)))
+          l
+          (let loop ([opens (openings-of old e)])
+            (and (pair? opens)
+                 (let* ([o (car opens)] [m (fxvector-ref matches o)])
+                   (if (and (fx>= m 0) (fx<= edit-end (lexeme-record-start (vector-ref v m))))
+                       (let-values ([(lexed unbalanced?) (relexed-list who mode (lex-lexer l) doc old o m by)])
+                         (cond
+                           [lexed (make-lex 'local (lex-lexer l) (lex-start l) (lex-end l) lexed)]
+                           [unbalanced? #f]
+                           [else (loop (cdr opens))]))
+                       (loop (cdr opens)))))))))
+
+  ;; A form an edit cut short, as a line break typed before a list ends
+  ;; it there, holds the lexemes of the edited lex above the edit, when
+  ;; only blanks follow them, so it is not read again.
+  (define (cut-short doc k lexer start end)
+    (exists
+      (lambda (l)
+        (and (eq? (lex-kind l) 'local) (eq? (lex-lexer l) lexer) (fx= (lex-start l) start) (fx< end (lex-end l))
+             (edited? (lex-lexed l))
+             (let* ([x (lex-lexed l)] [e (edited-start x)] [v (lexed-lexemes (edited-lexed x))]
+                    [n (fx+ (last-before v e) 1)])
+               (and (fx<= e end)
+                    (or (fx= n 0)
+                        (let ([last (vector-ref v (fx- n 1))])
+                          (and (fx<= (lexeme-record-end last) e)
+                               (not (and (lexeme-record-open-ended? last) (fx= (lexeme-record-end last) e))))))
+                    (let blank ([p e])
+                      (or (fx= p end) (and (blank-token? (document:token doc p)) (blank (fx+ p 1)))))
+                    (make-lexed doc (vector-copy v 0 n))))))
+      (known-lexes k)))
+
+  ;; A list that leaves a list open at its end, or closes one it did not
+  ;; open, takes or gives a bracket that every list around it needed, so
+  ;; none of them reads as one list either, and reading them is wasted:
+  ;; typing an opening bracket would read every list holding it.
+  (define (relexed-list who mode lexer doc old o m by)
+    (let* ([v (lexed-lexemes old)] [open (vector-ref v o)] [close (vector-ref v m)]
+           [from (lexeme-record-start open)] [to (fx+ (lexeme-record-end close) by)]
+           [r (run-lexer who mode lexer (document:slice doc from to))]
+           [n (vector-length r)])
+      (if (and (fx> n 1)
+               (let ([first (vector-ref r 0)] [last (vector-ref r (fx- n 1))])
+                 (and (open? first)
+                      (fx= (lexeme-record-start first) 0)
+                      (fx= (fx+ from (lexeme-record-end first)) (lexeme-record-end open))
+                      (close? last)
+                      (fx= (fx+ from (lexeme-record-end last)) to)
+                      (fx= (fxvector-ref (matches-of r) 0) (fx- n 1)))))
+          (values
+            (make-lexed doc
+              (vector-append
+                (vector-copy v 0 o)
+                (moved-lexemes r from (fx- (lexeme-record-depth open) 1))
+                (moved-lexemes (vector-copy v (fx+ m 1) (fx- (vector-length v) (fx+ m 1))) by 0)))
+            #f)
+          (values #f
+            (and (fx> n 0)
+                 (let* ([last (vector-ref r (fx- n 1))]
+                        [after (if (close? last) (fxmax 0 (fx- (lexeme-record-depth last) 1)) (lexeme-record-depth last))])
+                   (and (not (lexeme-record-open-ended? last))
+                        (or (fx> after 0)
+                            (let loop ([i 0])
+                              (and (fx< i n)
+                                   (or (and (close? (vector-ref r i)) (fx= (lexeme-record-depth (vector-ref r i)) 0))
+                                       (loop (fx+ i 1)))))))))))))
 
   (define (check-question who buffer position mode)
     (check-main-thread who)
@@ -671,7 +814,8 @@
                         (document:line-start doc
                           (or (walked k lexer line (lambda () (start-line who mode lexer doc position))) line))))])
       (known-lex k 'whole lexer (lambda (s e) (fx= s start))
-        (lambda () (values start #f (lex-range who mode lexer doc start (document:length doc)) #t)))))
+        (lambda () (values start #f (lex-range who mode lexer doc start (document:length doc)) #t))
+        (lambda (l) (relexed who mode doc l)))))
 
   ;; Indenting a form's lines one by one can turn each line that started
   ;; a form into one inside the form above, so the lex of that form grows
@@ -679,7 +823,7 @@
   ;; holds while the gained text closes no list it did not open and the
   ;; old text left no lexeme open at its end.
   (define (extended who mode lexer doc k start end)
-    (let ([old (find (lambda (l) (and (eq? (lex-kind l) 'local) (eq? (lex-lexer l) lexer)
+    (let ([old (find (lambda (l) (and (eq? (lex-kind l) 'outgrown) (eq? (lex-lexer l) lexer)
                                       (fx= (lex-start l) start) (fx< (lex-end l) end)))
                      (known-lexes k))])
       (and old
@@ -736,7 +880,10 @@
                (let ([start (top-start who mode lexer doc before)] [end (top-end who mode lexer doc before)])
                  (cond
                    [(fx<= high end)
-                    (values start end (or (extended who mode lexer doc k start end) (lex-range who mode lexer doc start end)) #t)]
+                    (values start end
+                      (or (extended who mode lexer doc k start end) (cut-short doc k lexer start end)
+                          (lex-range who mode lexer doc start end))
+                      #t)]
                    ;; A range from the start of a line that starts a form
                    ;; reads from there, as the lexemes after it are the
                    ;; same from either start.
@@ -747,7 +894,8 @@
                    ;; questions about the lines there must read from.
                    [else
                     (let ([end (top-end who mode lexer doc (fx- high 1))])
-                      (values start end (lex-range who mode lexer doc start end) #f))])))))])))
+                      (values start end (lex-range who mode lexer doc start end) #f))])))
+             (lambda (l) (relexed who mode doc l))))])))
 
   (define (last-before v position)
     (let loop ([low 0] [high (vector-length v)])

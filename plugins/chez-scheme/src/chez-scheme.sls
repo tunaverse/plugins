@@ -534,10 +534,13 @@
             [else normal]))
         (if later-line? normal (indentation:column buffer (%sexp-start head))))))
 
-(define (%semicolons doc comment)
-  (let ([end (syntax:lexeme-end comment)])
-    (let loop ([p (syntax:lexeme-start comment)] [n 0])
-      (if (and (fx< p end) (eqv? (document:token doc p) #\;)) (loop (fx+ p 1) (fx+ n 1)) n))))
+(define (%semicolons doc position)
+  (let ([n (document:length doc)])
+    (let skip ([p position])
+      (if (and (fx< p n) (indentation:blank? (document:token doc p)))
+          (skip (fx+ p 1))
+          (let count ([p p] [k 0])
+            (if (and (fx< p n) (eqv? (document:token doc p) #\;)) (count (fx+ p 1) (fx+ k 1)) k))))))
 
 (define (indenter buffer position)
   (unless (buffers:buffer? buffer)
@@ -548,9 +551,12 @@
     (let ([within (syntax:lexeme-at buffer position)])
       (if (and within (or (%class? within (syntax:class string)) (%class? within (syntax:class comment))))
           #f
-          (let* ([first (let ([ls (syntax:lexemes buffer position (%line-end doc (document:line doc position)))])
-                          (and (pair? ls) (fx>= (syntax:lexeme-start (car ls)) position) (car ls)))]
-                 [semicolons (if (and first (%class? first (syntax:class comment))) (%semicolons doc first) 0)])
+          ;; Outside a string or comment, a ; after the blanks starts a
+          ;; comment, so the line is read as text: a question about the
+          ;; lexemes after the position would read the whole form that a
+          ;; line starting with an opening bracket starts, as the line
+          ;; break before a list makes until the line is indented.
+          (let ([semicolons (%semicolons doc position)])
             (cond
               [(fx>= semicolons 3) #f]
               [(fx= semicolons 1) (buffers:with-buffer buffer (comment-syntax:column))]

@@ -45,12 +45,15 @@
 
   ;; A chunk that moves to another index would take that index's shifts,
   ;; so the shifts are folded into the chunks' own bases first.
+  ;; Each chunk split settles, so the tree is cleared in place rather than
+  ;; made again, which would allocate in proportion to every chunk.
   (define (settle! store)
-    (let ([n (spans-used store)])
+    (let ([n (spans-used store)] [t (spans-shifts store)])
       (do ([k 0 (fx+ k 1)]) ((fx= k n))
         (let ([c (chunk-at store k)])
           (chunk-own-set! c (fx+ (chunk-own c) (shift-of store k)))))
-      (spans-shifts-set! store (make-fxvector (fx+ (vector-length (spans-chunks store)) 1) 0))))
+      (do ([i 0 (fx+ i 1)]) ((fx= i (fxvector-length t)))
+        (fxvector-set! t i 0))))
 
   (define (first-of store k) (fx+ (base store k) (fxvector-ref (chunk-starts (chunk-at store k)) 0)))
   (define (last-start-of store k)

@@ -130,6 +130,36 @@
           (loop (+ line 1)))))
     (check (< lexed (* 3 (document:length (buffers:document body)))))))
 
+(test "a line break typed before a list in a long form, then the new line indented, reads only the list around the edit"
+  (let* ([long (unhighlighted-buffer "long.ss"
+                 (string-append "(define (f x)\n" (apply string-append (map (lambda (k) (format "  (g~a x\n     (h x))\n" k)) (iota 400))) "  x)\n"))]
+         [doc (buffers:document long)]
+         [line-start (document:line-start doc 403)]
+         [text (+ line-start 5)]
+         [g (- line-start 8)])
+    (check-equal? (list 1 g text) (map syntax:lexeme-start (syntax:openings long (+ text 1))))
+    (set! lexed 0)
+    (buffers:replace! long line-start text "\n")
+    (let ([bracket (+ line-start 1)])
+      (check-equal? (list 1 g) (map syntax:lexeme-start (syntax:openings long bracket)))
+      (buffers:replace! long bracket bracket "     ")
+      (check-equal? (list 1 g (+ bracket 5)) (map syntax:lexeme-start (syntax:openings long (+ bracket 6)))))
+    (check (< lexed 100))))
+
+(test "an opening bracket typed deep in a long form reads that form about once, not every list holding the bracket"
+  (let* ([pad (apply string-append (map (lambda (k) (format "  (p~a x)\n" k)) (iota 40)))]
+         [deep (unhighlighted-buffer "deep.ss"
+                 (string-append "(define (f x)\n"
+                   (let nest ([k 0])
+                     (if (= k 30) " (core x)" (string-append " (l" (number->string k) "\n" pad (nest (+ k 1)) "\n" pad ")")))
+                   ")\n"))]
+         [core (+ (syntax-test:after deep "(core") 1)])
+    (syntax:lexeme-ending-at deep core)
+    (set! lexed 0)
+    (buffers:insert! deep core "(")
+    (check-equal? '(open) (map syntax:lexeme-class (syntax:lexemes deep core (+ core 1))))
+    (check (< lexed (* 2 (document:length (buffers:document deep)))))))
+
 (test "questions raise on another thread, past the end of the buffer, and for a mode without a lexer"
   (check-equal? '(syntax:sexp-before "not on the main thread") (buffers-test:on-thread (lambda () (syntax:sexp-before d 3))))
   (check-raises (buffers-test:raised? 'syntax:openings "not a position in the buffer") (syntax:openings d 99))

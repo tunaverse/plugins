@@ -1,5 +1,5 @@
 (library (chez-scheme lexer)
-  (export lex lexeme? lexeme-kind lexeme-start lexeme-end lexeme-depth lexeme-open-ended? lexeme-mismatched?)
+  (export lex lex-text lexeme? lexeme-kind lexeme-start lexeme-end lexeme-depth lexeme-open-ended? lexeme-mismatched?)
   (import (chezscheme))
 
   (define-record-type lexeme
@@ -33,7 +33,13 @@
   (define (lex s)
     (unless (string? s)
       (assertion-violation 'lex "not a string" s))
-    (let ([n (string-length s)] [r6rs? #f])
+    (lex-text s 0 #f '()))
+
+  ;; A piece that starts where no lexeme spans lexes as it does within
+  ;; the whole text.
+  (define (lex-text s base r6rs-at-start open-shapes)
+    (unless (string? s) (assertion-violation 'lex-text "not a string" s))
+    (let ([n (string-length s)] [r6rs? r6rs-at-start])
 
       (define (at i) (string-ref s i))
 
@@ -199,7 +205,7 @@
                  (let ([k (fx+ j 1)])
                    (values 'boolean (if (and (fx< k n) (char-alphabetic? (at k))) (to-delimiter k) k) #f #f))]
                 [(#\!)
-                 (if (and (fx= i 0) (fx< (fx+ j 1) n) (memv (at (fx+ j 1)) '(#\space #\/)))
+                 (if (and (fx= (fx+ base i) 0) (fx< (fx+ j 1) n) (memv (at (fx+ j 1)) '(#\space #\/)))
                      (let-values ([(kind end open-ended? shape) (line-comment j)])
                        (values 'directive end #f #f))
                      (hash-bang (fx+ j 1)))]
@@ -279,7 +285,7 @@
               [(close) (if (fx= depth 1) (values end #f) (loop end (fx- depth 1)))]
               [else (if (and open-ended? (fx= end n)) (values n #t) (loop end depth))]))))
 
-      (let loop ([i 0] [shapes '()] [depth 0] [lexemes '()])
+      (let loop ([i 0] [shapes open-shapes] [depth (length open-shapes)] [lexemes '()])
         (let-values ([(kind start end open-ended? shape) (scan i)])
           (case kind
             [(#f) (list->vector (reverse lexemes))]

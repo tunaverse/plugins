@@ -1,6 +1,6 @@
 (library (syntax-highlighting job)
   (export serve)
-  (import (chezscheme) (document))
+  (import (chezscheme) (document) (buffers spans))
 
   ;; A file buffer's text sits in one root node, one position after its
   ;; offset, which spares a search of the tree for each span.
@@ -27,30 +27,6 @@
         [(fx>= position (fx+ start removed)) (fx+ position (fx- inserted removed))]
         [else start])))
 
-  ;; The record's spans take no text inserted at their edges, unlike a
-  ;; sticky layer's, since the edited range is always sent again and so
-  ;; the difference never reaches the buffer.
-  (define (moved-start position edit)
-    (if (and (fx= position (car edit)) (fx= (cadr edit) 0))
-        (fx+ position (caddr edit))
-        (moved position edit)))
-
-  (define (moved-spans spans edits)
-    (let ([acc '()])
-      (vector-for-each
-        (lambda (span)
-          (let loop ([start (car span)] [end (cadr span)] [edits edits])
-            (cond
-              [(fx>= start end) (void)]
-              [(null? edits)
-               (set! acc (cons (if (and (fx= start (car span)) (fx= end (cadr span)))
-                                   span
-                                   (list start end (caddr span)))
-                               acc))]
-              [else (loop (moved-start start (car edits)) (moved end (car edits)) (cdr edits))])))
-        spans)
-      (list->vector (reverse acc))))
-
   (define (clipped spans start end)
     (let ([acc '()])
       (vector-for-each
@@ -64,16 +40,17 @@
 
   ;; The parts of old spans outside the range stay, as buffers:set-spans!
   ;; keeps them, so the record stays what the buffer holds.
-  (define (spliced old start end new)
-    (let ([before '()] [after '()])
-      (vector-for-each
-        (lambda (span)
-          (when (fx< (car span) start)
-            (set! before (cons (if (fx<= (cadr span) start) span (list (car span) start (caddr span))) before)))
-          (when (fx> (cadr span) end)
-            (set! after (cons (if (fx>= (car span) end) span (list end (cadr span) (caddr span))) after))))
-        old)
-      (list->vector (append (reverse before) (vector->list new) (reverse after)))))
+  (define (splice! store start end new)
+    (for-each
+      (lambda (span)
+        (let ([a (car span)] [e (cadr span)] [v (caddr span)])
+          (when (fx< a start) (spans-add! store a start v))
+          (when (fx> e end) (spans-add! store end e v))))
+      (spans-take! store start end (lambda (a e v) (and (fx< a end) (fx> e start)))))
+    (vector-for-each (lambda (span) (spans-add! store (car span) (cadr span) (caddr span))) new))
+
+  (define (overlapping store start end)
+    (list->vector (spans-overlapping store start end)))
 
   (define (difference old new)
     (let* ([on (vector-length old)] [nn (vector-length new)]
@@ -136,8 +113,10 @@
   ;; The range widens to hold whole spans, since set-spans! keeps the part
   ;; of a span outside its range.
   (define (update index record range n size start-of end-of)
-    (let* ([spans (filter (lambda (s) (and (fx< (car s) (cdr range)) (fx> (cadr s) (car range))))
-                          (vector->list record))]
+    (let* ([spans (if (vector? record)
+                      (filter (lambda (s) (and (fx< (car s) (cdr range)) (fx> (cadr s) (car range))))
+                              (vector->list record))
+                      (spans-overlapping record (car range) (cdr range)))]
            [start (fold-left (lambda (m s) (fxmin m (car s))) (car range) spans)]
            [end (fold-left (lambda (m s) (fxmax m (cadr s))) (cdr range) spans)])
       (list index
@@ -158,20 +137,24 @@
     (let ([version (list-ref input 0)] [doc (list-ref input 1)] [given (list-ref input 2)]
           [faces? (list-ref input 3)] [faces-index (list-ref input 4)] [count (list-ref input 5)])
       (let ([records (make-vector count #f)] [edited (make-vector count '())]
-            [edits '()] [unmoved '()] [dirty? #t] [more? #f] [last-data #f] [data-version #f])
-        (define (settle!)
-          (unless (null? unmoved)
-            (let ([in-order (reverse unmoved)])
-              (do ([i 0 (fx+ i 1)]) ((fx= i count))
-                (let ([record (vector-ref records i)])
-                  (when record (vector-set! records i (moved-spans record in-order))))))
-            (set! unmoved '())))
+            [edits '()] [dirty? #t] [more? #f] [last-data #f] [data-version #f])
         (define (shown? i) (or faces? (not (eqv? i faces-index))))
+        ;; A whole answer stays the vector it came as until an edit or a
+        ;; range answer needs a store: filling one costs every span, and a
+        ;; highlighter may answer whole again first, as when its input
+        ;; changes.
+        (define (store-of! i)
+          (let ([record (vector-ref records i)])
+            (if (vector? record)
+                (let ([store (make-spans)])
+                  (vector-for-each (lambda (span) (spans-add! store (car span) (cadr span) (caddr span))) record)
+                  (vector-set! records i store)
+                  store)
+                record)))
         (define (emit-updates! updates)
           (unless (null? updates)
             (emit (list 'spans version updates))))
         (define (whole-updates indices)
-          (settle!)
           (let ([n (text-length doc)])
             (let-values ([(start-of end-of) (position-mapping doc n)])
               (fold-right
@@ -181,12 +164,22 @@
                 '() indices))))
         (define (answer! i answer n start-of end-of)
           (let-values ([(start end spans) (answer-range answer n)])
-            (let* ([old (or (vector-ref records i) '#())]
-                   [whole? (vector? answer)]
+            (let* ([whole? (vector? answer)]
+                   [record (if (and (not whole?) (vector-ref records i)) (store-of! i) (vector-ref records i))]
                    [new (if whole? spans (clipped spans start end))]
-                   [changed (if whole? (difference old new) (difference (clipped old start end) new))]
+                   [changed (cond
+                              [(not record) (difference '#() new)]
+                              [(vector? record) (difference record new)]
+                              [whole? (difference (list->vector (spans-all record)) new)]
+                              [else (difference (clipped (overlapping record start end) start end) new)])]
                    [range (hull changed (ranges-hull (vector-ref edited i) start end))])
-              (vector-set! records i (if whole? new (spliced old start end new)))
+              (cond
+                [whole? (vector-set! records i new)]
+                [record (splice! record start end new)]
+                [else
+                 (let ([store (make-spans)])
+                   (splice! store 0 n new)
+                   (vector-set! records i store))])
               (vector-set! edited i (ranges-without (vector-ref edited i) start end))
               (and range (shown? i) (update i (vector-ref records i) range n (document:length doc) start-of end-of)))))
         (define (answered! layers data more)
@@ -209,7 +202,6 @@
           (set! last-data data)
           (set! more? (and more #t)))
         (define (run!)
-          (settle!)
           (let ([since (reverse edits)])
             (set! edits '())
             (set! dirty? #f)
@@ -225,8 +217,13 @@
                (set! version (cadr message))
                (set! doc (list-tail message 5))
                (set! edits (cons edit edits))
-               (set! unmoved (cons edit unmoved))
                (do ([i 0 (fx+ i 1)]) ((fx= i count))
+                 ;; The record's spans take no text inserted at their
+                 ;; edges, unlike a sticky layer's, since the edited range
+                 ;; is always sent again and so the difference never
+                 ;; reaches the buffer.
+                 (when (vector-ref records i)
+                   (spans-map! (store-of! i) start (list-ref message 3) inserted #f #f #t))
                  (vector-set! edited i (ranges-with (ranges-moved (vector-ref edited i) edit)
                                                     start (fx+ start inserted))))
                (set! dirty? #t))]
