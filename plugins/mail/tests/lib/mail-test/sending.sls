@@ -77,7 +77,7 @@
     [(accounts home)
      (let ([path (string-append home "/.msmtprc")])
        (mail-test/maildir:write-file! path
-         (apply string-append "defaults\ntls off\nauth off\ntimeout 5\n"
+         (apply string-append "defaults\ntls off\nauth off\n"
            (map (lambda (account)
                   (apply string-append
                     (format "\naccount ~a\nhost 127.0.0.1\nport ~a\nfrom ~a\n" (car account) (caddr account) (cadr account))

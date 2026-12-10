@@ -1,11 +1,17 @@
 #!tuna
-(import (mail store) (processes) (options) (hooks) (tables) (ask) (plugins) (only (plugins locks) try-lock-file! unlock-file!)
+(import (mail store) (processes) (timers) (options) (hooks) (tables) (ask) (plugins) (only (plugins locks) try-lock-file! unlock-file!)
         (only (host) host-sync-file!))
 
 (define %self (current-owner))
 
 (options:define-option program '("msmtp") processes:command-line?
   "The sending program and its leading arguments, run with no shell; it takes msmtp's options.")
+
+;; msmtp reads the value as a C int. 600 is RFC 5321 §4.5.3.2's longest
+;; client timeout, for the server's reply to the message's end; msmtp has
+;; one timeout for every read and write, so a shorter one cuts that wait.
+(options:define-option timeout 600 (lambda (v) (and (fixnum? v) (fx<= 1 v 2147483647)))
+  "Seconds msmtp waits for each read from or write to the server; a run ends after three times this.")
 
 (hooks:define-hook accepted
   "Called with an item once the server has taken it and its sent copy is filed, or could not be.")
@@ -429,9 +435,10 @@
           (%accepted! item account)
           (%end! item outcome reason)))))
 
-(define (%arguments item)
+(define (%arguments item seconds)
   (append (cdr (program))
-          (list "--logfile=-" (string-append "--from=" (%item-sender item)) "--remove-bcc-headers=on")
+          (list (format "--timeout=~a" seconds) "--logfile=-" (string-append "--from=" (%item-sender item))
+                "--remove-bcc-headers=on")
           (let ([recipients (%item-recipients item)])
             (if recipients (cons "--" recipients) '("-t")))))
 
@@ -439,22 +446,40 @@
 ;; text.
 (define %environment '(("LC_ALL" . "C")))
 
+;; RFC 5321 §4.5.3.2's client timeouts for one message add up to thirty
+;; minutes (greeting 5, MAIL 5, RCPT 5, DATA 2, a data block 3, the end
+;; 10), three times its longest, so a run ends after three timeouts.
+;; msmtp's own timeout never ends a TLS session in its GnuTLS builds, which
+;; retry a timed-out read or write for ever.
+(define (%deadline seconds) (* 3 seconds))
+
 (define (%run-program item bytes)
-  (let ([line (program)] [output '()] [errors '()])
+  (let ([line (program)] [seconds (timeout)] [output '()] [errors '()] [ended? #f] [overdue? #f])
     (let ([status
            (suspend
              (lambda (resume)
-               (let ([process
-                      (call-as-owner %self
-                        (lambda ()
-                          (processes:start (car line) (%arguments item)
-                            (lambda (piece end) (unless (eof-object? piece) (set! output (cons piece output))))
-                            (lambda (status) (resume (lambda () status)))
-                            (processes:options [environment %environment])
-                            (lambda (piece end) (unless (eof-object? piece) (set! errors (cons piece errors)))))))])
-                 (processes:send! process bytes)
-                 (processes:close-input! process))))])
-      (values status (%text output) (%text errors)))))
+               (call-as-owner %self
+                 (lambda ()
+                   (let* ([deadline #f]
+                          [process
+                           (processes:start (car line) (%arguments item seconds)
+                             (lambda (piece end) (unless (eof-object? piece) (set! output (cons piece output))))
+                             (lambda (status)
+                               (set! ended? #t)
+                               (when deadline (timers:cancel! deadline))
+                               (resume (lambda () status)))
+                             (processes:options [environment %environment])
+                             (lambda (piece end) (unless (eof-object? piece) (set! errors (cons piece errors)))))])
+                     (unless ended?
+                       (set! deadline
+                         (timers:run-after (%deadline seconds)
+                           (lambda ()
+                             (unless ended?
+                               (set! overdue? #t)
+                               (processes:stop! process))))))
+                     (processes:send! process bytes)
+                     (processes:close-input! process))))))])
+      (values status (%text output) (%text errors) (and overdue? (%deadline seconds))))))
 
 (define (%text pieces)
   (let-values ([(out done) (open-bytevector-output-port)])
@@ -478,8 +503,13 @@
     "cannot find a usable authentication method" "GNU SASL: " "command AUTH "
     "the server does not accept mail data"))
 
+;; A write msmtp could not finish, which is how its timeout ends a write,
+;; leaves the message's end unwritten, since msmtp writes nothing after it.
+(define %unfinished-writes '("network write error" "network write error: the operation timed out"))
+
 (define (%not-sent? text status)
   (or (exists (lambda (prefix) (%prefix? prefix text)) %not-sent-prefixes)
+      (and (member text %unfinished-writes) #t)
       (and (or (%prefix? "recipient address " text) (%prefix? "envelope from address " text))
            (%suffix? " not accepted by the server" text))
       (and (%prefix? "the server did not accept the mail" text) status
@@ -487,11 +517,12 @@
 
 ;; msmtp logs each run that tries to send, so a run with no log line
 ;; stopped before it tried, as at a configuration error.
-(define (%outcome status output errors)
+(define (%outcome status output errors overdue)
   (let ([name (car (program))])
     (cond
       [(eqv? status 0) (values (state accepted) #f)]
       [(condition? status) (values (state failed) (format "could not start ~a" name))]
+      [(and overdue (fx< status 0)) (values (state unknown) (format "~a did not finish within ~a seconds" name overdue))]
       [(fx< status 0) (values (state unknown) (format "~a ~a" name (processes:status-text status)))]
       [(%log-line output)
        => (lambda (line)

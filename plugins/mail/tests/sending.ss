@@ -75,12 +75,12 @@
   (options:unset! mail/send:program)
   (mail-test/maildir:forget-said!))
 
-(test "the program gets the sender and the recipients as arguments, the message on standard input, and the C locale"
+(test "the program gets the timeout, the sender and the recipients as arguments, the message on standard input, and the C locale"
   (let ([bytes (mail-test/sending:message "f2@gmail.com" "me@gmail.com" "bob@example.org")])
     (let-values ([(argv stdin locale)
                   (fake-run (lambda () (mail/send:submit personal bytes "me@googlemail.com" '("bob@example.org" "-carol@example.org") #f)))])
-      (check-equal? '("--file=/dev/null" "--logfile=-" "--from=me@googlemail.com" "--remove-bcc-headers=on" "--"
-                      "bob@example.org" "-carol@example.org")
+      (check-equal? '("--file=/dev/null" "--timeout=600" "--logfile=-" "--from=me@googlemail.com" "--remove-bcc-headers=on"
+                      "--" "bob@example.org" "-carol@example.org")
                     argv)
       (check-equal? bytes stdin)
       (check-equal? "C" locale))))
@@ -88,7 +88,7 @@
 (test "with no sender or recipients given, the account's first address sends and msmtp reads the recipients from the message"
   (let-values ([(argv stdin locale)
                 (fake-run (lambda () (mail/send:submit personal (mail-test/sending:message "f3@gmail.com" "me@gmail.com" "bob@example.org"))))])
-    (check-equal? '("--file=/dev/null" "--logfile=-" "--from=me@gmail.com" "--remove-bcc-headers=on" "-t") argv)))
+    (check-equal? '("--file=/dev/null" "--timeout=600" "--logfile=-" "--from=me@gmail.com" "--remove-bcc-headers=on" "-t") argv)))
 
 (test "msmtp sends to the To, Cc and Bcc of the message, and the Bcc line never reaches the server, whatever msmtprc says"
   (let ([server (mail-test/sending:start! "headers" "ok")])

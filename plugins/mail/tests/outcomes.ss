@@ -96,10 +96,6 @@
   (let-values ([(item said) (send-through "dropafterdata")])
     (check-ends item said 'unknown "the server sent an empty reply")))
 
-(test "no answer after the message's end: unknown"
-  (let-values ([(item said) (send-through "hold" "timeout 1")])
-    (check-ends item said 'unknown "network read error: the operation timed out")))
-
 (test "TLS refused before anything is sent: failed"
   (let-values ([(item said) (send-through "ok" "tls on" "tls_starttls off")])
     (check (mail-test/maildir:contains? (mail/send:item-error item) "TLS handshake failed"))

@@ -1,5 +1,6 @@
 import base64
 import os
+import socket
 import socketserver
 import ssl
 import sys
@@ -48,9 +49,16 @@ class Session(socketserver.StreamRequestHandler):
             record(number, "envelope", "".join(line + "\n" for line in envelope).encode())
             record(number, "done", mode.encode())
 
+    def drain(self):
+        while self.rfile.readline():
+            pass
+
     def converse(self, number, mode, envelope):
         if mode == "greet554":
             self.reply("554 no service here")
+            return
+        if mode == "silentgreeting":
+            self.drain()
             return
         self.reply("220 fake ESMTP")
         while True:
@@ -69,6 +77,9 @@ class Session(socketserver.StreamRequestHandler):
                 self.reply("535 5.7.8 authentication credentials invalid" if mode == "auth535" else "235 2.7.0 ok")
             elif upper.startswith("MAIL FROM:"):
                 envelope.append(command)
+                if mode == "silentmail":
+                    self.drain()
+                    return
                 self.reply("550 5.7.1 sender refused" if mode == "mailfrom550" else "250 ok")
             elif upper.startswith("RCPT TO:"):
                 envelope.append(command)
@@ -77,7 +88,12 @@ class Session(socketserver.StreamRequestHandler):
                 if mode == "data554":
                     self.reply("554 5.3.0 no data accepted")
                     continue
+                if mode == "silentdata":
+                    self.drain()
+                    return
                 self.reply("354 go on")
+                if mode == "stopreading":
+                    threading.Event().wait()
                 self.receive_data(number, mode)
                 if mode == "dropafterdata":
                     return
@@ -119,6 +135,12 @@ class Session(socketserver.StreamRequestHandler):
 
 socketserver.ThreadingTCPServer.allow_reuse_address = True
 socketserver.ThreadingTCPServer.daemon_threads = True
-server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Session)
+server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Session, bind_and_activate=False)
+# A session that stops reading must fill the client's buffers soon, which
+# a small window does.
+if "stopreading" in modes:
+    server.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+server.server_bind()
+server.server_activate()
 print(server.server_address[1], flush=True)
 server.serve_forever()
