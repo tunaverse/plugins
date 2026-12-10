@@ -1,11 +1,34 @@
 #!tuna
-(import (web) (commands) (ask) (buffers) (document) (views) (tables))
+(import (web) (commands) (ask) (buffers) (document) (views) (tables)
+        (prefix (only (url) string->url url-scheme url-host host->string) url:))
 
-(define %schemes '("http:" "https:" "mailto:"))
+(tables:define-table handlers
+  "Maps a scheme, in lower case without its colon, to a procedure of an address and a client or #f, which browse-url:open calls for an address of that scheme in place of opening a tab. An entry for file, or whose value is not a procedure, opens nothing.")
 
-(define (%prefix-ci-at? prefix s start)
-  (let ([n (string-length prefix)])
-    (and (fx<= (fx+ start n) (string-length s)) (string-ci=? prefix (substring s start (fx+ start n))))))
+;; A file: address names a file on Tuna's machine, which the browser may
+;; not be on, and openable? cannot tell a mail's link from a file's own,
+;; so no entry opens one.
+(define (%handler-entry? entry)
+  (and (string? (car entry)) (not (string=? (car entry) "file")) (procedure? (cdr entry))))
+
+(define (%openable-schemes)
+  (cons* "http" "https" "mailto" (map car (filter %handler-entry? (tables:entries handlers)))))
+
+;; The text may be anyone's, as a program's output in a terminal is, so
+;; only the schemes Tuna or a plugin answers for open. The address is
+;; read as the browser reads it, since window.open throws on an address
+;; it cannot parse and the page would then say nothing.
+(define (%openable-scheme v)
+  (and (string? v)
+       (let ([u (url:string->url v)])
+         (and u (let ([scheme (url:url-scheme u)]) (and (member scheme (%openable-schemes)) scheme))))))
+
+(define (openable? v) (and (%openable-scheme v) #t))
+
+(define (url-host v)
+  (and (string? v)
+       (let ([u (url:string->url v)])
+         (and u (member (url:url-scheme u) '("http" "https")) (url:host->string (url:url-host u))))))
 
 (define (%offered-url)
   (let* ([v (views:current)] [b (and v (views:buffer v))])
@@ -17,25 +40,38 @@
                  (and start (document:text doc start end))))))))
 
 (commands:define-command (open [url (ask:line "URL: " (%offered-url))] [client (web:current-client)])
-  "Opens URL, an http, https or mailto address, in a new tab of CLIENT's browser; asked for, it offers the region's text, else the address at point."
+  "Opens URL, an address browse-url:openable? accepts, by its scheme's procedure in browse-url:handlers, else in a new tab of CLIENT's browser; asked for, it offers the region's text, else the address at point."
   (unless (string? url)
     (assertion-violation 'browse-url:open "not a string" url))
-  ;; The text may be anyone's, as a program's output in a terminal is, and
-  ;; a file: address would show the user's files, a javascript: one run
-  ;; script.
-  (unless (exists (lambda (scheme) (%prefix-ci-at? scheme url 0)) %schemes)
-    (error 'browse-url:open "Only http, https and mailto addresses open"))
-  (unless client
-    (assertion-violation 'browse-url:open "no browser to open it in" url))
-  (unless (web:client? client)
+  (unless (or (not client) (web:client? client))
     (assertion-violation 'browse-url:open "not a client" client))
-  (web:call-page! client "browse-url" url))
+  (let ([scheme (%openable-scheme url)])
+    ;; The address is an irritant, not part of the message, since it may be
+    ;; of any length and hold controls that reorder the text after them.
+    (unless scheme
+      (error 'browse-url:open "Tuna does not open this kind of address" url))
+    (let ([handler (tables:ref handlers scheme #f)])
+      (cond
+        [(procedure? handler) (call-as-owner (tables:owner handlers scheme) (lambda () (handler url client) (void)))]
+        [client (web:call-page! client "browse-url" url)]
+        [else (assertion-violation 'browse-url:open "no browser to open it in" url)]))))
 
 ;; A URL ends where Emacs's thing-at-point-url-path-regexp ends it. In
 ;; prose a URL is often followed by punctuation, or closed by a bracket
 ;; that opened before it, which are not part of it.
 (define (%url-char? c)
   (and (char? c) (not (char-whitespace? c)) (not (memv c '(#\" #\' #\< #\> #\[ #\] #\^ #\` #\{ #\} #\|)))))
+
+(define (%prefix-ci-at? prefix s start)
+  (let ([n (string-length prefix)])
+    (and (fx<= (fx+ start n) (string-length s)) (string-ci=? prefix (substring s start (fx+ start n))))))
+
+;; As in Emacs's thing-at-point--bounds-of-well-formed-url, so that hotel:5
+;; holds no tel: address.
+(define (%word-start? s i)
+  (or (fx= i 0)
+      (let ([c (string-ref s (fx- i 1))])
+        (not (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char<=? #\0 c #\9))))))
 
 (define (url-at buffer position)
   (unless (buffers:buffer? buffer)
@@ -47,10 +83,11 @@
            [run-end (let loop ([p position]) (if (and (fx< p n) (%url-char? (document:token doc p))) (loop (fx+ p 1)) p))]
            [run (document:text doc run-start run-end)]
            [at (fx- position run-start)]
+           [prefixes (map (lambda (scheme) (string-append scheme ":")) (%openable-schemes))]
            [start (let loop ([i at])
                     (cond
                       [(fx< i 0) #f]
-                      [(exists (lambda (scheme) (%prefix-ci-at? scheme run i)) %schemes) i]
+                      [(and (%word-start? run i) (exists (lambda (prefix) (%prefix-ci-at? prefix run i)) prefixes)) i]
                       [else (loop (fx- i 1))]))])
       (if start
           (let* ([opened? (exists (lambda (c) (char=? c #\()) (string->list (substring run start (string-length run))))]
@@ -60,8 +97,7 @@
                                      (and (char=? (string-ref run (fx- e 1)) #\)) (not opened?))))
                             (loop (fx- e 1))
                             e))])
-            (if (and (fx<= start at) (fx<= at end)
-                     (not (exists (lambda (scheme) (string-ci=? scheme (substring run start end))) %schemes)))
+            (if (and (fx<= start at) (fx<= at end) (openable? (substring run start end)))
                 (values (fx+ run-start start) (fx+ run-start end))
                 (values #f #f)))
           (values #f #f)))))

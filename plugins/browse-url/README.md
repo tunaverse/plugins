@@ -1,3 +1,3 @@
 # browse-url
 
-Opens an `http`, `https` or `mailto` address in a new tab of the browser whose click or key asked for it, and warns with the address when the browser blocks the tab.
+Opens an `http`, `https` or `mailto` address in a new tab of the browser whose click or key asked for it, and warns with the address when the browser blocks the tab. A plugin opens the addresses of a scheme itself by an entry in `browse-url:handlers`, which also makes that scheme open.

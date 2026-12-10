@@ -1,0 +1,5 @@
+(library chez-url
+  (git "https://github.com/jaybonthius/chez-url.git")
+  (commit "ab9133ae0d5db203dee08393569cd09b0003182c")
+  (library-directories ("src" . "build/obj/src"))
+  (build))
