@@ -1,2 +1,2 @@
 #!tuna
-(import (mail store) (mail sync))
+(import (mail store) (mail sync) (mail send))

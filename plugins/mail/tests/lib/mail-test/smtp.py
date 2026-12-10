@@ -1,0 +1,124 @@
+import base64
+import os
+import socketserver
+import ssl
+import sys
+import threading
+
+arguments = sys.argv[1:]
+context = None
+if arguments[0] == "--tls":
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(arguments[1], arguments[2])
+    arguments = arguments[3:]
+folder = arguments[0]
+modes = arguments[1:]
+sessions = 0
+counting = threading.Lock()
+
+
+def record(number, name, data):
+    path = os.path.join(folder, "session-%d.%s" % (number, name))
+    with open(path + ".new", "wb") as f:
+        f.write(data)
+    os.rename(path + ".new", path)
+
+
+class Session(socketserver.StreamRequestHandler):
+    def reply(self, line):
+        self.wfile.write((line + "\r\n").encode())
+        self.wfile.flush()
+
+    def handle(self):
+        global sessions
+        with counting:
+            number = sessions
+            sessions += 1
+        mode = modes[min(number, len(modes) - 1)]
+        record(number, "start", b"")
+        envelope = []
+        try:
+            if context:
+                self.request = context.wrap_socket(self.request, server_side=True)
+                self.setup()
+            self.converse(number, mode, envelope)
+        except OSError:
+            pass
+        finally:
+            record(number, "envelope", "".join(line + "\n" for line in envelope).encode())
+            record(number, "done", mode.encode())
+
+    def converse(self, number, mode, envelope):
+        if mode == "greet554":
+            self.reply("554 no service here")
+            return
+        self.reply("220 fake ESMTP")
+        while True:
+            line = self.rfile.readline()
+            if not line:
+                return
+            command = line.decode("utf-8", "replace").rstrip("\r\n")
+            upper = command.upper()
+            if upper.startswith("EHLO"):
+                self.reply("250-fake")
+                self.reply("250-AUTH PLAIN" if mode in ("auth535", "authok") else "250-8BITMIME")
+                self.reply("250 PIPELINING")
+            elif upper.startswith("AUTH PLAIN"):
+                given = base64.b64decode(command.split()[2]).split(b"\0")
+                envelope.append("AUTH " + b" ".join(given[1:]).decode())
+                self.reply("535 5.7.8 authentication credentials invalid" if mode == "auth535" else "235 2.7.0 ok")
+            elif upper.startswith("MAIL FROM:"):
+                envelope.append(command)
+                self.reply("550 5.7.1 sender refused" if mode == "mailfrom550" else "250 ok")
+            elif upper.startswith("RCPT TO:"):
+                envelope.append(command)
+                self.reply("550 5.1.1 no such user" if mode == "rcpt550" else "250 ok")
+            elif upper == "DATA":
+                if mode == "data554":
+                    self.reply("554 5.3.0 no data accepted")
+                    continue
+                self.reply("354 go on")
+                self.receive_data(number, mode)
+                if mode == "dropafterdata":
+                    return
+                if mode == "gate":
+                    release = os.path.join(folder, "session-%d.release" % number)
+                    os.mkfifo(release)
+                    record(number, "held", b"")
+                    with open(release, "rb") as f:
+                        f.read()
+                if mode == "hold":
+                    while self.rfile.readline():
+                        pass
+                    return
+                if mode == "451afterdata":
+                    self.reply("451 4.3.0 queue failure")
+                elif mode == "554afterdata":
+                    self.reply("554 5.6.0 rejected content")
+                elif mode == "299afterdata":
+                    self.reply("299 2.0.0 taken, oddly")
+                else:
+                    self.reply("250 2.0.0 ok queued")
+            elif upper == "QUIT":
+                self.reply("221 bye")
+                return
+            else:
+                self.reply("250 ok")
+
+    def receive_data(self, number, mode):
+        lines = []
+        while True:
+            line = self.rfile.readline()
+            if not line or line in (b".\r\n", b".\n"):
+                break
+            lines.append(line[1:] if line.startswith(b".") else line)
+        record(number, "data", b"".join(lines))
+        if mode == "hold":
+            record(number, "held", b"")
+
+
+socketserver.ThreadingTCPServer.allow_reuse_address = True
+socketserver.ThreadingTCPServer.daemon_threads = True
+server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Session)
+print(server.server_address[1], flush=True)
+server.serve_forever()
