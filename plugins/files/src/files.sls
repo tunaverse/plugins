@@ -138,6 +138,74 @@
       [(char=? (string-ref path i) #\/) (loop (fx- i 1) i (cons (substring path (fx+ i 1) end) parts))]
       [else (loop (fx- i 1) end parts)])))
 
+(define (%noncharacter? c)
+  (let ([n (char->integer c)])
+    (or (fx<= #xFDD0 n #xFDEF) (fx= (fxand n #xFFFE) #xFFFE))))
+
+;; A control or format character hides in a name as it is shown, as
+;; U+202E turns an extension round; the punctuation is what FAT and
+;; Windows refuse, so the file can be copied to a USB stick.
+(define (%unsafe-in-name? c)
+  (or (memq (char-general-category c) '(Cc Cf Zl Zp))
+      (%noncharacter? c)
+      (memv c '(#\: #\* #\? #\" #\< #\> #\|))))
+
+(define (%unsafe-at-start? c) (or (memv c '(#\. #\- #\~)) (char-whitespace? c)))
+
+(define (%unsafe-at-end? c) (or (char=? c #\.) (char-whitespace? c)))
+
+(define (%without-unsafe-end s)
+  (let loop ([end (string-length s)])
+    (if (and (fx> end 0) (%unsafe-at-end? (string-ref s (fx- end 1))))
+        (loop (fx- end 1))
+        (substring s 0 end))))
+
+(define (%without-unsafe-ends s)
+  (let ([n (string-length s)])
+    (let loop ([start 0])
+      (if (and (fx< start n) (%unsafe-at-start? (string-ref s start)))
+          (loop (fx+ start 1))
+          (%without-unsafe-end (substring s start n))))))
+
+;; RFC 2183 and RFC 6266 keep only a name's last part, and a name
+;; written on Windows separates its parts with \.
+(define (%last-part name)
+  (let loop ([i (string-length name)])
+    (cond
+      [(fx= i 0) name]
+      [(memv (string-ref name (fx- i 1)) '(#\/ #\\)) (substring name i (string-length name))]
+      [else (loop (fx- i 1))])))
+
+;; An extension that leaves its base no room is dropped rather than kept
+;; alone, which would make a hidden file.
+(define (%within-name-limit name)
+  (if (fx<= (bytevector-length (string->utf8 name)) name-limit)
+      name
+      (let* ([start (file-name-extension-start name)]
+             [base (substring name 0 start)]
+             [extension (substring name start (string-length name))]
+             [room (fx- name-limit (bytevector-length (string->utf8 extension)))]
+             [kept (if (fx> room 0) (%without-unsafe-end (utf8-prefix base room)) "")])
+        (if (string=? kept "")
+            (%without-unsafe-end (utf8-prefix base name-limit))
+            (string-append kept extension)))))
+
+(define (%safe-name name)
+  (let ([s (%without-unsafe-ends
+             (list->string (map (lambda (c) (if (%unsafe-in-name? c) #\_ c))
+                                (string->list (string-normalize-nfc (%last-part name))))))])
+    (and (not (for-all (lambda (c) (memv c '(#\_ #\-))) (string->list s)))
+         (%within-name-limit s))))
+
+(define (safe-file-name name default)
+  (unless (string? name)
+    (assertion-violation 'files:safe-file-name "not a string" name))
+  (unless (string? default)
+    (assertion-violation 'files:safe-file-name "not a string" default))
+  (unless (equal? (%safe-name default) default)
+    (assertion-violation 'files:safe-file-name "not a file name" default))
+  (or (%safe-name name) default))
+
 (options:define-option offer-save? #t boolean?
   "When false in a buffer that visits no file, the buffer holds nothing to save: killing it asks nothing, and files:save-buffer leaves it alone.")
 
@@ -235,6 +303,10 @@
 (jobs:define-worker (%folder-creator path emit)
   (import (files disk))
   (emit (guard (c [#t (failure c)]) (make-new-folder path))))
+
+(jobs:define-worker (%new-file-writer input emit)
+  (import (files disk))
+  (emit (guard (c [#t (failure c)]) (apply write-new-file input))))
 
 ;; A file that cannot be read counts as unchanged, so its buffer is left
 ;; as a gone file's is.
@@ -1398,6 +1470,34 @@
 (define (make-folder path)
   (run-operation 'files:make-folder %folder-creator (%operation-path 'files:make-folder path))
   (void))
+
+(define %permission-options
+  (file-options perm-set-user-id perm-set-group-id perm-sticky perm-no-user-read perm-no-user-write perm-user-execute
+                perm-no-group-read perm-no-group-write perm-group-execute perm-no-other-read perm-no-other-write
+                perm-other-execute))
+
+(define (%one-name? name)
+  (and (not (member name '("" "." "..")))
+       (not (exists (lambda (c) (memv c '(#\/ #\nul))) (string->list name)))))
+
+(define write-new!
+  (case-lambda
+    [(folder name bytes) (write-new! folder name bytes (file-options))]
+    [(folder name bytes options)
+     (let ([who 'files:write-new!])
+       (check-path who folder)
+       (unless (string? name)
+         (assertion-violation who "not a string" name))
+       (unless (%one-name? name)
+         (assertion-violation who "not a file name" name))
+       (unless (bytevector? bytes)
+         (assertion-violation who "not a bytevector" bytes))
+       (unless (enum-set? options)
+         (assertion-violation who "not file options" options))
+       (unless (enum-set-subset? options %permission-options)
+         (assertion-violation who "only permission options" options))
+       (check-task who)
+       (run-operation who %new-file-writer (list (true-path folder) name bytes (enum-set->list options))))]))
 
 (hooks:add! buffers:killed %forget-killed!)
 (hooks:add! after-visit %record-recent!)

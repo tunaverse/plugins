@@ -4,6 +4,7 @@
           failure failure? failure-violation? failure-message failure-irritants failure-format?
           failure-base-condition same-file? inside-itself?
           check-rename rename-path copy-path delete-path trash-path make-new-folder
+          write-new-file name-limit file-name-extension-start utf8-prefix
           contents-document contents-length contents-hash contents-format contents-missing?
           contents-folder-missing? contents-write-protected?
           disk-fingerprint
@@ -80,6 +81,7 @@
                (cond
                  [(i/o-file-already-exists-error? c) 'already-exists]
                  [(i/o-file-does-not-exist-error? c) 'does-not-exist]
+                 [(i/o-file-protection-error? c) 'protection]
                  [(same-file? c) 'same-file]
                  [(inside-itself? c) 'inside-itself]
                  [(document:not-text-condition? c) 'not-text]
@@ -103,6 +105,7 @@
          (case (failure-kind f)
            [(already-exists) (make-i/o-file-already-exists-error filename)]
            [(does-not-exist) (make-i/o-file-does-not-exist-error filename)]
+           [(protection) (make-i/o-file-protection-error filename)]
            [(same-file) (make-same-file filename)]
            [(inside-itself) (make-inside-itself filename)]
            [else (make-i/o-filename-error filename)])])))
@@ -689,4 +692,93 @@
 
   (define (make-new-folder path)
     (check-absent 'make-new-folder path #f)
-    (make-folders path)))
+    (make-folders path))
+
+  ;; NAME_MAX on ext4, btrfs, xfs, tmpfs and APFS.
+  (define name-limit 255)
+
+  (define (utf8-prefix s limit)
+    (let ([n (string-length s)])
+      (let loop ([i 0] [bytes 0])
+        (if (fx= i n)
+            s
+            (let* ([c (char->integer (string-ref s i))]
+                   [next (fx+ bytes (cond [(fx< c #x80) 1] [(fx< c #x800) 2] [(fx< c #x10000) 3] [else 4]))])
+              (if (fx> next limit) (substring s 0 i) (loop (fx+ i 1) next)))))))
+
+  (define (utf8-length s) (bytevector-length (string->utf8 s)))
+
+  (define (last-dot name end)
+    (let loop ([i (fx- end 1)])
+      (cond
+        [(fx<= i 0) #f]
+        [(char=? (string-ref name i) #\.) i]
+        [else (loop (fx- i 1))])))
+
+  (define (ascii-alphanumeric? c)
+    (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char<=? #\0 c #\9)))
+
+  ;; As Firefox splits a name: a compressed archive's two extensions stay
+  ;; together, and a leading dot marks a hidden file, not an extension.
+  (define (file-name-extension-start name)
+    (let* ([n (string-length name)] [dot (last-dot name n)])
+      (if dot
+          (let ([inner (and (member (string-downcase (substring name (fx+ dot 1) n)) '("gz" "bz2" "xz" "zst" "lzma" "z"))
+                            (last-dot name dot))])
+            (if (and inner
+                     (fx<= 1 (fx- dot inner 1) 3)
+                     (let loop ([i (fx+ inner 1)]) (or (fx= i dot) (and (ascii-alphanumeric? (string-ref name i)) (loop (fx+ i 1))))))
+                inner
+                dot))
+          n)))
+
+  ;; A name too long for its number is shortened before its extension; a
+  ;; base with no room left stays whole, so the system refuses the name.
+  (define (numbered-name name n)
+    (if (fx= n 1)
+        name
+        (let* ([start (file-name-extension-start name)]
+               [base (substring name 0 start)]
+               [ending (string-append (format " (~a)" n) (substring name start (string-length name)))]
+               [room (fx- name-limit (utf8-length ending))]
+               [cut (if (fx> room 0) (utf8-prefix base room) "")])
+          (string-append (if (string=? cut "") base cut) ending))))
+
+  ;; The in and out of a critical wind run whole, so neither may raise:
+  ;; an escape from one would leave interrupts disabled. A stop can land
+  ;; anywhere in the body, and the out deletes the file it leaves part
+  ;; written, which would look whole under its name. An unbuffered port
+  ;; holds no bytes for the out's close to write.
+  (define (write-new-path! path bytes options)
+    (let ([port #f] [refusal #f] [written #f])
+      (dynamic-wind #t
+        (lambda ()
+          (guard (c [(i/o-file-already-exists-error? c) #f] [#t (set! refusal c)])
+            (set! port (open-file-output-port path options (buffer-mode none)))))
+        (lambda ()
+          (when refusal (raise refusal))
+          (and port
+               (begin
+                 (put-bytevector port bytes)
+                 (flush! port path)
+                 (close-port port)
+                 (set! written #t)
+                 #t)))
+        (lambda ()
+          (when (and port (not written))
+            (guard (c [#t #f]) (close-port port))
+            (delete-file path #f))))))
+
+  ;; Each name is claimed by an exclusive create rather than looked up
+  ;; first, so another writer, a link planted at the name, and a folder
+  ;; that ignores case or normalization all make it take the next number.
+  (define (write-new-file folder name bytes permissions)
+    (unless (file-directory? folder)
+      (raise (condition (make-i/o-file-does-not-exist-error folder) (make-message-condition "no such folder")
+                        (make-irritants-condition (list folder)))))
+    (let ([options ((enum-set-constructor (file-options)) permissions)])
+      (let loop ([n 1])
+        (let ([path (join folder (numbered-name name n))])
+          (if (write-new-path! path bytes options)
+              (begin (flush-folder! folder) path)
+              (loop (fx+ n 1))))))))
