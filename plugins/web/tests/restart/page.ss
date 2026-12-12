@@ -1,10 +1,14 @@
-(import (tuna) (options) (web) (layout) (test-runner))
+(import (tuna) (options) (hooks) (web) (layout) (test-runner))
 
 (define (home-file name) (string-append (getenv "HOME") "/" name))
 
 (define again? (file-exists? (home-file "url")))
 
 (options:set! web:port (call-with-input-file (home-file "port") read))
+
+;; A page whose stream opens is sent nothing while its screen stands, so
+;; each is called, which shows the test that its stream is live.
+(hooks:add! web:client-connected (lambda (client) (web:call-page! client "ping" 0)))
 
 (test-runner:wait-for-batch)
 (call-with-output-file (home-file (if again? "url-again" "url")) (lambda (p) (write (web:url) p)))

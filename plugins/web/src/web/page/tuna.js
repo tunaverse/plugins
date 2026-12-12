@@ -1,16 +1,23 @@
-import { getPath } from "datastar";
+import { action, actions, getPath, mergePatch } from "datastar";
 
-// Items go at once, on as many connections as the browser opens, and Tuna
-// puts each client's items back in order by their numbers. Only a failed
-// connection is retried, with the same body and number.
-let seq = 0;
+// An event is posted once, as it happens: a lost post loses its event,
+// and Tuna, which runs a page's events in the order of their numbers,
+// waits only briefly for a missing one. No post cancels another, since
+// each carries an event of its own.
+const options = { retryMaxCount: 0, requestCancellation: "disabled" };
 
-// The first screen comes inside the page, so its scripts may send before
-// Datastar has read the page's signals; the client is in them as written.
-function client() {
-  return getPath("client") ?? document.body?.getAttribute("data-signals:client")?.slice(1, -1);
+// A merge patch merges into the object already there, so the last
+// event's fields are removed first, or they would ride on this one.
+export function event(ctx, item) {
+  const n = getPath("_seq") + 1;
+  mergePatch({ event: null });
+  mergePatch({ _seq: n, event: { ...item, n } });
+  return actions.post(ctx, "/input", options);
 }
 
+action({ name: "tunaEvent", apply: event });
+
+// Only a failed connection is retried, with the same body.
 function post(url, body, delay = 250) {
   return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body })
     .then(() => undefined, () => new Promise((resolve) => {
@@ -18,18 +25,13 @@ function post(url, body, delay = 250) {
     }));
 }
 
-// Settles once Tuna has received the item, so a page can keep one item
-// of a kind in flight.
-export function send(item) {
-  return post("/input", JSON.stringify({ ...item, client: client(), seq: ++seq }));
-}
-
-// Unlike an item, an upload is not sent again: a stream's data, such as
-// audio, is better lost than late.
+// An upload's body is bytes, which a Datastar post cannot carry. It is
+// not sent again: a stream's data, such as audio, is better lost than
+// late.
 export function upload(name, bytes) {
   return fetch(`/upload/${name}`, {
     method: "POST",
-    headers: { "Content-Type": "application/octet-stream", "Tuna-Client": client() },
+    headers: { "Content-Type": "application/octet-stream", "Tuna-Client": getPath("client") },
     body: bytes,
   });
 }
@@ -40,10 +42,11 @@ export function define(name, procedure) {
   procedures.set(name, procedure);
 }
 
-// An answer is not an item: the asking command holds the client's
-// later items until it comes, so it must not queue behind them.
+// An answer is not an event: the asking command holds the client's
+// later events until it comes, so it must not queue behind them, and
+// it is sent again until Tuna has it.
 function answer(id, value) {
-  post("/answer", JSON.stringify({ client: client(), id, value: value ?? null }));
+  post("/answer", JSON.stringify({ client: getPath("client"), id, value: value ?? null }));
 }
 
 // Tuna calls a page's procedures through a script it sends, which runs
@@ -66,9 +69,3 @@ window.tuna = {
     }
   },
 };
-
-// A page kept for the back button may be shown again, and then its
-// stream reopens, so only a page that is going away says goodbye.
-window.addEventListener("pagehide", (event) => {
-  if (!event.persisted) navigator.sendBeacon("/goodbye", JSON.stringify({ client: client() }));
-});

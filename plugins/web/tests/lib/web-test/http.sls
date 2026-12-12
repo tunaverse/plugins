@@ -14,7 +14,7 @@
 ;; must not wait on the network.
 (module (request request-in-batch response-status response-header response-body open-page page-id page-sxml
          page-connect! page-close! page-send! page-send-numbered! send-items page-send-all! page-send-range!
-         page-confirm! page-goodbye! page-next page-connect-and-next! heartbeats-seen
+         page-confirm! page-applied-set! page-goodbye! page-next page-connect-and-next! heartbeats-seen
          occupy-port! unused-port target-port target-address source-address set-port-source! percent-encode-all
          flood auto-confirm open-raw-stream raw-stream-encoding raw-stream-next raw-stream-close!
          shut-down-connections! attribute children tagged)
@@ -289,15 +289,16 @@
       [(header response-headers "content-length") => (lambda (n) (read-bytes c (string->number n)))]
       [else #vu8()]))
 
+  ;; APPLIED is the number of the last screen the page said it applied,
+  ;; which each of its posts carries, as a browser page's signal does.
   (define-record-type page
-    (fields id (mutable seq) mutex arrived (mutable events) (mutable stream) (mutable closed?)
+    (fields id (mutable seq) (mutable applied) mutex arrived (mutable events) (mutable stream) (mutable closed?)
             (mutable heartbeats) sxml))
 
-  ;; The id is the body's data-signals:client, a quoted JavaScript string.
   (define (open-page)
     (let* ([sxml (html->sxml (response-body (request "GET" "/" '() #f)))]
-           [signal (attribute (car (tagged sxml 'body)) "data-signals:client")])
-      (make-page (substring signal 1 (fx- (string-length signal) 1)) 0 (make-mutex) (make-condition) '() #f #f 0 sxml)))
+           [signals (string->json (attribute (car (tagged sxml 'body)) "data-signals"))])
+      (make-page (cdr (assoc "client" signals)) 0 0 (make-mutex) (make-condition) '() #f #f 0 sxml)))
 
   (define (attributes element)
     (let ([rest (cdr element)])
@@ -320,6 +321,13 @@
 
   (define (signals page)
     (json->string (list (cons "client" (page-id page)))))
+
+  (define (applied-signals page)
+    (json->string (list (cons "client" (page-id page)) (cons "applied" (page-applied page)))))
+
+  (define (event-signals page n item)
+    (json->string (list (cons "client" (page-id page)) (cons "applied" (page-applied page))
+                        (cons "event" (append item (list (cons "n" n)))))))
 
   (define (percent-encode-all s)
     (apply string-append
@@ -474,14 +482,13 @@
     (when (and (fixnum? seq) (fx> seq (page-seq page)))
       (page-seq-set! page seq))
     (response-status
-      (request "POST" "/input" '(("content-type" . "application/json"))
-        (json->string (append item (list (cons "client" (page-id page)) (cons "seq" seq)))))))
+      (request "POST" "/input" '(("content-type" . "application/json")) (event-signals page seq item))))
 
   (define (page-send! page item)
     (page-send-numbered! page (fx+ (page-seq page) 1) item))
 
   (define (item-bytes page seq item)
-    (string->utf8 (json->string (append item (list (cons "client" (page-id page)) (cons "seq" seq))))))
+    (string->utf8 (event-signals page seq item)))
 
   ;; Items sent one after another from one thread, on one connection, so
   ;; that the main thread runs none of this form's code meanwhile.
@@ -513,7 +520,7 @@
 
   (define (page-send-range! page from to item)
     (page-seq-set! page (fxmax (page-seq page) to))
-    (let ([statuses (send-items page (map (lambda (i) (cons (fx+ from i) (cons (cons "n" (fx+ from i)) item))) (iota (fx+ (fx- to from) 1))))])
+    (let ([statuses (send-items page (map (lambda (i) (cons (fx+ from i) item)) (iota (fx+ (fx- to from) 1))))])
       (length statuses)))
 
   ;; Each page's items 1 to n, from several threads at once, each sending
@@ -533,7 +540,7 @@
                           (for-each
                             (lambda (seq)
                               (send-all c (request-bytes* port "POST" "/input" '()
-                                            (item-bytes page seq (list (cons "type" "flood") (cons "n" seq))) #f))
+                                            (item-bytes page seq '(("type" . "flood"))) #f))
                               (let-values ([(status headers) (read-head c)])
                                 (read-response-body c status headers)))
                             (windows-reversed numbers 5))
@@ -559,17 +566,20 @@
                 (let ([shown (show e)])
                   (when (eq? (car shown) 'screen)
                     (with-mutex m (set! seen (cons (cons (cadr shown) (cadddr shown)) seen)))
+                    (page-applied-set! page (cadr shown))
                     (let ([c (connect port)])
-                      (send-all c (request-bytes port "POST" (format "/applied?count=~a" (cadr shown))
-                                    '(("content-type" . "application/json")) (signals page)))
+                      (send-all c (request-bytes port "POST" "/input"
+                                    '(("content-type" . "application/json")) (applied-signals page)))
                       (read-head c)
                       (close-connection! c)))
                   (loop)))))))
       (lambda () (with-mutex m (reverse seen)))))
 
+  ;; As a screen's own post does, it carries no event.
   (define (page-confirm! page n)
+    (page-applied-set! page n)
     (response-status
-      (request "POST" (format "/applied?count=~a" n) '(("content-type" . "application/json")) (signals page))))
+      (request "POST" "/input" '(("content-type" . "application/json")) (applied-signals page))))
 
   (define (page-goodbye! page)
     (response-status (request "POST" "/goodbye" '() (signals page)))))
@@ -643,6 +653,8 @@
 (define (auto-confirm! p) (auto-confirm p))
 
 (define (confirm! p n) (page-confirm! p n))
+
+(define (applied! p n) (page-applied-set! p n))
 
 (define (goodbye! p) (page-goodbye! p))
 

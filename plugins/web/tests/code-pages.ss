@@ -7,12 +7,19 @@
     (set! seen '())
     l))
 
+(define (marked-quit? event)
+  (let ([quit (assoc "quit" event)])
+    (and quit (eq? (cdr quit) #t))))
+
+;; Each client's quit test accepts the events a test marks as quits.
 (define (open-noting name)
   (set! seen '())
-  (web:open-client
-    (lambda (client screen title) (note! (list name 'screen title)))
-    (lambda (client call value) (note! (list name 'call call value)))
-    (lambda (client question value) (note! (list name 'ask question value)) (vector "answer" value))))
+  (let ([c (web:open-client
+             (lambda (client screen title) (note! (list name 'screen title)))
+             (lambda (client call value) (note! (list name 'call call value)))
+             (lambda (client question value) (note! (list name 'ask question value)) (vector "answer" value)))])
+    (web:set-quit-test! c marked-quit?)
+    c))
 
 ;; A file of web's tests imports no plugin above web, since layout's own
 ;; draws would reach every code page a test opens.
@@ -181,7 +188,7 @@
     (tables:remove! web:input-handlers "number")
     (web:close-client! c)))
 
-(test "an item marked as a quit cancels the client's item paused for anything but its input, with the reason quit"
+(test "an event the client's quit test accepts cancels the client's item paused for anything but its input, with the reason quit"
   (let ([c (open-noting 'a)])
     (tables:set! web:input-handlers "wait"
       (lambda (client item)

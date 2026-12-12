@@ -3,11 +3,20 @@
 (define (key k code . modifiers)
   (keys:item-key (list (cons "type" "key") (cons "key" k) (cons "code" code) (cons "modifiers" (list->vector modifiers)))))
 
-(define (settings-calls client)
-  (map cdr (filter (lambda (call) (equal? "keys-settings" (car call))) (test-user:take-page-calls! client))))
+(define (typed k code . modifiers)
+  (list (cons "type" "key") (cons "key" k) (cons "code" code) (cons "modifiers" (list->vector modifiers))))
 
-(define (settings quit-keys left right)
-  (list (cons "quitKeys" (list->vector quit-keys)) (cons "leftOptionMeta" left) (cons "rightOptionMeta" right)))
+(define (named key) (list (cons "type" "key") (cons "name" key)))
+
+;; Whether C-g and ESC quit as they arrive, and whether Control and g do
+;; with the left Option key down, and with the right: an Option key that
+;; is Meta makes them C-M-g, which is no quit key.
+(define (quits client)
+  (let* ([c-g (keys-test:quits-on-arrival? client (named "C-g"))]
+         [esc (keys-test:quits-on-arrival? client (named "ESC"))]
+         [left (keys-test:quits-on-arrival? client (typed "g" "KeyG" "control" "left-option"))]
+         [right (keys-test:quits-on-arrival? client (typed "g" "KeyG" "control" "right-option"))])
+    (list c-g esc left right)))
 
 (test "a key item as the page script sends it names its key, whatever else the item holds"
   (check-equal? "C-g" (keys:item-key '(("type" . "key") ("key" . "g") ("code" . "KeyG") ("modifiers" . #("control")) ("quit" . #t)
@@ -66,24 +75,27 @@
           (key "Dead" "KeyE" "left-option") (key "👍" "") (key "<" "Comma" "control" "shift")
           (key "F1" "F1" "shift") (key "\\" "Backslash" "alt") (key "~" "Backquote" "shift" "super"))))
 
-(test "the page learns the quit keys and the Option options after the first batch its client is connected in, and after every change"
+(test "the quit keys and the Option options, as they stand after the first batch a client is connected in and after every change, decide which of its keys quit as they arrive, and no page is called"
+  (keys:bind! keys:global "C-M-g" keys:ignore)
   (let ([c1 (test-user:open-client)])
     (test-user:settle)
-    (check-equal? (list (settings '("C-g" "ESC") #t #t)) (settings-calls c1))
+    (check-equal? '(#t #t #f #f) (quits c1))
     (test-user:settle)
-    (check-equal? '() (settings-calls c1))
+    (check-equal? '() (test-user:take-page-calls! c1))
     (options:set! keys:quit-keys '("C-g") keys:left-option-meta? #f)
     (let ([c2 (test-user:open-client)])
       (test-user:settle)
-      (check-equal? (list (settings '("C-g") #f #t)) (settings-calls c1))
-      (check-equal? (list (settings '("C-g") #f #t)) (settings-calls c2))
+      (check-equal? '(#t #f #t #f) (quits c1))
+      (check-equal? '(#t #f #t #f) (quits c2))
       (check-equal? '("C-g") (keys:page-quit-keys c2))
       (options:unset! keys:quit-keys keys:left-option-meta?)
       (test-user:settle)
-      (check-equal? (list (settings '("C-g" "ESC") #t #t)) (settings-calls c1))
-      (check-equal? (list (settings '("C-g" "ESC") #t #t)) (settings-calls c2))
+      (check-equal? '(#t #t #f #f) (quits c1))
+      (check-equal? '(#t #t #f #f) (quits c2))
+      (check-equal? '(() ()) (list (test-user:take-page-calls! c1) (test-user:take-page-calls! c2)))
       (web:close-client! c2))
-    (web:close-client! c1)))
+    (web:close-client! c1))
+  (keys:unbind! keys:global "C-M-g"))
 
 (test "each quit key is one valid key"
   (for-each

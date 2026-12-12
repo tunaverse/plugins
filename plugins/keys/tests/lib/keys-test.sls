@@ -1,5 +1,5 @@
 #!tuna
-(import (test-runner) (layout) (keys) (commands) (hooks) (tables) (test-user))
+(import (test-runner) (web) (layout) (keys) (commands) (hooks) (tables) (test-user))
 
 (define (on-thread thunk)
   (let ([result #f])
@@ -10,6 +10,26 @@
             (guard (c [(and (who-condition? c) (message-condition? c)) (list (condition-who c) (condition-message c))])
               (thunk))))))
     result))
+
+(define %paused #f)
+
+(define (%pause client item)
+  (set! %paused (current-task))
+  (suspend (lambda (resume) (void))))
+
+;; A key that quits as it arrives cancels its client's newest task with
+;; the reason quit. No binding's cancel has that reason, and no binding
+;; cancels this task, which no key started, so a key that only runs
+;; keyboard-quit in its turn is told from one that quits.
+(define (quits-on-arrival? client item)
+  (web:post-input! client '(("type" . "keys-test-pause")))
+  (test-user:settle)
+  (let ([paused %paused])
+    (web:post-input! client item)
+    (test-user:settle)
+    (cancel-task paused 'left-paused)
+    (let-values ([(how reason) (join-task paused)])
+      (and (eq? how 'cancelled) (eq? reason 'quit)))))
 
 (define (report-messages thunk)
   (map (lambda (c) (if (message-condition? c) (condition-message c) c)) (test-runner:reports-during thunk)))
@@ -36,3 +56,4 @@
     (keys:event-start %captured)))
 
 (keys:bind! capture-keymap "s-<mouse-9>" capture)
+(tables:set! web:input-handlers "keys-test-pause" %pause)

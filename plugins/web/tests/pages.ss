@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (web) (haml) (web-test http))
+(import (tuna) (test) (test-runner) (web) (haml) (json) (tables) (web-test http))
 
 (web-test/http:use-url! (lambda () (web:url)))
 (test-runner:wait-until (lambda () (web:url)))
@@ -35,3 +35,44 @@
          [after-screen (cdr (memq (screen-of sxml) body))])
     (check-equal? '(script) (map car after-screen))
     (check-equal? "document.dispatchEvent(new Event(\"tuna-first-screen\"))" (web-test/http:element-text (car after-screen)))))
+
+(define (body-attribute page name)
+  (web-test/http:element-attribute (car (named (web-test/http:page-markup page) 'body)) name))
+
+(test "a page's body declares the signals its posts carry, with its client and no screen applied, opens its stream and says goodbye as it goes"
+  (let ([p (web-test/http:page)])
+    (check-equal? (list (cons "client" (web-test/http:id p)) '("applied" . 0) '("event") '("_seq" . 0))
+                  (string->json (body-attribute p "data-signals")))
+    (check-equal? "@get('/screen', {filterSignals: {include: '^client$'}, retry: 'always', retryMaxCount: 1000000000})"
+                  (body-attribute p "data-init"))
+    (check-equal? "evt.persisted || navigator.sendBeacon('/goodbye', JSON.stringify({client: $client}))"
+                  (body-attribute p "data-on:pagehide__window"))))
+
+(test "an entry of web:page-attributes is an attribute of every page's body, written so that the page reads its value as given, and a change of the entries reloads the open pages"
+  (let ([open (web-test/http:page)] [expression "@note(evt, \"a < b\" && 'c > d')"])
+    (web-test/http:connect! open)
+    (check-equal? #f (body-attribute open "data-on:keydown__window"))
+    (tables:set! web:page-attributes "data-on:keydown__window" expression)
+    (check-equal? '((script "location.reload()") closed) (web-test/http:take open 2))
+    (check-equal? expression (body-attribute (web-test/http:page) "data-on:keydown__window"))
+    (tables:remove! web:page-attributes "data-on:keydown__window")
+    (test-runner:wait-for-batch)
+    (check-equal? #f (body-attribute (web-test/http:page) "data-on:keydown__window"))))
+
+(test "an entry whose name could not be an attribute's, or whose value is no string, is reported once and left out"
+  (let ([reported (test-runner:reports-during
+                    (lambda ()
+                      (tables:set! web:page-attributes "data-on:click onload" "@note()")
+                      (tables:set! web:page-attributes "data-on:blur__window" 'note)
+                      (tables:set! web:page-attributes "data-on:keyup__window" "@note()")
+                      (test-runner:wait-for-batch)
+                      (test-runner:wait-for-batch))
+                    2)])
+    (check-equal? '((web:page-attributes "~s is not an attribute's name with a string" ("data-on:click onload"))
+                    (web:page-attributes "~s is not an attribute's name with a string" ("data-on:blur__window")))
+                  (map (lambda (c) (list (condition-who c) (condition-message c) (condition-irritants c))) reported)))
+  (let ([p (web-test/http:page)])
+    (check-equal? '(#f #f "@note()")
+                  (map (lambda (name) (body-attribute p name)) '("data-on:click" "data-on:blur__window" "data-on:keyup__window"))))
+  (for-each (lambda (name) (tables:remove! web:page-attributes name))
+            '("data-on:click onload" "data-on:blur__window" "data-on:keyup__window")))

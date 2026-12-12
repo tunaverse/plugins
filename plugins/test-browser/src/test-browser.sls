@@ -133,12 +133,14 @@
          (and (fx>= (string-length url) (string-length route))
               (string=? route (substring url (fx- (string-length url) (string-length route)) (string-length url)))))))
 
-;; A page posts its views' scroll reports to /input too, so the request
-;; awaited is told by the item it carries.
+;; A page posts each screen's number to /input too, and its views'
+;; scroll reports, so the request awaited is told by the event it carries.
 (define (%input-item event)
   (and (%posted-to? event "/input")
        (let ([data (assoc "postData" (%field (event-params event) "request"))])
-         (and data (let ([item (string->json (cdr data))]) (and (pair? item) item))))))
+         (and data
+              (let ([posted (assoc "event" (string->json (cdr data)))])
+                (and posted (pair? (cdr posted)) (cdr posted)))))))
 
 ;; The page reads no answer to an item, so Chromium ends each request
 ;; as cancelled once its answer has come.
@@ -169,7 +171,7 @@
   (wait-for-applied page))
 
 ;; A user presses a key once the screen shows what the one before did, so
-;; the quit mark the page gives it is the one Tuna's state asks for.
+;; whether the key quits as it arrives is what Tuna's state then asks for.
 (define (%press-key! page key)
   (%send! 'test-browser:press! page
           (lambda () (page-press! page (%browser-key-name key) (%browser-key-held key)))

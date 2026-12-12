@@ -47,13 +47,8 @@
   (test-runner:wait-for-batch)
   (when %answered? (settle)))
 
-;; A key's quit mark is the one the page would have from keys when it is
-;; posted: none while a command reads a key.
 (define (%post-key! client key)
-  (web:post-input! client
-    (if (member key (keys:page-quit-keys client))
-        (list (cons "type" "key") (cons "name" key) (cons "quit" #t))
-        (list (cons "type" "key") (cons "name" key)))))
+  (web:post-input! client (list (cons "type" "key") (cons "name" key))))
 
 ;; Each key is posted once Tuna has handled the one before, as a user who
 ;; types after the screen changes does.

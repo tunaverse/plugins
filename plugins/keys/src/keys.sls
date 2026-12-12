@@ -32,7 +32,7 @@
    current-press make-press current-keys current-shifted current-session current-event make-quit
    running-press session-wrappers session-wrappers-set! press-handed? press-handed?-set! press-wrapped? press-wrapped?-set! press-session
    push-temporary! end-temporary! end-temporaries! test-temporaries! quit-paused!
-   set-prefix! prefix-keys push-universal-arguments! give-page-settings! client-quit-keys
+   set-prefix! prefix-keys push-universal-arguments! give-quit-tests! client-quit-keys
    call-ending-idleness printing?)
 
   (define main-thread (get-thread-id))
@@ -518,40 +518,49 @@
   (define (browser-key item)
     (unless (and (list? item) (for-all pair? item))
       (assertion-violation 'keys:item-key "not an item" item))
+    (named-browser-key item (left-option-meta?) (right-option-meta?)
+      (lambda (message irritant) (assertion-violation 'keys:item-key message irritant))))
+
+  ;; The Option settings come as arguments, so a server thread can name
+  ;; a key from copies taken on the main thread. INVALID's value is the
+  ;; name of an item that names no key.
+  (define (named-browser-key item left-meta? right-meta? invalid)
     (let ([key (field item "key")] [code (field item "code")] [modifiers (field item "modifiers")])
-      (unless (string? key)
-        (assertion-violation 'keys:item-key "an item without a key" item))
-      (unless (vector? modifiers)
-        (assertion-violation 'keys:item-key "an item without a list of modifiers" item))
-      (let loop ([i 0] [control? #f] [alt? #f] [shift? #f] [super? #f] [graph? #f] [left? #f] [right? #f])
-        (if (fx< i (vector-length modifiers))
-            (let ([m (vector-ref modifiers i)])
-              (cond
-                [(not (string? m)) (assertion-violation 'keys:item-key "not a modifier name" m)]
-                [(string=? m "control") (loop (fx+ i 1) #t alt? shift? super? graph? left? right?)]
-                [(string=? m "alt") (loop (fx+ i 1) control? #t shift? super? graph? left? right?)]
-                [(string=? m "shift") (loop (fx+ i 1) control? alt? #t super? graph? left? right?)]
-                [(string=? m "super") (loop (fx+ i 1) control? alt? shift? #t graph? left? right?)]
-                [(string=? m "alt-graph") (loop (fx+ i 1) control? alt? shift? super? #t left? right?)]
-                [(string=? m "left-option") (loop (fx+ i 1) control? alt? shift? super? graph? #t right?)]
-                [(string=? m "right-option") (loop (fx+ i 1) control? alt? shift? super? graph? left? #t)]
-                [else (assertion-violation 'keys:item-key "not a modifier name" m)]))
-            ;; AltGraph types a character, so the Control and Alt that some
-            ;; systems report with it are part of typing it.
-            (let* ([option-meta? (or (and left? (left-option-meta?)) (and right? (right-option-meta?)))]
-                   [meta? (or option-meta? (and alt? (not graph?)))]
-                   [name (or (and option-meta? (us-key code shift?)) key)]
-                   [base (cond
-                           [(hashtable-ref named-keys name #f)]
-                           [(fx= (string-length name) 1) name]
-                           [(ascii-name? name) (string-append "<" (string-downcase name) ">")]
-                           [else (assertion-violation 'keys:item-key "not a key" key)])])
-              (string-append
-                (if (and control? (not graph?)) "C-" "")
-                (if meta? "M-" "")
-                (if (and shift? (fx> (string-length base) 1)) "S-" "")
-                (if super? "s-" "")
-                base))))))
+      (cond
+        [(not (string? key)) (invalid "an item without a key" item)]
+        [(not (vector? modifiers)) (invalid "an item without a list of modifiers" item)]
+        [else
+         (let loop ([i 0] [control? #f] [alt? #f] [shift? #f] [super? #f] [graph? #f] [left? #f] [right? #f])
+           (if (fx< i (vector-length modifiers))
+               (let ([m (vector-ref modifiers i)])
+                 (cond
+                   [(not (string? m)) (invalid "not a modifier name" m)]
+                   [(string=? m "control") (loop (fx+ i 1) #t alt? shift? super? graph? left? right?)]
+                   [(string=? m "alt") (loop (fx+ i 1) control? #t shift? super? graph? left? right?)]
+                   [(string=? m "shift") (loop (fx+ i 1) control? alt? #t super? graph? left? right?)]
+                   [(string=? m "super") (loop (fx+ i 1) control? alt? shift? #t graph? left? right?)]
+                   [(string=? m "alt-graph") (loop (fx+ i 1) control? alt? shift? super? #t left? right?)]
+                   [(string=? m "left-option") (loop (fx+ i 1) control? alt? shift? super? graph? #t right?)]
+                   [(string=? m "right-option") (loop (fx+ i 1) control? alt? shift? super? graph? left? #t)]
+                   [else (invalid "not a modifier name" m)]))
+               ;; AltGraph types a character, so the Control and Alt that some
+               ;; systems report with it are part of typing it.
+               (let* ([option-meta? (or (and left? left-meta?) (and right? right-meta?))]
+                      [meta? (or option-meta? (and alt? (not graph?)))]
+                      [name (or (and option-meta? (us-key code shift?)) key)]
+                      [base (cond
+                              [(hashtable-ref named-keys name #f)]
+                              [(fx= (string-length name) 1) name]
+                              [(ascii-name? name) (string-append "<" (string-downcase name) ">")]
+                              [else #f])])
+                 (if base
+                     (string-append
+                       (if (and control? (not graph?)) "C-" "")
+                       (if meta? "M-" "")
+                       (if (and shift? (fx> (string-length base) 1)) "S-" "")
+                       (if super? "s-" "")
+                       base)
+                     (invalid "not a key" key)))))])))
 
   ;; As in Emacs, each third press of a run starts the selection's cycle
   ;; again, so the fourth press is a first. A synthesized press counts 0.
@@ -598,10 +607,12 @@
                   [else (number->string button)])))))))
 
   (define (screen-key item)
+    (or (named-screen-key item)
+        (assertion-violation 'keys:item-key "not a key's name" (field item "name"))))
+
+  (define (named-screen-key item)
     (let ([name (field item "name")])
-      (unless (and (string? name) (valid-key? name 0 (string-length name)) (not (mouse-parts name)))
-        (assertion-violation 'keys:item-key "not a key's name" name))
-      name))
+      (and (string? name) (valid-key? name 0 (string-length name)) (not (mouse-parts name)) name)))
 
   ;; One parameter for what a press binds, since each binding costs a
   ;; dynamic-wind.
@@ -795,19 +806,18 @@
           (lambda (found command) (eq? found universal-argument-keymap))
           void %self #f))))
 
-  ;; The page script names each key as it is typed, so that a quit key
-  ;; quits before the keys queued ahead of it run. A client whose stream
-  ;; closed may have missed a change, so it gets the settings again once
-  ;; it is connected.
+  ;; A quit key quits as it arrives, before the keys queued ahead of it
+  ;; run, so web tests each event on the server thread that brings it,
+  ;; with a test built here from copies of the options. A client is
+  ;; given its test again each time it connects.
   (define given '())
 
-  ;; A key typed to a read is data, so a reading client's page marks none
-  ;; as a quit.
+  ;; A key typed to a read is data, so a reading client quits on none.
   (define (client-quit-keys c)
     (let ([s (eq-hashtable-ref sessions c #f)])
       (if (and s (session-reading s)) '() (quit-keys))))
 
-  (define (page-settings c)
+  (define (quit-settings c)
     (vector (client-quit-keys c) (left-option-meta?) (right-option-meta?)))
 
   (define (current-settings? c v)
@@ -815,12 +825,17 @@
          (eq? (vector-ref v 1) (left-option-meta?))
          (eq? (vector-ref v 2) (right-option-meta?))))
 
-  (define (settings-value v)
-    (list (cons "quitKeys" (list->vector (vector-ref v 0)))
-          (cons "leftOptionMeta" (vector-ref v 1))
-          (cons "rightOptionMeta" (vector-ref v 2))))
+  (define (quit-test v)
+    (let ([names (vector-ref v 0)] [left-meta? (vector-ref v 1)] [right-meta? (vector-ref v 2)])
+      (and (pair? names)
+           (lambda (event)
+             (let ([name (cond
+                           [(not (equal? (field event "type") "key")) #f]
+                           [(assoc "name" event) (named-screen-key event)]
+                           [else (named-browser-key event left-meta? right-meta? (lambda (message irritant) #f))])])
+               (and name (member name names) #t))))))
 
-  (define (give-page-settings!)
+  (define (give-quit-tests!)
     (let ([clients (web:clients)])
       (unless (and (fx= (length clients) (length given))
                    (for-all (lambda (c g) (and (eq? c (car g)) (current-settings? c (cdr g)))) clients given))
@@ -829,8 +844,8 @@
                  (let ([g (assq c given)])
                    (if (and g (current-settings? c (cdr g)))
                        g
-                       (let ([v (page-settings c)])
-                         (web:call-page! c "keys-settings" (settings-value v))
+                       (let ([v (quit-settings c)])
+                         (web:set-quit-test! c (quit-test v))
                          (cons c v)))))
                clients)))))
 
@@ -1318,10 +1333,18 @@
 (tables:set! commands:command-modes ignore '())
 (tables:set! commands:command-modes undefined '())
 (tables:set! web:scripts 'keys "keys/keys.js")
+(for-each
+  (lambda (event) (tables:set! web:page-attributes (string-append "data-on:" event "__window") "@tunaKey(evt)"))
+  '("keydown" "keyup" "blur"))
+;; In the capture phase, so a press on an on-screen key is taken before
+;; any listener that would take it as a press in a view.
+(for-each
+  (lambda (event) (tables:set! web:page-attributes (string-append "data-on:" event "__window__capture") "@tunaKey(evt)"))
+  '("mousedown" "auxclick" "contextmenu" "click"))
 
 (advice-add! batch-ended
   (lambda (ended)
     (ended)
-    (give-page-settings!)))
+    (call-as-owner %self give-quit-tests!)))
 
 (hooks:add! web:client-removed quit-client-reads!)
