@@ -174,9 +174,9 @@
   '(("rows" . #(169 370))))
 
 (test "a taller page asks for more, which moves the range, and new columns that leave the ask as it was keep it"
-  (report! desktop v 250 0 #f (cons "cells" #(80 40)) (cons "ask" taller))
+  (report! desktop v 250 0 #f (cons "cells" '#(80 40)) (cons "ask" taller))
   (check-equal? `(((170 370)) ((v ,long-name #t))) (observed v))
-  (report! desktop v 250 0 #f (cons "cells" #(60 40)) (cons "ask" taller))
+  (report! desktop v 250 0 #f (cons "cells" '#(60 40)) (cons "ask" taller))
   (check-equal? '(((170 370)) ()) (observed v)))
 
 (test "each client has a range of its own, and ranges of one view that change in one batch run the hook once"

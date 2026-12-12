@@ -1314,8 +1314,11 @@
            (completion:make-target completion:file-category path (files:abbreviated-path path)
                                    (document:node-start entry) (document:node-end entry))))))
 
+;; An entry's line never wraps, and a long link target can take it past
+;; the length at which a view that wraps counts a line as many rows.
 (define (%set-local-options)
-  (options:set-local! files:offer-save? #f buffers:revert-function refresh buffers:stale-function %stale?)
+  (options:set-local! files:offer-save? #f buffers:revert-function refresh buffers:stale-function %stale?
+                      views:wrap-lines #f)
   (hooks:add-local! completion:target-finders %entry-target -20))
 
 (hooks:add! mode-hook %set-local-options)
