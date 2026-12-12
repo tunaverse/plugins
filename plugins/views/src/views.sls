@@ -3793,7 +3793,9 @@
   (define (counts? x n pred)
     (and (vector? x) (fx= (vector-length x) n) (for-all pred (vector->list x))))
 
-  (define (row-share? x) (and (counts? x 2 real?) (count? (vector-ref x 0)) (share? (vector-ref x 1))))
+  ;; A view with no rows tells its edges as row -1.
+  (define (row-share? x)
+    (and (counts? x 2 real?) (fixnum? (vector-ref x 0)) (fx>= (vector-ref x 0) -1) (share? (vector-ref x 1))))
 
   (define (piece-share? x) (and (counts? x 3 real?) (count? (vector-ref x 0)) (count? (vector-ref x 1)) (share? (vector-ref x 2))))
 
@@ -3838,7 +3840,7 @@
                   (let ([steps (steps-since v version)] [doc (buffers:document b)] [old (client-view-facts cs)])
                     (when steps
                       (let* ([total (view-total v doc)]
-                             [row (lambda (n) (fxmin (moved-row steps n) total))]
+                             [row (lambda (n) (fxmax 0 (fxmin (moved-row steps n) total)))]
                              [spot (lambda (n) (make-spot b (row-position v doc n) #f))]
                              [then (fold-left (lambda (n st) (fx- n (fx- (row-step-put st) (row-step-out st)))) total steps)]
                              [f (make-facts (spot (row (vector-ref top 0))) (inexact (vector-ref top 1))
