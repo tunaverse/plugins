@@ -121,7 +121,7 @@
     position: absolute;
     inset-block: 0;
     inset-inline-start: 0;
-    inline-size: var(--tuna-floor, 0px);
+    inline-size: var(--views-floor, 0px);
     visibility: hidden;
   }
 

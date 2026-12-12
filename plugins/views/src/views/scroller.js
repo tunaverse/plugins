@@ -515,7 +515,7 @@ rocket('tuna-scroller', {
       if (X) return
       widest = Math.max(widest, doc().scrollWidth)
       const size = Math.ceil(Math.max(widest, extra ?? view.scrollLeft + view.clientWidth))
-      setStyle(content, '--tuna-floor', size > view.clientWidth ? `${size}px` : null)
+      setStyle(content, '--views-floor', size > view.clientWidth ? `${size}px` : null)
     }
 
     // Sizes measured under another document, width or wrapping say nothing
