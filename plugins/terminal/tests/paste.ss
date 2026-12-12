@@ -9,7 +9,7 @@
 
 (define (paste! text) (web:post-input! client (list (cons "type" "paste") (cons "text" text))) (test-user:settle))
 
-(define (copies) (filter (lambda (call) (equal? "copy" (car call))) (test-user:take-page-calls!)))
+(define (copies) (filter (lambda (call) (equal? "tunaCopy" (car call))) (test-user:take-page-calls!)))
 
 (define (remapping command) (terminal-test:in-view (lambda () (keys:command-remapping client command))))
 
@@ -36,7 +36,7 @@
   (copies)
   (terminal:send! t "printf '\\e]52;c;aGVsbG8=\\a'\r")
   (test-runner:wait-until (lambda () (equal? "hello" (kill-ring:text (kill-ring:current)))))
-  (check-equal? '(("copy" . "hello")) (copies)))
+  (check-equal? '(("tunaCopy" . "hello")) (copies)))
 
 (test "with program-copy? off a program's copy goes nowhere"
   (options:set! terminal:program-copy? #f)

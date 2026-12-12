@@ -49,7 +49,7 @@
 (define (copied) (kill-ring:text (kill-ring:current)))
 
 (define (browsed)
-  (map cdr (filter (lambda (call) (equal? "browse-url" (car call))) (test-user:take-page-calls!))))
+  (map cdr (filter (lambda (call) (equal? "tunaOpen" (car call))) (test-user:take-page-calls!))))
 
 (keys:bind! keys:global "C-c g c" git-links:copy-file)
 (keys:bind! keys:global "C-c g o" git-links:browse-file)

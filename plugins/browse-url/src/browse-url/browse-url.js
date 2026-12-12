@@ -1,9 +1,13 @@
-import { send, define } from "tuna";
+import { action } from "datastar";
+import { event } from "tuna";
 
 // With noopener, window.open returns null whether or not it opened a
 // tab, so the opener is cut afterwards instead.
-define("browse-url", (url) => {
-  const opened = window.open(url, "_blank");
-  if (opened === null) send({ type: "browse-url", url });
-  else opened.opener = null;
+action({
+  name: "tunaOpen",
+  apply(ctx, url) {
+    const opened = window.open(url, "_blank");
+    if (opened === null) return event(ctx, { type: "browse-url", url });
+    opened.opener = null;
+  },
 });

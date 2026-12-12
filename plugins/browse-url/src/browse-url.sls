@@ -53,7 +53,7 @@
     (let ([handler (tables:ref handlers scheme #f)])
       (cond
         [(procedure? handler) (call-as-owner (tables:owner handlers scheme) (lambda () (handler url client) (void)))]
-        [client (web:call-page! client "browse-url" url)]
+        [client (web:call-page! client "tunaOpen" url)]
         [else (assertion-violation 'browse-url:open "no browser to open it in" url)]))))
 
 ;; A URL ends where Emacs's thing-at-point-url-path-regexp ends it. In

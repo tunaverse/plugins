@@ -80,7 +80,7 @@
   (git-status-test:go-to! "https://tuna")
   (git-status-test:press! "RET")
   (check-equal? '("https://tuna.example/a")
-                (map cdr (filter (lambda (call) (equal? "browse-url" (car call))) (test-user:take-page-calls!)))))
+                (map cdr (filter (lambda (call) (equal? "tunaOpen" (car call))) (test-user:take-page-calls!)))))
 
 (test "C-j and C-RET visit on files alone; off a file they are the global keys"
   (define (looked-up) (views:call-with-view (git-status-test:view)

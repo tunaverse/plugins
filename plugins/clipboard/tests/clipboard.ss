@@ -6,7 +6,7 @@
 (define phone (test-user:open-client))
 
 (define (copies client)
-  (map cdr (filter (lambda (call) (equal? "copy" (car call))) (test-user:take-page-calls! client))))
+  (map cdr (filter (lambda (call) (equal? "tunaCopy" (car call))) (test-user:take-page-calls! client))))
 
 (define (post! client item)
   (web:post-input! client item)

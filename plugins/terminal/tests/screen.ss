@@ -21,7 +21,7 @@
 (define (before-point n)
   (let ([p (views:point (terminal-test:view))]) (document:text (buffers:document t) (- p n) p)))
 
-(define (browsed) (filter (lambda (call) (equal? "browse-url" (car call))) (test-user:take-page-calls!)))
+(define (browsed) (filter (lambda (call) (equal? "tunaOpen" (car call))) (test-user:take-page-calls!)))
 
 (test "cell styles are drawn through ansi-colors, and each grapheme outside ASCII as wide as its cells"
   (terminal-test:show! t)
@@ -63,9 +63,9 @@
   (test-user:press! "C-c C-p")
   (check-equal? 'copy (terminal-test:input-mode))
   (test-user:press! "C-c C-p C-c C-p RET")
-  (check-equal? '(("browse-url" . "https://example.org")) (browsed))
+  (check-equal? '(("tunaOpen" . "https://example.org")) (browsed))
   (test-user:press! "C-c C-n RET")
-  (check-equal? '(("browse-url" . "https://tuna.example/x")) (browsed))
+  (check-equal? '(("tunaOpen" . "https://tuna.example/x")) (browsed))
   (test-user:press! "C-c C-n RET")
   ;; A job reads the file, which a key's settling does not wait for.
   (test-runner:wait-until (lambda () (equal? "notes.txt" (buffers:name (views:buffer (terminal-test:view))))))
@@ -75,9 +75,9 @@
   (terminal-test:show! t)
   (test-user:press! "q")
   (test-user:click! (terminal-test:view) (+ (position-of "link ") 1))
-  (check-equal? '(("browse-url" . "https://example.org")) (browsed))
+  (check-equal? '(("tunaOpen" . "https://example.org")) (browsed))
   (test-user:click! (terminal-test:view) (+ (position-of "https://tuna") 1) "C-<mouse-1>")
-  (check-equal? '(("browse-url" . "https://tuna.example/x")) (browsed)))
+  (check-equal? '(("tunaOpen" . "https://tuna.example/x")) (browsed)))
 
 (test "a click on a link to a binary file asks before the file is read, offering n and l, as files:visit does"
   (let ([path (terminal-test:home-file "blob.bin")] [asked '()])
@@ -101,7 +101,7 @@
     (check-equal? (views:keymap-mark terminal:mouse-keymap) (attribute screen "data-keymap"))
     (check-equal? '("bar" "shift" "shift" "") (map (lambda (name) (attribute screen name)) '("data-cursor" "data-wheel" "data-grid" "data-body-cells")))
     (test-user:click-cell! screen 2 0 "C-<mouse-1>"))
-  (check-equal? '(("browse-url" . "https://example.org/m")) (browsed))
+  (check-equal? '(("tunaOpen" . "https://example.org/m")) (browsed))
   (terminal:send! t "\r")
   (terminal-test:wait-for t "\n$ "))
 
@@ -111,7 +111,7 @@
   (let ([screen (screen-element)])
     (check-equal? '(#f "shift" #f) (map (lambda (name) (attribute screen name)) '("data-keymap" "data-wheel" "data-grid"))))
   (test-user:click! (terminal-test:view) (+ (position-of "pager") 1))
-  (check-equal? '(("browse-url" . "https://example.org/a")) (browsed))
+  (check-equal? '(("tunaOpen" . "https://example.org/a")) (browsed))
   (terminal:send! t "\r")
   (terminal-test:wait-for t "$ "))
 

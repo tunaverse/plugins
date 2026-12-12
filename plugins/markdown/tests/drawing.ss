@@ -21,7 +21,7 @@
 
 (define (texts class) (map test-user:element-text (shown class)))
 
-(define (browsed) (map cdr (filter (lambda (call) (equal? "browse-url" (car call))) (test-user:take-page-calls!))))
+(define (browsed) (map cdr (filter (lambda (call) (equal? "tunaOpen" (car call))) (test-user:take-page-calls!))))
 
 (define sample
   "# Title\n\nA *b* ~~c~~ `d`\nwrapped, then hard  \nbreak.\n\n```scheme extra\n(define x 1)\n```\n\n> quote\n\n- [ ] one\n- [x] two\n\n3. a\n4. b\n\n| a | b | c |\n|:-|:-:|-:|\n| 1 | 2 |\n\n---\n")
