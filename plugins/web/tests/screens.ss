@@ -202,3 +202,17 @@
         (check-equal? value (string->json (cadr (cdr call))))))
     (web-test/http:confirm! p 19)
     (check-equal? 204 (web-test/http:send! p '(("type" . "ran") ("call" . 5))))))
+
+(test "a call the page was drawn and did not say it ran is drawn again as the same element when its stream opens again, so the page does not run it twice"
+  (web:call-page! c "tunaCopy" "kept")
+  (web:send-screen! c (haml (:p "drawn")) "Tuna")
+  (check-equal? `(screen 20 2 ((p "drawn") ,(call-element 6 "tunaCopy" "\"kept\""))) (next))
+  (web-test/http:confirm! p 20)
+  (web-test/http:close! p)
+  (written-until-closed! (haml (:p "drawn")))
+  (advice-add! batch-ended drawing)
+  (web-test/http:connect-and-next! p)
+  (check-equal? `(screen 21 2 ((p "drawn") ,(call-element 6 "tunaCopy" "\"kept\""))) (next))
+  (advice-remove! batch-ended drawing)
+  (web-test/http:confirm! p 21)
+  (check-equal? 204 (web-test/http:send! p '(("type" . "ran") ("call" . 6)))))
