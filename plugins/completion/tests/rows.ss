@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-user) (test-runner) (options) (hooks) (tables) (modes) (buffers) (document) (views) (web) (ui)
-        (minibuffer) (completion) (completion rows) (completion-list) (completion-popup) (editing) (completion-test sessions) (minibuffer-test reading))
+        (minibuffer) (completion) (completion rows) (completion-list) (completion-popup) (editing) (completion-test sessions) (minibuffer-test reading) (views-test page))
 
 (define (contains? text piece)
   (let loop ([i 0])
@@ -153,20 +153,20 @@
   (let ([drawn (car (drawn-row-tokens))])
     (- (car drawn) 1 (string->number (substring (cdr drawn) 5 (string-length (cdr drawn)))))))
 
-(define (placement) (test-user:element-attribute (view-element (rows-view)) "data-placement"))
+(define (placement) (views-test/page:field (views-test/page:prop (view-element (rows-view)) "place") "n"))
 
+;; A scroll by hand is a page's facts at rest, with ROW of the list now at
+;; the view's top. The list's rows are atoms on one line, so they are
+;; named by the view's row numbers, a row a position, from a drawn one.
 (define (scroll-by-hand! row)
-  (let ([v (rows-view)] [at (lambda (k) (list (cons "at" (+ (list-start) 1 k))))])
-    (set! %reports (+ %reports 1))
-    (web:post-input! (test-user:client)
-      `(("type" . "scroll") ("view" . ,(views:id v)) ("placement" . ,(string->number (placement)))
-        ("report" . ,%reports) ("version" . ,(buffers:version (views:buffer v)))
-        ("top" . ,(at row)) ("spacer" . #f) ("fraction" . 0) ("left" . null) ("length" . null) ("sides" . #())
-        ("start" . ,(at row)) ("end" . ,(at (+ row 9))) ("shownStart" . null) ("shownEnd" . null) ("atStart" . #f) ("atEnd" . #f)
-        ("columns" . 40) ("rows" . 10) ("pointVisible" . #t)
-        ("wanted" . (("above" . 41) ("below" . 41) ("side" . 80)))
-        ("settled" . #t) ("hand" . #t) ("edge" . "top")))
-    (test-user:settle)))
+  (let* ([v (rows-view)]
+         [drawn (find (lambda (n) (test-user:element-attribute n "data-tuna-row"))
+                      (test-user:elements-with (view-element v) "data-at"))]
+         [number (lambda (name) (string->number (test-user:element-attribute drawn name)))]
+         [top (+ (number "data-tuna-row") (- (+ (list-start) 1 row) (number "data-at")))])
+    (views-test/page:report! (views-test/page:of (test-user:client) 200) v 1 0 #t
+                             (cons "top" (vector top 0.0)) (cons "bottom" (vector (+ top 10) 0.0))
+                             (cons "ask" `(("rows" . ,(vector (max 0 (- top 20)) (+ top 31))))))))
 
 (define (row-at-top) (- (views:edges-start (views:edges (rows-view) (test-user:client))) (list-start) 1))
 

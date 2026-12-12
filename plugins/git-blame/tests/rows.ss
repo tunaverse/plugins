@@ -211,10 +211,11 @@
   (git-status-test:press! "C-e")
   (test-user:type! (make-string 700 #\y))
   (test-runner:wait-until (lambda () (pair? (test-user:elements (git-status-test:drawn) "git-blame-line"))))
-  (let* ([lines (filter (lambda (l) (pair? (test-user:elements l "git-blame-line"))) (test-user:elements (git-status-test:drawn) "line"))]
-         [line (car (last-pair lines))])
-    (check-equal? "1" (test-user:element-attribute line "data-segment"))
-    (check (contains? (test-user:element-text line) (string-append "yyyyNot Committed Yet")))))
+  (let* ([pieces (filter (lambda (p) (pair? (test-user:elements p "git-blame-line")))
+                         (test-user:elements-with (git-status-test:drawn) "data-tuna-piece"))]
+         [piece (car (last-pair pieces))])
+    (check-equal? "1" (test-user:element-attribute piece "data-tuna-piece"))
+    (check (contains? (test-user:element-text piece) (string-append "yyyyNot Committed Yet")))))
 
 (test "git-blame:line-text, changed, gives the text drawn"
   (let ([custom (lambda (next chunk commit) "custom text")])

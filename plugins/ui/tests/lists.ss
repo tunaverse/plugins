@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (web) (layout) (views) (buffers) (document) (keys) (commands) (editing) (ui) (ui-test))
+(import (tuna) (test) (test-runner) (test-user) (web) (layout) (views) (buffers) (document) (keys) (commands) (editing) (ui) (ui-test) (views-test page))
 
 (define view ui-test:view)
 
@@ -37,15 +37,19 @@
     (views:with-view (view) (commands:run ui:next-row 500))
     (check-equal? (list 99 0) (list (selected) (- (buffers:version b) v0)))))
 
-(test "only the rows a view draws are drawn: before its page reports, the row above point's and a run below it"
-  (let ([drawn-rows (make-eqv-hashtable)])
+;; A command that takes point far from what a page shows lays it at the
+;; centre, and the rows drawn before the page reports are the first guess
+;; around a centre: half the guess, less point's own, each side of it.
+(test "only the rows a view draws are drawn: before its page reports, a run around point's row"
+  (let ([drawn-rows (make-eqv-hashtable)] [half (quotient (views-test/page:first-guess) 2)])
     (ui:set-rows! b (lst) 1000 (lambda (i) (hashtable-set! drawn-rows i #t) (number-row i)) choose)
     (ui:select-row! (lst) (view) 500)
     (hashtable-clear! drawn-rows)
     (ui-test:drawn (view))
     (let ([rows (vector->list (hashtable-keys drawn-rows))])
-      (check-equal? (list 499 (+ (- (apply max rows) 499) 1)) (list (apply min rows) (length rows)))
-      (check (< 510 (apply max rows) 999)))))
+      (check-equal? (list (- 500 half) (+ half 1 half)) (list (apply min rows) (length rows)))
+      (check (<= (apply min rows) 500 (apply max rows)))
+      (check (< (length rows) 1000)))))
 
 (test "a million rows are one edit, and new rows keep each view's index clamped"
   (ui:set-rows! b (lst) 1000000 number-row choose)

@@ -3,7 +3,7 @@
 
 (define-record-type %page
   (sealed #t)
-  (fields client height (mutable answer) placements steps))
+  (fields client height (mutable answer) placements steps own?))
 
 (define (open height)
   (letrec ([page (make-%page
@@ -12,7 +12,8 @@
                    height
                    (lambda (name value) 'null)
                    (make-eqv-hashtable)
-                   (make-eqv-hashtable))])
+                   (make-eqv-hashtable)
+                   #t)])
     page))
 
 ;; A step a screen carries is carried out once, as the page does, and
@@ -34,6 +35,12 @@
       (test-user:elements-with (test-user:screen c) "place"))))
 
 (define (client page) (%page-client page))
+
+;; A page that stands for a client another aid opened, so a test reports
+;; through this one: it reads the screen that client was given, and
+;; answers no step.
+(define (of client height)
+  (make-%page client height (lambda (name value) 'null) (make-eqv-hashtable) (make-eqv-hashtable) #f))
 
 (define (set-answer! page answer) (%page-answer-set! page answer))
 
@@ -230,7 +237,8 @@
   (web:post-input! (%page-client page) (apply report-item page view top offset settled? overrides)))
 
 (define (report-item page view top offset settled? . overrides)
-  (with-overrides (facts-in page view (view-element page view) top offset settled?) overrides))
+  (with-overrides (facts-in page view (if (%page-own? page) (view-element page view) (shown-element page view)) top offset settled?)
+                  overrides))
 
 (define (with-overrides facts overrides)
   (for-each
