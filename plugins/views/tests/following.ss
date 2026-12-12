@@ -1,0 +1,169 @@
+(import (tuna) (test) (test-runner) (views) (buffers) (document) (options) (commands) (keys) (layout) (web) (editing) (test-user)
+        (views-test page) (views-test text))
+
+(options:set! views:scroll-margin 2 views:wrap-lines #f)
+
+(define desktop (views-test/page:open 400))
+(define phone (views-test/page:open 200))
+
+(define (client page) (views-test/page:client page))
+(define report! views-test/page:report!)
+(define (line-of v p) (views-test/text:line-of v p))
+(define (line-start v n) (views-test/text:line-start v n))
+
+(define target 1)
+
+(commands:define-command (go-to-target)
+  "Moves point to the position the test chose."
+  (views:set-point! (views:current) target))
+
+(keys:bind! keys:global "C-c g" go-to-target)
+
+(define (go-to! page position)
+  (set! target position)
+  (test-user:press! (client page) "C-c g"))
+
+(define v (layout:selected-view))
+(define b (buffers:make (buffers:free-name "long") (views-test/text:lines 300)))
+(views:set-buffer! v b)
+
+(define (prop page name) (views-test/page:prop (views-test/page:view-element page v) name))
+
+(define (field alist key) (and alist (views-test/page:field alist key)))
+
+(define (kept page) (field (prop page "keep") "to"))
+
+(define (drawn-lines page) (let ([d (views-test/page:drawn page v)]) (list (car d) (cadr d))))
+
+(define point-id (format "view-~a-point" (views:id v)))
+
+(test "a command that moves point arms every page to keep the cursor's element in view under one number, and a page whose ask misses the cursor's row is drawn the rows around it"
+  (report! desktop v 1 0 #t)
+  (report! phone v 1 0 #t)
+  (go-to! desktop (line-start v 40))
+  (check-equal? (list point-id point-id) (list (kept desktop) (kept phone)))
+  (check-equal? (field (prop desktop "keep") "n") (field (prop phone "keep") "n"))
+  (let ([lines (drawn-lines phone)])
+    (check (<= (car lines) 40 (cadr lines)))))
+
+(test "keeping the cursor in view ends at a hand's rest, and a later command arms it again under a new number"
+  (let ([before (field (prop desktop "keep") "n")])
+    (report! desktop v 30 0 #t)
+    (check-equal? '(#f #f) (list (kept desktop) (kept phone)))
+    (go-to! desktop (line-start v 45))
+    (check-equal? point-id (kept desktop))
+    (check (not (eqv? before (field (prop desktop "keep") "n"))))))
+
+(test "a command that takes the cursor further from what its page shows than the page shows lays it at the centre for every page"
+  (let ([before (field (prop phone "place") "n")])
+    (go-to! desktop (line-start v 200))
+    (check-equal? (list point-id "center" point-id "center")
+      (list (field (prop desktop "place") "to") (field (prop desktop "place") "at")
+            (field (prop phone "place") "to") (field (prop phone "place") "at")))
+    (check (not (eqv? before (field (prop phone "place") "n"))))))
+
+(test "a step is drawn for the page that asked alone, with no keep, and a rest under the step's number is taken"
+  (views-test/page:set-answer! desktop
+    (lambda (name value)
+      (when (equal? name "step")
+        (check-equal? #f (prop desktop "keep"))
+        (check (field (prop phone "place") "to")))
+      ((views-test/page:report-answer desktop v 220 (cons "rest" #t)) name value)))
+  (test-user:press! (client desktop) "C-v")
+  (check-equal? 220 (line-of v (views:edges-start (views:edges v #f))))
+  (views-test/page:set-answer! desktop (lambda (name value) 'null)))
+
+(test "a step whose answer never comes gives that page's next place a number of its own"
+  (let ([before (field (prop desktop "place") "n")])
+    (test-user:press! (client desktop) "C-v")
+    (test-runner:wait-until (lambda () (not (field (prop desktop "place") "by"))))
+    (let ([place (prop desktop "place")])
+      (check (not (eqv? before (field place "n"))))
+      (check-equal? #t (field place "mine")))))
+
+(test "M-> and M-< take point to the last and the first row, and every page keeps it in view"
+  (test-user:press! (client desktop) "M->")
+  (check-equal? 301 (line-of v (views:point v)))
+  (check-equal? point-id (kept phone))
+  (test-user:press! (client desktop) "M-<")
+  (check-equal? 1 (line-of v (views:point v)))
+  (check-equal? point-id (kept phone)))
+
+(test "C-l draws the cursor's rows for every page"
+  (report! phone v 250 0 #t)
+  (go-to! desktop (line-start v 60))
+  (report! phone v 250 0 #f)
+  (test-user:press! (client desktop) "C-l")
+  (let ([lines (drawn-lines phone)])
+    (check (<= (car lines) 60 (cadr lines)))))
+
+(test "a page that rested at the end of a view that tails is kept at the end, which point moving ends, and a page new to the view starts kept there"
+  (buffers:with-buffer b (options:set-local! views:tail #t))
+  (report! phone v 292 0 #t)
+  (check-equal? '("end" #f) (list (kept phone) (kept desktop)))
+  (let ([laptop (views-test/page:open 300)])
+    (check-equal? "end" (field (views-test/page:prop (views-test/page:view-element laptop v) "keep") "to"))
+    (web:close-client! (client laptop)))
+  (go-to! desktop (line-start v 100))
+  (check-equal? (list point-id point-id) (list (kept phone) (kept desktop)))
+  (buffers:with-buffer b (options:unset-local! views:tail)))
+
+(test "turning tail on keeps at the end the pages a hand left there, and off, none"
+  (report! phone v 292 0 #t)
+  (report! desktop v 10 0 #t)
+  (buffers:with-buffer b (options:set-local! views:tail #t))
+  (check-equal? '("end" #f) (list (kept phone) (kept desktop)))
+  (buffers:with-buffer b (options:unset-local! views:tail))
+  (check-equal? '(#f #f) (list (kept phone) (kept desktop))))
+
+(test "point a hand's rest at the end of a view that tails leaves out of view stays where it is"
+  (buffers:with-buffer b (options:set-local! views:tail #t))
+  (views:set-point! v (line-start v 5))
+  (report! phone v 292 0 #t)
+  (check-equal? 5 (line-of v (views:point v)))
+  (buffers:with-buffer b (options:unset-local! views:tail)))
+
+(define wide (buffers:make (buffers:free-name "wide") (string-append "short\n" (make-string 6000 #\x) "\nshort\n")))
+
+(test "in a line cut across, the cursor's piece is drawn when a command moves the cursor there, and after the page asks, what it asks"
+  (views:set-buffer! v wide)
+  (report! desktop v 1 0 #t)
+  (go-to! desktop (+ (line-start v 2) 5000))
+  (let ([pieces (lambda () (map (lambda (e) (string->number (test-user:element-attribute e "data-tuna-piece")))
+                                (test-user:elements-with (views-test/page:view-element desktop v) "data-tuna-piece")))])
+    (check (memv 9 (pieces)))
+    (report! desktop v 1 0 #f (cons "ask" '(("rows" . #(0 3)) ("pieces" . #(#(1 0 2))))))
+    (check-equal? '(0 1) (pieces)))
+  (views:set-buffer! v b))
+
+(test "a place at the cursor stays on the cursor's element through a wrap switch, and a place at the end edge lays its row inside the view"
+  (go-to! desktop (line-start v 80))
+  (test-user:press! (client desktop) "C-l")
+  (views:set-option! v views:wrap-lines #t)
+  (check-equal? point-id (field (prop desktop "place") "to"))
+  (views:remove-option! v views:wrap-lines)
+  (views:place! v (line-start v 120) (views:edge end))
+  (check-equal? 1 (vector-ref (field (prop desktop "place") "to") 1)))
+
+(test "switching wrapping on lays the place with no offset across and no piece at the left edge, and draws every page the rows around it"
+  (views:set-buffer! v wide)
+  (report! desktop v 1 0 #t (cons "x" 300) (cons "left" '#(#(1 6 0.5))))
+  (report! phone v 1 0 #f (cons "ask" '(("rows" . #(0 3)))))
+  (views:set-option! v views:wrap-lines #t)
+  (let ([place (prop desktop "place")])
+    (check-equal? '(0.0 #()) (list (field place "x") (field place "left"))))
+  (check (< 3 (length (test-user:elements-with (views-test/page:view-element phone v) "data-tuna-row"))))
+  (views:remove-option! v views:wrap-lines)
+  (views:set-buffer! v b))
+
+(test "the cursor at the very end of a line cut across is drawn, where lines wrap and where they do not"
+  (views:set-buffer! v wide)
+  (for-each
+    (lambda (wrap?)
+      (views:set-option! v views:wrap-lines wrap?)
+      (go-to! desktop (- (line-start v 3) 1))
+      (check (pair? (filter (lambda (e) (equal? point-id (test-user:element-attribute e "id")))
+                            (test-user:elements-with (views-test/page:view-element desktop v) "id")))))
+    '(#t #f))
+  (views:remove-option! v views:wrap-lines)
+  (views:set-buffer! v b))
