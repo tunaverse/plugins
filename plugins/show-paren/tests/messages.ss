@@ -9,7 +9,7 @@
 
 (define (scrolled-to-end! marked)
   (let ([b (sexp-test/scene:show! marked)])
-    (views:scroll-to! (editing-test/scene:view) (views:point (editing-test/scene:view)) (views:align top))
+    (views:place! (editing-test/scene:view) (views:point (editing-test/scene:view)) (views:edge start))
     (test-user:settle)
     (editing-test/scene:take-said!)
     b))

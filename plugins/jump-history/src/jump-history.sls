@@ -13,7 +13,7 @@
         (assertion-violation 'jump-history:place-ranges "neither #f nor a list of ranges" v))
       v)))
 
-(define (recenter view) (views:scroll-to! view (views:point view) (views:align center)))
+(define (recenter view) (views:place! view (views:point view) (views:edge center)))
 
 (options:define-option history-key (lambda (view) #f) procedure?
   "A procedure of the selected view that returns the key of the history to use, compared with eq?: #f for the one shared history, or jump-history:view-key for one per view.")

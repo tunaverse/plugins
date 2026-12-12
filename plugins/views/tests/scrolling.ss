@@ -42,9 +42,9 @@
   (let ([n first-guess] [h (quotient first-guess 2)] [w (views:make b)])
     (check (< 0 n 300))
     (check-equal? (list 1 (+ n 1) (+ n 1) '() (list (- 301 n 1))) (drawn desktop v))
-    (views:scroll-to! w (line-start w 150) (views:align bottom))
+    (views:place! w (line-start w 150) (views:edge end))
     (check-equal? (list (- 150 n) 151 (+ n 2)) (list-head (drawn desktop w) 3))
-    (views:scroll-to! w (line-start w 150) (views:align center))
+    (views:place! w (line-start w 150) (views:edge center))
     (check-equal? (list (- 150 h) (+ 150 h) (+ (* 2 h) 1)) (list-head (drawn desktop w) 3))
     (views:drop! w))
   (check-equal? '((new position 1) (new position 1)) (list (placement desktop v) (placement phone v))))
@@ -67,14 +67,14 @@
 (test "a page whose top edge lies in a spacer names the line its counts put there, and is placed and drawn there"
   (report! desktop v 150 0 #f)
   (check-equal? '((new position 150) (same position 1) 1 (109 191 83 (108) (110)))
-    (list (placement desktop v) (placement phone v) (line-of v (views:top v #f)) (drawn desktop v)))
+    (list (placement desktop v) (placement phone v) (line-of v (views:edges-start (views:edges v #f))) (drawn desktop v)))
   (report! desktop v 150 0 #f)
   (check-equal? '((same position 150) (111 208 98 (110) (93))) (list (placement desktop v) (drawn desktop v))))
 
 (test "once a hand scroll comes to rest the view's place moves, every other client is placed there once, and point comes into view"
   (report! desktop v 151 5 #t)
   (check-equal? '((same position 151) (new position 151) 151 154)
-    (list (placement desktop v) (placement phone v) (line-of v (views:top v #f)) (line-of v (views:point v))))
+    (list (placement desktop v) (placement phone v) (line-of v (views:edges-start (views:edges v #f))) (line-of v (views:point v))))
   (report! desktop v 151 5 #t)
   (check-equal? '((same position 151) (same position 151)) (list (placement desktop v) (placement phone v))))
 
@@ -82,14 +82,14 @@
   (report! phone v 151 5 #f)
   (report! phone v 151 5 #t)
   (check-equal? '((same position 151) (same position 151) 151)
-    (list (placement desktop v) (placement phone v) (line-of v (views:top v #f)))))
+    (list (placement desktop v) (placement phone v) (line-of v (views:edges-start (views:edges v #f))))))
 
 (test "a report on an older placement than its client's newest is ignored, but its number comes back on the client's screen"
-  (views:scroll-to! v (line-start v 200) (views:align top))
+  (views:place! v (line-start v 200) (views:edge start))
   (check-equal? '((new top 200) (new top 200)) (list (placement desktop v) (placement phone v)))
   (let ([newest (number (views-test/page:view-element phone v) "data-placement")])
     (report! phone v 20 0 #t (cons "placement" (- newest 1)) (cons "report" 99))
-    (check-equal? 200 (line-of v (views:top v #f)))
+    (check-equal? 200 (line-of v (views:edges-start (views:edges v #f))))
     (check-equal? 99 (number (views-test/page:view-element phone v) "data-reported"))))
 
 (test "a fling past what is drawn above reports from the spacer, and at rest the view goes there, point to the last line wholly in view"
@@ -97,18 +97,18 @@
   (check-equal? '(161 258 98 (160) (43)) (drawn desktop v))
   (report! desktop v 60 7 #f)
   (check-equal? '((new position 60) (19 101 83 (18) (200)) 200 60)
-    (list (placement desktop v) (drawn desktop v) (line-of v (views:top v #f)) (line-of v (views:top v (client desktop)))))
+    (list (placement desktop v) (drawn desktop v) (line-of v (views:edges-start (views:edges v #f))) (line-of v (views:edges-start (views:edges v (client desktop))))))
   (report! desktop v 60 7 #t)
   (check-equal? '(60 (new position 60) 77)
-    (list (line-of v (views:top v #f)) (placement phone v) (line-of v (views:point v)))))
+    (list (line-of v (views:edges-start (views:edges v #f))) (placement phone v) (line-of v (views:point v)))))
 
 (test "a command that moves point has every client follow it, each in its own geometry"
   (go-to-line! phone 75)
   (check-equal? '((new follow 60) (new follow 151)) (list (placement desktop v) (placement phone v)))
   (report! phone v 68 0 #f)
   (report! desktop v 61 0 #f)
-  (check-equal? '(61 68) (list (line-of v (views:top v (client desktop))) (line-of v (views:top v (client phone)))))
-  (check-raises (test-runner:raised-with 'views:top "not a client or #f") (views:top v 'nobody)))
+  (check-equal? '(61 68) (list (line-of v (views:edges-start (views:edges v (client desktop)))) (line-of v (views:edges-start (views:edges v (client phone))))))
+  (check-raises (test-runner:raised-with 'views:top "not a client or #f") (views:edges-start (views:edges v 'nobody))))
 
 (test "a page that scrolled past every drawn line while following point names the place in the spacer, and leaves following"
   (report! desktop v 250 0 #f)
@@ -124,7 +124,7 @@
             (report-answer name value))))
     (test-user:press! (client desktop) "C-v")
     (check-equal? '((#f #t) 268 (new position 268) 270)
-      (list (reverse asked) (line-of v (views:top v #f)) (placement phone v) (line-of v (views:point v))))))
+      (list (reverse asked) (line-of v (views:edges-start (views:edges v #f))) (placement phone v) (line-of v (views:point v))))))
 
 (test "with a prefix C-v asks for that many lines, the other way when negative, and with - a page the other way"
   (let* ([steps '()] [report-answer (views-test/page:report-answer desktop v 268 270 285)])
@@ -182,7 +182,7 @@
   (check-raises (test-runner:raised-with 'views:recenter-top-bottom "not a prefix argument") (views:recenter-top-bottom 'top)))
 
 (test "work no client did places every client"
-  (views:scroll-to! v (line-start v 10) (views:align top))
+  (views:place! v (line-start v 10) (views:edge start))
   (check-equal? '((new top 10) (new top 10)) (list (placement desktop v) (placement phone v))))
 
 (test "showing another buffer forgets what every page reported and asked, so a buffer of fewer blocks than the first guess is drawn whole"
@@ -244,7 +244,7 @@
   (views:remove-option! v views:drawn-screens))
 
 (test "a report that is not one is refused, and changes nothing"
-  (let ([before (views:top v (client phone))]
+  (let ([before (views:edges-start (views:edges v (client phone)))]
         [refused (lambda (post!)
                    (let* ([reported '()] [keep (lambda (next c) (set! reported (cons c reported)))])
                      (advice-add! report keep)
@@ -257,10 +257,10 @@
       (lambda (override)
         (check-equal? '((views "not a scroll report")) (refused (lambda () (report! phone v 150 0 #t override)))))
       (list '("top" . (("line" . 0))) '("fraction" . 2) '("spacer" . 1) '("sides" . #(1)) '("top" . (("chars" . -1)))))
-    (check-equal? before (views:top v (client phone)))))
+    (check-equal? before (views:edges-start (views:edges v (client phone))))))
 
 (test "an alignment is one of views:align's"
-  (check-raises (test-runner:raised-with 'views:scroll-to! "not an alignment") (views:scroll-to! v 1 'middle)))
+  (check-raises (test-runner:raised-with 'views:place! "not an alignment") (views:place! v 1 'middle)))
 
 (define (side line left right beyond)
   (list (cons "line" line) (cons "left" (or left 'null)) (cons "right" (or right 'null)) (cons "beyond" (or beyond 'null))))
@@ -349,7 +349,7 @@
   (check (not (views:following? v)))
   (go-to-line! desktop 45)
   (check (views:following? v))
-  (views:scroll-to! v (line-start v 45) (views:align top))
+  (views:place! v (line-start v 45) (views:edge start))
   (check (not (views:following? v))))
 
 (test "rows-shown gives the starts of the first and last rows wholly in view past the scroll margin, as the page last reported them"

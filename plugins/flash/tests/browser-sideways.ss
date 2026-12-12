@@ -45,7 +45,7 @@
   (check-equal? #f (flash-test:prompt (test-browser:client page)))
   (test-browser:wait-for-applied page))
 
-(define (column) (let-values ([(column line) (views:hscroll v (test-browser:client page))]) column))
+(define (column) (views:edges-across (views:edges v (test-browser:client page))))
 
 (test "with lines not wrapping, a jump in a listing labels the names that match on screen, though each is drawn after columns of other text"
   (check-equal? '("fob.scm" "foo.txt") (jump-labels!))

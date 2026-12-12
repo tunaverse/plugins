@@ -29,7 +29,7 @@
 
 (test-browser:wait-for-applied page)
 
-(define (column) (let-values ([(column line) (views:hscroll v (test-browser:client page))]) column))
+(define (column) (views:edges-across (views:edges v (test-browser:client page))))
 
 (define (shown? p)
   (exists (lambda (r) (and (<= (car r) p) (< p (cdr r)))) (views:shown-ranges v (test-browser:client page))))

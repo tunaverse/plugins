@@ -52,7 +52,7 @@
 
 (define long (buffers:make (buffers:free-name "long") (apply string-append (map (lambda (i) (format "line ~a\n" (+ i 1))) (iota 300)))))
 
-(define (top-line client) (document:line (buffers:document long) (views:top notes client)))
+(define (top-line client) (document:line (buffers:document long) (views:edges-start (views:edges notes client))))
 
 ;; A wheel that scrolls nothing gives nothing to wait for, so a wheel over
 ;; the view follows it, and how far the view went shows the first moved

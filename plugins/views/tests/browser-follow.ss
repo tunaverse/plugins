@@ -24,16 +24,27 @@
              [top (+ (rectangle-y (element-box view)) (px (element-style view "padding-top")))])
         (exact (round (/ (- (rectangle-y (element-box cursor)) top) line)))))))
 
-(test "the leading page reports as following point scrolls it, so what Tuna knows it shows holds point, as flash and show-paren read it"
-  (for-each (lambda (i) (test-browser:press! first-page "C-n")) (iota 60))
-  (test-runner:wait-until
-    (lambda ()
-      (let ([p (views:point v)])
-        (exists (lambda (r) (<= (car r) p (cdr r))) (views:shown-ranges v (test-browser:client first-page)))))))
+(define (string-index s c)
+  (let loop ([i 0]) (cond [(= i (string-length s)) #f] [(char=? (string-ref s i) c) i] [else (loop (+ i 1))])))
 
-(test "a page opened after following point scrolled the view shows the top line the first page shows, as a reload does"
-  (test-runner:wait-until
-    (lambda () (= (line-of (views:top v #f)) (line-of (views:top v (test-browser:client first-page))))))
+(define (string-after s prefix)
+  (let loop ([i 0])
+    (cond
+      [(> (+ i (string-length prefix)) (string-length s)) #f]
+      [(string=? prefix (substring s i (+ i (string-length prefix)))) (substring s (+ i (string-length prefix)) (string-length s))]
+      [else (loop (+ i 1))])))
+
+(define (shows-point? page)
+  (let ([e (views:edges v (test-browser:client page))] [doc (buffers:document b)])
+    (and (views:edges-first e)
+         (<= (views:edges-first e) (document:line-start doc (line-of (views:point v))) (views:edges-last e)))))
+
+(test "the page reports as following point scrolls it, so what Tuna knows it shows holds point, as show-paren reads it"
+  (for-each (lambda (i) (test-browser:press! first-page "C-n")) (iota 60))
+  (test-runner:wait-until (lambda () (shows-point? first-page))))
+
+(test "a page opened after following point scrolled the view shows point on the row the first page shows it, as a reload does"
+  (test-runner:wait-until (lambda () (shows-point? first-page)))
   (let ([row (point-row first-page)] [second-page (test-browser:open options)])
     (check (> row 20))
     (check-equal? row (point-row second-page))))
@@ -44,13 +55,19 @@
     (layout:switch-to-buffer quiet)
     (test-browser:wait-for-applied first-page)
     (test-browser:press! first-page "M->")
-    (let ([id (views:id (layout:selected-view))])
-      (define (point-block-shown?)
+    (let* ([quiet-view (layout:selected-view)] [id (views:id quiet-view)]
+           [point-line (document:line (buffers:document quiet) (views:point quiet-view))])
+      ;; With no cursor drawn the view keeps the row that holds point.
+      (define (point-row-shown?)
         (let* ([view (car (page-query first-page (format "#view-~a" id)))]
-               [block (element-attribute view "data-point-block")]
-               [rows (and block (page-query first-page (format "#view-~a .line[data-block=\"~a\"]" id block)))])
-          (and (pair? rows)
-               (let ([r (element-box (car rows))] [w (element-box view)])
+               [scroller (car (page-query first-page (format "#view-~a-scroller" id)))]
+               [keep (element-attribute scroller "keep")]
+               [to (and keep (string-after keep "\"to\":\""))]
+               [row (and to (page-query first-page (string-append "#" (substring to 0 (string-index to #\")))))])
+          (and (pair? row)
+               (equal? point-line
+                       (string->number (element-attribute (car row) "data-line")))
+               (let ([r (element-box (car row))] [w (element-box view)])
                  (and (>= (rectangle-y r) (rectangle-y w))
                       (<= (+ (rectangle-y r) (rectangle-height r)) (+ (rectangle-y w) (rectangle-height w))))))))
-      (test-runner:wait-until (lambda () (test-browser:call point-block-shown?))))))
+      (test-runner:wait-until (lambda () (test-browser:call point-row-shown?))))))

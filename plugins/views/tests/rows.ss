@@ -355,7 +355,7 @@
          [v (views:make b)]
          [doc (buffers:document b)])
     (views:set-option! v views:wrap-lines #t)
-    (views:scroll-to! v (document:line-start doc (- (document:line doc (document:length doc)) 41)) (views:align center))
+    (views:place! v (document:line-start doc (- (document:line doc (document:length doc)) 41)) (views:edge center))
     (views-test/page:element-for-no-client v)
     (let ([t0 (real-time)])
       (do ([i 0 (+ i 1)]) ((= i 5)) (views:draw v #f))

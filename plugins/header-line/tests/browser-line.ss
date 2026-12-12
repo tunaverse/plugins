@@ -54,12 +54,12 @@
 (test "the line is drawn above the view and stays put while the view scrolls down"
   (let ([before (rectangle-y (box (line-element)))])
     (check (< before (rectangle-y (box (view-element)))))
-    (views:scroll-to! v (document:line-start (buffers:document listing) 150) (views:align top))
+    (views:place! v (document:line-start (buffers:document listing) 150) (views:edge start))
     (test-browser:wait-for-applied page)
     (check-equal? before (rectangle-y (box (line-element))))))
 
 (test "the line's first name stands over the rows' first characters"
-  (views:scroll-to! v 1 (views:align top))
+  (views:place! v 1 (views:edge start))
   (test-browser:wait-for-applied page)
   (check (< (abs (- (rectangle-x (box (name-element))) (first-row-x))) 0.5)))
 

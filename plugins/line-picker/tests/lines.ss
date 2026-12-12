@@ -296,6 +296,6 @@
       (check-equal? 60000 (length (choices)))
       (test-user:settle)
       (check-equal? (list #t "row 29999" 1 100)
-                    (list (< scrolled-at 60000) (completion-test/picking:selected) jumps (line-of (views:top src #f)))))
+                    (list (< scrolled-at 60000) (completion-test/picking:selected) jumps (line-of (views:edges-start (views:edges src #f))))))
     (hooks:remove! jump-history:after-jump note)
     (quit!)))

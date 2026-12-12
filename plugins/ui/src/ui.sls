@@ -1387,7 +1387,7 @@
       (unless (eq? (views:buffer v) b)
         (views:set-buffer! v b)
         (select-row! (%showcase-list b 'short) v 0)
-        (views:scroll-to! v 0 (views:align top))))))
+        (views:place! v 0 (views:edge start))))))
 
 ;; A segment is a name, as a mode is, so it stays the same key of the
 ;; tables that place it when its definition is evaluated again.

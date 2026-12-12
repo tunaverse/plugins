@@ -636,7 +636,7 @@
     (%merge-message)))
 
 (define (%align! m r)
-  (let ([place (lambda (v p) (views:set-point! v p) (views:scroll-to! v p (views:align center)))]
+  (let ([place (lambda (v p) (views:set-point! v p) (views:place! v p (views:edge center)))]
         [buffers (%merge-buffers m)])
     (let-values ([(s e) (%range r)])
       (for-each (lambda (v) (place v s)) (views:showing (%merge-result m))))

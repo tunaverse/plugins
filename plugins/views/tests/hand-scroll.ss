@@ -27,13 +27,13 @@
   (report! desktop v 1 0 #f)
   (report! desktop v 151 5 #f)
   (report! desktop v 151 5 #t)
-  (check-equal? '(151 1) (list (line-of v (views:top v (client desktop))) (line-of v (views:point v)))))
+  (check-equal? '(151 1) (list (line-of v (views:edges-start (views:edges v (client desktop)))) (line-of v (views:point v)))))
 
 (test "later reports leave point out of view, and the view does not follow it"
   (report! desktop v 151 5 #t (cons "pointVisible" #f))
   (report! desktop v 160 0 #t (cons "pointVisible" #f))
   (check-equal? '((new position 160) 160 1)
-    (list (views-test/page:placement desktop v) (line-of v (views:top v (client desktop))) (line-of v (views:point v)))))
+    (list (views-test/page:placement desktop v) (line-of v (views:edges-start (views:edges v (client desktop)))) (line-of v (views:point v)))))
 
 (test "a report from the leading page that finds point out of view without the hand, as after a resize, leaves the view where the hand put it"
   (report! desktop v 160 0 #f (cons "pointVisible" #f) (cons "hand" #f))
@@ -54,7 +54,7 @@
                      ("wanted" . (("above" . 41) ("below" . 41) ("side" . 160)))
                      ("hand" . #t) ("settled" . #t) ("edge" . "top") ("report" . 500))))))
   (test-user:press! (client desktop) "C-v")
-  (check-equal? '(178 180) (list (line-of v (views:top v (client desktop))) (line-of v (views:point v)))))
+  (check-equal? '(178 180) (list (line-of v (views:edges-start (views:edges v (client desktop)))) (line-of v (views:point v)))))
 
 (test "a command that moves point makes the view follow it again"
   (set! target (line-start v 20))

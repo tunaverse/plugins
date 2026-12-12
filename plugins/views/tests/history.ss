@@ -19,7 +19,7 @@
     (views:set-mark! v 20)
     (views:fold! v 50 60)
     (views:narrow! v 10 100)
-    (views:scroll-to! v 40 (views:align top))
+    (views:place! v 40 (views:edge start))
     (views:set-buffer! v b)
     (check-equal? 1 (views:point v))
     (check (not (views:folded? v 55)))
@@ -203,7 +203,7 @@
   (let* ([d (make-buffer "d" (views-test/text:lines 300))] [u (views:make d)])
     (views-test/page:report! desktop u 1 0 #f)
     (follow-to! desktop u 75 61)
-    (check-equal? 61 (line-of u (views:top u #f)))
+    (check-equal? 61 (line-of u (views:edges-start (views:edges u #f))))
     (check-equal? '(new follow 61) (views-test/page:placement (views-test/page:open 400) u))))
 
 (test "a buffer shown again comes back at the top line its view followed point to, and keeps it while point moves inside the view"
@@ -215,21 +215,21 @@
     (check-equal? '(new follow 61) (views-test/page:placement desktop u))
     (views:set-point! u (line-start u 70))
     (check-equal? '(same follow 61) (views-test/page:placement desktop u))
-    (check-equal? 61 (line-of u (views:top u #f)))))
+    (check-equal? 61 (line-of u (views:edges-start (views:edges u #f))))))
 
 (test "a view that never showed a buffer shows it at the top line of the view its last point came from, as Emacs's last_window_start"
   (let* ([d (make-buffer "d" (views-test/text:lines 300))] [u (views:make d)] [w (views:make (make-buffer "a" "a\n"))])
     (views-test/page:report! desktop u 1 0 #f)
     (follow-to! desktop u 75 61)
     (views:set-buffer! w d)
-    (check-equal? '(75 61) (list (line-of w (views:point w)) (line-of w (views:top w #f))))
+    (check-equal? '(75 61) (list (line-of w (views:point w)) (line-of w (views:edges-start (views:edges w #f)))))
     (check-equal? '(new follow 61) (views-test/page:placement desktop w))
     (views:drop! w)
     (follow-to! desktop u 120 100)
     (views:set-buffer! u (make-buffer "a" "a\n"))
     (let ([x (views:make (make-buffer "a" "a\n"))])
       (views:set-buffer! x d)
-      (check-equal? '(120 100) (list (line-of x (views:point x)) (line-of x (views:top x #f)))))))
+      (check-equal? '(120 100) (list (line-of x (views:point x)) (line-of x (views:edges-start (views:edges x #f))))))))
 
 (test "copy-state! gives the copy the top line the view follows point from, so a page opened later shows the copy there too"
   (let* ([d (make-buffer "d" (views-test/text:lines 300))] [u (views:make d)] [w (views:make d)])

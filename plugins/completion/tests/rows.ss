@@ -168,7 +168,7 @@
         ("settled" . #t) ("hand" . #t) ("edge" . "top")))
     (test-user:settle)))
 
-(define (row-at-top) (- (views:top (rows-view) (test-user:client)) (list-start) 1))
+(define (row-at-top) (- (views:edges-start (views:edges (rows-view) (test-user:client))) (list-start) 1))
 
 (define (drawn-row text)
   (find (lambda (row) (string=? text (row-text row))) (test-user:elements (view-element (rows-view)) "ui-list-row")))

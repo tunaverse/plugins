@@ -12,15 +12,21 @@
 (define open-client
   (case-lambda
     [() (open-client (lambda (name value) 'null))]
-    [(answer)
+    [(answer) (open-client answer (lambda (client) #f))]
+    [(answer screened)
      (unless (procedure? answer)
        (assertion-violation 'test-user:open-client "not a procedure" answer))
+     (unless (procedure? screened)
+       (assertion-violation 'test-user:open-client "not a procedure" screened))
      (let* ([page (make-%page #f #f #f '() 0 answer #f)]
             [client (web:open-client
                       (lambda (client screen title)
                         (%page-screen-set! page screen)
                         (%page-sxml-set! page #f)
-                        (%page-title-set! page title))
+                        (%page-title-set! page title)
+                        ;; What the page posts in answer resumes a command,
+                        ;; which continues in a later batch.
+                        (when (screened client) (set! %answered? #t)))
                       (lambda (client name value) (%page-calls-set! page (cons (cons name value) (%page-calls page))))
                       (lambda (client name value)
                         (set! %answered? #t)

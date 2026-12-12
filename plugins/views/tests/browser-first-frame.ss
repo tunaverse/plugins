@@ -126,7 +126,7 @@
   (let* ([b (buffers:make (buffers:free-name "covered")
               (apply string-append (map (lambda (i) (format "line ~a of a file\n" i)) (iota 3000))))]
          [selector (show! b)])
-    (views:scroll-to! (layout:selected-view) (document:line-start (buffers:document b) 1500) (views:align top))
+    (views:place! (layout:selected-view) (document:line-start (buffers:document b) 1500) (views:edge start))
     (test-browser:wait-for-applied page)
     (test-runner:wait-until
       (lambda ()

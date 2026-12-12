@@ -81,7 +81,7 @@
       (test-browser:call
         (lambda () (page-wheel! page (make-point (+ (rectangle-x view) 200) (+ (rectangle-y view) 40)) 400 0)))
       (test-runner:wait-until (lambda () (< (rectangle-x (box (header-name "proced:args"))) (- before 100)))
-        (lambda () (list before (rectangle-x (box (header-name "proced:args"))) (call-with-values (lambda () (views:hscroll (proced-test:view) (test-browser:client page))) list))))
+        (lambda () (list before (rectangle-x (box (header-name "proced:args"))) (views:edges-across (views:edges (proced-test:view) (test-browser:client page))))))
       (check (< (rectangle-x (box (header-name "proced:args"))) (- before 100))))
     (processes:stop! long)))
 

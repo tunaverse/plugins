@@ -134,7 +134,7 @@
     (views:set-text-scale! b #f)
     (settle!)))
 
-(define (column) (let-values ([(column line) (views:hscroll v (test-browser:client page))]) column))
+(define (column) (views:edges-across (views:edges v (test-browser:client page))))
 
 ;; A hand's scroll is reported once it comes to rest.
 (define (wheel! dx dy)

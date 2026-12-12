@@ -33,7 +33,7 @@
       [(4) (scroll-report! (if (even? k) desktop phone) v k)]
       [(5) (if (null? (cdr (views:cursors v))) (views:add-cursor! v p) (views:remove-cursor! v (cadr (views:cursors v))))]
       [(6) (buffers:replace! text p (min (- size 1) (+ p 5)) "")]
-      [(7) (views:scroll-to! v p (views:align center))
+      [(7) (views:place! v p (views:edge center))
            (when (zero? (mod k 63))
              (web:close-client! (views-test/page:client phone))
              (set! phone (views-test/page:open 200)))]

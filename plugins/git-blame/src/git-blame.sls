@@ -396,17 +396,17 @@
     (let ([d (git-diff:show-revision (%repository-of b) (%chunk-name c) (git:diff-arguments))])
       (layout:select! (layout:display-buffer d)))))
 
-(define (%show-or-scroll! who scroll)
+(define (%show-or-scroll! who direction)
   (let-values ([(b c) (%commit-at who)])
-    (git-diff:show-or-scroll-revision! (%repository-of b) (%chunk-name c) scroll)))
+    (git-diff:show-or-scroll-revision! (%repository-of b) (%chunk-name c) direction)))
 
 (commands:define-command (show-or-scroll-up)
   "Shows the chunk's commit without selecting it; when shown, scrolls it up."
-  (%show-or-scroll! 'git-blame:show-or-scroll-up views:scroll-forward!))
+  (%show-or-scroll! 'git-blame:show-or-scroll-up (views:direction forward)))
 
 (commands:define-command (show-or-scroll-down)
   "Shows the chunk's commit without selecting it; when shown, scrolls it down."
-  (%show-or-scroll! 'git-blame:show-or-scroll-down views:scroll-backward!))
+  (%show-or-scroll! 'git-blame:show-or-scroll-down (views:direction backward)))
 
 (commands:define-command (copy-hash)
   "With an active region, copies it; else puts the chunk's full hash on the kill ring and echoes it."

@@ -34,14 +34,14 @@
 (test "an edit to a listed line is made at its place in the source, shown in another view, not selected, its point at the edit and centred"
   (let* ([placements '()]
          [note (lambda (orig v p align) (set! placements (cons (list (buffers:name (views:buffer v)) p align) placements)) (orig v p align))])
-    (advice-add! views:scroll-to! note)
+    (advice-add! views:place! note)
     (at-line! "foo three" 4)
     (test-user:press! "X")
-    (advice-remove! views:scroll-to! note)
+    (advice-remove! views:place! note)
     (check-equal? '("3 matches in 2 lines for \"foo\" in buffer: src\none foo\ntwo\nfoo Xthree foo\nfour\n" "one foo\ntwo\nfoo Xthree foo\nfour\n"
                     (("*Occur*" 71 #t) ("src" 18 #f)))
                   (list (occur-test:listed) (source) (wins)))
-    (check-equal? (list (list "src" 18 (views:align center))) placements)))
+    (check-equal? (list (list "src" 18 (views:edge center))) placements)))
 
 (test "undo in *Occur* is an edit too"
   (test-user:press! "C-/")

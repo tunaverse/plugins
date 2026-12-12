@@ -1364,7 +1364,7 @@
          [next (find (lambda (s) (fx> s p)) (%message-starts b (%part b 'chat:transcript)))])
     (unless next (error 'chat:next-message "no later message"))
     (views:set-point! v (fx+ next 1))
-    (views:scroll-to! v (views:point v) (views:align top))))
+    (views:place! v (views:point v) (views:edge start))))
 
 (commands:define-command (previous-message)
   "Moves point to your previous message, and that message to the top of the view."
@@ -1373,7 +1373,7 @@
          [before (filter (lambda (s) (fx< s (if here (document:node-start here) p))) (%message-starts b (%part b 'chat:transcript)))])
     (when (null? before) (error 'chat:previous-message "no earlier message"))
     (views:set-point! v (fx+ (car (last-pair before)) 1))
-    (views:scroll-to! v (views:point v) (views:align top))))
+    (views:place! v (views:point v) (views:edge start))))
 
 (define (%own-message-at entry c b position)
   (let ([before (filter (lambda (s) (fx<= s position)) (%message-starts b (%part b 'chat:transcript)))])

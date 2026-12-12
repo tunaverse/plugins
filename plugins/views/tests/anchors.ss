@@ -37,7 +37,7 @@
   (let ([far (views:add-anchor! v (views-test/text:line-start v 280))])
     (views-test/page:view-element desktop v)
     (check (not (views:anchor-drawn? far c)))
-    (views:scroll-to! v (views-test/text:line-start v 250) (views:align top))
+    (views:place! v (views-test/text:line-start v 250) (views:edge start))
     (test-user:settle)
     (check (not (views:anchor-drawn? far c)))
     (views-test/page:view-element desktop v)

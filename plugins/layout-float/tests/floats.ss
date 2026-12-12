@@ -196,10 +196,10 @@
 
 (test "a popup is drawn only for a client whose drawn lines hold its anchor"
   (let ([drawn? (lambda (client) (pair? (test-user:elements (test-user:screen client) "anchored")))])
-    (views:scroll-to! vd (document:line-start (buffers:document a) 290) (views:align top))
+    (views:place! vd (document:line-start (buffers:document a) 290) (views:edge start))
     (test-user:settle)
     (check-equal? '(#f #f) (list (drawn? desktop) (drawn? phone)))
-    (views:scroll-to! vd 1 (views:align top))
+    (views:place! vd 1 (views:edge start))
     (test-user:settle)
     (check-equal? '(#t #t) (list (drawn? desktop) (drawn? phone)))))
 

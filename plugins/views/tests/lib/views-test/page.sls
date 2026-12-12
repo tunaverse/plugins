@@ -3,15 +3,35 @@
 
 (define-record-type %page
   (sealed #t)
-  (fields client height (mutable answer) placements))
+  (fields client height (mutable answer) placements steps))
 
 (define (open height)
   (letrec ([page (make-%page
-                   (test-user:open-client (lambda (name value) ((%page-answer page) name value)))
+                   (test-user:open-client (lambda (name value) ((%page-answer page) name value))
+                                          (lambda (client) (answer-steps! page)))
                    height
                    (lambda (name value) 'null)
+                   (make-eqv-hashtable)
                    (make-eqv-hashtable))])
     page))
+
+;; A step a screen carries is carried out once, as the page does, and
+;; answered with what the answer procedure gives for it, if anything.
+(define (answer-steps! page)
+  (let ([c (%page-client page)])
+    (fold-left
+      (lambda (answered? s)
+        (let* ([place (read-json (test-user:element-attribute s "place"))] [n (field place "n")])
+          (if (and (or (field place "by") (field place "cells")) (not (hashtable-contains? (%page-steps page) n)))
+              (begin
+                (hashtable-set! (%page-steps page) n #t)
+                (let ([event ((%page-answer page) "step" place)])
+                  (if (pair? event)
+                      (begin (web:post-input! c event) #t)
+                      answered?)))
+              answered?)))
+      #f
+      (test-user:elements-with (test-user:screen c) "place"))))
 
 (define (client page) (%page-client page))
 
@@ -149,7 +169,8 @@
   (car (test-user:elements-with element "place")))
 
 (define (prop element name)
-  (read-json (test-user:element-attribute (scroller element) name)))
+  (let ([text (test-user:element-attribute (scroller element) name)])
+    (and text (read-json text))))
 
 (define (field alist key) (let ([e (assoc key alist)]) (and e (cdr e))))
 
@@ -170,15 +191,26 @@
     (+ (number above "data-tuna-count") (length (test-user:elements-with element "data-tuna-row"))
        (number below "data-tuna-count"))))
 
+(define (line-of-element element id)
+  (let ([line (find (lambda (l) (exists (lambda (x) (equal? id (test-user:element-attribute x "id")))
+                                        (test-user:elements-with l "id")))
+                    (reverse (test-user:elements-with element "data-line")))])
+    (and line (number line "data-line"))))
+
+;; A view keeps the cursor in view where its keep names an element under
+;; a number the page has not seen. A page lays no place whose number it
+;; has seen, nor once it has laid one, a place its own rest made.
 (define (placement page view)
   (let* ([e (view-element page view)]
-         [place (prop e "place")]
-         [n (field place "n")]
-         [last (hashtable-ref (%page-placements page) (views:id view) #f)]
-         [at (field place "at")]
-         [kind (cond [(not at) 'position] [(equal? at "start") 'top] [(equal? at "end") 'bottom] [else 'center])])
-    (hashtable-set! (%page-placements page) (views:id view) n)
-    (list (if (eqv? last n) 'same 'new) kind (line-of-row e (vector-ref (field place "to") 0)))))
+         [place (prop e "place")] [keep (prop e "keep")]
+         [n (field place "n")] [k (and keep (field keep "n"))]
+         [seen (hashtable-ref (%page-placements page) (views:id view) '(#f . #f))]
+         [follow? (and keep (string? (field keep "to")))]
+         [at (field place "at")] [to (field place "to")]
+         [kind (cond [follow? 'follow] [(not at) 'position] [(equal? at "start") 'top] [(equal? at "end") 'bottom] [else 'center])]
+         [new? (if follow? (not (eqv? k (cdr seen))) (not (or (eqv? n (car seen)) (and (car seen) (field place "mine")))))])
+    (hashtable-set! (%page-placements page) (views:id view) (cons n k))
+    (list (if new? 'new 'same) kind (if (string? to) (line-of-element e to) (line-of-row e (vector-ref to 0))))))
 
 ;; The page lays out every line 20 px high: TOP is the line at its top
 ;; edge and OFFSET the px of it above the edge. A line not drawn lies in
@@ -191,8 +223,18 @@
   (web:post-input! (%page-client page) (apply report-item page view top offset settled? overrides)))
 
 (define (report-item page view top offset settled? . overrides)
-  (let* ([e (view-element page view)]
-         [h (%page-height page)]
+  (with-overrides (facts-in page view (view-element page view) top offset settled?) overrides))
+
+(define (with-overrides facts overrides)
+  (for-each
+    (lambda (o)
+      (unless (assoc (car o) facts)
+        (assertion-violation 'views-test/page:report-item "not a field of a view's facts" (car o))))
+    overrides)
+  (map (lambda (field) (or (assoc (car field) overrides) field)) facts))
+
+(define (facts-in page view e top offset settled?)
+  (let* ([h (%page-height page)]
          [total (total-rows e)]
          [top-row (row-of-line e top)]
          [end (+ (* 20 (- top 1)) offset h)]
@@ -205,23 +247,20 @@
                   ("ask" . (("rows" . ,(vector (max 0 (- top-row (exact (ceiling reach))))
                                                (+ top-row (quotient h 20) (exact (ceiling reach)) 1)))))
                   ("rest" . ,settled?))])
-    (for-each
-      (lambda (o)
-        (unless (assoc (car o) facts)
-          (assertion-violation 'views-test/page:report-item "not a field of a view's facts" (car o))))
-      overrides)
-    (map (lambda (field) (or (assoc (car field) overrides) field)) facts)))
+    facts))
 
-(define (report-answer page view top start end)
+;; An answer to a step: the page's facts once it laid the step, with line
+;; TOP at its top edge, read from the screen that carried the step, and
+;; the share of the step it moved, all of it unless an override says.
+(define (report-answer page view top . overrides)
   (lambda (name value)
-    `(("report" . (("type" . "scroll") ("view" . ,(views:id view))
-                   ("placement" . ,(number (shown-element page view) "data-placement"))
-                   ("version" . 0) ("top" . (("line" . ,top))) ("spacer" . #f) ("fraction" . 0) ("left" . null)
-                   ("length" . null) ("sides" . #()) ("start" . (("line" . ,start))) ("end" . (("line" . ,end)))
-                   ("shownStart" . null) ("shownEnd" . null)
-                   ("atStart" . #f) ("atEnd" . #f) ("columns" . 80) ("rows" . 20) ("pointVisible" . #f)
-                   ("wanted" . (("above" . 41) ("below" . 41) ("side" . 160)))
-                   ("hand" . #t) ("settled" . #t) ("edge" . "top") ("report" . 500))))))
+    (if (equal? name "step")
+        (let ([by (or (field value "by") (field value "cells"))])
+          (with-overrides
+            (append (facts-in page view (shown-element page view) top 0 #f)
+                    (list (cons "moved" (if (zero? (vector-ref by 0)) '#(0 1) '#(1 0)))))
+            (cons (cons "placed" (field value "n")) overrides)))
+        'null)))
 
 ;; The rows a view no page has asked for is drawn below a place at its
 ;; top edge, as a fresh view of a long buffer shows them.

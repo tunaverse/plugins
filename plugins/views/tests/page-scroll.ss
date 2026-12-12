@@ -19,25 +19,26 @@
   (let ([asked '()])
     (views-test/page:set-answer! desktop
       (lambda (name value)
-        (when (equal? name "views-page") (set! asked (cons value asked)))
+        (when (equal? name "step") (set! asked (cons value asked)))
         (answer name value)))
     (test-user:press! (views-test/page:client desktop) keys)
     (reverse asked)))
 
-(define (limit name value) '(("limit" . #t)))
+(define (line-of p) (views-test/text:line-of v p))
 
-(define (scrolled top start end) (views-test/page:report-answer desktop v top start end))
+;; A step the page carries out moving nothing leaves it where it was.
+(define (limit name value)
+  ((views-test/page:report-answer desktop v (line-of (views:edges-start (views:edges v (views-test/page:client desktop))))
+                                  (cons "moved" '#(0 0)))
+   name value))
 
-(define (kept top start end at place)
-  (let ([report (scrolled top start end)])
-    (lambda (name value)
-      (cons* (cons "kept" (list (cons "at" at))) (cons "keptAt" place) (report name value)))))
+(define (scrolled top) (views-test/page:report-answer desktop v top))
 
 (define (reports-during thunk)
   (map (lambda (c) (list (condition-who c) (condition-message c))) (test-runner:reports-during thunk)))
 
 (test "C-v and M-v ask the page to keep views:page-overlap rows in view, as the view reads it, a count not below 0"
-  (let ([overlaps (lambda (keys) (map (lambda (a) (field a "context")) (asking keys (scrolled 1 1 18))))])
+  (let ([overlaps (lambda (keys) (map (lambda (a) (field a "off")) (asking keys (scrolled 1))))])
     (check-equal? '(2) (overlaps "C-v"))
     (options:set! views:page-overlap 0)
     (check-equal? '(0) (overlaps "M-v"))
@@ -89,40 +90,45 @@
   (check-equal? (end) (views:point v))
   (options:set! views:page-scroll-to-ends #f))
 
-(test "with views:page-scroll-keeps-row off, C-v asks the page to keep nothing"
-  (check-equal? '(#f) (map (lambda (a) (field a "keep")) (asking "C-v" (scrolled 1 1 18)))))
+(test "with views:page-scroll-keeps-row off, point that C-v leaves above the view goes to the first row wholly in it"
+  (views:set-point! v (+ (line-start 10) 2))
+  (asking "C-v" (scrolled 20))
+  (check-equal? (line-start 20) (views:point v)))
 
-(test "with views:page-scroll-keeps-row on, C-v asks the page to keep point's place, and point goes to the place the page answers"
+(test "with views:page-scroll-keeps-row on, C-v moves point as many rows as the top row moved, at its place in its row"
+  (views:set-point! v (+ (line-start 10) 2))
+  (asking "M-v" (scrolled 1))
   (options:set! views:page-scroll-keeps-row #t)
-  (views:set-point! v (line-start 10))
-  (check-equal? '(#t) (map (lambda (a) (field a "keep")) (asking "C-v" (kept 20 20 37 (line-start 30) '(("x" . 40.5) ("y" . 90))))))
-  (check-equal? (line-start 30) (views:point v))
+  (asking "C-v" (scrolled 19))
+  (check-equal? (+ (line-start 28) 2) (views:point v))
   (options:set! views:page-scroll-keeps-row #f))
 
-(test "with views:page-scroll-keeps-row on, the next C-v or M-v in the view sends back the place the last one kept, and after another command none"
+(test "with views:page-scroll-keeps-row on, M-v after C-v brings point back, and after another command C-v moves it again"
+  (views:set-point! v (+ (line-start 10) 2))
+  (asking "M-v" (scrolled 1))
   (options:set! views:page-scroll-keeps-row #t)
-  (views:set-point! v (line-start 10))
-  (let ([place '(("x" . 40.5) ("y" . 90))])
-    (asking "C-v" (kept 20 20 37 (line-start 30) place))
-    (check-equal? (list place) (map (lambda (a) (field a "keep")) (asking "M-v" (kept 1 1 18 (line-start 10) place))))
-    (check-equal? (line-start 10) (views:point v))
-    (asking "C-l" (scrolled 1 1 18))
-    (check-equal? '(#t) (map (lambda (a) (field a "keep")) (asking "C-v" (kept 20 20 37 (line-start 30) place)))))
+  (asking "C-v" (scrolled 19))
+  (asking "M-v" (scrolled 1))
+  (check-equal? (+ (line-start 10) 2) (views:point v))
+  (asking "C-l" (scrolled 1))
+  (asking "C-v" (scrolled 19))
+  (check-equal? (+ (line-start 28) 2) (views:point v))
   (options:set! views:page-scroll-keeps-row #f))
 
-(test "views:scroll-forward! and views:scroll-backward! scroll by a page or a count, and raise at once at the limit even with views:page-scroll-to-ends on"
+(test "views:page steps forward, backward, left and right by a page or a count, and raises at once at the limit even with views:page-scroll-to-ends on"
   (options:set! views:page-scroll-to-ends #t)
   (let ([asked '()])
     (views-test/page:set-answer! desktop
       (lambda (name value)
-        (set! asked (cons (map (lambda (key) (field value key)) '("forward" "by")) asked))
-        '(("limit" . #t))))
+        (set! asked (cons (let ([by (assoc "by" value)]) (if by (list 'by (cdr by)) (list 'cells (field value "cells")))) asked))
+        (limit name value)))
     (views:set-point! v (line-start 290))
-    (check-raises views:scroll-limit? (views:scroll-forward! v))
-    (check-raises views:scroll-limit? (views:scroll-backward! v 3))
-    (check-raises views:scroll-limit? (views:scroll-forward! v -2))
-    (check-raises views:scroll-limit? (views:scroll-backward! v -2))
-    (check-equal? '((#t null) (#f 3) (#f 2) (#t 2)) (reverse asked))
+    (check-raises views:scroll-limit? (views:page! v (views:direction forward)))
+    (check-raises views:scroll-limit? (views:page! v (views:direction backward) 3))
+    (check-raises views:scroll-limit? (views:page! v (views:direction forward) -2))
+    (check-raises views:scroll-limit? (views:page! v (views:direction backward) -2))
+    (check-equal? '((by #(0 1)) (cells #(0 -3)) (cells #(0 -2)) (cells #(0 2))) (reverse asked))
     (check-equal? (line-start 290) (views:point v))
-    (check-raises (test-runner:raised-with 'views:scroll-forward! "not a count or #f") (views:scroll-forward! v 'page)))
+    (check-raises (test-runner:raised-with 'views:page! "not a count or #f") (views:page! v (views:direction forward) 'page))
+    (check-raises (test-runner:raised-with 'views:page! "not a direction") (views:page! v 'up)))
   (options:set! views:page-scroll-to-ends #f))

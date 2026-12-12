@@ -6,7 +6,7 @@
 
 (test "the saved view comes back with its cursors, place, folds, narrowing and options"
   (let ([v (views:find 300)])
-    (check-equal? '(12 9 (12 2) 9) (list (views:point v) (views:mark v) (map views:cursor-point (views:cursors v)) (views:top v #f)))
+    (check-equal? '(12 9 (12 2) 9) (list (views:point v) (views:mark v) (map views:cursor-point (views:cursors v)) (views:edges-start (views:edges v #f))))
     (check-equal? '(#t (1 25)) (list (views:folded? v 20) (call-with-values (lambda () (views:bounds v)) list)))
     (check-equal? #f (views:with-view v (views:wrap-lines)))))
 

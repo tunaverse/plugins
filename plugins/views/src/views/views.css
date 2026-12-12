@@ -36,9 +36,11 @@
     overflow: auto;
     overflow-anchor: none;
     /* The margins the cursor is kept from the edges, in the view's own
-       lines and cells. */
+       lines and cells; across, from the text's edges, inside the padding
+       and the gutter, which is drawn over text scrolled under it. */
     scroll-padding-block: calc(var(--views-margin-block, 0) * 1lh);
-    scroll-padding-inline: calc(var(--views-margin-inline, 0) * 1ch);
+    scroll-padding-inline: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size, 0em) + var(--views-margin-inline, 0) * 1ch)
+                           calc(var(--views-padding-inline, 0px) + var(--views-margin-inline, 0) * 1ch);
     /* The browser's own bars, whose thumb shows only under the pointer.
        The gutter is kept whether the bar shows or not, so a bar coming or
        going never changes the view's width. A part sized by its content
@@ -190,14 +192,14 @@
     pointer-events: auto;
   }
 
-  /* Where lines do not wrap, the box spans the widest text the view lays
-     out, so its cells, sticky inside it, keep to the view's edge however
-     far it scrolls sideways, whatever their own line's length. A sticky
-     box keeps to the scroll box's content edge, past the padding the
-     gutter stands in, so its inset is minus the gutter. It hides the
-     text scrolled under it. */
+  /* Where lines do not wrap, the box spans its containing block, the
+     content, which is as wide as the scroll range, so its cells, sticky
+     inside it, keep to the view's edge however far it scrolls sideways,
+     whatever their own line's length. A sticky box keeps to the scroll
+     box's content edge, past the padding the gutter stands in, so its
+     inset is minus the gutter. It hides the text scrolled under it. */
   .view.nowrap .view-gutter {
-    inline-size: calc(var(--views-gutter-size, 0em) + var(--views-text-extent, 0px));
+    inset-inline: var(--views-padding-inline, 0px) 0;
   }
 
   .view.nowrap .view-gutter-cells {
@@ -249,6 +251,10 @@
      place far above the view. */
   .cursor-on {
     position: relative;
+    /* The page keeps the cursor's box in view, and the box of an inline
+       element is its font's height, short of its line's: the padding
+       takes it to at least the line's, so the line is never cut. */
+    padding-block: calc((1lh - 1em) / 2);
   }
 
   .cursor-on::before {

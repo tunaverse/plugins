@@ -12,4 +12,4 @@
 
 (test "the last file shows from its first line, its point there too"
   (let* ([v (layout:selected-view)] [doc (buffers:document (views:buffer v))])
-    (check-equal? '(1 1) (list (document:line doc (views:point v)) (document:line doc (views:top v #f))))))
+    (check-equal? '(1 1) (list (document:line doc (views:point v)) (document:line doc (views:edges-start (views:edges v #f)))))))

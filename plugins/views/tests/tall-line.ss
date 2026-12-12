@@ -204,18 +204,18 @@
 (test "a view placed at the heading above a line taller than the view shows the heading at its top"
   (settle-reports! #f)
   (views:set-point! v (line-start 101))
-  (views:scroll-to! v (line-start 101) (views:align top))
+  (views:place! v (line-start 101) (views:edge start))
   (settle-reports! #f)
-  (check-equal? '(101 101) (list (line-of (views:point v)) (line-of (views:top v c)))))
+  (check-equal? '(101 101) (list (line-of (views:point v)) (line-of (views:edges-start (views:edges v c))))))
 
 (test "C-n from the heading puts point on the tall line, and the view follows it there and stays once the page's reports settle"
   (test-user:press! c "C-n")
   (check-equal? 102 (line-of (views:point v)))
   (settle-reports! #f)
-  (check-equal? '(102 100 #t) (list (line-of (views:point v)) (line-of (views:top v c)) (point-shown?)))
+  (check-equal? '(102 100 #t) (list (line-of (views:point v)) (line-of (views:edges-start (views:edges v c))) (point-shown?)))
   (settle-reports! #f)
-  (check-equal? '(102 100 #t) (list (line-of (views:point v)) (line-of (views:top v c)) (point-shown?))))
+  (check-equal? '(102 100 #t) (list (line-of (views:point v)) (line-of (views:edges-start (views:edges v c))) (point-shown?))))
 
 (test "scrolled by hand into the spacer above the drawn run, the view stays where the hand left it, and point comes into view"
   (scroll-by-hand! 500)
-  (check-equal? '(42 26 #t) (list (line-of (views:point v)) (line-of (views:top v c)) (point-shown?))))
+  (check-equal? '(42 26 #t) (list (line-of (views:point v)) (line-of (views:edges-start (views:edges v c))) (point-shown?))))

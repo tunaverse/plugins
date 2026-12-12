@@ -123,7 +123,7 @@
             (cond
               [(not match) (ask:message "No matching bracket")]
               [(syntax:lexeme-mismatched? l) (ask:message "Mismatched brackets")]
-              [(fx< (syntax:lexeme-start match) (views:top view (web:current-client)))
+              [(fx< (syntax:lexeme-start match) (views:edges-start (views:edges view (web:current-client))))
                (ask:message (string-append "Matches " (%line-text (buffers:document b) (syntax:lexeme-start match))))])))))))
 
 (advice-add! batch-ended

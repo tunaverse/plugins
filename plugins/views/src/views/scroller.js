@@ -663,9 +663,21 @@ rocket('tuna-scroller', {
     const least = (a, b, lo, hi) => ((a >= lo && b <= hi) || (a <= lo && b >= hi) ? 0 : (a < lo) === (b - a <= hi - lo) ? a - lo : b - hi)
 
     // An element's box along the rows and across them, from the view's
-    // corner; and the box's own range inside its scroll padding.
+    // corner; and the box's own range inside its scroll padding. One laid
+    // out by its children alone spans theirs.
+    function rectOf(el) {
+      if (el.getClientRects().length > 0) return el.getBoundingClientRect()
+      let r = null
+      for (const child of el.children) {
+        const c = rectOf(child)
+        if (c.width === 0 && c.height === 0) continue
+        r = r === null ? DOMRect.fromRect(c)
+          : DOMRect.fromRect({ x: Math.min(r.left, c.left), y: Math.min(r.top, c.top), width: Math.max(r.right, c.right) - Math.min(r.left, c.left), height: Math.max(r.bottom, c.bottom) - Math.min(r.top, c.top) })
+      }
+      return r ?? el.getBoundingClientRect()
+    }
     function spanOf(el, o) {
-      const r = el.getBoundingClientRect()
+      const r = rectOf(el)
       const [h, v] = [[r.left - o.x, r.right - o.x], [r.top - o.y, r.bottom - o.y]]
       return X ? { along: h, across: v } : { along: v, across: h }
     }
@@ -739,10 +751,11 @@ rocket('tuna-scroller', {
       if (Array.isArray(p.to) && box(s, p.to[0]) === null) return false
       // What this page last told answered the screen before this placement.
       told = ''
-      if (p.by) {
+      if (p.by || p.cells) {
         const from = [offset(), offsetAcross()]
-        const step = (by, size, cell) => by * size - Math.sign(by) * (p.off ?? 0) * cell
-        const [along, across] = [step(p.by[X ? 0 : 1], length(), unit), step(p.by[X ? 1 : 0], lengthAcross(), unitAcross)]
+        const step = p.cells ? (n, size, cell) => n * cell : (by, size, cell) => by * size - Math.sign(by) * (p.off ?? 0) * cell
+        const by = p.cells ?? p.by
+        const [along, across] = [step(by[X ? 0 : 1], length(), unit), step(by[X ? 1 : 0], lengthAcross(), unitAcross)]
         move(s, along)
         if (across !== 0) write(undefined, offsetAcross() + across)
         const went = [along === 0 ? 0 : round((offset() - from[0]) / along), across === 0 ? 0 : round((offsetAcross() - from[1]) / across)]
@@ -764,7 +777,7 @@ rocket('tuna-scroller', {
       } else if (offset() !== 0) {
         write(0)
       }
-      if (el === null && !p.by) {
+      if (el === null && !p.by && !p.cells) {
         const x = Math.round((p.x ?? 0) * unitAcross)
         reach(x + lengthAcross())
         if (offsetAcross() !== x) write(undefined, x)
@@ -1139,8 +1152,6 @@ rocket('tuna-scroller', {
     }
     observeProps(arrived)
     arrived()
-    // For the harness only: what the component holds.
-    if (window.__tunaDebug) host.debug = () => ({ hand, pinned, pressed, held, fix: rows.fix, asked, told, sizes: rows.at.size })
     cleanup(() => {
       view.removeEventListener('scroll', onScroll)
       view.removeEventListener('scrollend', onScrollEnd)

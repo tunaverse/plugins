@@ -61,7 +61,7 @@
 (test "RET, or a click or middle click on a row, calls choose with the row, the click first moving point to it"
   ;; The page here never reports, so rows above the selected one are
   ;; drawn once the view is scrolled above it.
-  (views:scroll-to! (view) 91 (views:align top))
+  (views:place! (view) 91 (views:edge start))
   (test-user:press! "RET")
   (ui-test:click-token! (view) 97)
   (check-equal? '((96 99) 96) (list chosen (selected)))
@@ -238,7 +238,7 @@
   (ui-test:show! b)
   (ui:set-rows! b (lst) 3 number-row choose)
   (ui:select-row! (lst) (view) 2)
-  (views:scroll-to! (view) (views:point (view)) (views:align top))
+  (views:place! (view) (views:point (view)) (views:edge start))
   (check (not (views:following? (view))))
   (ui:select-row! (lst) (view) #f)
   (check-equal? '(#f (("0" #f clickable) ("1" #f clickable) ("2" #f clickable))) (list (selected) (rows-drawn (view))))

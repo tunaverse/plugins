@@ -111,6 +111,6 @@
   (git-status-test:press! "L - g g")
   (git-status-test:press! "L L")
   (git-status-test:go-to-section! '(unpushed . "@{upstream}"))
-  (views:scroll-to! (git-status-test:view) (views:point (git-status-test:view)) (views:align top))
+  (views:place! (git-status-test:view) (views:point (git-status-test:view)) (views:edge start))
   (applied!)
   (check-rows! narrow))

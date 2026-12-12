@@ -23,6 +23,22 @@
                             (cons "returnByValue" #t)))))])
     (cdr (assoc "value" (cdr (assoc "result" answer))))))
 
+(define (view-number expression)
+  (let ([answer (test-browser:call
+                  (lambda ()
+                    (cdp-call (page-session page) "Runtime.evaluate"
+                      (list (cons "expression" (format "(() => { const view = document.getElementById('view-~a'); return ~a; })()" (views:id v) expression))
+                            (cons "returnByValue" #t)))))])
+    (cdr (assoc "value" (cdr (assoc "result" answer))))))
+
+(define (scroll-left) (view-number "view.scrollLeft"))
+
+(define (text-left)
+  (test-browser:call
+    (lambda ()
+      (let ([view (view-element)])
+        (+ (rectangle-x (element-box view)) (px (element-style view "padding-left")))))))
+
 (define (cursor-box) (element-box (car (page-query page (format "#view-~a .cursor.primary, #view-~a .cursor-on.primary" (views:id v) (views:id v))))))
 
 (define (row-of-point)
@@ -81,12 +97,23 @@
                [right (- (client-right) (test-browser:call (lambda () (px (element-style (view-element) "padding-right")))))]
                [gap (- right (+ (rectangle-x at-200) (rectangle-width at-200)))])
           (check (< (abs (- gap (* margin column))) 2))
+          ;; Column 30 shows with the view at offset 0, so the view goes
+          ;; back there rather than by the least move.
           (views:set-point! v 30)
           (test-browser:wait-for-applied page)
-          (let ([left (test-browser:call
-                        (lambda ()
-                          (let ([view (view-element)])
-                            (+ (rectangle-x (element-box view)) (px (element-style view "padding-left"))))))])
-            (check (< (abs (- (- (rectangle-x (test-browser:call cursor-box)) left) (* margin column))) 2))))))
+          (check-equal? 0 (scroll-left))
+          (let ([cursor (test-browser:call cursor-box)])
+            (check (<= (text-left) (rectangle-x cursor) (+ (rectangle-x cursor) (rectangle-width cursor)) right)))
+          ;; A column left of the view that offset 0 would not show comes
+          ;; in by the least move, the margin from the left edge.
+          (views:set-point! v 399)
+          (test-browser:wait-for-applied page)
+          (let-values ([(columns rows) (views:body-size v (test-browser:client page))])
+            (views:set-point! v (+ columns margin 5)))
+          (test-browser:wait-for-applied page)
+          ;; The page moves to the cursor in the frame after the screen.
+          (test-runner:wait-until (lambda () (>= (rectangle-x (test-browser:call cursor-box)) (text-left))))
+          (check (> (scroll-left) 0))
+          (check (< (abs (- (- (rectangle-x (test-browser:call cursor-box)) (text-left)) (* margin column))) 2)))))
     '(0 5 12))
   (check-raises message-condition? (options:set! views:sideways-margin -1)))

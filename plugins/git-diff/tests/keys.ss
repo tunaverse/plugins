@@ -1,5 +1,6 @@
 (import (tuna) (test) (test-user) (options) (tables) (buffers) (document) (views) (layout) (layout-split) (editing) (ui) (git) (git-mode)
-        (git-status) (git-diff) (diff-sections) (transient-test) (git-status-test) (git-test repositories) (git-diff-test))
+        (git-status) (git-diff) (diff-sections) (transient-test) (git-status-test) (git-test repositories) (git-diff-test)
+        (views-test page))
 
 (define repo (git-status-test:fresh! "repo"))
 
@@ -11,17 +12,19 @@
 
 (define scrolled '())
 
-(define (note-scroll direction)
-  (lambda (next view)
-    (set! scrolled (cons (list direction (buffers:name (views:buffer view))) scrolled))))
+(define (scroll-note next view direction . count)
+  (set! scrolled (cons (list (if (eq? direction (views:direction forward)) 'up 'down) (buffers:name (views:buffer view))) scrolled)))
 
-(define scroll-up-note (note-scroll 'up))
+(advice-add! views:page! scroll-note)
 
-(define scroll-down-note (note-scroll 'down))
-
-(advice-add! views:scroll-forward! scroll-up-note)
-
-(advice-add! views:scroll-backward! scroll-down-note)
+;; A page whose view can step no further: it answers every step having
+;; moved none of it.
+(define (limit-client)
+  (let ([page (views-test/page:open 400)])
+    (views-test/page:set-answer! page
+      (lambda (name value)
+        ((views-test/page:report-answer page (car (views:showing (revision-buffer))) 1 (cons "moved" '#(0 0))) name value)))
+    (views-test/page:client page)))
 
 (test "SPC on a commit row shows its commit buffer in another view, unselected, point staying; SPC again scrolls that view up, S-SPC and DEL down"
   (git-status-test:go-to-in! "Second commit" '(unpushed . "@{upstream}"))
@@ -75,9 +78,8 @@
   (git-diff-test:press! "0"))
 
 (test "SPC at the end of the commit buffer goes back to its start, and S-SPC at its start to its end"
-  (let* ([limit (test-user:open-client (lambda (name value) (if (equal? name "views-page") '(("limit" . #t)) 'null)))])
-    (advice-remove! views:scroll-forward! scroll-up-note)
-    (advice-remove! views:scroll-backward! scroll-down-note)
+  (let* ([limit (limit-client)])
+    (advice-remove! views:page! scroll-note)
     (git-diff-test:back-to-status! status-view)
     (git-status-test:go-to-in! "Second commit" '(unpushed . "@{upstream}"))
     (git-diff-test:press! "SPC")
@@ -92,7 +94,7 @@
       (check-equal? (views:previous-stop v (document:length (buffers:document (revision-buffer)))) (views:point v)))))
 
 (test "with views:page-scroll-to-ends on, SPC at the end of the commit buffer still goes back to its start in one press, as Magit's scroll-up does"
-  (let ([limit (test-user:open-client (lambda (name value) (if (equal? name "views-page") '(("limit" . #t)) 'null)))])
+  (let ([limit (limit-client)])
     (options:set! views:page-scroll-to-ends #t)
     (git-diff-test:back-to-status! status-view)
     (git-status-test:go-to-in! "Second commit" '(unpushed . "@{upstream}"))

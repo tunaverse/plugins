@@ -94,7 +94,7 @@
          [doc (buffers:document b)]
          [g 6])
     (views:narrow! v g (document:node-end (document:token doc g)))
-    (views:scroll-to! v (document:line-start doc 290) (views:align top))
+    (views:place! v (document:line-start doc 290) (views:edge start))
     (let* ([e (views-test/page:element-for-no-client v)]
            [first (string->number (test-user:element-attribute
                                     (find (lambda (x) (equal? "line" (test-user:element-attribute x "class")))

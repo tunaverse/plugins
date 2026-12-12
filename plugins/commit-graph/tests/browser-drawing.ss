@@ -59,7 +59,7 @@
   (let* ([b (show! "abc1234")] [v (layout:selected-view)] [doc (buffers:document b)])
     (let loop ([p 0])
       (if (and (char? (document:token doc p)) (string=? "body line 160" (document:text doc p (+ p 13))))
-          (begin (views:set-point! v p) (views:scroll-to! v p (views:align top)))
+          (begin (views:set-point! v p) (views:place! v p (views:edge start)))
           (loop (+ p 1))))
     (test-browser:wait-for-applied page)
     (let* ([lanes (car (boxes ".commit-graph-lanes"))] [lines (boxes (format "[data-view=\"~a\"]" (views:id v)))]
