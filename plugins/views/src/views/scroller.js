@@ -163,7 +163,7 @@ rocket('tuna-scroller', {
     let scrolling = false
     let touches = 0
     let guest = null
-    let known = { top: 0, left: 0 }
+    let known = { top: 0, left: 0, height: 0, width: 0 }
     let held = null
     let placed = null
     let stepped = null
@@ -440,7 +440,7 @@ rocket('tuna-scroller', {
       const was = { along: from ?? offset(), across: offsetAcross() }
       if (along !== undefined) view[X ? 'scrollLeft' : 'scrollTop'] = along
       if (across !== undefined) view[X ? 'scrollTop' : 'scrollLeft'] = across
-      known = { top: view.scrollTop, left: view.scrollLeft }
+      known = look()
       if (held !== null) {
         held.along += offset() - was.along
         held.across += offsetAcross() - was.across
@@ -448,12 +448,14 @@ rocket('tuna-scroller', {
     }
 
     // A scroll to an offset the page did not write is a hand's, unless
-    // the browser made it: when the range shrinks to less than the
-    // offset, the browser moves the offset down to the range's new end,
-    // and sends no scrollend after it.
-    const scrolled = (now, was, range) => Math.abs(now - was) >= 0.5 && !(now < was && now >= range - 1)
-    const byHand = () => scrolled(view.scrollTop, known.top, view.scrollHeight - view.clientHeight)
-      || scrolled(view.scrollLeft, known.left, view.scrollWidth - view.clientWidth)
+    // the browser made it: when the range shrinks under the offset, the
+    // browser moves the offset down by no more than the range shrank, and
+    // sends no scrollend after it. Where the range ends is the browser's
+    // to work out: a gutter kept for scroll bars it hides counts in it.
+    const scrolled = (now, was, extent, before) => Math.abs(now - was) >= 0.5 && !(now < was && before - extent >= was - now - 1)
+    const byHand = () => scrolled(view.scrollTop, known.top, view.scrollHeight, known.height)
+      || scrolled(view.scrollLeft, known.left, view.scrollWidth, known.width)
+    const look = () => ({ top: view.scrollTop, left: view.scrollLeft, height: view.scrollHeight, width: view.scrollWidth })
 
     // A screen that draws fewer rows above leaves the content shorter
     // until the stand-ins have their sizes again, and the browser moves an
@@ -466,7 +468,7 @@ rocket('tuna-scroller', {
         held.along += offset() - (X ? known.left : known.top)
         held.across += offsetAcross() - (X ? known.top : known.left)
       }
-      known = { top: view.scrollTop, left: view.scrollLeft }
+      known = look()
     }
 
     // Under a hand the view and its content keep their boxes on both axes:
@@ -792,7 +794,7 @@ rocket('tuna-scroller', {
       // The offsets are the page's even where it found them already
       // there: Firefox puts back a reloaded view's offsets itself, and its
       // scroll event comes later.
-      known = { top: view.scrollTop, left: view.scrollLeft }
+      known = look()
       // What was placed is what is held from here on: a row above it may
       // change size before the next frame.
       capture(scan())
@@ -1064,7 +1066,7 @@ rocket('tuna-scroller', {
     const onScroll = () => {
       if (!hand && byHand()) grab()
       scrolling = hand
-      known = { top: view.scrollTop, left: view.scrollLeft }
+      known = look()
       // A hand's scroll may come and end within one frame, with no
       // capture between: it has left the end, or come to it, by then.
       if (hand && held !== null) held.end = offset() >= extent() - length() - 1
