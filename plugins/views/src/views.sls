@@ -1074,9 +1074,11 @@
   ;; by start, and the spans they cover, merged where folds overlap, whose
   ;; starts and ends both rise. An index lasts while the view's folds and
   ;; its buffer's version do, since folds move only when either changes.
+  ;; CARRIED is the rows of the index for the version before, which an
+  ;; edit leaves standing away from it.
   (define-record-type fold-index
     (sealed #t)
-    (fields folds buffer version ranges spans (mutable rows)))
+    (fields folds buffer version ranges spans (mutable rows) (mutable carried)))
 
   (define fold-indexes (make-weak-eq-hashtable))
 
@@ -1096,7 +1098,9 @@
           i
           (let* ([ranges (list-sort (lambda (x y) (fx< (car x) (car y)))
                                     (map (lambda (f) (cons (spot-position (car f)) (spot-position (cdr f)))) (live-folds v)))]
-                 [i (make-fold-index (view-record-folds v) b version (list->vector ranges) (merged-spans ranges) #f)])
+                 [carried (and i (eq? (fold-index-folds i) (view-record-folds v)) (eq? (fold-index-buffer i) b)
+                               (or (fold-index-rows i) (fold-index-carried i)))]
+                 [i (make-fold-index (view-record-folds v) b version (list->vector ranges) (merged-spans ranges) #f carried)])
             (eq-hashtable-set! fold-indexes v i)
             i))))
 
@@ -1316,9 +1320,13 @@
                                          (buffers:piece-document (buffers:edit-removed edit))
                                          (buffers:piece-document (buffers:edit-inserted edit)) whole-node?)])
            (hashtable-set! row-indexes b next)
+           (eq-hashtable-set! last-edits b
+             (make-edit-step version (buffers:edit-start edit) (buffers:piece-length (buffers:edit-removed edit))
+                             (buffers:piece-length (buffers:edit-inserted edit)) a z))
            (values a z))]
         [else
          (hashtable-delete! row-indexes b)
+         (eq-hashtable-delete! last-edits b)
          (values 0 (document:length doc))])))
 
   (define (row-counting) (if (wrap-lines) (row-count pieces) (row-count lines)))
@@ -1447,9 +1455,44 @@
       (let* ([idx (index-of v doc)] [folds (fold-index-of v)] [wrap? (wrap-lines)] [m (fold-index-rows folds)])
         (if (and m (eq? (row-map-index m) idx) (fx= (row-map-lo m) lo) (fx= (row-map-hi m) hi) (eq? (row-map-wrap? m) wrap?))
             m
-            (let ([m (build-row-map v doc idx (fold-index-spans folds) lo hi wrap?)])
+            (let ([m (build-row-map v doc idx (fold-index-spans folds) lo hi wrap?
+                                    (carried-stretches folds (view-record-buffer v) doc idx lo hi wrap?))])
               (fold-index-rows-set! folds m)
+              (fold-index-carried-set! folds #f)
               m)))))
+
+  ;; The last edit of each buffer, as its index was kept through it: where
+  ;; it took REMOVED positions from START and put INSERTED, and the
+  ;; stretch from A to Z whose rows it made anew.
+  (define-record-type edit-step
+    (sealed #t)
+    (fields version start removed inserted a z))
+
+  (define last-edits (make-weak-eq-hashtable))
+
+  ;; The stretches of the rows of the version before an edit that lie
+  ;; wholly away from it and from the rows it made anew, by where they
+  ;; start now. Only a view that shows its whole buffer is carried, since
+  ;; an edge of a narrowing may move with the edit.
+  (define (carried-stretches folds b doc idx lo hi wrap?)
+    (let ([old (fold-index-carried folds)] [step (eq-hashtable-ref last-edits b #f)])
+      (and old step
+           (fx= (edit-step-version step) (fold-index-version folds) (fx+ (row-index-version (row-map-index old)) 1))
+           (eq? (row-map-wrap? old) wrap?)
+           (let ([delta (fx- (edit-step-inserted step) (edit-step-removed step))]
+                 [start (edit-step-start step)] [a (edit-step-a step)] [z (edit-step-z step)])
+             (and (fx= lo 1) (fx= (row-map-lo old) 1)
+                  (fx= hi (fx- (document:length doc) 1)) (fx= (row-map-hi old) (fx- hi delta))
+                  (let ([by-from (make-eqv-hashtable)])
+                    (vector-for-each
+                      (lambda (s)
+                        (cond
+                          [(and (fx<= (stretch-to s) start) (fx<= (stretch-to s) a))
+                           (hashtable-set! by-from (stretch-from s) (cons s 0))]
+                          [(and (fx>= (stretch-from s) (fx+ start (edit-step-removed step))) (fx>= (fx+ (stretch-from s) delta) z))
+                           (hashtable-set! by-from (fx+ (stretch-from s) delta) (cons s delta))]))
+                      (row-map-stretches old))
+                    (lambda (from) (hashtable-ref by-from from #f))))))))
 
   ;; A fold, cut to the view, touches the rows from where the index starts
   ;; the row holding its start up to its end; an edge of the view inside a
@@ -1457,7 +1500,7 @@
   ;; where the first of these does and ends at the first row the walk
   ;; gives past what they touch; one that starts before that row is of
   ;; the same stretch.
-  (define (build-row-map v doc idx spans lo hi wrap?)
+  (define (build-row-map v doc idx spans lo hi wrap? carried)
     (let* ([marks (vector-map (lambda (f) (fold-mark-position doc f lo)) spans)]
            [counting (row-counting)]
            [size (document:length doc)]
@@ -1516,10 +1559,30 @@
                                               (if (fx< a z) (cons (cons (let-values ([(s e) (row-holding a)]) s) z) acc) acc)))))
                                 (if (and (fx< hi (fx- size 1)) (fx< hs hi)) (list (cons hs he)) '()))]
                      [shift 0] [stretches '()])
+            ;; A carried stretch stands for what its walk would give: it
+            ;; took in the touched ranges that start before its end, all
+            ;; of which ended by then.
+            (define (carry from first touched)
+              (let ([found (and carried (carried from))])
+                (and found
+                     (let* ([s (car found)] [d (cdr found)] [to (fx+ (stretch-to s) d)])
+                       (let loop ([left touched])
+                         (cond
+                           [(and (pair? left) (fx< (caar left) to))
+                            (and (fx<= (cdar left) to) (loop (cdr left)))]
+                           [else
+                            (let ([renumber (fx- first (stretch-first s))])
+                              (list to
+                                    (vector-map (lambda (r) (make-shown-row (fx+ (shown-row-start r) d) (fx+ (shown-row-end r) d)
+                                                                            (shown-row-count r) (fx+ (shown-row-number r) renumber)))
+                                                (stretch-rows s))
+                                    (stretch-count s) left))]))))))
             (if (null? touched)
                 (make-row-map idx lo hi wrap? marks base (fx+ (fx- (before end) base) shift) (list->vector (reverse stretches)))
                 (let* ([from (caar touched)] [first (fx+ (fx- (before from) base) shift)])
-                  (let-values ([(to rows count touched) (stretch-from from (cdar touched) (cdr touched) first)])
+                  (let-values ([(to rows count touched)
+                                (let ([kept (carry from first touched)])
+                                  (if kept (apply values kept) (stretch-from from (cdar touched) (cdr touched) first)))])
                     (let ([shift (fx- (fx+ first count) (fx- (before to) base))])
                       (next touched shift (cons (make-stretch from to first rows count shift) stretches)))))))))))
 

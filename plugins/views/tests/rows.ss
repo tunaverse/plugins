@@ -301,6 +301,47 @@
     (check-equal? 0 (length wrong))
     (check-equal? '() (list-head (reverse wrong) (min 3 (length wrong))))))
 
+;; The rows a view keeps through an edit are held against those of a view
+;; given the same folds after it, which counts every row afresh.
+(test "after each of many random edits, a view with folds draws the rows and numbers a view counting them afresh does"
+  (let ([wrong '()] [page (views-test/page:open 400)])
+    (set! long-lines? #t)
+    (do ([d 0 (fx+ d 1)]) ((fx= d 150))
+      (set! seed (+ d 7001))
+      (let* ([b (buffers:make (buffers:free-name "edited") (document:from-datum (apply views-test/md:doc '() (map (lambda (i) (random-md 2)) (iota (+ 4 (rand 9)))))))]
+             [v (views:make b)] [wrap? (even? d)])
+        (views:set-option! v views:wrap-lines wrap?)
+        (let ([n (document:length (buffers:document b))])
+          (when (> n 2)
+            (do ([k 0 (+ k 1)]) ((= k 6))
+              (let* ([a (+ 1 (rand (- n 2)))] [z (+ a 1 (rand (min 12 (- n a 1))))]) (views:fold! v a z)))))
+        (ask-rows! page v 0 100000)
+        (do ([k 0 (+ k 1)]) ((or (= k 6) (pair? wrong)))
+          (let* ([n (document:length (buffers:document b))] [at (+ 1 (rand (max 1 (- n 2))))])
+            (guard (e [(and (who-condition? e) (memq (condition-who e) '(buffers:insert! buffers:replace!))) #f])
+              (if (= (rand 2) 0)
+                  (buffers:insert! b at (random-text))
+                  (buffers:replace! b at (min (- n 1) (+ at (rand 3))) ""))))
+          (let ([w (views:make b)])
+            (views:copy-state! v w)
+            (let* ([drawn (lambda (view lo hi)
+                            (let ([e (ask-rows! page view lo hi)])
+                              (list (stand-in-count e "above") (counted-elements e wrap?) (stand-in-count e "below"))))]
+                   [all (drawn w 0 100000)]
+                   [total (+ (car all) (length (cadr all)) (caddr all))])
+              (for-each
+                (lambda (range)
+                  (let ([kept (drawn v (car range) (cdr range))] [fresh (drawn w (car range) (cdr range))])
+                    (unless (or (pair? wrong) (equal? kept fresh))
+                      (set! wrong (list 'seed (+ d 7001) 'edit k range kept fresh)))))
+                (cons (cons 0 100000) (append (map (lambda (k) (cons k (+ k 1))) (iota total))
+                                              (if (= total 0) '() (map (lambda (i) (random-range total)) (iota 3)))))))
+            (views:drop! w)))
+        (views:drop! v)
+        (buffers:kill! b)))
+    (set! long-lines? #f)
+    (check-equal? '() wrong)))
+
 (define (numbers e)
   (map (lambda (x) (string->number (test-user:element-attribute x "data-tuna-row"))) (test-user:elements-with e "data-tuna-row")))
 
