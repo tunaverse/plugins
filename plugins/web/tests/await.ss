@@ -187,7 +187,7 @@
     (check-equal? 204 (web-test/http:goodbye! p))
     (check-equal? '(returned (#f)) (join waiter))
     (check-equal? #f (web:await c "view" "placed" 41)))
-  (let ([d (cadr (list c (car (web:clients))))])
+  (let ([d (car (web:clients))])
     (web-test/http:close! q)
     ;; Tuna learns that a stream has closed when it next writes to it.
     (test-runner:wait-until (lambda () (web:call-page! d "ping" 0) (null? (web:clients))))
