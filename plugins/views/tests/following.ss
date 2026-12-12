@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (views) (buffers) (document) (options) (commands) (keys) (layout) (web) (editing) (test-user)
+(import (tuna) (test) (test-runner) (views) (buffers) (document) (options) (commands) (keys) (layout) (web) (tables) (editing) (test-user)
         (views-test page) (views-test text))
 
 (options:set! views:scroll-margin 2 views:wrap-lines #f)
@@ -167,3 +167,10 @@
     '(#t #f))
   (views:remove-option! v views:wrap-lines)
   (views:set-buffer! v b))
+
+(test "facts naming rows far past the view's end name its last row, and an offset across must be a finite number"
+  (report! phone v 1 0 #f (cons "top" (vector (greatest-fixnum) 0.0)) (cons "ask" `(("rows" . ,(vector 0 (greatest-fixnum))))))
+  (check-equal? (line-of v (- (document:length (buffers:document b)) 1))
+                (line-of v (views:edges-start (views:edges v (client phone)))))
+  (check-raises (test-runner:raised-with 'views "not a view's facts")
+    ((tables:ref web:input-handlers "view") (client phone) (views-test/page:report-item phone v 1 0 #f (cons "x" +inf.0)))))

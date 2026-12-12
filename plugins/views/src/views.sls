@@ -4064,11 +4064,6 @@
 
   (saved:define-saved state '() saved-state?)
 
-  ;; A view's place and a kept one are saved as the shared position is
-  ;; kept, in text: an item's position, a fraction of it, a column, the
-  ;; position of the line it is counted on and a sideways length. A
-  ;; following view's top line comes after follow, which alone means no
-  ;; page has reported one.
   ;; A fraction finer than 1/10,000 moves no item under 10,000 px by a
   ;; pixel, and a flonum's every digit would only lengthen the saved file.
   ;; A place is saved as the position of the row at the top, the share of
@@ -4366,7 +4361,7 @@
           [x (field-or-false item "x")] [left (field-or-false item "left")] [cells (field-or-false item "cells")]
           [placed (field-or-false item "placed")] [ask (field-or-false item "ask")] [rest (field-or-false item "rest")]
           [moved (field-or-false item "moved")])
-      (unless (and (count? id) (count? version) (row-share? top) (row-share? bottom) (real? x) (>= x 0)
+      (unless (and (count? id) (count? version) (row-share? top) (row-share? bottom) (real? x) (finite? x) (>= x 0)
                    (vector? left) (for-all piece-share? (vector->list left))
                    (or (not cells) (counts? cells 2 count?)) (or (not placed) (fixnum? placed))
                    (or (not ask) (asked? ask)) (boolean? rest) (or (not moved) (counts? moved 2 real?)))
@@ -4381,9 +4376,9 @@
                   (let ([steps (steps-since v version)] [doc (buffers:document b)] [old (client-view-facts cs)])
                     (when steps
                       (let* ([total (view-total v doc)]
-                             [row (lambda (n) (fxmax 0 (fxmin (moved-row steps n) total)))]
-                             [spot (lambda (n) (make-spot b (row-position v doc n) #f))]
                              [then (fold-left (lambda (n st) (fx- n (fx- (row-step-put st) (row-step-out st)))) total steps)]
+                             [row (lambda (n) (fxmax 0 (fxmin (moved-row steps (fxmin n then)) total)))]
+                             [spot (lambda (n) (make-spot b (row-position v doc n) #f))]
                              [f (make-facts (spot (row (vector-ref top 0))) (inexact (vector-ref top 1))
                                             (spot (row (vector-ref bottom 0))) (inexact (vector-ref bottom 1))
                                             x
@@ -4412,7 +4407,7 @@
                         (when (and ask now?)
                           (client-view-cursor-rows?-set! cs #f)
                           (let ([rows (field ask "rows")] [pieces (field-or-false ask "pieces")] [other (field-or-false ask "other")])
-                            (let* ([lo (row (vector-ref rows 0))] [hi (fxmin total (moved-end steps (vector-ref rows 1)))]
+                            (let* ([lo (row (vector-ref rows 0))] [hi (fxmin total (moved-end steps (fxmin (vector-ref rows 1) then)))]
                                    [from (spot lo)])
                               (client-view-ask-set! cs
                                 ;; The anchor names the first of the rows that start where it is.
