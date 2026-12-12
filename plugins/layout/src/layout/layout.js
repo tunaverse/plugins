@@ -1,4 +1,4 @@
-import { define } from "tuna";
+import { action } from "datastar";
 import { dragThreshold } from "views";
 
 // Tuna asks about a press a round trip after it, so the page records
@@ -192,12 +192,15 @@ export function followEdge(press, { parts, property, value, lengthsAt, holding =
   });
 }
 
-define("layout-drag-restore", () => {
-  for (const d of [drag, kept]) {
-    if (d === null) continue;
-    putBack(d);
-    if (d === drag) d.answer(null);
-  }
-  drag = null;
-  kept = null;
+action({
+  name: "tunaDragRestore",
+  apply() {
+    for (const d of [drag, kept]) {
+      if (d === null) continue;
+      putBack(d);
+      if (d === drag) d.answer(null);
+    }
+    drag = null;
+    kept = null;
+  },
 });

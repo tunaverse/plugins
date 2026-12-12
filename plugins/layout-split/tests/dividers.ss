@@ -48,7 +48,7 @@
 
 (define (refusals-during thunk) (map (lambda (r) (list (car r) (cadr r))) (test-runner:shown-reports-during thunk)))
 
-(define (restores) (filter (lambda (call) (equal? (car call) "layout-drag-restore")) (test-user:take-page-calls! page)))
+(define (restores) (filter (lambda (call) (equal? (car call) "tunaDragRestore")) (test-user:take-page-calls! page)))
 
 (define (row . parts) (apply layout-split:container '((direction . row)) parts))
 

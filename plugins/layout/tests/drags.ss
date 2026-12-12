@@ -9,7 +9,7 @@
 
 (define (fields c) (list (layout:drag-change-index c) (layout:drag-change-old c) (layout:drag-change-new c)))
 
-(define (restores) (filter (lambda (call) (equal? (car call) "layout-drag-restore")) (test-user:take-page-calls! page)))
+(define (restores) (filter (lambda (call) (equal? (car call) "tunaDragRestore")) (test-user:take-page-calls! page)))
 
 (define (fresh name) (views:make (or (buffers:find name) (buffers:make name (string-append name "\n")))))
 

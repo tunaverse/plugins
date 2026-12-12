@@ -2075,7 +2075,7 @@
         (set! ended #t))
       (lambda ()
         (unless (or ended (and t (memq (task-state t) '(paused woken))))
-          (web:call-page! client "layout-drag-restore" #f))))))
+          (web:call-page! client "tunaDragRestore" #f))))))
 
 (define (draw-view-atom node view client)
   (list (views:draw view client)))
