@@ -187,7 +187,7 @@
     (views:set-buffer! u (make-buffer "a" "a\n"))
     (views:set-buffer! u d)
     (check-equal? '(new position 151) (views-test/page:placement desktop u))
-    (check-equal? "0.25" (test-user:element-attribute (views-test/page:view-element desktop u) "data-place-fraction"))))
+    (check-equal? 0.25 (vector-ref (views-test/page:field (views-test/page:prop (views-test/page:view-element desktop u) "place") "to") 1))))
 
 (define (line-of v p) (views-test/text:line-of v p))
 

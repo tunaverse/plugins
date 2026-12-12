@@ -80,10 +80,17 @@
   (check-equal? (drawn-runs b) first-runs)
   (check (pair? (car first-runs))))
 
+;; A page is drawn the rows it asks for: those the fake page asks with
+;; TOP at its top edge, a row a line, read as the lines of that range.
+(define (asked-lines top)
+  (let ([rows (views-test/page:field (views-test/page:field (views-test/page:report-item desktop v top 0 #t) "ask") "rows")])
+    (treesit-test:lines-of b (cons (treesit-test:line-start b (+ (vector-ref rows 0) 1))
+                                   (treesit-test:line-start b (+ (vector-ref rows 1) 1))))))
+
 (test "once the buffer is coloured, a scroll that moves the drawn range colours nothing again"
   (treesit-test:sets b)
   (views-test/page:report! desktop v 1300 0 #t)
-  (check-equal? '((1259 1341)) (drawn-lines v b))
+  (check-equal? (list (asked-lines 1300)) (drawn-lines v b))
   (test-user:settle)
   (check-equal? '() (treesit-test:sets b)))
 
