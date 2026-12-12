@@ -1001,6 +1001,17 @@
           (%report-scheme! t)))
       (%all))))
 
+;; Programs ask the terminal for its colours to choose a light or dark
+;; theme, so each page tells the colours its theme gives a terminal's
+;; text, and tells them again when its light or dark setting changes.
+(define %color-names '("black" "red" "green" "yellow" "blue" "magenta" "cyan" "white"))
+
+(define %colors-probe
+  (haml (:tuna-media.terminal-colors (["query" "(prefers-color-scheme: dark)"] [data-on:tuna-media "@tunaColors()"])
+          (:div.terminal ([aria-hidden "true"])
+            (map (lambda (name) (haml (:span ([data-face (string-append "ansi-colors." name)]) " ")))
+                 (append %color-names (map (lambda (name) (string-append "bright-" name)) %color-names)))))))
+
 (define (%program-name command)
   (let* ([program (car command)]
          [slash (let loop ([i (fx- (string-length program) 1)])
@@ -1967,6 +1978,7 @@
 (tables:set! views:span-properties 'terminal-link %link-attributes)
 (tables:set! web:stylesheets 'terminal "terminal/terminal.css")
 (tables:set! web:scripts 'terminal "terminal/terminal.js")
+(tables:set! layout:below-screen 'terminal (lambda (client) %colors-probe))
 (tables:set! web:input-handlers "terminal-colors" %colors-item)
 (hooks:add! buffers:kill-queries kill-query)
 (hooks:add! files:directory-finders %terminal-buffer-directory)

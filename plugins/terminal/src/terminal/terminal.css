@@ -1,6 +1,13 @@
 @layer defaults, themes, preferences;
 
 @layer defaults {
+  .terminal-colors {
+    position: fixed;
+    inset-block-start: -100vh;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
   .terminal {
     color: var(--terminal-text, var(--tuna-text));
     background-color: var(--terminal-background, var(--tuna-surface));
