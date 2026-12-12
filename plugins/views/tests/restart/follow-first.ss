@@ -6,6 +6,6 @@
 
 (views-test/page:report! desktop v 1 0 #f)
 (views:set-point! v (views-test/text:line-start v 75))
-(views-test/page:report! desktop v 61 0 #f (cons "hand" #f))
+(views-test/page:report! desktop v 61 0 #f)
 
 (views-test/session:end-batch!)

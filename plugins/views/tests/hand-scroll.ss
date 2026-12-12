@@ -30,29 +30,19 @@
   (check-equal? '(151 1) (list (line-of v (views:edges-start (views:edges v (client desktop)))) (line-of v (views:point v)))))
 
 (test "later reports leave point out of view, and the view does not follow it"
-  (report! desktop v 151 5 #t (cons "pointVisible" #f))
-  (report! desktop v 160 0 #t (cons "pointVisible" #f))
+  (report! desktop v 151 5 #t)
+  (report! desktop v 160 0 #t)
   (check-equal? '((new position 160) 160 1)
     (list (views-test/page:placement desktop v) (line-of v (views:edges-start (views:edges v (client desktop)))) (line-of v (views:point v)))))
 
 (test "a report from the leading page that finds point out of view without the hand, as after a resize, leaves the view where the hand put it"
-  (report! desktop v 160 0 #f (cons "pointVisible" #f) (cons "hand" #f))
-  (report! desktop v 160 0 #f (cons "pointVisible" #f) (cons "hand" #f) (cons "fraction" 0.1))
+  (report! desktop v 160 0 #f)
+  (report! desktop v 160 2 #f)
   (check-equal? '((same position) 1)
     (list (list-head (views-test/page:placement desktop v) 2) (line-of v (views:point v)))))
 
 (test "C-v, a scroll command, still moves point into what the page then shows"
-  (views-test/page:set-answer! desktop
-    (lambda (name value)
-      `(("report" . (("type" . "scroll") ("view" . ,(views:id v))
-                     ("placement" . ,(string->number (test-user:element-attribute (views-test/page:shown-element desktop v)
-                                                                                  "data-placement")))
-                     ("version" . 0) ("top" . (("line" . 178))) ("spacer" . #f) ("fraction" . 0) ("left" . null)
-                     ("length" . null) ("sides" . #()) ("start" . (("line" . 180))) ("end" . (("line" . 195)))
-                     ("shownStart" . null) ("shownEnd" . null)
-                     ("atStart" . #f) ("atEnd" . #f) ("columns" . 80) ("rows" . 20) ("pointVisible" . #f)
-                     ("wanted" . (("above" . 41) ("below" . 41) ("side" . 160)))
-                     ("hand" . #t) ("settled" . #t) ("edge" . "top") ("report" . 500))))))
+  (views-test/page:set-answer! desktop (views-test/page:report-answer desktop v 178))
   (test-user:press! (client desktop) "C-v")
   (check-equal? '(178 180) (list (line-of v (views:edges-start (views:edges v (client desktop)))) (line-of v (views:point v)))))
 
@@ -68,15 +58,28 @@
   (report! desktop v 100 0 #t)
   (check-equal? 102 (line-of v (views:point v))))
 
-(test "point the leading page lost by anything but the hand makes the view follow point, as Emacs's redisplay keeps point in view"
-  (report! desktop v 100 0 #f (cons "pointVisible" #f) (cons "hand" #f) (cons "lost" #t))
+(test "point a page's report finds out of view, as after a resize, is not followed until a command moves it"
+  (report! desktop v 20 0 #t)
+  (check-equal? '(same position) (list-head (views-test/page:placement desktop v) 2))
+  (report! desktop v 100 0 #f)
+  (check-equal? '(same position) (list-head (views-test/page:placement desktop v) 2))
+  (set! target (line-start v 30))
+  (test-user:press! (client desktop) "C-c g")
   (check-equal? '(new follow) (list-head (views-test/page:placement desktop v) 2)))
 
+;; A step goes to the page of the client that commanded it, or with none,
+;; as from a timer, to the view's leading page.
 (test "when the leading page closes, the next page drawn leads the view"
   (let* ([first (views-test/page:open 300)] [second (views-test/page:open 200)]
-         [leads? (lambda (page) (and (test-user:element-attribute (views-test/page:view-element page v) "data-lead") #t))])
+         [stepped '()]
+         [note (lambda (page) (lambda (name value) (set! stepped (cons page stepped)) 'null))]
+         [leads (lambda () (set! stepped '()) (views:page! v (views:direction forward)) stepped)])
+    (views-test/page:set-answer! first (note 'first))
+    (views-test/page:set-answer! second (note 'second))
     (set! target (line-start v 40))
     (test-user:press! (client first) "C-c g")
-    (check-equal? '(#t #f) (list (leads? first) (leads? second)))
+    (views:draw v (client second))
+    (check-equal? '(first) (leads))
     (web:close-client! (client first))
-    (check-equal? #t (leads? second))))
+    (views:draw v (client second))
+    (check-equal? '(second) (leads))))

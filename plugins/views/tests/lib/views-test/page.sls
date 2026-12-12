@@ -174,14 +174,21 @@
 
 (define (field alist key) (let ([e (assoc key alist)]) (and e (cdr e))))
 
-;; The rows are numbered on from the first drawn, a line per row, as the
-;; page this stands for lays them out.
+;; The rows are numbered on from the nearest drawn row at or before a
+;; line, a line per row, as the page this stands for lays them out; a row
+;; drawn whole is the row of each of its lines.
 (define (first-drawn element)
   (let ([row (find (lambda (e) (number e "data-line")) (test-user:elements-with element "data-tuna-row"))])
     (if row (cons (number row "data-line") (number row "data-tuna-row")) (cons 1 0))))
 
 (define (row-of-line element line)
-  (let ([first (first-drawn element)]) (+ (cdr first) (- line (car first)))))
+  (let* ([rows (filter (lambda (e) (number e "data-line")) (test-user:elements-with element "data-tuna-row"))]
+         [before (filter (lambda (e) (<= (number e "data-line") line)) rows)])
+    (if (null? before)
+        (let ([first (first-drawn element)]) (+ (cdr first) (- line (car first))))
+        (let* ([at (car (last-pair before))] [n (+ (number at "data-tuna-row") (- line (number at "data-line")))]
+               [next (find (lambda (e) (> (number e "data-line") line)) rows)])
+          (if next (min n (- (number next "data-tuna-row") 1)) n)))))
 
 (define (line-of-row element row)
   (let ([first (first-drawn element)]) (+ (car first) (- row (cdr first)))))

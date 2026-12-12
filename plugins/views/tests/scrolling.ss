@@ -61,15 +61,16 @@
 (test "a view made from another, as C-x 2 makes it, starts with each client's ask"
   (let ([w (views:make b)])
     (views:copy-state! v w)
-    (check-equal? '(1 42 42 () (259)) (drawn desktop w))
+    (check-equal? '(1 61 61 () (240)) (drawn desktop w))
+    (check-equal? (drawn desktop v) (drawn desktop w))
     (views:drop! w)))
 
-(test "a page whose top edge lies in a spacer names the line its counts put there, and is placed and drawn there"
+(test "a page whose top edge lies in a spacer names the row its counts put there and lays it itself, and is drawn there"
   (report! desktop v 150 0 #f)
-  (check-equal? '((new position 150) (same position 1) 1 (109 191 83 (108) (110)))
+  (check-equal? '((same position 1) (same position 1) 1 (110 210 101 (109) (91)))
     (list (placement desktop v) (placement phone v) (line-of v (views:edges-start (views:edges v #f))) (drawn desktop v)))
   (report! desktop v 150 0 #f)
-  (check-equal? '((same position 150) (111 208 98 (110) (93))) (list (placement desktop v) (drawn desktop v))))
+  (check-equal? '((same position 1) (110 210 101 (109) (91))) (list (placement desktop v) (drawn desktop v))))
 
 (test "once a hand scroll comes to rest the view's place moves, every other client is placed there once, and point comes into view"
   (report! desktop v 151 5 #t)
@@ -84,19 +85,20 @@
   (check-equal? '((same position 151) (same position 151) 151)
     (list (placement desktop v) (placement phone v) (line-of v (views:edges-start (views:edges v #f))))))
 
-(test "a report on an older placement than its client's newest is ignored, but its number comes back on the client's screen"
+(test "a rest made under an older place than the newest is ignored, but its ask still brings the page a screen"
   (views:place! v (line-start v 200) (views:edge start))
   (check-equal? '((new top 200) (new top 200)) (list (placement desktop v) (placement phone v)))
-  (let ([newest (number (views-test/page:view-element phone v) "data-placement")])
-    (report! phone v 20 0 #t (cons "placement" (- newest 1)) (cons "report" 99))
+  (let* ([e (views-test/page:view-element phone v)]
+         [newest (views-test/page:field (views-test/page:prop e "place") "n")] [asks (views-test/page:prop e "asks")])
+    (report! phone v 20 0 #t (cons "placed" (- newest 1)))
     (check-equal? 200 (line-of v (views:edges-start (views:edges v #f))))
-    (check-equal? 99 (number (views-test/page:view-element phone v) "data-reported"))))
+    (check-equal? (+ asks 1) (views-test/page:prop (views-test/page:view-element phone v) "asks"))))
 
 (test "a fling past what is drawn above reports from the spacer, and at rest the view goes there, point to the last line wholly in view"
   (report! desktop v 200 0 #f)
-  (check-equal? '(161 258 98 (160) (43)) (drawn desktop v))
+  (check-equal? '(160 260 101 (159) (41)) (drawn desktop v))
   (report! desktop v 60 7 #f)
-  (check-equal? '((new position 60) (19 101 83 (18) (200)) 200 60)
+  (check-equal? '((same top 200) (20 120 101 (19) (181)) 200 60)
     (list (placement desktop v) (drawn desktop v) (line-of v (views:edges-start (views:edges v #f))) (line-of v (views:edges-start (views:edges v (client desktop))))))
   (report! desktop v 60 7 #t)
   (check-equal? '(60 (new position 60) 77)
@@ -104,38 +106,39 @@
 
 (test "a command that moves point has every client follow it, each in its own geometry"
   (go-to-line! phone 75)
-  (check-equal? '((new follow 60) (new follow 151)) (list (placement desktop v) (placement phone v)))
+  (check-equal? '((new follow 75) (new follow 75)) (list (placement desktop v) (placement phone v)))
   (report! phone v 68 0 #f)
   (report! desktop v 61 0 #f)
   (check-equal? '(61 68) (list (line-of v (views:edges-start (views:edges v (client desktop)))) (line-of v (views:edges-start (views:edges v (client phone))))))
-  (check-raises (test-runner:raised-with 'views:top "not a client or #f") (views:edges-start (views:edges v 'nobody))))
+  (check-raises (test-runner:raised-with 'views:edges "not a client or #f") (views:edges v 'nobody)))
 
-(test "a page that scrolled past every drawn line while following point names the place in the spacer, and leaves following"
+(test "a page that scrolled past every drawn line while following point names its rows in the spacer, and is drawn them"
   (report! desktop v 250 0 #f)
-  (check-equal? '((new position 250) (209 291 83 (208) (10))) (list (placement desktop v) (drawn desktop v))))
+  (check-equal? '((same position 68) (210 301 92 (209) ())) (list (placement desktop v) (drawn desktop v))))
 
-(test "C-v asks the commanding client's page to scroll by its height, drawing more and asking again when it has too little"
-  (let* ([asked '()] [report-answer (views-test/page:report-answer desktop v 268 270 285)])
+(define (step-of value)
+  (let ([by (assoc "by" value)]) (if by (list "by" (cdr by) (cdr (assoc "off" value))) (list "cells" (cdr (assoc "cells" value))))))
+
+(test "C-v draws a step of the commanding client's view for its page alone, and its report places every page and moves point"
+  (let* ([asked '()] [report-answer (views-test/page:report-answer desktop v 268)])
     (views-test/page:set-answer! desktop
       (lambda (name value)
-        (set! asked (cons (cdr (assoc "again" value)) asked))
-        (if (and (equal? name "views-page") (not (cdr (assoc "again" value))) (cdr (assoc "forward" value)))
-            '(("more" . #t))
-            (report-answer name value))))
+        (set! asked (cons (step-of value) asked))
+        (report-answer name value)))
     (test-user:press! (client desktop) "C-v")
-    (check-equal? '((#f #t) 268 (new position 268) 270)
+    (check-equal? '((("by" #(0 1) 2)) 268 (new position 268) 270)
       (list (reverse asked) (line-of v (views:edges-start (views:edges v #f))) (placement phone v) (line-of v (views:point v))))))
 
-(test "with a prefix C-v asks for that many lines, the other way when negative, and with - a page the other way"
-  (let* ([steps '()] [report-answer (views-test/page:report-answer desktop v 268 270 285)])
+(test "with a prefix C-v steps that many lines, the other way when negative, and with - a page the other way"
+  (let* ([steps '()] [report-answer (views-test/page:report-answer desktop v 268)])
     (views-test/page:set-answer! desktop
       (lambda (name value)
-        (set! steps (cons (map (lambda (key) (cdr (assoc key value))) '("forward" "by")) steps))
+        (set! steps (cons (step-of value) steps))
         (report-answer name value)))
     (test-user:press! (client desktop) "C-u 3 C-v")
     (test-user:press! (client desktop) "M-- 3 C-v")
     (test-user:press! (client desktop) "M-- C-v")
-    (check-equal? '((#t 3) (#f 3) (#f null)) (reverse steps))))
+    (check-equal? '(("cells" #(0 3)) ("cells" #(0 -3)) ("by" #(0 -1) 2)) (reverse steps))))
 
 (test "M-r moves point to the middle row the page names, then the top and bottom rows past the scroll margin; with a prefix, that row"
   (let ([rows-asked '()])
@@ -155,30 +158,32 @@
     (check-equal? '(null 2 -3 5) (reverse rows-asked))
     (check-equal? 289 (line-of v (views:row-start v (client desktop) -1)))))
 
-(test "C-l puts point's place at the centre, then the top, then the bottom, marked where the place is while it is newest"
+(test "C-l lays point's element at the centre, then the top, then the bottom"
   (go-to-line! desktop 70)
   (test-user:press! (client desktop) "C-l")
   (check-equal? '(new center 70) (placement desktop v))
-  (let ([marked (test-user:elements (views-test/page:view-element desktop v) "view-place")])
-    (check-equal? 1 (length marked)))
+  (check-equal? (format "view-~a-point" (views:id v))
+                (views-test/page:field (views-test/page:prop (views-test/page:view-element desktop v) "place") "to"))
   (test-user:press! (client desktop) "C-l")
   (check-equal? '(new top 70) (placement desktop v))
   (test-user:press! (client desktop) "C-l")
   (check-equal? '(new bottom 70) (placement desktop v)))
 
-(test "with a number C-l puts point on that row, counted from 0 at the top or from -1 at the bottom, and with C-u alone at the centre"
+(test "with a number C-l puts point on that row, counted from 0 at the top or from -1 at the bottom past the scroll margin, and with C-u alone at the centre"
   (define (placed)
     (append (placement desktop v)
-            (list (test-user:element-attribute (views-test/page:view-element desktop v) "data-place-rows"))))
+            (list (views-test/page:field (views-test/page:prop (views-test/page:view-element desktop v) "place") "off"))))
   (go-to-line! desktop 70)
-  (test-user:press! (client desktop) "C-u 2 C-l")
-  (check-equal? '(new top 70 "2") (placed))
-  (test-user:press! (client desktop) "C-u - 2 C-l")
-  (check-equal? '(new bottom 70 "1") (placed))
+  (test-user:press! (client desktop) "C-u 5 C-l")
+  (check-equal? '(new top 70 3) (placed))
+  (test-user:press! (client desktop) "C-u 1 C-l")
+  (check-equal? '(new top 70 0) (placed))
+  (test-user:press! (client desktop) "C-u - 5 C-l")
+  (check-equal? '(new bottom 70 2) (placed))
   (test-user:press! (client desktop) "M-- C-l")
-  (check-equal? '(new bottom 70 "0") (placed))
+  (check-equal? '(new bottom 70 0) (placed))
   (test-user:press! (client desktop) "C-u C-l")
-  (check-equal? '(new center 70 #f) (placed))
+  (check-equal? '(new center 70 0) (placed))
   (check-raises (test-runner:raised-with 'views:recenter-top-bottom "not a prefix argument") (views:recenter-top-bottom 'top)))
 
 (test "work no client did places every client"
@@ -196,25 +201,12 @@
   (report! phone v 1 0 #f)
   (views-test/page:view-element phone v)
   (buffers:insert! b (line-start v 200) "x")
-  (let* ([then (- (buffers:version b) 1)]
-         [counts (lambda (e) (list (test-user:element-attribute e "data-unchanged") (test-user:element-attribute e "data-unchanged-since")))]
-         [first (counts (views-test/page:view-element phone v))])
-    (check-equal? (number->string then) (cadr first))
-    (check-equal? first (counts (views-test/page:view-element phone v))))
+  (let* ([edits (lambda () (views-test/page:prop (views-test/page:view-element phone v) "edits"))]
+         [then (views-test/page:field (edits) "since")]
+         [first (edits)])
+    (check-equal? (- (views-test/page:field first "version") 1) then)
+    (check-equal? first (edits)))
   (buffers:replace! b (line-start v 200) (+ (line-start v 200) 1) ""))
-
-(test "a view tells its page the most it may ask, which Tuna refuses, and how far past its ask Tuna keeps a run"
-  (let* ([e (views-test/page:view-element phone v)]
-         [most (string->number (test-user:element-attribute e "data-most-wanted"))]
-         [refused (lambda (n)
-                    (let* ([reported '()] [keep (lambda (next c) (set! reported (cons c reported)))])
-                      (advice-add! report keep)
-                      (report! phone v 1 0 #f (cons "wanted" `(("above" . ,n) ("below" . 1) ("side" . 1))))
-                      (advice-remove! report keep)
-                      (pair? reported)))])
-    (check-equal? '(#f #t) (list (refused (- most 1)) (refused most)))
-    (check (fixnum? (string->number (test-user:element-attribute e "data-kept-past-ask"))))
-    (report! phone v 1 0 #f)))
 
 (test "a narrowed view's unchanged counts end where it ends, as its block count does"
   (let* ([n (make-buffer "narrowed" (views-test/text:lines 100))] [w (views:make n)])
@@ -222,7 +214,7 @@
     (views-test/page:view-element phone w)
     (buffers:insert! n (line-start w 15) "x")
     (let ([e (views-test/page:view-element phone w)])
-      (check-equal? '("20" "14 5") (list (test-user:element-attribute e "data-blocks") (test-user:element-attribute e "data-unchanged"))))
+      (check-equal? '(10 #(4 5)) (list (views-test/page:total-rows e) (views-test/page:field (views-test/page:prop e "edits") "kept"))))
     (views:drop! w)
     (buffers:kill! n)))
 
@@ -239,7 +231,7 @@
 
 (test "with a huge drawn-screens a client draws every item"
   (views:set-option! v views:drawn-screens 1e300)
-  (report! phone v 1 0 #f (cons "wanted" '(("above" . 99999999) ("below" . 99999999) ("side" . 99999999))))
+  (report! phone v 1 0 #f (cons "ask" '(("rows" . #(0 99999999)))))
   (check-equal? '(1 303 303 () ()) (drawn phone v))
   (views:remove-option! v views:drawn-screens))
 
@@ -251,63 +243,50 @@
                      (post!)
                      (advice-remove! report keep)
                      (map (lambda (c) (list (condition-who c) (condition-message c))) reported)))])
-    (check-equal? '((views "not a scroll report"))
-      (refused (lambda () (web:post-input! (client phone) '(("type" . "scroll") ("view" . 1))) (test-user:settle))))
+    (check-equal? '((views "not a view's facts"))
+      (refused (lambda () (web:post-input! (client phone) '(("type" . "view") ("id" . 1))) (test-user:settle))))
     (for-each
       (lambda (override)
-        (check-equal? '((views "not a scroll report")) (refused (lambda () (report! phone v 150 0 #t override)))))
-      (list '("top" . (("line" . 0))) '("fraction" . 2) '("spacer" . 1) '("sides" . #(1)) '("top" . (("chars" . -1)))))
+        (check-equal? '((views "not a view's facts")) (refused (lambda () (report! phone v 150 0 #t override)))))
+      (list '("top" . #(-2 0)) '("top" . #(5 2)) '("x" . -1) '("left" . #(1)) '("cells" . #(80))
+            '("ask" . (("rows" . #(5 2)))) '("placed" . 1.5)))
     (check-equal? before (views:edges-start (views:edges v (client phone))))))
 
-(test "an alignment is one of views:align's"
-  (check-raises (test-runner:raised-with 'views:place! "not an alignment") (views:place! v 1 'middle)))
+(test "an edge is one of views:edge's"
+  (check-raises (test-runner:raised-with 'views:place! "not an edge") (views:place! v 1 'middle)))
 
 (define (side line left right beyond)
   (list (cons "line" line) (cons "left" (or left 'null)) (cons "right" (or right 'null)) (cons "beyond" (or beyond 'null))))
 
-(test "where lines do not wrap, the column at the left edge is counted on the line the page names, long lines are drawn around their edges, and set-hscroll! places every client"
-  (let* ([wide (make-buffer "wide" (string-append (make-string 3000 #\a) "\n" (make-string 3000 #\x4E00) "\nshort\n"))]
-         [s (views:make wide)]
-         [segments (lambda (line)
-                     (let ([l (find (lambda (l) (equal? (number->string line) (test-user:element-attribute l "data-line")))
-                                    (test-user:elements (views-test/page:view-element desktop s) "line"))])
-                       (map (lambda (g) (number g "data-segment")) (test-user:elements-with l "data-segment"))))])
-    (report! desktop s 1 0 #t (cons "left" '(("at" . 1) ("count" . 2000)))
-             (cons "sides" (vector (side '(("at" . 1)) '(("at" . 1) ("count" . 2000)) '(("at" . 1) ("count" . 2080)) #f)
-                                   (side '(("at" . 3002)) '(("at" . 3002) ("count" . 1000)) '(("at" . 3002) ("count" . 1040)) #f))))
-    (check-equal? '(2000 1) (call-with-values (lambda () (views:hscroll s (client desktop))) list))
-    (check-equal? '((0 3 4) (1 2)) (list (segments 1) (segments 2)))
-    (let ([placed-column (lambda (page)
-                           (let ([e (views-test/page:view-element page s)])
-                             (list (number e "data-place-column") (number e "data-place-column-item"))))])
-      (views:set-hscroll! s 0)
-      (check-equal? '((0 1) (0 1)) (list (placed-column desktop) (placed-column phone)))
-      (views:set-hscroll! s 10 3500)
-      (check-equal? '((10 3002) (10 3002)) (list (placed-column desktop) (placed-column phone))))
-    (check-raises (test-runner:raised-with 'views:set-hscroll! "not a position in the view's buffer") (views:set-hscroll! s 10 40000))))
+(define (place-of page view) (views-test/page:prop (views-test/page:view-element page view) "place"))
 
-(test "C-x < asks the commanding client's page to scroll sideways by its width less two columns, or by a prefix, and takes its report"
+(test "where lines do not wrap, the offset across is the page's in cells, a long line is drawn around the piece at the left edge, and a page's rest gives every page the place across"
+  (let* ([wide (make-buffer "wide" (string-append (make-string 6000 #\a) "\n" (make-string 6000 #\x4E00) "\nshort\n"))]
+         [s (views:make wide)]
+         [pieces (lambda (line)
+                   (let ([l (find (lambda (l) (equal? (number->string line) (test-user:element-attribute l "data-line")))
+                                  (test-user:elements (views-test/page:view-element desktop s) "line"))])
+                     (map (lambda (g) (number g "data-tuna-piece")) (test-user:elements-with l "data-tuna-piece"))))])
+    (report! desktop s 1 0 #t (cons "x" 2000) (cons "left" '#(#(0 6 0.5) #(1 3 0.25))))
+    (check-equal? 2000 (views:edges-across (views:edges s (client desktop))))
+    (check-equal? '((2 3 4 5 6 7 8 9 10) (0 1 2 3 4 5 6 7)) (list (pieces 1) (pieces 2)))
+    (check-equal? '(2000.0 #(#(0 6 0.5) #(1 3 0.25)))
+                  (let ([place (place-of phone s)]) (list (views-test/page:field place "x") (views-test/page:field place "left"))))))
+
+(test "C-x < steps the commanding client's view sideways by its width less two columns, or by a prefix, and its report places every page"
   (let* ([wide (make-buffer "wide" (string-append (make-string 3000 #\a) "\n" (make-string 3000 #\x4E00) "\nshort\n"))]
          [asked #f])
     (views:set-buffer! v wide)
     (views-test/page:set-answer! desktop
       (lambda (name value)
-        (set! asked (map (lambda (key) (cdr (assoc key value))) '("sideways" "forward" "context" "by")))
-        `(("report" . (("type" . "scroll") ("view" . ,(views:id v))
-                       ("placement" . ,(number (views-test/page:shown-element desktop v) "data-placement"))
-                       ("version" . 0) ("top" . (("line" . 1))) ("spacer" . #f) ("fraction" . 0)
-                       ("left" . (("at" . 1) ("count" . 2078))) ("length" . null) ("sides" . #()) ("shownStart" . null) ("shownEnd" . null) ("start" . (("line" . 1)))
-                       ("end" . (("line" . 3))) ("atStart" . #t) ("atEnd" . #t) ("columns" . 80) ("rows" . 20)
-                       ("pointVisible" . #t)
-                       ("wanted" . (("above" . 41) ("below" . 41) ("side" . 160)))
-                       ("hand" . #t) ("settled" . #t) ("edge" . "top") ("report" . 501))))))
+        (set! asked (step-of value))
+        ((views-test/page:report-answer desktop v 1 (cons "x" 2078)) name value)))
     (test-user:press! (client desktop) "C-x <")
-    (check-equal? '(#t #t 2 null) asked)
-    (check-equal? '(2078 1) (call-with-values (lambda () (views:hscroll v (client desktop))) list))
-    (let ([e (views-test/page:view-element phone v)])
-      (check-equal? '(2078 1) (list (number e "data-place-column") (number e "data-place-column-item"))))
+    (check-equal? '("by" #(1 0) 2) asked)
+    (check-equal? 2078 (views:edges-across (views:edges v (client desktop))))
+    (check-equal? 2078.0 (views-test/page:field (place-of phone v) "x"))
     (test-user:press! (client desktop) "M-- 5 C-x <")
-    (check-equal? '(#t #f 2 5) asked)
+    (check-equal? '("cells" #(-5 0)) asked)
     (views:set-buffer! v b)))
 
 (test "where lines wrap, each piece of a long line is a block, so a run that starts at a later piece draws from it, with nothing standing for the pieces before it on its row"
@@ -315,9 +294,10 @@
     (views:set-buffer! v one-line)
     (views:set-option! v views:wrap-lines #t)
     (go-to! desktop 60000)
-    (let ([e (views-test/page:view-element desktop v)])
-      (check-equal? '() (test-user:elements e "view-gap"))
-      (check (< 0 (number (car (test-user:elements-with e "data-segment")) "data-segment") 117)))
+    (let* ([e (views-test/page:view-element desktop v)]
+           [first (number (car (test-user:elements-with e "data-tuna-piece")) "data-tuna-piece")])
+      (check (< 0 first 117))
+      (check-equal? (list first) (views-test/page:spacer-lines e "above")))
     (views:remove-option! v views:wrap-lines)
     (views:set-buffer! v b)))
 
@@ -334,12 +314,12 @@
          [w (views:make long)])
     (views:set-option! w views:drawn-screens 0.5)
     (report! phone w 1 0 #f)
-    (check-equal? '(1 14 14 () (87)) (drawn phone w))
+    (check-equal? '(1 16 16 () (85)) (drawn phone w))
     (report! phone w 40 0 #f)
     (report! phone w 40 0 #f)
-    (check-equal? '(36 82 47 (35) (48)) (drawn phone w))
+    (check-equal? '(35 84 50 (34) (46)) (drawn phone w))
     (report! phone w 82 0 #f)
-    (check-equal? '(49 95 47 (48) (35)) (drawn phone w))))
+    (check-equal? '(48 97 50 (47) (33)) (drawn phone w))))
 
 (test "following? holds while the view follows point, and not after a hand scroll at rest or an alignment"
   (views:set-buffer! v b)
@@ -352,12 +332,13 @@
   (views:place! v (line-start v 45) (views:edge start))
   (check (not (views:following? v))))
 
-(test "rows-shown gives the starts of the first and last rows wholly in view past the scroll margin, as the page last reported them"
+(test "edges gives the starts of the rows at the edges and of the first and last rows wholly in view, as the page last reported them"
   (report! desktop v 40 0 #t)
-  (check-equal? '(42 57) (call-with-values (lambda () (views:rows-shown v (client desktop)))
-                           (lambda (first last) (list (line-of v first) (line-of v last)))))
+  (check-equal? '(40 60 40 59)
+    (let ([e (views:edges v (client desktop))])
+      (map (lambda (p) (line-of v p)) (list (views:edges-start e) (views:edges-end e) (views:edges-first e) (views:edges-last e)))))
   (let ([fresh (views-test/page:open 400)])
-    (check-equal? '(#f #f) (call-with-values (lambda () (views:rows-shown v (client fresh))) list))))
+    (check-equal? '(#f #f) (let ([e (views:edges v (client fresh))]) (list (views:edges-first e) (views:edges-last e))))))
 
 (test "shown-ranges gives the start of the first row and the end of the last row at least partly in view, from the report under the newest placement, else from the page"
   (report! desktop v 40 0 #t (cons "shownStart" '(("line" . 40))) (cons "shownEnd" '(("line" . 61))))
@@ -431,45 +412,47 @@
     (check-equal? '() (views:shown-ranges hidden (client desktop)))
     (views:set-buffer! v b)))
 
-(test "hscroll gives the column at the left edge as the client's own page last reported it"
+(test "the offset across is each client's own page's, as it last reported it"
   (let* ([wide (make-buffer "wider" (string-append (make-string 3000 #\a) "\n"))] [s (views:make wide)])
-    (report! desktop s 1 0 #t (cons "left" '(("at" . 1) ("count" . 2000))))
-    (report! phone s 1 0 #f (cons "left" '(("at" . 1) ("count" . 30))))
-    (check-equal? '((2000 1) (30 1))
-                  (map (lambda (page) (call-with-values (lambda () (views:hscroll s (client page))) list)) (list desktop phone)))))
+    (report! desktop s 1 0 #t (cons "x" 2000))
+    (report! phone s 1 0 #f (cons "x" 30))
+    (check-equal? '(2000 30) (map (lambda (page) (views:edges-across (views:edges s (client page)))) (list desktop phone)))))
 
-(test "with tail on, a view a page left at its end follows the end, and every other page keeps it at the bottom edge"
-  (let ([log (make-buffer "log" (views-test/text:lines 30))])
+(test "with tail on, a page a hand left at the end of the view is kept at its end by a number of its own, and no other page is"
+  (let ([log (make-buffer "log" (views-test/text:lines 30))]
+        [kept-to (lambda (page) (let ([keep (views-test/page:prop (views-test/page:view-element page v) "keep")])
+                                  (and keep (views-test/page:field keep "to"))))])
     (views:set-buffer! v log)
     (buffers:with-buffer log (options:set-local! views:tail #t))
-    (check (test-user:element-attribute (views-test/page:view-element phone v) "data-tail"))
-    (report! phone v 22 0 #t (cons "atEnd" #t))
-    (check (views:following? v))
-    (let ([e (views-test/page:view-element desktop v)])
-      (check-equal? '("follow" "bottom")
-        (list (test-user:element-attribute e "data-place-kind") (test-user:element-attribute e "data-place-edge"))))
+    (check-equal? '(#f #f) (list (kept-to phone) (kept-to desktop)))
+    (report! phone v 22 0 #t)
+    (check-equal? '("end" #f) (list (kept-to phone) (kept-to desktop)))
     (views:set-buffer! v b)))
 
 (define (reports-during thunk)
   (map (lambda (c) (list (condition-who c) (condition-message c))) (test-runner:reports-during thunk)))
 
-(test "M-v asks the page to scroll back, and C-v and M-v raise at the end and the start the page reports"
+(define (limit-answer name value)
+  ((views-test/page:report-answer desktop v (line-of v (views:edges-start (views:edges v (client desktop)))) (cons "moved" '#(0 0)))
+   name value))
+
+(test "M-v steps the view back, and C-v and M-v raise where the step moves nothing"
   (let ([asked '()])
     (views-test/page:set-answer! desktop
       (lambda (name value)
-        (set! asked (cons (cdr (assoc "forward" value)) asked))
-        '(("limit" . #t))))
+        (set! asked (cons (step-of value) asked))
+        (limit-answer name value)))
     (check-equal? '((views:scroll-down "beginning of buffer"))
                   (reports-during (lambda () (test-user:press! (client desktop) "M-v"))))
     (check-equal? '((views:scroll-up "end of buffer"))
                   (reports-during (lambda () (test-user:press! (client desktop) "C-v"))))
-    (check-equal? '(#f #t) (reverse asked))))
+    (check-equal? '(("by" #(0 -1) 2) ("by" #(0 1) 2)) (reverse asked))))
 
-(test "C-x > asks the page to scroll the lines right, sideways and back"
+(test "C-x > steps the view's lines right, sideways and back"
   (let ([asked #f])
     (views-test/page:set-answer! desktop
       (lambda (name value)
-        (set! asked (map (lambda (key) (cdr (assoc key value))) '("sideways" "forward")))
-        '(("limit" . #t))))
+        (set! asked (step-of value))
+        (limit-answer name value)))
     (reports-during (lambda () (test-user:press! (client desktop) "C-x >")))
-    (check-equal? '(#t #f) asked)))
+    (check-equal? '("by" #(-1 0) 2) asked)))

@@ -197,7 +197,7 @@
 ;; line went, with no hand on it.
 (define (follow-to! page v line top)
   (views:set-point! v (line-start v line))
-  (views-test/page:report! page v top 0 #f (cons "hand" #f)))
+  (views-test/page:report! page v top 0 #f))
 
 (test "a view following point keeps the top line its leading page reports, which a page opened later starts from"
   (let* ([d (make-buffer "d" (views-test/text:lines 300))] [u (views:make d)])

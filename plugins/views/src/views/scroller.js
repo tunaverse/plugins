@@ -945,7 +945,11 @@ rocket('tuna-scroller', {
       }
       const asking = short && !asked
       const { ch, lh } = cell()
-      const cells = [Math.floor(view.clientWidth / ch), Math.floor(view.clientHeight / lh)]
+      // The view's padding holds no text: its cells are its content box's.
+      const c = getComputedStyle(view)
+      const room = (size, a, b) => size - (parseFloat(a) || 0) - (parseFloat(b) || 0)
+      const cells = [Math.floor(room(view.clientWidth, c.paddingLeft, c.paddingRight) / ch),
+        Math.floor(room(view.clientHeight, c.paddingTop, c.paddingBottom) / lh)]
       const sized = String(cells) !== cellsTold
       if (!asking && !rest && !owed && !sized) return
       const left = []
