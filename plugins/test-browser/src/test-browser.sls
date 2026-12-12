@@ -34,26 +34,41 @@
       (begin (test-user:settle) (web:url))
       (errorf 'test-browser:open "web listens on no port")))
 
+;; The page options are chez-cdp's, which have no place for a script, so
+;; a script every document of the page runs before its own comes apart.
+;; With one the page opens blank, takes the script and then loads Tuna.
 (define open
   (case-lambda
     [() (open (page-options))]
-    [(options)
-     (unless (page-options? options)
-       (assertion-violation 'test-browser:open "not page options" options))
-     (let* ([browser (%browser!)]
-            [url (%url)]
-            [before (web:clients)]
-            [page (call (lambda ()
-                          (let ([page (open-page browser url options)])
-                            (cdp-call (page-session page) "Network.enable")
-                            page)))]
-            [added (%connected-since before (browser-timeout browser))])
-       (unless (fx= (length added) 1)
-         (call (lambda () (page-close! page)))
-         (errorf 'test-browser:open "~a clients came with the page, not one" (length added)))
-       (hashtable-set! %clients page (car added))
-       (wait-for-applied page)
-       page)]))
+    [(options) (%open options #f)]
+    [(options script)
+     (unless (string? script)
+       (assertion-violation 'test-browser:open "not a string" script))
+     (%open options script)]))
+
+(define (%open options script)
+  (unless (page-options? options)
+    (assertion-violation 'test-browser:open "not page options" options))
+  (let* ([browser (%browser!)]
+         [url (%url)]
+         [before (web:clients)]
+         [page (call (lambda ()
+                       (if script
+                           (let ([page (open-page browser "about:blank" options)])
+                             (cdp-call (page-session page) "Page.addScriptToEvaluateOnNewDocument" (list (cons "source" script)))
+                             (cdp-call (page-session page) "Network.enable")
+                             (page-navigate! page url)
+                             page)
+                           (let ([page (open-page browser url options)])
+                             (cdp-call (page-session page) "Network.enable")
+                             page))))]
+         [added (%connected-since before (browser-timeout browser))])
+    (unless (fx= (length added) 1)
+      (call (lambda () (page-close! page)))
+      (errorf 'test-browser:open "~a clients came with the page, not one" (length added)))
+    (hashtable-set! %clients page (car added))
+    (wait-for-applied page)
+    page))
 
 (define %connect-waiters '())
 

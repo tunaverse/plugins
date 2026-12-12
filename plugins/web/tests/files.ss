@@ -19,7 +19,6 @@
 (write-file! "lib/themes/dark.css" "main { color: white; }\n")
 (write-file! "extra.css" "p { margin: 0; }\n")
 (write-file! "clipboard.js" "export const loaded = true;\n")
-(write-file! "placer.js" "window.placed = true;\n")
 
 (define (file path)
   (let ([r (web-test/http:get path)])
@@ -127,15 +126,3 @@
       (web:send-screen! client (haml (:p "changed")) "Tuna")
       (check-equal? '() (web:clients)))
     (check-equal? '((script "location.reload()") closed) (web-test/http:take q 2))))
-
-(test "an early script is a classic script that every page runs at the end of its head, and a change reloads pages too"
-  (let ([q (web-test/http:page)])
-    (web-test/http:connect! q)
-    (tables:set! web:early-scripts 'placer "placer.js")
-    (check-equal? '((script "location.reload()") closed) (web-test/http:take q 2)))
-  (let* ([head (car (web-test/http:elements-named (web-test/http:page-markup (web-test/http:page)) 'head))]
-         [last (car (last-pair head))]
-         [src (web-test/http:element-attribute last "src")])
-    (check-equal? '(script #f) (list (car last) (web-test/http:element-attribute last "type")))
-    (check-equal? '(200 "text/javascript; charset=utf-8" "window.placed = true;\n")
-                  (file (substring src 0 (- (string-length src) 4))))))

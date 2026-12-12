@@ -29,12 +29,10 @@
     (check-equal? 'timeout (web-test/http:next p 0.2)))
   (advice-remove! batch-ended drawing))
 
-(test "a page ends its screen with the event tuna-first-screen, which an early script acts on before the first paint"
+(test "a page's body ends with its screen"
   (let* ([sxml (web-test/http:page-markup (web-test/http:page))]
-         [body (car (named sxml 'body))]
-         [after-screen (cdr (memq (screen-of sxml) body))])
-    (check-equal? '(script) (map car after-screen))
-    (check-equal? "document.dispatchEvent(new Event(\"tuna-first-screen\"))" (web-test/http:element-text (car after-screen)))))
+         [body (car (named sxml 'body))])
+    (check-equal? '() (cdr (memq (screen-of sxml) body)))))
 
 (define (body-attribute page name)
   (web-test/http:element-attribute (car (named (web-test/http:page-markup page) 'body)) name))
