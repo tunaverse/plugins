@@ -96,10 +96,10 @@
    switch-buffer! previous-buffer-in! next-buffer-in! replace-buffer-in! previous-buffers-of last-point-of set-last-point-of! previewing-in?
    preview-in! end-preview-in!
    view-record? view-record-dropped? view-record-id view-record-cursors view-record-cursors-set! view-record-moved?
-   view-record-folds-set! view-record-narrowing-set! view-record-shown-count top-position body-size-in
+   view-record-narrowing-set! view-record-shown-count top-position body-size-in
    cursor-record? cursor-record-view cursor-record-goal cursor-record-goal-set!
    spot-position point-of mark-of set-cursor-spots! move-point! add-cursor-at! primary-moved! mark-dirty!
-   bounds-of live-folds folds-holding open-folds! folds-changed! tell-opened! add-fold! narrow-view! widen-view! stop-after stop-before
+   bounds-of live-folds folds-holding open-folds! change-folds! tell-opened! add-fold! narrow-view! widen-view! stop-after stop-before
    set-view-option! remove-view-option! own-option? replace-own-option! state-entry view-record-states view-record-states-set!
    scroll-to-place! draw-view current-context context-view context-client in-line? make-context children-html drawing?
    claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill after-batch view-facts mouse-item posn-keymaps forget-client!
@@ -160,12 +160,13 @@
   (define (position-place spot share x left) (make-place 'position spot share x left #f))
 
   ;; What a page asked to have drawn: the rows from FROM up to TO, as
-  ;; anchors at their starts, or to the view's end where TO is #f; the
-  ;; pieces of each line cut across that it named, by an anchor at the
-  ;; line's start; and OTHER, the pieces of the lines it did not name.
+  ;; anchors at their starts, or to the view's end where TO is #f, ROWS
+  ;; of them when it asked; the pieces of each line cut across that it
+  ;; named, by an anchor at the line's start; and OTHER, the pieces of
+  ;; the lines it did not name.
   (define-record-type ask
     (sealed #t)
-    (fields from to pieces other))
+    (fields from to rows pieces other))
 
   ;; RANGE-BUFFER is the buffer whose drawn ranges the hook was last told
   ;; hold this client's range. A range can go with no draw to notice it,
@@ -677,7 +678,7 @@
             (when b (hashtable-update! by-buffer b (lambda (vs) (cons v vs)) '()))
             (view-record-buffer-set! v b)
             (view-record-shown-count-set! v (fx+ (view-record-shown-count v) 1))
-            (renumbered! v)))
+            (rows-replaced! v)))
         (for-each-client-view (lambda (c cs) (forget-range! v cs) (client-view-screen-version-set! cs #f)) v)
         (forget-items! v)
         (for-each forget-anchor! (hashtable-ref anchors-by-view v '())))))
@@ -1014,7 +1015,7 @@
   ;; its buffer's version do, since folds move only when either changes.
   (define-record-type fold-index
     (sealed #t)
-    (fields folds buffer version ranges spans))
+    (fields folds buffer version ranges spans (mutable rows)))
 
   (define fold-indexes (make-weak-eq-hashtable))
 
@@ -1034,7 +1035,7 @@
           i
           (let* ([ranges (list-sort (lambda (x y) (fx< (car x) (car y)))
                                     (map (lambda (f) (cons (spot-position (car f)) (spot-position (cdr f)))) (live-folds v)))]
-                 [i (make-fold-index (view-record-folds v) b version (list->vector ranges) (merged-spans ranges))])
+                 [i (make-fold-index (view-record-folds v) b version (list->vector ranges) (merged-spans ranges) #f)])
             (eq-hashtable-set! fold-indexes v i)
             i))))
 
@@ -1068,19 +1069,24 @@
   (define (open-folds! v hides?)
     (let ([opened (filter hides? (live-folds v))])
       (unless (null? opened)
-        (view-record-folds-set! v (filter (lambda (f) (not (memq f opened))) (view-record-folds v)))
-        (folds-changed! v opened)
+        (change-folds! v opened (filter (lambda (f) (not (memq f opened))) (view-record-folds v)))
         (mark-dirty!))
       (list-sort (lambda (x y) (fx> (spot-position (car x)) (spot-position (car y)))) opened)))
 
-  ;; Folds made or opened renumber the rows from the first's start to the
-  ;; last's end.
-  (define (folds-changed! v folds)
-    (let ([b (view-record-buffer v)])
-      (when (and b (pair? folds))
-        (let ([a (apply fxmin (map (lambda (f) (spot-position (car f))) folds))]
-              [z (apply fxmax (map (lambda (f) (spot-position (cdr f))) folds))])
-          (with-view-bound v b (lambda () (step-change! v (buffers:document b) a z)))))))
+  ;; CHANGED, the folds made or opened, renumber the rows they touch: for
+  ;; a fold opened, those it touched while it was there.
+  (define (change-folds! v changed folds)
+    (let ([b (view-record-buffer v)]
+          [a (apply fxmin (map (lambda (f) (spot-position (car f))) changed))]
+          [z (apply fxmax (map (lambda (f) (spot-position (cdr f))) changed))])
+      (if (and b (view-record-rows v))
+          (with-view-bound v b
+            (lambda ()
+              (let ([doc (buffers:document b)])
+                (let-values ([(a z) (touched-rows v doc a z)])
+                  (view-record-folds-set! v folds)
+                  (step-change! v doc a z a)))))
+          (view-record-folds-set! v folds))))
 
   (define (tell-opened! v b opened)
     (for-each
@@ -1228,236 +1234,298 @@
     (let loop ([xs xs] [n n] [acc '()])
       (if (or (null? xs) (fx= n 0)) (reverse acc) (loop (cdr xs) (fx- n 1) (cons (car xs) acc)))))
 
+  ;; The stretch of the buffer whose rows the edit made anew, as the
+  ;; index kept through it says; all of it where no index was kept.
   (define (note-row-edit! b edit)
-    (let ([idx (hashtable-ref row-indexes b #f)] [version (buffers:edit-version edit)])
+    (let ([idx (hashtable-ref row-indexes b #f)] [version (buffers:edit-version edit)] [doc (buffers:document b)])
       (cond
-        [(not idx)]
-        [(fx= (row-index-version idx) (fx- version 1))
-         (let-values ([(next before after)
-                       (row-index-update idx (buffers:document b) version (buffers:edit-start edit)
+        [(and idx (fx= (row-index-version idx) (fx- version 1)))
+         (let-values ([(next a z)
+                       (row-index-update idx doc version (buffers:edit-start edit)
                                          (buffers:piece-length (buffers:edit-removed edit))
                                          (buffers:piece-length (buffers:edit-inserted edit))
                                          (buffers:piece-document (buffers:edit-removed edit))
                                          (buffers:piece-document (buffers:edit-inserted edit)) whole-node?)])
-           (hashtable-set! row-indexes b next))]
-        [else (hashtable-delete! row-indexes b)])))
+           (hashtable-set! row-indexes b next)
+           (values a z))]
+        [else
+         (hashtable-delete! row-indexes b)
+         (values 0 (document:length doc))])))
 
-  (define (index-row-start idx doc n)
-    (let-values ([(p piece) (row-index-row-start idx doc n #f)]) p))
-
-  ;; A frame's opening or closing holds no block, so P there names the
-  ;; block after it, or the last one before it; the one before may start
-  ;; before LO, where the view holds none of it.
-  (define (block-near v doc lo hi p)
-    (if (fx>= lo hi)
-        (values lo hi #f)
-        (let ([idx (index-of v doc)])
-          (let find ([p (fxmax lo (fxmin p (fx- hi 1)))] [ahead? #t])
-            (let-values ([(kind s e) (row-index-block-at idx doc p)])
-              (case kind
-                [(none)
-                 (let ([n (row-index-starts-before idx doc p #f)])
-                   (if (and ahead? (fx< n (row-index-rows idx #f)) (fx< (index-row-start idx doc n) hi))
-                       (find (index-row-start idx doc n) #f)
-                       (let ([q (and (fx> n 0) (fxmax lo (index-row-start idx doc (fx- n 1))))])
-                         (if (and q (fx< q p))
-                             (find q #f)
-                             (values lo lo #f)))))]
-                [(line) (values (fxmax lo s) (fxmin hi e) (document:enclosing doc s))]
-                [(last-line) (values (fxmin s hi) (fxmin s hi) (document:token doc 0))]
-                [else (values (fxmax lo s) (fxmin hi e) #f)]))))))
-
-  ;; The index's rows before Q, a long line counted as its pieces where
-  ;; the view wraps.
-  (define (index-rows-before v doc q) (row-index-starts-before (index-of v doc) doc q (wrap-lines)))
-
-  ;; A view narrowed to start inside a row draws that row's part as its
-  ;; first row; one that starts on a frame's opening or closing cuts none.
-  (define (rows-before-bounds v doc)
-    (let-values ([(lo hi) (item-bounds v doc)])
-      (let-values ([(kind s e) (row-index-block-at (index-of v doc) doc lo)])
-        (index-rows-before v doc (if (eq? kind 'none) lo (fxmin s lo))))))
-
-  ;; The index's rows starting in [A, Z) that the view's folds hide. A
-  ;; fold that starts before the view's bounds has its mark outside them,
-  ;; and the view draws the rows of its lines inside them.
-  (define (hidden-rows v doc a z)
-    (let-values ([(lo hi) (item-bounds v doc)])
-      (let ([spans (fold-index-spans (fold-index-of v))])
-        (let loop ([i (count-below spans (fx+ a 1) cdr)] [n 0])
-          (if (or (fx= i (vector-length spans)) (fx>= (car (vector-ref spans i)) z))
-              n
-              (let* ([f (vector-ref spans i)] [from (fxmax a (fx+ (car f) 1))] [to (fxmin z (cdr f))])
-                (loop (fx+ i 1)
-                      (if (and (fx>= (car f) lo) (fx< from to))
-                          (fx+ n (fx- (index-rows-before v doc to) (index-rows-before v doc from)))
-                          n))))))))
-
-  ;; A view numbers its rows from 0 at the first it shows, without holes:
-  ;; a page holds a row by its number and knows a stand-in only by how
-  ;; many rows it stands for. S is a row's start as line-at gives it.
-  (define (line-row v doc s)
-    (let-values ([(lo hi) (item-bounds v doc)])
-      (if (fx<= s lo)
-          0
-          (fx- (fx- (index-rows-before v doc s) (rows-before-bounds v doc)) (hidden-rows v doc lo s)))))
-
-  ;; Rows are drawn in order, so each one drawn is numbered one past the
-  ;; one drawn before it. Only the first row drawn, a row after a fold,
-  ;; which hides the rows starting inside it, and a row after a cut line,
-  ;; whose pieces are rows where lines wrap, are looked up.
-  (define (drawn-row ctx p)
-    (let ([last (context-numbered-at ctx)] [spans (context-folds ctx)])
-      (let ([n (cond
-                 [(not last) (row-of (context-view ctx) (context-doc ctx) p)]
-                 [(fx= p last) (context-numbered ctx)]
-                 [(fx> (count-below spans p car) (count-below spans last car))
-                  (row-of (context-view ctx) (context-doc ctx) p)]
-                 [else (fx+ (context-numbered ctx) 1)])])
-        (context-numbered-at-set! ctx p)
-        (context-numbered-set! ctx n)
-        n)))
-
-  (define (line-pieces-count v doc n s e)
-    (fx+ (segment-index v doc n s e (fx- e 1)) 1))
-
-  ;; Where a view wraps, each piece of a long line is a row.
-  (define (row-of v doc p)
-    (let-values ([(s e n) (line-at v doc p)])
-      (let ([row (line-row v doc s)])
-        (if (and (wrap-lines) (long-line? n s e))
-            (fx+ row (segment-index v doc n s e (fxmax s (fxmin p (fx- e 1)))))
-            row))))
-
-  ;; The row after the last of the line holding P.
-  (define (row-after-line v doc p)
-    (let-values ([(s e n) (line-at v doc p)])
-      (fx+ (line-row v doc s) (if (and (wrap-lines) (long-line? n s e)) (line-pieces-count v doc n s e) 1))))
-
-  ;; The root's empty last line sits on the root's closing, so it counts
-  ;; only when the view reaches the text's end; an empty narrowing
-  ;; anywhere else shows nothing.
-  (define (view-total v doc)
-    (let-values ([(lo hi) (item-bounds v doc)])
-      (let ([end? (fx= hi (fx- (document:length doc) 1))])
-        (if (and (fx>= lo hi) (not end?))
-            0
-            (let ([end (if end? (row-index-rows (index-of v doc) (wrap-lines)) (index-rows-before v doc hi))])
-              (fxmax 0 (fx- (fx- end (rows-before-bounds v doc)) (hidden-rows v doc lo hi))))))))
-
-  ;; Where row N starts: a piece's own start where it is a piece of a
-  ;; long line, and the view's end past its last row. The rows a fold
-  ;; hides are passed over, each fold's at once.
-  (define (row-position v doc n)
-    (let-values ([(lo hi) (item-bounds v doc)])
-      (if (fx>= n (view-total v doc))
-          hi
-          (let ([idx (index-of v doc)] [wrap? (wrap-lines)] [spans (fold-index-spans (fold-index-of v))])
-            (let loop ([k (fx+ (fxmax n 0) (rows-before-bounds v doc))] [i (count-below spans (fx+ lo 1) cdr)])
-              (let-values ([(p piece) (row-index-row-start idx doc k wrap?)])
-                (if (and (fx< i (vector-length spans)) (fx< (car (vector-ref spans i)) p))
-                    (let* ([f (vector-ref spans i)] [from (fxmax lo (fx+ (car f) 1))] [to (fxmin hi (cdr f))])
-                      (loop (if (and (fx>= (car f) lo) (fx< from to))
-                                (fx+ k (fx- (index-rows-before v doc to) (index-rows-before v doc from)))
-                                k)
-                            (fx+ i 1)))
-                    (let ([p (fxmax lo p)])
-                      (if (fx= piece 0)
-                          p
-                          (let-values ([(s e line) (line-at v doc p)])
-                            (segment-edge v doc line s e piece)))))))))))
+  (define (row-counting) (if (wrap-lines) (row-count pieces) (row-count lines)))
 
   ;; Index row N's start, as a click inside a stand-in names it.
   (define (block-position b n)
     (let* ([doc (buffers:document b)] [idx (buffer-index b doc)])
-      (if (fx>= n (row-index-rows idx #f))
+      (if (fx>= n (row-index-rows idx (row-count lines)))
           (fx- (document:length doc) 1)
-          (index-row-start idx doc n))))
+          (let-values ([(p piece) (row-index-row-start idx doc n (row-count lines))]) p))))
 
   (define (item-bounds v doc)
     (let-values ([(lo hi) (bounds-of v)])
       (values (fxmax lo 1) (fxmin hi (fx- (document:length doc) 1)))))
 
-  ;; A fold hides the newlines it holds, so the drawing joins the text
-  ;; before it and after it into one line: an item boundary B goes when
-  ;; the token before it, B - 1, is folded. A fold that ends at a node's
-  ;; closing ends the line there, since what follows the node starts a
-  ;; block of its own: a hidden section is one line, not one with every
-  ;; hidden section after it.
-  (define (line-at v doc p)
-    (let-values ([(lo hi) (item-bounds v doc)])
-      (let ([spans (fold-index-spans (fold-index-of v))])
-        (if (fx= (vector-length spans) 0)
-            (block-near v doc lo hi p)
-            (let ()
-              (define (folding b)
-                (let ([i (fx- (count-below spans b car) 1)])
-                  (and (fx>= i 0) (let ([f (vector-ref spans i)]) (and (fx<= b (cdr f)) f)))))
-              (let-values ([(s e n) (block-near v doc lo hi p)])
-                (values
-                  (let back ([s s])
-                    (let ([f (and (fx> s lo) (folding s))])
-                      (if f
-                          (let-values ([(a z m) (block-near v doc lo hi (car f))]) (if (fx< a s) (back a) s))
-                          s)))
-                  (let forward ([e e])
-                    (let ([f (and (fx< e hi) (folding e))])
-                      (if f
-                          (if (ends-at-closing? doc (cdr f))
-                              (fxmin hi (cdr f))
-                              (let-values ([(a z m) (block-near v doc lo hi (cdr f))]) (if (fx> z e) (forward z) e)))
-                          e)))
-                  n)))))))
+  ;; A line longer than a piece is cut where the row index starts it,
+  ;; into the pieces the index counts of it, whatever the view shows of
+  ;; it, so every draw and every count cut it alike. The row the view
+  ;; shows of it ends at END, and holds its pieces from FIRST up to UPTO:
+  ;; all of them, but where the view starts or the row ends inside it.
+  ;; What a fold joins to the line lengthens its last piece and adds none.
+  (define-record-type cut-line
+    (sealed #t)
+    (fields node start end pieces first upto))
 
-  ;; A segment's edges are fixed offsets from its line's start, moved on
-  ;; past a fold, an inline node or a grapheme cluster that holds one, so
-  ;; every draw cuts a line alike and never splits what is drawn whole.
-  (define (segment-edge v doc n s e i)
-    (let loop ([c (fx+ s (fx* i segment-length))])
-      (cond
-        [(fx<= c s) s]
-        [(fx>= c e) e]
-        [(fold-holding v c) => (lambda (f) (loop (cdr f)))]
-        [(let ([x (document:enclosing doc c)])
-           (and x (not (fx= (document:node-start x) (document:node-start n))) (child-within doc n x)))
-         => (lambda (child) (loop (document:node-end child)))]
-        [(document:grapheme-boundary? doc c) c]
-        [else (loop (fx+ c 1))])))
+  ;; The cut line whose row runs from RS to END in a view that starts at
+  ;; LO, if the row is of one.
+  (define (cut-line-at v doc lo rs end)
+    (let-values ([(kind s e) (row-index-block-at (index-of v doc) doc rs)])
+      (and (eq? kind 'line) (fx> (fx- e s) segment-length)
+           (let ([n (document:enclosing doc s)] [pieces (fxquotient (fx+ (fx- e s) (fx- segment-length 1)) segment-length)])
+             (make-cut-line n s end pieces
+               (if (fx<= lo s) 0 (let-values ([(a z i) (piece-at v doc n s end pieces (fxmin lo (fx- end 1)))]) i))
+               (if (fx>= end e) pieces (least 0 pieces (lambda (i) (fx>= (piece-edge v doc n s end pieces i) end)))))))))
 
-  ;; Edges moved on may meet, so the least index whose edge starts the
-  ;; segment names it. A node in the line moves every edge inside it to
-  ;; its end, so the edges are searched by halves, which costs no step per
-  ;; segment's length of the node.
-  (define (segment-bounds v doc n s e p)
-    (define (edge i) (segment-edge v doc n s e i))
-    (define (least lo hi holds?)
-      (if (fx>= lo hi)
-          hi
-          (let ([m (fxquotient (fx+ lo hi) 2)])
-            (if (holds? m) (least lo m holds?) (least (fx+ m 1) hi holds?)))))
-    (let* ([top (fx+ (fxquotient (fx- p s) segment-length) 1)]
+  (define (least lo hi holds?)
+    (if (fx>= lo hi)
+        hi
+        (let ([m (fxquotient (fx+ lo hi) 2)])
+          (if (holds? m) (least lo m holds?) (least (fx+ m 1) hi holds?)))))
+
+  ;; A piece's edge is a fixed offset from its line's start, moved on past
+  ;; a fold, an inline node or a grapheme cluster that holds it, so that
+  ;; what is drawn whole is never split. Edges moved on may meet, and the
+  ;; piece between them is empty.
+  (define (piece-edge v doc n s end pieces i)
+    (if (fx>= i pieces)
+        end
+        (let loop ([c (fx+ s (fx* i segment-length))])
+          (cond
+            [(fx<= c s) s]
+            [(fx>= c end) end]
+            [(fold-holding v c) => (lambda (f) (loop (cdr f)))]
+            [(let ([x (document:enclosing doc c)])
+               (and x (not (fx= (document:node-start x) (document:node-start n))) (child-within doc n x)))
+             => (lambda (child) (loop (document:node-end child)))]
+            [(document:grapheme-boundary? doc c) c]
+            [else (loop (fx+ c 1))]))))
+
+  ;; The piece holding P, as its start, its end and its index: the least
+  ;; of those that start where it does. A node in the line moves every
+  ;; edge inside it to its end, so the edges are searched by halves, which
+  ;; costs no step per piece's length of the node.
+  (define (piece-at v doc n s end pieces p)
+    (define (edge i) (piece-edge v doc n s end pieces i))
+    (let* ([top (fxmin pieces (fx+ (fxquotient (fx- p s) segment-length) 1))]
            [i0 (fx- (least 0 top (lambda (i) (fx> (edge i) p))) 1)]
-           [a (edge i0)]
-           [i (least 0 i0 (lambda (i) (fx= (edge i) a)))]
-           [last (fxmax (fx+ i0 1) (fxquotient (fx+ (fx- e s) (fx- segment-length 1)) segment-length))]
-           [j (least (fx+ i0 1) last (lambda (j) (let ([z (edge j)]) (or (fx> z a) (fx>= z e)))))])
-      (values a (edge j) i)))
+           [a (edge i0)])
+      (values a
+              (edge (least (fx+ i0 1) pieces (lambda (j) (fx> (edge j) a))))
+              (least 0 i0 (lambda (i) (fx= (edge i) a))))))
 
-  (define (long-line? n s e) (and n (fx> (fx- e s) segment-length)))
+  (define (cut-edge v doc cut i)
+    (piece-edge v doc (cut-line-node cut) (cut-line-start cut) (cut-line-end cut) (cut-line-pieces cut) i))
 
-  ;; In a view that wraps, each piece of a long line is a row of its own;
+  (define (cut-piece-at v doc cut p)
+    (piece-at v doc (cut-line-node cut) (cut-line-start cut) (cut-line-end cut) (cut-line-pieces cut) p))
+
+  (define (cut-piece v doc cut p)
+    (let-values ([(a z i) (cut-piece-at v doc cut p)]) i))
+
+  ;; A page names a line's pieces from 0 at the first the view shows.
+  (define (shown-piece v doc cut p)
+    (let-values ([(a z i) (cut-piece-at v doc cut (fxmax (cut-line-start cut) (fxmin p (fx- (cut-line-end cut) 1))))])
+      (fxmax 0 (fx- i (cut-line-first cut)))))
+
+  (define (shown-pieces cut) (fx- (cut-line-upto cut) (cut-line-first cut)))
+
+  ;; A fold's mark stands where the first thing it hides in the view was:
+  ;; a character, or a node it hides whole. A fold that hides only the
+  ;; openings and closings of nodes hides nothing drawn, and has none.
+  (define (fold-mark-position doc f lo)
+    (define (hidden? n) (and (fx>= (document:node-start n) (car f)) (fx<= (document:node-end n) (cdr f))))
+    (let scan ([p (fxmax (car f) lo)])
+      (and (fx< p (cdr f))
+           (let ([t (document:token doc p)])
+             (if (or (char? t) (and (document:node? t) (hidden? t)))
+                 (let up ([p p])
+                   (let ([n (document:enclosing doc p)])
+                     (if (and n (hidden? n)) (up (document:node-start n)) p)))
+                 (scan (fx+ p 1)))))))
+
+  ;; One of the view's rows where they are not the index's: where it
+  ;; starts and ends, how many rows it is, more than one where it is a cut
+  ;; line whose pieces are rows, and the number of its first.
+  (define-record-type shown-row
+    (sealed #t)
+    (fields start end count number))
+
+  ;; A view's rows are the row index's, but where a fold or an edge of the
+  ;; narrowing joins, hides or cuts them, which only the walk that draws
+  ;; them says. Each such stretch of the buffer, FROM to TO, holds the
+  ;; rows that walk gave there, COUNT in all, the first numbered FIRST. A
+  ;; row after it is numbered SHIFT past its number among the index's
+  ;; rows from the view's first.
+  (define-record-type stretch
+    (sealed #t)
+    (fields from to first rows count shift))
+
+  ;; BASE is the index's rows before START, where the view's first row
+  ;; starts in the index. MARKS holds each fold's mark, by the folds'
+  ;; spans. The rows last while the view's folds, its bounds, its
+  ;; wrapping and its buffer's index do, so they are kept with the folds'
+  ;; index, which goes when the folds or the buffer change.
+  (define-record-type row-map
+    (sealed #t)
+    (fields index lo hi wrap? marks start base total stretches))
+
+  (define (view-rows v doc)
+    (let-values ([(lo hi) (item-bounds v doc)])
+      (let* ([idx (index-of v doc)] [folds (fold-index-of v)] [wrap? (wrap-lines)] [m (fold-index-rows folds)])
+        (if (and m (eq? (row-map-index m) idx) (fx= (row-map-lo m) lo) (fx= (row-map-hi m) hi) (eq? (row-map-wrap? m) wrap?))
+            m
+            (let ([m (make-rows v doc idx (fold-index-spans folds) lo hi wrap?)])
+              (fold-index-rows-set! folds m)
+              m)))))
+
+  ;; A stretch starts where the index starts the row its fold or edge
+  ;; first touches, and ends at the first row the walk gives past what
+  ;; they touch; one that starts before that is of the same stretch.
+  (define (make-rows v doc idx spans lo hi wrap?)
+    (let* ([marks (vector-map (lambda (f) (fold-mark-position doc f lo)) spans)]
+           [counting (row-counting)]
+           [size (document:length doc)])
+      (define (before p) (row-index-starts-before idx doc p counting))
+      (define (row-holding p)
+        (let-values ([(kind s e) (row-index-block-at idx doc p)])
+          (if (eq? kind 'none) (values p p) (values s e))))
+      (let*-values ([(ls le) (row-holding lo)] [(hs he) (row-holding hi)])
+        (let ([base (before ls)]
+              [end (cond [(fx= hi (fx- size 1)) size] [(fx< hs hi) he] [else hi])])
+          (define (walk from upto touched)
+            (let ([rows '()] [n 0])
+              (let ([to (call/cc
+                          (lambda (done)
+                            (for-each-row (new-context v #f doc lo hi (fxmax from lo) (fx+ hi 1) 0 0 0 0 (document:token doc 0) '() '()
+                                                       '#() '#() 0 spans marks #f #f (make-eqv-hashtable) #f '() 0 #f)
+                              (document:token doc 0)
+                              (lambda (s e k)
+                                (let absorb ()
+                                  (when (and (pair? touched) (fx< (caar touched) (fxmax upto s)))
+                                    (set! upto (fxmax upto (cdar touched)))
+                                    (set! touched (cdr touched))
+                                    (absorb)))
+                                (when (fx>= s upto) (done s))
+                                (set! rows (cons (make-shown-row s e k n) rows))
+                                (set! n (fx+ n k))))
+                            (set! touched '())
+                            end))])
+                (values to (reverse rows) n touched))))
+          (let next ([touched (append
+                                (cond
+                                  [(fx>= lo hi) (list (cons ls (greatest-fixnum)))]
+                                  [(fx< ls lo) (list (cons ls le))]
+                                  [else '()])
+                                (let fold ([i (fx- (vector-length spans) 1)] [acc '()])
+                                  (if (fx< i 0)
+                                      acc
+                                      (let* ([f (vector-ref spans i)] [a (fxmax (car f) lo)] [z (fxmin (cdr f) hi)])
+                                        (fold (fx- i 1)
+                                              (if (fx< a z) (cons (cons (let-values ([(s e) (row-holding a)]) s) z) acc) acc)))))
+                                (if (and (fx< hi (fx- size 1)) (fx< hs hi)) (list (cons hs he)) '()))]
+                     [shift 0] [stretches '()])
+            (if (null? touched)
+                (make-row-map idx lo hi wrap? marks ls base (fx+ (fx- (before end) base) shift)
+                              (list->vector (reverse stretches)))
+                (let ([from (caar touched)])
+                  (let-values ([(to rows n touched) (walk from (cdar touched) (cdr touched))])
+                    (let* ([first (fx+ (fx- (before from) base) shift)] [shift (fx- (fx+ first n) (fx- (before to) base))])
+                      (next touched shift
+                            (cons (make-stretch from to first
+                                                (list->vector (map (lambda (r)
+                                                                     (make-shown-row (shown-row-start r) (shown-row-end r) (shown-row-count r)
+                                                                                     (fx+ first (shown-row-number r))))
+                                                                   rows))
+                                                n shift)
+                                  stretches)))))))))))
+
+  ;; The last stretch whose FIELD is at most KEY, if any.
+  (define (stretch-before m key field)
+    (let* ([ss (row-map-stretches m)] [i (fx- (count-below ss (fx+ key 1) field) 1)])
+      (and (fx>= i 0) (vector-ref ss i))))
+
+  (define (view-total v doc) (row-map-total (view-rows v doc)))
+
+  ;; How many of the view's rows start before P.
+  (define (rows-before v doc p)
+    (let* ([m (view-rows v doc)] [s (stretch-before m (fx- p 1) stretch-from)])
+      (if (and s (fx< p (stretch-to s)))
+          (let* ([rows (stretch-rows s)] [k (count-below rows p shown-row-start)])
+            (if (fx= k (vector-length rows))
+                (fx+ (stretch-first s) (stretch-count s))
+                (shown-row-number (vector-ref rows k))))
+          (fxmax 0 (fxmin (row-map-total m)
+                          (fx+ (fx- (row-index-starts-before (row-map-index m) doc p (row-counting)) (row-map-base m))
+                               (if s (stretch-shift s) 0)))))))
+
+  ;; The line row N is of, a view numbering its rows from 0 at the first
+  ;; it shows, without holes: the number of the line's first row, its
+  ;; start and its end.
+  (define (row-numbered v doc n)
+    (let* ([m (view-rows v doc)] [s (stretch-before m n stretch-first)])
+      (if (and s (fx< n (fx+ (stretch-first s) (stretch-count s))))
+          (let* ([rows (stretch-rows s)] [r (vector-ref rows (fx- (count-below rows (fx+ n 1) shown-row-number) 1))])
+            (values (shown-row-number r) (shown-row-start r) (shown-row-end r)))
+          (let ([idx (row-map-index m)])
+            (let*-values ([(p piece) (row-index-row-start idx doc (fx+ (fx- n (if s (stretch-shift s) 0)) (row-map-base m))
+                                                           (row-counting))]
+                          [(kind a z) (row-index-block-at idx doc p)])
+              (values (fx- n piece) a z))))))
+
+  ;; The line holding P. A frame's opening or closing lies in no row, and
+  ;; a fold may hide whole rows, so P there names the row after it, or
+  ;; the last one before it.
+  (define (row-at v doc p)
+    (let ([total (view-total v doc)] [k (rows-before v doc (fx+ p 1))])
+      (cond
+        [(fx= total 0) (let-values ([(lo hi) (item-bounds v doc)]) (values 0 lo lo))]
+        [(fx= k 0) (row-numbered v doc 0)]
+        [else
+         (let-values ([(n s e) (row-numbered v doc (fx- k 1))])
+           (if (or (fx< p e) (fx= k total)) (values n s e) (row-numbered v doc k)))])))
+
+  ;; A row is looked up in the index only where it may be of a cut line:
+  ;; where it is longer than a piece, or an edge of the view may have cut
+  ;; it short.
+  (define (row-cut-line v doc s e)
+    (let-values ([(lo hi) (item-bounds v doc)])
+      (and (or (fx> (fx- e s) segment-length) (fx<= s lo) (fx>= e hi))
+           (cut-line-at v doc lo s e))))
+
+  ;; Where a view wraps, each piece of a cut line is a row.
+  (define (row-of v doc p)
+    (let-values ([(n s e) (row-at v doc p)])
+      (let ([cut (and (wrap-lines) (row-cut-line v doc s e))])
+        (if cut (fx+ n (shown-piece v doc cut p)) n))))
+
+  ;; Where row N starts: a piece's own start where it is a piece of a cut
+  ;; line, and the view's end past its last row.
+  (define (row-position v doc n)
+    (if (fx>= n (view-total v doc))
+        (let-values ([(lo hi) (item-bounds v doc)]) hi)
+        (let-values ([(first s e) (row-numbered v doc (fxmax n 0))])
+          (if (fx<= n first)
+              s
+              (let ([cut (row-cut-line v doc s e)])
+                (fxmax s (cut-edge v doc cut (fx+ (cut-line-first cut) (fx- n first)))))))))
+
+  ;; In a view that wraps, each piece of a cut line is a row of its own;
   ;; where lines do not wrap, a line is one row, cut sideways.
   (define (view-item v doc p)
-    (let-values ([(s e n) (line-at v doc p)])
-      (if (and (wrap-lines) (long-line? n s e))
-          (let-values ([(a z i) (segment-bounds v doc n s e p)]) (values a z))
-          (values s e))))
-
-  (define (ends-at-closing? doc p)
-    (and (fx< p (document:length doc)) (eq? (document:token doc p) 'close)))
-
-  (define (segment-index v doc n s e p)
-    (let-values ([(a z i) (segment-bounds v doc n s e p)]) i))
+    (let-values ([(n s e) (row-at v doc p)])
+      (let ([cut (and (wrap-lines) (row-cut-line v doc s e))])
+        (if cut
+            (let-values ([(a z i) (cut-piece-at v doc cut (fxmax s (fxmin p (fx- e 1))))]) (values (fxmax s a) z))
+            (values s e)))))
 
   ;; A step of the view's rows: BEFORE rows before it kept, OUT taken out,
   ;; PUT put in, of WAS rows there were; BEFORE is #f where every row was
@@ -1482,9 +1550,15 @@
           (view-record-version-set! v version)
           (view-record-log-set! v log)))))
 
-  (define (renumbered! v)
+  (define (rows-replaced! v)
     (push-step! v #f #f #f #f)
     (view-record-rows-set! v #f))
+
+  ;; Rows numbered anew name the place anew, so every page lays it again:
+  ;; a page holds its top row by number.
+  (define (renumbered! v)
+    (rows-replaced! v)
+    (put-place! v (view-record-place v) #f))
 
   ;; The steps after VERSION, oldest first; #f when they are not all kept
   ;; or one of them replaced every row.
@@ -1496,35 +1570,47 @@
              [(or (null? log) (not (fx= (row-step-version (car log)) want)) (not (row-step-before (car log)))) #f]
              [else (loop (cdr log) (fx- want 1) (cons (car log) acc))]))))
 
-  ;; Something changed from A to Z, as they are now: the rows before the
-  ;; one holding A are kept, and those after the line holding Z. The
-  ;; pieces of a long line after the one holding A have moved, so they
-  ;; count as replaced.
-  (define (step-change! v doc a z)
+  ;; A to Z widened to every stretch it touches: a fold or an edge of the
+  ;; narrowing may join the rows there to rows outside it.
+  (define (touched-rows v doc a z)
+    (let ([ss (row-map-stretches (view-rows v doc))])
+      (let loop ([i (count-below ss a stretch-to)] [a a] [z z])
+        (if (and (fx< i (vector-length ss)) (fx<= (stretch-from (vector-ref ss i)) z))
+            (loop (fx+ i 1) (fxmin a (stretch-from (vector-ref ss i))) (fxmax z (stretch-to (vector-ref ss i))))
+            (values a z)))))
+
+  ;; The rows from A to Z were made anew, AT the first position changed:
+  ;; the rows that end at or before A are kept, with the pieces of a cut
+  ;; line before the one holding AT, which are cut from the line's start;
+  ;; and so are the rows that start at or after Z.
+  (define (step-change! v doc a z at)
     (let ([was (view-record-rows v)])
-      (if (or (not was) (not (eq? (wrap-lines) (view-record-wrap v))))
-          (renumbered! v)
-          (let-values ([(lo hi) (item-bounds v doc)])
-            (let* ([total (view-total v doc)]
-                   [before (row-of v doc (fxmax lo (fxmin hi a)))]
-                   [after (fxmax 0 (fx- total (row-after-line v doc (fxmax lo (fxmin hi z)))))]
-                   [out (fx- (fx- was before) after)] [put (fx- (fx- total before) after)])
-              (if (and (fx>= out 0) (fx>= put 0))
-                  (push-step! v before out put was)
-                  (renumbered! v))
-              (view-record-rows-set! v total))))))
+      (cond
+        [(not was) (rows-replaced! v)]
+        [(not (eq? (wrap-lines) (view-record-wrap v))) (renumbered! v)]
+        [else
+         (let*-values ([(a z) (touched-rows v doc a z)] [(n s e) (row-at v doc a)])
+           (let* ([total (view-total v doc)]
+                  [before (cond
+                            [(fx>= a e) (rows-before v doc a)]
+                            [(fx<= s at (fx- e 1)) (row-of v doc at)]
+                            [else n])]
+                  [after (fx- total (fxmax before (rows-before v doc z)))]
+                  [out (fx- (fx- was before) after)] [put (fx- (fx- total before) after)])
+             (if (fx>= out 0)
+                 (push-step! v before out put was)
+                 (renumbered! v))
+             (view-record-rows-set! v total)))])))
 
   ;; Whatever renumbered the rows without a step, as a kind redefined to
-  ;; be whole or another wrapping, is found when the view is drawn. Rows
-  ;; numbered anew name the place anew, so every page lays it again.
+  ;; be whole or another wrapping, is found when the view is drawn. A
+  ;; view never drawn has no page to tell.
   (define (sync-rows! v doc)
     (let ([total (view-total v doc)] [wrap? (wrap-lines)])
       (cond
-        [(not (eq? wrap? (view-record-wrap v)))
-         (let ([first? (eq? (view-record-wrap v) 'unknown)])
-           (renumbered! v)
-           (unless first? (put-place! v (view-record-place v) #f)))]
-        [(not (eqv? total (view-record-rows v))) (renumbered! v)])
+        [(eq? (view-record-wrap v) 'unknown) (rows-replaced! v)]
+        [(and (view-record-rows v) (not (and (eq? wrap? (view-record-wrap v)) (eqv? total (view-record-rows v)))))
+         (renumbered! v)])
       (view-record-rows-set! v total)
       (view-record-wrap-set! v wrap?)))
 
@@ -1568,13 +1654,35 @@
     (let ([f (client-view-facts cs)])
       (and f (eqv? (facts-placed f) (view-record-place-number v)))))
 
+  ;; No display lays out more rows than this in one view's height, so no
+  ;; page needs more of them than the view heights it is kept drawn
+  ;; beyond its edges; one that asks for more is drawn these, from where
+  ;; its ask starts.
+  (define most-rows-in-view 1024)
+
+  (define (most-rows)
+    (let ([n (* most-rows-in-view (+ 1 (* 2 (drawn-screens))))])
+      (if (< n (greatest-fixnum)) (exact (ceiling n)) (greatest-fixnum))))
+
+  ;; A piece is wider than a view, so this many of a line cut across are
+  ;; many times what a page is kept drawn beyond its edges.
+  (define most-pieces 64)
+
+  ;; Text put between the rows a page asked for, or at the view's end
+  ;; where it asked to the end, grows what its ask holds. A page asks
+  ;; again only when it has a frame to draw, which one out of sight has
+  ;; not, so what it is drawn grows no further than this many times the
+  ;; rows it asked for.
+  (define kept-past-ask 2)
+
   ;; The rows a page is drawn: those it asked for, while they hold the
   ;; place or it has laid the newest place; else a guess around the place.
   (define (client-rows v doc cs)
     (let* ([ask (client-view-ask cs)] [total (view-total v doc)]
            [asked (and ask
-                       (let ([lo (fxmin total (row-of v doc (spot-position (ask-from ask))))]
-                             [hi (if (ask-to ask) (fxmin total (row-of v doc (spot-position (ask-to ask)))) total)])
+                       (let* ([lo (fxmin total (row-of v doc (spot-position (ask-from ask))))]
+                              [hi (if (ask-to ask) (fxmin total (row-of v doc (spot-position (ask-to ask)))) total)]
+                              [hi (fxmin hi (fx+ lo (fxmin (most-rows) (fx* kept-past-ask (ask-rows ask)))))])
                          (and (fx< lo hi) (cons lo hi))))])
       (if (and asked
                (or (placed-now? v cs)
@@ -1600,15 +1708,24 @@
         (when (and moved? (client-view-range-buffer cs))
           (ranges-changed! v (client-view-range-buffer cs))))))
 
+  ;; What is drawn runs from where its first row starts to where the row
+  ;; after its last does. The empty pieces of a cut line start where the
+  ;; piece after them does, so rows that start where the first does are
+  ;; drawn with it, or the run would hold no position.
   (define (client-run! v doc cs)
     (let-values ([(lo hi) (item-bounds v doc)])
-      (let* ([rows (client-rows v doc cs)]
-             [ws (if (fx< (car rows) (cdr rows)) (row-position v doc (car rows)) lo)]
-             [we (if (fx< (car rows) (cdr rows)) (row-position v doc (cdr rows)) lo)])
-        (set-edges! v cs ws we hi)
-        (values ws we (car rows) (cdr rows)))))
+      (let* ([rows (client-rows v doc cs)] [first (car rows)])
+        (if (fx< first (cdr rows))
+            (let* ([ws (row-position v doc first)]
+                   [end (fxmax (cdr rows) (rows-before v doc (fx+ ws 1)))]
+                   [we (row-position v doc end)])
+              (set-edges! v cs ws we hi)
+              (values ws we first end))
+            (begin
+              (set-edges! v cs lo lo hi)
+              (values lo lo first first))))))
 
-  ;; The pieces drawn of a long line that does not wrap, from S, of COUNT
+  ;; The pieces drawn of a cut line that does not wrap, from S, of COUNT
   ;; pieces: those the page asked for, or those the lines it did not name
   ;; take; else around the piece the place has at the left edge, or the
   ;; first.
@@ -1619,8 +1736,9 @@
       (for-each
         (lambda (e)
           (let ([p (spot-position (car e))])
-            (let-values ([(s z n) (line-at v doc p)])
-              (when (long-line? n s z) (hashtable-set! placed s (segment-index v doc n s z p))))))
+            (let-values ([(n s z) (row-at v doc p)])
+              (let ([cut (row-cut-line v doc s z)])
+                (when cut (hashtable-set! placed s (shown-piece v doc cut p)))))))
         (place-left (view-record-place v)))
       (lambda (s count)
         (let ([range (or (hashtable-ref asked s #f)
@@ -1629,11 +1747,12 @@
                            (and i (cons (fx- i first-guess-pieces) (fx+ i first-guess-pieces 1))))
                          (cons 0 first-guess-pieces))])
           (let ([a (fxmax 0 (fxmin (car range) (fx- count 1)))])
-            (cons a (fxmax (fx+ a 1) (fxmin (cdr range) count))))))))
+            (cons a (fxmax (fx+ a 1) (fxmin (cdr range) count (fx+ a most-pieces)))))))))
 
-  ;; Lines are read by their numbers, so only long lines cost more.
+  ;; Lines are read by their numbers, so only long lines cost more: the
+  ;; rows that hold any of one drawn are looked for a cut line among them.
   (define (sideways-pieces v doc ws we wanted)
-    (let ([pieces (make-eqv-hashtable)] [last-line (document:line doc (document:length doc))])
+    (let ([pieces (make-eqv-hashtable)] [last-line (document:line doc (document:length doc))] [total (view-total v doc)])
       (let loop ([line (document:line doc ws)] [gaps '()])
         (let ([ls (and (fx<= line last-line) (document:line-start doc line))])
           (if (or (not ls) (fx>= ls we))
@@ -1641,28 +1760,36 @@
               (let ([next (if (fx= line last-line) (document:length doc) (document:line-start doc (fx+ line 1)))])
                 (if (fx<= (fx- next ls) segment-length)
                     (loop (fx+ line 1) gaps)
-                    (let-values ([(s e n) (line-at v doc (fxmax ls ws))])
-                      (if (and (long-line? n s e) (not (hashtable-contains? pieces s)))
-                          (let* ([count (line-pieces-count v doc n s e)] [range (wanted s count)]
-                                 [marks (cut-line-marks v doc n s e (car range) (cdr range) count)])
-                            (hashtable-set! pieces s marks)
-                            (loop (fxmax (fx+ line 1) (document:line doc e))
-                                  (fold-left (lambda (acc m)
-                                               (if (and (cut-mark? m) (fx< (cut-mark-at m) (cut-mark-to m)))
-                                                   (cons (make-line-gap (cut-mark-at m) (cut-mark-to m) (document:node-start n)) acc)
-                                                   acc))
-                                             gaps marks)))
-                          (loop (fx+ line 1) gaps))))))))))
+                    (let row ([n (fxmax 0 (fx- (rows-before v doc (fx+ (fxmax ls ws) 1)) 1))] [gaps gaps] [end next])
+                      (let-values ([(first s e) (if (fx< n total) (row-numbered v doc n) (values n we we))])
+                        (if (fx>= s (fxmin next we))
+                            (loop (fxmax (fx+ line 1) (document:line doc end)) gaps)
+                            (let ([cut (and (not (hashtable-contains? pieces s)) (row-cut-line v doc s e))])
+                              (if cut
+                                  (let* ([range (wanted s (shown-pieces cut))]
+                                         [marks (cut-line-marks v doc cut s (car range) (cdr range))])
+                                    (hashtable-set! pieces s marks)
+                                    (row (fx+ n 1)
+                                         (fold-left (lambda (acc m)
+                                                      (if (and (cut-mark? m) (fx< (cut-mark-at m) (cut-mark-to m)))
+                                                          (cons (make-line-gap (cut-mark-at m) (cut-mark-to m)
+                                                                               (document:node-start (cut-line-node cut)))
+                                                                acc)
+                                                          acc))
+                                                    gaps marks)
+                                         (fxmax end (fxmin e (document:length doc)))))
+                                  (row (fx+ n 1) gaps end)))))))))))))
 
   ;; A cut line holds its own two stand-ins, first and last, with the
-  ;; pieces from A to Z between them; the last stops before the line's
-  ;; newline, which ends the line as drawn.
-  (define (cut-line-marks v doc n s e a z count)
-    (let* ([end (if (eqv? (document:token doc (fx- e 1)) #\newline) (fx- e 1) e)]
-           [edge (lambda (i) (fxmin end (segment-edge v doc n s e i)))])
+  ;; pieces from A to Z of those the view shows from S between them; the
+  ;; last stops before the line's newline, which ends the line as drawn.
+  (define (cut-line-marks v doc cut s a z)
+    (let* ([e (cut-line-end cut)]
+           [end (if (eqv? (document:token doc (fx- e 1)) #\newline) (fx- e 1) e)]
+           [edge (lambda (i) (fxmax s (fxmin end (cut-edge v doc cut (fx+ (cut-line-first cut) i)))))])
       (append (list (make-cut-mark s (edge a) a))
               (map (lambda (i) (make-segment-mark i (edge i) (edge (fx+ i 1)))) (indices a (fx- z 1)))
-              (list (make-cut-mark (edge z) end (fx- count z))))))
+              (list (make-cut-mark (edge z) end (fx- (shown-pieces cut) z))))))
 
   (define (indices from to)
     (if (fx> from to) '() (cons from (indices (fx+ from 1) to))))
@@ -1863,8 +1990,8 @@
 
   (define-record-type (context new-context context?)
     (sealed #t)
-    (fields view client doc lo hi ws we first-row end-row root cursors anchors regions spans longest folds (mutable shown) item-ids
-            marks? ends pieces gaps (mutable numbered-at) (mutable numbered) gutter))
+    (fields view client doc lo hi ws we first-row first-start first-piece end-row root cursors anchors regions spans longest
+            folds fold-marks item-ids marks? ends pieces gaps (mutable row) gutter))
 
   (define-record-type gutter
     (sealed #t)
@@ -2236,7 +2363,7 @@
 
   (define (make-context v b doc client)
     (let-values ([(lo hi) (bounds-of v)])
-      (let ([cs (view-client v client)])
+      (let ([cs (view-client v client)] [rows (view-rows v doc)])
         (let-values ([(ws we first-row end-row) (client-run! v doc cs)])
           (let*-values ([(regions) (list->vector (region-ranges-of v doc (view-record-cursors v)))]
                         [(spans replacing) (window-spans b v client doc regions ws we)]
@@ -2244,11 +2371,15 @@
             (define (shown marks) (filter (lambda (m) (or (fx< (fx- ws 1) (car m) we) (fx= (car m) we end))) marks))
             (let-values ([(pieces gaps) (if (wrap-lines)
                                             (values #f '())
-                                            (sideways-pieces v doc ws we (wanted-pieces v doc cs)))])
-              (new-context v client doc lo hi ws we first-row end-row (document:token doc 0)
+                                            (sideways-pieces v doc ws we (wanted-pieces v doc cs)))]
+                         [(first-number first-start first-end) (if (fx< first-row end-row)
+                                                                   (row-numbered v doc first-row)
+                                                                   (values first-row ws ws))])
+              (new-context v client doc lo hi ws (if (fx< end-row (row-map-total rows)) we (fx+ we 1)) first-row first-start
+                           (fx- first-row first-number) end-row (document:token doc 0)
                            (shown (cursor-points v doc replacing)) (shown (anchor-points v))
-                           regions spans (longest-span spans) (fold-index-spans (fold-index-of v)) '() (item-ids v b) #t (make-eqv-hashtable)
-                           pieces gaps #f #f
+                           regions spans (longest-span spans) (fold-index-spans (fold-index-of v)) (row-map-marks rows)
+                           (item-ids v b) #t (make-eqv-hashtable) pieces gaps first-row
                            (and client (gutter-of v doc client ws we)))))))))
 
   (define (gutter-entries? entries)
@@ -2340,10 +2471,11 @@
                          (fold-right
                            (lambda (e acc)
                              (let ([p (spot-position (car e))])
-                               (let-values ([(s z line) (line-at v doc p)])
-                                 (if (and (not (wrap-lines)) (long-line? line s z))
-                                     (cons (vector (line-row v doc s) (segment-index v doc line s z p) (share-number (cdr e))) acc)
-                                     acc))))
+                               (let-values ([(n s z) (row-at v doc p)])
+                                 (let ([cut (and (not (wrap-lines)) (row-cut-line v doc s z))])
+                                   (if cut
+                                       (cons (vector n (shown-piece v doc cut p) (share-number (cdr e))) acc)
+                                       acc)))))
                            '() (place-left pl))))
                  own)
           (cons* n
@@ -2467,7 +2599,7 @@
                        (list (cons "id" (item-id ctx start)) (cons "data-at" (number->string start))
                              (cons "data-to" (number->string end))
                              (cons "data-line" (and whole? (number->string (document:line (context-doc ctx) start))))
-                             (cons "data-tuna-row" (and whole? (not (in-whole?)) (number->string (drawn-row ctx start))))
+                             (cons "data-tuna-row" (let ([row (and whole? (take-rows! ctx 1))]) (and row (number->string row))))
                              (cons "data-region" (atom-in-region? ctx node)) (cons "data-click" (node-click ctx node))))])
            (list (raw-html
                    (call-with-string-output-port
@@ -2525,14 +2657,19 @@
     (let* ([kind (buffers:kind (document:node-kind node))] [draw (and kind (buffers:kind-draw kind))])
       (cond
         [draw
-         (let ([html (guard (c [(not (cancelled? c))
-                                (report-as (buffers:kind-owner kind) c)
-                                failed])
-                       (if (eq? (in-line?) inline?)
-                           (draw node (context-view ctx))
-                           (parameterize ([in-line? inline?])
-                             (draw node (context-view ctx)))))])
-           (if (eq? html failed) (undefined-html ctx node inline?) html))]
+         (let* ([row (context-row ctx)]
+                [html (guard (c [(not (cancelled? c))
+                                 (report-as (buffers:kind-owner kind) c)
+                                 failed])
+                        (if (eq? (in-line?) inline?)
+                            (draw node (context-view ctx))
+                            (parameterize ([in-line? inline?])
+                              (draw node (context-view ctx)))))])
+           ;; A draw that failed after drawing rows took their numbers,
+           ;; which the rows drawn in its place take again.
+           (cond
+             [(eq? html failed) (context-row-set! ctx row) (undefined-html ctx node inline?)]
+             [else html]))]
         [(eq? (document:node-kind node) 'document:raw-byte) (raw-byte-html node)]
         [kind (if (document:atom? node) '() (children-html ctx node inline? #f))]
         [else (undefined-html ctx node inline?)])))
@@ -2611,10 +2748,9 @@
 
   (define (drawn-items-of ctx node s e)
     (let* ([spans (context-folds ctx)] [n (vector-length spans)] [items '()])
-      (define (fold-mark! f)
-        (unless (memq f (context-shown ctx))
-          (context-shown-set! ctx (cons f (context-shown ctx)))
-          (set! items (cons (make-fold-mark (car f) (cdr f)) items))))
+      (define (fold-mark! i at)
+        (when (eqv? (vector-ref (context-fold-marks ctx) i) at)
+          (set! items (cons (make-fold-mark at (cdr (vector-ref spans i))) items))))
       (define (add-text! at str from)
         (let loop ([from from] [i (count-below spans (fx+ at from 1) cdr)])
           (let ([a (fx+ at from)] [z (fx+ at (string-length str))])
@@ -2626,7 +2762,7 @@
                (set! items (cons (make-text-piece a (substring str from (fx- (car (vector-ref spans i)) at))) items))
                (loop (fx- (car (vector-ref spans i)) at) i)]
               [else
-               (fold-mark! (vector-ref spans i))
+               (fold-mark! i a)
                (when (fx< (cdr (vector-ref spans i)) z)
                  (loop (fx- (cdr (vector-ref spans i)) at) (fx+ i 1)))]))))
       (document:for-each-child node s e
@@ -2636,15 +2772,22 @@
             [(fx= n 0) (set! items (cons child items))]
             [else
              (let* ([ns (document:node-start child)] [ne (node-end ctx child)]
-                    [i (fx- (count-below spans (fx+ ns 1) car) 1)]
-                    [f (and (fx>= i 0) (fx<= ne (cdr (vector-ref spans i))) (vector-ref spans i))])
-               (if f (fold-mark! f) (set! items (cons child items))))])))
+                    [i (fx- (count-below spans (fx+ ns 1) car) 1)])
+               (if (and (fx>= i 0) (fx<= ne (cdr (vector-ref spans i))))
+                   (fold-mark! i ns)
+                   (set! items (cons child items))))])))
       (reverse items)))
 
+  ;; What is drawn of NODE's content: what the view's bounds hold of it
+  ;; and, of a node that holds rows, what lies in the rows drawn.
+  (define (drawn-content ctx node inline?)
+    (let ([cs (fx+ (document:node-start node) 1)] [ce (fx- (node-end ctx node) 1)])
+      (values (fxmax cs (context-lo ctx) (if inline? 0 (context-ws ctx)))
+              (fxmin ce (context-hi ctx) (if inline? ce (context-we ctx)))
+              ce)))
+
   (define (children-html ctx node inline? wrap)
-    (let* ([cs (fx+ (document:node-start node) 1)] [ce (fx- (node-end ctx node) 1)]
-           [s (fxmax cs (context-lo ctx) (if inline? 0 (context-ws ctx)))]
-           [e (fxmin ce (context-hi ctx) (if inline? ce (context-we ctx)))])
+    (let-values ([(s e ce) (drawn-content ctx node inline?)])
       (cond
         [(fx> s e) '()]
         [(and inline? (context-marks? ctx))
@@ -2652,68 +2795,24 @@
         [inline? (line-content ctx (items-of ctx node s e) s e #f)]
         [else (block-html ctx node s e ce wrap)])))
 
-  ;; NODE's own content [S, E) is drawn run by run as the row splitter
-  ;; cuts it, the same rule the row index counts by: a run is a line, or
-  ;; the blocks of its children. A fold hides the newlines it holds, so
-  ;; the runs it joins are one line. The empty run after a node's last
+  ;; NODE's own content [S, E) is cut into rows run by run as the row
+  ;; splitter cuts it, the same rule the row index counts by: a run is a
+  ;; line, or the blocks of its children. A fold hides the newlines it
+  ;; holds, so the runs it joins are one line, and a run it hides whole,
+  ;; its mark elsewhere, is none. The empty run after a node's last
   ;; newline is no line, or each block would draw a blank line after its
-  ;; text; at the buffer's end it is one, the empty last line, and where a
-  ;; cursor or an anchor rests it is a row that is no block, so that the
-  ;; cursor shows.
-  (define (block-html ctx node s e ce wrap)
-    (let ([doc (context-doc ctx)] [v (context-view ctx)] [root? (and (context-root ctx) (fx= (document:node-start node) 0))])
-      (define (wrapped child html) (if wrap (wrap child html) html))
-      ;; AT-START? says RS starts LINE, which spares finding where it does.
-      (define (line-of-run run rs re class line at-start? numbered?)
-        (let ([start (if (pair? run) (item-start (car run)) rs)])
-          (line-html ctx line start class (and at-start? (fx= start rs))
-                     (line-content ctx run rs re (line-gutter-html ctx line rs #f)) (exists text-piece? run)
-                     numbered?)))
-      (define (one-line run rs re class line at-start? numbered? acc)
-        (cons (wrapped rs (line-of-run run rs re class line at-start? numbered?)) acc))
-      ;; Each segment but the last ends before the next starts, so that
-      ;; what stands at an edge is drawn once, in the segment after it.
-      ;; A line between the drawn run's first and last is drawn whole, a
-      ;; line of NODE from RS to its newline at RE, unless a fold joins it
-      ;; to another; only the others need their line found.
-      (define (as-line run rs re class line at-start? acc)
-        (if (and (fx< (context-ws ctx) rs) (fx< re (fx- (context-we ctx) 1)) (not (exists fold-mark? run)))
-            (line-of run rs re class line at-start? rs (fx+ re 1) node acc)
-            (let-values ([(s e n) (line-at v doc rs)])
-              (line-of run rs re class line at-start? s e n acc))))
-      (define (line-of run rs re class line at-start? s e n acc)
-        (cond
-          [(not (long-line? n s e)) (one-line run rs re class line at-start? #t acc)]
-          ;; Where lines wrap, a cut line is one element whose pieces flow
-          ;; in it, so it wraps as one paragraph, and each piece is a row:
-          ;; the line takes its first piece's number, and the row after it
-          ;; the number past its pieces.
-          [(wrap-lines)
-           (let-values ([(a z i) (segment-bounds v doc n s e rs)])
-             (let loop ([i i] [run run] [from rs] [gutter (line-gutter-html ctx line rs (cons s i))] [pieces '()])
-               (define (done pieces)
-                 (let ([html (line-html ctx line s class #f (reverse pieces) (exists text-piece? run) #t)])
-                   (when (eqv? (context-numbered-at ctx) s)
-                     (context-numbered-set! ctx (fx+ (context-numbered ctx) (line-pieces-count v doc n s e) -1)))
-                   (cons (wrapped rs html) acc)))
-               (let ([edge (segment-edge v doc n s e (fx+ i 1))])
-                 (cond
-                   [(fx>= edge re) (done (cons (piece-html ctx s i from edge (line-content ctx run from re gutter)) pieces))]
-                   [(fx<= edge from) (loop (fx+ i 1) run from gutter pieces)]
-                   [else
-                    (let-values ([(before after) (split-run run edge)])
-                      (loop (fx+ i 1) after edge #f
-                            (cons (piece-html ctx s i from edge (line-content ctx before from (fx- edge 1) gutter)) pieces)))]))))]
-          ;; Segments are cut before the text is read, by the text's lines,
-          ;; so a line the run finds by a node's newlines may have none:
-          ;; it is drawn whole.
-          [(hashtable-ref (context-pieces ctx) s #f)
-           => (lambda (pieces)
-                (cons (wrapped rs (line-html ctx line rs class #f
-                                             (sideways-content ctx run re s pieces (line-gutter-html ctx line rs #f))
-                                             (exists text-piece? run) #t))
-                      acc))]
-          [else (one-line run rs re class line at-start? #t acc)]))
+  ;; text; at the buffer's end it is one, the empty last line, which
+  ;; starts where the content ends and so is drawn only by a context that
+  ;; ends past there.
+  ;; LINE! gets each line: its items, its start and end, the document's
+  ;; line it starts in, whether it is known to start that line, which
+  ;; spares finding where the line does, and whether a newline ends it.
+  ;; BLOCKS! gets the items of each run of blocks with its start and end:
+  ;; a fold's mark and a node drawn whole are each a row, and any other
+  ;; node holds rows of its own. REST! gets where the content ends in an
+  ;; empty run that is no row.
+  (define (for-each-frame-row ctx node s e ce line! blocks! rest!)
+    (let ([doc (context-doc ctx)] [root? (and (context-root ctx) (fx= (document:node-start node) 0))])
       (define (own-newline-end? end)
         (let ([p (fx- end 1)])
           (and (eqv? (document:token doc p) #\newline)
@@ -2721,46 +2820,178 @@
       (define (folded? p)
         (let* ([spans (context-folds ctx)] [i (fx- (count-below spans (fx+ p 1) car) 1)])
           (and (fx>= i 0) (fx< p (cdr (vector-ref spans i))))))
-      (define (empty-run at acc)
+      (define (fold-within? from to)
+        (let* ([spans (context-folds ctx)] [i (count-below spans (fx+ from 1) cdr)])
+          (and (fx< i (vector-length spans)) (fx< (car (vector-ref spans i)) to))))
+      (define (empty-run at)
         (cond
-          [(and root? (fx= at ce)) (one-line '() at at #f (document:line doc at) #f #t acc)]
-          [(and (fx= at ce) (or (pair? (cursors-in ctx at at)) (pair? (anchors-in ctx at at))))
-           (one-line '() at at #f (document:line doc at) #f #f acc)]
-          [else acc]))
-      (define (draw-run rs end line? children newline? known rest off acc)
+          [(not (and root? (fx= at ce))) (rest! at)]
+          [(fx< at (context-we ctx)) (line! '() at at (document:line doc at) #f #f)]))
+      (define (inside-first-row? rs)
+        (and (fx= rs (context-ws ctx)) (fx> (context-first-piece ctx) 0)))
+      ;; A run is a line where it holds text of NODE's own, which the
+      ;; part drawn of one that starts or ends outside S to E may not;
+      ;; the row index, which holds NODE's runs whole, says, read where
+      ;; the run's row starts.
+      (define (line-cut-short? rs end)
+        (and (or (and (fx= rs s) (fx> s (fx+ (document:node-start node) 1))) (and (fx= end e) (fx< e ce)))
+             (let-values ([(kind a z) (row-index-block-at (index-of (context-view ctx) doc) doc
+                                                           (if (inside-first-row? rs) (context-first-start ctx) rs))])
+               (and (eq? kind 'line) (fx= (document:node-start (document:enclosing doc a)) (document:node-start node))))))
+      (define (run rs end line? children newline? known rest off)
         (let*-values ([(re) (if newline? (fx- end 1) end)]
                       [(items rest off) (take-items rest off re)]
                       [(rest off) (drop-items rest off end)])
-          (let ([line (and line? (or known (document:line doc rs)))])
-            (values (and line newline? (null? children) (for-all text-piece? items) (fx+ line 1))
-                    rest off
-                    (cond
-                      [(and (null? items) (folded? rs)) acc]
-                      [line (as-line items rs re (and newline? (held-line-class ctx rs (fx+ re 1))) line (and known #t) acc)]
-                      [else (append (reverse (block-items ctx items rs re wrapped)) acc)])))))
+          (let ([line (and (or line? (line-cut-short? rs end)) (or known (document:line doc rs)))])
+            (cond
+              ;; The rows drawn start or end inside a row only at a piece
+              ;; of a cut line, which is drawn though all of it is hidden.
+              [(and (null? items) (folded? rs)
+                    (not (inside-first-row? rs))
+                    (not (and (fx= end (context-we ctx)) (fx< end ce) (not newline?))))]
+              [line (line! items rs re line (and known #t) newline?)]
+              [else (blocks! items rs re)])
+            ;; A fold may hide a newline of the run, and the line after it
+            ;; is then not the next.
+            (values (and line newline? (null? children) (for-all text-piece? items) (not (fold-within? rs end)) (fx+ line 1))
+                    rest off))))
       ;; Most frames hold one line of their own text, as a paragraph or a
       ;; list's item does, which their drawn items show without a lookup
-      ;; in the document, and draw it without the state the walk of many
-      ;; runs keeps.
+      ;; in the document, and without the state the walk of many runs
+      ;; keeps.
       (let ([items (items-of ctx node s e)])
         (if (one-text-line? items s e)
-            (let*-values ([(newline?) (ends-in-newline? items)]
-                          [(known rest off acc) (draw-run s e #t '() newline? #f items 0 '())])
-              (reverse (if newline? (empty-run e acc) acc)))
-            (let ([known #f] [rest items] [off 0] [acc '()] [last-end #f])
+            (let ([newline? (ends-in-newline? items)])
+              (run s e #t '() newline? #f items 0)
+              (when newline? (empty-run e)))
+            (let ([known #f] [rest items] [off 0] [last-end #f])
               (for-each-frame-run doc node s e
                 (lambda (end) (and (folded? (fx- end 1)) (own-newline-end? end)))
                 (lambda (rs end line? children more?)
-                  (let-values ([(k r o a) (draw-run rs end line? children (or more? (own-newline-end? end)) known rest off acc)])
+                  (let-values ([(k r o) (run rs end line? children (or more? (own-newline-end? end)) known rest off)])
                     (set! known k)
                     (set! rest r)
                     (set! off o)
-                    (set! acc a)
                     (set! last-end end))))
               (cond
-                [(not last-end) (reverse (empty-run s '()))]
-                [(and (fx= last-end e) (own-newline-end? last-end)) (reverse (empty-run e acc))]
-                [else (reverse acc)]))))))
+                [(not last-end) (empty-run s)]
+                [(and (fx= last-end e) (own-newline-end? last-end)) (empty-run e)]))))))
+
+  ;; The view's rows from where the context starts to where it ends, in
+  ;; order. ROW! gets each row's start, its end, and how many rows it is:
+  ;; its pieces, where it is a cut line that wraps.
+  (define (for-each-row ctx node row!)
+    (let-values ([(s e ce) (drawn-content ctx node #f)])
+      (unless (fx> s e)
+        (for-each-frame-row ctx node s e ce
+          (lambda (items rs re line at-start? newline?)
+            (let* ([end (if newline? (fx+ re 1) re)] [cut (and (wrap-lines) (cut-line-of ctx rs end))])
+              (row! rs end (if cut (shown-pieces cut) 1))))
+          (lambda (items rs re)
+            (for-each
+              (lambda (item)
+                (cond
+                  [(fold-mark? item) (row! (fold-mark-at item) (fold-mark-to item) 1)]
+                  [(whole-node? item) (row! (document:node-start item) (node-end ctx item) 1)]
+                  [else (for-each-row ctx item row!)]))
+              items))
+          (lambda (at) (void))))))
+
+  ;; A row is looked up in the index only where it may be of a cut line:
+  ;; where it is longer than a piece, or the view or the rows drawn may
+  ;; start or end inside it.
+  (define (cut-line-of ctx rs end)
+    (and (or (fx> (fx- end rs) segment-length)
+             (fx<= rs (fxmax (context-lo ctx) (context-ws ctx)))
+             (fx>= end (fxmin (context-hi ctx) (context-we ctx))))
+         (cut-line-at (context-view ctx) (context-doc ctx) (context-lo ctx) rs end)))
+
+  ;; The first row drawn may be a piece inside a cut line whose pieces are
+  ;; rows, and the last one too. Which line and which pieces goes by the
+  ;; rows' numbers: pieces that are empty start at one position, and one
+  ;; that a fold joined more text to runs on past where the index ends
+  ;; its line.
+  (define (first-row? ctx)
+    (and (not (in-whole?)) (context-marks? ctx) (fx= (context-row ctx) (context-first-row ctx))))
+
+  (define (drawn-pieces ctx cut)
+    (let ([first (cut-line-first cut)] [upto (cut-line-upto cut)] [n (context-row ctx)])
+      (if (and (not (in-whole?)) (context-marks? ctx))
+          (let ([from (if (first-row? ctx) (fx+ first (context-first-piece ctx)) first)])
+            (values from (fxmin upto (fx+ from (fx- (context-end-row ctx) n)))))
+          (values first upto))))
+
+  ;; Rows are drawn in order from the first the page is drawn, so each
+  ;; takes the number after the last one's: COUNT of them are taken, and
+  ;; the first's number is returned. A row inside a node drawn whole, or
+  ;; of a datum, is no row of the view's and takes none.
+  (define (take-rows! ctx count)
+    (and (not (in-whole?)) (context-marks? ctx)
+         (let ([n (context-row ctx)])
+           (context-row-set! ctx (fx+ n count))
+           n)))
+
+  (define (block-html ctx node s e ce wrap)
+    (let ([acc '()])
+      (define (wrapped child html) (if wrap (wrap child html) html))
+      (for-each-frame-row ctx node s e ce
+        (lambda (items rs re line at-start? newline?)
+          (set! acc (cons (wrapped rs (row-html ctx items rs re line at-start? newline?)) acc)))
+        (lambda (items rs re)
+          (set! acc (append (reverse (block-items ctx items rs re wrapped)) acc)))
+        ;; A cursor or an anchor resting where no row is gets one to show
+        ;; in, which is no row of the view's and has no number.
+        (lambda (at)
+          (when (and (fx= at ce) (or (pair? (cursors-in ctx at at)) (pair? (anchors-in ctx at at))))
+            (let ([line (document:line (context-doc ctx) at)])
+              (set! acc (cons (wrapped at (line-html ctx line at #f #f (line-content ctx '() at at (line-gutter-html ctx line at #f)) #f #f))
+                              acc))))))
+      (reverse acc)))
+
+  ;; A line is one row, but a cut line where lines wrap: that is one
+  ;; element whose pieces flow in it, so it wraps as one paragraph, and
+  ;; each piece is a row, the line's element carrying the number its
+  ;; first piece has. Each piece but the last ends before the next
+  ;; starts, so that what stands at an edge is drawn once, in the piece
+  ;; after it.
+  (define (row-html ctx items rs re line at-start? newline?)
+    (let* ([v (context-view ctx)] [doc (context-doc ctx)]
+           [class (and newline? (held-line-class ctx rs (fx+ re 1)))]
+           ;; A line the rows drawn end inside runs on to its own end.
+           [cut (cut-line-of ctx (if (first-row? ctx) (context-first-start ctx) rs)
+                             (cond [newline? (fx+ re 1)] [(fx= re (context-we ctx)) (context-hi ctx)] [else re]))]
+           [text? (exists text-piece? items)])
+      (define (whole)
+        (let ([start (if (pair? items) (item-start (car items)) rs)] [row (take-rows! ctx 1)])
+          (line-html ctx line start class (and at-start? (fx= start rs))
+                     (line-content ctx items rs re (line-gutter-html ctx line rs #f)) text? row)))
+      (cond
+        [(not cut) (whole)]
+        [(wrap-lines)
+         (let*-values ([(s) (cut-line-start cut)] [(first) (cut-line-first cut)]
+                       [(from upto) (drawn-pieces ctx cut)]
+                       [(row) (take-rows! ctx (fx- upto from))])
+           (let loop ([i from] [run items] [at rs] [gutter (line-gutter-html ctx line rs (cons s from))] [pieces '()])
+             (cond
+               [(fx>= i upto) (line-html ctx line s class #f (reverse pieces) text? (and row (fx- row (fx- from first))))]
+               [(fx= (fx+ i 1) upto)
+                (loop upto '() re #f (cons (piece-html ctx s i (fx- i first) at re (line-content ctx run at re gutter)) pieces))]
+               [else
+                (let ([edge (fxmax at (fxmin re (cut-edge v doc cut (fx+ i 1))))])
+                  (let-values ([(before after) (split-run run edge)])
+                    (loop (fx+ i 1) after edge #f
+                          (cons (piece-html ctx s i (fx- i first) at edge
+                                            (if (fx= edge at) (if gutter (list gutter) '()) (line-content ctx before at (fx- edge 1) gutter)))
+                                pieces))))])))]
+        ;; Pieces are cut before the text is read, by the text's lines, so
+        ;; a line the run finds by a node's newlines may have none: it is
+        ;; drawn whole.
+        [(hashtable-ref (context-pieces ctx) rs #f)
+         => (lambda (pieces)
+              (let ([row (take-rows! ctx 1)])
+                (line-html ctx line rs class #f
+                           (sideways-content ctx items re cut pieces (line-gutter-html ctx line rs #f)) text? row)))]
+        [else (whole)])))
 
   ;; ITEMS, drawn from S to E, hold text only, all of it, with no newline
   ;; but at E, and so are one row as the row splitter cuts them: a node
@@ -2840,8 +3071,8 @@
   (define (piece-id ctx s i)
     (string-append (item-id ctx s) "-" (number->string i)))
 
-  (define (piece-html ctx s i a z content)
-    (haml (:span.piece ([id (and (context-marks? ctx) (piece-id ctx s i))] [data-tuna-piece i] [data-at a] [data-to z])
+  (define (piece-html ctx s i number a z content)
+    (haml (:span.piece ([id (and (context-marks? ctx) (piece-id ctx s i))] [data-tuna-piece number] [data-at a] [data-to z])
             content)))
 
   (define (cut-stand-in count)
@@ -2850,7 +3081,7 @@
   ;; A cut line that does not wrap holds its own stand-ins, first and last,
   ;; around the pieces drawn. The cells go in the first piece drawn: placed
   ;; against the view, they take the line's top from any of its pieces.
-  (define (sideways-content ctx run re s pieces gutter)
+  (define (sideways-content ctx run re cut pieces gutter)
     (let loop ([pieces pieces] [run run] [gutter gutter] [acc '()])
       (if (null? pieces)
           (reverse acc)
@@ -2863,7 +3094,9 @@
                        [end (if (and (cut-mark? next) (fx= (cut-mark-count next) 0)) re (fx- z 1))])
                   (let-values ([(before after) (split-run run z)])
                     (loop (cdr pieces) after #f
-                          (cons (piece-html ctx s i a z (line-content ctx before a end gutter)) acc)))))))))
+                          (cons (piece-html ctx (cut-line-start cut) (fx+ (cut-line-first cut) i) i a z
+                                            (line-content ctx before a end gutter))
+                                acc)))))))))
 
   ;; A line the region holds through its newline, or a folded block it
   ;; holds whole, is marked, so the stylesheet fills the line to its
@@ -2872,13 +3105,11 @@
   (define (held-line-class ctx start end)
     (and (region-holds? (context-regions ctx) start end) "region-line"))
 
-  ;; A row a cursor or an anchor alone needs is no row of the view's, so
-  ;; it has no number.
-  (define (line-html ctx line rs class at-start? content text? numbered?)
+  (define (line-html ctx line rs class at-start? content text? row)
     (haml (:div.line ([id (and (context-marks? ctx) (item-id ctx rs))]
                       [class class]
                       [data-line line]
-                      [data-tuna-row (and numbered? (not (in-whole?)) (context-marks? ctx) (drawn-row ctx rs))]
+                      [data-tuna-row row]
                       [data-at (and (not at-start?) (context-marks? ctx)
                                     (not (fx= rs (document:line-start (context-doc ctx) line)))
                                     rs)])
@@ -2915,12 +3146,13 @@
           (let-values ([(acc cursors anchors) (before re re acc cursors anchors)]) (reverse acc))
           (let ([item (car items)])
             (if (fold-mark? item)
-                (let-values ([(acc cursors anchors) (before (fold-mark-at item) (fold-mark-at item) acc cursors anchors)])
+                (let-values ([(acc cursors anchors) (before (fold-mark-at item) (fold-mark-at item) acc cursors anchors)]
+                             [(row) (take-rows! ctx 1)])
                   (loop (cdr items) cursors anchors
                         (cons (wrapped (fold-mark-at item)
                                        (line-html ctx (document:line (context-doc ctx) (fold-mark-at item)) (fold-mark-at item)
                                                   (held-line-class ctx (fold-mark-at item) (fold-mark-to item)) #f
-                                                  (fold-html ctx item) #t #t))
+                                                  (fold-html ctx item) #t row))
                               acc)))
                 (let*-values ([(start) (document:node-start item)]
                               [(acc cursors anchors) (before (fx- start 1) start acc cursors anchors)]
@@ -2962,7 +3194,8 @@
         datum
         (guard (c [(not (cancelled? c)) (report c) '()])
           (let* ([doc (document:from-datum datum)] [n (document:length doc)]
-                 [sub (new-context (context-view ctx) (context-client ctx) doc 0 n 0 n 0 0 #f '() '() '#() '#() 0 '() '() #f #f (make-eqv-hashtable) #f '() #f #f #f)])
+                 [sub (new-context (context-view ctx) (context-client ctx) doc 0 n 0 n 0 0 0 0 #f '() '() '#() '#() 0 '#() '#() #f #f
+                                   (make-eqv-hashtable) #f '() 0 #f)])
             (parameterize ([current-context sub])
               (let loop ([p 0] [acc '()])
                 (if (fx>= p n)
@@ -3127,8 +3360,8 @@
                             (loop (cdr spans) (fx+ rank 1)
                                   (cons (styled-entry (style (caddr s) '() #f) (car s) (cadr s) rank) acc)))))]
            [sorted (list->vector (list-sort (lambda (a b) (fx< (span-entry-start a) (span-entry-start b))) entries))]
-           [ctx (new-context v client #f 0 n 0 n 0 0 #f '() '() '#() sorted (longest-span sorted) '() '() #f #f
-                             (make-eqv-hashtable) #f '() #f #f #f)])
+           [ctx (new-context v client #f 0 n 0 n 0 0 0 0 #f '() '() '#() sorted (longest-span sorted) '#() '#() #f #f
+                             (make-eqv-hashtable) #f '() 0 #f)])
       (parameterize ([current-context ctx] [enclosing-regions '()])
         (line-content ctx (list (make-text-piece 0 text)) 0 n #f))))
 
@@ -3202,8 +3435,7 @@
 
   (define (add-fold! v start end)
     (let* ([b (view-record-buffer v)] [f (cons (make-spot b start #t) (make-spot b end #f))])
-      (view-record-folds-set! v (cons f (view-record-folds v)))
-      (folds-changed! v (list f))
+      (change-folds! v (list f) (cons f (view-record-folds v)))
       (mark-dirty!)))
 
   ;; Narrowing keeps text inserted at either edge inside, as Emacs's
@@ -3443,7 +3675,7 @@
               (let ([ask (client-view-ask old)])
                 (when ask
                   (client-view-ask-set! (view-client to c)
-                    (make-ask (fresh (ask-from ask)) (and (ask-to ask) (fresh (ask-to ask)))
+                    (make-ask (fresh (ask-from ask)) (and (ask-to ask) (fresh (ask-to ask))) (ask-rows ask)
                               (map (lambda (e) (cons (fresh (car e)) (cdr e))) (ask-pieces ask)) (ask-other ask))))))
             from)))))
 
@@ -3688,9 +3920,8 @@
         (view-record-cursors v))))
 
   (define (note-edit buffer edit)
-    (note-row-edit! buffer edit)
     (set! history-dirty? #t)
-    (let ([vs (hashtable-ref by-buffer buffer '())])
+    (let-values ([(vs) (hashtable-ref by-buffer buffer '())] [(a z) (note-row-edit! buffer edit)])
       (unless (null? vs)
         (set! dirty? #t)
         (unless (memq buffer edited) (set! edited (cons buffer edited)))
@@ -3699,10 +3930,9 @@
             (unless (null? (cdr (view-record-cursors v)))
               (merge-cursors! v)))
           vs)
-        (let* ([at (buffers:edit-start edit)] [k (buffers:piece-length (buffers:edit-inserted edit))]
-               [doc (buffers:document buffer)])
+        (let ([doc (buffers:document buffer)])
           (for-each
-            (lambda (v) (with-view-bound v buffer (lambda () (step-change! v doc at (if (fx> k 0) (fx+ at k -1) at)))))
+            (lambda (v) (with-view-bound v buffer (lambda () (step-change! v doc a z (buffers:edit-start edit)))))
             vs))
         (let ([inserted (buffers:piece-length (buffers:edit-inserted edit))])
           (when (and (fx> inserted 0) (point-after-insertion?))
@@ -3839,9 +4069,14 @@
                                             (spot (row (vector-ref bottom 0))) (inexact (vector-ref bottom 1))
                                             x
                                             (map (lambda (e)
-                                                   (let ([s (row-position v doc (row (vector-ref e 0)))])
-                                                     (let-values ([(a z line) (line-at v doc s)])
-                                                       (cons (make-spot b (if (long-line? line a z) (segment-edge v doc line a z (vector-ref e 1)) a) #f)
+                                                   (let-values ([(n a z) (row-at v doc (row-position v doc (row (vector-ref e 0))))])
+                                                     (let ([cut (row-cut-line v doc a z)])
+                                                       (cons (make-spot b
+                                                               (if cut
+                                                                   (fxmax a (cut-edge v doc cut (fx+ (cut-line-first cut)
+                                                                                                    (fxmin (vector-ref e 1) (cut-line-pieces cut)))))
+                                                                   a)
+                                                               #f)
                                                              (inexact (vector-ref e 2))))))
                                                  (vector->list left))
                                             (if cells (vector-ref cells 0) (and old (facts-columns old)))
@@ -3854,7 +4089,7 @@
                           (let ([rows (field ask "rows")] [pieces (field-or-false ask "pieces")] [other (field-or-false ask "other")])
                             (let ([lo (row (vector-ref rows 0))] [hi (fxmin total (moved-end steps (vector-ref rows 1)))])
                               (client-view-ask-set! cs
-                                (make-ask (spot lo) (and (fx< hi total) (spot hi))
+                                (make-ask (spot lo) (and (fx< hi total) (spot hi)) (fxmax 1 (fx- hi lo))
                                           (if pieces
                                               (map (lambda (p) (cons (spot (row (vector-ref p 0))) (cons (vector-ref p 1) (vector-ref p 2))))
                                                    (vector->list pieces))
@@ -4557,8 +4792,7 @@
     (check-position 'views:unfold! view position)
     (let-values ([(opened kept) (partition (lambda (f) (fx<= (spot-position (car f)) position (spot-position (cdr f))))
                                            (live-folds view))])
-      (view-record-folds-set! view kept)
-      (folds-changed! view opened)))
+      (unless (null? opened) (change-folds! view opened kept))))
   (mark-dirty!))
 
 (define (folds-at view position)

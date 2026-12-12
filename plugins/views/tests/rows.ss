@@ -6,8 +6,13 @@
   (set! seed (mod (+ (* seed 1103515245) 12345) 2147483648))
   (mod (quotient seed 65536) n))
 
+;; Lines long enough to be cut into pieces, where a test asks for them.
+(define long-lines? #f)
+
 (define (random-text)
-  (list->string (map (lambda (i) (string-ref "ab\n" (rand 3))) (iota (rand 5)))))
+  (if (and long-lines? (fx= (rand 4) 0))
+      (string-append (make-string (+ 500 (rand 900)) (string-ref "xy z" (rand 4))) (if (fx= (rand 2) 0) "\n" ""))
+      (list->string (map (lambda (i) (string-ref "ab\n" (rand 3))) (iota (rand 5))))))
 
 (define (random-datum depth)
   (case (if (fx= depth 0) (rand 2) (rand 6))
@@ -70,21 +75,21 @@
             [(and (char? (document:token doc p)) (fx> (document:node-start (document:enclosing doc p)) 0)) (list p 0 boundary)]
             [else (loop (fx+ 1 (mod p (fxmax 1 (fx- n 2)))) (fx+ tries 1))])))))
 
-(define (row-start idx doc n wrap?)
-  (call-with-values (lambda () (row-index-row-start idx doc n wrap?)) list))
+(define (row-start idx doc n count)
+  (call-with-values (lambda () (row-index-row-start idx doc n count)) list))
 
-(define (same-counts? idx fresh doc wrap?)
-  (and (fx= (row-index-rows idx wrap?) (row-index-rows fresh wrap?))
-       (for-all (lambda (p) (fx= (row-index-starts-before idx doc p wrap?) (row-index-starts-before fresh doc p wrap?)))
+(define (same-counts? idx fresh doc count)
+  (and (fx= (row-index-rows idx count) (row-index-rows fresh count))
+       (for-all (lambda (p) (fx= (row-index-starts-before idx doc p count) (row-index-starts-before fresh doc p count)))
                 (iota (fx+ (document:length doc) 1)))
-       (for-all (lambda (n) (equal? (row-start idx doc n wrap?) (row-start fresh doc n wrap?)))
-                (iota (row-index-rows fresh wrap?)))))
+       (for-all (lambda (n) (equal? (row-start idx doc n count) (row-start fresh doc n count)))
+                (iota (row-index-rows fresh count)))))
 
 ;; Counted as pieces, a long line counts exactly only in an index read for
 ;; long lines, so those counts are compared once both are read.
 (define (same-rows? idx fresh doc)
-  (and (same-counts? idx fresh doc #f)
-       (same-counts? (row-index-read idx doc) (row-index-read fresh doc) doc #t)))
+  (and (same-counts? idx fresh doc (row-count lines))
+       (same-counts? (row-index-read idx doc) (row-index-read fresh doc) doc (row-count pieces))))
 
 (define (long-lines-and-index idx doc a z)
   (call-with-values (lambda () (row-index-long-lines idx doc a z)) list))
@@ -216,63 +221,120 @@
         (buffers:kill! b)))
     (check-equal? '() wrong)))
 
-(define (kind-whole? n)
-  (or (document:atom? n) (let ([k (buffers:kind (document:node-kind n))]) (and k (buffers:kind-whole? k)))))
+(define (marks element)
+  (map (lambda (name) (test-user:element-attribute element name)) '("data-line" "data-at" "data-to")))
 
-;; Each row drawn, by the position it starts at and its number.
-(define (numbered-by-position v)
-  (let ([e (views-test/page:element-for-no-client v)])
-    (values
-      (map (lambda (x)
-             (let ([at (test-user:element-attribute x "data-at")] [line (test-user:element-attribute x "data-line")])
-               (cons (if at (string->number at) (views-test/text:line-start v (string->number line)))
-                     (string->number (test-user:element-attribute x "data-tuna-row")))))
-           (test-user:elements-with e "data-tuna-row"))
-      (views-test/page:total-rows e))))
+;; What a page counts of a drawn view, each with the number the page
+;; gives it: a row's element, or each piece of a line whose pieces flow
+;; down, numbered on from its line's.
+(define (counted-elements e flow?)
+  (apply append
+    (map (lambda (row)
+           (let ([n (string->number (test-user:element-attribute row "data-tuna-row"))]
+                 [pieces (test-user:elements-with row "data-tuna-piece")])
+             (if (and flow? (pair? pieces))
+                 (map (lambda (p)
+                        (list (+ n (string->number (test-user:element-attribute p "data-tuna-piece"))) (marks p) (test-user:element-text p)))
+                      pieces)
+                 (list (list n (marks row) (test-user:element-text row))))))
+         (test-user:elements-with e "data-tuna-row"))))
 
-;; A view numbers its rows from 0 at the first it shows, without holes:
-;; a row is shown where it meets the narrowing and no fold hides its
-;; start, which a fold that starts inside the narrowing does from just
-;; past its start to its end; a narrowing that starts inside a row shows
-;; that row's part. So each
-;; row the view draws has as its number the count of rows shown before
-;; the row holding its start, counted here from the rows of the whole
-;; buffer drawn with neither, each ending where the row index, tested
-;; above against a fresh build, ends it.
-(test "under folds and a narrowing anywhere a view numbers each row it draws by the rows it shows before it, without holes"
-  (let ([wrong '()])
-    (do ([d 0 (fx+ d 1)]) ((fx= d 60))
+(define (stand-in-count e side)
+  (string->number (test-user:element-attribute (views-test/page:spacer e side) "data-tuna-count")))
+
+;; The view as the page is drawn it after asking for rows LO to HI.
+(define (ask-rows! page v lo hi)
+  (views-test/page:report! page v 1 0 #f
+    (cons "top" (vector 0 0.0)) (cons "bottom" (vector 0 0.0)) (cons "ask" (list (cons "rows" (vector lo hi)))))
+  (views-test/page:view-element page v))
+
+(define (live-folds v n)
+  (fold-left (lambda (acc p) (fold-left (lambda (acc f) (if (member f acc) acc (cons f acc))) acc (views:folds-at v p)))
+             '() (iota n)))
+
+(define (random-range total)
+  (let ([lo (rand total)]) (cons lo (+ lo 1 (rand (- total lo))))))
+
+;; Nothing here says where a row starts: what the view draws for one ask
+;; is held against what it draws for another. A draw opens the folds
+;; that hold a cursor, so the folds are read after each.
+(test "whatever rows a page asks for, under folds and a narrowing, wrapping or not, a view numbers the first row it draws by the rows above it, counts the same rows in all, and draws at each number the row that was there"
+  (let ([wrong '()] [page (views-test/page:open 400)])
+    (set! long-lines? #t)
+    (do ([d 0 (fx+ d 1)]) ((fx= d 1500))
+      (set! seed (+ d 1))
       (let* ([b (buffers:make (buffers:free-name "rows") (document:from-datum (apply views-test/md:doc '() (map (lambda (i) (random-md 2)) (iota (+ 2 (rand 5)))))))]
              [v (views:make b)]
              [n (document:length (buffers:document b))]
-             [starts (let-values ([(rows total) (numbered-by-position v)]) (list-sort < (map car rows)))]
-             [idx (make-row-index (buffers:document b) 0 kind-whole? 512)]
-             [folds (map (lambda (k) (let* ([a (+ 1 (rand (- n 2)))] [z (+ a 1 (rand (- n a 1)))]) (views:fold! v a z) (cons a z))) (iota 3))]
-             [lo (+ 1 (rand (- n 2)))]
-             [hi (+ lo (rand (- n lo)))])
-        (views:narrow! v lo hi)
-        (let*-values ([(rows total) (numbered-by-position v)]
-                      [(ends) (map (lambda (s) (let-values ([(kind a z) (row-index-block-at idx (buffers:document b) s)]) (max z (+ s 1)))) starts)]
-                      [(shown) (fold-right (lambda (s e acc)
-                                             (if (and (or (and (< lo hi) (< s hi) (> e lo)) (= s hi (- n 1)))
-                                                      (not (exists (lambda (f) (and (>= (car f) lo) (< (car f) s (cdr f)))) folds)))
-                                                 (cons s acc)
-                                                 acc))
-                                           '() starts ends)])
-          (for-each
-            (lambda (r)
-              (let* ([holding (fold-left (lambda (at s) (if (<= s (car r)) s at)) (car starts) starts)]
-                     [want (length (filter (lambda (s) (< s holding)) shown))])
-                (when (and (null? wrong) (not (= want (cdr r))))
-                  (set! wrong (list (document:datums (buffers:document b)) folds lo hi r want)))))
-            rows)
-          (unless (or (pair? wrong) (null? rows) (equal? (map cdr rows) (map (lambda (i) (+ i (cdar rows))) (iota (length rows)))))
-            (set! wrong (list 'holes rows)))
-          (unless (or (pair? wrong) (= total (length shown)))
-            (set! wrong (list 'total total (length shown) (document:datums (buffers:document b)) folds lo hi))))
+             [wrap? (even? d)])
+        (views:set-option! v views:wrap-lines wrap?)
+        (when (> n 2)
+          (do ([k 0 (+ k 1)]) ((= k 3))
+            (let* ([a (+ 1 (rand (- n 2)))] [z (+ a 1 (rand (- n a 1)))]) (views:fold! v a z)))
+          (unless (= (rand 3) 0)
+            (let ([lo (+ 1 (rand (- n 2)))]) (views:narrow! v lo (+ lo (rand (- n lo)))))))
+        (views-test/page:view-element page v)
+        (let* ([folds (live-folds v n)]
+               [all (ask-rows! page v 0 100000)]
+               [rows (counted-elements all wrap?)]
+               [total (+ (stand-in-count all "above") (length rows) (stand-in-count all "below"))])
+          (define (note! . what) (set! wrong (cons (cons* 'seed (+ d 1) what) wrong)))
+          (if (not (equal? (map car rows) (iota total)))
+              (note! 'all (map car rows) total)
+              (for-each
+                (lambda (range)
+                  (let* ([e (ask-rows! page v (car range) (cdr range))]
+                         [drawn (counted-elements e wrap?)]
+                         [above (stand-in-count e "above")] [below (stand-in-count e "below")])
+                    (cond
+                      [(not (equal? folds (live-folds v n))) (note! 'folds range)]
+                      [(not (equal? (map car drawn) (map (lambda (k) (+ above k)) (iota (length drawn)))))
+                       (note! 'numbers range above (map car drawn))]
+                      [(not (= total (+ above (length drawn) below))) (note! 'total range total above (length drawn) below)]
+                      [(not (for-all (lambda (r) (equal? r (list-ref rows (car r)))) drawn)) (note! 'elements range drawn rows)]
+                      [(and (= (cdr range) (+ (car range) 1)) (not (assv (car range) drawn))) (note! 'missing range (map car drawn))])))
+                (append (map (lambda (k) (cons k (+ k 1))) (iota total))
+                        (if (= total 0) '() (map (lambda (i) (random-range total)) (iota 5)))))))
         (views:drop! v)
         (buffers:kill! b)))
-    (check-equal? '() wrong)))
+    (set! long-lines? #f)
+    (check-equal? 0 (length wrong))
+    (check-equal? '() (list-head (reverse wrong) (min 3 (length wrong))))))
+
+(define (numbers e)
+  (map (lambda (x) (string->number (test-user:element-attribute x "data-tuna-row"))) (test-user:elements-with e "data-tuna-row")))
+
+(define (count-from first n) (map (lambda (i) (+ first i)) (iota n)))
+
+(define (text-end v) (- (document:length (buffers:document (views:buffer v))) 1))
+
+;; No display lays out more than 1,024 rows in a view's height, and a
+;; view keeps views:drawn-screens view heights drawn beyond each edge.
+(test "a page that asks for every row of a large buffer is drawn those from where its ask starts that views:drawn-screens view heights beyond each edge could hold"
+  (let* ([page (views-test/page:open 400)] [v (views:make (buffers:make (buffers:free-name "large") (views-test/text:lines 20000)))])
+    (views:set-option! v views:drawn-screens 1/2)
+    (let ([e (ask-rows! page v 100 20001)])
+      (check-equal? (list 100 (count-from 100 2048) (- 20001 2148))
+        (list (stand-in-count e "above") (numbers e) (stand-in-count e "below"))))))
+
+(test "a page at the end of a buffer that grows, and does not ask again, is drawn no more than twice the rows it asked for"
+  (let* ([page (views-test/page:open 400)] [v (views:make (buffers:make (buffers:free-name "growing") (views-test/text:lines 1000)))])
+    (check-equal? (count-from 960 41) (numbers (ask-rows! page v 960 1001)))
+    (buffers:insert! (views:buffer v) (text-end v) (views-test/text:lines 10000))
+    (let ([e (views-test/page:view-element page v)])
+      (check-equal? (list 960 (count-from 960 82) (- 11001 1042))
+        (list (stand-in-count e "above") (numbers e) (stand-in-count e "below"))))))
+
+(define (kept page v)
+  (cdr (assoc "kept" (views-test/page:prop (views-test/page:view-element page v) "edits"))))
+
+(test "an edit that splits a line keeps the rows before it and those after its second half, and one at the empty last line the rows before that"
+  (let* ([page (views-test/page:open 400)] [v (views:make (buffers:make (buffers:free-name "split") (views-test/text:lines 100)))])
+    (views-test/page:view-element page v)
+    (buffers:insert! (views:buffer v) (+ (views-test/text:line-start v 50) 3) "\n")
+    (check-equal? '#(49 51) (kept page v))
+    (buffers:insert! (views:buffer v) (text-end v) "x")
+    (check-equal? '#(101 0) (kept page v))))
 
 ;; A whole node's lines are no blocks of the view's, so finding the long
 ;; lines among the blocks within twice the reach, which each draw looks

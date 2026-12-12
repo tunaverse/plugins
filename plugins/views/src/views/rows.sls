@@ -3,9 +3,9 @@
 ;; without the walk, as the one run the walk would find there.
 (library (views rows)
   (export for-each-frame-run
-          make-row-index row-index? row-index-version row-index-update row-index-rows row-index-starts-before
-          row-index-row-start row-index-block-at row-index-long-lines row-index-kinds-changed?
-          row-index-read row-index-read?)
+          make-row-index row-index? row-index-version row-index-update row-count row-index-rows
+          row-index-starts-before row-index-row-start row-index-block-at row-index-long-lines
+          row-index-kinds-changed? row-index-read row-index-read?)
   (import (chezscheme) (document))
 
   (define gap 0)
@@ -77,8 +77,10 @@
                     [else (loop (fx+ j 1) (fx+ q 1) st)]))))))
       start))
 
-  (define (text-only? doc from to)
-    (and (fx< from to) (fx= (chars-in doc from to) (fx- to from)) (fx= (atoms-in doc from to) 0)))
+  ;; Part of F's content may lie whole inside a child's text, where a view
+  ;; starts or ends there, and that text is none of F's.
+  (define (text-only? doc F from to)
+    (and (fx< from to) (fx= (chars-in doc from to) (fx- to from)) (fx= (atoms-in doc from to) 0) (own? doc F from)))
 
   ;; Each run goes to PROC as it is found, with whether another follows,
   ;; so a draw makes no list of its runs. A line run whose end JOINS? is
@@ -94,7 +96,7 @@
               [else (proc ps pe pl pc #t) (set! ps s) (set! pe e) (set! pl line?) (set! pc children)])))
         (when ps (proc ps pe pl pc #f))))
     (cond
-      [(not (text-only? doc from to)) (pending-runs (lambda (run!) (walk-runs doc F from to run!)))]
+      [(not (text-only? doc F from to)) (pending-runs (lambda (run!) (walk-runs doc F from to run!)))]
       [(fx= (text-rows doc from to) 1) (proc from to #t '() #f)]
       [else
        (pending-runs
@@ -226,7 +228,12 @@
   (define (rows-of x) (fxv-sum (vector-ref x 2)))
   (define (wrapped-of x) (fxv-sum (vector-ref x 3)))
 
-  (define (counted x wrap?) (vector-ref x (if wrap? 3 2)))
+  ;; A long line is one of the rows counted as lines, and as many as its
+  ;; pieces of those counted as pieces, which only an index read for long
+  ;; lines counts exactly.
+  (define-enumeration row-count (lines pieces) row-counts)
+
+  (define (counted x count) (vector-ref x (if (eq? count 'pieces) 3 2)))
 
   (define (pieces-of len limit) (fxquotient (fx+ len (fx- limit 1)) limit))
 
@@ -291,9 +298,7 @@
     (let-values ([(ks vs) (hashtable-entries (row-index-kinds idx))])
       (exists (lambda (k v) (not (eq? v (kind-whole? k)))) (vector->list ks) (vector->list vs))))
 
-  ;; WRAP? counts a long line as its pieces, which only an index read
-  ;; for long lines counts exactly.
-  (define (row-index-rows idx wrap?) ((if wrap? wrapped-of rows-of) (row-index-tree idx)))
+  (define (row-index-rows idx count) (fxv-sum (counted (row-index-tree idx) count)))
 
   ;; A long line counted as its pieces counts all of them where it starts
   ;; before P: a piece's start is a draw's to place, past moved edges.
@@ -305,9 +310,9 @@
       [(text-kind? kind) (fx+ 1 (newlines-in doc start (fx- (fx+ start o) 1)))]
       [else weight]))
 
-  (define (starts-before t doc p wrap?)
+  (define (starts-before t doc p count)
     (let down ([x t] [p p] [off 0] [rows 0])
-      (let ([lens (vector-ref x 1)] [rs (counted x wrap?)] [n (size-of x)])
+      (let ([lens (vector-ref x 1)] [rs (counted x count)] [n (size-of x)])
         (let loop ([i 0] [p p] [off off] [rows rows])
           (cond
             [(fx= i n) rows]
@@ -316,13 +321,13 @@
             [(leaf? x) (fx+ rows (starts-in doc (bytevector-u8-ref (vector-ref x 0) i) off p (fxvector-ref rs i)))]
             [else (down (vector-ref (vector-ref x 0) i) p off rows)])))))
 
-  (define (row-index-starts-before idx doc p wrap?) (starts-before (row-index-tree idx) doc p wrap?))
+  (define (row-index-starts-before idx doc p count) (starts-before (row-index-tree idx) doc p count))
 
   ;; The start of row N, and which piece of its line it is: always 0 but
-  ;; where WRAP? counts a long line as its pieces.
-  (define (row-index-row-start idx doc n wrap?)
+  ;; in a long line counted as its pieces.
+  (define (row-index-row-start idx doc n count)
     (let down ([x (row-index-tree idx)] [n n] [off 0])
-      (let ([lens (vector-ref x 1)] [rs (counted x wrap?)] [k (size-of x)])
+      (let ([lens (vector-ref x 1)] [rs (counted x count)] [k (size-of x)])
         (let loop ([i 0] [n n] [off off])
           (cond
             [(fx= i k) (assertion-violation 'views "past the last row" n)]
@@ -521,6 +526,9 @@
   ;; frame holding it afterwards must also have held what it removed.
   ;; An edit that no frame holds, as one that replaces the root, makes the
   ;; index anew, and leaves no row unchanged.
+  ;; Returns the index and the stretch of DOC whose rows the edit made
+  ;; anew: every row that ends at or before its start, or starts at or
+  ;; after its end, is as it was.
   (define (row-index-update idx doc version s r k removed inserted whole?)
     (let* ([balanced? (fx= 0 (document:open-start removed) (document:open-end removed)
                            (document:open-start inserted) (document:open-end inserted))]
@@ -538,7 +546,7 @@
       (if F
           (update-in idx doc version s r k whole? F)
           (let ([fresh (make-row-index doc version whole? (row-index-limit idx))])
-            (values (if (row-index-read? idx) (row-index-read fresh doc) fresh) 0 0)))))
+            (values (if (row-index-read? idx) (row-index-read fresh doc) fresh) 0 (document:length doc))))))
 
   (define (update-in idx doc version s r k whole? F)
     (let* ([t (row-index-tree idx)]
@@ -590,7 +598,5 @@
               (when tail?
                 (if (root-last-empty? doc) (emit! acc last-line 1 1) (emit! acc gap 1 0)))
               (let* ([b (if tail? (fx+ b 1) b)]
-                     [before (starts-before t doc a #f)]
-                     [t2 (splice t doc a (fx- b delta) (acc-entries acc) delta (row-index-limit idx))]
-                     [after (fx- (rows-of t2) (starts-before t2 doc b #f))])
-                (values (new-row-index t2 version kinds (row-index-limit idx) (row-index-read? idx)) before after)))))))))
+                     [t2 (splice t doc a (fx- b delta) (acc-entries acc) delta (row-index-limit idx))])
+                (values (new-row-index t2 version kinds (row-index-limit idx) (row-index-read? idx)) a b)))))))))
