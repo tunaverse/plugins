@@ -56,7 +56,7 @@
                         (file-server-port server)))
                 (take-asked!))
   (check-equal? '("Voice input could not start: the speech model nemotron was not downloaded") (take-told!))
-  (check-equal? '() (voice-test:calls-named laptop "voice-start")))
+  (check-equal? '() (voice-test:calls-named laptop "tunaVoiceStart")))
 
 (test "a yes downloads the model into downloads' folder; dictation does not start once it is there, and the next listening uses it"
   (set! answer #t)
@@ -64,7 +64,7 @@
   (wait-told "Downloaded the speech model nemotron 07a08a3a405d")
   (check-equal? '("Downloading the speech model nemotron 07a08a3a405d…" "Downloaded the speech model nemotron 07a08a3a405d") (take-told!))
   (check-equal? "the model" (read-file stored))
-  (check-equal? '() (voice-test:calls-named laptop "voice-start"))
+  (check-equal? '() (voice-test:calls-named laptop "tunaVoiceStart"))
   (take-asked!)
   (let ([l (listen laptop)])
     (check (voice:listening? l))
@@ -103,6 +103,6 @@
   (wait-told "Downloaded the slow test model 1")
   (check-equal? '("Downloading the slow test model 1…" "The slow test model 1 is still downloading" "Downloaded the slow test model 1")
                 (take-told!))
-  (check-equal? '() (voice-test:calls-named laptop "voice-start"))
+  (check-equal? '() (voice-test:calls-named laptop "tunaVoiceStart"))
   (take-asked!)
   (options:unset! voice:model))

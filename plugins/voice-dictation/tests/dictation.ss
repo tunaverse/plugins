@@ -22,7 +22,7 @@
 
 (define (dictating?) (and (member "Dictating" (map modes:lighter (modes:active-minor-modes (layout:selected-view)))) #t))
 
-(define (stop-calls client) (voice-test:calls-named client "voice-stop"))
+(define (stop-calls client) (voice-test:calls-named client "tunaVoiceStop"))
 
 (define (finish-audio! client)
   (let ([number (voice-test:capture client)])
@@ -46,7 +46,7 @@
   (test-user:press! "C-x 2")
   (check-equal? #f (dictating?))
   (start! laptop)
-  (check-equal? 1 (length (voice-test:calls-named laptop "voice-start")))
+  (check-equal? 1 (length (voice-test:calls-named laptop "tunaVoiceStart")))
   (check-equal? "Dictating… (C-c v to stop)" (echo-area:current-message))
   (check (for-all (lambda (v) (member "Dictating" (map modes:lighter (modes:active-minor-modes v)))) (layout:views)))
   (test-user:press! "C-x 1"))
@@ -176,7 +176,7 @@
   (let ([laptop-capture (voice-test:capture laptop)])
     (start! phone)
     (check-equal? (list laptop-capture) (stop-calls laptop))
-    (check-equal? 1 (length (voice-test:calls-named phone "voice-start")))
+    (check-equal? 1 (length (voice-test:calls-named phone "tunaVoiceStart")))
     (test-user:show! "|")
     (say! phone "Phone")
     (check-equal? "Phone|" (test-user:text))

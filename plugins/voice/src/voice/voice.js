@@ -1,4 +1,5 @@
-import { send, upload, define } from "tuna";
+import { action } from "datastar";
+import { event, upload } from "tuna";
 
 const constraints = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } };
 
@@ -13,10 +14,10 @@ function errorName(error) {
   return typeof name === "string" && /^[A-Za-z]{1,64}$/.test(name) ? name : "Error";
 }
 
-function fail(number, problem, name) {
+function fail(ctx, number, problem, name) {
   if (opening === number) opening = 0;
-  send(name === undefined ? { type: "voice-problem", capture: number, problem }
-                          : { type: "voice-problem", capture: number, problem, name });
+  return event(ctx, name === undefined ? { type: "voice-problem", capture: number, problem }
+                                       : { type: "voice-problem", capture: number, problem, name });
 }
 
 function stopTracks(stream) {
@@ -79,7 +80,7 @@ function openContext(stream, rate) {
 
 // The microphone opens before the AudioContext is made, since WebKit lets
 // a context start without a gesture only while the page captures.
-async function open(start) {
+async function open(ctx, start) {
   const number = start.capture;
   opening = number;
   if (capture !== null) {
@@ -88,19 +89,19 @@ async function open(start) {
   }
   if (!window.isSecureContext) {
     dropPrepared();
-    return fail(number, "insecure");
+    return fail(ctx, number, "insecure");
   }
   if (navigator.mediaDevices?.getUserMedia === undefined || typeof AudioWorkletNode === "undefined") {
-    return fail(number, "unavailable");
+    return fail(ctx, number, "unavailable");
   }
   let stream;
   try {
     stream = await takePrepared();
   } catch (error) {
     const name = errorName(error);
-    if (name === "NotAllowedError" || name === "SecurityError") return fail(number, "denied", name);
-    if (name === "NotFoundError" || name === "OverconstrainedError") return fail(number, "no-microphone", name);
-    return fail(number, "error", name);
+    if (name === "NotAllowedError" || name === "SecurityError") return fail(ctx, number, "denied", name);
+    if (name === "NotFoundError" || name === "OverconstrainedError") return fail(ctx, number, "no-microphone", name);
+    return fail(ctx, number, "error", name);
   }
   if (opening !== number) {
     stopTracks(stream);
@@ -136,32 +137,38 @@ async function open(start) {
         if (capture?.number !== number) return;
         release(capture);
         capture = null;
-        fail(number, "ended");
+        fail(ctx, number, "ended");
       });
     }
   } catch (error) {
     stopTracks(stream);
     if (context !== null) void context.close();
-    if (opening === number) fail(number, "error", errorName(error));
+    if (opening === number) fail(ctx, number, "error", errorName(error));
   }
 }
 
-define("voice-start", (start) => {
-  void open(start);
+action({
+  name: "tunaVoiceStart",
+  apply(ctx, start) {
+    void open(ctx, start);
+  },
 });
 
 // Tuna waits for the empty chunk that ends a capture's audio, so a stop
 // sends one even when the capture was still opening.
-define("voice-stop", (number) => {
-  dropPrepared();
-  if (capture?.number === number) {
-    release(capture);
-    capture = null;
-    queue(number, null);
-  } else if (opening === number) {
-    opening = 0;
-    queue(number, null);
-  }
+action({
+  name: "tunaVoiceStop",
+  apply(ctx, number) {
+    dropPrepared();
+    if (capture?.number === number) {
+      release(capture);
+      capture = null;
+      queue(number, null);
+    } else if (opening === number) {
+      opening = 0;
+      queue(number, null);
+    }
+  },
 });
 
 // One upload at a time, so chunks arrive in order.
