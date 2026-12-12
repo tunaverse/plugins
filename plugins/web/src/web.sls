@@ -365,8 +365,9 @@
     (exists
       (lambda (entry)
         (let ([owner (car entry)] [test (cdr entry)])
-          (guard (e [#t (enqueue! (lambda () (call-as-owner owner (lambda () (spawn-task (lambda (restore) (report e)))))))
-                        #f])
+          (define (report-as-owner e)
+            (enqueue! (lambda () (call-as-owner owner (lambda () (spawn-task (lambda (restore) (report e))))))))
+          (guard (e [#t (report-as-owner e) #f])
             (call-as-owner owner (lambda () (test event))))))
       (client-quit-tests c)))
 
@@ -422,7 +423,7 @@
   ;; A command's later events wait as they do behind a question. The
   ;; awaited event is no item: it goes to the command, ahead of its
   ;; number, and runs no handler.
-  (define (await-event c type field value)
+  (define (await-event c type name value)
     (let ([w #f])
       (holding c
         (lambda (hold!)
@@ -436,7 +437,7 @@
                           (lambda () (assertion-violation 'web:await "the client already awaits an event" c))]
                          [(or (client-removed? c) (not (or (client-code c) (client-stream c)))) (lambda () #f)]
                          [else
-                          (set! w (make-page-wait type field value resume))
+                          (set! w (make-page-wait type name value resume))
                           (client-wait-set! c w)
                           #f]))])
                 (when refused (resume refused))))))
@@ -565,12 +566,12 @@
 
   (define no-content (response 204 '() ""))
 
-  (define (object? v)
+  (define (json-object? v)
     (and (list? v) (for-all pair? v)))
 
   (define (signals-event signals)
     (let ([event (field signals "event")])
-      (and (object? event)
+      (and (json-object? event)
            (let ([n (field event "n")]) (and (fixnum? n) (fx> n 0)))
            event)))
 
@@ -589,7 +590,7 @@
 
   (define (input request)
     (let ([signals (guard (e [(json-error? e) #f]) (read-signals request))])
-      (when (object? signals)
+      (when (json-object? signals)
         (let ([applied (field signals "applied")] [event (signals-event signals)])
           (let-values ([(c removed?)
                         (with-lock
@@ -657,7 +658,7 @@
 
   (define (signal-client request)
     (let ([signals (guard (e [(json-error? e) #f]) (read-signals request))])
-      (and (object? signals) (field signals "client"))))
+      (and (json-object? signals) (field signals "client"))))
 
   ;; The post that tells Tuna a screen is applied goes once, as an event
   ;; does: the page's next post carries the number too. It carries no
@@ -988,8 +989,8 @@
       (unless (and (for-all eq? styles stylesheet-files) (for-all eq? modules script-files) (for-all eq? earlies early-files))
         (update-head! styles modules earlies body-attributes))))
 
-  ;; A page runs its scripts once, and reads its body's attributes once,
-  ;; so one whose scripts, early scripts or attributes changed reloads.
+  ;; A page runs its scripts once, and its body's attributes come with
+  ;; it, so one whose scripts, early scripts or attributes changed reloads.
   (define (update-head! styles modules earlies attributes)
     (let ([new-links (map (lambda (f) (cons (head-file-slot f) (href f))) (filter head-file-bytes styles))]
           [new-hrefs (map (lambda (f) (cons (head-file-name f) (href f))) (filter head-file-bytes modules))]
@@ -1132,8 +1133,8 @@
                                   [filter-signals-include "^client$"])))
 
   ;; A page kept for the back button may be shown again, and then its
-  ;; stream reopens, so only a page that is going away says goodbye. A
-  ;; Datastar post is cancelled with its page, and a beacon is not.
+  ;; stream reopens, so only a page that is going away says goodbye. The
+  ;; browser drops a post that a page makes as it goes, and sends a beacon.
   (define goodbye-action
     "evt.persisted || navigator.sendBeacon('/goodbye', JSON.stringify({client: $client}))")
 
