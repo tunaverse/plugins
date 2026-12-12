@@ -1,5 +1,6 @@
 import { action } from "datastar";
-import { dragThreshold } from "views";
+
+const dragThreshold = 3;
 
 // Tuna asks about a press a round trip after it, so the page records
 // each press on an edge a container kind drags, and the pointer's moves

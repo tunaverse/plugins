@@ -105,9 +105,6 @@
   (define slots (make-hashtable equal-hash equal?))
   (define links '())
   (define script-hrefs '())
-  (define early-entries '())
-  (define early-files '())
-  (define early-hrefs '())
   (define attribute-entries '())
   (define body-attributes '())
   (define upload-entries '())
@@ -1047,19 +1044,15 @@
       entries))
 
   (define (refresh-head-files!)
-    (let ([styles (table-files stylesheets)] [modules (table-files scripts)] [earlies (table-files early-scripts)]
-          [attributes (tables:entries page-attributes)])
-      (unless (and (equal? styles stylesheet-entries) (equal? modules script-entries) (equal? earlies early-entries)
-                   (equal? attributes attribute-entries))
+    (let ([styles (table-files stylesheets)] [modules (table-files scripts)] [attributes (tables:entries page-attributes)])
+      (unless (and (equal? styles stylesheet-entries) (equal? modules script-entries) (equal? attributes attribute-entries))
         (let ([new-styles (read-head-files 'web:stylesheets 'stylesheet styles stylesheet-entries stylesheet-files)]
               [new-modules (read-head-files 'web:scripts 'script modules script-entries script-files)]
-              [new-earlies (read-head-files 'web:early-scripts 'early-script earlies early-entries early-files)]
               [new-attributes (usable-attributes attributes)])
           (set! stylesheet-entries styles)
           (set! script-entries modules)
-          (set! early-entries earlies)
           (set! attribute-entries attributes)
-          (update-head! new-styles new-modules new-earlies new-attributes)))))
+          (update-head! new-styles new-modules new-attributes)))))
 
   (define (check-files!)
     (define (check who)
@@ -1068,25 +1061,21 @@
             f
             (read-head-file who (head-file-slot f) (head-file-name f) (head-file-path f) f))))
     (let ([styles (map (check 'web:stylesheets) stylesheet-files)]
-          [modules (map (check 'web:scripts) script-files)]
-          [earlies (map (check 'web:early-scripts) early-files)])
-      (unless (and (for-all eq? styles stylesheet-files) (for-all eq? modules script-files) (for-all eq? earlies early-files))
-        (update-head! styles modules earlies body-attributes))))
+          [modules (map (check 'web:scripts) script-files)])
+      (unless (and (for-all eq? styles stylesheet-files) (for-all eq? modules script-files))
+        (update-head! styles modules body-attributes))))
 
   ;; A page runs its scripts once, and its body's attributes come with
-  ;; it, so one whose scripts, early scripts or attributes changed reloads.
-  (define (update-head! styles modules earlies attributes)
+  ;; it, so one whose scripts or attributes changed reloads.
+  (define (update-head! styles modules attributes)
     (let ([new-links (map (lambda (f) (cons (head-file-slot f) (href f))) (filter head-file-bytes styles))]
-          [new-hrefs (map (lambda (f) (cons (head-file-name f) (href f))) (filter head-file-bytes modules))]
-          [new-early (map href (filter head-file-bytes earlies))])
+          [new-hrefs (map (lambda (f) (cons (head-file-name f) (href f))) (filter head-file-bytes modules))])
       (with-lock
         (set! stylesheet-files styles)
         (set! script-files modules)
-        (set! early-files earlies)
         (set! links new-links)
-        (unless (and (equal? new-hrefs script-hrefs) (equal? new-early early-hrefs) (equal? attributes body-attributes))
+        (unless (and (equal? new-hrefs script-hrefs) (equal? attributes body-attributes))
           (set! script-hrefs new-hrefs)
-          (set! early-hrefs new-early)
           (set! body-attributes attributes)
           (set! scripts-version (fx+ scripts-version 1)))
         (for-each sync-head! connected))))
@@ -1195,7 +1184,7 @@
         (let ([f (and slot file
                       (with-lock
                         (find (lambda (f) (eqv? (head-file-slot f) slot))
-                              (append stylesheet-files script-files early-files))))])
+                              (append stylesheet-files script-files))))])
           (cond
             [(not f) not-found]
             [(string=? file (path-last (head-file-path f))) (file-response file (head-file-bytes f))]
@@ -1257,9 +1246,7 @@
         (put-char p #\>))))
 
   (define (body-content first)
-    (haml
-      (:main ([id "screen"]) (when first (raw-html first)))
-      (:script "document.dispatchEvent(new Event(\"tuna-first-screen\"))")))
+    (haml (:main ([id "screen"]) (when first (raw-html first)))))
 
   (define (import-map modules)
     (parameterize ([json-escape-html? #t])
@@ -1269,9 +1256,8 @@
                            (map (lambda (module) (cons (symbol->string (car module)) (cdr module))) modules)))))))
 
   ;; The first screen comes inside the page, so the browser paints no
-  ;; empty frame before it, and the early scripts can place it before the
-  ;; first paint: a module would run after it.
-  (define (shell id title-text styles modules early attributes first)
+  ;; empty frame before it.
+  (define (shell id title-text styles modules attributes first)
     (haml
       (:html ([lang "en"])
         (:head
@@ -1283,8 +1269,7 @@
           (:script ([type "module"] [src "/web/datastar-rocket.js"]))
           (:script ([type "module"] [src "/web/tuna.js"]))
           (map link-element styles)
-          (map (lambda (module) (haml (:script ([type "module"] [src (cdr module)])))) modules)
-          (map (lambda (src) (haml (:script ([src src])))) early))
+          (map (lambda (module) (haml (:script ([type "module"] [src (cdr module)])))) modules))
         (raw-html (body-start id attributes))
         (body-content first)
         (raw-html "</body>"))))
@@ -1307,7 +1292,7 @@
                       (set! opening (cons c opening))
                       c))])
           (post-as-web (lambda () (schedule-removal! c) (set! added-now (cons c added-now)) (client-added c)))
-          (let-values ([(first title modules early attributes)
+          (let-values ([(first title modules attributes)
                         (with-mutex lock
                           (let ([deadline (add-duration (current-time 'time-utc) (make-time 'time-duration 0 first-screen-wait))])
                             (let wait ()
@@ -1316,9 +1301,9 @@
                                 (wait))))
                           (set! opening (remq c opening))
                           (values (let ([first (client-first c)]) (and (bytevector? first) first)) (client-title c)
-                                  script-hrefs early-hrefs body-attributes))])
+                                  script-hrefs body-attributes))])
             (response 200 page-headers
-              (html->bytevector (shell id title (client-links c) modules early attributes first)))))
+              (html->bytevector (shell id title (client-links c) modules attributes first)))))
         not-found))
 
   (define forbidden (response 403 '(("content-type" . "text/plain")) "Forbidden\n"))
@@ -1602,9 +1587,6 @@
 
 (tables:define-table scripts "Maps a name to a JavaScript module that every page loads.")
 
-(tables:define-table early-scripts
-  "Maps a name to a classic script that every page runs in its head, before the first screen is painted.")
-
 (tables:define-table page-attributes
   "Maps an attribute's name to its value, a Datastar expression, on the body of every page; a change reloads the open pages.")
 
@@ -1641,6 +1623,11 @@
     (assertion-violation 'web:call-page! "not 1 to 64 letters and digits, the first a letter" name))
   (guard (e [(json-error? e) (assertion-violation 'web:call-page! "(json) cannot write it" value)])
     (call-page client name value)))
+
+;; Haml escapes the text as it writes the attribute.
+(define (attribute-json value)
+  (guard (e [(json-error? e) (assertion-violation 'web:attribute-json "(json) cannot write it" value)])
+    (json->string value)))
 
 (define (ask-page client name value)
   (unless (client-record? client)

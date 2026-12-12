@@ -4,7 +4,8 @@
 (library (views rows)
   (export for-each-frame-run
           make-row-index row-index? row-index-version row-index-update row-index-rows row-index-starts-before
-          row-index-row-start row-index-block-at row-index-long-lines row-index-kinds-changed?)
+          row-index-row-start row-index-block-at row-index-long-lines row-index-kinds-changed?
+          row-index-read row-index-read?)
   (import (chezscheme) (document))
 
   (define gap 0)
@@ -124,23 +125,30 @@
               (set! children (cons child children)))))
       (when (fx< start to) (end-run! to has-text?))))
 
-  (define (make-acc limit) (cons '() limit))
+  ;; An accumulator of an index whose text has been read for long lines
+  ;; reads what it emits too, so the index stays read.
+  (define (make-acc limit read?) (vector '() limit read?))
 
-  (define (acc-limit acc) (cdr acc))
+  (define (acc-limit acc) (vector-ref acc 1))
+
+  (define (acc-read? acc) (vector-ref acc 2))
 
   (define (emit! acc kind len rows)
     (when (fx> len 0)
-      (let ([l (car acc)])
+      (let ([l (vector-ref acc 0)])
         (if (and (pair? l) (fx= (vector-ref (car l) 0) kind) (joinable? kind))
             (let ([e (car l)])
               (vector-set! e 1 (fx+ (vector-ref e 1) len))
               (vector-set! e 2 (fx+ (vector-ref e 2) rows)))
-            (set-car! acc (cons (vector kind len rows) l))))))
+            (vector-set! acc 0 (cons (vector kind len rows) l))))))
 
-  (define (acc-entries acc) (reverse (car acc)))
+  (define (acc-entries acc) (reverse (vector-ref acc 0)))
 
   (define (emit-text! acc doc from to)
-    (emit! acc (if (fx<= (fx- to from) (acc-limit acc)) short text) (fx- to from) (text-rows doc from to)))
+    (cond
+      [(fx<= (fx- to from) (acc-limit acc)) (emit! acc short (fx- to from) (text-rows doc from to))]
+      [(acc-read? acc) (emit-read-text! acc doc from to)]
+      [else (emit! acc text (fx- to from) (text-rows doc from to))]))
 
   (define (emit-read-text! acc doc from to)
     (let ([limit (acc-limit acc)])
@@ -192,16 +200,19 @@
           (and (eqv? (document:token doc (fx- ce 1)) #\newline)
                (fx= (document:node-start (document:enclosing doc (fx- ce 1))) 0)))))
 
-  (define (build-entries doc whole? limit)
-    (let ([acc (make-acc limit)] [n (document:length doc)])
+  (define (build-entries doc whole? limit read?)
+    (let ([acc (make-acc limit read?)] [n (document:length doc)])
       (emit! acc gap 1 0)
       (split! acc doc (document:token doc 0) 1 (fx- n 1) whole?)
       (if (root-last-empty? doc) (emit! acc last-line 1 1) (emit! acc gap 1 0))
       (acc-entries acc)))
 
-  ;; A leaf is a bytevector of kinds and two fxvectors of lengths and
-  ;; rows, not a record per entry: a leaf of 64 entries is three objects,
-  ;; and an index of a million whole nodes holds an entry for each.
+  ;; A leaf is a bytevector of kinds and three fxvectors of lengths, rows
+  ;; and wrapped rows, not a record per entry: a leaf of 64 entries is four
+  ;; objects, and an index of a million whole nodes holds an entry for
+  ;; each. Where lines wrap, a long line is drawn as its pieces, each a row
+  ;; of its own, so it counts one wrapped row a piece; text not read for
+  ;; long lines counts its lines.
   (define leaf-max 64)
   (define branch-max 32)
 
@@ -213,20 +224,31 @@
 
   (define (len-of x) (fxv-sum (vector-ref x 1)))
   (define (rows-of x) (fxv-sum (vector-ref x 2)))
+  (define (wrapped-of x) (fxv-sum (vector-ref x 3)))
 
-  (define (make-leaf entries)
-    (let* ([n (length entries)] [k (make-bytevector n)] [l (make-fxvector n)] [r (make-fxvector n)])
+  (define (counted x wrap?) (vector-ref x (if wrap? 3 2)))
+
+  (define (pieces-of len limit) (fxquotient (fx+ len (fx- limit 1)) limit))
+
+  (define (wrapped-rows kind len rows limit)
+    (if (and (fx= kind line) (fx> len limit)) (pieces-of len limit) rows))
+
+  (define (make-leaf limit entries)
+    (let* ([n (length entries)] [k (make-bytevector n)] [l (make-fxvector n)] [r (make-fxvector n)] [w (make-fxvector n)])
       (let loop ([es entries] [i 0])
         (unless (null? es)
-          (bytevector-u8-set! k i (vector-ref (car es) 0))
-          (fxvector-set! l i (vector-ref (car es) 1))
-          (fxvector-set! r i (vector-ref (car es) 2))
+          (let ([kind (vector-ref (car es) 0)] [len (vector-ref (car es) 1)] [rows (vector-ref (car es) 2)])
+            (bytevector-u8-set! k i kind)
+            (fxvector-set! l i len)
+            (fxvector-set! r i rows)
+            (fxvector-set! w i (wrapped-rows kind len rows limit)))
           (loop (cdr es) (fx+ i 1))))
-      (vector k l r)))
+      (vector k l r w)))
 
   (define (make-branch children)
     (let ([v (list->vector children)])
-      (vector v (apply fxvector (map len-of children)) (apply fxvector (map rows-of children)))))
+      (vector v (apply fxvector (map len-of children)) (apply fxvector (map rows-of children))
+              (apply fxvector (map wrapped-of children)))))
 
   (define (chunks xs k)
     (if (null? xs)
@@ -242,15 +264,18 @@
         (car nodes)
         (raise-up (map make-branch (chunks nodes branch-max)))))
 
-  (define (tree-from-entries entries)
-    (if (null? entries) (make-branch '()) (make-branch (list (raise-up (map make-leaf (chunks entries leaf-max)))))))
+  (define (tree-from-entries limit entries)
+    (if (null? entries)
+        (make-branch '())
+        (make-branch (list (raise-up (map (lambda (es) (make-leaf limit es)) (chunks entries leaf-max)))))))
 
   ;; KINDS holds each kind the rule asked about with its answer, so a kind
   ;; redefined to be whole, or no longer, is noticed. A line longer than
-  ;; LIMIT positions is long.
+  ;; LIMIT positions is long. READ? says every line longer than LIMIT is
+  ;; an entry of its own, so the wrapped rows are counted exactly.
   (define-record-type (row-index new-row-index row-index?)
     (sealed #t)
-    (fields tree version kinds limit))
+    (fields tree version kinds limit read?))
 
   (define (asking whole? kinds)
     (lambda (n)
@@ -260,38 +285,44 @@
 
   (define (make-row-index doc version whole? limit)
     (let ([kinds (make-eq-hashtable)])
-      (new-row-index (tree-from-entries (build-entries doc (asking whole? kinds) limit)) version kinds limit)))
+      (new-row-index (tree-from-entries limit (build-entries doc (asking whole? kinds) limit #f)) version kinds limit #f)))
 
   (define (row-index-kinds-changed? idx kind-whole?)
     (let-values ([(ks vs) (hashtable-entries (row-index-kinds idx))])
       (exists (lambda (k v) (not (eq? v (kind-whole? k)))) (vector->list ks) (vector->list vs))))
 
-  (define (row-index-rows idx) (rows-of (row-index-tree idx)))
+  ;; WRAP? counts a long line as its pieces, which only an index read
+  ;; for long lines counts exactly.
+  (define (row-index-rows idx wrap?) ((if wrap? wrapped-of rows-of) (row-index-tree idx)))
 
-  (define (starts-in doc kind start o)
+  ;; A long line counted as its pieces counts all of them where it starts
+  ;; before P: a piece's start is a draw's to place, past moved edges.
+  (define (starts-in doc kind start o weight)
     (cond
       [(fx= o 0) 0]
       [(fx= kind gap) 0]
       [(fx= kind atoms) o]
       [(text-kind? kind) (fx+ 1 (newlines-in doc start (fx- (fx+ start o) 1)))]
-      [else 1]))
+      [else weight]))
 
-  (define (starts-before t doc p)
+  (define (starts-before t doc p wrap?)
     (let down ([x t] [p p] [off 0] [rows 0])
-      (let ([lens (vector-ref x 1)] [rs (vector-ref x 2)] [n (size-of x)])
+      (let ([lens (vector-ref x 1)] [rs (counted x wrap?)] [n (size-of x)])
         (let loop ([i 0] [p p] [off off] [rows rows])
           (cond
             [(fx= i n) rows]
             [(fx>= p (fxvector-ref lens i))
              (loop (fx+ i 1) (fx- p (fxvector-ref lens i)) (fx+ off (fxvector-ref lens i)) (fx+ rows (fxvector-ref rs i)))]
-            [(leaf? x) (fx+ rows (starts-in doc (bytevector-u8-ref (vector-ref x 0) i) off p))]
+            [(leaf? x) (fx+ rows (starts-in doc (bytevector-u8-ref (vector-ref x 0) i) off p (fxvector-ref rs i)))]
             [else (down (vector-ref (vector-ref x 0) i) p off rows)])))))
 
-  (define (row-index-starts-before idx doc p) (starts-before (row-index-tree idx) doc p))
+  (define (row-index-starts-before idx doc p wrap?) (starts-before (row-index-tree idx) doc p wrap?))
 
-  (define (row-index-row-start idx doc n)
+  ;; The start of row N, and which piece of its line it is: always 0 but
+  ;; where WRAP? counts a long line as its pieces.
+  (define (row-index-row-start idx doc n wrap?)
     (let down ([x (row-index-tree idx)] [n n] [off 0])
-      (let ([lens (vector-ref x 1)] [rs (vector-ref x 2)] [k (size-of x)])
+      (let ([lens (vector-ref x 1)] [rs (counted x wrap?)] [k (size-of x)])
         (let loop ([i 0] [n n] [off off])
           (cond
             [(fx= i k) (assertion-violation 'views "past the last row" n)]
@@ -299,9 +330,10 @@
             [(leaf? x)
              (let ([kind (bytevector-u8-ref (vector-ref x 0) i)])
                (cond
-                 [(fx= n 0) off]
-                 [(fx= kind atoms) (fx+ off n)]
-                 [else (document:line-start doc (fx+ (document:line doc off) n))]))]
+                 [(fx= n 0) (values off 0)]
+                 [(fx= kind atoms) (values (fx+ off n) 0)]
+                 [(text-kind? kind) (values (document:line-start doc (fx+ (document:line doc off) n)) 0)]
+                 [else (values off n)]))]
             [else (down (vector-ref (vector-ref x 0) i) n off)])))))
 
   (define (entry-at t p)
@@ -355,7 +387,7 @@
                 [(fx= kind text)
                  (let ([from (line-start-at idx doc (fxmax a start))]
                        [to (line-end-at idx doc (fx- (fxmin z (fx+ start len)) 1))]
-                       [acc (make-acc limit)])
+                       [acc (make-acc limit #t)])
                    (emit-read-text! acc doc from to)
                    (let ([es (acc-entries acc)])
                      (let loop ([es es] [at from])
@@ -367,8 +399,16 @@
                   (if (null? reads)
                       idx
                       (new-row-index
-                        (fold-left (lambda (t r) (splice t doc (vector-ref r 0) (vector-ref r 1) (vector-ref r 2) 0)) (row-index-tree idx) reads)
-                        (row-index-version idx) (row-index-kinds idx) limit))))))
+                        (fold-left (lambda (t r) (splice t doc (vector-ref r 0) (vector-ref r 1) (vector-ref r 2) 0 limit)) (row-index-tree idx) reads)
+                        (row-index-version idx) (row-index-kinds idx) limit (row-index-read? idx)))))))
+
+  ;; Every text not yet read is read once, so the wrapped rows are exact
+  ;; from then on; the index's updates read what they put in.
+  (define (row-index-read idx doc)
+    (if (row-index-read? idx)
+        idx
+        (let-values ([(starts read) (row-index-long-lines idx doc 0 (document:length doc))])
+          (new-row-index (row-index-tree read) (row-index-version read) (row-index-kinds read) (row-index-limit read) #t))))
 
   (define (line-start-at idx doc p) (let-values ([(kind s e) (row-index-block-at idx doc p)]) s))
 
@@ -394,7 +434,7 @@
                               (cdr acc)))]
         [else (loop (cdr es) (cons (car es) acc))])))
 
-  (define (splice t doc a b new delta)
+  (define (splice t doc a b new delta limit)
     (define pending new)
     (define (place out) (let ([o (append (reverse pending) out)]) (set! pending '()) o))
     (define (go x off)
@@ -403,7 +443,7 @@
             (let loop ([i 0] [s off] [out '()])
               (if (fx= i k)
                   (let ([es (merge-entries (reverse (place out)))])
-                    (if (null? es) '() (map make-leaf (chunks es leaf-max))))
+                    (if (null? es) '() (map (lambda (c) (make-leaf limit c)) (chunks es leaf-max))))
                   (let* ([kind (bytevector-u8-ref (vector-ref x 0) i)] [len (fxvector-ref lens i)] [e (fx+ s len)]
                          [entry (vector kind len (fxvector-ref (vector-ref x 2) i))])
                     (cond
@@ -425,7 +465,9 @@
                     (loop (fx+ i 1) e (if touched? (append (reverse (go c s)) acc) (cons c acc)))))))))
     ;; The root holds one node, which the splice rebuilds; splicing the
     ;; root itself would wrap the tree in one more level at every edit.
-    (let ([nodes (if (fx= (size-of t) 0) (map make-leaf (chunks (merge-entries new) leaf-max)) (go (vector-ref (vector-ref t 0) 0) 0))])
+    (let ([nodes (if (fx= (size-of t) 0)
+                     (map (lambda (c) (make-leaf limit c)) (chunks (merge-entries new) leaf-max))
+                     (go (vector-ref (vector-ref t 0) 0) 0))])
       (make-branch (if (null? nodes) '() (list (raise-up nodes))))))
 
   (define (child-of doc F x)
@@ -495,7 +537,8 @@
                              (up (document:enclosing doc o)))))))])
       (if F
           (update-in idx doc version s r k whole? F)
-          (values (make-row-index doc version whole? (row-index-limit idx)) 0 0))))
+          (let ([fresh (make-row-index doc version whole? (row-index-limit idx))])
+            (values (if (row-index-read? idx) (row-index-read fresh doc) fresh) 0 0)))))
 
   (define (update-in idx doc version s r k whole? F)
     (let* ([t (row-index-tree idx)]
@@ -537,7 +580,7 @@
         (let-values ([(a b) (if textless?
                                 (values (child-start s) (if (fx> k 0) (child-end (fx+ s k -1)) (if (own? doc F s) s (child-end s))))
                                 (values (holding-run-start doc F s) (holding-run-end doc F (fx+ s k))))])
-          (let ([acc (make-acc (row-index-limit idx))])
+          (let ([acc (make-acc (row-index-limit idx) (row-index-read? idx))])
             (cond
               [(and textless? (fx= (atoms-in doc a b) (fx- b a))) (emit! acc atoms (fx- b a) (fx- b a))]
               [textless? (document:for-each-child F a b (lambda (c at) (emit-block! acc doc c whole?)))]
@@ -547,7 +590,7 @@
               (when tail?
                 (if (root-last-empty? doc) (emit! acc last-line 1 1) (emit! acc gap 1 0)))
               (let* ([b (if tail? (fx+ b 1) b)]
-                     [before (starts-before t doc a)]
-                     [t2 (splice t doc a (fx- b delta) (acc-entries acc) delta)]
-                     [after (fx- (rows-of t2) (starts-before t2 doc b))])
-                (values (new-row-index t2 version kinds (row-index-limit idx)) before after)))))))))
+                     [before (starts-before t doc a #f)]
+                     [t2 (splice t doc a (fx- b delta) (acc-entries acc) delta (row-index-limit idx))]
+                     [after (fx- (rows-of t2) (starts-before t2 doc b #f))])
+                (values (new-row-index t2 version kinds (row-index-limit idx) (row-index-read? idx)) before after)))))))))
