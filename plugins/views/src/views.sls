@@ -1850,7 +1850,7 @@
            [pl (current-place v)] [at (place-row v doc pl)]
            [cursor (and (client-view-cursor-rows? cs) (keeps-cursor? v cs) (client-view-facts cs) (cursor-row v doc))])
       (cond
-        [(and asked (or (placed-now? v cs) (holds? at)) (not (and cursor (not (holds? cursor))))) asked]
+        [(and asked (or (placed-now? v cs) (holds? at)) (or (not cursor) (holds? cursor))) asked]
         [cursor (first-guess v doc cursor 'center)]
         [else (first-guess v doc at (place-kind pl))])))
 
