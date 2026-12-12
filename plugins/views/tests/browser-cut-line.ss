@@ -56,6 +56,38 @@
       " const p = v.querySelector('[data-tuna-piece=\"" (number->string piece) "\"]');"
       " return p ? p.getClientRects()[0].top - v.getBoundingClientRect().top : null; })()")))
 
+;; Where lines do not wrap the line is one row and its pieces lie across:
+;; the cursor's piece is watched across, with the cursor well inside the
+;; view so that keeping it in view moves nothing.
+(define (cursor-piece-left)
+  (evaluate
+    (string-append
+      "(() => { const v = document.querySelector('" (selector) "');"
+      " const p = document.getElementById('view-" (id) "-point').closest('[data-tuna-piece]');"
+      " return p.getBoundingClientRect().left - v.getBoundingClientRect().left; })()")))
+
+(define (typed-twenty-across!)
+  (let* ([b (buffers:make (buffers:free-name "one line") one-line)] [v #f] [at 375000])
+    (buffers:with-buffer b (options:set-local! views:wrap-lines #f))
+    (layout:switch-to-buffer b)
+    (set! v (layout:selected-view))
+    (test-browser:wait-for-applied page)
+    (views:set-point! v (+ at 60))
+    (test-browser:wait-for-applied page)
+    (evaluate (format "window.__settled(~a)" (id)))
+    (views:set-point! v at)
+    (test-browser:wait-for-applied page)
+    (evaluate (format "window.__settled(~a)" (id)))
+    (let ([before (cursor-piece-left)])
+      (let loop ([k 0] [worst 0])
+        (if (= k 20)
+            (< worst 1)
+            (begin
+              (buffers:insert! b (+ at k) "z")
+              (test-browser:wait-for-applied page)
+              (evaluate (format "window.__settled(~a)" (id)))
+              (loop (+ k 1) (max worst (abs (- (cursor-piece-left) before))))))))))
+
 (define (typed-twenty! wrap?)
   (let ([b (buffers:make (buffers:free-name "one line") one-line)])
     (buffers:with-buffer b (options:set-local! views:wrap-lines wrap?))
@@ -75,6 +107,9 @@
               (evaluate (format "window.__settled(~a)" (id)))
               (let ([now (if wrap? (piece-top piece) before)])
                 (loop (+ k 1) (max worst (abs (- now before)))))))))))
+
+(test "typing twenty characters in the middle of a view of one line of 750,000 characters moves the piece typed into under a pixel, where it does not wrap"
+  (check-equal? #t (typed-twenty-across!)))
 
 (test "typing twenty characters in the middle of a view of one line of 750,000 characters moves the piece typed into under a pixel, where it wraps"
   (check-equal? '(wrapped #t) (typed-twenty! #t)))

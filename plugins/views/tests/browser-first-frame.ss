@@ -59,13 +59,54 @@
     (buffers:with-buffer b (options:set-local! views:wrap-lines #f))
     (check-exact (show! b))))
 
-(test "a wrapped long line is as tall as its pieces from the first frame, those not drawn in stand-ins, and nothing moves at rest"
-  (let ([b (buffers:make (buffers:free-name "one-line") (make-string (* 512 300) #\x))])
-    (check-exact (show! b)
-      (string-append
-        "(v.querySelectorAll('.line[data-segment]').length"
-        " + Array.from(v.querySelectorAll(':scope > .view-content > [data-pieces]'), (s) => Number(s.dataset.pieces)).reduce((a, n) => a + n, 0))"
-        " * v.querySelector('.line[data-segment]').getBoundingClientRect().height"))))
+;; The scroll height of the first frame in which a view showing another
+;; buffer is seen.
+(define first-height-js
+  (string-append
+    "(() => { const old = document.querySelector('.layout-view.selected .view').dataset.showing; window.__firstHeight = null;"
+    " const look = () => { const v = document.querySelector('.layout-view.selected .view');"
+    "   const c = v && v.querySelector(':scope > .view-content');"
+    "   if (v && v.dataset.showing !== old && c && c.style.opacity === '') { window.__firstHeight = v.scrollHeight; return; }"
+    "   requestAnimationFrame(look); };"
+    " requestAnimationFrame(look); return true; })()"))
+
+;; A thumb drawn down the whole range and back to the middle draws the
+;; line's pieces all along it; what was at the view's top when the thumb
+;; let go is where it was once the page rests.
+(define (settled-js selector)
+  (string-append
+    "(async () => { const v = document.querySelector('" selector "');"
+    " const r = v.getBoundingClientRect(); const view = Number(v.dataset.view);"
+    " v.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
+    " for (const share of [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 0.5]) {"
+    "   v.scrollTop = Math.round((v.scrollHeight - v.clientHeight) * share); await window.__settled(view); }"
+    " const top = () => { const p = Array.from(v.querySelectorAll('[data-tuna-piece]')).find((e) => e.getClientRects()[0].bottom > r.top);"
+    "   return [p.dataset.tunaPiece, p.getClientRects()[0].top - r.top]; };"
+    " const held = top();"
+    " window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));"
+    " await window.__settled(view);"
+    " return [v.scrollHeight, held, top()]; })()"))
+
+;; A wrapped line's pieces flow as one paragraph, so the rows each takes
+;; differ: the stand-ins' estimate of those not drawn is off by a share
+;; until a hand has drawn them. At 1000 and 600 px wide it was off by
+;; 0.7 and 0.4 per cent.
+(define (first-share b)
+  (evaluate first-height-js)
+  (let* ([selector (show! b)]
+         [first (begin (test-runner:wait-until (lambda () (evaluate "window.__firstHeight !== null"))) (evaluate "window.__firstHeight"))]
+         [answer (vector->list (evaluate (settled-js selector)))]
+         [held (vector->list (cadr answer))] [rested (vector->list (caddr answer))])
+    (check-equal? (car held) (car rested))
+    (check (< (abs (- (cadr held) (cadr rested))) 1))
+    (/ (abs (- first (car answer))) (car answer))))
+
+(define (wrapped-line)
+  (buffers:make (buffers:free-name "one-line")
+    (apply string-append (map (lambda (i) (vector-ref '#("alpha " "be " "gamma " "delta ") (mod (* i 7919) 4))) (iota 40000)))))
+
+(test "a wrapped long line's first frame is within a fiftieth of its settled height, and nothing moves at rest"
+  (check (< (first-share (wrapped-line)) 1/50)))
 
 (test "a list of rows is its true height from the first frame, and nothing moves at rest"
   (let ([b (buffers:make (buffers:free-name "rows") (ui:list '()))])
