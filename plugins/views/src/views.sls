@@ -159,9 +159,6 @@
 
   (define (position-place spot share x left) (make-place 'position spot share x left #f))
 
-  (define (place-as kind pl)
-    (make-place kind (place-spot pl) (place-share pl) (place-x pl) (place-left pl) #f))
-
   ;; What a page asked to have drawn: the rows from FROM up to TO, as
   ;; anchors at their starts, or to the view's end where TO is #f; the
   ;; pieces of each line cut across that it named, by an anchor at the
@@ -1448,20 +1445,13 @@
 
   (define (long-line? n s e) (and n (fx> (fx- e s) segment-length)))
 
-  ;; In a view that wraps, each segment of a long line is an item of its
-  ;; own, so the page holds it still by its id and a run starts or ends
-  ;; inside the line; where lines do not wrap, a line is one row, one
-  ;; item, and its segments are cut sideways.
+  ;; In a view that wraps, each piece of a long line is a row of its own;
+  ;; where lines do not wrap, a line is one row, cut sideways.
   (define (view-item v doc p)
     (let-values ([(s e n) (line-at v doc p)])
       (if (and (wrap-lines) (long-line? n s e))
           (let-values ([(a z i) (segment-bounds v doc n s e p)]) (values a z))
           (values s e))))
-
-  (define (item-start-at v doc p) (let-values ([(s e) (view-item v doc p)]) s))
-
-  (define (item-end-from v doc p)
-    (let-values ([(s e) (view-item v doc p)]) (if (fx= s p) p e)))
 
   (define (ends-at-closing? doc p)
     (and (fx< p (document:length doc)) (eq? (document:token doc p) 'close)))
