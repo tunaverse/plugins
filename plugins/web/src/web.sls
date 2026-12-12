@@ -305,11 +305,11 @@
         [else
          (when (quit? c event)
            (quit-item-task! c))
-         (if (awaited? c event)
-             (begin
-               (client-ran-set! c (cons n (client-ran c)))
-               (end-wait! c event))
-             (hashtable-set! pending n event))
+         (cond
+           [(awaited? c event)
+            (client-ran-set! c (cons n (client-ran c)))
+            (end-wait! c event)]
+           [else (hashtable-set! pending n event)])
          (take-in-order! c)
          (time-gap! c)
          (and (fx>= (hashtable-size pending) max-held-items)
@@ -378,12 +378,14 @@
       (let ([others (remp (lambda (entry) (equal? (car entry) owner)) (client-quit-tests c))])
         (client-quit-tests-set! c (if test (cons (cons owner test) others) others)))))
 
-  ;; Caller holds the lock.
+  ;; Caller holds the lock. An event without the field is not the one
+  ;; awaited, whatever value is.
   (define (awaited? c event)
     (let ([w (client-wait c)])
       (and w
            (equal? (field event "type") (page-wait-type w))
-           (equal? (field event (page-wait-field w)) (page-wait-value w)))))
+           (let ([named (assoc (page-wait-field w) event)])
+             (and named (equal? (cdr named) (page-wait-value w)))))))
 
   ;; Caller holds the lock.
   (define (end-wait! c value)
@@ -400,7 +402,7 @@
   ;; Caller holds the lock. For a client that gets no more of what its
   ;; waiting command drew: one given a screen that sends nothing, or
   ;; whose stream has gone.
-  (define (limit-wait! c)
+  (define (limit-wait-now! c)
     (let ([w (client-wait c)])
       (when w
         (page-wait-drawn?-set! w #t)
@@ -748,7 +750,7 @@
                      (not (and last (bytevector=? content last) (equal? title (client-title c))))
                      (begin (client-last-set! c content) (client-title-set! c title) #t))))
         (call-code-page c (code-page-receive-screen (client-code c)) screen title))
-      (with-lock (limit-wait! c))
+      (with-lock (limit-wait-now! c))
       (let ([asks (with-lock (let ([asks (client-asks c)]) (client-asks-set! c '()) asks))]
             [answer (code-page-answer (client-code c))])
         (for-each
@@ -834,7 +836,7 @@
                    (client-waiting-set! c #f)
                    (client-calls-set! c '())
                    (set! connected (remq c connected))
-                   (limit-wait! c)
+                   (limit-wait-now! c)
                    (wake-applied! c)
                    #t)))
       (post-as-web (lambda () (schedule-removal! c)))))
@@ -1021,7 +1023,7 @@
          (client-waiting-set! c #f)
          (client-calls-set! c '())
          (set! connected (remq c connected))
-         (limit-wait! c)
+         (limit-wait-now! c)
          (wake-applied! c)
          (enqueue! (lambda () (reload-page stream) (post-as-web (lambda () (schedule-removal! c)))))]
         [(not (eq? (client-links c) links))

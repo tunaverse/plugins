@@ -77,6 +77,19 @@
   (let ([ran (taken!)])
     (check-equal? '(awaited (view 4) probe) (cons (caar ran) (cdr ran)))))
 
+(test "an event without the awaited field is not the one awaited, even when #f is awaited"
+  (let ([waiter (spawn-task (lambda (restore) (web:await c "view" "rest" #f)))])
+    (test-runner:wait-for-batch)
+    (web-test/http:send! p (placed 1))
+    (test-runner:wait-for-batch)
+    (check-equal? 'paused (task-state waiter))
+    (web-test/http:send! p '(("type" . "view") ("placed" . 2) ("rest" . #f)))
+    (check-equal? '(returned ("view" 2 #f))
+      (let-values ([(how values) (join-task waiter)])
+        (list how (map (lambda (name) (cdr (assoc name (car values)))) '("type" "placed" "rest")))))
+    (test-runner:wait-for-batch)
+    (check-equal? '((view 1)) (taken!))))
+
 (test "the wait lapses a second after the screen drawn since it began went to the page: the command gets #f, the held events run, and the lapse is counted"
   (let ([lapsed (web:lapsed-waits)])
     (web-test/http:send! p (step 1))

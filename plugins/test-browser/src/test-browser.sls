@@ -139,7 +139,7 @@
   (and (%posted-to? event "/input")
        (let ([data (assoc "postData" (%field (event-params event) "request"))])
          (and data
-              (let ([posted (assoc "event" (string->json (cdr data)))])
+              (let* ([signals (string->json (cdr data))] [posted (and (pair? signals) (assoc "event" signals))])
                 (and posted (pair? (cdr posted)) (cdr posted)))))))
 
 ;; The page reads no answer to an item, so Chromium ends each request
