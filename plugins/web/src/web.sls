@@ -335,8 +335,9 @@
            (client-next-set! c (fx+ n 1))
            (loop)]))))
 
-  ;; Caller holds the lock. The wait is that of the events held back: it
-  ;; runs from when the first of them came, and ends with them.
+  ;; Caller holds the lock. One timer serves all the client's held
+  ;; events and passes over one run of missing numbers, so an event
+  ;; behind several such runs waits gap-wait for each in turn.
   (define (time-gap! c)
     (let ([timer (client-gap-timer c)] [held? (fx> (hashtable-size (client-pending c)) 0)])
       (cond
