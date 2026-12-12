@@ -89,7 +89,7 @@
     (fork-task
       (lambda (restore)
         (let wait () (unless spinning (sleep (make-time 'time-duration 1000000 0)) (wait)))
-        (web:post-input! (test-user:client) '(("type" . "key") ("name" . "C-g") ("quit" . #t)))))
+        (web:post-input! (test-user:client) '(("type" . "key") ("name" . "C-g")))))
     (test-user:press! "C-c s")
     (advice-remove! report keep)
     (hooks:remove! commands:after-command note-end)
