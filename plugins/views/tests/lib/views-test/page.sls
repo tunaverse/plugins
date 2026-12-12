@@ -51,35 +51,103 @@
        (filter (lambda (l) (equal? "line" (test-user:element-attribute l "class")))
                (test-user:elements element "line"))))
 
+;; The view's own stand-ins are the first and last children of its
+;; content: those of a line cut across lie inside the line.
+(define (stand-ins element)
+  (let ([all (filter (lambda (s) (test-user:element-attribute s "data-tuna-count"))
+                     (test-user:elements element "view-spacer"))]
+        [cut (apply append (map (lambda (l) (test-user:elements l "view-spacer")) (test-user:elements element "line")))])
+    (remp (lambda (s) (memq s cut)) all)))
+
 (define (spacer element side)
-  (find (lambda (s) (equal? side (test-user:element-attribute s "data-spacer")))
-        (test-user:elements element "view-spacer")))
+  (let ([own (stand-ins element)])
+    (and (pair? own) (if (equal? side "above") (car own) (car (last-pair own))))))
 
 (define (spacer-lines element side)
-  (let ([s (spacer element side)])
-    (if s (list (number s "data-blocks")) '())))
+  (let* ([s (spacer element side)] [n (and s (number s "data-tuna-count"))])
+    (if (and n (> n 0)) (list n) '())))
 
 (define (drawn page view)
   (let* ([e (view-element page view)] [ls (map car (line-marks e))])
     (list (car ls) (car (last-pair ls)) (length ls) (spacer-lines e "above") (spacer-lines e "below"))))
 
+;; A prop's JSON holds numbers, strings, booleans, arrays and objects, read
+;; here into numbers, strings, booleans, vectors and alists.
+(define (read-json text)
+  (let ([p (open-input-string text)])
+    (define (skip) (when (and (char? (peek-char p)) (char-whitespace? (peek-char p))) (read-char p) (skip)))
+    (define (value)
+      (skip)
+      (let ([c (peek-char p)])
+        (cond
+          [(char=? c #\{) (read-char p) (members '())]
+          [(char=? c #\[) (read-char p) (items '())]
+          [(char=? c #\") (read p)]
+          [(char=? c #\t) (get-string-n p 4) #t]
+          [(char=? c #\f) (get-string-n p 5) #f]
+          [else (let loop ([cs '()])
+                  (let ([c (peek-char p)])
+                    (if (and (char? c) (or (char-numeric? c) (memv c '(#\- #\+ #\. #\e #\E))))
+                        (loop (cons (read-char p) cs))
+                        (string->number (list->string (reverse cs))))))])))
+    (define (members acc)
+      (skip)
+      (if (char=? (peek-char p) #\})
+          (begin (read-char p) (reverse acc))
+          (let ([key (begin (skip) (read p))])
+            (skip) (read-char p)
+            (let ([v (value)])
+              (skip)
+              (when (char=? (peek-char p) #\,) (read-char p))
+              (members (cons (cons key v) acc))))))
+    (define (items acc)
+      (skip)
+      (if (char=? (peek-char p) #\])
+          (begin (read-char p) (list->vector (reverse acc)))
+          (let ([v (value)])
+            (skip)
+            (when (char=? (peek-char p) #\,) (read-char p))
+            (items (cons v acc)))))
+    (value)))
+
+(define (scroller element)
+  (car (test-user:elements-with element "place")))
+
+(define (prop element name)
+  (read-json (test-user:element-attribute (scroller element) name)))
+
+(define (field alist key) (let ([e (assoc key alist)]) (and e (cdr e))))
+
+;; The rows are numbered on from the first drawn, a line per row, as the
+;; page this stands for lays them out.
+(define (first-drawn element)
+  (let ([row (find (lambda (e) (number e "data-line")) (test-user:elements-with element "data-tuna-row"))])
+    (if row (cons (number row "data-line") (number row "data-tuna-row")) (cons 1 0))))
+
+(define (row-of-line element line)
+  (let ([first (first-drawn element)]) (+ (cdr first) (- line (car first)))))
+
+(define (line-of-row element row)
+  (let ([first (first-drawn element)]) (+ (car first) (- row (cdr first)))))
+
+(define (total-rows element)
+  (let ([above (spacer element "above")] [below (spacer element "below")])
+    (+ (number above "data-tuna-count") (length (test-user:elements-with element "data-tuna-row"))
+       (number below "data-tuna-count"))))
+
 (define (placement page view)
   (let* ([e (view-element page view)]
-         [n (number e "data-placement")]
+         [place (prop e "place")]
+         [n (field place "n")]
          [last (hashtable-ref (%page-placements page) (views:id view) #f)]
-         [kind (string->symbol (test-user:element-attribute e "data-place-kind"))]
-         [item (number e "data-place-item")]
-         [at (number e "data-place-at")]
-         [place (cond [(and (memq kind '(top center bottom)) at) at] [item item] [else #f])])
+         [at (field place "at")]
+         [kind (cond [(not at) 'position] [(equal? at "start") 'top] [(equal? at "end") 'bottom] [else 'center])])
     (hashtable-set! (%page-placements page) (views:id view) n)
-    (list (if (eqv? last n) 'same 'new) kind (and place (views-test/text:line-of view place)))))
-
-(define %reports 0)
+    (list (if (eqv? last n) 'same 'new) kind (line-of-row e (vector-ref (field place "to") 0)))))
 
 ;; The page lays out every line 20 px high: TOP is the line at its top
 ;; edge and OFFSET the px of it above the edge. A line not drawn lies in
-;; a spacer, which names it by its counts, a line per row. The first and
-;; last lines wholly in view keep a scroll margin of 2 lines.
+;; a stand-in, which names it by its count, a line per row.
 (define (report! page view top offset settled? . overrides)
   (apply post-report! page view top offset settled? overrides)
   (test-user:settle))
@@ -89,30 +157,25 @@
 
 (define (report-item page view top offset settled? . overrides)
   (let* ([e (view-element page view)]
-         [marks (line-marks e)]
          [h (%page-height page)]
-         [whole-from (+ (if (> offset 1/2) (+ top 1) top) 2)]
-         [whole-to (- (+ top (quotient (+ h offset) 20)) 1 2)]
-         [mark (lambda (line) (cond [(assv line marks) => cdr] [else (list (cons "line" line))]))]
-         [screens (string->number (test-user:element-attribute e "data-drawn-screens"))]
-         [wanted-lines (+ (exact (ceiling (/ (* screens h) 20))) 1)])
-    (set! %reports (+ %reports 1))
-    (map (lambda (field) (or (assoc (car field) overrides) field))
-      `(("type" . "scroll") ("view" . ,(views:id view))
-        ("placement" . ,(number e "data-placement")) ("report" . ,%reports)
-        ("version" . ,(number e "data-version"))
-        ("top" . ,(mark top)) ("spacer" . ,(not (assv top marks))) ("fraction" . ,(inexact (/ offset 20)))
-        ("left" . ,(mark top)) ("length" . null) ("sides" . #())
-        ("shownStart" . null) ("shownEnd" . null)
-        ("start" . ,(append (mark whole-from) '(("count" . 0))))
-        ("end" . ,(append (mark (max whole-from whole-to)) '(("count" . 0))))
-        ("atStart" . ,(and (test-user:element-attribute e "data-run-at-start") (= top 1) (= offset 0) #t))
-        ("atEnd" . ,(and (test-user:element-attribute e "data-run-at-end") (not (spacer e "below"))
-                         (>= (+ top (quotient (+ h offset) 20)) (car (car (last-pair marks)))) #t))
-        ("columns" . 80) ("rows" . ,(quotient h 20)) ("pointVisible" . #t) ("lost" . #f)
-        ("wanted" . (("above" . ,wanted-lines) ("below" . ,wanted-lines)
-                     ("side" . ,(exact (ceiling (* screens 80))))))
-        ("settled" . ,settled?) ("hand" . #t) ("edge" . "top")))))
+         [total (total-rows e)]
+         [top-row (row-of-line e top)]
+         [end (+ (* 20 (- top 1)) offset h)]
+         [bottom-row (row-of-line e (+ (quotient end 20) 1))]
+         [bottom (if (>= bottom-row (- total 1)) (vector (- total 1) 1) (vector bottom-row (inexact (/ (mod end 20) 20))))]
+         [reach (* (prop e "reach") (/ h 20))]
+         [facts `(("type" . "view") ("id" . ,(views:id view)) ("version" . ,(field (prop e "edits") "version"))
+                  ("top" . ,(vector top-row (inexact (/ offset 20)))) ("bottom" . ,bottom) ("x" . 0) ("left" . #())
+                  ("cells" . #(80 ,(quotient h 20))) ("placed" . ,(field (prop e "place") "n"))
+                  ("ask" . (("rows" . ,(vector (max 0 (- top-row (exact (ceiling reach))))
+                                               (+ top-row (quotient h 20) (exact (ceiling reach)) 1)))))
+                  ("rest" . ,settled?))])
+    (for-each
+      (lambda (o)
+        (unless (assoc (car o) facts)
+          (assertion-violation 'views-test/page:report-item "not a field of a view's facts" (car o))))
+      overrides)
+    (map (lambda (field) (or (assoc (car field) overrides) field)) facts)))
 
 (define (report-answer page view top start end)
   (lambda (name value)
@@ -125,7 +188,7 @@
                    ("wanted" . (("above" . 41) ("below" . 41) ("side" . 160)))
                    ("hand" . #t) ("settled" . #t) ("edge" . "top") ("report" . 500))))))
 
-;; The blocks a view no page has asked for is drawn below a place at its
+;; The rows a view no page has asked for is drawn below a place at its
 ;; top edge, as a fresh view of a long buffer shows them.
 (define (first-guess)
   (let* ([b (buffers:make (buffers:free-name "first guess") (views-test/text:lines 10000))] [v (views:make b)]

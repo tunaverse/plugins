@@ -1281,17 +1281,20 @@
       (let-values ([(kind s e) (row-index-block-at (index-of v doc) doc lo)])
         (index-rows-before v doc (if (eq? kind 'none) lo (fxmin s lo))))))
 
-  ;; The index's rows starting in [A, Z) that the view's folds hide.
+  ;; The index's rows starting in [A, Z) that the view's folds hide. A
+  ;; fold that starts before the view's bounds has its mark outside them,
+  ;; and the view draws the rows of its lines inside them.
   (define (hidden-rows v doc a z)
-    (let ([spans (fold-index-spans (fold-index-of v))])
-      (let loop ([i (count-below spans (fx+ a 1) cdr)] [n 0])
-        (if (or (fx= i (vector-length spans)) (fx>= (car (vector-ref spans i)) z))
-            n
-            (let* ([f (vector-ref spans i)] [from (fxmax a (fx+ (car f) 1))] [to (fxmin z (cdr f))])
-              (loop (fx+ i 1)
-                    (if (fx< from to)
-                        (fx+ n (fx- (index-rows-before v doc to) (index-rows-before v doc from)))
-                        n)))))))
+    (let-values ([(lo hi) (item-bounds v doc)])
+      (let ([spans (fold-index-spans (fold-index-of v))])
+        (let loop ([i (count-below spans (fx+ a 1) cdr)] [n 0])
+          (if (or (fx= i (vector-length spans)) (fx>= (car (vector-ref spans i)) z))
+              n
+              (let* ([f (vector-ref spans i)] [from (fxmax a (fx+ (car f) 1))] [to (fxmin z (cdr f))])
+                (loop (fx+ i 1)
+                      (if (and (fx>= (car f) lo) (fx< from to))
+                          (fx+ n (fx- (index-rows-before v doc to) (index-rows-before v doc from)))
+                          n))))))))
 
   ;; A view numbers its rows from 0 at the first it shows, without holes:
   ;; a page holds a row by its number and knows a stand-in only by how
@@ -1335,13 +1338,15 @@
       (fx+ (line-row v doc s) (if (and (wrap-lines) (long-line? n s e)) (line-pieces-count v doc n s e) 1))))
 
   ;; The root's empty last line sits on the root's closing, so it counts
-  ;; only when the view reaches the text's end.
+  ;; only when the view reaches the text's end; an empty narrowing
+  ;; anywhere else shows nothing.
   (define (view-total v doc)
     (let-values ([(lo hi) (item-bounds v doc)])
-      (let ([end (if (fx= hi (fx- (document:length doc) 1))
-                     (row-index-rows (index-of v doc) (wrap-lines))
-                     (index-rows-before v doc hi))])
-        (fxmax 0 (fx- (fx- end (rows-before-bounds v doc)) (hidden-rows v doc lo hi))))))
+      (let ([end? (fx= hi (fx- (document:length doc) 1))])
+        (if (and (fx>= lo hi) (not end?))
+            0
+            (let ([end (if end? (row-index-rows (index-of v doc) (wrap-lines)) (index-rows-before v doc hi))])
+              (fxmax 0 (fx- (fx- end (rows-before-bounds v doc)) (hidden-rows v doc lo hi))))))))
 
   ;; Where row N starts: a piece's own start where it is a piece of a
   ;; long line, and the view's end past its last row. The rows a fold
@@ -1355,7 +1360,9 @@
               (let-values ([(p piece) (row-index-row-start idx doc k wrap?)])
                 (if (and (fx< i (vector-length spans)) (fx< (car (vector-ref spans i)) p))
                     (let* ([f (vector-ref spans i)] [from (fxmax lo (fx+ (car f) 1))] [to (fxmin hi (cdr f))])
-                      (loop (if (fx< from to) (fx+ k (fx- (index-rows-before v doc to) (index-rows-before v doc from))) k)
+                      (loop (if (and (fx>= (car f) lo) (fx< from to))
+                                (fx+ k (fx- (index-rows-before v doc to) (index-rows-before v doc from)))
+                                k)
                             (fx+ i 1)))
                     (let ([p (fxmax lo p)])
                       (if (fx= piece 0)

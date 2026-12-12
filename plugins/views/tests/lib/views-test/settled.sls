@@ -1,18 +1,22 @@
 #!tuna
 (import (tuna))
 
-;; A check made while a report is on its way would see a screen not yet
-;; drawn for it, and a check after a time would pass or fail by how fast
-;; the screen came. Two frames after a screen the page has measured it
-;; and decided what it makes it do.
+;; A check made while the page's facts are on their way would see a
+;; screen not yet drawn for them, and a check after a time would pass or
+;; fail by how fast the screen came. Every ask brings the page a screen
+;; whose scroller counts it, so the page is settled once no facts went in
+;; two frames and the screen after its last ask is applied.
 (define install-js
   (string-append
     "(() => { if (window.__settled) return true;"
-    " const sent = new Map(); const counts = new Map(); const plain = window.fetch;"
+    " const counts = new Map(); const asked = new Map(); const plain = window.fetch;"
+    " const scroller = (view) => document.getElementById('view-' + view + '-scroller');"
     " window.fetch = (url, options) => {"
     "   if (String(url).endsWith('/input') && options?.body) {"
-    "     try { const item = JSON.parse(options.body);"
-    "       if (item.type === 'scroll') { sent.set(item.view, item.report); counts.set(item.view, (counts.get(item.view) ?? 0) + 1); } }"
+    "     try { const event = JSON.parse(options.body).event;"
+    "       if (event?.type === 'view') {"
+    "         counts.set(event.id, (counts.get(event.id) ?? 0) + 1);"
+    "         if (event.ask) asked.set(event.id, scroller(event.id)?.getAttribute('asks')); } }"
     "     catch (e) {} }"
     "   return plain(url, options); };"
     " const frame = () => new Promise((done) => requestAnimationFrame(done));"
@@ -21,10 +25,11 @@
     " window.__reportsSent = (view) => counts.get(view) ?? 0;"
     " window.__settled = async (view) => {"
     "   for (let i = 0; i < 1000; i++) {"
+    "     const before = counts.get(view) ?? 0;"
     "     await frame(); await frame();"
-    "     const v = document.getElementById('view-' + view);"
-    "     const last = sent.get(view);"
-    "     if (last === undefined || (v !== null && Number(v.dataset.reported) >= last)) return true;"
+    "     if ((counts.get(view) ?? 0) !== before) continue;"
+    "     const want = asked.get(view);"
+    "     if (want === undefined || scroller(view)?.getAttribute('asks') !== want) return true;"
     "     await screen(); }"
-    "   throw new Error('the reports never came back'); };"
+    "   throw new Error('the asks were never answered'); };"
     " return true; })()"))
