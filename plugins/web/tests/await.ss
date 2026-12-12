@@ -67,6 +67,19 @@
   (check-equal? 204 (web-test/http:send! p note))
   (check-equal? '((p 7)) (taken!)))
 
+(test "an awaited event that comes after its number was passed over goes to the command all the same, and is counted late"
+  (let ([late (web:late-events)])
+    (web-test/http:send! p (step 10))
+    (check-equal? 204 (web-test/http:send-numbered! p 10 note))
+    (check-equal? 204 (web-test/http:send-numbered! p 11 note))
+    (advance! 0.11)
+    (check-equal? '() (taken!))
+    (check-equal? late (web:late-events))
+    (check-equal? 204 (web-test/http:send-numbered! p 9 (placed 10)))
+    (test-runner:wait-for-batch)
+    (check-equal? '((awaited (("type" . "view") ("placed" . 10) ("n" . 9))) (p 10) (p 11)) (taken!))
+    (check-equal? (+ late 1) (web:late-events))))
+
 (test "an event of the awaited type whose field differs, or of another type with the field, is not the one awaited"
   (web-test/http:send! p (step 3))
   (check-equal? '(204 204) (web-test/http:send-all! p (list (placed 4) '(("type" . "probe") ("placed" . 3)))))

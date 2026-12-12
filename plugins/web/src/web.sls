@@ -300,7 +300,11 @@
     (let ([pending (client-pending c)])
       (cond
         [(client-removed? c) #f]
-        [(fx< n (client-next c)) (set! late-events (fx+ late-events 1)) #f]
+        [(fx< n (client-next c))
+         (set! late-events (fx+ late-events 1))
+         (when (awaited? c event)
+           (end-wait! c event))
+         #f]
         [(or (hashtable-contains? pending n) (memv n (client-ran c))) #f]
         [else
          (when (quit? c event)
