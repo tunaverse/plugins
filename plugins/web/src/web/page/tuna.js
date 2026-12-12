@@ -8,6 +8,9 @@ const options = { retryMaxCount: 0, requestCancellation: "disabled" };
 
 // A merge patch merges into the object already there, so the last
 // event's fields are removed first, or they would ride on this one.
+// It reads null as "remove", so a field whose value is null or
+// undefined, in the event or in any object within it, never reaches
+// Tuna: an event says "none" by leaving the field out.
 export function event(ctx, item) {
   const n = getPath("_seq") + 1;
   mergePatch({ event: null });
