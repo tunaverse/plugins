@@ -666,7 +666,10 @@ rocket('tuna-scroller', {
 
     // An element's box along the rows and across them, from the view's
     // corner; and the box's own range inside its scroll padding. One laid
-    // out by its children alone spans theirs.
+    // out by its children alone spans theirs. By CSS's line layout an
+    // inline box is its line-height tall, centred on the content area its
+    // client rect gives, so an inline element shorter than its line spans
+    // the line.
     function rectOf(el) {
       if (el.getClientRects().length > 0) return el.getBoundingClientRect()
       let r = null
@@ -680,7 +683,10 @@ rocket('tuna-scroller', {
     }
     function spanOf(el, o) {
       const r = rectOf(el)
-      const [h, v] = [[r.left - o.x, r.right - o.x], [r.top - o.y, r.bottom - o.y]]
+      const c = getComputedStyle(el)
+      const line = c.display === 'inline' ? parseFloat(c.lineHeight) : NaN
+      const [top, bottom] = line > r.height ? [(r.top + r.bottom - line) / 2, (r.top + r.bottom + line) / 2] : [r.top, r.bottom]
+      const [h, v] = [[r.left - o.x, r.right - o.x], [top - o.y, bottom - o.y]]
       return X ? { along: h, across: v } : { along: v, across: h }
     }
     function inside() {

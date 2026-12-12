@@ -252,10 +252,6 @@
      place far above the view. */
   .cursor-on {
     position: relative;
-    /* The page keeps the cursor's box in view, and the box of an inline
-       element is its font's height, short of its line's: the padding
-       takes it to at least the line's, so the line is never cut. */
-    padding-block: calc((1lh - 1em) / 2);
   }
 
   .cursor-on::before {

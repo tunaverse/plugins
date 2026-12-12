@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp page) (views) (layout) (buffers) (document) (editing) (echo-area)
-        (status-line) (minibuffer) (options))
+        (status-line) (minibuffer) (options) (design-tokens))
 
 (define options (page-options [width 1200] [height 900] [color-scheme (color-scheme light)]))
 
@@ -71,3 +71,25 @@
                  (and (>= (rectangle-y r) (rectangle-y w))
                       (<= (+ (rectangle-y r) (rectangle-height r)) (+ (rectangle-y w) (rectangle-height w))))))))
       (test-runner:wait-until (lambda () (test-browser:call point-row-shown?))))))
+
+;; A paragraph is one row however many lines it wraps into, so only the
+;; cursor's element says which of them to lay at the edge.
+(test "a place at the top edge on the cursor in a wrapped paragraph lays the top of the cursor's line of it on the edge"
+  (let* ([words (apply string-append (map (lambda (i) (vector-ref '#("alpha " "be " "gamma " "delta ") (mod (* i 7919) 4))) (iota 1500)))]
+         [para (buffers:make (buffers:free-name "paragraph") (string-append "before\n" words "\nafter\n"))])
+    (layout:switch-to-buffer para)
+    (test-browser:wait-for-applied first-page)
+    (let ([v (layout:selected-view)] [at (+ 7 (quotient (string-length words) 2))])
+      (views:set-point! v at)
+      (views:place! v at (views:edge start))
+      (test-browser:wait-for-applied first-page)
+      (test-runner:wait-until
+        (lambda ()
+          (test-browser:call
+            (lambda ()
+              (let* ([view (car (page-query first-page (format "#view-~a" (views:id v))))]
+                     [cursor (element-box (car (page-query first-page (format "#view-~a-point" (views:id v)))))]
+                     [line (px (element-style view "--views-line-height"))]
+                     [top (+ (rectangle-y (element-box view)) (px (element-style view "padding-top")))]
+                     [line-top (- (+ (rectangle-y cursor) (/ (rectangle-height cursor) 2)) (/ line 2))])
+                (< (abs (- line-top top)) 1)))))))))
