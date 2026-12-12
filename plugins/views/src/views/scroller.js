@@ -222,9 +222,19 @@ rocket('tuna-scroller', {
       }
     }
 
+    // A row laid out by its children alone has no box of its own, so it
+    // starts where its first descendant that has one does.
+    function boxed(el) {
+      if (el.getClientRects().length > 0) return el
+      for (const inner of el.querySelectorAll('*')) if (inner.getClientRects().length > 0) return inner
+      return el
+    }
+
     // A piece that flows downward starts where its first row of text does.
-    const edgeOf = (el, across, o) =>
-      across ? el.getBoundingClientRect().left - o.x : (el.getClientRects()[0] ?? el.getBoundingClientRect()).top - o.y
+    function edgeOf(el, across, o) {
+      const box = boxed(el)
+      return across ? box.getBoundingClientRect().left - o.x : (box.getClientRects()[0] ?? box.getBoundingClientRect()).top - o.y
+    }
 
     // Which way a cut line's pieces run is the browser's to say: the
     // line's own style, which nothing drawn names.
