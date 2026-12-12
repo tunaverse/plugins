@@ -37,14 +37,14 @@
     (fields id number code pending (mutable next) (mutable ran) (mutable gap-timer) (mutable removed?) (mutable stream)
             (mutable through) (mutable removal-timer)
             (mutable last) (mutable count) (mutable in-flight) (mutable sent-at) (mutable unconfirmed)
-            (mutable waiting) (mutable scripts) (mutable calls) (mutable call-count)
+            (mutable waiting) (mutable waiting-timer) (mutable scripts) (mutable calls) (mutable call-count)
             (mutable links) (mutable scripts-version) (mutable title) (mutable first)
             (mutable asks) (mutable held) (mutable deferred) (mutable item-tasks) (mutable quit-cancelled)
             (mutable quit-tests) (mutable wait) (mutable input-readers) (mutable applied-waiters))
     (protocol
       (lambda (new)
         (lambda (id number code links scripts-version)
-          (new id number code (make-eqv-hashtable) 1 '() #f #f #f 0 #f #f 0 #f 0 '() #f '() '() 0
+          (new id number code (make-eqv-hashtable) 1 '() #f #f #f 0 #f #f 0 #f 0 '() #f #f '() '() 0
                links scripts-version "Tuna" #f '() 0 '() '() #f '() #f '() '())))))
 
   (define-record-type page-call
@@ -244,6 +244,7 @@
             ((cdr e) (lambda () #f))))
         ids entries))
     (end-wait! c #f)
+    (drop-waiting! c)
     (hashtable-clear! (client-pending c))
     (time-gap! c)
     (hashtable-delete! clients-by-id (client-id c))
@@ -738,12 +739,36 @@
   (define (stream-failed c)
     (post-as-web (lambda () (report-warning 'web "the stream to page ~a failed" (client-id c)))))
 
+  ;; Caller holds the lock.
+  (define (drop-waiting! c)
+    (client-waiting-set! c #f)
+    (let ([timer (client-waiting-timer c)])
+      (when timer
+        (client-waiting-timer-set! c #f)
+        (timers:cancel! timer))))
+
+  ;; Caller holds the lock. A page posts once that it has applied a
+  ;; screen, so the post may be lost, and the screen waiting behind that
+  ;; one would stay here until the page's next post.
+  (define (time-waiting! c now)
+    (let ([left (fx- confirmation-wait (fx- now (client-sent-at c)))])
+      (when (and (fx> left 0) (not (client-waiting-timer c)))
+        (letrec ([timer (run-after-as-web (/ left 1000)
+                          (lambda ()
+                            (with-lock
+                              (when (eq? (client-waiting-timer c) timer)
+                                (client-waiting-timer-set! c #f)
+                                (let ([waiting (client-waiting c)])
+                                  (when (fx<= (fx+ (unconfirmed-bytes c) (event-size (car waiting))) stream-limit)
+                                    (dispatch-screen! c (car waiting) (cdr waiting) (real-time))))))))])
+          (client-waiting-timer-set! c timer)))))
+
   ;; A screen the stream library cannot hold whole would fail the stream,
   ;; and the page's next stream would be sent the same screen, so it is
   ;; not sent at all. Caller holds the lock.
   (define (dispatch-screen! c content through now)
     (let ([size (event-size content)])
-      (client-waiting-set! c #f)
+      (drop-waiting! c)
       (start-limit! c)
       (if (fx> size stream-limit)
           (begin (too-large c size) (wake-applied! c))
@@ -867,7 +892,9 @@
             (if (and (client-in-flight c)
                      (or (fx< (fx- now (client-sent-at c)) confirmation-wait)
                          (fx> (fx+ (unconfirmed-bytes c) (event-size content)) stream-limit)))
-                (client-waiting-set! c (cons content through))
+                (begin
+                  (client-waiting-set! c (cons content through))
+                  (time-waiting! c now))
                 (dispatch-screen! c content through now)))
           (unless (client-waiting c)
             (start-limit! c))
@@ -900,7 +927,7 @@
     (client-first-set! c 'served)
     (client-in-flight-set! c #f)
     (client-unconfirmed-set! c '())
-    (client-waiting-set! c #f)
+    (drop-waiting! c)
     (client-scripts-set! c '())
     (unless (memq c connected)
       (set! connected (add-connected-to c connected)))
@@ -912,7 +939,7 @@
             (and (eq? (client-stream c) stream)
                  (begin
                    (client-stream-set! c #f)
-                   (client-waiting-set! c #f)
+                   (drop-waiting! c)
                    (client-scripts-set! c '())
                    (set! connected (remq c connected))
                    (limit-wait-now! c)
@@ -1091,7 +1118,7 @@
          (client-scripts-version-set! c scripts-version)
          (client-links-set! c links)
          (client-stream-set! c #f)
-         (client-waiting-set! c #f)
+         (drop-waiting! c)
          (client-scripts-set! c '())
          (set! connected (remq c connected))
          (limit-wait-now! c)

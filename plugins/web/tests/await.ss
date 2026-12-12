@@ -122,7 +122,7 @@
   (web-test/http:send! p (step 2))
   (set! screens (+ screens 1))
   (web:send-screen! c (haml (:p screens)) "Tuna")
-  (advance! 5)
+  (advance! 0.9)
   (check-equal? '() (taken!))
   (web-test/http:confirm! p (- screens 1))
   (check-equal? 'screen (car (web-test/http:next p)))
@@ -130,6 +130,16 @@
   (check-equal? '() (taken!))
   (advance! 0.2)
   (check-equal? '((awaited #f)) (taken!))
+  (confirm!))
+
+(test "a screen waiting behind one in flight that the page never confirms goes when the second since that one was sent has passed"
+  (check-equal? 'screen (draw!))
+  (set! screens (+ screens 1))
+  (web:send-screen! c (haml (:p screens)) "Tuna")
+  (advance! 0.9)
+  (check-equal? 'timeout (web-test/http:next p 0.2))
+  (advance! 0.2)
+  (check-equal? (list 'screen screens) (list-head (web-test/http:next p) 2))
   (confirm!))
 
 (test "a client given a screen that sends nothing has all it will get, so the limit starts then"

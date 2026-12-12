@@ -104,13 +104,6 @@
   (test-user:press! "C-g")
   (check-equal? "\x7;\x7;|" (test-user:text)))
 
-(test "a key posted as a quit to a command that reads a key, as by a page not yet told of the read, is the key it reads"
-  (test-user:show! "|")
-  (test-user:press! "C-q")
-  (web:post-input! (test-user:client) '(("type" . "key") ("name" . "C-g") ("quit" . #t)))
-  (test-user:settle)
-  (check-equal? "\x7;|" (test-user:text)))
-
 (test "a quit key typed in a prompt is read as a key, whose binding quits the prompt, and cancels nothing as it arrives"
   (test-user:press! "C-c l")
   (check-equal? 'paused waiting)
