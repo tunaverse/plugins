@@ -162,9 +162,9 @@
 
   ;; What a page asked to have drawn: the rows from FROM up to TO, as
   ;; anchors at their starts, or to the view's end where TO is #f, which
-  ;; held ROWS rows when it asked; the pieces of each line cut across that it
-  ;; named, by an anchor at the line's start; and OTHER, the pieces of
-  ;; the lines it did not name.
+  ;; held ROWS rows when it asked; the pieces of each line cut across
+  ;; that it named, by an anchor at the line's start; and OTHER, the
+  ;; pieces of the lines it did not name.
   (define-record-type ask
     (sealed #t)
     (fields from to rows pieces other))
@@ -1284,8 +1284,7 @@
     (sealed #t)
     (fields node start end pieces first upto))
 
-  ;; The cut line whose row runs from RS to END in a view that starts at
-  ;; LO, if the row is of one.
+  ;; RS to END is a row of a view that starts at LO.
   (define (cut-line-at v doc lo rs end)
     (let-values ([(kind s e) (row-index-block-at (index-of v doc) doc rs)])
       (and (eq? kind 'line) (fx> (fx- e s) segment-length)
@@ -1388,7 +1387,7 @@
       (let* ([idx (index-of v doc)] [folds (fold-index-of v)] [wrap? (wrap-lines)] [m (fold-index-rows folds)])
         (if (and m (eq? (row-map-index m) idx) (fx= (row-map-lo m) lo) (fx= (row-map-hi m) hi) (eq? (row-map-wrap? m) wrap?))
             m
-            (let ([m (make-rows v doc idx (fold-index-spans folds) lo hi wrap?)])
+            (let ([m (build-row-map v doc idx (fold-index-spans folds) lo hi wrap?)])
               (fold-index-rows-set! folds m)
               m)))))
 
@@ -1398,7 +1397,7 @@
   ;; where the first of these does and ends at the first row the walk
   ;; gives past what they touch; one that starts before that row is of
   ;; the same stretch.
-  (define (make-rows v doc idx spans lo hi wrap?)
+  (define (build-row-map v doc idx spans lo hi wrap?)
     (let* ([marks (vector-map (lambda (f) (fold-mark-position doc f lo)) spans)]
            [counting (row-counting)]
            [size (document:length doc)]
@@ -1429,8 +1428,11 @@
                                (when (fx>= s upto) (done s))
                                (set! rows (cons (make-shown-row s e k n) rows))
                                (set! n (fx+ n k))))
-                           (and (fx> we hi) end)))])
-              (values to (list->vector (reverse rows)) (fx- n first) (if (eqv? to end) '() touched))))
+                           (and (fx> we hi)
+                                (begin
+                                  (set! touched '())
+                                  end))))])
+              (values to (list->vector (reverse rows)) (fx- n first) touched)))
           ;; A stretch seldom ends far past what its folds touch, so the
           ;; walk is given that far and a little, and more only when no
           ;; row ended it there: what a frame holds is read to where the
@@ -1461,14 +1463,12 @@
                     (let ([shift (fx- (fx+ first count) (fx- (before to) base))])
                       (next touched shift (cons (make-stretch from to first rows count shift) stretches)))))))))))
 
-  ;; The last stretch whose FIELD is at most KEY, if any.
   (define (stretch-before m key field)
     (let* ([ss (row-map-stretches m)] [i (fx- (count-below ss (fx+ key 1) field) 1)])
       (and (fx>= i 0) (vector-ref ss i))))
 
   (define (view-total v doc) (row-map-total (view-rows v doc)))
 
-  ;; How many of the view's rows start before P.
   (define (rows-before v doc p)
     (let* ([m (view-rows v doc)] [s (stretch-before m (fx- p 1) stretch-from)])
       (if (and s (fx< p (stretch-to s)))
@@ -1520,7 +1520,6 @@
       (let ([cut (and (wrap-lines) (row-cut-line v doc s e))])
         (if cut (fx+ n (shown-piece v doc cut p)) n))))
 
-  ;; The first row that starts after P.
   (define (row-after v doc p)
     (let-values ([(n s e) (row-at v doc p)])
       (let ([cut (and (wrap-lines) (row-cut-line v doc s e))])
@@ -1609,6 +1608,8 @@
   (define (step-change! v doc a z at)
     (let ([was (view-record-rows v)])
       (cond
+        ;; No page was drawn rows since every row was last replaced, so
+        ;; none holds a number to move.
         [(not was)]
         [(not (eq? (wrap-lines) (view-record-wrap v))) (renumbered! v)]
         [else
@@ -3010,7 +3011,7 @@
         ;; Pieces are cut before the text is read, by the text's lines, so
         ;; a line the run finds by a node's newlines may have none: it is
         ;; drawn whole.
-        [(hashtable-ref (context-pieces ctx) rs #f)
+        [(and (context-pieces ctx) (hashtable-ref (context-pieces ctx) rs #f))
          => (lambda (pieces)
               (let ([row (take-rows! ctx 1)])
                 (line-html ctx line rs class #f
