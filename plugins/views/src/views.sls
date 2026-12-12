@@ -1611,8 +1611,8 @@
   (define (client-run! v doc cs)
     (let-values ([(lo hi) (item-bounds v doc)])
       (let* ([rows (client-rows v doc cs)]
-             [ws (row-position v doc (car rows))]
-             [we (row-position v doc (cdr rows))])
+             [ws (if (fx< (car rows) (cdr rows)) (row-position v doc (car rows)) lo)]
+             [we (if (fx< (car rows) (cdr rows)) (row-position v doc (cdr rows)) lo)])
         (set-edges! v cs ws we hi)
         (values ws we (car rows) (cdr rows)))))
 

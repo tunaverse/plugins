@@ -36,6 +36,41 @@
 (define (shown-element page view)
   (view-in (test-user:screen (%page-client page)) view))
 
+;; The frame around a view carries what sizes its text and where it keeps
+;; the cursor, as custom properties in its style.
+(define (frame-in sxml view)
+  (let ([id (number->string (views:id view))])
+    (find (lambda (f) (equal? id (test-user:element-attribute (car (test-user:elements f "view")) "data-view")))
+          (test-user:elements sxml "view-frame"))))
+
+(define (shown-frame page view)
+  (frame-in (test-user:screen (%page-client page)) view))
+
+(define (frame-for-no-client view)
+  (frame-in (shown (views:draw view #f)) view))
+
+(define (frame-property frame name)
+  (let ([style (test-user:element-attribute frame "style")])
+    (and style
+         (let loop ([parts (split style #\;)])
+           (cond
+             [(null? parts) #f]
+             [(let ([kv (split (car parts) #\:)])
+                (and (= (length kv) 2) (equal? (trim (car kv)) name) (trim (cadr kv))))]
+             [else (loop (cdr parts))])))))
+
+(define (split s c)
+  (let loop ([cs (string->list s)] [cur '()] [acc '()])
+    (cond
+      [(null? cs) (reverse (cons (list->string (reverse cur)) acc))]
+      [(char=? (car cs) c) (loop (cdr cs) '() (cons (list->string (reverse cur)) acc))]
+      [else (loop (cdr cs) (cons (car cs) cur) acc)])))
+
+(define (trim s)
+  (let* ([cs (string->list s)]
+         [drop (lambda (cs) (let loop ([cs cs]) (if (and (pair? cs) (char-whitespace? (car cs))) (loop (cdr cs)) cs)))])
+    (list->string (reverse (drop (reverse (drop cs)))))))
+
 (define (shown html)
   (let ([c (test-user:client)])
     (web:send-screen! c html "views")

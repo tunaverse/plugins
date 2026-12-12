@@ -61,7 +61,7 @@
 
 (define (lines-of e) (filter (lambda (l) (test-user:element-attribute l "data-line")) (test-user:elements e "line")))
 
-(define (gutter-size e) (test-user:element-attribute e "data-gutter-size"))
+(define (gutter-size page view) (views-test/page:frame-property (views-test/page:shown-frame page view) "--views-gutter-size"))
 
 (test "each line starting in the drawn run holds one cell per drawn column, in column order, empty where its source has no entry"
   (tables:set! views:gutter-sources authors (views:gutter-column 20 "authors" 4))
@@ -70,13 +70,13 @@
     (check-equal? '((("changes" "+") ("authors" "Ada")) (("changes" "") ("authors" "Bob")) (("changes" "+") ("authors" ""))
                     (("changes" "") ("authors" "Ada")) (("changes" "") ("authors" "")))
                   (map cells-of (lines-of e)))
-    (check-equal? "4.5em" (gutter-size e))))
+    (check-equal? "4.5em" (gutter-size desktop v))))
 
 (test "a source returning #f for a client draws no column for it, and its padding is not added"
   (let ([e (drawn phone v)])
     (check-equal? '((("changes" "+")) (("changes" "")) (("changes" "+")) (("changes" "")) (("changes" "")))
                   (map cells-of (lines-of e)))
-    (check-equal? "0.5em" (gutter-size e))))
+    (check-equal? "0.5em" (gutter-size phone v))))
 
 (test "views:gutter-size gives each client the width drawn for it, and raises for what is not a view or a client"
   (drawn desktop v)
@@ -107,7 +107,7 @@
   (tables:remove! views:gutter-sources changes)
   (let ([e (drawn desktop v)])
     (check-equal? '() (test-user:elements e "view-gutter"))
-    (check-equal? #f (gutter-size e))
+    (check-equal? #f (gutter-size desktop v))
     (check-equal? 0 (views:gutter-size v (client desktop)))))
 
 (define (classes-in e)
@@ -137,10 +137,10 @@
          [every-line (lambda (view c start end)
                        (and (eq? view lv) (list (list 1 "1") (list (views-test/text:line-start lv 2) "2"))))])
     (tables:set! views:gutter-sources every-line (views:gutter-column 30 "numbers" 2))
-    (let* ([e (drawn desktop lv)] [items (lines-of e)])
-      (check (> (length (filter (lambda (l) (test-user:element-attribute l "data-segment")) items)) 1))
-      (check-equal? '("0") (filter values (map (lambda (l) (test-user:element-attribute l "data-segment"))
-                                               (filter (lambda (l) (pair? (test-user:elements l "view-gutter"))) items))))
+    (let* ([e (drawn desktop lv)] [items (lines-of e)] [pieces (test-user:elements-with e "data-tuna-piece")])
+      (check (> (length pieces) 1))
+      (check-equal? '("0") (map (lambda (p) (test-user:element-attribute p "data-tuna-piece"))
+                                (filter (lambda (p) (pair? (test-user:elements p "view-gutter"))) pieces)))
       (check-equal? '((("numbers" "1")) (("numbers" "2")))
                     (list-head (map cells-of (filter (lambda (l) (pair? (test-user:elements l "view-gutter"))) items)) 2)))
     (tables:remove! views:gutter-sources every-line)))

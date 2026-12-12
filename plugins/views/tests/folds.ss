@@ -82,8 +82,8 @@
     (views:narrow! v 5 7)
     (let ([e (views-test/page:element-for-no-client v)])
       (check-equal? '() (filter (lambda (x) (equal? "line" (test-user:element-attribute x "class")))
-                                (test-user:elements-with e "data-block")))
-      (check-equal? '() (test-user:elements e "view-spacer")))
+                                (test-user:elements-with e "data-tuna-row")))
+      (check-equal? '(() ()) (list (views-test/page:spacer-lines e "above") (views-test/page:spacer-lines e "below"))))
     (views:drop! v)
     (buffers:kill! b)))
 
@@ -96,14 +96,11 @@
     (views:narrow! v g (document:node-end (document:token doc g)))
     (views:scroll-to! v (document:line-start doc 290) (views:align top))
     (let* ([e (views-test/page:element-for-no-client v)]
-           [above (find (lambda (x) (equal? "above" (test-user:element-attribute x "data-spacer")))
-                        (test-user:elements e "view-spacer"))]
            [first (string->number (test-user:element-attribute
                                     (find (lambda (x) (equal? "line" (test-user:element-attribute x "class")))
-                                          (test-user:elements-with e "data-block"))
-                                    "data-block"))])
-      (check-equal? "1" (test-user:element-attribute above "data-block"))
-      (check-equal? (number->string (- first 1)) (test-user:element-attribute above "data-blocks")))
+                                          (test-user:elements-with e "data-tuna-row"))
+                                    "data-tuna-row"))])
+      (check-equal? (list first) (views-test/page:spacer-lines e "above")))
     (views:drop! v)
     (buffers:kill! b)))
 
