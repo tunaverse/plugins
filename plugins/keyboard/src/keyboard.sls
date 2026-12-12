@@ -558,7 +558,7 @@
   (let ([spot (%spot-at board (%key-id item) 1/2)])
     (when spot (%press-all! board (%act! board (%spot-key spot) #f)))))
 
-;; A device that keeps no choice sends none.
+;; A device that keeps no choice sends none, since #f is a choice.
 (define (%device! board item)
   (let ([coarse (%field item "coarse")] [fine (%field item "fine")] [chosen (assoc "chosen" item)])
     (let ([uses? (if (and chosen (boolean? (cdr chosen))) (cdr chosen) (and (eq? coarse #t) (not (eq? fine #t))))])

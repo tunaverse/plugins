@@ -1001,11 +1001,11 @@
           (%report-scheme! t)))
       (%all))))
 
+(define %color-names '("black" "red" "green" "yellow" "blue" "magenta" "cyan" "white"))
+
 ;; Programs ask the terminal for its colours to choose a light or dark
 ;; theme, so each page tells the colours its theme gives a terminal's
 ;; text, and tells them again when its light or dark setting changes.
-(define %color-names '("black" "red" "green" "yellow" "blue" "magenta" "cyan" "white"))
-
 (define %colors-probe
   (haml (:tuna-media.terminal-colors (["query" "(prefers-color-scheme: dark)"] [data-on:tuna-media "@tunaColors()"])
           (:div.terminal ([aria-hidden "true"])

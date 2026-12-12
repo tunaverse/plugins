@@ -326,8 +326,9 @@
          (and (fx>= (hashtable-size pending) max-held-items)
               (begin (remove-client! c) #t))])))
 
-  ;; Caller holds the lock. That a call ran is web's own business, taken
-  ;; in its turn; every other event runs as a task.
+  ;; Caller holds the lock. That a call ran is web's own business, and it
+  ;; runs no task, so a command that holds its page's later events does
+  ;; not keep the call drawn.
   (define (take-in-order! c)
     (let loop ()
       (let* ([n (client-next c)] [event (hashtable-ref (client-pending c) n #f)])
@@ -806,7 +807,7 @@
               (page-call-json call)))))
 
   ;; Caller holds the lock.
-  (define (with-calls c content)
+  (define (content-and-calls c content)
     (let ([calls (client-calls c)])
       (if (null? calls)
           content
@@ -830,7 +831,7 @@
         (set! files-checked now)
         (check-files!))
       (with-lock
-        (let ([content (with-calls c content)] [last (client-last c)] [stream (client-stream c)] [w (client-wait c)])
+        (let ([content (content-and-calls c content)] [last (client-last c)] [stream (client-stream c)] [w (client-wait c)])
           (when w (page-wait-drawn?-set! w #t))
           (when (memq c opening)
             (client-first-set! c content)
