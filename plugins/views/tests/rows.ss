@@ -317,6 +317,12 @@
       (check-equal? (list 100 (count-from 100 2048) (- 20001 2148))
         (list (stand-in-count e "above") (numbers e) (stand-in-count e "below"))))))
 
+(test "a page that asks for some pieces of a line cut into many is drawn those"
+  (let* ([page (views-test/page:open 400)] [v (views:make (buffers:make (buffers:free-name "one line") (make-string 100000 #\x)))])
+    (views:set-option! v views:wrap-lines #t)
+    (check-equal? (count-from 0 80) (map car (counted-elements (views-test/page:view-element page v) #t)))
+    (check-equal? (count-from 120 30) (map car (counted-elements (ask-rows! page v 120 150) #t)))))
+
 (test "a page at the end of a buffer that grows, and does not ask again, is drawn no more than twice the rows it asked for"
   (let* ([page (views-test/page:open 400)] [v (views:make (buffers:make (buffers:free-name "growing") (views-test/text:lines 1000)))])
     (check-equal? (count-from 960 41) (numbers (ask-rows! page v 960 1001)))
