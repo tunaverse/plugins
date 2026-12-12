@@ -12,10 +12,16 @@
 
 (evaluate views-test/settled:install-js)
 
+;; The view's rows: those drawn and those its own stand-ins stand for.
+(define total-js
+  (string-append
+    "(Array.from(v.querySelectorAll(':scope > .view-content > .view-spacer'), (s) => Number(s.dataset.tunaCount)).reduce((a, n) => a + n, 0)"
+    " + Array.from(v.querySelectorAll('[data-tuna-row]')).filter((r) => r.closest('.view') === v).length)"))
+
 (define rows-js
   (string-append
-    "Number(v.dataset.blocks)"
-    " * v.querySelector('.ui-list-row, .line[data-block]').getBoundingClientRect().height"))
+    total-js
+    " * v.querySelector('.ui-list-row, .line[data-tuna-row]').getBoundingClientRect().height"))
 
 (define (frames-js selector expected-js)
   (string-append
@@ -113,7 +119,7 @@
           " if (!v) return false;"
           " const row = v.querySelector('.ui-list-row').getBoundingClientRect().height;"
           " const drawn = v.querySelectorAll('.ui-list-row').length * row;"
-          " return drawn <= v.clientHeight * (1 + 2 * Number(v.dataset.drawnScreens)) + row; })()"))))
+          " return drawn <= v.clientHeight * (1 + 2 * Number(v.querySelector('tuna-scroller').getAttribute('reach'))) + row; })()"))))
   (test-browser:press! page "C-g"))
 
 (test "a view keeps views:drawn-screens view heights drawn beyond its edges, and once that covers its reach a screen that changes no size makes it ask nothing"
@@ -128,8 +134,8 @@
           (string-append
             "(() => { const v = document.querySelector('" selector "');"
             " const lines = v.querySelector(':scope > .view-content > .view-lines').getBoundingClientRect();"
-            " const r = v.getBoundingClientRect(); const reach = Number(v.dataset.drawnScreens) * v.clientHeight;"
-            " const row = v.querySelector('.line[data-block]').getBoundingClientRect().height;"
+            " const r = v.getBoundingClientRect(); const reach = Number(v.querySelector('tuna-scroller').getAttribute('reach')) * v.clientHeight;"
+            " const row = v.querySelector('.line[data-tuna-row]').getBoundingClientRect().height;"
             " const above = r.top - lines.top, below = lines.bottom - r.bottom;"
             " return above >= reach / 2 && below >= reach / 2 && above <= reach + 3 * row && below <= reach + 3 * row; })()"))))
     (let ([sent (evaluate (format "window.__reportsSent(~a)" (views:id (layout:selected-view))))])
