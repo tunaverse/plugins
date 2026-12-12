@@ -209,6 +209,17 @@
     [(3) (apply views-test/md:grid '() (map (lambda (i) (views-test/md:para '() (random-text))) (iota (rand 3))))]
     [else (apply views-test/md:heading '() (map (lambda (i) (random-md (fx- depth 1))) (iota (rand 3))))]))
 
+(define (stand-in-count e side)
+  (string->number (test-user:element-attribute (views-test/page:spacer e side) "data-tuna-count")))
+
+;; The view as the page is drawn it after asking for rows LO to HI.
+(define (ask-rows! page v lo hi)
+  (views-test/page:report! page v 1 0 #f
+    (cons "top" (vector 0 0.0)) (cons "bottom" (vector 0 0.0)) (cons "ask" (list (cons "rows" (vector lo hi)))))
+  (views-test/page:view-element page v))
+
+(define numbering (views-test/page:open 400))
+
 (test "a view numbers each block it draws as the row index counts it, each once and in order, and counts what it draws"
   (let ([wrong '()])
     (do ([d 0 (fx+ d 1)]) ((fx= d 60))
@@ -216,7 +227,16 @@
              [v (views:make b)])
         (let-values ([(total numbers) (numbered-blocks v)])
           (unless (or (pair? wrong) (equal? numbers (iota total)))
-            (set! wrong (list (document:datums (buffers:document b)) total numbers))))
+            (set! wrong (list (document:datums (buffers:document b)) total numbers)))
+          ;; What the stand-ins count is held against what is drawn when
+          ;; the view's second half alone is asked for.
+          (unless (or (pair? wrong) (< total 2))
+            (let* ([half (quotient total 2)] [e (ask-rows! numbering v half total)]
+                   [drawn (map (lambda (x) (string->number (test-user:element-attribute x "data-tuna-row")))
+                               (test-user:elements-with e "data-tuna-row"))])
+              (unless (and (pair? drawn) (= (car drawn) (stand-in-count e "above"))
+                           (= total (views-test/page:total-rows e)))
+                (set! wrong (list 'half (document:datums (buffers:document b)) total drawn))))))
         (views:drop! v)
         (buffers:kill! b)))
     (check-equal? '() wrong)))
@@ -238,15 +258,6 @@
                       pieces)
                  (list (list n (marks row) (test-user:element-text row))))))
          (test-user:elements-with e "data-tuna-row"))))
-
-(define (stand-in-count e side)
-  (string->number (test-user:element-attribute (views-test/page:spacer e side) "data-tuna-count")))
-
-;; The view as the page is drawn it after asking for rows LO to HI.
-(define (ask-rows! page v lo hi)
-  (views-test/page:report! page v 1 0 #f
-    (cons "top" (vector 0 0.0)) (cons "bottom" (vector 0 0.0)) (cons "ask" (list (cons "rows" (vector lo hi)))))
-  (views-test/page:view-element page v))
 
 (define (live-folds v n)
   (fold-left (lambda (acc p) (fold-left (lambda (acc f) (if (member f acc) acc (cons f acc))) acc (views:folds-at v p)))

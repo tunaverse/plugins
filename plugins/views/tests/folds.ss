@@ -100,7 +100,11 @@
                                     (find (lambda (x) (equal? "line" (test-user:element-attribute x "class")))
                                           (test-user:elements-with e "data-tuna-row"))
                                     "data-tuna-row"))])
-      (check-equal? (list first) (views-test/page:spacer-lines e "above")))
+      (check-equal? (list first) (views-test/page:spacer-lines e "above"))
+      (check-equal? "288"
+        (test-user:element-attribute
+          (find (lambda (x) (equal? "line 288" (test-user:element-text x))) (test-user:elements-with e "data-tuna-row"))
+          "data-tuna-row")))
     (views:drop! v)
     (buffers:kill! b)))
 
