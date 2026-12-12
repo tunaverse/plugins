@@ -1592,7 +1592,8 @@
 
 (hooks:define-hook client-removed "Called with a client that has been removed.")
 
-(tables:define-table input-handlers "Maps an item's type to a procedure of the client and the item.")
+(tables:define-table input-handlers
+  "Maps an item's type to a procedure of the client and the item; web takes the type \"ran\" for itself, so a handler of it is never called.")
 
 (tables:define-table upload-handlers
   "Maps a name to a procedure of a client and a bytevector, called on a server thread with the body of each upload to /upload/NAME.")
