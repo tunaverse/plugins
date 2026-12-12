@@ -708,12 +708,15 @@
   ;; Datastar's framing adds 16 bytes, its data prefix and a newline, to
   ;; each line of an event's elements, and about 120 of event name and
   ;; options before them.
-  (define (event-size content)
-    (let ([n (bytevector-length content)])
-      (let loop ([i 0] [lines 1])
+  (define (framed-length bytes)
+    (let ([n (bytevector-length bytes)])
+      (let loop ([i 0] [size n])
         (if (fx= i n)
-            (fx+ n 120 (fx* 16 lines))
-            (loop (fx+ i 1) (if (fx= (bytevector-u8-ref content i) 10) (fx+ lines 1) lines))))))
+            size
+            (loop (fx+ i 1) (if (fx= (bytevector-u8-ref bytes i) 10) (fx+ size 16) size))))))
+
+  (define (event-size content)
+    (fx+ (framed-length content) 136))
 
   (define (unconfirmed-bytes c)
     (fold-left (lambda (sum e) (fx+ sum (cdr e))) 0 (client-unconfirmed c)))
@@ -726,6 +729,14 @@
           (lambda ()
             (report-warning 'web "a screen of ~a bytes is larger than the stream's limit of ~a, so page ~a keeps the last"
               size stream-limit (client-id c)))))))
+
+  (define (call-too-large c call size)
+    (enqueue!
+      (lambda ()
+        (post-as-web
+          (lambda ()
+            (report-warning 'web "a call to ~a of ~a bytes cannot go in a screen to page ~a under the stream's limit of ~a, so it is not made"
+              (page-call-action call) size (client-id c) stream-limit))))))
 
   (define (stream-failed c)
     (post-as-web (lambda () (report-warning 'web "the stream to page ~a failed" (client-id c)))))
@@ -806,15 +817,30 @@
                                 (page-call-action call) n)])
               (page-call-json call)))))
 
-  ;; Caller holds the lock.
-  (define (content-and-calls c content)
-    (let ([calls (client-calls c)])
-      (if (null? calls)
+  ;; Caller holds the lock. Every screen draws every call not yet run, so
+  ;; a call that does not fit beside the content would keep every later
+  ;; screen from the page; it is ended undrawn. A content too large on its
+  ;; own is reported when its screen is not sent, and its calls wait.
+  (define (content-and-calls! c content)
+    (let ([size (event-size content)])
+      (if (or (null? (client-calls c)) (fx> size stream-limit))
           content
-          (call-with-bytevector-output-port
-            (lambda (p)
-              (put-bytevector p content)
-              (put-bytevector p (html->bytevector (haml (map call-element calls)))))))))
+          (let loop ([calls (client-calls c)] [size size] [kept '()] [elements '()])
+            (if (null? calls)
+                (begin
+                  (client-calls-set! c (reverse kept))
+                  (call-with-bytevector-output-port
+                    (lambda (p)
+                      (put-bytevector p content)
+                      (for-each (lambda (element) (put-bytevector p element)) (reverse elements)))))
+                (let* ([call (car calls)]
+                       [element (html->bytevector (call-element call))]
+                       [with-call (fx+ size (framed-length element))])
+                  (if (fx> with-call stream-limit)
+                      (begin
+                        (call-too-large c call (bytevector-length element))
+                        (loop (cdr calls) size kept elements))
+                      (loop (cdr calls) with-call (cons call kept) (cons element elements)))))))))
 
   ;; Caller holds the lock. A page runs its calls in the order drawn, so
   ;; one that ran a call ran those before it.
@@ -831,7 +857,7 @@
         (set! files-checked now)
         (check-files!))
       (with-lock
-        (let ([content (content-and-calls c content)] [last (client-last c)] [stream (client-stream c)] [w (client-wait c)])
+        (let ([content (content-and-calls! c content)] [last (client-last c)] [stream (client-stream c)] [w (client-wait c)])
           (when w (page-wait-drawn?-set! w #t))
           (when (memq c opening)
             (client-first-set! c content)

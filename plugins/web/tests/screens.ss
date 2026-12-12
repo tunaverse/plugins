@@ -216,3 +216,49 @@
   (advice-remove! batch-ended drawing)
   (web-test/http:confirm! p 21)
   (check-equal? 204 (web-test/http:send! p '(("type" . "ran") ("call" . 6)))))
+
+(test "a call that cannot fit in a screen with its content is not drawn and is reported once, by its action and size, and later screens and calls go"
+  (let ([reported
+          (test-runner:reports-during
+            (lambda ()
+              (web:call-page! c "tunaCopy" (make-string (* 4 1024 1024) #\a))
+              (web:send-screen! c (haml (:p "ten")) "Tuna")
+              (check-equal? '(screen 22 2 ((p "ten"))) (next))
+              (web-test/http:confirm! p 22)
+              (web:call-page! c "tunaCopy" "small")
+              (web:send-screen! c (haml (:p "eleven")) "Tuna")
+              (check-equal? `(screen 23 2 ((p "eleven") ,(call-element 8 "tunaCopy" "\"small\""))) (next))
+              (web-test/http:confirm! p 23)
+              (check-equal? 204 (web-test/http:send! p '(("type" . "ran") ("call" . 8))))
+              (test-runner:wait-for-batch))
+            1)])
+    (check-equal? 1 (length reported))
+    (check (warning? (car reported)))
+    (check-equal? "a call to ~a of ~a bytes cannot go in a screen to page ~a under the stream's limit of ~a, so it is not made"
+                  (condition-message (car reported)))
+    (check-equal? "tunaCopy" (car (condition-irritants (car reported))))
+    (check (> (cadr (condition-irritants (car reported))) (* 4 1024 1024)))))
+
+(test "a call that fits in a screen with its content, just under the stream's limit, is drawn"
+  (let ([value (make-string (- (* 4 1024 1024) 4096) #\a)])
+    (web:call-page! c "tunaCopy" value)
+    (web:send-screen! c (haml (:p "twelve")) "Tuna")
+    (let ([screen (next)])
+      (check-equal? '(screen 24 2) (list-head screen 3))
+      (check-equal? 2 (length (cadddr screen)))
+      (check (equal? (call-element 9 "tunaCopy" (string-append "\"" value "\"")) (cadr (cadddr screen)))))
+    (web-test/http:confirm! p 24)
+    (check-equal? 204 (web-test/http:send! p '(("type" . "ran") ("call" . 9))))))
+
+(test "a call that would fit in a screen alone but not beside its content is not drawn, is reported, and the content goes"
+  (let ([reported
+          (test-runner:reports-during
+            (lambda ()
+              (web:call-page! c "tunaCopy" (make-string (* 7 512 1024) #\a))
+              (web:send-screen! c (x-screen 1) "Tuna")
+              (let ([screen (next)])
+                (check-equal? '(screen 25 2) (list-head screen 3))
+                (check (equal? (list (utf8->string (x-screen 1))) (cadddr screen))))
+              (web-test/http:confirm! p 25))
+            1)])
+    (check-equal? '("tunaCopy") (map (lambda (r) (car (condition-irritants r))) reported))))
