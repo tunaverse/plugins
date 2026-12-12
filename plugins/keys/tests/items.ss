@@ -87,7 +87,7 @@
       (test-user:settle)
       (check-equal? '(#t #f #t #f) (quits c1))
       (check-equal? '(#t #f #t #f) (quits c2))
-      (check-equal? '("C-g") (keys:page-quit-keys c2))
+      (check-equal? '("C-g") (keys:active-quit-keys c2))
       (options:unset! keys:quit-keys keys:left-option-meta?)
       (test-user:settle)
       (check-equal? '(#t #t #f #f) (quits c1))

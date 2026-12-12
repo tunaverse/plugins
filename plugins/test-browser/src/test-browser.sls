@@ -294,13 +294,15 @@
     (%press! 'test-browser:double-click! page at 2)
     (%release! 'test-browser:double-click! page 2)))
 
+;; The page tells its device when it starts too, which may be after the
+;; emulation begins, so the report awaited is the one of a touch screen.
 (define (emulate-touch! page)
   (%client-of 'test-browser:emulate-touch! page)
   (%send! 'test-browser:emulate-touch! page
           (lambda ()
             (cdp-call (page-session page) "Emulation.setTouchEmulationEnabled"
               (list (cons "enabled" #t) (cons "maxTouchPoints" 5))))
-          (%touch-action? "device")
+          (lambda (item) (and ((%touch-action? "device") item) (equal? '("coarse" . #t) (assoc "coarse" item))))
           "the device"))
 
 ;; Chromium compares each touch event's points with the last one's, so

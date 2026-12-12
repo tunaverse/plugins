@@ -242,7 +242,8 @@
 (define-record-type (%board %make-board %board?)
   (sealed #t)
   (fields client (mutable uses?) (mutable reported?) (mutable shown?) (mutable layer) (mutable fingers)
-          (mutable latched) (mutable locked) (mutable shift-tapped) (mutable opener) (mutable hide-timer)))
+          (mutable latched) (mutable locked) (mutable shift-tapped) (mutable opener) (mutable hide-timer)
+          (mutable quit-ids)))
 
 ;; A finger is down on a key until its up or cancel. DONE once the key it
 ;; is on has acted, by a rollover, a repeat or a swipe that hid the
@@ -260,7 +261,7 @@
 
 (define (%board-of client)
   (or (hashtable-ref %boards client #f)
-      (let ([b (%make-board client #f #f #f #f '() '() '() #f #f #f)])
+      (let ([b (%make-board client #f #f #f #f '() '() '() #f #f #f '())])
         (hashtable-set! %boards client b)
         b)))
 
@@ -557,9 +558,10 @@
   (let ([spot (%spot-at board (%key-id item) 1/2)])
     (when spot (%press-all! board (%act! board (%spot-key spot) #f)))))
 
+;; A device that keeps no choice sends none.
 (define (%device! board item)
-  (let ([coarse (%field item "coarse")] [fine (%field item "fine")] [chosen (%field item "chosen")])
-    (let ([uses? (if (boolean? chosen) chosen (and (eq? coarse #t) (not (eq? fine #t))))])
+  (let ([coarse (%field item "coarse")] [fine (%field item "fine")] [chosen (assoc "chosen" item)])
+    (let ([uses? (if (and chosen (boolean? (cdr chosen))) (cdr chosen) (and (eq? coarse #t) (not (eq? fine #t))))])
       (%set-uses! board uses?)
       (%board-reported?-set! board #t))))
 
@@ -718,12 +720,11 @@
                 (and (symbol? look) (symbol->string look)))))
           (tables:entries key-looks)))
 
-(define (%draw-key board k id mods held quit-keys)
+(define (%draw-key board k id mods held)
   (if (eq? (%key-kind k) 'gap)
       (haml (:span.keyboard-gap ([aria-hidden "true"] [style "--keyboard-key-width:" (%width-text k)])))
       (let* ([shift? (and (memq 'shift mods) #t)] [label (%label k shift?)]
              [m (%modifier-of k)] [state (and m (%modifier-state board m held))]
-             [name (and (eq? (%key-kind k) 'name) (%compose k mods))]
              [aria (let ([a (%key-aria-label k)])
                      (cond
                        [(and a state) (string-append a ", " state)]
@@ -738,37 +739,95 @@
                  [aria-label aria]
                  [aria-pressed (and m (if state "true" "false"))]
                  [data-keyboard-modifier state]
-                 [data-keyboard-quit (and name (member name quit-keys) #t)]
                  [data-keyboard-repeats (%repeats? k)]
                  [data-keyboard-look (%look (%board-client board) k)])
                 (:span.keyboard-label label))))))
 
-(define (%draw-line board line mods held quit-keys)
+(define (%drawn-key-id line i) (format "~a-~a" (%line-id line) i))
+
+(define (%draw-line board line mods held)
   (haml (:div.keyboard-row ([id (%line-id line)])
           (let loop ([ks (%line-keys line)] [i 0])
             (if (null? ks)
                 '()
-                (cons (%draw-key board (car ks) (format "~a-~a" (%line-id line) i) mods held quit-keys)
+                (cons (%draw-key board (car ks) (%drawn-key-id line i) mods held)
                       (loop (cdr ks) (fx+ i 1))))))))
 
 (define (%draw-lines board lines)
-  (let ([mods (%active board #f)] [held (%held board #f)] [quit-keys (keys:page-quit-keys (%board-client board))])
+  (let ([mods (%active board #f)] [held (%held board #f)])
     (let loop ([lines lines])
       (cond
         [(null? lines) '()]
         [(eq? (%line-kind (car lines)) 'layer)
          (let-values ([(layer rest) (partition (lambda (l) (eq? (%line-kind l) 'layer)) lines)])
            (cons (haml (:div.keyboard-layer ([id (format "keyboard-layer-~a" (%line-name (car layer)))])
-                         (map (lambda (l) (%draw-line board l mods held quit-keys)) layer)))
+                         (map (lambda (l) (%draw-line board l mods held)) layer)))
                  (loop rest)))]
-        [else (cons (%draw-line board (car lines) mods held quit-keys) (loop (cdr lines)))]))))
+        [else (cons (%draw-line board (car lines) mods held) (loop (cdr lines)))]))))
+
+;; A tap on a key that gives a quit key quits as it arrives, before the
+;; items queued ahead of it, so web tests each up on the thread that
+;; brings it, against a copy of the ids of those keys as drawn.
+(define (%quit-ids board lines)
+  (let ([mods (%active board #f)] [quit-keys (keys:active-quit-keys (%board-client board))])
+    (fold-right
+      (lambda (line ids)
+        (let loop ([ks (%line-keys line)] [i 0])
+          (cond
+            [(null? ks) ids]
+            [(and (eq? (%key-kind (car ks)) 'name) (member (%compose (car ks) mods) quit-keys))
+             (cons (%drawn-key-id line i) (loop (cdr ks) (fx+ i 1)))]
+            [else (loop (cdr ks) (fx+ i 1))])))
+      '() lines)))
+
+;; web's server threads run the test, so it calls no top-level definition,
+;; which can change under a running thread.
+(define (%quit-test ids)
+  (and (pair? ids)
+       (lambda (event)
+         (define (field name) (let ([p (assoc name event)]) (and p (cdr p))))
+         (and (equal? (field "type") "keyboard")
+              (equal? (field "action") "up")
+              (eq? (field "tap") #t)
+              (member (field "key") ids)
+              #t))))
+
+(define (%give-quit-test! board ids)
+  (unless (equal? ids (%board-quit-ids board))
+    (%board-quit-ids-set! board ids)
+    (web:set-quit-test! (%board-client board) (%quit-test ids))))
+
+;; A device's pointers say whether it uses the keyboard, unless the
+;; device keeps a choice of its own, so each page tells them when it
+;; starts and whenever they change.
+(define %device-media
+  (haml (:tuna-media ([id "keyboard-coarse"] [hidden] ["query" "(pointer: coarse)"]
+                      [data-on:tuna-media "@tunaKeyboardDevice()"]))
+        (:tuna-media ([id "keyboard-fine"] [hidden] ["query" "(any-pointer: fine)"]
+                      [data-on:tuna-media "@tunaKeyboardDevice()"]))))
+
+;; A finger's moves and its lift may leave the board, so they are
+;; listened for on the window; the press and the click are the board's.
+;; Each is taken in the capture phase, before any listener inside.
+(define (%draw-board board)
+  (let ([lines (%lines board)])
+    (%give-quit-test! board (%quit-ids board lines))
+    (haml (:div.keyboard ([id "keyboard"] [data-shown (%board-shown? board)] [data-haptics (haptics?)]
+                          [data-on:pointerdown__capture "@tunaFinger(evt)"]
+                          [data-on:click__capture "@tunaFinger(evt)"]
+                          [data-on:pointermove__window__capture "@tunaFinger(evt)"]
+                          [data-on:pointerup__window__capture "@tunaFinger(evt)"]
+                          [data-on:pointercancel__window__capture "@tunaFinger(evt)"])
+            (:div.keyboard-keys (%draw-lines board lines))
+            (:button.keyboard-handle ([type "button"] [tabindex "-1"] [id "keyboard-handle"] [aria-label "Show keyboard"]))))))
 
 (define (%draw client)
   (let ([board (hashtable-ref %boards client #f)])
-    (and board (%board-uses? board)
-         (haml (:div.keyboard ([id "keyboard"] [data-shown (%board-shown? board)] [data-haptics (haptics?)])
-                 (:div.keyboard-keys (%draw-lines board (%lines board)))
-                 (:button.keyboard-handle ([type "button"] [tabindex "-1"] [id "keyboard-handle"] [aria-label "Show keyboard"])))))))
+    (cond
+      [(and board (%board-uses? board)) (haml %device-media (%draw-board board))]
+      [else
+       (when board (%give-quit-test! board '()))
+       %device-media])))
 
 (define (%current-board who)
   (let ([client (web:current-client)])
@@ -786,7 +845,7 @@
   "Turns the on-screen keyboard on or off for the device that ran this command; the device keeps the choice."
   (let* ([board (%current-board 'keyboard:toggle-device)] [on? (not (%board-uses? board))])
     (%set-uses! board on?)
-    (web:call-page! (%board-client board) "keyboard-choose" on?)))
+    (web:call-page! (%board-client board) "tunaKeyboardChoose" on?)))
 
 (define-row extra
   (keys (key "ESC" (label "Esc") (aria-label "Escape"))

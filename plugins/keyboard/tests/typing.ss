@@ -124,12 +124,12 @@
   (keyboard-test:post! phone (cons "action" "press") (cons "key" (keyboard-test:key-id phone "q")))
   (check-equal? '("q") (keyboard-test:typed!)))
 
-(test "the keys whose tap would now give a quit key are marked: ESC always, g while Ctrl is latched"
-  (check-equal? '("" #f) (list (keyboard-test:attribute phone "Escape" "data-keyboard-quit")
-                                (keyboard-test:attribute phone "g" "data-keyboard-quit")))
-  (tap "Control" 0)
-  (check-equal? "" (keyboard-test:attribute phone "g" "data-keyboard-quit"))
-  (tap "Control" 100))
+(test "a tap on a key whose tap would now give a quit key quits as it arrives: ESC always, g while Ctrl is latched"
+  (check-equal? '(#t #f) (list (keyboard-test:tap-quits? phone "Escape" 0)
+                               (keyboard-test:tap-quits? phone "g" 100)))
+  (tap "Control" 200)
+  (check (keyboard-test:tap-quits? phone "g" 300))
+  (keyboard-test:typed!))
 
 (define paused #f)
 
@@ -142,15 +142,51 @@
 
 (keyboard:define-row f9-row (keys "<f9>"))
 
-(test "ESC on the keyboard quits a command that runs, since its up comes marked as a quit"
+(test "ESC on the keyboard quits a command that waits, since its tap quits as it arrives"
   (tables:set! keyboard:rows f9-row (keyboard:below 10))
   (test-user:settle)
   (tap "<f9>" 0)
   (check-equal? 'waiting paused)
   (keyboard-test:down! phone 1 "Escape" 100)
-  (keyboard-test:up! phone 1 "Escape" 150 #t)
+  (keyboard-test:up! phone 1 "Escape" 150)
   (test-runner:wait-until (lambda () (eq? paused 'cancelled)))
   (tables:remove! keyboard:rows f9-row)
+  (keyboard-test:typed!))
+
+(define spin-ended #f)
+(define spinner #f)
+
+(commands:define-command (spin) "Runs until cancelled."
+  (guard (c [(cancelled? c) (set! spin-ended (cancelled-reason c))])
+    (set! spinner (current-task))
+    (set! spin-ended 'spinning)
+    (let loop () (loop))))
+
+(keys:bind! keys:global "<f8>" spin)
+
+(keyboard:define-row f8-row (keys "<f8>"))
+
+;; The spinning command holds the main thread, so the taps come from a
+;; thread of their own, as a page's would. A tap admitted with no quit
+;; leaves no cancel waiting in the command.
+(test "a tap on ESC stops a command that runs without pausing, as it arrives, and a tap on another key does not"
+  (tables:set! keyboard:rows f8-row (keyboard:below 10))
+  (test-user:settle)
+  (set! spin-ended #f)
+  (let* ([q (keyboard-test:key-id phone "q")] [escape (keyboard-test:key-id phone "Escape")] [after-q #f]
+         [tap-items (lambda (id t)
+                      (list (keyboard-test:down-item phone 1 id t 1/2) (keyboard-test:up-item phone 1 id (+ t 50))))]
+         [q-tap (tap-items q 100)] [escape-tap (tap-items escape 300)])
+    (fork-task
+      (lambda (restore)
+        (let wait () (unless (eq? spin-ended 'spinning) (sleep (make-time 'time-duration 1000000 0)) (wait)))
+        (for-each (lambda (item) (web:post-input! phone item)) q-tap)
+        (set! after-q (list (eq? spin-ended 'spinning) (task-request spinner)))
+        (for-each (lambda (item) (web:post-input! phone item)) escape-tap)))
+    (keyboard-test:tap! phone "<f8>" 0)
+    (check-equal? '(#t #f) after-q)
+    (check-equal? 'quit spin-ended))
+  (tables:remove! keyboard:rows f8-row)
   (keyboard-test:typed!))
 
 (test "a device with a fine pointer draws no keyboard, and its keyboard items do nothing"

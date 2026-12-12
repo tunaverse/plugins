@@ -301,7 +301,7 @@
     (test-user:settle)
     (check-equal? '(#t #t) (let* ([c-g (quits "C-g")] [esc (quits "ESC")]) (list c-g esc)))
     (test-user:press! c "C-c k")
-    (check-equal? '() (keys:page-quit-keys c))
+    (check-equal? '() (keys:active-quit-keys c))
     (check-equal? #f (quits "C-g"))
     (check-equal? '(("C-g" #f "C-c k")) (take-got!))
     (check-equal? '(#t #t) (let* ([c-g (quits "C-g")] [esc (quits "ESC")]) (list c-g esc)))

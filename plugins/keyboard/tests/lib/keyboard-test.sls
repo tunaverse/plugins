@@ -1,5 +1,5 @@
 #!tuna
-(import (web) (keys) (test-user))
+(import (web) (keys) (tables) (test-user))
 
 (define %typed '())
 
@@ -52,21 +52,34 @@
 (define (shown? client)
   (let ([b (board client)]) (and b (test-user:element-attribute b "data-shown") #t)))
 
+(define (%id client name) (if (%string-prefix? "keyboard-" name) name (key-id client name)))
+
+;; The key each finger went down on, as the page keeps it, so an up says
+;; whether it lifts on that key.
+(define %downs '())
+
+(define (down-item client finger name t x)
+  (let ([id (%id client name)])
+    (set! %downs (cons (cons finger id) (remp (lambda (d) (eqv? (car d) finger)) %downs)))
+    (list (cons "type" "keyboard") (cons "action" "down") (cons "finger" finger) (cons "key" id)
+          (cons "x" (inexact x)) (cons "y" 0.5) (cons "t" (inexact t)))))
+
+(define (up-item client finger name t)
+  (let ([id (%id client name)] [down (assv finger %downs)])
+    (set! %downs (remp (lambda (d) (eqv? (car d) finger)) %downs))
+    (list (cons "type" "keyboard") (cons "action" "up") (cons "finger" finger) (cons "key" id)
+          (cons "x" 0.5) (cons "y" 0.5) (cons "t" (inexact t)) (cons "tap" (and down (equal? (cdr down) id))))))
+
 (define down!
   (case-lambda
     [(client finger name t) (down! client finger name t 1/2)]
     [(client finger name t x)
-     (post! client (cons "action" "down") (cons "finger" finger) (cons "key" (if (%string-prefix? "keyboard-" name) name (key-id client name)))
-            (cons "x" (inexact x)) (cons "y" 0.5) (cons "t" (inexact t)))]))
+     (web:post-input! client (down-item client finger name t x))
+     (test-user:settle)]))
 
-(define up!
-  (case-lambda
-    [(client finger name t) (up! client finger name t #f)]
-    [(client finger name t quit?)
-     (apply post! client (cons "action" "up") (cons "finger" finger)
-            (cons "key" (if (%string-prefix? "keyboard-" name) name (key-id client name)))
-            (cons "x" 0.5) (cons "y" 0.5) (cons "t" (inexact t))
-            (if quit? (list (cons "quit" #t)) '()))]))
+(define (up! client finger name t)
+  (web:post-input! client (up-item client finger name t))
+  (test-user:settle))
 
 (define (move! client finger name t)
   (post! client (cons "action" "move") (cons "finger" finger)
@@ -79,6 +92,24 @@
   (down! client 1 name t)
   (up! client 1 name (+ t 50)))
 
+(define %paused #f)
+
+(define (%pause client item)
+  (set! %paused (current-task))
+  (suspend (lambda (resume) (void))))
+
+;; A tap that quits as it arrives cancels its client's newest task with
+;; the reason quit. No binding's cancel has that reason, and no binding
+;; cancels this task, which no key started.
+(define (tap-quits? client name t)
+  (web:post-input! client '(("type" . "keyboard-test-pause")))
+  (test-user:settle)
+  (let ([paused %paused])
+    (tap! client name t)
+    (cancel-task paused 'left-paused)
+    (let-values ([(how reason) (join-task paused)])
+      (and (eq? how 'cancelled) (eq? reason 'quit)))))
+
 (define (%string-prefix? prefix s)
   (and (fx>= (string-length s) (string-length prefix)) (string=? prefix (substring s 0 (string-length prefix)))))
 
@@ -87,3 +118,4 @@
   (test-user:settle))
 
 (advice-add! keys:press! %note-typed)
+(tables:set! web:input-handlers "keyboard-test-pause" %pause)

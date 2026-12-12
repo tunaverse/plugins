@@ -1,4 +1,5 @@
-import { send, define } from "tuna";
+import { action } from "datastar";
+import { event } from "tuna";
 
 const fingers = new Map();
 
@@ -50,58 +51,58 @@ function tick() {
 
 // One move item per finger is in flight, carrying every point since the
 // last, so a moving finger costs Tuna one batch a round trip.
-function sendMoves(finger) {
+function sendMoves(ctx, finger) {
   if (finger.moving || finger.points.length === 0) return;
   const points = finger.points;
   finger.points = [];
   finger.moving = true;
-  send({ type: "keyboard", action: "move", finger: finger.id, points }).then(() => {
+  const sent = () => {
     finger.moving = false;
-    if (fingers.get(finger.id) === finger) sendMoves(finger);
-  });
+    if (fingers.get(finger.id) === finger) sendMoves(ctx, finger);
+  };
+  event(ctx, { type: "keyboard", action: "move", finger: finger.id, points }).then(sent, sent);
 }
 
 // Tuna counts a held key's repeats from these reports' times, so a slow
 // network makes repeats late, never extra.
-function reportHold(finger) {
+function reportHold(ctx, finger) {
   if (fingers.get(finger.id) !== finger) return;
   if (!finger.holding && finger.key.isConnected && finger.key.hasAttribute("data-keyboard-repeats")) {
     finger.holding = true;
-    send({ type: "keyboard", action: "hold", finger: finger.id, t: performance.now() }).then(() => {
+    const sent = () => {
       finger.holding = false;
-    });
+    };
+    event(ctx, { type: "keyboard", action: "hold", finger: finger.id, t: performance.now() }).then(sent, sent);
   }
-  requestAnimationFrame(() => reportHold(finger));
+  requestAnimationFrame(() => reportHold(ctx, finger));
 }
 
-document.addEventListener("pointerdown", (event) => {
-  const b = board();
-  if (b === null || !(event.target instanceof Element) || !b.contains(event.target)) return;
+function pressed(ctx, e) {
   // A touch on the keys never scrolls, selects, focuses or makes the
   // mouse events the views plugin would take for a click.
-  event.preventDefault();
-  const key = keyAt(event.clientX, event.clientY);
+  e.preventDefault();
+  const key = keyAt(e.clientX, e.clientY);
   if (key === null) return;
-  const old = fingers.get(event.pointerId);
+  const old = fingers.get(e.pointerId);
   if (old) unlight(old.key);
-  const finger = { id: event.pointerId, key, downKey: key.id, points: [], moving: false, holding: false };
-  fingers.set(event.pointerId, finger);
+  const finger = { id: e.pointerId, key, downKey: key.id, points: [], moving: false, holding: false };
+  fingers.set(e.pointerId, finger);
   light(key);
-  if (b.hasAttribute("data-haptics")) tick();
-  send({ type: "keyboard", action: "down", finger: event.pointerId, ...place(key, event.clientX, event.clientY),
-         t: event.timeStamp });
-  requestAnimationFrame(() => reportHold(finger));
-}, true);
+  if (board().hasAttribute("data-haptics")) tick();
+  requestAnimationFrame(() => reportHold(ctx, finger));
+  return event(ctx, { type: "keyboard", action: "down", finger: e.pointerId, ...place(key, e.clientX, e.clientY),
+                      t: e.timeStamp });
+}
 
-document.addEventListener("pointermove", (event) => {
-  const finger = fingers.get(event.pointerId);
+function moved(ctx, e) {
+  const finger = fingers.get(e.pointerId);
   if (finger === undefined) return;
-  const coalesced = typeof event.getCoalescedEvents === "function" ? event.getCoalescedEvents() : [];
-  for (const e of coalesced.length > 0 ? coalesced : [event]) {
-    const key = keyAt(e.clientX, e.clientY);
+  const coalesced = typeof e.getCoalescedEvents === "function" ? e.getCoalescedEvents() : [];
+  for (const c of coalesced.length > 0 ? coalesced : [e]) {
+    const key = keyAt(c.clientX, c.clientY);
     if (key === null) continue;
-    const p = place(key, e.clientX, e.clientY);
-    finger.points.push([p.key, p.x, p.y, e.timeStamp]);
+    const p = place(key, c.clientX, c.clientY);
+    finger.points.push([p.key, p.x, p.y, c.timeStamp]);
     if (key.id !== finger.key.id) {
       const left = finger.key;
       finger.key = key;
@@ -111,48 +112,60 @@ document.addEventListener("pointermove", (event) => {
       finger.key = key;
     }
   }
-  sendMoves(finger);
-}, true);
+  sendMoves(ctx, finger);
+}
 
 // A tap's click comes after its pointer events; only a click with none
 // before it, as assistive technology makes, is a press of its own.
 let lastUp = null;
 
-function released(event) {
-  const finger = fingers.get(event.pointerId);
+// Tuna quits on an up as it arrives when the finger lifts on the key it
+// pressed and that key's tap gives a quit key, so the up says which.
+function released(ctx, e) {
+  const finger = fingers.get(e.pointerId);
   if (finger === undefined) return;
-  fingers.delete(event.pointerId);
+  fingers.delete(e.pointerId);
   unlight(finger.key);
   if (finger.points.length > 0) {
-    send({ type: "keyboard", action: "move", finger: finger.id, points: finger.points });
+    event(ctx, { type: "keyboard", action: "move", finger: finger.id, points: finger.points });
     finger.points = [];
   }
-  if (event.type === "pointercancel") {
-    send({ type: "keyboard", action: "cancel", finger: finger.id, t: event.timeStamp });
-    return;
+  if (e.type === "pointercancel") {
+    return event(ctx, { type: "keyboard", action: "cancel", finger: finger.id, t: e.timeStamp });
   }
-  const key = keyAt(event.clientX, event.clientY) ?? finger.key;
-  const item = { type: "keyboard", action: "up", finger: finger.id, ...place(key, event.clientX, event.clientY),
-                 t: event.timeStamp };
-  if (key.id === finger.downKey && key.hasAttribute("data-keyboard-quit")) item.quit = true;
-  lastUp = { key: key.id, t: event.timeStamp };
-  send(item);
+  const key = keyAt(e.clientX, e.clientY) ?? finger.key;
+  lastUp = { key: key.id, t: e.timeStamp };
+  return event(ctx, { type: "keyboard", action: "up", finger: finger.id, ...place(key, e.clientX, e.clientY),
+                      t: e.timeStamp, tap: key.id === finger.downKey });
 }
 
-document.addEventListener("pointerup", released, true);
-document.addEventListener("pointercancel", released, true);
-
-document.addEventListener("click", (event) => {
-  const b = board();
-  const key = event.target instanceof Element ? event.target.closest(".keyboard-key, .keyboard-handle") : null;
-  if (b === null || key === null || !b.contains(key)) return;
-  event.preventDefault();
-  if (lastUp !== null && lastUp.key === key.id && event.timeStamp - lastUp.t < 1000) {
+function clicked(ctx, e) {
+  const key = e.target instanceof Element ? e.target.closest(".keyboard-key, .keyboard-handle") : null;
+  if (key === null) return;
+  e.preventDefault();
+  if (lastUp !== null && lastUp.key === key.id && e.timeStamp - lastUp.t < 1000) {
     lastUp = null;
     return;
   }
-  send({ type: "keyboard", action: "press", key: key.id });
-}, true);
+  return event(ctx, { type: "keyboard", action: "press", key: key.id });
+}
+
+action({
+  name: "tunaFinger",
+  apply(ctx, e) {
+    switch (e.type) {
+      case "pointerdown":
+        return pressed(ctx, e);
+      case "pointermove":
+        return moved(ctx, e);
+      case "pointerup":
+      case "pointercancel":
+        return released(ctx, e);
+      case "click":
+        return clicked(ctx, e);
+    }
+  },
+});
 
 // Tuna keeps no identity for a device, so the device keeps its own
 // choice, as a browser keeps its settings.
@@ -167,21 +180,28 @@ function chosen() {
   }
 }
 
-define("keyboard-choose", (on) => {
-  try {
-    localStorage.setItem(choiceKey, on ? "on" : "off");
-  } catch {
-    // A page that may not store keeps the choice until it reloads.
-  }
+action({
+  name: "tunaKeyboardChoose",
+  apply(ctx, on) {
+    try {
+      localStorage.setItem(choiceKey, on ? "on" : "off");
+    } catch {
+      // A page that may not store keeps the choice until it reloads.
+    }
+  },
 });
 
-const coarse = matchMedia("(pointer: coarse)");
-const fine = matchMedia("(any-pointer: fine)");
+// An event's field set to null is not sent, so a device with no choice
+// sends none.
+action({
+  name: "tunaKeyboardDevice",
+  apply(ctx) {
+    const choice = chosen();
+    return event(ctx, { type: "keyboard", action: "device", coarse: matchMedia("(pointer: coarse)").matches,
+                        fine: matchMedia("(any-pointer: fine)").matches, ...(choice === null ? {} : { chosen: choice }) });
+  },
+});
 
-function reportDevice() {
-  send({ type: "keyboard", action: "device", coarse: coarse.matches, fine: fine.matches, chosen: chosen() });
-}
-
-coarse.addEventListener("change", reportDevice);
-fine.addEventListener("change", reportDevice);
-reportDevice();
+// tuna-media tells its first answer as it is defined, so it is loaded
+// once the action its listener calls is registered.
+import("media");

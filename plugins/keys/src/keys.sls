@@ -1233,10 +1233,10 @@
          (check-main-thread 'keys:push-keymap!)
          (end-temporary! t)))]))
 
-(define (page-quit-keys client)
-  (check-main-thread 'keys:page-quit-keys)
+(define (active-quit-keys client)
+  (check-main-thread 'keys:active-quit-keys)
   (unless (web:client? client)
-    (assertion-violation 'keys:page-quit-keys "not a client" client))
+    (assertion-violation 'keys:active-quit-keys "not a client" client))
   (client-quit-keys client))
 
 (define (item-key item)

@@ -100,7 +100,7 @@
   (test-user:press! "C-q C-g")
   (check-equal? "\x7;|" (test-user:text))
   (test-user:press! "C-q")
-  (check-equal? '() (keys:page-quit-keys (test-user:client)))
+  (check-equal? '() (keys:active-quit-keys (test-user:client)))
   (test-user:press! "C-g")
   (check-equal? "\x7;\x7;|" (test-user:text)))
 
@@ -114,7 +114,7 @@
 (test "a quit key typed in a prompt is read as a key, whose binding quits the prompt, and cancels nothing as it arrives"
   (test-user:press! "C-c l")
   (check-equal? 'paused waiting)
-  (check-equal? (keys:quit-keys) (keys:page-quit-keys (test-user:client)))
+  (check-equal? (keys:quit-keys) (keys:active-quit-keys (test-user:client)))
   (test-user:press! "C-g")
   (check-equal? '(cancelled #f) waiting))
 
