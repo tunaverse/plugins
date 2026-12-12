@@ -42,7 +42,18 @@
   (let ([link (box (format "#view-~a .md-link" (views:id v)))])
     (/ (rectangle-width link) 10)))
 
-(define scroll-report (tables:ref web:input-handlers "scroll"))
+(define scroll-report (tables:ref web:input-handlers "view"))
+
+(define (rest? item) (eq? #t (let ([r (assoc "rest" item)]) (and r (cdr r)))))
+
+;; The view's cell across, in px, as the page reads it.
+(define (cell-width)
+  (let ([answer (test-browser:call
+                  (lambda ()
+                    (cdp-call (page-session page) "Runtime.evaluate"
+                      (list (cons "expression" (format "parseFloat(getComputedStyle(document.getElementById('view-~a-scroller')).inlineSize)" (views:id v)))
+                            (cons "returnByValue" #t)))))])
+    (cdr (assoc "value" (cdr (assoc "result" answer))))))
 
 ;; A hand's scroll is reported once it comes to rest, with the column,
 ;; and only then becomes the view's place, which a buffer the view
@@ -50,23 +61,24 @@
 ;; moves the column.
 (define (wheel! dx)
   (let ([before (column)] [view (box (format "#view-~a" (views:id v)))] [settled? #f])
-    (tables:set! web:input-handlers "scroll"
+    (tables:set! web:input-handlers "view"
       (lambda (c item)
-        (when (eq? #t (cdr (assoc "settled" item))) (set! settled? #t))
+        (when (rest? item) (set! settled? #t))
         (scroll-report c item)))
     (test-browser:call
       (lambda ()
         (page-wheel! page (make-point (+ (rectangle-x view) (/ (rectangle-width view) 2)) (+ (rectangle-y view) 40)) dx 0)))
     (test-runner:wait-until (lambda () (and settled? (not (= before (column))))))
-    (tables:set! web:input-handlers "scroll" scroll-report)
+    (tables:set! web:input-handlers "view" scroll-report)
     (test-browser:wait-for-applied page)))
 
 (test "where lines do not wrap, the column at the left edge is 0 before any sideways scroll, though the first line is links"
   (check-equal? 0 (column)))
 
-(test "scrolled sideways into a line of links, the column at the left edge is counted inside the link it cuts"
-  (wheel! (+ (* 5 (link-char-width)) 1))
-  (check-equal? 6 (column))
+(test "scrolled sideways into a line of links, the offset at the left edge is told in the view's cells"
+  (let ([px (+ (* 5 (link-char-width)) 1)])
+    (wheel! px)
+    (check-equal? (exact (round (/ px (cell-width)))) (column)))
   (wheel! -2000)
   (check-equal? 0 (column)))
 
@@ -116,20 +128,18 @@
 ;; step it took would draw at the speed of a round trip.
 (test "a hand's sideways scroll reports where it went once it comes to rest, not at each step"
   (let ([view (box (format "#view-~a" (views:id v)))] [before (column)])
-    (tables:set! web:input-handlers "scroll" scroll-report-count)
+    (tables:set! web:input-handlers "view" scroll-report-count)
     (set! scroll-reports '())
     (test-browser:call
       (lambda ()
         (cdp-call (page-session page) "Input.synthesizeScrollGesture"
           `(("x" . ,(inexact (+ (rectangle-x view) (/ (rectangle-width view) 2)))) ("y" . ,(inexact (+ (rectangle-y view) 40)))
             ("xDistance" . -600.0) ("yDistance" . 0.0) ("speed" . 800) ("gestureSourceType" . "mouse")))))
-    (test-runner:wait-until (lambda () (exists (lambda (r) (eq? #t (cdr (assoc "settled" r)))) scroll-reports)))
+    (test-runner:wait-until (lambda () (exists rest? scroll-reports)))
     (test-browser:wait-for-applied page)
     (check (> (column) before))
-    (check (<= (length (filter (lambda (r) (and (eq? #t (cdr (assoc "hand" r))) (eq? #f (cdr (assoc "settled" r)))))
-                               scroll-reports))
-               1))
-    (tables:set! web:input-handlers "scroll" scroll-report)
+    (check-equal? 1 (length (filter rest? scroll-reports)))
+    (tables:set! web:input-handlers "view" scroll-report)
     (wheel! -2000)))
 
 (define (wide-box node view) (haml (:div ([style "inline-size: 3000px"]) (views:draw-children view node))))
@@ -149,20 +159,20 @@
     (buffers:with-buffer w (options:set-local! views:wrap-lines #f))
     (layout:switch-to-buffer w)
     (test-browser:wait-for-applied page)
-    (tables:set! web:input-handlers "scroll"
+    (tables:set! web:input-handlers "view"
       (lambda (c item)
-        (when (eq? #t (cdr (assoc "settled" item))) (set! settled? #t))
+        (when (rest? item) (set! settled? #t))
         (scroll-report c item)))
     (let ([view (box (format "#view-~a" (views:id v)))])
       (test-browser:call
         (lambda ()
           (page-wheel! page (make-point (+ (rectangle-x view) (/ (rectangle-width view) 2)) (+ (rectangle-y view) 20)) 777 0))))
     (test-runner:wait-until (lambda () settled?))
-    (tables:set! web:input-handlers "scroll" scroll-report)
+    (tables:set! web:input-handlers "view" scroll-report)
     (test-browser:wait-for-applied page)
     (let ([left (scroll-left page (views:id v))] [second (test-browser:open (page-options [width 1000] [height 600]))])
       (check (> left 100))
-      (check-equal? 0 (column))
+      (check-equal? (exact (round (/ left (cell-width)))) (column))
       (test-runner:wait-until (lambda () (< (abs (- left (scroll-left second (views:id v)))) 0.5))))
     (layout:switch-to-buffer b)
     (test-browser:wait-for-applied page)))
