@@ -192,3 +192,16 @@
     (buffers:replace! b (line-start v 3) (- (line-start v 4) 1) "now short"))
   (settle!)
   (check (<= (view-js "view.scrollWidth") (+ (view-js "view.clientWidth") 1))))
+
+(test "where lines do not wrap, the cells stay at the view's edge when a wider line comes after the view has scrolled sideways"
+  (let ([edge (+ (view-left) (padding-end))] [doc (buffers:document b)])
+    (views:set-point! v (- (line-start v 4) 1))
+    (test-browser:wait-for-applied page)
+    (settle!)
+    (buffers:insert! b (- (line-start v 3) 1) (make-string 3000 #\y))
+    (views:set-point! v (- (line-start v 3) 1))
+    (test-browser:wait-for-applied page)
+    (test-runner:wait-until (lambda () (> (view-js "view.scrollLeft") 3000)))
+    (settle!)
+    (check (near? edge (rectangle-x (box (cell-selector 2 "marks")))))
+    (check (near? edge (rectangle-x (box (cell-selector 3 "marks")))))))

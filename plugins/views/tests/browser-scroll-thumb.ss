@@ -10,7 +10,7 @@
                       (list (cons "expression" js) (cons "returnByValue" #t)))))])
     (cdr (assoc "value" (cdr (assoc "result" answer))))))
 
-(define file ".layout-view.selected > .view")
+(define file ".layout-view.selected > .view-frame > .view")
 
 (define listed ".view .view:has(.completion-row)")
 

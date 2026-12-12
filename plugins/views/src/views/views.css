@@ -192,14 +192,15 @@
     pointer-events: auto;
   }
 
-  /* Where lines do not wrap, the box spans its containing block, the
-     content, which is as wide as the scroll range, so its cells, sticky
-     inside it, keep to the view's edge however far it scrolls sideways,
-     whatever their own line's length. A sticky box keeps to the scroll
-     box's content edge, past the padding the gutter stands in, so its
-     inset is minus the gutter. It hides the text scrolled under it. */
+  /* Where lines do not wrap, the box spans the scroll range, so its
+     cells, sticky inside it, keep to the view's edge however far it
+     scrolls sideways, whatever their own line's length. Its containing
+     block, the content, is one view wide, so the range's width comes from
+     the floor the page writes. A sticky box keeps to the scroll box's
+     content edge, past the padding the gutter stands in, so its inset is
+     minus the gutter. It hides the text scrolled under it. */
   .view.nowrap .view-gutter {
-    inset-inline: var(--views-padding-inline, 0px) 0;
+    inline-size: calc(max(100%, var(--views-floor, 0px)) - var(--views-padding-inline, 0px));
   }
 
   .view.nowrap .view-gutter-cells {
