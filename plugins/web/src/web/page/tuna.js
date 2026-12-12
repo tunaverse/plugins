@@ -49,13 +49,9 @@ function answer(id, value) {
   post("/answer", JSON.stringify({ client: getPath("client"), id, value: value ?? null }));
 }
 
-// Tuna calls a page's procedures through a script it sends, which runs
+// Tuna asks a page's procedures through a script it sends, which runs
 // outside every module.
 window.tuna = {
-  call(name, value) {
-    const procedure = procedures.get(name);
-    if (procedure) procedure(value);
-  },
   // The asking command holds its client's keys until an answer comes,
   // so a procedure that throws, or whose promise rejects, still answers.
   ask(id, name, value) {

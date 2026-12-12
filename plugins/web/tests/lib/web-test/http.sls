@@ -527,6 +527,7 @@
   ;; every third item on a connection of its own, in windows of five sent
   ;; in reverse, so that items arrive out of order and interleaved.
   (define (flood pages n)
+    (for-each (lambda (page) (page-seq-set! page (fxmax n (page-seq page)))) pages)
     (let ([port (server-port)] [threads 3])
       (off-main-thread
         (lambda ()
@@ -558,8 +559,21 @@
         (let ([k (fxmin size (length numbers))])
           (append (reverse (list-head numbers k)) (windows-reversed (list-tail numbers k) size)))))
 
+  (define (call-number element)
+    (let ([id (and (pair? element) (eq? (car element) 'div) (attribute element "id"))] [prefix "tuna-call-"])
+      (and id (fx> (string-length id) (string-length prefix))
+           (string=? prefix (substring id 0 (string-length prefix)))
+           (string->number (substring id (string-length prefix) (string-length id))))))
+
+  ;; As a browser page does, it applies each screen, runs each call the
+  ;; first screen to draw it brings, and says so.
   (define (auto-confirm page)
-    (let ([port (server-port)] [seen '()] [m (make-mutex)])
+    (let ([port (server-port)] [seen '()] [m (make-mutex)] [ran 0])
+      (define (post! signals)
+        (let ([c (connect port)])
+          (send-all c (request-bytes port "POST" "/input" '(("content-type" . "application/json")) signals))
+          (read-head c)
+          (close-connection! c)))
       (%fork (lambda (restore) (let loop ()
             (let ([e (take-event! page 10)])
               (when (pair? e)
@@ -567,11 +581,14 @@
                   (when (eq? (car shown) 'screen)
                     (with-mutex m (set! seen (cons (cons (cadr shown) (cadddr shown)) seen)))
                     (page-applied-set! page (cadr shown))
-                    (let ([c (connect port)])
-                      (send-all c (request-bytes port "POST" "/input"
-                                    '(("content-type" . "application/json")) (applied-signals page)))
-                      (read-head c)
-                      (close-connection! c)))
+                    (post! (applied-signals page))
+                    (for-each
+                      (lambda (n)
+                        (when (fx> n ran)
+                          (set! ran n)
+                          (page-seq-set! page (fx+ (page-seq page) 1))
+                          (post! (event-signals page (page-seq page) (list '("type" . "ran") (cons "call" n))))))
+                      (filter values (map call-number (cadddr shown)))))
                   (loop)))))))
       (lambda () (with-mutex m (reverse seen)))))
 

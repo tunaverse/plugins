@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (web) (haml) (tables) (timers) (web-test http))
+(import (tuna) (test) (test-runner) (web) (haml) (json) (tables) (timers) (web-test http))
 
 (web-test/http:use-url! (lambda () (web:url)))
 (test-runner:wait-until (lambda () (web:url)))
@@ -41,20 +41,15 @@
   (web:send-screen! c (haml (:p "five")) "Tuna")
   (check-equal? '(screen 3 0 ((p "five"))) (next)))
 
-(test "a call goes after the screens already given to the client"
+(test "screens given one after another are numbered in turn"
   (web-test/http:confirm! p 3)
   (web:send-screen! c (haml (:p "six")) "Tuna")
   (web:send-screen! c (haml (:p "seven")) "Tuna")
-  (web:call-page! c "copy" "text")
   (check-equal? '(screen 4 0 ((p "six"))) (next))
   (check (nothing-sent?))
   (web-test/http:confirm! p 4)
-  (check-equal? '((screen 5 0 ((p "seven"))) (script "tuna.call(\"copy\", \"text\")")) (web-test/http:take p 2))
+  (check-equal? '(screen 5 0 ((p "seven"))) (next))
   (web-test/http:confirm! p 5))
-
-(test "a call's value goes as JSON that cannot end the page's script"
-  (web:call-page! c "show-value" '(("a" . "</script>") ("b" . #(1 2.5 #t null))))
-  (check-equal? '(script "tuna.call(\"show-value\", {\"a\":\"\\u003c/script\\u003e\",\"b\":[1,2.5,true,null]})") (next)))
 
 (test "a screen records the last item of its client that ran before it"
   (tables:set! web:input-handlers "draw" (lambda (client item) (web:send-screen! client (haml (:p "drawn")) "Tuna")))
@@ -66,17 +61,16 @@
   (tables:remove! web:input-handlers "draw")
   (tables:remove! web:input-handlers "noop"))
 
-(test "web:send-screen! and web:call-page! check their arguments; a name of 64 letters, digits and hyphens is a name"
+(test "web:send-screen! and web:call-page! check their arguments; an action's name is 1 to 64 letters and digits, the first a letter"
   (check-raises (test-runner:raised-with 'web:send-screen! "not a client") (web:send-screen! 'nobody (haml (:p "x")) "Tuna"))
   (check-raises (test-runner:raised-with 'web:send-screen! "not html or a bytevector") (web:send-screen! c "<p>x</p>" "Tuna"))
-  (check-raises (test-runner:raised-with 'web:call-page! "not a client") (web:call-page! 'nobody "copy" 1))
+  (check-raises (test-runner:raised-with 'web:call-page! "not a client") (web:call-page! 'nobody "tunaCopy" 1))
   (for-each
     (lambda (name)
-      (check-raises (test-runner:raised-with 'web:call-page! "not 1 to 64 letters, digits and hyphens") (web:call-page! c name 1)))
-    (list "copy text" "" (make-string 65 #\a)))
-  (check-raises (test-runner:raised-with 'web:call-page! "(json) cannot write it") (web:call-page! c "copy" car))
-  (web:call-page! c (make-string 64 #\a) 1)
-  (check-equal? (list 'script (format "tuna.call(~s, 1)" (make-string 64 #\a))) (next)))
+      (check-raises (test-runner:raised-with 'web:call-page! "not 1 to 64 letters and digits, the first a letter") (web:call-page! c name 1)))
+    (list "copy text" "" (make-string 65 #\a) "tuna-copy" "2copy" 'tunaCopy))
+  (check-raises (test-runner:raised-with 'web:call-page! "(json) cannot write it") (web:call-page! c "tunaCopy" car))
+  (check (nothing-sent?)))
 
 (test "a screen larger than the stream can hold is not sent and is reported, and the page keeps its last"
   (let ([reported (test-runner:reports-during
@@ -114,12 +108,28 @@
     (check-equal? '(returned ((("rows" . 24)))) (let-values ([(how detail) (join-task asker)]) (list how detail))))
   (web-test/http:confirm! p 9))
 
-(test "a client whose stream has closed is not connected, gets neither screens nor calls, and its questions are answered #f"
+(define (call-element n action json)
+  `(div (\x40; (id ,(format "tuna-call-~a" n)) (hidden "")
+               (data-init ,(format "@~a(JSON.parse(el.textContent)); @tunaEvent({type: 'ran', call: ~a})" action n)))
+        ,json))
+
+;; Tuna learns that a stream has closed when it next writes to it, and it
+;; writes a title it has not sent at once; the screen is the one the page
+;; has, so no screen is sent.
+(define (written-until-closed! shown)
+  (let ([n 0])
+    (test-runner:wait-until
+      (lambda ()
+        (set! n (+ n 1))
+        (web:send-screen! c shown (format "Closed? ~a" n))
+        (null? (web:clients))))))
+
+(test "a client whose stream has closed is not connected, is sent no screen, and its questions are answered #f"
   (web-test/http:close! p)
-  ;; Tuna learns that a stream has closed when it next writes to it.
-  (test-runner:wait-until (lambda () (web:call-page! c "ping" 0) (null? (web:clients))))
+  (written-until-closed! (haml (:p "asked")))
   (web:send-screen! c (haml (:p "unseen")) "Tuna")
-  (web:call-page! c "copy" "unseen")
+  (web:call-page! c "tunaCopy" "unseen")
+  (web:call-page! c "tunaOpen" "https://tuna.example/")
   (check-equal? #f (web:ask-page c "size" 1))
   (check-equal? '() (web:clients)))
 
@@ -132,6 +142,63 @@
   (let ([title (web-test/http:connect-and-next! p)])
     (check-equal? '(patch #f #f) (list-head title 3))
     (check-equal? '("Tuna") (map web-test/http:element-text (web-test/http:elements-named (cadddr title) 'title))))
-  (check-equal? '(screen 10 2 ((p "drawn"))) (next))
+  (check-equal? `(screen 10 2 ((p "drawn") ,(call-element 1 "tunaCopy" "\"unseen\"")
+                                ,(call-element 2 "tunaOpen" "\"https://tuna.example/\"")))
+                (next))
   (check (nothing-sent?))
   (advice-remove! batch-ended drawing))
+
+(test "a call the page says it ran is drawn no more: not in the next screen, nor in the screen its stream is sent when it opens again"
+  (web-test/http:confirm! p 10)
+  (check-equal? 204 (web-test/http:send! p '(("type" . "ran") ("call" . 2))))
+  (web:send-screen! c (haml (:p "drawn")) "Tuna")
+  (check-equal? '(screen 11 2 ((p "drawn"))) (next))
+  (web-test/http:confirm! p 11)
+  (web-test/http:close! p)
+  (written-until-closed! (haml (:p "drawn")))
+  (advice-add! batch-ended drawing)
+  (web-test/http:connect-and-next! p)
+  (check-equal? '(screen 12 2 ((p "drawn"))) (next))
+  (advice-remove! batch-ended drawing)
+  (web-test/http:confirm! p 12))
+
+(test "a call goes in the next screen given, after the screens already given, and a call alone makes that screen go"
+  (web:send-screen! c (haml (:p "six")) "Tuna")
+  (web:send-screen! c (haml (:p "seven")) "Tuna")
+  (web:call-page! c "tunaCopy" "text")
+  (check-equal? '(screen 13 2 ((p "six"))) (next))
+  (check (nothing-sent?))
+  (web-test/http:confirm! p 13)
+  (check-equal? '(screen 14 2 ((p "seven"))) (next))
+  (web-test/http:confirm! p 14)
+  (web:send-screen! c (haml (:p "seven")) "Tuna")
+  (check-equal? `(screen 15 2 ((p "seven") ,(call-element 3 "tunaCopy" "\"text\""))) (next))
+  (web-test/http:confirm! p 15))
+
+(test "a call is drawn in every screen until the page says it ran, with a call made after it, and a name of 64 letters is an action's name"
+  (let ([name (make-string 64 #\a)])
+    (web:call-page! c name 1)
+    (web:send-screen! c (haml (:p "eight")) "Tuna")
+    (check-equal? `(screen 16 2 ((p "eight") ,(call-element 3 "tunaCopy" "\"text\"") ,(call-element 4 name "1"))) (next))
+    (web-test/http:confirm! p 16)
+    (check-equal? 204 (web-test/http:send! p '(("type" . "ran") ("call" . 3))))
+    (web:send-screen! c (haml (:p "eight")) "Tuna")
+    (check-equal? `(screen 17 2 ((p "eight") ,(call-element 4 name "1"))) (next))
+    (web-test/http:confirm! p 17)
+    (check-equal? 204 (web-test/http:send! p '(("type" . "ran") ("call" . 4))))
+    (web:send-screen! c (haml (:p "eight")) "Tuna")
+    (check-equal? '(screen 18 2 ((p "eight"))) (next))
+    (web-test/http:confirm! p 18)))
+
+(test "a call's value goes as JSON in the element's text, so no value can end the element or make markup of its own"
+  (let ([value '(("a" . "</script>") ("b" . #(1 2.5 #t null)) ("c" . "</div><b class=\"x\">'&amp;'</b>") ("d" . "<!-- -->"))])
+    (web:call-page! c "tunaShow" value)
+    (web:send-screen! c (haml (:p "nine")) "Tuna")
+    (let ([screen (next)])
+      (check-equal? '(screen 19 2) (list-head screen 3))
+      (check-equal? 2 (length (cadddr screen)))
+      (let ([call (cadr (cadddr screen))])
+        (check-equal? (call-element 5 "tunaShow" (cadr (cdr call))) call)
+        (check-equal? value (string->json (cadr (cdr call))))))
+    (web-test/http:confirm! p 19)
+    (check-equal? 204 (web-test/http:send! p '(("type" . "ran") ("call" . 5))))))

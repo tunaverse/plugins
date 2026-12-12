@@ -85,6 +85,10 @@
 
 (test "quits landing while the main thread gives screens, calls pages and lists clients leave no lock held and no client half changed"
   (check (> (stress! 1) 10))
-  (web:send-screen! c (haml (:p "after the quits")) "Tuna")
-  (test-runner:wait-until (lambda () (equal? '((p "after the quits")) (last-seen))))
+  ;; The calls of the stress are drawn until the page says it ran them,
+  ;; which may come after this screen is given, so it is given again.
+  (test-runner:wait-until
+    (lambda ()
+      (web:send-screen! c (haml (:p "after the quits")) "Tuna")
+      (equal? '((p "after the quits")) (last-seen))))
   (check-equal? 200 (web-test/http:status (web-test/http:get "/web/tuna.js"))))

@@ -9,7 +9,7 @@
   (client-record? code-client? connected-clients give-screen! call-page ask-and-wait await-event install-quit-test!
    late-event-count lapsed-wait-count start-server! restart-server!
    stop-server! allow-hosts! refresh-head-files! refresh-upload-handlers! post-start! release-first-screens!
-   home-path? valid-name? on-main-thread? open-code-client! post-code-input! close-code-client!
+   home-path? action-name? on-main-thread? open-code-client! post-code-input! close-code-client!
    wait-until-applied listening-url as-page-would suspend-for-client-input)
 
   (define main-thread (get-thread-id))
@@ -29,20 +29,27 @@
   ;; and the symbol served once the page has gone with it. TITLE is the
   ;; one the page shows, as far as this plugin knows; #f when it cannot
   ;; know, after the page's stream was opened again. RAN holds the numbers
-  ;; of the events given to a waiting command ahead of their turn.
+  ;; of the events given to a waiting command ahead of their turn. SCRIPTS
+  ;; go after the waiting screen; CALLS are drawn in every screen until
+  ;; the page says it ran them.
   (define-record-type (client make-client client-record?)
     (sealed #t)
     (fields id number code pending (mutable next) (mutable ran) (mutable gap-timer) (mutable removed?) (mutable stream)
             (mutable through) (mutable removal-timer)
             (mutable last) (mutable count) (mutable in-flight) (mutable sent-at) (mutable unconfirmed)
-            (mutable waiting) (mutable calls) (mutable links) (mutable scripts-version) (mutable title) (mutable first)
+            (mutable waiting) (mutable scripts) (mutable calls) (mutable call-count)
+            (mutable links) (mutable scripts-version) (mutable title) (mutable first)
             (mutable asks) (mutable held) (mutable deferred) (mutable item-tasks) (mutable quit-cancelled)
             (mutable quit-tests) (mutable wait) (mutable input-readers) (mutable applied-waiters))
     (protocol
       (lambda (new)
         (lambda (id number code links scripts-version)
-          (new id number code (make-eqv-hashtable) 1 '() #f #f #f 0 #f #f 0 #f 0 '() #f '() links scripts-version "Tuna" #f
-               '() 0 '() '() #f '() #f '() '())))))
+          (new id number code (make-eqv-hashtable) 1 '() #f #f #f 0 #f #f 0 #f 0 '() #f '() '() 0
+               links scripts-version "Tuna" #f '() 0 '() '() #f '() #f '() '())))))
+
+  (define-record-type page-call
+    (sealed #t)
+    (fields number action json))
 
   ;; DRAWN? is whether the client has been given a screen since the wait
   ;; began, and TIMER ends the wait at its limit.
@@ -319,7 +326,8 @@
          (and (fx>= (hashtable-size pending) max-held-items)
               (begin (remove-client! c) #t))])))
 
-  ;; Caller holds the lock.
+  ;; Caller holds the lock. That a call ran is web's own business, taken
+  ;; in its turn; every other event runs as a task.
   (define (take-in-order! c)
     (let loop ()
       (let* ([n (client-next c)] [event (hashtable-ref (client-pending c) n #f)])
@@ -327,8 +335,11 @@
           [event
            (hashtable-delete! (client-pending c) n)
            (client-next-set! c (fx+ n 1))
-           (set! queued (fx+ queued 1))
-           (post-item c (lambda (restore) (run-item c n event restore)))
+           (cond
+             [(equal? (field event "type") "ran") (take-ran! c event)]
+             [else
+              (set! queued (fx+ queued 1))
+              (post-item c (lambda (restore) (run-item c n event restore)))])
            (loop)]
           [(memv n (client-ran c))
            (client-ran-set! c (remv n (client-ran c)))
@@ -546,7 +557,7 @@
         (for-each
           (lambda (script)
             (if (client-waiting c)
-                (client-calls-set! c (cons script (client-calls c)))
+                (client-scripts-set! c (cons script (client-scripts c)))
                 (enqueue! (lambda () (execute-script stream script)))))
           asks))))
 
@@ -619,11 +630,22 @@
             (post-as-web (lambda () (forget-client! c)))))))
     no-content)
 
+  (define (ascii-letter? c) (or (char<=? #\a c #\z) (char<=? #\A c #\Z)))
+
+  (define (ascii-digit? c) (char<=? #\0 c #\9))
+
   (define (valid-name? v)
     (and (string? v)
          (fx<= 1 (string-length v) 64)
-         (for-all (lambda (c) (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char<=? #\0 c #\9) (char=? c #\-)))
-                  (string->list v))))
+         (for-all (lambda (c) (or (ascii-letter? c) (ascii-digit? c) (char=? c #\-))) (string->list v))))
+
+  ;; A Datastar expression names an action as a JavaScript identifier, so
+  ;; a hyphen cannot be in one.
+  (define (action-name? v)
+    (and (string? v)
+         (fx<= 1 (string-length v) 64)
+         (ascii-letter? (string-ref v 0))
+         (for-all (lambda (c) (or (ascii-letter? c) (ascii-digit? c))) (string->list v))))
 
   (define (usable-upload-entry? entry)
     (define (refuse message irritant)
@@ -716,18 +738,18 @@
       (start-limit! c)
       (if (fx> size stream-limit)
           (begin (too-large c size) (wake-applied! c))
-          (let ([n (fx+ (client-count c) 1)] [stream (client-stream c)] [calls (reverse (client-calls c))])
+          (let ([n (fx+ (client-count c) 1)] [stream (client-stream c)] [scripts (reverse (client-scripts c))])
             (client-count-set! c n)
             (client-in-flight-set! c n)
             (client-sent-at-set! c now)
             (client-unconfirmed-set! c (append (client-unconfirmed c) (list (cons n size))))
-            (client-calls-set! c '())
+            (client-scripts-set! c '())
             (enqueue!
               (lambda ()
                 (unless (or (patch-elements stream (screen-element n through content))
                             (not (with-lock (eq? (client-stream c) stream))))
                   (stream-failed c))
-                (for-each (lambda (script) (execute-script stream script)) calls)))))))
+                (for-each (lambda (script) (execute-script stream script)) scripts)))))))
 
   ;; The raise may come inside another plugin's draw or command, so the
   ;; removal hook runs in a task of its own. A cancel is its caller's.
@@ -773,6 +795,33 @@
         (give-code-screen! c screen title)
         (give-page-screen! c screen title)))
 
+  ;; The morph keeps an element whose attributes are unchanged, and
+  ;; Datastar runs data-init again only when its value changes, so a call
+  ;; runs once, when its element first arrives.
+  (define (call-element call)
+    (let ([n (page-call-number call)])
+      (haml (:div ([id "tuna-call-" n] [hidden]
+                   [data-init (format "@~a(JSON.parse(el.textContent)); @tunaEvent({type: 'ran', call: ~a})"
+                                (page-call-action call) n)])
+              (page-call-json call)))))
+
+  ;; Caller holds the lock.
+  (define (with-calls c content)
+    (let ([calls (client-calls c)])
+      (if (null? calls)
+          content
+          (call-with-bytevector-output-port
+            (lambda (p)
+              (put-bytevector p content)
+              (put-bytevector p (html->bytevector (haml (map call-element calls)))))))))
+
+  ;; Caller holds the lock. A page runs its calls in the order drawn, so
+  ;; one that ran a call ran those before it.
+  (define (take-ran! c event)
+    (let ([n (field event "call")])
+      (when (fixnum? n)
+        (client-calls-set! c (filter (lambda (call) (fx> (page-call-number call) n)) (client-calls c))))))
+
   (define (give-page-screen! c screen title)
     (let ([content (if (bytevector? screen) screen (html->bytevector screen))]
           [through (client-through c)]
@@ -781,7 +830,7 @@
         (set! files-checked now)
         (check-files!))
       (with-lock
-        (let ([last (client-last c)] [stream (client-stream c)] [w (client-wait c)])
+        (let ([content (with-calls c content)] [last (client-last c)] [stream (client-stream c)] [w (client-wait c)])
           (when w (page-wait-drawn?-set! w #t))
           (when (memq c opening)
             (client-first-set! c content)
@@ -800,20 +849,21 @@
             (start-limit! c))
           (send-asks! c)))))
 
+  ;; A call is drawn in every screen until the page says it ran it, so a
+  ;; screen lost with its stream loses no call; a page that reloads is a
+  ;; new client and gets none of the old page's calls.
   (define (call-page c name value)
-    (let ([json (parameterize ([json-escape-html? #t]) (json->string value))])
+    (let ([json (json->string value)])
       (if (client-code c)
           (let ([call (lambda ()
                         (unless (with-lock (client-removed? c))
                           (call-code-page c (code-page-receive-call (client-code c)) name (string->json json))))])
             (if (on-main-thread?) (call) (post-as-web call)))
-          (let ([script (format "tuna.call(~s, ~a)" name json)])
-            (with-lock
-              (let ([stream (client-stream c)])
-                (when stream
-                  (if (client-waiting c)
-                      (client-calls-set! c (cons script (client-calls c)))
-                      (enqueue! (lambda () (execute-script stream script)))))))))))
+          (with-lock
+            (unless (client-removed? c)
+              (let ([n (fx+ (client-call-count c) 1)])
+                (client-call-count-set! c n)
+                (client-calls-set! c (append (client-calls c) (list (make-page-call n name json))))))))))
 
   (define (open-stream! c stream)
     (let ([old (client-stream c)])
@@ -827,7 +877,7 @@
     (client-in-flight-set! c #f)
     (client-unconfirmed-set! c '())
     (client-waiting-set! c #f)
-    (client-calls-set! c '())
+    (client-scripts-set! c '())
     (unless (memq c connected)
       (set! connected (add-connected-to c connected)))
     (sync-head! c)
@@ -839,7 +889,7 @@
                  (begin
                    (client-stream-set! c #f)
                    (client-waiting-set! c #f)
-                   (client-calls-set! c '())
+                   (client-scripts-set! c '())
                    (set! connected (remq c connected))
                    (limit-wait-now! c)
                    (wake-applied! c)
@@ -919,7 +969,7 @@
 
   ;; A module imports another of web:scripts by its name in the import
   ;; map, where these name the page's own.
-  (define page-module-names '(datastar tuna))
+  (define page-module-names '(datastar tuna media))
 
   (define (read-head-files who kind entries old-entries old-files)
     (let loop ([entries entries] [files '()])
@@ -1026,7 +1076,7 @@
          (client-links-set! c links)
          (client-stream-set! c #f)
          (client-waiting-set! c #f)
-         (client-calls-set! c '())
+         (client-scripts-set! c '())
          (set! connected (remq c connected))
          (limit-wait-now! c)
          (wake-applied! c)
@@ -1188,7 +1238,7 @@
     (parameterize ([json-escape-html? #t])
       (json->string
         (list (cons "imports"
-                    (cons* '("datastar" . "/web/datastar-rocket.js") '("tuna" . "/web/tuna.js")
+                    (cons* '("datastar" . "/web/datastar-rocket.js") '("tuna" . "/web/tuna.js") '("media" . "/web/media.js")
                            (map (lambda (module) (cons (symbol->string (car module)) (cdr module))) modules)))))))
 
   ;; The first screen comes inside the page, so the browser paints no
@@ -1559,8 +1609,8 @@
 (define (call-page! client name value)
   (unless (client-record? client)
     (assertion-violation 'web:call-page! "not a client" client))
-  (unless (valid-name? name)
-    (assertion-violation 'web:call-page! "not 1 to 64 letters, digits and hyphens" name))
+  (unless (action-name? name)
+    (assertion-violation 'web:call-page! "not 1 to 64 letters and digits, the first a letter" name))
   (guard (e [(json-error? e) (assertion-violation 'web:call-page! "(json) cannot write it" value)])
     (call-page client name value)))
 

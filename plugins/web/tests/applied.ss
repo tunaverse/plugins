@@ -30,8 +30,14 @@
   (check-equal? '(screen 3 0 ((p "three"))) (web-test/http:next p))
   (let ([w (waiter)])
     (web-test/http:close! p)
-    ;; Tuna learns that a stream has closed when it next writes to it.
-    (test-runner:wait-until (lambda () (web:call-page! c "ping" 0) (ended? w)))))
+    ;; Tuna learns that a stream has closed when it next writes to it, and
+    ;; it writes a title it has not sent at once.
+    (let ([n 0])
+      (test-runner:wait-until
+        (lambda ()
+          (set! n (+ n 1))
+          (web:send-screen! c (haml (:p "three")) (format "Closed? ~a" n))
+          (ended? w))))))
 
 (test "the wait ends when the client is removed"
   (web-test/http:connect! p)
