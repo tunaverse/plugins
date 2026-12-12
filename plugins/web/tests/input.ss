@@ -31,9 +31,11 @@
   (test-runner:wait-for-batch))
 
 (test "events run in the order their client numbered them, whatever order they arrive in, and a copy of one is dropped"
-  (check-equal? '(204 204 204 204 204 204 204)
-    (web-test/http:send-numbered-all! p (map (lambda (n) (cons n note)) '(3 1 2 2 5 4 1))))
-  (check-equal? '(1 2 3 4 5) (taken!)))
+  (with-clock-held
+    (lambda ()
+      (check-equal? '(204 204 204 204 204 204 204)
+        (web-test/http:send-numbered-all! p (map (lambda (n) (cons n note)) '(3 1 2 2 5 4 1))))
+      (check-equal? '(1 2 3 4 5) (taken!)))))
 
 (test "an event ahead of a missing number waits for it"
   (with-clock-held

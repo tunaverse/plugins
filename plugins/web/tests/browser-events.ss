@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (web) (tables))
+(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (web) (tables) (timers))
 
 (tables:set! web:page-attributes "data-on:web-test-note__window" "@tunaEvent({type: 'note', text: evt.detail})")
 (tables:set! web:page-attributes "data-on:web-test-other__window" "@tunaEvent({type: 'other', extra: evt.detail})")
@@ -26,10 +26,14 @@
     (format "(async () => { for (let i = ~a; i <= ~a; i += 1) { window.dispatchEvent(new CustomEvent('web-test-note', {detail: i})); ~a } })()"
       from to (if pause (format "await new Promise((resolve) => setTimeout(resolve, ~a));" pause) ""))))
 
+;; The clock is held, or the number of a post that reached Tuna a tenth
+;; of a second after a later one would be passed over.
 (test "the page's tunaEvent action posts each event once, with a number of its own from 1, and Tuna runs every one in the order made"
   (let ([late (web:late-events)])
+    (timers:hold-clock!)
     (note! 1 300 3)
     (test-runner:wait-until (lambda () (= 300 (length noted))))
+    (timers:release-clock!)
     (check-equal? (map (lambda (i) (list (+ i 1) (+ i 1))) (iota 300)) (taken!))
     (check-equal? late (web:late-events))))
 
