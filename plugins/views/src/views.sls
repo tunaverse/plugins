@@ -1474,11 +1474,13 @@
   (define steps-kept 256)
 
   (define (push-step! v before out put was)
-    (let ([version (fx+ (view-record-version v) 1)])
-      (view-record-version-set! v version)
-      (view-record-log-set! v
-        (let ([log (cons (make-row-step version before out put was) (view-record-log v))])
-          (if (fx= (fxmod version steps-kept) 0) (list-head-at-most log steps-kept) log)))))
+    (let* ([version (fx+ (view-record-version v) 1)]
+           [log (cons (make-row-step version before out put was) (view-record-log v))]
+           [log (if (fx= (fxmod version steps-kept) 0) (list-head-at-most log steps-kept) log)])
+      (call-with-cancellation-masked
+        (lambda (restore)
+          (view-record-version-set! v version)
+          (view-record-log-set! v log)))))
 
   (define (renumbered! v)
     (push-step! v #f #f #f #f)
