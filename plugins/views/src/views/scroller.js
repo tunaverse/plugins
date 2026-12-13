@@ -163,7 +163,7 @@ rocket('tuna-scroller', {
     let scrolling = false
     let touches = 0
     let guest = null
-    let known = { top: 0, left: 0, height: 0, width: 0 }
+    let known = { top: 0, left: 0, height: 0, width: 0, boxHeight: 0, boxWidth: 0 }
     let held = null
     let placed = null
     let stepped = null
@@ -450,12 +450,15 @@ rocket('tuna-scroller', {
     // A scroll to an offset the page did not write is a hand's, unless
     // the browser made it: when the range shrinks under the offset, the
     // browser moves the offset down by no more than the range shrank, and
-    // sends no scrollend after it. Where the range ends is the browser's
-    // to work out: a gutter kept for scroll bars it hides counts in it.
-    const scrolled = (now, was, extent, before) => Math.abs(now - was) >= 0.5 && !(now < was && before - extent >= was - now - 1)
-    const byHand = () => scrolled(view.scrollTop, known.top, view.scrollHeight, known.height)
-      || scrolled(view.scrollLeft, known.left, view.scrollWidth, known.width)
-    const look = () => ({ top: view.scrollTop, left: view.scrollLeft, height: view.scrollHeight, width: view.scrollWidth })
+    // sends no scrollend after it. The range is the extent less the box,
+    // and shrinks as either changes; where it ends is the browser's to
+    // work out: a gutter kept for scroll bars it hides counts in it.
+    const scrolled = (now, was, extent, before, box, boxBefore) =>
+      Math.abs(now - was) >= 0.5 && !(now < was && before - extent + box - boxBefore >= was - now - 1)
+    const byHand = () => scrolled(view.scrollTop, known.top, view.scrollHeight, known.height, view.clientHeight, known.boxHeight)
+      || scrolled(view.scrollLeft, known.left, view.scrollWidth, known.width, view.clientWidth, known.boxWidth)
+    const look = () => ({ top: view.scrollTop, left: view.scrollLeft, height: view.scrollHeight, width: view.scrollWidth,
+                          boxHeight: view.clientHeight, boxWidth: view.clientWidth })
 
     // A screen that draws fewer rows above leaves the content shorter
     // until the stand-ins have their sizes again, and the browser moves an
