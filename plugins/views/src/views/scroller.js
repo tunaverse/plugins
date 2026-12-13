@@ -577,7 +577,11 @@ rocket('tuna-scroller', {
       write(whole, undefined, from)
     }
 
+    // Across, the view's padding lies between its corner and where a
+    // line's text starts, and no offset takes it up: a line drawn from its
+    // first piece is laid by having nothing before it.
     function moveAcross(line, shift) {
+      if (line.lo === 0) return start(line, sizesOf(line))
       if (Math.abs(shift) < unit) return
       moved = true
       sizesOf(line).fix -= shift
