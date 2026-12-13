@@ -255,9 +255,6 @@
 (test "an edge is one of views:edge's"
   (check-raises (test-runner:raised-with 'views:place! "not an edge") (views:place! v 1 'middle)))
 
-(define (side line left right beyond)
-  (list (cons "line" line) (cons "left" (or left 'null)) (cons "right" (or right 'null)) (cons "beyond" (or beyond 'null))))
-
 (define (place-of page view) (views-test/page:prop (views-test/page:view-element page view) "place"))
 
 (test "where lines do not wrap, the offset across is the page's in cells, a long line is drawn around the piece at the left edge, and a page's rest gives every page the place across"
@@ -340,77 +337,59 @@
   (let ([fresh (views-test/page:open 400)])
     (check-equal? '(#f #f) (let ([e (views:edges v (client fresh))]) (list (views:edges-first e) (views:edges-last e))))))
 
-(test "shown-ranges gives the start of the first row and the end of the last row at least partly in view, from the report under the newest placement, else from the page"
-  (report! desktop v 40 0 #t (cons "shownStart" '(("line" . 40))) (cons "shownEnd" '(("line" . 61))))
-  (check-equal? (list (cons (line-start v 40) (line-start v 61))) (views:shown-ranges v (client desktop)))
-  (let ([asked '()])
-    (views-test/page:set-answer! phone
-      (lambda (name value)
-        (set! asked (cons (list name (cdr (assoc "view" value))) asked))
-        `(("version" . ,(buffers:version b)) ("start" . (("line" . 3))) ("end" . (("line" . 9))) ("sides" . #()))))
-    (check-equal? (list (cons (line-start v 3) (line-start v 9))) (views:shown-ranges v (client phone)))
-    (check-equal? (list (list "views-shown" (views:id v))) asked)
-    (views-test/page:set-answer! phone (lambda (name value) 'null))
-    (check-equal? '() (views:shown-ranges v (client phone)))))
+(define (seen-of value names)
+  `(("type" . "seen") ("watch" . ,(cdr (assoc "n" value))) ("seen" . ,(list->vector names))))
 
-(test "where lines do not wrap, shown-ranges leaves out the parts of lines beyond the view's edges, each line's start and end taken from the text"
-  (let ([at (lambda (p) (list (cons "at" p)))] [l40 (line-start v 40)] [l41 (line-start v 41)] [l42 (line-start v 42)]
-        [l43 (line-start v 43)] [l44 (line-start v 44)])
-    (report! desktop v 40 0 #t (cons "shownStart" (at l40)) (cons "shownEnd" (at l44))
-             (cons "sides" (vector (side (at l40) (at (+ l40 2)) #f #f) (side (at l41) #f (at (+ l41 3)) #f)
-                                   (side (at l42) #f #f "left") (side (at l43) #f #f #f))))
-    (check-equal? (list (cons (+ l40 2) (+ l41 3)) (cons l43 l44))
-                  (views:shown-ranges v (client desktop)))
+(test "watch marks each range for the page asked, which answers once, and gives back in their order the ranges it says show"
+  (report! phone v 1 0 #t)
+  (let* ([asked '()]
+         [ranges (list (cons (line-start v 3) (+ (line-start v 3) 4)) (cons (line-start v 5) (- (line-start v 6) 1))
+                       (cons (+ (line-start v 2) 1) (+ (line-start v 2) 2)))])
     (views-test/page:set-answer! phone
       (lambda (name value)
-        `(("version" . ,(buffers:version b)) ("start" . ,(at (line-start v 3))) ("end" . ,(at (line-start v 5)))
-          ("sides" . ,(vector (side (at (line-start v 3)) #f (at (+ (line-start v 3) 1)) #f)
-                              (side (at (line-start v 4)) #f #f "right"))))))
-    (check-equal? (list (cons (line-start v 3) (+ (line-start v 3) 1)))
-                  (views:shown-ranges v (client phone)))
+        (if (equal? name "watch")
+            (begin (set! asked (cons value asked)) (seen-of value '("m2" "m0")))
+            'null)))
+    (check-equal? (list (car ranges) (caddr ranges)) (views:watch v (client phone) ranges))
+    (check-equal? 1 (length asked))
+    (check-equal? (format "view-~a" (views:id v)) (cdr (assoc "in" (car asked))))
+    (check-equal? (list (list "m2" (car (caddr ranges)) (cdr (caddr ranges))) (list "m0" (car (car ranges)) (cdr (car ranges)))
+                        (list "m1" (car (cadr ranges)) (cdr (cadr ranges))))
+                  (cdr (assoc "marks" (car asked))))
     (views-test/page:set-answer! phone (lambda (name value) 'null))))
 
-(test "where lines do not wrap, a line of a node drawn whole hides only its own parts beyond the view's edges"
-  (views:set-buffer! v (make-buffer "grid"
-                         (views-test/md:doc '()
-                           (views-test/md:grid '() (views-test/md:para '() "aaaa\n") (views-test/md:para '() "bbbb\n")
-                                               (views-test/md:para '() "cccc\n")))))
-  (test-user:settle)
-  (let* ([position-of (lambda (text) (views-test/text:position-of v text))]
-         [at (lambda (p) (list (cons "at" p)))]
-         [a (position-of "aaaa")] [c (position-of "cccc")])
-    (report! desktop v 1 0 #t (cons "shownStart" (at a)) (cons "shownEnd" (at (+ c 4)))
-             (cons "sides" (vector (side (at a) #f (at (+ a 2)) #f) (side (at (position-of "bbbb")) #f #f "right")
-                                   (side (at c) #f #f #f))))
-    (let* ([ranges (views:shown-ranges v (client desktop))]
-           [shown? (lambda (p) (exists (lambda (r) (and (<= (car r) p) (< p (cdr r)))) ranges))])
-      (check-equal? '(#t #t #f #f #f #t #t #t #t)
-                    (map shown? (list a (+ a 1) (+ a 2) (position-of "bbbb") (+ (position-of "bbbb") 3) c (+ c 1) (+ c 2) (+ c 3)))))
-    (views:set-buffer! v b)))
+(test "the marks and the watch go once the page has answered; a page that does not answer shows none"
+  (report! phone v 1 0 #t)
+  (views-test/page:set-answer! phone (lambda (name value) (if (equal? name "watch") (seen-of value '("m0")) 'null)))
+  (check-equal? (list (cons (line-start v 3) (line-start v 4))) (views:watch v (client phone) (list (cons (line-start v 3) (line-start v 4)))))
+  (let ([e (views-test/page:view-element phone v)])
+    (check-equal? '() (test-user:elements-with e "data-tuna-watch"))
+    (check-equal? '() (test-user:elements-with (test-user:screen (client phone)) "data-on:tuna-seen")))
+  (views-test/page:set-answer! phone (lambda (name value) 'null))
+  (check-equal? '() (views:watch v (client phone) (list (cons (line-start v 3) (line-start v 4))))))
 
-(test "shown-ranges asks the page once the text has changed since the page's report"
-  (report! desktop v 40 0 #t (cons "shownStart" '(("line" . 40))) (cons "shownEnd" '(("line" . 61))))
-  (let ([asked 0])
-    (views-test/page:set-answer! desktop
-      (lambda (name value)
-        (set! asked (+ asked 1))
-        `(("version" . ,(buffers:version b)) ("start" . (("line" . 41))) ("end" . (("line" . 62))) ("sides" . #()))))
-    (buffers:insert! b (line-start v 2) "x")
-    (check-equal? (list (cons (line-start v 41) (line-start v 62))) (views:shown-ranges v (client desktop)))
-    (check-equal? 1 asked)
-    (views-test/page:set-answer! desktop (lambda (name value) 'null))))
-
-(test "shown-ranges reaches the end of the text, and gives () for a view the client's last screen did not draw"
-  (let ([short (make-buffer "short" "one\ntwo")] [hidden (views:make b)])
+(test "watch marks a range that ends where the text does, one element for each line it holds, and a view the client's last screen did not draw shows none"
+  (let ([short (make-buffer "short" "one\ntwo")] [hidden (views:make b)] [marks #f])
     (views:set-buffer! v short)
     (test-user:settle)
     (views-test/page:set-answer! phone
       (lambda (name value)
-        `(("version" . ,(buffers:version short)) ("start" . (("at" . 1))) ("end" . (("at" . 8))) ("sides" . #()))))
-    (check-equal? '((1 . 8)) (views:shown-ranges v (client phone)))
+        (if (equal? name "watch")
+            (begin (set! marks (cdr (assoc "marks" value))) (seen-of value (map car marks)))
+            'null)))
+    (check-equal? '((1 . 8)) (views:watch v (client phone) '((1 . 8))))
+    (check-equal? '(("m0" 1 4) ("m0" 5 8)) marks)
+    (let ([fresh (views-test/page:open 400)])
+      (views-test/page:set-answer! fresh
+        (lambda (name value) (if (equal? name "watch") (seen-of value (map car (cdr (assoc "marks" value)))) 'null)))
+      (check-equal? '() (views:watch hidden (client fresh) (list (cons (line-start hidden 3) (line-start hidden 4))))))
     (views-test/page:set-answer! phone (lambda (name value) 'null))
-    (check-equal? '() (views:shown-ranges hidden (client desktop)))
     (views:set-buffer! v b)))
+
+(test "watch takes only a list of ranges, each a start before its end"
+  (check-raises (test-runner:raised-with 'views:watch "not a list of ranges, each a start before its end")
+                (views:watch v (client phone) '((3 . 3))))
+  (check-raises (test-runner:raised-with 'views:watch "not a client") (views:watch v 'phone '())))
 
 (test "the offset across is each client's own page's, as it last reported it"
   (let* ([wide (make-buffer "wider" (string-append (make-string 3000 #\a) "\n"))] [s (views:make wide)])

@@ -1,8 +1,10 @@
 #!tuna
-(import (test-user) (test-runner) (views) (buffers) (document) (layout) (keys) (echo-area) (haml) (flash))
+(import (test-user) (test-runner) (views) (buffers) (document) (layout) (keys) (echo-area) (haml) (web) (flash)
+        (views-test page))
 
-;; A user's page reports what it shows of each view; this one shows the
-;; whole of a view unless a test gives the range.
+;; A user's page says which marks of a watch show; this one shows the
+;; whole of a view unless a test gives the range, and in it, of a line a
+;; side names, only what lies between its left and right edges.
 (define %ranges (make-weak-eq-hashtable))
 
 (define show-range!
@@ -12,22 +14,54 @@
 
 (define (show-all! view) (eq-hashtable-delete! %ranges view))
 
-(define (%answer name value)
-  (let ([v (and (equal? name "views-shown") (views:find (cdr (assoc "view" value))))])
-    (if (and v (views:buffer v))
-        (let ([shown (or (eq-hashtable-ref %ranges v #f)
-                         (let-values ([(lo hi) (views:bounds v)]) (list lo hi '())))])
-          (list (cons "version" (buffers:version (views:buffer v)))
-                (cons "start" (list (cons "at" (car shown))))
-                (cons "end" (list (cons "at" (cadr shown))))
-                (cons "sides" (list->vector (caddr shown)))))
-        'null)))
+(define (%field alist key) (let ([e (assoc key alist)]) (and e (cdr e))))
 
-(define %user (test-user:open-client %answer))
+(define (%at mark) (and (pair? mark) (%field mark "at")))
+
+(define (%shows? v start end)
+  (let ([shown (or (eq-hashtable-ref %ranges v #f) (let-values ([(lo hi) (views:bounds v)]) (list lo hi '())))]
+        [doc (buffers:document (views:buffer v))])
+    (and (< start (cadr shown)) (< (car shown) end)
+         (for-all
+           (lambda (side)
+             (let* ([line (document:line doc (%at (%field side "line")))]
+                    [ls (document:line-start doc line)]
+                    [le (if (= line (document:line doc (document:length doc))) (document:length doc) (document:line-start doc (+ line 1)))])
+               (or (<= end ls) (<= le start)
+                   (and (not (member (%field side "beyond") '("left" "right")))
+                        (< start (or (%at (%field side "right")) le))
+                        (< (or (%at (%field side "left")) ls) end)))))
+           (caddr shown)))))
+
+(define (%answer-watches! client)
+  (fold-left
+    (lambda (answered? w)
+      (let* ([n (string->number (test-user:element-attribute w "n"))] [in (test-user:element-attribute w "in")]
+             [v (views:find (string->number (substring in 5 (string-length in))))])
+        (if (hashtable-contains? %watches n)
+            answered?
+            (begin
+              (hashtable-set! %watches n #t)
+              (web:post-input! client
+                (list (cons "type" "seen") (cons "watch" n)
+                      (cons "seen" (list->vector
+                                     (map car (filter (lambda (m) (%shows? v (cadr m) (caddr m)))
+                                                      (views-test/page:watched (%view-element client v))))))))
+              #t))))
+    #f
+    (test-user:elements-with (test-user:screen client) "data-on:tuna-seen")))
+
+(define %watches (make-eqv-hashtable))
+
+(define (%open)
+  (letrec ([client (test-user:open-client (lambda (name value) 'null) (lambda (c) (%answer-watches! client)))])
+    client))
+
+(define %user (%open))
 
 (define (user) %user)
 
-(define (open-user) (test-user:open-client %answer))
+(define (open-user) (%open))
 
 (define press!
   (case-lambda

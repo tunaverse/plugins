@@ -92,6 +92,10 @@
     visibility: hidden;
   }
 
+  tuna-watch {
+    display: none;
+  }
+
   /* The page pins the content's box under a hand, so no margin inside it
      may fall outside it and count in the scroll height on its own. */
   .view-content {

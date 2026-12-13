@@ -109,8 +109,8 @@
    posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state token-mark view-mark-text
    view-client page-view! raise-scroll-limit page-to-end! recenter! follows-point? leader-of region-ranges-of
    edges-in view-edges? view-edges-start view-edges-end view-edges-first view-edges-last view-edges-across
-   shown-ranges-in move-to-row!
-   face-attributes title-attributes text-spans-html
+   watch-in move-to-row!
+   face-attributes title-attributes watch-attributes text-spans-html
    anchor-record? anchor-record-id anchor-record-view anchor-record-spot anchor-record-gone?
    new-anchor! forget-anchor! anchor-of-id anchor-drawn-for? drawn-ranges-of drawn-gutter-size
    scroller-record? scroller-record-id scroller-record-dropped? make-new-scroller! set-scroller-place!
@@ -195,11 +195,15 @@
     (fields (mutable facts) (mutable ask) (mutable asks)
             (mutable from) (mutable to) (mutable drawn-batch) (mutable sized)
             (mutable range-buffer) (mutable gutter-size) (mutable screen-version) (mutable edits)
-            (mutable step) (mutable tail) (mutable cursor-rows?))
+            (mutable step) (mutable tail) (mutable cursor-rows?) (mutable watch))
     (protocol
       (lambda (new)
         (lambda ()
-          (new #f #f 0 #f #f -1 #f #f 0 #f #f #f #f #f)))))
+          (new #f #f 0 #f #f -1 #f #f 0 #f #f #f #f #f #f)))))
+
+  (define-record-type page-watch
+    (sealed #t)
+    (fields number ranges))
 
   ;; A step moves the view by BY, a pair of across and down, in lengths
   ;; of the view less OFF of its cells, or in its cells where CELLS? is
@@ -219,13 +223,6 @@
   (define-record-type facts
     (sealed #t)
     (fields top top-share bottom bottom-share x left columns rows at-end? placed moved))
-
-  ;; LINE is the start of a drawn line and SIZE its length; FROM and TO
-  ;; count from it to the positions at the view's left and right edges,
-  ;; or to the line's start or end where no edge cuts it.
-  (define-record-type line-side
-    (sealed #t)
-    (fields line from to size))
 
   (define (facts-place kind f)
     (make-place kind (facts-top f) (facts-top-share f) (facts-x f) (facts-left f) #f))
@@ -1250,18 +1247,6 @@
         (let ([parent (document:enclosing doc (document:node-start m))])
           (if (fx= (document:node-start parent) ns) m (loop parent))))))
 
-  ;; Only a newline in N's own text ends one of its runs, so a newline
-  ;; inside a child sends the search past that child.
-  (define (run-end doc n p hi)
-    (let ([ns (document:node-start n)] [ce (fx- (document:node-end n) 1)]
-          [lines (document:line doc (document:length doc))])
-      (let loop ([p p])
-        (let* ([line (document:line doc p)] [nl (if (fx= line lines) ce (fx- (document:line-start doc (fx+ line 1)) 1))])
-          (cond
-            [(fx>= nl ce) (fxmin hi ce)]
-            [(fx= (document:node-start (document:enclosing doc nl)) ns) (fxmin hi (fx+ nl 1))]
-            [else (loop (document:node-end (child-of doc n (document:enclosing doc nl))))])))))
-
   ;; A line longer than this many positions is drawn in segments cut at
   ;; fixed offsets from its start, so that a draw costs what is near the
   ;; view whatever a line's length. Where lines do not wrap, a longer
@@ -1337,13 +1322,6 @@
          (values 0 (document:length doc))])))
 
   (define (row-counting) (if (wrap-lines) (row-count pieces) (row-count lines)))
-
-  ;; Index row N's start, as a click inside a stand-in names it.
-  (define (block-position b n)
-    (let* ([doc (buffers:document b)] [idx (buffer-index b doc)])
-      (if (fx>= n (row-index-rows idx (row-count lines)))
-          (fx- (document:length doc) 1)
-          (let-values ([(p piece) (row-index-row-start idx doc n (row-count lines))]) p))))
 
   (define (item-bounds v doc)
     (let-values ([(lo hi) (bounds-of v)])
@@ -1677,15 +1655,6 @@
               s
               (let ([cut (row-cut-line v doc s e)])
                 (fxmax s (cut-edge v doc cut (fx+ (cut-line-first cut) (fx- n first)))))))))
-
-  ;; In a view that wraps, each piece of a cut line is a row of its own;
-  ;; where lines do not wrap, a line is one row, cut sideways.
-  (define (view-item v doc p)
-    (let-values ([(n s e) (row-at v doc p)])
-      (let ([cut (and (wrap-lines) (row-cut-line v doc s e))])
-        (if cut
-            (let-values ([(a z i) (cut-piece-at v doc cut (fxmax s (fxmin p (fx- e 1))))]) (values (fxmax s a) z))
-            (values s e)))))
 
   ;; A step of the view's rows: BEFORE rows before it kept, OUT taken out,
   ;; PUT put in, of WAS rows there were; BEFORE is #f where every row was
@@ -2024,102 +1993,6 @@
 
   (define (follows-point? v) (view-record-moved? v))
 
-
-  (define (mark-position then token at line count piece)
-    (let ([base (cond
-                  [token token]
-                  [at at]
-                  [line (let ([d (then)])
-                          (and (fx<= line (document:line d (document:length d))) (document:line-start d line)))]
-                  [else #f])])
-      (cond
-        [(not base) #f]
-        [piece (fxmin (fx+ base (fx* piece segment-length)) (fxmax 0 (fx- (document:length (then)) 1)))]
-        [else (fx+ base (or count 0))])))
-
-  (define (text-then doc edits)
-    (let ([then #f])
-      (lambda ()
-        (unless then (set! then (if (null? edits) doc (document-then doc edits))))
-        then)))
-
-  (define (mark-resolver b version)
-    (resolver b version (lambda (p size edits) (and (fx< p size) (follow p edits)))))
-
-  ;; The end of a range names the gap after its last token and follows
-  ;; that token, so a range may end where the text does.
-  (define (end-resolver b version)
-    (resolver b version
-      (lambda (p size edits)
-        (and (fx<= 1 p size) (let ([q (follow (fx- p 1) edits)]) (and q (fx+ q 1)))))))
-
-  (define (resolver b version resolve)
-    (let* ([edits (buffers:edits-since b version)]
-           [doc (buffers:document b)]
-           [size (and edits (fold-left (lambda (n e) (fx- n (edit-delta e))) (document:length doc) edits))]
-           [then (and edits (text-then doc edits))])
-      (lambda (mark)
-        (and edits mark
-             (let ([block (field-or-false mark "block")])
-               (if block
-                   (block-position b block)
-                   (let ([p (mark-position then (field-or-false mark "token") (field-or-false mark "at")
-                                           (field-or-false mark "line") (field-or-false mark "count")
-                                           (field-or-false mark "piece"))])
-                     (and p (resolve p size edits)))))))))
-
-  ;; The page names where an edge cuts a line, or that the line lies
-  ;; wholly beyond an edge; the line's own start and end come from the
-  ;; text, since a long line's end may lie in a gap the page never drew.
-  ;; A line that starts its item is the item, as every long line is; the
-  ;; first line's start, the root's opening, lies just before its item. A
-  ;; line inside a node drawn whole is a run of that node's lines, never
-  ;; long, since the node is the item. The empty line after a final
-  ;; newline is no item of its own, so its place lies past the item before
-  ;; it, and it holds nothing to hide.
-  (define (line-sides v b doc resolve sides)
-    (fold-right
-      (lambda (side acc)
-        (define (side-from start end)
-          (let* ([size (fx- end start)]
-                 [offset (lambda (mark otherwise)
-                           (let ([p (and (pair? mark) (resolve mark))])
-                             (if (and p (fx<= start p end)) (fx- p start) otherwise)))]
-                 [beyond (field side "beyond")]
-                 [from (if (equal? beyond "left") size (offset (field side "left") 0))]
-                 [to (if (equal? beyond "right") 0 (offset (field side "right") size))])
-            (cons (make-line-side (make-spot b start #f) (fxmin from to) to size) acc)))
-        (let ([at (resolve (field side "line"))])
-          (if at
-              (let-values ([(s e) (view-item v doc at)])
-                (cond
-                  [(fx<= at s) (side-from s e)]
-                  [(fx< at e) (side-from at (run-end doc (document:enclosing doc at) at e))]
-                  [else acc]))
-              acc)))
-      '() sides))
-
-  ;; Positions, not spots: what a page shows is read only of the text as
-  ;; the page reported it.
-  (define (shown-of start end sides)
-    (and start end
-         (let loop ([at start]
-                    [hidden (list-sort (lambda (x y) (fx< (car x) (car y)))
-                              (fold-right
-                                (lambda (side acc)
-                                  (let ([s (spot-position (line-side-line side))])
-                                    (cons* (cons s (fx+ s (line-side-from side)))
-                                           (cons (fx+ s (line-side-to side)) (fx+ s (line-side-size side)))
-                                           acc)))
-                                '() sides))]
-                    [acc '()])
-           (cond
-             [(or (null? hidden) (fx>= (caar hidden) end))
-              (reverse (if (fx< at end) (cons (cons at end) acc) acc))]
-             [(fx= (caar hidden) (cdar hidden)) (loop at (cdr hidden) acc)]
-             [else
-              (loop (fxmax at (cdar hidden)) (cdr hidden)
-                    (if (fx< at (caar hidden)) (cons (cons at (caar hidden)) acc) acc))]))))
 
   ;; A step of the commanding page's view, by its own length less the
   ;; overlap as Emacs's C-v scrolls, or by COUNT of its lines or columns,
@@ -2499,7 +2372,25 @@
                             (buffers:layers b v))
                        (if client
                            (map (lambda (e) (make-span-group (cdr e) #f (source-spans (car e)))) (tables:entries span-sources))
-                           '()))))
+                           '())
+                       (let* ([cs (and client (hashtable-ref (view-record-clients v) client #f))] [w (and cs (client-view-watch cs))])
+                         (if w (list (make-span-group (most-negative-fixnum) #f (lambda () (watch-spans w ws we)))) '())))))
+
+  ;; Each range a page is asked about is an element of its own, named by
+  ;; its place among the ranges.
+  (define (watch-spans w ws we)
+    (let ([ranges (page-watch-ranges w)])
+      (let loop ([i (fx- (vector-length ranges) 1)] [acc '()])
+        (if (fx< i 0)
+            acc
+            (loop (fx- i 1)
+                  (let ([r (vector-ref ranges i)])
+                    (if (and (fx< (car r) we) (fx< ws (cdr r)))
+                        (cons (list (car r) (cdr r) (list (cons 'tuna-watch (string-append "m" (number->string i))))) acc)
+                        acc)))))))
+
+  (define (watch-attributes name)
+    (if (string? name) (list (cons "data-tuna-watch" name)) '()))
 
   (define (window-spans b v client doc regions ws we)
     (let* ([groups (span-groups b v client ws we)]
@@ -2853,7 +2744,8 @@
            [point (or (context-point ctx) (context-point-row ctx))] [keep (keep-prop v cs point)]
            [scale (and (not (fx= (text-scale) 0)) (number-text (inexact (expt (text-scale-step) (text-scale)))))]
            [gutter (let ([g (context-gutter ctx)]) (and g (em-text (gutter-size g))))]
-           [prop (lambda (value) (web:attribute-json value))])
+           [prop (lambda (value) (web:attribute-json value))]
+           [watch (client-view-watch cs)])
       ;; The morph pairs an old element with no id with a new one whose
       ;; content shares its ids, so a frame with no id could take the
       ;; view's place when the layout around it changes.
@@ -2888,7 +2780,12 @@
               (:div.view-lines ([data-click (let ([root (context-root ctx)]) (and root (node-click ctx root)))]
                                 [data-preserve-attr "style"])
                 root-html)
-              (stand-in (fxmax 0 (fx- total end)))))))))
+              (stand-in (fxmax 0 (fx- total end)))))
+          (when watch
+            (:tuna-watch ([id "view-" id "-watch"]
+                          ["n" (page-watch-number watch)]
+                          ["in" "view-" id]
+                          [data-on:tuna-seen "@tunaEvent({type: 'seen', ...evt.detail})"])))))))
 
   (define (empty-view-html v)
     (haml (:div.view ([data-view (view-record-id v)]))))
@@ -3987,26 +3884,6 @@
                 (make-view-edges (row-position v doc (place-row v doc pl)) #f #f #f
                                  (if (wrap-lines) 0 (exact (round (place-x pl)))))))))))
 
-  ;; Only the page knows what of a row shows.
-  (define (shown-ranges-in v b c)
-    (let ([cs (hashtable-ref (view-record-clients v) c #f)])
-      (if (not (and cs (eq? (client-view-range-buffer cs) b) (fx= (client-view-drawn-batch cs) batches)))
-          '()
-          (let* ([answer (web:ask-page c "views-shown" (list (cons "view" (view-record-id v))))]
-                 [version (and (pair? answer) (field answer "version"))]
-                 [start-mark (and (pair? answer) (field answer "start"))]
-                 [end-mark (and (pair? answer) (field answer "end"))]
-                 [sides (and (pair? answer) (field answer "sides"))])
-            (if (and (fixnum? version) (fx<= 0 version (buffers:version b)) (mark? start-mark) (mark? end-mark)
-                     (sides? sides))
-                (with-view-bound v b
-                  (lambda ()
-                    (let ([resolve (mark-resolver b version)] [doc (buffers:document b)])
-                      (or (shown-of (resolve start-mark) ((end-resolver b version) end-mark)
-                                    (line-sides v b doc resolve (vector->list sides)))
-                          '()))))
-                '())))))
-
   ;; The leading page's last facts are where the view is; the shared
   ;; place is what the others are drawn.
   (define (leading-facts v) (client-facts v (leader-of v)))
@@ -4014,6 +3891,41 @@
   (define (client-facts v c)
     (let ([cs (and c (hashtable-ref (view-record-clients v) c #f))])
       (and cs (client-view-facts cs))))
+
+  (define watch-numbers 0)
+
+  ;; Only the page knows what of a view shows, every box around it
+  ;; counted: the ranges are marked for the page asked, which answers once
+  ;; with those that show at all. One lost, or a quit, shows none.
+  (define (watch-in v c ranges)
+    (if (null? ranges)
+        '()
+        (let ([t (current-task)] [cs (view-client v c)] [rs (list->vector ranges)])
+          (set! watch-numbers (fx+ watch-numbers 1))
+          (let ([w (make-page-watch watch-numbers rs)])
+            (client-view-watch-set! cs w)
+            (dynamic-wind
+              void
+              (lambda ()
+                (let* ([e (web:await c "seen" "watch" (page-watch-number w))]
+                       [seen (and e (field-or-false e "seen"))]
+                       [shown (make-vector (vector-length rs) #f)])
+                  (when (vector? seen)
+                    (vector-for-each
+                      (lambda (name)
+                        (let ([i (and (string? name) (fx> (string-length name) 1) (char=? (string-ref name 0) #\m)
+                                      (natural (substring name 1 (string-length name))))])
+                          (when (and i (fx< i (vector-length rs)))
+                            (vector-set! shown i #t))))
+                      seen))
+                  (let loop ([i (fx- (vector-length rs) 1)] [acc '()])
+                    (if (fx< i 0)
+                        acc
+                        (loop (fx- i 1) (if (vector-ref shown i) (cons (vector-ref rs i) acc) acc))))))
+              (lambda ()
+                (unless (and t (memq (task-state t) '(paused woken)))
+                  (when (eq? (client-view-watch cs) w)
+                    (client-view-watch-set! cs #f)))))))))
 
   ;; Only the page knows where lines wrap, so it finds the row: the
   ;; command draws a probe for its own page and waits for the spot the
@@ -4431,23 +4343,6 @@
       views)
     (when dirty? (save!)))
 
-  (define (mark? m)
-    (and (list? m) (pair? m)
-         (for-all (lambda (e)
-                    (and (pair? e) (member (car e) '("line" "at" "token" "count" "block" "piece")) (fixnum? (cdr e))
-                         (fx>= (cdr e) (if (equal? (car e) "line") 1 0))))
-                  m)))
-
-  (define (mark-or-null? x) (or (eq? x 'null) (mark? x)))
-
-  (define (sides? x)
-    (and (vector? x)
-         (for-all (lambda (side)
-                    (and (list? side) (for-all pair? side) (mark? (field side "line"))
-                         (mark-or-null? (field side "left")) (mark-or-null? (field side "right"))
-                         (member (field side "beyond") '("left" "right" null))))
-                  (vector->list x))))
-
   (define (share? x) (and (real? x) (<= 0 x 1)))
 
   (define (count? x) (and (fixnum? x) (fx>= x 0)))
@@ -4669,13 +4564,6 @@
               [(fx< p s) (loop p (cdr es))]
               [(fx< p (fx+ s removed)) #f]
               [else (loop (fx+ p (edit-delta e)) (cdr es))])))))
-
-  (define (document-then doc edits)
-    (fold-right
-      (lambda (e doc)
-        (let ([s (buffers:edit-start e)])
-          (document:replace doc s (fx+ s (buffers:piece-length (buffers:edit-inserted e))) (buffers:piece-document (buffers:edit-removed e)))))
-      doc edits))
 
   ;; The marks of a spot, as the page lists them from the innermost
   ;; element out, up to the first view's: the view, the position the
@@ -5226,11 +5114,17 @@
     (assertion-violation 'views:gutter-size "not a client" client))
   (drawn-gutter-size view client))
 
-(define (shown-ranges view client)
-  (check-view 'views:shown-ranges view)
+(define (watch view client ranges)
+  (check-view 'views:watch view)
   (unless (web:client? client)
-    (assertion-violation 'views:shown-ranges "not a client" client))
-  (shown-ranges-in view (shown-buffer 'views:shown-ranges view) client))
+    (assertion-violation 'views:watch "not a client" client))
+  (unless (and (list? ranges)
+               (for-all (lambda (r) (and (pair? r) (fixnum? (car r)) (fixnum? (cdr r)) (fx<= 0 (car r)) (fx< (car r) (cdr r))))
+                        ranges))
+    (assertion-violation 'views:watch "not a list of ranges, each a start before its end" ranges))
+  (check-main-thread 'views:watch)
+  (shown-buffer 'views:watch view)
+  (watch-in view client ranges))
 
 (define (body-size view client)
   (check-view 'views:body-size view)
@@ -5578,6 +5472,8 @@
 
 (define (%pointer-item client item) (pointer-item client item))
 
+(define (%late-answer client event) (void))
+
 (define (%posn-keymaps client posn) (if posn (posn-keymaps posn) '()))
 
 (define (%marked-keymaps client posn)
@@ -5792,8 +5688,10 @@
 
 (tables:set! span-properties 'face face-attributes)
 (tables:set! span-properties 'title title-attributes)
+(tables:set! span-properties 'tuna-watch watch-attributes)
 (tables:set! web:scripts 'views "views/scroller.js")
 (tables:set! web:scripts 'views-spot "views/spot.js")
+(tables:set! web:scripts 'views-watch "views/watch.js")
 (for-each (lambda (event) (tables:set! web:page-attributes (string-append "data-on:" event) "@tunaPointer(evt)"))
           '("mousedown__window" "mouseup__window" "mousemove__window__throttle.32ms.trailing"))
 ;; A press is Tuna's, so the browser's menu for it is not shown.
@@ -5802,6 +5700,11 @@
 (tables:set! web:input-handlers "view" %view-facts)
 (tables:set! web:input-handlers "pointer" %pointer-item)
 (tables:set! web:input-handlers "scroller" %scroller-report)
+;; A probe and a watch are each answered once, and an answer that comes
+;; after its command stopped waiting, as one a quit ended, has no one to
+;; tell.
+(tables:set! web:input-handlers "probe" %late-answer)
+(tables:set! web:input-handlers "seen" %late-answer)
 (hooks:add! keys:find-keymaps %posn-keymaps)
 ;; The keymaps marked around the element clicked come before every other
 ;; keymap at the position.

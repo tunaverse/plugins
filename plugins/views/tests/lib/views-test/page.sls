@@ -16,23 +16,40 @@
                    #t)])
     page))
 
-;; A step a screen carries is carried out once, as the page does, and
-;; answered with what the answer procedure gives for it, if anything.
+;; A step or a watch a screen carries is carried out once, as the page
+;; does, and answered with what the answer procedure gives for it, if
+;; anything. A watch is given its number, the element it looks in and
+;; what it marked there, as the page would find it.
 (define (answer-steps! page)
-  (let ([c (%page-client page)])
+  (let* ([c (%page-client page)] [screen (test-user:screen c)]
+         [answer! (lambda (answered? name fields)
+                    (let ([event ((%page-answer page) name fields)])
+                      (if (pair? event)
+                          (begin (web:post-input! c event) #t)
+                          answered?)))])
     (fold-left
-      (lambda (answered? s)
-        (let* ([place (read-json (test-user:element-attribute s "place"))] [n (field place "n")])
-          (if (and (or (field place "by") (field place "cells")) (not (hashtable-contains? (%page-steps page) n)))
+      (lambda (answered? w)
+        (let ([n (number w "n")] [in (test-user:element-attribute w "in")])
+          (if (hashtable-contains? (%page-steps page) (string->symbol (format "watch ~a" n)))
+              answered?
               (begin
-                (hashtable-set! (%page-steps page) n #t)
-                (let ([event ((%page-answer page) "step" place)])
-                  (if (pair? event)
-                      (begin (web:post-input! c event) #t)
-                      answered?)))
-              answered?)))
-      #f
-      (test-user:elements-with (test-user:screen c) "place"))))
+                (hashtable-set! (%page-steps page) (string->symbol (format "watch ~a" n)) #t)
+                (answer! answered? "watch"
+                         (list (cons "n" n) (cons "in" in)
+                               (cons "marks" (let ([e (find (lambda (e) (equal? in (test-user:element-attribute e "id")))
+                                                            (test-user:elements-with screen "id"))])
+                                               (if e (watched e) '())))))))))
+      (fold-left
+        (lambda (answered? s)
+          (let* ([place (read-json (test-user:element-attribute s "place"))] [n (field place "n")])
+            (if (and (or (field place "by") (field place "cells")) (not (hashtable-contains? (%page-steps page) n)))
+                (begin
+                  (hashtable-set! (%page-steps page) n #t)
+                  (answer! answered? "step" place))
+                answered?)))
+        #f
+        (test-user:elements-with screen "place"))
+      (test-user:elements-with screen "data-on:tuna-seen"))))
 
 (define (client page) (%page-client page))
 
@@ -67,6 +84,45 @@
 (define (row-line doc row)
   (let ([at (mark-position row)])
     (and at (document:line doc at))))
+
+;; What a page finds of each range a watch marked inside ELEMENT: its
+;; name and the positions its text stands for, read from the marks around
+;; it. Text is counted from the mark of the element around it, a run of
+;; escapes by its width; a node's element stands for the node.
+(define (watched element)
+  (let ([at #f] [width 1] [open '()] [found '()])
+    (define (enter! e)
+      (let ([mark (test-user:element-attribute e "data-tuna-at")])
+        (when (and mark (fx> (string-length mark) 1))
+          (case (string-ref mark 0)
+            [(#\t) (set! at (mark-position e))
+                   (set! width (let ([x (let loop ([i 1]) (cond [(fx= i (string-length mark)) #f] [(char=? (string-ref mark i) #\x) i] [else (loop (fx+ i 1))]))])
+                                 (if x (string->number (substring mark (fx+ x 1) (string-length mark))) 1)))]
+            [(#\n) (set! at #f)]
+            [else (void)]))))
+    (let walk ([node element])
+      (cond
+        [(string? node)
+         (when at
+           (let ([after (+ at (quotient (string-length node) width))])
+             (for-each (lambda (o) (unless (vector-ref o 1) (vector-set! o 1 at)) (vector-set! o 2 after)) open)
+             (set! at after)))]
+        [(and (pair? node) (symbol? (car node)) (not (eq? (car node) '\x40;)))
+         (enter! node)
+         (let ([name (test-user:element-attribute node "data-tuna-watch")]
+               [children (let ([rest (cdr node)]) (if (and (pair? rest) (pair? (car rest)) (eq? (caar rest) '\x40;)) (cdr rest) rest))])
+           (cond
+             [(not name) (for-each walk children)]
+             [(let ([mark (test-user:element-attribute node "data-tuna-at")]) (and mark (char=? (string-ref mark 0) #\n)))
+              (set! found (cons (list name (mark-position node) (number node "data-to")) found))]
+             [else
+              (let ([o (vector name #f #f)])
+                (set! open (cons o open))
+                (for-each walk children)
+                (set! open (remq o open))
+                (when (vector-ref o 1)
+                  (set! found (cons (list name (vector-ref o 1) (vector-ref o 2)) found))))]))]))
+    (reverse found)))
 
 ;; The elements that stand for lines: each line, and each node drawn
 ;; whole.
