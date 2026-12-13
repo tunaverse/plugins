@@ -114,7 +114,7 @@
 
 (test "a page that scrolled past every drawn line while following point names its rows in the spacer, and is drawn them"
   (report! desktop v 250 0 #f)
-  (check-equal? '((same position 68) (210 301 92 (209) ())) (list (placement desktop v) (drawn desktop v))))
+  (check-equal? '((same center 75) (210 301 92 (209) ())) (list (placement desktop v) (drawn desktop v))))
 
 (define (step-of value)
   (let ([by (assoc "by" value)]) (if by (list "by" (cdr by) (cdr (assoc "off" value))) (list "cells" (cdr (assoc "cells" value))))))

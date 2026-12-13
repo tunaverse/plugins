@@ -2724,8 +2724,12 @@
   ;; place names; each cut line's piece at the left edge. MINE tells the
   ;; page whose rest made the place that it is already there. A step
   ;; drawn for the page stands for the place until the page answers it.
+  ;; A page that laid the newest place lays no place under its number, so
+  ;; it is drawn the stored one: where the leading page last told would
+  ;; change its screen at every report and tell it nothing.
   (define (place-prop v doc c cs point)
-    (let* ([pl (current-place v)] [kind (place-kind pl)] [step (client-view-step cs)]
+    (let* ([pl (if (placed-now? v cs) (view-record-place v) (current-place v))]
+           [kind (place-kind pl)] [step (client-view-step cs)]
            [own (if (eq? (view-record-place-by v) c) '(("mine" . #t)) '())]
            [n (cons "n" (view-record-place-number v))])
       (cond

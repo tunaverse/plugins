@@ -185,3 +185,14 @@
     (go-to! desktop (line-start v 22))
     (check-equal? point-id (kept desktop))
     (check (not (eqv? before (field (prop desktop "keep") "n"))))))
+
+(test "a report the leading page makes after keeping the cursor in view moved its view changes no page's screen"
+  (views:set-buffer! v b)
+  (report! desktop v 1 0 #t)
+  (report! phone v 1 0 #t)
+  (go-to! desktop (line-start v 30))
+  (report! desktop v 14 0 #f)
+  (report! phone v 20 0 #f)
+  (let ([desktop-place (prop desktop "place")] [phone-place (prop phone "place")])
+    (report! desktop v 15 0 #f)
+    (check-equal? (list desktop-place phone-place) (list (prop desktop "place") (prop phone "place")))))
