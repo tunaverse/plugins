@@ -1912,11 +1912,12 @@
   ;; The pieces drawn of a cut line that does not wrap, from S, of COUNT
   ;; pieces: those the page asked for, or those the lines it did not name
   ;; take; else around the piece the place has at the left edge, or the
-  ;; first. While the page is to show the cursor, the pieces around it
-  ;; where those miss it.
+  ;; first. While the page is to show the cursor, or has yet to lay a
+  ;; place on it, the pieces around it where those miss it.
   (define (wanted-pieces v doc cs)
     (let ([asked (make-eqv-hashtable)] [ask (client-view-ask cs)] [placed (make-eqv-hashtable)]
-          [cursor (and (or (and (client-view-cursor-rows? cs) (keeps-cursor? v cs)) (cursor-placed? v))
+          [cursor (and (or (and (client-view-cursor-rows? cs) (keeps-cursor? v cs))
+                           (and (cursor-placed? v) (not (placed-now? v cs))))
                        (let ([p (point-of (car (view-record-cursors v)))])
                          (let-values ([(n s z) (row-at v doc p)])
                            (let ([cut (row-cut-line v doc s z)])

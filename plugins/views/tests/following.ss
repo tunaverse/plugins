@@ -196,3 +196,15 @@
   (let ([desktop-place (prop desktop "place")] [phone-place (prop phone "place")])
     (report! desktop v 15 0 #f)
     (check-equal? (list desktop-place phone-place) (list (prop desktop "place") (prop phone "place")))))
+
+(test "in a line cut across, after C-l lays the cursor's line, a page that laid the place and asks for other pieces is drawn what it asks"
+  (views:set-buffer! v wide)
+  (report! desktop v 1 0 #t)
+  (go-to! desktop (+ (line-start v 2) 5000))
+  (test-user:press! (client desktop) "C-l")
+  (let ([pieces (lambda () (map (lambda (e) (string->number (test-user:element-attribute e "data-tuna-piece")))
+                                (test-user:elements-with (views-test/page:view-element desktop v) "data-tuna-piece")))])
+    (check (memv 9 (pieces)))
+    (report! desktop v 1 0 #f (cons "ask" '(("rows" . #(0 3)) ("pieces" . #(#(1 0 2))))))
+    (check-equal? '(0 1) (pieces)))
+  (views:set-buffer! v b))
