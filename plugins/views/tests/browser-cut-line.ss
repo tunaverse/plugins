@@ -108,8 +108,8 @@
               (let ([now (if wrap? (piece-top piece) before)])
                 (loop (+ k 1) (max worst (abs (- now before)))))))))))
 
-(test "typing twenty characters in the middle of a view of one line of 750,000 characters moves the piece typed into under a pixel, where it does not wrap"
-  (check-equal? #t (typed-twenty-across!)))
-
 (test "typing twenty characters in the middle of a view of one line of 750,000 characters moves the piece typed into under a pixel, where it wraps"
   (check-equal? '(wrapped #t) (typed-twenty! #t)))
+
+(test "typing twenty characters in the middle of a view of one line of 750,000 characters moves the piece typed into under a pixel, where it does not wrap"
+  (check-equal? #t (typed-twenty-across!)))
