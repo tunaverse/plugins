@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (document) (editing) (options)
+(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (haml) (views) (layout) (buffers) (document) (editing) (options)
         (views-test settled))
 
 (define page (test-browser:open (page-options [width 1000] [height 700])))
@@ -28,11 +28,12 @@
 ;; The page's own layout says which character lies under a point: the
 ;; caret the browser puts there, read as the code points before it in its
 ;; stretch of text. A point on the edge between two lines, where the
-;; element under it is not the one the caret is in, is not judged.
+;; element under it is not the one the caret is in, or one off all text,
+;; is not judged.
 (define (caret-at x y)
   (evaluate
     (format (string-append
-              "(() => { const c = document.caretPositionFromPoint(~a, ~a); const t = c.offsetNode;"
+              "(() => { const c = document.caretPositionFromPoint(~a, ~a); const t = c.offsetNode; if (t.nodeType !== Node.TEXT_NODE) return false;"
               " const m = t.parentElement.closest('[data-tuna-at]'); if (!document.elementFromPoint(~a, ~a).closest('[data-tuna-at]').contains(m)) return false; const r = document.createRange(); r.selectNodeContents(m); r.setEnd(t, c.offset);"
               " return [m.getAttribute('data-tuna-at'), [...r.toString()].length]; })()")
             x y x y)))
@@ -153,3 +154,129 @@
         (release-at! (vector-ref at 0) (vector-ref at 1))
         (settle!)
         (check-equal? (list (line-end b 7) (line-end b 7)) (list pressed (views:point (layout:selected-view))))))))
+
+(define long-lines
+  (apply string-append
+    (map (lambda (i) (string-append (apply string-append (map (lambda (k) (format "word~a-~a " i k)) (iota 400))) "\n")) (iota 30))))
+
+(test "thirty clicks in lines cut into pieces land where the page's caret is, the lines wrapped or not"
+  (check-equal? '(30 ()) (clicks-land long-lines #f 30))
+  (check-equal? '(30 ()) (clicks-land long-lines #t 30)))
+
+(buffers:define-kind spot-page (content nodes))
+(buffers:define-kind spot-para)
+(buffers:define-kind spot-word (content atom) (draw (lambda (node view) (haml (:span "a node drawn whole")))))
+
+;; The mark of the element under a point, as the page has it.
+(define (mark-at x y)
+  (evaluate (format "document.elementFromPoint(~a, ~a).closest('[data-tuna-at]').getAttribute('data-tuna-at')" x y)))
+
+(test "a click on a node drawn whole lands on the node, as its element's mark names it"
+  (let ([b (buffers:make (buffers:free-name "whole")
+             (spot-page '() (spot-para '() "before\n") (spot-word '()) (spot-para '() "after\n")))])
+    (layout:switch-to-buffer b)
+    (settle!)
+    (let* ([at (evaluate (format "(() => { const r = document.querySelector('#view-~a .node.whole > *').getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)] })()" (id)))]
+           [mark (mark-at (vector-ref at 0) (vector-ref at 1))])
+      (check-equal? #\n (string-ref mark 0))
+      (click-at! (vector-ref at 0) (vector-ref at 1))
+      (check-equal? (string->number (substring mark 1 (string-length mark))) (views:point (layout:selected-view))))))
+
+(define (move-to! x y)
+  (test-browser:call (lambda () (cdp-call (page-session page) "Input.dispatchMouseEvent"
+                                  (list (cons "type" "mouseMoved") (cons "x" x) (cons "y" y) (cons "button" "left") (cons "buttons" 1))))))
+
+;; A point on the Kth line of the view, N characters in, by the line's own
+;; boxes.
+(define (point-in k n)
+  (evaluate
+    (format (string-append
+              "(() => { const l = document.querySelectorAll('#view-~a .line')[~a]; const w = document.createTreeWalker(l, NodeFilter.SHOW_TEXT);"
+              " let t = w.nextNode(), left = ~a; while (t && t.data.length <= left) { left -= t.data.length; t = w.nextNode() }"
+              " const r = document.createRange(); r.setStart(t, left); r.setEnd(t, left + 1); const b = r.getBoundingClientRect();"
+              " return [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)] })()")
+            (id) k n)))
+
+(test "a drag selects from the character pressed to the one released on"
+  (let ([b (show! short-lines #f)])
+    (let ([from (point-in 3 2)] [to (point-in 6 5)])
+      (let ([want-mark (apply mark-position (vector->list (caret-at (vector-ref from 0) (vector-ref from 1))))]
+            [want-point (apply mark-position (vector->list (caret-at (vector-ref to 0) (vector-ref to 1))))])
+        (press-at! (vector-ref from 0) (vector-ref from 1))
+        (do ([i 1 (+ i 1)]) ((> i 5))
+          (move-to! (exact (round (+ (vector-ref from 0) (* i (/ (- (vector-ref to 0) (vector-ref from 0)) 5)))))
+                    (exact (round (+ (vector-ref from 1) (* i (/ (- (vector-ref to 1) (vector-ref from 1)) 5)))))))
+        (release-at! (vector-ref to 0) (vector-ref to 1))
+        (settle!)
+        (check-equal? (list want-mark want-point) (list (views:mark (layout:selected-view)) (views:point (layout:selected-view))))))))
+
+(define (view-box)
+  (evaluate (format "(() => { const r = document.getElementById('view-~a').getBoundingClientRect(); return [r.left, r.top, r.width, r.height] })()" (id))))
+
+(test "a selection dragged past the view's bottom edge grows a row a tick while the pointer stays out, and stops when it comes back"
+  (let* ([b (show! (apply string-append (map (lambda (i) (format "line ~a of short text\n" i)) (iota 300))) #f)]
+         [doc (buffers:document b)] [box (view-box)]
+         [from (point-in 2 3)] [mark (apply mark-position (vector->list (caret-at (vector-ref from 0) (vector-ref from 1))))]
+         [line (lambda () (document:line doc (views:point (layout:selected-view))))])
+    (press-at! (vector-ref from 0) (vector-ref from 1))
+    (move-to! (vector-ref from 0) (+ (vector-ref from 1) 30))
+    (move-to! (vector-ref from 0) (exact (round (+ (vector-ref box 1) (vector-ref box 3) 20))))
+    (let ([out-at (begin (settle!) (line))])
+      (test-runner:wait-until (lambda () (>= (line) (+ out-at 5))))
+      (let ([back (vector (exact (round (+ (vector-ref box 0) 60))) (exact (round (+ (vector-ref box 1) (/ (vector-ref box 3) 2)))))])
+        (move-to! (vector-ref back 0) (vector-ref back 1))
+        (settle!)
+        (let ([stopped (views:point (layout:selected-view))])
+          ;; Five ticks' time with the pointer back in the view.
+          (evaluate "new Promise((done) => setTimeout(() => done(true), 500))")
+          (check-equal? stopped (views:point (layout:selected-view)))
+          (release-at! (vector-ref back 0) (vector-ref back 1))
+          (settle!)
+          (check-equal? mark (views:mark (layout:selected-view))))))))
+
+;; With the button held and the pointer still, the point stays where the
+;; last move put it for five ticks' time.
+(define (held-still?)
+  (let ([before (views:point (layout:selected-view))])
+    (evaluate "new Promise((done) => setTimeout(() => done(true), 500))")
+    (= before (views:point (layout:selected-view)))))
+
+(test "a drag wholly inside the view moves no row by itself"
+  (show! short-lines #f)
+  (let ([from (point-in 2 3)] [to (point-in 8 5)])
+    (press-at! (vector-ref from 0) (vector-ref from 1))
+    (move-to! (vector-ref from 0) (+ (vector-ref from 1) 10))
+    (move-to! (vector-ref to 0) (vector-ref to 1))
+    (settle!)
+    (check (held-still?))
+    (release-at! (vector-ref to 0) (vector-ref to 1))
+    (settle!)))
+
+(test "a drag that leaves a marked block inside the view, still in the view, moves no row by itself"
+  (let ([b (buffers:make (buffers:free-name "whole")
+             (spot-page '() (spot-para '() "before\n") (spot-word '()) (spot-para '() "after\nand more\nand more\n")))])
+    (layout:switch-to-buffer b)
+    (settle!)
+    (let* ([word (evaluate (format "(() => { const r = document.querySelector('#view-~a .node.whole > *').getBoundingClientRect(); return [Math.round(r.left + 4), Math.round(r.top + r.height / 2), Math.round(r.bottom)] })()" (id)))]
+           [x (vector-ref word 0)])
+      (press-at! x (vector-ref word 1))
+      (move-to! x (+ (vector-ref word 2) 10))
+      (move-to! x (+ (vector-ref word 2) 30))
+      (settle!)
+      (check (held-still?))
+      (release-at! x (+ (vector-ref word 2) 30))
+      (settle!))))
+
+(test "a selection dragged past the view's top edge grows a row a tick upwards"
+  (let* ([b (show! (apply string-append (map (lambda (i) (format "line ~a of short text\n" i)) (iota 300))) #f)]
+         [doc (buffers:document b)] [box (view-box)]
+         [line (lambda () (document:line doc (views:point (layout:selected-view))))])
+    (views:set-point! (layout:selected-view) (document:line-start doc 200))
+    (settle!)
+    (let* ([at (vector (exact (round (+ (vector-ref box 0) 60))) (exact (round (+ (vector-ref box 1) (/ (vector-ref box 3) 2)))))]
+           [start (begin (press-at! (vector-ref at 0) (vector-ref at 1)) (settle!) (line))])
+      (move-to! (vector-ref at 0) (- (vector-ref at 1) 30))
+      (move-to! (vector-ref at 0) (exact (round (- (vector-ref box 1) 20))))
+      (test-runner:wait-until (lambda () (<= (line) (- start 20))))
+      (release-at! (vector-ref at 0) (exact (round (- (vector-ref box 1) 20))))
+      (settle!))))
