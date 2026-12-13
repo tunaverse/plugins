@@ -1643,6 +1643,14 @@
       (let ([cut (and (wrap-lines) (row-cut-line v doc s e))])
         (if cut (fx+ n (shown-piece v doc cut p)) n))))
 
+  ;; The first row that starts at or after P. An edit can leave the end
+  ;; of an ask inside a row, of a joined line or of a cut line whose
+  ;; pieces start at fixed offsets, and that row holds text the page
+  ;; asked for.
+  (define (row-from v doc p)
+    (let ([n (row-of v doc p)])
+      (if (fx< (row-position v doc n) p) (fx+ n 1) n)))
+
   (define (row-after v doc p)
     (let-values ([(n s e) (row-at v doc p)])
       (let ([cut (and (wrap-lines) (row-cut-line v doc s e))])
@@ -1842,8 +1850,12 @@
   (define (client-rows v doc cs)
     (let* ([ask (client-view-ask cs)] [total (view-total v doc)]
            [asked (and ask
-                       (let* ([lo (fxmin total (row-of v doc (spot-position (ask-from ask))))]
-                              [hi (if (ask-to ask) (fxmin total (row-of v doc (spot-position (ask-to ask)))) total)]
+                       (let* ([from (spot-position (ask-from ask))] [to (and (ask-to ask) (spot-position (ask-to ask)))]
+                              [lo (fxmin total (row-of v doc from))]
+                              ;; Anchors at one position, as at the empty
+                              ;; pieces that end a cut line, hold no text,
+                              ;; and the place says what to draw.
+                              [hi (cond [(not to) total] [(fx> to from) (fxmin total (row-from v doc to))] [else lo])]
                               [hi (fxmin hi (fx+ lo (fxmin (most-rows) (fx* kept-past-ask (ask-rows ask)))))])
                          (and (fx< lo hi) (cons lo hi))))]
            [holds? (lambda (n) (fx<= (car asked) n (fx- (cdr asked) 1)))]
