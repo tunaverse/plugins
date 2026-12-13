@@ -21,6 +21,14 @@ function marksFrom(el) {
   return at
 }
 
+// The marked elements from EL outwards, each once for every mark it is
+// named by, so they stand in the order of the marks.
+function markedFrom(el) {
+  const els = []
+  for (let e = el.closest(MARKS); e !== null; e = e.parentElement?.closest(MARKS) ?? null) els.push(...namesOf(e).map(() => e))
+  return els
+}
+
 function codePoints(text) {
   let n = 0
   for (const _ of text) n++
@@ -58,9 +66,10 @@ function inText(caret, within) {
   return before && { node: before, offset: before.data.length }
 }
 
-// The spot under the pointer. Where the caret is in text inside the
-// target's mark, the innermost mark is the caret's own, and the count is
-// the code points from that mark's start to the caret.
+// The spot under the pointer, and its innermost marked element. Where the
+// caret is in text inside the target's mark, the innermost mark is the
+// caret's own, and the count is the code points from that mark's start to
+// the caret.
 function spotUnder(target, x, y) {
   let mark = target.closest(MARKS)
   if (mark === null) return null
@@ -75,7 +84,7 @@ function spotUnder(target, x, y) {
     spot.count = codePoints(range.toString())
   }
   const r = mark.getBoundingClientRect()
-  return { at: marksFrom(mark), ...spot, in: [share((x - r.left) / r.width), share((y - r.top) / r.height)] }
+  return { mark, spot: { at: marksFrom(mark), ...spot, in: [share((x - r.left) / r.width), share((y - r.top) / r.height)] } }
 }
 
 function mods(e) {
@@ -99,11 +108,15 @@ function onBar(e) {
   return e.clientX >= r.left + t.clientLeft + t.clientWidth || e.clientY >= r.top + t.clientTop + t.clientHeight
 }
 
-// Which edges of BOX the pointer is beyond.
-function beyond(box, e) {
-  const r = box.getBoundingClientRect()
-  const out = [e.clientX < r.left ? -1 : e.clientX > r.right ? 1 : 0, e.clientY < r.top ? -1 : e.clientY > r.bottom ? 1 : 0]
-  return out[0] || out[1] ? { out } : {}
+// Which edges of each of the press's marked elements the pointer is
+// beyond, in the order of the press's marks: only the server knows which
+// of them is the box that scrolls.
+function beyond(marked, e) {
+  const out = marked.map((el) => {
+    const r = el.getBoundingClientRect()
+    return [e.clientX < r.left ? -1 : e.clientX > r.right ? 1 : 0, e.clientY < r.top ? -1 : e.clientY > r.bottom ? 1 : 0]
+  })
+  return out.some(([x, y]) => x || y) ? { out } : {}
 }
 
 // The buttons are numbered as Emacs numbers them on X: left, middle and
@@ -116,7 +129,7 @@ let press = null
 function release(ctx, e) {
   const p = press
   press = null
-  const spot = e.target instanceof Element ? spotUnder(e.target, e.clientX, e.clientY) : null
+  const spot = e.target instanceof Element ? spotUnder(e.target, e.clientX, e.clientY)?.spot : null
   return event(ctx, { type: 'pointer', action: 'up', button: p.button, clicks: p.clicks, mods: mods(e), ...(p.drag ? { drag: true } : {}), ...spot })
 }
 
@@ -148,13 +161,12 @@ action({
       case 'mousedown': {
         const button = buttons[e.button]
         if (press !== null || button === undefined || !(e.target instanceof Element) || onBar(e)) return
-        const spot = spotUnder(e.target, e.clientX, e.clientY)
-        if (spot === null) return
+        const found = spotUnder(e.target, e.clientX, e.clientY)
+        if (found === null) return
+        const { mark, spot } = found
         // Taking the press keeps the browser from selecting text.
         e.preventDefault()
-        let box = e.target.closest(MARKS)
-        for (let up = box; up !== null; up = up.parentElement?.closest(MARKS) ?? null) box = up
-        press = { x: e.clientX, y: e.clientY, at: e.timeStamp, button, mask: masks[e.button], clicks: e.detail, drag: false, box, told: '' }
+        press = { x: e.clientX, y: e.clientY, at: e.timeStamp, button, mask: masks[e.button], clicks: e.detail, drag: false, marked: markedFrom(mark), told: '' }
         return event(ctx, { type: 'pointer', action: 'down', button, clicks: e.detail, mods: mods(e), ...spot })
       }
       case 'mousemove': {
@@ -167,8 +179,8 @@ action({
         if ((e.buttons & p.mask) === 0) return release(ctx, e)
         if (!p.drag && Math.hypot(e.clientX - p.x, e.clientY - p.y) <= dragThreshold) return
         p.drag = true
-        const spot = e.target instanceof Element ? spotUnder(e.target, e.clientX, e.clientY) : null
-        const out = beyond(p.box, e)
+        const spot = e.target instanceof Element ? spotUnder(e.target, e.clientX, e.clientY)?.spot : null
+        const out = beyond(p.marked, e)
         const now = JSON.stringify([spot?.at, spot?.count, out])
         if (now === p.told) return
         p.told = now

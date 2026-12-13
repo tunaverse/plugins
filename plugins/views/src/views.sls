@@ -4470,9 +4470,11 @@
   ;; which the anchor keeps.
   ;; Its version is the buffer's once the press's command has run, so a
   ;; release can tell the press's own edits from any other.
+  ;; AT is where the view's mark stands among the press's marks, which is
+  ;; where a move tells whether the pointer is past the view's edges.
   (define-record-type mouse-press
     (sealed #t)
-    (fields view showing anchor posn (mutable version)))
+    (fields view showing at anchor posn (mutable version)))
 
   (define-record-type posn-record
     (nongenerative)
@@ -4569,12 +4571,12 @@
   ;; element out, up to the first view's: the view, the position the
   ;; innermost mark that names one gives, whether that mark stands for a
   ;; token, the keymaps marked around it innermost first, the first part
-  ;; named, and a grid: its cells, the modifier that gives the mouse back
+  ;; named, a grid: its cells, the modifier that gives the mouse back
   ;; from it, whether it is the innermost mark, and where the node it is
-  ;; drawn in starts.
+  ;; drawn in starts; and where the view's mark stands among the marks.
   (define-record-type spot-marks
     (sealed #t)
-    (fields view showing version position token? keymaps part grid))
+    (fields view showing version position token? keymaps part grid at))
 
   (define-record-type grid
     (sealed #t)
@@ -4628,7 +4630,7 @@
                       [(#\v)
                        (let ([numbers (map natural (split-at-char rest #\.))])
                          (if (and (fx= (length numbers) 3) (for-all values numbers))
-                             (make-spot-marks (car numbers) (cadr numbers) (caddr numbers) position token? (reverse keymaps) part grid)
+                             (make-spot-marks (car numbers) (cadr numbers) (caddr numbers) position token? (reverse keymaps) part grid i)
                              (words (cdr ws) position token? keymaps)))]
                       [(#\t)
                        (let* ([fields (split-at-char rest #\x)] [p (natural (car fields))]
@@ -4752,12 +4754,14 @@
             [(equal? action "move")
              ;; Past the pressed view's edge the pointer is over whatever
              ;; lies there, so the press held is the one the edge is of.
-             (let ([out (field-or-false item "out")] [key (keys:item-key item)])
+             (let* ([out (field-or-false item "out")] [key (keys:item-key item)]
+                    [past (and held (not (eq? (mouse-press-anchor held) 'stale)) (vector? out) (fx< (mouse-press-at held) (vector-length out))
+                               (let ([pair (vector-ref out (mouse-press-at held))])
+                                 (and (vector? pair) (fx= (vector-length pair) 2) (memv (vector-ref pair 1) '(-1 1)) (vector-ref pair 1))))])
                (cond
-                 [(and held (not (eq? (mouse-press-anchor held) 'stale))
-                       (vector? out) (fx= (vector-length out) 2) (memv (vector-ref out 1) '(-1 1)))
+                 [past
                   (let ([pv (mouse-press-view held)])
-                    (start-edge-ticks! c pv (bound-buffer pv) key (vector-ref out 1)))]
+                    (start-edge-ticks! c pv (bound-buffer pv) key past))]
                  [else
                   (stop-edge-ticks! c)
                   (when (and v b (fixnum? p)) (run! (list key (posn))))]))]
@@ -4779,11 +4783,11 @@
              (cond
                [(not v) (eq-hashtable-delete! presses c)]
                [(eq? p 'stale)
-                (eq-hashtable-set! presses c (make-mouse-press v (spot-marks-showing sm) 'stale #f #f))
+                (eq-hashtable-set! presses c (make-mouse-press v (spot-marks-showing sm) (spot-marks-at sm) 'stale #f #f))
                 (stale-click)]
                [else
                 (let* ([key (keys:item-key item)] [here (posn)]
-                       [pressed (make-mouse-press v (spot-marks-showing sm) (and (fixnum? p) b (buffers:anchor b p)) here #f)])
+                       [pressed (make-mouse-press v (spot-marks-showing sm) (spot-marks-at sm) (and (fixnum? p) b (buffers:anchor b p)) here #f)])
                   (eq-hashtable-set! presses c pressed)
                   (run! (list key here))
                   (mouse-press-version-set! pressed (buffers:version b)))])]
