@@ -31,8 +31,9 @@
 
 (define (column) (views:edges-across (views:edges v (test-browser:client page))))
 
+;; The page says whether the character at P shows at all.
 (define (shown? p)
-  (exists (lambda (r) (and (<= (car r) p) (< p (cdr r)))) (views:shown-ranges v (test-browser:client page))))
+  (pair? (views:watch v (test-browser:client page) (list (cons p (+ p 1))))))
 
 (define (position-of text) (views-test/text:position-of v text))
 
@@ -82,7 +83,7 @@
   (wheel! -2000)
   (check-equal? 0 (column)))
 
-(test "shown-ranges holds what each line shows between the edges, wherever a line's text starts"
+(test "a watch shows what each line shows between the edges, wherever a line's text starts"
   (let ([short (position-of "short-fox")] [far (+ (position-of long-name) 301)] [x (position-of "xxxx")])
     (check (shown? short))
     (check (shown? (position-of "aaaaaaaaaa")))
@@ -97,7 +98,7 @@
 
 ;; A line longer than a segment is drawn in segments near the view's
 ;; columns and a gap for the rest, which the page does not draw.
-(test "shown-ranges leaves out the undrawn rest of a line longer than a segment until the view reaches it"
+(test "a watch leaves out the undrawn rest of a line longer than a segment until the view reaches it"
   (let* ([long (buffers:make (buffers:free-name "long") (string-append (make-string 1200 #\x) " fox\nnext\n"))]
          [fox (+ (document:line-start (buffers:document long) 1) 1201)])
     (buffers:with-buffer long (options:set-local! views:wrap-lines #f))
@@ -105,8 +106,6 @@
     (test-browser:wait-for-applied page)
     (check (shown? 1))
     (check (not (shown? fox)))
-    ;; Text changed since the page's report, so views asks the page,
-    ;; which by now draws the line's rest as a gap.
     (buffers:insert! long (document:line-start (buffers:document long) 2) "z")
     (check (not (shown? fox)))
     (test-browser:press! page "C-e")
