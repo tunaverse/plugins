@@ -2128,6 +2128,7 @@
   (define (page-view! v b c direction count)
     (let ([sideways? (memq direction '(left right))])
       (or (and sideways? (with-view-bound v b wrap-lines))
+          (eqv? count 0)
           (let* ([cs (view-client v c)]
                  [sign (if (memq direction '(forward right)) 1 -1)]
                  [by (lambda (n) (if sideways? (cons (fx* sign n) 0) (cons 0 (fx* sign n))))]

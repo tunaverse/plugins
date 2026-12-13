@@ -132,3 +132,10 @@
     (check-raises (test-runner:raised-with 'views:page! "not a count or #f") (views:page! v (views:direction forward) 'page))
     (check-raises (test-runner:raised-with 'views:page! "not a direction") (views:page! v 'up)))
   (options:set! views:page-scroll-to-ends #f))
+
+(test "C-u 0 C-v asks the page nothing, moves nothing and raises nothing, as Emacs's scroll-up by 0"
+  (views:set-point! v (line-start 100))
+  (let ([asked #f])
+    (check-equal? '() (reports-during (lambda () (set! asked (asking "C-u 0 C-v" limit)))))
+    (check-equal? '() asked))
+  (check-equal? (line-start 100) (views:point v)))
