@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-browser) (test-runner) (cdp page) (keys) (views) (layout) (options) (files) (dired) (editing) (buffers) (document)
+(import (tuna) (test) (test-browser) (test-runner) (cdp) (cdp page) (keys) (views) (layout) (options) (files) (dired) (editing) (buffers) (document)
         (markdown) (flash) (flash-test))
 
 (keys:bind! keys:global "C-c ;" flash:jump)
@@ -123,4 +123,51 @@
     (test-runner:wait-until (lambda () (pair? (labels))))
     (check-equal? 2 (length (labels)))
     (check (labels-on-screen?))
+    (quit!)))
+
+;; What the page's own layout shows of each "fo" in the view: the
+;; occurrences any part of which lies inside the view's box, by their
+;; first character's box, and the labelled characters' boxes.
+(define (shown-and-labelled)
+  (test-browser:call
+    (lambda ()
+      (cdp-call (page-session page) "Runtime.evaluate"
+        (list (cons "returnByValue" #t)
+              (cons "expression"
+                (format (string-append
+                          "(() => { const view = document.getElementById('view-~a'); const v = view.getBoundingClientRect();"
+                          " const left = v.left + view.clientLeft, top = v.top + view.clientTop, right = left + view.clientWidth, bottom = top + view.clientHeight;"
+                          " const key = (r) => [Math.round(r.left), Math.round(r.top)].join(',');"
+                          " const shown = [];"
+                          " for (const line of view.querySelectorAll('.line')) {"
+                          "   const texts = []; const w = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);"
+                          "   for (let t = w.nextNode(); t; t = w.nextNode()) for (let i = 0; i < t.data.length; i++) texts.push([t, i]);"
+                          "   const all = texts.map(([t, i]) => t.data[i]).join('');"
+                          "   for (let k = all.indexOf('fo'); k >= 0; k = all.indexOf('fo', k + 1)) {"
+                          "     const r = document.createRange(); r.setStart(texts[k][0], texts[k][1]); r.setEnd(texts[k + 1][0], texts[k + 1][1] + 1);"
+                          "     if ([...r.getClientRects()].some((b) => b.right > left && b.left < right && b.bottom > top && b.top < bottom)) {"
+                          "       const f = document.createRange(); f.setStart(texts[k][0], texts[k][1]); f.setEnd(texts[k][0], texts[k][1] + 1); shown.push(key(f.getBoundingClientRect())) } } }"
+                          " const labelled = [...view.querySelectorAll('[data-flash-label]')].map((e) => key(e.getBoundingClientRect()));"
+                          " return [shown.sort(), labelled.sort()] })()")
+                        (views:id v))))))))
+
+(test "in a view scrolled sideways by hand, a jump labels exactly the matches any part of which the page shows"
+  (let ([b (buffers:make (buffers:free-name "wide")
+             (apply string-append
+               (map (lambda (i) (string-append (make-string (* 13 i) #\.) "fox" (make-string 150 #\.) "fob" (make-string 100 #\.) "\n"))
+                    (iota 12))))])
+    (layout:switch-to-buffer b)
+    (test-browser:press! page "M-<")
+    (test-browser:wait-for-applied page)
+    (let ([view (view-box)] [before (column)])
+      (test-browser:call
+        (lambda ()
+          (page-wheel! page (make-point (+ (rectangle-x view) (/ (rectangle-width view) 2)) (+ (rectangle-y view) 40)) 600 0)))
+      (test-runner:wait-until (lambda () (not (= before (column)))))
+      (test-browser:wait-for-applied page))
+    (test-browser:press! page "C-c ; f o")
+    (test-runner:wait-until (lambda () (pair? (labels))))
+    (let* ([answer (shown-and-labelled)] [value (cdr (assoc "value" (cdr (assoc "result" answer))))])
+      (check (<= 2 (vector-length (vector-ref value 0)) 20))
+      (check-equal? (vector-ref value 0) (vector-ref value 1)))
     (quit!)))
