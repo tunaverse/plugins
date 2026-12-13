@@ -104,12 +104,12 @@
    bounds-of live-folds folds-holding open-folds! change-folds! tell-opened! add-fold! narrow-view! widen-view! stop-after stop-before
    set-view-option! remove-view-option! own-option? replace-own-option! state-entry view-record-states view-record-states-set!
    place-view! draw-view current-context context-view context-client in-line? make-context children-html drawing?
-   claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill after-batch view-facts mouse-item posn-keymaps forget-client!
+   claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill after-batch view-facts pointer-item posn-keymaps forget-client!
    posn-record? make-posn-record posn-record-view posn-record-point posn-record-node posn-record-keymaps
-   posn-record-x posn-record-y posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state
+   posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state token-mark
    view-client page-view! raise-scroll-limit page-to-end! recenter! follows-point? leader-of region-ranges-of
    edges-in view-edges? view-edges-start view-edges-end view-edges-first view-edges-last view-edges-across
-   shown-ranges-in move-to-row! row-start-in
+   shown-ranges-in move-to-row!
    face-attributes title-attributes text-spans-html
    anchor-record? anchor-record-id anchor-record-view anchor-record-spot anchor-record-gone?
    new-anchor! forget-anchor! anchor-of-id anchor-drawn-for? drawn-ranges-of drawn-gutter-size
@@ -2504,7 +2504,7 @@
             (let ([style (span-styler)])
               (define (span-click keymap s)
                 (and keymap
-                     (let ([state (click-state keymap (make-posn-record (view-record-id v) (car s) #f '() #f #f #f #f #f))])
+                     (let ([state (click-state keymap (make-posn-record (view-record-id v) (car s) #f '() #f #f #f))])
                        (and state (symbol->string state)))))
               (let loop ([groups groups] [rank 0] [acc '()])
                 (if (null? groups)
@@ -2710,6 +2710,7 @@
                                (loop (cdr columns) (fx+ i 1)
                                      (cons (haml (:span.view-gutter-cell ([data-gutter (%gutter-column-name c)]
                                                                           [data-at (and marks? start)] [data-to (and marks? start)]
+                                                                          [data-tuna-at (and marks? (token-mark start))]
                                                                           [style "--views-gutter-cell-size: " (em-text (%gutter-column-width c))])
                                                    (when d (datum-html ctx d))))
                                            acc))))))))))))
@@ -2810,6 +2811,21 @@
                     '()))))
       (client-view-edits cs)))
 
+  ;; A mark names what an element stands for by its value alone, so the
+  ;; page sends the marks under a point and Tuna finds the place. A view
+  ;; is named with the buffer it shows and that buffer's version, which
+  ;; positions in it are counted at.
+  (define (view-mark v)
+    (string-append "v" (number->string (view-record-id v)) "." (number->string (view-record-shown-count v))
+                   "." (number->string (buffers:version (view-record-buffer v)))))
+
+  (define (text-mark at) (string-append "t" (number->string at)))
+
+  ;; Each token of a run of escapes is drawn as WIDTH characters.
+  (define (glyphs-mark at width) (string-append "t" (number->string at) "x" (number->string width)))
+
+  (define (token-mark at) (string-append "n" (number->string at)))
+
   (define (stand-in count)
     (haml (:div.view-spacer ([data-tuna-count count] [data-preserve-attr "style"] [aria-hidden "true"]))))
 
@@ -2841,6 +2857,7 @@
                       [data-view id]
                       [data-version (buffers:version (view-record-buffer v))]
                       [data-showing (view-record-shown-count v)]
+                      [data-tuna-at (view-mark v)]
                       [data-preserve-attr "style"]
                       [class (and (not (wrap-lines)) "nowrap")])
             (:tuna-scroller ([id "view-" id "-scroller"]
@@ -2903,7 +2920,8 @@
     (let ([start (document:node-start node)])
       (cond
         [(not (context-marks? ctx)) html]
-        [inline? (haml (:span.node ([data-at start] [data-to (node-end ctx node)] [data-region (atom-in-region? ctx node)]
+        [inline? (haml (:span.node ([data-at start] [data-to (node-end ctx node)] [data-tuna-at (token-mark start)]
+                                    [data-region (atom-in-region? ctx node)]
                                     [data-click (node-click ctx node)])
                          html))]
         [else
@@ -2911,7 +2929,7 @@
                 [covering (if (document:atom? node) (covering-spans ctx start end) '())]
                 [own (filter cdr
                        (list (cons "id" (item-id ctx start)) (cons "data-at" (number->string start))
-                             (cons "data-to" (number->string end))
+                             (cons "data-to" (number->string end)) (cons "data-tuna-at" (token-mark start))
                              (cons "data-line" (and whole? (number->string (document:line (context-doc ctx) start))))
                              (cons "data-tuna-row" (let ([row (and whole? (take-rows! ctx 1))]) (and row (number->string row))))
                              (cons "data-region" (atom-in-region? ctx node)) (cons "data-click" (node-click ctx node))))])
@@ -2942,7 +2960,7 @@
            (let* ([start (document:node-start node)]
                   [state (click-state keymap
                            (make-posn-record (view-record-id (context-view ctx)) (if (document:atom? node) start (fx+ start 1))
-                                             node '() #f #f #f #f #f))])
+                                             node '() #f #f #f))])
              (and state (symbol->string state))))))
 
   ;; An atom standing alone has no characters for spans to mark, so the
@@ -3009,7 +3027,7 @@
     (let ([text (apply string-append (map raw-byte-text bytes))] [face (symbol->string faces:escape-glyph)]
           [a (document:node-start (car bytes))])
       (if (context-marks? ctx)
-          (haml (:span ([data-at a] [data-to (fx+ a (length bytes))] [data-glyphs 4] [data-face face]) text))
+          (haml (:span ([data-at a] [data-to (fx+ a (length bytes))] [data-tuna-at (glyphs-mark a 4)] [data-face face]) text))
           (haml (:span ([data-face face]) text)))))
 
   (define (control-char? c)
@@ -3026,20 +3044,28 @@
                                 '() (string->list str)))]
           [face (symbol->string faces:escape-glyph)])
       (if (context-marks? ctx)
-          (haml (:span ([data-at at] [data-to (fx+ at (string-length str))] [data-glyphs 2] [data-face face]) glyphs))
+          (haml (:span ([data-at at] [data-to (fx+ at (string-length str))] [data-tuna-at (glyphs-mark at 2)] [data-face face]) glyphs))
           (haml (:span ([data-face face]) glyphs)))))
 
+  ;; Every stretch of text is an element of its own, marked with where it
+  ;; starts: a point in it is named by that mark and a count, and a mark
+  ;; holding other marks has no text of its own to count.
   (define (text-html ctx at str)
     (let ([n (string-length str)])
+      (define (stretch from to)
+        (let ([text (if (and (fx= from 0) (fx= to n)) str (substring str from to))])
+          (if (context-marks? ctx)
+              (haml (:span ([data-tuna-at (text-mark (fx+ at from))]) text))
+              text)))
       (let loop ([i 0] [from 0] [acc '()])
         (cond
           [(fx= i n)
-           (if (fx= from 0) str (reverse (if (fx< from n) (cons (substring str from n) acc) acc)))]
+           (if (fx= from 0) (stretch 0 n) (reverse (if (fx< from n) (cons (stretch from n) acc) acc)))]
           [(control-char? (string-ref str i))
            (let ([j (let run ([j (fx+ i 1)]) (if (and (fx< j n) (control-char? (string-ref str j))) (run (fx+ j 1)) j))])
              (loop j j
                    (cons (control-html ctx (fx+ at i) (substring str i j))
-                         (if (fx< from i) (cons (substring str from i) acc) acc))))]
+                         (if (fx< from i) (cons (stretch from i) acc) acc))))]
           [else (loop (fx+ i 1) from acc)]))))
 
   (define-record-type text-piece (sealed #t) (fields at string))
@@ -3391,7 +3417,8 @@
     (string-append (item-id ctx s) "-" (number->string i)))
 
   (define (piece-html ctx s i number a z content)
-    (haml (:span.piece ([id (and (context-marks? ctx) (piece-id ctx s i))] [data-tuna-piece number] [data-at a] [data-to z])
+    (haml (:span.piece ([id (and (context-marks? ctx) (piece-id ctx s i))] [data-tuna-piece number] [data-at a] [data-to z]
+                        [data-tuna-at (and (context-marks? ctx) (text-mark a))])
             content)))
 
   (define (cut-stand-in count)
@@ -3429,6 +3456,7 @@
                       [class class]
                       [data-line line]
                       [data-tuna-row row]
+                      [data-tuna-at (and (context-marks? ctx) (text-mark rs))]
                       [data-at (and (not at-start?) (context-marks? ctx)
                                     (not (fx= rs (document:line-start (context-doc ctx) line)))
                                     rs)])
@@ -3447,7 +3475,7 @@
 
   (define (fold-html ctx f)
     (if (context-marks? ctx)
-        (haml (:span.fold ([data-at (fold-mark-at f)] [data-to (fold-mark-to f)]) "…"))
+        (haml (:span.fold ([data-at (fold-mark-at f)] [data-to (fold-mark-to f)] [data-tuna-at (token-mark (fold-mark-at f))]) "…"))
         (haml (:span.fold "…"))))
 
   (define (block-items ctx run rs re wrapped)
@@ -3531,7 +3559,7 @@
   (define (marked-datum ctx datum at to)
     (let ([html (datum-html ctx datum)])
       (if (context-marks? ctx)
-          (haml (:span.datum ([data-at at] [data-to to]) html))
+          (haml (:span.datum ([data-at at] [data-to to] [data-tuna-at (token-mark at)]) html))
           html)))
 
   ;; A cursor or span datum inside an inline node is the node's own to
@@ -3926,26 +3954,35 @@
     (let ([cs (and c (hashtable-ref (view-record-clients v) c #f))])
       (and cs (client-view-facts cs))))
 
-  ;; Only the page knows where lines wrap, so it finds the row. ROW
-  ;; counts rows wholly in view from 0 at the top, or from -1 at the
-  ;; bottom, as move-to-window-line counts them; #f is the middle row.
-  (define (row-start-in v b c row)
-    (let ([answer (web:ask-page c "views-row" (list (cons "view" (view-record-id v)) (cons "row" (or row 'null))))])
-      (and (pair? answer)
-           (let ([version (field answer "version")] [mark (field answer "at")])
-             (and (fixnum? version) (fx<= 0 version (buffers:version b)) (pair? mark)
-                  ((mark-resolver b version) mark))))))
+  ;; Only the page knows where lines wrap, so it finds the row: the
+  ;; command draws a probe for its own page and waits for the spot the
+  ;; page names. ROW counts lines from 0 inside the top scroll margin, or
+  ;; from -1 inside the bottom one, as move-to-window-line counts them; #f
+  ;; is the middle line.
+  (define probe-calls 0)
 
-  ;; Without a row, the middle row, then, repeated, the top and bottom
-  ;; rows past the scroll margin, as Emacs's recenter-positions cycles.
+  (define (probe-row v b c row)
+    (set! probe-calls (fx+ probe-calls 1))
+    (let ([n probe-calls] [from (string-append "view-" (number->string (view-record-id v)))])
+      (web:call-page! c "tunaProbe"
+        (list (cons "call" n) (cons "from" from) (cons "in" from)
+              (cons "at" (cond [(not row) "center"] [(fx< row 0) "end"] [else "start"]))
+              (cons "off" (cond [(not row) 0] [(fx< row 0) (fx- -1 row)] [else row]))))
+      (let* ([answer (web:await c "probe" "call" n)] [at (and answer (field-or-false answer "at"))]
+             [count (and answer (field-or-false answer "count"))]
+             [sm (and (vector? at) (or (not count) (and (fixnum? count) (fx>= count 0))) (read-marks at count))])
+        (and sm (eqv? (spot-marks-view sm) (view-record-id v)) (fx= (spot-marks-showing sm) (view-record-shown-count v))
+             (let-values ([(p node) (spot-place b sm (spot-marks-position sm) (spot-marks-token? sm))])
+               (and (fixnum? p) p))))))
+
+  ;; Without a row, the middle line, then, repeated, the top and bottom
+  ;; lines inside the scroll margin, as Emacs's recenter-positions cycles.
   (define (move-to-row! v b c row again?)
     (let ([row (or row
                    (let ([where (next-position again?)])
                      (set! last-alignment where)
-                     (let-values ([(columns rows) (body-size-in v c)])
-                       (let ([margin (fxmin (with-view-bound v b scroll-margin) (fxquotient (or rows 0) 4))])
-                         (case where [(start) margin] [(end) (fx- -1 margin)] [else #f])))))])
-      (let ([p (row-start-in v b c row)])
+                     (case where [(start) 0] [(end) -1] [else #f])))])
+      (let ([p (probe-row v b c row)])
         (when p
           (move-point! v (car (view-record-cursors v)) p)
           (primary-moved! v)))))
@@ -4484,7 +4521,7 @@
   (define-record-type posn-record
     (nongenerative)
     (sealed #t)
-    (fields view point node keymaps x y column row part))
+    (fields view point node keymaps column row part))
 
   ;; The page holds no Scheme value, so it names a marked keymap by a
   ;; number. Both tables hold the keymap weakly, so a keymap made for a
@@ -4557,9 +4594,6 @@
     (raise-continuable
       (condition (make-warning) (make-message-condition "Stale click: what was clicked is gone"))))
 
-  (define (malformed item)
-    (assertion-violation 'views:mouse-item "not a mouse item" item))
-
   (define (edit-delta e)
     (fx- (buffers:piece-length (buffers:edit-inserted e)) (buffers:piece-length (buffers:edit-removed e))))
 
@@ -4582,88 +4616,243 @@
           (document:replace doc s (fx+ s (buffers:piece-length (buffers:edit-inserted e))) (buffers:piece-document (buffers:edit-removed e)))))
       doc edits))
 
-  (define (item-place b item)
-    (let ([version (field-or-false item "version")] [token (field-or-false item "token")]
-          [at (field-or-false item "at")] [line (field-or-false item "line")]
-          [count (field-or-false item "count")] [block (field-or-false item "block")] [piece (field-or-false item "piece")])
-      (define (count? x) (or (not x) (and (fixnum? x) (fx>= x 0))))
-      (unless (and (fixnum? version) (fx<= 0 version (buffers:version b))
-                   (count? token) (count? at) (count? count) (count? block) (count? piece)
-                   (or (not line) (and (fixnum? line) (fx> line 0))))
+  ;; The marks of a spot, as the page lists them from the innermost
+  ;; element out, up to the first view's: the view, the position the
+  ;; innermost mark that names one gives, whether that mark stands for a
+  ;; token, the keymaps marked around it innermost first, the first part
+  ;; named, and a grid: its cells, the modifier that gives the mouse back
+  ;; from it, whether it is the innermost mark, and where the node it is
+  ;; drawn in starts.
+  (define-record-type spot-marks
+    (sealed #t)
+    (fields view showing version position token? keymaps part grid))
+
+  (define-record-type grid
+    (sealed #t)
+    (fields columns rows release innermost? (mutable start)))
+
+  (define (mark-tokens m)
+    (let loop ([i 0] [from 0] [acc '()])
+      (cond
+        [(fx= i (string-length m))
+         (reverse (if (fx< from i) (cons (substring m from i) acc) acc))]
+        [(char=? (string-ref m i) #\space)
+         (loop (fx+ i 1) (fx+ i 1) (if (fx< from i) (cons (substring m from i) acc) acc))]
+        [else (loop (fx+ i 1) from acc)])))
+
+  (define (natural s) (let ([n (and (fx> (string-length s) 0) (string->number s 10))]) (and (fixnum? n) (fx>= n 0) n)))
+
+  (define (after-prefix prefix s)
+    (let ([n (string-length prefix)])
+      (and (fx>= (string-length s) n) (string=? prefix (substring s 0 n)) (substring s n (string-length s)))))
+
+  (define (split-at-char s c)
+    (let loop ([i 0])
+      (cond
+        [(fx= i (string-length s)) (list s)]
+        [(char=? (string-ref s i) c) (cons (substring s 0 i) (split-at-char (substring s (fx+ i 1) (string-length s)) c))]
+        [else (loop (fx+ i 1))])))
+
+  (define (grid-of tokens innermost?)
+    (let ([named (member "grid" tokens)]
+          [cells (exists (lambda (t)
+                           (let ([size (after-prefix "cells-" t)])
+                             (and size (let ([n (map natural (split-at-char size #\x))])
+                                         (and (fx= (length n) 2) (for-all values n) (fx> (car n) 0) (fx> (cadr n) 0) n)))))
+                         tokens)])
+      (and named cells (make-grid (car cells) (cadr cells) (exists (lambda (t) (after-prefix "release-" t)) tokens) innermost? #f))))
+
+  ;; A mark is one or more words. A count is code points from the
+  ;; innermost mark's start, so only that mark's position takes it.
+  (define (read-marks at count)
+    (let loop ([i 0] [position #f] [token? #f] [keymaps '()] [part #f] [grid #f])
+      (if (fx= i (vector-length at))
+          #f
+          (let ([tokens (let ([m (vector-ref at i)]) (if (string? m) (mark-tokens m) '()))])
+            (let words ([ws tokens] [position position] [token? token?] [keymaps keymaps])
+              (if (null? ws)
+                  (loop (fx+ i 1) position token? keymaps
+                        (or part (exists (lambda (t) (after-prefix "part:" t)) tokens))
+                        (or grid (grid-of tokens (fx= i 0))))
+                  (let* ([w (car ws)] [kind (and (fx> (string-length w) 1) (string-ref w 0))] [rest (substring w 1 (string-length w))])
+                    (case kind
+                      [(#\v)
+                       (let ([numbers (map natural (split-at-char rest #\.))])
+                         (if (and (fx= (length numbers) 3) (for-all values numbers))
+                             (make-spot-marks (car numbers) (cadr numbers) (caddr numbers) position token? (reverse keymaps) part grid)
+                             (words (cdr ws) position token? keymaps)))]
+                      [(#\t)
+                       (let* ([fields (split-at-char rest #\x)] [p (natural (car fields))]
+                              [width (if (null? (cdr fields)) 1 (natural (cadr fields)))])
+                         (if (and (not position) p width (fx> width 0))
+                             (words (cdr ws) (fx+ p (if (and (fx= i 0) count) (fxquotient count width) 0)) #f keymaps)
+                             (words (cdr ws) position token? keymaps)))]
+                      [(#\n)
+                       (let ([p (natural rest)])
+                         (when (and p grid (not (grid-start grid))) (grid-start-set! grid p))
+                         (if (and (not position) p)
+                             (words (cdr ws) p #t keymaps)
+                             (words (cdr ws) position token? keymaps)))]
+                      [(#\k)
+                       (let ([keymap (let ([n (natural rest)]) (and n (marked-keymap n)))])
+                         (words (cdr ws) position token? (if keymap (cons keymap keymaps) keymaps)))]
+                      [else (words (cdr ws) position token? keymaps)]))))))))
+
+  (define (malformed item)
+    (assertion-violation 'views:pointer-item "not a pointer event" item))
+
+  (define (spot-place b sm p token?)
+    (let ([version (spot-marks-version sm)])
+      (cond
+        [(not p) (values #f #f)]
+        [(not (fx<= version (buffers:version b))) (values 'stale #f)]
+        [else
+         (let ([edits (buffers:edits-since b version)])
+           (if (not edits)
+               (values 'stale #f)
+               (let* ([doc (buffers:document b)]
+                      [size (fold-left (lambda (n e) (fx- n (edit-delta e))) (document:length doc) edits)])
+                 (if (not (if token? (fx< p size) (fx<= p size)))
+                     (values 'stale #f)
+                     (let ([now (if (fx= p size) (and (null? edits) p) (follow p edits))])
+                       (if (not now)
+                           (values 'stale #f)
+                           (let ([t (and token? (fx< now (document:length doc)) (document:token doc now))])
+                             (cond
+                               [(not (document:node? t)) (values now #f)]
+                               [(document:atom? t) (values now t)]
+                               [else (values (fx+ now 1) t)]))))))))])))
+
+  (define (released? g mods)
+    (let ([release (grid-release g)])
+      (and release (vector? mods) (exists (lambda (m) (equal? m release)) (vector->list mods)))))
+
+  ;; A grid's cell is the point's share of the grid times its cells; a
+  ;; point on text in the grid is in its line's cell, counted from the
+  ;; first line of the node the grid is drawn in.
+  (define (spot-cell b sm p item)
+    (let ([g (spot-marks-grid sm)] [in (field-or-false item "in")])
+      (and g (not (released? g (field-or-false item "mods")))
+           (cond
+             [(and (grid-innermost? g) (vector? in) (fx= (vector-length in) 2) (real? (vector-ref in 0)) (real? (vector-ref in 1)))
+              (cons (fxmax 0 (fxmin (fx- (grid-columns g) 1) (exact (floor (* (vector-ref in 0) (grid-columns g))))))
+                    (fxmax 0 (fxmin (fx- (grid-rows g) 1) (exact (floor (* (vector-ref in 1) (grid-rows g)))))))]
+             [(and (fixnum? p) (grid-start g))
+              (let* ([doc (buffers:document b)] [line (document:line doc p)])
+                (cons (fx- p (document:line-start doc line))
+                      (fxmax 0 (fx- line (document:line doc (fxmin (fx+ (grid-start g) 1) (document:length doc)))))))]
+             [else #f]))))
+
+  (define (spot-posn v b sm p node item)
+    (let ([cell (and b (spot-cell b sm (let-values ([(p node) (spot-place b sm (spot-marks-position sm) (spot-marks-token? sm))]) p) item))])
+      (make-posn-record (view-record-id v) (and (fixnum? p) p) node (spot-marks-keymaps sm)
+                        (and cell (car cell)) (and cell (cdr cell)) (spot-marks-part sm))))
+
+  ;; A drag past a view's edge moves point a row each tick while the
+  ;; pointer stays out, and the view keeps it in view.
+  (define edge-ticks (make-weak-eq-hashtable))
+  (define edge-tick-seconds 0.1)
+
+  (define (stop-edge-ticks! c)
+    (let ([t (eq-hashtable-ref edge-ticks c #f)])
+      (when t
+        (timers:cancel! (car t))
+        (eq-hashtable-delete! edge-ticks c))))
+
+  (define (start-edge-ticks! c v b key way)
+    (let ([t (eq-hashtable-ref edge-ticks c #f)])
+      (if (and t (eq? (cadr t) v) (fx= (cddr t) way))
+          (void)
+          (begin
+            (stop-edge-ticks! c)
+            (letrec ([tick (lambda ()
+                             (when (and (eq-hashtable-contains? edge-ticks c) (not (view-record-dropped? v)) (eq? (bound-buffer v) b))
+                               (let* ([doc (buffers:document b)] [cursor (car (view-record-cursors v))]
+                                      [row (fx+ (row-of v doc (point-of cursor)) way)])
+                                 (when (fx<= 0 row (fx- (view-total v doc) 1))
+                                   (with-view-bound v b
+                                     (lambda ()
+                                       (keys:press! c (list key (make-posn-record (view-record-id v) (row-position v doc row) #f '() #f #f #f)))))))
+                               (let ([again (eq-hashtable-ref edge-ticks c #f)])
+                                 (when again (set-car! again (timers:run-after edge-tick-seconds tick))))))])
+              (eq-hashtable-set! edge-ticks c (cons (timers:run-after edge-tick-seconds tick) (cons v way))))))))
+
+  (define (pointer-item c item)
+    (let ([action (field-or-false item "action")] [at (field-or-false item "at")] [count (field-or-false item "count")])
+      (unless (and (member action '("down" "up" "move" "wheel")) (or (not at) (vector? at))
+                   (or (not count) (and (fixnum? count) (fx>= count 0))))
         (malformed item))
-      (if (not (or token at line block))
-          (values #f #f)
-          (let ([edits (buffers:edits-since b version)])
-            (if (not edits)
-                (values 'stale #f)
-                (let* ([doc (buffers:document b)]
-                       [size (fold-left (lambda (n e) (fx- n (edit-delta e))) (document:length doc) edits)]
-                       [p (if block (block-position b block) (mark-position (text-then doc edits) token at line count piece))])
-                  (unless (and p (or block (fx< p size)) (or (not at) (fx< at size)))
-                    (malformed item))
-                  (let ([now (if block p (follow p edits))])
-                    (if (not now)
-                        (values 'stale #f)
-                        (let ([t (and token (document:token doc now))])
-                          (cond
-                            [(not (document:node? t)) (values now #f)]
-                            [(document:atom? t) (values now t)]
-                            [else (values (fx+ now 1) t)]))))))))))
-
-  (define (item-posn v c id p node item)
-    (let ([x (field-or-false item "x")] [y (field-or-false item "y")]
-          [column (field-or-false item "column")] [row (field-or-false item "row")]
-          [keymaps (marked-keymaps (field-or-false item "keymaps"))]
-          [part (field-or-false item "element-part")])
-      (define (cell n) (and (fixnum? n) (fx>= n 0) n))
-      (if (and (real? x) (real? y))
-          (make-posn-record id p node keymaps x y (cell column) (cell row) part)
-          (make-posn-record id p node keymaps #f #f #f #f part))))
-
-  (define (mouse-item c item)
-    (let* ([action (field-or-false item "action")] [id (field-or-false item "view")]
-           [v (and (fixnum? id) (fx> id 0) (find-view id))])
-      (let ([key (keys:item-key item)] [showing (field-or-false item "showing")])
-        (unless (and (fixnum? id) (fx> id 0) (fixnum? showing))
-          (malformed item))
-        (let*-values ([(b) (and v (fx= showing (view-record-shown-count v)) (bound-buffer v))]
-                      [(p node) (if b (item-place b item) (values 'stale #f))]
-                      [(press) (let ([pr (eq-hashtable-ref presses c #f)])
-                                 (and pr (eq? (mouse-press-view pr) v) (fx= (mouse-press-showing pr) showing) pr))])
-          (define (posn) (item-posn v c id p node item))
+      (when (member action '("up" "down")) (stop-edge-ticks! c))
+      (let* ([sm (and at (read-marks at count))] [v (and sm (find-view (spot-marks-view sm)))]
+             [b (and v (fx= (spot-marks-showing sm) (view-record-shown-count v)) (bound-buffer v))]
+             [press (let ([pr (eq-hashtable-ref presses c #f)])
+                      (and pr (or (not v) (and (eq? (mouse-press-view pr) v) (fx= (mouse-press-showing pr) (spot-marks-showing sm)))) pr))])
+        ;; While a grid takes the mouse, an event names the grid's node,
+        ;; never a character that a redraw makes stale.
+        (let-values ([(p node) (cond
+                                 [(not b) (values 'stale #f)]
+                                 [(let ([g (spot-marks-grid sm)])
+                                    (and g (grid-start g) (not (released? g (field-or-false item "mods"))) g))
+                                  => (lambda (g) (spot-place b sm (grid-start g) #t))]
+                                 [else (spot-place b sm (spot-marks-position sm) (spot-marks-token? sm))])])
+          (define (posn) (spot-posn v b sm p node item))
           (define (run! event)
             (with-view-bound v b (lambda () (keys:press! c event))))
           (cond
             [(equal? action "move")
-             (unless (or (not p) (eq? p 'stale))
-               (run! (list key (posn))))]
+             (let ([out (field-or-false item "out")] [key (keys:item-key item)])
+               (cond
+                 [(and press (vector? out) (fx= (vector-length out) 2) (memv (vector-ref out 1) '(-1 1)))
+                  (let ([pv (mouse-press-view press)])
+                    (start-edge-ticks! c pv (bound-buffer pv) key (vector-ref out 1)))]
+                 [else
+                  (stop-edge-ticks! c)
+                  (when (and v b (fixnum? p)) (run! (list key (posn))))]))]
             [(equal? action "wheel")
-             (if (eq? p 'stale) (stale-click) (run! (list key (posn))))]
+             (let ([turn (field-or-false item "turn")])
+               (unless (and (vector? turn) (fx= (vector-length turn) 2) (fixnum? (vector-ref turn 0)) (fixnum? (vector-ref turn 1)))
+                 (malformed item))
+               (cond
+                 [(not v) (void)]
+                 [(eq? p 'stale) (stale-click)]
+                 [else
+                  (for-each
+                    (lambda (steps across?)
+                      (let ([key (keys:item-key (cons (cons "turn" (if across? (vector (if (fx< steps 0) -1 1) 0) (vector 0 (if (fx< steps 0) -1 1)))) item))])
+                        (do ([k 0 (fx+ k 1)]) ((fx= k (fxabs steps)))
+                          (run! (list key (posn))))))
+                    (list (vector-ref turn 1) (vector-ref turn 0)) '(#f #t))]))]
             [(equal? action "down")
-             (if (eq? p 'stale)
-                 (begin (when v (eq-hashtable-set! presses c (make-mouse-press v showing 'stale #f #f))) (stale-click))
-                 (let* ([at (posn)] [pressed (make-mouse-press v showing (and p (buffers:anchor b p)) at #f)])
-                   (eq-hashtable-set! presses c pressed)
-                   (run! (list key at))
-                   (mouse-press-version-set! pressed (buffers:version b))))]
+             (cond
+               [(not v) (eq-hashtable-delete! presses c)]
+               [(eq? p 'stale)
+                (eq-hashtable-set! presses c (make-mouse-press v (spot-marks-showing sm) 'stale #f #f))
+                (stale-click)]
+               [else
+                (let* ([key (keys:item-key item)] [here (posn)]
+                       [pressed (make-mouse-press v (spot-marks-showing sm) (and (fixnum? p) b (buffers:anchor b p)) here #f)])
+                  (eq-hashtable-set! presses c pressed)
+                  (run! (list key here))
+                  (mouse-press-version-set! pressed (buffers:version b)))])]
             [else
              (eq-hashtable-delete! presses c)
-             (cond
-               [(and press (eq? (mouse-press-anchor press) 'stale)) (void)]
-               ;; The press's own command may have changed what it
-               ;; pressed, as a tab's press collapses its container.
-               [(equal? action "click")
-                (cond
-                  [(not (eq? p 'stale)) (run! (list key (posn)))]
-                  [(not (and press b (eqv? (mouse-press-version press) (buffers:version b)))) (stale-click)])]
-               [(and press b)
-                (let* ([start (mouse-press-anchor press)] [from (mouse-press-posn press)])
-                  (run! (list key
-                              (make-posn-record id (and start (buffers:anchor-position start)) (posn-record-node from)
-                                                (posn-record-keymaps from) (posn-record-x from) (posn-record-y from)
-                                                (posn-record-column from) (posn-record-row from) (posn-record-part from))
-                              (if (eq? p 'stale) (item-posn v c id #f #f item) (posn)))))]
-               [else (stale-click)])])))))
+             (let ([key (keys:item-key item)])
+               (cond
+                 [(and press (eq? (mouse-press-anchor press) 'stale)) (void)]
+                 ;; The press's own command may have changed what it
+                 ;; pressed, as a tab's press collapses its container.
+                 [(not (equal? (field-or-false item "drag") #t))
+                  (cond
+                    [(and v (not (eq? p 'stale))) (run! (list key (posn)))]
+                    [(not (and press b (eqv? (mouse-press-version press) (buffers:version b)))) (stale-click)])]
+                 [(and press b)
+                  (let* ([start (mouse-press-anchor press)] [from (mouse-press-posn press)])
+                    (run! (list key
+                                (make-posn-record (view-record-id v) (and start (buffers:anchor-position start)) (posn-record-node from)
+                                                  (posn-record-keymaps from) (posn-record-column from) (posn-record-row from)
+                                                  (posn-record-part from))
+                                (if (eq? p 'stale) (spot-posn v b sm #f #f item) (posn)))))]
+                 [else (stale-click)]))])))))
 
   (define (posn-keymaps posn)
     (let* ([ok? (posn-record? posn)]
@@ -4981,14 +5170,6 @@
   (unless (web:client? client)
     (assertion-violation 'views:shown-ranges "not a client" client))
   (shown-ranges-in view (shown-buffer 'views:shown-ranges view) client))
-
-(define (row-start view client row)
-  (check-view 'views:row-start view)
-  (unless (web:client? client)
-    (assertion-violation 'views:row-start "not a client" client))
-  (unless (or (not row) (fixnum? row))
-    (assertion-violation 'views:row-start "not a row or #f" row))
-  (row-start-in view (shown-buffer 'views:row-start view) client row))
 
 (define (body-size view client)
   (check-view 'views:body-size view)
@@ -5334,22 +5515,58 @@
 
 (define (%view-facts client item) (view-facts client item))
 
-(define (%mouse-item client item) (mouse-item client item))
+(define (%pointer-item client item) (pointer-item client item))
 
 (define (%posn-keymaps client posn) (if posn (posn-keymaps posn) '()))
 
 (define (%marked-keymaps client posn)
   (if (posn-record? posn) (posn-record-keymaps posn) '()))
 
-(define (keymap-mark keymap)
-  (unless (tables:table? keymap)
-    (assertion-violation 'views:keymap-mark "not a keymap" keymap))
-  (check-main-thread 'views:keymap-mark)
-  (let ([id (number->string (keymap-id keymap))])
-    (case (click-state keymap (make-posn-record #f #f #f (list keymap) #f #f #f #f #f))
-      [(clickable) (string-append id " clickable")]
-      [(inert) (string-append id " inert")]
-      [else id])))
+(define (%check-mark-name who name)
+  (unless (and (string? name) (fx> (string-length name) 0)
+               (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_ #\.)))) (string->list name)))
+    (assertion-violation who "not a name of letters, digits, hyphens, underscores and dots" name)))
+
+;; A keymap's mark leads with a letter and its number, so no position's
+;; mark, which is a letter and digits alone, holds a word a stylesheet
+;; selects on.
+(define keymap-mark
+  (case-lambda
+    [(keymap) (keymap-mark keymap #f)]
+    [(keymap part)
+     (unless (tables:table? keymap)
+       (assertion-violation 'views:keymap-mark "not a keymap" keymap))
+     (when part (%check-mark-name 'views:keymap-mark part))
+     (check-main-thread 'views:keymap-mark)
+     (string-append "k" (number->string (keymap-id keymap))
+                    (case (click-state keymap (make-posn-record #f #f #f (list keymap) #f #f #f))
+                      [(clickable) " clickable"]
+                      [(inert) " inert"]
+                      [else ""])
+                    (if part (string-append " part:" part) ""))]))
+
+;; A grid's mark is its keymap's with the modifier that gives the mouse
+;; back from the grid and its size in cells: a press inside it tells the
+;; cell it is in.
+(define (grid-mark keymap release columns rows)
+  (unless (memq release '(#f control meta shift super))
+    (assertion-violation 'views:grid-mark "not a modifier or #f" release))
+  (unless (and (fixnum? columns) (fx> columns 0) (fixnum? rows) (fx> rows 0))
+    (assertion-violation 'views:grid-mark "not a positive count of columns and of rows" columns rows))
+  (string-append (keymap-mark keymap)
+                 " grid"
+                 (case release
+                   [(control) " release-control"]
+                   [(meta) " release-alt"]
+                   [(shift) " release-shift"]
+                   [(super) " release-super"]
+                   [else ""])
+                 " cells-" (number->string columns) "x" (number->string rows)))
+
+(define (position-mark position)
+  (unless (and (fixnum? position) (fx>= position 0))
+    (assertion-violation 'views:position-mark "not a position" position))
+  (token-mark position))
 
 (define (shown-count view)
   (check-view 'views:shown-count view)
@@ -5365,7 +5582,7 @@
     [(view position node keymaps column row) (%make-posn view position node keymaps column row #f)]
     [(view position node keymaps column row part)
      (check-view 'views:%make-posn view)
-     (make-posn-record (view-record-id view) position node keymaps #f #f column row part)]))
+     (make-posn-record (view-record-id view) position node keymaps column row part)]))
 
 (define (posn-view posn)
   (%check-posn 'views:posn-view posn)
@@ -5378,10 +5595,6 @@
 (define (posn-node posn)
   (%check-posn 'views:posn-node posn)
   (posn-record-node posn))
-
-(define (posn-x-y posn)
-  (%check-posn 'views:posn-x-y posn)
-  (values (posn-record-x posn) (posn-record-y posn)))
 
 (define (posn-cell posn)
   (%check-posn 'views:posn-cell posn)
@@ -5515,9 +5728,15 @@
 (tables:set! span-properties 'face face-attributes)
 (tables:set! span-properties 'title title-attributes)
 (tables:set! web:scripts 'views "views/scroller.js")
+(tables:set! web:scripts 'views-spot "views/spot.js")
+(tables:set! web:scripts 'views-watch "views/watch.js")
+(for-each (lambda (event) (tables:set! web:page-attributes (string-append "data-on:" event) "@tunaPointer(evt)"))
+          '("mousedown__window" "mouseup__window" "mousemove__window__throttle.32ms.trailing"))
+;; A press is Tuna's, so the browser's menu for it is not shown.
+(tables:set! web:page-attributes "data-on:contextmenu__window" "evt.preventDefault()")
 (tables:set! web:stylesheets 'views "views/views.css")
 (tables:set! web:input-handlers "view" %view-facts)
-(tables:set! web:input-handlers "mouse" %mouse-item)
+(tables:set! web:input-handlers "pointer" %pointer-item)
 (tables:set! web:input-handlers "scroller" %scroller-report)
 (hooks:add! keys:find-keymaps %posn-keymaps)
 ;; The keymaps marked around the element clicked come before every other

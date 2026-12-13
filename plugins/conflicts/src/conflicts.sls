@@ -417,7 +417,7 @@
 (tables:define-table merge-view-button-keymap "Keys at a conflict's Merge view button.")
 
 (define (%button keymap label)
-  (haml (:button.ui-button ([type "button"] [tabindex "-1"] [data-keymap (views:keymap-mark keymap)]) label)))
+  (haml (:button.ui-button ([type "button"] [tabindex "-1"] [data-tuna-at (views:keymap-mark keymap)]) label)))
 
 (define (%draw-buttons node view)
   (haml (:div.conflicts-buttons

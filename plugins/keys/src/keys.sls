@@ -27,7 +27,7 @@
    temporary-prompt-of prompt?
    keymaps-of resolve-key resolve-sequence prefix-binding? lone-escape? remapped
    keymap-bindings bindings-found found-binding-keymap found-binding-sequence found-binding-command
-   last-key key-count key-digit browser-key mouse-item-key screen-key valid-event? key-or-event? check-event event-key-clicks
+   last-key key-count key-digit browser-key pointer-item-key screen-key valid-event? key-or-event? check-event event-key-clicks
    event-basic-type-of event-modifiers-of dropped-mouse-key? drag-as-click pending-typed pending-seq pending-posn make-pending
    current-press make-press current-keys current-shifted current-session current-event make-quit
    running-press session-wrappers session-wrappers-set! press-handed? press-handed?-set! press-wrapped? press-wrapped?-set! press-session
@@ -567,27 +567,30 @@
   (define (count-in-threes clicks)
     (fx+ (fxmod (fx- (fxmax clicks 1) 1) 3) 1))
 
-  ;; A mouse item names Option "alt", whatever the Option keys' options
-  ;; say: the page follows which Option key is down only for typed keys.
-  (define (mouse-item-key item)
+  ;; A pointer event names Option "alt", whatever the Option keys'
+  ;; options say: the page follows which Option key is down only for
+  ;; typed keys. A release is a click, or a drag's end when the pointer
+  ;; moved; a wheel's turn is one step on one axis.
+  (define (pointer-item-key item)
     (let ([action (field item "action")] [button (field item "button")] [clicks (field item "clicks")]
-          [modifiers (field item "modifiers")] [direction (field item "direction")])
+          [modifiers (field item "mods")] [turn (field item "turn")])
       (define (invalid what) (assertion-violation 'keys:item-key what item))
       (let ([action (cond
                       [(equal? action "down") 'down]
-                      [(equal? action "click") 'click]
-                      [(equal? action "drag") 'drag]
+                      [(equal? action "up") (if (eq? (field item "drag") #t) 'drag 'click)]
                       [(equal? action "move") 'movement]
                       [(equal? action "wheel") 'wheel]
-                      [else (invalid "a mouse item without an action")])])
+                      [else (invalid "a pointer event without an action")])])
         (unless (or (memq action '(movement wheel)) (and (fixnum? button) (fx> button 0)))
-          (invalid "a mouse item without a button"))
+          (invalid "a pointer event without a button"))
         (unless (or (memq action '(movement wheel)) (and (fixnum? clicks) (fx>= clicks 0)))
-          (invalid "a mouse item without a click count"))
-        (unless (or (not (eq? action 'wheel)) (member direction '("up" "down" "left" "right")))
-          (invalid "a wheel item without a direction"))
+          (invalid "a pointer event without a click count"))
+        (unless (or (not (eq? action 'wheel))
+                    (and (vector? turn) (fx= (vector-length turn) 2) (fixnum? (vector-ref turn 0)) (fixnum? (vector-ref turn 1))
+                         (not (and (fx= (vector-ref turn 0) 0) (fx= (vector-ref turn 1) 0)))))
+          (invalid "a wheel event without a turn"))
         (unless (vector? modifiers)
-          (invalid "an item without a list of modifiers"))
+          (invalid "an event without a list of modifiers"))
         (let loop ([i 0] [control? #f] [alt? #f] [shift? #f] [super? #f])
           (if (fx< i (vector-length modifiers))
               (let ([m (vector-ref modifiers i)])
@@ -603,7 +606,12 @@
                 action
                 (case action
                   [(movement) #f]
-                  [(wheel) direction]
+                  [(wheel) (let ([across (vector-ref turn 0)] [down (vector-ref turn 1)])
+                             (cond
+                               [(fx> down 0) "down"]
+                               [(fx< down 0) "up"]
+                               [(fx> across 0) "right"]
+                               [else "left"]))]
                   [else (number->string button)])))))))
 
   (define (screen-key item)
@@ -1243,7 +1251,7 @@
   (unless (and (list? item) (for-all pair? item))
     (assertion-violation 'keys:item-key "not an item" item))
   (cond
-    [(equal? (cdr (or (assoc "type" item) '(#f . #f))) "mouse") (mouse-item-key item)]
+    [(equal? (cdr (or (assoc "type" item) '(#f . #f))) "pointer") (pointer-item-key item)]
     [(assoc "name" item) (screen-key item)]
     [else (browser-key item)]))
 

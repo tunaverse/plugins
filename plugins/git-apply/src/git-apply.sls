@@ -679,7 +679,7 @@
 
 (define (%button keymap label title)
   (haml (:button.ui-button.git-apply-button ([type "button"] [tabindex "-1"] [title title]
-                                             [data-keymap (views:keymap-mark keymap)])
+                                             [data-tuna-at (views:keymap-mark keymap)])
           label)))
 
 (define (%row-buttons view section)

@@ -22,7 +22,7 @@
 
 (define (%draw-name node view)
   (haml (:span ([data-kind (document:node-attribute node 'kind)] [data-face (document:node-attribute node 'face #f)]
-                [data-keymap (views:keymap-mark name-keymap)])
+                [data-tuna-at (views:keymap-mark name-keymap)])
           (views:draw-children view node))))
 
 (buffers:define-kind %name (inline) (draw %draw-name))

@@ -1238,7 +1238,7 @@
             (:div.dired-mark ([data-face "dired.mark"]) (if mark (string mark) " "))
             (map (lambda (c) (haml (:div ([class "dired-" (symbol->string c)]) (%column-text c a))))
                  (%shown-columns))
-            (:div.dired-name ([data-keymap (views:keymap-mark name-keymap)] [data-face (%name-face node a)])
+            (:div.dired-name ([data-tuna-at (views:keymap-mark name-keymap)] [data-face (%name-face node a)])
               (views:draw-children view node))
             (when (and (not (hide-details?)) (file-attributes-target a))
               (:div.dired-target "-> " (file-attributes-target a)))))))

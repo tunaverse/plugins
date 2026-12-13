@@ -72,7 +72,7 @@
 
   /* A program that takes the mouse receives its clicks, so the screen is
      not a control, though its keymap binds every click. */
-  .terminal-screen[data-keymap] {
+  .terminal-screen[data-tuna-at] {
     cursor: default;
     background-image: none;
   }
@@ -82,7 +82,7 @@
   /* Views' hover outline under forced colours is in this layer, so the
      opt-out must be too. */
   @media (forced-colors: active) {
-    .terminal-screen[data-keymap] {
+    .terminal-screen[data-tuna-at] {
       outline: none;
     }
   }

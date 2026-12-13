@@ -61,7 +61,7 @@
   (check-main-thread 'status-line:draw)
   (and (layout:view-node view)
        (let-values ([(left right) (placed-segments)])
-         (haml (:footer.status-line ([data-keymap (views:keymap-mark keymap)])
+         (haml (:footer.status-line ([data-tuna-at (views:keymap-mark keymap)])
                  (map (lambda (name) (segment-html name view)) left)
                  (:div.status-line-right (map (lambda (name) (segment-html name view)) right)))))))
 

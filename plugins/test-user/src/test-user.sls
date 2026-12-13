@@ -3,7 +3,7 @@
 
 (define-record-type %page
   (sealed #t)
-  (fields (mutable screen) (mutable sxml) (mutable title) (mutable calls) (mutable reports) answer (mutable held)))
+  (fields (mutable screen) (mutable sxml) (mutable title) (mutable calls) answer (mutable held)))
 
 (define %pages (make-weak-eq-hashtable))
 
@@ -18,7 +18,7 @@
        (assertion-violation 'test-user:open-client "not a procedure" answer))
      (unless (procedure? screened)
        (assertion-violation 'test-user:open-client "not a procedure" screened))
-     (let* ([page (make-%page #f #f #f '() 0 answer #f)]
+     (let* ([page (make-%page #f #f #f '() answer #f)]
             [client (web:open-client
                       (lambda (client screen title)
                         (%page-screen-set! page screen)
@@ -222,12 +222,29 @@
       [(%element? node) (exists (lambda (child) (walk child (cons node above))) (%children node))]
       [else #f])))
 
-(define (%out-to-view ancestry)
-  (let loop ([chain ancestry] [kept '()])
-    (cond
-      [(null? chain) #f]
-      [(%attribute (car chain) "data-view") (reverse (cons (car chain) kept))]
-      [else (loop (cdr chain) (cons (car chain) kept))])))
+;; The marks a page sends for a point are those of the innermost marked
+;; element under it and of every marked element around it, out to the
+;; page's root.
+(define (%names e)
+  (let ([at (%attribute e "data-tuna-at")] [piece (%attribute e "data-tuna-piece")] [row (%attribute e "data-tuna-row")])
+    (append (if at (list at) '())
+            (if piece (list (string-append "p" piece)) '())
+            (if row (list (string-append "r" row)) '()))))
+
+(define (%marks chain)
+  (list->vector (apply append (map %names chain))))
+
+(define (%marked? e) (pair? (%names e)))
+
+(define (%chain who client element)
+  (or (%ancestry (%sxml who client) element)
+      (assertion-violation who "not an element of the client's last screen" element)))
+
+(define (%view-element who client view)
+  (let ([id (number->string (views:id view))])
+    (or (find (lambda (e) (equal? id (%attribute e "data-view")))
+              (%elements-where (%sxml who client) (lambda (e) (%attribute e "data-view"))))
+        (assertion-violation who "the view is not on the client's last screen" view))))
 
 ;; A view's own elements stop at a view drawn inside it, whose clicks are
 ;; its own.
@@ -238,73 +255,47 @@
           (if (and (not (eq? node view-element)) (keep? node)) (cons node below) below))
         '())))
 
-(define (%number element name) (string->number (%attribute element name)))
+;; A text mark is a letter, where its text starts and, for a run of
+;; escapes, how many characters each token is drawn as.
+(define (%text-mark e)
+  (let ([at (%attribute e "data-tuna-at")])
+    (and at (fx> (string-length at) 1) (char=? (string-ref at 0) #\t)
+         (let* ([body (substring at 1 (string-length at))]
+                [x (let loop ([i 0]) (cond [(fx= i (string-length body)) #f] [(char=? (string-ref body i) #\x) i] [else (loop (fx+ i 1))]))])
+           (cons (string->number (if x (substring body 0 x) body))
+                 (if x (string->number (substring body (fx+ x 1) (string-length body))) 1))))))
 
-;; A mark is the keymap's number and a word for the page; an item
-;; carries the number alone.
-(define (%keymaps chain)
-  (fold-right (lambda (e marks)
-                (let ([mark (%attribute e "data-keymap")])
-                  (if mark (cons (string->number (car (%words mark))) marks) marks)))
-              '() chain))
-
-(define (%named-part chain)
-  (exists (lambda (e) (%attribute e "data-part")) chain))
-
-(define (%view-element who client view)
-  (let ([id (number->string (views:id view))])
-    (or (find (lambda (e) (equal? id (%attribute e "data-view")))
-              (%elements-where (%sxml who client) (lambda (e) (%attribute e "data-view"))))
-        (assertion-violation who "the view is not on the client's last screen" view))))
-
-;; A user clicks what the client was last drawn, so the view's version,
-;; its showing count and the keymap marks come from that screen, and text
-;; on a line not drawn cannot be clicked.
-(define (%text-ancestry who client view position)
+;; A user clicks what the client was last drawn, so a position is pressed
+;; in the stretch of text that holds it on that screen, counted from the
+;; stretch's start; text on a line not drawn cannot be clicked.
+(define (%text-spot who client view position)
   (unless (views:view? view)
     (assertion-violation who "not a view" view))
   (let ([b (views:buffer view)])
     (unless b
       (assertion-violation who "a view showing no buffer" view))
-    (let ([doc (buffers:document b)])
-      (unless (and (fixnum? position) (fx<= 0 position) (fx< position (document:length doc)))
-        (assertion-violation who "not a position in the view's buffer" position))
-      (let* ([view-element (%view-element who client view)]
-             [line (number->string (document:line doc position))]
-             [lines (%own-elements view-element
-                      (lambda (e)
-                        (and (equal? line (%attribute e "data-line"))
-                             (member "line" (%words (or (%attribute e "class") ""))))))])
-        (when (null? lines)
-          (assertion-violation who "the position's line is not drawn" position))
-        (%ancestry view-element (car lines))))))
+    (unless (and (fixnum? position) (fx<= 0 position) (fx< position (document:length (buffers:document b))))
+      (assertion-violation who "not a position in the view's buffer" position))
+    (let* ([leaves (%own-elements (%view-element who client view)
+                     (lambda (e) (and (%text-mark e) (not (exists %marked? (cdr (%elements-where e %marked?)))))))]
+           [spans (map (lambda (e)
+                         (let ([m (%text-mark e)])
+                           (list e (car m) (cdr m) (fxquotient (string-length (element-text e)) (cdr m)))))
+                       leaves)]
+           [found (or (find (lambda (s) (fx<= (cadr s) position (fx- (fx+ (cadr s) (cadddr s)) 1))) spans)
+                      (find (lambda (s) (fx= position (fx+ (cadr s) (cadddr s)))) spans))])
+      (unless found
+        (assertion-violation who "the position's line is not drawn" position))
+      (values (%marks (%chain who client (car found)))
+              (fx* (fx- position (cadr found)) (caddr found))))))
 
-(define (%text-place position) (list (cons "at" position) (cons "count" 0)))
-
-;; An element is pressed off any text of its own, where the page names
-;; the tokens of the innermost element standing for them. Off any tokens
-;; and text, the page places the pointer in the line above it, which only
-;; geometry tells, or sends no place when the view draws no line.
-(define (%element-press who client element)
-  (let ([chain (%ancestry (%sxml who client) element)])
-    (unless chain
-      (assertion-violation who "not an element of the client's last screen" element))
-    (let ([own (%out-to-view chain)])
-      (unless own
-        (assertion-violation who "an element in no view" element))
-      (let ([view-element (car (last-pair own))]
-            [token (find (lambda (e)
-                           (and (%attribute e "data-to") (not (%attribute e "data-view"))
-                                (not (member "segment" (%words (or (%attribute e "class") ""))))))
-                         own)])
-        (cond
-          [token (values view-element (list (cons "token" (%number token "data-at"))) (%keymaps own) (%named-part own))]
-          [(and (not (exists (lambda (e) (or (%attribute e "data-at") (%attribute e "data-line"))) own))
-                (null? (%own-elements view-element
-                         (lambda (e)
-                           (and (%attribute e "data-line") (member "line" (%words (or (%attribute e "class") ""))))))))
-           (values view-element '() (%keymaps own) (%named-part own))]
-          [else (assertion-violation who "an element that stands for no tokens" element)])))))
+;; An element is pressed at its middle, off any text of its own, where the
+;; page names the marks from the innermost marked element around it.
+(define (%element-spot who client element)
+  (let* ([chain (%chain who client element)] [from (memp %marked? chain)])
+    (unless (and from (exists (lambda (e) (%attribute e "data-view")) from))
+      (assertion-violation who "an element in no view" element))
+    (%marks from)))
 
 (define (%modifier-names event)
   (list->vector
@@ -318,7 +309,7 @@
                 '() (keys:event-modifiers event))))
 
 ;; keys reads a mouse key's parts only from an event, so the key is put
-;; in one; the item made of them must name the key back.
+;; in one; the event made of them must name the key back.
 (define (%button-fields who key action)
   (let ([event (and (string? key) (if (eq? action 'drag) (list key #t #t) (list key #t)))])
     (unless (and event (keys:event? event) (memq action (keys:event-modifiers event)))
@@ -331,83 +322,62 @@
     (let* ([type (symbol->string (keys:event-basic-type event))]
            [fields (list (cons "button" (string->number (substring type 6 (string-length type))))
                          (cons "clicks" (keys:event-clicks event))
-                         (cons "modifiers" (%modifier-names event)))])
-      (unless (equal? key (keys:item-key (cons* (cons "type" "mouse") (cons "action" (symbol->string action)) fields)))
+                         (cons "mods" (%modifier-names event)))])
+      (unless (equal? key (keys:item-key (cons* (cons "type" "pointer") (cons "action" (if (eq? action 'down) "down" "up"))
+                                                (cons "drag" (eq? action 'drag)) fields)))
         (assertion-violation who "not a mouse key a page sends" key))
       fields)))
 
-(define (%press-fields button-fields keymaps named)
-  (append button-fields
-          (if (null? keymaps) '() (list (cons "keymaps" (list->vector keymaps))))
-          (if named (list (cons "element-part" named)) '())))
+(define (%spot-fields at count in)
+  (append (list (cons "at" at))
+          (if count (list (cons "count" count)) '())
+          (if in (list (cons "in" in)) '())))
 
-(define (%mouse-item view-element action place fields)
-  (append (list (cons "type" "mouse") (cons "action" action) (cons "view" (%number view-element "data-view"))
-                (cons "version" (%number view-element "data-version"))
-                (cons "showing" (%number view-element "data-showing")))
-          place fields))
-
-;; A page keeps a press until its release: the view, whose element each
-;; later item reads again from the newest screen, as the page reads the
-;; element's version when it sends; the button's fields, the keymaps
-;; and the part named under the press, which the release repeats; and
-;; whether the pointer moved, which makes the release a drag.
+;; A page keeps a press until its release: the button's fields, which the
+;; release repeats, and whether the pointer moved, which makes the release
+;; a drag.
 (define-record-type %held
   (sealed #t)
-  (fields view view-id button-fields keymaps named (mutable moved?)))
+  (fields button-fields (mutable moved?)))
 
 (define (%held-of who client)
   (or (%page-held (%page-of who client))
       (assertion-violation who "no button is held" client)))
 
-(define (%held-view-element who client held)
-  (let ([id (number->string (%held-view-id held))])
-    (or (find (lambda (e) (equal? id (%attribute e "data-view")))
-              (%elements-where (%sxml who client) (lambda (e) (%attribute e "data-view"))))
-        (assertion-violation who "the pressed view is not on the client's last screen" (%held-view-id held)))))
-
-(define (%post-press! who client view view-element place button-fields keymaps named pointer)
+(define (%post-press! who client button-fields spot)
   (let ([page (%page-of who client)])
     (when (%page-held page)
       (assertion-violation who "a button is already held" client))
-    (%page-held-set! page (make-%held view (%number view-element "data-view") button-fields keymaps named #f))
-    (web:post-input! client
-      (%mouse-item view-element "down" place (append (%press-fields button-fields keymaps named) pointer)))))
+    (%page-held-set! page (make-%held button-fields #f))
+    (web:post-input! client (append (list (cons "type" "pointer") (cons "action" "down")) button-fields spot))))
 
-;; A move carries a report number, as the page's does, which the view's
-;; next screen gives back.
-(define (%post-move! who client place pointer)
-  (let* ([page (%page-of who client)] [held (%held-of who client)])
+(define (%post-move! who client spot)
+  (let ([held (%held-of who client)])
     (%held-moved?-set! held #t)
-    (%page-reports-set! page (fx+ (%page-reports page) 1))
-    (web:post-input! client
-      (%mouse-item (%held-view-element who client held) "move" place
-                   (append (list (cons "modifiers" (vector)) (cons "report" (%page-reports page)))
-                           (if (%held-named held) (list (cons "element-part" (%held-named held))) '())
-                           pointer)))))
+    (web:post-input! client (append (list (cons "type" "pointer") (cons "action" "move") (cons "mods" (vector))) spot))))
 
-(define (%post-release! who client place pointer)
-  (let* ([page (%page-of who client)] [held (%held-of who client)] [view-element (%held-view-element who client held)])
+(define (%post-release! who client spot)
+  (let* ([page (%page-of who client)] [held (%held-of who client)])
     (%page-held-set! page #f)
     (web:post-input! client
-      (%mouse-item view-element (if (%held-moved? held) "drag" "click") place
-                   (append (%press-fields (%held-button-fields held) (%held-keymaps held) (%held-named held)) pointer)))))
+      (append (list (cons "type" "pointer") (cons "action" "up"))
+              (if (%held-moved? held) (list (cons "drag" #t)) '())
+              (%held-button-fields held) spot))))
 
-(define (%held-text-ancestry who client position)
-  (let ([view (%held-view (%held-of who client))])
-    (unless view
-      (assertion-violation who "the held press is on no view's text" client))
-    (%text-ancestry who client view position)))
+(define (%text-fields who client view position)
+  (let-values ([(at count) (%text-spot who client view position)])
+    (%spot-fields at count #f)))
+
+(define %middle (vector 0.5 0.5))
 
 (define click!
   (case-lambda
     [(view position) (click! %first view position "<mouse-1>")]
     [(view position key) (click! %first view position key)]
     [(client view position key)
-     (let ([ancestry (%text-ancestry 'test-user:click! client view position)])
-       (%post-press! 'test-user:click! client view (car (last-pair ancestry)) (%text-place position)
-                     (%button-fields 'test-user:click! key 'click) (%keymaps ancestry) (%named-part ancestry) '())
-       (%post-release! 'test-user:click! client (%text-place position) '())
+     (let ([spot (%text-fields 'test-user:click! client view position)])
+       (%post-press! 'test-user:click! client (%button-fields 'test-user:click! key 'click) spot)
+       (%post-release! 'test-user:click! client spot)
        (settle))]))
 
 (define click-element!
@@ -415,10 +385,9 @@
     [(element) (click-element! %first element "<mouse-1>")]
     [(element key) (click-element! %first element key)]
     [(client element key)
-     (let-values ([(view-element place keymaps named) (%element-press 'test-user:click-element! client element)])
-       (%post-press! 'test-user:click-element! client #f view-element place
-                     (%button-fields 'test-user:click-element! key 'click) keymaps named '())
-       (%post-release! 'test-user:click-element! client place '())
+     (let ([spot (%spot-fields (%element-spot 'test-user:click-element! client element) #f %middle)])
+       (%post-press! 'test-user:click-element! client (%button-fields 'test-user:click-element! key 'click) spot)
+       (%post-release! 'test-user:click-element! client spot)
        (settle))]))
 
 (define drag!
@@ -426,12 +395,12 @@
     [(view from to) (drag! %first view from to "<drag-mouse-1>")]
     [(view from to key) (drag! %first view from to key)]
     [(client view from to key)
-     (let ([ancestry (%text-ancestry 'test-user:drag! client view from)]
-           [fields (%button-fields 'test-user:drag! key 'drag)])
-       (%text-ancestry 'test-user:drag! client view to)
-       (%post-press! 'test-user:drag! client view (car (last-pair ancestry)) (%text-place from) fields (%keymaps ancestry) (%named-part ancestry) '())
-       (%post-move! 'test-user:drag! client (%text-place to) '())
-       (%post-release! 'test-user:drag! client (%text-place to) '())
+     (let ([fields (%button-fields 'test-user:drag! key 'drag)]
+           [start (%text-fields 'test-user:drag! client view from)]
+           [end (%text-fields 'test-user:drag! client view to)])
+       (%post-press! 'test-user:drag! client fields start)
+       (%post-move! 'test-user:drag! client end)
+       (%post-release! 'test-user:drag! client end)
        (settle))]))
 
 (define press-button!
@@ -439,48 +408,61 @@
     [(view position) (press-button! %first view position "<down-mouse-1>")]
     [(view position key) (press-button! %first view position key)]
     [(client view position key)
-     (let ([ancestry (%text-ancestry 'test-user:press-button! client view position)])
-       (%post-press! 'test-user:press-button! client view (car (last-pair ancestry)) (%text-place position)
-                     (%button-fields 'test-user:press-button! key 'down) (%keymaps ancestry) (%named-part ancestry) '())
-       (settle))]))
+     (%post-press! 'test-user:press-button! client (%button-fields 'test-user:press-button! key 'down)
+                   (%text-fields 'test-user:press-button! client view position))
+     (settle)]))
 
+(define (%pressed-view who client)
+  (%held-of who client)
+  (or (views:current)
+      (assertion-violation who "the held press is on no view's text" client)))
+
+;; The pointer moves over the text of the view the press selected.
 (define move-pointer!
   (case-lambda
     [(position) (move-pointer! %first position)]
     [(client position)
-     (%held-text-ancestry 'test-user:move-pointer! client position)
-     (%post-move! 'test-user:move-pointer! client (%text-place position) '())
+     (%post-move! 'test-user:move-pointer! client
+                  (%text-fields 'test-user:move-pointer! client (%pressed-view 'test-user:move-pointer! client) position))
      (settle)]))
 
-;; A page sends no place for a release outside the pressed view.
+;; A page sends no marks for a release off every marked element.
 (define release-button!
   (case-lambda
     [(position) (release-button! %first position)]
     [(client position)
-     (when position (%held-text-ancestry 'test-user:release-button! client position))
-     (%post-release! 'test-user:release-button! client (if position (%text-place position) '()) '())
+     (%post-release! 'test-user:release-button! client
+                     (if position
+                         (%text-fields 'test-user:release-button! client (%pressed-view 'test-user:release-button! client) position)
+                         '()))
      (settle)]))
 
 (define (%check-cell who column row)
   (unless (and (fixnum? column) (fx>= column 0) (fixnum? row) (fx>= row 0))
     (assertion-violation who "not a cell's column and row" column row)))
 
-;; A page counts the pointer's cell in the element's own cell size; a
-;; code page has none, so its cells are 10 px wide and 20 px high, and the
-;; pointer is at a cell's middle.
-(define (%cell-fields column row)
-  (list (cons "x" (fx+ (fx* column 10) 5)) (cons "y" (fx+ (fx* row 20) 10)) (cons "column" column) (cons "row" row)))
+;; A grid names its cells in its mark, and a point at a cell's middle is
+;; that share of the grid.
+(define (%cell-spot who client element column row)
+  (%check-cell who column row)
+  (let* ([at (%element-spot who client element)]
+         [size (exists (lambda (word) (and (fx> (string-length word) 6) (string=? "cells-" (substring word 0 6))
+                                           (substring word 6 (string-length word))))
+                       (%words (vector-ref at 0)))])
+    (unless size
+      (assertion-violation who "an element that is no grid" element))
+    (let* ([x (let loop ([i 0]) (if (char=? (string-ref size i) #\x) i (loop (fx+ i 1))))]
+           [columns (string->number (substring size 0 x))] [rows (string->number (substring size (fx+ x 1) (string-length size)))])
+      (%spot-fields at #f (vector (inexact (/ (+ column 1/2) columns)) (inexact (/ (+ row 1/2) rows)))))))
 
 (define click-cell!
   (case-lambda
     [(element column row) (click-cell! %first element column row "<mouse-1>")]
     [(element column row key) (click-cell! %first element column row key)]
     [(client element column row key)
-     (%check-cell 'test-user:click-cell! column row)
-     (let-values ([(view-element place keymaps named) (%element-press 'test-user:click-cell! client element)])
-       (%post-press! 'test-user:click-cell! client #f view-element place
-                     (%button-fields 'test-user:click-cell! key 'click) keymaps named (%cell-fields column row))
-       (%post-release! 'test-user:click-cell! client place (%cell-fields column row))
+     (let ([spot (%cell-spot 'test-user:click-cell! client element column row)])
+       (%post-press! 'test-user:click-cell! client (%button-fields 'test-user:click-cell! key 'click) spot)
+       (%post-release! 'test-user:click-cell! client spot)
        (settle))]))
 
 (define drag-cells!
@@ -490,13 +472,12 @@
     [(element from-column from-row to-column to-row key)
      (drag-cells! %first element from-column from-row to-column to-row key)]
     [(client element from-column from-row to-column to-row key)
-     (%check-cell 'test-user:drag-cells! from-column from-row)
-     (%check-cell 'test-user:drag-cells! to-column to-row)
-     (let-values ([(view-element place keymaps named) (%element-press 'test-user:drag-cells! client element)])
-       (%post-press! 'test-user:drag-cells! client #f view-element place
-                     (%button-fields 'test-user:drag-cells! key 'drag) keymaps named (%cell-fields from-column from-row))
-       (%post-move! 'test-user:drag-cells! client place (%cell-fields to-column to-row))
-       (%post-release! 'test-user:drag-cells! client place (%cell-fields to-column to-row))
+     (let ([fields (%button-fields 'test-user:drag-cells! key 'drag)]
+           [start (%cell-spot 'test-user:drag-cells! client element from-column from-row)]
+           [end (%cell-spot 'test-user:drag-cells! client element to-column to-row)])
+       (%post-press! 'test-user:drag-cells! client fields start)
+       (%post-move! 'test-user:drag-cells! client end)
+       (%post-release! 'test-user:drag-cells! client end)
        (settle))]))
 
 (define (%wheel-fields who key)
@@ -504,28 +485,33 @@
     (unless (and event (keys:event? event)
                  (memq (keys:event-basic-type event) '(wheel-up wheel-down wheel-left wheel-right)))
       (assertion-violation who "not a wheel key" key))
-    (let* ([type (symbol->string (keys:event-basic-type event))]
-           [fields (list (cons "direction" (substring type 6 (string-length type)))
-                         (cons "modifiers" (%modifier-names event)))])
-      (unless (equal? key (keys:item-key (cons* (cons "type" "mouse") (cons "action" "wheel") fields)))
+    (let* ([fields (list (cons "turn" (case (keys:event-basic-type event)
+                                        [(wheel-up) (vector 0 -1)]
+                                        [(wheel-down) (vector 0 1)]
+                                        [(wheel-left) (vector -1 0)]
+                                        [else (vector 1 0)]))
+                         (cons "mods" (%modifier-names event)))])
+      (unless (equal? key (keys:item-key (cons* (cons "type" "pointer") (cons "action" "wheel") fields)))
         (assertion-violation who "not a wheel key a page sends" key))
       fields)))
 
-;; A page sends a wheel key only from inside an element that takes the
-;; wheel, and names the node that element stands for, as a grid's events
-;; do.
+(define (%takes-wheel? e)
+  (exists (lambda (a) (let ([name (symbol->string (car a))]) (and (fx>= (string-length name) 13) (string=? "data-on:wheel" (substring name 0 13)))))
+          (%attributes e)))
+
+;; A page sends a wheel's turn only from an element that takes the wheel,
+;; with that element's marks.
 (define wheel!
   (case-lambda
     [(element column row key) (wheel! %first element column row key)]
     [(client element column row key)
-     (%check-cell 'test-user:wheel! column row)
-     (let ([fields (%wheel-fields 'test-user:wheel! key)])
-       (let ([chain (and (%element? element) (%ancestry (%sxml 'test-user:wheel! client) element))])
-         (unless (and chain (exists (lambda (e) (%attribute e "data-wheel")) (or (%out-to-view chain) '())))
-           (assertion-violation 'test-user:wheel! "an element in none that takes the wheel" element)))
-       (let-values ([(view-element place keymaps named) (%element-press 'test-user:wheel! client element)])
+     (let ([fields (%wheel-fields 'test-user:wheel! key)] [chain (and (%element? element) (%chain 'test-user:wheel! client element))])
+       (let ([part (and chain (find %takes-wheel? chain))])
+         (unless part
+           (assertion-violation 'test-user:wheel! "an element in none that takes the wheel" element))
          (web:post-input! client
-           (%mouse-item view-element "wheel" place (append fields (%press-fields '() keymaps #f) (%cell-fields column row))))
+           (append (list (cons "type" "pointer") (cons "action" "wheel")) fields
+                   (%cell-spot 'test-user:wheel! client part column row)))
          (settle)))]))
 
 (define take-page-calls!

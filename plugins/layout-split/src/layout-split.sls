@@ -272,7 +272,7 @@
 (define (%draw-divider node next mark)
   (haml (:div.split-divider ([role "separator"] [aria-orientation (if (column? node) "horizontal" "vertical")]
                              [data-at (document:node-start next)] [data-to (document:node-end next)]
-                             [data-keymap mark]))))
+                             [data-tuna-at (string-append mark " " (views:position-mark (document:node-start next)))]))))
 
 (define (%shows-a-view? part)
   (let ([s (document:node-start part)] [e (document:node-end part)])

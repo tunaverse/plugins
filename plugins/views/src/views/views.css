@@ -325,44 +325,44 @@
      around it from lighting, since a click there runs nothing. Every
      selector is inside :where(), so a plugin's class beats it; a browser
      gives a button the arrow, so a button takes the cursor around it. */
-  :where(:is([data-keymap~="clickable"],
+  :where(:is([data-tuna-at~="clickable"],
              [data-key],
              [data-click="clickable"]:not(.node, [data-grid] *),
-             .node[data-click="clickable"]:not([data-grid] *) > *,
-             [data-keymap~="inert"],
+             .node[data-click="clickable"]:not([data-tuna-at~="grid"] *) > *,
+             [data-tuna-at~="inert"],
              [data-click="inert"]:not(.node, [data-grid] *),
-             .node[data-click="inert"]:not([data-grid] *) > *) button) {
+             .node[data-click="inert"]:not([data-tuna-at~="grid"] *) > *) button) {
     cursor: inherit;
   }
 
-  :where([data-keymap~="clickable"],
+  :where([data-tuna-at~="clickable"],
          [data-key],
          [data-click="clickable"]:not(.node, [data-grid] *),
-         .node[data-click="clickable"]:not([data-grid] *) > *) {
+         .node[data-click="clickable"]:not([data-tuna-at~="grid"] *) > *) {
     cursor: pointer;
   }
 
-  :where([data-keymap~="inert"],
+  :where([data-tuna-at~="inert"],
          [data-click="inert"]:not(.node, [data-grid] *),
-         .node[data-click="inert"]:not([data-grid] *) > *) {
+         .node[data-click="inert"]:not([data-tuna-at~="grid"] *) > *) {
     cursor: default;
   }
 
-  :where(:is([data-keymap~="clickable"],
+  :where(:is([data-tuna-at~="clickable"],
              [data-key],
              [data-click="clickable"]:not(.node, [data-grid] *),
-             .node[data-click="clickable"]:not([data-grid] *) > *):hover:not(:has(:is([data-keymap~="inert"],
+             .node[data-click="clickable"]:not([data-tuna-at~="grid"] *) > *):hover:not(:has(:is([data-tuna-at~="inert"],
                                  [data-click="inert"]:not(.node, [data-grid] *),
-                                 .node[data-click="inert"]:not([data-grid] *) > *):hover))) {
+                                 .node[data-click="inert"]:not([data-tuna-at~="grid"] *) > *):hover))) {
     background-image: linear-gradient(var(--tuna-hover), var(--tuna-hover));
   }
 
-  :where(:is([data-keymap~="clickable"],
+  :where(:is([data-tuna-at~="clickable"],
              [data-key],
              [data-click="clickable"]:not(.node, [data-grid] *),
-             .node[data-click="clickable"]:not([data-grid] *) > *):active:not(:has(:is([data-keymap~="inert"],
+             .node[data-click="clickable"]:not([data-tuna-at~="grid"] *) > *):active:not(:has(:is([data-tuna-at~="inert"],
                                   [data-click="inert"]:not(.node, [data-grid] *),
-                                  .node[data-click="inert"]:not([data-grid] *) > *):active))) {
+                                  .node[data-click="inert"]:not([data-tuna-at~="grid"] *) > *):active))) {
     background-image: linear-gradient(var(--tuna-pressed), var(--tuna-pressed));
   }
 }
@@ -408,12 +408,12 @@
     }
 
     /* Forced colours drop the overlay. */
-    :where(:is([data-keymap~="clickable"],
+    :where(:is([data-tuna-at~="clickable"],
                [data-key],
                [data-click="clickable"]:not(.node, [data-grid] *),
-               .node[data-click="clickable"]:not([data-grid] *) > *):hover:not(:has(:is([data-keymap~="inert"],
+               .node[data-click="clickable"]:not([data-tuna-at~="grid"] *) > *):hover:not(:has(:is([data-tuna-at~="inert"],
                                    [data-click="inert"]:not(.node, [data-grid] *),
-                                   .node[data-click="inert"]:not([data-grid] *) > *):hover))) {
+                                   .node[data-click="inert"]:not([data-tuna-at~="grid"] *) > *):hover))) {
       outline: var(--tuna-focus-width, 2px) solid Highlight;
       outline-offset: calc(-1 * var(--tuna-focus-width, 2px));
     }

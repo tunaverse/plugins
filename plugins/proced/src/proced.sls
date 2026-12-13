@@ -1355,7 +1355,7 @@
             (if descending? "descending" "ascending"))))
 
 (define (%header-html l)
-  (let ([columns (%list-columns l)] [sorted (and (pair? (sort)) (car (sort)))] [mark (views:keymap-mark header-keymap)])
+  (let ([columns (%list-columns l)] [sorted (and (pair? (sort)) (car (sort)))])
     (haml
       (:span.proced-header
         "  "
@@ -1367,7 +1367,7 @@
                  (list
                    (haml (:button ([type "button"] [tabindex "-1"]
                                    [class (if (eq? a sorted) "proced-header-name proced-sorted" "proced-header-name")]
-                                   [data-part (symbol->string (%attribute-name a))] [data-keymap mark]
+                                   [data-tuna-at (views:keymap-mark header-keymap (symbol->string (%attribute-name a)))]
                                    [title (and (%attribute-order a) (%header-title a))])
                            name))
                    (if (eq? c (car (last-pair columns))) "" " "))))

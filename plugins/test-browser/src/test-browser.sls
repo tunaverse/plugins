@@ -216,7 +216,7 @@
   (%check-element 'test-browser:click! page element)
   (%send! 'test-browser:click! page
           (lambda () (element-click! element))
-          (lambda (item) (or ((%mouse-action? "click") item) (equal? "key" (%field item "type"))))
+          (lambda (item) (or ((%pointer-action? "up") item) (equal? "key" (%field item "type"))))
           "the click"))
 
 (define (%check-element who page element)
@@ -224,8 +224,8 @@
   (unless (and (element? element) (eq? page (element-page element)))
     (assertion-violation who "not an element of the page" element)))
 
-(define (%mouse-action? action)
-  (lambda (item) (and (equal? "mouse" (%field item "type")) (equal? action (%field item "action")))))
+(define (%pointer-action? action)
+  (lambda (item) (and (equal? "pointer" (%field item "type")) (equal? action (%field item "action")))))
 
 (define %held (make-weak-eq-hashtable))
 
@@ -247,7 +247,7 @@
   (hashtable-set! %held page at)
   (%send! who page
           (lambda () (%mouse! page "mouseMoved" at 0 0) (%mouse! page "mousePressed" at 1 clicks))
-          (%mouse-action? "down")
+          (%pointer-action? "down")
           "the press"))
 
 (define (%release! who page clicks)
@@ -257,7 +257,7 @@
 (define (%end-press! who page act!)
   (hashtable-delete! %held page)
   (%send! who page act!
-          (lambda (item) (or ((%mouse-action? "click") item) ((%mouse-action? "drag") item)))
+          (%pointer-action? "up")
           "the release"))
 
 (define (press-button! page element)

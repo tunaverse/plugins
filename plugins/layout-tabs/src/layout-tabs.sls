@@ -98,7 +98,7 @@
 (define (%draw-tab c selected? labels)
   (let ([title (layout:part-title c)] [icon-name (%icon-of c)])
     (haml (:div.tab ([data-at (document:node-start c)] [data-to (document:node-end c)]
-                     [data-keymap (views:keymap-mark keymap)])
+                     [data-tuna-at (string-append (views:keymap-mark keymap) " " (views:position-mark (document:node-start c)))])
             (:button.layout-tabs-label ([type "button"] [role "tab"] [tabindex "-1"] [aria-selected (if selected? "true" "false")]
                                         [aria-label title] [title title])
               (if (eq? labels 'title)
@@ -111,7 +111,7 @@
             (if (eq? labels 'icon)
                 (list)
                 (list (haml (:button.layout-tabs-close ([type "button"] [tabindex "-1"] [aria-hidden "true"]
-                                                        [data-keymap (views:keymap-mark close-keymap)])
+                                                        [data-tuna-at (views:keymap-mark close-keymap)])
                               "×"))))))))
 
 ;; Source order follows the screen's, so a strip below or right of the
@@ -124,7 +124,7 @@
           (if (eq? strip 'none)
               (list)
               (list (haml (:div.tabs-strip ([role "tablist"] [aria-orientation (and (memq strip '(left right)) "vertical")]
-                                            [data-keymap (views:keymap-mark strip-keymap)])
+                                            [data-tuna-at (views:keymap-mark strip-keymap)])
                             (map (lambda (c) (%draw-tab c (and shown (same-part? c shown)) labels)) children)))))]
          [panel
           (if (not shown)

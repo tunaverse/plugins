@@ -276,7 +276,7 @@
   (define (draw)
     (with-drawing node view
       (lambda ()
-        (haml (:ul.ui-list ([data-keymap (and (chooses? node) (views:keymap-mark list-click-keys))])
+        (haml (:ul.ui-list ([data-tuna-at (and (chooses? node) (views:keymap-mark list-click-keys))])
                 (views:draw-children view node %with-heading))))))
   (let* ([state (list-state (views:buffer view) node)] [failed? (and state (rows-failed? state))] [html (draw)])
     (if (and state (not failed?) (rows-failed? state)) (draw) html)))
@@ -286,7 +286,7 @@
          [i (and d (fx- (document:node-start node) (drawing-start d) 1))])
     (if (and state (not (rows-failed? state)) (fx< i (rows-count state)))
         (guard (c [(failure? c) (rows-failed?-set! state #t) (report c) '()])
-          (haml (:li.ui-list-row ([aria-current (and (eqv? i (drawing-selected d)) "true")] [data-keymap (drawing-row-mark d)])
+          (haml (:li.ui-list-row ([aria-current (and (eqv? i (drawing-selected d)) "true")] [data-tuna-at (drawing-row-mark d)])
                   ((rows-draw state) i))))
         '())))
 
@@ -815,7 +815,7 @@
          [hidden? (and section (folded-at? view section))]
          [chevron (if (and section (empty-body? section))
                       '()
-                      (haml (:span.ui-section-chevron ([data-keymap (views:keymap-mark %section-chevron-keys)] [aria-hidden "true"])
+                      (haml (:span.ui-section-chevron ([data-tuna-at (views:keymap-mark %section-chevron-keys)] [aria-hidden "true"])
                               (if hidden? "▸" "▾"))))]
          [ellipsis (if hidden? (haml (:span.ui-section-ellipsis "…")) '())]
          [adornments (if section
@@ -1450,7 +1450,7 @@
   (let ([keymap (tables:ref %segment-keymaps segment #f)] [content (or content '())])
     (if keymap
         (haml (:button ([class class] [type "button"] [tabindex "-1"] [data-segment (symbol->string segment)]
-                        [data-keymap (views:keymap-mark keymap)])
+                        [data-tuna-at (views:keymap-mark keymap)])
                 content))
         (haml (:span ([class class] [data-segment (symbol->string segment)]) content)))))
 

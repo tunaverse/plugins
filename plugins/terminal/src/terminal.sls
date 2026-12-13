@@ -239,9 +239,11 @@
 (define (%draw-screen node view)
   (let* ([t (%of (views:buffer view))] [mouse? (and t (%takes-mouse? t))])
     (haml (:div.terminal-screen ([data-cursor (if t (symbol->string (%terminal-cursor-style t)) "block")]
-                                 [data-keymap (and mouse? (views:keymap-mark mouse-keymap))]
-                                 [data-wheel (and (or mouse? (and t (%alternate-scroll? t))) "shift")]
-                                 [data-grid (and mouse? "shift")]
+                                 [data-tuna-at (and mouse? (let ([emu (%terminal-emulator t)])
+                                                             (views:grid-mark mouse-keymap 'shift (ghostty:terminal-columns emu)
+                                                                              (ghostty:terminal-rows emu))))]
+                                 [data-on:wheel (and (or mouse? (and t (%alternate-scroll? t)))
+                                                     "evt.shiftKey || (evt.preventDefault(), @tunaPointer(evt))")]
                                  [data-body-cells])
             (views:draw-children view node)))))
 
