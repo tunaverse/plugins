@@ -290,11 +290,14 @@
               (fx* (fx- position (cadr found)) (caddr found))))))
 
 ;; An element is pressed at its middle, off any text of its own, where the
-;; page names the marks from the innermost marked element around it.
+;; page names the marks from the innermost marked element around it; one
+;; that stands for nothing inside its view is no element to click.
 (define (%element-spot who client element)
   (let* ([chain (%chain who client element)] [from (memp %marked? chain)])
     (unless (and from (exists (lambda (e) (%attribute e "data-view")) from))
       (assertion-violation who "an element in no view" element))
+    (when (%attribute (car from) "data-view")
+      (assertion-violation who "an element that stands for nothing in its view" element))
     (%marks from)))
 
 (define (%modifier-names event)
@@ -334,21 +337,21 @@
           (if in (list (cons "in" in)) '())))
 
 ;; A page keeps a press until its release: the button's fields, which the
-;; release repeats, and whether the pointer moved, which makes the release
-;; a drag.
+;; release repeats, the view pressed, and whether the pointer moved, which
+;; makes the release a drag.
 (define-record-type %held
   (sealed #t)
-  (fields button-fields (mutable moved?)))
+  (fields button-fields view (mutable moved?)))
 
 (define (%held-of who client)
   (or (%page-held (%page-of who client))
       (assertion-violation who "no button is held" client)))
 
-(define (%post-press! who client button-fields spot)
+(define (%post-press! who client button-fields view spot)
   (let ([page (%page-of who client)])
     (when (%page-held page)
       (assertion-violation who "a button is already held" client))
-    (%page-held-set! page (make-%held button-fields #f))
+    (%page-held-set! page (make-%held button-fields view #f))
     (web:post-input! client (append (list (cons "type" "pointer") (cons "action" "down")) button-fields spot))))
 
 (define (%post-move! who client spot)
@@ -364,6 +367,17 @@
               (if (%held-moved? held) (list (cons "drag" #t)) '())
               (%held-button-fields held) spot))))
 
+;; A whole gesture, press to release, is posted at once, so one cut
+;; short between its events leaves no button held.
+(define (%post-gesture! who client button-fields start end moved?)
+  (when (%page-held (%page-of who client))
+    (assertion-violation who "a button is already held" client))
+  (web:post-input! client (append (list (cons "type" "pointer") (cons "action" "down")) button-fields start))
+  (when moved?
+    (web:post-input! client (append (list (cons "type" "pointer") (cons "action" "move") (cons "mods" (vector))) end)))
+  (web:post-input! client
+    (append (list (cons "type" "pointer") (cons "action" "up")) (if moved? (list (cons "drag" #t)) '()) button-fields end)))
+
 (define (%text-fields who client view position)
   (let-values ([(at count) (%text-spot who client view position)])
     (%spot-fields at count #f)))
@@ -376,8 +390,7 @@
     [(view position key) (click! %first view position key)]
     [(client view position key)
      (let ([spot (%text-fields 'test-user:click! client view position)])
-       (%post-press! 'test-user:click! client (%button-fields 'test-user:click! key 'click) spot)
-       (%post-release! 'test-user:click! client spot)
+       (%post-gesture! 'test-user:click! client (%button-fields 'test-user:click! key 'click) spot spot #f)
        (settle))]))
 
 (define click-element!
@@ -386,8 +399,7 @@
     [(element key) (click-element! %first element key)]
     [(client element key)
      (let ([spot (%spot-fields (%element-spot 'test-user:click-element! client element) #f %middle)])
-       (%post-press! 'test-user:click-element! client (%button-fields 'test-user:click-element! key 'click) spot)
-       (%post-release! 'test-user:click-element! client spot)
+       (%post-gesture! 'test-user:click-element! client (%button-fields 'test-user:click-element! key 'click) spot spot #f)
        (settle))]))
 
 (define drag!
@@ -398,9 +410,7 @@
      (let ([fields (%button-fields 'test-user:drag! key 'drag)]
            [start (%text-fields 'test-user:drag! client view from)]
            [end (%text-fields 'test-user:drag! client view to)])
-       (%post-press! 'test-user:drag! client fields start)
-       (%post-move! 'test-user:drag! client end)
-       (%post-release! 'test-user:drag! client end)
+       (%post-gesture! 'test-user:drag! client fields start end #t)
        (settle))]))
 
 (define press-button!
@@ -408,16 +418,14 @@
     [(view position) (press-button! %first view position "<down-mouse-1>")]
     [(view position key) (press-button! %first view position key)]
     [(client view position key)
-     (%post-press! 'test-user:press-button! client (%button-fields 'test-user:press-button! key 'down)
+     (%post-press! 'test-user:press-button! client (%button-fields 'test-user:press-button! key 'down) view
                    (%text-fields 'test-user:press-button! client view position))
      (settle)]))
 
 (define (%pressed-view who client)
-  (%held-of who client)
-  (or (views:current)
-      (assertion-violation who "the held press is on no view's text" client)))
+  (%held-view (%held-of who client)))
 
-;; The pointer moves over the text of the view the press selected.
+;; The pointer moves over the text of the view pressed.
 (define move-pointer!
   (case-lambda
     [(position) (move-pointer! %first position)]
@@ -461,8 +469,7 @@
     [(element column row key) (click-cell! %first element column row key)]
     [(client element column row key)
      (let ([spot (%cell-spot 'test-user:click-cell! client element column row)])
-       (%post-press! 'test-user:click-cell! client (%button-fields 'test-user:click-cell! key 'click) spot)
-       (%post-release! 'test-user:click-cell! client spot)
+       (%post-gesture! 'test-user:click-cell! client (%button-fields 'test-user:click-cell! key 'click) spot spot #f)
        (settle))]))
 
 (define drag-cells!
@@ -475,9 +482,7 @@
      (let ([fields (%button-fields 'test-user:drag-cells! key 'drag)]
            [start (%cell-spot 'test-user:drag-cells! client element from-column from-row)]
            [end (%cell-spot 'test-user:drag-cells! client element to-column to-row)])
-       (%post-press! 'test-user:drag-cells! client fields start)
-       (%post-move! 'test-user:drag-cells! client end)
-       (%post-release! 'test-user:drag-cells! client end)
+       (%post-gesture! 'test-user:drag-cells! client fields start end #t)
        (settle))]))
 
 (define (%wheel-fields who key)

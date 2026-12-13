@@ -92,9 +92,8 @@
   (test-user:settle)
   (let* ([v (layout:selected-view)] [c (test-user:open-client)])
     (web:send-screen! c
-      (haml (:div ([data-view (number->string (views:id v))] [data-version (number->string (buffers:version (views:buffer v)))]
-                   [data-showing (number->string (views:shown-count v))])
-              (:div ([data-at "3"] [data-to "5"] [data-keymap (views:keymap-mark marked-keymap)])
+      (haml (:div ([data-view (number->string (views:id v))] [data-tuna-at (views:view-mark v)])
+              (:div ([data-tuna-at "n3 " (views:keymap-mark marked-keymap)])
                 (:span.target "two"))))
       "Title")
     (take-seen!)
@@ -113,16 +112,15 @@
 
 (keys:bind! part-keymap "<mouse-2>" note-part)
 
-(test "click-element! names the part the innermost element around it names with data-part, at the press and the release, as the page does"
+(test "click-element! names the part the innermost mark around it names, at the press and the release, as the page does"
   (test-user:show! "|one two")
   (test-user:settle)
   (let* ([v (layout:selected-view)] [c (test-user:open-client)])
     (define (click! class)
       (web:send-screen! c
-        (haml (:div ([data-view (number->string (views:id v))] [data-version (number->string (buffers:version (views:buffer v)))]
-                     [data-showing (number->string (views:shown-count v))])
-                (:div ([data-at "3"] [data-to "5"] [data-keymap (views:keymap-mark part-keymap)] [data-part "outer"])
-                  (:span.inner ([data-part "pid"]) "two")
+        (haml (:div ([data-view (number->string (views:id v))] [data-tuna-at (views:view-mark v)])
+                (:div ([data-tuna-at "n3 " (views:keymap-mark part-keymap "outer")])
+                  (:span.inner ([data-tuna-at (views:keymap-mark part-keymap "pid")]) "two")
                   (:span.plain "one"))))
         "Title")
       (test-user:click-element! c (car (test-user:elements (test-user:screen c) class)) "<mouse-2>"))
@@ -137,11 +135,10 @@
   (test-user:settle)
   (let* ([v (layout:selected-view)] [c (test-user:open-client)])
     (web:send-screen! c
-      (haml (:div ([data-view (number->string (views:id v))] [data-version (number->string (buffers:version (views:buffer v)))]
-                   [data-showing (number->string (views:shown-count v))])
-              (:ul ([data-keymap (views:keymap-mark marked-keymap)])
+      (haml (:div ([data-view (number->string (views:id v))] [data-tuna-at (views:view-mark v)])
+              (:ul ([data-tuna-at (views:keymap-mark marked-keymap)])
                 (:li.heading "Heading")
-                (:div ([data-at "1"] [data-to "3"]) (:li "one")))))
+                (:div ([data-tuna-at "n1"]) (:li "one")))))
       "Title")
     (take-seen!)
     (test-user:click-element! c (car (test-user:elements (test-user:screen c) "heading")) "<mouse-2>")
@@ -166,11 +163,11 @@
 (define (grid-screen c)
   (let ([v (layout:selected-view)])
     (web:send-screen! c
-      (haml (:div ([data-view (number->string (views:id v))] [data-version (number->string (buffers:version (views:buffer v)))]
-                   [data-showing (number->string (views:shown-count v))])
-              (:div ([data-at "3"] [data-to "5"] [data-keymap (views:keymap-mark cell-keymap)] [data-grid "shift"] [data-wheel "shift"])
+      (haml (:div ([data-view (number->string (views:id v))] [data-tuna-at (views:view-mark v)])
+              (:div ([data-tuna-at "n3 " (views:grid-mark cell-keymap 'shift 80 24)]
+                     [data-on:wheel "evt.shiftKey || (evt.preventDefault(), @tunaPointer(evt))"])
                 (:span.grid "two"))
-              (:div ([data-at "1"] [data-to "3"])
+              (:div ([data-tuna-at "n1"])
                 (:span.plain "one"))))
       "Title")
     (test-user:screen c)))
@@ -194,9 +191,9 @@
   (let ([c (test-user:open-client)])
     (take-seen!)
     (test-user:drag-cells! c (grid c) 30 4 31 4 "<drag-mouse-3>")
-        ;; A move carries no keymaps, as a page's does not, so it runs the
-    ;; global binding.
-    (check-equal? '(("<down-mouse-3>" 3 (30 4)) ("<mouse-movement>" 3 3) ("<drag-mouse-3>" 3 (31 4))) (take-seen!))
+    ;; A move names the marks under the pointer, as a press does, so the
+    ;; grid's keymap takes it.
+    (check-equal? '(("<down-mouse-3>" 3 (30 4)) ("<mouse-movement>" 3 (31 4)) ("<drag-mouse-3>" 3 (31 4))) (take-seen!))
     (web:close-client! c)))
 
 (test "wheel! turns the wheel over a cell of an element that takes it"

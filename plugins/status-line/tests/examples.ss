@@ -23,7 +23,7 @@
                       (test-user:elements (status-line-test:footer (view)) "status-line-segment"))])
     (check-equal? '(button "button" "-1" #t)
       (list (car button) (test-user:element-attribute button "type") (test-user:element-attribute button "tabindex")
-            (equal? (views:keymap-mark status-line-test/cursors:cursor-count-keys) (test-user:element-attribute button "data-keymap"))))
+            (equal? (views:keymap-mark status-line-test/cursors:cursor-count-keys) (test-user:element-attribute button "data-tuna-at"))))
     (check-equal? "Click to keep only the primary cursor"
       (test-user:element-attribute (car (test-user:elements-with button "title")) "title"))))
 
