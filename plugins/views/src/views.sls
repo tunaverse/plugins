@@ -3929,8 +3929,9 @@
 
   ;; Only the page knows where lines wrap, so it finds the row: the
   ;; command draws a probe for its own page and waits for the spot the
-  ;; page names. ROW counts lines from 0 inside the top scroll margin, or
-  ;; from -1 inside the bottom one, as move-to-window-line counts them; #f
+  ;; page names. ROW counts lines from 0 at the top, or from -1 at the
+  ;; bottom, as move-to-window-line counts them, and one inside the scroll
+  ;; margin is taken to its edge, where the page's scroll padding ends; #f
   ;; is the middle line.
   (define probe-calls 0)
 
@@ -3940,7 +3941,8 @@
       (web:call-page! c "tunaProbe"
         (list (cons "call" n) (cons "from" from) (cons "in" from)
               (cons "at" (cond [(not row) "center"] [(fx< row 0) "end"] [else "start"]))
-              (cons "off" (cond [(not row) 0] [(fx< row 0) (fx- -1 row)] [else row]))))
+              (cons "off" (let ([margin (with-view-bound v b scroll-margin)])
+                            (cond [(not row) 0] [(fx< row 0) (fxmax 0 (fx- (fx- -1 row) margin))] [else (fxmax 0 (fx- row margin))])))))
       (let* ([answer (web:await c "probe" "call" n)] [at (and answer (field-or-false answer "at"))]
              [count (and answer (field-or-false answer "count"))]
              [sm (and (vector? at) (or (not count) (and (fixnum? count) (fx>= count 0))) (read-marks at count))])
@@ -3949,7 +3951,7 @@
                (and (fixnum? p) p))))))
 
   ;; Without a row, the middle line, then, repeated, the top and bottom
-  ;; lines inside the scroll margin, as Emacs's recenter-positions cycles.
+  ;; lines at the scroll margin, as Emacs's recenter-positions cycles.
   (define (move-to-row! v b c row again?)
     (let ([row (or row
                    (let ([where (next-position again?)])

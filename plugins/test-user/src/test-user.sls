@@ -27,7 +27,15 @@
                         ;; What the page posts in answer resumes a command,
                         ;; which continues in a later batch.
                         (when (screened client) (set! %answered? #t)))
-                      (lambda (client name value) (%page-calls-set! page (cons (cons name value) (%page-calls page))))
+                      ;; A call is something the page was given, as a
+                      ;; screen is, and may want an answer; a page answers
+                      ;; after the command that made the call has gone on
+                      ;; to wait for it.
+                      (lambda (client name value)
+                        (%page-calls-set! page (cons (cons name value) (%page-calls page)))
+                        (spawn-task
+                          (lambda (restore)
+                            (when (and (%page-screen page) (screened client)) (set! %answered? #t)))))
                       (lambda (client name value)
                         (set! %answered? #t)
                         ((%page-answer page) name value)))])

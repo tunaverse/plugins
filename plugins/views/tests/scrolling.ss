@@ -140,13 +140,18 @@
     (test-user:press! (client desktop) "M-- C-v")
     (check-equal? '(("cells" #(0 3)) ("cells" #(0 -3)) ("by" #(0 -1) 2)) (reverse steps))))
 
-(test "M-r moves point to the middle row the page names, then the top and bottom rows past the scroll margin; with a prefix, that row"
-  (let ([rows-asked '()])
+(test "M-r moves point to the middle line the page names, then the top and bottom lines at the scroll margin; with a prefix, that line"
+  (let ([asked '()])
     (views-test/page:set-answer! desktop
       (lambda (name value)
-        (let ([r (cdr (assoc "row" value))])
-          (set! rows-asked (cons r rows-asked))
-          `(("version" . 0) ("at" . (("line" . ,(+ 270 (cond [(eq? r 'null) 10] [(< r 0) (+ 20 r)] [else r])))))))))
+        (if (equal? name "probe")
+            (let ([at (cdr (assoc "at" value))] [off (cdr (assoc "off" value))])
+              (set! asked (cons (list at off) asked))
+              `(("type" . "probe") ("call" . ,(cdr (assoc "call" value)))
+                ("at" . ,(vector (format "t~a" (line-start v (+ 270 (cond [(equal? at "center") 10] [(equal? at "start") (+ 2 off)] [else (- 17 off)]))))
+                                 (views:view-mark v)))
+                ("count" . 0)))
+            'null)))
     (test-user:press! (client desktop) "M-r")
     (check-equal? 280 (line-of v (views:point v)))
     (test-user:press! (client desktop) "M-r")
@@ -155,8 +160,8 @@
     (check-equal? 287 (line-of v (views:point v)))
     (test-user:press! (client desktop) "C-u 5 M-r")
     (check-equal? 275 (line-of v (views:point v)))
-    (check-equal? '(null 2 -3 5) (reverse rows-asked))
-    (check-equal? 289 (line-of v (views:row-start v (client desktop) -1)))))
+    (check-equal? '(("center" 0) ("start" 0) ("end" 0) ("start" 3)) (reverse asked))
+    (views-test/page:set-answer! desktop (lambda (name value) 'null))))
 
 (test "C-l lays point's element at the centre, then the top, then the bottom"
   (go-to-line! desktop 70)

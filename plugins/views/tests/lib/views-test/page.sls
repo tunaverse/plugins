@@ -16,10 +16,11 @@
                    #t)])
     page))
 
-;; A step or a watch a screen carries is carried out once, as the page
-;; does, and answered with what the answer procedure gives for it, if
-;; anything. A watch is given its number, the element it looks in and
-;; what it marked there, as the page would find it.
+;; A step, a probe or a watch a screen carries is carried out once, as
+;; the page does, and answered with what the answer procedure gives for
+;; it, if anything. A probe is given its call's fields; a watch its
+;; number, the element it looks in and what it marked there, as the page
+;; would find it.
 (define (answer-steps! page)
   (let* ([c (%page-client page)] [screen (test-user:screen c)]
          [answer! (lambda (answered? name fields)
@@ -28,6 +29,11 @@
                           (begin (web:post-input! c event) #t)
                           answered?)))])
     (fold-left
+      (lambda (answered? call)
+        (if (equal? "tunaProbe" (car call))
+            (answer! answered? "probe" (cdr call))
+            answered?))
+      (fold-left
       (lambda (answered? w)
         (let ([n (number w "n")] [in (test-user:element-attribute w "in")])
           (if (hashtable-contains? (%page-steps page) (string->symbol (format "watch ~a" n)))
@@ -49,7 +55,8 @@
                 answered?)))
         #f
         (test-user:elements-with screen "place"))
-      (test-user:elements-with screen "data-on:tuna-seen"))))
+      (test-user:elements-with screen "data-on:tuna-seen"))
+      (test-user:take-page-calls! c))))
 
 (define (client page) (%page-client page))
 
