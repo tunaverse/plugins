@@ -776,6 +776,7 @@
       (haml (:div.layout-view ([id (let ([n (atom-id atom)]) (and n (string-append "layout-view-" (number->string n))))]
                                [class (if (eqv? (atom-id atom) selected) (if part (string-append "selected " part) "selected") part)]
                                [data-at (and marks? (document:node-start atom))]
+                               [data-tuna-at (and marks? (views:position-mark (document:node-start atom)))]
                                [data-to (and marks? (document:node-end atom))])
               (draw-view-atom atom v client)))))
 
@@ -1809,6 +1810,7 @@
     (assertion-violation 'layout:screen "not a client" client))
   (check-main-thread 'layout:screen)
   (haml (:div.layout-screen ([data-view (views:id screen-view)] [data-version (buffers:version buffer)]
+                             [data-tuna-at (views:view-mark screen-view)]
                              [data-showing (views:shown-count screen-view)])
           (draw-layout client)
           (draw-popups client))))

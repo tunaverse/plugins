@@ -106,7 +106,7 @@
    place-view! draw-view current-context context-view context-client in-line? make-context children-html drawing?
    claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill after-batch view-facts pointer-item posn-keymaps forget-client!
    posn-record? make-posn-record posn-record-view posn-record-point posn-record-node posn-record-keymaps
-   posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state token-mark
+   posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state token-mark view-mark-text
    view-client page-view! raise-scroll-limit page-to-end! recenter! follows-point? leader-of region-ranges-of
    edges-in view-edges? view-edges-start view-edges-end view-edges-first view-edges-last view-edges-across
    shown-ranges-in move-to-row!
@@ -2815,7 +2815,7 @@
   ;; page sends the marks under a point and Tuna finds the place. A view
   ;; is named with the buffer it shows and that buffer's version, which
   ;; positions in it are counted at.
-  (define (view-mark v)
+  (define (view-mark-text v)
     (string-append "v" (number->string (view-record-id v)) "." (number->string (view-record-shown-count v))
                    "." (number->string (buffers:version (view-record-buffer v)))))
 
@@ -2857,7 +2857,7 @@
                       [data-view id]
                       [data-version (buffers:version (view-record-buffer v))]
                       [data-showing (view-record-shown-count v)]
-                      [data-tuna-at (view-mark v)]
+                      [data-tuna-at (view-mark-text v)]
                       [data-preserve-attr "style"]
                       [class (and (not (wrap-lines)) "nowrap")])
             (:tuna-scroller ([id "view-" id "-scroller"]
@@ -5524,8 +5524,8 @@
 
 (define (%check-mark-name who name)
   (unless (and (string? name) (fx> (string-length name) 0)
-               (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_ #\.)))) (string->list name)))
-    (assertion-violation who "not a name of letters, digits, hyphens, underscores and dots" name)))
+               (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_ #\. #\:)))) (string->list name)))
+    (assertion-violation who "not a name of letters, digits, hyphens, underscores, dots and colons" name)))
 
 ;; A keymap's mark leads with a letter and its number, so no position's
 ;; mark, which is a letter and digits alone, holds a word a stylesheet
@@ -5562,6 +5562,10 @@
                    [(super) " release-super"]
                    [else ""])
                  " cells-" (number->string columns) "x" (number->string rows)))
+
+(define (view-mark view)
+  (check-view 'views:view-mark view)
+  (view-mark-text view))
 
 (define (position-mark position)
   (unless (and (fixnum? position) (fx>= position 0))
@@ -5729,7 +5733,6 @@
 (tables:set! span-properties 'title title-attributes)
 (tables:set! web:scripts 'views "views/scroller.js")
 (tables:set! web:scripts 'views-spot "views/spot.js")
-(tables:set! web:scripts 'views-watch "views/watch.js")
 (for-each (lambda (event) (tables:set! web:page-attributes (string-append "data-on:" event) "@tunaPointer(evt)"))
           '("mousedown__window" "mouseup__window" "mousemove__window__throttle.32ms.trailing"))
 ;; A press is Tuna's, so the browser's menu for it is not shown.
