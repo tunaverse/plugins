@@ -51,7 +51,7 @@
 
 (test "a click on a name opens it as o does, so a name is marked clickable"
   (check (for-all (lambda (e)
-                    (let ([mark (test-user:element-attribute e "data-keymap")])
+                    (let ([mark (test-user:element-attribute e "data-tuna-at")])
                       (string=? " clickable" (substring mark (- (string-length mark) 10) (string-length mark)))))
                   (dired-test:drawn "dired-name")))
   (test-user:press! "C-x o")

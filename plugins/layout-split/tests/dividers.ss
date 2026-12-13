@@ -34,8 +34,8 @@
     (find (lambda (e) (equal? at (test-user:element-attribute e "data-at"))) (dividers))))
 
 (define (state-of e)
-  (let* ([mark (test-user:element-attribute e "data-keymap")] [space (let loop ([i 0]) (if (char=? #\space (string-ref mark i)) i (loop (+ i 1))))])
-    (substring mark (+ space 1) (string-length mark))))
+  (let* ([mark (test-user:element-attribute e "data-tuna-at")] [space (let loop ([i 0]) (if (char=? #\space (string-ref mark i)) i (loop (+ i 1))))])
+    (substring mark (+ space 1) (let loop ([i (+ space 1)]) (cond [(= i (string-length mark)) i] [(char=? #\space (string-ref mark i)) i] [else (loop (+ i 1))])))))
 
 ;; A page answers lengths only for a pointer moved past a few pixels, so
 ;; the release is a drag's.

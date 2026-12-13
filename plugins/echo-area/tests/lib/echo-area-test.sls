@@ -64,14 +64,7 @@
     result))
 
 (define (click-at! v at)
-  (for-each
-    (lambda (action)
-      (web:post-input! (test-user:client)
-        (list (cons "type" "mouse") (cons "action" action) (cons "button" 1) (cons "clicks" 1)
-              (cons "modifiers" '#()) (cons "at" at) (cons "count" 0) (cons "view" (views:id v))
-              (cons "version" (buffers:version (views:buffer v))) (cons "showing" (views:shown-count v)))))
-    '("down" "click"))
-  (test-user:settle))
+  (test-user:click! v at))
 
 ;; Each part at the bottom is a region holding a view, so its attributes
 ;; are the view atom's and the region's together.

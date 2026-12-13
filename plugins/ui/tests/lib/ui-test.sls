@@ -29,7 +29,7 @@
         '())))
 
 (define (mark-state element)
-  (let ([m (test-user:element-attribute element "data-keymap")])
+  (let ([m (test-user:element-attribute element "data-tuna-at")])
     (and m (let ([space (let find ([k 0]) (cond [(= k (string-length m)) #f] [(char=? (string-ref m k) #\space) k] [else (find (+ k 1))]))])
              (and space (string->symbol (substring m (+ space 1) (string-length m))))))))
 

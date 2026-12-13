@@ -94,12 +94,16 @@
     (check (text-format-literal? (files:text-format (files:buffer-visiting path))))
     (terminal-test:show! t)))
 
+;; The wheel goes to the program, and with Shift to the browser.
+(define shift-gives-back "evt.shiftKey || (evt.preventDefault(), @tunaPointer(evt))")
+
 (test "while the program takes the mouse its screen carries the mouse keymap and names cells, and a click with Control still opens a link"
   (terminal:send! t (string-append clear "; printf '\\e[?1000h\\e]8;;https://example.org/m\\e\\\\mouse\\e]8;;\\e\\\\\\n\\e]2;mouse\\a'; read x; printf '\\e[?1000l'\r"))
   (test-runner:wait-until (lambda () (equal? "mouse" (terminal:title t))))
   (let ([screen (screen-element)])
-    (check-equal? (views:keymap-mark terminal:mouse-keymap) (attribute screen "data-keymap"))
-    (check-equal? '("bar" "shift" "shift" "") (map (lambda (name) (attribute screen name)) '("data-cursor" "data-wheel" "data-grid" "data-body-cells")))
+    (let ([prefix (string-append (views:keymap-mark terminal:mouse-keymap) " grid release-shift cells-")] [mark (attribute screen "data-tuna-at")])
+      (check-equal? prefix (substring mark 0 (min (string-length mark) (string-length prefix)))))
+    (check-equal? (list "bar" shift-gives-back "") (map (lambda (name) (attribute screen name)) '("data-cursor" "data-on:wheel" "data-body-cells")))
     (test-user:click-cell! screen 2 0 "C-<mouse-1>"))
   (check-equal? '(("tunaOpen" . "https://example.org/m")) (browsed))
   (terminal:send! t "\r")
@@ -109,7 +113,7 @@
   (terminal:send! t (string-append clear "; printf '\\e[?1049h\\e]8;;https://example.org/a\\e\\\\pager\\e]8;;\\e\\\\\\n\\e]2;pager\\a'; read x; printf '\\e[?1049l'\r"))
   (test-runner:wait-until (lambda () (equal? "pager" (terminal:title t))))
   (let ([screen (screen-element)])
-    (check-equal? '(#f "shift" #f) (map (lambda (name) (attribute screen name)) '("data-keymap" "data-wheel" "data-grid"))))
+    (check-equal? (list #f shift-gives-back) (map (lambda (name) (attribute screen name)) '("data-tuna-at" "data-on:wheel"))))
   (test-user:click! (terminal-test:view) (+ (position-of "pager") 1))
   (check-equal? '(("tunaOpen" . "https://example.org/a")) (browsed))
   (terminal:send! t "\r")

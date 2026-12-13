@@ -39,7 +39,7 @@
   (test-browser:press! page "C-x")
   (test-runner:wait-until (lambda () (equal? '("C-x-") (map text (query ".echo-area-echo")))))
   (test-browser:press! page "n")
-  (let ([keys (one ".echo-area-message:has(> .echo-area-echo)[data-keymap~=\"clickable\"]")])
+  (let ([keys (one ".echo-area-message:has(> .echo-area-echo)[data-tuna-at~=\"clickable\"]")])
     (check-equal? '("C-x n" "pointer") (list (text keys) (style keys "cursor")))
     (test-browser:click! page keys))
   (check (messages-shown?))

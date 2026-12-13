@@ -25,7 +25,7 @@
 (keys:bind! mark-keys "<mouse-1>" note-mark-click)
 
 (define (draw-mark node view)
-  (haml (:span.test-mark ([data-keymap (views:keymap-mark mark-keys)]) "+")))
+  (haml (:span.test-mark ([data-tuna-at (views:keymap-mark mark-keys)]) "+")))
 
 (buffers:define-kind mark (content atom) (draw draw-mark))
 

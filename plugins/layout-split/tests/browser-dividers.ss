@@ -80,7 +80,7 @@
     (check-equal? '("col-resize" "row-resize" "default")
                   (map (lambda (v) (style (divider-before v) "cursor")) (list c b d)))
     (check-equal? '(#t #t #t)
-                  (map (lambda (v e) (let ([mark (attribute (divider-before v) "data-keymap")])
+                  (map (lambda (v e) (let ([mark (attribute (divider-before v) "data-tuna-at")])
                                        (string=? e (substring mark (- (string-length mark) (string-length e)) (string-length mark)))))
                        (list c b d) '("clickable" "clickable" "inert")))
     (check-equal? "none" (style (divider-before c) "background-image"))))

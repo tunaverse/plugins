@@ -34,7 +34,7 @@
 (test "a click on the chat's status segment, marked clickable, shows the menu"
   (let ([segment (find (lambda (el) (equal? (test-user:element-text el) (chat:show-status (layout:selected-view))))
                        (test-user:elements (test-user:screen) "status-line-segment"))])
-    (let ([mark (test-user:element-attribute segment "data-keymap")])
+    (let ([mark (test-user:element-attribute segment "data-tuna-at")])
       (check (string=? " clickable" (substring mark (- (string-length mark) 10) (string-length mark)))))
     (test-user:click-element! segment))
   (check-equal? "Fake: Parser" (car (transient-test:menu)))
