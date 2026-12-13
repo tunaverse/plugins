@@ -37,12 +37,40 @@
               " return [m.getAttribute('data-tuna-at'), [...r.toString()].length]; })()")
             x y x y)))
 
+(define (press-at! x y)
+  (test-browser:call (lambda () (cdp-call (page-session page) "Input.dispatchMouseEvent"
+                                  (list (cons "type" "mousePressed") (cons "x" x) (cons "y" y) (cons "button" "left") (cons "buttons" 1) (cons "clickCount" 1))))))
+
+(define (release-at! x y)
+  (test-browser:call (lambda () (cdp-call (page-session page) "Input.dispatchMouseEvent"
+                                  (list (cons "type" "mouseReleased") (cons "x" x) (cons "y" y) (cons "button" "left") (cons "buttons" 0) (cons "clickCount" 1))))))
+
 (define (click-at! x y)
-  (test-browser:call (lambda () (cdp-call (page-session page) "Input.dispatchMouseEvent"
-                                  (list (cons "type" "mousePressed") (cons "x" x) (cons "y" y) (cons "button" "left") (cons "buttons" 1) (cons "clickCount" 1)))))
-  (test-browser:call (lambda () (cdp-call (page-session page) "Input.dispatchMouseEvent"
-                                  (list (cons "type" "mouseReleased") (cons "x" x) (cons "y" y) (cons "button" "left") (cons "buttons" 0) (cons "clickCount" 1)))))
+  (press-at! x y)
+  (release-at! x y)
   (settle!))
+
+;; A point right of the last row of the view's Kth line, by its own boxes.
+(define (past-end-of k)
+  (evaluate
+    (format (string-append
+              "(() => { const l = document.querySelectorAll('#view-~a .line')[~a]; const r = document.createRange(); r.selectNodeContents(l);"
+              " const bs = [...r.getClientRects()].filter((b) => b.width > 0); const b = bs[bs.length - 1];"
+              " return [Math.round(b.right) + 40, Math.round((b.top + b.bottom) / 2)] })()")
+            (id) k)))
+
+;; The view shows its buffer from the top, so its Kth line is the
+;; buffer's line K + 1.
+(define (line-end b k)
+  (- (document:line-start (buffers:document b) (+ k 2)) 1))
+
+(define (click-past-end! k)
+  (let ([at (past-end-of k)])
+    (press-at! (vector-ref at 0) (vector-ref at 1))
+    (settle!)
+    (release-at! (vector-ref at 0) (vector-ref at 1))
+    (settle!)
+    (views:point (layout:selected-view))))
 
 (define (mark-position mark count)
   (+ (string->number (substring mark 1 (string-length mark))) count))
@@ -87,3 +115,41 @@
         (let ([bottom (document:line (buffers:document b) (views:point (layout:selected-view)))])
           (check-equal? 1 top)
           (check (< top middle bottom)))))))
+
+(define short-lines (apply string-append (map (lambda (i) (format "line ~a of short text\n" i)) (iota 40))))
+
+(test "a click right of a line's end lands at its end"
+  (let ([b (show! short-lines #f)])
+    (check-equal? (line-end b 5) (click-past-end! 5))))
+
+(test "a click right of a wrapped line's end lands at its end"
+  (let ([b (show! prose #t)])
+    (check-equal? (line-end b 3) (click-past-end! 3))))
+
+(test "a click right of the buffer's last line lands at the buffer's end"
+  (let ([b (show! "one\ntwo\nthe last line" #f)])
+    (check-equal? (+ (document:line-start (buffers:document b) 3) (string-length "the last line")) (click-past-end! 2))))
+
+(buffers:define-layer spot-faces)
+
+(test "a click right of a line ending in text with a mark of its own lands at the line's end"
+  (let ([b (show! "first\nab\x1;cd efgh\nthird\n" #f)])
+    (buffers:add-span! (buffers:layer b spot-faces) 13 17 '((face . keyword)))
+    (settle!)
+    (check-equal? 17 (click-past-end! 1))))
+
+(test "a click on an empty line lands at its start"
+  (let ([b (show! "one\n\nthree\n" #f)])
+    (let ([at (evaluate (format "(() => { const r = document.querySelectorAll('#view-~a .line')[1].getBoundingClientRect(); return [Math.round(r.left) + 200, Math.round((r.top + r.bottom) / 2)] })()" (id)))])
+      (click-at! (vector-ref at 0) (vector-ref at 1))
+      (check-equal? 5 (views:point (layout:selected-view))))))
+
+(test "a press and its release right of a line's end name the same position"
+  (let ([b (show! short-lines #f)])
+    (let ([at (past-end-of 7)])
+      (press-at! (vector-ref at 0) (vector-ref at 1))
+      (settle!)
+      (let ([pressed (views:point (layout:selected-view))])
+        (release-at! (vector-ref at 0) (vector-ref at 1))
+        (settle!)
+        (check-equal? (list (line-end b 7) (line-end b 7)) (list pressed (views:point (layout:selected-view))))))))

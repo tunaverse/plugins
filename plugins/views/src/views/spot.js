@@ -42,6 +42,22 @@ function caretAt(x, y) {
   return range && within(range.startContainer, range.startOffset)
 }
 
+// A caret is a boundary point: in text its offset counts characters, in
+// an element it counts children, so a caret in an element names the end
+// of the text before that boundary, or else the start of the text after.
+function inText(caret, within) {
+  if (caret.node.nodeType === Node.TEXT_NODE) return caret
+  const boundary = document.createRange()
+  boundary.setStart(caret.node, caret.offset)
+  const walk = document.createTreeWalker(within, NodeFilter.SHOW_TEXT)
+  let before = null
+  for (let t = walk.nextNode(); t !== null; t = walk.nextNode()) {
+    if (boundary.comparePoint(t, t.data.length) > 0) return before ? { node: before, offset: before.data.length } : { node: t, offset: 0 }
+    before = t
+  }
+  return before && { node: before, offset: before.data.length }
+}
+
 // The spot under the pointer. Where the caret is in text inside the
 // target's mark, the innermost mark is the caret's own, and the count is
 // the code points from that mark's start to the caret.
@@ -49,8 +65,9 @@ function spotUnder(target, x, y) {
   let mark = target.closest(MARKS)
   if (mark === null) return null
   const spot = {}
-  const caret = caretAt(x, y)
-  if (caret !== null && caret.node.nodeType === Node.TEXT_NODE && mark.contains(caret.node)) {
+  const found = caretAt(x, y)
+  const caret = found !== null && mark.contains(found.node) ? inText(found, mark) : null
+  if (caret !== null) {
     mark = caret.node.parentElement.closest(MARKS)
     const range = document.createRange()
     range.selectNodeContents(mark)
