@@ -81,14 +81,14 @@
          (let ([end (let loop ([i 1]) (if (and (fx< i (string-length at)) (char-numeric? (string-ref at i))) (loop (fx+ i 1)) i))])
            (and (fx> end 1) (string->number (substring at 1 end)))))))
 
-(define (view-document view-element)
+(define (%view-document view-element)
   (buffers:document (views:buffer (views:find (number view-element "data-view")))))
 
-(define (row-start doc line)
+(define (%row-start doc line)
   (let loop ([p (document:line-start doc line)])
     (if (and (< p (document:length doc)) (document:node? (document:token doc p))) (loop (+ p 1)) p)))
 
-(define (row-line doc row)
+(define (%row-line doc row)
   (let ([at (mark-position row)])
     (and at (document:line doc at))))
 
@@ -133,13 +133,13 @@
 
 ;; The elements that stand for lines: each line, and each node drawn
 ;; whole.
-(define (line-elements element)
+(define (%line-elements element)
   (filter (lambda (e)
             (let ([class (test-user:element-attribute e "class")])
-              (and class (or (member "line" (words class)) (member "whole" (words class))))))
+              (and class (or (member "line" (%words class)) (member "whole" (%words class))))))
           (test-user:elements-with element "data-tuna-at")))
 
-(define (words s)
+(define (%words s)
   (let loop ([cs (string->list s)] [word '()] [acc '()])
     (cond
       [(null? cs) (reverse (if (null? word) acc (cons (list->string (reverse word)) acc)))]
@@ -205,10 +205,10 @@
   (view-in (shown (views:draw view #f)) view))
 
 (define (line-marks element)
-  (let ([doc (view-document element)])
+  (let ([doc (%view-document element)])
     (map (lambda (l)
            (let* ([at (mark-position l)] [line (document:line doc at)])
-             (cons line (if (= at (row-start doc line)) (list (cons "line" line)) (list (cons "at" at))))))
+             (cons line (if (= at (%row-start doc line)) (list (cons "line" line)) (list (cons "at" at))))))
          (filter (lambda (l) (equal? "line" (test-user:element-attribute l "class")))
                  (test-user:elements element "line")))))
 
@@ -284,17 +284,17 @@
 ;; line, a line per row, as the page this stands for lays them out; a row
 ;; drawn whole is the row of each of its lines.
 (define (first-drawn element)
-  (let* ([doc (view-document element)] [row (find (lambda (e) (row-line doc e)) (test-user:elements-with element "data-tuna-row"))])
-    (if row (cons (row-line doc row) (number row "data-tuna-row")) (cons 1 0))))
+  (let* ([doc (%view-document element)] [row (find (lambda (e) (%row-line doc e)) (test-user:elements-with element "data-tuna-row"))])
+    (if row (cons (%row-line doc row) (number row "data-tuna-row")) (cons 1 0))))
 
 (define (row-of-line element line)
-  (let* ([doc (view-document element)]
-         [rows (filter (lambda (e) (row-line doc e)) (test-user:elements-with element "data-tuna-row"))]
-         [before (filter (lambda (e) (<= (row-line doc e) line)) rows)])
+  (let* ([doc (%view-document element)]
+         [rows (filter (lambda (e) (%row-line doc e)) (test-user:elements-with element "data-tuna-row"))]
+         [before (filter (lambda (e) (<= (%row-line doc e) line)) rows)])
     (if (null? before)
         (let ([first (first-drawn element)]) (+ (cdr first) (- line (car first))))
-        (let* ([at (car (last-pair before))] [n (+ (number at "data-tuna-row") (- line (row-line doc at)))]
-               [next (find (lambda (e) (> (row-line doc e) line)) rows)])
+        (let* ([at (car (last-pair before))] [n (+ (number at "data-tuna-row") (- line (%row-line doc at)))]
+               [next (find (lambda (e) (> (%row-line doc e) line)) rows)])
           (if next (min n (- (number next "data-tuna-row") 1)) n)))))
 
 (define (line-of-row element row)
@@ -306,11 +306,11 @@
        (number below "data-tuna-count"))))
 
 (define (line-of-element element id)
-  (let* ([doc (view-document element)]
+  (let* ([doc (%view-document element)]
          [line (find (lambda (l) (exists (lambda (x) (equal? id (test-user:element-attribute x "id")))
                                          (test-user:elements-with l "id")))
-                     (reverse (line-elements element)))])
-    (and line (row-line doc line))))
+                     (reverse (%line-elements element)))])
+    (and line (%row-line doc line))))
 
 ;; A view keeps the cursor in view where its keep names an element under
 ;; a number the page has not seen. A page lays no place whose number it
