@@ -2827,8 +2827,12 @@
            [scale (and (not (fx= (text-scale) 0)) (number-text (inexact (expt (text-scale-step) (text-scale)))))]
            [gutter (let ([g (context-gutter ctx)]) (and g (em-text (gutter-size g))))]
            [prop (lambda (value) (web:attribute-json value))])
+      ;; The morph pairs an old element with no id with a new one whose
+      ;; content shares its ids, so a frame with no id could take the
+      ;; view's place when the layout around it changes.
       (haml
-        (:div.view-frame ([data-text-scale (and scale #t)]
+        (:div.view-frame ([id "view-" id "-frame"]
+                          [data-text-scale (and scale #t)]
                           [style (format "tab-size: ~a; --views-margin-block: ~a~a~a~a" (tab-width) (scroll-margin)
                                          (if (wrap-lines) "" (format "; --views-margin-inline: ~a" (sideways-margin)))
                                          (if gutter (string-append "; --views-gutter-size: " gutter) "")

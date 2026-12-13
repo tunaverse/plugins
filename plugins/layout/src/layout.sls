@@ -767,10 +767,14 @@
       (if b (buffers:name b) (let ([name (document:node-attribute atom 'buffer "")]) (if (string? name) name "")))))
 
   ;; A popup is drawn outside the layout's screen view, so its element
-  ;; carries no positions, which would name the layout's.
+  ;; carries no positions, which would name the layout's. The morph pairs
+  ;; an old element with no id with a new one whose content shares its
+  ;; ids, so without one this element could take the view's place when
+  ;; the parts around it change.
   (define (draw-atom atom selected client marks?)
     (let ([v (view-of atom)] [part (drawn-part-class atom)])
-      (haml (:div.layout-view ([class (if (eqv? (atom-id atom) selected) (if part (string-append "selected " part) "selected") part)]
+      (haml (:div.layout-view ([id (let ([n (atom-id atom)]) (and n (string-append "layout-view-" (number->string n))))]
+                               [class (if (eqv? (atom-id atom) selected) (if part (string-append "selected " part) "selected") part)]
                                [data-at (and marks? (document:node-start atom))]
                                [data-to (and marks? (document:node-end atom))])
               (draw-view-atom atom v client)))))
