@@ -1004,26 +1004,42 @@ rocket('tuna-scroller', {
       if (frame) return
       frame = requestAnimationFrame(() => {
         frame = 0
-        if (content === null || content.children.length < 3) return
-        // What was held goes back before it is found anew: a row may have
-        // changed size since the last frame with no word from the observer
-        // yet, and what is found now would take the moved view for the
-        // reader's.
-        let s = scan()
-        moved = false
-        hold(s)
-        if (moved) s = scan()
-        if (follow(s)) s = scan()
-        capture(s)
-        // A thing to lay may already be drawn, off where an estimate put it.
-        moved = false
-        hold(s)
-        if (moved) return onFrame()
-        if (unseen && placed === props.place.n && covered(s)) unseen = false
-        setStyle(content, 'opacity', unseen ? '0' : null)
-        tell(s, resting)
-        resting = false
+        atFrame()
       })
+    }
+
+    function tellNow() {
+      cancelAnimationFrame(frame)
+      frame = 0
+      atFrame(true)
+    }
+
+    // A task that must tell before it ends, NOW, cannot wait a frame for
+    // what the second hold laid, so it takes that as found.
+    function atFrame(now) {
+      if (content === null || content.children.length < 3) return
+      // What was held goes back before it is found anew: a row may have
+      // changed size since the last frame with no word from the observer
+      // yet, and what is found now would take the moved view for the
+      // reader's.
+      let s = scan()
+      moved = false
+      hold(s)
+      if (moved) s = scan()
+      if (follow(s)) s = scan()
+      capture(s)
+      // A thing to lay may already be drawn, off where an estimate put it.
+      moved = false
+      hold(s)
+      if (moved) {
+        if (!now) return onFrame()
+        s = scan()
+        capture(s)
+      }
+      if (unseen && placed === props.place.n && covered(s)) unseen = false
+      setStyle(content, 'opacity', unseen ? '0' : null)
+      tell(s, resting)
+      resting = false
     }
 
     // Rest: the scroll has ended and no button or finger is down. The
@@ -1043,7 +1059,10 @@ rocket('tuna-scroller', {
       reached = offset() >= extent() - length() - 1
       // A view left at its end by the hand is kept there again.
       armed = props.keep.to === 'end' && reached
+      // A key that brought the rest is posted after this returns, and
+      // runs on the place the rest makes.
       settle()
+      tellNow()
     }
 
     // A hand on this scroller is told to the scrollers around it by an
