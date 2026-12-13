@@ -66,25 +66,27 @@ function inText(caret, within) {
   return before && { node: before, offset: before.data.length }
 }
 
-// The spot under the pointer, and its innermost marked element. Where the
-// caret is in text inside the target's mark, the innermost mark is the
-// caret's own, and the count is the code points from that mark's start to
-// the caret.
+// The spot under the pointer, and its innermost marked element. A spot
+// is two facts: the marks of what the pointer is over, from the innermost
+// out, with the point's share of the innermost; and where the caret
+// would go, the mark of the text it is in and the code points from that
+// mark's start, which need not be among the first, as past the end of a
+// name in a row.
 function spotUnder(target, x, y) {
-  let mark = target.closest(MARKS)
+  const mark = target.closest(MARKS)
   if (mark === null) return null
-  const spot = {}
+  const r = mark.getBoundingClientRect()
+  const spot = { at: marksFrom(mark), in: [share((x - r.left) / r.width), share((y - r.top) / r.height)] }
   const found = caretAt(x, y)
   const caret = found !== null && mark.contains(found.node) ? inText(found, mark) : null
   if (caret !== null) {
-    mark = caret.node.parentElement.closest(MARKS)
+    const own = caret.node.parentElement.closest(MARKS)
     const range = document.createRange()
-    range.selectNodeContents(mark)
+    range.selectNodeContents(own)
     range.setEnd(caret.node, caret.offset)
-    spot.count = codePoints(range.toString())
+    spot.caret = [namesOf(own)[0], codePoints(range.toString())]
   }
-  const r = mark.getBoundingClientRect()
-  return { mark, spot: { at: marksFrom(mark), ...spot, in: [share((x - r.left) / r.width), share((y - r.top) / r.height)] } }
+  return { mark, spot }
 }
 
 function mods(e) {
@@ -181,7 +183,7 @@ action({
         p.drag = true
         const spot = e.target instanceof Element ? spotUnder(e.target, e.clientX, e.clientY)?.spot : null
         const out = beyond(p.marked, e)
-        const now = JSON.stringify([spot?.at, spot?.count, out])
+        const now = JSON.stringify([spot?.at, spot?.caret, out])
         if (now === p.told) return
         p.told = now
         return event(ctx, { type: 'pointer', action: 'move', mods: mods(e), ...spot, ...out })

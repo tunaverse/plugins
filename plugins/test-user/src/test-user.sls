@@ -266,8 +266,9 @@
                  (if x (string->number (substring body (fx+ x 1) (string-length body))) 1))))))
 
 ;; A user clicks what the client was last drawn, so a position is pressed
-;; in the stretch of text that holds it on that screen, counted from the
-;; stretch's start; text on a line not drawn cannot be clicked.
+;; on the stretch of text that holds it on that screen, the pointer over
+;; that stretch and the caret in it, counted from its start; text on a
+;; line not drawn cannot be clicked.
 (define (%text-spot who client view position)
   (unless (views:view? view)
     (assertion-violation who "not a view" view))
@@ -287,7 +288,7 @@
       (unless found
         (assertion-violation who "the position's line is not drawn" position))
       (values (%marks (%chain who client (car found)))
-              (fx* (fx- position (cadr found)) (caddr found))))))
+              (vector (%attribute (car found) "data-tuna-at") (fx* (fx- position (cadr found)) (caddr found)))))))
 
 ;; An element is pressed at its middle, off any text of its own, where the
 ;; page names the marks from the innermost marked element around it; one
@@ -331,9 +332,9 @@
         (assertion-violation who "not a mouse key a page sends" key))
       fields)))
 
-(define (%spot-fields at count in)
+(define (%spot-fields at caret in)
   (append (list (cons "at" at))
-          (if count (list (cons "count" count)) '())
+          (if caret (list (cons "caret" caret)) '())
           (if in (list (cons "in" in)) '())))
 
 ;; A page keeps a press until its release: the button's fields, which the
@@ -379,8 +380,8 @@
     (append (list (cons "type" "pointer") (cons "action" "up")) (if moved? (list (cons "drag" #t)) '()) button-fields end)))
 
 (define (%text-fields who client view position)
-  (let-values ([(at count) (%text-spot who client view position)])
-    (%spot-fields at count #f)))
+  (let-values ([(at caret) (%text-spot who client view position)])
+    (%spot-fields at caret #f)))
 
 (define %middle (vector 0.5 0.5))
 
@@ -504,8 +505,10 @@
   (exists (lambda (a) (let ([name (symbol->string (car a))]) (and (fx>= (string-length name) 13) (string=? "data-on:wheel" (substring name 0 13)))))
           (%attributes e)))
 
+(define (%grid? mark) (and mark (member "grid" (%words mark)) #t))
+
 ;; A page sends a wheel's turn only from an element that takes the wheel,
-;; with that element's marks.
+;; with that element's marks, and over a grid the cell it is turned in.
 (define wheel!
   (case-lambda
     [(element column row key) (wheel! %first element column row key)]
@@ -516,7 +519,9 @@
            (assertion-violation 'test-user:wheel! "an element in none that takes the wheel" element))
          (web:post-input! client
            (append (list (cons "type" "pointer") (cons "action" "wheel")) fields
-                   (%cell-spot 'test-user:wheel! client part column row)))
+                   (if (%grid? (%attribute part "data-tuna-at"))
+                       (%cell-spot 'test-user:wheel! client part column row)
+                       (%spot-fields (%element-spot 'test-user:wheel! client part) #f #f))))
          (settle)))]))
 
 (define take-page-calls!

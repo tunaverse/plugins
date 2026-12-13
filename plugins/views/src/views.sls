@@ -4613,6 +4613,20 @@
                          tokens)])
       (and named cells (make-grid (car cells) (cadr cells) (exists (lambda (t) (after-prefix "release-" t)) tokens) innermost? #f))))
 
+  ;; A position word: "t", where a stretch of text starts and, for a run
+  ;; of escapes, how many characters each token is drawn as, COUNT code
+  ;; points on; or "n" and a token's position. The position and whether it
+  ;; is a token's, or #f.
+  (define (word-place w count)
+    (and (fx> (string-length w) 1)
+         (let ([rest (substring w 1 (string-length w))])
+           (case (string-ref w 0)
+             [(#\t) (let* ([fields (split-at-char rest #\x)] [p (natural (car fields))]
+                           [width (if (null? (cdr fields)) 1 (natural (cadr fields)))])
+                      (and p width (fx> width 0) (cons (fx+ p (fxquotient (or count 0) width)) #f)))]
+             [(#\n) (let ([p (natural rest)]) (and p (cons p #t)))]
+             [else #f]))))
+
   ;; A mark is one or more words. A count is code points from the
   ;; innermost mark's start, so only that mark's position takes it.
   (define (read-marks at count)
@@ -4633,10 +4647,9 @@
                              (make-spot-marks (car numbers) (cadr numbers) (caddr numbers) position token? (reverse keymaps) part grid i)
                              (words (cdr ws) position token? keymaps)))]
                       [(#\t)
-                       (let* ([fields (split-at-char rest #\x)] [p (natural (car fields))]
-                              [width (if (null? (cdr fields)) 1 (natural (cadr fields)))])
-                         (if (and (not position) p width (fx> width 0))
-                             (words (cdr ws) (fx+ p (if (and (fx= i 0) count) (fxquotient count width) 0)) #f keymaps)
+                       (let ([place (word-place w (and (fx= i 0) count))])
+                         (if (and (not position) place)
+                             (words (cdr ws) (car place) #f keymaps)
                              (words (cdr ws) position token? keymaps)))]
                       [(#\n)
                        (let ([p (natural rest)])
@@ -4651,6 +4664,19 @@
 
   (define (malformed item)
     (assertion-violation 'views:pointer-item "not a pointer event" item))
+
+  ;; What the pointer is over gives the view, the keymaps, the part and a
+  ;; grid; where the caret would go, a mark and a count from its start,
+  ;; gives the position, when the page has one.
+  (define (at-caret sm caret)
+    (let loop ([ws (mark-tokens (vector-ref caret 0))])
+      (cond
+        [(null? ws) sm]
+        [(word-place (car ws) (vector-ref caret 1))
+         => (lambda (place)
+              (make-spot-marks (spot-marks-view sm) (spot-marks-showing sm) (spot-marks-version sm) (car place) (cdr place)
+                               (spot-marks-keymaps sm) (spot-marks-part sm) (spot-marks-grid sm) (spot-marks-at sm)))]
+        [else (loop (cdr ws))])))
 
   (define (spot-place b sm p token?)
     (let ([version (spot-marks-version sm)])
@@ -4729,12 +4755,15 @@
               (eq-hashtable-set! edge-ticks c (cons (timers:run-after edge-tick-seconds tick) (cons v way))))))))
 
   (define (pointer-item c item)
-    (let ([action (field-or-false item "action")] [at (field-or-false item "at")] [count (field-or-false item "count")])
+    (let ([action (field-or-false item "action")] [at (field-or-false item "at")] [caret (field-or-false item "caret")])
       (unless (and (member action '("down" "up" "move" "wheel")) (or (not at) (vector? at))
-                   (or (not count) (and (fixnum? count) (fx>= count 0))))
+                   (or (not caret)
+                       (and (vector? caret) (fx= (vector-length caret) 2) (string? (vector-ref caret 0))
+                            (fixnum? (vector-ref caret 1)) (fx>= (vector-ref caret 1) 0))))
         (malformed item))
       (when (member action '("up" "down")) (stop-edge-ticks! c))
-      (let* ([sm (and at (read-marks at count))] [v (and sm (find-view (spot-marks-view sm)))]
+      (let* ([sm (let ([sm (and at (read-marks at #f))]) (if (and sm caret) (at-caret sm caret) sm))]
+             [v (and sm (find-view (spot-marks-view sm)))]
              [b (and v (fx= (spot-marks-showing sm) (view-record-shown-count v)) (bound-buffer v))]
              [held (eq-hashtable-ref presses c #f)]
              [press (and held (or (not v) (and (eq? (mouse-press-view held) v) (fx= (mouse-press-showing held) (spot-marks-showing sm))))
@@ -5503,8 +5532,8 @@
 
 (define (%check-mark-name who name)
   (unless (and (string? name) (fx> (string-length name) 0)
-               (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_ #\. #\:)))) (string->list name)))
-    (assertion-violation who "not a name of letters, digits, hyphens, underscores, dots and colons" name)))
+               (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_ #\. #\: #\/)))) (string->list name)))
+    (assertion-violation who "not a name of letters, digits, hyphens, underscores, dots, colons and slashes" name)))
 
 ;; A keymap's mark leads with a letter and its number, so no position's
 ;; mark, which is a letter and digits alone, holds a word a stylesheet

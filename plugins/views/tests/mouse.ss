@@ -39,11 +39,15 @@
     (format "v~a.~a.~a" (field "view" (views:id view)) (field "showing" (views:shown-count view))
             (field "version" (buffers:version (views:buffer view))))))
 
+;; A COUNT field puts the caret that many code points into the innermost
+;; mark's text, as a press on text does.
 (define (item view marks fields)
-  (append (remp (lambda (field) (member (car field) '("view" "showing" "version"))) fields)
-          (remp (lambda (field) (assoc (car field) fields))
-                `(("type" . "pointer") ("button" . 1) ("clicks" . 1) ("mods" . #())
-                  ("at" . ,(list->vector (append marks (list (view-mark view fields)))))))))
+  (let ([count (assoc "count" fields)])
+    (append (remp (lambda (field) (member (car field) '("view" "showing" "version" "count"))) fields)
+            (if count (list (cons "caret" (vector (car marks) (cdr count)))) '())
+            (remp (lambda (field) (assoc (car field) fields))
+                  `(("type" . "pointer") ("button" . 1) ("clicks" . 1) ("mods" . #())
+                    ("at" . ,(list->vector (append marks (list (view-mark view fields))))))))))
 
 (define (mouse! view marks . fields)
   (web:post-input! c1 (item view marks fields))

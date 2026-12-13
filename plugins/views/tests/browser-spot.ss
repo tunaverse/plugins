@@ -1,5 +1,5 @@
-(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (haml) (views) (layout) (buffers) (document) (editing) (options)
-        (views-test settled))
+(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (haml) (tables) (keys) (commands) (views) (layout) (buffers) (document) (editing) (options)
+        (views-test settled) (views-test text))
 
 (define page (test-browser:open (page-options [width 1000] [height 700])))
 
@@ -280,3 +280,33 @@
       (test-runner:wait-until (lambda () (<= (line) (- start 20))))
       (release-at! (vector-ref at 0) (exact (round (- (vector-ref box 1) 20))))
       (settle!))))
+
+(tables:define-table spot-name-keys "Clicks on a name.")
+
+(define named '())
+
+(commands:define-command (note-name)
+  "Notes a click on a name."
+  (set! named (cons 'name named)))
+
+(keys:bind! spot-name-keys "<mouse-1>" note-name)
+
+(buffers:define-kind spot-name (inline)
+  (draw (lambda (node view) (haml (:span ([data-tuna-at (views:keymap-mark spot-name-keys)]) (views:draw-children view node))))))
+
+(test "a click right of a name marked with a keymap at a line's end lands after the name's last character and runs no key of the name's; a click on the name runs it"
+  (let ([b (buffers:make (buffers:free-name "names")
+             (spot-page '() (spot-para '() "see " (spot-name '() "name") "\n") (spot-para '() "next\n")))])
+    (layout:switch-to-buffer b)
+    (settle!)
+    (set! named '())
+    (let ([past (past-end-of 0)] [doc (buffers:document b)])
+      (press-at! (vector-ref past 0) (vector-ref past 1))
+      (settle!)
+      (release-at! (vector-ref past 0) (vector-ref past 1))
+      (settle!)
+      (check-equal? '() named)
+      (check-equal? (+ (views-test/text:position-of (layout:selected-view) "name") 4) (views:point (layout:selected-view))))
+    (let ([on (evaluate (format "(() => { const r = document.querySelector('#view-~a [data-tuna-at~~=\"clickable\"]').getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)] })()" (id)))])
+      (click-at! (vector-ref on 0) (vector-ref on 1))
+      (check-equal? '(name) named))))
