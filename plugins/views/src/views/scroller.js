@@ -903,7 +903,10 @@ rocket('tuna-scroller', {
         reach()
       }
       watch()
-      onFrame()
+      // What a placement or a keep moved is told in this task: a frame
+      // asked for now may start a display's whole interval later.
+      if (owed && !hand) tellNow()
+      else onFrame()
     }
 
     // Which of the list L the view needs along LENGTH of it: ASK view
@@ -1062,7 +1065,7 @@ rocket('tuna-scroller', {
       // A key that brought the rest is posted after this returns, and
       // runs on the place the rest makes.
       settle()
-      tellNow()
+      if (resting) tellNow()
     }
 
     // A hand on this scroller is told to the scrollers around it by an
