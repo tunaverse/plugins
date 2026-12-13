@@ -212,7 +212,7 @@
     (check-equal? '() (take-seen!))
     (web:close-client! c)))
 
-(test "a click is refused before anything is posted: a key that is no click or drag, a view or a line not drawn, an element of no screen or standing for no tokens"
+(test "a click is refused before anything is posted: a key that is no click or drag, a view or a line not drawn, an element of no screen"
   (test-user:show! "|one")
   (test-user:settle)
   (take-seen!)
@@ -223,8 +223,6 @@
     (check-raises (raised-by 'test-user:drag!) (test-user:drag! v 1 2 "<mouse-1>"))
     (check-raises (raised-by 'test-user:click!) (test-user:click! v 99 "<mouse-1>"))
     (check-raises (raised-by 'test-user:click!) (test-user:click! (views:make (buffers:make (buffers:free-name "elsewhere") "x")) 0))
-    (check-raises (raised-by 'test-user:click-element!) (test-user:click-element! '(span "x")))
-    (check-raises (raised-by 'test-user:click-element!)
-                  (test-user:click-element! (car (test-user:elements (test-user:screen) "view-lines")))))
+    (check-raises (raised-by 'test-user:click-element!) (test-user:click-element! '(span "x"))))
   (test-user:settle)
   (check-equal? '() (take-seen!)))

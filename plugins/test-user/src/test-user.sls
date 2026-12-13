@@ -299,14 +299,11 @@
               (vector (%attribute (car found) "data-tuna-at") (fx* (fx- position (cadr found)) (caddr found)))))))
 
 ;; An element is pressed at its middle, off any text of its own, where the
-;; page names the marks from the innermost marked element around it; one
-;; that stands for nothing inside its view is no element to click.
+;; page names the marks from the innermost marked element around it.
 (define (%element-spot who client element)
   (let* ([chain (%chain who client element)] [from (memp %marked? chain)])
     (unless (and from (exists (lambda (e) (%attribute e "data-view")) from))
       (assertion-violation who "an element in no view" element))
-    (when (%attribute (car from) "data-view")
-      (assertion-violation who "an element that stands for nothing in its view" element))
     (%marks from)))
 
 (define (%modifier-names event)

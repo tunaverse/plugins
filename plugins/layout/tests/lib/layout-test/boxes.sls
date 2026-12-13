@@ -1,5 +1,5 @@
 #!tuna
-(import (layout) (keys) (commands) (document) (haml) (tables))
+(import (layout) (views) (keys) (commands) (document) (haml) (tables))
 
 (tables:define-table box-keys)
 
@@ -8,7 +8,9 @@
 ;; A box's element is marked with its tokens, as a tab's is with its
 ;; child's, so a click on it names the box.
 (define (draw-box node children focused draw-child client)
-  (haml (:section.box ([data-at (document:node-start node)] [data-to (document:node-end node)]) (map draw-child children))))
+  (haml (:section.box ([data-at (document:node-start node)] [data-to (document:node-end node)]
+                       [data-tuna-at (views:position-mark (document:node-start node))])
+          (map draw-child children))))
 
 (define (draw-broken node children focused draw-child client)
   (car '()))

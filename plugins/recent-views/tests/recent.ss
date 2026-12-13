@@ -93,7 +93,7 @@
   (let ([c (caddr (start!))])
     (test-user:press! "C-x o")
     (pause!)
-    (test-user:click! c 0)
+    (test-user:click! c 1)
     (check-equal? "c" (selected))
     (pause!)
     (test-user:press! "C-x o")
