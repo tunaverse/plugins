@@ -873,7 +873,7 @@ rocket('tuna-scroller', {
     // After a screen, a resize or a font: measure, size the stand-ins, and
     // put back what the reader was looking at.
     function settle() {
-      changes.takeRecords()
+      changed()
       forget()
       if (content === null || content.children.length < 3) return
       clamped()
@@ -1182,12 +1182,27 @@ rocket('tuna-scroller', {
     window.addEventListener('resize', rest)
     document.fonts?.addEventListener('loadingdone', settle)
     // Every screen sets REV once it is applied, on every scroller: one
-    // whose view it left as it was, props and content, settles for
-    // nothing. What the page writes is styles.
-    const changes = new MutationObserver(() => {})
+    // whose view it left as it was settles for nothing. The view's margins
+    // and tab stops are set on the box around it and change no size the
+    // page watches. The browser may hand a screen's records to the
+    // observer before REV arrives or after, so what it is handed is kept
+    // until then. A style the morph keeps is one the page wrote, and a
+    // scroller's host is rewritten by its component at every screen.
+    let touched = false
+    const counts = (records) =>
+      records.some((r) => r.type !== 'attributes' || (r.target.localName !== host.localName
+        && !(r.attributeName === 'style' && r.target.getAttribute('data-preserve-attr')?.split(' ').includes('style'))))
+    const changes = new MutationObserver((records) => {
+      touched ||= counts(records)
+    })
     changes.observe(view, { subtree: true, childList: true, characterData: true, attributes: true })
-    const changed = () => changes.takeRecords().some((r) => r.target !== host && r.attributeName !== 'style')
-    const propNames = ['showing', 'axis', 'place', 'keep', 'edits', 'asks', 'reach']
+    changes.observe(view.parentElement, { attributes: true })
+    const changed = () => {
+      const was = touched
+      touched = false
+      return counts(changes.takeRecords()) || was
+    }
+    const propNames = Object.keys(props).filter((name) => name !== 'rev')
     let propsSeen = null
     // The props change before the rest of the screen is morphed.
     let pending = false
