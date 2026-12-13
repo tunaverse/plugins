@@ -873,6 +873,7 @@ rocket('tuna-scroller', {
     // After a screen, a resize or a font: measure, size the stand-ins, and
     // put back what the reader was looking at.
     function settle() {
+      changes.takeRecords()
       forget()
       if (content === null || content.children.length < 3) return
       clamped()
@@ -1180,10 +1181,21 @@ rocket('tuna-scroller', {
     window.addEventListener('keydown', rest, true)
     window.addEventListener('resize', rest)
     document.fonts?.addEventListener('loadingdone', settle)
+    // Every screen sets REV once it is applied, on every scroller: one
+    // whose view it left as it was, props and content, settles for
+    // nothing. What the page writes is styles.
+    const changes = new MutationObserver(() => {})
+    changes.observe(view, { subtree: true, childList: true, characterData: true, attributes: true })
+    const changed = () => changes.takeRecords().some((r) => r.target !== host && r.attributeName !== 'style')
+    const propNames = ['showing', 'axis', 'place', 'keep', 'edits', 'asks', 'reach']
+    let propsSeen = null
     // The props change before the rest of the screen is morphed.
     let pending = false
     const arrived = () => {
       asked = false
+      const now = propNames.map((name) => host.getAttribute(name)).join('\n')
+      if (now === propsSeen && !changed()) return
+      propsSeen = now
       if (pending) return
       pending = true
       queueMicrotask(() => {
@@ -1208,6 +1220,7 @@ rocket('tuna-scroller', {
       window.removeEventListener('resize', rest)
       document.fonts?.removeEventListener('loadingdone', settle)
       resized.disconnect()
+      changes.disconnect()
       cancelAnimationFrame(frame)
       unpin()
     })
