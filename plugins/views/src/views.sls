@@ -382,12 +382,11 @@
     (let ([c (web:current-client)])
       (when c (view-record-leader-set! v c))))
 
-  ;; Pages a hand left disarmed take a new number as an order to keep the
-  ;; cursor in view again; one already following keeps its number, so a
-  ;; page under a hand is not armed by every key.
+  ;; Each cursor move is a new number, an order to every page to keep the
+  ;; cursor in view again: a hand may have disarmed a page with no rest
+  ;; Tuna took. A page under a hand arms no number.
   (define (follow! v)
-    (unless (view-record-moved? v)
-      (view-record-follow-number-set! v (next-number!)))
+    (view-record-follow-number-set! v (next-number!))
     (view-record-moved?-set! v #t)
     (view-record-far-checked?-set! v #f)
     (set! dirty? #t))

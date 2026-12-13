@@ -214,7 +214,7 @@
     (views:set-buffer! u d)
     (check-equal? '(new follow 61) (views-test/page:placement desktop u))
     (views:set-point! u (line-start u 70))
-    (check-equal? '(same follow 61) (views-test/page:placement desktop u))
+    (check-equal? '(new follow 61) (views-test/page:placement desktop u))
     (check-equal? 61 (line-of u (views:edges-start (views:edges u #f))))))
 
 (test "a view that never showed a buffer shows it at the top line of the view its last point came from, as Emacs's last_window_start"

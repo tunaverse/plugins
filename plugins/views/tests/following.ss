@@ -174,3 +174,14 @@
                 (line-of v (views:edges-start (views:edges v (client phone)))))
   (check-raises (test-runner:raised-with 'views "not a view's facts")
     ((tables:ref web:input-handlers "view") (client phone) (views-test/page:report-item phone v 1 0 #f (cons "x" +inf.0)))))
+
+(test "a command that moves point arms every page under a new number, though no rest ended keeping the cursor in view, so a page whose rest was dropped is armed again"
+  (views:set-buffer! v b)
+  (report! desktop v 1 0 #t)
+  (go-to! desktop (line-start v 20))
+  (let ([before (field (prop desktop "keep") "n")])
+    (report! desktop v 10 0 #t (cons "placed" 1))
+    (check-equal? point-id (kept desktop))
+    (go-to! desktop (line-start v 22))
+    (check-equal? point-id (kept desktop))
+    (check (not (eqv? before (field (prop desktop "keep") "n"))))))
