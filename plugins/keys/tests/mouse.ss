@@ -1,35 +1,40 @@
 (import (tuna) (test) (test-runner) (test-user) (views) (layout) (hooks) (tables) (commands) (keys) (keys-test))
 
-(define (mouse-item action button clicks modifiers)
-  (list (cons "type" "mouse") (cons "action" action) (cons "button" button) (cons "clicks" clicks)
-        (cons "modifiers" (list->vector modifiers))))
+;; A release is a click, or a drag's end when the pointer moved.
+(define (pointer-item action button clicks modifiers)
+  (append (list (cons "type" "pointer"))
+          (case action
+            [("click") (list (cons "action" "up"))]
+            [("drag") (list (cons "action" "up") (cons "drag" #t))]
+            [else (list (cons "action" action))])
+          (list (cons "button" button) (cons "clicks" clicks) (cons "mods" (list->vector modifiers)))))
 
-(test "a mouse item names its mouse key from its action, button, the press's click count and the modifiers, with Option as alt"
-  (check-equal? "S-<double-down-mouse-1>" (keys:item-key (mouse-item "down" 1 2 '("shift"))))
+(test "a pointer event names its mouse key from its action, button, the press's click count and the modifiers, with Option as alt"
+  (check-equal? "S-<double-down-mouse-1>" (keys:item-key (pointer-item "down" 1 2 '("shift"))))
   (check-equal? '("C-M-s-<mouse-1>" "C-M-s-<triple-drag-mouse-1>" "C-M-s-<down-mouse-1>" "C-M-s-<triple-mouse-1>" "C-M-s-<mouse-movement>")
-                (map (lambda (action clicks) (keys:item-key (mouse-item action 1 clicks '("control" "alt" "super"))))
+                (map (lambda (action clicks) (keys:item-key (pointer-item action 1 clicks '("control" "alt" "super"))))
                      '("click" "drag" "down" "click" "move")
                      '(1 3 1 6 2))))
 
 (test "the browser's count of a run's presses is counted in threes from at least 1"
   (check-equal? '("<down-mouse-1>" "<down-mouse-1>" "<double-down-mouse-1>" "<triple-down-mouse-1>" "<down-mouse-1>"
                   "<double-down-mouse-1>" "<triple-down-mouse-1>" "<down-mouse-1>")
-                (map (lambda (clicks) (keys:item-key (mouse-item "down" 1 clicks '()))) '(0 1 2 3 4 5 6 7)))
-  (check-equal? "<down-mouse-3>" (keys:item-key (mouse-item "down" 3 4 '()))))
+                (map (lambda (clicks) (keys:item-key (pointer-item "down" 1 clicks '()))) '(0 1 2 3 4 5 6 7)))
+  (check-equal? "<down-mouse-3>" (keys:item-key (pointer-item "down" 3 4 '()))))
 
 (test "every button is named by its number"
   (check-equal? '("<mouse-2>" "<mouse-3>" "<mouse-8>" "<mouse-9>")
-                (map (lambda (button) (keys:item-key (mouse-item "click" button 1 '()))) '(2 3 8 9))))
+                (map (lambda (button) (keys:item-key (pointer-item "click" button 1 '()))) '(2 3 8 9))))
 
-(test "a wheel item names a wheel key by its direction, with modifiers and no count"
+(test "a wheel's turn names a wheel key by its direction, with modifiers and no count"
   (check-equal? '("<wheel-up>" "C-<wheel-down>" "M-<wheel-left>" "S-<wheel-right>")
-                (map (lambda (direction modifiers)
-                       (keys:item-key (list (cons "type" "mouse") (cons "action" "wheel") (cons "direction" direction)
-                                            (cons "modifiers" modifiers))))
-                     '("up" "down" "left" "right")
+                (map (lambda (turn modifiers)
+                       (keys:item-key (list (cons "type" "pointer") (cons "action" "wheel") (cons "turn" turn)
+                                            (cons "mods" modifiers))))
+                     '(#(0 -1) #(0 1) #(-1 0) #(1 0))
                      '(#() #("control") #("alt") #("shift"))))
-  (check-raises (test-runner:raised-with 'keys:item-key "a wheel item without a direction")
-    (keys:item-key '(("type" . "mouse") ("action" . "wheel") ("direction" . "in") ("modifiers" . #())))))
+  (check-raises (test-runner:raised-with 'keys:item-key "a wheel event without a turn")
+    (keys:item-key '(("type" . "pointer") ("action" . "wheel") ("turn" . #(0 0)) ("mods" . #())))))
 
 (test "a key item with a name names that key, which must be one key and no mouse key"
   (check-equal? '("C-f" "RET" "<f1>" "x")
@@ -39,12 +44,12 @@
       (check-raises (test-runner:raised-with 'keys:item-key "not a key's name") (keys:item-key (list (cons "type" "key") (cons "name" name)))))
     '("C-x C-f" "<mouse-1>" "<wheel-up>" 7)))
 
-(test "a mouse item without an action, a button, a click count or a known modifier is refused"
-  (check-raises (test-runner:raised-with 'keys:item-key "a mouse item without an action") (keys:item-key (mouse-item "hover" 1 1 '())))
-  (check-raises (test-runner:raised-with 'keys:item-key "a mouse item without a button")
-    (keys:item-key '(("type" . "mouse") ("action" . "down") ("clicks" . 1) ("modifiers" . #()))))
-  (check-raises (test-runner:raised-with 'keys:item-key "a mouse item without a click count") (keys:item-key (mouse-item "down" 1 -1 '())))
-  (check-raises (test-runner:raised-with 'keys:item-key "not a modifier name") (keys:item-key (mouse-item "down" 1 1 '("left-option")))))
+(test "a pointer event without an action, a button, a click count or a known modifier is refused"
+  (check-raises (test-runner:raised-with 'keys:item-key "a pointer event without an action") (keys:item-key (pointer-item "hover" 1 1 '())))
+  (check-raises (test-runner:raised-with 'keys:item-key "a pointer event without a button")
+    (keys:item-key '(("type" . "pointer") ("action" . "down") ("clicks" . 1) ("mods" . #()))))
+  (check-raises (test-runner:raised-with 'keys:item-key "a pointer event without a click count") (keys:item-key (pointer-item "down" 1 -1 '())))
+  (check-raises (test-runner:raised-with 'keys:item-key "not a modifier name") (keys:item-key (pointer-item "down" 1 1 '("left-option")))))
 
 (test "an event is a mouse key and a posn, or for a drag two; any value but #f is a posn"
   (let ([press '("S-<double-down-mouse-1>" #(3 1205))] [drag '("<drag-mouse-1>" #(3 10) #(3 20))])

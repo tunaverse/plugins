@@ -63,7 +63,9 @@
               (thunk))))))
     result))
 
+;; A user clicks what was last drawn, so the view is drawn first.
 (define (click-at! v at)
+  (test-user:settle)
   (test-user:click! v at))
 
 ;; Each part at the bottom is a region holding a view, so its attributes
