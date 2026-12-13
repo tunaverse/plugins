@@ -58,8 +58,8 @@
 
 ;; A user clicks what they see, so the chevron is looked for in the drawn heading.
 (define (click-chevron! . identity)
-  (let* ([at (number->string (ui:section-heading-start (apply find-section identity)))]
-         [heading (find (lambda (e) (exists (lambda (s) (equal? at (test-user:element-attribute s "data-at"))) (test-user:elements-with e "data-at")))
+  (let* ([at (ui:section-heading-start (apply find-section identity))]
+         [heading (find (lambda (e) (exists (lambda (s) (eqv? at (ui-test:mark-position s))) (test-user:elements-with e "data-tuna-at")))
                         (ui-test:elements (view) "ui-section-heading"))])
     (test-user:click-element! (car (test-user:elements heading "ui-section-chevron")))))
 

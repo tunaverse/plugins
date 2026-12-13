@@ -56,7 +56,8 @@
     (test-browser:wait-for-applied first-page)
     (test-browser:press! first-page "M->")
     (let* ([quiet-view (layout:selected-view)] [id (views:id quiet-view)]
-           [point-line (document:line (buffers:document quiet) (views:point quiet-view))])
+           [doc (buffers:document quiet)]
+           [point-line (document:line doc (views:point quiet-view))])
       ;; With no cursor drawn the view keeps the row that holds point.
       (define (point-row-shown?)
         (let* ([view (car (page-query first-page (format "#view-~a" id)))]
@@ -66,7 +67,8 @@
                [row (and to (page-query first-page (string-append "#" (substring to 0 (string-index to #\")))))])
           (and (pair? row)
                (equal? point-line
-                       (string->number (element-attribute (car row) "data-line")))
+                       (let ([mark (element-attribute (car row) "data-tuna-at")])
+                         (document:line doc (string->number (substring mark 1 (string-length mark))))))
                (let ([r (element-box (car row))] [w (element-box view)])
                  (and (>= (rectangle-y r) (rectangle-y w))
                       (<= (+ (rectangle-y r) (rectangle-height r)) (+ (rectangle-y w) (rectangle-height w))))))))

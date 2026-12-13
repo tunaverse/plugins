@@ -48,7 +48,8 @@
 
 (define (view-selector) (format "#view-~a" (views:id v)))
 
-(define (line-selector line) (format "~a .line[data-line=\"~a\"]" (view-selector) line))
+;; A line's element is marked with where its row starts.
+(define (line-selector line) (format "~a .line[data-tuna-at=\"t~a\"]" (view-selector) (views-test/text:row-start v line)))
 
 (define (cell-selector line column) (format "~a .view-gutter-cell[data-gutter=\"~a\"]" (line-selector line) column))
 
@@ -117,11 +118,13 @@
   (settle!))
 
 (test "a click on a cell's text, or on its mark, is a click at its line's start; a click on the text is the text's"
-  (test-browser:click! page (test-browser:call (lambda () (car (page-query page (cell-selector 2 "margin"))))))
+  (let ([selector (cell-selector 2 "margin")])
+    (test-browser:click! page (test-browser:call (lambda () (car (page-query page selector))))))
   (check-equal? (line-start v 2) (views:point v))
   (buffers:add-span! (buffers:layer b words) 7 11 '((face . keyword)))
   (settle!)
-  (test-browser:click! page (test-browser:call (lambda () (car (page-query page (format "~a [data-face=\"keyword\"]" (line-selector 1)))))))
+  (let ([selector (format "~a [data-face=\"keyword\"]" (line-selector 1))])
+    (test-browser:click! page (test-browser:call (lambda () (car (page-query page selector))))))
   (check-equal? 9 (views:point v))
   (buffers:remove-span! (buffers:layer b words) '((face . keyword)))
   (settle!))

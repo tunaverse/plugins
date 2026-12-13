@@ -59,7 +59,7 @@
   (map (lambda (cell) (list (test-user:element-attribute cell "data-gutter") (test-user:element-text cell)))
        (test-user:elements line "view-gutter-cell")))
 
-(define (lines-of e) (filter (lambda (l) (test-user:element-attribute l "data-line")) (test-user:elements e "line")))
+(define (lines-of e) (filter (lambda (l) (test-user:element-attribute l "data-tuna-at")) (test-user:elements e "line")))
 
 (define (gutter-size page view) (views-test/page:frame-property (views-test/page:shown-frame page view) "--views-gutter-size"))
 
@@ -86,10 +86,10 @@
   (check-raises assertion-violation? (views:gutter-size 'v (client desktop)))
   (check-raises assertion-violation? (views:gutter-size v 'desktop)))
 
-(test "a cell stands for where its line's first item starts: data-at and data-to both that place; each cell is its column's width"
+(test "a cell stands for where its line's first item starts: its mark names that place; each cell is its column's width"
   (let ([cells (test-user:elements (drawn desktop v) "view-gutter-cell")])
-    (check-equal? (list (line-start 2) (line-start 2))
-                  (map (lambda (a) (string->number (test-user:element-attribute (caddr cells) a))) '("data-at" "data-to")))
+    (check-equal? (string-append "n" (number->string (line-start 2)))
+                  (test-user:element-attribute (caddr cells) "data-tuna-at"))
     (check-equal? '("--views-gutter-cell-size: 0.5em" "--views-gutter-cell-size: 4em")
                   (map (lambda (c) (test-user:element-attribute c "style")) (list (car cells) (cadr cells))))))
 

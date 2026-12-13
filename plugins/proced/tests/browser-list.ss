@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp page) (proced) (proced-test) (system-processes)
+(import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp page) (proced) (proced-test) (system-processes) (views-test text)
         (processes) (buffers) (document) (views) (layout) (options) (echo-area) (minibuffer) (completion)
         (command-picker) (header-line) (design-tokens))
 
@@ -32,7 +32,7 @@
 
 (test "the column names show over their columns, with Emacs's help text as each name's title"
   (check-equal? "mouse-1, mouse-2: sort by attribute -%CPU (descending)" (attribute (header-name "proced:cpu") "title"))
-  (let ([name (box (header-name "proced:pid"))] [row (box (car (query (format "#view-~a .line[data-line=\"1\"]" (view-id)))))])
+  (let ([name (box (header-name "proced:pid"))] [row (box (car (query (format "#view-~a .line[data-tuna-at=\"t~a\"]" (view-id) (views-test/text:row-start (proced-test:view) 1)))))])
     (check (< (abs (- (rectangle-x name) (+ (rectangle-x row) (* 2 (/ (rectangle-width name) 3))))) (rectangle-width name)))))
 
 (test "a click on a column name sorts by it and leaves point"

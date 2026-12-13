@@ -1,4 +1,4 @@
-(import (ui) (tuna) (test) (test-runner) (test-user) (test-browser) (cdp page) (haml) (layout) (views) (buffers) (document)
+(import (ui) (views-test text) (tuna) (test) (test-runner) (test-user) (test-browser) (cdp page) (haml) (layout) (views) (buffers) (document)
         (keys) (commands) (options) (tables) (header-line))
 
 (define page (test-browser:open (page-options [width 1000] [height 600] [color-scheme (color-scheme light)])))
@@ -48,7 +48,7 @@
 (define (name-element) (car (query (format ".layout-view:has(> #view-~a) > .header-line [data-part]" (views:id v)))))
 
 (define (first-row-x)
-  (let ([line (car (query (format "#view-~a .line[data-line=\"1\"]" (views:id v))))])
+  (let ([line (car (query (format "#view-~a .line[data-tuna-at=\"t~a\"]" (views:id v) (views-test/text:row-start v 1))))])
     (rectangle-x (box line))))
 
 (test "the line is drawn above the view and stays put while the view scrolls down"

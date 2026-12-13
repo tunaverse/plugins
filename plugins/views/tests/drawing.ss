@@ -19,7 +19,7 @@
 
 (define (classes es) (map (lambda (e) (attribute e "class")) es))
 
-(define (ranges es) (map (lambda (e) (list (number e "data-at") (number e "data-to"))) es))
+(define (ranges es) (map (lambda (e) (list (views-test/page:mark-position e) (number e "data-to"))) es))
 
 (define (faces e)
   (map (lambda (f) (list (attribute f "data-face") (test-user:element-text f)))
@@ -84,7 +84,7 @@
                                                                   (views-test/md:para '() "How can I help?"))))]
          [lines (lines-of (drawn v))])
     (check-equal? '("Hello." "How can I help?") (texts lines))
-    (check-equal? '("1" "1") (map (lambda (l) (attribute l "data-line")) lines))
+    (check-equal? '("1" "1") (map (lambda (l) (number->string (document:line (buffers:document (views:buffer v)) (views-test/page:mark-position l)))) lines))
     (check (not (equal? (attribute (car lines) "id") (attribute (cadr lines) "id"))))))
 
 (test "an empty buffer draws one empty line holding the cursor"
@@ -113,7 +113,7 @@
                     (map (lambda (f) (attribute f "title")) (list-head (cdr faced) 4)))
       (check-equal? '("verb" "mark" "strong") (map (lambda (f) (attribute f "data-face")) (test-user:elements-with (car faced) "data-face")))
       (check-equal? '((4 4 "") (5 5 "[x] ") (10 15 "now"))
-        (map (lambda (d) (list (number d "data-at") (number d "data-to") (test-user:element-text d)))
+        (map (lambda (d) (list (views-test/page:mark-position d) (number d "data-to") (test-user:element-text d)))
              (test-user:elements e "datum")))
       (check-equal? '("b.png") (map (lambda (i) (attribute i "src")) (test-user:elements e "md-image"))))
     (check-equal? #f (assoc "mine" (faces (drawn (views:make notes)))))))

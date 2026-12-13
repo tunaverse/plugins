@@ -139,8 +139,13 @@
 
 (define %reports 0)
 
+;; A node's mark is "n" and where it starts.
+(define (node-start node)
+  (let ([mark (test-user:element-attribute node "data-tuna-at")])
+    (string->number (substring mark 1 (string-length mark)))))
+
 (define (drawn-row-tokens)
-  (map (lambda (node) (cons (string->number (test-user:element-attribute node "data-at")) (row-text (caddr node))))
+  (map (lambda (node) (cons (node-start node) (row-text (caddr node))))
        (filter (lambda (node)
                  (let ([first (and (pair? (cddr node)) (caddr node))])
                    (and (pair? first) (symbol? (car first)) (equal? "ui-list-row" (test-user:element-attribute first "class")))))
@@ -161,9 +166,8 @@
 (define (scroll-by-hand! row)
   (let* ([v (rows-view)]
          [drawn (find (lambda (n) (test-user:element-attribute n "data-tuna-row"))
-                      (test-user:elements-with (view-element v) "data-at"))]
-         [number (lambda (name) (string->number (test-user:element-attribute drawn name)))]
-         [top (+ (number "data-tuna-row") (- (+ (list-start) 1 row) (number "data-at")))])
+                      (test-user:elements (view-element v) "node"))]
+         [top (+ (string->number (test-user:element-attribute drawn "data-tuna-row")) (- (+ (list-start) 1 row) (node-start drawn)))])
     (views-test/page:report! (views-test/page:of (test-user:client) 200) v 1 0 #t
                              (cons "top" (vector top 0.0)) (cons "bottom" (vector (+ top 10) 0.0))
                              (cons "ask" `(("rows" . ,(vector (max 0 (- top 20)) (+ top 31))))))))

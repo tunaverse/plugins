@@ -221,7 +221,7 @@
 (test "an item keeps its element's id while text is inserted above it"
   (let ([id-of-line (lambda (line)
                       (test-user:element-attribute
-                        (find (lambda (l) (equal? (number->string line) (test-user:element-attribute l "data-line")))
+                        (find (lambda (l) (equal? line (document:line (buffers:document b) (views-test/page:mark-position l))))
                               (test-user:elements (views-test/page:view-element phone v) "line"))
                         "id"))])
     (report! phone v 1 0 #f)
@@ -264,7 +264,7 @@
   (let* ([wide (make-buffer "wide" (string-append (make-string 6000 #\a) "\n" (make-string 6000 #\x4E00) "\nshort\n"))]
          [s (views:make wide)]
          [pieces (lambda (line)
-                   (let ([l (find (lambda (l) (equal? (number->string line) (test-user:element-attribute l "data-line")))
+                   (let ([l (find (lambda (l) (equal? line (document:line (buffers:document wide) (views-test/page:mark-position l))))
                                   (test-user:elements (views-test/page:view-element desktop s) "line"))])
                      (map (lambda (g) (number g "data-tuna-piece")) (test-user:elements-with l "data-tuna-piece"))))])
     (report! desktop s 1 0 #t (cons "x" 2000) (cons "left" '#(#(0 6 0.5) #(1 3 0.25))))

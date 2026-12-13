@@ -15,8 +15,10 @@
   (map (lambda (r) (list (attribute r "class") (test-user:element-text r)))
        (test-user:elements (drawn v) "region")))
 
+(define (line-of v e) (document:line (buffers:document (views:buffer v)) (views-test/page:mark-position e)))
+
 (define (held-lines v)
-  (map (lambda (l) (string->number (attribute l "data-line"))) (test-user:elements (drawn v) "region-line")))
+  (map (lambda (l) (line-of v l)) (test-user:elements (drawn v) "region-line")))
 
 (define (faced e)
   (map (lambda (f) (list (attribute f "data-face") (test-user:element-text f)))
@@ -53,7 +55,7 @@
   (let ([v (views:make (linked))])
     (views:set-mark! v from)
     (views:set-point! v to)
-    (let ([line (find (lambda (l) (equal? "2" (attribute l "data-line"))) (test-user:elements (drawn v) "line"))])
+    (let ([line (find (lambda (l) (and (views-test/page:mark-position l) (= 2 (line-of v l)))) (test-user:elements (drawn v) "line"))])
       (test-user:elements line "region"))))
 
 (define (piece-list regions)
@@ -84,7 +86,7 @@
     (views:set-mark! pv 2)
     (views:set-point! pv 7)
     (let ([marked (test-user:elements-with (drawn pv) "data-region")])
-      (check-equal? '("4") (map (lambda (n) (attribute n "data-at")) marked))
+      (check-equal? '("4") (map (lambda (n) (number->string (views-test/page:mark-position n))) marked))
       (check-equal? '("node") (map (lambda (n) (attribute n "class")) marked)))))
 
 (test "the region holds every layer's spans, and marks those of a layer above priority 0 that it reaches as above-region"

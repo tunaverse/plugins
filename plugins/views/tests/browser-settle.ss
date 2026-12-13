@@ -29,8 +29,8 @@
   (vector->list
     (view-js (string-append
                "(() => { const top = view.getBoundingClientRect().top;"
-               " const line = [...view.querySelectorAll('.line[data-line]')].find((l) => l.getBoundingClientRect().bottom > top + 1);"
-               " return [line.dataset.line, line.getBoundingClientRect().top - top]; })()"))))
+               " const line = [...view.querySelectorAll('.line[data-tuna-at]')].find((l) => l.getBoundingClientRect().bottom > top + 1);"
+               " return [line.dataset.tunaAt, line.getBoundingClientRect().top - top]; })()"))))
 
 (define (view-box)
   (let ([selector (format "#view-~a" (views:id (view)))])

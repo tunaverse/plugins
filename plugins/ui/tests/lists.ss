@@ -173,7 +173,7 @@
   (ui:select-row! (hl) (view) 3)
   (let* ([drawn (ui-test:drawn (view))]
          [heading (find (lambda (e) (equal? "mid" (test-user:element-text e))) (test-user:elements drawn "ui-list-heading"))]
-         [row-holders (filter (lambda (e) (pair? (test-user:elements e "ui-list-row"))) (test-user:elements-with drawn "data-at"))])
+         [row-holders (filter (lambda (e) (pair? (test-user:elements e "ui-list-row"))) (test-user:elements-with drawn "data-to"))])
     (check (for-all (lambda (e) (null? (test-user:elements e "ui-list-heading"))) row-holders))
     (check-equal? 'li (car heading))))
 

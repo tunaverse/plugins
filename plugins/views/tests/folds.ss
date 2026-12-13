@@ -13,7 +13,7 @@
 
 (define (fold-marks v)
   (map (lambda (f)
-         (list (string->number (test-user:element-attribute f "data-at"))
+         (list (views-test/page:mark-position f)
                (string->number (test-user:element-attribute f "data-to"))
                (test-user:element-text f)))
        (test-user:elements (views-test/page:element-for-no-client v) "fold")))
@@ -64,7 +64,7 @@
     (views:set-point! v 2)
     (check-equal? 15 (views:point v))
     (check-equal? '("ive six" "sev") (line-texts v))
-    (check-equal? "15" (test-user:element-attribute (car (drawn-lines v)) "data-at"))
+    (check-equal? "15" (number->string (views-test/page:mark-position (car (drawn-lines v)))))
     (check-equal? '(0 30) (bounds w))
     (buffers:replace! notes 15 15 "x")
     (buffers:replace! notes 27 27 "y")
@@ -136,7 +136,7 @@
 
 (define (texts-and-marks e)
   (list (map test-user:element-text (test-user:elements-with e "data-tuna-row"))
-        (map (lambda (f) (string->number (test-user:element-attribute f "data-at"))) (test-user:elements e "fold"))))
+        (map views-test/page:mark-position (test-user:elements e "fold"))))
 
 (test "a fold's mark stands where the first thing it hides was, whichever rows a page asks for"
   (let* ([page (views-test/page:open 400)] [v (views:make (three-paragraphs))])

@@ -225,8 +225,8 @@
   (options:unset! ui:highlight-current-section?))
 
 (define (chevron-of . identity)
-  (let ([at (number->string (apply heading-of identity))])
-    (find (lambda (e) (pair? (filter (lambda (s) (equal? at (test-user:element-attribute s "data-at"))) (test-user:elements-with e "data-at"))))
+  (let ([at (apply heading-of identity)])
+    (find (lambda (e) (pair? (filter (lambda (s) (eqv? at (ui-test:mark-position s))) (test-user:elements-with e "data-tuna-at"))))
           (ui-test:elements v "ui-section-heading"))))
 
 (define (click-chevron! . identity)

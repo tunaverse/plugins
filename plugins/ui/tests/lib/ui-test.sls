@@ -39,8 +39,15 @@
     [(v at) (click-at! v at "<mouse-1>")]
     [(v at key) (drawn v) (test-user:click! v at key)]))
 
+;; The position an element's mark names: the digits after its letter.
+(define (mark-position e)
+  (let ([at (test-user:element-attribute e "data-tuna-at")])
+    (and at (fx> (string-length at) 1) (memv (string-ref at 0) (quote (#\t #\n)))
+         (let ([end (let loop ([i 1]) (if (and (fx< i (string-length at)) (char-numeric? (string-ref at i))) (loop (fx+ i 1)) i))])
+           (and (fx> end 1) (string->number (substring at 1 end)))))))
+
 (define (token-element at)
-  (or (find (lambda (e) (equal? (number->string at) (test-user:element-attribute e "data-at")))
+  (or (find (lambda (e) (eqv? at (mark-position e)))
             (test-user:elements-with (test-user:screen) "data-to"))
       (assertion-violation 'ui-test:token-element "no element of the last screen stands for the token" at)))
 

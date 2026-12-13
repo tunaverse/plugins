@@ -242,7 +242,7 @@
     (check-equal? '() wrong)))
 
 (define (marks element)
-  (map (lambda (name) (test-user:element-attribute element name)) '("data-line" "data-at" "data-to")))
+  (map (lambda (name) (test-user:element-attribute element name)) '("data-tuna-at" "data-to")))
 
 ;; What a page counts of a drawn view, each with the number the page
 ;; gives it: a row's element, or each piece of a line whose pieces flow

@@ -84,7 +84,7 @@
                            (let ([label (test-user:element-attribute node "data-flash-label")])
                              (when label (put-string p (string-append "{" label "}")))
                              (for-each walk (%children node)))])))))
-                (filter (lambda (l) (test-user:element-attribute l "data-line")) (test-user:elements e "line")))
+                (filter (lambda (l) (test-user:element-attribute l "data-tuna-at")) (test-user:elements e "line")))
            '()))]))
 
 (define faced
