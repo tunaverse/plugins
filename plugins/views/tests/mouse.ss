@@ -88,7 +88,7 @@
   (check-equal? '(("<mouse-1>" 11 #t)) (take!))
   (check-equal? "\n\nXXone \nthree\n" (document:text (buffers:document b))))
 
-(test "a press is kept for its drag's start, followed to now; a release off every view ends the press there at no position, and a press with no place names none"
+(test "a press is kept for its drag's start, followed to now; a release off the pressed view ends the press there at no position, and a press with no place names none"
   (mouse! v (list (text 3)) '("action" . "down") '("count" . 0))
   (buffers:replace! b 1 1 "!")
   (mouse! v (list (text 4)) '("action" . "up") '("drag" . #t) '("count" . 4))
@@ -98,9 +98,13 @@
   (mouse! v (list (text 3)) '("action" . "down") '("count" . 0))
   (web:post-input! c1 '(("type" . "pointer") ("action" . "up") ("button" . 1) ("clicks" . 1) ("mods" . #())))
   (test-user:settle)
+  (let ([elsewhere (views:make (make-buffer "elsewhere" "far\n"))])
+    (mouse! v (list (text 3)) '("action" . "down") '("count" . 0))
+    (mouse! elsewhere (list (text 1)) '("action" . "up") '("drag" . #t) '("count" . 1)))
   (mouse! v '() '("action" . "down"))
   (check-equal? '(("<down-mouse-1>" 3 #t) ("<drag-mouse-1>" 4 8 #t) ("<down-mouse-1>" 3 #t) ("<drag-mouse-1>" 3 #f #t)
-                  ("<down-mouse-1>" 3 #t) ("<mouse-1>" #f #t) ("<down-mouse-1>" #f #t))
+                  ("<down-mouse-1>" 3 #t) ("<mouse-1>" #f #t) ("<down-mouse-1>" 3 #t) ("<drag-mouse-1>" 3 #f #t)
+                  ("<down-mouse-1>" #f #t))
                 (take!)))
 
 (test "a stale press reports once, and its release runs nothing and reports nothing more"

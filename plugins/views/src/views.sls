@@ -4734,8 +4734,9 @@
       (when (member action '("up" "down")) (stop-edge-ticks! c))
       (let* ([sm (and at (read-marks at count))] [v (and sm (find-view (spot-marks-view sm)))]
              [b (and v (fx= (spot-marks-showing sm) (view-record-shown-count v)) (bound-buffer v))]
-             [press (let ([pr (eq-hashtable-ref presses c #f)])
-                      (and pr (or (not v) (and (eq? (mouse-press-view pr) v) (fx= (mouse-press-showing pr) (spot-marks-showing sm)))) pr))])
+             [held (eq-hashtable-ref presses c #f)]
+             [press (and held (or (not v) (and (eq? (mouse-press-view held) v) (fx= (mouse-press-showing held) (spot-marks-showing sm))))
+                         held)])
         ;; While a grid takes the mouse, an event names the grid's node,
         ;; never a character that a redraw makes stale.
         (let-values ([(p node) (cond
@@ -4749,10 +4750,13 @@
             (with-view-bound v b (lambda () (keys:press! c event))))
           (cond
             [(equal? action "move")
+             ;; Past the pressed view's edge the pointer is over whatever
+             ;; lies there, so the press held is the one the edge is of.
              (let ([out (field-or-false item "out")] [key (keys:item-key item)])
                (cond
-                 [(and press (vector? out) (fx= (vector-length out) 2) (memv (vector-ref out 1) '(-1 1)))
-                  (let ([pv (mouse-press-view press)])
+                 [(and held (not (eq? (mouse-press-anchor held) 'stale))
+                       (vector? out) (fx= (vector-length out) 2) (memv (vector-ref out 1) '(-1 1)))
+                  (let ([pv (mouse-press-view held)])
                     (start-edge-ticks! c pv (bound-buffer pv) key (vector-ref out 1)))]
                  [else
                   (stop-edge-ticks! c)
@@ -4787,18 +4791,18 @@
              (eq-hashtable-delete! presses c)
              (let ([key (keys:item-key item)])
                (cond
-                 [(and press (eq? (mouse-press-anchor press) 'stale)) (void)]
-                 ;; A release off every view ends its press in the pressed
-                 ;; view, at no position.
-                 [(and press (not v))
-                  (let* ([pv (mouse-press-view press)]
-                         [pb (and (fx= (mouse-press-showing press) (view-record-shown-count pv)) (bound-buffer pv))]
+                 [(and held (eq? (mouse-press-anchor held) 'stale)) (void)]
+                 ;; A release off the pressed view ends its press there, at
+                 ;; no position.
+                 [(and held (not (eq? v (mouse-press-view held))))
+                  (let* ([pv (mouse-press-view held)]
+                         [pb (and (fx= (mouse-press-showing held) (view-record-shown-count pv)) (bound-buffer pv))]
                          [nowhere (make-posn-record (view-record-id pv) #f #f '() #f #f #f)])
                     (if pb
                         (with-view-bound pv pb
                           (lambda ()
                             (keys:press! c (if (equal? (field-or-false item "drag") #t)
-                                               (list key (press-start press pv) nowhere)
+                                               (list key (press-start held pv) nowhere)
                                                (list key nowhere)))))
                         (stale-click)))]
                  ;; The press's own command may have changed what it
