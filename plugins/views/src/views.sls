@@ -4788,6 +4788,19 @@
              (let ([key (keys:item-key item)])
                (cond
                  [(and press (eq? (mouse-press-anchor press) 'stale)) (void)]
+                 ;; A release off every view ends its press in the pressed
+                 ;; view, at no position.
+                 [(and press (not v))
+                  (let* ([pv (mouse-press-view press)]
+                         [pb (and (fx= (mouse-press-showing press) (view-record-shown-count pv)) (bound-buffer pv))]
+                         [nowhere (make-posn-record (view-record-id pv) #f #f '() #f #f #f)])
+                    (if pb
+                        (with-view-bound pv pb
+                          (lambda ()
+                            (keys:press! c (if (equal? (field-or-false item "drag") #t)
+                                               (list key (press-start press pv) nowhere)
+                                               (list key nowhere)))))
+                        (stale-click)))]
                  ;; The press's own command may have changed what it
                  ;; pressed, as a tab's press collapses its container.
                  [(not (equal? (field-or-false item "drag") #t))
@@ -4795,13 +4808,14 @@
                     [(and v (not (eq? p 'stale))) (run! (list key (posn)))]
                     [(not (and press b (eqv? (mouse-press-version press) (buffers:version b)))) (stale-click)])]
                  [(and press b)
-                  (let* ([start (mouse-press-anchor press)] [from (mouse-press-posn press)])
-                    (run! (list key
-                                (make-posn-record (view-record-id v) (and start (buffers:anchor-position start)) (posn-record-node from)
-                                                  (posn-record-keymaps from) (posn-record-column from) (posn-record-row from)
-                                                  (posn-record-part from))
-                                (if (eq? p 'stale) (spot-posn v b sm #f #f item) (posn)))))]
+                  (run! (list key (press-start press v) (if (eq? p 'stale) (spot-posn v b sm #f #f item) (posn))))]
                  [else (stale-click)]))])))))
+
+  ;; A drag starts where its press was, followed through the edits since.
+  (define (press-start press v)
+    (let ([start (mouse-press-anchor press)] [from (mouse-press-posn press)])
+      (make-posn-record (view-record-id v) (and start (buffers:anchor-position start)) (posn-record-node from)
+                        (posn-record-keymaps from) (posn-record-column from) (posn-record-row from) (posn-record-part from))))
 
   (define (posn-keymaps posn)
     (let* ([ok? (posn-record? posn)]
