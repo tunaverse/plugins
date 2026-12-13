@@ -9,10 +9,40 @@
 
 (define %answered? #f)
 
+;; A page that is told nothing of what it shows says every element a
+;; watch marked shows, each watch once.
+(define %seen-watches (make-weak-eq-hashtable))
+
+;; A screen this library cannot read is left for the test that drew it to
+;; read, and holds no watch to answer.
+(define (%see-all client)
+  (let ([screen (guard (c [(and (who-condition? c) (eq? 'html->sxml (condition-who c))) #f]) (%sxml 'test-user:open-client client))]
+        [answered (eq-hashtable-ref %seen-watches client '())])
+    (and screen
+    (fold-left
+      (lambda (posted? w)
+        (let ([n (string->number (%attribute w "n"))])
+          (if (memv n answered)
+              posted?
+              (let ([in (find (lambda (e) (equal? (%attribute w "in") (%attribute e "id")))
+                              (%elements-where screen (lambda (e) (%attribute e "id"))))])
+                (set! answered (cons n answered))
+                (eq-hashtable-set! %seen-watches client answered)
+                (web:post-input! client
+                  (list (cons "type" "seen") (cons "watch" n)
+                        (cons "seen" (list->vector
+                                       (if in
+                                           (fold-left (lambda (names e) (let ([name (%attribute e "data-tuna-watch")]) (if (member name names) names (cons name names))))
+                                                      '() (%elements-where in (lambda (e) (%attribute e "data-tuna-watch"))))
+                                           '())))))
+                #t))))
+      #f
+      (%elements-where screen (lambda (e) (%attribute e "data-on:tuna-seen")))))))
+
 (define open-client
   (case-lambda
     [() (open-client (lambda (name value) 'null))]
-    [(answer) (open-client answer (lambda (client) #f))]
+    [(answer) (open-client answer %see-all)]
     [(answer screened)
      (unless (procedure? answer)
        (assertion-violation 'test-user:open-client "not a procedure" answer))
@@ -45,6 +75,7 @@
 (define %first (open-client))
 
 (define (client) %first)
+
 
 (define (%page-of who client)
   (or (hashtable-ref %pages client #f)
