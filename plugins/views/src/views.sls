@@ -737,7 +737,9 @@
             (view-record-shown-count-set! v (fx+ (view-record-shown-count v) 1))
             (view-record-ended?-set! v #f)
             (rows-replaced! v)))
-        (for-each-client-view (lambda (c cs) (forget-range! v cs) (client-view-screen-version-set! cs #f)) v)
+        (for-each-client-view
+          (lambda (c cs) (forget-range! v cs) (client-view-screen-version-set! cs #f) (client-view-tail-set! cs #f))
+          v)
         (forget-items! v)
         (for-each forget-anchor! (hashtable-ref anchors-by-view v '())))))
 
@@ -770,11 +772,12 @@
 
   ;; Read from saved data, a kept state's positions are numbers until a
   ;; buffer of the name is made, as a restored view's are. FOLLOW? says
-  ;; the view kept the cursor in view as it left the buffer.
+  ;; the view kept the cursor in view as it left the buffer, ENDED? that
+  ;; its last rest was at the end.
   (define-record-type kept
     (sealed #t)
     (fields (mutable buffer) (mutable name) (mutable cursors) (mutable place)
-            (mutable folds) (mutable narrowing) states follow?))
+            (mutable folds) (mutable narrowing) states follow? ended?))
 
   (define history-dirty? #f)
 
@@ -789,7 +792,7 @@
     (make-kept b (buffers:name b)
       (map (lambda (c) (cons (cursor-record-point c) (cursor-record-mark c))) (view-record-cursors v))
       (current-place v) (view-record-folds v) (view-record-narrowing v)
-      (view-record-states v) (view-record-moved? v)))
+      (view-record-states v) (view-record-moved? v) (view-record-ended? v)))
 
   (define (bind-kept! k b)
     (let* ([n (buffer-length b)] [spot (lambda (s after?) (make-spot b (fxmin n (spot-position s)) after?))])
@@ -882,7 +885,12 @@
       (forget-measured! v)
       (let ([pl (kept-place k)])
         (place-all! v (map-place pl (lambda (s) (fresh s #f)))))
-      (when (kept-follow? k) (follow! v))))
+      (when (kept-follow? k) (follow! v))
+      ;; Every page starts kept at the end of a view whose last rest was
+      ;; there, as a page new to the view does.
+      (when (kept-ended? k)
+        (view-record-ended?-set! v #t)
+        (for-each-client-view (lambda (c cs) (client-view-tail-set! cs (next-number!))) v))))
 
   (define (show-at-point! v b p pl)
     (show-buffer! v b)
@@ -4228,7 +4236,7 @@
               (view-record-previous-set! v
                 (map (lambda (e)
                        (let-values ([(name place cursors folds narrowing) (apply values e)])
-                         (make-kept #f name cursors (datum-place place) folds narrowing '() #f)))
+                         (make-kept #f name cursors (datum-place place) folds narrowing '() #f #f)))
                      (cadr h)))
               (view-record-next-set! v (caddr h)))))
         (car saved))

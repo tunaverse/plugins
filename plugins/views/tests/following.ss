@@ -208,3 +208,15 @@
     (report! desktop v 1 0 #f (cons "ask" '(("rows" . #(0 3)) ("pieces" . #(#(1 0 2))))))
     (check-equal? '(0 1) (pieces)))
   (views:set-buffer! v b))
+
+(test "a page kept at the end of a buffer that tails is not kept at the end of the next buffer the view shows, and is again when the view shows the first one back"
+  (let ([other (buffers:make (buffers:free-name "other") (views-test/text:lines 300))])
+    (for-each (lambda (x) (buffers:with-buffer x (options:set-local! views:tail #t))) (list b other))
+    (views:set-buffer! v b)
+    (report! phone v 292 0 #t)
+    (check-equal? "end" (kept phone))
+    (views:set-buffer! v other)
+    (check-equal? #f (kept phone))
+    (views:set-buffer! v b)
+    (check-equal? "end" (kept phone))
+    (for-each (lambda (x) (buffers:with-buffer x (options:unset-local! views:tail))) (list b other))))
