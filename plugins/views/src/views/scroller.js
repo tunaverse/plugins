@@ -142,13 +142,8 @@ sheet.replaceSync(`
     /* The browser's own anchoring would hold whatever node it found, and
        the morph reuses nodes without ids for other text. */
     overflow-anchor: none;
-    /* The margins the cursor is kept from the edges, in the view's own
-       lines and cells; across, from the text's edges, inside the padding
-       and the gutter, which is drawn over text scrolled under it. */
-    scroll-padding-block: calc(var(--views-margin-block, 0) * 1lh);
-    scroll-padding-inline: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size, 0em) + var(--views-margin-inline, 0) * 1ch)
-                           calc(var(--views-padding-inline, 0px) + var(--views-margin-inline, 0) * 1ch);
-    /* Neither is inherited, and the host's are what a theme sets. */
+    /* None of these is inherited, and the host's are what a theme sets. */
+    scroll-padding: inherit;
     scrollbar-width: inherit;
     scrollbar-gutter: inherit;
     /* A wheel or swipe past a view's end does not go on to scroll what
