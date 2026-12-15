@@ -64,6 +64,10 @@
 
 (define (release! at) (mouse! "mouseReleased" (car at) (cdr at) (cons "button" "left") (cons "buttons" 0) (cons "clickCount" 1)))
 
+(define (wheel! v turn)
+  (let ([at (evaluate (format "(() => { const r = ~a.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()" (scroller v)))])
+    (mouse! "mouseWheel" (vector-ref at 0) (vector-ref at 1) (cons "deltaX" 0) (cons "deltaY" turn))))
+
 (define inner (views:make (buffers:make (buffers:free-name "inner") (lines "inner" 300))))
 
 (define around (buffers:make (buffers:free-name "outer") (lines "outer" 300)))
@@ -78,7 +82,7 @@
 (settle! outer)
 (settle! inner)
 
-(test "a press on a view's scroll bar is the scroller's: nothing is posted for the pointer and the box is pinned until the release; a press on the bar of a view inside it pins both, and the rest that follows is the inner view's alone; a press on text pins nothing"
+(test "a press on a view's scroll bar is the scroller's: nothing is posted for the pointer and the box is pinned until the release; a press on the bar of a view inside it pins both, and the rest that follows is the inner view's alone; a press on the bar of a view under a hand brings no rest of its own; a press on text pins nothing"
   (let ([from (posts)] [at (bar outer)])
     (press! at)
     (check-equal? '(#t #f) (list (pinned? outer) (pinned? inner)))
@@ -96,6 +100,25 @@
     (settle! inner)
     (check-equal? '() (items-from from "event" "pointer"))
     (check-equal? (list (views:id inner)) (rests-from from)))
+  ;; A finger that has left the view leaves the hand on it until something
+  ;; brings rest. A press on the view's own bar is not that something.
+  (let ([from (posts)] [at (bar outer)])
+    (evaluate (format (string-append "(() => { const s = ~a; s.dispatchEvent(new Event('touchstart'));"
+                                     " const lifted = new Event('touchend'); Object.defineProperty(lifted, 'touches', { value: [] });"
+                                     " s.dispatchEvent(lifted); return true; })()")
+                (scroller outer)))
+    (check (pinned? outer))
+    (press! at)
+    (check (pinned? outer))
+    (wheel! outer 300)
+    (test-runner:wait-until (lambda () (> (scroll-top outer) 100)))
+    (release! at)
+    (test-runner:wait-until (lambda () (not (pinned? outer))))
+    (settle! outer)
+    (check-equal? (list (views:id outer)) (rests-from from))
+    (wheel! outer -300)
+    (test-runner:wait-until (lambda () (= (scroll-top outer) 0)))
+    (settle! outer))
   (let* ([from (posts)]
          [line (test-browser:call
                  (lambda () (element-box (list-ref (page-query page (format "#view-~a > .view-lines > .line" (views:id outer))) 1))))]
@@ -128,16 +151,21 @@
                     (scroller outer) (scroller cut))))
       (let* ([doc (buffers:document (views:buffer cut))]
              [range (lambda (line) (cons (document:line-start doc line) (+ (document:line-start doc line) 3)))])
-        (evaluate (format (string-append "(() => { const read = () => [~a, ~a].map((s) => [s.scrollHeight, s.scrollWidth, s.scrollTop, s.scrollLeft].join(' ')).join(' / ');"
+        (evaluate (format (string-append "(() => { let watched = false;"
+                                         " const read = () => { watched ||= document.querySelector('tuna-watch') !== null;"
+                                         "   return [~a, ~a].map((s) => [s.scrollHeight, s.scrollWidth, s.scrollTop, s.scrollLeft].join(' '))"
+                                         "     .concat(document.querySelector('tuna-watch[style]') === null ? [] : ['a style on the watch']).join(' / '); };"
                                          " const seen = new Set([read()]); let on = true;"
                                          " const frame = () => { if (!on) return; seen.add(read()); requestAnimationFrame(frame); };"
                                          " requestAnimationFrame(frame); document.addEventListener('datastar-fetch', () => queueMicrotask(() => seen.add(read())));"
-                                         " window.__stopSampling = () => { on = false; seen.add(read()); return [...seen]; }; return true; })()")
+                                         " window.__stopSampling = () => { on = false; seen.add(read()); return [watched, [...seen]]; }; return true; })()")
                     (scroller outer) (scroller cut)))
         (check-equal? (list (range 2)) (views:watch cut (test-browser:client page) (list (range 2) (range 9))))
         (test-browser:wait-for-applied page)
         (frames! 3)
-        (check-equal? 1 (vector-length (evaluate "window.__stopSampling()")))))))
+        (let ([sampled (evaluate "window.__stopSampling()")])
+          (check-equal? #t (vector-ref sampled 0))
+          (check-equal? 1 (vector-length (vector-ref sampled 1))))))))
 
 (define b (buffers:make (buffers:free-name "long") (lines "line" 500)))
 
@@ -168,10 +196,6 @@
       (check-equal? #f (pinned? v))
       (settle! v)
       (check-equal? (list (views:id v)) (rests-from from)))))
-
-(define (wheel! v turn)
-  (let ([at (evaluate (format "(() => { const r = ~a.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()" (scroller v)))])
-    (mouse! "mouseWheel" (vector-ref at 0) (vector-ref at 1) (cons "deltaX" 0) (cons "deltaY" turn))))
 
 (test "a view whose element a layout change moves while a hand holds it keeps its element, its pin and the offset the hand gave it, and tells one rest at the release"
   (let* ([v (layout:selected-view)] [at (bar v)])
