@@ -37,7 +37,10 @@
   ;; and the gap fields hold the timer that waits for it. ANSWERED holds
   ;; the numbers of the reports given to a waiting command ahead of their
   ;; turn, and RESUMED the task so answered until an input of the page
-  ;; next runs.
+  ;; next runs. POSTED counts the inputs handed to the main loop that it
+  ;; has not yet taken up, and DISCARDS the times the page's unrun input
+  ;; was discarded: an input handed over before a discard is told from
+  ;; one handed over since by the count it was given.
   ;; FENCE is #f, or unreported once the page's unrun input was discarded,
   ;; reported once the page can be drawn the failure, and then the number
   ;; of the first screen sent since: an input from a page that had not
@@ -46,7 +49,7 @@
   (define-record-type (client make-client client-record?)
     (sealed #t)
     (fields id number code
-            inputs (mutable next-input) (mutable seen-input) (mutable input-gap)
+            inputs (mutable next-input) (mutable seen-input) (mutable input-gap) (mutable posted) (mutable discards)
             reports (mutable next-report) (mutable seen-report) (mutable report-gap) (mutable answered)
             (mutable removed?) (mutable stream)
             (mutable through) (mutable removal-timer)
@@ -60,7 +63,7 @@
       (lambda (new)
         (lambda (id number code links scripts-version)
           (new id number code
-               (make-eqv-hashtable) 1 0 #f
+               (make-eqv-hashtable) 1 0 #f 0 0
                (make-eqv-hashtable) 1 0 #f '()
                #f #f 0 #f #f 0 #f 0 '() #f #f '() '() 0
                links scripts-version "Tuna" #f '() 0 '() '() #f '() 0 #f #f #f 0 #f '() '())))))
@@ -78,12 +81,14 @@
   ;; SECONDS is the limit, read when the wait begins since a server thread
   ;; may start the timer. DRAWN? is whether the client has been given a
   ;; screen since the wait began, and TIMER ends the wait at its limit.
+  ;; FAILURE is the message of a wait that failed, and RAISED? whether
+  ;; its command was told.
   (define-record-type page-wait
     (sealed #t)
-    (fields q who task resume seconds (mutable drawn?) (mutable timer))
+    (fields q who task resume seconds (mutable drawn?) (mutable timer) (mutable failure) (mutable raised?))
     (protocol
       (lambda (new)
-        (lambda (q who task resume seconds) (new q who task resume seconds #f #f)))))
+        (lambda (q who task resume seconds) (new q who task resume seconds #f #f #f #f)))))
 
   (define-record-type code-page
     (sealed #t)
@@ -420,7 +425,9 @@
              (when (fx> fenced 0)
                (enqueue! (lambda () (post-as-web (lambda () (report-fenced fenced))))))))
          (set! queued (fx+ queued 1))
-         (post-item c (lambda (restore) (run-item c n item restore)))])))
+         (client-posted-set! c (fx+ (client-posted c) 1))
+         (let ([discards (client-discards c)])
+           (post-item c (lambda (restore) (run-item c n item discards restore))))])))
 
   (define (report-fenced count)
     (report-warning 'web "~a more ~a typed before that showed ~a not run"
@@ -505,18 +512,19 @@
       (advance! c)))
 
   (define (lost-input-condition count)
-    (condition (make-error) (make-who-condition 'web) (make-format-condition)
-      (make-message-condition
-        (if (fx= count 0)
-            "an input from this page never arrived"
-            (format "an input from this page never arrived, so ~a" (not-run-text count))))
-      (make-irritants-condition '())))
+    (failure-condition 'web (failure-text "an input from this page never arrived" count)))
 
-  (define (not-run-text count)
-    (format "~a ~a typed after it ~a not run" count (if (fx= count 1) "input" "inputs") (if (fx= count 1) "was" "were")))
+  (define (failure-condition who text)
+    (condition (make-error) (make-who-condition who) (make-message-condition text) (make-irritants-condition '())))
 
-  ;; Caller holds the lock. A code page's inputs come as they are posted,
-  ;; so none of its is on the way and it needs no fence.
+  (define (failure-text why count)
+    (if (fx= count 0)
+        why
+        (format "~a, so ~a ~a typed after it ~a not run" why count (if (fx= count 1) "input" "inputs")
+          (if (fx= count 1) "was" "were"))))
+
+  ;; Caller holds the lock. A code page's posts name no screen it has
+  ;; applied, so it has no fence: what it posts after the failure runs.
   (define (discard-parked! c)
     (let ([count (hashtable-size (client-inputs c))])
       (hashtable-clear! (client-inputs c))
@@ -525,13 +533,14 @@
         (client-fence-set! c 'unreported))
       count))
 
-  ;; Caller holds the lock.
+  ;; Caller holds the lock. An input handed to the main loop and not yet
+  ;; taken up is in neither list, so it is counted here and dropped when
+  ;; its turn comes, by the count it was handed over with.
   (define (discard-unrun! c)
     (let ([deferred (length (client-deferred c))])
       (client-deferred-set! c '())
-      (let ([count (fx+ deferred (discard-parked! c))])
-        (assert (null? (client-deferred c)))
-        count)))
+      (client-discards-set! c (fx+ (client-discards c) 1))
+      (fx+ deferred (client-posted c) (discard-parked! c))))
 
   ;; Caller holds the lock. From here the next screen given to the page
   ;; is drawn with the failure reported.
@@ -581,29 +590,52 @@
         (client-wait-set! c #f)
         (cancel-limit! w)
         (let ([count (discard-unrun! c)])
+          (page-wait-failure-set! w (failure-text why count))
           (advance! c)
-          ((page-wait-resume w) (lambda () (raise-failed c (page-wait-who w) why count)))))))
+          ((page-wait-resume w) (lambda () (raise-failure c w)))))))
 
-  (define (raise-failed c who why count)
-    (with-lock (show-fence! c))
-    (if (fx= count 0)
-        (error who why)
-        (error who (format "~a, so ~a" why (not-run-text count)))))
+  ;; A cancel that landed between the fence and the raise would leave the
+  ;; discard unreported, so both are done masked.
+  (define (raise-failure c w)
+    (call-with-cancellation-masked
+      (lambda (restore)
+        (with-lock
+          (page-wait-raised?-set! w #t)
+          (show-fence! c))
+        (error (page-wait-who w) (page-wait-failure w)))))
+
+  ;; Caller holds the lock. A command cancelled before it resumed never
+  ;; runs what it was resumed with, so a quit that came as its wait failed
+  ;; would leave the discard unsaid and the fence up for good. The lock's
+  ;; holder may not post, so the report goes by the sender.
+  (define (report-unraised! c w)
+    (when (and (page-wait-failure w) (not (page-wait-raised? w)))
+      (page-wait-raised?-set! w #t)
+      (enqueue!
+        (lambda ()
+          (post-as-web
+            (lambda ()
+              (with-lock (show-fence! c))
+              (report (failure-condition (page-wait-who w) (page-wait-failure w)))))))))
 
   ;; The hold ended when the wait returned, and the inputs deferred
   ;; behind it run once the answered command pauses or ends, so only
-  ;; until then can they still be discarded.
+  ;; until then can they still be discarded. A cancel that landed after
+  ;; the discard would leave it unreported, so the raise is masked too.
   (define (refuse-resumed c who why)
-    (let ([count (with-lock
-                   (and (eq? (client-resumed c) (current-task))
-                        (begin
-                          (client-resumed-set! c #f)
-                          (let ([count (discard-unrun! c)])
-                            (advance! c)
-                            count))))])
-      (unless count
-        (assertion-violation 'web:refuse-answer "the calling command was not just given an answer by the client" c))
-      (raise-failed c who why count)))
+    (call-with-cancellation-masked
+      (lambda (restore)
+        (let ([count (with-lock
+                       (and (eq? (client-resumed c) (current-task))
+                            (begin
+                              (client-resumed-set! c #f)
+                              (let ([count (discard-unrun! c)])
+                                (show-fence! c)
+                                (advance! c)
+                                count))))])
+          (unless count
+            (assertion-violation 'web:refuse-answer "the calling command was not just given an answer by the client" c))
+          (error who (failure-text why count))))))
 
   (define (cancel-limit! w)
     (let ([timer (page-wait-timer w)])
@@ -665,9 +697,11 @@
                           #f]))])
                 (when refused (resume refused))))))
         (lambda ()
-          (when (and w (eq? (client-wait c) w))
-            (client-wait-set! c #f)
-            (cancel-limit! w))))))
+          (when w
+            (when (eq? (client-wait c) w)
+              (client-wait-set! c #f)
+              (cancel-limit! w))
+            (report-unraised! c w))))))
 
   (define (late-event-count) (with-lock late-events))
 
@@ -699,11 +733,15 @@
   ;; them to run outside what it quit. An input that arrives while earlier
   ;; ones still wait joins them, since it may run before the task that
   ;; releases them continues.
-  (define (run-item c seq item restore)
+  ;; An input handed over before the page's unrun input was discarded was
+  ;; typed before the failure and counted with it, so it is dropped.
+  (define (run-item c seq item discards restore)
     (unless (with-lock
               (set! queued (fx- queued 1))
-              (and (or (fx> (client-held c) 0) (pair? (client-deferred c)))
-                   (begin (client-deferred-set! c (append (client-deferred c) (list (cons seq item)))) #t)))
+              (client-posted-set! c (fx- (client-posted c) 1))
+              (or (fx< discards (client-discards c))
+                  (and (or (fx> (client-held c) 0) (pair? (client-deferred c)))
+                       (begin (client-deferred-set! c (append (client-deferred c) (list (list seq item discards)))) #t))))
       (handle c seq item restore)))
 
   ;; An item task spawned under the lock by a task starts masked, as the
@@ -745,11 +783,12 @@
                       (let ([items (client-deferred c)])
                         (and (fx= (client-held c) 0) (pair? items)
                              (begin
+                               (assert (fx= (caddr (car items)) (client-discards c)))
                                (client-deferred-set! c (cdr items))
                                (when (pair? (cdr items)) (post-deferred! c))
                                (car items)))))])
           (when next
-            (handle c (car next) (cdr next) restore))))))
+            (handle c (car next) (cadr next) restore))))))
 
   ;; The question goes after the screen the batch draws, so the page
   ;; answers about what the asking command has done so far.
@@ -812,11 +851,11 @@
 
   (define (count? v) (and (fixnum? v) (fx>= v 0)))
 
-  (define (number? v) (and (fixnum? v) (fx> v 0)))
+  (define (ordinal? v) (and (fixnum? v) (fx> v 0)))
 
   (define (numbered signals name number)
     (let ([item (field signals name)])
-      (and (json-object? item) (number? (field item number)) item)))
+      (and (json-object? item) (ordinal? (field item number)) item)))
 
   ;; Caller holds the lock. A post is an input or a report, never both,
   ;; and one whose numbers cannot be a page's runs nowhere: its number is
@@ -827,7 +866,7 @@
       (and (count? after) (count? applied) (not (and event report))
            (cond
              [event (admit-input! c (field event "n") after applied event)]
-             [(and report (let ([q (assoc "q" report)]) (or (not q) (number? (cdr q)))))
+             [(and report (let ([q (assoc "q" report)]) (or (not q) (ordinal? (cdr q)))))
               (admit-report! c (field report "r") after report)]
              [else #f]))))
 

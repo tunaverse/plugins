@@ -390,6 +390,24 @@
       (check-equal? 1 (length (taken!))))
     (web:close-client! page)))
 
+(test "a code page's input posted after its answer and before the command resumes is not run when the command refuses the answer"
+  (let* ([page (open-code-page)]
+         [refuser (spawn-task
+                    (lambda (restore)
+                      (guard (e [(error? e) (condition-message e)])
+                        (web:await page 'coded ask!)
+                        (web:refuse-answer page 'coded "no fit"))))])
+    (test-runner:wait-for-batch)
+    (web:post-report! page (answer asked))
+    (web:post-input! page numbered-note)
+    (check-equal? '(returned ("no fit, so 1 input typed after it was not run")) (join refuser))
+    (test-runner:wait-for-batch)
+    (check-equal? '() (taken!))
+    (web:post-input! page numbered-note)
+    (test-runner:wait-for-batch)
+    (check-equal? 1 (length (taken!)))
+    (web:close-client! page)))
+
 (test "web:await takes a client, a name and a procedure, web:refuse-answer a client, a name and a string, and web:post-report! an item whose q, if it has one, is a question's number"
   (let ([page (open-code-page)])
     (check-raises (test-runner:raised-with 'web:await "not a client") (web:await 'nobody 'who ask!))
