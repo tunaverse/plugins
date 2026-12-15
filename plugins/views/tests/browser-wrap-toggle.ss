@@ -167,7 +167,19 @@
   (check-equal? '(0 #f () #t) (kept-corner))
   (check-equal? '(#t 0) (list (wrapping?) (vector-ref (offsets) 0))))
 
-(define doc-of (lambda () (buffers:document (views:buffer v))))
+(define (doc-of) (buffers:document (views:buffer v)))
+
+(test "where a hand has scrolled sideways past the end of every short line, in lines of which one lower in the view is 20,000 characters long, turning wrapping on lays at the top of the view the text of that line that stood at the left edge"
+  (let ([b (buffers:make (buffers:free-name "mixed")
+             (string-append (apply string-append (map (lambda (i) (format "short line ~a\n" i)) (iota 6)))
+                            (views-test/one-line:text 20000) "\n"
+                            (apply string-append (map (lambda (i) (format "last line ~a\n" i)) (iota 6)))))])
+    (show! b #f)
+    (go! 1)
+    (wheel! 30000 0)
+    (check (< (document:line-start (doc-of) 7) (corner) (document:line-start (doc-of) 8)))
+    (check-equal? '(0 #f () #t) (kept-corner))
+    (check-equal? '(#t 0) (list (wrapping?) (vector-ref (offsets) 0)))))
 
 (test "a line of 200,000 characters that ends its buffer, with the cursor twenty pieces along and in view where a hand left it: turning wrapping on keeps the cursor in view"
   (let ([b (buffers:make (buffers:free-name "no newline") (views-test/one-line:text 200000))])
