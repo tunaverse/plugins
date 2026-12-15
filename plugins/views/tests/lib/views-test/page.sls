@@ -3,12 +3,12 @@
 
 (define-record-type %page
   (sealed #t)
-  (fields client height (mutable answer) placements steps own?))
+  (fields client height (mutable answer) placements asked own?))
 
 (define (open height)
   (letrec ([page (make-%page
                    (test-user:open-client (lambda (name value) ((%page-answer page) name value))
-                                          (lambda (client) (answer-steps! page)))
+                                          (lambda (client) (answer-questions! page)))
                    height
                    (lambda (name value) 'null)
                    (make-eqv-hashtable)
@@ -18,55 +18,34 @@
 
 ;; A question a screen carries is answered once, as the page's scroller
 ;; answers it, with what the answer procedure gives for it, if anything.
-;; The procedure is given "step" and the placement for a question about
-;; where a step left the view, "probe" and the question for one about a
-;; row, and "watch" with the question's number, the view's element and
-;; what is marked there for one about what shows. What it gives is the
-;; answer's fields: the view's facts for a step, with how far the step
-;; went as "moved"; "at" and "count" for a row; "seen" with the marks'
-;; names for what shows. A "state" it gives is sent as given.
-(define (answer-steps! page)
+;; The procedure is given the question's kind and what the scroller is
+;; drawn for it: the placement for "settled"; the question for "row" and
+;; for "shown", with the id of the view's element as "in" and, for
+;; "shown", what is marked in that element as "marks". What it gives is
+;; the answer's fields as the scroller sends them, its state among them.
+(define (answer-questions! page)
   (let ([c (%page-client page)])
     (fold-left
       (lambda (answered? s)
         (let* ([question (read-json (test-user:element-attribute s "question"))] [q (field question "q")]
-               [id (test-user:element-attribute s "id")] [kind (field question "kind")])
-          (if (hashtable-contains? (%page-steps page) q)
+               [kind (field question "kind")] [asked (cons (cons "in" (test-user:element-attribute s "id")) question)])
+          (if (hashtable-contains? (%page-asked page) q)
               answered?
-              (let ([event (cond
-                             [(equal? kind "settled")
-                              ((%page-answer page) "step" (read-json (test-user:element-attribute s "place")))]
-                             [(equal? kind "row") ((%page-answer page) "probe" (cons (cons "in" id) question))]
-                             [else ((%page-answer page) "watch" (list (cons "n" q) (cons "in" id) (cons "marks" (watched s))))])])
-                (hashtable-set! (%page-steps page) q #t)
-                (if (pair? event)
+              (let ([answer ((%page-answer page) kind
+                             (cond
+                               [(equal? kind "settled") (read-json (test-user:element-attribute s "place"))]
+                               [(equal? kind "shown") (cons (cons "marks" (watched s)) asked)]
+                               [else asked]))])
+                (hashtable-set! (%page-asked page) q #t)
+                (if (pair? answer)
                     (begin
-                      (web:post-report! c (answer-item (number s "data-view") q event))
+                      (web:post-report! c
+                        (append (list (cons "type" "view") (cons "id" (number s "data-view")) (cons "q" q))
+                                (remp (lambda (f) (member (car f) '("type" "id" "q"))) answer)))
                       #t)
                     answered?)))))
       #f
       (test-user:elements-with (test-user:screen c) "question"))))
-
-;; A step that went none of its way met the text's end, as the scroller
-;; tells it.
-(define (answer-item id q event)
-  (let* ([given (lambda (name) (field event name))]
-         [moved (given "moved")] [at (given "at")] [seen (given "seen")]
-         [state (or (given "state")
-                    (if (and moved (zero? (vector-ref moved 0)) (zero? (vector-ref moved 1))) "end" "ok"))]
-         [result (cond
-                   [(given "result") => values]
-                   [at (cons (cons "at" at)
-                             (if (and (given "count") (fx> (vector-length at) 0))
-                                 (list (cons "caret" (vector (vector-ref at 0) (given "count"))))
-                                 '()))]
-                   [seen (list->vector
-                           (fold-right (lambda (i acc) (if (and (pair? acc) (= i (car acc))) acc (cons i acc)))
-                                       '() (list-sort < (map string->number (vector->list seen)))))]
-                   [else #f])])
-    (append (list (cons "type" "view") (cons "id" id) (cons "q" q) (cons "state" state))
-            (if result (list (cons "result" result)) '())
-            (remp (lambda (f) (member (car f) '("type" "id" "q" "state" "result" "moved" "at" "count" "seen"))) event))))
 
 (define (client page) (%page-client page))
 
@@ -84,10 +63,10 @@
   (let ([page (of client height)])
     (%page-answer-set! page
       (lambda (name value)
-        (if (equal? name "step")
+        (if (equal? name "settled")
             ((report-answer page (step-view page (field value "n")) 1) name value)
             'null)))
-    (test-user:set-screened! client (lambda (client) (answer-steps! page)))
+    (test-user:set-screened! client (lambda (client) (answer-questions! page)))
     page))
 
 (define (step-view page n)
@@ -384,17 +363,15 @@
                   ("rest" . ,settled?))])
     facts))
 
-;; An answer to a step: the page's facts once it laid the step, with line
-;; TOP at its top edge, read from the screen that carried the step, and
-;; the share of the step it moved, all of it unless an override says.
+;; An answer to the question about a step: the page's facts once it
+;; laid the step, with line TOP at its top edge, read from the screen
+;; that carried the step, and the state "ok" unless an override says.
 (define (report-answer page view top . overrides)
-  (lambda (name value)
-    (if (equal? name "step")
-        (let ([by (or (field value "by") (field value "cells"))])
-          (with-overrides
-            (append (facts-in page view (shown-element page view) top 0 #f)
-                    (list (cons "moved" (if (zero? (vector-ref by 0)) '#(0 1) '#(1 0)))))
-            (cons (cons "placed" (field value "n")) overrides)))
+  (lambda (kind value)
+    (if (equal? kind "settled")
+        (with-overrides
+          (append (facts-in page view (shown-element page view) top 0 #f) (list (cons "state" "ok")))
+          (cons (cons "placed" (field value "n")) overrides))
         'null)))
 
 ;; The rows a view no page has asked for is drawn below a place at its

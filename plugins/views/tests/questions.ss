@@ -100,7 +100,7 @@
       (failure (lambda () (test-user:press! plain "C-v"))))
     (check-equal? '((views:move-to-window-line-top-bottom "its page cannot tell this view's layout"))
       (failure (lambda () (test-user:press! plain "M-r"))))
-    (check-equal? '(unsupported) (views:watch plain (list (list v (cons (line-start 12) (line-start 13))))))))
+    (check-equal? '((unsupported)) (views:watch plain (list (list v (cons (line-start 12) (line-start 13))))))))
 
 (test "a row read answers with the row's marks and the caret in it: at a place in the text point goes there, past the text's end point goes to the row the page names as the last, and a row the page has not drawn is asked for again"
   (start! 10)
@@ -139,6 +139,15 @@
     (check-equal? (list unreadable #t #f)
       (refused "C-v" (lambda () (remp (lambda (f) (equal? (car f) "state")) (with-facts v 40 "ok" (list (cons "placed" (field (place v) "n"))))))))))
 
+(test "a step whose answer the command cannot use leaves the view where the page said the step left it, as that page's own place"
+  (start! 10)
+  (test-user:press-together! c "C-v")
+  (test-user:settle)
+  (check-equal? '((views:scroll-up "its view's width or wrapping changed before its page answered"))
+    (failure (lambda () (answer! (with-facts v 120 "ok" (list (cons "placed" (field (place v) "n")) '("cells" . #(70 20))))))))
+  (check-equal? (list 119 #t #f) (list (vector-ref (field (place v) "to") 0) (field (place v) "mine") (field (place v) "by")))
+  (views-test/page:report! desktop v 120 0 #f '("cells" . #(80 20))))
+
 (define (watching asks)
   (spawn-task
     (lambda (restore)
@@ -159,7 +168,7 @@
     (buffers:replace! b (line-start 13) (line-start 14) "")
     (test-user:settle)
     (answer! (bare v "ok" '("result" . #(0 1 2))))
-    (check-equal? (list (list (range 12) #f (range 13))) (value-of w))
+    (check-equal? (list (list 'ok (range 12) #f (range 13))) (value-of w))
     (check-equal? #f (question v)))
   (let ([w (watching (list (list v (range 12))))])
     (test-user:settle)
@@ -168,7 +177,7 @@
     (answer! (bare v "short"))
     (check-equal? 'paused (task-state w))
     (answer! (bare v "short"))
-    (check-equal? '(short) (value-of w)))
+    (check-equal? '((short)) (value-of w)))
   (for-each
     (lambda (result)
       (let ([w (watching (list (list v (range 12) (range 13))))])
@@ -204,7 +213,7 @@
       (answer! (bare second "ok" '("result" . #(0))))
       (check-equal? (list 'paused asked) (list (task-state w) (question second))))
     (answer! (bare v "ok" '("result" . #())))
-    (check-equal? (list (list #f) (list (range 12)) (list #f) '()) (value-of w))
+    (check-equal? (list (list 'ok #f) (list 'ok (range 12)) (list 'ok #f) '(ok)) (value-of w))
     (check-equal? '(#f #f #f) (map question (list v second third)))))
 
 (test "a view that tells of itself again after it answered and before the round ends has moved, so it alone is asked again and the round does not fail"
@@ -215,7 +224,7 @@
     (answer! (bare second "ok" '("result" . #(0))))
     (check-equal? (list 'paused "shown" #f) (list (task-state w) (field (question v) "kind") (question second)))
     (answer! (bare v "ok" '("result" . #())))
-    (check-equal? (list (list #f) (list (range 12))) (value-of w))))
+    (check-equal? (list (list 'ok #f) (list 'ok (range 12))) (value-of w))))
 
 (define (columns view) (let-values ([(columns lines) (views:body-size view c)]) columns))
 

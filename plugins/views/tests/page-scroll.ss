@@ -19,17 +19,17 @@
   (let ([asked '()])
     (views-test/page:set-answer! desktop
       (lambda (name value)
-        (when (equal? name "step") (set! asked (cons value asked)))
+        (when (equal? name "settled") (set! asked (cons value asked)))
         (answer name value)))
     (test-user:press! (views-test/page:client desktop) keys)
     (reverse asked)))
 
 (define (line-of p) (views-test/text:line-of v p))
 
-;; A step the page carries out moving nothing leaves it where it was.
+;; A step that meets the text's end leaves the page where it was.
 (define (limit name value)
   ((views-test/page:report-answer desktop v (line-of (views:edges-start (views:edges v (views-test/page:client desktop))))
-                                  (cons "moved" '#(0 0)))
+                                  (cons "state" "end"))
    name value))
 
 (define (scrolled top) (views-test/page:report-answer desktop v top))

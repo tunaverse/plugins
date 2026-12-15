@@ -144,13 +144,11 @@
   (let ([asked '()])
     (views-test/page:set-answer! desktop
       (lambda (name value)
-        (if (equal? name "probe")
-            (let ([at (cdr (assoc "at" value))] [off (cdr (assoc "off" value))])
+        (if (equal? name "row")
+            (let* ([at (cdr (assoc "at" value))] [off (cdr (assoc "off" value))]
+                   [mark (format "t~a" (line-start v (+ 270 (cond [(equal? at "center") 10] [(equal? at "start") (+ 2 off)] [else (- 17 off)]))))])
               (set! asked (cons (list at off) asked))
-              `(("type" . "probe")
-                ("at" . ,(vector (format "t~a" (line-start v (+ 270 (cond [(equal? at "center") 10] [(equal? at "start") (+ 2 off)] [else (- 17 off)]))))
-                                 (views:view-mark v)))
-                ("count" . 0)))
+              `(("state" . "ok") ("result" . (("at" . ,(vector mark (views:view-mark v))) ("caret" . ,(vector mark 0))))))
             'null)))
     (test-user:press! (client desktop) "M-r")
     (check-equal? 280 (line-of v (views:point v)))
@@ -343,22 +341,25 @@
     (check-equal? '(#f #f) (let ([e (views:edges v (client fresh))]) (list (views:edges-first e) (views:edges-last e))))))
 
 (define (seen-of value names)
-  `(("seen" . ,(list->vector names))))
+  `(("state" . "ok")
+    ("result" . ,(list->vector
+                   (fold-right (lambda (i acc) (if (and (pair? acc) (= i (car acc))) acc (cons i acc)))
+                               '() (list-sort < (map string->number names)))))))
 
 (define (questions page)
   (test-user:elements-with (test-user:screen (client page)) "question"))
 
-(test "watch marks each range for the page asked, which answers once, and gives back for each range, in their order, the range where the page says it shows"
+(test "watch marks each range for the page asked, which answers once, and gives back that it could tell and, for each range in their order, the range where the page says it shows"
   (report! phone v 1 0 #t)
   (let* ([asked '()]
          [ranges (list (cons (line-start v 3) (+ (line-start v 3) 4)) (cons (line-start v 5) (- (line-start v 6) 1))
                        (cons (+ (line-start v 2) 1) (+ (line-start v 2) 2)))])
     (views-test/page:set-answer! phone
       (lambda (name value)
-        (if (equal? name "watch")
+        (if (equal? name "shown")
             (begin (set! asked (cons value asked)) (seen-of value '("2" "0")))
             'null)))
-    (check-equal? (list (list (car ranges) #f (caddr ranges))) (views:watch (client phone) (list (cons v ranges))))
+    (check-equal? (list (list 'ok (car ranges) #f (caddr ranges))) (views:watch (client phone) (list (cons v ranges))))
     (check-equal? 1 (length asked))
     (check-equal? (format "view-~a" (views:id v)) (cdr (assoc "in" (car asked))))
     (check-equal? (list (list "2" (car (caddr ranges)) (cdr (caddr ranges))) (list "0" (car (car ranges)) (cdr (car ranges)))
@@ -368,8 +369,8 @@
 
 (test "the marks and the question go once the page has answered; a watch a page does not answer fails at the limit, and its marks go too"
   (report! phone v 1 0 #t)
-  (views-test/page:set-answer! phone (lambda (name value) (if (equal? name "watch") (seen-of value '("0")) 'null)))
-  (check-equal? (list (list (cons (line-start v 3) (line-start v 4))))
+  (views-test/page:set-answer! phone (lambda (name value) (if (equal? name "shown") (seen-of value '("0")) 'null)))
+  (check-equal? (list (list 'ok (cons (line-start v 3) (line-start v 4))))
                 (views:watch (client phone) (list (list v (cons (line-start v 3) (line-start v 4))))))
   (test-user:settle)
   (let ([e (views-test/page:view-element phone v)])
@@ -396,15 +397,15 @@
     (test-user:settle)
     (views-test/page:set-answer! phone
       (lambda (name value)
-        (if (equal? name "watch")
+        (if (equal? name "shown")
             (begin (set! marks (cdr (assoc "marks" value))) (seen-of value (map car marks)))
             'null)))
-    (check-equal? '(((1 . 8))) (views:watch (client phone) (list (list v '(1 . 8)))))
+    (check-equal? '((ok (1 . 8))) (views:watch (client phone) (list (list v '(1 . 8)))))
     (check-equal? '(("0" 1 4) ("0" 5 8)) marks)
     (let ([fresh (views-test/page:open 400)])
       (views-test/page:set-answer! fresh
-        (lambda (name value) (if (equal? name "watch") (seen-of value (map car (cdr (assoc "marks" value)))) 'null)))
-      (check-equal? '((#f)) (views:watch (client fresh) (list (list hidden (cons (line-start hidden 3) (line-start hidden 4)))))))
+        (lambda (name value) (if (equal? name "shown") (seen-of value (map car (cdr (assoc "marks" value)))) 'null)))
+      (check-equal? '((ok #f)) (views:watch (client fresh) (list (list hidden (cons (line-start hidden 3) (line-start hidden 4)))))))
     (views-test/page:set-answer! phone (lambda (name value) 'null))
     (views:set-buffer! v b)))
 
@@ -415,7 +416,7 @@
   (check-raises (test-runner:raised-with 'views:watch "not a list of views, each with its ranges") (views:watch (client phone) (list v)))
   (check-raises (test-runner:raised-with 'views:watch "a view is asked about twice")
                 (views:watch (client phone) (list (list v '(1 . 2)) (list v '(2 . 3)))))
-  (check-equal? '(()) (views:watch (client phone) (list (list v))))
+  (check-equal? '((ok)) (views:watch (client phone) (list (list v))))
   (check-equal? '() (views:watch (client phone) '())))
 
 (test "the offset across is each client's own page's, as it last reported it"
@@ -439,7 +440,7 @@
   (map (lambda (c) (list (condition-who c) (condition-message c))) (test-runner:reports-during thunk)))
 
 (define (limit-answer name value)
-  ((views-test/page:report-answer desktop v (line-of v (views:edges-start (views:edges v (client desktop)))) (cons "moved" '#(0 0)))
+  ((views-test/page:report-answer desktop v (line-of v (views:edges-start (views:edges v (client desktop)))) (cons "state" "end"))
    name value))
 
 (test "M-v steps the view back, and C-v and M-v raise where the step moves nothing"

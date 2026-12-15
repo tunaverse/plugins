@@ -210,17 +210,73 @@
       (check (< (abs (- second (scroll-top))) 2))
       (check (in-view? (views:point v))))))
 
-(test "a question of a kind the element does not know is answered once, as one it cannot answer"
-  (start!)
+;; A question set on the element by hand stands for one a server newer
+;; than the page's code would draw. The server takes its answer for one
+;; nobody asked, which it counts.
+(define (answer-to question)
   (let ([from (posts)] [ignored (web:ignored-answers)])
-    (evaluate (format "(() => { document.getElementById('view-~a').setAttribute('question', JSON.stringify({ q: 987654321, kind: 'later' })); return true; })()" id))
+    (evaluate (format "(() => { document.getElementById('view-~a').setAttribute('question', ~s); return true; })()" id question))
     (test-runner:wait-until (lambda () (= (+ ignored 1) (web:ignored-answers))))
     (evaluate "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
-    (check-equal? '((987654321 "unsupported")) (map (lambda (a) (list (field a "q") (field a "state"))) (answers-since from)))
-    (buffers:replace! b 1 1 "x")
+    (map (lambda (a) (list (field a "q") (field a "state"))) (answers-since from))))
+
+(test "a question the element cannot answer is answered once, as that: a kind it does not know, a row from an edge it does not know, and a placement that is not the one it laid"
+  (start!)
+  (check-equal? '((987654321 "unsupported")) (answer-to "{\"q\": 987654321, \"kind\": \"later\"}"))
+  (check-equal? '((987654322 "unsupported")) (answer-to "{\"q\": 987654322, \"kind\": \"row\", \"at\": \"middle\", \"off\": 0}"))
+  (check-equal? '((987654323 "unsupported")) (answer-to "{\"q\": 987654323, \"kind\": \"row\", \"at\": \"start\"}"))
+  (check-equal? '((987654324 "unsupported")) (answer-to "{\"q\": 987654324, \"kind\": \"settled\", \"n\": 1}"))
+  (buffers:replace! b 1 1 "x")
+  (settle!)
+  (buffers:replace! b 1 2 "")
+  (settle!))
+
+(test "a row asked of a view that holds no marked text is answered as one the element cannot answer"
+  (let ([empty (buffers:make (buffers:free-name "empty") "")])
+    (layout:switch-to-buffer empty)
     (settle!)
-    (buffers:replace! b 1 2 "")
+    (evaluate (format (string-append "(() => { for (const el of document.getElementById('view-~a').querySelectorAll('[data-tuna-at]')) {"
+                                     " el.removeAttribute('data-tuna-at'); el.removeAttribute('data-tuna-row'); } return true; })()")
+                      id))
+    (check-equal? '((987654325 "unsupported")) (answer-to "{\"q\": 987654325, \"kind\": \"row\", \"at\": \"start\", \"off\": 0}"))
+    (layout:switch-to-buffer b)
     (settle!)))
+
+(define (failure thunk)
+  (map (lambda (r) (list (condition-who r) (condition-message r))) (test-runner:reports-during thunk 1)))
+
+(define (states from) (map (lambda (a) (field a "state")) (answers-since from)))
+
+(test "C-v at the text's end is answered as the end: the command raises that the buffer ends, and neither point nor the view moves"
+  (relay "hold(null)")
+  (test-browser:press! page "M->")
+  (settle!)
+  (let ([from (posts)] [at (views:point v)] [top (scroll-top)])
+    (check-equal? '((views:scroll-up "end of buffer")) (failure (lambda () (test-browser:press! page "C-v"))))
+    (settle!)
+    (check-equal? '("end") (states from))
+    (check-equal? (list at top) (list (views:point v) (scroll-top)))))
+
+;; The hand leaves the view at the end of its range, where no row is
+;; drawn yet, and the facts that would ask for them are kept from Tuna.
+(test "a step from the end of the range, where the rows are not drawn yet, is answered first as not drawn enough and, once they are, as the end; it is not carried out again"
+  (start!)
+  (relay "hold('\"rest\":true')")
+  (touch-and-scroll! 100000000)
+  (lift-touch!)
+  (wait-held 1)
+  (let ([from (posts)] [top (scroll-top)])
+    (check-equal? '((views:scroll-up "end of buffer"))
+      (failure (lambda ()
+                 (key! "v" "KeyV" "ctrl")
+                 (test-runner:wait-until (lambda () (= 2 (length (states from))))))))
+    (settle!)
+    (check-equal? '("short" "end") (states from))
+    (check (> (line-of (views:edges-start (views:edges v (test-browser:client page)))) 2900))
+    (check (< (abs (- (scroll-top) top)) (* 0.2 top))))
+  (relay "drop(0)")
+  (relay "hold(null)")
+  (settle!))
 
 (test "a rest is told while a row goes on changing size, and the element reports no error"
   (start!)

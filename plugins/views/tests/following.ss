@@ -65,7 +65,7 @@
 (test "a step is drawn for the page that asked alone, with no keep, and a rest under the step's number is taken"
   (views-test/page:set-answer! desktop
     (lambda (name value)
-      (when (equal? name "step")
+      (when (equal? name "settled")
         (check-equal? #f (prop desktop "keep"))
         (check (field (prop phone "place") "to")))
       ((views-test/page:report-answer desktop v 220 (cons "rest" #t)) name value)))

@@ -1,5 +1,5 @@
 #!tuna
-(import (test-user) (test-runner) (views) (buffers) (document) (layout) (keys) (echo-area) (haml) (json) (web) (flash)
+(import (test-user) (test-runner) (views) (buffers) (document) (layout) (keys) (echo-area) (haml) (web) (flash)
         (views-test page))
 
 ;; A user's page says which marks of a watch show; this one shows the
@@ -36,7 +36,7 @@
 (define (%answer-watches! client)
   (fold-left
     (lambda (answered? e)
-      (let* ([question (string->json (test-user:element-attribute e "question"))] [q (cdr (assoc "q" question))]
+      (let* ([question (views-test/page:read-json (test-user:element-attribute e "question"))] [q (cdr (assoc "q" question))]
              [v (views:find (string->number (test-user:element-attribute e "data-view")))])
         (if (or (not (equal? "shown" (cdr (assoc "kind" question)))) (member (cons client q) %watches))
             answered?

@@ -161,8 +161,9 @@
 
 (define (probe-answer line view-mark)
   (lambda (name value)
-    (if (equal? name "probe")
-        `(("type" . "probe") ("at" . ,(vector (format "t~a" (line-start line)) view-mark)) ("count" . 0))
+    (if (equal? name "row")
+        (let ([mark (format "t~a" (line-start line))])
+          `(("state" . "ok") ("result" . (("at" . ,(vector mark view-mark)) ("caret" . ,(vector mark 0))))))
         'null)))
 
 (test "a key typed after M-r runs at the row the page names, and an answer that names another view is refused"
@@ -188,5 +189,5 @@
     (buffers:replace! b 1 1 "more\n")
     (test-user:settle)
     (web:post-report! c `(("type" . "view") ("id" . ,(views:id v)) ("q" . ,(field (question) "q")) ("state" . "ok") ("result" . #(0))))
-    (check-equal? (list (list (cons (+ (car range) 5) (+ (cdr range) 5))))
+    (check-equal? (list (list 'ok (cons (+ (car range) 5) (+ (cdr range) 5))))
                   (let-values ([(how values) (join-task watcher)]) (car values)))))

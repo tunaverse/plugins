@@ -1,5 +1,5 @@
-(import (tuna) (test) (test-browser) (test-runner) (cdp) (cdp page) (json) (keys) (views) (layout) (layout-split) (buffers)
-        (document) (web) (flash) (flash-test) (web-test relay) (views-test settled) (views-test box))
+(import (tuna) (test) (test-browser) (test-runner) (cdp) (cdp page) (keys) (views) (layout) (layout-split) (buffers)
+        (document) (web) (flash) (flash-test) (web-test relay) (views-test page) (views-test settled) (views-test box))
 
 (keys:bind! keys:global "C-c ;" flash:jump)
 
@@ -44,7 +44,7 @@
 
 (define (field alist name) (let ([p (assoc name alist)]) (and p (cdr p))))
 
-(define (held-views) (map (lambda (body) (field (field (string->json body) "report") "id")) (held)))
+(define (held-views) (map (lambda (body) (field (field (views-test/page:read-json body) "report") "id")) (held)))
 
 ;; The lines of a view's text that hold a label, as the page shows them.
 (define (labelled view)

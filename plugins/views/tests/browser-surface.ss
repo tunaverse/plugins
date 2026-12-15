@@ -161,7 +161,7 @@
                                          " requestAnimationFrame(frame); document.addEventListener('datastar-fetch', () => queueMicrotask(() => seen.add(read())));"
                                          " window.__stopSampling = () => { on = false; seen.add(read()); return [watched, [...seen]]; }; return true; })()")
                     (scroller outer) (scroller cut)))
-        (check-equal? (list (list (range 2) #f)) (views:watch (test-browser:client page) (list (list cut (range 2) (range 9)))))
+        (check-equal? (list (list 'ok (range 2) #f)) (views:watch (test-browser:client page) (list (list cut (range 2) (range 9)))))
         (test-browser:wait-for-applied page)
         (frames! 3)
         (let ([sampled (evaluate "window.__stopSampling()")])
@@ -185,7 +185,7 @@
                   (scroller v)))
       (let ([before (evaluate (format "~a.scrollHeight" (scroller v)))])
         (buffers:replace! watched (document:line-start doc 300) (- (document:length doc) 1) "")
-        (check-equal? (list (list range)) (views:watch (test-browser:client page) (list (list v range))))
+        (check-equal? (list (list 'ok range)) (views:watch (test-browser:client page) (list (list v range))))
         (settle! v)
         (let ([after (evaluate (format "~a.scrollHeight" (scroller v)))]
               [drawn (filter (lambda (sample) (vector-ref sample 0)) (vector->list (evaluate "window.__stopSampling()")))])

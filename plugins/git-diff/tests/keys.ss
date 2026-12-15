@@ -19,13 +19,13 @@
 
 (advice-add! views:page! scroll-note)
 
-;; A page whose view can step no further: it answers every step having
-;; moved none of it.
+;; A page whose view can step no further: it answers every step as
+;; having met the text's end.
 (define (limit-client)
   (let ([page (views-test/page:open 400)])
     (views-test/page:set-answer! page
       (lambda (name value)
-        ((views-test/page:report-answer page (car (views:showing (revision-buffer))) 1 (cons "moved" '#(0 0))) name value)))
+        ((views-test/page:report-answer page (car (views:showing (revision-buffer))) 1 (cons "state" "end")) name value)))
     (views-test/page:client page)))
 
 (test "SPC on a commit row shows its commit buffer in another view, unselected, point staying; SPC again scrolls that view up, S-SPC and DEL down"

@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (test-runner) (json) (views) (buffers) (document) (layout) (layout-split) (keys) (web)
+(import (tuna) (test) (test-user) (test-runner) (views) (buffers) (document) (layout) (layout-split) (keys) (web)
         (flash) (flash-test) (views-test page))
 
 ;; A page whose views each answer as the test says: with every range
@@ -19,13 +19,13 @@
                                  (list-sort < (map (lambda (m) (string->number (car m))) (views-test/page:watched element)))))))))
 
 (define (answer-questions! client)
-  (let ([fresh (filter (lambda (e) (not (hashtable-contains? asked (cdr (assoc "q" (string->json (test-user:element-attribute e "question")))))))
+  (let ([fresh (filter (lambda (e) (not (hashtable-contains? asked (cdr (assoc "q" (views-test/page:read-json (test-user:element-attribute e "question")))))))
                        (test-user:elements-with (test-user:screen client) "question"))])
     (unless (null? fresh)
       (set! rounds (cons (length fresh) rounds)))
     (fold-left
       (lambda (answered? e)
-        (let ([q (cdr (assoc "q" (string->json (test-user:element-attribute e "question"))))]
+        (let ([q (cdr (assoc "q" (views-test/page:read-json (test-user:element-attribute e "question"))))]
               [view (views:find (string->number (test-user:element-attribute e "data-view")))])
           (hashtable-set! asked q #t)
           (case (eq-hashtable-ref manner view 'shows)
