@@ -57,7 +57,8 @@
 (define-record-type %jump
   (sealed #t)
   (fields client task query given views (mutable areas) (mutable pattern) (mutable error) (mutable labelled)
-          (mutable drawn) (mutable sources) (mutable end-keymap) (mutable resume) (mutable ended?) (mutable outcome)))
+          (mutable drawn) (mutable sources) (mutable end-keymap) (mutable resume) (mutable ended?) (mutable outcome)
+          (mutable unread)))
 
 (define %jumps (make-weak-eq-hashtable))
 
@@ -116,9 +117,23 @@
 (define (%watched t)
   (cons (target-start t) (fxmax (target-end t) (fx+ (target-start t) 1))))
 
-;; The page says which candidates show, every box around them counted;
-;; until it answers, they are drawn matched, and those a label was on keep
-;; it.
+;; A candidate the page says shows, where the edits made while the page
+;; answered have left it. One whose text changed length matches no longer.
+;; One that did not move stays the same target, which a caller that gave
+;; it may know it by.
+(define (%shown t range)
+  (let ([watched (%watched t)])
+    (cond
+      [(not range) #f]
+      [(equal? range watched) t]
+      [(fx= (fx- (cdr range) (car range)) (fx- (cdr watched) (car watched)))
+       (make-target (target-view t) (car range) (if (fx= (target-start t) (target-end t)) (car range) (cdr range)))]
+      [else #f])))
+
+;; The page says which candidates show, every box around them counted, in
+;; one answer for all the views; until it answers, they are drawn matched,
+;; and those a label was on keep it. A view whose page cannot tell, or
+;; had not drawn it, has no target, and the prompt counts such views.
 (define (%search! j)
   (%jump-error-set! j #f)
   (let* ([client (%jump-client j)] [text (%jump-pattern j)]
@@ -143,12 +158,13 @@
       (%drawing j candidates
         (filter (lambda (e) (exists (lambda (a) (exists (lambda (t) (%same-place? (car e) t)) (%area-targets a))) candidates))
                 (%jump-labelled j))))
-    (%jump-areas-set! j
-      (map (lambda (a)
-             (let ([seen (views:watch (%area-view a) client (map %watched (%area-targets a)))])
+    (let ([seen (views:watch client (map (lambda (a) (cons (%area-view a) (map %watched (%area-targets a)))) candidates))])
+      (%jump-unread-set! j (length (filter symbol? seen)))
+      (%jump-areas-set! j
+        (map (lambda (a shown)
                (make-%area (%area-view a) (%area-start a) (%area-end a)
-                           (filter (lambda (t) (member (%watched t) seen)) (%area-targets a)))))
-           candidates))
+                           (if (symbol? shown) '() (filter values (map %shown (%area-targets a) shown)))))
+             candidates seen)))
     (%label! j)))
 
 ;;; Labels
@@ -308,6 +324,8 @@
         "Flash: "
         (string-append "Flash [" text "] (" (number->string (length (%targets j))) ")"
                        (if (%jump-error j) (string-append " [" (%jump-error j) "]") "")
+                       (let ([unread (%jump-unread j)])
+                         (if (fx> unread 0) (format " [~a ~a not read]" unread (if (fx= unread 1) "view" "views")) ""))
                        ": "))))
 
 ;;; Running a jump
@@ -374,7 +392,7 @@
   (and (memq command (list type delete-char pick-first insert-last-pattern cancel)) #t))
 
 (define (%run client query given)
-  (let ([j (make-%jump client (current-task) query given (%views) '() (search:query-text query) #f '() '() #f #f #f #f #f)])
+  (let ([j (make-%jump client (current-task) query given (%views) '() (search:query-text query) #f '() '() #f #f #f #f #f 0)])
     (eq-hashtable-set! %jumps client j)
     ;; A stop passes every handler, so a winder ends the jump; it also
     ;; runs each time the loop switches the waiting task out, which ends
