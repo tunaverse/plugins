@@ -163,6 +163,21 @@
         (check (> (views:point v) (line-start 300)))
         (check-equal? (car serial) (views:point v))))))
 
+(test "a line longer than one of its pieces is walked row by row, through piece after piece, as the reader walks it"
+  (let ([long (apply string-append (map (lambda (i) (views-test/prose:line (+ 2 (* 7 i)))) (iota 12)))])
+    (show! (buffers:make (buffers:free-name "pieces") (string-append "first\n" long "\nlast\n")))
+    (set! source plain)
+    (check (> (string-length long) 2000))
+    (check-equal? (vector 0 #t)
+      (evaluate (format (string-append "(() => { const ps = [...document.getElementById('view-~a').children[1].querySelectorAll('[data-tuna-piece]')];"
+                                       " return [Number(ps[0].dataset.tunaPiece), ps.length >= 4]; })()")
+                        id)))
+    (go! (+ (line-start 1) 3))
+    (let* ([down (walk! "<down>" 1 20)] [up (walk! "<up>" -1 20)]
+           [pieces (lambda (passed) (map (lambda (p) (quotient (- p (line-start 2)) 512)) (filter (lambda (p) (>= p (line-start 2))) passed)))])
+      (check (>= (apply max (pieces down)) 3))
+      (check-equal? (+ (line-start 1) 3) (views:point v)))))
+
 ;; The row of the reader's that holds a position: the first, top to
 ;; bottom, whose positions do.
 (define (row-holding rows pos)

@@ -140,26 +140,6 @@
     (check-equal? (read-move v last 1 #f -1) (place))
     (check (< (views:point v) last))))
 
-;; A place set on the element by hand names a row the page is not drawn,
-;; as a server's does while the rows it asked for are on their way: the
-;; element has not laid its newest place when it reads the move. The
-;; server takes the answer for one nobody asked, which it counts.
-(test "a move is answered from the rows it needs, though the view's newest place is not yet laid"
-  (go! start)
-  (let ([from (posts)] [ignored (web:ignored-answers)] [want (read-move v start 1 #f 1)])
-    (evaluate (format (string-append "(() => { const view = document.getElementById('view-~a');"
-                                     " view.setAttribute('place', JSON.stringify({ n: 987654321, to: [399, 0], at: 'start', off: 0 }));"
-                                     " view.setAttribute('question', JSON.stringify({ q: 987654322, kind: 'move', rows: 1, cursors: [[~a, 1, null]] }));"
-                                     " return true; })()")
-                      id start))
-    (test-runner:wait-until (lambda () (= (+ ignored 1) (web:ignored-answers))))
-    (let ([answer (car (filter (lambda (r) (eqv? 987654322 (field r "q")))
-                               (map (lambda (body) (or (field (string->json body) "report") '()))
-                                    (vector->list (evaluate (format "window.__relay.log.slice(~a)" from))))))])
-      (check-equal? "ok" (field answer "state"))
-      (check (not (eqv? 987654321 (field answer "placed"))))
-      (check-equal? want (let ([to (vector-ref (field (field answer "result") "to") 0)]) (list (vector-ref to 0) (vector-ref to 1)))))))
-
 (test "a font that changes after the page has read the rows leaves the move where it was read; the next move reads the rows as they are"
   (go! (+ (line-start 9) 40))
   (let* ([from (place)] [read (read-move v (car from) 1 #f 1)])

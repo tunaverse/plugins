@@ -17,7 +17,6 @@
   (test-browser:call
     (lambda ()
       (let* ([view (car (page-query page (format "#view-~a" (views:id v))))]
-
              [line (px (element-style view "--views-line-height"))]
              [box (element-box view)]
              [top (+ (rectangle-y box) (px (element-style view "padding-top")))]
