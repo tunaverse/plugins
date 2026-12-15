@@ -1075,7 +1075,7 @@ function start(host, root) {
     const cells = [Math.max(1, Math.floor(room(scroller.clientWidth, c.paddingLeft, c.paddingRight) / ch)),
       Math.max(1, Math.floor(room(scroller.clientHeight, c.paddingTop, c.paddingBottom) / lh))]
     const sized = String(cells) !== cellsTold
-    if (silent || (!asking && !rest && !owed && !sized && !answering)) return true
+    if (!asking && !rest && !owed && !sized && !answering) return true
     const left = []
     for (const [n, piece] of held.left) left.push([n, piece.i, round(piece.f)])
     // At the end of its range the box is at the content's end, though
@@ -1164,6 +1164,8 @@ function start(host, root) {
     moving = 0
     if (unseen && placed === props.place.n && covered(s)) unseen = false
     setStyle(content, 'opacity', unseen ? '0' : null)
+    // Facts kept while nothing posts them stay owed, a rest among them.
+    if (silent) return
     if (tell(s, resting)) {
       resting = false
       unheard = 0
