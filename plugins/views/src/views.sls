@@ -693,7 +693,7 @@
 
   (define (forget-client! c)
     (for-each (lambda (v) (when (eq? (view-record-leader v) c) (view-record-leader-set! v #f))) views)
-    (eq-hashtable-delete! presses c)
+    (end-press! c)
     (vector-for-each (lambda (s) (hashtable-delete! (scroller-record-clients s) c)) (hashtable-values scrollers))
     (for-each
       (lambda (v)
@@ -724,6 +724,7 @@
   (define (set-shown-buffer! v b)
     (let ([old (view-record-buffer v)])
       (unless (eq? old b)
+        (stop-runs-on! v)
         (call-with-cancellation-masked
           (lambda (restore)
             (when old
@@ -4476,9 +4477,22 @@
   ;; release can tell the press's own edits from any other.
   ;; AT is where the view's mark stands among the press's marks, which is
   ;; where a move tells whether the pointer is past the view's edges.
+  ;; RUN is the ticks of a drag held past such an edge, which end with
+  ;; the press at the latest.
   (define-record-type mouse-press
     (sealed #t)
-    (fields view showing at anchor posn (mutable version)))
+    (fields view showing at anchor posn (mutable version) (mutable run))
+    (protocol (lambda (new) (lambda (view showing at anchor posn) (new view showing at anchor posn #f #f)))))
+
+  (define (hold-press! c press)
+    (end-press! c)
+    (eq-hashtable-set! presses c press))
+
+  (define (end-press! c)
+    (let ([press (eq-hashtable-ref presses c #f)])
+      (when press
+        (stop-run! press)
+        (eq-hashtable-delete! presses c))))
 
   (define-record-type posn-record
     (nongenerative)
@@ -4729,43 +4743,90 @@
       (make-posn-record (view-record-id v) (and (fixnum? p) p) node (spot-marks-keymaps sm)
                         (and cell (car cell)) (and cell (cdr cell)) (spot-marks-part sm))))
 
-  ;; A drag past a view's edge moves point a row each tick while the
-  ;; pointer stays out, and the view keeps it in view.
-  (define edge-ticks (make-weak-eq-hashtable))
+  ;; A drag held past a view's edge moves point a row each tick, and the
+  ;; view keeps it in view. A still pointer sends nothing, so a run goes
+  ;; on with no word from its page: LEFT is how many ticks it may still
+  ;; make on the page's last word, which bounds a page that has stopped
+  ;; telling, as one whose button was let go outside its window.
+  (define-record-type edge-run
+    (sealed #t)
+    (fields key way timer (mutable left)))
+
   (define edge-tick-seconds 0.1)
+  (define edge-tick-limit 3000)
 
-  (define (stop-edge-ticks! c)
-    (let ([t (eq-hashtable-ref edge-ticks c #f)])
-      (when t
-        (timers:cancel! (car t))
-        (eq-hashtable-delete! edge-ticks c))))
+  (define (end-run! press run)
+    (when (eq? (mouse-press-run press) run) (mouse-press-run-set! press #f))
+    (timers:cancel! (edge-run-timer run)))
 
-  (define (start-edge-ticks! c v b key way)
-    (let ([t (eq-hashtable-ref edge-ticks c #f)])
-      (if (and t (eq? (cadr t) v) (fx= (cddr t) way))
-          (void)
-          (begin
-            (stop-edge-ticks! c)
-            (letrec ([tick (lambda ()
-                             (when (and (eq-hashtable-contains? edge-ticks c) (not (view-record-dropped? v)) (eq? (bound-buffer v) b))
-                               (let* ([doc (buffers:document b)] [cursor (car (view-record-cursors v))]
-                                      [row (fx+ (row-of v doc (point-of cursor)) way)])
-                                 (when (fx<= 0 row (fx- (view-total v doc) 1))
-                                   (with-view-bound v b
-                                     (lambda ()
-                                       (keys:press! c (list key (make-posn-record (view-record-id v) (row-position v doc row) #f '() #f #f #f)))))))
-                               (let ([again (eq-hashtable-ref edge-ticks c #f)])
-                                 (when again (set-car! again (timers:run-after edge-tick-seconds tick))))))])
-              (eq-hashtable-set! edge-ticks c (cons (timers:run-after edge-tick-seconds tick) (cons v way))))))))
+  (define (stop-run! press)
+    (let ([run (mouse-press-run press)])
+      (when run (end-run! press run))))
+
+  (define (stop-runs-on! v)
+    (vector-for-each (lambda (press) (when (eq? (mouse-press-view press) v) (stop-run! press)))
+                     (hashtable-values presses)))
+
+  (define (start-run! c press key way)
+    (let ([running (mouse-press-run press)])
+      (unless (and running (fx= (edge-run-way running) way))
+        (stop-run! press)
+        (letrec ([run (make-edge-run key way
+                        (timers:run-after edge-tick-seconds (lambda () (edge-tick! c press run)) edge-tick-seconds)
+                        edge-tick-limit)])
+          (mouse-press-run-set! press run)))))
+
+  ;; A timer whose procedure raises runs again at its next time, so a
+  ;; tick that fails ends its run before the condition goes on to be
+  ;; reported, and takes from what is left before anything can fail.
+  ;; A page whose stream closed is removed only much later, and a view's
+  ;; buffer that was killed is found gone only when it is looked for, so
+  ;; both are looked at here.
+  (define (edge-tick! c press run)
+    (guard (e [#t (end-run! press run) (raise e)])
+      (edge-run-left-set! run (fx- (edge-run-left run) 1))
+      (assert (fx>= (edge-run-left run) 0))
+      (assert (eq? (eq-hashtable-ref presses c #f) press))
+      (assert (eq? (mouse-press-run press) run))
+      (let* ([v (mouse-press-view press)] [b (bound-buffer v)])
+        (if (not (and (eq? (mouse-press-run press) run) (memq c (web:clients))))
+            (end-run! press run)
+            (let* ([doc (buffers:document b)] [from (point-of (car (view-record-cursors v)))]
+                   [row (fx+ (row-of v doc from) (edge-run-way run))])
+              (cond
+                [(not (fx<= 0 row (fx- (view-total v doc) 1))) (end-run! press run)]
+                [else
+                 (with-view-bound v b
+                   (lambda ()
+                     (keys:press! c (list (edge-run-key run)
+                                          (make-posn-record (view-record-id v) (row-position v doc row) #f '() #f #f #f)))))
+                 (cond
+                   [(not (eq? (mouse-press-run press) run)) (void)]
+                   [(fx= (point-of (car (view-record-cursors v))) from) (end-run! press run)]
+                   [(fx= (edge-run-left run) 0)
+                    (end-run! press run)
+                    (report (condition (make-warning)
+                                       (make-message-condition
+                                         (format "A drag past the edge stopped after ~a rows; move the pointer to go on" edge-tick-limit))))])]))))))
+
+  (define (edges? out)
+    (and (vector? out)
+         (let loop ([i 0])
+           (or (fx= i (vector-length out))
+               (let ([pair (vector-ref out i)])
+                 (and (vector? pair) (fx= (vector-length pair) 2)
+                      (memv (vector-ref pair 0) '(-1 0 1)) (memv (vector-ref pair 1) '(-1 0 1))
+                      (loop (fx+ i 1))))))))
 
   (define (pointer-item c item)
-    (let ([action (field-or-false item "action")] [at (field-or-false item "at")] [caret (field-or-false item "caret")])
+    (let ([action (field-or-false item "action")] [at (field-or-false item "at")] [caret (field-or-false item "caret")]
+          [out (field-or-false item "out")])
       (unless (and (member action '("down" "up" "move" "wheel")) (or (not at) (vector? at))
                    (or (not caret)
                        (and (vector? caret) (fx= (vector-length caret) 2) (string? (vector-ref caret 0))
-                            (fixnum? (vector-ref caret 1)) (fx>= (vector-ref caret 1) 0))))
+                            (fixnum? (vector-ref caret 1)) (fx>= (vector-ref caret 1) 0)))
+                   (or (not out) (edges? out)))
         (malformed item))
-      (when (member action '("up" "down")) (stop-edge-ticks! c))
       (let* ([sm (let ([sm (and at (read-marks at #f))]) (if (and sm caret) (at-caret sm caret) sm))]
              [v (and sm (find-view (spot-marks-view sm)))]
              [b (and v (fx= (spot-marks-showing sm) (view-record-shown-count v)) (bound-buffer v))]
@@ -4787,16 +4848,20 @@
             [(equal? action "move")
              ;; Past the pressed view's edge the pointer is over whatever
              ;; lies there, so the press held is the one the edge is of.
-             (let* ([out (field-or-false item "out")] [key (keys:item-key item)]
-                    [past (and held (not (eq? (mouse-press-anchor held) 'stale)) (vector? out) (fx< (mouse-press-at held) (vector-length out))
-                               (let ([pair (vector-ref out (mouse-press-at held))])
-                                 (and (vector? pair) (fx= (vector-length pair) 2) (memv (vector-ref pair 1) '(-1 1)) (vector-ref pair 1))))])
+             ;; The page tells an edge for each mark of its press; a view
+             ;; that has shown another buffer since the press has no edge
+             ;; of that press's to be past.
+             (when (and held out (not (fx< (mouse-press-at held) (vector-length out))))
+               (malformed item))
+             (let* ([key (keys:item-key item)]
+                    [past (and held out (not (eq? (mouse-press-anchor held) 'stale))
+                               (fx= (mouse-press-showing held) (view-record-shown-count (mouse-press-view held)))
+                               (let ([way (vector-ref (vector-ref out (mouse-press-at held)) 1)])
+                                 (and (not (fx= way 0)) way)))])
                (cond
-                 [past
-                  (let ([pv (mouse-press-view held)])
-                    (start-edge-ticks! c pv (bound-buffer pv) key past))]
+                 [past (start-run! c held key past)]
                  [else
-                  (stop-edge-ticks! c)
+                  (when held (stop-run! held))
                   (when (and v b (fixnum? p)) (run! (list key (posn))))]))]
             [(equal? action "wheel")
              (let ([turn (field-or-false item "turn")])
@@ -4814,18 +4879,18 @@
                     (list (vector-ref turn 1) (vector-ref turn 0)) '(#f #t))]))]
             [(equal? action "down")
              (cond
-               [(not v) (eq-hashtable-delete! presses c)]
+               [(not v) (end-press! c)]
                [(eq? p 'stale)
-                (eq-hashtable-set! presses c (make-mouse-press v (spot-marks-showing sm) (spot-marks-at sm) 'stale #f #f))
+                (hold-press! c (make-mouse-press v (spot-marks-showing sm) (spot-marks-at sm) 'stale #f))
                 (stale-click)]
                [else
                 (let* ([key (keys:item-key item)] [here (posn)]
-                       [pressed (make-mouse-press v (spot-marks-showing sm) (spot-marks-at sm) (and (fixnum? p) b (buffers:anchor b p)) here #f)])
-                  (eq-hashtable-set! presses c pressed)
+                       [pressed (make-mouse-press v (spot-marks-showing sm) (spot-marks-at sm) (and (fixnum? p) b (buffers:anchor b p)) here)])
+                  (hold-press! c pressed)
                   (run! (list key here))
                   (mouse-press-version-set! pressed (buffers:version b)))])]
             [else
-             (eq-hashtable-delete! presses c)
+             (end-press! c)
              (let ([key (keys:item-key item)])
                (cond
                  [(and held (eq? (mouse-press-anchor held) 'stale)) (void)]
