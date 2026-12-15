@@ -5,6 +5,8 @@
 // where it starts, and holds no other mark, stands whole for its
 // positions. A token with no end, or one that ends where it starts, is
 // drawn text that holds no position.
+import { codePoints } from 'views-marks'
+
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 const rightToLeft = /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u
 const letter = /\p{L}/u
@@ -27,12 +29,6 @@ export function placeOf(el) {
     if (m !== null) return { token: m[1] === 'n', at: +m[2], per: m[3] === undefined ? 1 : +m[3] }
   }
   return null
-}
-
-function codePoints(text) {
-  let n = 0
-  for (const _ of text) n++
-  return n
 }
 
 // From FROM, a step at a time, to the first place PRED holds; it holds

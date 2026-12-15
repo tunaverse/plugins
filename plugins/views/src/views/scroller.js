@@ -890,19 +890,22 @@ function start(host, root) {
   // What a scroller inside this one holds is that one's to read.
   const foreign = (el) => el.localName === host.localName
 
+  // The marks the view's own lines hold, in the order of their
+  // positions.
+  function ownMarks() {
+    const marks = doc().querySelectorAll('[data-tuna-at]')
+    if (doc().querySelector(host.localName) === null) return marks
+    return [...marks].filter((el) => {
+      for (let e = el.parentElement; e !== host; e = e.parentElement) if (foreign(e)) return false
+      return true
+    })
+  }
+
   // The row that holds a position, and the one after it, where a
-  // position no row holds is shown: the marks come in the order of
-  // their positions, so the last one at or before it is found by
-  // halving, and a mark that names no position stands where the one
-  // before it does.
-  function rowsNear(pos) {
-    let marks = doc().querySelectorAll('[data-tuna-at]')
-    if (doc().querySelector(host.localName) !== null) {
-      marks = [...marks].filter((el) => {
-        for (let e = el.parentElement; e !== host; e = e.parentElement) if (foreign(e)) return false
-        return true
-      })
-    }
+  // position no row holds is shown: the last mark at or before the
+  // position is found by halving, and a mark that names no position
+  // stands where the one before it does.
+  function rowsNear(marks, pos) {
     const at = (i) => {
       for (; i >= 0; i--) {
         const place = placeOf(marks[i])
@@ -930,8 +933,8 @@ function start(host, root) {
 
   // Where the caret of a cursor is painted, against the window: at the
   // edge of the text its side names, as tall as the line of text there.
-  function caretAt(pos, side) {
-    const c = read(rowsNear(pos), 0, foreign).caret(pos, side)
+  function caretAt(marks, pos, side) {
+    const c = read(rowsNear(marks, pos), 0, foreign).caret(pos, side)
     if (c === null) return null
     const line = parseFloat(getComputedStyle(c.el).lineHeight)
     const tall = line > c.bottom - c.top
@@ -947,8 +950,9 @@ function start(host, root) {
     if (live()) {
       const o = caretBox.getBoundingClientRect()
       const [left, top] = [o.left, o.top]
+      const own = ownMarks()
       for (const [pos, side, primary] of props.carets) {
-        const c = caretAt(pos, side)
+        const c = caretAt(own, pos, side)
         if (c !== null) marks.push({ primary, x: Math.min(c.x - left, caretBox.clientWidth - 2), y: c.top - top, size: c.bottom - c.top })
       }
     }
@@ -971,7 +975,7 @@ function start(host, root) {
   function named(to) {
     if (to === true) {
       const primary = props.carets.find((c) => c[2])
-      const c = primary === undefined ? null : caretAt(primary[0], primary[1])
+      const c = primary === undefined ? null : caretAt(ownMarks(), primary[0], primary[1])
       if (c === null) return null
       const o = corner()
       return { along: [c.top - o.y, c.bottom - o.y], across: [c.x - o.x, c.x - o.x + 2] }
