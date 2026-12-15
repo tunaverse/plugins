@@ -1236,8 +1236,10 @@ function start(host, root) {
     watch()
     paintCarets()
     // What a placement or a keep moved is told in this task: a frame
-    // asked for now may start a display's whole interval later.
-    if (owed && !hand) tellNow()
+    // asked for now may start a display's whole interval later. So is
+    // where a move lands, which a command and the keys behind it wait on.
+    const moving = props.question !== null && props.question.kind === 'move' && props.question.q !== answered
+    if ((owed && !hand) || moving) tellNow()
     else onFrame()
   }
 
@@ -1366,13 +1368,13 @@ function start(host, root) {
   // since the command that asked waits either way.
   // A move reads rows the server drew for it, wherever the box is, so
   // it is answered at once.
-  const kinds = new Map([['settled', settled], ['row', row], ['shown', shown], ['move', move]])
+  const kinds = new Map([['settled', settled], ['row', row], ['shown', shown], ['move', landings]])
   function answer(s) {
     const question = props.question
     if (question === null || question.q === answered) return null
     const read = kinds.get(question.kind)
     if (read === undefined) return { q: question.q, state: 'unsupported' }
-    if (read !== move && (placed !== props.place.n || !covered(s))) return { q: question.q, state: 'short' }
+    if (read !== landings && (placed !== props.place.n || !covered(s))) return { q: question.q, state: 'short' }
     return { q: question.q, ...read(s, question) }
   }
 
@@ -1413,7 +1415,7 @@ function start(host, root) {
   // A way that leaves what is drawn has met the content's end only where
   // the rows drawn end at the view's first or last row; anywhere else
   // more must be drawn to tell.
-  function move(s, question) {
+  function landings(s, question) {
     const { rows, cursors } = question
     const cursor = (c) => Array.isArray(c) && Number.isInteger(c[0]) && (c[1] === 1 || c[1] === -1) && (c[2] === null || Number.isFinite(c[2]))
     if (!Number.isInteger(rows) || rows === 0 || !Array.isArray(cursors) || !cursors.every(cursor)) return { state: 'unsupported' }
