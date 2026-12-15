@@ -253,7 +253,6 @@
 
 (define (%draw-split node children focused draw-child client)
   (let ([direction (if (column? node) "column" "row")] [part (layout:part-class node)]
-        [movable (views:keymap-mark divider-keymap)] [fixed (views:keymap-mark fixed-divider-keymap)]
         [least (least-weight node)])
     (haml (:div.split ([class (if part (string-append direction " " part) direction)])
             (let loop ([cs children] [before '()])
@@ -264,15 +263,15 @@
                                                    [style "--layout-split-flex:" (flex-text node c least (%shows-a-view? c))])
                                   (draw-child c)
                                   (when (pair? (cdr cs))
-                                    (%draw-divider node (cadr cs) (if (%movable? node (cons c before) (cdr cs)) movable fixed)))))
+                                    (%draw-divider node (cadr cs) (if (%movable? node (cons c before) (cdr cs)) divider-keymap fixed-divider-keymap)))))
                           (loop (cdr cs) (cons c before))))))))))
 
 ;; A divider carries the marks of the part after it, as a tab carries its
 ;; child's, so a press on it names that part.
-(define (%draw-divider node next mark)
+(define (%draw-divider node next keymap)
   (haml (:div.split-divider ([role "separator"] [aria-orientation (if (column? node) "horizontal" "vertical")]
                              [data-at (document:node-start next)] [data-to (document:node-end next)]
-                             [data-tuna-at (string-append mark " " (views:position-mark (document:node-start next)))]))))
+                             [data-tuna-at (views:position-mark (document:node-start next) keymap)]))))
 
 (define (%shows-a-view? part)
   (let ([s (document:node-start part)] [e (document:node-end part)])

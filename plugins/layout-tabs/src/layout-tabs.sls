@@ -98,7 +98,7 @@
 (define (%draw-tab c selected? labels)
   (let ([title (layout:part-title c)] [icon-name (%icon-of c)])
     (haml (:div.tab ([data-at (document:node-start c)] [data-to (document:node-end c)]
-                     [data-tuna-at (string-append (views:keymap-mark keymap) " " (views:position-mark (document:node-start c)))])
+                     [data-tuna-at (views:position-mark (document:node-start c) keymap)])
             (:button.layout-tabs-label ([type "button"] [role "tab"] [tabindex "-1"] [aria-selected (if selected? "true" "false")]
                                         [aria-label title] [title title])
               (if (eq? labels 'title)

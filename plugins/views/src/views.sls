@@ -5537,23 +5537,31 @@
                (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_ #\. #\: #\/)))) (string->list name)))
     (assertion-violation who "not a name of letters, digits, hyphens, underscores, dots, colons and slashes" name)))
 
+;; read-marks splits a mark at each space, so this is the one place that
+;; puts its words together.
+(define (%mark . words)
+  (let ([words (filter values words)])
+    (fold-left (lambda (mark word) (string-append mark " " word)) (car words) (cdr words))))
+
 ;; A keymap's mark leads with a letter and its number, so no position's
 ;; mark, which is a letter and digits alone, holds a word a stylesheet
 ;; selects on.
+(define (%keymap-mark who keymap part)
+  (unless (tables:table? keymap)
+    (assertion-violation who "not a keymap" keymap))
+  (when part (%check-mark-name who part))
+  (check-main-thread who)
+  (%mark (string-append "k" (number->string (keymap-id keymap)))
+         (case (click-state keymap (make-posn-record #f #f #f (list keymap) #f #f #f))
+           [(clickable) "clickable"]
+           [(inert) "inert"]
+           [else #f])
+         (and part (string-append "part:" part))))
+
 (define keymap-mark
   (case-lambda
-    [(keymap) (keymap-mark keymap #f)]
-    [(keymap part)
-     (unless (tables:table? keymap)
-       (assertion-violation 'views:keymap-mark "not a keymap" keymap))
-     (when part (%check-mark-name 'views:keymap-mark part))
-     (check-main-thread 'views:keymap-mark)
-     (string-append "k" (number->string (keymap-id keymap))
-                    (case (click-state keymap (make-posn-record #f #f #f (list keymap) #f #f #f))
-                      [(clickable) " clickable"]
-                      [(inert) " inert"]
-                      [else ""])
-                    (if part (string-append " part:" part) ""))]))
+    [(keymap) (%keymap-mark 'views:keymap-mark keymap #f)]
+    [(keymap part) (%keymap-mark 'views:keymap-mark keymap part)]))
 
 ;; A grid's mark is its keymap's with the modifier that gives the mouse
 ;; back from the grid and its size in cells: a press inside it tells the
@@ -5563,24 +5571,33 @@
     (assertion-violation 'views:grid-mark "not a modifier or #f" release))
   (unless (and (fixnum? columns) (fx> columns 0) (fixnum? rows) (fx> rows 0))
     (assertion-violation 'views:grid-mark "not a positive count of columns and of rows" columns rows))
-  (string-append (keymap-mark keymap)
-                 " grid"
-                 (case release
-                   [(control) " release-control"]
-                   [(meta) " release-alt"]
-                   [(shift) " release-shift"]
-                   [(super) " release-super"]
-                   [else ""])
-                 " cells-" (number->string columns) "x" (number->string rows)))
+  (%mark (%keymap-mark 'views:grid-mark keymap #f)
+         "grid"
+         (case release
+           [(control) "release-control"]
+           [(meta) "release-alt"]
+           [(shift) "release-shift"]
+           [(super) "release-super"]
+           [else #f])
+         (string-append "cells-" (number->string columns) "x" (number->string rows))))
 
 (define (view-mark view)
   (check-view 'views:view-mark view)
   (view-mark-text view))
 
-(define (position-mark position)
+(define (%check-mark-position who position)
   (unless (and (fixnum? position) (fx>= position 0))
-    (assertion-violation 'views:position-mark "not a position" position))
-  (token-mark position))
+    (assertion-violation who "not a position" position)))
+
+(define position-mark
+  (case-lambda
+    [(position)
+     (%check-mark-position 'views:position-mark position)
+     (token-mark position)]
+    [(position keymap) (position-mark position keymap #f)]
+    [(position keymap part)
+     (%check-mark-position 'views:position-mark position)
+     (%mark (%keymap-mark 'views:position-mark keymap part) (token-mark position))]))
 
 (define (shown-count view)
   (check-view 'views:shown-count view)
