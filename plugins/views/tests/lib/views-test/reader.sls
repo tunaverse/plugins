@@ -48,7 +48,7 @@
     "  // positions it starts and ends at, its box and its row; and the rows.\n"
     "  // SOURCE lists each line of the text as its parts: a position, the\n"
     "  // text drawn there and, for a part that stands whole for so many\n"
-    "  // positions, that count.\n"
+    "  // positions, that count; none for text drawn that holds no position.\n"
     "  function layout(view, source) {\n"
     "    const lines = [...view.children[1].querySelectorAll('.line')].filter((el) => el.closest('.view') === view)\n"
     "    const drawn = lines.map((el) => textNodes(el).map((t) => t.data).join(''))\n"
@@ -91,7 +91,10 @@
     "          range.setEnd(node, index + segment.length)\n"
     "          const rects = [...range.getClientRects()].filter((r) => r.height > 0)\n"
     "          const box = rects.length > 0 ? { left: rects[0].left, right: rects[0].right, top: rects[0].top, bottom: rects[0].bottom } : null\n"
-    "          if (part.length === 3) {\n"
+    "          if (part.length === 3 && part[2] === 0) {\n"
+    "            // Text drawn at a position that holds none of its own.\n"
+    "            open = null\n"
+    "          } else if (part.length === 3) {\n"
     "            // A part that stands whole for its positions is one unit,\n"
     "            // whatever it draws.\n"
     "            if (open === null || open.part !== part) {\n"
@@ -189,12 +192,15 @@
     "})()\n"))
 
 ;; A buffer's text as the reader takes it, each line one part of plain
-;; text: its start and its text.
+;; text: its start, past the openings of the nodes it starts with, and
+;; its text.
 (define (plain buffer)
   (let* ([doc (buffers:document buffer)] [end (document:length doc)] [last (document:line doc end)])
     (list->vector
       (map (lambda (i)
-             (let* ([line (+ i 1)] [start (document:line-start doc line)]
+             (let* ([line (+ i 1)]
+                    [start (let loop ([p (document:line-start doc line)])
+                             (if (and (< p end) (document:node? (document:token doc p))) (loop (+ p 1)) p))]
                     [stop (if (= line last) (- end 1) (- (document:line-start doc (+ line 1)) 1))])
                (list (cons "parts" (vector (vector start (if (< start stop) (buffers:text-between doc start stop) "")))))))
            (iota last)))))

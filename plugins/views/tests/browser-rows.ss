@@ -146,5 +146,25 @@
     (check-equal? at (place))
     (check-move! "<up>" -1 #f)))
 
+(define (mouse! type x y . more)
+  (test-browser:call
+    (lambda ()
+      (cdp-call (page-session page) "Input.dispatchMouseEvent"
+        (append (list (cons "type" type) (cons "x" (inexact x)) (cons "y" (inexact y))) more)))))
+
+(test "a cursor put by a click, on a row that is not its line's first, moves by rows from there as the reader does"
+  (go! (line-start 2))
+  (let* ([target (+ (line-start 9) 130)]
+         [at (evaluate (views-test/reader:call "caret" id (source) target 1))]
+         [x (+ (field at "x") 1)] [y (/ (+ (field at "top") (field at "bottom")) 2)])
+    (mouse! "mousePressed" x y (cons "button" "left") (cons "buttons" 1) (cons "clickCount" 1))
+    (mouse! "mouseReleased" x y (cons "button" "left") (cons "buttons" 0) (cons "clickCount" 1))
+    (test-runner:wait-until (lambda () (= target (views:point v))))
+    (settle!)
+    (set! differed 0)
+    (let ([first (check-move! "<down>" 1 #f)])
+      (check-move! "<down>" 1 (caddr first))
+      (check (> differed 0)))))
+
 (test "the page reported no error"
   (check-equal? '#() (evaluate "window.__errors")))
