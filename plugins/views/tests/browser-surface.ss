@@ -169,6 +169,31 @@
           (check-equal? #t (vector-ref sampled 0))
           (check-equal? 1 (vector-length (vector-ref sampled 1))))))))
 
+;; A watch's element is drawn after the stand-ins. Rows cut from the end
+;; in the screen that draws it shrink what the stand-in below stands for,
+;; and the page must size that stand-in while the watch is there.
+(test "rows cut from a view's end in the screen that draws a watch leave the view its settled scroll height in every frame the watch is drawn"
+  (let ([watched (buffers:make (buffers:free-name "watched") (lines "watched" 600))])
+    (layout:switch-to-buffer watched)
+    (let* ([v (layout:selected-view)] [doc (buffers:document watched)]
+           [range (cons (document:line-start doc 2) (+ (document:line-start doc 2) 3))])
+      (settle! v)
+      (evaluate (format (string-append "(() => { const s = ~a; const seen = []; let on = true;"
+                                       " const frame = () => { if (!on) return; seen.push([document.querySelector('tuna-watch') !== null, s.scrollHeight]);"
+                                       "   requestAnimationFrame(frame); };"
+                                       " requestAnimationFrame(frame);"
+                                       " window.__stopSampling = () => { on = false; return seen; }; return true; })()")
+                  (scroller v)))
+      (let ([before (evaluate (format "~a.scrollHeight" (scroller v)))])
+        (buffers:replace! watched (document:line-start doc 300) (- (document:length doc) 1) "")
+        (check-equal? (list range) (views:watch v (test-browser:client page) (list range)))
+        (settle! v)
+        (let ([after (evaluate (format "~a.scrollHeight" (scroller v)))]
+              [drawn (filter (lambda (sample) (vector-ref sample 0)) (vector->list (evaluate "window.__stopSampling()")))])
+          (check (< after (- before 1000)))
+          (check (pair? drawn))
+          (check-equal? '() (filter (lambda (sample) (not (= after (vector-ref sample 1)))) drawn)))))))
+
 (define b (buffers:make (buffers:free-name "long") (lines "line" 500)))
 
 (define (extents v) (format "(() => { const s = ~a; return [s.scrollHeight, s.scrollWidth, s.clientHeight, s.clientWidth].join(' '); })()" (scroller v)))
