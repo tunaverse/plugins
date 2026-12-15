@@ -233,7 +233,7 @@
 (buffers:define-kind motion-block)
 (buffers:define-kind motion-word (inline))
 
-(test "a landing off a stop is taken at the stop of its place where that stop lies among the positions the page names as laid at the same point; one that names no other position, positions short of the stop, none or more than three is refused, as is the end of a block whose stop is the next block's start"
+(test "a landing off a stop is taken at the stop of its place where that stop lies between the least and the greatest position the page names as laid at the landing's point; one that names no such positions, or two that end short of the stop, do not hold the landing or are no two positions of the view in order, is refused, as is the end of a block whose stop is the next block's start"
   (let ([nodes (buffers:make (buffers:free-name "nodes")
                  (motion-page '()
                    (motion-block '() "ab" (motion-word '() "cd") (motion-word '() "ef") " gh\n")
@@ -244,9 +244,8 @@
     (test-user:settle)
     (views-test/page:report! desktop v 1 0 #t)
     (let* ([from (views-test/text:position-of v "cd")]
-           [met (+ (views-test/text:position-of v "kl") 2)]
-           [stop (buffers:stop nodes met)]
-           [off (find (lambda (p) (not (= p stop))) (list met (+ met 1) (+ met 2)))]
+           [off (+ (views-test/text:position-of v "kl") 2)]
+           [stop (buffers:stop nodes off)]
            [end (+ (views-test/text:position-of v "abc") 3)]
            [move (lambda (result)
                    (views:set-point! v from)
@@ -256,17 +255,21 @@
                                    (lambda () (parameterize ([top 1]) (answer! (with-facts "ok" '() result)))))])
                      (list (map condition-message failed) (views:point v) (views:cursor-side (cursor)) (question))))]
            [unread (list (list "its page's answer is not one its question allows") from 1 #f)])
-      (check-equal? (list (+ met 2) met) (list stop off))
-      (check-equal? (list '() stop 1 #f) (move (landed (vector off -1 7 (vector stop)))))
-      (check-equal? (list '() stop -1 #f) (move (landed (vector stop -1 7 (vector off)))))
+      (check-equal? (+ off 2) stop)
+      (check-equal? (list '() stop 1 #f) (move (landed (vector off -1 7 (vector off stop)))))
+      (check-equal? (list '() stop -1 #f) (move (landed (vector stop -1 7 (vector off stop)))))
       (check-equal? unread (move (landed (vector off 1 7))))
-      (check-equal? unread (move (landed (vector off 1 7 (vector from)))))
-      (check-equal? unread (move (landed (vector off 1 7 (vector (+ off 1))))))
-      (check-equal? unread (move (landed (vector off 1 7 (vector)))))
-      (check-equal? unread (move (landed (vector off 1 7 (vector stop stop stop stop)))))
-      (check-equal? unread (move (landed (vector off 1 7 (vector stop "x")))))
+      (check-equal? unread (move (landed (vector off 1 7 (vector off (+ off 1))))))
+      (check-equal? unread (move (landed (vector off 1 7 (vector from off)))))
+      (check-equal? unread (move (landed (vector off 1 7 (vector (+ off 1) stop)))))
+      (check-equal? unread (move (landed (vector off 1 7 (vector stop off)))))
+      (check-equal? unread (move (landed (vector off 1 7 (vector off off)))))
+      (check-equal? unread (move (landed (vector off 1 7 (vector off (+ (document:length (buffers:document nodes)) 5))))))
+      (check-equal? unread (move (landed (vector off 1 7 (vector stop)))))
+      (check-equal? unread (move (landed (vector off 1 7 (vector off (+ off 1) stop)))))
+      (check-equal? unread (move (landed (vector off 1 7 (vector off "x")))))
       (check-equal? unread (move (landed (vector off 1 7 stop))))
-      (check-equal? unread (move (landed (vector off 1 7 (vector stop) 0))))
+      (check-equal? unread (move (landed (vector off 1 7 (vector off stop) 0))))
       (check (not (= end (buffers:stop nodes end))))
       (check-equal? unread (move (landed (vector end 1 7)))))
     (views:set-buffer! v b)

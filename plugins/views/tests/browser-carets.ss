@@ -157,28 +157,61 @@
     (check-equal? '(1 ()) (true?))
     (buffers:kill! b)))
 
-;; The reader of rows, given text of the test's own making as a view's
-;; rows are marked: the places it finds for positions, each as the left
-;; edge found, or null where it finds none.
-(define (places html positions)
+;; The reader of rows, given markup of the test's own making, marked as
+;; a view's rows are, in a box that STYLE lays out in a font whose
+;; characters are all as wide: the value of the script BODY, which has
+;; the reader as reader. A place is told as where it lies across and
+;; down in whole pixels.
+(define (reading style html body)
   (evaluate
     (format (string-append
               "(async () => { const { read } = await import('views-rows');"
-              " const box = document.createElement('div'); box.style.cssText = 'position: fixed; left: 0; top: 0; font: 16px monospace; white-space: pre';"
+              " const box = document.createElement('div');"
+              " box.style.cssText = 'position: fixed; left: 0; top: 0; font: 16px monospace; white-space: pre-wrap; ' + ~s;"
               " box.innerHTML = ~s; document.body.append(box);"
-              " const left = box.getBoundingClientRect().left;"
-              " const reader = read([...box.children], left, () => false);"
-              " const found = ~a.map((p) => { const c = reader.caret(p, 1); return c === null ? null : Math.round(c.x); });"
-              " box.remove(); return found; })()")
-            html (format "[~a]" (apply string-append (map (lambda (p) (format "~a," p)) positions))))))
+              " const reader = read([...box.children], box.getBoundingClientRect().left, () => false);"
+              " const place = (pos, side) => { const c = reader.caret(pos, side); return c === null ? null : [Math.round(c.x), Math.round(c.top)]; };"
+              " const value = ~a; box.remove(); return value; })()")
+            style html body)))
 
 (test "the reader of rows lays a position that no text starts or ends at where the text after it starts, but not where a stand-in for text the page does not hold lies between what is laid before the position and after it"
   (let* ([row (lambda (between)
                 (string-append "<div data-tuna-at=\"t1\"><span data-tuna-at=\"t1\">abcd</span>" between
                                "<span data-tuna-at=\"t9\">ijkl</span></div>"))]
-         [whole (places (row "<span data-tuna-count=\"0\"></span>") '(1 5 7 9 13))]
-         [cut (places (row "<span data-tuna-count=\"2\"></span>") '(1 5 7 9 13))])
+         [places "[1, 5, 7, 9, 13].map((p) => place(p, 1))"]
+         [whole (reading "" (row "<span data-tuna-count=\"0\"></span>") places)]
+         [cut (reading "" (row "<span data-tuna-count=\"2\"></span>") places)])
     (check-equal? (vector-ref whole 3) (vector-ref whole 2))
-    (check (number? (vector-ref whole 2)))
+    (check (vector? (vector-ref whole 2)))
     (check-equal? (list (vector-ref whole 0) (vector-ref whole 1) 'null (vector-ref whole 3) (vector-ref whole 4))
                   (vector->list cut))))
+
+(test "where a row breaks between a text and a text that draws nothing, standing where the next text starts, the reader lays the upstream side of their position at the end of the upper row and the downstream side at the start of the lower, whichever row the empty text is laid on"
+  (for-each
+    (lambda (break)
+      (let* ([sides (reading "width: 6ch"
+                      (string-append "<div data-tuna-at=\"t1\"><span data-tuna-at=\"t1\">aaaa </span>" break
+                                     "<span id=\"nothing\" data-tuna-at=\"t6\"></span><span data-tuna-at=\"t6\">bbbb</span></div>")
+                      (string-append "[place(6, -1), place(6, 1), place(5, 1), place(7, 1),"
+                                     " Math.round(document.getElementById('nothing').getClientRects()[0].top)]"))]
+             [up (vector-ref sides 0)] [down (vector-ref sides 1)] [before (vector-ref sides 2)] [after (vector-ref sides 3)])
+        (check-equal? (vector-ref (if (string=? break "") up down) 1) (vector-ref sides 4))
+        (check-equal? (vector-ref before 1) (vector-ref up 1))
+        (check (> (vector-ref up 0) (vector-ref before 0)))
+        (check-equal? (vector-ref after 1) (vector-ref down 1))
+        (check-equal? 0 (vector-ref down 0))
+        (check (< (vector-ref up 1) (vector-ref down 1)))))
+    ;; The browser lays the empty text on the upper row where the row
+    ;; breaks by itself, and on the lower where a break before it is
+    ;; forced.
+    '("" "<br>")))
+
+(test "the reader of rows names as laid at a landing's point only positions on the landing's row: the end of a node that runs on to the row below, though it lies as far across, is not among them"
+  (let ([landing (reading "width: 10ch"
+                   (string-append "<div data-tuna-at=\"t1\"><span data-tuna-at=\"t1\">abcd</span>"
+                                  "<span data-tuna-at=\"n5\" data-to=\"9\">xxxxxx xx</span></div>"
+                                  "<div data-tuna-at=\"t10\"><span data-tuna-at=\"t10\">efgh</span></div>")
+                   "(() => { const m = reader.move(12, 1, null, -1); return [m.pos, m.found, m.span, place(3, 1), place(9, -1)]; })()")])
+    (check-equal? '(3 1 null) (list (vector-ref landing 0) (vector-ref landing 1) (vector-ref landing 2)))
+    (check-equal? (vector-ref (vector-ref landing 3) 0) (vector-ref (vector-ref landing 4) 0))
+    (check (< (vector-ref (vector-ref landing 3) 1) (vector-ref (vector-ref landing 4) 1)))))
