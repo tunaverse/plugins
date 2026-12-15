@@ -42,6 +42,8 @@
     " return true; })()"))
 
 (define (evaluate page js)
+  (unless (string? js)
+    (assertion-violation 'views-test/settled:evaluate "not a string" js))
   (let ([answer (test-browser:call
                   (lambda ()
                     (cdp-call (page-session page) "Runtime.evaluate"
@@ -58,6 +60,8 @@
 ;; page told meanwhile. The page is settled when that last wait brought
 ;; it nothing.
 (define (settle! page view)
+  (unless (and (fixnum? view) (fx>= view 0))
+    (assertion-violation 'views-test/settled:settle! "not a view's number" view))
   (let loop ([pass 0])
     (when (fx= pass passes)
       (assertion-violation 'views-test/settled:settle! "the page did not settle" view passes))
