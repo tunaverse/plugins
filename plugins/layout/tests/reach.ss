@@ -1,6 +1,8 @@
 (import (tuna) (test) (test-user) (layout) (layout-split) (layout-tabs) (layout-float) (echo-area) (minibuffer)
         (status-line) (views) (buffers) (document)
-        (layout-test parts) (layout-test focus))
+        (layout-test parts) (layout-test focus) (views-test page))
+
+(views-test/page:stepping (test-user:client) 400)
 
 (define atom layout-test/parts:atom)
 (define view-named layout-test/focus:view-named)

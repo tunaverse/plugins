@@ -1,4 +1,7 @@
-(import (tuna) (test) (test-runner) (test-user) (layout-split) (views) (editing) (echo-area) (minibuffer) (replace) (isearch-test) (replace-test) (minibuffer-test screen))
+(import (tuna) (test) (test-runner) (test-user) (layout-split) (views) (editing) (echo-area) (minibuffer) (replace) (isearch-test) (replace-test) (minibuffer-test screen)
+        (views-test page))
+
+(views-test/page:stepping (test-user:client) 400)
 
 (define asked replace-test:asked)
 
