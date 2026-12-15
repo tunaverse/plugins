@@ -445,7 +445,8 @@
   ;; Caller holds the lock. That a call ran is web's own business. A
   ;; report runs no command, so it does not wait behind one that holds
   ;; its page's input: what the waiting command asked the page may need
-  ;; the page told more first. An answer nothing waits for runs nothing.
+  ;; the page told more first. An answer nothing waits for is counted and
+  ;; goes to its type's entry for answers no command was given.
   (define (dispatch-report! c item)
     (cond
       [(equal? (field item "type") "ran") (take-ran! c item)]
@@ -707,41 +708,47 @@
   ;; A command's later inputs wait as they do behind a question. A page
   ;; whose stream is closed may open it again and answer, so it is waited
   ;; for as long as any other.
-  (define (await-answers c who count ask)
+  ;; A command cancelled after its last answer came and before it ran
+  ;; again was given none of them, so they are left then too.
+  (define (await-answers name c who count ask)
     (let ([first (with-lock
                    (and (not (client-wait c))
                         (let ([first (fx+ (client-question c) 1)])
                           (client-question-set! c (fx+ (client-question c) count))
                           first)))]
           [seconds (answer-seconds)]
-          [w #f])
+          [w #f] [given? #f])
       (unless first
-        (assertion-violation 'web:await "the client already awaits an answer" c))
+        (assertion-violation name "the client already awaits an answer" c))
       (ask (iota-from first count))
       (holding c
         (lambda (hold!)
-          (suspend
-            (lambda (resume)
-              (hold!)
-              (let ([refused
-                     (with-lock
-                       (cond
-                         [(client-wait c)
-                          (lambda () (assertion-violation 'web:await "the client already awaits an answer" c))]
-                         [(client-removed? c) (lambda () (error who "its page has gone"))]
-                         [else
-                          (set! w (make-page-wait first count who (current-task) resume seconds))
-                          (client-wait-set! c w)
-                          (client-resumed-set! c #f)
-                          (unless (or (client-code c) (client-stream c))
-                            (limit-wait-now! c))
-                          #f]))])
-                (when refused (resume refused))))))
+          (let ([answers
+                 (suspend
+                   (lambda (resume)
+                     (hold!)
+                     (let ([refused
+                            (with-lock
+                              (cond
+                                [(client-wait c)
+                                 (lambda () (assertion-violation name "the client already awaits an answer" c))]
+                                [(client-removed? c) (lambda () (error who "its page has gone"))]
+                                [else
+                                 (set! w (make-page-wait first count who (current-task) resume seconds))
+                                 (client-wait-set! c w)
+                                 (client-resumed-set! c #f)
+                                 (unless (or (client-code c) (client-stream c))
+                                   (limit-wait-now! c))
+                                 #f]))])
+                       (when refused (resume refused)))))])
+            (set! given? #t)
+            answers))
         (lambda ()
           (when w
             (when (eq? (client-wait c) w)
               (client-wait-set! c #f)
-              (cancel-limit! w)
+              (cancel-limit! w))
+            (unless given?
               (leave-answers! c w))
             (report-unraised! c w))))))
 
@@ -2067,7 +2074,7 @@
     (assertion-violation 'web:await "not a procedure" ask))
   (unless (current-task)
     (assertion-violation 'web:await "not in a task"))
-  (car (await-answers client who 1 (lambda (questions) (ask (car questions))))))
+  (car (await-answers 'web:await client who 1 (lambda (questions) (ask (car questions))))))
 
 (define (await-all client who count ask)
   (unless (client-record? client)
@@ -2080,7 +2087,7 @@
     (assertion-violation 'web:await-all "not a procedure" ask))
   (unless (current-task)
     (assertion-violation 'web:await-all "not in a task"))
-  (await-answers client who count ask))
+  (await-answers 'web:await-all client who count ask))
 
 (define (skip-question! client question)
   (unless (client-record? client)
