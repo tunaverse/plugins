@@ -1,5 +1,5 @@
 import { action } from 'datastar'
-import { event } from 'tuna'
+import { event, report } from 'tuna'
 
 // A spot is named by the elements the server marked, from the innermost
 // outwards, and by how far into the innermost one it lies: the server
@@ -389,6 +389,6 @@ function probe({ from, line, x, at, off, unit, in: within }) {
 action({
   name: 'tunaProbe',
   apply(ctx, args) {
-    requestAnimationFrame(() => event(ctx, { type: 'probe', call: args.call, ...probe(args) }))
+    requestAnimationFrame(() => report(ctx, { type: 'probe', q: args.q, ...probe(args) }))
   },
 })

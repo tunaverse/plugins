@@ -26,7 +26,7 @@ rocket('tuna-watch', {
       const seen = new Set()
       const markOf = new Map()
       for (const mark of marks) for (const box of boxesOf(mark)) markOf.set(box, mark)
-      const tell = () => host.dispatchEvent(new CustomEvent('tuna-seen', { detail: { watch: n, seen: [...seen] } }))
+      const tell = () => host.dispatchEvent(new CustomEvent('tuna-seen', { detail: { q: n, seen: [...seen] } }))
       if (markOf.size === 0) return tell()
       let left = markOf.size
       // An observer's first word of an element comes once the screen is

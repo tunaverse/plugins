@@ -167,6 +167,7 @@ rocket('tuna-scroller', {
     let held = null
     let placed = null
     let stepped = null
+    let answered = null
     let kept = 0
     let armed = false
     let owed = false
@@ -931,7 +932,15 @@ rocket('tuna-scroller', {
     // short or with too much; and how many of its own cells the box
     // holds, when that changes. The element the server drew turns the
     // event into a post.
+    // A placement that carries a question is answered once, by the first
+    // facts told when the page has taken the placement and what is drawn
+    // covers the box: before that the rows at its edges are stand-ins,
+    // and the facts name rows the page has not measured. A placement the
+    // page passed over under a hand is answered like one it carried out,
+    // since the command that asked waits either way.
     function tell(s, rest) {
+      const question = props.place.q
+      const answering = question !== undefined && question !== answered && placed === props.place.n && covered(s)
       const height = length()
       const width = lengthAcross()
       const down = wanted(s, rows, height)
@@ -970,7 +979,7 @@ rocket('tuna-scroller', {
       const cells = [Math.floor(room(view.clientWidth, c.paddingLeft, c.paddingRight) / ch),
         Math.floor(room(view.clientHeight, c.paddingTop, c.paddingBottom) / lh)]
       const sized = String(cells) !== cellsTold
-      if (!asking && !rest && !owed && !sized) return
+      if (!asking && !rest && !owed && !sized && !answering) return
       const left = []
       for (const [n, piece] of held.left) left.push([n, piece.i, round(piece.f)])
       // At the end of its range the box is at the content's end, though
@@ -992,13 +1001,17 @@ rocket('tuna-scroller', {
         }
       }
       if (rest) facts.rest = true
+      if (answering) facts.q = question
       owed = false
-      stepped = null
+      // How far a step went is the answer's to tell, and the facts told
+      // before the answer are not it.
+      if (answering || question === undefined) stepped = null
       cellsTold = String(cells)
       const text = JSON.stringify(facts)
       if (text === told) return
       told = text
       if (asking) asked = true
+      if (answering) answered = question
       host.dispatchEvent(new CustomEvent('tuna-facts', { detail: facts }))
     }
 
