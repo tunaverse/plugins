@@ -1,5 +1,5 @@
 import { action } from "datastar";
-import { event } from "tuna";
+import { event, report } from "tuna";
 
 const fingers = new Map();
 
@@ -197,8 +197,8 @@ action({
   name: "tunaKeyboardDevice",
   apply(ctx) {
     const choice = chosen();
-    return event(ctx, { type: "keyboard", action: "device", coarse: matchMedia("(pointer: coarse)").matches,
-                        fine: matchMedia("(any-pointer: fine)").matches, ...(choice === null ? {} : { chosen: choice }) });
+    return report(ctx, { type: "keyboard", action: "device", coarse: matchMedia("(pointer: coarse)").matches,
+                         fine: matchMedia("(any-pointer: fine)").matches, ...(choice === null ? {} : { chosen: choice }) });
   },
 });
 

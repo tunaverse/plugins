@@ -1,14 +1,14 @@
 import { action } from "datastar";
-import { event } from "tuna";
+import { event, report } from "tuna";
 
 action({
   name: "tunaCopy",
   apply(ctx, text) {
     const clipboard = navigator.clipboard;
-    if (clipboard === undefined) return event(ctx, { type: "clipboard", outcome: "unavailable" });
+    if (clipboard === undefined) return report(ctx, { type: "clipboard", outcome: "unavailable" });
     return clipboard.writeText(text).catch((error) => {
       const name = error?.name;
-      return event(ctx, {
+      return report(ctx, {
         type: "clipboard",
         outcome: "refused",
         reason: typeof name === "string" && /^[A-Za-z]{1,64}$/.test(name) ? name : "Error",

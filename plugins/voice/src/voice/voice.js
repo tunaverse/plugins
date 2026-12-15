@@ -1,5 +1,5 @@
 import { action } from "datastar";
-import { event, upload } from "tuna";
+import { report, upload } from "tuna";
 
 const constraints = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } };
 
@@ -16,8 +16,8 @@ function errorName(error) {
 
 function fail(ctx, number, problem, name) {
   if (opening === number) opening = 0;
-  return event(ctx, name === undefined ? { type: "voice-problem", capture: number, problem }
-                                       : { type: "voice-problem", capture: number, problem, name });
+  return report(ctx, name === undefined ? { type: "voice-problem", capture: number, problem }
+                                        : { type: "voice-problem", capture: number, problem, name });
 }
 
 function stopTracks(stream) {
