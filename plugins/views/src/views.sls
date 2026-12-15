@@ -3149,9 +3149,20 @@
         (if (null? cs)
             '()
             (let ([p (point-of (car cs))])
-              (if (and (assv p drawn) (not (memv p outlined)))
+              (if (and (assv p drawn) (not (memv p outlined)) (not (left-out? ctx p)))
                   (cons (vector p (cursor-record-side (car cs)) primary?) (loop (cdr cs) #f))
                   (loop (cdr cs) #f)))))))
+
+  ;; Whether P is in a row drawn but in none of its text: the row is a
+  ;; line cut across, and the pieces drawn of it start after P or end
+  ;; before it. The page holds a stand-in there, and no place for P.
+  (define (left-out? ctx p)
+    (let ([pieces (context-pieces ctx)])
+      (and pieces
+           (let-values ([(n s e) (row-at (context-view ctx) (context-doc ctx) p)])
+             (let ([drawn (filter segment-mark? (hashtable-ref pieces s '()))])
+               (and (pair? drawn)
+                    (not (fx<= (segment-mark-at (car drawn)) p (segment-mark-to (car (last-pair drawn)))))))))))
 
   (define (empty-view-html v)
     (haml (:div.view ([data-view (view-record-id v)]))))
