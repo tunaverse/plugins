@@ -3932,14 +3932,16 @@
   ;; page names. ROW counts lines from 0 at the top, or from -1 at the
   ;; bottom, as move-to-window-line counts them, and one inside the scroll
   ;; margin is taken to its edge, where the page's scroll padding ends; #f
-  ;; is the middle line.
+  ;; is the middle line. The page counts in the length the view's own
+  ;; property holds, as the scroller places by it: the view's computed
+  ;; line height is "normal", which is no length.
   (define probe-calls 0)
 
   (define (probe-row v b c row)
     (set! probe-calls (fx+ probe-calls 1))
     (let ([n probe-calls] [from (string-append "view-" (number->string (view-record-id v)))])
       (web:call-page! c "tunaProbe"
-        (list (cons "call" n) (cons "from" from) (cons "in" from)
+        (list (cons "call" n) (cons "from" from) (cons "in" from) (cons "unit" "--views-line-height")
               (cons "at" (cond [(not row) "center"] [(fx< row 0) "end"] [else "start"]))
               (cons "off" (let ([margin (with-view-bound v b scroll-margin)])
                             (cond [(not row) 0] [(fx< row 0) (fxmax 0 (fx- (fx- -1 row) margin))] [else (fxmax 0 (fx- row margin))])))))

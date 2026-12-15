@@ -343,12 +343,22 @@ function lineNear(box, x, y) {
   return linesOf(best).reduce((a, b) => (away(y, b.top, b.bottom) <= away(y, a.top, a.bottom) ? b : a))
 }
 
+// A computed length is a number of pixels. Any other text is none: a
+// property not registered as a length keeps what was written, and "1lh"
+// read as a number would be a line one pixel long.
+function pixels(text) {
+  const m = /^(\d+(?:\.\d+)?)px$/.exec(text.trim())
+  return m !== null && Number(m[1]) > 0 ? Number(m[1]) : null
+}
+
 // FROM names an element. With LINE the spot is that many lines of
 // laid-out text from the element's own, at X: a share of the width of
 // the box IN, "start", "end", or by default where the element is. With
 // AT the element is a box and the spot is on the line at its start,
-// centre or end, inside its scroll padding, OFF of its own lines inward.
-function probe({ from, line, x, at, off, in: within }) {
+// centre or end, inside its scroll padding, OFF lines inward, each as
+// long as the box's property UNIT says: a box whose line height is
+// "normal" has no length to read there.
+function probe({ from, line, x, at, off, unit, in: within }) {
   const ref = document.getElementById(from)
   const box = line === undefined ? ref : document.getElementById(within)
   if (ref === null || box === null) return {}
@@ -360,10 +370,12 @@ function probe({ from, line, x, at, off, in: within }) {
     found = lineFrom(box, ref, line, px)
   } else {
     const style = getComputedStyle(box)
+    const length = pixels(style.getPropertyValue(unit))
+    if (length === null) return {}
     const top = b.top + (parseFloat(style.scrollPaddingTop) || 0)
     const bottom = b.top + b.height - (parseFloat(style.scrollPaddingBottom) || 0)
-    const inward = ((off ?? 0) + 0.5) * lineOf(box)
-    const y = at === 'end' ? bottom - inward : at === 'center' ? (top + bottom) / 2 + (off ?? 0) * lineOf(box) : top + inward
+    const inward = ((off ?? 0) + 0.5) * length
+    const y = at === 'end' ? bottom - inward : at === 'center' ? (top + bottom) / 2 + (off ?? 0) * length : top + inward
     found = lineNear(box, Math.min(Math.max(px ?? b.left, b.left), b.left + b.width), y)
   }
   if (found === null) return {}
