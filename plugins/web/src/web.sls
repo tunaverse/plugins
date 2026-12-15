@@ -6,10 +6,10 @@
 ;; The server's threads run this code, so none of it may be a top-level
 ;; definition, which can change under a running thread.
 (module %internals
-  (client-record? code-client? connected-clients give-screen! call-page ask-and-wait await-event install-quit-test!
-   late-event-count lapsed-wait-count start-server! restart-server!
+  (client-record? code-client? connected-clients give-screen! call-page ask-and-wait await-answer refuse-resumed
+   install-quit-test! late-event-count ignored-answer-count start-server! restart-server!
    stop-server! allow-hosts! refresh-head-files! refresh-upload-handlers! post-start! release-first-screens!
-   home-path? action-name? on-main-thread? open-code-client! post-code-input! close-code-client!
+   home-path? action-name? on-main-thread? open-code-client! post-code-input! post-code-report! close-code-client!
    wait-until-applied listening-url as-page-would suspend-for-client-input)
 
   (define main-thread (get-thread-id))
@@ -28,37 +28,62 @@
   ;; FIRST is the screen the page carries: #f until a batch draws one,
   ;; and the symbol served once the page has gone with it. TITLE is the
   ;; one the page shows, as far as this plugin knows; #f when it cannot
-  ;; know, after the page's stream was opened again. RAN holds the numbers
-  ;; of the events given to a waiting command ahead of their turn. SCRIPTS
-  ;; go after the waiting screen; CALLS are drawn in every screen until
-  ;; the page says it ran them.
+  ;; know, after the page's stream was opened again. SCRIPTS go after the
+  ;; waiting screen; CALLS are drawn in every screen until the page says
+  ;; it ran them.
+  ;; INPUTS and REPORTS hold what came ahead of its turn. SEEN-INPUT and
+  ;; SEEN-REPORT are the highest numbers any post has shown the page to
+  ;; have given out, so a number below them that has not come is missing,
+  ;; and the gap fields hold the timer that waits for it. ANSWERED holds
+  ;; the numbers of the reports given to a waiting command ahead of their
+  ;; turn, and RESUMED the task so answered until an input of the page
+  ;; next runs.
+  ;; FENCE is #f, or unreported once the page's unrun input was discarded,
+  ;; reported once the page can be drawn the failure, and then the number
+  ;; of the first screen sent since: an input from a page that had not
+  ;; applied that screen was typed before the failure showed. FENCED
+  ;; counts those.
   (define-record-type (client make-client client-record?)
     (sealed #t)
-    (fields id number code pending (mutable next) (mutable ran) (mutable gap-timer) (mutable removed?) (mutable stream)
+    (fields id number code
+            inputs (mutable next-input) (mutable seen-input) (mutable input-gap)
+            reports (mutable next-report) (mutable seen-report) (mutable report-gap) (mutable answered)
+            (mutable removed?) (mutable stream)
             (mutable through) (mutable removal-timer)
             (mutable last) (mutable count) (mutable in-flight) (mutable sent-at) (mutable unconfirmed)
             (mutable waiting) (mutable waiting-timer) (mutable scripts) (mutable calls) (mutable call-count)
             (mutable links) (mutable scripts-version) (mutable title) (mutable first)
             (mutable asks) (mutable held) (mutable deferred) (mutable item-tasks) (mutable quit-cancelled)
-            (mutable quit-tests) (mutable wait) (mutable input-readers) (mutable applied-waiters))
+            (mutable quit-tests) (mutable question) (mutable wait) (mutable resumed) (mutable fence) (mutable fenced)
+            (mutable held-shown?) (mutable input-readers) (mutable applied-waiters))
     (protocol
       (lambda (new)
         (lambda (id number code links scripts-version)
-          (new id number code (make-eqv-hashtable) 1 '() #f #f #f 0 #f #f 0 #f 0 '() #f #f '() '() 0
-               links scripts-version "Tuna" #f '() 0 '() '() #f '() #f '() '())))))
+          (new id number code
+               (make-eqv-hashtable) 1 0 #f
+               (make-eqv-hashtable) 1 0 #f '()
+               #f #f 0 #f #f 0 #f 0 '() #f #f '() '() 0
+               links scripts-version "Tuna" #f '() 0 '() '() #f '() 0 #f #f #f 0 #f '() '())))))
 
   (define-record-type page-call
     (sealed #t)
     (fields number action json))
 
-  ;; DRAWN? is whether the client has been given a screen since the wait
-  ;; began, and TIMER ends the wait at its limit.
+  ;; AFTER is how many of the other kind the page had given out when it
+  ;; gave this one out, and APPLIED the last screen it had applied.
+  (define-record-type parked
+    (sealed #t)
+    (fields item after applied))
+
+  ;; SECONDS is the limit, read when the wait begins since a server thread
+  ;; may start the timer. DRAWN? is whether the client has been given a
+  ;; screen since the wait began, and TIMER ends the wait at its limit.
   (define-record-type page-wait
     (sealed #t)
-    (fields type field value resume (mutable drawn?) (mutable timer))
+    (fields q who task resume seconds (mutable drawn?) (mutable timer))
     (protocol
       (lambda (new)
-        (lambda (type field value resume) (new type field value resume #f #f)))))
+        (lambda (q who task resume seconds) (new q who task resume seconds #f #f)))))
 
   (define-record-type code-page
     (sealed #t)
@@ -118,18 +143,18 @@
   (define last-question 0)
   (define confirmation-wait 1000)
 
-  ;; Each event is its own post, so a later one can overtake an earlier
-  ;; on the way. A longer wait for a missing number delays the events
-  ;; behind a post that was lost; a shorter one loses an event that was
-  ;; only late.
-  (define gap-wait 0.1)
+  ;; Each post is its own request, so a later one can overtake an earlier
+  ;; on the way. A report says where the page is, and the next says it
+  ;; again, so a missing one is waited for only briefly: a longer wait
+  ;; delays the keys typed after a report that was lost.
+  (define report-gap-wait 0.1)
 
-  ;; A page answers within tens of milliseconds, and a lost answer holds
-  ;; its page's input for this long.
-  (define await-limit 1)
+  ;; An input that is passed over is lost with all typed after it, so it
+  ;; is given the time a connection takes to send a post again.
+  (define input-gap-wait 1)
 
   (define late-events 0)
-  (define lapsed-waits 0)
+  (define ignored-answers 0)
 
   ;; What the stream library holds for a page that has not read it yet,
   ;; at most; past it the library fails the stream.
@@ -243,10 +268,11 @@
             (hashtable-delete! questions id)
             ((cdr e) (lambda () #f))))
         ids entries))
-    (end-wait! c #f)
+    (fail-wait! c "its page has gone")
     (drop-waiting! c)
-    (hashtable-clear! (client-pending c))
-    (time-gap! c)
+    (hashtable-clear! (client-inputs c))
+    (hashtable-clear! (client-reports c))
+    (time-gaps! c)
     (hashtable-delete! clients-by-id (client-id c))
     (set! connected (remq c connected))
     (set! opening (remq c opening))
@@ -294,84 +320,225 @@
     (execute-script stream "location.reload()")
     (stream-close! stream))
 
-  ;; Caller holds the lock, under which events are posted, so each
-  ;; client's go in order whichever request thread admits them. An event
-  ;; ahead of a missing number waits for it, at most gap-wait, since a
-  ;; page posts each event once and a lost post would hold the rest for
-  ;; ever. The quit test runs as an event arrives, so a quit stops the
-  ;; command ahead of the events queued behind it; a copy of an event
-  ;; quits nothing. The value is whether the client was removed.
-  (define (admit! c n event)
-    (let ([pending (client-pending c)])
+  ;; Caller holds the lock, under which items are posted, so each
+  ;; client's go in order whichever request thread admits them. The quit
+  ;; test runs as an input arrives, so a quit stops the command ahead of
+  ;; the inputs queued behind it; a copy of an input quits nothing. The
+  ;; value is whether the client was removed.
+  (define (admit-input! c n after applied item)
+    (cond
+      [(client-removed? c) #f]
+      [(fx< n (client-next-input c))
+       (set! late-events (fx+ late-events 1))
+       #f]
+      [(hashtable-contains? (client-inputs c) n) #f]
+      [else
+       (when (quit? c item)
+         (quit-item-task! c))
+       (hashtable-set! (client-inputs c) n (make-parked item after applied))
+       (client-seen-input-set! c (fxmax n (client-seen-input c)))
+       (client-seen-report-set! c (fxmax after (client-seen-report c)))
+       (advance! c)
+       (remove-overfull! c)]))
+
+  ;; Caller holds the lock. The answer to the question a command waits on
+  ;; resumes it as it arrives: a command must not fail because a report
+  ;; that was lost, or an input, stood before its answer.
+  (define (admit-report! c r after item)
+    (let ([q (field item "q")])
+      (define (ignore!)
+        (when q (set! ignored-answers (fx+ ignored-answers 1)))
+        #f)
       (cond
         [(client-removed? c) #f]
-        [(fx< n (client-next c))
-         (set! late-events (fx+ late-events 1))
-         (when (awaited? c event)
-           (end-wait! c event))
+        [(or (hashtable-contains? (client-reports c) r) (memv r (client-answered c))) (ignore!)]
+        [(and q (answers? c q))
+         (if (fx< r (client-next-report c))
+             (set! late-events (fx+ late-events 1))
+             (client-answered-set! c (cons r (client-answered c))))
+         (client-seen-report-set! c (fxmax r (client-seen-report c)))
+         (client-seen-input-set! c (fxmax after (client-seen-input c)))
+         (take-wait! c item)
+         (advance! c)
          #f]
-        [(or (hashtable-contains? pending n) (memv n (client-ran c))) #f]
+        [(fx< r (client-next-report c))
+         (set! late-events (fx+ late-events 1))
+         (ignore!)]
         [else
-         (when (quit? c event)
-           (quit-item-task! c))
-         (cond
-           [(awaited? c event)
-            (client-ran-set! c (cons n (client-ran c)))
-            (end-wait! c event)]
-           [else (hashtable-set! pending n event)])
-         (take-in-order! c)
-         (time-gap! c)
-         (and (fx>= (hashtable-size pending) max-held-items)
-              (begin (remove-client! c) #t))])))
-
-  ;; Caller holds the lock. That a call ran is web's own business, and it
-  ;; runs no task, so a command that holds its page's later events does
-  ;; not keep the call drawn.
-  (define (take-in-order! c)
-    (let loop ()
-      (let* ([n (client-next c)] [event (hashtable-ref (client-pending c) n #f)])
-        (cond
-          [event
-           (hashtable-delete! (client-pending c) n)
-           (client-next-set! c (fx+ n 1))
-           (cond
-             [(equal? (field event "type") "ran") (take-ran! c event)]
-             [else
-              (set! queued (fx+ queued 1))
-              (post-item c (lambda (restore) (run-item c n event restore)))])
-           (loop)]
-          [(memv n (client-ran c))
-           (client-ran-set! c (remv n (client-ran c)))
-           (client-next-set! c (fx+ n 1))
-           (loop)]))))
-
-  ;; Caller holds the lock. One timer serves all the client's held
-  ;; events and passes over one run of missing numbers, so an event
-  ;; behind several such runs waits gap-wait for each in turn.
-  (define (time-gap! c)
-    (let ([timer (client-gap-timer c)] [held? (fx> (hashtable-size (client-pending c)) 0)])
-      (cond
-        [(and held? (not timer) (not (client-removed? c)))
-         (letrec ([timer (run-after-as-web gap-wait
-                           (lambda ()
-                             (with-lock
-                               (when (eq? (client-gap-timer c) timer)
-                                 (client-gap-timer-set! c #f)
-                                 (pass-over-missing! c)
-                                 (time-gap! c)))))])
-           (client-gap-timer-set! c timer))]
-        [(and timer (not held?))
-         (client-gap-timer-set! c #f)
-         (timers:cancel! timer)])))
+         (hashtable-set! (client-reports c) r (make-parked item after #f))
+         (client-seen-report-set! c (fxmax r (client-seen-report c)))
+         (client-seen-input-set! c (fxmax after (client-seen-input c)))
+         (advance! c)
+         (remove-overfull! c)])))
 
   ;; Caller holds the lock.
-  (define (pass-over-missing! c)
-    (let ([numbers (hashtable-keys (client-pending c))])
-      (unless (fx= (vector-length numbers) 0)
-        (let ([next (fold-left fxmin (vector-ref numbers 0) (vector->list numbers))])
-          (client-next-set! c next)
-          (client-ran-set! c (filter (lambda (n) (fx>= n next)) (client-ran c)))
-          (take-in-order! c)))))
+  (define (remove-overfull! c)
+    (and (fx>= (fx+ (hashtable-size (client-inputs c)) (hashtable-size (client-reports c)) (length (client-deferred c)))
+               max-held-items)
+         (begin (remove-client! c) #t)))
+
+  ;; Caller holds the lock. An input runs after the reports the page made
+  ;; before it, and a report after the inputs before it, so a key typed
+  ;; after a scroll came to rest acts on where the rest left the view, and
+  ;; one typed before it does not.
+  (define (advance! c)
+    (let loop ()
+      (let* ([n (client-next-input c)] [r (client-next-report c)]
+             [input (hashtable-ref (client-inputs c) n #f)]
+             [report (hashtable-ref (client-reports c) r #f)])
+        (cond
+          [(memv r (client-answered c))
+           (client-answered-set! c (remv r (client-answered c)))
+           (client-next-report-set! c (fx+ r 1))
+           (loop)]
+          [(and input (fx< (parked-after input) r))
+           (hashtable-delete! (client-inputs c) n)
+           (dispatch-input! c n input)
+           (loop)]
+          [(and report (fx< (parked-after report) n))
+           (hashtable-delete! (client-reports c) r)
+           (client-next-report-set! c (fx+ r 1))
+           (dispatch-report! c (parked-item report))
+           (loop)])))
+    (time-gaps! c))
+
+  ;; Caller holds the lock. An input typed before the page showed that
+  ;; its input was discarded would act on a place the user has not seen,
+  ;; so it is discarded too; the first typed after it lifts the fence.
+  (define (dispatch-input! c n input)
+    (assert (fx= n (client-next-input c)))
+    (client-next-input-set! c (fx+ n 1))
+    (let ([fence (client-fence c)] [item (parked-item input)])
+      (cond
+        [(and fence (not (and (fixnum? fence) (fx>= (parked-applied input) fence))))
+         (client-fenced-set! c (fx+ (client-fenced c) 1))]
+        [else
+         (when fence
+           (let ([fenced (client-fenced c)])
+             (client-fence-set! c #f)
+             (client-fenced-set! c 0)
+             (when (fx> fenced 0)
+               (enqueue! (lambda () (post-as-web (lambda () (report-fenced fenced))))))))
+         (set! queued (fx+ queued 1))
+         (post-item c (lambda (restore) (run-item c n item restore)))])))
+
+  (define (report-fenced count)
+    (report-warning 'web "~a more ~a typed before that showed ~a not run"
+      count (if (fx= count 1) "input" "inputs") (if (fx= count 1) "was" "were")))
+
+  ;; Caller holds the lock. That a call ran is web's own business. A
+  ;; report runs no command, so it does not wait behind one that holds
+  ;; its page's input: what the waiting command asked the page may need
+  ;; the page told more first. An answer nothing waits for runs nothing.
+  (define (dispatch-report! c item)
+    (cond
+      [(equal? (field item "type") "ran") (take-ran! c item)]
+      [(field item "q")
+       => (lambda (q)
+            (if (answers? c q)
+                (take-wait! c item)
+                (set! ignored-answers (fx+ ignored-answers 1))))]
+      [else
+       (set! queued (fx+ queued 1))
+       (post-item c
+         (lambda (restore)
+           (with-lock (set! queued (fx- queued 1)))
+           (handle c #f item restore)))]))
+
+  ;; Caller holds the lock. Each kind has one timer, for the number
+  ;; missing now.
+  (define (time-gaps! c)
+    (let ([inputs (client-inputs c)] [reports (client-reports c)] [n (client-next-input c)] [r (client-next-report c)])
+      (let ([input-missing? (and (not (client-removed? c)) (fx<= n (client-seen-input c)) (not (hashtable-contains? inputs n)))]
+            [report-missing? (and (not (client-removed? c))
+                                  (or (hashtable-contains? inputs n)
+                                      (and (fx<= r (client-seen-report c)) (not (hashtable-contains? reports r)))))])
+        (client-input-gap-set! c
+          (time-gap c (client-input-gap c) (and input-missing? n) input-gap-wait client-input-gap lose-input!))
+        (client-report-gap-set! c
+          (time-gap c (client-report-gap c) (and report-missing? r) report-gap-wait client-report-gap pass-over-reports!)))))
+
+  ;; GAP is #f or the missing number with the timer that waits for it.
+  (define (time-gap c gap missing seconds current expire!)
+    (cond
+      [(and gap missing (fx= (car gap) missing)) gap]
+      [else
+       (when gap (timers:cancel! (cdr gap)))
+       (and missing
+            (letrec ([gap (cons missing
+                                (run-after-as-web seconds
+                                  (lambda ()
+                                    (with-lock
+                                      (when (eq? (current c) gap)
+                                        (expire! c))))))])
+              gap))]))
+
+  ;; Caller holds the lock. The reports the next input waits for are
+  ;; passed over, or the run of missing ones before the next that came.
+  ;; A report that has come and still waits can only be one whose page
+  ;; numbered it against its own inputs, and it is dropped.
+  (define (pass-over-reports! c)
+    (let* ([reports (client-reports c)] [next (client-next-report c)]
+           [input (hashtable-ref (client-inputs c) (client-next-input c) #f)]
+           [to (fold-left (lambda (to r) (if (fx> r next) (fxmin to r) to))
+                          (fx+ (if input (parked-after input) (client-seen-report c)) 1)
+                          (vector->list (hashtable-keys reports)))])
+      (client-report-gap-set! c #f)
+      (when (hashtable-contains? reports next)
+        (hashtable-delete! reports next)
+        (set! late-events (fx+ late-events 1)))
+      (client-next-report-set! c (fxmax to (fx+ next 1)))
+      (client-answered-set! c (filter (lambda (r) (fx>= r (client-next-report c))) (client-answered c)))
+      (advance! c)))
+
+  ;; Caller holds the lock. The inputs that came after the missing one
+  ;; were typed after it, so they are not run without it. Those deferred
+  ;; behind a waiting command were typed before it and stay.
+  (define (lose-input! c)
+    (client-input-gap-set! c #f)
+    (let ([count (discard-parked! c)])
+      (enqueue!
+        (lambda ()
+          (post-as-web
+            (lambda ()
+              (with-lock (show-fence! c))
+              (report (lost-input-condition count))))))
+      (advance! c)))
+
+  (define (lost-input-condition count)
+    (condition (make-error) (make-who-condition 'web) (make-format-condition)
+      (make-message-condition
+        (if (fx= count 0)
+            "an input from this page never arrived"
+            (format "an input from this page never arrived, so ~a" (not-run-text count))))
+      (make-irritants-condition '())))
+
+  (define (not-run-text count)
+    (format "~a ~a typed after it ~a not run" count (if (fx= count 1) "input" "inputs") (if (fx= count 1) "was" "were")))
+
+  ;; Caller holds the lock. The value is how many were discarded. A code
+  ;; page's inputs come as they are posted, so none of its is on the way.
+  (define (discard-parked! c)
+    (let ([count (hashtable-size (client-inputs c))])
+      (hashtable-clear! (client-inputs c))
+      (client-next-input-set! c (fxmax (client-next-input c) (fx+ (client-seen-input c) 1)))
+      (unless (client-code c)
+        (client-fence-set! c 'unreported))
+      count))
+
+  ;; Caller holds the lock.
+  (define (discard-unrun! c)
+    (let ([deferred (length (client-deferred c))])
+      (client-deferred-set! c '())
+      (let ([count (fx+ deferred (discard-parked! c))])
+        (assert (null? (client-deferred c)))
+        count)))
+
+  ;; Caller holds the lock. From here the next screen given to the page
+  ;; is drawn with the failure reported.
+  (define (show-fence! c)
+    (when (eq? (client-fence c) 'unreported)
+      (client-fence-set! c 'reported)))
 
   ;; Caller holds the lock. Each plugin's test runs as that plugin, as a
   ;; raise in it is reported. A task spawned by the lock's holder would
@@ -393,22 +560,51 @@
       (let ([others (remp (lambda (entry) (equal? (car entry) owner)) (client-quit-tests c))])
         (client-quit-tests-set! c (if test (cons (cons owner test) others) others)))))
 
-  ;; Caller holds the lock. An event without the field is not the one
-  ;; awaited, whatever value is.
-  (define (awaited? c event)
+  ;; Caller holds the lock.
+  (define (answers? c q)
     (let ([w (client-wait c)])
-      (and w
-           (equal? (field event "type") (page-wait-type w))
-           (let ([named (assoc (page-wait-field w) event)])
-             (and named (equal? (cdr named) (page-wait-value w)))))))
+      (and w (eqv? q (page-wait-q w)))))
 
   ;; Caller holds the lock.
-  (define (end-wait! c value)
+  (define (take-wait! c item)
+    (let ([w (client-wait c)])
+      (assert (and w (eqv? (field item "q") (page-wait-q w))))
+      (client-wait-set! c #f)
+      (cancel-limit! w)
+      (client-resumed-set! c (page-wait-task w))
+      ((page-wait-resume w) (lambda () item))))
+
+  ;; Caller holds the lock. The command gets no answer, so what was typed
+  ;; after it, for the place its answer would have made, is not run.
+  (define (fail-wait! c why)
     (let ([w (client-wait c)])
       (when w
         (client-wait-set! c #f)
         (cancel-limit! w)
-        ((page-wait-resume w) (lambda () value)))))
+        (let ([count (discard-unrun! c)])
+          (advance! c)
+          ((page-wait-resume w) (lambda () (raise-failed c (page-wait-who w) why count)))))))
+
+  (define (raise-failed c who why count)
+    (with-lock (show-fence! c))
+    (if (fx= count 0)
+        (error who why)
+        (error who (format "~a, so ~a" why (not-run-text count)))))
+
+  ;; The hold ended when the wait returned, and the inputs deferred
+  ;; behind it run once the answered command pauses or ends, so only
+  ;; until then can they still be discarded.
+  (define (refuse-resumed c who why)
+    (let ([count (with-lock
+                   (and (eq? (client-resumed c) (current-task))
+                        (begin
+                          (client-resumed-set! c #f)
+                          (let ([count (discard-unrun! c)])
+                            (advance! c)
+                            count))))])
+      (unless count
+        (assertion-violation 'web:refuse-answer "the calling command was not just given an answer by the client" c))
+      (raise-failed c who why count)))
 
   (define (cancel-limit! w)
     (let ([timer (page-wait-timer w)])
@@ -430,18 +626,26 @@
     (let ([w (client-wait c)])
       (when (and w (page-wait-drawn? w) (not (page-wait-timer w)))
         (page-wait-timer-set! w
-          (run-after-as-web await-limit
+          (run-after-as-web (page-wait-seconds w)
             (lambda ()
               (with-lock
                 (when (eq? (client-wait c) w)
-                  (set! lapsed-waits (fx+ lapsed-waits 1))
-                  (end-wait! c #f)))))))))
+                  (fail-wait! c (format "its page did not answer in ~a s" (page-wait-seconds w)))))))))))
 
-  ;; A command's later events wait as they do behind a question. The
-  ;; awaited event is no item: it goes to the command, ahead of its
-  ;; number, and runs no handler.
-  (define (await-event c type name value)
-    (let ([w #f])
+  ;; A command's later inputs wait as they do behind a question. A page
+  ;; whose stream is closed may open it again and answer, so it is waited
+  ;; for as long as any other.
+  (define (await-answer c who ask)
+    (let ([q (with-lock
+               (and (not (client-wait c))
+                    (let ([q (fx+ (client-question c) 1)])
+                      (client-question-set! c q)
+                      q)))]
+          [seconds (answer-seconds)]
+          [w #f])
+      (unless q
+        (assertion-violation 'web:await "the client already awaits an answer" c))
+      (ask q)
       (holding c
         (lambda (hold!)
           (suspend
@@ -451,11 +655,14 @@
                      (with-lock
                        (cond
                          [(client-wait c)
-                          (lambda () (assertion-violation 'web:await "the client already awaits an event" c))]
-                         [(or (client-removed? c) (not (or (client-code c) (client-stream c)))) (lambda () #f)]
+                          (lambda () (assertion-violation 'web:await "the client already awaits an answer" c))]
+                         [(client-removed? c) (lambda () (error who "its page has gone"))]
                          [else
-                          (set! w (make-page-wait type name value resume))
+                          (set! w (make-page-wait q who (current-task) resume seconds))
                           (client-wait-set! c w)
+                          (client-resumed-set! c #f)
+                          (unless (or (client-code c) (client-stream c))
+                            (limit-wait-now! c))
                           #f]))])
                 (when refused (resume refused))))))
         (lambda ()
@@ -465,19 +672,27 @@
 
   (define (late-event-count) (with-lock late-events))
 
-  (define (lapsed-wait-count) (with-lock lapsed-waits))
+  (define (ignored-answer-count) (with-lock ignored-answers))
 
+  ;; A code page's items come in the order posted, each after all before
+  ;; it.
   (define (post-code-input! c item)
     (unless (with-lock
               (and (not (client-removed? c))
-                   (begin (admit! c (client-next c) item) #t)))
+                   (begin (admit-input! c (client-next-input c) (fx- (client-next-report c) 1) 0 item) #t)))
       (assertion-violation 'web:post-input! "a closed client" c)))
 
+  (define (post-code-report! c item)
+    (unless (with-lock
+              (and (not (client-removed? c))
+                   (begin (admit-report! c (client-next-report c) (fx- (client-next-input c) 1) item) #t)))
+      (assertion-violation 'web:post-report! "a closed client" c)))
+
   ;; While a command waits for its page's answer, the client's later
-  ;; items wait too, so they act on what the command made of the answer.
+  ;; inputs wait too, so they act on what the command made of the answer.
   ;; A quit waits in its turn: it cancelled the command it stops when it
-  ;; was admitted, and running before the items ahead of it would leave
-  ;; them to run outside what it quit. An item that arrives while earlier
+  ;; was admitted, and running before the inputs ahead of it would leave
+  ;; them to run outside what it quit. An input that arrives while earlier
   ;; ones still wait joins them, since it may run before the task that
   ;; releases them continues.
   (define (run-item c seq item restore)
@@ -485,17 +700,22 @@
               (set! queued (fx- queued 1))
               (and (or (fx> (client-held c) 0) (pair? (client-deferred c)))
                    (begin (client-deferred-set! c (append (client-deferred c) (list (cons seq item)))) #t)))
-      (handle-in-order c seq item restore)))
+      (handle c seq item restore)))
 
   ;; An item task spawned under the lock by a task starts masked, as the
   ;; lock's holder is, so the handler runs through the task's restore, or
-  ;; a quit would wait for the command it is meant to stop.
-  (define (handle-in-order c seq item restore)
+  ;; a quit would wait for the command it is meant to stop. SEQ is an
+  ;; input's number, and #f for a report.
+  (define (handle c seq item restore)
     (dynamic-wind
       (lambda () (timers:set-idle! #f))
       (lambda ()
         (unless (client-removed? c)
-          (client-through-set! c seq)
+          (when seq
+            (with-lock
+              (assert (fx= (client-held c) 0))
+              (client-resumed-set! c #f))
+            (client-through-set! c seq))
           (parameterize ([current-client c])
             (restore (lambda () (handle-item c item))))))
       (lambda ()
@@ -525,7 +745,7 @@
                                (when (pair? (cdr items)) (post-deferred! c))
                                (car items)))))])
           (when next
-            (handle-in-order c (car next) (cdr next) restore))))))
+            (handle c (car next) (cdr next) restore))))))
 
   ;; The question goes after the screen the batch draws, so the page
   ;; answers about what the asking command has done so far.
@@ -586,11 +806,27 @@
   (define (json-object? v)
     (and (list? v) (for-all pair? v)))
 
-  (define (signals-event signals)
-    (let ([event (field signals "event")])
-      (and (json-object? event)
-           (let ([n (field event "n")]) (and (fixnum? n) (fx> n 0)))
-           event)))
+  (define (count? v) (and (fixnum? v) (fx>= v 0)))
+
+  (define (number? v) (and (fixnum? v) (fx> v 0)))
+
+  ;; The post's item under NAME, when the page gave it a number.
+  (define (numbered signals name number)
+    (let ([item (field signals name)])
+      (and (json-object? item) (number? (field item number)) item)))
+
+  ;; Caller holds the lock. A post is an input or a report, never both,
+  ;; and one whose numbers cannot be a page's runs nowhere: its number is
+  ;; then missing, which is reported like any input that never came.
+  (define (admit-post! c signals)
+    (let ([event (numbered signals "event" "n")] [report (numbered signals "report" "r")]
+          [after (field signals "after")] [applied (field signals "applied")])
+      (and (count? after) (count? applied) (not (and event report))
+           (cond
+             [event (admit-input! c (field event "n") after applied event)]
+             [(and report (let ([q (assoc "q" report)]) (or (not q) (number? (cdr q)))))
+              (admit-report! c (field report "r") after report)]
+             [else #f]))))
 
   ;; Caller holds the lock. Every post carries the number of the last
   ;; screen its page applied, so a page that has applied a later screen
@@ -608,13 +844,13 @@
   (define (input request)
     (let ([signals (guard (e [(json-error? e) #f]) (read-signals request))])
       (when (json-object? signals)
-        (let ([applied (field signals "applied")] [event (signals-event signals)])
+        (let ([applied (field signals "applied")])
           (let-values ([(c removed?)
                         (with-lock
                           (let ([c (client-with-id (field signals "client"))])
                             (when (and c (fixnum? applied))
                               (take-applied! c applied))
-                            (values c (and c event (admit! c (field event "n") event)))))])
+                            (values c (and c (admit-post! c signals)))))])
             (when removed?
               (post-as-web (lambda () (forget-client! c))))))))
     no-content)
@@ -688,18 +924,18 @@
     (let ([signals (guard (e [(json-error? e) #f]) (read-signals request))])
       (and (json-object? signals) (field signals "client"))))
 
-  ;; The post that tells Tuna a screen is applied goes once, as an event
+  ;; The post that tells Tuna a screen is applied goes once, as an input
   ;; does: the page's next post carries the number too. It carries no
-  ;; event, which goes in a post of its own, so one whose post was lost
-  ;; does not arrive late with a screen's.
+  ;; input or report, which go in posts of their own, so one whose post
+  ;; was lost does not arrive late with a screen's.
   (define acknowledgement
     (post "/input"
       (fetch-options [retry-max-count 0] [request-cancellation (request-cancellation disabled)]
                      [filter-signals-include "^(client|applied)$"])))
 
-  (define (screen-element n through content)
+  (define (screen-element n through held? content)
     (haml
-      (:main ([id "screen"] [data-count n] [data-through through]
+      (:main ([id "screen"] [data-count n] [data-through through] [data-tuna-held held?]
               [data-init "$applied = " n "; " acknowledgement])
         (raw-html content))))
 
@@ -772,15 +1008,17 @@
       (start-limit! c)
       (if (fx> size stream-limit)
           (begin (too-large c size) (wake-applied! c))
-          (let ([n (fx+ (client-count c) 1)] [stream (client-stream c)] [scripts (reverse (client-scripts c))])
+          (let ([n (fx+ (client-count c) 1)] [stream (client-stream c)] [scripts (reverse (client-scripts c))]
+                [held? (and (client-wait c) #t)])
             (client-count-set! c n)
+            (client-held-shown?-set! c held?)
             (client-in-flight-set! c n)
             (client-sent-at-set! c now)
             (client-unconfirmed-set! c (append (client-unconfirmed c) (list (cons n size))))
             (client-scripts-set! c '())
             (enqueue!
               (lambda ()
-                (unless (or (patch-elements stream (screen-element n through content))
+                (unless (or (patch-elements stream (screen-element n through held? content))
                             (not (with-lock (eq? (client-stream c) stream))))
                   (stream-failed c))
                 (for-each (lambda (script) (execute-script stream script)) scripts)))))))
@@ -835,7 +1073,7 @@
   (define (call-element call)
     (let ([n (page-call-number call)])
       (haml (:div ([id "tuna-call-" n] [hidden]
-                   [data-init (format "@~a(JSON.parse(el.textContent)); @tunaEvent({type: 'ran', call: ~a})"
+                   [data-init (format "@~a(JSON.parse(el.textContent)); @tunaReport({type: 'ran', call: ~a})"
                                 (page-call-action call) n)])
               (page-call-json call)))))
 
@@ -887,7 +1125,15 @@
           (when (and stream (not (equal? title (client-title c))))
             (client-title-set! c title)
             (enqueue! (lambda () (patch-elements stream (title-element title)))))
-          (when (and stream (not (and last (bytevector=? content last))))
+          ;; A page shown that its input is held is told when it no longer
+          ;; is, though nothing else on its screen changed, and one whose
+          ;; input was discarded is sent a screen its later input can name.
+          (when (and stream
+                     (or (eq? (client-fence c) 'reported)
+                         (not (eq? (and w #t) (client-held-shown? c)))
+                         (not (and last (bytevector=? content last)))))
+            (when (eq? (client-fence c) 'reported)
+              (client-fence-set! c (fx+ (client-count c) 1)))
             (client-last-set! c content)
             (if (and (client-in-flight c)
                      (or (fx< (fx- now (client-sent-at c)) confirmation-wait)
@@ -1239,7 +1485,8 @@
     "evt.persisted || navigator.sendBeacon('/goodbye', JSON.stringify({client: $client}))")
 
   (define (page-signals id)
-    (json->string (list (cons "client" id) (cons "applied" 0) (cons "event" '()) (cons "_seq" 0))))
+    (json->string (list (cons "client" id) (cons "applied" 0) (cons "event" '()) (cons "report" '()) (cons "after" 0)
+                        (cons "_inputs" 0) (cons "_reports" 0))))
 
   (define (put-attribute p name value)
     (put-char p #\space)
@@ -1598,6 +1845,9 @@
   "The file, of mode 600, whose text a request from a peer other than 127.0.0.1 or ::1 must give as Tuna-Proxy-Secret."
   (lambda (v) (restart-server!)))
 
+(options:define-option answer-seconds 5 (lambda (v) (and (real? v) (< 0 v 3600)))
+  "The seconds a command waits for its page to answer a question it drew for it; then the command fails and the page's input typed since is not run.")
+
 (hooks:define-hook client-added "Called with a client when its page is served or it is opened.")
 
 (hooks:define-hook client-connected "Called with a client each time its page's stream opens, or when it is opened.")
@@ -1605,7 +1855,7 @@
 (hooks:define-hook client-removed "Called with a client that has been removed.")
 
 (tables:define-table input-handlers
-  "Maps an item's type to a procedure of the client and the item; web takes the type \"ran\" for itself, so a handler of it is never called.")
+  "Maps the type of an input or a report to a procedure of the client and the item; web takes the type \"ran\" for itself, and a report that answers a question goes to the command that asked, so neither calls a handler.")
 
 (tables:define-table upload-handlers
   "Maps a name to a procedure of a client and a bytevector, called on a server thread with the body of each upload to /upload/NAME.")
@@ -1668,14 +1918,25 @@
     (json->string value))
   (ask-and-wait client name value))
 
-(define (await client type field value)
+(define (await client who ask)
   (unless (client-record? client)
     (assertion-violation 'web:await "not a client" client))
-  (unless (string? type)
-    (assertion-violation 'web:await "not an event's type" type))
-  (unless (string? field)
-    (assertion-violation 'web:await "not a field's name" field))
-  (await-event client type field value))
+  (unless (symbol? who)
+    (assertion-violation 'web:await "not a name" who))
+  (unless (procedure? ask)
+    (assertion-violation 'web:await "not a procedure" ask))
+  (unless (current-task)
+    (assertion-violation 'web:await "not in a task"))
+  (await-answer client who ask))
+
+(define (refuse-answer client who why)
+  (unless (client-record? client)
+    (assertion-violation 'web:refuse-answer "not a client" client))
+  (unless (symbol? who)
+    (assertion-violation 'web:refuse-answer "not a name" who))
+  (unless (string? why)
+    (assertion-violation 'web:refuse-answer "not a string" why))
+  (refuse-resumed client who why))
 
 (define (set-quit-test! client test)
   (unless (client-record? client)
@@ -1689,7 +1950,7 @@
 
 (define (late-events) (late-event-count))
 
-(define (lapsed-waits) (lapsed-wait-count))
+(define (ignored-answers) (ignored-answer-count))
 
 (define (open-client receive-screen receive-call answer)
   (unless (on-main-thread?)
@@ -1708,6 +1969,18 @@
     (assertion-violation 'web:post-input! "not an item" item))
   (post-code-input! client
     (guard (e [(json-error? e) (assertion-violation 'web:post-input! "(json) cannot write it" item)])
+      (as-page-would item))))
+
+(define (post-report! client item)
+  (unless (code-client? client)
+    (assertion-violation 'web:post-report! "not a client web:open-client opened" client))
+  (unless (and (list? item) (for-all (lambda (p) (and (pair? p) (string? (car p)))) item))
+    (assertion-violation 'web:post-report! "not an item" item))
+  (let ([q (assoc "q" item)])
+    (unless (or (not q) (and (fixnum? (cdr q)) (fx> (cdr q) 0)))
+      (assertion-violation 'web:post-report! "not a question's number" (cdr q))))
+  (post-code-report! client
+    (guard (e [(json-error? e) (assertion-violation 'web:post-report! "(json) cannot write it" item)])
       (as-page-would item))))
 
 (define (close-client! client)

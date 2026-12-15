@@ -1,24 +1,35 @@
 import { action, actions, getPath, mergePatch } from "datastar";
 
-// An event is posted once, as it happens: a lost post loses its event,
-// and Tuna, which runs a page's events in the order of their numbers,
-// waits only briefly for a missing one. No post cancels another, since
-// each carries an event of its own.
+// A post goes once, as its item happens: a lost post loses its item,
+// and no post cancels another, since each carries an item of its own.
 const options = { retryMaxCount: 0, requestCancellation: "disabled" };
 
+// The page gives out two runs of numbers, one for what the user did and
+// one for what the page tells, and each post says how many of the other
+// kind came before it, so Tuna can put both back in the order made
+// though it waits for a missing input and not for a missing report.
 // A merge patch merges into the object already there, so the last
-// event's fields are removed first, or they would ride on this one.
+// post's item is removed first, or its fields would ride on this one.
 // It reads null as "remove", so a field whose value is null or
-// undefined, in the event or in any object within it, never reaches
-// Tuna: an event says "none" by leaving the field out.
-export function event(ctx, item) {
-  const n = getPath("_seq") + 1;
-  mergePatch({ event: null });
-  mergePatch({ _seq: n, event: { ...item, n } });
+// undefined, in the item or in any object within it, never reaches
+// Tuna: an item says "none" by leaving the field out.
+function send(ctx, kind, number, own, other, item) {
+  const n = getPath(own) + 1;
+  mergePatch({ event: null, report: null });
+  mergePatch({ [own]: n, [kind]: { ...item, [number]: n }, after: getPath(other) });
   return actions.post(ctx, "/input", options);
 }
 
+export function event(ctx, item) {
+  return send(ctx, "event", "n", "_inputs", "_reports", item);
+}
+
+export function report(ctx, item) {
+  return send(ctx, "report", "r", "_reports", "_inputs", item);
+}
+
 action({ name: "tunaEvent", apply: event });
+action({ name: "tunaReport", apply: report });
 
 // Only a failed connection is retried, with the same body.
 function post(url, body, delay = 250) {
