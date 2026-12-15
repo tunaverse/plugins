@@ -1,3 +1,5 @@
+import { marksFrom, namesOf, countAt, lineNear } from 'views-marks'
+
 // Firefox lays out nothing taller than 17.9M px; past 2^24 Chromium shifts
 // a held row a pixel at each correction.
 const cap = 15e6
@@ -192,11 +194,19 @@ sheet.replaceSync(`
   }
 `)
 
-const propNames = ['showing', 'edits', 'place', 'keep', 'asks', 'reach']
+const propNames = ['showing', 'edits', 'place', 'keep', 'asks', 'reach', 'question']
 
 // How many frames running the element waits for a listener to post its
 // facts, or for what it holds to stop moving.
 const patience = 120
+
+// Every ask the server takes changes the host, so an ask the host has
+// not changed after is one the server may never have had: its post was
+// lost, or came after newer ones. It is raised again after this long,
+// twice the second the server waits for a missing input, and this many
+// times.
+const askWait = 2000
+const mostAsks = 3
 
 function readProps(host) {
   const fail = (name) => {
@@ -227,7 +237,50 @@ function readProps(host) {
     place: numbered('place'),
     keep: numbered('keep', { n: 0 }),
     edits: object('edits'),
+    question: question(),
   }
+  function question() {
+    if (host.getAttribute('question') === null) return null
+    const value = object('question')
+    return Number.isInteger(value.q) && typeof value.kind === 'string' ? value : fail('question')
+  }
+}
+
+const overlap = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0
+
+// The element around EL in the tree as it is laid out: a slot's box
+// holds what is slotted into it, and a shadow tree lies in its host.
+const around = (el) => el.assignedSlot ?? el.parentElement ?? (el.getRootNode() instanceof ShadowRoot ? el.getRootNode().host : null)
+
+// The part of the window in which what EL holds can show: the window,
+// cut by every box around EL that clips what leaves it. KNOWN keeps each
+// element's part while one question is answered.
+function opening(el, known) {
+  if (el === null || el === document.documentElement || el === document.body) {
+    return { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
+  }
+  let box = known.get(el)
+  if (box !== undefined) return box
+  box = opening(around(el), known)
+  const c = getComputedStyle(el)
+  const r = el.getBoundingClientRect()
+  if (c.overflowX !== 'visible') {
+    box = { ...box, left: Math.max(box.left, r.left + el.clientLeft), right: Math.min(box.right, r.left + el.clientLeft + el.clientWidth) }
+  }
+  if (c.overflowY !== 'visible') {
+    box = { ...box, top: Math.max(box.top, r.top + el.clientTop), bottom: Math.min(box.bottom, r.top + el.clientTop + el.clientHeight) }
+  }
+  known.set(el, box)
+  return box
+}
+
+// An element laid out with no box of its own, as display: contents
+// gives, shows where an element inside it shows.
+function shows(el, known) {
+  const boxes = el.getClientRects()
+  if (boxes.length === 0) return [...el.children].some((child) => shows(child, known))
+  const box = opening(around(el), known)
+  return [...boxes].some((r) => overlap(r, box))
 }
 
 function start(host, root) {
@@ -261,8 +314,13 @@ function start(host, root) {
   let known = { top: 0, left: 0, height: 0, width: 0, boxHeight: 0, boxWidth: 0 }
   let held = null
   let placed = null
+  // The placement a step carried out and the share of it the view went,
+  // across and along, kept until the next placement: a question about
+  // the step may be asked more than once.
   let stepped = null
   let answered = null
+  let again = 0
+  let asks = 0
   let kept = 0
   let armed = false
   let owed = false
@@ -845,6 +903,7 @@ function start(host, root) {
     if (p.n === placed) return true
     if (hand || (p.mine && placed !== null)) {
       placed = p.n
+      stepped = null
       owed ||= hand
       return true
     }
@@ -852,17 +911,45 @@ function start(host, root) {
     const el = typeof p.to === 'string' ? document.getElementById(p.to) : null
     if (typeof p.to === 'string' && (el === null || !host.contains(el))) return false
     if (Array.isArray(p.to) && box(s, p.to[0]) === null) return false
+    const stepping = p.by || p.cells
+    // An element that has laid no place steps from the one the server
+    // names, where the element before it stood.
+    const start = stepping && placed === null ? p.from : undefined
+    if (start !== undefined && box(s, start.to[0]) === null) return false
     // What this page last told answered the screen before this placement.
     told = ''
-    if (p.by || p.cells) {
+    stepped = null
+    const laid = (to) => {
+      // A box millions of pixels from the view is read to the nearest
+      // half pixel, so it is read again once the offset has brought it
+      // to the edge.
+      for (let pass = 0; pass < 2; pass++) {
+        const b = box(s, to.to[0])
+        move(s, b.start + to.to[1] * b.size - edge(to.at, to.off, lh, 0, length()))
+      }
+    }
+    const laidAcross = (to) => {
+      const x = Math.round((to.x ?? 0) * ch)
+      reach(x + lengthAcross())
+      if (offsetAcross() !== x) write(undefined, x)
+      for (const [n, i, f] of to.left ?? []) {
+        const line = s.lines.find((x) => x.n === n)
+        const b = line && box(line, i)
+        if (b) moveAcross(line, b.start + f * b.size)
+      }
+    }
+    if (stepping) {
+      if (start !== undefined) {
+        laid(start)
+        laidAcross(start)
+      }
       const from = [offset(), offsetAcross()]
       const step = p.cells ? (n, size, cell) => n * cell : (by, size, cell) => by * size - Math.sign(by) * (p.off ?? 0) * cell
       const by = p.cells ?? p.by
       const [along, across] = [step(by[1], length(), lh), step(by[0], lengthAcross(), ch)]
       move(s, along)
       if (across !== 0) write(undefined, offsetAcross() + across)
-      const went = [along === 0 ? 0 : round((offset() - from[0]) / along), across === 0 ? 0 : round((offsetAcross() - from[1]) / across)]
-      stepped = [went[1], went[0]]
+      stepped = { n: p.n, went: [across === 0 ? 0 : round((offsetAcross() - from[1]) / across), along === 0 ? 0 : round((offset() - from[0]) / along)] }
     } else if (el !== null) {
       const at = spanOf(el, corner())
       const box = inside()
@@ -870,26 +957,11 @@ function start(host, root) {
       move(s, point - edge(p.at, p.off, lh, box.along[0], box.along[1]))
       showAcross(at.across, box.across)
     } else if (p.to) {
-      // A box millions of pixels from the view is read to the nearest
-      // half pixel, so it is read again once the offset has brought it
-      // to the edge.
-      for (let pass = 0; pass < 2; pass++) {
-        const b = box(s, p.to[0])
-        move(s, b.start + p.to[1] * b.size - edge(p.at, p.off, lh, 0, length()))
-      }
+      laid(p)
     } else if (offset() !== 0) {
       write(0)
     }
-    if (el === null && !p.by && !p.cells) {
-      const x = Math.round((p.x ?? 0) * ch)
-      reach(x + lengthAcross())
-      if (offsetAcross() !== x) write(undefined, x)
-      for (const [n, i, f] of p.left ?? []) {
-        const line = s.lines.find((x) => x.n === n)
-        const b = line && box(line, i)
-        if (b) moveAcross(line, b.start + f * b.size)
-      }
-    }
+    if (el === null && !stepping) laidAcross(p)
     placed = p.n
     owed = true
     // The offsets are the page's even where it found them already
@@ -1022,15 +1094,10 @@ function start(host, root) {
   // short or with too much; and how many of its own cells the box
   // holds, when that changes. The element the server drew turns the
   // event into a post.
-  // A placement that carries a question is answered once, by the first
-  // facts told when the page has taken the placement and what is drawn
-  // covers the box: before that the rows at its edges are stand-ins,
-  // and the facts name rows the page has not measured. A placement the
-  // page passed over under a hand is answered like one it carried out,
-  // since the command that asked waits either way.
+  // The answer to the question the server drew goes up with the facts,
+  // once for each question's number.
   function tell(s, rest) {
-    const question = props.place.q
-    const answering = question !== undefined && question !== answered && placed === props.place.n && covered(s)
+    const reply = answer(s)
     const height = length()
     const width = lengthAcross()
     const down = wanted(s, rows, height)
@@ -1071,7 +1138,7 @@ function start(host, root) {
     const cells = [Math.max(1, Math.floor(room(scroller.clientWidth, c.paddingLeft, c.paddingRight) / ch)),
       Math.max(1, Math.floor(room(scroller.clientHeight, c.paddingTop, c.paddingBottom) / lh))]
     const sized = String(cells) !== cellsTold
-    if (!asking && !rest && !owed && !sized && !answering) return true
+    if (!asking && !rest && !owed && !sized && reply === null) return true
     const left = []
     for (const [n, piece] of held.left) left.push([n, piece.i, round(piece.f)])
     // At the end of its range the box is at the content's end, though
@@ -1081,7 +1148,6 @@ function start(host, root) {
     const bottom = ended ? { i: s.total - 1, f: 1 } : childAt(s, rows, height)
     const facts = { version, top: [held.top.i, round(held.top.f)], bottom: [bottom.i, round(bottom.f)], x: round(offsetAcross() / ch), left }
     if (placed !== null) facts.placed = placed
-    if (stepped !== null) facts.moved = stepped
     if (sized) facts.cells = cells
     if (asking) {
       facts.ask = { rows: [down.lo, down.hi], pieces: across }
@@ -1093,22 +1159,90 @@ function start(host, root) {
       }
     }
     if (rest) facts.rest = true
-    if (answering) facts.q = question
+    if (reply !== null) Object.assign(facts, reply)
     const wire = JSON.stringify(facts)
     // The listener the server drew on the host cancels the event it
     // posts. Facts nothing posted are not told: what they held stays
-    // owed, or the size, the rest or the step in them would be lost.
+    // owed, or the size, the rest or the answer in them would be lost.
     if (wire !== told && host.dispatchEvent(new CustomEvent('tuna-facts', { cancelable: true, detail: facts }))) return false
     owed = false
-    // How far a step went is the answer's to tell, and the facts told
-    // before the answer are not it.
-    if (answering || question === undefined) stepped = null
     cellsTold = String(cells)
     if (wire === told) return true
     told = wire
-    if (asking) asked = true
-    if (answering) answered = question
+    if (asking) {
+      asked = true
+      clearTimeout(again)
+      again = setTimeout(askAgain, askWait)
+    }
+    if (reply !== null) answered = reply.q
     return true
+  }
+
+  function askAgain() {
+    again = 0
+    if (!asked) return
+    if (asks >= mostAsks) return reportError(new Error(`tuna-scroller: the server took no ask of ${host.id}`))
+    asks++
+    asked = false
+    told = ''
+    onFrame()
+  }
+
+  // Each kind reads the view as it is: until the newest place is laid
+  // and what is drawn covers the box, the rows at its edges are
+  // stand-ins, and the answer is that not enough is drawn. A placement
+  // the page passed over under a hand is taken like one it carried out,
+  // since the command that asked waits either way.
+  const kinds = new Map([['settled', settled], ['row', row], ['shown', shown]])
+  function answer(s) {
+    const question = props.question
+    if (question === null || question.q === answered) return null
+    const read = kinds.get(question.kind)
+    if (read === undefined) return { q: question.q, state: 'unsupported' }
+    if (placed !== props.place.n || !covered(s)) return { q: question.q, state: 'short' }
+    return { q: question.q, ...read(s, question) }
+  }
+
+  // A step that went none of its way met the content's end.
+  function settled(s, question) {
+    if (question.n !== placed) return { state: 'unsupported' }
+    return { state: stepped !== null && stepped.n === placed && stepped.went.every((share) => share === 0) ? 'end' : 'ok' }
+  }
+
+  // The line of text OFF lines in from an edge of the box, inside its
+  // scroll padding, or at its centre, and the caret at the line's start.
+  // What is drawn covers the box, so a point with no row at it lies past
+  // the content's end, and the row named is then the content's last or
+  // first.
+  function row(s, question) {
+    const { lh } = cell()
+    if (!(lh > 0)) return { state: 'unsupported' }
+    const o = corner()
+    const c = getComputedStyle(scroller)
+    const [top, bottom] = [parseFloat(c.scrollPaddingTop) || 0, length() - (parseFloat(c.scrollPaddingBottom) || 0)]
+    const inward = ((question.off ?? 0) + 0.5) * lh
+    const y = question.at === 'end' ? bottom - inward : question.at === 'center' ? (top + bottom) / 2 + (question.off ?? 0) * lh : top + inward
+    const line = lineNear(host, o.x, o.y + y)
+    if (line === null) return { state: 'unsupported' }
+    const count = countAt(line.el, o.x, (line.top + line.bottom) / 2)
+    const last = s.starts.length - 1
+    const past = (s.hi === s.total && y >= s.starts[last]) || (s.lo === 0 && y < s.starts[0])
+    return {
+      state: past ? 'end' : 'ok',
+      result: { at: marksFrom(line.el), ...(count === undefined ? {} : { caret: [namesOf(line.el)[0], count] }) },
+    }
+  }
+
+  // Which of the ranges the server marked show at all, by their numbers
+  // in rising order.
+  function shown() {
+    const known = new Map()
+    const seen = new Set()
+    for (const mark of host.querySelectorAll('[data-tuna-range]')) {
+      const i = Number(mark.getAttribute('data-tuna-range'))
+      if (!seen.has(i) && shows(mark, known)) seen.add(i)
+    }
+    return { state: 'ok', result: [...seen].sort((a, b) => a - b) }
   }
 
   let resting = false
@@ -1154,6 +1288,10 @@ function start(host, root) {
         moving++
         return onFrame()
       }
+      // Within one task nothing but the element's own hold moves what
+      // it has just found, and a hold lands in one frame: so many
+      // running say a hold no longer does.
+      if (!now) reportError(new Error(`tuna-scroller: what ${host.id} holds moved ${patience} frames running`))
       s = scan()
       capture(s)
     }
@@ -1357,6 +1495,7 @@ function start(host, root) {
       const fresh = now !== propsSeen
       if (!changed() && !fresh) return
       asked = false
+      asks = 0
       // The listener that posts the facts is an attribute of the host,
       // so facts nothing posted are tried again once the host is drawn
       // with other attributes.
@@ -1382,6 +1521,7 @@ function start(host, root) {
       resized.disconnect()
       changes.disconnect()
       cancelAnimationFrame(frame)
+      clearTimeout(again)
       unpin()
       content.style.removeProperty('opacity')
       content.style.removeProperty('--views-floor')

@@ -105,8 +105,8 @@
    posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state token-mark view-mark-text
    view-client page-view! raise-scroll-limit page-to-end! recenter! follows-point? leader-of region-ranges-of
    edges-in view-edges? view-edges-start view-edges-end view-edges-first view-edges-last view-edges-across
-   watch-in move-to-row!
-   face-attributes title-attributes watch-attributes text-spans-html
+   watch-in move-to-row! bare-answer? skip-undrawn-questions!
+   face-attributes title-attributes range-attributes text-spans-html
    anchor-record? anchor-record-id anchor-record-view anchor-record-spot anchor-record-gone?
    new-anchor! forget-anchor! anchor-of-id anchor-drawn-for? drawn-ranges-of drawn-gutter-size)
 
@@ -187,31 +187,39 @@
     (fields (mutable facts) (mutable told) (mutable ask) (mutable asks)
             (mutable from) (mutable to) (mutable drawn-batch) (mutable sized)
             (mutable range-buffer) (mutable gutter-size) (mutable screen-version) (mutable edits)
-            (mutable step) (mutable tail) (mutable cursor-rows?) (mutable watch))
+            (mutable step) (mutable tail) (mutable cursor-rows?) (mutable question))
     (protocol
       (lambda (new)
         (lambda ()
           (new #f 0 #f 0 #f #f -1 #f #f 0 #f #f #f #f #f #f)))))
 
-  ;; The ranges are positions in the buffer at VERSION, when the page was
-  ;; asked.
-  (define-record-type page-watch
-    (sealed #t)
-    (fields number ranges version))
-
   ;; A step moves the view by BY, a pair of across and down, in lengths
   ;; of the view less OFF of its cells, or in its cells where CELLS? is
-  ;; set. NUMBER is the placement's, which the page carries out once, and
-  ;; QUESTION the number its answer names.
+  ;; set. NUMBER is the placement's, which a page's element carries out
+  ;; once. FROM is the place the page told last before the step, or #f:
+  ;; an element made anew while the step is drawn has no place of its own
+  ;; to step from.
   (define-record-type page-step
     (sealed #t)
-    (fields number (mutable question) by cells? off))
+    (fields number by cells? off from))
 
-  ;; What a command's answer must still fit: the view as it was when the
-  ;; page was asked.
+  ;; A question a page's scroller is drawn until the page answers it.
+  ;; KIND is settled, with the number of the placement to read the view
+  ;; after as ARGS; row, with an edge of the view and the lines inward
+  ;; from it; or shown, with the ranges asked about and the version of
+  ;; the buffer their positions are counted at. SHOWN, COLUMNS and WRAP?
+  ;; are what the answer must still fit: the view as it was when the page
+  ;; was asked.
   (define-record-type page-question
     (sealed #t)
-    (fields shown columns wrap?))
+    (fields number kind args shown columns wrap?))
+
+  ;; One view of a round of questions, from when its command asks until
+  ;; the command leaves the wait. TOLD is the number of the last report
+  ;; of the view taken from the page when it was asked.
+  (define-record-type open-question
+    (sealed #t)
+    (fields view buffer client-view (mutable asked) (mutable told)))
 
   ;; What a page last told of a view, as anchors: the row at the top edge
   ;; and the share of it before the edge, the row at the bottom edge and
@@ -219,11 +227,10 @@
   ;; left edge, the cells that fit, and whether the view showed the
   ;; text's end.
   ;; PLACED is the number of the last place the page laid, or passed
-  ;; over under a hand, and MOVED, after a step, the shares of the step
-  ;; the view moved across and down.
+  ;; over under a hand.
   (define-record-type facts
     (sealed #t)
-    (fields top top-share bottom bottom-share x left columns rows at-end? placed moved))
+    (fields top top-share bottom bottom-share x left columns rows at-end? placed))
 
   (define (facts-place kind f)
     (make-place kind (facts-top f) (facts-top-share f) (facts-x f) (facts-left f) #f))
@@ -1776,8 +1783,16 @@
            [cursor (and (client-view-cursor-rows? cs) (keeps-cursor? v cs) (client-view-facts cs) (cursor-row v doc))])
       (cond
         [(and asked (or (placed-now? v cs) (holds? at)) (or (not cursor) (holds? cursor))) asked]
-        [cursor (first-guess v doc cursor 'center)]
-        [else (first-guess v doc at (place-kind pl))])))
+        [else
+         ;; A page that has asked for nothing since the view showed its
+         ;; buffer holds the place's guess. While that holds the cursor
+         ;; it stays what is drawn: a guess around the cursor would be
+         ;; other rows, and fewer near the text's start, for the page to
+         ;; ask beyond.
+         (let ([guess (first-guess v doc at (place-kind pl))])
+           (if (and cursor (or ask (not (fx<= (car guess) cursor (fx- (cdr guess) 1)))))
+               (first-guess v doc cursor 'center)
+               guess))])))
 
   (define (keeps-cursor? v cs) (and (view-record-moved? v) (not (client-view-step cs))))
 
@@ -1931,34 +1946,203 @@
   (define (follows-point? v) (view-record-moved? v))
 
 
-  ;; ASK is given the question's number and makes it part of what is
-  ;; drawn; USE is given the answer and a procedure that refuses it, with
-  ;; the reason. An answer is used only if it still fits the view: one
-  ;; made for another buffer, width or wrapping would be taken for the
-  ;; view as it is now. The width is checked once USE has taken the
-  ;; answer in, since the answer's own facts may be the first to tell a
-  ;; new one. It is known in whole columns, so a change of less than one
-  ;; is not seen. The error names the command that waited, which a user
-  ;; knows, rather than the procedure it called.
-  (define (ask-page who v b c cs ask use)
-    (let* ([who (let ([command (commands:this-command)]) (if command (commands:command-name command) who))]
-           [asked (question-now v b cs)]
-           [answer (web:await c who ask)]
-           [refuse (lambda (why) (web:refuse-answer c who why))])
-      (unless (and (eq? (bound-buffer v) b) (fx= (view-record-shown-count v) (page-question-shown asked)))
-        (refuse "its view shows another buffer than when its page was asked"))
-      (let* ([value (use answer refuse)] [now (question-now v b cs)])
-        (unless (and (eq? (page-question-wrap? now) (page-question-wrap? asked))
-                     (or (not (page-question-columns asked))
-                         (eqv? (page-question-columns now) (page-question-columns asked))))
-          (refuse "its view's width or wrapping changed before its page answered"))
-        value)))
+  ;; A read is asked again this many times while its page answers that
+  ;; it has not drawn enough. Each such answer asks for the rows it
+  ;; lacks, so one more screen brings them unless rows turn out far
+  ;; shorter than the page measured. Each ask waits web:answer-seconds at
+  ;; most, so the page's input is held for at most this many of them.
+  (define most-asks 4)
 
-  (define (question-now v b cs)
-    (let ([f (client-view-facts cs)])
-      (make-page-question (view-record-shown-count v) (and f (facts-columns f)) (and (with-view-bound v b wrap-lines) #t))))
+  ;; The questions commands wait on, each with its client.
+  (define open-questions '())
 
   (define unfollowed "its buffer changed in a way its page's answer cannot be followed through")
+
+  (define unreadable "its page's answer is not one its question allows")
+
+  ;; The error names the command that waited, which a user knows, rather
+  ;; than the procedure it called.
+  (define (asker-name who)
+    (let ([command (commands:this-command)]) (if command (commands:command-name command) who)))
+
+  ;; ASKS lists a view, a kind and the kind's arguments each. All are
+  ;; drawn in the page's next screen, each for its view's scroller, and
+  ;; the command waits once for every answer. The value has for each a
+  ;; pair of a state and a value: ok or end with what the kind reads;
+  ;; short, the page has not drawn enough to tell; unsupported, the page
+  ;; cannot tell this; absent, the page's screen left the view out; and
+  ;; stale, the view has moved since the page read it.
+  ;; An answer is used only if it still fits the view: one made for
+  ;; another buffer, width or wrapping would be taken for the view as it
+  ;; is now. The width is known in whole columns, so a change of less
+  ;; than one is not seen.
+  (define (ask-views who c asks)
+    (let* ([who (asker-name who)] [t (current-task)]
+           [open (map (lambda (a) (make-open-question (car a) (bound-buffer (car a)) (view-client (car a) c) #f 0)) asks)])
+      (for-each (lambda (o) (assert (not (client-view-question (open-question-client-view o))))) open)
+      (let ([items
+             (dynamic-wind
+               void
+               (lambda ()
+                 (web:await-all c who (length asks)
+                   (lambda (numbers)
+                     (call-with-cancellation-masked
+                       (lambda (restore)
+                         (for-each
+                           (lambda (o a n)
+                             (let* ([v (open-question-view o)] [cs (open-question-client-view o)] [f (client-view-facts cs)]
+                                    [q (make-page-question n (cadr a) (cddr a) (view-record-shown-count v)
+                                         (and f (facts-columns f)) (and (with-view-bound v (open-question-buffer o) wrap-lines) #t))])
+                               (open-question-asked-set! o q)
+                               (open-question-told-set! o (client-view-told cs))
+                               (client-view-question-set! cs q)))
+                           open asks numbers)
+                         (set! open-questions (append (map (lambda (o) (cons c o)) open) open-questions)))))))
+               (lambda ()
+                 (unless (and t (memq (task-state t) '(paused woken)))
+                   (for-each
+                     (lambda (o)
+                       (let ([q (open-question-asked o)] [cs (open-question-client-view o)])
+                         (when (and q (eq? (client-view-question cs) q))
+                           (client-view-question-set! cs #f))))
+                     open)
+                   (set! open-questions (remp (lambda (e) (memq (cdr e) open)) open-questions)))))])
+        ;; Every answer's facts are taken before any answer is checked,
+        ;; so refusing one loses nothing the page told with the others.
+        (let ([taken (map (lambda (o item) (take-answer-facts c o item)) open items)])
+          (map (lambda (o item facts) (read-answer who c o item facts)) open items taken)))))
+
+  (define (answer-state item)
+    (let ([e (assoc (field-or-false item "state") '(("ok" . ok) ("short" . short) ("end" . end) ("unsupported" . unsupported)))])
+      (and e (cdr e))))
+
+  ;; A page with no scroller for the view answers with none of the
+  ;; view's facts.
+  (define (bare-answer? item) (not (assoc "top" item)))
+
+  ;; The facts, or why there are none. An answer goes to its command
+  ;; ahead of its turn, and a round holds it until the round's last, so
+  ;; the page may have told of the view again since: the view has then
+  ;; moved from what the answer read. A settled view is read from the
+  ;; answer's own facts, which are left once the page has told newer.
+  (define (take-answer-facts c o item)
+    (let ([told (client-view-told (open-question-client-view o))] [r (and item (field-or-false item "r"))])
+      (cond
+        [(not item) 'absent]
+        [(not (eqv? (field-or-false item "id") (view-record-id (open-question-view o)))) 'other]
+        [(not (count? r)) 'unreadable]
+        [(and (fx<= r told) (or (fx> told (open-question-told o)) (eq? (page-question-kind (open-question-asked o)) 'settled)))
+         'stale]
+        [(or (fx<= r told) (bare-answer? item)) 'bare]
+        [(not (facts-item? item)) 'unreadable]
+        [else (or (view-facts c item) 'unfollowed)])))
+
+  (define (read-answer who c o item facts)
+    (let* ([v (open-question-view o)] [b (open-question-buffer o)] [cs (open-question-client-view o)] [q (open-question-asked o)]
+           [refuse (lambda (why) (web:refuse-answer c who why))])
+      (if (not item)
+          (cons 'absent #f)
+          (let ([state (answer-state item)])
+            (unless (and state (not (eq? facts 'unreadable))
+                         (or (memq state '(short unsupported))
+                             (memq state (if (eq? (page-question-kind q) 'shown) '(ok) '(ok end)))))
+              (refuse unreadable))
+            (when (eq? facts 'other)
+              (refuse "its page answered for another view"))
+            (unless (and (eq? (bound-buffer v) b) (fx= (view-record-shown-count v) (page-question-shown q)))
+              (refuse "its view shows another buffer than when its page was asked"))
+            (let ([f (client-view-facts cs)])
+              (unless (and (eq? (and (with-view-bound v b wrap-lines) #t) (page-question-wrap? q))
+                           (or (not (page-question-columns q))
+                               (eqv? (and f (facts-columns f)) (page-question-columns q))))
+                (refuse "its view's width or wrapping changed before its page answered")))
+            (cond
+              [(eq? state 'unsupported) (cons 'unsupported #f)]
+              [(eq? facts 'stale)
+               (if (eq? (page-question-kind q) 'settled)
+                   (refuse "its page's answer is older than what the page has told since")
+                   (cons 'stale #f))]
+              [(eq? state 'short) (cons 'short #f)]
+              [else
+               (cons state
+                     (case (page-question-kind q)
+                       ;; Only this kind reads the view's facts; the
+                       ;; others name what they found themselves.
+                       [(settled)
+                        (when (eq? facts 'bare)
+                          (refuse unreadable))
+                        (unless (and (facts? facts) (eqv? (facts-placed facts) (page-question-args q)))
+                          (refuse unfollowed))
+                        facts]
+                       [(row) (named-place v b (field-or-false item "result") refuse)]
+                       [else (shown-ranges b q (field-or-false item "result") refuse)]))])))))
+
+  (define (caret? x)
+    (and (vector? x) (fx= (vector-length x) 2) (string? (vector-ref x 0)) (count? (vector-ref x 1))))
+
+  ;; The position a row's answer names, by the marks of the row's text
+  ;; and the caret in it, as a pointer's spot does.
+  (define (named-place v b result refuse)
+    (let* ([fields? (and (list? result) (for-all pair? result))]
+           [at (and fields? (field-or-false result "at"))] [caret (and fields? (field-or-false result "caret"))]
+           [sm (and (vector? at) (or (not caret) (caret? caret)) (read-marks at))]
+           [sm (if (and sm caret) (at-caret sm caret) sm)])
+      (unless sm
+        (refuse unreadable))
+      (unless (and (eqv? (spot-marks-view sm) (view-record-id v)) (fx= (spot-marks-showing sm) (view-record-shown-count v)))
+        (refuse "its page answered for another view"))
+      (let-values ([(p node) (spot-place b sm (spot-marks-position sm) (spot-marks-token? sm))])
+        (when (eq? p 'stale)
+          (refuse unfollowed))
+        (unless (fixnum? p)
+          (refuse unreadable))
+        p)))
+
+  ;; For each range asked about, in order: the range as edits made while
+  ;; the page answered have left it where the page says it shows, else #f.
+  (define (shown-ranges b q result refuse)
+    (let* ([ranges (car (page-question-args q))] [version (cdr (page-question-args q))] [n (vector-length ranges)])
+      (unless (and (vector? result)
+                   (let loop ([i 0] [last -1])
+                     (or (fx= i (vector-length result))
+                         (let ([x (vector-ref result i)])
+                           (and (fixnum? x) (fx< last x n) (loop (fx+ i 1) x))))))
+        (refuse unreadable))
+      (unless (buffers:edits-since b version)
+        (refuse unfollowed))
+      (let ([shown (make-vector n #f)])
+        (vector-for-each (lambda (i) (vector-set! shown i #t)) result)
+        (let loop ([i (fx- n 1)] [acc '()])
+          (if (fx< i 0)
+              acc
+              (loop (fx- i 1) (cons (and (vector-ref shown i) (range-now b (vector-ref ranges i) version)) acc)))))))
+
+  ;; A question's view may be left out of the screen its page is given,
+  ;; by a container or because the view went while the command waited.
+  ;; Nothing there answers it, so it is ended as that screen goes, or its
+  ;; command would wait out its limit.
+  (define (skip-undrawn-questions! c)
+    (for-each
+      (lambda (e)
+        (let ([o (cdr e)])
+          (when (and (eq? (car e) c) (open-question-asked o)
+                     (not (fx= (client-view-drawn-batch (open-question-client-view o)) batches)))
+            (web:skip-question! c (page-question-number (open-question-asked o))))))
+      open-questions))
+
+  ;; One view's read, asked again while its page answers that it has not
+  ;; drawn enough. The value is the pair of ok or end and what was read.
+  (define (ask-until-read who c v kind args)
+    (let ([refuse (lambda (why) (web:refuse-answer c (asker-name who) why))])
+      (let loop ([asks 1])
+        (let ([a (car (ask-views who c (list (cons* v kind args))))])
+          (case (car a)
+            [(ok end) a]
+            [(short stale)
+             (if (fx< asks most-asks)
+                 (loop (fx+ asks 1))
+                 (refuse (format "its page had not drawn what the view shows after ~a answers" most-asks)))]
+            [else (refuse "its page cannot tell this view's layout")])))))
 
   ;; A step of the commanding page's view, by its own length less the
   ;; overlap as Emacs's C-v scrolls, or by COUNT of its lines or columns,
@@ -1971,42 +2155,35 @@
           (let* ([cs (view-client v c)]
                  [sign (if (memq direction '(forward right)) 1 -1)]
                  [by (lambda (n) (if sideways? (cons (fx* sign n) 0) (cons 0 (fx* sign n))))]
-                 [step (if count
-                           (make-page-step (next-number!) #f (by count) #t 0)
-                           (make-page-step (next-number!) #f (by 1) #f (if sideways? 2 (with-view-bound v b page-overlap))))]
                  [before (client-view-facts cs)]
+                 [from (and before (facts-place 'position before))]
+                 [step (if count
+                           (make-page-step (next-number!) (by count) #t 0 from)
+                           (make-page-step (next-number!) (by 1) #f (if sideways? 2 (with-view-bound v b page-overlap)) from))]
                  [f (await-step who v b c cs step)])
-            (with-view-bound v b (lambda () (stepped! v b c before f)))))))
+            (and f
+                 (begin
+                   (with-view-bound v b (lambda () (stepped! v b before f)))
+                   #t))))))
 
-  ;; The page's later input waits for its answer: the facts of the view
-  ;; once the page has taken the step and what is drawn covers the view.
-  ;; A step that ends unanswered, by its limit or a quit, leaves the last
-  ;; place the page laid, so the next place drawn for it is the page's
-  ;; own.
+  ;; The page's later input waits for the step's answer: the facts of the
+  ;; view once the page has taken the step and what is drawn covers the
+  ;; view, or #f where the page says the step met the text's end. A step
+  ;; that ends unanswered, by its limit or a quit, leaves the last place
+  ;; the page laid, so the next place drawn for it is the page's own.
   (define (await-step who v b c cs step)
     (let ([t (current-task)] [answered #f])
       (dynamic-wind
         void
         (lambda ()
-          (ask-page who v b c cs
-            (lambda (q)
-              (call-with-cancellation-masked
-                (lambda (restore)
-                  (page-step-question-set! step q)
-                  (client-view-step-set! cs step)
-                  (view-record-moved?-set! v #f)
-                  (set! dirty? #t))))
-            (lambda (answer refuse)
-              (unless (eqv? (field-or-false answer "id") (view-record-id v))
-                (refuse "its page answered for another view"))
-              (let ([r (field-or-false answer "r")])
-                (when (and (fixnum? r) (fx<= r (client-view-told cs)))
-                  (refuse "its page's answer is older than what the page has told since")))
-              (let ([f (view-facts c answer)])
-                (unless (and f (eqv? (facts-placed f) (page-step-number step)))
-                  (refuse unfollowed))
-                (set! answered f)
-                f))))
+          (call-with-cancellation-masked
+            (lambda (restore)
+              (client-view-step-set! cs step)
+              (view-record-moved?-set! v #f)
+              (set! dirty? #t)))
+          (let ([a (ask-until-read who c v 'settled (page-step-number step))])
+            (set! answered (cdr a))
+            (and (eq? (car a) 'ok) (cdr a))))
         (lambda ()
           (unless (and t (memq (task-state t) '(paused woken)))
             (when (eq? (client-view-step cs) step)
@@ -2015,14 +2192,11 @@
 
   ;; Point the step left goes into view, or under page-scroll-keeps-row
   ;; as many rows on as the top row went, at its place in its row.
-  (define (stepped! v b c before f)
-    (let ([doc (buffers:document b)] [moved (facts-moved f)])
-      (and (not (and moved (zero? (car moved)) (zero? (cdr moved))))
-           (begin
-             (if (and before (page-scroll-keeps-row))
-                 (keep-row! v b doc before f)
-                 (move-point-into-view! v b doc f))
-             #t))))
+  (define (stepped! v b before f)
+    (let ([doc (buffers:document b)])
+      (if (and before (page-scroll-keeps-row))
+          (keep-row! v b doc before f)
+          (move-point-into-view! v b doc f))))
 
   ;; The top row and the share of it above the edge say how far the step
   ;; went in rows, which keeps point on its line of the view where rows
@@ -2347,32 +2521,34 @@
                        (if client
                            (map (lambda (e) (make-span-group (cdr e) #f (source-spans (car e)))) (tables:entries span-sources))
                            '())
-                       (let* ([cs (and client (hashtable-ref (view-record-clients v) client #f))] [w (and cs (client-view-watch cs))])
-                         (if w (list (make-span-group (most-negative-fixnum) #f (lambda () (watch-spans b w ws we)))) '())))))
+                       (let* ([cs (and client (hashtable-ref (view-record-clients v) client #f))]
+                              [q (and cs (client-view-question cs))])
+                         (if (and q (eq? (page-question-kind q) 'shown))
+                             (list (make-span-group (most-negative-fixnum) #f (lambda () (asked-spans b q ws we))))
+                             '())))))
 
   ;; Each range a page is asked about is an element of its own, named by
   ;; its place among the ranges, and drawn where edits made since the
   ;; page was asked have left its text.
-  (define (watch-spans b w ws we)
-    (let ([ranges (page-watch-ranges w)])
+  (define (asked-spans b q ws we)
+    (let ([ranges (car (page-question-args q))] [version (cdr (page-question-args q))])
       (let loop ([i (fx- (vector-length ranges) 1)] [acc '()])
         (if (fx< i 0)
             acc
             (loop (fx- i 1)
-                  (let ([r (watched-now b w i)])
+                  (let ([r (range-now b (vector-ref ranges i) version)])
                     (if (and r (fx< (car r) we) (fx< ws (cdr r)))
-                        (cons (list (car r) (cdr r) (list (cons 'tuna-watch (string-append "m" (number->string i))))) acc)
+                        (cons (list (car r) (cdr r) (list (cons 'tuna-range (number->string i)))) acc)
                         acc)))))))
 
-  ;; Range I of the watch as edits since have left it: #f once nothing
-  ;; of it is left, or the edits are kept no longer.
-  (define (watched-now b w i)
-    (let* ([r (vector-ref (page-watch-ranges w) i)] [version (page-watch-version w)]
-           [start (buffers:map-position b (car r) version)] [end (buffers:map-position b (cdr r) version)])
+  ;; A range of the buffer at VERSION as edits since have left it: #f
+  ;; once nothing of it is left, or the edits are kept no longer.
+  (define (range-now b r version)
+    (let ([start (buffers:map-position b (car r) version)] [end (buffers:map-position b (cdr r) version)])
       (and start end (fx< start end) (cons start end))))
 
-  (define (watch-attributes name)
-    (if (string? name) (list (cons "data-tuna-watch" name)) '()))
+  (define (range-attributes index)
+    (if (string? index) (list (cons "data-tuna-range" index)) '()))
 
   (define (window-spans b v client doc regions ws we)
     (let* ([groups (span-groups b v client ws we)]
@@ -2632,27 +2808,13 @@
            [n (cons "n" (view-record-place-number v))])
       (cond
         [step
-         (let ([n (cons "n" (page-step-number step))] [q (cons "q" (page-step-question step))]
+         (let ([n (cons "n" (page-step-number step))] [from (page-step-from step)]
                [by (vector (car (page-step-by step)) (cdr (page-step-by step)))])
-           (if (page-step-cells? step)
-               (list n q (cons "cells" by))
-               (list n q (cons "by" by) (cons "off" (page-step-off step)))))]
-        [(eq? kind 'position)
-          (cons* n
-                 (cons "to" (vector (place-row v doc pl) (share-number (place-share pl))))
-                 (cons "x" (if (wrap-lines) 0.0 (share-number (place-x pl))))
-                 (cons "left"
-                       (list->vector
-                         (fold-right
-                           (lambda (e acc)
-                             (let ([p (spot-position (car e))])
-                               (let-values ([(n s z) (row-at v doc p)])
-                                 (let ([cut (and (not (wrap-lines)) (row-cut-line v doc s z))])
-                                   (if cut
-                                       (cons (vector n (shown-piece v doc cut p) (share-number (cdr e))) acc)
-                                       acc)))))
-                           '() (place-left pl))))
-                 own)]
+           (append (if (page-step-cells? step)
+                       (list n (cons "cells" by))
+                       (list n (cons "by" by) (cons "off" (page-step-off step))))
+                   (if from (list (cons "from" (position-fields v doc from))) '())))]
+        [(eq? kind 'position) (cons n (append (position-fields v doc pl) own))]
         ;; In a wrapped paragraph the row is the whole paragraph, and only
         ;; the cursor's element says which of its lines to lay at the edge.
         ;; The element is kept inside the scroll margin, which is where its
@@ -2665,6 +2827,30 @@
          (cons* n (cons "to" (vector (place-row v doc pl) (case kind [(start) 0] [(center) 0.5] [else 1])))
                 (cons "at" (symbol->string kind)) (cons "off" (or (place-rows pl) 0))
                 own)])))
+
+  (define (position-fields v doc pl)
+    (list (cons "to" (vector (place-row v doc pl) (share-number (place-share pl))))
+          (cons "x" (if (wrap-lines) 0.0 (share-number (place-x pl))))
+          (cons "left"
+                (list->vector
+                  (fold-right
+                    (lambda (e acc)
+                      (let ([p (spot-position (car e))])
+                        (let-values ([(n s z) (row-at v doc p)])
+                          (let ([cut (and (not (wrap-lines)) (row-cut-line v doc s z))])
+                            (if cut
+                                (cons (vector n (shown-piece v doc cut p) (share-number (cdr e))) acc)
+                                acc)))))
+                    '() (place-left pl))))))
+
+  (define (question-prop q)
+    (let ([args (page-question-args q)])
+      (cons* (cons "q" (page-question-number q))
+             (cons "kind" (symbol->string (page-question-kind q)))
+             (case (page-question-kind q)
+               [(settled) (list (cons "n" args))]
+               [(row) (list (cons "at" (symbol->string (car args))) (cons "off" (cdr args)))]
+               [else '()]))))
 
   (define (kept-margin v c)
     (let-values ([(columns lines) (body-size-in v c)])
@@ -2727,7 +2913,7 @@
            [scale (and (not (fx= (text-scale) 0)) (number-text (inexact (expt (text-scale-step) (text-scale)))))]
            [gutter (let ([g (context-gutter ctx)]) (and g (em-text (gutter-size g))))]
            [prop (lambda (value) (web:attribute-json value))]
-           [watch (client-view-watch cs)])
+           [question (client-view-question cs)])
       (haml
         (:tuna-scroller.view ([id "view-" id]
                               [data-view id]
@@ -2745,6 +2931,7 @@
                               ["place" (prop (place-prop v doc c cs point))]
                               ["keep" (and keep (prop keep))]
                               ["asks" (client-view-asks cs)]
+                              ["question" (and question (prop (question-prop question)))]
                               ["reach" (number->string (inexact (drawn-screens)))]
                               ["data-on:tuna-facts__prevent" "@tunaReport({type: 'view', id: " id ", ...evt.detail})"])
           (stand-in first)
@@ -2752,12 +2939,7 @@
           ;; carries its state.
           (:div.view-lines ([data-click (let ([root (context-root ctx)]) (and root (node-click ctx root)))])
             root-html)
-          (stand-in (fxmax 0 (fx- total end)))
-          (when watch
-            (:tuna-watch ([id "view-" id "-watch"]
-                          ["n" (page-watch-number watch)]
-                          ["in" "view-" id]
-                          [data-on:tuna-seen "@tunaReport({type: 'seen', ...evt.detail})"])))))))
+          (stand-in (fxmax 0 (fx- total end)))))))
 
   (define (empty-view-html v)
     (haml (:div.view ([data-view (view-record-id v)]))))
@@ -3865,75 +4047,50 @@
       (and cs (client-view-facts cs))))
 
   ;; Only the page knows what of a view shows, every box around it
-  ;; counted: the ranges are marked for the page asked, which answers once
-  ;; with those that show at all. The value is those ranges as the edits
-  ;; made while the page answered have left them.
-  ;; A page whose last screen left the view out shows none of it, which
-  ;; needs no question, and such a page could not answer one.
-  (define (watch-in who v c ranges)
-    (if (or (null? ranges) (not (fx= (client-view-drawn-batch (view-client v c)) batches)))
-        '()
-        (let* ([t (current-task)] [cs (view-client v c)] [rs (list->vector ranges)] [b (bound-buffer v)] [w #f])
-          (dynamic-wind
-            void
-            (lambda ()
-              (ask-page who v b c cs
-                (lambda (q)
-                  (set! w (make-page-watch q rs (buffers:version b)))
-                  (client-view-watch-set! cs w))
-                (lambda (answer refuse)
-                  (unless (buffers:edits-since b (page-watch-version w))
-                    (refuse unfollowed))
-                  (let ([seen (field-or-false answer "seen")] [shown (make-vector (vector-length rs) #f)])
-                    (when (vector? seen)
-                      (vector-for-each
-                        (lambda (name)
-                          (let ([i (and (string? name) (fx> (string-length name) 1) (char=? (string-ref name 0) #\m)
-                                        (natural (substring name 1 (string-length name))))])
-                            (when (and i (fx< i (vector-length rs)))
-                              (vector-set! shown i #t))))
-                        seen))
-                    (let loop ([i (fx- (vector-length rs) 1)] [acc '()])
-                      (if (fx< i 0)
-                          acc
-                          (loop (fx- i 1)
-                                (let ([r (and (vector-ref shown i) (watched-now b w i))])
-                                  (if r (cons r acc) acc)))))))))
-            (lambda ()
-              (unless (and t (memq (task-state t) '(paused woken)))
-                (when (and w (eq? (client-view-watch cs) w))
-                  (client-view-watch-set! cs #f))))))))
+  ;; counted. ASKS lists a view with its ranges each; the ranges are
+  ;; marked for the page, which is asked about every view at once. The
+  ;; value has for each view its ranges in order, each as the edits made
+  ;; while the page answered have left it where it shows, else #f; or
+  ;; short where the page had still not drawn the view's rows after
+  ;; most-asks answers, or unsupported where it cannot tell.
+  ;; A view the page's screen leaves out shows none of its ranges, and a
+  ;; view with no ranges needs no question.
+  (define (watch-in who c asks)
+    (let* ([results (list->vector (map (lambda (a) (if (null? (cdr a)) '() #f)) asks))]
+           [entries (list->vector
+                      (map (lambda (a)
+                             (cons* (car a) 'shown (list->vector (cdr a)) (buffers:version (bound-buffer (car a)))))
+                           asks))])
+      (let loop ([pending (filter (lambda (i) (not (vector-ref results i))) (iota (vector-length results)))] [made 1])
+        (unless (null? pending)
+          (let ([answers (ask-views who c (map (lambda (i) (vector-ref entries i)) pending))])
+            (loop (fold-right
+                    (lambda (i a again)
+                      (case (car a)
+                        [(ok) (vector-set! results i (cdr a)) again]
+                        [(absent) (vector-set! results i (map (lambda (r) #f) (cdr (list-ref asks i)))) again]
+                        [(unsupported) (vector-set! results i 'unsupported) again]
+                        [else
+                         (if (fx< made most-asks)
+                             (cons i again)
+                             (begin (vector-set! results i 'short) again))]))
+                    '() pending answers)
+                  (fx+ made 1)))))
+      (vector->list results)))
 
-  ;; Only the page knows where lines wrap, so it finds the row: the
-  ;; command draws a probe for its own page and waits for the spot the
-  ;; page names. ROW counts lines from 0 at the top, or from -1 at the
-  ;; bottom, as move-to-window-line counts them, and one inside the scroll
-  ;; margin is taken to its edge, where the page's scroll padding ends; #f
-  ;; is the middle line. The page counts in the length the view's own
-  ;; property holds, as the scroller places by it: the view's computed
-  ;; line height is "normal", which is no length. #f where the page finds
-  ;; no spot there.
-  (define (probe-row who v b c row)
-    (let ([from (string-append "view-" (number->string (view-record-id v)))])
-      (ask-page who v b c (view-client v c)
-        (lambda (q)
-          (web:call-page! c "tunaProbe"
-            (list (cons "q" q) (cons "from" from) (cons "in" from) (cons "unit" "--views-line-height")
-                  (cons "at" (cond [(not row) "center"] [(fx< row 0) "end"] [else "start"]))
-                  (cons "off" (let ([margin (with-view-bound v b scroll-margin)])
-                                (cond [(not row) 0] [(fx< row 0) (fxmax 0 (fx- (fx- -1 row) margin))] [else (fxmax 0 (fx- row margin))]))))))
-        (lambda (answer refuse)
-          (let* ([at (field-or-false answer "at")] [count (field-or-false answer "count")]
-                 [sm (and (vector? at) (or (not count) (and (fixnum? count) (fx>= count 0))) (read-marks at count))])
-            (and sm
-                 (begin
-                   (unless (and (eqv? (spot-marks-view sm) (view-record-id v))
-                                (fx= (spot-marks-showing sm) (view-record-shown-count v)))
-                     (refuse "its page answered for another view"))
-                   (let-values ([(p node) (spot-place b sm (spot-marks-position sm) (spot-marks-token? sm))])
-                     (when (eq? p 'stale)
-                       (refuse unfollowed))
-                     (and (fixnum? p) p)))))))))
+  ;; Only the page knows where lines wrap, so it finds the row. ROW
+  ;; counts lines from 0 at the top, or from -1 at the bottom, as
+  ;; move-to-window-line counts them, and one inside the scroll margin is
+  ;; taken to its edge, where the page's scroll padding ends; #f is the
+  ;; middle line. Where the text ends before that line the page names the
+  ;; text's last row, as move-to-window-line goes to it.
+  (define (row-position-in who v b c row)
+    (let ([margin (with-view-bound v b scroll-margin)])
+      (cdr (ask-until-read who c v 'row
+             (cond
+               [(not row) (cons 'center 0)]
+               [(fx< row 0) (cons 'end (fxmax 0 (fx- (fx- -1 row) margin)))]
+               [else (cons 'start (fxmax 0 (fx- row margin)))])))))
 
   ;; Without a row, the middle line, then, repeated, the top and bottom
   ;; lines at the scroll margin, as Emacs's recenter-positions cycles.
@@ -3942,10 +4099,8 @@
                    (let ([where (next-position again?)])
                      (set! last-alignment where)
                      (case where [(start) 0] [(end) -1] [else #f])))])
-      (let ([p (probe-row who v b c row)])
-        (when p
-          (move-point! v (car (view-record-cursors v)) p)
-          (primary-moved! v)))))
+      (move-point! v (car (view-record-cursors v)) (row-position-in who v b c row))
+      (primary-moved! v)))
 
   (define (body-size-in v c)
     (let* ([cs (hashtable-ref (view-record-clients v) c #f)]
@@ -4368,17 +4523,23 @@
   ;; goes ahead of its turn, so facts older than those already taken are
   ;; left: they would put the view back where it was. The value is the
   ;; facts taken, or #f.
+  (define (facts-item? item)
+    (let ([top (field-or-false item "top")] [bottom (field-or-false item "bottom")]
+          [x (field-or-false item "x")] [left (field-or-false item "left")] [cells (field-or-false item "cells")]
+          [placed (field-or-false item "placed")] [ask (field-or-false item "ask")])
+      (and (count? (field-or-false item "id")) (count? (field-or-false item "version")) (count? (field-or-false item "r"))
+           (row-share? top) (row-share? bottom) (real? x) (finite? x) (>= x 0)
+           (vector? left) (for-all piece-share? (vector->list left))
+           (or (not cells) (counts? cells 2 count?)) (or (not placed) (fixnum? placed))
+           (or (not ask) (asked? ask)) (boolean? (field-or-false item "rest")))))
+
   (define (view-facts c item)
     (let ([id (field-or-false item "id")] [version (field-or-false item "version")] [r (field-or-false item "r")]
           [taken #f]
           [top (field-or-false item "top")] [bottom (field-or-false item "bottom")]
           [x (field-or-false item "x")] [left (field-or-false item "left")] [cells (field-or-false item "cells")]
-          [placed (field-or-false item "placed")] [ask (field-or-false item "ask")] [rest (field-or-false item "rest")]
-          [moved (field-or-false item "moved")])
-      (unless (and (count? id) (count? version) (count? r) (row-share? top) (row-share? bottom) (real? x) (finite? x) (>= x 0)
-                   (vector? left) (for-all piece-share? (vector->list left))
-                   (or (not cells) (counts? cells 2 count?)) (or (not placed) (fixnum? placed))
-                   (or (not ask) (asked? ask)) (boolean? rest) (or (not moved) (counts? moved 2 real?)))
+          [placed (field-or-false item "placed")] [ask (field-or-false item "ask")] [rest (field-or-false item "rest")])
+      (unless (facts-item? item)
         (malformed-facts item))
       (let ([v (find-view id)])
         (when v
@@ -4411,7 +4572,7 @@
                                             (if cells (vector-ref cells 0) (and old (facts-columns old)))
                                             (if cells (vector-ref cells 1) (and old (facts-rows old)))
                                             (and (fx>= (vector-ref bottom 0) (fx- then 1)) (>= (vector-ref bottom 1) 1))
-                                            placed (and moved (cons (vector-ref moved 0) (vector-ref moved 1))))]
+                                            placed)]
                              [step (client-view-step cs)]
                              [now? (eqv? placed (if step (page-step-number step) (view-record-place-number v)))])
                         (client-view-facts-set! cs f)
@@ -4452,7 +4613,7 @@
                       (client-view-facts-set! cs
                         (make-facts (facts-top old) (facts-top-share old) (facts-bottom old) (facts-bottom-share old)
                                     (facts-x old) (facts-left old) (vector-ref cells 0) (vector-ref cells 1)
-                                    (facts-at-end? old) (facts-placed old) (facts-moved old)))))))))))
+                                    (facts-at-end? old) (facts-placed old)))))))))))
       taken))
 
   ;; A stale press is kept too, so the release after it reports nothing
@@ -4636,9 +4797,8 @@
              [(#\n) (let ([p (natural rest)]) (and p (cons p #t)))]
              [else #f]))))
 
-  ;; A mark is one or more words. A count is code points from the
-  ;; innermost mark's start, so only that mark's position takes it.
-  (define (read-marks at count)
+  ;; A mark is one or more words.
+  (define (read-marks at)
     (let loop ([i 0] [position #f] [token? #f] [keymaps '()] [part #f] [grid #f])
       (if (fx= i (vector-length at))
           #f
@@ -4656,7 +4816,7 @@
                              (make-spot-marks (car numbers) (cadr numbers) (caddr numbers) position token? (reverse keymaps) part grid i)
                              (words (cdr ws) position token? keymaps)))]
                       [(#\t)
-                       (let ([place (word-place w (and (fx= i 0) count))])
+                       (let ([place (word-place w #f)])
                          (if (and (not position) place)
                              (words (cdr ws) (car place) #f keymaps)
                              (words (cdr ws) position token? keymaps)))]
@@ -4829,7 +4989,7 @@
                             (fixnum? (vector-ref caret 1)) (fx>= (vector-ref caret 1) 0)))
                    (or (not out) (edges? out)))
         (malformed item))
-      (let* ([sm (let ([sm (and at (read-marks at #f))]) (if (and sm caret) (at-caret sm caret) sm))]
+      (let* ([sm (let ([sm (and at (read-marks at))]) (if (and sm caret) (at-caret sm caret) sm))]
              [v (and sm (find-view (spot-marks-view sm)))]
              [b (and v (fx= (spot-marks-showing sm) (view-record-shown-count v)) (bound-buffer v))]
              [held (eq-hashtable-ref presses c #f)]
@@ -5236,17 +5396,25 @@
     (assertion-violation 'views:gutter-size "not a client" client))
   (drawn-gutter-size view client))
 
-(define (watch view client ranges)
-  (check-view 'views:watch view)
+(define (watch client asks)
   (unless (web:client? client)
     (assertion-violation 'views:watch "not a client" client))
-  (unless (and (list? ranges)
-               (for-all (lambda (r) (and (pair? r) (fixnum? (car r)) (fixnum? (cdr r)) (fx<= 0 (car r)) (fx< (car r) (cdr r))))
-                        ranges))
-    (assertion-violation 'views:watch "not a list of ranges, each a start before its end" ranges))
+  (unless (and (list? asks) (for-all pair? asks))
+    (assertion-violation 'views:watch "not a list of views, each with its ranges" asks))
+  (let loop ([rest asks])
+    (unless (null? rest)
+      (check-view 'views:watch (caar rest))
+      (when (assq (caar rest) (cdr rest))
+        (assertion-violation 'views:watch "a view is asked about twice" (caar rest)))
+      (let ([ranges (cdar rest)])
+        (unless (and (list? ranges)
+                     (for-all (lambda (r) (and (pair? r) (fixnum? (car r)) (fixnum? (cdr r)) (fx<= 0 (car r)) (fx< (car r) (cdr r))))
+                              ranges))
+          (assertion-violation 'views:watch "not a list of ranges, each a start before its end" ranges)))
+      (shown-buffer 'views:watch (caar rest))
+      (loop (cdr rest))))
   (check-main-thread 'views:watch)
-  (shown-buffer 'views:watch view)
-  (watch-in 'views:watch view client ranges))
+  (watch-in 'views:watch client asks))
 
 (define (body-size view client)
   (check-view 'views:body-size view)
@@ -5593,6 +5761,14 @@
 
 (define (%view-facts client item) (view-facts client item) (void))
 
+(define (%unclaimed-answer client item)
+  (unless (bare-answer? item)
+    (view-facts client item)))
+
+(define (%send-screen send client screen title)
+  (send client screen title)
+  (skip-undrawn-questions! client))
+
 (define (%pointer-item client item) (pointer-item client item))
 
 (define (%posn-keymaps client posn) (if posn (posn-keymaps posn) '()))
@@ -5756,16 +5932,18 @@
 
 (tables:set! span-properties 'face face-attributes)
 (tables:set! span-properties 'title title-attributes)
-(tables:set! span-properties 'tuna-watch watch-attributes)
+(tables:set! span-properties 'tuna-range range-attributes)
 (tables:set! web:scripts 'views "views/scroller.js")
 (tables:set! web:scripts 'views-spot "views/spot.js")
-(tables:set! web:scripts 'views-watch "views/watch.js")
+(tables:set! web:scripts 'views-marks "views/marks.js")
 (for-each (lambda (event) (tables:set! web:page-attributes (string-append "data-on:" event) "@tunaPointer(evt)"))
           '("mousedown__window" "mouseup__window" "mousemove__window__throttle.32ms.trailing"))
 ;; A press is Tuna's, so the browser's menu for it is not shown.
 (tables:set! web:page-attributes "data-on:contextmenu__window" "evt.preventDefault()")
 (tables:set! web:stylesheets 'views "views/views.css")
 (tables:set! web:input-handlers "view" %view-facts)
+(tables:set! web:unclaimed-answers "view" %unclaimed-answer)
+(advice-add! web:send-screen! %send-screen)
 (tables:set! web:input-handlers "pointer" %pointer-item)
 (hooks:add! keys:find-keymaps %posn-keymaps)
 ;; The keymaps marked around the element clicked come before every other
