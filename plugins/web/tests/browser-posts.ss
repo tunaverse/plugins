@@ -47,10 +47,13 @@
 (set! client (test-browser:client page))
 
 (define (evaluate js)
-  (let ([answer (test-browser:call
-                  (lambda ()
-                    (cdp-call (page-session page) "Runtime.evaluate"
-                      (list (cons "expression" js) (cons "awaitPromise" #t) (cons "returnByValue" #t)))))])
+  (let* ([answer (test-browser:call
+                   (lambda ()
+                     (cdp-call (page-session page) "Runtime.evaluate"
+                       (list (cons "expression" js) (cons "awaitPromise" #t) (cons "returnByValue" #t)))))]
+         [thrown (assoc "exceptionDetails" answer)])
+    (when thrown
+      (error 'evaluate "the page's script threw" js (cdr thrown)))
     (cdr (assoc "value" (cdr (assoc "result" answer))))))
 
 (define (relay js) (evaluate (string-append "window.__relay." js)))
@@ -90,10 +93,18 @@
 
 (define page-id (evaluate "JSON.parse(document.body.getAttribute('data-signals')).client"))
 
-;; The clock is held, or the wait for the first input, which arrives
-;; second, could run out before it comes.
-(test "two equal inputs raised in one turn of the page go in two posts, each with a number of its own, and run in the order made though the second arrives first"
+;; A wait that could run out is made with the clock free: while the
+;; clock is held no wait of the test's ends by time. A raise leaves the
+;; clock free too, for the tests after it.
+(define (with-clock-held thunk)
   (timers:hold-clock!)
+  (guard (e [#t (timers:release-clock!) (raise e)])
+    (thunk))
+  (timers:release-clock!))
+
+;; The clock is held while the second input has arrived and the first
+;; has not, or Tuna's wait for the first could run out before it comes.
+(test "two equal inputs raised in one turn of the page go in two posts, each with a number of its own, and run in the order made though the second arrives first"
   (relay "hold('\"text\":\"twin\"')")
   (raise! "web-test-note" "{text: 'twin'}" "{text: 'twin'}")
   (wait-held 2)
@@ -101,14 +112,15 @@
     (check-equal? (list (car numbers) (+ (car numbers) 1)) numbers)
     (check-equal? '((("type" . "note") ("text" . "twin")) (("type" . "note") ("text" . "twin")))
                   (map (lambda (body) (without-number (field body "event"))) bodies))
-    (relay "send(1)")
-    (test-runner:wait-for-batch)
-    (check-equal? '() (taken!))
-    (relay "send(0)")
-    (test-runner:wait-until (lambda () (= 2 (length seen))))
+    (with-clock-held
+      (lambda ()
+        (relay "send(1)")
+        (test-runner:wait-for-batch)
+        (check-equal? '() (taken!))
+        (relay "send(0)")))
+    (test-runner:wait-until (lambda () (= 2 (length seen))) (lambda () seen))
     (check-equal? numbers (map (lambda (item) (field item "n")) (taken!))))
-  (relay "hold(null)")
-  (timers:release-clock!))
+  (relay "hold(null)"))
 
 (test "the body of a post has the keys of its kind and no other, whatever signals the page holds, and names its page"
   (check-equal? 7 (evaluate "Number(document.body.getAttribute('data-signals:web-test-extra'))"))
@@ -176,6 +188,33 @@
   (check-equal? 204 (evaluate "import('tuna').then((tuna) => tuna.upload('count', new Uint8Array([1, 2, 3]))).then((answer) => answer.status)"))
   (check-equal? (list (list client 3)) (unbox uploads)))
 
+;; A request that will be sent again says so as it fails, and one that
+;; will not ends then. Other requests of the page may end meanwhile, so
+;; what is told is whether either stage came after the drop.
+(evaluate "window.__stages = []; document.addEventListener('datastar-fetch', (e) => window.__stages.push(e.detail.type)); true")
+
+(define (stages) (vector->list (evaluate "window.__stages")))
+
+(define (drop-held!)
+  (evaluate "window.__stages.length = 0; true")
+  (relay "drop(0)")
+  (test-runner:wait-until (lambda () (or (member "finished" (stages)) (member "retrying" (stages)))) stages)
+  (let ([stages (stages)])
+    (list (if (member "finished" stages) 'ended 'open) (if (member "retrying" stages) 'sent-again 'sent-once))))
+
+(test "the post that says a screen is applied goes once: when it fails it is not sent again"
+  (test-browser:wait-for-applied page)
+  (relay "hold('^(?!.*\"(event|report)\")')")
+  (let ([from (posts)])
+    (buffers:insert! b 1 "x")
+    (wait-held 1)
+    (let ([applied (field (car (held)) "applied")])
+      (check-equal? '(ended sent-once) (drop-held!))
+      (check-equal? 1 (length (filter (lambda (body) (and (not (item-of body)) (eqv? applied (field body "applied"))))
+                                      (posts-from from))))))
+  (relay "hold(null)")
+  (screen!))
+
 ;; The lost input leaves its number missing, so no test after this one
 ;; raises an input for Tuna to run.
 (test "a post that fails is not sent again: its request ends at once, and the page made it once"
@@ -183,10 +222,7 @@
     (relay "hold('\"text\":\"lost\"')")
     (raise! "web-test-note" "{text: 'lost'}")
     (wait-held 1)
-    (evaluate "window.__stages = []; document.addEventListener('datastar-fetch', (e) => window.__stages.push(e.detail.type)); true")
-    (relay "drop(0)")
-    (test-runner:wait-until (lambda () (> (vector-length (evaluate "window.__stages")) 0)))
-    (check-equal? '#("finished") (evaluate "window.__stages"))
+    (check-equal? '(ended sent-once) (drop-held!))
     (check-equal? 1 (length (posts-of "lost" from)))
     (relay "hold(null)")))
 
