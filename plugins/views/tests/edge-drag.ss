@@ -1,5 +1,5 @@
-(import (tuna) (test) (test-runner) (views) (buffers) (document) (options) (commands) (keys) (web) (timers) (test-user)
-        (views-test page))
+(import (tuna) (test) (test-runner) (views) (buffers) (document) (options) (commands) (keys) (web) (timers) (hooks) (haml)
+        (test-user) (views-test page) (web-test http))
 
 (options:set! views:wrap-lines #f)
 
@@ -163,7 +163,9 @@
       (views:drop! v)
       (test-user:settle)
       (check-equal? 0 (started before))
-      (check-equal? '() (reports (lambda () (move-out! c -1) (advance! 1))))
+      (move-out! c -1)
+      (check-equal? 0 (started before))
+      (check-equal? '() (reports (lambda () (advance! 1))))
       (check-equal? '(() 0) (list (take!) (started before))))))
 
 (test "a view shown another buffer in the middle of a drag gets no more ticks, and a later move past its edge starts none"
@@ -176,7 +178,9 @@
       (views:set-buffer! v other)
       (test-user:settle)
       (check-equal? 0 (started before))
-      (check-equal? '() (reports (lambda () (move-out! c -1) (advance! 1))))
+      (move-out! c 1)
+      (check-equal? 0 (started before))
+      (check-equal? '() (reports (lambda () (advance! 1))))
       (check-equal? '(() 0 1) (list (take!) (started before) (line-of v))))))
 
 (test "a buffer killed in the middle of a drag ends the ticks with nothing reported"
@@ -203,6 +207,8 @@
       (check-equal? (list (list (+ first 1) first) 0) (list (take!) (started before)))
       (release! c v first))))
 
+(define stopped '("A drag past the edge stopped after 3000 rows; move the pointer to go on"))
+
 (test "a drag ticks at most 3000 times for one word from its page, then says so and stops until the page's next"
   (let ([before (timers:live)])
     (let ([c (open-page)] [v (make-view 3200)])
@@ -210,14 +216,62 @@
       (move-out! c 1)
       (let ([said (reports (lambda () (advance! 310)))])
         (check-equal? '(3000 3001 0) (list (length (take!)) (line-of v) (started before)))
-        (check-equal? 1 (length said)))
+        (check-equal? stopped said))
       (move-out! c -1)
       (advance! 0.15)
       (check-equal? '(3000) (take!))
       (release! c v 3000)
       (check-equal? 0 (started before)))))
 
-(test "a tick whose key raises is reported once and is the drag's last"
+(test "each move past the same edge is a word from the page, and the drag may tick 3000 times more from it"
+  (let ([before (timers:live)])
+    (let ([c (open-page)] [v (make-view 5200)])
+      (press! c v 1)
+      (move-out! c 1)
+      (check-equal? '() (reports (lambda () (advance! 200))))
+      (check-equal? '(2000 2001) (list (length (take!)) (line-of v)))
+      (post! c '("action" . "move") (cons "out" (vector (vector 1 1) (vector 0 1))))
+      (check-equal? 1 (started before))
+      (let ([said (reports (lambda () (advance! 310)))])
+        (check-equal? '(3000 5001 0) (list (length (take!)) (line-of v) (started before)))
+        (check-equal? stopped said))
+      (release! c v 5001))))
+
+(test "a press that comes while a drag ticks, its release lost, ends those ticks"
+  (let ([before (timers:live)])
+    (let ([c (open-page)] [v (make-view 50)])
+      (press! c v 10)
+      (move-out! c 1)
+      (advance! 0.25)
+      (check-equal? '(11 12) (take!))
+      (press! c v 30)
+      (check-equal? 0 (started before))
+      (advance! 1)
+      (check-equal? '(() 30) (list (take!) (line-of v)))
+      (release! c v 30))))
+
+(test "a release or a press that is not a pointer event ends the ticks all the same"
+  (let ([before (timers:live)])
+    (let ([c (open-page)] [v (make-view 50)])
+      (define (refused fields)
+        (let* ([reported '()] [keep (lambda (next condition) (set! reported (cons condition reported)))])
+          (advice-add! report keep)
+          (apply post! c fields)
+          (advice-remove! report keep)
+          (map condition-who reported)))
+      (press! c v 10)
+      (move-out! c 1)
+      (check-equal? '((views:pointer-item) 0)
+        (list (refused '(("action" . "up") ("button" . 1) ("clicks" . 1) ("caret" . "here"))) (started before)))
+      (release! c v 10)
+      (press! c v 10)
+      (move-out! c 1)
+      (check-equal? '((keys:item-key) 0) (list (refused (cons '("action" . "down") (spot v 20))) (started before)))
+      (advance! 1)
+      (check-equal? '() (take!))
+      (release! c v 10))))
+
+(test "a tick whose command raises is reported once and is the drag's last"
   (let ([before (timers:live)])
     (let ([c (open-page)] [v (make-view 50)])
       (press! c v 10)
@@ -226,6 +280,20 @@
       (let ([said (reports (lambda () (advance! 1)))])
         (set! behaviour 'follow)
         (check-equal? '(1 (11) 0) (list (length said) (take!) (started before))))
+      (release! c v 10))))
+
+(test "a tick whose key press itself fails is reported once and is the drag's last"
+  (let ([before (timers:live)])
+    (let ([c (open-page)] [v (make-view 50)] [presses 0])
+      (define (fail next client key)
+        (set! presses (+ presses 1))
+        (error 'press "no"))
+      (press! c v 10)
+      (move-out! c 1)
+      (advice-add! keys:press! fail)
+      (let ([said (reports (lambda () (advance! 1)))])
+        (advice-remove! keys:press! fail)
+        (check-equal? '(("no") 1 0) (list said presses (started before))))
       (release! c v 10))))
 
 (test "a tick whose key leaves point where it was is the drag's last"
@@ -260,3 +328,42 @@
       (advance! 1)
       (check-equal? '() (take!))
       (release! c v 10))))
+
+(web-test/http:use-url! (lambda () (web:url)))
+
+;; Tuna learns that a stream has closed when it next writes to it, and it
+;; writes a title it has not sent at once.
+(define (written-until done?)
+  (let ([n 0])
+    (test-runner:wait-until
+      (lambda ()
+        (set! n (+ n 1))
+        (for-each (lambda (client) (web:send-screen! client (haml (:p "busy")) (format "Closed? ~a" n))) (web:clients))
+        (done?)))))
+
+(test "a page whose stream is lost with no goodbye is not removed, and gets no more ticks"
+  (test-runner:wait-until (lambda () (web:url)))
+  (let* ([known (web:clients)] [came (lambda () (remp (lambda (c) (memq c known)) (web:clients)))]
+         [p (web-test/http:page)] [v (make-view 50)] [removed '()]
+         [note (lambda (c) (set! removed (cons c removed)))]
+         [send! (lambda fields (web-test/http:send! p (append fields '(("type" . "pointer") ("mods" . #())))))])
+    (web-test/http:connect! p)
+    (test-runner:wait-until (lambda () (pair? (came))))
+    (test-user:settle)
+    (let ([c (car (came))] [before (timers:live)])
+      (hooks:add! web:client-removed note)
+      (apply send! '("action" . "down") '("button" . 1) '("clicks" . 1) (spot v 10))
+      (test-runner:wait-until (lambda () (= 10 (line-of v))))
+      (send! '("action" . "move") (cons "out" (vector (vector 0 1) (vector 0 1))))
+      (test-runner:wait-until (lambda () (= 1 (started before))))
+      (advance! 0.25)
+      (check-equal? '(11 12) (take!))
+      (web-test/http:close! p)
+      (written-until (lambda () (not (memq c (web:clients)))))
+      (test-user:settle)
+      (advance! 1)
+      ;; The one timer left is the removal an hour away.
+      (check-equal? '(() 12 () 1) (list (take!) (line-of v) removed (started before)))
+      (web-test/http:goodbye! p)
+      (test-runner:wait-until (lambda () (equal? (list c) removed)))
+      (hooks:remove! web:client-removed note))))

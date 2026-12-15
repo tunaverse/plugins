@@ -83,10 +83,12 @@
 (define probed '())
 
 ;; A key's screen can be applied before the page's answer has moved
-;; point, so point is read only once the answer has come.
+;; point, so point is read only once the answer has come. A wait that
+;; lapsed gives no answer, which is not an answer that names no place.
 (define (note-probe next client type field value)
   (let ([answer (next client type field value)])
-    (when (equal? type "probe") (set! probed (cons (and answer (assoc "at" answer) #t) probed)))
+    (when (equal? type "probe")
+      (set! probed (cons (cond [(not answer) 'lapsed] [(assoc "at" answer) 'place] [else 'none]) probed)))
     answer))
 
 (define (move-to-row! row)
@@ -99,9 +101,10 @@
 (test "M-r counts in the length of the view's lines, and where the view gives none the page answers with no place and point stays"
   (advice-add! web:await note-probe)
   (let* ([fourth (move-to-row! 4)] [ninth (move-to-row! 9)])
-    (check (and (cadr fourth) (cadr ninth) (not (= (car fourth) (car ninth)))))
+    (check-equal? '(place place) (list (cadr fourth) (cadr ninth)))
+    (check (not (= (car fourth) (car ninth))))
     (set-line-length! "0px")
-    (check-equal? (list (list (car ninth) #f) "0px") (list (move-to-row! 4) (line-length)))
+    (check-equal? (list (list (car ninth) 'none) "0px") (list (move-to-row! 4) (line-length)))
     (set-line-length! #f)
     (check-equal? fourth (move-to-row! 4)))
   (advice-remove! web:await note-probe))
