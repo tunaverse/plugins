@@ -76,10 +76,6 @@
 
 (define-enumeration direction (forward backward left right) %directions)
 
-(define-enumeration scroller-align (start end center nearest) %scroller-alignments)
-
-(define-enumeration axis (row column) %axes)
-
 (hooks:define-hook fold-opened
   "Called with a view, and the start and end of a fold it opened so that a position in it could be seen, with the view's buffer current: a cursor inside the fold when the view was drawn, or views:reveal!. Inner folds come first.")
 
@@ -112,11 +108,7 @@
    watch-in move-to-row!
    face-attributes title-attributes watch-attributes text-spans-html
    anchor-record? anchor-record-id anchor-record-view anchor-record-spot anchor-record-gone?
-   new-anchor! forget-anchor! anchor-of-id anchor-drawn-for? drawn-ranges-of drawn-gutter-size
-   scroller-record? scroller-record-id scroller-record-dropped? make-new-scroller! set-scroller-place!
-   scroller-client scroller-record-clients scroller-state-number scroller-state-reported scroller-state-in-view
-   scroller-state-whole
-   scroller-record-item scroller-record-align scroller-record-focus forget-scroller! scroller-report)
+   new-anchor! forget-anchor! anchor-of-id anchor-drawn-for? drawn-ranges-of drawn-gutter-size)
 
   (define main-thread (get-thread-id))
 
@@ -257,16 +249,6 @@
 
   (define anchors-by-id (make-eqv-hashtable))
   (define anchors-by-view (make-eq-hashtable))
-
-  (define-record-type scroller-record
-    (sealed #t)
-    (fields id (mutable item) (mutable align) (mutable focus) clients on-rest (mutable dropped?)))
-
-  (define-record-type scroller-state
-    (sealed #t)
-    (fields (mutable number) (mutable reported) (mutable in-view) (mutable whole)))
-
-  (define scrollers (make-eqv-hashtable))
 
   (define current-view (make-thread-parameter #f))
 
@@ -571,60 +553,6 @@
       (lambda (c cs) (when (fx< (client-view-drawn-batch cs) batches) (forget-range! v cs)))
       v))
 
-  (define (make-new-scroller! on-rest)
-    (let ([s (make-scroller-record (next-number!) #f 'nearest #f (make-eq-hashtable) on-rest #f)])
-      (hashtable-set! scrollers (scroller-record-id s) s)
-      s))
-
-  (define (scroller-client s c)
-    (let ([t (scroller-record-clients s)])
-      (or (hashtable-ref t c #f)
-          (let ([cs (make-scroller-state (next-number!) 0 #f #f)])
-            (hashtable-set! t c cs)
-            cs))))
-
-  (define (set-scroller-place! s item align focus)
-    (scroller-record-item-set! s item)
-    (scroller-record-align-set! s align)
-    (scroller-record-focus-set! s focus)
-    (let-values ([(cs states) (hashtable-entries (scroller-record-clients s))])
-      (vector-for-each (lambda (st) (scroller-state-number-set! st (next-number!))) states)))
-
-  (define (forget-scroller! s)
-    (scroller-record-dropped?-set! s #t)
-    (hashtable-delete! scrollers (scroller-record-id s)))
-
-  (define scroller-aligns '("start" "end" "center"))
-
-  ;; Like a view's, a strip moves the other clients only once a hand
-  ;; scroll on one comes to rest, and only from the placement that client
-  ;; shows; that client is sent nothing, since its browser is already
-  ;; there.
-  (define (scroller-report c item)
-    (define (token? x) (and (fixnum? x) (fx> x 0)))
-    (let ([id (field item "scroller")] [placement (field item "placement")] [number (field item "report")]
-          [items (field item "items")] [whole (field item "whole")] [settled (field item "settled")]
-          [at (field item "item")] [align (field item "align")] [focus (field item "focus")])
-      (unless (and (fixnum? id) (fixnum? placement) (fixnum? number)
-                   (vector? items) (for-all token? (vector->list items))
-                   (vector? whole) (for-all token? (vector->list whole)) (boolean? settled)
-                   (or (not settled) (and (token? at) (member align scroller-aligns) (token? focus))))
-        (assertion-violation 'views "not a scroller report" item))
-      (let ([s (hashtable-ref scrollers id #f)])
-        (when s
-          (let ([cs (scroller-client s c)])
-            (scroller-state-reported-set! cs number)
-            (scroller-state-in-view-set! cs (vector->list items))
-            (scroller-state-whole-set! cs (vector->list whole))
-            (when (and settled (fx= placement (scroller-state-number cs)))
-              (let ([align (string->symbol align)])
-                (unless (and (eqv? at (scroller-record-item s)) (eq? align (scroller-record-align s))
-                             (eqv? focus (scroller-record-focus s)))
-                  (let ([number (scroller-state-number cs)])
-                    (set-scroller-place! s at align focus)
-                    (scroller-state-number-set! cs number))
-                  ((scroller-record-on-rest s) s c at align focus)))))))))
-
   ;; A page new to a view whose last rest was at the end of a view that
   ;; tails starts kept there.
   (define (view-client v c)
@@ -703,7 +631,6 @@
   (define (forget-client! c)
     (for-each (lambda (v) (when (eq? (view-record-leader v) c) (view-record-leader-set! v #f))) views)
     (end-press! c)
-    (vector-for-each (lambda (s) (hashtable-delete! (scroller-record-clients s) c)) (hashtable-values scrollers))
     (for-each
       (lambda (v)
         (let ([cs (hashtable-ref (view-record-clients v) c #f)])
@@ -2821,7 +2748,6 @@
                       [class (and (not (wrap-lines)) "nowrap")])
             (:tuna-scroller ([id "view-" id "-scroller"]
                              ["showing" (view-record-shown-count v)]
-                             ["axis" "y"]
                              ["edits" (prop (edits-prop v cs))]
                              ["place" (prop (place-prop v doc c cs point))]
                              ["keep" (and keep (prop keep))]
@@ -5838,76 +5764,6 @@
     (assertion-violation 'views:anchor-drawn? "not a client" client))
   (anchor-drawn-for? anchor client))
 
-(define (%check-scroller who s)
-  (unless (scroller-record? s)
-    (assertion-violation who "not a scroller" s))
-  (when (scroller-record-dropped? s)
-    (assertion-violation who "a dropped scroller" s))
-  (check-main-thread who))
-
-(define (%check-item who x)
-  (unless (and (fixnum? x) (fx> x 0))
-    (assertion-violation who "not an item number" x)))
-
-(define (make-scroller on-rest)
-  (unless (procedure? on-rest)
-    (assertion-violation 'views:make-scroller "not a procedure" on-rest))
-  (check-main-thread 'views:make-scroller)
-  (make-new-scroller! on-rest))
-
-(define (scroller? v) (scroller-record? v))
-
-(define (place-scroller! scroller item alignment focus)
-  (%check-scroller 'views:place-scroller! scroller)
-  (%check-item 'views:place-scroller! item)
-  (%check-item 'views:place-scroller! focus)
-  (unless (memq alignment '(start end center nearest))
-    (assertion-violation 'views:place-scroller! "not a scroller alignment" alignment))
-  (set-scroller-place! scroller item alignment focus))
-
-(define (scroller-focus scroller)
-  (%check-scroller 'views:scroller-focus scroller)
-  (scroller-record-focus scroller))
-
-(define (scroller-in-view scroller client)
-  (%check-scroller 'views:scroller-in-view scroller)
-  (unless (web:client? client)
-    (assertion-violation 'views:scroller-in-view "not a client" client))
-  (let ([cs (hashtable-ref (scroller-record-clients scroller) client #f)])
-    (and cs (scroller-state-in-view cs))))
-
-(define (scroller-wholly-in-view scroller client)
-  (%check-scroller 'views:scroller-wholly-in-view scroller)
-  (unless (web:client? client)
-    (assertion-violation 'views:scroller-wholly-in-view "not a client" client))
-  (let ([cs (hashtable-ref (scroller-record-clients scroller) client #f)])
-    (and cs (scroller-state-whole cs))))
-
-(define (draw-scroller scroller client axis class content)
-  (%check-scroller 'views:draw-scroller scroller)
-  (unless (web:client? client)
-    (assertion-violation 'views:draw-scroller "not a client" client))
-  (unless (memq axis '(row column))
-    (assertion-violation 'views:draw-scroller "not an axis" axis))
-  (unless (string? class)
-    (assertion-violation 'views:draw-scroller "not a string" class))
-  (let ([cs (scroller-client scroller client)])
-    (haml (:div ([class class] [data-scroller (scroller-record-id scroller)] [data-axis (symbol->string axis)]
-                 [data-placement (scroller-state-number cs)]
-                 [data-place-item (scroller-record-item scroller)]
-                 [data-place-align (symbol->string (scroller-record-align scroller))]
-                 [data-place-focus (scroller-record-focus scroller)]
-                 [data-reported (scroller-state-reported cs)])
-            content))))
-
-(define (drop-scroller! scroller)
-  (unless (scroller-record? scroller)
-    (assertion-violation 'views:drop-scroller! "not a scroller" scroller))
-  (check-main-thread 'views:drop-scroller!)
-  (forget-scroller! scroller))
-
-(define (%scroller-report client item) (scroller-report client item))
-
 (tables:set! span-properties 'face face-attributes)
 (tables:set! span-properties 'title title-attributes)
 (tables:set! span-properties 'tuna-watch watch-attributes)
@@ -5921,7 +5777,6 @@
 (tables:set! web:stylesheets 'views "views/views.css")
 (tables:set! web:input-handlers "view" %view-facts)
 (tables:set! web:input-handlers "pointer" %pointer-item)
-(tables:set! web:input-handlers "scroller" %scroller-report)
 (hooks:add! keys:find-keymaps %posn-keymaps)
 ;; The keymaps marked around the element clicked come before every other
 ;; keymap at the position.

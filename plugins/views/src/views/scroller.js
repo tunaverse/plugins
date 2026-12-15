@@ -134,7 +134,6 @@ rocket('tuna-scroller', {
   props: ({ number, string, json }) => ({
     rev: number,
     showing: string,
-    axis: string.default('y'),
     place: json.default(() => ({ n: 0 })),
     keep: json.default(() => ({ n: 0 })),
     edits: json.default(() => ({})),
@@ -185,16 +184,13 @@ rocket('tuna-scroller', {
       return t
     }
 
-    // The rows run down the box or across it. What lies along them, and
-    // across them, is read and written through these.
-    const X = props.axis === 'x'
-    const offset = () => (X ? view.scrollLeft : view.scrollTop)
-    const offsetAcross = () => (X ? view.scrollTop : view.scrollLeft)
-    const extent = () => (X ? view.scrollWidth : view.scrollHeight)
-    const extentAcross = () => (X ? view.scrollHeight : view.scrollWidth)
-    const length = () => (X ? view.clientWidth : view.clientHeight)
-    const lengthAcross = () => (X ? view.clientHeight : view.clientWidth)
-    const outer = () => (X ? view.offsetWidth : view.offsetHeight)
+    const offset = () => view.scrollTop
+    const offsetAcross = () => view.scrollLeft
+    const extent = () => view.scrollHeight
+    const extentAcross = () => view.scrollWidth
+    const length = () => view.clientHeight
+    const lengthAcross = () => view.clientWidth
+    const outer = () => view.offsetHeight
 
     // Positions are read against the view's own corner, so they are where
     // the reader sees a thing.
@@ -278,9 +274,8 @@ rocket('tuna-scroller', {
       const lines = []
       let lo = null
       for (const row of found) {
-        // Pieces lie across the rows or flow along them: where the rows
-        // themselves run across, a row is drawn whole.
-        const down = !X && row.pieces.length > 0 && flows(row.el)
+        // Pieces lie across the rows or flow along them.
+        const down = row.pieces.length > 0 && flows(row.el)
         lo ??= down ? row.n + +row.pieces[0].dataset.tunaPiece : row.n
         if (down) {
           // A piece's own box is its text's, which begins below the top of
@@ -296,12 +291,12 @@ rocket('tuna-scroller', {
         }
         els.push(row.el)
         inset.push(0)
-        if (X || row.pieces.length === 0) continue
+        if (row.pieces.length === 0) continue
         const r = row.el.getBoundingClientRect()
         lines.push(list({ els: row.pieces, lo: +row.pieces[0].dataset.tunaPiece, lead: row.el.firstElementChild, trail: row.el.lastElementChild,
                           across: true, n: row.n, top: r.top - o.y, bottom: r.bottom - o.y }, o))
       }
-      return list({ els, inset, lo, lead: content.firstElementChild, trail: content.lastElementChild, across: X, lines }, o)
+      return list({ els, inset, lo, lead: content.firstElementChild, trail: content.lastElementChild, across: false, lines }, o)
     }
 
     const inView = (line) => line.bottom > 0 && line.top < view.clientHeight
@@ -333,8 +328,8 @@ rocket('tuna-scroller', {
         lead *= rows.scale
         trail *= rows.scale
       }
-      setStandIn(s.lead, X, lead + rows.fix)
-      setStandIn(s.trail, X, trail)
+      setStandIn(s.lead, false, lead + rows.fix)
+      setStandIn(s.trail, false, trail)
       for (const line of s.lines) {
         const t = sizesOf(line)
         setStandIn(line.lead, true, t.span(0, line.lo) + t.fix)
@@ -439,8 +434,8 @@ rocket('tuna-scroller', {
     // the browser's move to that end is the page's doing too.
     function write(along, across, from) {
       const was = { along: from ?? offset(), across: offsetAcross() }
-      if (along !== undefined) view[X ? 'scrollLeft' : 'scrollTop'] = along
-      if (across !== undefined) view[X ? 'scrollTop' : 'scrollLeft'] = across
+      if (along !== undefined) view.scrollTop = along
+      if (across !== undefined) view.scrollLeft = across
       known = look()
       if (held !== null) {
         held.along += offset() - was.along
@@ -469,8 +464,8 @@ rocket('tuna-scroller', {
     function clamped() {
       if (hand || byHand()) return
       if (held !== null) {
-        held.along += offset() - (X ? known.left : known.top)
-        held.across += offsetAcross() - (X ? known.top : known.left)
+        held.along += offset() - known.top
+        held.across += offsetAcross() - known.left
       }
       known = look()
     }
@@ -528,7 +523,6 @@ rocket('tuna-scroller', {
     // stylesheet gives to an empty box, never a size of the box text wraps
     // in.
     function reach(extra) {
-      if (X) return
       widest = Math.max(widest, doc().scrollWidth)
       const size = Math.ceil(Math.max(widest, extra ?? view.scrollLeft + view.clientWidth))
       setStyle(content, '--views-floor', size > view.clientWidth ? `${size}px` : null)
@@ -570,14 +564,14 @@ rocket('tuna-scroller', {
       moved = true
       if (hand) {
         rows.fix -= shift
-        setStandIn(s.lead, X, (written.get(s.lead) ?? 0) - shift)
+        setStandIn(s.lead, false, (written.get(s.lead) ?? 0) - shift)
         return
       }
       const from = offset()
       const exact = from + shift
       const whole = Math.max(0, Math.round(exact))
       unpin()
-      if (whole > 0) setStandIn(s.lead, X, (written.get(s.lead) ?? 0) - (exact - whole))
+      if (whole > 0) setStandIn(s.lead, false, (written.get(s.lead) ?? 0) - (exact - whole))
       write(whole, undefined, from)
     }
 
@@ -695,12 +689,12 @@ rocket('tuna-scroller', {
       const line = c.display === 'inline' ? parseFloat(c.lineHeight) : NaN
       const [top, bottom] = line > r.height ? [(r.top + r.bottom - line) / 2, (r.top + r.bottom + line) / 2] : [r.top, r.bottom]
       const [h, v] = [[r.left - o.x, r.right - o.x], [top - o.y, bottom - o.y]]
-      return X ? { along: h, across: v } : { along: v, across: h }
+      return { along: v, across: h }
     }
     function inside() {
       const pad = padding()
       const [h, v] = [[pad.left, view.clientWidth - pad.right], [pad.top, view.clientHeight - pad.bottom]]
-      return X ? { along: h, across: v } : { along: v, across: h }
+      return { along: v, across: h }
     }
 
     // Show what spans A to B across the rows by the least move, and at
@@ -761,7 +755,6 @@ rocket('tuna-scroller', {
         return true
       }
       const { ch, lh } = cell()
-      const [unit, unitAcross] = X ? [ch, lh] : [lh, ch]
       const el = typeof p.to === 'string' ? document.getElementById(p.to) : null
       if (typeof p.to === 'string' && (el === null || !view.contains(el))) return false
       if (Array.isArray(p.to) && box(s, p.to[0]) === null) return false
@@ -771,16 +764,16 @@ rocket('tuna-scroller', {
         const from = [offset(), offsetAcross()]
         const step = p.cells ? (n, size, cell) => n * cell : (by, size, cell) => by * size - Math.sign(by) * (p.off ?? 0) * cell
         const by = p.cells ?? p.by
-        const [along, across] = [step(by[X ? 0 : 1], length(), unit), step(by[X ? 1 : 0], lengthAcross(), unitAcross)]
+        const [along, across] = [step(by[1], length(), lh), step(by[0], lengthAcross(), ch)]
         move(s, along)
         if (across !== 0) write(undefined, offsetAcross() + across)
         const went = [along === 0 ? 0 : round((offset() - from[0]) / along), across === 0 ? 0 : round((offsetAcross() - from[1]) / across)]
-        stepped = X ? went : [went[1], went[0]]
+        stepped = [went[1], went[0]]
       } else if (el !== null) {
         const at = spanOf(el, corner())
         const box = inside()
         const point = p.at === 'end' ? at.along[1] : p.at === 'center' ? (at.along[0] + at.along[1]) / 2 : at.along[0]
-        move(s, point - edge(p.at, p.off, unit, box.along[0], box.along[1]))
+        move(s, point - edge(p.at, p.off, lh, box.along[0], box.along[1]))
         showAcross(at.across, box.across)
       } else if (p.to) {
         // A box millions of pixels from the view is read to the nearest
@@ -788,13 +781,13 @@ rocket('tuna-scroller', {
         // to the edge.
         for (let pass = 0; pass < 2; pass++) {
           const b = box(s, p.to[0])
-          move(s, b.start + p.to[1] * b.size - edge(p.at, p.off, unit, 0, length()))
+          move(s, b.start + p.to[1] * b.size - edge(p.at, p.off, lh, 0, length()))
         }
       } else if (offset() !== 0) {
         write(0)
       }
       if (el === null && !p.by && !p.cells) {
-        const x = Math.round((p.x ?? 0) * unitAcross)
+        const x = Math.round((p.x ?? 0) * ch)
         reach(x + lengthAcross())
         if (offsetAcross() !== x) write(undefined, x)
         for (const [n, i, f] of p.left ?? []) {
@@ -831,7 +824,7 @@ rocket('tuna-scroller', {
         for (const si of [l.lead, l.trail]) {
           if (+si.dataset.tunaCount === 0) continue
           const r = si.getBoundingClientRect()
-          if (l === s ? shows(r, X) : shows(r, false) && shows(r, true)) return false
+          if (l === s ? shows(r, false) : shows(r, false) && shows(r, true)) return false
         }
       }
       return true
@@ -987,7 +980,7 @@ rocket('tuna-scroller', {
       // told as the hand left it: rows may have come in below since.
       const ended = rest ? reached : offset() >= extent() - height - 1
       const bottom = ended ? { i: s.total - 1, f: 1 } : childAt(s, rows, height)
-      const facts = { version, top: [held.top.i, round(held.top.f)], bottom: [bottom.i, round(bottom.f)], x: round(offsetAcross() / (X ? lh : ch)), left }
+      const facts = { version, top: [held.top.i, round(held.top.f)], bottom: [bottom.i, round(bottom.f)], x: round(offsetAcross() / ch), left }
       if (placed !== null) facts.placed = placed
       if (stepped !== null) facts.moved = stepped
       if (sized) facts.cells = cells
