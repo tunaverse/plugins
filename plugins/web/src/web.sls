@@ -682,10 +682,15 @@
                    (begin (admit-input! c (client-next-input c) (fx- (client-next-report c) 1) 0 item) #t)))
       (assertion-violation 'web:post-input! "a closed client" c)))
 
+  ;; A report's handler tells an older report from a newer by its number,
+  ;; so a code page's report carries one too.
   (define (post-code-report! c item)
     (unless (with-lock
               (and (not (client-removed? c))
-                   (begin (admit-report! c (client-next-report c) (fx- (client-next-input c) 1) item) #t)))
+                   (let ([r (client-next-report c)])
+                     (admit-report! c r (fx- (client-next-input c) 1)
+                       (append (remp (lambda (f) (equal? (car f) "r")) item) (list (cons "r" r))))
+                     #t)))
       (assertion-violation 'web:post-report! "a closed client" c)))
 
   ;; While a command waits for its page's answer, the client's later
