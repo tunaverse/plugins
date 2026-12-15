@@ -1248,7 +1248,7 @@
     (append (list-head ds k) new (list-tail ds (fx+ k 1))))
 
   ;; One replacement of the children that changed, so anchors in the
-  ;; others, such as a strip's, stay where they are.
+  ;; others stay where they are.
   (define (set-children! ix node old new)
     (let* ([kids (kids-of ix node)] [n (length old)] [m (length new)]
            [p (let loop ([o old] [d new] [p 0])
@@ -1398,8 +1398,8 @@
                moved)))))
 
   ;; Layout does not know which attribute weighs a child, so the children
-  ;; share the container's numeric place attributes, such as a strip's
-  ;; size, equally. A region holds one part, so only a container of one
+  ;; share the container's numeric place attributes, such as a split's
+  ;; weight, equally. A region holds one part, so only a container of one
   ;; part is spliced into one.
   (define (splice-part! who ix n)
     (let ([g (parent-in ix n)] [ks (kids-of ix n)])
@@ -2015,10 +2015,10 @@
 (define (%positive-count? v) (and (fixnum? v) (fx> v 0)))
 
 (options:define-option min-width 10 %positive-count?
-  "The fewest columns a mouse drag leaves a part along a row, such as a part of a row split or a column of a row strip.")
+  "The fewest columns a mouse drag leaves a part along a row, such as a part of a row split.")
 
 (options:define-option min-height 4 %positive-count?
-  "The fewest lines a mouse drag leaves a part along a column, such as a part of a column split or a column of a column strip.")
+  "The fewest lines a mouse drag leaves a part along a column, such as a part of a column split.")
 
 (define-record-type (drag-change %make-drag-change drag-change?)
   (sealed #t)
@@ -2600,9 +2600,8 @@
       (let* ([doc (buffers:document buffer)]
              [t (and (fx< p (document:length doc)) (document:token doc p))]
              [named (views:posn-node posn)]
-             ;; A strip's placeholder or band stands for its column and is
-             ;; sent as the column's start, whose next token is only the
-             ;; column's first child.
+             ;; An element marked with a part names it by the part's
+             ;; start, whose next token is only the part's first child.
              [part (cond
                      [(document:node? named) named]
                      [(and (document:node? t) (document:atom? t)) t]

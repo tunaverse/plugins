@@ -500,8 +500,8 @@
         (layout:set-part-attribute! (if (> size 0) (%part-beside v new) (layout:view-node new)) 'size (list unit (abs size))))
       (void))))
 
-;; The new view may have gone beside a part around the view, such as a
-;; strip's column, and the size is that part's.
+;; The new view may have gone beside a part around the view, and the
+;; size is that part's.
 (define (%part-beside view new)
   (let* ([doc (buffers:document layout:buffer)]
          [beside (document:enclosing doc (document:node-start (layout:view-node new)))])
