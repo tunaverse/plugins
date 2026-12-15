@@ -11,7 +11,7 @@
 
 ;; The page asks for the rows around what it shows once it is placed, so
 ;; what is measured is read once it has them.
-(define (settled!) (evaluate (format "window.__settled(~a)" (views:id (layout:selected-view)))))
+(define (settled!) (views-test/settled:settle! page (views:id (layout:selected-view))))
 
 (define (direct id) (commit-graph:edge id (commit-graph:edge-kind direct)))
 

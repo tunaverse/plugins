@@ -136,7 +136,7 @@
               (cons "expression"
                 (format (string-append
                           "(() => { const view = document.getElementById('view-~a'); const v = view.getBoundingClientRect();"
-                          " const left = v.left + view.clientLeft, top = v.top + view.clientTop, right = left + view.clientWidth, bottom = top + view.clientHeight;"
+                          " const left = v.left + view.shadowRoot.getElementById('scroller').clientLeft, top = v.top + view.shadowRoot.getElementById('scroller').clientTop, right = left + view.shadowRoot.getElementById('scroller').clientWidth, bottom = top + view.shadowRoot.getElementById('scroller').clientHeight;"
                           " const key = (r) => [Math.round(r.left), Math.round(r.top)].join(',');"
                           " const shown = [];"
                           " for (const line of view.querySelectorAll('.line')) {"

@@ -28,7 +28,7 @@
 (define (view-id) (views:id (proced-test:view)))
 
 (define (header-name part)
-  (car (query (format ".layout-view:has(> #view-~a) > .header-line [data-part=\"~a\"]" (view-id) part))))
+  (car (query (format ".layout-view:has(> #view-~a) > .header-line [data-tuna-at~~=\"part:~a\"]" (view-id) part))))
 
 (test "the column names show over their columns, with Emacs's help text as each name's title"
   (check-equal? "mouse-1, mouse-2: sort by attribute -%CPU (descending)" (attribute (header-name "proced:cpu") "title"))

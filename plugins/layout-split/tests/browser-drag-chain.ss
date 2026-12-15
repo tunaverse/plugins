@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-browser) (cdp page) (design-tokens) (layout) (layout-split) (views) (buffers)
+(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (design-tokens) (layout) (layout-split) (views) (buffers)
         (document) (layout-split-test parts))
 
 (define atom layout-split-test/parts:atom)
@@ -42,6 +42,16 @@
 
 (define (near? a b) (< (abs (- a b)) 1))
 
+;; A cell is as wide as a character of the views' font, which the page
+;; loads once it lays out text in it: read before that, a cell has the
+;; width the fallback font gives it.
+(define (wait-for-fonts)
+  (test-browser:call
+    (lambda ()
+      (cdp-call (page-session page) "Runtime.evaluate"
+        (list (cons "expression" "new Promise((done) => requestAnimationFrame(() => document.fonts.ready.then(() => done(true))))")
+              (cons "awaitPromise" #t))))))
+
 (define (columns-of v) (let ([s (assq 'size (attributes-of v))]) (and s (caddr s))))
 
 (test "a drag past a weighted part's minimum goes on into a part sized in columns, every counted part moves by whole columns, and the edge keeps up with the pointer"
@@ -49,6 +59,7 @@
     (set-parts! (layout-split:container '((direction . row)) (atom a '(size columns 20)) (atom b) (atom c '(size columns 60))))
     (layout:select! a)
     (test-browser:wait-for-applied page)
+    (wait-for-fonts)
     (let* ([one (cell a)] [at (centre (divider-before b))] [b-room (- (length-of b) (* 10 one))])
       (test-browser:press-button! page (divider-before b))
       (test-browser:move-pointer! page (make-point (+ (point-x at) (+ b-room (* 15.3 one))) (point-y at)))
