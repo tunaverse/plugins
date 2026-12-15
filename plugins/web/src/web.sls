@@ -6,7 +6,7 @@
 ;; The server's threads run this code, so none of it may be a top-level
 ;; definition, which can change under a running thread.
 (module %internals
-  (client-record? code-client? connected-clients give-screen! call-page ask-and-wait await-answer refuse-resumed
+  (client-record? code-client? connected-clients give-screen! call-page ask-and-wait await-answers skip-question refuse-resumed
    install-quit-test! late-event-count ignored-answer-count refused-post-count start-server! restart-server!
    stop-server! allow-hosts! refresh-head-files! refresh-upload-handlers! post-start! release-first-screens!
    home-path? action-name? on-main-thread? open-code-client! post-code-input! post-code-report! close-code-client!
@@ -83,12 +83,19 @@
   ;; screen since the wait began, and TIMER ends the wait at its limit.
   ;; FAILURE is the message of a wait that failed, and RAISED? whether
   ;; its command was told.
+  ;; A wait is for the questions numbered from FIRST, one for each place
+  ;; in ANSWERS, which holds for each its answer, #f once its asker ended
+  ;; it, or UNANSWERED; LEFT counts those.
   (define-record-type page-wait
     (sealed #t)
-    (fields q who task resume seconds (mutable drawn?) (mutable timer) (mutable failure) (mutable raised?))
+    (fields first answers (mutable left) who task resume seconds (mutable drawn?) (mutable timer) (mutable failure)
+            (mutable raised?))
     (protocol
       (lambda (new)
-        (lambda (q who task resume seconds) (new q who task resume seconds #f #f #f #f)))))
+        (lambda (first count who task resume seconds)
+          (new first (make-vector count unanswered) count who task resume seconds #f #f #f #f)))))
+
+  (define unanswered (string->uninterned-symbol "unanswered"))
 
   (define-record-type code-page
     (sealed #t)
@@ -369,6 +376,7 @@
          #f]
         [(fx< r (client-next-report c))
          (set! late-events (fx+ late-events 1))
+         (when q (post-unclaimed! c item))
          (ignore!)]
         [else
          (hashtable-set! (client-reports c) r (make-parked item after #f))
@@ -443,9 +451,11 @@
       [(equal? (field item "type") "ran") (take-ran! c item)]
       [(field item "q")
        => (lambda (q)
-            (if (answers? c q)
-                (take-wait! c item)
-                (set! ignored-answers (fx+ ignored-answers 1))))]
+            (cond
+              [(answers? c q) (take-wait! c item)]
+              [else
+               (set! ignored-answers (fx+ ignored-answers 1))
+               (post-unclaimed! c item)]))]
       [else
        (set! queued (fx+ queued 1))
        (post-item c
@@ -572,16 +582,45 @@
   ;; Caller holds the lock.
   (define (answers? c q)
     (let ([w (client-wait c)])
-      (and w (eqv? q (page-wait-q w)))))
+      (and w (fixnum? q)
+           (let ([i (fx- q (page-wait-first w))])
+             (and (fx<= 0 i (fx- (vector-length (page-wait-answers w)) 1))
+                  (eq? (vector-ref (page-wait-answers w) i) unanswered))))))
 
   ;; Caller holds the lock.
   (define (take-wait! c item)
+    (assert (answers? c (field item "q")))
+    (close-question! c (field item "q") item))
+
+  ;; Caller holds the lock. The command resumes once every question of
+  ;; its wait has its answer.
+  (define (close-question! c q answer)
     (let ([w (client-wait c)])
-      (assert (and w (eqv? (field item "q") (page-wait-q w))))
-      (client-wait-set! c #f)
-      (cancel-limit! w)
-      (client-resumed-set! c (page-wait-task w))
-      ((page-wait-resume w) (lambda () item))))
+      (vector-set! (page-wait-answers w) (fx- q (page-wait-first w)) answer)
+      (page-wait-left-set! w (fx- (page-wait-left w) 1))
+      (when (fx= (page-wait-left w) 0)
+        (client-wait-set! c #f)
+        (cancel-limit! w)
+        (client-resumed-set! c (page-wait-task w))
+        (let ([answers (vector->list (page-wait-answers w))])
+          ((page-wait-resume w) (lambda () answers))))))
+
+  ;; Caller holds the lock. An answer may tell more than what was asked,
+  ;; and its page takes all of it for told, so one that no command is
+  ;; given goes to its type's entry for such answers.
+  (define (post-unclaimed! c item)
+    (set! queued (fx+ queued 1))
+    (post-item c
+      (lambda (restore)
+        (with-lock (set! queued (fx- queued 1)))
+        (run-handler c #f restore (lambda () (handle-unclaimed c item))))))
+
+  ;; Caller holds the lock.
+  (define (leave-answers! c w)
+    (vector-for-each
+      (lambda (a) (when (and a (not (eq? a unanswered))) (post-unclaimed! c a)))
+      (page-wait-answers w))
+    (vector-fill! (page-wait-answers w) #f))
 
   ;; Caller holds the lock. The command gets no answer, so what was typed
   ;; after it, for the place its answer would have made, is not run.
@@ -590,6 +629,7 @@
       (when w
         (client-wait-set! c #f)
         (cancel-limit! w)
+        (leave-answers! c w)
         (let ([count (discard-unrun! c)])
           (page-wait-failure-set! w (failure-text why count))
           (advance! c)
@@ -667,17 +707,17 @@
   ;; A command's later inputs wait as they do behind a question. A page
   ;; whose stream is closed may open it again and answer, so it is waited
   ;; for as long as any other.
-  (define (await-answer c who ask)
-    (let ([q (with-lock
-               (and (not (client-wait c))
-                    (let ([q (fx+ (client-question c) 1)])
-                      (client-question-set! c q)
-                      q)))]
+  (define (await-answers c who count ask)
+    (let ([first (with-lock
+                   (and (not (client-wait c))
+                        (let ([first (fx+ (client-question c) 1)])
+                          (client-question-set! c (fx+ (client-question c) count))
+                          first)))]
           [seconds (answer-seconds)]
           [w #f])
-      (unless q
+      (unless first
         (assertion-violation 'web:await "the client already awaits an answer" c))
-      (ask q)
+      (ask (iota-from first count))
       (holding c
         (lambda (hold!)
           (suspend
@@ -690,7 +730,7 @@
                           (lambda () (assertion-violation 'web:await "the client already awaits an answer" c))]
                          [(client-removed? c) (lambda () (error who "its page has gone"))]
                          [else
-                          (set! w (make-page-wait q who (current-task) resume seconds))
+                          (set! w (make-page-wait first count who (current-task) resume seconds))
                           (client-wait-set! c w)
                           (client-resumed-set! c #f)
                           (unless (or (client-code c) (client-stream c))
@@ -701,8 +741,19 @@
           (when w
             (when (eq? (client-wait c) w)
               (client-wait-set! c #f)
-              (cancel-limit! w))
+              (cancel-limit! w)
+              (leave-answers! c w))
             (report-unraised! c w))))))
+
+  (define (iota-from first count)
+    (let loop ([i (fx- count 1)] [acc '()])
+      (if (fx< i 0) acc (loop (fx- i 1) (cons (fx+ first i) acc)))))
+
+  ;; The value is whether the question was still to be answered.
+  (define (skip-question c q)
+    (with-lock
+      (and (answers? c q)
+           (begin (close-question! c q #f) #t))))
 
   (define (late-event-count) (with-lock late-events))
 
@@ -752,6 +803,9 @@
   ;; a quit would wait for the command it is meant to stop. SEQ is an
   ;; input's number, and #f for a report.
   (define (handle c seq item restore)
+    (run-handler c seq restore (lambda () (handle-item c item))))
+
+  (define (run-handler c seq restore run)
     (dynamic-wind
       (lambda () (timers:set-idle! #f))
       (lambda ()
@@ -762,7 +816,7 @@
               (client-resumed-set! c #f))
             (client-through-set! c seq))
           (parameterize ([current-client c])
-            (restore (lambda () (handle-item c item))))))
+            (restore run))))
       (lambda ()
         (when (with-lock (fx= queued 0))
           (timers:set-idle! #t)))))
@@ -846,6 +900,12 @@
         [else
          (set! reported-types (cons type reported-types))
          (report-warning 'web:input-handlers "no handler for items of type ~s" type)])))
+
+  (define (handle-unclaimed c item)
+    (let* ([type (field item "type")]
+           [handler (and (string? type) (tables:ref unclaimed-answers type #f))])
+      (when handler
+        (call-as-owner (tables:owner unclaimed-answers type) (lambda () (handler c item))))))
 
   (define no-content (response 204 '() ""))
 
@@ -1934,6 +1994,9 @@
 (tables:define-table input-handlers
   "Maps the type of an input or a report to a procedure of the client and the item; web takes the type \"ran\" for itself, and a report that answers a question goes to the command that asked, so neither calls a handler.")
 
+(tables:define-table unclaimed-answers
+  "Maps a report's type to a procedure of the client and each answer of that type that no command was given: one that came late or a second time, or that a wait held when it failed or was stopped.")
+
 (tables:define-table upload-handlers
   "Maps a name to a procedure of a client and a bytevector, called on a server thread with the body of each upload to /upload/NAME.")
 
@@ -2004,7 +2067,27 @@
     (assertion-violation 'web:await "not a procedure" ask))
   (unless (current-task)
     (assertion-violation 'web:await "not in a task"))
-  (await-answer client who ask))
+  (car (await-answers client who 1 (lambda (questions) (ask (car questions))))))
+
+(define (await-all client who count ask)
+  (unless (client-record? client)
+    (assertion-violation 'web:await-all "not a client" client))
+  (unless (symbol? who)
+    (assertion-violation 'web:await-all "not a name" who))
+  (unless (and (fixnum? count) (fx<= 1 count 1024))
+    (assertion-violation 'web:await-all "not a count from 1 to 1024" count))
+  (unless (procedure? ask)
+    (assertion-violation 'web:await-all "not a procedure" ask))
+  (unless (current-task)
+    (assertion-violation 'web:await-all "not in a task"))
+  (await-answers client who count ask))
+
+(define (skip-question! client question)
+  (unless (client-record? client)
+    (assertion-violation 'web:skip-question! "not a client" client))
+  (unless (and (fixnum? question) (fx> question 0))
+    (assertion-violation 'web:skip-question! "not a question's number" question))
+  (skip-question client question))
 
 (define (refuse-answer client who why)
   (unless (client-record? client)
