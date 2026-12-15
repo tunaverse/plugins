@@ -4771,7 +4771,7 @@
   (define (start-run! c press key way)
     (let ([running (mouse-press-run press)])
       (cond
-        [(and running (fx= (edge-run-way running) way)) (void)]
+        [(and running (fx= (edge-run-way running) way)) (edge-run-left-set! running edge-tick-limit)]
         [else
          (stop-run! press)
          (letrec ([run (make-edge-run key way
