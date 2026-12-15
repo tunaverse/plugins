@@ -144,6 +144,25 @@
     (check-equal? '(0 1) (pieces)))
   (views:set-buffer! v b))
 
+(test "a cursor in text of a line cut across that the page is drawn no piece of is named to the page by no caret: inside what is left out, at the line's start where its first pieces are left out, and at its end where its last are"
+  (views:set-buffer! v wide)
+  (report! desktop v 1 0 #t)
+  (let ([carets (lambda (position pieces)
+                  (go-to! desktop position)
+                  (report! desktop v 1 0 #f (cons "ask" `(("rows" . #(0 3)) ("pieces" . ,(vector pieces)))))
+                  (prop desktop "carets"))]
+        [start (line-start v 2)] [end (- (line-start v 3) 1)])
+    (check-equal? #f (carets (+ start 5000) '#(1 0 2)))
+    (check-equal? (vector (vector (+ start 700) 1 #t)) (carets (+ start 700) '#(1 0 2)))
+    (check-equal? (vector (vector (+ start 1024) 1 #t)) (carets (+ start 1024) '#(1 0 2)))
+    (check-equal? #f (carets (+ start 1025) '#(1 0 2)))
+    (check-equal? #f (carets start '#(1 3 5)))
+    (check-equal? (vector (vector (+ start 1536) 1 #t)) (carets (+ start 1536) '#(1 3 5)))
+    (check-equal? (vector (vector start 1 #t)) (carets start '#(1 0 2)))
+    (check-equal? #f (carets end '#(1 0 2)))
+    (check-equal? (vector (vector end 1 #t)) (carets end '#(1 9 12))))
+  (views:set-buffer! v b))
+
 (test "a place at the cursor stays on the cursor's element through a wrap switch, and a place at the end edge lays its row inside the view"
   (go-to! desktop (line-start v 80))
   (test-user:press! (client desktop) "C-l")

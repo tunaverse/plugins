@@ -233,7 +233,7 @@
 (buffers:define-kind motion-block)
 (buffers:define-kind motion-word (inline))
 
-(test "a landing off a stop is taken at the stop of its place where the page names that stop as laid at the same point; one that names no other position, another's, none or more than three is refused, as is the end of a block whose stop is the next block's start"
+(test "a landing off a stop is taken at the stop of its place where that stop lies among the positions the page names as laid at the same point; one that names no other position, positions short of the stop, none or more than three is refused, as is the end of a block whose stop is the next block's start"
   (let ([nodes (buffers:make (buffers:free-name "nodes")
                  (motion-page '()
                    (motion-block '() "ab" (motion-word '() "cd") (motion-word '() "ef") " gh\n")
@@ -256,11 +256,12 @@
                                    (lambda () (parameterize ([top 1]) (answer! (with-facts "ok" '() result)))))])
                      (list (map condition-message failed) (views:point v) (views:cursor-side (cursor)) (question))))]
            [unread (list (list "its page's answer is not one its question allows") from 1 #f)])
-      (check (memv stop (list met (+ met 1) (+ met 2))))
+      (check-equal? (list (+ met 2) met) (list stop off))
       (check-equal? (list '() stop 1 #f) (move (landed (vector off -1 7 (vector stop)))))
       (check-equal? (list '() stop -1 #f) (move (landed (vector stop -1 7 (vector off)))))
       (check-equal? unread (move (landed (vector off 1 7))))
       (check-equal? unread (move (landed (vector off 1 7 (vector from)))))
+      (check-equal? unread (move (landed (vector off 1 7 (vector (+ off 1))))))
       (check-equal? unread (move (landed (vector off 1 7 (vector)))))
       (check-equal? unread (move (landed (vector off 1 7 (vector stop stop stop stop)))))
       (check-equal? unread (move (landed (vector off 1 7 (vector stop "x")))))
