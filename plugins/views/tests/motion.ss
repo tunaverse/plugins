@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (views) (buffers) (document) (options) (layout) (editing) (web) (timers)
+(import (tuna) (test) (test-runner) (views) (buffers) (document) (options) (layout) (editing) (web) (timers) (keys) (commands)
         (test-user) (views-test page) (views-test text))
 
 (options:set! views:scroll-margin 0)
@@ -24,8 +24,8 @@
   (filter (lambda (e) (equal? "measure" (test-user:element-attribute e "slot"))) (test-user:elements-with (element) "slot")))
 
 (define (segment-rows)
-  (map (lambda (e) (list (string->number (test-user:element-attribute e "data-tuna-from"))
-                         (string->number (test-user:element-attribute e "data-tuna-to"))))
+  (map (lambda (e)
+         (map (lambda (name) (let ([n (test-user:element-attribute e name)]) (and n (string->number n)))) '("data-tuna-from" "data-tuna-to")))
        (segments)))
 
 (define (mark) (views:view-mark v))
@@ -242,9 +242,39 @@
     (failure (lambda () (press! "C-u 5 0 0 0 C-n"))))
   (check-equal? (list (list (line-start 12)) #f) (list (points) (question))))
 
-(test "a count that is no fixnum other than 0, a name that is no symbol and a value that is no view are refused"
-  (check-raises (test-runner:raised-with 'views:row-motion "not a count of rows, a fixnum other than 0") (views:row-motion 'move v 0 #f))
-  (check-raises (test-runner:raised-with 'views:row-motion "not a count of rows, a fixnum other than 0") (views:row-motion 'move v 1.5 #f))
-  (check-raises (test-runner:raised-with 'views:row-motion "not a name") (views:row-motion "move" v 1 #f))
-  (check-raises (test-runner:raised-with 'views:row-motion "not a view") (views:row-motion 'move 'v 1 #f))
-  (check-equal? #f (views:row-motion 'move v 1 #f)))
+;; A view the page's screen does not hold: no layout shows it.
+(define apart (views:make (buffers:make (buffers:free-name "apart") (views-test/text:lines 30))))
+
+(commands:define-command (down-apart) "Moves the cursor of a view no page shows a line down."
+  (views:with-view apart (editing:next-line 1)))
+
+(keys:bind! keys:global "C-c d" down-apart)
+
+(test "a move in a view the page's screen leaves out asks nothing the page could answer and goes by the buffer's lines"
+  (start! 12)
+  (views:set-point! apart (+ (views-test/text:line-start apart 3) 2))
+  (press! "C-c d")
+  (check-equal? (list #f (+ (views-test/text:line-start apart 4) 2)) (list (question) (views:point apart))))
+
+(test "a way through a row that holds a view cannot be drawn a second time: it is drawn as nothing, with no rows named, and the page's answer that it cannot tell fails the move"
+  (let ([inner (views:make (buffers:make (buffers:free-name "inner") (views-test/text:lines 5)))] [at (line-start 252)])
+    (buffers:insert! b at (views:view (list (cons 'view (views:id inner)) (cons 'buffer (buffers:name (views:buffer inner))))))
+    (start! 12 250)
+    (press! "C-u 4 C-n")
+    (check-equal? '((#f #f)) (segment-rows))
+    (check-equal? '("") (map test-user:element-text (segments)))
+    (check-equal? '((editing:next-line "its page cannot tell this view's layout"))
+      (failure (lambda () (answer! (with-facts "unsupported" '())))))
+    (check-equal? (list (line-start 12) (line-start 250)) (points))
+    (buffers:replace! b at (+ at 1) "")))
+
+(test "a count that is no fixnum other than 0, goals that are neither kept nor fresh, a name that is no symbol and a value that is no view or landing are refused"
+  (check-raises (test-runner:raised-with 'views:row-motion "not a count of rows, a fixnum other than 0") (views:row-motion 'move v 0 'fresh-goals))
+  (check-raises (test-runner:raised-with 'views:row-motion "not a count of rows, a fixnum other than 0") (views:row-motion 'move v 1.5 'fresh-goals))
+  (check-raises (test-runner:raised-with 'views:row-motion "not kept-goals or fresh-goals") (views:row-motion 'move v 1 #t))
+  (check-raises (test-runner:raised-with 'views:row-motion "not a name") (views:row-motion "move" v 1 'fresh-goals))
+  (check-raises (test-runner:raised-with 'views:row-motion "not a view") (views:row-motion 'move 'v 1 'fresh-goals))
+  (check-raises (test-runner:raised-with 'views:landing-position "not a landing") (views:landing-position '#(1 1 0.0)))
+  (check-raises (test-runner:raised-with 'views:landing-side "not a landing") (views:landing-side 1))
+  (check-raises (test-runner:raised-with 'views:landing-goal-x "not a landing") (views:landing-goal-x #f))
+  (check-equal? #f (views:row-motion 'move v 1 'fresh-goals)))

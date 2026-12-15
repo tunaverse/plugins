@@ -95,6 +95,14 @@
 (define (measured)
   (view-js "[...view.children].filter((el) => el.slot === 'measure').map((el) => [el.getAttribute('data-tuna-from'), el.getAttribute('data-tuna-to'), el.querySelectorAll('[id]').length])"))
 
+;; How far the box of each run of rows drawn to be read is from the box
+;; of the view's own rows, at its left edge and in its width: text wraps
+;; at the same places only in a box as wide.
+(define (measured-apart)
+  (view-js (string-append "(() => { const own = view.children[1].getBoundingClientRect();"
+                          " return [...view.children].filter((el) => el.slot === 'measure').map((el) => { const r = el.getBoundingClientRect();"
+                          "   return Math.max(Math.abs(r.left - own.left), Math.abs(r.width - own.width)); }); })()")))
+
 (define (extents)
   (view-js (string-append "(() => { const s = scrollBox(view); const r = view.getBoundingClientRect();"
                           " const under = view.getRootNode().elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);"
@@ -107,7 +115,7 @@
     (relay "hold('\"q\":')")
     (test-browser:press! page key)
     (wait-held 1)
-    (let ([drawn (measured)] [while (extents)] [unmoved (points)])
+    (let ([drawn (measured)] [while (extents)] [unmoved (points)] [apart (measured-apart)])
       (relay "hold(null)")
       (relay "send(0)")
       (test-runner:wait-until (lambda () (not (equal? unmoved (points)))))
@@ -116,7 +124,8 @@
              [first (begin (show! near) (read-move near 1 #f rows))]
              [second (begin (show! far) (read-move far 1 #f rows))])
         (list drawn (equal? before while) unmoved (measured) landed (list first second)
-              (map (lambda (a) (field a "state")) (answers-since from)))))))
+              (map (lambda (a) (field a "state")) (answers-since from))
+              (and (fx> (vector-length apart) 0) (for-all (lambda (d) (< d 1/64)) (vector->list apart))))))))
 
 (test "a cursor far from what the page shows is read in rows drawn beside the view's own, which change no extent, offset or hit, carry no id and go once the move has landed; it lands where the reader lands it once the view shows those rows"
   (let ([r (far-moves! "<down>" 1)])
@@ -127,6 +136,7 @@
     (check-equal? '#() (list-ref r 3))
     (check-equal? (list-ref r 5) (list-ref r 4))
     (check-equal? '("ok") (list-ref r 6))
+    (check (list-ref r 7))
     (check (not (= (car (cadr (list-ref r 4))) (+ (line-start 301) 30))))))
 
 (test "a far cursor moved several rows up lands with the near one, each where the reader lands it"
@@ -148,7 +158,8 @@
   (settle!)
   (check (not (integer? (view-js "scrollBox(view).getBoundingClientRect().width"))))
   (let ([r (far-moves! "C-u 2 C-n" 2)])
-    (check-equal? (list-ref r 5) (list-ref r 4)))
+    (check-equal? (list-ref r 5) (list-ref r 4))
+    (check (list-ref r 7)))
   (evaluate "document.getElementById('narrowed').remove() || true")
   (views:set-text-scale! b 0)
   (test-browser:wait-for-applied page)
@@ -203,6 +214,17 @@
       (failure (lambda () (test-browser:press! page "<down>") (settle!))))
     (check-equal? last (car (points)))
     (check (not (= far (cadr (points)))))))
+
+(test "a way through a row that holds a view cannot be read beside the view's own rows: the move fails by saying so and no cursor moves"
+  (let ([inner (views:make (buffers:make (buffers:free-name "inner") (views-test/prose:text 5)))] [at (line-start 303)])
+    (buffers:insert! b at (views:view (list (cons 'view (views:id inner)) (cons 'buffer (buffers:name (views:buffer inner))))))
+    (cursors! near (line-start 302))
+    (check-equal? '((editing:next-line "its page cannot tell this view's layout"))
+      (failure (lambda () (test-browser:press! page "C-u 3 C-n"))))
+    (check-equal? (list near (line-start 302)) (points))
+    (buffers:replace! b at (+ at 1) "")
+    (test-browser:wait-for-applied page)
+    (settle!)))
 
 (test "the page reported no error"
   (check-equal? '#() (evaluate "window.__errors")))
