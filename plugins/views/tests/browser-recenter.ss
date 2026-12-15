@@ -1,5 +1,5 @@
-(import (tuna) (test) (test-browser) (cdp page) (views) (layout) (buffers) (document) (options) (tables) (editing) (echo-area)
-        (status-line) (minibuffer))
+(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (document) (options) (tables) (editing) (echo-area)
+        (status-line) (minibuffer) (web))
 
 (define page (test-browser:open (page-options [width 1200] [height 900] [color-scheme (color-scheme light)])))
 
@@ -63,3 +63,55 @@
       (test-browser:press! page "C-u - 4 C-l")
       (test-browser:press! page "C-u - 4 M-r")
       (check-equal? p (views:point v)))))
+
+(define (evaluate js)
+  (let ([answer (test-browser:call
+                  (lambda ()
+                    (cdp-call (page-session page) "Runtime.evaluate"
+                      (list (cons "expression" js) (cons "awaitPromise" #t) (cons "returnByValue" #t)))))])
+    (cdr (assoc "value" (cdr (assoc "result" answer))))))
+
+;; The view's own style is the page's to write, so a length set there
+;; stays through the screens that follow.
+(define (set-line-length! value)
+  (evaluate (format "(() => { const s = document.getElementById('view-~a').style; ~a; return true })()" (views:id v)
+                    (if value (format "s.setProperty('--views-line-height', '~a')" value) "s.removeProperty('--views-line-height')"))))
+
+(define (line-length)
+  (evaluate (format "getComputedStyle(document.getElementById('view-~a')).getPropertyValue('--views-line-height')" (views:id v))))
+
+(define probed '())
+
+;; A key's screen can be applied before the page's answer has moved
+;; point, so point is read only once the answer has come.
+(define (note-probe next client type field value)
+  (let ([answer (next client type field value)])
+    (when (equal? type "probe") (set! probed (cons (and answer (assoc "at" answer) #t) probed)))
+    answer))
+
+(define (move-to-row! row)
+  (let ([before (length probed)])
+    (test-browser:press! page (format "C-u ~a M-r" row))
+    (test-runner:wait-until (lambda () (> (length probed) before)))
+    (test-browser:wait-for-applied page)
+    (list (views:point v) (car probed))))
+
+(test "M-r counts in the length of the view's lines, and where the view gives none the page answers with no place and point stays"
+  (advice-add! web:await note-probe)
+  (let* ([fourth (move-to-row! 4)] [ninth (move-to-row! 9)])
+    (check (and (cadr fourth) (cadr ninth) (not (= (car fourth) (car ninth)))))
+    (set-line-length! "0px")
+    (check-equal? (list (list (car ninth) #f) "0px") (list (move-to-row! 4) (line-length)))
+    (set-line-length! #f)
+    (check-equal? fourth (move-to-row! 4)))
+  (advice-remove! web:await note-probe))
+
+(define (probe-answer unit call)
+  (let ([id (format "view-~a" (views:id v))] [c (test-browser:client page)])
+    (web:call-page! c "tunaProbe" `(("call" . ,call) ("from" . ,id) ("in" . ,id) ("at" . "start") ("off" . 4) ("unit" . ,unit)))
+    (let ([answer (web:await c "probe" "call" call)])
+      (and answer (if (assoc "at" answer) 'place 'none)))))
+
+(test "a probe told a length that is not a number of pixels names no place"
+  (evaluate (format "(() => { document.getElementById('view-~a').style.setProperty('--recenter-test-line', '1lh'); return true })()" (views:id v)))
+  (check-equal? '(place none) (map probe-answer '("--views-line-height" "--recenter-test-line") '(900001 900002))))
