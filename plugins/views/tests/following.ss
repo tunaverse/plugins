@@ -73,11 +73,18 @@
   (check-equal? 220 (line-of v (views:edges-start (views:edges v #f))))
   (views-test/page:set-answer! desktop (lambda (name value) 'null)))
 
-(test "a step whose answer never comes gives that page's next place a number of its own"
+(test "a step whose answer never comes fails its command at the limit and gives that page's next place a number of its own"
   (let ([before (field (prop desktop "place") "n")])
+    (timers:hold-clock!)
     (test-user:press! (client desktop) "C-v")
-    (test-runner:wait-until (lambda () (not (field (prop desktop "place") "by"))))
+    (check (field (prop desktop "place") "by"))
+    (check-equal? (list (list 'views:scroll-up (format "its page did not answer in ~a s" (web:answer-seconds))))
+      (map (lambda (r) (list (condition-who r) (condition-message r)))
+           (test-runner:reports-during (lambda () (timers:advance! (+ (web:answer-seconds) 0.1))) 1)))
+    (timers:release-clock!)
+    (test-user:settle)
     (let ([place (prop desktop "place")])
+      (check-equal? #f (field place "by"))
       (check (not (eqv? before (field place "n"))))
       (check-equal? #t (field place "mine")))))
 

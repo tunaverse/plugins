@@ -157,6 +157,20 @@
     (web:close-client! other)
     (check-raises (raised-by 'test-user:open-client) (test-user:open-client 'answer))))
 
+(test "what a client does with each screen it is given can be set after it is opened, for the first client too, and takes a procedure"
+  (let ([seen 0])
+    (test-user:set-screened! (test-user:client) (lambda (client) (set! seen (+ seen 1)) #f))
+    (test-user:show! "set|")
+    (test-user:settle)
+    (check (> seen 0))
+    (test-user:set-screened! (test-user:client) (lambda (client) #f))
+    (let ([before seen])
+      (test-user:show! "again|")
+      (test-user:settle)
+      (check-equal? before seen))
+    (check-raises (raised-by 'test-user:set-screened!) (test-user:set-screened! (test-user:client) 'screened))
+    (check-raises (raised-by 'test-user:set-screened!) (test-user:set-screened! 'nobody (lambda (client) #f)))))
+
 (test "test-user:title is the title of the client's last screen, a new title alone included"
   (test-user:show! "|")
   (test-user:settle)

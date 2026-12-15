@@ -3,7 +3,7 @@
 
 (define-record-type %page
   (sealed #t)
-  (fields (mutable screen) (mutable sxml) (mutable title) (mutable calls) answer (mutable held)))
+  (fields (mutable screen) (mutable sxml) (mutable title) (mutable calls) answer (mutable screened) (mutable held)))
 
 (define %pages (make-weak-eq-hashtable))
 
@@ -18,7 +18,7 @@
        (assertion-violation 'test-user:open-client "not a procedure" answer))
      (unless (procedure? screened)
        (assertion-violation 'test-user:open-client "not a procedure" screened))
-     (let* ([page (make-%page #f #f #f '() answer #f)]
+     (let* ([page (make-%page #f #f #f '() answer screened #f)]
             [client (web:open-client
                       (lambda (client screen title)
                         (%page-screen-set! page screen)
@@ -26,7 +26,7 @@
                         (%page-title-set! page title)
                         ;; What the page posts in answer resumes a command,
                         ;; which continues in a later batch.
-                        (when (screened client) (set! %answered? #t)))
+                        (when ((%page-screened page) client) (set! %answered? #t)))
                       ;; A call is something the page was given, as a
                       ;; screen is, and may want an answer; a page answers
                       ;; after the command that made the call has gone on
@@ -35,12 +35,19 @@
                         (%page-calls-set! page (cons (cons name value) (%page-calls page)))
                         (spawn-task
                           (lambda (restore)
-                            (when (and (%page-screen page) (screened client)) (set! %answered? #t)))))
+                            (when (and (%page-screen page) ((%page-screened page) client)) (set! %answered? #t)))))
                       (lambda (client name value)
                         (set! %answered? #t)
                         ((%page-answer page) name value)))])
        (hashtable-set! %pages client page)
        client)]))
+
+;; What a client does with each screen it is given is its test's to say,
+;; also for a client another aid opened, such as the first.
+(define (set-screened! client screened)
+  (unless (procedure? screened)
+    (assertion-violation 'test-user:set-screened! "not a procedure" screened))
+  (%page-screened-set! (%page-of 'test-user:set-screened! client) screened))
 
 (define %first (open-client))
 

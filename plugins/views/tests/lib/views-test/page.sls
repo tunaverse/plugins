@@ -69,6 +69,26 @@
 (define (of client height)
   (make-%page client height (lambda (name value) 'null) (make-eqv-hashtable) (make-eqv-hashtable) #f))
 
+;; A page for a client another aid opened that carries out every step
+;; its screens bring, as a browser's page does, each to its whole length
+;; with the view's first line at the top: for a test whose keys scroll
+;; but which does not ask where to.
+(define (stepping client height)
+  (let ([page (of client height)])
+    (%page-answer-set! page
+      (lambda (name value)
+        (if (equal? name "step")
+            ((report-answer page (step-view page (field value "n")) 1) name value)
+            'null)))
+    (test-user:set-screened! client (lambda (client) (answer-steps! page)))
+    page))
+
+(define (step-view page n)
+  (let* ([scroller (find (lambda (s) (eqv? n (field (read-json (test-user:element-attribute s "place")) "n")))
+                         (test-user:elements-with (test-user:screen (%page-client page)) "place"))]
+         [id (test-user:element-attribute scroller "id")])
+    (views:find (string->number (substring id 5 (- (string-length id) 9))))))
+
 (define (set-answer! page answer) (%page-answer-set! page answer))
 
 (define (number element name)
