@@ -101,10 +101,12 @@ function mods(e) {
 // A press past the padding box of a target that scrolls is on the
 // target's own scroll bar, which is the browser's. Past the padding box
 // of any other target it is on the target's border, and an element laid
-// out in a line has no such box.
+// out in a line has no such box. A listener on the window is told the
+// host of a box that scrolls inside a shadow root, so the box is the
+// first of the event's path.
 function onBar(e) {
-  const t = e.target
-  if (t.clientWidth === 0 && t.clientHeight === 0) return false
+  const t = e.composedPath()[0]
+  if (!(t instanceof Element) || (t.clientWidth === 0 && t.clientHeight === 0)) return false
   if (t.scrollWidth <= t.clientWidth && t.scrollHeight <= t.clientHeight) return false
   const r = t.getBoundingClientRect()
   return e.clientX >= r.left + t.clientLeft + t.clientWidth || e.clientY >= r.top + t.clientTop + t.clientHeight
@@ -357,19 +359,22 @@ function pixels(text) {
 // AT the element is a box and the spot is on the line at its start,
 // centre or end, inside its scroll padding, OFF lines inward, each as
 // long as the box's property UNIT says: a box whose line height is
-// "normal" has no length to read there.
+// "normal" has no length to read there. The box's marks are its own;
+// its edges and scroll padding are those of the element that scrolls
+// in its shadow root, and a box with none has no spot to name.
 function probe({ from, line, x, at, off, unit, in: within }) {
   const ref = document.getElementById(from)
   const box = line === undefined ? ref : document.getElementById(within)
-  if (ref === null || box === null) return {}
-  const b = clientBox(box)
+  const scroller = box?.shadowRoot?.getElementById('scroller') ?? null
+  if (ref === null || scroller === null) return {}
+  const b = clientBox(scroller)
   // A line's start and end are its own, wherever the box is scrolled to.
   const px = x === 'start' ? -Infinity : x === 'end' ? Infinity : x === undefined ? undefined : b.left + x * b.width
   let found
   if (line !== undefined) {
     found = lineFrom(box, ref, line, px)
   } else {
-    const style = getComputedStyle(box)
+    const style = getComputedStyle(scroller)
     const length = pixels(style.getPropertyValue(unit))
     if (length === null) return {}
     const top = b.top + (parseFloat(style.scrollPaddingTop) || 0)

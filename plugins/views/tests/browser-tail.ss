@@ -27,7 +27,7 @@
 (define (view-js expression)
   (evaluate (format "(() => { const view = document.getElementById('view-~a'); return ~a; })()" (views:id v) expression)))
 
-(define (at-end?) (view-js "view.scrollTop >= view.scrollHeight - view.clientHeight - 1"))
+(define (at-end?) (view-js "view.shadowRoot.getElementById('scroller').scrollTop >= view.shadowRoot.getElementById('scroller').scrollHeight - view.shadowRoot.getElementById('scroller').clientHeight - 1"))
 
 ;; The line at the top edge and how far its top lies above the edge.
 (define (top-line)

@@ -45,7 +45,7 @@
   (settle-all!)
   (settles))
 
-(define (scroller-js) (format "document.getElementById('view-~a-scroller')" (views:id (layout:selected-view))))
+(define (scroller-js) (format "document.getElementById('view-~a')" (views:id (layout:selected-view))))
 
 (define colour "red")
 (define coloured (lines "coloured"))
@@ -56,7 +56,7 @@
   1000)
 
 (define (drawn-colour)
-  (evaluate (format "~a.parentElement.querySelector('[style^=\"color\"]').style.color" (scroller-js))))
+  (evaluate (format "~a.querySelector('[style^=\"color\"]').style.color" (scroller-js))))
 
 (test "a screen that changes only a style drawn in a row settles that view's scroller once"
   (only-view! coloured)
@@ -74,7 +74,7 @@
   1000)
 
 (define (drawn-face)
-  (evaluate (format "~a.parentElement.querySelector('[data-face]').getAttribute('data-face')" (scroller-js))))
+  (evaluate (format "~a.querySelector('[data-face]').getAttribute('data-face')" (scroller-js))))
 
 (test "a screen that changes only a view's content settles that view's scroller once"
   (only-view! faced)
@@ -89,10 +89,10 @@
 (define (cursor-room)
   (let ([room (evaluate
                 (format (string-append
-                          "(() => { const h = ~a; const v = h.parentElement; const c = document.getElementById(v.id + '-point');"
-                          " const s = getComputedStyle(h); const a = v.getBoundingClientRect(); const r = c.getBoundingClientRect();"
-                          " return [Math.round((a.top + v.clientTop + v.clientHeight - r.bottom) / parseFloat(s.blockSize)),"
-                          "         Math.round((a.left + v.clientLeft + v.clientWidth - r.right) / parseFloat(s.inlineSize))]; })()")
+                          "(() => { const v = ~a; const c = document.getElementById(v.id + '-point');"
+                          " const s = getComputedStyle(v.shadowRoot.getElementById('cell')); const a = v.getBoundingClientRect(); const r = c.getBoundingClientRect();"
+                          " return [Math.round((a.top + v.shadowRoot.getElementById('scroller').clientTop + v.shadowRoot.getElementById('scroller').clientHeight - r.bottom) / parseFloat(s.blockSize)),"
+                          "         Math.round((a.left + v.shadowRoot.getElementById('scroller').clientLeft + v.shadowRoot.getElementById('scroller').clientWidth - r.right) / parseFloat(s.inlineSize))]; })()")
                         (scroller-js)))])
     (cons (vector-ref room 0) (vector-ref room 1))))
 

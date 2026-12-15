@@ -61,7 +61,7 @@
 
 (define (lines-of e) (filter (lambda (l) (test-user:element-attribute l "data-tuna-at")) (test-user:elements e "line")))
 
-(define (gutter-size page view) (views-test/page:frame-property (views-test/page:shown-frame page view) "--views-gutter-size"))
+(define (gutter-size page view) (views-test/page:style-property (views-test/page:shown-element page view) "--views-gutter-size"))
 
 (test "each line starting in the drawn run holds one cell per drawn column, in column order, empty where its source has no entry"
   (tables:set! views:gutter-sources authors (views:gutter-column 20 "authors" 4))

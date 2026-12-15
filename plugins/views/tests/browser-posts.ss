@@ -4,7 +4,7 @@
 ;; A view drawn in another's lines is as tall as its content, and so
 ;; scrolls nothing, unless what draws it gives it a height.
 (call-with-output-file (string-append (getenv "HOME") "/.config/tuna/nested.css")
-  (lambda (p) (put-string p ".view-lines .view-frame { block-size: 200px; }\n"))
+  (lambda (p) (put-string p ".view-lines .view { block-size: 200px; }\n"))
   'replace)
 
 (tables:set! web:stylesheets 'nested "nested.css")
@@ -52,7 +52,7 @@
   (filter (lambda (item) (and item (equal? type (field item "type"))))
           (map (lambda (body) (field body kind)) (posts-from from))))
 
-(define file ".layout-view.selected > .view-frame > .view")
+(define file ".layout-view.selected > .view")
 
 (define (lines name n) (apply string-append (map (lambda (i) (format "~a ~a\n" name (+ i 1))) (iota n))))
 
@@ -74,7 +74,7 @@
 ;; and a press in the gutter is on it.
 (test "a press on a view's own scroll bar is left to the browser and the page posts no input for it; a click on the text beside it is taken, and posts one press and one release, numbered one after the other"
   (let* ([box (evaluate (format (string-append "(() => { const v = document.querySelector('~a'); const r = v.getBoundingClientRect();"
-                                               " return [v.offsetWidth - v.clientWidth, r.top, r.right, r.bottom]; })()")
+                                               " return [v.shadowRoot.getElementById('scroller').offsetWidth - v.shadowRoot.getElementById('scroller').clientWidth, r.top, r.right, r.bottom]; })()")
                           file))]
          [gutter (vector-ref box 0)] [top (vector-ref box 1)] [right (vector-ref box 2)] [bottom (vector-ref box 3)]
          [from (posts)])
@@ -98,14 +98,14 @@
   (map (lambda (item) (field item "id"))
        (filter (lambda (item) (field item "rest")) (items-from from "report" "view"))))
 
-(define (scroll-top view) (evaluate (format "document.getElementById('view-~a').scrollTop" (views:id view))))
+(define (scroll-top view) (evaluate (format "document.getElementById('view-~a').shadowRoot.getElementById('scroller').scrollTop" (views:id view))))
 
 (define (overflows? view)
-  (evaluate (format "(() => { const v = document.getElementById('view-~a'); return v.scrollHeight > v.clientHeight + 100; })()"
+  (evaluate (format "(() => { const v = document.getElementById('view-~a'); return v.shadowRoot.getElementById('scroller').scrollHeight > v.shadowRoot.getElementById('scroller').clientHeight + 100; })()"
               (views:id view))))
 
 (define (at-end? view)
-  (evaluate (format "(() => { const v = document.getElementById('view-~a'); return v.scrollTop + v.clientHeight >= v.scrollHeight - 1; })()"
+  (evaluate (format "(() => { const v = document.getElementById('view-~a'); return v.shadowRoot.getElementById('scroller').scrollTop + v.shadowRoot.getElementById('scroller').clientHeight >= v.shadowRoot.getElementById('scroller').scrollHeight - 1; })()"
               (views:id view))))
 
 (define (wheel! x y turn) (mouse! "mouseWheel" x y (cons "deltaX" 0) (cons "deltaY" turn)))

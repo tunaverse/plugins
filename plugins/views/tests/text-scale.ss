@@ -87,22 +87,22 @@
     (hooks:remove! views:text-scale-adjusted note!)
     (check-equal? '((#t #t #f) (#t #t 1)) seen)))
 
-(define (scale frame) (views-test/page:frame-property frame "--tuna-text-scale"))
+(define (scale element) (views-test/page:style-property element "--tuna-text-scale"))
 
-(test "a scaled buffer's views carry data-text-scale, the step to the power of the steps, and no style; an unscaled one carries neither"
+(test "a scaled buffer's views carry data-text-scale and the step to the power of the steps, in a style the page does not keep; an unscaled one carries neither"
   (fresh!)
   (let* ([b (shown-buffer)] [v (layout:selected-view)])
-    (let ([plain (views-test/page:element-for-no-client v)] [frame (views-test/page:frame-for-no-client v)])
-      (check-equal? '(#f #f #f) (list (test-user:element-attribute frame "data-text-scale") (scale frame)
-                                      (test-user:element-attribute plain "style"))))
+    (let ([plain (views-test/page:element-for-no-client v)])
+      (check-equal? '(#f #f #f) (list (test-user:element-attribute plain "data-text-scale") (scale plain)
+                                      (test-user:element-attribute plain "data-preserve-attr"))))
     (views:set-text-scale! b 2)
-    (let ([scaled (views-test/page:element-for-no-client v)] [frame (views-test/page:frame-for-no-client v)])
-      (check-equal? '("" "1.44" #f) (list (test-user:element-attribute frame "data-text-scale") (scale frame)
-                                          (test-user:element-attribute scaled "style"))))
+    (let ([scaled (views-test/page:element-for-no-client v)])
+      (check-equal? '("" "1.44" #f) (list (test-user:element-attribute scaled "data-text-scale") (scale scaled)
+                                          (test-user:element-attribute scaled "data-preserve-attr"))))
     (options:with ([views:text-scale-step 1.5])
-      (check-equal? "2.25" (scale (views-test/page:frame-for-no-client v))))
+      (check-equal? "2.25" (scale (views-test/page:element-for-no-client v))))
     (views:set-text-scale! b -1)
-    (check-equal? "0.8333" (scale (views-test/page:frame-for-no-client v)))))
+    (check-equal? "0.8333" (scale (views-test/page:element-for-no-client v)))))
 
 (test "the options refuse what is not steps, a step or limits around 0"
   (check-raises assertion-violation? (options:set! views:text-scale 0.5))

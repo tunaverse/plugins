@@ -7,44 +7,24 @@
 }
 
 @layer defaults {
-  /* What sizes the view's text and where it keeps the cursor come on the
-     frame, since the page writes the view's own style. The frame takes
-     the view's place in what holds it. */
-  .view-frame {
-    display: flex;
-    flex-direction: column;
-    min-inline-size: 0;
-    min-block-size: 0;
-  }
-
-  .view-frame > .view {
-    flex: 1 1 auto;
-    min-inline-size: 0;
-    min-block-size: 0;
-  }
-
-  /* The scroller holds what is in view still itself, by the numbers of
-     rows: the browser's own anchoring would hold whatever node it found,
-     and the morph reuses nodes without ids for other text. */
+  /* The view's element holds its scrolling box in a shadow root, with the
+     rules that box needs, and lays it out as its one item. What is set
+     here is what the view's text inherits and what a theme may change. */
   .view {
     cursor: text;
     font-family: var(--tuna-font-code);
     font-size: var(--tuna-font-size-code);
     line-height: var(--tuna-line-height-code);
     --views-line-height: 1lh;
-    display: block;
-    overflow: auto;
-    overflow-anchor: none;
-    /* The margins the cursor is kept from the edges, in the view's own
-       lines and cells; across, from the text's edges, inside the padding
-       and the gutter, which is drawn over text scrolled under it. */
-    scroll-padding-block: calc(var(--views-margin-block, 0) * 1lh);
-    scroll-padding-inline: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size, 0em) + var(--views-margin-inline, 0) * 1ch)
-                           calc(var(--views-padding-inline, 0px) + var(--views-margin-inline, 0) * 1ch);
+    display: flex;
+    flex-direction: column;
+    min-inline-size: 0;
+    min-block-size: 0;
     /* The browser's own bars, whose thumb shows only under the pointer.
        The gutter is kept whether the bar shows or not, so a bar coming or
        going never changes the view's width. A part sized by its content
-       never scrolls, so its kind may give up the gutter. */
+       never scrolls, so its kind may give up the gutter. The scrolling
+       box takes all three from here. */
     scrollbar-width: auto;
     scrollbar-gutter: var(--views-scroll-bar-gutter, stable);
     scrollbar-color: transparent transparent;
@@ -53,18 +33,6 @@
        long word also breaks inside a box sized by its content, such as an
        item of a row. */
     overflow-wrap: anywhere;
-    /* A wheel or swipe past a view's end does not go on to scroll what
-       holds the view, such as the view it is drawn in. */
-    overscroll-behavior-block: contain;
-    overscroll-behavior-inline: auto;
-    /* The gutter stands in the padding at the text's start, so every
-       measure of the view's text, which reads the padding as holding
-       none, starts after it. */
-    padding-inline-start: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size, 0em));
-    padding-inline-end: var(--views-padding-inline, 0px);
-    /* The gutter's containing block, so its cells scroll with the text
-       both ways. */
-    position: relative;
   }
 
   .view:hover {
@@ -76,18 +44,9 @@
     white-space: pre;
   }
 
-  /* The scroller reads the view's line and cell from its own size: a
-     length in lh or ch computes to pixels though the element has no
-     box. */
-  tuna-scroller {
-    display: none;
-    inline-size: 1ch;
-    block-size: 1lh;
-  }
-
   /* A first screen drawn in the page's own HTML is not shown before its
-     scroller is there to place it. */
-  tuna-scroller:not(:defined) ~ .view-content {
+     element is defined and can place it. */
+  .view:not(:defined) {
     visibility: hidden;
   }
 
@@ -95,52 +54,10 @@
     display: none;
   }
 
-  /* The page pins the content's box under a hand, so no margin inside it
-     may fall outside it and count in the scroll height on its own. */
-  .view-content {
-    position: relative;
-    display: flow-root;
-    /* A view drawn inside another's content, such as a prompt's list, is
-       sized apart from it. */
-    --views-scroll-bar-gutter: initial;
-  }
-
-  /* The content covers the view's padding box, its padding where the
-     view's was, so a press anywhere but on the view's own scroll bars
-     lands on content, and the page tells a press on a bar, overlay bars
-     included, by its target alone. */
-  .view > .view-content {
-    margin-inline: calc(-1 * (var(--views-padding-inline, 0px) + var(--views-gutter-size, 0em)))
-                   calc(-1 * var(--views-padding-inline, 0px));
-    padding-inline: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size, 0em))
-                    var(--views-padding-inline, 0px);
-    min-block-size: 100%;
-  }
-
-  /* The scroll range is at least as wide as the page's floor, with an
-     empty box over the content: a minimum width would be the width text
-     wraps at, a box with no height widens no range, and WebKit does not
-     lay the content out again when only a padding in percent changes. */
-  .view-content::after {
-    content: "";
-    position: absolute;
-    inset-block: 0;
-    inset-inline-start: 0;
-    inline-size: var(--views-floor, 0px);
-    visibility: hidden;
-  }
-
-  /* Where lines do not wrap, the lines' box is as wide as the widest, so
-     it widens the scroll range as any block that never wraps does. */
-  .view.nowrap .view-lines {
-    inline-size: max-content;
-    min-inline-size: 100%;
-  }
-
   /* A stand-in's margin after it is the page's: it takes the fraction of
      a pixel its size has past its whole pixels. It draws nothing, since
      the rows it stands for may be anything. */
-  .view-content > .view-spacer {
+  .view > .view-spacer {
     margin-block-start: 0;
   }
 
@@ -159,7 +76,7 @@
   /* A view drawn in another's lines is as wide as they are and keeps to
      the outer view's left edge, so it neither widens the outer view nor
      scrolls sideways with it; it scrolls itself. */
-  .view-lines .view-frame {
+  .view-lines .view {
     contain: inline-size;
     position: sticky;
     inset-inline-start: 0;

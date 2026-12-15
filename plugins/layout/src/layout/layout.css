@@ -88,7 +88,7 @@
     flex-direction: column;
   }
 
-  .layout-view > .view-frame {
+  .layout-view > .view {
     flex: 1 1 auto;
     min-inline-size: 0;
     min-block-size: 0;

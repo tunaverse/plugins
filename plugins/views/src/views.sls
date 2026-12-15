@@ -2714,14 +2714,13 @@
   (define (stand-in count)
     (haml (:div.view-spacer ([data-tuna-count count] [data-preserve-attr "style"] [aria-hidden "true"]))))
 
-  ;; The page owns the styles of the view, its content and its stand-ins:
-  ;; it pins their boxes under a hand and sizes the stand-ins, and the
-  ;; morph keeps what it wrote. What sizes the view's text and where it
-  ;; keeps the cursor go on the frame around it as custom properties, in
+  ;; The page sizes the stand-ins, and the morph keeps what it wrote on
+  ;; them; it writes nothing else of what is drawn here. What sizes the
+  ;; view's text and where it keeps the cursor are custom properties in
   ;; the view's own lines and cells, so the stylesheet applies them and no
-  ;; page code copies them. The scroller settles once each screen is
-  ;; applied, when the screen's number changes the signal it is drawn
-  ;; from.
+  ;; page code copies them. The scroller takes its first three children as
+  ;; the stand-in above, the lines and the stand-in below. Its listener
+  ;; cancels the facts it posts, so the page knows facts nothing posted.
   (define (view-html v doc ctx cs root-html first end)
     (let* ([id (view-record-id v)] [total (view-total v doc)] [c (context-client ctx)]
            [point (or (context-point ctx) (context-point-row ctx))] [keep (keep-prop v cs point)]
@@ -2729,40 +2728,31 @@
            [gutter (let ([g (context-gutter ctx)]) (and g (em-text (gutter-size g))))]
            [prop (lambda (value) (web:attribute-json value))]
            [watch (client-view-watch cs)])
-      ;; The morph pairs an old element with no id with a new one whose
-      ;; content shares its ids, so a frame with no id could take the
-      ;; view's place when the layout around it changes.
       (haml
-        (:div.view-frame ([id "view-" id "-frame"]
-                          [data-text-scale (and scale #t)]
-                          [style (format "tab-size: ~a; --views-margin-block: ~a~a~a~a" (tab-width) (scroll-margin)
-                                         (if (wrap-lines) "" (format "; --views-margin-inline: ~a" (sideways-margin)))
-                                         (if gutter (string-append "; --views-gutter-size: " gutter) "")
-                                         (if scale (string-append "; --tuna-text-scale: " scale) ""))])
-          (:div.view ([id "view-" id]
-                      [data-view id]
-                      [data-version (buffers:version (view-record-buffer v))]
-                      [data-showing (view-record-shown-count v)]
-                      [data-tuna-at (view-mark-text v)]
-                      [data-preserve-attr "style"]
-                      [class (and (not (wrap-lines)) "nowrap")])
-            (:tuna-scroller ([id "view-" id "-scroller"]
-                             ["showing" (view-record-shown-count v)]
-                             ["edits" (prop (edits-prop v cs))]
-                             ["place" (prop (place-prop v doc c cs point))]
-                             ["keep" (and keep (prop keep))]
-                             ["asks" (client-view-asks cs)]
-                             ["reach" (number->string (inexact (drawn-screens)))]
-                             [data-attr:rev "$applied"]
-                             [data-on:tuna-facts "@tunaReport({type: 'view', id: " id ", ...evt.detail})"]))
-            (:div.view-content ([data-preserve-attr "style"])
-              (stand-in first)
-              ;; The root has no element of its own, so the lines' element
-              ;; carries its state.
-              (:div.view-lines ([data-click (let ([root (context-root ctx)]) (and root (node-click ctx root)))]
-                                [data-preserve-attr "style"])
-                root-html)
-              (stand-in (fxmax 0 (fx- total end)))))
+        (:tuna-scroller.view ([id "view-" id]
+                              [data-view id]
+                              [data-version (buffers:version (view-record-buffer v))]
+                              [data-showing (view-record-shown-count v)]
+                              [data-tuna-at (view-mark-text v)]
+                              [data-text-scale (and scale #t)]
+                              [class (and (not (wrap-lines)) "nowrap")]
+                              [style (format "tab-size: ~a; --views-margin-block: ~a~a~a~a" (tab-width) (scroll-margin)
+                                             (if (wrap-lines) "" (format "; --views-margin-inline: ~a" (sideways-margin)))
+                                             (if gutter (string-append "; --views-gutter-size: " gutter) "")
+                                             (if scale (string-append "; --tuna-text-scale: " scale) ""))]
+                              ["showing" (view-record-shown-count v)]
+                              ["edits" (prop (edits-prop v cs))]
+                              ["place" (prop (place-prop v doc c cs point))]
+                              ["keep" (and keep (prop keep))]
+                              ["asks" (client-view-asks cs)]
+                              ["reach" (number->string (inexact (drawn-screens)))]
+                              ["data-on:tuna-facts__prevent" "@tunaReport({type: 'view', id: " id ", ...evt.detail})"])
+          (stand-in first)
+          ;; The root has no element of its own, so the lines' element
+          ;; carries its state.
+          (:div.view-lines ([data-click (let ([root (context-root ctx)]) (and root (node-click ctx root)))])
+            root-html)
+          (stand-in (fxmax 0 (fx- total end)))
           (when watch
             (:tuna-watch ([id "view-" id "-watch"]
                           ["n" (page-watch-number watch)]

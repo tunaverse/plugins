@@ -51,7 +51,7 @@
 (test "the page tells its facts in the task that laid a place, with no frame between"
   (check-equal? '(0) (frames-before-facts "C-l")))
 
-(define (scroll-top) (evaluate (format "document.getElementById('view-~a').scrollTop" id)))
+(define (scroll-top) (evaluate (format "document.getElementById('view-~a').shadowRoot.getElementById('scroller').scrollTop" id)))
 
 (test "the page tells its facts in the task that kept the cursor in view, with no frame between"
   (test-browser:press! page "M-<")

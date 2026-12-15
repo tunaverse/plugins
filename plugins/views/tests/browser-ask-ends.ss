@@ -65,8 +65,8 @@
     (string-append
       "(async () => { const v = document.getElementById('view-" (id) "');"
       " const r = v.getBoundingClientRect();"
-      " v.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
-      " v.scrollTop = " (number->string to) ";"
+      " v.shadowRoot.getElementById('scroller').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
+      " v.shadowRoot.getElementById('scroller').scrollTop = " (number->string to) ";"
       " await window.__settled(" (id) ");"
       " window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));"
       " await window.__settled(" (id) "); return true; })()")))

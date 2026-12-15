@@ -19,7 +19,7 @@
   (let ([answer (test-browser:call
                   (lambda ()
                     (cdp-call (page-session page) "Runtime.evaluate"
-                      (list (cons "expression" (format "(() => { const v = document.getElementById('view-~a'); return v.getBoundingClientRect().left + v.clientLeft + v.clientWidth; })()" (views:id v)))
+                      (list (cons "expression" (format "(() => { const v = document.getElementById('view-~a'); return v.getBoundingClientRect().left + v.shadowRoot.getElementById('scroller').clientLeft + v.shadowRoot.getElementById('scroller').clientWidth; })()" (views:id v)))
                             (cons "returnByValue" #t)))))])
     (cdr (assoc "value" (cdr (assoc "result" answer))))))
 
@@ -31,13 +31,14 @@
                             (cons "returnByValue" #t)))))])
     (cdr (assoc "value" (cdr (assoc "result" answer))))))
 
-(define (scroll-left) (view-number "view.scrollLeft"))
+(define (scroll-left) (view-number "view.shadowRoot.getElementById('scroller').scrollLeft"))
+
+;; The padding beside the text is the scrolling box's.
+(define (padding side)
+  (view-number (format "parseFloat(getComputedStyle(view.shadowRoot.getElementById('scroller')).padding~a)" side)))
 
 (define (text-left)
-  (test-browser:call
-    (lambda ()
-      (let ([view (view-element)])
-        (+ (rectangle-x (element-box view)) (px (element-style view "padding-left")))))))
+  (+ (test-browser:call (lambda () (rectangle-x (element-box (view-element))))) (padding "Left")))
 
 (define (cursor-box) (element-box (car (page-query page (format "#view-~a .cursor.primary, #view-~a .cursor-on.primary" (views:id v) (views:id v))))))
 
@@ -94,7 +95,7 @@
         (views:set-point! v 195)
         (test-browser:wait-for-applied page)
         (let* ([column (/ (- (rectangle-x at-200) (rectangle-x (test-browser:call cursor-box))) 5)]
-               [right (- (client-right) (test-browser:call (lambda () (px (element-style (view-element) "padding-right")))))]
+               [right (- (client-right) (padding "Right"))]
                [gap (- right (+ (rectangle-x at-200) (rectangle-width at-200)))])
           (check (< (abs (- gap (* margin column))) 2))
           ;; Column 30 shows with the view at offset 0, so the view goes

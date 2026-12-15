@@ -52,7 +52,7 @@
   (let ([answer (test-browser:call
                   (lambda ()
                     (cdp-call (page-session page) "Runtime.evaluate"
-                      (list (cons "expression" (format "parseFloat(getComputedStyle(document.getElementById('view-~a-scroller')).inlineSize)" (views:id v)))
+                      (list (cons "expression" (format "parseFloat(getComputedStyle(document.getElementById('view-~a').shadowRoot.getElementById('cell')).inlineSize)" (views:id v)))
                             (cons "returnByValue" #t)))))])
     (cdr (assoc "value" (cdr (assoc "result" answer))))))
 
@@ -149,7 +149,7 @@
   (let ([answer (test-browser:call
                   (lambda ()
                     (cdp-call (page-session p) "Runtime.evaluate"
-                      (list (cons "expression" (format "document.getElementById('view-~a').scrollLeft" id)) (cons "returnByValue" #t)))))])
+                      (list (cons "expression" (format "document.getElementById('view-~a').shadowRoot.getElementById('scroller').scrollLeft" id)) (cons "returnByValue" #t)))))])
     (cdr (assoc "value" (cdr (assoc "result" answer))))))
 
 (test "where no line is cut at the left edge, the sideways place is the length scrolled, which a page opened after shows"

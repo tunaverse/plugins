@@ -28,10 +28,10 @@
   (evaluate
     (string-append
       "(async () => { const v = document.getElementById('view-" id "');"
-      " v.dispatchEvent(new Event('touchstart'));"
-      " v.scrollTop = 6000;"
+      " v.shadowRoot.getElementById('scroller').dispatchEvent(new Event('touchstart'));"
+      " v.shadowRoot.getElementById('scroller').scrollTop = 6000;"
       " await window.__settled(" id ");"
-      " const lifted = new Event('touchend'); Object.defineProperty(lifted, 'touches', { value: [] }); v.dispatchEvent(lifted);"
+      " const lifted = new Event('touchend'); Object.defineProperty(lifted, 'touches', { value: [] }); v.shadowRoot.getElementById('scroller').dispatchEvent(lifted);"
       " const bodies = []; const plain = window.fetch;"
       " window.fetch = (url, options) => { if (String(url).endsWith('/input')) bodies.push(options.body); return plain(url, options); };"
       " document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'x', code: 'KeyX' }));"

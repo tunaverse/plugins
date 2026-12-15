@@ -23,8 +23,8 @@
   (evaluate
     (format (string-append
               "(async () => { const v = document.getElementById('view-~a');"
-              " v.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }));"
-              " v.scrollTop += ~a;"
+              " v.shadowRoot.getElementById('scroller').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }));"
+              " v.shadowRoot.getElementById('scroller').scrollTop += ~a;"
               " for (let i = 0; i < 3; i++) await new Promise((done) => requestAnimationFrame(done));"
               " window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));"
               " return true; })()")
@@ -38,8 +38,8 @@
     (string-append
       "(() => { window.__views = {};"
       " for (const v of document.querySelectorAll('.view[id]')) {"
-      "   v.__node = v.id; const host = v.querySelector(':scope > tuna-scroller');"
-      "   window.__views[v.id] = [v.scrollTop, JSON.parse(host.getAttribute('place')).n]; }"
+      "   v.__node = v.id;"
+      "   window.__views[v.id] = [v.shadowRoot.getElementById('scroller').scrollTop, JSON.parse(v.getAttribute('place')).n]; }"
       " return true; })()")))
 
 (define (kept)
@@ -49,8 +49,7 @@
            (string-append
              "(() => Object.entries(window.__views).flatMap(([id, [top, n]]) => {"
              " const v = document.getElementById(id); if (v === null) return [];"
-             " const host = v.querySelector(':scope > tuna-scroller');"
-             " return [[id, v.__node === id && v.scrollTop === top && JSON.parse(host.getAttribute('place')).n === n]]; }))()")))))
+             " return [[id, v.__node === id && v.shadowRoot.getElementById('scroller').scrollTop === top && JSON.parse(v.getAttribute('place')).n === n]]; }))()")))))
 
 (define (facts-told? v)
   (let ([before (evaluate (format "window.__reportsSent(~a)" (views:id v)))])

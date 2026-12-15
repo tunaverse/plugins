@@ -71,14 +71,14 @@
                       (list (cons "expression" js) (cons "awaitPromise" #t) (cons "returnByValue" #t)))))])
     (cdr (assoc "value" (cdr (assoc "result" answer))))))
 
-;; The view's own style is the page's to write, so a length set there
-;; stays through the screens that follow.
+;; The scrolling box is the page's own, in the shadow root of the view's
+;; element, so a length set there stays through the screens that follow.
 (define (set-line-length! value)
-  (evaluate (format "(() => { const s = document.getElementById('view-~a').style; ~a; return true })()" (views:id v)
+  (evaluate (format "(() => { const s = document.getElementById('view-~a').shadowRoot.getElementById('scroller').style; ~a; return true })()" (views:id v)
                     (if value (format "s.setProperty('--views-line-height', '~a')" value) "s.removeProperty('--views-line-height')"))))
 
 (define (line-length)
-  (evaluate (format "getComputedStyle(document.getElementById('view-~a')).getPropertyValue('--views-line-height')" (views:id v))))
+  (evaluate (format "getComputedStyle(document.getElementById('view-~a').shadowRoot.getElementById('scroller')).getPropertyValue('--views-line-height')" (views:id v))))
 
 (define probed '())
 
@@ -118,5 +118,5 @@
     (if (assoc "at" answer) 'place 'none)))
 
 (test "a probe told a length that is not a number of pixels names no place"
-  (evaluate (format "(() => { document.getElementById('view-~a').style.setProperty('--recenter-test-line', '1lh'); return true })()" (views:id v)))
+  (evaluate (format "(() => { document.getElementById('view-~a').shadowRoot.getElementById('scroller').style.setProperty('--recenter-test-line', '1lh'); return true })()" (views:id v)))
   (check-equal? '(place none) (map probe-answer '("--views-line-height" "--recenter-test-line"))))

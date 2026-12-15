@@ -87,7 +87,7 @@
   (let* ([scroller (find (lambda (s) (eqv? n (field (read-json (test-user:element-attribute s "place")) "n")))
                          (test-user:elements-with (test-user:screen (%page-client page)) "place"))]
          [id (test-user:element-attribute scroller "id")])
-    (views:find (string->number (substring id 5 (- (string-length id) 9))))))
+    (views:find (string->number (substring id 5 (string-length id))))))
 
 (define (set-answer! page answer) (%page-answer-set! page answer))
 
@@ -184,21 +184,10 @@
 (define (shown-element page view)
   (view-in (test-user:screen (%page-client page)) view))
 
-;; The frame around a view carries what sizes its text and where it keeps
-;; the cursor, as custom properties in its style.
-(define (frame-in sxml view)
-  (let ([id (number->string (views:id view))])
-    (find (lambda (f) (equal? id (test-user:element-attribute (car (test-user:elements f "view")) "data-view")))
-          (test-user:elements sxml "view-frame"))))
-
-(define (shown-frame page view)
-  (frame-in (test-user:screen (%page-client page)) view))
-
-(define (frame-for-no-client view)
-  (frame-in (shown (views:draw view #f)) view))
-
-(define (frame-property frame name)
-  (let ([style (test-user:element-attribute frame "style")])
+;; A view's element carries what sizes its text and where it keeps the
+;; cursor, as custom properties in its style.
+(define (style-property element name)
+  (let ([style (test-user:element-attribute element "style")])
     (and style
          (let loop ([parts (split style #\;)])
            (cond
@@ -235,8 +224,8 @@
          (filter (lambda (l) (equal? "line" (test-user:element-attribute l "class")))
                  (test-user:elements element "line")))))
 
-;; The view's own stand-ins are the first and last children of its
-;; content: those of a line cut across lie inside the line.
+;; The view's own stand-ins are the first and third children of its
+;; element: those of a line cut across lie inside the line.
 (define (stand-ins element)
   (let ([all (filter (lambda (s) (test-user:element-attribute s "data-tuna-count"))
                      (test-user:elements element "view-spacer"))]

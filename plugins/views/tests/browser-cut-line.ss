@@ -36,8 +36,8 @@
     (string-append
       "(async () => { const v = document.querySelector('" (selector) "');"
       " const r = v.getBoundingClientRect();"
-      " v.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
-      " v.scrollTop = Math.round((v.scrollHeight - v.clientHeight) / 2);"
+      " v.shadowRoot.getElementById('scroller').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
+      " v.shadowRoot.getElementById('scroller').scrollTop = Math.round((v.shadowRoot.getElementById('scroller').scrollHeight - v.shadowRoot.getElementById('scroller').clientHeight) / 2);"
       " await window.__settled(" (id) ");"
       " window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));"
       " await window.__settled(" (id) "); return true; })()")))
@@ -46,7 +46,7 @@
   (evaluate
     (string-append
       "(() => { const v = document.querySelector('" (selector) "'); const top = v.getBoundingClientRect().top;"
-      " const p = Array.from(v.querySelectorAll('[data-tuna-piece]')).find((e) => e.getClientRects()[0].top - top > v.clientHeight / 3);"
+      " const p = Array.from(v.querySelectorAll('[data-tuna-piece]')).find((e) => e.getClientRects()[0].top - top > v.shadowRoot.getElementById('scroller').clientHeight / 3);"
       " return [Number(p.dataset.tunaPiece), Number(p.dataset.tunaPiece) * 512 + 5]; })()")))
 
 (define (piece-top piece)

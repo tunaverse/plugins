@@ -61,7 +61,7 @@
       ;; With no cursor drawn the view keeps the row that holds point.
       (define (point-row-shown?)
         (let* ([view (car (page-query first-page (format "#view-~a" id)))]
-               [scroller (car (page-query first-page (format "#view-~a-scroller" id)))]
+               [scroller (car (page-query first-page (format "#view-~a" id)))]
                [keep (element-attribute scroller "keep")]
                [to (and keep (string-after keep "\"to\":\""))]
                [row (and to (page-query first-page (string-append "#" (substring to 0 (string-index to #\")))))])

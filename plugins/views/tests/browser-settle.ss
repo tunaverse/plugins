@@ -68,7 +68,7 @@
 ;; asks attribute and its facts are watched from the page.
 (define watch-js
   (string-append
-    "(() => { const s = () => document.getElementById('view-" "~a" "-scroller');"
+    "(() => { const s = () => document.getElementById('view-" "~a" "');"
     " window.__screens = 0; document.addEventListener('datastar-fetch', (e) => {"
     "   if (e.detail?.type === 'datastar-patch-elements') window.__screens += 1; });"
     " return true; })()"))
@@ -77,24 +77,24 @@
   (let ([b (buffers:make (buffers:free-name "asked") (lines 3000))])
     (show! b)
     (evaluate (format watch-js (views:id (view))))
-    (let ([asks (view-js "Number(view.querySelector('tuna-scroller').getAttribute('asks'))")]
+    (let ([asks (view-js "Number(view.getAttribute('asks'))")]
           [rows (view-js "view.querySelectorAll('[data-tuna-row]').length")])
       (view-js (string-append
                  "(() => { const drawn = [...view.querySelectorAll('[data-tuna-row]')].map((r) => Number(r.dataset.tunaRow));"
-                 " view.querySelector('tuna-scroller').dispatchEvent(new CustomEvent('tuna-facts', { detail: {"
-                 " version: JSON.parse(view.querySelector('tuna-scroller').getAttribute('edits')).version,"
-                 " top: [0, 0], bottom: [5, 0], x: 0, left: [], placed: JSON.parse(view.querySelector('tuna-scroller').getAttribute('place')).n,"
+                 " view.dispatchEvent(new CustomEvent('tuna-facts', { detail: {"
+                 " version: JSON.parse(view.getAttribute('edits')).version,"
+                 " top: [0, 0], bottom: [5, 0], x: 0, left: [], placed: JSON.parse(view.getAttribute('place')).n,"
                  " ask: { rows: [drawn[0], drawn.at(-1) + 1] } } })); return true; })()"))
-      (test-runner:wait-until (lambda () (> (view-js "Number(view.querySelector('tuna-scroller').getAttribute('asks'))") asks)))
+      (test-runner:wait-until (lambda () (> (view-js "Number(view.getAttribute('asks'))") asks)))
       (check-equal? rows (view-js "view.querySelectorAll('[data-tuna-row]').length")))))
 
 (test "a screen that changes only one row's text makes the scroller settle, measuring the row anew"
   (let ([b (buffers:make (buffers:free-name "edited") (lines 3000))])
     (show! b)
-    (let ([height (view-js "view.scrollHeight")] [before (top-line)])
+    (let ([height (view-js "view.shadowRoot.getElementById('scroller').scrollHeight")] [before (top-line)])
       (buffers:insert! b (line-start b 5) (make-string 400 #\y))
       (test-browser:wait-for-applied page)
-      (test-runner:wait-until (lambda () (> (view-js "view.scrollHeight") height)))
+      (test-runner:wait-until (lambda () (> (view-js "view.shadowRoot.getElementById('scroller').scrollHeight") height)))
       (check-equal? before (top-line)))))
 
 (test "switching wrapping on in a view scrolled sideways shows text at once, as wide as the view, and hides the view in no frame"
@@ -106,16 +106,16 @@
       (test-browser:call
         (lambda () (page-wheel! page (make-point (+ (rectangle-x box) 200) (+ (rectangle-y box) 100)) 1500 0)))
       (settled!))
-    (check (> (view-js "view.scrollLeft") 1000))
+    (check (> (view-js "view.shadowRoot.getElementById('scroller').scrollLeft") 1000))
     (view-js (string-append
-               "(() => { window.__hidden = 0; const c = () => view.querySelector(':scope > .view-content');"
+               "(() => { window.__hidden = 0; const c = () => view.shadowRoot.getElementById('content');"
                " const look = () => { if (c().style.opacity === '0') window.__hidden += 1; if (window.__looking) requestAnimationFrame(look); };"
                " window.__looking = true; requestAnimationFrame(look); return true; })()"))
     (buffers:with-buffer b (options:set-local! views:wrap-lines #t))
     (test-browser:wait-for-applied page)
     (settled!)
-    (check-equal? (view-js "view.clientWidth") (view-js "view.scrollWidth"))
-    (check-equal? 0 (view-js "view.scrollLeft"))
+    (check-equal? (view-js "view.shadowRoot.getElementById('scroller').clientWidth") (view-js "view.shadowRoot.getElementById('scroller').scrollWidth"))
+    (check-equal? 0 (view-js "view.shadowRoot.getElementById('scroller').scrollLeft"))
     (check (view-js "[...view.querySelectorAll('.line')].some((l) => { const r = l.getBoundingClientRect(), v = view.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom && l.textContent.includes('www'); })"))
     (check-equal? 0 (view-js "(window.__looking = false, window.__hidden)"))))
 
@@ -128,11 +128,11 @@
       (view-js
         (string-append
           "(async () => { const r = view.getBoundingClientRect(); const id = Number(view.dataset.view);"
-          " const read = () => [view.scrollHeight, view.scrollWidth].join(' '); const first = read(); const changed = [];"
+          " const read = () => [view.shadowRoot.getElementById('scroller').scrollHeight, view.shadowRoot.getElementById('scroller').scrollWidth].join(' '); const first = read(); const changed = [];"
           " let on = true; const frame = () => { if (!on) return; const now = read(); if (now !== first) changed.push(now); requestAnimationFrame(frame); };"
-          " view.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
+          " view.shadowRoot.getElementById('scroller').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
           " requestAnimationFrame(frame);"
-          " const range = view.scrollHeight - view.clientHeight;"
-          " for (const share of [0.1, 0.35, 0.6, 0.85, 0.5]) { view.scrollTop = Math.round(range * share); await window.__settled(id); }"
+          " const range = view.shadowRoot.getElementById('scroller').scrollHeight - view.shadowRoot.getElementById('scroller').clientHeight;"
+          " for (const share of [0.1, 0.35, 0.6, 0.85, 0.5]) { view.shadowRoot.getElementById('scroller').scrollTop = Math.round(range * share); await window.__settled(id); }"
           " on = false; window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));"
           " await window.__settled(id); return changed; })()")))))

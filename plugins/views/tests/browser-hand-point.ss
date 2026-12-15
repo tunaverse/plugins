@@ -46,7 +46,7 @@
     (evaluate
       (string-append
         "(async () => { const v = document.getElementById('view-" (id) "');"
-        " for (let last = -1; v.scrollTop !== last;) { last = v.scrollTop;"
+        " for (let last = -1; v.shadowRoot.getElementById('scroller').scrollTop !== last;) { last = v.shadowRoot.getElementById('scroller').scrollTop;"
         "   for (let i = 0; i < 5; i++) await new Promise((done) => requestAnimationFrame(done)); }"
         " return true; })()"))
     (settle!)))
@@ -80,8 +80,8 @@
         (string-append
           "(async () => { const v = document.getElementById('view-" (id) "');"
           " const r = v.getBoundingClientRect();"
-          " v.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
-          " v.scrollTop = 6000;"
+          " v.shadowRoot.getElementById('scroller').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
+          " v.shadowRoot.getElementById('scroller').scrollTop = 6000;"
           " await window.__settled(" (id) ");"
           " window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));"
           " document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'x', code: 'KeyX' }));"
