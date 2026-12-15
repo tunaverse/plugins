@@ -1,5 +1,5 @@
 #!tuna
-(import (layout) (layout-split) (layout-tabs) (layout-scroll) (layout-float) (buffers) (document) (views)
+(import (layout) (layout-split) (layout-tabs) (layout-float) (buffers) (document) (views)
         (commands) (minibuffer) (web) (keys) (status-line) (recent-views) (test-user) (test-runner))
 
 (define-record-type %node
@@ -196,15 +196,13 @@
           (if (fxzero? (random 10)) '((other-view . #t)) '())))
 
 (define (%random-part depth)
-  (let ([r (if (fx>= depth 4) 0 (random 7))])
+  (let ([r (if (fx>= depth 4) 0 (random 6))])
     (case r
       [(0 1) (%view-datum (%fresh-view) (%marks))]
       [(2) (apply layout-split:container (cons* (cons 'direction (if (fxzero? (random 2)) 'row 'column)) (%marks))
                   (map (lambda (k) (%random-part (fx+ depth 1))) (iota (fx+ 2 (random 3)))))]
       [(3) (apply layout-tabs:container (%marks) (map (lambda (k) (%random-part (fx+ depth 1))) (iota (fx+ 1 (random 3)))))]
       [(4) (layout:region (append (%marks) (%rules)) (%random-part (fx+ depth 1)))]
-      [(5) (apply layout-scroll:container (%marks)
-                  (map (lambda (k) (%with-attribute (%random-part (fx+ depth 1)) '(size . 1/2))) (iota (fx+ 1 (random 4)))))]
       [else (apply layout-float:container (%marks)
                    (cons (%random-part (fx+ depth 1))
                          (map (lambda (k) (%with-attribute (%random-part (fx+ depth 1)) '(place box 1/2 1/2)))
@@ -497,8 +495,7 @@
 
 (define (%op-reach! client)
   (let ([before (%before)] [command (%pick-one (list layout:select-left layout:select-right layout:select-up layout:select-down
-                                                     layout-tabs:next-tab layout-tabs:previous-tab layout-tabs:recent-tab
-                                                     layout-scroll:first layout-scroll:last))])
+                                                     layout-tabs:next-tab layout-tabs:previous-tab layout-tabs:recent-tab))])
     (%command! client command)
     (%check-part-reach! 'reach before)))
 

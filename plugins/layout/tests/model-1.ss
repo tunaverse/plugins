@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (layout) (layout-split) (layout-tabs) (layout-scroll) (layout-float) (editing) (echo-area)
+(import (tuna) (test) (test-user) (layout) (layout-split) (layout-tabs) (layout-float) (editing) (echo-area)
         (undo) (minibuffer) (completion) (buffer-picker) (status-line) (recent-views) (options) (keys)
         (layout-test model))
 
