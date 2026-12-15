@@ -146,7 +146,7 @@
 ;; answer the step are held; the value is how many were sent on.
 (define (send-until-answer!)
   (let loop ([sent 0])
-    (wait-held 1)
+    (test-runner:wait-until (lambda () (pair? (held))))
     (if (answered? (car (held)))
         sent
         (begin (relay "send(0)") (loop (+ sent 1))))))
@@ -208,6 +208,35 @@
   (settle!)
   (check-equal? 9000 (scroll-top))
   (check (in-view? (views:point v))))
+
+(define (wheel! dy)
+  (let ([box (test-browser:call (lambda () (element-box (car (page-query page (format "#view-~a" id))))))])
+    (test-browser:call
+      (lambda () (page-wheel! page (make-point (+ (rectangle-x box) 200) (+ (rectangle-y box) 200)) 0 dy)))))
+
+(define (rest-held?) (exists (lambda (body) (string-search body "\"rest\":true")) (held)))
+
+(test "a wheel turned while the rows a step needs are on their way is kept: the screens that still carry the step do not put the view back, and the step is not carried out again"
+  (start!)
+  (relay facts)
+  (test-browser:press! page "C-u 5 0 0 C-v")
+  (wait-held 1)
+  (let ([stepped (scroll-top)])
+    (wheel! 900)
+    (test-runner:wait-until rest-held?)
+    (let ([wheeled (scroll-top)])
+      (check (> wheeled stepped))
+      (send-until-answer!)
+      (check-equal? wheeled (scroll-top))
+      (relay "hold(null)")
+      (let send ()
+        (when (pair? (held))
+          (relay "send(0)")
+          (send)))
+      (test-runner:wait-until (lambda () (in-view? (views:point v))))
+      (settle!)
+      (check-equal? wheeled (scroll-top))
+      (check (in-view? (views:point v))))))
 
 (define (failure thunk)
   (map (lambda (r) (list (condition-who r) (condition-message r))) (test-runner:reports-during thunk 1)))

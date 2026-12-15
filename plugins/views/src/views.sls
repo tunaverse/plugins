@@ -219,7 +219,7 @@
   ;; page was asked.
   (define-record-type page-question
     (sealed #t)
-    (fields shown columns wrap? version))
+    (fields shown columns wrap?))
 
   ;; What a page last told of a view, as anchors: the row at the top edge
   ;; and the share of it before the edge, the row at the bottom edge and
@@ -2005,32 +2005,31 @@
 
 
   ;; ASK is given the question's number and makes it part of what is
-  ;; drawn; USE is given the answer, the view as it was asked about and a
-  ;; procedure that refuses the answer, with the reason. An answer is
-  ;; used only if it still fits the view: one made for another buffer,
-  ;; width or wrapping would be taken for the view as it is now. A width
-  ;; is known in whole columns, so a change of less than one is not seen.
-  ;; The error names the command that waited, which a user knows, rather
-  ;; than the procedure it called.
+  ;; drawn; USE is given the answer and a procedure that refuses it, with
+  ;; the reason. An answer is used only if it still fits the view: one
+  ;; made for another buffer, width or wrapping would be taken for the
+  ;; view as it is now. The width is checked once USE has taken the
+  ;; answer in, since the answer's own facts may be the first to tell a
+  ;; new one. It is known in whole columns, so a change of less than one
+  ;; is not seen. The error names the command that waited, which a user
+  ;; knows, rather than the procedure it called.
   (define (ask-page who v b c cs ask use)
     (let* ([who (let ([command (commands:this-command)]) (if command (commands:command-name command) who))]
            [asked (question-now v b cs)]
            [answer (web:await c who ask)]
            [refuse (lambda (why) (web:refuse-answer c who why))])
-      (cond
-        [(not (and (eq? (bound-buffer v) b) (fx= (view-record-shown-count v) (page-question-shown asked))))
-         (refuse "its view shows another buffer than when its page was asked")]
-        [(let ([now (question-now v b cs)])
-           (not (and (eq? (page-question-wrap? now) (page-question-wrap? asked))
+      (unless (and (eq? (bound-buffer v) b) (fx= (view-record-shown-count v) (page-question-shown asked)))
+        (refuse "its view shows another buffer than when its page was asked"))
+      (let* ([value (use answer refuse)] [now (question-now v b cs)])
+        (unless (and (eq? (page-question-wrap? now) (page-question-wrap? asked))
                      (or (not (page-question-columns asked))
-                         (eqv? (page-question-columns now) (page-question-columns asked))))))
-         (refuse "its view's width or wrapping changed before its page answered")]
-        [else (use answer asked refuse)])))
+                         (eqv? (page-question-columns now) (page-question-columns asked))))
+          (refuse "its view's width or wrapping changed before its page answered"))
+        value)))
 
   (define (question-now v b cs)
     (let ([f (client-view-facts cs)])
-      (make-page-question (view-record-shown-count v) (and f (facts-columns f)) (and (with-view-bound v b wrap-lines) #t)
-                          (buffers:version b))))
+      (make-page-question (view-record-shown-count v) (and f (facts-columns f)) (and (with-view-bound v b wrap-lines) #t))))
 
   (define unfollowed "its buffer changed in a way its page's answer cannot be followed through")
 
@@ -2070,9 +2069,12 @@
                   (client-view-step-set! cs step)
                   (view-record-moved?-set! v #f)
                   (set! dirty? #t))))
-            (lambda (answer asked refuse)
+            (lambda (answer refuse)
               (unless (eqv? (field-or-false answer "id") (view-record-id v))
                 (refuse "its page answered for another view"))
+              (let ([r (field-or-false answer "r")])
+                (when (and (fixnum? r) (fx<= r (client-view-told cs)))
+                  (refuse "its page's answer is older than what the page has told since")))
               (let ([f (view-facts c answer)])
                 (unless (and f (eqv? (facts-placed f) (page-step-number step)))
                   (refuse unfollowed))
@@ -3963,7 +3965,7 @@
                 (lambda (q)
                   (set! w (make-page-watch q rs (buffers:version b)))
                   (client-view-watch-set! cs w))
-                (lambda (answer asked refuse)
+                (lambda (answer refuse)
                   (unless (buffers:edits-since b (page-watch-version w))
                     (refuse unfollowed))
                   (let ([seen (field-or-false answer "seen")] [shown (make-vector (vector-length rs) #f)])
@@ -4004,7 +4006,7 @@
                   (cons "at" (cond [(not row) "center"] [(fx< row 0) "end"] [else "start"]))
                   (cons "off" (let ([margin (with-view-bound v b scroll-margin)])
                                 (cond [(not row) 0] [(fx< row 0) (fxmax 0 (fx- (fx- -1 row) margin))] [else (fxmax 0 (fx- row margin))]))))))
-        (lambda (answer asked refuse)
+        (lambda (answer refuse)
           (let* ([at (field-or-false answer "at")] [count (field-or-false answer "count")]
                  [sm (and (vector? at) (or (not count) (and (fixnum? count) (fx>= count 0))) (read-marks at count))])
             (and sm
@@ -5920,9 +5922,6 @@
 (tables:set! web:input-handlers "view" %view-facts)
 (tables:set! web:input-handlers "pointer" %pointer-item)
 (tables:set! web:input-handlers "scroller" %scroller-report)
-;; A probe and a watch are each answered once, and an answer that comes
-;; after its command stopped waiting, as one a quit ended, has no one to
-;; tell.
 (hooks:add! keys:find-keymaps %posn-keymaps)
 ;; The keymaps marked around the element clicked come before every other
 ;; keymap at the position.

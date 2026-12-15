@@ -81,7 +81,7 @@
     (buffers:replace! b 1 5 "")
     (test-user:settle)))
 
-(define (failing-step! change!)
+(define (failing-step! change! . overrides)
   (start! 10)
   (let ([before (text)])
     (test-user:press-together! c "C-v w")
@@ -91,14 +91,17 @@
       (let ([failed (failure
                       (lambda ()
                         (web:post-report! c
-                          (append (views-test/page:report-item desktop v 200 0 #f (cons "placed" (field step "n")))
+                          (append (apply views-test/page:report-item desktop v 200 0 #f (cons "placed" (field step "n")) overrides)
                                   (list (cons "moved" '#(0 1)) (cons "q" (field step "q")))))
                         (test-user:settle)))])
         (list failed (equal? before (text)))))))
 
-(test "an answer made for another width or wrapping of the view is refused: the command fails by name, and the key typed after it is not run"
+(test "an answer made for another width or wrapping of the view is refused, also when the answer's own facts are the first to tell the width: the command fails by name, and the key typed after it is not run"
   (check-equal? '(((views:scroll-up "its view's width or wrapping changed before its page answered, so 1 input typed after it was not run")) #t)
-    (failing-step! (lambda () (views-test/page:report! desktop v 10 0 #f (cons "cells" '#(60 20))))))
+    (failing-step! (lambda () (views-test/page:report! desktop v 10 0 #f (cons "cells" '#(60 20)))) (cons "cells" '#(60 20))))
+  (views-test/page:report! desktop v 10 0 #f (cons "cells" '#(80 20)))
+  (check-equal? '(((views:scroll-up "its view's width or wrapping changed before its page answered, so 1 input typed after it was not run")) #t)
+    (failing-step! void (cons "cells" '#(70 20))))
   (views-test/page:report! desktop v 10 0 #f (cons "cells" '#(80 20)))
   (check-equal? '(((views:scroll-up "its view's width or wrapping changed before its page answered, so 1 input typed after it was not run")) #t)
     (failing-step! (lambda () (buffers:with-buffer b (options:set-local! views:wrap-lines #t)))))
@@ -152,6 +155,10 @@
       (check-equal? 60 (edge))
       (facts c (item 20 1001))
       (check-equal? 20 (edge)))))
+
+(test "an answer to a step that is older than facts the page has told since is refused, and says so"
+  (check-equal? '(((views:scroll-up "its page's answer is older than what the page has told since, so 1 input typed after it was not run")) #t)
+    (failing-step! void)))
 
 (define (probe-answer line view-mark)
   (lambda (name value)
