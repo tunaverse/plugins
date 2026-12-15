@@ -180,7 +180,7 @@
 (define (raised what)
   (vector->list (evaluate (format "window.__raised.filter((e) => e.detail.~a).map((e) => JSON.stringify(e.detail))" what))))
 
-(test "facts that nothing posts are raised again each frame, 120 frames running; then the page says so once and tells no more; when the listener is back the facts are posted with the rest and the size that were in them"
+(test "facts that nothing posts are raised again each frame, 120 frames running; then the page says so once and tells no more, through a scroll too; when the listener is back the facts are posted with the rest and the size that were in them, from where the view is then"
   (settle! v)
   (check-equal? '() (errors!))
   (let* ([name "data-on:tuna-facts__prevent"]
@@ -195,8 +195,11 @@
     (test-runner:wait-until (lambda () (pair? (raised "cells"))))
     (frames! 130)
     (check-equal? (list (format "Uncaught Error: tuna-scroller: nothing posts the facts of view-~a" (views:id v))) (errors!))
-    (let ([last (evaluate "JSON.stringify(window.__raised.at(-1).detail)")] [count (evaluate "window.__raised.length")])
+    (let ([last (string->json (evaluate "JSON.stringify(window.__raised.at(-1).detail)"))] [count (evaluate "window.__raised.length")]
+          [offset (evaluate (format "~a.scrollTop" (scroller)))])
       (check-equal? 120 count)
+      (wheel! 600)
+      (test-runner:wait-until (lambda () (> (evaluate (format "~a.scrollTop" (scroller))) (+ offset 300))))
       (frames! 30)
       (check-equal? count (evaluate "window.__raised.length"))
       (check-equal? '() (reports-from from v))
@@ -204,10 +207,11 @@
       (test-runner:wait-until (lambda () (pair? (rests from))))
       (settle! v)
       (check-equal? '() (errors!))
-      (let ([posted (car (rests from))] [first (string->json last)])
-        (check (vector? (field first "cells")))
-        (check-equal? (map (lambda (key) (field first key)) '("version" "top" "bottom" "x" "placed" "rest" "cells"))
-                      (map (lambda (key) (field posted key)) '("version" "top" "bottom" "x" "placed" "rest" "cells")))))
+      (let ([posted (car (rests from))])
+        (check (vector? (field last "cells")))
+        (check-equal? (map (lambda (key) (field last key)) '("version" "x" "placed" "rest" "cells"))
+                      (map (lambda (key) (field posted key)) '("version" "x" "placed" "rest" "cells")))
+        (check (> (vector-ref (field posted "top") 0) (vector-ref (field last "top") 0)))))
     (resize! 1000 700)
     (settle! v)))
 
