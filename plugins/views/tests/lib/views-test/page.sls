@@ -244,6 +244,7 @@
           [(char=? c #\") (read p)]
           [(char=? c #\t) (get-string-n p 4) #t]
           [(char=? c #\f) (get-string-n p 5) #f]
+          [(char=? c #\n) (get-string-n p 4) 'null]
           [else (let loop ([cs '()])
                   (let ([c (peek-char p)])
                     (if (and (char? c) (or (char-numeric? c) (memv c '(#\- #\+ #\. #\e #\E))))
