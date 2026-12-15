@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (json) (web) (views) (layout) (buffers) (document)
-        (editing) (undo) (echo-area) (options) (web-test relay) (views-test settled) (views-test box) (views-test reader))
+        (editing) (undo) (echo-area) (options) (web-test relay) (views-test settled) (views-test box) (views-test reader) (views-test prose))
 
 (define early
   (string-append web-test/relay:script
@@ -14,24 +14,7 @@
 
 (evaluate views-test/settled:install-js)
 
-;; Lines of words of many lengths, no two lines alike, most of them
-;; several rows long in a view this wide; a line of one long word, which
-;; wraps inside it; and empty lines.
-(define (words line n)
-  (let loop ([k 0] [acc '()])
-    (if (= k n)
-        (apply string-append (reverse acc))
-        (let ([size (+ 1 (mod (* (+ line 3) (+ k 7) 31) 9))])
-          (loop (+ k 1) (cons (string-append (make-string size (integer->char (+ 97 (mod (+ line k) 26)))) " ") acc))))))
-
-(define (line-text i)
-  (cond
-    [(= (mod i 7) 3) ""]
-    [(= (mod i 7) 5) (format "~a ~a" i (make-string 150 (integer->char (+ 65 (mod i 26)))))]
-    [(= (mod i 7) 1) (format "~a short" i)]
-    [else (format "~a ~a" i (words i (+ 20 (mod (* i 13) 40))))]))
-
-(define b (buffers:make (buffers:free-name "prose") (apply string-append (map (lambda (i) (string-append (line-text (+ i 1)) "\n")) (iota 400)))))
+(define b (buffers:make (buffers:free-name "prose") (views-test/prose:text 400)))
 
 (layout:switch-to-buffer b)
 
