@@ -184,10 +184,10 @@
   (views:set-buffer! v b))
 
 ;; The page rests showing the pieces of the wide buffer's long line
-;; from a quarter into its fifth to half of its ninth, as rows where
+;; from a quarter into its fifth to half of its eleventh, as rows where
 ;; lines wrap: row 0 is the line before it.
 (define (rest-in-pieces! page)
-  (report! page v 1 0 #t (cons "top" '#(5 0.25)) (cons "bottom" '#(9 0.5))))
+  (report! page v 1 0 #t (cons "top" '#(5 0.25)) (cons "bottom" '#(11 0.5))))
 
 (test "switching wrapping off where a piece of a line cut across is the top row lays that piece at the left edge, as far past the edge as it was above the top, on the line's own row"
   (views:set-buffer! v wide)
@@ -229,10 +229,10 @@
                        seen))])
     (options:set! views:hand-scroll-moves-point #f)
     (check-equal? (list point-id (vector (vector (+ start 3000) 1 #t))) (switched (+ start 3000)))
-    (check-equal? (list point-id (vector (vector (+ start 4300) 1 #t))) (switched (+ start 4300)))
+    (check-equal? (list point-id (vector (vector (+ start 5300) 1 #t))) (switched (+ start 5300)))
     (check-equal? (list #f (vector (vector (+ start 1500) 1 #t))) (switched (+ start 1500)))
-    (check-equal? '(#f #f) (switched (+ start 4700)))
-    (check-equal? '(#f #f) (switched (+ start 5900)))
+    (check-equal? '(#f #f) (switched (+ start 5700)))
+    (check-equal? '(#f #f) (switched (+ start 5990)))
     (options:unset! views:hand-scroll-moves-point))
   (views:set-buffer! v b))
 
