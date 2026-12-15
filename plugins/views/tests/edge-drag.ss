@@ -82,8 +82,8 @@
 
 (define (first-line view) (document:line (buffers:document (views:buffer view)) 0))
 
-;; The timers running now that were not among BEFORE: a drag's ticks are
-;; the only ones these tests start.
+;; A drag's ticks are the only timers these tests start, so one that was
+;; not running before a press is that press's.
 (define (started before) (length (filter (lambda (t) (not (memq t before))) (timers:live))))
 
 (test "a drag held past the bottom edge moves a row each tick, and stops when the pointer comes back"
