@@ -274,7 +274,6 @@ rocket('tuna-scroller', {
       const lines = []
       let lo = null
       for (const row of found) {
-        // Pieces lie across the rows or flow along them.
         const down = row.pieces.length > 0 && flows(row.el)
         lo ??= down ? row.n + +row.pieces[0].dataset.tunaPiece : row.n
         if (down) {
