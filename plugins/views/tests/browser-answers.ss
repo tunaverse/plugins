@@ -122,14 +122,14 @@
 
 (define (screen-number) (evaluate "Number(document.querySelector('main#screen').dataset.count)"))
 
-;; What the page posted since FROM: each view's facts as the step's
-;; number, whether rows are asked for and the question answered; and the
-;; screens it said it applied.
+;; What the page posted since FROM: each view's facts as whether they
+;; name a placement, whether rows are asked for, and the state of the
+;; answer they carry or #f; and the screens it said it applied.
 (define (facts-since from)
   (map vector->list
        (vector->list
          (evaluate
-           (format "window.__relay.log.slice(~a).map((b) => JSON.parse(b).report).filter((r) => r && r.type === 'view').map((r) => [r.placed !== undefined, r.ask !== undefined, r.q !== undefined])"
+           (format "window.__relay.log.slice(~a).map((b) => JSON.parse(b).report).filter((r) => r && r.type === 'view').map((r) => [r.placed !== undefined, r.ask !== undefined, r.q === undefined ? false : r.state])"
              from)))))
 
 (define (applied-since from)
@@ -137,15 +137,16 @@
     (evaluate
       (format "window.__relay.log.slice(~a).map((b) => JSON.parse(b)).filter((s) => !s.event && !s.report).map((s) => s.applied)" from))))
 
-(define (answered? body) (and (string-search body "\"q\":") #t))
+(define (answered? body) (and (string-search body "\"state\":\"ok\"") #t))
 
 (define (string-search s part)
   (let loop ([i 0])
     (and (<= (+ i (string-length part)) (string-length s))
          (or (string=? part (substring s i (+ i (string-length part)))) (loop (+ i 1))))))
 
-;; The facts the page tells are sent on one at a time until those that
-;; answer the step are held; the value is how many were sent on.
+;; What the page tells is sent on one post at a time until the answer
+;; that reads the view the step left is held; the value is how many
+;; were sent on.
 (define (send-until-answer!)
   (let loop ([sent 0])
     (test-runner:wait-until (lambda () (pair? (held))))
@@ -153,13 +154,13 @@
         sent
         (begin (relay "send(0)") (loop (+ sent 1))))))
 
-(test "C-v into rows the page has not been drawn scrolls once; the facts that ask for the rows pass the key held behind the command, the answer comes once the rows cover the view, and nothing is sent after it"
+(test "C-v into rows the page has not been drawn scrolls once; the answer that says so asks for the rows and passes the key held behind the command, the view is read by a second question once the rows cover it, and nothing is sent after that"
   (start!)
   (let ([from (posts)])
     (relay facts)
     (test-browser:press! page "C-u 5 0 0 C-v")
     (wait-held 1)
-    (check-equal? '((#t #t #f)) (facts-since from))
+    (check-equal? '((#t #t "short")) (facts-since from))
     (test-browser:press! page "z")
     (let ([top (scroll-top)])
       (check (> top 5000))
@@ -172,7 +173,7 @@
       (check-equal? (list (- (views:point v) 1)) (typed #\z))
       (check (in-view? (views:point v)))
       (check-equal? 501 (car (lines-in-view)))
-      (check-equal? 1 (length (filter caddr (facts-since from))))
+      (check-equal? '("short" "ok") (filter values (map caddr (facts-since from))))
       (let ([sent (posts)] [screen (screen-number)])
         (test-runner:wait-for-batch)
         (settle!)
@@ -318,7 +319,7 @@
     (settle!)
     (let ([applied (applied-since from)])
       (check-equal? (list #f #t) (list (and (memv first applied) #t) (and (memv (+ first 1) applied) #t))))
-    (check-equal? 1 (length (filter caddr (facts-since from))))
+    (check-equal? '("ok") (filter values (map caddr (facts-since from))))
     (check (in-view? (views:point v)))
     (check (< 20 (car (lines-in-view)) 60))))
 

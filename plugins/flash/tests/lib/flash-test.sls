@@ -1,5 +1,5 @@
 #!tuna
-(import (test-user) (test-runner) (views) (buffers) (document) (layout) (keys) (echo-area) (haml) (web) (flash)
+(import (test-user) (test-runner) (views) (buffers) (document) (layout) (keys) (echo-area) (haml) (json) (web) (flash)
         (views-test page))
 
 ;; A user's page says which marks of a watch show; this one shows the
@@ -35,21 +35,26 @@
 
 (define (%answer-watches! client)
   (fold-left
-    (lambda (answered? w)
-      (let* ([n (string->number (test-user:element-attribute w "n"))] [in (test-user:element-attribute w "in")]
-             [v (views:find (string->number (substring in 5 (string-length in))))])
-        (if (member (cons client n) %watches)
+    (lambda (answered? e)
+      (let* ([question (string->json (test-user:element-attribute e "question"))] [q (cdr (assoc "q" question))]
+             [v (views:find (string->number (test-user:element-attribute e "data-view")))])
+        (if (or (not (equal? "shown" (cdr (assoc "kind" question)))) (member (cons client q) %watches))
             answered?
             (begin
-              (set! %watches (cons (cons client n) %watches))
+              (set! %watches (cons (cons client q) %watches))
               (web:post-report! client
-                (list (cons "type" "seen") (cons "q" n)
-                      (cons "seen" (list->vector
-                                     (map car (filter (lambda (m) (%shows? v (cadr m) (caddr m)))
-                                                      (views-test/page:watched (%view-element client v))))))))
+                (list (cons "type" "view") (cons "id" (views:id v)) (cons "q" q) (cons "state" "ok")
+                      (cons "result"
+                            (list->vector
+                              (fold-left (lambda (acc i) (if (memv i acc) acc (append acc (list i))))
+                                         '()
+                                         (list-sort <
+                                           (map (lambda (m) (string->number (car m)))
+                                                (filter (lambda (m) (%shows? v (cadr m) (caddr m)))
+                                                        (views-test/page:watched e)))))))))
               #t))))
     #f
-    (test-user:elements-with (test-user:screen client) "data-on:tuna-seen")))
+    (test-user:elements-with (test-user:screen client) "question")))
 
 ;; A client numbers its own questions, so a watch is known by both.
 (define %watches '())

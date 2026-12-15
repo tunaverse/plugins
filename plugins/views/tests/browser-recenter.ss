@@ -73,25 +73,20 @@
                       (list (cons "expression" js) (cons "awaitPromise" #t) (cons "returnByValue" #t)))))])
     (cdr (assoc "value" (cdr (assoc "result" answer))))))
 
-;; The scrolling box is the page's own, in the shadow root of the view's
-;; element, so a length set there stays through the screens that follow.
-(define (set-line-length! value)
-  (evaluate (format "(() => { const s = scrollBox(document.getElementById('view-~a')).style; ~a; return true })()" (views:id v)
-                    (if value (format "s.setProperty('--views-line-height', '~a')" value) "s.removeProperty('--views-line-height')"))))
-
-(define (line-length)
-  (evaluate (format "getComputedStyle(scrollBox(document.getElementById('view-~a'))).getPropertyValue('--views-line-height')" (views:id v))))
-
 (define probed '())
 
 ;; A key's screen can be applied before the page's answer has moved
 ;; point, so point is read only once the answer has come. A wait that
 ;; fails gives no answer, which is not an answer that names no place.
-(define (note-probe next client who ask)
-  (let ([answer (guard (e [(error? e) (set! probed (cons 'failed probed)) (raise e)])
-                  (next client who ask))])
-    (set! probed (cons (if (assoc "at" answer) 'place 'none) probed))
-    answer))
+(define (note-answer next client who count ask)
+  (let ([answers (guard (e [(error? e) (set! probed (cons 'failed probed)) (raise e)])
+                   (next client who count ask))])
+    (set! probed
+      (cons (let* ([answer (car answers)] [result (assoc "result" answer)])
+              (list (cdr (assoc "state" answer))
+                    (and result (assoc "at" (cdr result)) (assoc "caret" (cdr result)) 'place)))
+            probed))
+    answers))
 
 (define (move-to-row! row)
   (let ([before (length probed)])
@@ -100,25 +95,10 @@
     (test-browser:wait-for-applied page)
     (list (views:point v) (car probed))))
 
-(test "M-r counts in the length of the view's lines, and where the view gives none the page answers with no place and point stays"
-  (advice-add! web:await note-probe)
+(test "M-r counts in the length of the view's lines, and the page names each row by its marks and the caret at its start"
+  (advice-add! web:await-all note-answer)
   (let* ([fourth (move-to-row! 4)] [ninth (move-to-row! 9)])
-    (check-equal? '(place place) (list (cadr fourth) (cadr ninth)))
+    (check-equal? '(("ok" place) ("ok" place)) (list (cadr fourth) (cadr ninth)))
     (check (not (= (car fourth) (car ninth))))
-    (set-line-length! "0px")
-    (check-equal? (list (list (car ninth) 'none) "0px") (list (move-to-row! 4) (line-length)))
-    (set-line-length! #f)
     (check-equal? fourth (move-to-row! 4)))
-  (advice-remove! web:await note-probe))
-
-(define (probe-answer unit)
-  (let* ([id (format "view-~a" (views:id v))] [c (test-browser:client page)]
-         [answer (web:await c 'probe-answer
-                   (lambda (q)
-                     (web:call-page! c "tunaProbe"
-                       `(("q" . ,q) ("from" . ,id) ("in" . ,id) ("at" . "start") ("off" . 4) ("unit" . ,unit)))))])
-    (if (assoc "at" answer) 'place 'none)))
-
-(test "a probe told a length that is not a number of pixels names no place"
-  (evaluate (format "(() => { scrollBox(document.getElementById('view-~a')).style.setProperty('--recenter-test-line', '1lh'); return true })()" (views:id v)))
-  (check-equal? '(place none) (map probe-answer '("--views-line-height" "--recenter-test-line"))))
+  (advice-remove! web:await-all note-answer))

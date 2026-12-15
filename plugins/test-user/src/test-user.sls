@@ -1,9 +1,10 @@
 #!tuna
-(import (web) (keys) (layout) (views) (buffers) (document) (haml) (test-runner))
+(import (web) (keys) (layout) (views) (buffers) (document) (haml) (json) (test-runner))
 
 (define-record-type %page
   (sealed #t)
-  (fields (mutable screen) (mutable sxml) (mutable title) (mutable calls) answer (mutable screened) (mutable held)))
+  (fields (mutable screen) (mutable sxml) (mutable title) (mutable calls) answer (mutable screened) (mutable held)
+          unsupported))
 
 (define %pages (make-weak-eq-hashtable))
 
@@ -12,13 +13,18 @@
 (define open-client
   (case-lambda
     [() (open-client (lambda (name value) 'null))]
-    [(answer) (open-client answer (lambda (client) #f))]
+    [(answer) (%open-client answer #f)]
     [(answer screened)
-     (unless (procedure? answer)
-       (assertion-violation 'test-user:open-client "not a procedure" answer))
      (unless (procedure? screened)
        (assertion-violation 'test-user:open-client "not a procedure" screened))
-     (let* ([page (make-%page #f #f #f '() answer screened #f)]
+     (%open-client answer screened)]))
+
+(define (%open-client answer screened)
+  (unless (procedure? answer)
+    (assertion-violation 'test-user:open-client "not a procedure" answer))
+  (letrec* ([page (make-%page #f #f #f '() answer
+                              (or screened (lambda (client) (%answer-unsupported! page client)))
+                              #f (make-eqv-hashtable))]
             [client (web:open-client
                       (lambda (client screen title)
                         (%page-screen-set! page screen)
@@ -39,8 +45,41 @@
                       (lambda (client name value)
                         (set! %answered? #t)
                         ((%page-answer page) name value)))])
-       (hashtable-set! %pages client page)
-       client)]))
+    (hashtable-set! %pages client page)
+    client))
+
+;; This page runs none of a browser page's code, so nothing in it reads
+;; a view's layout, and it says so to each question its screens bring,
+;; once: a command that asks is told at once, as on a page that could
+;; answer, and does not wait out its limit.
+(define (%answer-unsupported! page client)
+  (and (%asks? (%page-screen page))
+       (%answer-questions! page client)))
+
+;; Most screens ask nothing, and a test may send one no reader of HTML
+;; takes, so a screen is read only when it can hold a question.
+(define (%asks? html)
+  (let ([text (utf8->string (if (bytevector? html) html (html->bytevector html)))] [word " question=\""])
+    (let ([n (string-length word)])
+      (let loop ([i 0])
+        (and (fx<= (fx+ i n) (string-length text))
+             (or (string=? word (substring text i (fx+ i n))) (loop (fx+ i 1))))))))
+
+(define (%answer-questions! page client)
+  (fold-left
+    (lambda (answered? element)
+      (let* ([question (string->json (element-attribute element "question"))]
+             [q (cdr (assoc "q" question))])
+        (if (hashtable-contains? (%page-unsupported page) q)
+            answered?
+            (begin
+              (hashtable-set! (%page-unsupported page) q #t)
+              (web:post-report! client
+                (list (cons "type" "view") (cons "id" (string->number (element-attribute element "data-view")))
+                      (cons "q" q) (cons "state" "unsupported")))
+              #t))))
+    #f
+    (elements-with (screen client) "question")))
 
 ;; What a client does with each screen it is given is its test's to say,
 ;; also for a client another aid opened, such as the first.

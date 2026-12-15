@@ -134,7 +134,7 @@
 
 ;; The inner view stands five lines above the outer view's bottom edge,
 ;; so its later rows show in its own box and not to the reader.
-(test "a watch on a view that another view's edge cuts tells only what shows, and while its element is drawn neither view's extent nor offset changes"
+(test "a watch on a view that another view's edge cuts tells only what shows, and while its question is drawn neither view's extent nor offset changes"
   (let* ([cut (views:make (buffers:make (buffers:free-name "cut") (lines "cut" 300)))]
          [holder (buffers:make (buffers:free-name "holder") (lines "holder" 300))]
          [at (document:line-start (buffers:document holder) 100)])
@@ -154,39 +154,38 @@
       (let* ([doc (buffers:document (views:buffer cut))]
              [range (lambda (line) (cons (document:line-start doc line) (+ (document:line-start doc line) 3)))])
         (evaluate (format (string-append "(() => { let watched = false;"
-                                         " const read = () => { watched ||= document.querySelector('tuna-watch') !== null;"
-                                         "   return [~a, ~a].map((s) => [s.scrollHeight, s.scrollWidth, s.scrollTop, s.scrollLeft].join(' '))"
-                                         "     .concat(document.querySelector('tuna-watch[style]') === null ? [] : ['a style on the watch']).join(' / '); };"
+                                         " const read = () => { watched ||= document.querySelector('tuna-scroller[question]') !== null;"
+                                         "   return [~a, ~a].map((s) => [s.scrollHeight, s.scrollWidth, s.scrollTop, s.scrollLeft].join(' ')).join(' / '); };"
                                          " const seen = new Set([read()]); let on = true;"
                                          " const frame = () => { if (!on) return; seen.add(read()); requestAnimationFrame(frame); };"
                                          " requestAnimationFrame(frame); document.addEventListener('datastar-fetch', () => queueMicrotask(() => seen.add(read())));"
                                          " window.__stopSampling = () => { on = false; seen.add(read()); return [watched, [...seen]]; }; return true; })()")
                     (scroller outer) (scroller cut)))
-        (check-equal? (list (range 2)) (views:watch cut (test-browser:client page) (list (range 2) (range 9))))
+        (check-equal? (list (list (range 2) #f)) (views:watch (test-browser:client page) (list (list cut (range 2) (range 9)))))
         (test-browser:wait-for-applied page)
         (frames! 3)
         (let ([sampled (evaluate "window.__stopSampling()")])
           (check-equal? #t (vector-ref sampled 0))
           (check-equal? 1 (vector-length (vector-ref sampled 1))))))))
 
-;; A watch's element is drawn after the stand-ins. Rows cut from the end
-;; in the screen that draws it shrink what the stand-in below stands for,
-;; and the page must size that stand-in while the watch is there.
-(test "rows cut from a view's end in the screen that draws a watch leave the view its settled scroll height in every frame the watch is drawn"
+;; Rows cut from the end in the screen that draws a question shrink what
+;; the stand-in below stands for, and the page must size that stand-in
+;; before it answers.
+(test "rows cut from a view's end in the screen that draws a question leave the view its settled scroll height in every frame the question is drawn"
   (let ([watched (buffers:make (buffers:free-name "watched") (lines "watched" 600))])
     (layout:switch-to-buffer watched)
     (let* ([v (layout:selected-view)] [doc (buffers:document watched)]
            [range (cons (document:line-start doc 2) (+ (document:line-start doc 2) 3))])
       (settle! v)
       (evaluate (format (string-append "(() => { const s = ~a; const seen = []; let on = true;"
-                                       " const frame = () => { if (!on) return; seen.push([document.querySelector('tuna-watch') !== null, s.scrollHeight]);"
+                                       " const frame = () => { if (!on) return; seen.push([document.querySelector('tuna-scroller[question]') !== null, s.scrollHeight]);"
                                        "   requestAnimationFrame(frame); };"
                                        " requestAnimationFrame(frame);"
                                        " window.__stopSampling = () => { on = false; return seen; }; return true; })()")
                   (scroller v)))
       (let ([before (evaluate (format "~a.scrollHeight" (scroller v)))])
         (buffers:replace! watched (document:line-start doc 300) (- (document:length doc) 1) "")
-        (check-equal? (list range) (views:watch v (test-browser:client page) (list range)))
+        (check-equal? (list (list range)) (views:watch (test-browser:client page) (list (list v range))))
         (settle! v)
         (let ([after (evaluate (format "~a.scrollHeight" (scroller v)))]
               [drawn (filter (lambda (sample) (vector-ref sample 0)) (vector->list (evaluate "window.__stopSampling()")))])

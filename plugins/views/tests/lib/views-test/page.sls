@@ -16,50 +16,57 @@
                    #t)])
     page))
 
-;; A step, a probe or a watch a screen carries is carried out once, as
-;; the page does, and answered with what the answer procedure gives for
-;; it, if anything, as a report that names the question. A probe is given
-;; its call's fields; a watch its number, the element it looks in and
-;; what it marked there, as the page would find it.
+;; A question a screen carries is answered once, as the page's scroller
+;; answers it, with what the answer procedure gives for it, if anything.
+;; The procedure is given "step" and the placement for a question about
+;; where a step left the view, "probe" and the question for one about a
+;; row, and "watch" with the question's number, the view's element and
+;; what is marked there for one about what shows. What it gives is the
+;; answer's fields: the view's facts for a step, with how far the step
+;; went as "moved"; "at" and "count" for a row; "seen" with the marks'
+;; names for what shows. A "state" it gives is sent as given.
 (define (answer-steps! page)
-  (let* ([c (%page-client page)] [screen (test-user:screen c)]
-         [answer! (lambda (answered? name question fields)
-                    (let ([event ((%page-answer page) name fields)])
-                      (if (pair? event)
-                          (begin
-                            (web:post-report! c
-                              (append (remp (lambda (f) (equal? (car f) "q")) event) (list (cons "q" question))))
-                            #t)
-                          answered?)))])
+  (let ([c (%page-client page)])
     (fold-left
-      (lambda (answered? call)
-        (if (equal? "tunaProbe" (car call))
-            (answer! answered? "probe" (field (cdr call) "q") (cdr call))
-            answered?))
-      (fold-left
-      (lambda (answered? w)
-        (let ([n (number w "n")] [in (test-user:element-attribute w "in")])
-          (if (hashtable-contains? (%page-steps page) (string->symbol (format "watch ~a" n)))
+      (lambda (answered? s)
+        (let* ([question (read-json (test-user:element-attribute s "question"))] [q (field question "q")]
+               [id (test-user:element-attribute s "id")] [kind (field question "kind")])
+          (if (hashtable-contains? (%page-steps page) q)
               answered?
-              (begin
-                (hashtable-set! (%page-steps page) (string->symbol (format "watch ~a" n)) #t)
-                (answer! answered? "watch" n
-                         (list (cons "n" n) (cons "in" in)
-                               (cons "marks" (let ([e (find (lambda (e) (equal? in (test-user:element-attribute e "id")))
-                                                            (test-user:elements-with screen "id"))])
-                                               (if e (watched e) '())))))))))
-      (fold-left
-        (lambda (answered? s)
-          (let* ([place (read-json (test-user:element-attribute s "place"))] [n (field place "n")])
-            (if (and (or (field place "by") (field place "cells")) (not (hashtable-contains? (%page-steps page) n)))
-                (begin
-                  (hashtable-set! (%page-steps page) n #t)
-                  (answer! answered? "step" (field place "q") place))
-                answered?)))
-        #f
-        (test-user:elements-with screen "place"))
-      (test-user:elements-with screen "data-on:tuna-seen"))
-      (test-user:take-page-calls! c))))
+              (let ([event (cond
+                             [(equal? kind "settled")
+                              ((%page-answer page) "step" (read-json (test-user:element-attribute s "place")))]
+                             [(equal? kind "row") ((%page-answer page) "probe" (cons (cons "in" id) question))]
+                             [else ((%page-answer page) "watch" (list (cons "n" q) (cons "in" id) (cons "marks" (watched s))))])])
+                (hashtable-set! (%page-steps page) q #t)
+                (if (pair? event)
+                    (begin
+                      (web:post-report! c (answer-item (number s "data-view") q event))
+                      #t)
+                    answered?)))))
+      #f
+      (test-user:elements-with (test-user:screen c) "question"))))
+
+;; A step that went none of its way met the text's end, as the scroller
+;; tells it.
+(define (answer-item id q event)
+  (let* ([given (lambda (name) (field event name))]
+         [moved (given "moved")] [at (given "at")] [seen (given "seen")]
+         [state (or (given "state")
+                    (if (and moved (zero? (vector-ref moved 0)) (zero? (vector-ref moved 1))) "end" "ok"))]
+         [result (cond
+                   [(given "result") => values]
+                   [at (cons (cons "at" at)
+                             (if (and (given "count") (fx> (vector-length at) 0))
+                                 (list (cons "caret" (vector (vector-ref at 0) (given "count"))))
+                                 '()))]
+                   [seen (list->vector
+                           (fold-right (lambda (i acc) (if (and (pair? acc) (= i (car acc))) acc (cons i acc)))
+                                       '() (list-sort < (map string->number (vector->list seen)))))]
+                   [else #f])])
+    (append (list (cons "type" "view") (cons "id" id) (cons "q" q) (cons "state" state))
+            (if result (list (cons "result" result)) '())
+            (remp (lambda (f) (member (car f) '("type" "id" "q" "state" "result" "moved" "at" "count" "seen"))) event))))
 
 (define (client page) (%page-client page))
 
@@ -139,7 +146,7 @@
              (set! at after)))]
         [(and (pair? node) (symbol? (car node)) (not (eq? (car node) '\x40;)))
          (enter! node)
-         (let ([name (test-user:element-attribute node "data-tuna-watch")]
+         (let ([name (test-user:element-attribute node "data-tuna-range")]
                [children (let ([rest (cdr node)]) (if (and (pair? rest) (pair? (car rest)) (eq? (caar rest) '\x40;)) (cdr rest) rest))])
            (cond
              [(not name) (for-each walk children)]

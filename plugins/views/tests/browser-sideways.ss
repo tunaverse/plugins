@@ -35,7 +35,7 @@
 
 ;; The page says whether the character at P shows at all.
 (define (shown? p)
-  (pair? (views:watch v (test-browser:client page) (list (cons p (+ p 1))))))
+  (pair? (car (car (views:watch (test-browser:client page) (list (list v (cons p (+ p 1)))))))))
 
 (define (position-of text) (views-test/text:position-of v text))
 

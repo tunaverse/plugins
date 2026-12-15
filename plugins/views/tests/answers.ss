@@ -22,18 +22,19 @@
 
 (define (place) (views-test/page:prop (views-test/page:shown-element desktop v) "place"))
 
+(define (question) (views-test/page:prop (views-test/page:shown-element desktop v) "question"))
+
 (define silent (lambda (name value) 'null))
 
-;; The facts a page tells once it has carried out the step its screen
-;; shows, with line TOP at its top edge; with ANSWER? they name the
-;; step's question, as the facts told once what is drawn covers the view.
-(define (tell-step! top answer? . overrides)
-  (let ([step (place)])
-    (web:post-report! c
-      (append (apply views-test/page:report-item desktop v top 0 #f (cons "placed" (field step "n")) overrides)
-              (list (cons "moved" '#(0 1)))
-              (if answer? (list (cons "q" (field step "q"))) '())))
-    (test-user:settle)))
+;; The answer a page gives once it has carried out the step its screen
+;; shows, with line TOP at its top edge: STATE with the view's facts.
+(define (step-answer top state . overrides)
+  (append (apply views-test/page:report-item desktop v top 0 #f (cons "placed" (field (place) "n")) overrides)
+          (list (cons "q" (field (question) "q")) (cons "state" state))))
+
+(define (tell-step! top state . overrides)
+  (web:post-report! c (apply step-answer top state overrides))
+  (test-user:settle))
 
 (define (start! top)
   (views-test/page:set-answer! desktop silent)
@@ -52,17 +53,19 @@
   (check-equal? (+ (line-start 40) 1) (views:point v))
   (check-equal? "xline 40" (line-text 40)))
 
-(test "facts that say the step was carried out, and ask for rows, are no answer: the key stays held, the rows asked for are drawn, and the step is drawn again under the same numbers until the facts that name its question come"
+(test "an answer that says the step was carried out into rows not drawn, and asks for them, ends nothing: the key stays held, the rows asked for are drawn, and the step is drawn again under its own number with a new question until the page answers that one"
   (start! 10)
   (test-user:press-together! c "C-v y")
   (test-user:settle)
-  (let ([step (place)])
+  (let ([step (place)] [first (field (question) "q")])
     (check (field step "by"))
-    (tell-step! 100 #f)
+    (tell-step! 100 "short")
     (check-equal? step (place))
+    (check-equal? (list "settled" (field step "n") #t)
+                  (list (field (question) "kind") (field (question) "n") (> (field (question) "q") first)))
     (check (member 100 (map car (views-test/page:line-marks (views-test/page:shown-element desktop v)))))
     (check-equal? (line-start 10) (views:point v))
-    (tell-step! 100 #t)
+    (tell-step! 100 "ok")
     (check-equal? #f (field (place) "by"))
     (check-equal? (+ (line-start 100) 1) (views:point v))
     (check-equal? "yline 100" (line-text 100))))
@@ -71,10 +74,8 @@
   (start! 10)
   (test-user:press-together! c "C-v z")
   (test-user:settle)
-  (let ([step (place)])
-    (web:post-report! c
-      (append (views-test/page:report-item desktop v 150 0 #f (cons "placed" (field step "n")))
-              (list (cons "moved" '#(0 1)) (cons "q" (field step "q")))))
+  (begin
+    (web:post-report! c (step-answer 150 "ok"))
     (buffers:replace! b 1 1 "new\n")
     (test-user:settle)
     (check-equal? "zline 150" (line-text 151))
@@ -86,13 +87,11 @@
   (let ([before (text)])
     (test-user:press-together! c "C-v w")
     (test-user:settle)
-    (let ([step (place)])
+    (let ([answer (apply step-answer 200 "ok" overrides)])
       (change!)
       (let ([failed (failure
                       (lambda ()
-                        (web:post-report! c
-                          (append (apply views-test/page:report-item desktop v 200 0 #f (cons "placed" (field step "n")) overrides)
-                                  (list (cons "moved" '#(0 1)) (cons "q" (field step "q")))))
+                        (web:post-report! c answer)
                         (test-user:settle)))])
         (list failed (equal? before (text)))))))
 
@@ -184,11 +183,10 @@
   (let* ([range (cons (line-start 12) (line-start 13))]
          [watcher (begin
                     (views-test/page:set-answer! desktop silent)
-                    (spawn-task (lambda (restore) (views:watch v c (list range)))))])
+                    (spawn-task (lambda (restore) (views:watch c (list (list v range))))))])
     (test-user:settle)
     (buffers:replace! b 1 1 "more\n")
     (test-user:settle)
-    (let ([watch (car (test-user:elements-with (test-user:screen c) "data-on:tuna-seen"))])
-      (web:post-report! c `(("type" . "seen") ("q" . ,(string->number (test-user:element-attribute watch "n"))) ("seen" . #("m0")))))
-    (check-equal? (list (cons (+ (car range) 5) (+ (cdr range) 5)))
+    (web:post-report! c `(("type" . "view") ("id" . ,(views:id v)) ("q" . ,(field (question) "q")) ("state" . "ok") ("result" . #(0))))
+    (check-equal? (list (list (cons (+ (car range) 5) (+ (cdr range) 5))))
                   (let-values ([(how values) (join-task watcher)]) (car values)))))
