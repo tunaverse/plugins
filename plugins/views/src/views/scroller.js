@@ -1446,7 +1446,7 @@ function start(host, root) {
         }
         if (found === null) return { state: 'unsupported' }
         const landing = [found.pos, found.side, Math.round(found.x / unit) * unit]
-        to.push(found.also.length > 0 ? [...landing, found.also] : landing)
+        to.push(found.span === null ? landing : [...landing, found.span])
         if (found.found === Math.abs(rows)) continue
         if (rows > 0 ? part.hi === s.total : part.lo === 0) ended.push(i)
         else short.push([i, found.found])

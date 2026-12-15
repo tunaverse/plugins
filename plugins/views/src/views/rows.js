@@ -19,9 +19,6 @@ const inLine = /^(inline|contents|ruby)/
 const mostProbes = 64
 // Boxes are laid in 64ths of a pixel, so edges nearer than this are one.
 const near = 1
-// A landing names no more positions than this beside its own: the
-// server reads no more.
-const mostAlso = 3
 
 export class Unreadable extends Error {}
 
@@ -254,13 +251,14 @@ export function read(roots, left, foreign) {
     return { b, i, lead, x: lead === u.way > 0 ? r.left : r.right, top: r.top, bottom: r.bottom }
   }
 
+  const rowStart = (b) => {
+    const row = emptyRow(b)
+    return row === null ? null : { b, i: -1, lead: true, x: row.x, top: row.top, bottom: row.bottom }
+  }
+
   function edgesIn(b, pos) {
     const units = unitsOf(b)
-    if (units.length === 0) {
-      if (b.emptyAt !== pos) return { lead: null, trail: null }
-      const row = emptyRow(b)
-      return { lead: row === null ? null : { b, i: -1, lead: true, x: row.x, top: row.top, bottom: row.bottom }, trail: null }
-    }
+    if (units.length === 0) return { lead: b.emptyAt === pos ? rowStart(b) : null, trail: null }
     let lo = 0
     let hi = units.length
     while (lo < hi) {
@@ -269,22 +267,28 @@ export function read(roots, left, foreign) {
       else hi = mid
     }
     // LO is the first unit that ends after POS: it starts at POS or
-    // holds it, and the one before may end there.
+    // holds it, and the one before may end there. So may a text that
+    // draws nothing, standing at POS after the text that ends there:
+    // where a row breaks between the two, an engine lays it on either
+    // row, so the end of the text that is drawn is the place, and the
+    // empty text's own only where no drawn text ends at POS.
     const starts = lo < units.length && units[lo].start === pos
     const holds = lo < units.length && units[lo].start < pos
-    const ends = lo > 0 && units[lo - 1].end === pos
+    let last = lo - 1
+    for (let i = last; i >= 0 && units[i].end === pos; i--) {
+      if (units[i].start < pos) {
+        last = i
+        break
+      }
+    }
+    const ends = last >= 0 && units[last].end === pos
     return {
       lead: starts ? edge(b, lo, true) : null,
-      trail: holds ? edge(b, lo, false) : ends ? edge(b, lo - 1, false) : null,
+      trail: holds ? edge(b, lo, false) : ends ? edge(b, last, false) : null,
     }
   }
 
   const firstOf = (b) => (unitsOf(b).length > 0 ? b.units[0].start : b.emptyAt)
-
-  const rowStart = (b) => {
-    const row = emptyRow(b)
-    return row === null ? null : { b, i: -1, lead: true, x: row.x, top: row.top, bottom: row.bottom }
-  }
 
   // The first thing laid out from unit I of block K on, the WAY given:
   // how many stand-ins the walk had passed when it read it, and for one
@@ -421,12 +425,12 @@ export function read(roots, left, foreign) {
   // at and the one it ends at.
   function nearest(row, x) {
     const b = row.b
-    if (row.hi <= row.lo) return { pos: b.emptyAt, lead: true, x: row.x, top: row.top, also: [] }
+    if (row.hi <= row.lo) return { pos: b.emptyAt, lead: true, x: row.x, top: row.top, span: null }
     const units = unitsOf(b)
     const offers = []
     const offer = (j, lead) => {
       const e = edge(b, j, lead)
-      if (e !== null) offers.push({ pos: lead ? units[j].start : units[j].end, lead, x: e.x, top: e.top })
+      if (e !== null) offers.push({ pos: lead ? units[j].start : units[j].end, lead, x: e.x, top: e.top, bottom: e.bottom })
     }
     if (b.mixed) {
       for (let j = row.lo; j < row.hi; j++) {
@@ -462,13 +466,18 @@ export function read(roots, left, foreign) {
     for (const o of offers) if (best === null || Math.abs(o.x - x) < Math.abs(best.x - x)) best = o
     if (best === null) return null
     // Where one thing ends and the next starts at one point, with only
-    // what draws nothing between them, both positions are that point,
-    // and only the server knows which of them a cursor stands at.
-    const also = []
+    // what draws nothing between them, every position from the one to
+    // the other is that point, and only the server knows which of them
+    // a cursor stands at. An offer is at the point where it is at the
+    // same place across on the same row: a unit laid over two rows
+    // ends on the row below.
+    let [least, greatest] = [best.pos, best.pos]
     for (const o of offers) {
-      if (o.pos !== best.pos && Math.abs(o.x - best.x) <= near && !also.includes(o.pos) && also.length < mostAlso) also.push(o.pos)
+      if (Math.abs(o.x - best.x) > near || o.top >= best.bottom - near || best.top >= o.bottom - near) continue
+      least = Math.min(least, o.pos)
+      greatest = Math.max(greatest, o.pos)
     }
-    return { ...best, also }
+    return { ...best, span: least < greatest ? [least, greatest] : null }
   }
 
   // A place that ends a unit is on the upstream side only where the
@@ -486,9 +495,9 @@ export function read(roots, left, foreign) {
       return c === null ? null : { x: c.x - left, top: c.top, bottom: c.bottom, el: c.i < 0 ? c.b.el : unitsOf(c.b)[c.i].el ?? unitsOf(c.b)[c.i].node.parentElement }
     },
     // ROWS rows from the cursor, toward GOAL where one is kept: where
-    // the walk ends, the other positions laid at that point, and how
-    // many rows it went, fewer where what is read ends first. Null
-    // where the cursor is not laid out.
+    // the walk ends, the least and the greatest position laid at that
+    // point where they differ, and how many rows it went, fewer where
+    // what is read ends first. Null where the cursor is not laid out.
     move(pos, side, goal, rows) {
       const c = caret(pos, side)
       if (c === null) return null
@@ -505,7 +514,7 @@ export function read(roots, left, foreign) {
       }
       const place = nearest(row, x)
       if (place === null) return null
-      return { pos: place.pos, side: sideOf(place), x: x - left, found, also: place.also }
+      return { pos: place.pos, side: sideOf(place), x: x - left, found, span: place.span }
     },
   }
 }

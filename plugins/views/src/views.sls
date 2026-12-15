@@ -2236,34 +2236,31 @@
                                           (memv (vector-ref x 1) '(1 -1))
                                           (let ([x (vector-ref x 2)]) (and (real? x) (finite? x)))
                                           (or (fx= (vector-length x) 3)
-                                              (let ([also (vector-ref x 3)])
-                                                (and (vector? also) (fx<= 1 (vector-length also) most-also)
-                                                     (for-all within? (vector->list also))))))))]
+                                              (let ([span (vector-ref x 3)])
+                                                (and (vector? span) (fx= (vector-length span) 2)
+                                                     (within? (vector-ref span 0)) (within? (vector-ref span 1))
+                                                     (fx< (vector-ref span 0) (vector-ref span 1))
+                                                     (fx<= (vector-ref span 0) (vector-ref x 0) (vector-ref span 1))))))))]
                   [landings (and to (map (lambda (x) (landing-at b x)) to))]
                   [ended (if (eq? state 'end) (listed "ended" index?) '())])
              (unless (and landings (for-all values landings) (fx= (length landings) count) ended (eq? (pair? ended) (eq? state 'end)))
                (refuse unreadable))
              (cons state (cons ended landings))))])))
 
-  ;; A page names beside a landing at most this many other positions.
-  (define most-also 3)
-
-  ;; The landing a page names by X, its position, side and place across
-  ;; and perhaps other positions; #f where no cursor can stand there.
-  ;; Where one node ends and the next starts, positions with only the
-  ;; nodes' openings and closings between them are laid at one point,
-  ;; and the page cannot tell which of them is the stop: it names the
-  ;; one its reading came to and the others it found at that point, and
-  ;; the stop of the place it named is taken if it lies among those. A
-  ;; stop outside them may be drawn elsewhere, as past the end of a
-  ;; block, so it is not taken.
+  ;; The landing a page names by X: its position, side and place
+  ;; across, and where other positions are laid at the same point, the
+  ;; least and the greatest of them all. #f where no cursor can stand
+  ;; there. Where one node ends and the next starts, positions with only
+  ;; the nodes' openings and closings between them are laid at one
+  ;; point, and the page cannot tell which of them is the stop: the stop
+  ;; of the place it named is taken if it lies among those. A stop
+  ;; outside them may be drawn elsewhere, as past the end of a block, so
+  ;; it is not taken.
   (define (landing-at b x)
     (let* ([p (vector-ref x 0)] [goal (inexact (vector-ref x 2))] [s (buffers:stop b p)])
       (cond
         [(eqv? s p) (make-row-landing p (vector-ref x 1) goal)]
-        [(and s (fx= (vector-length x) 4)
-              (let ([also (vector->list (vector-ref x 3))])
-                (fx<= (apply fxmin p also) s (apply fxmax p also))))
+        [(and s (fx= (vector-length x) 4) (fx<= (vector-ref (vector-ref x 3) 0) s (vector-ref (vector-ref x 3) 1)))
          (make-row-landing s 1 goal)]
         [else #f])))
 
