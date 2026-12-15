@@ -321,6 +321,7 @@ function start(host, root) {
   let answered = null
   let again = 0
   let asks = 0
+  let askedAtRest = false
   let kept = 0
   let armed = false
   let owed = false
@@ -1171,6 +1172,7 @@ function start(host, root) {
     told = wire
     if (asking) {
       asked = true
+      askedAtRest = rest
       clearTimeout(again)
       again = setTimeout(askAgain, askWait)
     }
@@ -1178,6 +1180,7 @@ function start(host, root) {
     return true
   }
 
+  // The rest told with a lost ask was lost with it.
   function askAgain() {
     again = 0
     if (!asked) return
@@ -1185,6 +1188,7 @@ function start(host, root) {
     asks++
     asked = false
     told = ''
+    resting ||= askedAtRest
     onFrame()
   }
 
