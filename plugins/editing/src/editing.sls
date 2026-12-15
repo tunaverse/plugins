@@ -1068,16 +1068,19 @@
 ;; every cursor then moves in this one turn, or none does.
 (define (%move-lines who n)
   (let* ([view (views:command-view who)]
-         [landed (and (line-move-visual) (fixnum? n) (not (fx= n 0)) (views:row-motion who view n (line-motion-continues?)))])
+         [landed (and (line-move-visual) (fixnum? n) (not (fx= n 0))
+                      (views:row-motion who view n (if (line-motion-continues?) 'kept-goals 'fresh-goals)))])
     (if landed
         (let ([landings (make-eq-hashtable)])
-          (for-each (lambda (c l) (eq-hashtable-set! landings c l)) (views:cursors view) (cdr landed))
+          (for-each (lambda (cursor landing) (eq-hashtable-set! landings cursor landing)) (views:cursors view) landed)
           (%move-cursors! who view n
-            (lambda (c doc lo hi) (let ([l (eq-hashtable-ref landings c #f)]) (values (vector-ref l 0) l)))
+            (lambda (cursor doc lo hi)
+              (let ([landing (eq-hashtable-ref landings cursor #f)])
+                (values (views:landing-position landing) landing)))
             #f
-            (lambda (c l)
-              (views:set-cursor-side! c (vector-ref l 1))
-              (views:set-cursor-goal-x! c (vector-ref l 2)))))
+            (lambda (cursor landing)
+              (views:set-cursor-side! cursor (views:landing-side landing))
+              (views:set-cursor-goal-x! cursor (views:landing-goal-x landing)))))
         (move-cursors! who view n (line-motion-target view n)))))
 
 (commands:define-command (next-line [n (commands:prefix-number)])

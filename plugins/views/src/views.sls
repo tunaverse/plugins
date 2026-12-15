@@ -97,6 +97,7 @@
    view-record-narrowing-set! view-record-shown-count body-size-in
    cursor-record? cursor-record-view cursor-record-goal cursor-record-goal-set!
    cursor-record-side cursor-record-side-set! cursor-record-goal-x cursor-record-goal-x-set!
+   row-landing? row-landing-position row-landing-side row-landing-goal-x
    spot-position point-of mark-of set-cursor-spots! move-point! add-cursor-at! primary-moved! mark-dirty!
    bounds-of live-folds folds-holding open-folds! change-folds! tell-opened! add-fold! narrow-view! widen-view! stop-after stop-before
    set-view-option! remove-view-option! own-option? replace-own-option! state-entry view-record-states view-record-states-set!
@@ -258,6 +259,12 @@
     (protocol
       (lambda (new)
         (lambda (view point mark) (new view point mark 1 #f #f)))))
+
+  ;; Where a move by rows puts one cursor: POSITION on SIDE, with GOAL-X
+  ;; the goal the run of moves keeps.
+  (define-record-type row-landing
+    (sealed #t)
+    (fields position side goal-x))
 
   (define (reset-cursor-row! c)
     (cursor-record-side-set! c 1)
@@ -2109,10 +2116,10 @@
   (define (caret? x)
     (and (vector? x) (fx= (vector-length x) 2) (string? (vector-ref x 0)) (count? (vector-ref x 1))))
 
-  ;; What a move's answer names: for ok and end, where each cursor lands,
-  ;; a position, a side and its goal, and for end the cursors whose way
-  ;; met the content's end; for short, the cursors whose way left what
-  ;; the page holds, each with the rows it found. The page read the text
+  ;; What a move's answer names: for ok and end, each cursor's landing,
+  ;; and for end the cursors whose way met the content's end; for short,
+  ;; the cursors whose way left what the page holds, each with the rows
+  ;; it found. The page read the text
   ;; and the cursors of one version, named by the view's mark, so an
   ;; answer for another, or for cursors that have moved since, is stale:
   ;; it says nothing of the text as it is.
@@ -2152,7 +2159,9 @@
                  [ended (if (eq? state 'end) (listed "ended" index?) '())])
              (unless (and to (fx= (length to) count) ended (eq? (pair? ended) (eq? state 'end)))
                (refuse unreadable))
-             (cons state (cons ended to))))])))
+             (cons state
+                   (cons ended
+                         (map (lambda (x) (make-row-landing (vector-ref x 0) (vector-ref x 1) (inexact (vector-ref x 2)))) to)))))])))
 
   ;; The position a row's answer names, by the marks of the row's text
   ;; and the caret in it, as a pointer's spot does.
@@ -2224,18 +2233,17 @@
         [else (loop (cdr rs) (cons (car rs) acc))])))
 
   ;; Where each of the view's cursors lands COUNT rows on, as the page of
-  ;; the commanding client lays the view out: a pair of ok, or end where
-  ;; a cursor's way met the content's end, and for each cursor a vector
-  ;; of its position, side and goal. #f where that page has no scroller
-  ;; that shows the view. Nothing has moved when this returns: its
-  ;; caller moves every cursor or none.
+  ;; the commanding client lays the view out: a landing for each cursor,
+  ;; which is where its way met the content's end if it did. #f where
+  ;; that page has no scroller that shows the view. Nothing has moved
+  ;; when this returns: its caller moves every cursor or none.
   ;; A cursor's way is its own row and EXTENT more, which holds the move
   ;; unless a row of the view lays out as no row of text; the page says
   ;; how many rows it found, and the way grows by that share.
   (define (move-rows who v b c count keep-goals?)
-    (let* ([cs (view-client v c)] [n (fxabs count)] [down? (fx> count 0)]
+    (let* ([cs (view-client v c)] [n (fxabs count)] [down? (fx> count 0)] [t (current-task)]
            [refuse (lambda (why) (web:refuse-answer c (asker-name who) why))]
-           [fresh (lambda (cursors) (map (lambda (c) (fx+ n 1)) cursors))])
+           [fresh (lambda (cursors) (map (lambda (cursor) (fx+ n 1)) cursors))])
       (dynamic-wind
         void
         (lambda ()
@@ -2246,9 +2254,11 @@
                    [total (with-view-bound v b (lambda () (view-total v doc)))]
                    [routes (with-view-bound v b
                              (lambda ()
-                               (map (lambda (c e)
-                                      (let ([row (row-of v doc (point-of c))])
-                                        (if down? (cons row (fxmin total (fx+ row e 1))) (cons (fxmax 0 (fx- row e)) (fx+ row 1)))))
+                               (map (lambda (cursor extent)
+                                      (let ([row (row-of v doc (point-of cursor))])
+                                        (if down?
+                                            (cons row (fxmin total (fx+ row extent 1)))
+                                            (cons (fxmax 0 (fx- row extent)) (fx+ row 1)))))
                                     cursors extents)))]
                    [reaches? (lambda (i) (let ([r (list-ref routes i)]) (if down? (fx= (cdr r) total) (fx= (car r) 0))))]
                    [merged (merge-routes routes)]
@@ -2260,7 +2270,10 @@
                 (lambda (restore)
                   (client-view-routes-set! cs merged)
                   (set! dirty? #t)))
-              (let* ([starts (map (lambda (c) (vector (point-of c) (cursor-record-side c) (and keep-goals? (cursor-record-goal-x c)))) cursors)]
+              (let* ([starts (map (lambda (cursor)
+                                    (vector (point-of cursor) (cursor-record-side cursor)
+                                            (and keep-goals? (cursor-record-goal-x cursor))))
+                                  cursors)]
                      [a (car (ask-views who c (list (cons* v 'move count (buffers:version b) starts))))]
                      [again (lambda (extents why)
                               (if (fx< asks most-move-asks)
@@ -2270,7 +2283,7 @@
                   [(ok end)
                    (unless (for-all reaches? (cadr a))
                      (refuse unreadable))
-                   (cons (car a) (cddr a))]
+                   (cddr a)]
                   [(short)
                    (when (exists (lambda (s) (reaches? (car s))) (cdr a))
                      (refuse unreadable))
@@ -2288,9 +2301,10 @@
                                       "its buffer changed while its page read each of ~a answers"
                                       "its page had not laid out the move's rows after ~a answers"))]
                   [(unsupported) (if (cdr a) #f (refuse "its page cannot tell this view's layout"))]
-                  [else #f])))))
+                  [(absent) #f]
+                  [else (assertion-violation 'views:row-motion "not a state of a move's answer" (car a))])))))
         (lambda ()
-          (unless (let ([t (current-task)]) (and t (memq (task-state t) '(paused woken))))
+          (unless (and t (memq (task-state t) '(paused woken)))
             (unless (null? (client-view-routes cs))
               (client-view-routes-set! cs '())
               (set! dirty? #t)))))))
@@ -2864,10 +2878,6 @@
                          (haml (:div.view-lines ([slot "measure"])))
                          (haml (:div.view-lines ([slot "measure"] [data-tuna-from lo] [data-tuna-to to]) html)))))))
            (client-view-routes cs))))
-
-  ;; Keeping the cursor in view, or laying it at an edge, names the caret
-  ;; the page paints for it; the node the cursor is drawn on; or, where
-  ;; cursors are not drawn, the row that holds it.
 
   (define (note-point-row! ctx id s e)
     (when (and id (not (context-point-row ctx)))
@@ -5519,16 +5529,34 @@
   (check-cursor 'views:cursor-side cursor)
   (cursor-record-side cursor))
 
-(define (row-motion who view count keep-goals?)
+(define (row-motion who view count goals)
   (unless (symbol? who)
     (assertion-violation 'views:row-motion "not a name" who))
   (check-view 'views:row-motion view)
   (unless (and (fixnum? count) (not (fx= count 0)))
     (assertion-violation 'views:row-motion "not a count of rows, a fixnum other than 0" count))
+  (unless (memq goals '(kept-goals fresh-goals))
+    (assertion-violation 'views:row-motion "not kept-goals or fresh-goals" goals))
   (let ([b (shown-buffer 'views:row-motion view)] [c (web:current-client)])
     (and c
          (with-view-bound view b wrap-lines)
-         (move-rows who view b c count (and keep-goals? #t)))))
+         (move-rows who view b c count (eq? goals 'kept-goals)))))
+
+(define (%check-landing who landing)
+  (unless (row-landing? landing)
+    (assertion-violation who "not a landing" landing)))
+
+(define (landing-position landing)
+  (%check-landing 'views:landing-position landing)
+  (row-landing-position landing))
+
+(define (landing-side landing)
+  (%check-landing 'views:landing-side landing)
+  (row-landing-side landing))
+
+(define (landing-goal-x landing)
+  (%check-landing 'views:landing-goal-x landing)
+  (row-landing-goal-x landing))
 
 (define (set-cursor-side! cursor side)
   (check-cursor 'views:set-cursor-side! cursor)
