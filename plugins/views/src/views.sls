@@ -106,7 +106,7 @@
    posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state token-mark view-mark-text
    view-client page-view! raise-scroll-limit page-to-end! recenter! follows-point? leader-of region-ranges-of
    edges-in view-edges? view-edges-start view-edges-end view-edges-first view-edges-last view-edges-across
-   watch-in move-to-row! bare-answer? skip-undrawn-questions!
+   watch-in move-to-row! bare-answer? skip-undrawn-questions! move-rows
    face-attributes title-attributes range-attributes text-spans-html
    anchor-record? anchor-record-id anchor-record-view anchor-record-spot anchor-record-gone?
    new-anchor! forget-anchor! anchor-of-id anchor-drawn-for? drawn-ranges-of drawn-gutter-size)
@@ -182,17 +182,19 @@
   ;; drawn for this page alone until it answers, and TAIL the number that
   ;; keeps this page at the end of a view that tails. CURSOR-ROWS? says a
   ;; command moved the cursor since the page last asked, so it is drawn
-  ;; the cursor's rows where its ask misses them.
+  ;; the cursor's rows where its ask misses them. ROUTES are the rows a
+  ;; move by rows walks, each a pair of the first and the one past the
+  ;; last, drawn for this page to read while the move waits.
   (define-record-type client-view
     (sealed #t)
     (fields (mutable facts) (mutable told) (mutable ask) (mutable asks)
             (mutable from) (mutable to) (mutable drawn-batch) (mutable sized)
             (mutable range-buffer) (mutable gutter-size) (mutable screen-version) (mutable edits)
-            (mutable step) (mutable tail) (mutable cursor-rows?) (mutable question))
+            (mutable step) (mutable tail) (mutable cursor-rows?) (mutable question) (mutable routes))
     (protocol
       (lambda (new)
         (lambda ()
-          (new #f 0 #f 0 #f #f -1 #f #f 0 #f #f #f #f #f #f)))))
+          (new #f 0 #f 0 #f #f -1 #f #f 0 #f #f #f #f #f #f '())))))
 
   ;; A step moves the view by BY, a pair of across and down, in lengths
   ;; of the view less OFF of its cells, or in its cells where CELLS? is
@@ -207,8 +209,10 @@
   ;; A question a page's scroller is drawn until the page answers it.
   ;; KIND is settled, with the number of the placement to read the view
   ;; after as ARGS; row, with an edge of the view and the lines inward
-  ;; from it; or shown, with the ranges asked about and the version of
-  ;; the buffer their positions are counted at. SHOWN, COLUMNS and WRAP?
+  ;; from it; shown, with the ranges asked about and the version of
+  ;; the buffer their positions are counted at; or move, with a count of
+  ;; rows, that version, and each cursor's position, side and goal.
+  ;; SHOWN, COLUMNS and WRAP?
   ;; are what the answer must still fit: the view as it was when the page
   ;; was asked.
   (define-record-type page-question
@@ -490,19 +494,19 @@
             t))))
 
   (define (item-id ctx start)
-    (let* ([v (context-view ctx)]
-           [t (context-item-ids ctx)]
-           [e (or (hashtable-ref t start #f)
-                  (let ([e (make-item-anchor
-                             (string-append "v" (number->string (view-record-id v)) "-"
-                                            (number->string (view-record-next-item v)))
-                             (buffers:anchor (view-record-buffer v) start) batches start)])
-                    (view-record-next-item-set! v (fx+ (view-record-next-item v) 1))
-                    (hashtable-set! t start e)
-                    e))])
-      (item-anchor-batch-set! e batches)
-      (view-record-drawn-set! v batches)
-      (item-anchor-name e)))
+    (let ([v (context-view ctx)] [t (context-item-ids ctx)])
+      (and t
+           (let ([e (or (hashtable-ref t start #f)
+                        (let ([e (make-item-anchor
+                                   (string-append "v" (number->string (view-record-id v)) "-"
+                                                  (number->string (view-record-next-item v)))
+                                   (buffers:anchor (view-record-buffer v) start) batches start)])
+                          (view-record-next-item-set! v (fx+ (view-record-next-item v) 1))
+                          (hashtable-set! t start e)
+                          e))])
+             (item-anchor-batch-set! e batches)
+             (view-record-drawn-set! v batches)
+             (item-anchor-name e)))))
 
   ;; Anchors the view's last drawing did not draw are dropped. A batch
   ;; may draw no client, as while a reloaded page opens its stream, and
@@ -2078,11 +2082,15 @@
                                (eqv? (and f (facts-columns f)) (page-question-columns q))))
                 (refuse "its view's width or wrapping changed before its page answered")))
             (cond
-              [(eq? state 'unsupported) (cons 'unsupported #f)]
+              ;; An answer with none of the view's facts comes from a
+              ;; page that has no scroller for the view; a scroller that
+              ;; cannot tell sends them, though they say nothing new.
+              [(eq? state 'unsupported) (cons 'unsupported (and (bare-answer? item) 'bare))]
               [(eq? facts 'stale)
                (if (eq? (page-question-kind q) 'settled)
                    (refuse "its page's answer is older than what the page has told since")
                    (cons 'stale #f))]
+              [(eq? (page-question-kind q) 'move) (moved-cursors v b q state (field-or-false item "result") refuse)]
               [(eq? state 'short) (cons 'short #f)]
               [else
                (cons state
@@ -2100,6 +2108,51 @@
 
   (define (caret? x)
     (and (vector? x) (fx= (vector-length x) 2) (string? (vector-ref x 0)) (count? (vector-ref x 1))))
+
+  ;; What a move's answer names: for ok and end, where each cursor lands,
+  ;; a position, a side and its goal, and for end the cursors whose way
+  ;; met the content's end; for short, the cursors whose way left what
+  ;; the page holds, each with the rows it found. The page read the text
+  ;; and the cursors of one version, named by the view's mark, so an
+  ;; answer for another, or for cursors that have moved since, is stale:
+  ;; it says nothing of the text as it is.
+  (define (moved-cursors v b q state result refuse)
+    (let* ([fields? (and (list? result) (for-all pair? result))]
+           [at (and fields? (field-or-false result "at"))]
+           [sm (and (string? at) (read-marks (vector at)))]
+           [cursors (view-record-cursors v)] [count (length cursors)]
+           [listed (lambda (name ok?)
+                     (let ([x (and fields? (field-or-false result name))])
+                       (and (vector? x) (let ([items (vector->list x)]) (and (for-all ok? items) items)))))]
+           [index? (lambda (i) (and (fixnum? i) (fx<= 0 i (fx- count 1))))])
+      (unless sm
+        (refuse unreadable))
+      (unless (and (eqv? (spot-marks-view sm) (view-record-id v)) (fx= (spot-marks-showing sm) (view-record-shown-count v)))
+        (refuse "its page answered for another view"))
+      (cond
+        [(not (and (fx= (spot-marks-version sm) (buffers:version b)) (fx= (cadr (page-question-args q)) (buffers:version b))))
+         (cons 'stale 'edited)]
+        [(not (equal? (map (lambda (c) (cons (point-of c) (cursor-record-side c))) cursors)
+                      (map (lambda (c) (cons (vector-ref c 0) (vector-ref c 1))) (cddr (page-question-args q)))))
+         (cons 'stale #f)]
+        [(eq? state 'short)
+         (let ([short (listed "short" (lambda (x) (and (vector? x) (fx= (vector-length x) 2) (index? (vector-ref x 0))
+                                                        (count? (vector-ref x 1)))))])
+           (unless (pair? short)
+             (refuse unreadable))
+           (cons 'short (map (lambda (x) (cons (vector-ref x 0) (vector-ref x 1))) short)))]
+        [else
+         (let-values ([(lo hi) (bounds-of v)])
+           (let ([to (listed "to" (lambda (x)
+                                    (and (vector? x) (fx= (vector-length x) 3)
+                                         (let ([p (vector-ref x 0)] [x (vector-ref x 2)])
+                                           (and (fixnum? p) (fx<= lo p hi) (eqv? (buffers:stop b p) p)
+                                                (real? x) (finite? x)))
+                                         (memv (vector-ref x 1) '(1 -1)))))]
+                 [ended (if (eq? state 'end) (listed "ended" index?) '())])
+             (unless (and to (fx= (length to) count) ended (eq? (pair? ended) (eq? state 'end)))
+               (refuse unreadable))
+             (cons state (cons ended to))))])))
 
   ;; The position a row's answer names, by the marks of the row's text
   ;; and the caret in it, as a pointer's spot does.
@@ -2150,6 +2203,97 @@
                      (not (fx= (client-view-drawn-batch (open-question-client-view o)) batches)))
             (web:skip-question! c (page-question-number (open-question-asked o))))))
       open-questions))
+
+  ;; A move by rows draws at most this many rows for its page to read,
+  ;; over all its cursors: no display shows more in several views' heights.
+  (define most-route-rows 4096)
+
+  ;; A move is asked again while its page answers that a cursor's way
+  ;; left what it was drawn, or reads text that has changed since. Its
+  ;; first ask draws each way a row of the view for each row of the move,
+  ;; so another is needed only where rows of the view hold no row of
+  ;; text, or under edits; each waits web:answer-seconds at most.
+  (define most-move-asks 6)
+
+  (define (merge-routes routes)
+    (let loop ([rs (list-sort (lambda (a b) (fx< (car a) (car b))) routes)] [acc '()])
+      (cond
+        [(null? rs) (reverse acc)]
+        [(and (pair? acc) (fx<= (caar rs) (cdar acc)))
+         (loop (cdr rs) (cons (cons (caar acc) (fxmax (cdar acc) (cdar rs))) (cdr acc)))]
+        [else (loop (cdr rs) (cons (car rs) acc))])))
+
+  ;; Where each of the view's cursors lands COUNT rows on, as the page of
+  ;; the commanding client lays the view out: a pair of ok, or end where
+  ;; a cursor's way met the content's end, and for each cursor a vector
+  ;; of its position, side and goal. #f where that page has no scroller
+  ;; that shows the view. Nothing has moved when this returns: its
+  ;; caller moves every cursor or none.
+  ;; A cursor's way is its own row and EXTENT more, which holds the move
+  ;; unless a row of the view lays out as no row of text; the page says
+  ;; how many rows it found, and the way grows by that share.
+  (define (move-rows who v b c count keep-goals?)
+    (let* ([cs (view-client v c)] [n (fxabs count)] [down? (fx> count 0)]
+           [refuse (lambda (why) (web:refuse-answer c (asker-name who) why))]
+           [fresh (lambda (cursors) (map (lambda (c) (fx+ n 1)) cursors))])
+      (dynamic-wind
+        void
+        (lambda ()
+          (let loop ([asks 1] [extents (fresh (view-record-cursors v))] [asked? #f])
+            (let* ([cursors (view-record-cursors v)]
+                   [extents (if (fx= (length extents) (length cursors)) extents (fresh cursors))]
+                   [doc (buffers:document b)]
+                   [total (with-view-bound v b (lambda () (view-total v doc)))]
+                   [routes (with-view-bound v b
+                             (lambda ()
+                               (map (lambda (c e)
+                                      (let ([row (row-of v doc (point-of c))])
+                                        (if down? (cons row (fxmin total (fx+ row e 1))) (cons (fxmax 0 (fx- row e)) (fx+ row 1)))))
+                                    cursors extents)))]
+                   [reaches? (lambda (i) (let ([r (list-ref routes i)]) (if down? (fx= (cdr r) total) (fx= (car r) 0))))]
+                   [merged (merge-routes routes)]
+                   [rows (fold-left (lambda (sum r) (fx+ sum (fx- (cdr r) (car r)))) 0 merged)]
+                   [over (format "cannot lay out ~a rows for one move" rows)])
+              (when (fx> rows most-route-rows)
+                (if asked? (refuse over) (error (asker-name who) over)))
+              (call-with-cancellation-masked
+                (lambda (restore)
+                  (client-view-routes-set! cs merged)
+                  (set! dirty? #t)))
+              (let* ([starts (map (lambda (c) (vector (point-of c) (cursor-record-side c) (and keep-goals? (cursor-record-goal-x c)))) cursors)]
+                     [a (car (ask-views who c (list (cons* v 'move count (buffers:version b) starts))))]
+                     [again (lambda (extents why)
+                              (if (fx< asks most-move-asks)
+                                  (loop (fx+ asks 1) extents #t)
+                                  (refuse (format why most-move-asks))))])
+                (case (car a)
+                  [(ok end)
+                   (unless (for-all reaches? (cadr a))
+                     (refuse unreadable))
+                   (cons (car a) (cddr a))]
+                  [(short)
+                   (when (exists (lambda (s) (reaches? (car s))) (cdr a))
+                     (refuse unreadable))
+                   (again (let grow ([i 0] [es extents])
+                            (if (null? es)
+                                '()
+                                (cons (let ([s (assv i (cdr a))])
+                                        (if s
+                                            (fxmax (fx+ (car es) 1) (fxquotient (fx+ (fx* (car es) (fx+ n 1)) (fxmax 1 (cdr s)) -1) (fxmax 1 (cdr s))))
+                                            (car es)))
+                                      (grow (fx+ i 1) (cdr es)))))
+                          "its page had not laid out the move's rows after ~a answers")]
+                  [(stale)
+                   (again extents (if (eq? (cdr a) 'edited)
+                                      "its buffer changed while its page read each of ~a answers"
+                                      "its page had not laid out the move's rows after ~a answers"))]
+                  [(unsupported) (if (cdr a) #f (refuse "its page cannot tell this view's layout"))]
+                  [else #f])))))
+        (lambda ()
+          (unless (let ([t (current-task)]) (and t (memq (task-state t) '(paused woken))))
+            (unless (null? (client-view-routes cs))
+              (client-view-routes-set! cs '())
+              (set! dirty? #t)))))))
 
   ;; One view's read, asked again while its page answers that it has not
   ;; drawn enough. The value is the pair of ok or end and what was read.
@@ -2671,26 +2815,56 @@
             (loop (fx+ i 1) (fxmax longest (fx- (span-entry-end s) (span-entry-start s))))))))
 
   (define (make-context v b doc client)
+    (let-values ([(ws we first-row end-row) (client-run! v doc (view-client v client))])
+      (run-context v b doc client ws we first-row end-row #f)))
+
+  ;; The rows from FIRST-ROW to END-ROW, which hold WS to WE. Rows drawn
+  ;; only to be MEASURED? are drawn a second time in one page, so they
+  ;; carry nothing that names an element, and nothing that takes no room
+  ;; in a row: no id, anchor or gutter.
+  (define (run-context v b doc client ws we first-row end-row measured?)
     (let-values ([(lo hi) (bounds-of v)])
-      (let ([cs (view-client v client)] [rows (view-rows v doc)])
-        (let-values ([(ws we first-row end-row) (client-run! v doc cs)])
-          (let* ([regions (list->vector (region-ranges-of v doc (view-record-cursors v)))]
-                 [spans (window-spans b v client doc regions ws we)]
-                 [end (fxmin hi (fx- (document:length doc) 1))])
-            (define (shown marks) (filter (lambda (m) (or (fx< (fx- ws 1) (car m) we) (fx= (car m) we end))) marks))
-            (let-values ([(pieces gaps) (if (wrap-lines)
-                                            (values #f '())
-                                            (sideways-pieces v doc ws we (wanted-pieces v doc cs)))]
-                         [(first-number first-start first-end) (if (fx< first-row end-row)
-                                                                   (row-numbered v doc first-row)
-                                                                   (values first-row ws ws))])
-              (new-context v client doc lo hi ws (if (fx< end-row (row-map-total rows)) we (fx+ we 1)) first-row first-start
-                           (fx- first-row first-number) end-row (document:token doc 0)
-                           (shown (cursor-points v)) (shown (anchor-points v))
-                           regions spans (longest-span spans) (fold-index-spans (fold-index-of v)) (row-map-marks rows)
-                           (item-ids v b) #t (make-eqv-hashtable) pieces gaps first-row
-                           (and client (gutter-of v doc client ws we))
-                           #f #f '())))))))
+      (let* ([cs (view-client v client)] [rows (view-rows v doc)]
+             [regions (list->vector (region-ranges-of v doc (view-record-cursors v)))]
+             [spans (window-spans b v client doc regions ws we)]
+             [end (fxmin hi (fx- (document:length doc) 1))])
+        (define (shown marks) (filter (lambda (m) (or (fx< (fx- ws 1) (car m) we) (fx= (car m) we end))) marks))
+        (let-values ([(pieces gaps) (if (wrap-lines)
+                                        (values #f '())
+                                        (sideways-pieces v doc ws we (wanted-pieces v doc cs)))]
+                     [(first-number first-start first-end) (if (fx< first-row end-row)
+                                                               (row-numbered v doc first-row)
+                                                               (values first-row ws ws))])
+          (new-context v client doc lo hi ws (if (fx< end-row (row-map-total rows)) we (fx+ we 1)) first-row first-start
+                       (fx- first-row first-number) end-row (document:token doc 0)
+                       (if measured? '() (shown (cursor-points v))) (if measured? '() (shown (anchor-points v)))
+                       regions spans (longest-span spans) (fold-index-spans (fold-index-of v)) (row-map-marks rows)
+                       (and (not measured?) (item-ids v b)) #t (make-eqv-hashtable) pieces gaps first-row
+                       (and client (not measured?) (gutter-of v doc client ws we))
+                       #f #f '())))))
+
+  ;; A view drawn inside a row drawn to be measured would stand in its
+  ;; page twice, so the row cannot be drawn so: the box says one was met.
+  (define measuring (make-thread-parameter #f))
+
+  ;; A route the rows drawn for the page hold is read there. Any other is
+  ;; drawn whole beside them, for the page's scroller to lay out where it
+  ;; neither shows nor takes room, and without its rows' numbers where it
+  ;; could not be drawn as it stands among the view's rows.
+  (define (routes-html v b doc client ctx cs)
+    (let ([first (context-first-row ctx)] [end (context-end-row ctx)] [total (view-total v doc)])
+      (map (lambda (route)
+             (let ([lo (fxmin (car route) total)] [hi (fxmin (cdr route) total)])
+               (if (or (fx>= lo hi) (and (fx<= first lo) (fx<= hi end)))
+                   '()
+                   (let* ([ws (row-position v doc lo)] [to (fxmax hi (row-after v doc ws))] [we (row-position v doc to)]
+                          [measured (run-context v b doc client ws we lo to #t)] [met (box #f)]
+                          [html (parameterize ([current-context measured] [in-line? #f] [in-whole? #f] [measuring met])
+                                  (node-html measured (context-root measured) #f))])
+                     (if (unbox met)
+                         (haml (:div.view-lines ([slot "measure"])))
+                         (haml (:div.view-lines ([slot "measure"] [data-tuna-from lo] [data-tuna-to to]) html)))))))
+           (client-view-routes cs))))
 
   ;; Keeping the cursor in view, or laying it at an edge, names the caret
   ;; the page paints for it; the node the cursor is drawn on; or, where
@@ -2830,6 +3004,11 @@
              (case (page-question-kind q)
                [(settled) (list (cons "n" args))]
                [(row) (list (cons "at" (symbol->string (car args))) (cons "off" (cdr args)))]
+               [(move)
+                (list (cons "rows" (car args))
+                      (cons "cursors"
+                            (list->vector
+                              (map (lambda (c) (vector (vector-ref c 0) (vector-ref c 1) (or (vector-ref c 2) 'null))) (cddr args)))))]
                [else '()]))))
 
   (define (kept-margin v c)
@@ -2887,7 +3066,7 @@
   ;; page code copies them. The scroller takes its first three children as
   ;; the stand-in above, the lines and the stand-in below. Its listener
   ;; cancels the facts it posts, so the page knows facts nothing posted.
-  (define (view-html v doc ctx cs root-html first end)
+  (define (view-html v doc ctx cs root-html routes-html first end)
     (let* ([id (view-record-id v)] [total (view-total v doc)] [c (context-client ctx)]
            [carets (carets-of v ctx)]
            [point (or (context-point ctx) (and (pair? carets) (vector-ref (car carets) 2)) (context-point-row ctx))]
@@ -2922,7 +3101,8 @@
           ;; carries its state.
           (:div.view-lines ([data-click (let ([root (context-root ctx)]) (and root (node-click ctx root)))])
             root-html)
-          (stand-in (fxmax 0 (fx- total end)))))))
+          (stand-in (fxmax 0 (fx- total end)))
+          routes-html))))
 
   ;; The cursors the page paints a caret for: each one in the rows drawn
   ;; that is not drawn on a node, as its position, its side and whether
@@ -3490,7 +3670,7 @@
   ;; A piece's id is its line's and its index, so an edit inside the line
   ;; before it, which moves its text, keeps the element.
   (define (piece-id ctx s i)
-    (string-append (item-id ctx s) "-" (number->string i)))
+    (let ([id (item-id ctx s)]) (and id (string-append id "-" (number->string i)))))
 
   (define (piece-html ctx s i number a z content)
     (if (context-marks? ctx)
@@ -3969,7 +4149,8 @@
 
   (define (draw-view v client)
     (let ([b (bound-buffer v)])
-      (if (not b)
+      (when (measuring) (set-box! (measuring) #t))
+      (if (or (not b) (measuring))
           (empty-view-html v)
           (with-view-bound v b
             (lambda ()
@@ -3990,7 +4171,7 @@
                       (when (and client (not (client-view-range-buffer cs)))
                         (client-view-range-buffer-set! cs b)
                         (ranges-changed! v b))
-                      (view-html v doc ctx cs (node-html ctx (context-root ctx) #f)
+                      (view-html v doc ctx cs (node-html ctx (context-root ctx) #f) (routes-html v b doc client ctx cs)
                                  (context-first-row ctx) (context-end-row ctx)))))))))))
 
   ;; What a page last told of a view: the starts of the rows at its two
@@ -5338,6 +5519,17 @@
 (define (cursor-side cursor)
   (check-cursor 'views:cursor-side cursor)
   (cursor-record-side cursor))
+
+(define (row-motion who view count keep-goals?)
+  (unless (symbol? who)
+    (assertion-violation 'views:row-motion "not a name" who))
+  (check-view 'views:row-motion view)
+  (unless (and (fixnum? count) (not (fx= count 0)))
+    (assertion-violation 'views:row-motion "not a count of rows, a fixnum other than 0" count))
+  (let ([b (shown-buffer 'views:row-motion view)] [c (web:current-client)])
+    (and c
+         (with-view-bound view b wrap-lines)
+         (move-rows who view b c count (and keep-goals? #t)))))
 
 (define (set-cursor-side! cursor side)
   (check-cursor 'views:set-cursor-side! cursor)

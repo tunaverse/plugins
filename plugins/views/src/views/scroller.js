@@ -1,5 +1,5 @@
 import { marksFrom, namesOf, countAt, lineNear } from 'views-marks'
-import { read, placeOf } from 'views-rows'
+import { read, placeOf, Unreadable } from 'views-rows'
 
 // Firefox lays out nothing taller than 17.9M px; past 2^24 Chromium shifts
 // a held row a pixel at each correction.
@@ -224,6 +224,18 @@ sheet.replaceSync(`
       forced-color-adjust: none;
       background: CanvasText;
     }
+  }
+
+  /* Rows drawn only to be read are laid out as wide as the view's own,
+     under the same elements, where they take no room, show nothing and
+     meet no pointer. The box is the containing block of what is placed
+     in them, which it would not clip otherwise. */
+  #measure {
+    position: relative;
+    block-size: 0;
+    overflow: clip;
+    visibility: hidden;
+    pointer-events: none;
   }
 
   /* Text in the view's own font, sized by it alone, so a change of that
@@ -1352,13 +1364,15 @@ function start(host, root) {
   // stand-ins, and the answer is that not enough is drawn. A placement
   // the page passed over under a hand is taken like one it carried out,
   // since the command that asked waits either way.
-  const kinds = new Map([['settled', settled], ['row', row], ['shown', shown]])
+  // A move reads rows the server drew for it, wherever the box is, so
+  // it is answered at once.
+  const kinds = new Map([['settled', settled], ['row', row], ['shown', shown], ['move', move]])
   function answer(s) {
     const question = props.question
     if (question === null || question.q === answered) return null
     const read = kinds.get(question.kind)
     if (read === undefined) return { q: question.q, state: 'unsupported' }
-    if (placed !== props.place.n || !covered(s)) return { q: question.q, state: 'short' }
+    if (read !== move && (placed !== props.place.n || !covered(s))) return { q: question.q, state: 'short' }
     return { q: question.q, ...read(s, question) }
   }
 
@@ -1391,6 +1405,52 @@ function start(host, root) {
       state: past ? 'end' : 'ok',
       result: { at: marksFrom(line.el), ...(count === undefined ? {} : { caret: [namesOf(line.el)[0], count] }) },
     }
+  }
+
+  // Where each cursor lands so many rows on. A cursor is read where its
+  // whole way is drawn: among the rows drawn beside the view's own for
+  // this, each named by its rows' numbers, or else among the view's own.
+  // A way that leaves what is drawn has met the content's end only where
+  // the rows drawn end at the view's first or last row; anywhere else
+  // more must be drawn to tell.
+  function move(s, question) {
+    const { rows, cursors } = question
+    const cursor = (c) => Array.isArray(c) && Number.isInteger(c[0]) && (c[1] === 1 || c[1] === -1) && (c[2] === null || Number.isFinite(c[2]))
+    if (!Number.isInteger(rows) || rows === 0 || !Array.isArray(cursors) || !cursors.every(cursor)) return { state: 'unsupported' }
+    const parts = []
+    for (const el of host.children) {
+      if (el.slot !== 'measure') continue
+      const [lo, hi] = [el.getAttribute('data-tuna-from'), el.getAttribute('data-tuna-to')]
+      if (lo === null || hi === null) return { state: 'unsupported' }
+      parts.push({ el, lo: +lo, hi: +hi })
+    }
+    parts.push({ el: doc(), lo: s.lo ?? 0, hi: s.hi })
+    const to = []
+    const short = []
+    const ended = []
+    try {
+      for (let i = 0; i < cursors.length; i++) {
+        const [pos, side, goal] = cursors[i]
+        let found = null
+        let part = null
+        for (part of parts) {
+          part.reader ??= read([part.el], part.el.getBoundingClientRect().left, foreign)
+          found = part.reader.move(pos, side, goal, rows)
+          if (found !== null) break
+        }
+        if (found === null) return { state: 'unsupported' }
+        to.push([found.pos, found.side, Math.round(found.x / unit) * unit])
+        if (found.found === Math.abs(rows)) continue
+        if (rows > 0 ? part.hi === s.total : part.lo === 0) ended.push(i)
+        else short.push([i, found.found])
+      }
+    } catch (e) {
+      if (e instanceof Unreadable) return { state: 'unsupported' }
+      throw e
+    }
+    const at = host.getAttribute('data-tuna-at')
+    if (short.length > 0) return { state: 'short', result: { at, short } }
+    return ended.length > 0 ? { state: 'end', result: { at, to, ended } } : { state: 'ok', result: { at, to } }
   }
 
   function shown() {
@@ -1709,7 +1769,10 @@ customElements.define('tuna-scroller', class extends HTMLElement {
       root.adoptedStyleSheets = [sheet]
       const text = box('sample')
       text.textContent = 'The quick brown fox jumps over the lazy dog 0123456789'
-      root.append(box('scroller', box('content', box('text', document.createElement('slot')), box('carets'))), box('cell'), box('font', text))
+      const measured = document.createElement('slot')
+      measured.name = 'measure'
+      root.append(box('scroller', box('content', box('text', document.createElement('slot')), box('measure', measured), box('carets'))),
+                  box('cell'), box('font', text))
     }
     this.#running = start(this, this.shadowRoot)
   }
