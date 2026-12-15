@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp) (cdp page) (clipboard))
+(import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp) (cdp page) (clipboard) (echo-area))
 
 (define page (test-browser:open (page-options [width 800] [height 500])))
 
@@ -11,3 +11,16 @@
   (test-browser:wait-for-applied page)
   (evaluate "(() => { const data = new DataTransfer(); data.setData('text/plain', 'pasted '); document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true })); })()")
   (test-runner:wait-until (lambda () (equal? "one pasted |two" (test-user:text)))))
+
+;; The page's call has run, and its element has left the page, by the
+;; time the browser answers the write.
+(test "a copy the browser refuses is told to the user"
+  (test-browser:call
+    (lambda ()
+      (cdp-call (page-session page) "Browser.setPermission"
+        (list (cons "permission" (list (cons "name" "clipboard-write"))) (cons "setting" "denied")))))
+  (clipboard:copy-to! (test-browser:client page) "copied")
+  (test-user:show! "copied|")
+  (test-runner:wait-until
+    (lambda () (equal? "Copy failed: the browser refused the clipboard (NotAllowedError)" (echo-area:current-message)))
+    echo-area:current-message))
