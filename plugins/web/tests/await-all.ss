@@ -43,6 +43,11 @@
                    (map (lambda (item) (and item (list (told item "q") (told item "cells"))))
                         (web:await-all client 'test-round count ask!)))))))
 
+(tables:set! web:input-handlers "again"
+  (lambda (client item)
+    (guard (e [(assertion-violation? e) (note! (list 'raised (condition-who e) (condition-message e)))])
+      (web:await-all client 'test-again 2 (lambda (questions) (void))))))
+
 (define round '(("type" . "round")))
 
 (define screens 0)
@@ -139,6 +144,17 @@
   (test-runner:wait-for-batch)
   (check-equal? (sorted `((cancelled quit) (unclaimed ,(car asked) 1) quit)) (sorted (taken!)))
   (web:set-quit-test! c #f))
+
+(test "a second round asked while the client awaits one raises under web:await-all, and leaves the first"
+  (web-test/http:send! p round)
+  (test-runner:wait-for-batch)
+  (let ([first asked])
+    (web-test/http:send-report! p '(("type" . "again")))
+    (test-runner:wait-for-batch)
+    (check-equal? '((raised web:await-all "the client already awaits an answer")) (taken!))
+    (for-each (lambda (q) (web:skip-question! c q)) first)
+    (test-runner:wait-for-batch)
+    (check-equal? '((answered (#f #f #f))) (taken!))))
 
 (test "web:await-all takes a client, a name, a count from 1 to 1024 and a procedure, and web:skip-question! a client and a question's number"
   (check-raises (test-runner:raised-with 'web:await-all "not a client") (web:await-all 'c 'who 1 ask!))
