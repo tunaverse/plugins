@@ -156,3 +156,29 @@
     (check-equal? (list '() (caddr met)) (down))
     (check-equal? '(1 ()) (true?))
     (buffers:kill! b)))
+
+;; The reader of rows, given text of the test's own making as a view's
+;; rows are marked: the places it finds for positions, each as the left
+;; edge found, or null where it finds none.
+(define (places html positions)
+  (evaluate
+    (format (string-append
+              "(async () => { const { read } = await import('views-rows');"
+              " const box = document.createElement('div'); box.style.cssText = 'position: fixed; left: 0; top: 0; font: 16px monospace; white-space: pre';"
+              " box.innerHTML = ~s; document.body.append(box);"
+              " const left = box.getBoundingClientRect().left;"
+              " const reader = read([...box.children], left, () => false);"
+              " const found = ~a.map((p) => { const c = reader.caret(p, 1); return c === null ? null : Math.round(c.x); });"
+              " box.remove(); return found; })()")
+            html (format "[~a]" (apply string-append (map (lambda (p) (format "~a," p)) positions))))))
+
+(test "the reader of rows lays a position that no text starts or ends at where the text after it starts, but not where a stand-in for text the page does not hold lies between what is laid before the position and after it"
+  (let* ([row (lambda (between)
+                (string-append "<div data-tuna-at=\"t1\"><span data-tuna-at=\"t1\">abcd</span>" between
+                               "<span data-tuna-at=\"t9\">ijkl</span></div>"))]
+         [whole (places (row "<span data-tuna-count=\"0\"></span>") '(1 5 7 9 13))]
+         [cut (places (row "<span data-tuna-count=\"2\"></span>") '(1 5 7 9 13))])
+    (check-equal? (vector-ref whole 3) (vector-ref whole 2))
+    (check (number? (vector-ref whole 2)))
+    (check-equal? (list (vector-ref whole 0) (vector-ref whole 1) 'null (vector-ref whole 3) (vector-ref whole 4))
+                  (vector->list cut))))
