@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-browser) (cdp page) (design-tokens) (views) (chat) (chat-test fake-talks) (chat-test fake-agents) (chat-test))
+(import (tuna) (test) (test-runner) (test-browser) (cdp page) (design-tokens) (views) (chat) (chat-test fake-talks) (chat-test fake-agents) (chat-test))
 
 (define page (test-browser:open (page-options [width 1200] [height 600] [color-scheme (color-scheme light)])))
 
@@ -16,14 +16,23 @@
 
 ;; The message's box holds the view's top edge: its line is the first the
 ;; view shows, and its padding may sit above it.
-(define (on-top? text)
-  (test-browser:wait-for-applied page)
+(define (on-top-now? text)
   (let ([view (view-selector)] [messages (string-append (view-selector) " .chat-user-message")])
     (test-browser:call
       (lambda ()
         (let ([top (rectangle-y (element-box (car (page-query page view))))]
-              [box (element-box (find (lambda (m) (equal? text (element-text m))) (page-query page messages)))])
-          (<= (rectangle-y box) top (+ (rectangle-y box) (rectangle-height box))))))))
+              [message (find (lambda (m) (equal? text (element-text m))) (page-query page messages))])
+          (and message
+               (let ([box (element-box message)])
+                 (<= (rectangle-y box) top (+ (rectangle-y box) (rectangle-height box))))))))))
+
+;; A place laid on rows the page has not been drawn takes the page one
+;; more trip, to ask for them, and no screen is in flight while its ask
+;; is on the way, so the check waits for the line it reads.
+(define (on-top? text)
+  (test-browser:wait-for-applied page)
+  (test-runner:wait-until (lambda () (on-top-now? text)))
+  #t)
 
 (test "n and p put your message on the view's top line, from a message above it on screen or below it"
   (chat:show! e)
