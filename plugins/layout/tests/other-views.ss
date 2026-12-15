@@ -1,5 +1,7 @@
 (import (tuna) (test) (test-runner) (test-user) (layout) (layout-split) (views) (buffers) (commands)
-        (layout-test parts))
+        (layout-test parts) (views-test page))
+
+(views-test/page:stepping (test-user:client) 400)
 
 (define atom layout-test/parts:atom)
 (define name-of layout-test/parts:name-of)
@@ -106,9 +108,6 @@
   (test-user:press! "C-M-v")
   (test-user:press! "C-M-V")
   (test-user:press! "C-M-L")
-  ;; A scroll waits for its page to answer its step, which this one never
-  ;; does, and the keys after it wait with it.
-  (test-runner:wait-until (lambda () (= 3 (length scrolled))))
   (for-each (lambda (command) (advice-remove! command note-scroll))
             (list views:scroll-up views:scroll-down views:recenter-top-bottom))
   (check-equal? (list two two two) scrolled)

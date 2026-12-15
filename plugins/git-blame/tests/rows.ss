@@ -1,6 +1,8 @@
 (import (tuna) (test) (test-runner) (test-user) (buffers) (document) (files) (layout) (views) (options) (editing) (undo)
         (commands) (git) (git-mode) (git-diff) (git-log) (git-file) (git-blame) (python) (transient-test) (git-status-test)
-        (git-file-test) (git-test repositories))
+        (git-file-test) (git-test repositories) (views-test page))
+
+(views-test/page:stepping (test-user:client) 400)
 
 (define repo (git-file-test:repository! "repo"))
 

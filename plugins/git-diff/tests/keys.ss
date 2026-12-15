@@ -2,6 +2,8 @@
         (git-status) (git-diff) (diff-sections) (transient-test) (git-status-test) (git-test repositories) (git-diff-test)
         (views-test page))
 
+(views-test/page:stepping (test-user:client) 400)
+
 (define repo (git-status-test:fresh! "repo"))
 
 (define status-view (git-status-test:view))
