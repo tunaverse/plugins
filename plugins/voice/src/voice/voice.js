@@ -14,9 +14,9 @@ function errorName(error) {
   return typeof name === "string" && /^[A-Za-z]{1,64}$/.test(name) ? name : "Error";
 }
 
-function fail(ctx, number, problem, name) {
+function fail(number, problem, name) {
   if (opening === number) opening = 0;
-  return report(ctx, name === undefined ? { type: "voice-problem", capture: number, problem }
+  return report(name === undefined ? { type: "voice-problem", capture: number, problem }
                                         : { type: "voice-problem", capture: number, problem, name });
 }
 
@@ -80,7 +80,7 @@ function openContext(stream, rate) {
 
 // The microphone opens before the AudioContext is made, since WebKit lets
 // a context start without a gesture only while the page captures.
-async function open(ctx, start) {
+async function open(start) {
   const number = start.capture;
   opening = number;
   if (capture !== null) {
@@ -89,19 +89,19 @@ async function open(ctx, start) {
   }
   if (!window.isSecureContext) {
     dropPrepared();
-    return fail(ctx, number, "insecure");
+    return fail(number, "insecure");
   }
   if (navigator.mediaDevices?.getUserMedia === undefined || typeof AudioWorkletNode === "undefined") {
-    return fail(ctx, number, "unavailable");
+    return fail(number, "unavailable");
   }
   let stream;
   try {
     stream = await takePrepared();
   } catch (error) {
     const name = errorName(error);
-    if (name === "NotAllowedError" || name === "SecurityError") return fail(ctx, number, "denied", name);
-    if (name === "NotFoundError" || name === "OverconstrainedError") return fail(ctx, number, "no-microphone", name);
-    return fail(ctx, number, "error", name);
+    if (name === "NotAllowedError" || name === "SecurityError") return fail(number, "denied", name);
+    if (name === "NotFoundError" || name === "OverconstrainedError") return fail(number, "no-microphone", name);
+    return fail(number, "error", name);
   }
   if (opening !== number) {
     stopTracks(stream);
@@ -137,20 +137,20 @@ async function open(ctx, start) {
         if (capture?.number !== number) return;
         release(capture);
         capture = null;
-        fail(ctx, number, "ended");
+        fail(number, "ended");
       });
     }
   } catch (error) {
     stopTracks(stream);
     if (context !== null) void context.close();
-    if (opening === number) fail(ctx, number, "error", errorName(error));
+    if (opening === number) fail(number, "error", errorName(error));
   }
 }
 
 action({
   name: "tunaVoiceStart",
   apply(ctx, start) {
-    void open(ctx, start);
+    void open(start);
   },
 });
 

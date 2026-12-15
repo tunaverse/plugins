@@ -12,7 +12,7 @@
     (put-string p "  name: \"webTestRun\",\n")
     (put-string p "  apply(ctx, value) {\n")
     (put-string p "    runs += 1;\n")
-    (put-string p "    return event(ctx, { type: \"run\", value, runs });\n")
+    (put-string p "    return event({ type: \"run\", value, runs });\n")
     (put-string p "  },\n")
     (put-string p "});\n"))
   'replace)

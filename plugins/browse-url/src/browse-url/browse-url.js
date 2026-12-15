@@ -7,7 +7,7 @@ action({
   name: "tunaOpen",
   apply(ctx, url) {
     const opened = window.open(url, "_blank");
-    if (opened === null) return report(ctx, { type: "browse-url", url });
+    if (opened === null) return report({ type: "browse-url", url });
     opened.opener = null;
   },
 });

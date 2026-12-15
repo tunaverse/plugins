@@ -1,35 +1,35 @@
-import { action, actions, getPath, mergePatch } from "datastar";
-
-// A post goes once, as its item happens: a lost post loses its item,
-// and no post cancels another, since each carries an item of its own.
-const options = { retryMaxCount: 0, requestCancellation: "disabled" };
+import { action, getPath } from "datastar";
 
 // The page gives out two runs of numbers, one for what the user did and
-// one for what the page tells, and each post says how many of the other
+// one for what the page tells, and each item says how many of the other
 // kind came before it, so Tuna can put both back in the order made
 // though it waits for a missing input and not for a missing report.
-// A merge patch merges into the object already there, so the last
-// post's item is removed first, or its fields would ride on this one.
-// It reads null as "remove", so a field whose value is null or
-// undefined, in the item or in any object within it, never reaches
-// Tuna: an item says "none" by leaving the field out.
-function send(ctx, kind, number, own, other, item) {
-  const n = getPath(own) + 1;
-  mergePatch({ event: null, report: null });
-  mergePatch({ [own]: n, [kind]: { ...item, [number]: n }, after: getPath(other) });
-  return actions.post(ctx, "/input", options);
+let inputs = 0;
+let reports = 0;
+
+// An item is raised on the body, not on the element of the action that
+// made it: an action may learn its outcome after its element has left
+// the page, and an event on such an element reaches no listener. The
+// body's listener cancels the event it posts, so an item nothing posted
+// is known here. Its number stays given out, so Tuna reports the gap.
+function raise(detail) {
+  if (document.body.dispatchEvent(new CustomEvent("tuna-post", { cancelable: true, detail }))) {
+    throw new Error("no element posts the page's items");
+  }
 }
 
-export function event(ctx, item) {
-  return send(ctx, "event", "n", "_inputs", "_reports", item);
+export function event(item) {
+  inputs += 1;
+  raise({ event: { ...item, n: inputs }, after: reports });
 }
 
-export function report(ctx, item) {
-  return send(ctx, "report", "r", "_reports", "_inputs", item);
+export function report(item) {
+  reports += 1;
+  raise({ report: { ...item, r: reports }, after: inputs });
 }
 
-action({ name: "tunaEvent", apply: event });
-action({ name: "tunaReport", apply: report });
+action({ name: "tunaEvent", apply: (ctx, item) => event(item) });
+action({ name: "tunaReport", apply: (ctx, item) => report(item) });
 
 // Only a failed connection is retried, with the same body.
 function post(url, body, delay = 250) {

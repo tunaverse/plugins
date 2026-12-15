@@ -128,11 +128,11 @@ const masks = [1, 4, 2, 8, 16]
 const dragThreshold = 4
 let press = null
 
-function release(ctx, e) {
+function release(e) {
   const p = press
   press = null
   const spot = e.target instanceof Element ? spotUnder(e.target, e.clientX, e.clientY)?.spot : null
-  return event(ctx, { type: 'pointer', action: 'up', button: p.button, clicks: p.clicks, mods: mods(e), ...(p.drag ? { drag: true } : {}), ...spot })
+  return event({ type: 'pointer', action: 'up', button: p.button, clicks: p.clicks, mods: mods(e), ...(p.drag ? { drag: true } : {}), ...spot })
 }
 
 // The length of one of EL's own lines.
@@ -153,7 +153,7 @@ function wheel(ctx, e) {
   const turn = now.map(Math.trunc)
   turned.set(ctx.el, [now[0] - turn[0], now[1] - turn[1]])
   if (turn[0] === 0 && turn[1] === 0) return
-  return event(ctx, { type: 'pointer', action: 'wheel', mods: mods(e), at: marksFrom(ctx.el), turn })
+  return event({ type: 'pointer', action: 'wheel', mods: mods(e), at: marksFrom(ctx.el), turn })
 }
 
 action({
@@ -169,7 +169,7 @@ action({
         // Taking the press keeps the browser from selecting text.
         e.preventDefault()
         press = { x: e.clientX, y: e.clientY, at: e.timeStamp, button, mask: masks[e.button], clicks: e.detail, drag: false, marked: markedFrom(mark), told: '' }
-        return event(ctx, { type: 'pointer', action: 'down', button, clicks: e.detail, mods: mods(e), ...spot })
+        return event({ type: 'pointer', action: 'down', button, clicks: e.detail, mods: mods(e), ...spot })
       }
       case 'mousemove': {
         const p = press
@@ -178,7 +178,7 @@ action({
         if (p === null || e.timeStamp <= p.at) return
         // A release outside the window sends no mouseup, so a move with
         // the button up ends the press.
-        if ((e.buttons & p.mask) === 0) return release(ctx, e)
+        if ((e.buttons & p.mask) === 0) return release(e)
         if (!p.drag && Math.hypot(e.clientX - p.x, e.clientY - p.y) <= dragThreshold) return
         p.drag = true
         const spot = e.target instanceof Element ? spotUnder(e.target, e.clientX, e.clientY)?.spot : null
@@ -186,10 +186,10 @@ action({
         const now = JSON.stringify([spot?.at, spot?.caret, out])
         if (now === p.told) return
         p.told = now
-        return event(ctx, { type: 'pointer', action: 'move', mods: mods(e), ...spot, ...out })
+        return event({ type: 'pointer', action: 'move', mods: mods(e), ...spot, ...out })
       }
       case 'mouseup':
-        if (press !== null && buttons[e.button] === press.button) return release(ctx, e)
+        if (press !== null && buttons[e.button] === press.button) return release(e)
         return
       case 'wheel':
         return wheel(ctx, e)
@@ -389,6 +389,6 @@ function probe({ from, line, x, at, off, unit, in: within }) {
 action({
   name: 'tunaProbe',
   apply(ctx, args) {
-    requestAnimationFrame(() => report(ctx, { type: 'probe', q: args.q, ...probe(args) }))
+    requestAnimationFrame(() => report({ type: 'probe', q: args.q, ...probe(args) }))
   },
 })

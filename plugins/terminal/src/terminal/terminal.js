@@ -30,7 +30,7 @@ action({
     const text = JSON.stringify(item);
     if (text === last) return;
     last = text;
-    return event(ctx, item);
+    return event(item);
   },
 });
 

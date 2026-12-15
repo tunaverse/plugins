@@ -7,7 +7,7 @@
 ;; definition, which can change under a running thread.
 (module %internals
   (client-record? code-client? connected-clients give-screen! call-page ask-and-wait await-answer refuse-resumed
-   install-quit-test! late-event-count ignored-answer-count start-server! restart-server!
+   install-quit-test! late-event-count ignored-answer-count refused-post-count start-server! restart-server!
    stop-server! allow-hosts! refresh-head-files! refresh-upload-handlers! post-start! release-first-screens!
    home-path? action-name? on-main-thread? open-code-client! post-code-input! post-code-report! close-code-client!
    wait-until-applied listening-url as-page-would suspend-for-client-input)
@@ -160,6 +160,7 @@
 
   (define late-events 0)
   (define ignored-answers 0)
+  (define refused-posts 0)
 
   ;; What the stream library holds for a page that has not read it yet,
   ;; at most; past it the library fails the stream.
@@ -707,6 +708,8 @@
 
   (define (ignored-answer-count) (with-lock ignored-answers))
 
+  (define (refused-post-count) (with-lock refused-posts))
+
   ;; A code page's items come in the order posted, each after all before
   ;; it.
   (define (post-code-input! c item)
@@ -853,22 +856,37 @@
 
   (define (ordinal? v) (and (fixnum? v) (fx> v 0)))
 
-  (define (numbered signals name number)
-    (let ([item (field signals name)])
-      (and (json-object? item) (ordinal? (field item number)) item)))
+  (define (numbered? item number)
+    (and (json-object? item) (ordinal? (field item number))))
 
-  ;; Caller holds the lock. A post is an input or a report, never both,
-  ;; and one whose numbers cannot be a page's runs nowhere: its number is
-  ;; then missing, which is reported like any input that never came.
-  (define (admit-post! c signals)
-    (let ([event (numbered signals "event" "n")] [report (numbered signals "report" "r")]
-          [after (field signals "after")] [applied (field signals "applied")])
-      (and (count? after) (count? applied) (not (and event report))
+  ;; Every key of a kind is asked for, so a post with as many keys as its
+  ;; kind has holds no other. A post of no kind is refused whole: its
+  ;; number is then missing, which is reported like any input that never
+  ;; came.
+  (define (post-kind post)
+    (and (json-object? post)
+         (string? (field post "client"))
+         (count? (field post "applied"))
+         (let ([event (assoc "event" post)] [report (assoc "report" post)])
+           (define (item-post? item number)
+             (and (fx= (length post) 4) (count? (field post "after")) (numbered? (cdr item) number)))
            (cond
-             [event (admit-input! c (field event "n") after applied event)]
-             [(and report (let ([q (assoc "q" report)]) (or (not q) (ordinal? (cdr q)))))
-              (admit-report! c (field report "r") after report)]
-             [else #f]))))
+             [(and event report) #f]
+             [event (and (item-post? event "n") 'input)]
+             [report (and (item-post? report "r")
+                          (let ([q (assoc "q" (cdr report))]) (or (not q) (ordinal? (cdr q))))
+                          'report)]
+             [else (and (fx= (length post) 2) 'acknowledgement)]))))
+
+  ;; Caller holds the lock.
+  (define (admit-post! c kind post)
+    (let ([after (field post "after")])
+      (case kind
+        [(input) (let ([event (field post "event")])
+                   (admit-input! c (field event "n") after (field post "applied") event))]
+        [(report) (let ([report (field post "report")])
+                    (admit-report! c (field report "r") after report))]
+        [else #f])))
 
   ;; Caller holds the lock. Every post carries the number of the last
   ;; screen its page applied, so a page that has applied a later screen
@@ -883,19 +901,27 @@
             (dispatch-screen! c (car waiting) (cdr waiting) (real-time))))
         (wake-applied! c))))
 
+  ;; A page cannot have applied a screen Tuna has not sent it, and a post
+  ;; that said so would end the wait for the screen in flight and lift a
+  ;; fence. Nothing of a refused post is used, its screen's number
+  ;; neither.
   (define (input request)
-    (let ([signals (guard (e [(json-error? e) #f]) (read-signals request))])
-      (when (json-object? signals)
-        (let ([applied (field signals "applied")])
-          (let-values ([(c removed?)
-                        (with-lock
-                          (let ([c (client-with-id (field signals "client"))])
-                            (when (and c (fixnum? applied))
-                              (take-applied! c applied))
-                            (values c (and c (admit-post! c signals)))))])
-            (when removed?
-              (post-as-web (lambda () (forget-client! c))))))))
-    no-content)
+    (let* ([post (guard (e [(json-error? e) #f]) (bytevector->json (request-body request)))]
+           [kind (post-kind post)])
+      (let-values ([(c removed?)
+                    (with-lock
+                      (let* ([c (and kind (client-with-id (field post "client")))]
+                             [applied (and c (field post "applied"))])
+                        (cond
+                          [(not kind) (set! refused-posts (fx+ refused-posts 1)) (values #f #f)]
+                          [(not c) (values #f #f)]
+                          [(fx> applied (client-count c)) (set! refused-posts (fx+ refused-posts 1)) (values #f #f)]
+                          [else
+                           (take-applied! c applied)
+                           (values c (admit-post! c kind post))])))])
+        (when removed?
+          (post-as-web (lambda () (forget-client! c)))))
+      no-content))
 
   (define (goodbye request)
     (let ([item (guard (e [(json-error? e) #f]) (bytevector->json (request-body request)))])
@@ -967,12 +993,12 @@
       (and (json-object? signals) (field signals "client"))))
 
   ;; The post that tells Tuna a screen is applied goes once, as an input
-  ;; does: the page's next post carries the number too. It carries no
-  ;; input or report, which go in posts of their own, so one whose post
-  ;; was lost does not arrive late with a screen's.
+  ;; does: the page's next post carries the number too. It sends the
+  ;; page's signals, so it names the two a post has: a signal of a
+  ;; plugin's would be a key no post may have.
   (define acknowledgement
     (post "/input"
-      (fetch-options [retry-max-count 0] [request-cancellation (request-cancellation disabled)]
+      (fetch-options [retry (fetch-retry never)] [request-cancellation (request-cancellation disabled)]
                      [filter-signals-include "^(client|applied)$"])))
 
   (define (screen-element n through held? content)
@@ -1515,7 +1541,7 @@
   ;; A stream can end without an error, as when the server stops or gives
   ;; up on a stream that fell behind, and Datastar opens such a stream again
   ;; only when told to retry always. Its signals go in the address, which
-  ;; an event's fields could make longer than a server takes.
+  ;; a plugin's signals could make longer than a server takes.
   (define screen-action
     (get "/screen" (fetch-options [retry (fetch-retry always)] [retry-max-count 1000000000]
                                   [filter-signals-include "^client$"])))
@@ -1526,9 +1552,17 @@
   (define goodbye-action
     "evt.persisted || navigator.sendBeacon('/goodbye', JSON.stringify({client: $client}))")
 
+  ;; The one place that posts an item: the page's code raises it as an
+  ;; event and knows no address. An options form takes a payload that is
+  ;; a value, not an expression, so the action is written out. The page's
+  ;; identity comes last, where no detail replaces it. The listener
+  ;; cancels the event, which tells its raiser that it was heard.
+  (define item-action
+    (string-append "@post('/input', {payload: {...evt.detail, client: $client, applied: $applied}, "
+                   "requestCancellation: 'disabled', retry: 'never'})"))
+
   (define (page-signals id)
-    (json->string (list (cons "client" id) (cons "applied" 0) (cons "event" '()) (cons "report" '()) (cons "after" 0)
-                        (cons "_inputs" 0) (cons "_reports" 0))))
+    (json->string (list (cons "client" id) (cons "applied" 0))))
 
   (define (put-attribute p name value)
     (put-char p #\space)
@@ -1557,6 +1591,7 @@
           (lambda (attribute) (put-attribute p (car attribute) (cdr attribute)))
           (cons* (cons "data-signals" (page-signals id))
                  (cons "data-init" screen-action)
+                 (cons "data-on:tuna-post__prevent" item-action)
                  (cons "data-on:pagehide__window" goodbye-action)
                  attributes))
         (put-char p #\>))))
@@ -1993,6 +2028,8 @@
 (define (late-events) (late-event-count))
 
 (define (ignored-answers) (ignored-answer-count))
+
+(define (refused-posts) (refused-post-count))
 
 (define (open-client receive-screen receive-call answer)
   (unless (on-main-thread?)

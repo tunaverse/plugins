@@ -40,7 +40,7 @@ function modifiers(e) {
   return names;
 }
 
-function typed(ctx, e) {
+function typed(e) {
   // Key code 229 marks a key an input method takes, in browsers that do
   // not set isComposing on the first one.
   if (e.isComposing || e.keyCode === 229 || modifierKeys.has(e.key)) return;
@@ -50,7 +50,7 @@ function typed(ctx, e) {
   if ([...e.key].length !== 1 && !/^[A-Za-z0-9]+$/.test(e.key)) return;
   if (pasteKey(e)) return;
   e.preventDefault();
-  return event(ctx, { type: "key", key: e.key, code: e.code, modifiers: modifiers(e) });
+  return event({ type: "key", key: e.key, code: e.code, modifiers: modifiers(e) });
 }
 
 function onScreenKey(e) {
@@ -74,7 +74,7 @@ action({
       case "keydown":
         if (e.code === "AltLeft") leftOption = e.type === "keydown";
         if (e.code === "AltRight") rightOption = e.type === "keydown";
-        return e.type === "keydown" ? typed(ctx, e) : undefined;
+        return e.type === "keydown" ? typed(e) : undefined;
       // Stopped at the window, so the press reaches no listener that
       // would take it as a press in a view.
       case "mousedown":
@@ -92,7 +92,7 @@ action({
         const key = onScreenKey(e);
         if (key === null || e.button !== 0) return;
         e.preventDefault();
-        return event(ctx, { type: "key", name: key.getAttribute("data-key") });
+        return event({ type: "key", name: key.getAttribute("data-key") });
       }
     }
   },
