@@ -47,26 +47,26 @@
 
   /* The view paints the cursor's caret itself, as a part, and the screen
      that says how the program wants it shown lies inside the view. */
-  .view:has(.terminal-screen[data-cursor="block"])::part(primary),
-  .view:has(.terminal-screen[data-cursor="block-hollow"])::part(primary) {
+  .view:has(> .view-lines > .terminal .terminal-screen[data-cursor="block"])::part(primary),
+  .view:has(> .view-lines > .terminal .terminal-screen[data-cursor="block-hollow"])::part(primary) {
     inline-size: 1ch;
     opacity: 0.5;
   }
 
-  .view:has(.terminal-screen[data-cursor="block-hollow"])::part(primary) {
+  .view:has(> .view-lines > .terminal .terminal-screen[data-cursor="block-hollow"])::part(primary) {
     background: none;
     outline: var(--tuna-border-width-1, 1px) solid var(--tuna-cursor);
     outline-offset: calc(-1 * var(--tuna-border-width-1, 1px));
     opacity: 1;
   }
 
-  .view:has(.terminal-screen[data-cursor="underline"])::part(primary) {
+  .view:has(> .view-lines > .terminal .terminal-screen[data-cursor="underline"])::part(primary) {
     inline-size: 1ch;
     background: none;
     box-shadow: inset 0 calc(-1 * var(--tuna-border-width-2, 2px)) 0 var(--tuna-cursor);
   }
 
-  .view:has(.terminal-screen[data-cursor="hidden"])::part(primary) {
+  .view:has(> .view-lines > .terminal .terminal-screen[data-cursor="hidden"])::part(primary) {
     visibility: hidden;
   }
 
