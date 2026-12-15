@@ -96,6 +96,7 @@
    view-record? view-record-dropped? view-record-id view-record-cursors view-record-cursors-set! view-record-moved?
    view-record-narrowing-set! view-record-shown-count body-size-in
    cursor-record? cursor-record-view cursor-record-goal cursor-record-goal-set!
+   cursor-record-side cursor-record-side-set! cursor-record-goal-x cursor-record-goal-x-set!
    spot-position point-of mark-of set-cursor-spots! move-point! add-cursor-at! primary-moved! mark-dirty!
    bounds-of live-folds folds-holding open-folds! change-folds! tell-opened! add-fold! narrow-view! widen-view! stop-after stop-before
    set-view-option! remove-view-option! own-option? replace-own-option! state-entry view-record-states view-record-states-set!
@@ -242,9 +243,22 @@
     (sealed #t)
     (fields name spot (mutable batch) (mutable last)))
 
+  ;; SIDE says which of two places a position laid twice is drawn at,
+  ;; as where a line wraps: 1 the one after, with what follows the
+  ;; position, or -1 the one before. GOAL is the column a run of moves by
+  ;; lines keeps, and GOAL-X the distance from the content's left edge,
+  ;; in pixels, that a run of moves by rows keeps.
   (define-record-type cursor-record
     (sealed #t)
-    (fields view (mutable point) (mutable mark) (mutable goal)))
+    (fields view (mutable point) (mutable mark) (mutable side) (mutable goal) (mutable goal-x))
+    (protocol
+      (lambda (new)
+        (lambda (view point mark) (new view point mark 1 #f #f)))))
+
+  (define (reset-cursor-row! c)
+    (cursor-record-side-set! c 1)
+    (cursor-record-goal-set! c #f)
+    (cursor-record-goal-x-set! c #f))
 
   (define-record-type view-option
     (sealed #t)
@@ -648,7 +662,7 @@
 
   (define (reset-view! v b)
     (let* ([n (if b (buffer-length b) 0)]
-           [cursors (list (make-cursor-record v (point-spot b (if b (stop-within b 0 n 0) 0)) #f #f))])
+           [cursors (list (make-cursor-record v (point-spot b (if b (stop-within b 0 n 0) 0)) #f))])
       (call-with-cancellation-masked
         (lambda (restore)
           (view-record-cursors-set! v cursors)
@@ -817,7 +831,7 @@
           (view-record-cursors-set! v
             (map (lambda (pm)
                    (make-cursor-record v (point-spot b (stop-within b lo hi (spot-position (car pm))))
-                     (and (cdr pm) (fresh (cdr pm) #f)) #f))
+                     (and (cdr pm) (fresh (cdr pm) #f))))
                  (kept-cursors k)))
           (view-record-folds-set! v (map (lambda (f) (cons (fresh (car f) #t) (fresh (cdr f) #f))) (kept-folds k)))
           (view-record-narrowing-set! v (let ([r (kept-narrowing k)]) (and r (cons (fresh (car r) #f) (fresh (cdr r) #t)))))
@@ -1921,7 +1935,7 @@
     (let ([c (car (view-record-cursors v))])
       (let-values ([(lo hi) (bounds-of v)])
         (set-cursor-spots! c (stop-within b lo hi p) (mark-of c))
-        (cursor-record-goal-set! c #f))))
+        (reset-cursor-row! c))))
 
   ;; As Emacs's scrolling does, point that the view left goes to the start
   ;; of the first row wholly in view past the scroll margin, or of the
@@ -3899,12 +3913,12 @@
     (let ([b (view-record-buffer v)])
       (let-values ([(lo hi) (bounds-of v)])
         (set-cursor-spots! c (stop-within b lo hi p) (mark-of c))
-        (cursor-record-goal-set! c #f))))
+        (reset-cursor-row! c))))
 
   (define (add-cursor-at! v p)
     (let ([b (view-record-buffer v)])
       (let-values ([(lo hi) (bounds-of v)])
-        (let ([c (make-cursor-record v (point-spot b (stop-within b lo hi p)) #f #f)])
+        (let ([c (make-cursor-record v (point-spot b (stop-within b lo hi p)) #f)])
           (view-record-cursors-set! v (append (view-record-cursors v) (list c)))
           (mark-dirty!)
           c))))
@@ -4175,9 +4189,12 @@
       (when (and b (eq? b (bound-buffer to)))
         (let ([fresh (lambda (s) (make-spot b (spot-position s) #f))] [f (leading-facts from)])
           (view-record-cursors-set! to
-            (map (lambda (c) (make-cursor-record to (point-spot b (point-of c))
-                                                 (let ([m (mark-of c)]) (and m (make-spot b m #f)))
-                                                 (cursor-record-goal c)))
+            (map (lambda (c)
+                   (let ([copy (make-cursor-record to (point-spot b (point-of c)) (let ([m (mark-of c)]) (and m (make-spot b m #f))))])
+                     (cursor-record-side-set! copy (cursor-record-side c))
+                     (cursor-record-goal-set! copy (cursor-record-goal c))
+                     (cursor-record-goal-x-set! copy (cursor-record-goal-x c))
+                     copy))
                  (view-record-cursors from)))
           (place-all! to (map-place (if f (facts-place 'position f) (view-record-place from)) fresh))
           (for-each-client-view
@@ -4313,7 +4330,7 @@
             (let-values ([(id name place cursors folds narrowing options) (apply values e)])
               (unless (find-view id)
                 (let ([v (make-view-record id name #f (datum-place place) folds narrowing #t)])
-                  (view-record-cursors-set! v (map (lambda (c) (make-cursor-record v (car c) (cdr c) #f)) cursors))
+                  (view-record-cursors-set! v (map (lambda (c) (make-cursor-record v (car c) (cdr c))) cursors))
                   (view-record-unclaimed?-set! v #t)
                   ;; Emacs's redisplay shows point after a restart.
                   (follow! v)
@@ -4435,6 +4452,13 @@
         (unless (memq buffer edited) (set! edited (cons buffer edited)))
         (for-each
           (lambda (v)
+            ;; The text a cursor stood after is no longer what is before
+            ;; it, so the side it was on names nothing.
+            (for-each
+              (lambda (c)
+                (when (and (fx= (cursor-record-side c) -1) (fx>= (point-of c) (buffers:edit-start edit)))
+                  (cursor-record-side-set! c 1)))
+              (view-record-cursors v))
             (unless (null? (cdr (view-record-cursors v)))
               (merge-cursors! v)))
           vs)
@@ -5345,7 +5369,31 @@
   (check-cursor 'views:set-cursor-goal! cursor)
   (unless (or (not column) (and (fixnum? column) (fx>= column 0)))
     (assertion-violation 'views:set-cursor-goal! "not a column or #f" column))
-  (cursor-record-goal-set! cursor column))
+  (cursor-record-goal-set! cursor column)
+  (when column (cursor-record-goal-x-set! cursor #f)))
+
+(define (cursor-goal-x cursor)
+  (check-cursor 'views:cursor-goal-x cursor)
+  (cursor-record-goal-x cursor))
+
+(define (set-cursor-goal-x! cursor x)
+  (check-cursor 'views:set-cursor-goal-x! cursor)
+  (unless (or (not x) (and (real? x) (finite? x)))
+    (assertion-violation 'views:set-cursor-goal-x! "not a length in pixels or #f" x))
+  (cursor-record-goal-x-set! cursor (and x (inexact x)))
+  (when x (cursor-record-goal-set! cursor #f)))
+
+(define (cursor-side cursor)
+  (check-cursor 'views:cursor-side cursor)
+  (cursor-record-side cursor))
+
+(define (set-cursor-side! cursor side)
+  (check-cursor 'views:set-cursor-side! cursor)
+  (unless (memv side '(1 -1))
+    (assertion-violation 'views:set-cursor-side! "not a side, 1 or -1" side))
+  (unless (eqv? side (cursor-record-side cursor))
+    (cursor-record-side-set! cursor side)
+    (mark-dirty!)))
 
 (define (cursor? v) (cursor-record? v))
 
