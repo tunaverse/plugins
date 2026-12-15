@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (web) (views) (layout) (buffers) (document) (editing)
-        (options) (timers) (web-test relay) (views-test settled))
+        (echo-area) (options) (timers) (web-test relay) (views-test settled))
 
 (define page (test-browser:open (page-options [width 1000] [height 700]) web-test/relay:script))
 
@@ -115,3 +115,236 @@
     (check-equal? (list (- (views:point v) 1)) (typed #\y))
     (check (in-view? (views:point v)))
     (check-equal? (list top #f) (list (scroll-top) (held-shown?)))))
+
+(define (posts) (evaluate "window.__relay.log.length"))
+
+(define (screen-number) (evaluate "Number(document.querySelector('main#screen').dataset.count)"))
+
+;; What the page posted since FROM: each view's facts as the step's
+;; number, whether rows are asked for and the question answered; and the
+;; screens it said it applied.
+(define (facts-since from)
+  (map vector->list
+       (vector->list
+         (evaluate
+           (format "window.__relay.log.slice(~a).map((b) => JSON.parse(b).report).filter((r) => r && r.type === 'view').map((r) => [r.placed !== undefined, r.ask !== undefined, r.q !== undefined])"
+             from)))))
+
+(define (applied-since from)
+  (vector->list
+    (evaluate
+      (format "window.__relay.log.slice(~a).map((b) => JSON.parse(b)).filter((s) => !s.event && !s.report).map((s) => s.applied)" from))))
+
+(define (answered? body) (and (string-search body "\"q\":") #t))
+
+(define (string-search s part)
+  (let loop ([i 0])
+    (and (<= (+ i (string-length part)) (string-length s))
+         (or (string=? part (substring s i (+ i (string-length part)))) (loop (+ i 1))))))
+
+;; The facts the page tells are sent on one at a time until those that
+;; answer the step are held; the value is how many were sent on.
+(define (send-until-answer!)
+  (let loop ([sent 0])
+    (wait-held 1)
+    (if (answered? (car (held)))
+        sent
+        (begin (relay "send(0)") (loop (+ sent 1))))))
+
+(test "C-v into rows the page has not been drawn scrolls once; the facts that ask for the rows pass the key held behind the command, the answer comes once the rows cover the view, and nothing is sent after it"
+  (start!)
+  (let ([from (posts)])
+    (relay facts)
+    (test-browser:press! page "C-u 5 0 0 C-v")
+    (wait-held 1)
+    (check-equal? '((#t #t #f)) (facts-since from))
+    (test-browser:press! page "z")
+    (let ([top (scroll-top)])
+      (check (> top 5000))
+      (check (> (send-until-answer!) 0))
+      (check-equal? (list '() top 501) (list (typed #\z) (scroll-top) (car (lines-in-view))))
+      (relay "hold(null)")
+      (relay "send(0)")
+      (test-runner:wait-until (lambda () (pair? (typed #\z))))
+      (settle!)
+      (check-equal? (list (- (views:point v) 1)) (typed #\z))
+      (check (in-view? (views:point v)))
+      (check-equal? 501 (car (lines-in-view)))
+      (check-equal? 1 (length (filter caddr (facts-since from))))
+      (let ([sent (posts)] [screen (screen-number)])
+        (test-runner:wait-for-batch)
+        (settle!)
+        (check-equal? (list sent screen) (list (posts) (screen-number)))))))
+
+(define (touch-and-scroll! to)
+  (evaluate (format "(() => { const v = document.getElementById('view-~a'); v.dispatchEvent(new Event('touchstart')); v.scrollTop = ~a; return true; })()" id to)))
+
+(define (lift-touch!)
+  (evaluate
+    (format "(() => { const lifted = new Event('touchend'); Object.defineProperty(lifted, 'touches', { value: [] }); document.getElementById('view-~a').dispatchEvent(lifted); return true; })()"
+      id)))
+
+(test "a step that reaches the page while a hand holds the view is not carried out and is answered all the same: the command ends, the view stays where the hand has it, and point comes into it"
+  (start!)
+  (touch-and-scroll! 6000)
+  (key! "v" "KeyV" "ctrl")
+  (test-runner:wait-until (lambda () (> (line-of (views:point v)) 300)))
+  (check-equal? 6000 (scroll-top))
+  (lift-touch!)
+  (settle!)
+  (check-equal? 6000 (scroll-top))
+  (check (in-view? (views:point v))))
+
+(test "a step whose screen arrives after a hand took the view does not move it"
+  (start!)
+  (relay "holdStream()")
+  (key! "v" "KeyV" "ctrl")
+  (test-runner:wait-until (lambda () (> (evaluate "window.__relay.chunks.length") 0)))
+  (touch-and-scroll! 9000)
+  (relay "sendStream()")
+  (test-runner:wait-until (lambda () (> (line-of (views:point v)) 400)))
+  (check-equal? 9000 (scroll-top))
+  (lift-touch!)
+  (settle!)
+  (check-equal? 9000 (scroll-top))
+  (check (in-view? (views:point v))))
+
+(define (failure thunk)
+  (map (lambda (r) (list (condition-who r) (condition-message r))) (test-runner:reports-during thunk 1)))
+
+(test "an answer that is lost fails the command at the limit, by name and with the count; the key held behind it never runs, the answer changes nothing if it comes late, and the page types again"
+  (start!)
+  (relay answers)
+  (timers:hold-clock!)
+  (test-browser:press! page "M-r")
+  (wait-held 1)
+  (test-browser:press! page "w")
+  (check-equal? '((views:move-to-window-line-top-bottom "its page did not answer in 5 s, so 1 input typed after it was not run"))
+    (failure (lambda () (timers:advance! 5.1))))
+  (timers:release-clock!)
+  (settle!)
+  (let ([at (views:point v)] [ignored (web:ignored-answers)])
+    (check-equal? (list '() #f) (list (typed #\w) (held-shown?)))
+    (relay "hold(null)")
+    (relay "send(0)")
+    (check-equal? (+ ignored 1) (web:ignored-answers))
+    (test-runner:wait-for-batch)
+    (check-equal? (list '() at) (list (typed #\w) (views:point v)))
+    (test-browser:press! page "k")
+    (check-equal? (list at) (typed #\k))))
+
+(test "an answer that arrives twice moves point once, and an old answer resumes no later question"
+  (start!)
+  (relay answers)
+  (test-browser:press! page "M-r")
+  (wait-held 1)
+  (let ([body (car (held))] [ignored (web:ignored-answers)] [before (views:point v)])
+    (relay "send(0)")
+    (test-runner:wait-until (lambda () (not (= before (views:point v)))))
+    (let ([at (views:point v)])
+      (relay (format "repeat(~s)" body))
+      (check-equal? (list (+ ignored 1) at) (list (web:ignored-answers) (views:point v)))
+      (test-browser:press! page "M-r")
+      (wait-held 1)
+      (relay (format "repeat(~s)" body))
+      (test-runner:wait-for-batch)
+      (check-equal? (list (+ ignored 2) at #t) (list (web:ignored-answers) (views:point v) (held-shown?)))
+      (relay "hold(null)")
+      (relay "send(0)")
+      (test-runner:wait-until (lambda () (not (= at (views:point v)))))
+      (settle!)
+      (check-equal? #f (held-shown?)))))
+
+(test "keys whose posts arrive in the other order run in the order typed"
+  (start!)
+  (relay keys)
+  (key! "a" "KeyA")
+  (key! "b" "KeyB")
+  (wait-held 2)
+  (relay "send(1)")
+  (test-runner:wait-for-batch)
+  (check-equal? '() (append (typed #\a) (typed #\b)))
+  (relay "hold(null)")
+  (relay "send(0)")
+  (test-runner:wait-until (lambda () (pair? (typed #\b))))
+  (check-equal? '((1) (2)) (list (typed #\a) (typed #\b)))
+  (settle!))
+
+(test "two screens that reach the page in one chunk are applied in one turn: the page says it applied the second and never the first, and carries the step out once and answers it once"
+  (start!)
+  (timers:hold-clock!)
+  (relay "holdStream()")
+  (let ([from (posts)] [first (+ (screen-number) 1)])
+    (key! "v" "KeyV" "ctrl")
+    (test-runner:wait-until (lambda () (> (evaluate "window.__relay.chunks.length") 0)))
+    (echo-area:message! "second")
+    (test-runner:wait-for-batch)
+    (timers:advance! 1.1)
+    (test-runner:wait-until (lambda () (> (evaluate "window.__relay.chunks.length") 1)))
+    (check (> (relay "sendStream()") 1))
+    (test-runner:wait-until (lambda () (> (line-of (views:point v)) 20)))
+    (timers:release-clock!)
+    (settle!)
+    (let ([applied (applied-since from)])
+      (check-equal? (list #f #t) (list (and (memv first applied) #t) (and (memv (+ first 1) applied) #t))))
+    (check-equal? 1 (length (filter caddr (facts-since from))))
+    (check (in-view? (views:point v)))
+    (check (< 20 (car (lines-in-view)) 60))))
+
+(test "a stream cut while a command waits is opened again and the page answers: the step is not carried out again and the key held behind it runs once"
+  (start!)
+  (relay answers)
+  (test-browser:press! page "C-v")
+  (wait-held 1)
+  (test-browser:press! page "d")
+  (let ([top (scroll-top)] [streams (evaluate "window.__relay.streams")])
+    (relay "cutStream()")
+    (test-runner:wait-until (lambda () (> (evaluate "window.__relay.streams") streams)))
+    (test-browser:wait-for-applied page)
+    (check-equal? (list top '() #t) (list (scroll-top) (typed #\d) (held-shown?)))
+    (relay "hold(null)")
+    (relay "send(0)")
+    (test-runner:wait-until (lambda () (pair? (typed #\d))))
+    (settle!)
+    (check-equal? (list (- (views:point v) 1)) (typed #\d))
+    (check-equal? top (scroll-top))))
+
+(test "a quit ends the waiting command; the key held behind it runs once, and the answer changes nothing when it comes"
+  (start!)
+  (relay answers)
+  (test-browser:press! page "M-r")
+  (wait-held 1)
+  (test-browser:press! page "f")
+  (test-browser:press! page "C-g")
+  (test-runner:wait-until (lambda () (pair? (typed #\f))))
+  (settle!)
+  (let ([at (views:point v)] [ignored (web:ignored-answers)])
+    (check-equal? (list '(1) #f) (list (typed #\f) (held-shown?)))
+    (relay "hold(null)")
+    (relay "send(0)")
+    (check-equal? (+ ignored 1) (web:ignored-answers))
+    (test-runner:wait-for-batch)
+    (check-equal? (list '(1) at) (list (typed #\f) (views:point v)))))
+
+;; Last in the file: the page's asks went with the facts dropped here,
+;; so the aid that waits for the screen after each ask would wait for one
+;; that never comes.
+(test "facts that never arrive hold the key typed after them for a tenth of a second and no longer, and no input is reported lost"
+  (start!)
+  (timers:hold-clock!)
+  (relay facts)
+  (touch-and-scroll! 6000)
+  (lift-touch!)
+  (key! "c" "KeyC")
+  (let drop ()
+    (when (pair? (held))
+      (relay "drop(0)")
+      (drop)))
+  (test-runner:wait-for-batch)
+  (check-equal? '() (typed #\c))
+  (timers:advance! 0.11)
+  (test-runner:wait-until (lambda () (pair? (typed #\c))))
+  (timers:release-clock!)
+  (relay "hold(null)")
+  (test-browser:wait-for-applied page)
+  (check-equal? (list (- (views:point v) 1)) (typed #\c)))
