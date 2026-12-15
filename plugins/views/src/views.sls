@@ -1658,16 +1658,94 @@
     (rows-replaced! v)
     (put-place! v (view-record-place v) #f))
 
-  ;; Lines that wrap leave nothing to scroll across, and what a page asked
-  ;; for was counted under the other wrapping, so every page is drawn the
-  ;; rows around the place until it asks again.
-  (define (rewrapped! v wrap?)
-    (let ([pl (view-record-place v)])
+  ;; What the page that shows where the view is last told: the page
+  ;; whose rest or step made the place, or else the leading page once it
+  ;; has told after laying the place. Facts older than a place a command
+  ;; made tell where the view was.
+  (define (told-place v)
+    (let ([told (lambda (c newest?)
+                  (let* ([cs (and c (memq c (web:clients)) (hashtable-ref (view-record-clients v) c #f))]
+                         [f (and cs (client-view-facts cs))])
+                    (and f (or (not newest?) (placed-now? v cs)) f)))])
+      (or (told (view-record-place-by v) #f) (told (leader-of v) #t))))
+
+  ;; Whether the page that told F showed the primary cursor, as far as
+  ;; whole rows and whole columns say: the page is not asked, since no
+  ;; command waits where an option changes. F names rows by their starts
+  ;; as rows were counted when it was told, WRAPPED? or not, and rows are
+  ;; counted otherwise now: the bottom row then ended where its piece
+  ;; does, which is far short of where its line does.
+  (define (told-cursor? v doc f wrapped?)
+    (let ([p (point-of (car (view-record-cursors v)))]
+          [top (spot-position (facts-top f))] [bottom (spot-position (facts-bottom f))])
+      (and (fx>= p top)
+           (let-values ([(n s e) (row-at v doc bottom)] [(lo hi) (item-bounds v doc)])
+             (let* ([cut (and wrapped? (row-cut-line v doc s e))]
+                    [end (cond
+                           [(not (> (facts-bottom-share f) 0)) bottom]
+                           [cut (let-values ([(a z i) (cut-piece-at v doc cut bottom)]) z)]
+                           [else e])])
+               (or (fx< p end) (fx>= end hi))))
+           (or wrapped?
+               (let-values ([(n s e) (row-at v doc p)])
+                 (let* ([columns (facts-columns f)]
+                        [piece (find-first (lambda (l) (fx<= s (spot-position (car l)) (fx- e 1))) (facts-left f))]
+                        [left (if piece
+                                  (+ (fx- (spot-position (car piece)) s) (* (cdr piece) segment-length))
+                                  (facts-x f))])
+                   (and columns (<= left (fx- p s) (+ left columns)))))))))
+
+  ;; The place PL as the other wrapping lays it. A piece of a cut line
+  ;; that was the top row goes to the left edge with the same share of
+  ;; it past the edge, and the piece at the left edge becomes the top
+  ;; row with that share above the edge, so what stood at the view's
+  ;; corner stands there. Any other top row is a line and is laid from
+  ;; its start: a share of its height under one wrapping is no place in
+  ;; it under the other. But a view scrolled further across than a line
+  ;; that is not cut is long showed text only in its cut lines, so the
+  ;; first of those is what stood at its corner.
+  (define (rewrapped-place v doc pl wrap?)
+    (let ([spot (place-spot pl)] [rows (place-rows pl)])
+      (if (and (eq? (place-kind pl) 'position) spot)
+          (let-values ([(n s e) (row-at v doc (spot-position spot))])
+            (let ([cut (row-cut-line v doc s e)])
+              (cond
+                [(and wrap?
+                      (or (and cut (find-first (lambda (l) (fx<= s (spot-position (car l)) (fx- e 1))) (place-left pl)))
+                          (and (>= (place-x pl) segment-length) (pair? (place-left pl)) (car (place-left pl)))))
+                 => (lambda (piece) (make-place 'position (car piece) (cdr piece) 0 '() rows))]
+                [(and (not wrap?) cut)
+                 (let-values ([(a z i) (cut-piece-at v doc cut (spot-position spot))])
+                   (let ([share (place-share pl)])
+                     (make-place 'position spot 0.0 (+ (fx- a s) (* share (fx- z a))) (list (cons spot share)) rows)))]
+                [else (make-place 'position spot 0.0 0 '() rows)])))
+          (make-place (place-kind pl) spot (place-share pl) (if wrap? 0 (place-x pl)) '() rows))))
+
+  ;; What a page asked for was counted under the other wrapping, so
+  ;; every page is drawn the rows around the place until it asks again.
+  ;; A cursor that was in view is kept in view, as after a command that
+  ;; moves it: the rows and the piece that hold it are drawn, and where
+  ;; the rows around the place miss it, it is laid at the centre, since
+  ;; a page drawn the cursor's rows holds no row of the place. A cursor
+  ;; that was out of view brings no view to it.
+  (define (rewrapped! v doc wrap?)
+    (let* ([f (told-place v)]
+           [follow? (or (view-record-moved? v) (and f (told-cursor? v doc f (not wrap?))))]
+           [pl (rewrapped-place v doc (current-place v) wrap?)]
+           [guess (first-guess v doc (place-row v doc pl) (place-kind pl))])
       (rows-replaced! v)
       (view-record-wrap-set! v wrap?)
-      (put-place! v (make-place (place-kind pl) (place-spot pl) (place-share pl) (if wrap? 0 (place-x pl)) '() (place-rows pl))
+      (put-place! v (if (and follow? (not (fx<= (car guess) (cursor-row v doc) (fx- (cdr guess) 1))))
+                        (make-place 'center (make-spot (view-record-buffer v) (point-of (car (view-record-cursors v))) #f)
+                                    0.0 0 '() #f)
+                        pl)
                   #f)
-      (for-each-client-view (lambda (c cs) (client-view-ask-set! cs #f)) v)))
+      (for-each-client-view (lambda (c cs) (client-view-ask-set! cs #f)) v)
+      (when follow?
+        (follow! v)
+        (for-each-client-view (lambda (c cs) (client-view-cursor-rows?-set! cs #t)) v)
+        ;; The far check reads the facts' rows as they are counted now.
+        (view-record-far-checked?-set! v #t))))
 
   ;; The steps after VERSION, oldest first; #f when they are not all kept
   ;; or one of them replaced every row.
@@ -1698,7 +1776,7 @@
         ;; No page was drawn rows since every row was last replaced, so
         ;; none holds a number to move.
         [(not was)]
-        [(not (eq? (wrap-lines) (view-record-wrap v))) (rewrapped! v (wrap-lines))]
+        [(not (eq? (wrap-lines) (view-record-wrap v))) (rewrapped! v doc (wrap-lines))]
         [else
          (let*-values ([(a z) (whole-stretches v doc a z)] [(n s e) (row-at v doc a)])
            (let* ([total (view-total v doc)]
@@ -1720,7 +1798,7 @@
     (let ([total (view-total v doc)] [wrap? (wrap-lines)])
       (cond
         [(eq? (view-record-wrap v) 'unknown) (rows-replaced! v)]
-        [(not (eq? wrap? (view-record-wrap v))) (rewrapped! v wrap?)]
+        [(not (eq? wrap? (view-record-wrap v))) (rewrapped! v doc wrap?)]
         [(and (view-record-rows v) (not (eqv? total (view-record-rows v)))) (renumbered! v)])
       (view-record-rows-set! v total)
       (view-record-wrap-set! v wrap?)
