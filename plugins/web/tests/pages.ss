@@ -37,15 +37,25 @@
 (define (body-attribute page name)
   (web-test/http:element-attribute (car (named (web-test/http:page-markup page) 'body)) name))
 
-(test "a page's body declares the signals its posts carry, with its client and no screen applied, opens its stream and says goodbye as it goes"
+(test "a page's body declares the two signals its posts carry, its client and no screen applied, posts each item it hears of once, opens its stream and says goodbye as it goes"
   (let ([p (web-test/http:page)])
-    (check-equal? (list (cons "client" (web-test/http:id p)) '("applied" . 0) '("event") '("report") '("after" . 0)
-                        '("_inputs" . 0) '("_reports" . 0))
+    (check-equal? (list (cons "client" (web-test/http:id p)) '("applied" . 0))
                   (string->json (body-attribute p "data-signals")))
+    (check-equal? (string-append "@post('/input', {payload: {...evt.detail, client: $client, applied: $applied}, "
+                                 "requestCancellation: 'disabled', retry: 'never'})")
+                  (body-attribute p "data-on:tuna-post__prevent"))
     (check-equal? "@get('/screen', {filterSignals: {include: '^client$'}, retry: 'always', retryMaxCount: 1000000000})"
                   (body-attribute p "data-init"))
     (check-equal? "evt.persisted || navigator.sendBeacon('/goodbye', JSON.stringify({client: $client}))"
                   (body-attribute p "data-on:pagehide__window"))))
+
+(test "a page loads its own module from the address that modules importing it by name are given, so the page has it once"
+  (let* ([scripts (named (web-test/http:page-markup (web-test/http:page)) 'script)]
+         [type? (lambda (type) (lambda (script) (equal? type (web-test/http:element-attribute script "type"))))]
+         [imports (cdr (assoc "imports" (string->json (web-test/http:element-text (find (type? "importmap") scripts)))))])
+    (check-equal? "/web/tuna.js" (cdr (assoc "tuna" imports)))
+    (check-equal? 1 (length (filter (lambda (script) (equal? "/web/tuna.js" (web-test/http:element-attribute script "src")))
+                                    (filter (type? "module") scripts))))))
 
 (test "an entry of web:page-attributes is an attribute of every page's body, written so that the page reads its value as given, and a change of the entries reloads the open pages"
   (let ([open (web-test/http:page)] [expression "@note(evt, \"a < b\" && 'c > d')"])
