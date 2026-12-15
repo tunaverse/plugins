@@ -4485,7 +4485,8 @@
     (protocol (lambda (new) (lambda (view showing at anchor posn) (new view showing at anchor posn #f #f)))))
 
   (define (hold-press! c press)
-    (end-press! c)
+    (let ([held (eq-hashtable-ref presses c #f)])
+      (assert (not (and held (mouse-press-run held)))))
     (eq-hashtable-set! presses c press))
 
   (define (end-press! c)
@@ -4769,12 +4770,14 @@
 
   (define (start-run! c press key way)
     (let ([running (mouse-press-run press)])
-      (unless (and running (fx= (edge-run-way running) way))
-        (stop-run! press)
-        (letrec ([run (make-edge-run key way
-                        (timers:run-after edge-tick-seconds (lambda () (edge-tick! c press run)) edge-tick-seconds)
-                        edge-tick-limit)])
-          (mouse-press-run-set! press run)))))
+      (cond
+        [(and running (fx= (edge-run-way running) way)) (void)]
+        [else
+         (stop-run! press)
+         (letrec ([run (make-edge-run key way
+                         (timers:run-after edge-tick-seconds (lambda () (edge-tick! c press run)) edge-tick-seconds)
+                         edge-tick-limit)])
+           (mouse-press-run-set! press run))])))
 
   ;; A timer whose procedure raises runs again at its next time, so a
   ;; tick that fails ends its run before the condition goes on to be
@@ -4782,6 +4785,9 @@
   ;; A page whose stream closed is removed only much later, and a view's
   ;; buffer that was killed is found gone only when it is looked for, so
   ;; both are looked at here.
+  ;; A stop passes the handler and would leave the press a run with no
+  ;; timer, but a timer's task is stopped only as this plugin is unloaded,
+  ;; and the presses go with it.
   (define (edge-tick! c press run)
     (guard (e [#t (end-run! press run) (raise e)])
       (edge-run-left-set! run (fx- (edge-run-left run) 1))
@@ -4821,6 +4827,12 @@
   (define (pointer-item c item)
     (let ([action (field-or-false item "action")] [at (field-or-false item "at")] [caret (field-or-false item "caret")]
           [out (field-or-false item "out")])
+      ;; A press or a release ends the drag before it whatever else the
+      ;; event says: refused first, it would leave that drag's ticks with
+      ;; no event to come that ends them.
+      (when (member action '("up" "down"))
+        (let ([held (eq-hashtable-ref presses c #f)])
+          (when held (stop-run! held))))
       (unless (and (member action '("down" "up" "move" "wheel")) (or (not at) (vector? at))
                    (or (not caret)
                        (and (vector? caret) (fx= (vector-length caret) 2) (string? (vector-ref caret 0))
