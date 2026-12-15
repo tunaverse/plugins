@@ -42,8 +42,8 @@
             answered?
             (begin
               (hashtable-set! %watches n #t)
-              (web:post-input! client
-                (list (cons "type" "seen") (cons "watch" n)
+              (web:post-report! client
+                (list (cons "type" "seen") (cons "q" n)
                       (cons "seen" (list->vector
                                      (map car (filter (lambda (m) (%shows? v (cadr m) (caddr m)))
                                                       (views-test/page:watched (%view-element client v))))))))

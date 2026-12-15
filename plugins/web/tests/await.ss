@@ -363,7 +363,7 @@
 (define (open-code-page)
   (web:open-client (lambda (client screen title) (void)) (lambda (client call value) (void)) (lambda (client question value) 'null)))
 
-(test "a code page's answer is posted as a report, past the inputs posted before it, and the limit runs from the next screen the page is given"
+(test "a code page's answer is posted as a report, which is given its number, past the inputs posted before it, and the limit runs from the next screen the page is given"
   (let* ([page (open-code-page)]
          [waiter (spawn-task (lambda (restore) (web:await page 'coded ask!)))])
     (test-runner:wait-for-batch)
@@ -372,7 +372,7 @@
     (test-runner:wait-for-batch)
     (check-equal? '((view 3)) (taken!))
     (web:post-report! page (answer asked))
-    (check-equal? `(returned ((("type" . "view") ("q" . ,asked)))) (join waiter))
+    (check-equal? `(returned ((("type" . "view") ("q" . ,asked) ("r" . 2)))) (join waiter))
     (test-runner:wait-for-batch)
     (check-equal? 1 (length (taken!)))
     (let ([failing (failing-wait page 'coded)])

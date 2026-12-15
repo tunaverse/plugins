@@ -157,10 +157,10 @@
       (let ([r (measure e total #f)])
         (cond
           [(equal? r last)
-           (when hand? (web:post-input! c (measure e total #t)) (test-user:settle) (show!))
+           (when hand? (web:post-report! c (measure e total #t)) (test-user:settle) (show!))
            (void)]
           [(= k 50) (error 'settle-reports! "the reports never settle")]
-          [else (web:post-input! c r) (test-user:settle) (loop (+ k 1) r)])))))
+          [else (web:post-report! c r) (test-user:settle) (loop (+ k 1) r)])))))
 
 (define (scroll-by-hand! px) (set! scroll-top px) (set! armed? #f) (settle-reports! #t))
 

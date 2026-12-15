@@ -147,7 +147,7 @@
         (if (equal? name "probe")
             (let ([at (cdr (assoc "at" value))] [off (cdr (assoc "off" value))])
               (set! asked (cons (list at off) asked))
-              `(("type" . "probe") ("call" . ,(cdr (assoc "call" value)))
+              `(("type" . "probe")
                 ("at" . ,(vector (format "t~a" (line-start v (+ 270 (cond [(equal? at "center") 10] [(equal? at "start") (+ 2 off)] [else (- 17 off)]))))
                                  (views:view-mark v)))
                 ("count" . 0)))
@@ -249,7 +249,7 @@
                      (advice-remove! report keep)
                      (map (lambda (c) (list (condition-who c) (condition-message c))) reported)))])
     (check-equal? '((views "not a view's facts"))
-      (refused (lambda () (web:post-input! (client phone) '(("type" . "view") ("id" . 1))) (test-user:settle))))
+      (refused (lambda () (web:post-report! (client phone) '(("type" . "view") ("id" . 1))) (test-user:settle))))
     (for-each
       (lambda (override)
         (check-equal? '((views "not a view's facts")) (refused (lambda () (report! phone v 150 0 #t override)))))
@@ -343,7 +343,7 @@
     (check-equal? '(#f #f) (let ([e (views:edges v (client fresh))]) (list (views:edges-first e) (views:edges-last e))))))
 
 (define (seen-of value names)
-  `(("type" . "seen") ("watch" . ,(cdr (assoc "n" value))) ("seen" . ,(list->vector names))))
+  `(("type" . "seen") ("seen" . ,(list->vector names))))
 
 (test "watch marks each range for the page asked, which answers once, and gives back in their order the ranges it says show"
   (report! phone v 1 0 #t)
@@ -363,7 +363,7 @@
                   (cdr (assoc "marks" (car asked))))
     (views-test/page:set-answer! phone (lambda (name value) 'null))))
 
-(test "the marks and the watch go once the page has answered; a page that does not answer shows none"
+(test "the marks and the watch go once the page has answered; a watch a page does not answer fails at the limit, and its marks go too"
   (report! phone v 1 0 #t)
   (views-test/page:set-answer! phone (lambda (name value) (if (equal? name "watch") (seen-of value '("m0")) 'null)))
   (check-equal? (list (cons (line-start v 3) (line-start v 4))) (views:watch v (client phone) (list (cons (line-start v 3) (line-start v 4)))))
@@ -371,7 +371,19 @@
     (check-equal? '() (test-user:elements-with e "data-tuna-watch"))
     (check-equal? '() (test-user:elements-with (test-user:screen (client phone)) "data-on:tuna-seen")))
   (views-test/page:set-answer! phone (lambda (name value) 'null))
-  (check-equal? '() (views:watch v (client phone) (list (cons (line-start v 3) (line-start v 4))))))
+  (timers:hold-clock!)
+  (let ([watcher (spawn-task
+                   (lambda (restore)
+                     (guard (e [(error? e) (list (condition-who e) (condition-message e))])
+                       (views:watch v (client phone) (list (cons (line-start v 3) (line-start v 4)))))))])
+    (test-user:settle)
+    (check-equal? 1 (length (test-user:elements-with (test-user:screen (client phone)) "data-on:tuna-seen")))
+    (timers:advance! (+ (web:answer-seconds) 0.1))
+    (check-equal? (list 'views:watch (format "its page did not answer in ~a s" (web:answer-seconds)))
+                  (let-values ([(how values) (join-task watcher)]) (car values)))
+    (timers:release-clock!)
+    (test-user:settle)
+    (check-equal? '() (test-user:elements-with (test-user:screen (client phone)) "data-on:tuna-seen"))))
 
 (test "watch marks a range that ends where the text does, one element for each line it holds, and a view the client's last screen did not draw shows none"
   (let ([short (make-buffer "short" "one\ntwo")] [hidden (views:make b)] [marks #f])

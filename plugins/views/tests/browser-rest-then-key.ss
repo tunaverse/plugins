@@ -36,12 +36,13 @@
       " window.fetch = (url, options) => { if (String(url).endsWith('/input')) bodies.push(options.body); return plain(url, options); };"
       " document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'x', code: 'KeyX' }));"
       " window.fetch = plain;"
-      " return bodies.map((body) => { const e = JSON.parse(body).event; return [e.type, e.n, e.rest === true]; }); })()")))
+      " return bodies.map((body) => { const s = JSON.parse(body); const e = s.event ?? s.report;"
+      "   return [e.type, s.event ? s.after : e.r, e.rest === true]; }); })()")))
 
-(test "a key that brings a hand's scroll to rest posts the rest and then the key, each in a post of its own with its own number"
+(test "a key that brings a hand's scroll to rest posts the rest and then the key, each in a post of its own, and the key says it came after the rest's report"
   (let ([posts (vector->list (posted-with-key))])
     (check-equal? '(("view" #t) ("key" #f)) (map (lambda (p) (list (vector-ref p 0) (vector-ref p 2))) posts))
-    (check-equal? (+ 1 (vector-ref (car posts) 1)) (vector-ref (cadr posts) 1)))
+    (check-equal? (vector-ref (car posts) 1) (vector-ref (cadr posts) 1)))
   (settle!)
   (let ([at (views:point (layout:selected-view))])
     (check-equal? "x" (buffers:text-between (buffers:document b) (- at 1) at))

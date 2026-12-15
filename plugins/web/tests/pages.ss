@@ -39,7 +39,8 @@
 
 (test "a page's body declares the signals its posts carry, with its client and no screen applied, opens its stream and says goodbye as it goes"
   (let ([p (web-test/http:page)])
-    (check-equal? (list (cons "client" (web-test/http:id p)) '("applied" . 0) '("event") '("_seq" . 0))
+    (check-equal? (list (cons "client" (web-test/http:id p)) '("applied" . 0) '("event") '("report") '("after" . 0)
+                        '("_inputs" . 0) '("_reports" . 0))
                   (string->json (body-attribute p "data-signals")))
     (check-equal? "@get('/screen', {filterSignals: {include: '^client$'}, retry: 'always', retryMaxCount: 1000000000})"
                   (body-attribute p "data-init"))

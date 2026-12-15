@@ -13,7 +13,7 @@
     " const scroller = (view) => document.getElementById('view-' + view + '-scroller');"
     " window.fetch = (url, options) => {"
     "   if (String(url).endsWith('/input') && options?.body) {"
-    "     try { const event = JSON.parse(options.body).event;"
+    "     try { const event = JSON.parse(options.body).report;"
     "       if (event?.type === 'view') {"
     "         counts.set(event.id, (counts.get(event.id) ?? 0) + 1);"
     "         if (event.ask) asked.set(event.id, scroller(event.id)?.getAttribute('asks')); } }"

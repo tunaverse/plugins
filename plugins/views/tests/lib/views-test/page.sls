@@ -18,20 +18,23 @@
 
 ;; A step, a probe or a watch a screen carries is carried out once, as
 ;; the page does, and answered with what the answer procedure gives for
-;; it, if anything. A probe is given its call's fields; a watch its
-;; number, the element it looks in and what it marked there, as the page
-;; would find it.
+;; it, if anything, as a report that names the question. A probe is given
+;; its call's fields; a watch its number, the element it looks in and
+;; what it marked there, as the page would find it.
 (define (answer-steps! page)
   (let* ([c (%page-client page)] [screen (test-user:screen c)]
-         [answer! (lambda (answered? name fields)
+         [answer! (lambda (answered? name question fields)
                     (let ([event ((%page-answer page) name fields)])
                       (if (pair? event)
-                          (begin (web:post-input! c event) #t)
+                          (begin
+                            (web:post-report! c
+                              (append (remp (lambda (f) (equal? (car f) "q")) event) (list (cons "q" question))))
+                            #t)
                           answered?)))])
     (fold-left
       (lambda (answered? call)
         (if (equal? "tunaProbe" (car call))
-            (answer! answered? "probe" (cdr call))
+            (answer! answered? "probe" (field (cdr call) "q") (cdr call))
             answered?))
       (fold-left
       (lambda (answered? w)
@@ -40,7 +43,7 @@
               answered?
               (begin
                 (hashtable-set! (%page-steps page) (string->symbol (format "watch ~a" n)) #t)
-                (answer! answered? "watch"
+                (answer! answered? "watch" n
                          (list (cons "n" n) (cons "in" in)
                                (cons "marks" (let ([e (find (lambda (e) (equal? in (test-user:element-attribute e "id")))
                                                             (test-user:elements-with screen "id"))])
@@ -51,7 +54,7 @@
             (if (and (or (field place "by") (field place "cells")) (not (hashtable-contains? (%page-steps page) n)))
                 (begin
                   (hashtable-set! (%page-steps page) n #t)
-                  (answer! answered? "step" place))
+                  (answer! answered? "step" (field place "q") place))
                 answered?)))
         #f
         (test-user:elements-with screen "place"))
@@ -335,7 +338,7 @@
   (test-user:settle))
 
 (define (post-report! page view top offset settled? . overrides)
-  (web:post-input! (%page-client page) (apply report-item page view top offset settled? overrides)))
+  (web:post-report! (%page-client page) (apply report-item page view top offset settled? overrides)))
 
 (define (report-item page view top offset settled? . overrides)
   (with-overrides (facts-in page view (if (%page-own? page) (view-element page view) (shown-element page view)) top offset settled?)

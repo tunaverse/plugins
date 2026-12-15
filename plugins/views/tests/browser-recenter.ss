@@ -84,11 +84,11 @@
 
 ;; A key's screen can be applied before the page's answer has moved
 ;; point, so point is read only once the answer has come. A wait that
-;; lapsed gives no answer, which is not an answer that names no place.
-(define (note-probe next client type field value)
-  (let ([answer (next client type field value)])
-    (when (equal? type "probe")
-      (set! probed (cons (cond [(not answer) 'lapsed] [(assoc "at" answer) 'place] [else 'none]) probed)))
+;; fails gives no answer, which is not an answer that names no place.
+(define (note-probe next client who ask)
+  (let ([answer (guard (e [(error? e) (set! probed (cons 'failed probed)) (raise e)])
+                  (next client who ask))])
+    (set! probed (cons (if (assoc "at" answer) 'place 'none) probed))
     answer))
 
 (define (move-to-row! row)
@@ -109,12 +109,14 @@
     (check-equal? fourth (move-to-row! 4)))
   (advice-remove! web:await note-probe))
 
-(define (probe-answer unit call)
-  (let ([id (format "view-~a" (views:id v))] [c (test-browser:client page)])
-    (web:call-page! c "tunaProbe" `(("call" . ,call) ("from" . ,id) ("in" . ,id) ("at" . "start") ("off" . 4) ("unit" . ,unit)))
-    (let ([answer (web:await c "probe" "call" call)])
-      (and answer (if (assoc "at" answer) 'place 'none)))))
+(define (probe-answer unit)
+  (let* ([id (format "view-~a" (views:id v))] [c (test-browser:client page)]
+         [answer (web:await c 'probe-answer
+                   (lambda (q)
+                     (web:call-page! c "tunaProbe"
+                       `(("q" . ,q) ("from" . ,id) ("in" . ,id) ("at" . "start") ("off" . 4) ("unit" . ,unit)))))])
+    (if (assoc "at" answer) 'place 'none)))
 
 (test "a probe told a length that is not a number of pixels names no place"
   (evaluate (format "(() => { document.getElementById('view-~a').style.setProperty('--recenter-test-line', '1lh'); return true })()" (views:id v)))
-  (check-equal? '(place none) (map probe-answer '("--views-line-height" "--recenter-test-line") '(900001 900002))))
+  (check-equal? '(place none) (map probe-answer '("--views-line-height" "--recenter-test-line"))))

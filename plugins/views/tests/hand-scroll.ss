@@ -72,10 +72,13 @@
 (test "when the leading page closes, the next page drawn leads the view"
   (let* ([first (views-test/page:open 300)] [second (views-test/page:open 200)]
          [stepped '()]
-         [note (lambda (page) (lambda (name value) (set! stepped (cons page stepped)) 'null))]
+         [note (lambda (name page)
+                 (lambda (kind value)
+                   (set! stepped (cons name stepped))
+                   ((views-test/page:report-answer page v 40) kind value)))]
          [leads (lambda () (set! stepped '()) (views:page! v (views:direction forward)) stepped)])
-    (views-test/page:set-answer! first (note 'first))
-    (views-test/page:set-answer! second (note 'second))
+    (views-test/page:set-answer! first (note 'first first))
+    (views-test/page:set-answer! second (note 'second second))
     (set! target (line-start v 40))
     (test-user:press! (client first) "C-c g")
     (views:draw v (client second))

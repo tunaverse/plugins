@@ -19,7 +19,8 @@
   (let ([c (views-test/page:client page)])
     (parameterize ([web:current-client c])
       ((tables:ref web:input-handlers "view") c
-       (views-test/page:report-item page view (+ 1 (mod k 300)) (mod k 7) (odd? (quotient k 9)))))))
+       (append (views-test/page:report-item page view (+ 1 (mod k 300)) (mod k 7) (odd? (quotient k 9)))
+               (list (cons "r" (+ k 1))))))))
 
 (define (step! k)
   (let* ([v (list-ref all (mod k 2))]

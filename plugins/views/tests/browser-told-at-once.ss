@@ -29,7 +29,7 @@
     "   if (e.detail?.type === 'datastar-patch-elements') window.__marks.push(['screen', window.__frames]); });"
     " const plain = window.fetch;"
     " window.fetch = (url, options) => {"
-    "   try { const event = JSON.parse(options?.body ?? 'null')?.event;"
+    "   try { const event = JSON.parse(options?.body ?? 'null')?.report;"
     "     if (event?.type === 'view' && event.id === " id ") window.__marks.push(['facts', window.__frames]); } catch (e) {}"
     "   return plain(url, options); };"
     " return true; })()"))

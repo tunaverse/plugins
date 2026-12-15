@@ -30,7 +30,7 @@
       " const frames = async (n) => { for (let i = 0; i < n; i++) await new Promise((done) => requestAnimationFrame(done)); };"
       " let rests = 0; const plain = window.fetch;"
       " window.fetch = (url, options) => {"
-      "   try { const event = JSON.parse(options?.body ?? 'null')?.event; if (event?.type === 'view' && event.rest) rests++; } catch (e) {}"
+      "   try { const event = JSON.parse(options?.body ?? 'null')?.report; if (event?.type === 'view' && event.rest) rests++; } catch (e) {}"
       "   return plain(url, options); };"
       " v.style.setProperty('max-block-size', (v.offsetHeight - " (number->string px) ") + 'px');"
       " await frames(3); await window.__settled(" id ");"
