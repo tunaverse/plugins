@@ -53,10 +53,9 @@
        long word also breaks inside a box sized by its content, such as an
        item of a row. */
     overflow-wrap: anywhere;
-    /* A swipe across a view goes on to a row strip around it, and a
-       column strip sets the variable so that a swipe past a view's end
-       scrolls the strip. */
-    overscroll-behavior-block: var(--view-overscroll-block, contain);
+    /* A wheel or swipe past a view's end does not go on to scroll what
+       holds the view, such as the view it is drawn in. */
+    overscroll-behavior-block: contain;
     overscroll-behavior-inline: auto;
     /* The gutter stands in the padding at the text's start, so every
        measure of the view's text, which reads the padding as holding

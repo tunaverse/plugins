@@ -1,6 +1,24 @@
-(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (json) (views) (layout) (buffers)
-        (minibuffer) (completion) (completion-list) (command-picker)
-        (web-test relay) (views-test settled))
+(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (json) (tables) (web) (keys) (commands) (views)
+        (layout) (buffers) (document) (web-test relay) (views-test settled))
+
+;; A view drawn in another's lines is as tall as its content, and so
+;; scrolls nothing, unless what draws it gives it a height.
+(call-with-output-file (string-append (getenv "HOME") "/.config/tuna/nested.css")
+  (lambda (p) (put-string p ".view-lines .view-frame { block-size: 200px; }\n"))
+  'replace)
+
+(tables:set! web:stylesheets 'nested "nested.css")
+
+(define clicked #f)
+
+(commands:define-command (note-click [event (keys:command-event)])
+  "Keeps the view and the position EVENT's click names."
+  (let ([posn (keys:event-start event)])
+    (set! clicked (list (views:posn-view posn) (views:posn-point posn)))))
+
+(keys:bind! keys:global "<down-mouse-1>" keys:ignore)
+(keys:bind! keys:global "<mouse-1>" note-click)
+(test-runner:wait-for-batch)
 
 (define page (test-browser:open (page-options [width 1000] [height 700]) web-test/relay:script))
 
@@ -36,10 +54,9 @@
 
 (define file ".layout-view.selected > .view-frame > .view")
 
-(define listed ".view .view:has(.completion-row)")
+(define (lines name n) (apply string-append (map (lambda (i) (format "~a ~a\n" name (+ i 1))) (iota n))))
 
-(define b (buffers:make (buffers:free-name "long")
-            (apply string-append (map (lambda (i) (format "line ~a\n" i)) (iota 500)))))
+(define b (buffers:make (buffers:free-name "long") (lines "line" 500)))
 
 (layout:switch-to-buffer b)
 
@@ -81,21 +98,46 @@
   (map (lambda (item) (field item "id"))
        (filter (lambda (item) (field item "rest")) (items-from from "report" "view"))))
 
-(test "a wheel over a view inside another's content scrolls the inner view alone, and its rest is told under the inner view's number and no other's"
-  (test-browser:press! page "M-x")
-  (test-browser:wait-for-applied page)
-  (let* ([ids (evaluate (format (string-append "(() => { const inner = document.querySelector('~a');"
-                                               " return [Number(inner.dataset.view), Number(inner.parentElement.closest('.view').dataset.view)]; })()")
-                          listed))]
-         [inner (vector-ref ids 0)] [outer (vector-ref ids 1)]
-         [at (evaluate (format "(() => { const r = document.querySelector('~a').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()"
-                         listed))])
-    (settle! inner)
-    (let ([from (posts)])
-      (mouse! "mouseWheel" (vector-ref at 0) (vector-ref at 1) (cons "deltaX" 0) (cons "deltaY" 240))
-      (test-runner:wait-until (lambda () (memv inner (rests-from from))))
-      (settle! inner)
-      (check (> (evaluate (format "document.getElementById('view-~a').scrollTop" inner)) 0))
-      (check-equal? 0 (evaluate (format "document.getElementById('view-~a').scrollTop" outer)))
-      (check-equal? '() (remv inner (rests-from from)))))
-  (test-browser:press! page "C-g"))
+(define (scroll-top view) (evaluate (format "document.getElementById('view-~a').scrollTop" (views:id view))))
+
+(define (overflows? view)
+  (evaluate (format "(() => { const v = document.getElementById('view-~a'); return v.scrollHeight > v.clientHeight + 100; })()"
+              (views:id view))))
+
+(define (at-end? view)
+  (evaluate (format "(() => { const v = document.getElementById('view-~a'); return v.scrollTop + v.clientHeight >= v.scrollHeight - 1; })()"
+              (views:id view))))
+
+(define (wheel! x y turn) (mouse! "mouseWheel" x y (cons "deltaX" 0) (cons "deltaY" turn)))
+
+;; A wheel that moves nothing tells nothing, so the wheel over the outer
+;; view that follows it shows where the wheels before it left that view.
+(test "a view inside another's lines is clicked and scrolled on its own: a click in it names it and the place in its text, a wheel over it scrolls it alone and its rest is told under its number, and a wheel past its end does not scroll the view around it"
+  (let* ([inner (views:make (buffers:make (buffers:free-name "inner") (lines "inner" 300)))]
+         [around (buffers:make (buffers:free-name "outer") (lines "outer" 300))])
+    (buffers:insert! around (document:line-start (buffers:document around) 3)
+      (views:view (list (cons 'view (views:id inner)) (cons 'buffer (buffers:name (views:buffer inner))))))
+    (layout:switch-to-buffer around)
+    (let ([outer (layout:selected-view)])
+      (settle! (views:id outer))
+      (settle! (views:id inner))
+      (check-equal? '(#t #t) (list (overflows? inner) (overflows? outer)))
+      (test-browser:click! page
+        (test-browser:call
+          (lambda () (list-ref (page-query page (format "#view-~a .line" (views:id inner))) 3))))
+      (check-equal? (list inner 4)
+                    (list (car clicked) (document:line (buffers:document (views:buffer inner)) (cadr clicked))))
+      (let* ([box (evaluate (format "(() => { const r = document.getElementById('view-~a').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, r.bottom]; })()"
+                              (views:id inner)))]
+             [x (vector-ref box 0)] [y (vector-ref box 1)] [below (+ (vector-ref box 2) 100)]
+             [from (posts)])
+        (wheel! x y 100000)
+        (test-runner:wait-until (lambda () (and (memv (views:id inner) (rests-from from)) (at-end? inner))))
+        (settle! (views:id inner))
+        (check-equal? (list #t 0) (list (at-end? inner) (scroll-top outer)))
+        (check-equal? '() (remv (views:id inner) (rests-from from)))
+        (wheel! x y 2400)
+        (wheel! x below 120)
+        (test-runner:wait-until (lambda () (memv (views:id outer) (rests-from from))))
+        (settle! (views:id outer))
+        (check (<= 1 (scroll-top outer) 120))))))
