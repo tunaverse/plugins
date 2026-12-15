@@ -1,7 +1,9 @@
-(import (tuna) (test) (test-runner) (web) (haml) (tables) (timers) (web-test http))
+(import (tuna) (test) (test-runner) (web) (haml) (options) (tables) (timers) (web-test http))
 
 (web-test/http:use-url! (lambda () (web:url)))
 (test-runner:wait-until (lambda () (web:url)))
+
+(options:set! web:answer-seconds 1)
 
 (define log '())
 (define (note! x) (set! log (cons x log)))
@@ -18,20 +20,25 @@
 
 (define note '(("type" . "note")))
 
-(define (placed n) (list (cons "type" "view") (cons "placed" n)))
+(define (facts placed) (list (cons "type" "view") (cons "placed" placed)))
+
+(define (answer question) (list (cons "type" "view") (cons "q" question)))
 
 (tables:set! web:input-handlers "note" (lambda (client item) (note! (list (page-of client) (cdr (assoc "n" item))))))
 
 (tables:set! web:input-handlers "view" (lambda (client item) (note! (list 'view (cdr (assoc "placed" item))))))
 
-(tables:set! web:input-handlers "probe" (lambda (client item) (note! 'probe)))
+(define asked #f)
+
+(define (ask! question) (set! asked question))
 
 (tables:set! web:input-handlers "step"
   (lambda (client item)
-    (guard (e [(cancelled? e) (note! (list 'cancelled (cancelled-reason e)))])
-      (note! (list 'awaited (web:await client "view" "placed" (cdr (assoc "to" item))))))))
+    (guard (e [(cancelled? e) (note! (list 'cancelled (cancelled-reason e)))]
+              [(error? e) (note! (list 'failed (condition-who e) (condition-message e)))])
+      (note! (list 'answered (web:await client 'test-step ask!))))))
 
-(define (step to) (list (cons "type" "step") (cons "to" to)))
+(define step '(("type" . "step")))
 
 (define screens 0)
 
@@ -43,6 +50,12 @@
 
 (define (confirm!) (web-test/http:confirm! p screens))
 
+;; A page whose input was discarded has what it sends discarded until it
+;; has applied a screen sent since.
+(define (show-failure!)
+  (draw!)
+  (confirm!))
+
 ;; What a timer posts runs in a batch after the one the time moved in.
 (define (advance! seconds)
   (timers:advance! seconds)
@@ -50,62 +63,81 @@
 
 (timers:hold-clock!)
 
-(test "a command that awaits an event of its page gets it as it arrives, ahead of its number, while the page's later events wait for the command and another page's run"
-  (check-equal? 204 (web-test/http:send! p (step 9)))
-  (check-equal? 204 (web-test/http:send! p note))
-  (check-equal? 204 (web-test/http:send! q note))
-  (check-equal? '((q 1)) (taken!))
-  (check-equal? 204 (web-test/http:send-numbered! p 5 (placed 8)))
-  (check-equal? '() (taken!))
-  (check-equal? 204 (web-test/http:send-numbered! p 6 (placed 9)))
-  (test-runner:wait-for-batch)
-  (check-equal? '((awaited (("type" . "view") ("placed" . 9) ("n" . 6))) (p 2)) (taken!)))
+(test "a command that awaits an answer of its page gets it as it arrives, ahead of its turn, while the page's later inputs wait for the command, and another page's inputs and a timer run"
+  (let ([ignored (web:ignored-answers)])
+    (check-equal? 204 (web-test/http:send! p step))
+    (check-equal? 204 (web-test/http:send! p note))
+    (check-equal? 204 (web-test/http:send! q note))
+    (timers:run-after 0.5 (lambda () (note! 'timer)))
+    (advance! 0.6)
+    (check-equal? '((q 1) timer) (taken!))
+    (check-equal? '(204) (web-test/http:send-posts! p (list (list 'report 2 2 (answer (+ asked 1))))))
+    (test-runner:wait-for-batch)
+    (check-equal? '() (taken!))
+    (check-equal? '(204) (web-test/http:send-posts! p (list (list 'report 3 2 (answer asked)))))
+    (test-runner:wait-for-batch)
+    (check-equal? `((answered (("type" . "view") ("q" . ,asked) ("r" . 3))) (p 2)) (taken!))
+    (check-equal? ignored (web:ignored-answers))))
 
-(test "an awaited event runs no handler, is passed over at its turn, and a copy of it is dropped"
-  (check-equal? '(204 204 204) (web-test/http:send-numbered-all! p (list (cons 4 note) (cons 6 (placed 9)) (cons 3 note))))
-  (check-equal? '((p 3) (p 4) (view 8)) (taken!))
-  (check-equal? 204 (web-test/http:send! p note))
-  (check-equal? '((p 7)) (taken!)))
+(test "an answer runs no handler and is passed over at its turn, a copy of it is dropped, and an answer to a question no command waits on runs nothing and is counted"
+  (let ([ignored (web:ignored-answers)])
+    (check-equal? '(204 204 204)
+      (web-test/http:send-posts! p (list (list 'report 1 2 (facts 8)) (list 'report 3 2 (answer asked)) (list 'report 4 2 (facts 9)))))
+    (test-runner:wait-for-batch)
+    (check-equal? '((view 8) (view 9)) (taken!))
+    (check-equal? (+ ignored 2) (web:ignored-answers))
+    (check-equal? 204 (web-test/http:send! p note))
+    (check-equal? '((p 3)) (taken!))))
 
-(test "an awaited event that comes after its number was passed over goes to the command all the same, and is counted late"
+(test "an answer that comes after its number was passed over goes to the command all the same, and is counted late"
   (let ([late (web:late-events)])
-    (web-test/http:send! p (step 10))
-    (check-equal? 204 (web-test/http:send-numbered! p 10 note))
-    (check-equal? 204 (web-test/http:send-numbered! p 11 note))
+    (web-test/http:send! p step)
+    (check-equal? '(204 204) (web-test/http:send-posts! p (list (list 'input 5 5 note) (list 'input 6 5 note))))
     (advance! 0.11)
     (check-equal? '() (taken!))
     (check-equal? late (web:late-events))
-    (check-equal? 204 (web-test/http:send-numbered! p 9 (placed 10)))
+    (check-equal? '(204) (web-test/http:send-posts! p (list (list 'report 5 4 (answer asked)))))
     (test-runner:wait-for-batch)
-    (check-equal? '((awaited (("type" . "view") ("placed" . 10) ("n" . 9))) (p 10) (p 11)) (taken!))
+    (check-equal? `((answered (("type" . "view") ("q" . ,asked) ("r" . 5))) (p 5) (p 6)) (taken!))
     (check-equal? (+ late 1) (web:late-events))))
 
-(test "an event of the awaited type whose field differs, or of another type with the field, is not the one awaited"
-  (web-test/http:send! p (step 3))
-  (check-equal? '(204 204) (web-test/http:send-all! p (list (placed 4) '(("type" . "probe") ("placed" . 3)))))
+(test "a report that names no question is no answer: its handler runs while the command waits, ahead of the inputs held behind the command"
+  (web-test/http:send! p step)
+  (web-test/http:send! p note)
+  (check-equal? '(204 204) (web-test/http:send-posts! p (list (list 'report 6 8 (facts 4)) (list 'report 7 8 (facts 5)))))
   (test-runner:wait-for-batch)
-  (check-equal? '() (taken!))
-  (web-test/http:send! p (placed 3))
+  (check-equal? '((view 4) (view 5)) (taken!))
+  (check-equal? '(204) (web-test/http:send-posts! p (list (list 'report 8 8 (answer asked)))))
   (test-runner:wait-for-batch)
-  (let ([ran (taken!)])
-    (check-equal? '(awaited (view 4) probe) (cons (caar ran) (cdr ran)))))
+  (check-equal? '(answered (p 8)) (let ([ran (taken!)]) (list (caar ran) (cadr ran)))))
 
-(test "an event without the awaited field is not the one awaited, even when #f is awaited"
-  (let ([waiter (spawn-task (lambda (restore) (web:await c "view" "rest" #f)))])
+(test "a command may ask one question after another, each with the next number, and the answer to the first resumes nothing once it is answered"
+  (let ([questions '()] [ignored (web:ignored-answers)])
+    (tables:set! web:input-handlers "twice"
+      (lambda (client item)
+        (let* ([ask! (lambda (question) (set! questions (cons question questions)))]
+               [first (web:await client 'twice ask!)]
+               [second (web:await client 'twice ask!)])
+          (note! (list (cdr (assoc "q" first)) (cdr (assoc "q" second)))))))
+    (web-test/http:send! p '(("type" . "twice")))
+    (web-test/http:send! p note)
     (test-runner:wait-for-batch)
-    (web-test/http:send! p (placed 1))
+    (check-equal? 1 (length questions))
+    (web-test/http:send-report! p (answer (car questions)))
     (test-runner:wait-for-batch)
-    (check-equal? 'paused (task-state waiter))
-    (web-test/http:send! p '(("type" . "view") ("placed" . 2) ("rest" . #f)))
-    (check-equal? '(returned ("view" 2 #f))
-      (let-values ([(how values) (join-task waiter)])
-        (list how (map (lambda (name) (cdr (assoc name (car values)))) '("type" "placed" "rest")))))
+    (check-equal? (list (+ (cadr questions) 1) (cadr questions)) questions)
+    (web-test/http:send-report! p (answer (cadr questions)))
     (test-runner:wait-for-batch)
-    (check-equal? '((view 1)) (taken!))))
+    (check-equal? '() (taken!))
+    (check-equal? (+ ignored 1) (web:ignored-answers))
+    (web-test/http:send-report! p (answer (car questions)))
+    (test-runner:wait-for-batch)
+    (check-equal? (list (reverse questions) '(p 10)) (taken!))))
 
-(test "the wait lapses a second after the screen drawn since it began went to the page: the command gets #f, the held events run, and the lapse is counted"
-  (let ([lapsed (web:lapsed-waits)])
-    (web-test/http:send! p (step 1))
+(test "the wait ends a second after the screen drawn since it began went to the page: the command fails with an error that names it and says how many inputs were not run, none of them runs, and a late answer resumes nothing"
+  (let ([ignored (web:ignored-answers)])
+    (web-test/http:send! p step)
+    (web-test/http:send! p note)
     (web-test/http:send! p note)
     (advance! 5)
     (check-equal? '() (taken!))
@@ -113,13 +145,36 @@
     (advance! 0.9)
     (check-equal? '() (taken!))
     (advance! 0.2)
-    (check-equal? '(awaited #f) (car (taken!)))
-    (check-equal? (+ lapsed 1) (web:lapsed-waits))
-    (confirm!)))
+    (check-equal? '((failed test-step "its page did not answer in 1 s, so 2 inputs typed after it were not run")) (taken!))
+    (confirm!)
+    (web-test/http:send-report! p (answer asked))
+    (test-runner:wait-for-batch)
+    (check-equal? '() (taken!))
+    (check-equal? (+ ignored 1) (web:ignored-answers))))
+
+(test "an input the page sent before it applied a screen sent since the failure is not run either, and the first sent after says how many were not"
+  (check-equal? 204 (web-test/http:send! p note))
+  (test-runner:wait-for-batch)
+  (check-equal? '() (taken!))
+  (show-failure!)
+  (check-equal? '((web "~a more ~a typed before that showed ~a not run" 1 "input" "was"))
+    (map (lambda (r) (cons* (condition-who r) (condition-message r) (condition-irritants r)))
+         (test-runner:reports-during (lambda () (web-test/http:send! p note)) 1)))
+  (check-equal? '((p 15)) (taken!)))
+
+(test "a command that fails with no input behind it says only that its page did not answer, and the failure is reported as the command's error"
+  (tables:set! web:input-handlers "bare-step" (lambda (client item) (web:await client 'bare-step ask!)))
+  (web-test/http:send! p '(("type" . "bare-step")))
+  (check-equal? 'screen (draw!))
+  (check-equal? '((bare-step "its page did not answer in 1 s"))
+    (map (lambda (r) (list (condition-who r) (condition-message r)))
+         (test-runner:reports-during (lambda () (advance! 1.1)) 1)))
+  (confirm!)
+  (show-failure!))
 
 (test "a screen that waits behind one in flight starts the limit when it goes"
   (check-equal? 'screen (draw!))
-  (web-test/http:send! p (step 2))
+  (web-test/http:send! p step)
   (set! screens (+ screens 1))
   (web:send-screen! c (haml (:p screens)) "Tuna")
   (advance! 0.9)
@@ -129,8 +184,9 @@
   (advance! 0.9)
   (check-equal? '() (taken!))
   (advance! 0.2)
-  (check-equal? '((awaited #f)) (taken!))
-  (confirm!))
+  (check-equal? '((failed test-step "its page did not answer in 1 s")) (taken!))
+  (confirm!)
+  (show-failure!))
 
 (test "a screen waiting behind one in flight that the page never confirms goes when the second since that one was sent has passed"
   (check-equal? 'screen (draw!))
@@ -143,55 +199,120 @@
   (confirm!))
 
 (test "a client given a screen that sends nothing has all it will get, so the limit starts then"
-  (web-test/http:send! p (step 3))
+  (tables:set! web:input-handlers "two-steps"
+    (lambda (client item)
+      (web:await client 'two-steps ask!)
+      (guard (e [(error? e) (note! (list 'failed (condition-who e) (condition-message e)))])
+        (web:await client 'two-steps ask!))))
+  (web-test/http:send! p '(("type" . "two-steps")))
+  (check-equal? 'screen (draw!))
+  (confirm!)
+  (web-test/http:send-report! p (answer asked))
+  (test-runner:wait-for-batch)
   (web:send-screen! c (haml (:p screens)) "Tuna")
+  (check-equal? 'timeout (web-test/http:next p 0.2))
   (advance! 1.1)
-  (check-equal? '((awaited #f)) (taken!)))
+  (check-equal? '((failed two-steps "its page did not answer in 1 s")) (taken!))
+  (show-failure!))
 
-(test "an answer that comes within the limit ends it: no later lapse reaches the page's next wait"
-  (let ([lapsed (web:lapsed-waits)])
-    (web-test/http:send! p (step 4))
-    (check-equal? 'screen (draw!))
-    (advance! 0.5)
-    (web-test/http:send! p (placed 4))
-    (test-runner:wait-for-batch)
-    (check-equal? 'awaited (caar (taken!)))
-    (web-test/http:send! p (step 5))
-    (advance! 0.7)
-    (check-equal? '() (taken!))
-    (web-test/http:send! p (placed 5))
-    (test-runner:wait-for-batch)
-    (check-equal? 'awaited (caar (taken!)))
-    (check-equal? lapsed (web:lapsed-waits))
-    (confirm!)))
+(test "an answer that comes within the limit ends it: no later end reaches the page's next wait"
+  (web-test/http:send! p step)
+  (check-equal? 'screen (draw!))
+  (advance! 0.5)
+  (web-test/http:send-report! p (answer asked))
+  (test-runner:wait-for-batch)
+  (check-equal? 'answered (caar (taken!)))
+  (web-test/http:send! p step)
+  (advance! 0.7)
+  (check-equal? '() (taken!))
+  (web-test/http:send-report! p (answer asked))
+  (test-runner:wait-for-batch)
+  (check-equal? 'answered (caar (taken!)))
+  (confirm!))
 
-(test "an event the page's quit test accepts cancels the waiting command, and the events held behind it then run in order, the quit among them"
+(test "a screen says the page's input is held while its command waits, and a screen that says it no longer is goes though nothing else changed"
+  (web-test/http:send! p step)
+  (check-equal? 'screen (draw!))
+  (check-equal? #t (web-test/http:held? p))
+  (confirm!)
+  (web-test/http:send-report! p (answer asked))
+  (test-runner:wait-for-batch)
+  (check-equal? 'answered (caar (taken!)))
+  (web:send-screen! c (haml (:p screens)) "Tuna")
+  (set! screens (+ screens 1))
+  (check-equal? (list 'screen screens) (list-head (web-test/http:next p) 2))
+  (check-equal? #f (web-test/http:held? p))
+  (confirm!))
+
+(test "a command that cannot use its answer refuses it: the inputs held behind it are not run and its error says how many; only the command just answered may refuse, and only before the page's next input runs"
+  (tables:set! web:input-handlers "refuse"
+    (lambda (client item)
+      (guard (e [(error? e) (note! (list 'failed (condition-who e) (condition-message e)))])
+        (web:await client 'refuser ask!)
+        (web:refuse-answer client 'refuser "the view changed while its page answered"))))
+  (web-test/http:send! p '(("type" . "refuse")))
+  (web-test/http:send! p note)
+  (web-test/http:send-report! p (answer asked))
+  (test-runner:wait-for-batch)
+  (check-equal? '((failed refuser "the view changed while its page answered, so 1 input typed after it was not run")) (taken!))
+  (show-failure!)
+  (check-raises (test-runner:raised-with 'web:refuse-answer "the calling command was not just given an answer by the client")
+    (web:refuse-answer c 'nobody "no"))
+  (let ([late #f])
+    (tables:set! web:input-handlers "late-refuse"
+      (lambda (client item)
+        (web:await client 'refuser ask!)
+        (set! late (current-task))
+        (suspend (lambda (resume) (void)))))
+    (web-test/http:send! p '(("type" . "late-refuse")))
+    (web-test/http:send-report! p (answer asked))
+    (web-test/http:send! p note)
+    (test-runner:wait-until (lambda () late))
+    (test-runner:wait-for-batch)
+    (check-equal? 1 (length (taken!)))
+    (check-raises (test-runner:raised-with 'web:refuse-answer "the calling command was not just given an answer by the client")
+      (web:refuse-answer c 'refuser "no"))
+    (stop-task late)
+    (test-runner:wait-until (lambda () (eq? 'done (task-state late))))))
+
+(test "an input the page's quit test accepts cancels the waiting command, and the inputs held behind it then run in order, the quit among them"
   (tables:set! web:input-handlers "quit" (lambda (client item) (note! 'quit-ran)))
   (web:set-quit-test! c (lambda (event) (equal? "quit" (cdr (assoc "type" event)))))
-  (web-test/http:send! p (step 6))
+  (web-test/http:send! p step)
   (check-equal? '(204 204 204) (web-test/http:send-all! p (list note '(("type" . "quit")) note)))
   (test-runner:wait-for-batch)
   (let ([ran (taken!)])
     (check-equal? '((cancelled quit) p quit-ran p) (list (car ran) (car (cadr ran)) (caddr ran) (car (cadddr ran)))))
   (web:set-quit-test! c #f)
-  (web-test/http:send! p (step 7))
-  (web-test/http:send! p (placed 7))
+  (web-test/http:send! p step)
+  (web-test/http:send-report! p (answer asked))
   (test-runner:wait-for-batch)
-  (check-equal? 'awaited (caar (taken!))))
+  (check-equal? 'answered (caar (taken!))))
 
 (define (join t) (call-with-values (lambda () (join-task t)) list))
 
-(test "a page owes one event at a time: a second wait raises, and leaves the first"
-  (let ([first (spawn-task (lambda (restore) (web:await c "view" "placed" 20)))])
-    (test-runner:wait-for-batch)
-    (check-raises (test-runner:raised-with 'web:await "the client already awaits an event")
-      (web:await c "view" "placed" 21))
-    (check-equal? 'paused (task-state first))
-    (web-test/http:send! p (placed 20))
-    (check-equal? '(returned (("type" . "view") ("placed" . 20))) (let ([ended (join first)]) (list (car ended) (list-head (caadr ended) 2))))))
+;; A raise that left a task would be reported, so the task returns it.
+(define (failing-wait client who)
+  (spawn-task
+    (lambda (restore)
+      (guard (e [(error? e) (list 'failed (condition-who e) (condition-message e))])
+        (web:await client who ask!)))))
 
-(test "a command stopped while it waits holds its page's events no longer, and the page may be awaited again"
-  (let ([waiter (spawn-task (lambda (restore) (web:await c "view" "placed" 30)))])
+(define (ended t) (caadr (join t)))
+
+(test "a page owes one answer at a time: a second wait raises, and leaves the first"
+  (let ([first (spawn-task (lambda (restore) (web:await c 'first ask!)))])
+    (test-runner:wait-for-batch)
+    (let ([question asked])
+      (check-raises (test-runner:raised-with 'web:await "the client already awaits an answer")
+        (web:await c 'second ask!))
+      (check-equal? question asked)
+      (check-equal? 'paused (task-state first))
+      (web-test/http:send-report! p (answer question))
+      (check-equal? `(returned (("type" . "view") ("q" . ,question))) (let ([ended (join first)]) (list (car ended) (list-head (caadr ended) 2)))))))
+
+(test "a command stopped while it waits holds its page's inputs no longer, and the page may be asked again"
+  (let ([waiter (spawn-task (lambda (restore) (web:await c 'waiter ask!)))])
     (test-runner:wait-for-batch)
     (web-test/http:send! p note)
     (check-equal? '() (taken!))
@@ -199,57 +320,86 @@
     (test-runner:wait-until (lambda () (eq? 'done (task-state waiter))))
     (test-runner:wait-for-batch)
     (check-equal? 1 (length (taken!)))
-    (let ([again (spawn-task (lambda (restore) (web:await c "view" "placed" 31)))])
+    (let ([again (spawn-task (lambda (restore) (web:await c 'again ask!)))])
       (test-runner:wait-for-batch)
-      (web-test/http:send! p (placed 31))
+      (web-test/http:send-report! p (answer asked))
       (check-equal? 'returned (car (join again))))))
 
-(test "a wait on a page whose stream has closed, or that has gone, gets #f, as does one whose page goes meanwhile"
-  (let ([waiter (spawn-task (lambda (restore) (web:await c "view" "placed" 40)))])
-    (test-runner:wait-for-batch)
-    (check-equal? 204 (web-test/http:goodbye! p))
-    (check-equal? '(returned (#f)) (join waiter))
-    (check-equal? #f (web:await c "view" "placed" 41)))
-  (let ([d (car (web:clients))])
-    (web-test/http:close! q)
+(test "a page whose stream has closed is waited for as long as any other, and its command fails at the limit unless the stream opens again and the page answers"
+  (web-test/http:close! q)
+  (let ([d (cadr (web:clients))] [n 0])
     ;; Tuna learns that a stream has closed when it next writes to it, and
     ;; it writes a title it has not sent at once.
-    (let ([n 0])
-      (test-runner:wait-until
-        (lambda ()
-          (set! n (+ n 1))
-          (web:send-screen! d (haml (:p "closed")) (format "Closed? ~a" n))
-          (null? (web:clients)))))
-    (check-equal? #f (web:await d "view" "placed" 42))))
+    (test-runner:wait-until
+      (lambda ()
+        (set! n (+ n 1))
+        (web:send-screen! d (haml (:p "closed")) (format "Closed? ~a" n))
+        (fx= 1 (length (web:clients)))))
+    (let ([waiter (failing-wait d 'closed)])
+      (test-runner:wait-for-batch)
+      (advance! 0.9)
+      (check-equal? 'paused (task-state waiter))
+      (advance! 0.2)
+      (check-equal? '(failed closed "its page did not answer in 1 s") (ended waiter)))
+    (let ([waiter (spawn-task (lambda (restore) (web:await d 'reopened ask!)))])
+      (test-runner:wait-for-batch)
+      (advance! 0.5)
+      (web-test/http:connect! q)
+      (web-test/http:send-report! q (answer asked))
+      (check-equal? 'returned (car (join waiter))))))
+
+(test "a command that waits on a page that goes, or asks one that has gone, fails with an error that says so"
+  (let ([waiter (failing-wait c 'waiter)])
+    (test-runner:wait-for-batch)
+    (check-equal? 204 (web-test/http:goodbye! p))
+    (check-equal? '(failed waiter "its page has gone") (ended waiter))
+    (check-equal? '(failed asker "its page has gone") (ended (failing-wait c 'asker)))))
 
 (timers:release-clock!)
+
+;; A code page's item is handed over as posted, with no number added.
+(define numbered-note '(("type" . "note") ("n" . 0)))
 
 (define (open-code-page)
   (web:open-client (lambda (client screen title) (void)) (lambda (client call value) (void)) (lambda (client question value) 'null)))
 
-(test "a code page's awaited event is posted as its other input, and the limit runs from the next screen it is given"
+(test "a code page's answer is posted as a report, past the inputs posted before it, and the limit runs from the next screen the page is given"
   (let* ([page (open-code-page)]
-         [waiter (spawn-task (lambda (restore) (web:await page "view" "placed" 1)))])
+         [waiter (spawn-task (lambda (restore) (web:await page 'coded ask!)))])
     (test-runner:wait-for-batch)
-    (web:post-input! page '(("type" . "probe")))
+    (web:post-input! page numbered-note)
+    (web:post-report! page (facts 3))
     (test-runner:wait-for-batch)
-    (check-equal? '() (taken!))
-    (web:post-input! page (placed 1))
-    (check-equal? '(returned ((("type" . "view") ("placed" . 1)))) (join waiter))
+    (check-equal? '((view 3)) (taken!))
+    (web:post-report! page (answer asked))
+    (check-equal? `(returned ((("type" . "view") ("q" . ,asked)))) (join waiter))
     (test-runner:wait-for-batch)
-    (check-equal? '(probe) (taken!))
-    (let ([lapsing (spawn-task (lambda (restore) (web:await page "view" "placed" 2)))])
+    (check-equal? 1 (length (taken!)))
+    (let ([failing (failing-wait page 'coded)])
       (timers:hold-clock!)
       (test-runner:wait-for-batch)
+      (web:post-input! page numbered-note)
       (advance! 5)
-      (check-equal? 'paused (task-state lapsing))
+      (check-equal? 'paused (task-state failing))
       (web:send-screen! page (haml (:p "step")) "Tuna")
       (advance! 1.1)
       (timers:release-clock!)
-      (check-equal? '(returned (#f)) (join lapsing)))
+      (check-equal? '(failed coded "its page did not answer in 1 s, so 1 input typed after it was not run") (ended failing))
+      (web:post-input! page numbered-note)
+      (test-runner:wait-for-batch)
+      (check-equal? 1 (length (taken!))))
     (web:close-client! page)))
 
-(test "web:await takes a client, a type and a field's name"
-  (check-raises (test-runner:raised-with 'web:await "not a client") (web:await 'nobody "view" "placed" 1))
-  (check-raises (test-runner:raised-with 'web:await "not an event's type") (web:await c 'view "placed" 1))
-  (check-raises (test-runner:raised-with 'web:await "not a field's name") (web:await c "view" 'placed 1)))
+(test "web:await takes a client, a name and a procedure, web:refuse-answer a client, a name and a string, and web:post-report! an item whose q, if it has one, is a question's number"
+  (let ([page (open-code-page)])
+    (check-raises (test-runner:raised-with 'web:await "not a client") (web:await 'nobody 'who ask!))
+    (check-raises (test-runner:raised-with 'web:await "not a name") (web:await page "who" ask!))
+    (check-raises (test-runner:raised-with 'web:await "not a procedure") (web:await page 'who 1))
+    (check-raises (test-runner:raised-with 'web:refuse-answer "not a client") (web:refuse-answer 'nobody 'who "why"))
+    (check-raises (test-runner:raised-with 'web:refuse-answer "not a name") (web:refuse-answer page "who" "why"))
+    (check-raises (test-runner:raised-with 'web:refuse-answer "not a string") (web:refuse-answer page 'who 'why))
+    (check-raises (test-runner:raised-with 'web:post-report! "not a client web:open-client opened") (web:post-report! c note))
+    (check-raises (test-runner:raised-with 'web:post-report! "not an item") (web:post-report! page '((type . "x"))))
+    (check-raises (test-runner:raised-with 'web:post-report! "not a question's number") (web:post-report! page '(("type" . "x") ("q" . 0))))
+    (web:close-client! page)
+    (check-raises (test-runner:raised-with 'web:post-report! "a closed client") (web:post-report! page note))))

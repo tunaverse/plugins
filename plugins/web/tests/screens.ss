@@ -112,7 +112,7 @@
 
 (define (call-element n action json)
   `(div (\x40; (id ,(format "tuna-call-~a" n)) (hidden "")
-               (data-init ,(format "@~a(JSON.parse(el.textContent)); @tunaEvent({type: 'ran', call: ~a})" action n)))
+               (data-init ,(format "@~a(JSON.parse(el.textContent)); @tunaReport({type: 'ran', call: ~a})" action n)))
         ,json))
 
 ;; Tuna learns that a stream has closed when it next writes to it, and it
@@ -152,7 +152,7 @@
 
 (test "a call the page says it ran is drawn no more: not in the next screen, nor in the screen its stream is sent when it opens again"
   (web-test/http:confirm! p 11)
-  (check-equal? 204 (web-test/http:send! p '(("type" . "ran") ("call" . 2))))
+  (check-equal? 204 (web-test/http:send-report! p '(("type" . "ran") ("call" . 2))))
   (web:send-screen! c (haml (:p "drawn")) "Tuna")
   (check-equal? '(screen 12 2 ((p "drawn"))) (next))
   (web-test/http:confirm! p 12)
@@ -183,11 +183,11 @@
     (web:send-screen! c (haml (:p "eight")) "Tuna")
     (check-equal? `(screen 17 2 ((p "eight") ,(call-element 3 "tunaCopy" "\"text\"") ,(call-element 4 name "1"))) (next))
     (web-test/http:confirm! p 17)
-    (check-equal? 204 (web-test/http:send! p '(("type" . "ran") ("call" . 3))))
+    (check-equal? 204 (web-test/http:send-report! p '(("type" . "ran") ("call" . 3))))
     (web:send-screen! c (haml (:p "eight")) "Tuna")
     (check-equal? `(screen 18 2 ((p "eight") ,(call-element 4 name "1"))) (next))
     (web-test/http:confirm! p 18)
-    (check-equal? 204 (web-test/http:send! p '(("type" . "ran") ("call" . 4))))
+    (check-equal? 204 (web-test/http:send-report! p '(("type" . "ran") ("call" . 4))))
     (web:send-screen! c (haml (:p "eight")) "Tuna")
     (check-equal? '(screen 19 2 ((p "eight"))) (next))
     (web-test/http:confirm! p 19)))
@@ -203,7 +203,7 @@
         (check-equal? (call-element 5 "tunaShow" (cadr (cdr call))) call)
         (check-equal? value (string->json (cadr (cdr call))))))
     (web-test/http:confirm! p 20)
-    (check-equal? 204 (web-test/http:send! p '(("type" . "ran") ("call" . 5))))))
+    (check-equal? 204 (web-test/http:send-report! p '(("type" . "ran") ("call" . 5))))))
 
 (test "a call the page was drawn and did not say it ran is drawn again as the same element when its stream opens again, so the page does not run it twice"
   (web:call-page! c "tunaCopy" "kept")
@@ -217,7 +217,7 @@
   (check-equal? `(screen 22 2 ((p "drawn") ,(call-element 6 "tunaCopy" "\"kept\""))) (next))
   (advice-remove! batch-ended drawing)
   (web-test/http:confirm! p 22)
-  (check-equal? 204 (web-test/http:send! p '(("type" . "ran") ("call" . 6)))))
+  (check-equal? 204 (web-test/http:send-report! p '(("type" . "ran") ("call" . 6)))))
 
 (test "a call that cannot fit in a screen with its content is not drawn and is reported once, by its action and size, and later screens and calls go"
   (let ([reported
@@ -231,7 +231,7 @@
               (web:send-screen! c (haml (:p "eleven")) "Tuna")
               (check-equal? `(screen 24 2 ((p "eleven") ,(call-element 8 "tunaCopy" "\"small\""))) (next))
               (web-test/http:confirm! p 24)
-              (check-equal? 204 (web-test/http:send! p '(("type" . "ran") ("call" . 8))))
+              (check-equal? 204 (web-test/http:send-report! p '(("type" . "ran") ("call" . 8))))
               (test-runner:wait-for-batch))
             1)])
     (check-equal? 1 (length reported))
@@ -250,7 +250,7 @@
       (check-equal? 2 (length (cadddr screen)))
       (check (equal? (call-element 9 "tunaCopy" (string-append "\"" value "\"")) (cadr (cadddr screen)))))
     (web-test/http:confirm! p 25)
-    (check-equal? 204 (web-test/http:send! p '(("type" . "ran") ("call" . 9))))))
+    (check-equal? 204 (web-test/http:send-report! p '(("type" . "ran") ("call" . 9))))))
 
 (test "a call that would fit in a screen alone but not beside its content is not drawn, is reported, and the content goes"
   (let ([reported

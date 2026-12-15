@@ -2,6 +2,7 @@
 
 (tables:set! web:page-attributes "data-on:web-test-note__window" "@tunaEvent({type: 'note', text: evt.detail})")
 (tables:set! web:page-attributes "data-on:web-test-other__window" "@tunaEvent({type: 'other', extra: evt.detail})")
+(tables:set! web:page-attributes "data-on:web-test-told__window" "@tunaReport({type: 'told', ...evt.detail})")
 (test-runner:wait-for-batch)
 
 (define page (test-browser:open))
@@ -47,18 +48,18 @@
 
 ;; The page answers once the command waits, as it does when the
 ;; command's screen tells it what to answer.
-(test "a command that awaits an event of the page gets it ahead of the page's events before it, which run once the command has ended"
-  (let ([ran '()] [waiting? #f])
-    (tables:set! web:input-handlers "note" (lambda (c item) (set! ran (cons (cdr (assoc "text" item)) ran))))
+(test "the page's tunaReport action numbers reports apart from inputs, and a command that awaits an answer of the page gets it ahead of the page's inputs before it, which run once the command has ended"
+  (let ([ran '()] [question #f])
+    (tables:set! web:input-handlers "note" (lambda (c item) (set! ran (cons (list (cdr (assoc "text" item)) (cdr (assoc "n" item))) ran))))
+    (tables:set! web:input-handlers "told" (lambda (c item) (set! ran (cons (list 'told (cdr (assoc "r" item))) ran))))
     (tables:set! web:input-handlers "other"
       (lambda (c item)
-        (set! waiting? #t)
-        (let ([answer (web:await c "note" "text" "answer")])
-          (set! ran (cons (list 'awaited (cdr (assoc "text" answer)) (cdr (assoc "n" answer))) ran)))))
+        (let ([answer (web:await c 'other (lambda (q) (set! question q)))])
+          (set! ran (cons (list 'answered (cdr (assoc "q" answer)) (cdr (assoc "r" answer))) ran)))))
     (evaluate! "window.dispatchEvent(new CustomEvent('web-test-other', {detail: 2})); window.dispatchEvent(new CustomEvent('web-test-note', {detail: 'before'}))")
-    (test-runner:wait-until (lambda () waiting?))
+    (test-runner:wait-until (lambda () question))
     (test-runner:wait-for-batch)
     (check-equal? '() ran)
-    (evaluate! "for (const text of ['answer', 'after']) window.dispatchEvent(new CustomEvent('web-test-note', {detail: text}))")
-    (test-runner:wait-until (lambda () (= 3 (length ran))))
-    (check-equal? '((awaited "answer" 305) "before" "after") (reverse ran))))
+    (evaluate! (format "window.dispatchEvent(new CustomEvent('web-test-told', {detail: {}})); window.dispatchEvent(new CustomEvent('web-test-told', {detail: {q: ~a}})); window.dispatchEvent(new CustomEvent('web-test-note', {detail: 'after'}))" question))
+    (test-runner:wait-until (lambda () (= 4 (length ran))))
+    (check-equal? `((told 1) (answered ,question 2) ("before" 304) ("after" 305)) (reverse ran))))

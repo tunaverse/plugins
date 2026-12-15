@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (web) (hooks) (tables) (timers) (web-test http) (web-test handlers))
+(import (tuna) (test) (test-runner) (web) (haml) (hooks) (tables) (timers) (web-test http) (web-test handlers))
 
 (web-test/http:use-url! (lambda () (web:url)))
 (test-runner:wait-until (lambda () (web:url)))
@@ -46,30 +46,48 @@
       (check-equal? 204 (web-test/http:send-numbered! p 6 note))
       (check-equal? '(6 7) (taken!)))))
 
-(test "a missing number is passed over a tenth of a second after an event ahead of it came, and is dropped and counted if it comes late"
+(define (messages reports) (map condition-message reports))
+
+(define (next-screen page)
+  (let ([e (web-test/http:next page)])
+    (if (and (pair? e) (eq? (car e) 'screen)) e (next-screen page))))
+
+(test "an input ahead of a missing one waits a second for it; then the missing one is reported lost with the count of those behind it, and none of them runs; one that comes late is dropped and counted, and the page's next input runs once the page has applied a screen sent since"
   (let ([late (web:late-events)])
+    (web-test/http:connect! p)
     (with-clock-held
       (lambda ()
         (check-equal? '(204 204) (web-test/http:send-numbered-all! p (list (cons 10 note) (cons 12 note))))
-        (advance! 0.09)
+        (advance! 0.99)
         (check-equal? '() (taken!))
-        (advance! 0.02)
-        (check-equal? '(10) (taken!))
-        (advance! 0.11)
-        (check-equal? '(12) (taken!))))
+        (check-equal? '("an input from this page never arrived, so 2 inputs typed after it were not run")
+          (messages (test-runner:reports-during (lambda () (advance! 0.02)) 1)))
+        (check-equal? '() (taken!))))
     (check-equal? late (web:late-events))
     (check-equal? '(204 204) (web-test/http:send-numbered-all! p (list (cons 9 note) (cons 11 note))))
+    (web:send-screen! (car (web:clients)) (haml (:p "lost")) "Tuna")
+    (web-test/http:confirm! p (cadr (next-screen p)))
     (check-equal? 204 (web-test/http:send-numbered! p 13 note))
     (check-equal? '(13) (taken!))
     (check-equal? (+ late 2) (web:late-events))))
 
-(test "every post that passes the checks gets 204, whatever it holds, and an event without a client or a number from 1 runs nowhere"
+(test "every post that passes the checks gets 204, whatever it holds, and one without a client, without a number from 1, without the count of the other kind before it, or with both an input and a report runs nowhere"
   (check-equal? '(204 204 204 204 204)
     (map (lambda (body) (web-test/http:status (web-test/http:post "/input" '() body)))
          '("not json" "[1, 2]" "{\"client\": \"nobody\", \"event\": {\"type\": \"note\", \"n\": 1}}"
            "{\"event\": {\"type\": \"note\", \"n\": 1}}" "{\"client\": 7, \"applied\": \"1\", \"event\": [1]}")))
   (check-equal? 204 (web-test/http:send-numbered! p 0 note))
   (check-equal? 204 (web-test/http:send-numbered! p 14.0 note))
+  (check-equal? '(204 204 204 204 204)
+    (map (lambda (signals)
+           (web-test/http:status
+             (web-test/http:post "/input" '()
+               (string-append "{\"client\": \"" (web-test/http:id p) "\", \"applied\": 1, " signals "}"))))
+         '("\"event\": {\"type\": \"note\", \"n\": 14}"
+           "\"event\": {\"type\": \"note\", \"n\": 14}, \"after\": -1"
+           "\"event\": {\"type\": \"note\", \"n\": 14}, \"report\": {\"type\": \"note\", \"r\": 1}, \"after\": 0"
+           "\"report\": {\"type\": \"note\", \"r\": 1, \"q\": 0}, \"after\": 13"
+           "\"report\": {\"type\": \"note\", \"r\": 0}, \"after\": 13")))
   (test-runner:wait-for-batch)
   (check-equal? '() (taken!)))
 

@@ -14,6 +14,7 @@
 ;; must not wait on the network.
 (module (request request-in-batch response-status response-header response-body open-page page-id page-sxml
          page-connect! page-close! page-send! page-send-numbered! send-items page-send-all! page-send-range!
+         page-send-report! send-posts page-held? note-held!
          page-confirm! page-applied-set! page-goodbye! page-next page-connect-and-next! heartbeats-seen
          occupy-port! unused-port target-port target-address source-address set-port-source! percent-encode-all
          flood auto-confirm open-raw-stream raw-stream-encoding raw-stream-next raw-stream-close!
@@ -291,14 +292,16 @@
 
   ;; APPLIED is the number of the last screen the page said it applied,
   ;; which each of its posts carries, as a browser page's signal does.
+  ;; SEQ and REPORTS are the last numbers the page gave an input and a
+  ;; report, as a browser page's two counts are.
   (define-record-type page
-    (fields id (mutable seq) (mutable applied) mutex arrived (mutable events) (mutable stream) (mutable closed?)
-            (mutable heartbeats) sxml))
+    (fields id (mutable seq) (mutable reports) (mutable applied) mutex arrived (mutable events) (mutable stream)
+            (mutable closed?) (mutable heartbeats) sxml (mutable held?)))
 
   (define (open-page)
     (let* ([sxml (html->sxml (response-body (request "GET" "/" '() #f)))]
            [signals (string->json (attribute (car (tagged sxml 'body)) "data-signals"))])
-      (make-page (cdr (assoc "client" signals)) 0 0 (make-mutex) (make-condition) '() #f #f 0 sxml)))
+      (make-page (cdr (assoc "client" signals)) 0 0 0 (make-mutex) (make-condition) '() #f #f 0 sxml #f)))
 
   (define (attributes element)
     (let ([rest (cdr element)])
@@ -325,9 +328,15 @@
   (define (applied-signals page)
     (json->string (list (cons "client" (page-id page)) (cons "applied" (page-applied page)))))
 
+  ;; A post is (input N AFTER ITEM) or (report R AFTER ITEM).
+  (define (post-signals page post)
+    (let ([input? (eq? (car post) 'input)] [item (cadddr post)])
+      (json->string (list (cons "client" (page-id page)) (cons "applied" (page-applied page))
+                          (cons (if input? "event" "report") (append item (list (cons (if input? "n" "r") (cadr post)))))
+                          (cons "after" (caddr post))))))
+
   (define (event-signals page n item)
-    (json->string (list (cons "client" (page-id page)) (cons "applied" (page-applied page))
-                        (cons "event" (append item (list (cons "n" n)))))))
+    (post-signals page (list 'input n (page-reports page) item)))
 
   (define (percent-encode-all s)
     (apply string-append
@@ -490,25 +499,57 @@
   (define (item-bytes page seq item)
     (string->utf8 (event-signals page seq item)))
 
-  ;; Items sent one after another from one thread, on one connection, so
+  ;; A report takes the page's next number, and says how many inputs the
+  ;; page had given out.
+  (define (page-send-report! page item)
+    (page-reports-set! page (fx+ (page-reports page) 1))
+    (response-status
+      (request "POST" "/input" '(("content-type" . "application/json"))
+        (post-signals page (list 'report (page-reports page) (page-seq page) item)))))
+
+  ;; Posts sent one after another from one thread, on one connection, so
   ;; that the main thread runs none of this form's code meanwhile.
-  (define (send-items page numbered)
-    (let ([port (server-port)])
+  (define (send-posts page posts)
+    (for-each
+      (lambda (post)
+        (when (fixnum? (cadr post))
+          (if (eq? (car post) 'input)
+              (page-seq-set! page (fxmax (cadr post) (page-seq page)))
+              (page-reports-set! page (fxmax (cadr post) (page-reports page))))))
+      posts)
+    (let ([port (server-port)] [bodies (map (lambda (post) (string->utf8 (post-signals page post))) posts)])
       (off-main-thread
         (lambda ()
           (let ([c (connect port)])
             (let ([statuses
-                   (let loop ([numbered numbered])
-                     (if (null? numbered)
+                   (let loop ([bodies bodies])
+                     (if (null? bodies)
                          '()
-                         (let ([n (car numbered)])
+                         (begin
                            (send-all c (request-bytes* port "POST" "/input" '(("content-type" . "application/json"))
-                                         (item-bytes page (car n) (cdr n)) #f))
+                                         (car bodies) #f))
                            (let-values ([(status headers) (read-head c)])
                              (read-response-body c status headers)
-                             (cons status (loop (cdr numbered)))))))])
+                             (cons status (loop (cdr bodies)))))))])
               (close-connection! c)
               statuses))))))
+
+  ;; The page's count of inputs is left to the caller, who may send a
+  ;; number again or one that is no number.
+  (define (send-items page numbered)
+    (let ([seq (page-seq page)])
+      (let ([statuses (send-posts page (map (lambda (n) (list 'input (car n) (page-reports page) (cdr n))) numbered))])
+        (page-seq-set! page seq)
+        statuses)))
+
+  (define (note-held! page e)
+    (when (pair? e)
+      (let ([text (let ([d (assoc "elements" (cdr e))]) (and d (cdr d)))])
+        (when text
+          (let ([mains (tagged (html->sxml text) 'main)])
+            (when (pair? mains)
+              (page-held?-set! page (and (attribute (car mains) "data-tuna-held") #t)))))))
+    e)
 
   (define (number-items! page items)
     (let ([first (fx+ (page-seq page) 1)])
@@ -586,8 +627,10 @@
                       (lambda (n)
                         (when (fx> n ran)
                           (set! ran n)
-                          (page-seq-set! page (fx+ (page-seq page) 1))
-                          (post! (event-signals page (page-seq page) (list '("type" . "ran") (cons "call" n))))))
+                          (page-reports-set! page (fx+ (page-reports page) 1))
+                          (post! (post-signals page
+                                   (list 'report (page-reports page) (page-seq page)
+                                         (list '("type" . "ran") (cons "call" n)))))))
                       (filter values (map call-number (cadddr shown)))))
                   (loop)))))))
       (lambda () (with-mutex m (reverse seen)))))
@@ -624,7 +667,7 @@
 
 (define (connect! p) (page-connect! p))
 
-(define (connect-and-next! p) (show (page-connect-and-next! p)))
+(define (connect-and-next! p) (show (note-held! p (page-connect-and-next! p))))
 
 (define (close! p) (page-close! p))
 
@@ -645,6 +688,13 @@
 (define (send-numbered-all! p numbered) (send-items p numbered))
 
 (define (send-range! p from to item) (page-send-range! p from to item))
+
+(define (send-report! p item) (page-send-report! p item))
+
+(define (send-posts! p posts) (send-posts p posts))
+
+;; Whether the last screen taken said the page's input is held.
+(define (held? p) (page-held? p))
 
 (define (occupy! port) (occupy-port! port))
 
@@ -679,8 +729,8 @@
 
 (define next
   (case-lambda
-    [(p) (show (page-next p))]
-    [(p seconds) (show (page-next p seconds))]))
+    [(p) (show (note-held! p (page-next p)))]
+    [(p seconds) (show (note-held! p (page-next p seconds)))]))
 
 (define (elements-named sxml name) (tagged sxml name))
 
