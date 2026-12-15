@@ -1,7 +1,9 @@
 (import (tuna) (test) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (editing) (options) (tables)
-        (views-test settled))
+        (views-test settled) (views-test box))
 
 (define page (test-browser:open (page-options [width 1200] [height 900])))
+
+(views-test/box:install! page)
 
 (define (call method . params)
   (test-browser:call (lambda () (cdp-call (page-session page) method (if (null? params) '() (car params))))))
@@ -91,8 +93,8 @@
                 (format (string-append
                           "(() => { const v = ~a; const c = document.getElementById(v.id + '-point');"
                           " const s = getComputedStyle(v.shadowRoot.getElementById('cell')); const a = v.getBoundingClientRect(); const r = c.getBoundingClientRect();"
-                          " return [Math.round((a.top + v.shadowRoot.getElementById('scroller').clientTop + v.shadowRoot.getElementById('scroller').clientHeight - r.bottom) / parseFloat(s.blockSize)),"
-                          "         Math.round((a.left + v.shadowRoot.getElementById('scroller').clientLeft + v.shadowRoot.getElementById('scroller').clientWidth - r.right) / parseFloat(s.inlineSize))]; })()")
+                          " return [Math.round((a.top + scrollBox(v).clientTop + scrollBox(v).clientHeight - r.bottom) / parseFloat(s.blockSize)),"
+                          "         Math.round((a.left + scrollBox(v).clientLeft + scrollBox(v).clientWidth - r.right) / parseFloat(s.inlineSize))]; })()")
                         (scroller-js)))])
     (cons (vector-ref room 0) (vector-ref room 1))))
 

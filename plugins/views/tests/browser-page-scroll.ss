@@ -1,7 +1,9 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (document) (options) (commands)
-        (editing) (echo-area) (status-line) (minibuffer))
+        (editing) (echo-area) (status-line) (minibuffer) (views-test box))
 
 (define page (test-browser:open (page-options [width 1200] [height 900] [color-scheme (color-scheme light)])))
+
+(views-test/box:install! page)
 
 (define b (buffers:make (buffers:free-name "long") (apply string-append (map (lambda (i) (format "line ~a\n" (+ i 1))) (iota 300)))))
 
@@ -19,7 +21,7 @@
   (let ([answer (test-browser:call
                   (lambda ()
                     (cdp-call (page-session page) "Runtime.evaluate"
-                      (list (cons "expression" (format "(() => { const v = document.getElementById('view-~a'); return v.getBoundingClientRect().left + v.shadowRoot.getElementById('scroller').clientLeft + v.shadowRoot.getElementById('scroller').clientWidth; })()" (views:id v)))
+                      (list (cons "expression" (format "(() => { const v = document.getElementById('view-~a'); return v.getBoundingClientRect().left + scrollBox(v).clientLeft + scrollBox(v).clientWidth; })()" (views:id v)))
                             (cons "returnByValue" #t)))))])
     (cdr (assoc "value" (cdr (assoc "result" answer))))))
 
@@ -31,11 +33,11 @@
                             (cons "returnByValue" #t)))))])
     (cdr (assoc "value" (cdr (assoc "result" answer))))))
 
-(define (scroll-left) (view-number "view.shadowRoot.getElementById('scroller').scrollLeft"))
+(define (scroll-left) (view-number "scrollBox(view).scrollLeft"))
 
 ;; The padding beside the text is the scrolling box's.
 (define (padding side)
-  (view-number (format "parseFloat(getComputedStyle(view.shadowRoot.getElementById('scroller')).padding~a)" side)))
+  (view-number (format "parseFloat(getComputedStyle(scrollBox(view)).padding~a)" side)))
 
 (define (text-left)
   (+ (test-browser:call (lambda () (rectangle-x (element-box (view-element))))) (padding "Left")))

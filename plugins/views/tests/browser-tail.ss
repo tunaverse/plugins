@@ -1,7 +1,9 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (document) (options)
-        (views-test settled))
+        (views-test settled) (views-test box))
 
 (define page (test-browser:open (page-options [width 1000] [height 600] [color-scheme (color-scheme light)])))
+
+(views-test/box:install! page)
 
 (define b (buffers:make (buffers:free-name "output") (apply string-append (map (lambda (i) (format "output ~a\n" i)) (iota 200)))))
 
@@ -27,7 +29,7 @@
 (define (view-js expression)
   (evaluate (format "(() => { const view = document.getElementById('view-~a'); return ~a; })()" (views:id v) expression)))
 
-(define (at-end?) (view-js "view.shadowRoot.getElementById('scroller').scrollTop >= view.shadowRoot.getElementById('scroller').scrollHeight - view.shadowRoot.getElementById('scroller').clientHeight - 1"))
+(define (at-end?) (view-js "scrollBox(view).scrollTop >= scrollBox(view).scrollHeight - scrollBox(view).clientHeight - 1"))
 
 ;; The line at the top edge and how far its top lies above the edge.
 (define (top-line)

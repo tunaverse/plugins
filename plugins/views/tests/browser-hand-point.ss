@@ -1,7 +1,9 @@
 (import (tuna) (test) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (document) (editing) (options)
-        (views-test settled))
+        (views-test settled) (views-test box))
 
 (define page (test-browser:open (page-options [width 1000] [height 700])))
+
+(views-test/box:install! page)
 
 (define (evaluate js)
   (let ([answer (test-browser:call
@@ -46,7 +48,7 @@
     (evaluate
       (string-append
         "(async () => { const v = document.getElementById('view-" (id) "');"
-        " for (let last = -1; v.shadowRoot.getElementById('scroller').scrollTop !== last;) { last = v.shadowRoot.getElementById('scroller').scrollTop;"
+        " for (let last = -1; scrollBox(v).scrollTop !== last;) { last = scrollBox(v).scrollTop;"
         "   for (let i = 0; i < 5; i++) await new Promise((done) => requestAnimationFrame(done)); }"
         " return true; })()"))
     (settle!)))
@@ -80,8 +82,8 @@
         (string-append
           "(async () => { const v = document.getElementById('view-" (id) "');"
           " const r = v.getBoundingClientRect();"
-          " v.shadowRoot.getElementById('scroller').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
-          " v.shadowRoot.getElementById('scroller').scrollTop = 6000;"
+          " scrollBox(v).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
+          " scrollBox(v).scrollTop = 6000;"
           " await window.__settled(" (id) ");"
           " window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));"
           " document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'x', code: 'KeyX' }));"

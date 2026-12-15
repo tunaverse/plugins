@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-browser) (cdp) (cdp page) (layout) (layout-split) (views) (buffers) (document)
-        (layout-split-test parts))
+        (layout-split-test parts) (views-test box))
 
 (define atom layout-split-test/parts:atom)
 (define named layout-split-test/parts:named)
@@ -7,9 +7,11 @@
 
 (define page (test-browser:open (page-options [width 1000] [height 700])))
 
+(views-test/box:install! page)
+
 ;; The box that scrolls is in the shadow root of the view's element.
 (define (gutter-of v)
-  (let ([js (format "getComputedStyle(document.getElementById('view-~a').shadowRoot.getElementById('scroller')).scrollbarGutter" (views:id v))])
+  (let ([js (format "getComputedStyle(scrollBox(document.getElementById('view-~a'))).scrollbarGutter" (views:id v))])
     (cdr (assoc "value"
                 (cdr (assoc "result"
                             (test-browser:call

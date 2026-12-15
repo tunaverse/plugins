@@ -1,6 +1,8 @@
-(import (tuna) (test) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (editing) (views-test settled))
+(import (tuna) (test) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (editing) (views-test settled) (views-test box))
 
 (define page (test-browser:open (page-options [width 1000] [height 700])))
+
+(views-test/box:install! page)
 
 (define (evaluate js)
   (let ([answer (test-browser:call
@@ -51,7 +53,7 @@
 (test "the page tells its facts in the task that laid a place, with no frame between"
   (check-equal? '(0) (frames-before-facts "C-l")))
 
-(define (scroll-top) (evaluate (format "document.getElementById('view-~a').shadowRoot.getElementById('scroller').scrollTop" id)))
+(define (scroll-top) (evaluate (format "scrollBox(document.getElementById('view-~a')).scrollTop" id)))
 
 (test "the page tells its facts in the task that kept the cursor in view, with no frame between"
   (test-browser:press! page "M-<")

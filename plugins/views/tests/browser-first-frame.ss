@@ -1,7 +1,9 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (haml) (views) (layout) (buffers) (document) (options) (ui) (views-test md)
-        (minibuffer) (completion) (completion-list) (command-picker) (views-test settled))
+        (minibuffer) (completion) (completion-list) (command-picker) (views-test settled) (views-test box))
 
 (define page (test-browser:open (page-options [width 1000] [height 700])))
+
+(views-test/box:install! page)
 
 (define (evaluate js)
   (let ([answer (test-browser:call
@@ -27,18 +29,18 @@
   (string-append
     "(async () => { const v = document.querySelector('" selector "');"
     " const expected = " expected-js ";"
-    " const heights = new Set([v.shadowRoot.getElementById('scroller').scrollHeight]);"
+    " const heights = new Set([scrollBox(v).scrollHeight]);"
     " const r = v.getBoundingClientRect();"
-    " v.shadowRoot.getElementById('scroller').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
-    " const range = v.shadowRoot.getElementById('scroller').scrollHeight - v.shadowRoot.getElementById('scroller').clientHeight;"
-    " let on = true; const watch = () => { if (!on) return; heights.add(v.shadowRoot.getElementById('scroller').scrollHeight); requestAnimationFrame(watch); };"
+    " scrollBox(v).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
+    " const range = scrollBox(v).scrollHeight - scrollBox(v).clientHeight;"
+    " let on = true; const watch = () => { if (!on) return; heights.add(scrollBox(v).scrollHeight); requestAnimationFrame(watch); };"
     " requestAnimationFrame(watch);"
     " const view = Number(v.dataset.view);"
-    " for (let i = 1; i <= 10; i++) { v.shadowRoot.getElementById('scroller').scrollTop = Math.round(range * i / 10); await window.__settled(view); }"
-    " const released = v.shadowRoot.getElementById('scroller').scrollTop;"
+    " for (let i = 1; i <= 10; i++) { scrollBox(v).scrollTop = Math.round(range * i / 10); await window.__settled(view); }"
+    " const released = scrollBox(v).scrollTop;"
     " window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));"
-    " await window.__settled(view); on = false; heights.add(v.shadowRoot.getElementById('scroller').scrollHeight);"
-    " return [expected, Array.from(heights), released, v.shadowRoot.getElementById('scroller').scrollTop]; })()"))
+    " await window.__settled(view); on = false; heights.add(scrollBox(v).scrollHeight);"
+    " return [expected, Array.from(heights), released, scrollBox(v).scrollTop]; })()"))
 
 (define check-exact
   (case-lambda
@@ -66,7 +68,7 @@
     "(() => { const old = document.querySelector('.layout-view.selected .view').dataset.showing; window.__firstHeight = null;"
     " const look = () => { const v = document.querySelector('.layout-view.selected .view');"
     "   const c = v && v.shadowRoot && v.shadowRoot.getElementById('content');"
-    "   if (v && v.dataset.showing !== old && c && c.style.opacity === '') { window.__firstHeight = v.shadowRoot.getElementById('scroller').scrollHeight; return; }"
+    "   if (v && v.dataset.showing !== old && c && c.style.opacity === '') { window.__firstHeight = scrollBox(v).scrollHeight; return; }"
     "   requestAnimationFrame(look); };"
     " requestAnimationFrame(look); return true; })()"))
 
@@ -77,15 +79,15 @@
   (string-append
     "(async () => { const v = document.querySelector('" selector "');"
     " const r = v.getBoundingClientRect(); const view = Number(v.dataset.view);"
-    " v.shadowRoot.getElementById('scroller').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
+    " scrollBox(v).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
     " for (const share of [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 0.5]) {"
-    "   v.shadowRoot.getElementById('scroller').scrollTop = Math.round((v.shadowRoot.getElementById('scroller').scrollHeight - v.shadowRoot.getElementById('scroller').clientHeight) * share); await window.__settled(view); }"
+    "   scrollBox(v).scrollTop = Math.round((scrollBox(v).scrollHeight - scrollBox(v).clientHeight) * share); await window.__settled(view); }"
     " const top = () => { const p = Array.from(v.querySelectorAll('[data-tuna-piece]')).find((e) => e.getClientRects()[0].bottom > r.top);"
     "   return [p.dataset.tunaPiece, p.getClientRects()[0].top - r.top]; };"
     " const held = top();"
     " window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));"
     " await window.__settled(view);"
-    " return [v.shadowRoot.getElementById('scroller').scrollHeight, held, top()]; })()"))
+    " return [scrollBox(v).scrollHeight, held, top()]; })()"))
 
 ;; A wrapped line's pieces flow as one paragraph, so the rows each takes
 ;; differ: the stand-ins' estimate of those not drawn is off by a share
@@ -160,7 +162,7 @@
           " if (!v) return false;"
           " const row = v.querySelector('.ui-list-row').getBoundingClientRect().height;"
           " const drawn = v.querySelectorAll('.ui-list-row').length * row;"
-          " return drawn <= v.shadowRoot.getElementById('scroller').clientHeight * (1 + 2 * Number(v.getAttribute('reach'))) + row; })()"))))
+          " return drawn <= scrollBox(v).clientHeight * (1 + 2 * Number(v.getAttribute('reach'))) + row; })()"))))
   (test-browser:press! page "C-g"))
 
 (test "a view keeps views:drawn-screens view heights drawn beyond its edges, and once that covers its reach a screen that changes no size makes it ask nothing"
@@ -175,7 +177,7 @@
           (string-append
             "(() => { const v = document.querySelector('" selector "');"
             " const lines = v.querySelector(':scope > .view-lines').getBoundingClientRect();"
-            " const r = v.getBoundingClientRect(); const reach = Number(v.getAttribute('reach')) * v.shadowRoot.getElementById('scroller').clientHeight;"
+            " const r = v.getBoundingClientRect(); const reach = Number(v.getAttribute('reach')) * scrollBox(v).clientHeight;"
             " const row = v.querySelector('.line[data-tuna-row]').getBoundingClientRect().height;"
             " const above = r.top - lines.top, below = lines.bottom - r.bottom;"
             " return above >= reach / 2 && below >= reach / 2 && above <= reach + 3 * row && below <= reach + 3 * row; })()"))))

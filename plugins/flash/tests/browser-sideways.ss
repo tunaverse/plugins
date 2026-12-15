@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-browser) (test-runner) (cdp) (cdp page) (keys) (views) (layout) (options) (files) (dired) (editing) (buffers) (document)
-        (markdown) (flash) (flash-test))
+        (markdown) (flash) (flash-test) (views-test box))
 
 (keys:bind! keys:global "C-c ;" flash:jump)
 
@@ -15,6 +15,8 @@
           (list "bar.txt" "fob.scm" "foo.txt" long-name))
 
 (define page (test-browser:open (page-options [width 1000] [height 600] [color-scheme (color-scheme light)])))
+
+(views-test/box:install! page)
 
 (dired:open folder)
 
@@ -136,7 +138,7 @@
               (cons "expression"
                 (format (string-append
                           "(() => { const view = document.getElementById('view-~a'); const v = view.getBoundingClientRect();"
-                          " const left = v.left + view.shadowRoot.getElementById('scroller').clientLeft, top = v.top + view.shadowRoot.getElementById('scroller').clientTop, right = left + view.shadowRoot.getElementById('scroller').clientWidth, bottom = top + view.shadowRoot.getElementById('scroller').clientHeight;"
+                          " const left = v.left + scrollBox(view).clientLeft, top = v.top + scrollBox(view).clientTop, right = left + scrollBox(view).clientWidth, bottom = top + scrollBox(view).clientHeight;"
                           " const key = (r) => [Math.round(r.left), Math.round(r.top)].join(',');"
                           " const shown = [];"
                           " for (const line of view.querySelectorAll('.line')) {"

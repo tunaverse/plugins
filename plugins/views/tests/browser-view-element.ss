@@ -1,7 +1,9 @@
 (import (tuna) (test) (test-browser) (cdp) (cdp page) (views) (layout) (layout-split) (buffers) (editing) (tables)
-        (views-test settled))
+        (views-test settled) (views-test box))
 
 (define page (test-browser:open (page-options [width 1200] [height 900])))
+
+(views-test/box:install! page)
 
 (define (call method . params)
   (test-browser:call (lambda () (cdp-call (page-session page) method (if (null? params) '() (car params))))))
@@ -23,8 +25,8 @@
   (evaluate
     (format (string-append
               "(async () => { const v = document.getElementById('view-~a');"
-              " v.shadowRoot.getElementById('scroller').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }));"
-              " v.shadowRoot.getElementById('scroller').scrollTop += ~a;"
+              " scrollBox(v).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, pointerType: 'mouse' }));"
+              " scrollBox(v).scrollTop += ~a;"
               " for (let i = 0; i < 3; i++) await new Promise((done) => requestAnimationFrame(done));"
               " window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));"
               " return true; })()")
@@ -39,7 +41,7 @@
       "(() => { window.__views = {};"
       " for (const v of document.querySelectorAll('.view[id]')) {"
       "   v.__node = v.id;"
-      "   window.__views[v.id] = [v.shadowRoot.getElementById('scroller').scrollTop, JSON.parse(v.getAttribute('place')).n]; }"
+      "   window.__views[v.id] = [scrollBox(v).scrollTop, JSON.parse(v.getAttribute('place')).n]; }"
       " return true; })()")))
 
 (define (kept)
@@ -49,7 +51,7 @@
            (string-append
              "(() => Object.entries(window.__views).flatMap(([id, [top, n]]) => {"
              " const v = document.getElementById(id); if (v === null) return [];"
-             " return [[id, v.__node === id && v.shadowRoot.getElementById('scroller').scrollTop === top && JSON.parse(v.getAttribute('place')).n === n]]; }))()")))))
+             " return [[id, v.__node === id && scrollBox(v).scrollTop === top && JSON.parse(v.getAttribute('place')).n === n]]; }))()")))))
 
 (define (facts-told? v)
   (let ([before (evaluate (format "window.__reportsSent(~a)" (views:id v)))])

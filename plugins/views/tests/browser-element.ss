@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (json) (tables) (web) (views) (layout) (layout-split) (buffers)
-        (document) (editing) (web-test relay) (views-test settled))
+        (document) (editing) (web-test relay) (views-test settled) (views-test box))
 
 ;; Run before the page's own scripts: every tuna-facts event the page
 ;; raises is kept, so a test can ask later which of them was posted, and
@@ -32,6 +32,8 @@
 
 (define page (test-browser:open (page-options [width 1000] [height 700]) early))
 
+(views-test/box:install! page)
+
 (define (evaluate js) (views-test/settled:evaluate page js))
 
 (evaluate views-test/settled:install-js)
@@ -57,7 +59,7 @@
 
 (define (host) (format "document.getElementById('view-~a')" (views:id v)))
 
-(define (scroller) (format "document.getElementById('view-~a').shadowRoot.getElementById('scroller')" (views:id v)))
+(define (scroller) (format "scrollBox(document.getElementById('view-~a'))" (views:id v)))
 
 (define (middle)
   (vector->list (evaluate (format "(() => { const r = ~a.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()" (host)))))

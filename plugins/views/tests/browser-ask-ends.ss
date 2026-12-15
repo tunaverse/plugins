@@ -1,7 +1,9 @@
 (import (tuna) (test) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (document) (editing) (options)
-        (views-test settled))
+        (views-test settled) (views-test box))
 
 (define page (test-browser:open (page-options [width 1000] [height 700])))
+
+(views-test/box:install! page)
 
 (define (evaluate js)
   (let ([answer (test-browser:call
@@ -65,8 +67,8 @@
     (string-append
       "(async () => { const v = document.getElementById('view-" (id) "');"
       " const r = v.getBoundingClientRect();"
-      " v.shadowRoot.getElementById('scroller').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
-      " v.shadowRoot.getElementById('scroller').scrollTop = " (number->string to) ";"
+      " scrollBox(v).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
+      " scrollBox(v).scrollTop = " (number->string to) ";"
       " await window.__settled(" (id) ");"
       " window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));"
       " await window.__settled(" (id) "); return true; })()")))

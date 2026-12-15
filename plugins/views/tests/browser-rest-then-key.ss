@@ -1,6 +1,8 @@
-(import (tuna) (test) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (editing) (views-test settled))
+(import (tuna) (test) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (editing) (views-test settled) (views-test box))
 
 (define page (test-browser:open (page-options [width 1000] [height 700])))
+
+(views-test/box:install! page)
 
 (define (evaluate js)
   (let ([answer (test-browser:call
@@ -28,10 +30,10 @@
   (evaluate
     (string-append
       "(async () => { const v = document.getElementById('view-" id "');"
-      " v.shadowRoot.getElementById('scroller').dispatchEvent(new Event('touchstart'));"
-      " v.shadowRoot.getElementById('scroller').scrollTop = 6000;"
+      " scrollBox(v).dispatchEvent(new Event('touchstart'));"
+      " scrollBox(v).scrollTop = 6000;"
       " await window.__settled(" id ");"
-      " const lifted = new Event('touchend'); Object.defineProperty(lifted, 'touches', { value: [] }); v.shadowRoot.getElementById('scroller').dispatchEvent(lifted);"
+      " const lifted = new Event('touchend'); Object.defineProperty(lifted, 'touches', { value: [] }); scrollBox(v).dispatchEvent(lifted);"
       " const bodies = []; const plain = window.fetch;"
       " window.fetch = (url, options) => { if (String(url).endsWith('/input')) bodies.push(options.body); return plain(url, options); };"
       " document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'x', code: 'KeyX' }));"

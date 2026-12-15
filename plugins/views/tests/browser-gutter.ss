@@ -1,7 +1,9 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (haml) (design-tokens) (views) (layout) (buffers) (document)
-        (options) (tables) (keys) (commands) (editing) (views-test text))
+        (options) (tables) (keys) (commands) (editing) (views-test text) (views-test box))
 
 (define page (test-browser:open (page-options [width 800] [height 600] [color-scheme (color-scheme light)])))
+
+(views-test/box:install! page)
 
 (define long-text (string-append (make-string 1500 #\x) " end"))
 
@@ -67,14 +69,14 @@
 
 (define (near? a b) (< (abs (- a b)) 1.5))
 
-(define (padding-start) (view-js "parseFloat(getComputedStyle(view.shadowRoot.getElementById('scroller')).paddingInlineStart)"))
+(define (padding-start) (view-js "parseFloat(getComputedStyle(scrollBox(view)).paddingInlineStart)"))
 
-(define (padding-end) (view-js "parseFloat(getComputedStyle(view.shadowRoot.getElementById('scroller')).paddingInlineEnd)"))
+(define (padding-end) (view-js "parseFloat(getComputedStyle(scrollBox(view)).paddingInlineEnd)"))
 
 ;; Where the view's padding starts, on the screen: its border box's left.
-(define (view-left) (view-js "view.getBoundingClientRect().left + view.shadowRoot.getElementById('scroller').clientLeft"))
+(define (view-left) (view-js "view.getBoundingClientRect().left + scrollBox(view).clientLeft"))
 
-(define (text-left) (+ (view-left) (padding-start) (- (view-js "view.shadowRoot.getElementById('scroller').scrollLeft"))))
+(define (text-left) (+ (view-left) (padding-start) (- (view-js "scrollBox(view).scrollLeft"))))
 
 ;; The x where the line's text starts, from a range after its gutter.
 (define (line-text-left line)
@@ -141,11 +143,11 @@
 
 ;; A hand's scroll is reported once it comes to rest.
 (define (wheel! dx dy)
-  (let ([view (box (view-selector))] [left (view-js "view.shadowRoot.getElementById('scroller').scrollLeft")] [top (view-js "view.shadowRoot.getElementById('scroller').scrollTop")])
+  (let ([view (box (view-selector))] [left (view-js "scrollBox(view).scrollLeft")] [top (view-js "scrollBox(view).scrollTop")])
     (test-browser:call
       (lambda ()
         (page-wheel! page (make-point (+ (rectangle-x view) (/ (rectangle-width view) 2)) (+ (rectangle-y view) 40)) dx dy)))
-    (test-runner:wait-until (lambda () (not (and (= left (view-js "view.shadowRoot.getElementById('scroller').scrollLeft")) (= top (view-js "view.shadowRoot.getElementById('scroller').scrollTop"))))))
+    (test-runner:wait-until (lambda () (not (and (= left (view-js "scrollBox(view).scrollLeft")) (= top (view-js "scrollBox(view).scrollTop"))))))
     (settle!)))
 
 (test "where lines do not wrap, the cells stay at the view's edge however far it scrolls sideways, over a background, and move with their lines down"
@@ -154,7 +156,7 @@
   (let ([edge (+ (view-left) (padding-end))])
     (check (near? edge (rectangle-x (box (cell-selector 2 "marks")))))
     (test-browser:press! page "C-n C-n C-e")
-    (test-runner:wait-until (lambda () (> (view-js "view.shadowRoot.getElementById('scroller').scrollLeft") 1000)))
+    (test-runner:wait-until (lambda () (> (view-js "scrollBox(view).scrollLeft") 1000)))
     (settle!)
     (check (near? edge (rectangle-x (box (cell-selector 3 "marks")))))
     (check (near? edge (rectangle-x (box (cell-selector 2 "marks")))))
@@ -162,13 +164,13 @@
     (let ([cursor (box (format "~a .cursor.primary, ~a .cursor-on.primary" (view-selector) (view-selector)))])
       (check (>= (rectangle-x cursor) (- (text-left) 0.5)))))
   (test-browser:press! page "C-a C-p C-p")
-  (test-runner:wait-until (lambda () (< (view-js "view.shadowRoot.getElementById('scroller').scrollLeft") 1)))
+  (test-runner:wait-until (lambda () (< (view-js "scrollBox(view).scrollLeft") 1)))
   (settle!)
   (let ([before (rectangle-y (box (cell-selector 4 "marks")))])
     (wheel! 0 40)
-    (test-runner:wait-until (lambda () (> (view-js "view.shadowRoot.getElementById('scroller').scrollTop") 0)))
+    (test-runner:wait-until (lambda () (> (view-js "scrollBox(view).scrollTop") 0)))
     (settle!)
-    (let ([top (view-js "view.shadowRoot.getElementById('scroller').scrollTop")])
+    (let ([top (view-js "scrollBox(view).scrollTop")])
       (check (near? (- before top) (rectangle-y (box (cell-selector 4 "marks")))))
       (check (near? (rectangle-y (box (line-selector 4))) (rectangle-y (box (cell-selector 4 "marks"))))))
     (wheel! 0 -2000)))
@@ -190,11 +192,11 @@
   (settle!))
 
 (test "when the widest line shrinks, the view's scroll width follows it in one screen"
-  (check (> (view-js "view.shadowRoot.getElementById('scroller').scrollWidth") (+ (view-js "view.shadowRoot.getElementById('scroller').clientWidth") 1000)))
+  (check (> (view-js "scrollBox(view).scrollWidth") (+ (view-js "scrollBox(view).clientWidth") 1000)))
   (let ([doc (buffers:document b)])
     (buffers:replace! b (line-start v 3) (- (line-start v 4) 1) "now short"))
   (settle!)
-  (check (<= (view-js "view.shadowRoot.getElementById('scroller').scrollWidth") (+ (view-js "view.shadowRoot.getElementById('scroller').clientWidth") 1))))
+  (check (<= (view-js "scrollBox(view).scrollWidth") (+ (view-js "scrollBox(view).clientWidth") 1))))
 
 (test "where lines do not wrap, the cells stay at the view's edge when a wider line comes after the view has scrolled sideways"
   (let ([edge (+ (view-left) (padding-end))] [doc (buffers:document b)])
@@ -204,7 +206,7 @@
     (buffers:insert! b (- (line-start v 3) 1) (make-string 3000 #\y))
     (views:set-point! v (- (line-start v 3) 1))
     (test-browser:wait-for-applied page)
-    (test-runner:wait-until (lambda () (> (view-js "view.shadowRoot.getElementById('scroller').scrollLeft") 3000)))
+    (test-runner:wait-until (lambda () (> (view-js "scrollBox(view).scrollLeft") 3000)))
     (settle!)
     (check (near? edge (rectangle-x (box (cell-selector 2 "marks")))))
     (check (near? edge (rectangle-x (box (cell-selector 3 "marks")))))))

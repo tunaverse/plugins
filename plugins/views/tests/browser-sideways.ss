@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (haml) (views) (layout) (buffers) (document) (options) (tables) (web)
-        (editing) (views-test md) (views-test text))
+        (editing) (views-test md) (views-test text) (views-test box))
 
 ;; As a listing draws its columns, an entry's text starts well right of
 ;; the view's left edge.
@@ -10,6 +10,8 @@
 (buffers:define-kind entry (draw draw-entry))
 
 (define page (test-browser:open (page-options [width 1000] [height 600] [color-scheme (color-scheme light)])))
+
+(views-test/box:install! page)
 
 (define long-name (string-append (make-string 300 #\z) "-fox-" (make-string 20 #\z)))
 
@@ -149,7 +151,7 @@
   (let ([answer (test-browser:call
                   (lambda ()
                     (cdp-call (page-session p) "Runtime.evaluate"
-                      (list (cons "expression" (format "document.getElementById('view-~a').shadowRoot.getElementById('scroller').scrollLeft" id)) (cons "returnByValue" #t)))))])
+                      (list (cons "expression" (format "scrollBox(document.getElementById('view-~a')).scrollLeft" id)) (cons "returnByValue" #t)))))])
     (cdr (assoc "value" (cdr (assoc "result" answer))))))
 
 (test "where no line is cut at the left edge, the sideways place is the length scrolled, which a page opened after shows"
@@ -170,6 +172,7 @@
     (tables:set! web:input-handlers "view" scroll-report)
     (test-browser:wait-for-applied page)
     (let ([left (scroll-left page (views:id v))] [second (test-browser:open (page-options [width 1000] [height 600]))])
+      (views-test/box:install! second)
       (check (> left 100))
       (check-equal? (exact (round (/ left (cell-width)))) (column))
       (test-runner:wait-until (lambda () (< (abs (- left (scroll-left second (views:id v)))) 0.5))))

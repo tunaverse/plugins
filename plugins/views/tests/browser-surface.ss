@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (json) (tables) (web) (keys) (views) (layout)
-        (layout-split) (buffers) (document) (web-test relay) (views-test settled))
+        (layout-split) (buffers) (document) (web-test relay) (views-test settled) (views-test box))
 
 ;; A view drawn in another's lines is as tall as its content, and so
 ;; scrolls nothing, unless what draws it gives it a height.
@@ -13,6 +13,8 @@
 (test-runner:wait-for-batch)
 
 (define page (test-browser:open (page-options [width 1000] [height 700]) web-test/relay:script))
+
+(views-test/box:install! page)
 
 (define (evaluate js) (views-test/settled:evaluate page js))
 
@@ -44,7 +46,7 @@
 
 (define (lines name n) (apply string-append (map (lambda (i) (format "~a ~a\n" name (+ i 1))) (iota n))))
 
-(define (scroller v) (format "document.getElementById('view-~a').shadowRoot.getElementById('scroller')" (views:id v)))
+(define (scroller v) (format "scrollBox(document.getElementById('view-~a'))" (views:id v)))
 
 ;; A scroller under a hand keeps its box's size as a style of its own.
 (define (pinned? v) (evaluate (format "~a.style.blockSize !== ''" (scroller v))))

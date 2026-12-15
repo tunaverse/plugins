@@ -1,7 +1,9 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (document) (options) (tables) (editing) (echo-area)
-        (status-line) (minibuffer) (web))
+        (status-line) (minibuffer) (web) (views-test box))
 
 (define page (test-browser:open (page-options [width 1200] [height 900] [color-scheme (color-scheme light)])))
+
+(views-test/box:install! page)
 
 (define b (buffers:make (buffers:free-name "long") (apply string-append (map (lambda (i) (format "line ~a\n" (+ i 1))) (iota 300)))))
 
@@ -74,11 +76,11 @@
 ;; The scrolling box is the page's own, in the shadow root of the view's
 ;; element, so a length set there stays through the screens that follow.
 (define (set-line-length! value)
-  (evaluate (format "(() => { const s = document.getElementById('view-~a').shadowRoot.getElementById('scroller').style; ~a; return true })()" (views:id v)
+  (evaluate (format "(() => { const s = scrollBox(document.getElementById('view-~a')).style; ~a; return true })()" (views:id v)
                     (if value (format "s.setProperty('--views-line-height', '~a')" value) "s.removeProperty('--views-line-height')"))))
 
 (define (line-length)
-  (evaluate (format "getComputedStyle(document.getElementById('view-~a').shadowRoot.getElementById('scroller')).getPropertyValue('--views-line-height')" (views:id v))))
+  (evaluate (format "getComputedStyle(scrollBox(document.getElementById('view-~a'))).getPropertyValue('--views-line-height')" (views:id v))))
 
 (define probed '())
 
@@ -118,5 +120,5 @@
     (if (assoc "at" answer) 'place 'none)))
 
 (test "a probe told a length that is not a number of pixels names no place"
-  (evaluate (format "(() => { document.getElementById('view-~a').shadowRoot.getElementById('scroller').style.setProperty('--recenter-test-line', '1lh'); return true })()" (views:id v)))
+  (evaluate (format "(() => { scrollBox(document.getElementById('view-~a')).style.setProperty('--recenter-test-line', '1lh'); return true })()" (views:id v)))
   (check-equal? '(place none) (map probe-answer '("--views-line-height" "--recenter-test-line"))))

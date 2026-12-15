@@ -1,7 +1,9 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (document) (options) (ui)
-        (views-test settled))
+        (views-test settled) (views-test box))
 
 (define page (test-browser:open (page-options [width 1000] [height 600] [color-scheme (color-scheme light)])))
+
+(views-test/box:install! page)
 
 (define (evaluate js)
   (let ([answer (test-browser:call
@@ -91,10 +93,10 @@
 (test "a screen that changes only one row's text makes the scroller settle, measuring the row anew"
   (let ([b (buffers:make (buffers:free-name "edited") (lines 3000))])
     (show! b)
-    (let ([height (view-js "view.shadowRoot.getElementById('scroller').scrollHeight")] [before (top-line)])
+    (let ([height (view-js "scrollBox(view).scrollHeight")] [before (top-line)])
       (buffers:insert! b (line-start b 5) (make-string 400 #\y))
       (test-browser:wait-for-applied page)
-      (test-runner:wait-until (lambda () (> (view-js "view.shadowRoot.getElementById('scroller').scrollHeight") height)))
+      (test-runner:wait-until (lambda () (> (view-js "scrollBox(view).scrollHeight") height)))
       (check-equal? before (top-line)))))
 
 (test "switching wrapping on in a view scrolled sideways shows text at once, as wide as the view, and hides the view in no frame"
@@ -106,7 +108,7 @@
       (test-browser:call
         (lambda () (page-wheel! page (make-point (+ (rectangle-x box) 200) (+ (rectangle-y box) 100)) 1500 0)))
       (settled!))
-    (check (> (view-js "view.shadowRoot.getElementById('scroller').scrollLeft") 1000))
+    (check (> (view-js "scrollBox(view).scrollLeft") 1000))
     (view-js (string-append
                "(() => { window.__hidden = 0; const c = () => view.shadowRoot.getElementById('content');"
                " const look = () => { if (c().style.opacity === '0') window.__hidden += 1; if (window.__looking) requestAnimationFrame(look); };"
@@ -114,8 +116,8 @@
     (buffers:with-buffer b (options:set-local! views:wrap-lines #t))
     (test-browser:wait-for-applied page)
     (settled!)
-    (check-equal? (view-js "view.shadowRoot.getElementById('scroller').clientWidth") (view-js "view.shadowRoot.getElementById('scroller').scrollWidth"))
-    (check-equal? 0 (view-js "view.shadowRoot.getElementById('scroller').scrollLeft"))
+    (check-equal? (view-js "scrollBox(view).clientWidth") (view-js "scrollBox(view).scrollWidth"))
+    (check-equal? 0 (view-js "scrollBox(view).scrollLeft"))
     (check (view-js "[...view.querySelectorAll('.line')].some((l) => { const r = l.getBoundingClientRect(), v = view.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom && l.textContent.includes('www'); })"))
     (check-equal? 0 (view-js "(window.__looking = false, window.__hidden)"))))
 
@@ -128,11 +130,11 @@
       (view-js
         (string-append
           "(async () => { const r = view.getBoundingClientRect(); const id = Number(view.dataset.view);"
-          " const read = () => [view.shadowRoot.getElementById('scroller').scrollHeight, view.shadowRoot.getElementById('scroller').scrollWidth].join(' '); const first = read(); const changed = [];"
+          " const read = () => [scrollBox(view).scrollHeight, scrollBox(view).scrollWidth].join(' '); const first = read(); const changed = [];"
           " let on = true; const frame = () => { if (!on) return; const now = read(); if (now !== first) changed.push(now); requestAnimationFrame(frame); };"
-          " view.shadowRoot.getElementById('scroller').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
+          " scrollBox(view).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
           " requestAnimationFrame(frame);"
-          " const range = view.shadowRoot.getElementById('scroller').scrollHeight - view.shadowRoot.getElementById('scroller').clientHeight;"
-          " for (const share of [0.1, 0.35, 0.6, 0.85, 0.5]) { view.shadowRoot.getElementById('scroller').scrollTop = Math.round(range * share); await window.__settled(id); }"
+          " const range = scrollBox(view).scrollHeight - scrollBox(view).clientHeight;"
+          " for (const share of [0.1, 0.35, 0.6, 0.85, 0.5]) { scrollBox(view).scrollTop = Math.round(range * share); await window.__settled(id); }"
           " on = false; window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));"
           " await window.__settled(id); return changed; })()")))))

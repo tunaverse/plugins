@@ -1,6 +1,8 @@
-(import (tuna) (test) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (document) (options) (views-test settled))
+(import (tuna) (test) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (document) (options) (views-test settled) (views-test box))
 
 (define page (test-browser:open (page-options [width 1000] [height 700])))
+
+(views-test/box:install! page)
 
 (define (evaluate js)
   (let ([answer (test-browser:call
@@ -36,8 +38,8 @@
     (string-append
       "(async () => { const v = document.querySelector('" (selector) "');"
       " const r = v.getBoundingClientRect();"
-      " v.shadowRoot.getElementById('scroller').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
-      " v.shadowRoot.getElementById('scroller').scrollTop = Math.round((v.shadowRoot.getElementById('scroller').scrollHeight - v.shadowRoot.getElementById('scroller').clientHeight) / 2);"
+      " scrollBox(v).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
+      " scrollBox(v).scrollTop = Math.round((scrollBox(v).scrollHeight - scrollBox(v).clientHeight) / 2);"
       " await window.__settled(" (id) ");"
       " window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));"
       " await window.__settled(" (id) "); return true; })()")))
@@ -46,7 +48,7 @@
   (evaluate
     (string-append
       "(() => { const v = document.querySelector('" (selector) "'); const top = v.getBoundingClientRect().top;"
-      " const p = Array.from(v.querySelectorAll('[data-tuna-piece]')).find((e) => e.getClientRects()[0].top - top > v.shadowRoot.getElementById('scroller').clientHeight / 3);"
+      " const p = Array.from(v.querySelectorAll('[data-tuna-piece]')).find((e) => e.getClientRects()[0].top - top > scrollBox(v).clientHeight / 3);"
       " return [Number(p.dataset.tunaPiece), Number(p.dataset.tunaPiece) * 512 + 5]; })()")))
 
 (define (piece-top piece)

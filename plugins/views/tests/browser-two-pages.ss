@@ -1,9 +1,13 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (views-test settled)
-       )
+        (views-test box))
 
 (define wide (test-browser:open (page-options [width 1200] [height 800])))
 
+(views-test/box:install! wide)
+
 (define narrow (test-browser:open (page-options [width 700] [height 500])))
+
+(views-test/box:install! narrow)
 
 (define b (buffers:make (buffers:free-name "shared") (apply string-append (map (lambda (i) (format "row ~a\n" (+ i 1))) (iota 2000)))))
 
@@ -20,7 +24,7 @@
   (views-test/settled:settle! narrow (views:id v))
   (views-test/settled:settle! wide (views:id v)))
 
-(define (scroller) (format "document.getElementById('view-~a').shadowRoot.getElementById('scroller')" (views:id v)))
+(define (scroller) (format "scrollBox(document.getElementById('view-~a'))" (views:id v)))
 
 (define (scroll-top page) (evaluate page (format "~a.scrollTop" (scroller))))
 

@@ -1,7 +1,9 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (web) (views) (layout) (buffers) (document) (editing)
-        (echo-area) (options) (timers) (web-test relay) (views-test settled))
+        (echo-area) (options) (timers) (web-test relay) (views-test settled) (views-test box))
 
 (define page (test-browser:open (page-options [width 1000] [height 700]) web-test/relay:script))
+
+(views-test/box:install! page)
 
 (define (evaluate js)
   (let ([answer (test-browser:call
@@ -58,7 +60,7 @@
 
 (define (line-of position) (document:line (buffers:document b) position))
 
-(define (scroll-top) (evaluate (format "document.getElementById('view-~a').shadowRoot.getElementById('scroller').scrollTop" id)))
+(define (scroll-top) (evaluate (format "scrollBox(document.getElementById('view-~a')).scrollTop" id)))
 
 (define (held-shown?) (evaluate "document.querySelector('main#screen').hasAttribute('data-tuna-held')"))
 
@@ -177,11 +179,11 @@
         (check-equal? (list sent screen) (list (posts) (screen-number)))))))
 
 (define (touch-and-scroll! to)
-  (evaluate (format "(() => { const v = document.getElementById('view-~a'); v.shadowRoot.getElementById('scroller').dispatchEvent(new Event('touchstart')); v.shadowRoot.getElementById('scroller').scrollTop = ~a; return true; })()" id to)))
+  (evaluate (format "(() => { const v = document.getElementById('view-~a'); scrollBox(v).dispatchEvent(new Event('touchstart')); scrollBox(v).scrollTop = ~a; return true; })()" id to)))
 
 (define (lift-touch!)
   (evaluate
-    (format "(() => { const lifted = new Event('touchend'); Object.defineProperty(lifted, 'touches', { value: [] }); document.getElementById('view-~a').shadowRoot.getElementById('scroller').dispatchEvent(lifted); return true; })()"
+    (format "(() => { const lifted = new Event('touchend'); Object.defineProperty(lifted, 'touches', { value: [] }); scrollBox(document.getElementById('view-~a')).dispatchEvent(lifted); return true; })()"
       id)))
 
 (test "a step that reaches the page while a hand holds the view is not carried out and is answered all the same: the command ends, the view stays where the hand has it, and point comes into it"
