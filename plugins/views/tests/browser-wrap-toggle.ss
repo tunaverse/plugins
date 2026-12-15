@@ -159,6 +159,21 @@
   (check-equal? '(shown #f () #t) (kept-corner))
   (check-equal? '(shown #f () #t) (kept-corner)))
 
+(test "six switches of wrapping, with the cursor out of view in a line of 750,000 characters, do not let the place creep: the view's corner shows the same text each time wrapping is off and the same each time it is on, each within two rows of what stood there before the first"
+  (show! long #t)
+  (go! 300)
+  (wheel! 0 9000)
+  (let ([origin (corner)])
+    (let loop ([k 0] [corners '()] [columns #f])
+      (if (< k 6)
+          (begin
+            (check-equal? '(shown #f) (list (switch!) (cursor-in-view?)))
+            (let ([s (shown)])
+              (loop (+ k 1) (cons (car s) corners) (if (wrapping?) columns (+ 1 (cdr s))))))
+          (let ([corners (reverse corners)])
+            (check-equal? (list (car corners) (cadr corners) (car corners) (cadr corners) (car corners) (cadr corners)) corners)
+            (check (for-all (lambda (c) (near? c origin columns)) corners)))))))
+
 (test "with the cursor below what a wrapped line of 750,000 characters shows, turning wrapping off leaves at the view's corner what stood there, and turning it on again does too; the view goes to the cursor neither time"
   (show! long #t)
   (go! 60000)
