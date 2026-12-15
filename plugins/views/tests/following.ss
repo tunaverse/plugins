@@ -183,6 +183,68 @@
   (views:remove-option! v views:wrap-lines)
   (views:set-buffer! v b))
 
+;; The page rests showing the pieces of the wide buffer's long line
+;; from a quarter into its fifth to half of its ninth, as rows where
+;; lines wrap: row 0 is the line before it.
+(define (rest-in-pieces! page)
+  (report! page v 1 0 #t (cons "top" '#(5 0.25)) (cons "bottom" '#(9 0.5))))
+
+(test "switching wrapping off where a piece of a line cut across is the top row lays that piece at the left edge, as far past the edge as it was above the top, on the line's own row"
+  (views:set-buffer! v wide)
+  (views:set-option! v views:wrap-lines #t)
+  (go-to! desktop (line-start v 1))
+  (rest-in-pieces! desktop)
+  (views:set-option! v views:wrap-lines #f)
+  (let ([place (prop desktop "place")])
+    (check-equal? (list '#(1 0.0) (+ (* 4 512) 128.0) '#(#(1 4 0.25)))
+      (list (field place "to") (field place "x") (field place "left"))))
+  (views:remove-option! v views:wrap-lines)
+  (views:set-buffer! v b))
+
+(test "switching wrapping on where a piece of a line cut across stands at the left edge lays that piece at the top, as far above the top as it was past the edge: the top row's own, or the first in view where the view is further across than a line that is not cut is long"
+  (views:set-buffer! v wide)
+  (go-to! desktop (line-start v 1))
+  (let ([switched (lambda (top x)
+                    (report! desktop v top 0 #t (cons "x" x) (cons "left" '#(#(1 6 0.5))))
+                    (views:set-option! v views:wrap-lines #t)
+                    (let ([place (prop desktop "place")])
+                      (views:remove-option! v views:wrap-lines)
+                      (list (field place "to") (field place "x") (field place "left"))))])
+    (check-equal? (list '#(7 0.5) 0.0 '#()) (switched 2 3328))
+    ;; From the line above it, the view shows no other text so far across.
+    (check-equal? (list '#(7 0.5) 0.0 '#()) (switched 1 3328))
+    (check-equal? (list '#(0 0.0) 0.0 '#()) (switched 1 300)))
+  (views:set-buffer! v b))
+
+(test "a wrap switch keeps in view a cursor the page showed, one in the rows the page told as rows were counted then, and draws the piece that holds it; a cursor before those rows, or after them in the same line, brings no view to it, and has a caret only where its piece is among those drawn around the place"
+  (views:set-buffer! v wide)
+  (let* ([start (line-start v 2)]
+         [switched (lambda (position)
+                     (views:set-option! v views:wrap-lines #t)
+                     (go-to! desktop position)
+                     (rest-in-pieces! desktop)
+                     (views:set-option! v views:wrap-lines #f)
+                     (let ([seen (list (kept desktop) (prop desktop "carets"))])
+                       (views:remove-option! v views:wrap-lines)
+                       seen))])
+    (options:set! views:hand-scroll-moves-point #f)
+    (check-equal? (list point-id (vector (vector (+ start 3000) 1 #t))) (switched (+ start 3000)))
+    (check-equal? (list point-id (vector (vector (+ start 4300) 1 #t))) (switched (+ start 4300)))
+    (check-equal? (list #f (vector (vector (+ start 1500) 1 #t))) (switched (+ start 1500)))
+    (check-equal? '(#f #f) (switched (+ start 4700)))
+    (check-equal? '(#f #f) (switched (+ start 5900)))
+    (options:unset! views:hand-scroll-moves-point))
+  (views:set-buffer! v b))
+
+(test "a wrap switch before the page has told where a command's place left it keeps no cursor in view: nothing says the page shows it"
+  (views:set-buffer! v b)
+  (go-to! desktop (line-start v 40))
+  (report! desktop v 38 0 #t)
+  (views:place! v (line-start v 39) (views:edge start))
+  (views:set-option! v views:wrap-lines #t)
+  (check-equal? #f (kept desktop))
+  (views:remove-option! v views:wrap-lines))
+
 (test "the cursor at the very end of a line cut across is drawn, where lines wrap and where they do not"
   (views:set-buffer! v wide)
   (for-each
