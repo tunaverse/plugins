@@ -159,11 +159,11 @@
         (filter (lambda (e) (exists (lambda (a) (exists (lambda (t) (%same-place? (car e) t)) (%area-targets a))) candidates))
                 (%jump-labelled j))))
     (let ([seen (views:watch client (map (lambda (a) (cons (%area-view a) (map %watched (%area-targets a)))) candidates))])
-      (%jump-unread-set! j (length (filter symbol? seen)))
+      (%jump-unread-set! j (length (filter (lambda (shown) (not (eq? (car shown) 'ok))) seen)))
       (%jump-areas-set! j
         (map (lambda (a shown)
                (make-%area (%area-view a) (%area-start a) (%area-end a)
-                           (if (symbol? shown) '() (filter values (map %shown (%area-targets a) shown)))))
+                           (if (eq? (car shown) 'ok) (filter values (map %shown (%area-targets a) (cdr shown))) '())))
              candidates seen)))
     (%label! j)))
 

@@ -24,10 +24,6 @@ export function codePoints(text) {
   return n
 }
 
-// A line of text is found from the boxes of what is laid out and never
-// by asking what is under a point, since something drawn over the text,
-// such as a popup, would answer instead.
-
 // The marks in BOX that hold no other mark: the units a spot is counted in.
 const leavesIn = (box) => [...box.querySelectorAll(MARKS)].filter((el) => el.querySelector(MARKS) === null)
 
@@ -112,7 +108,9 @@ export function countAt(el, x, y) {
 
 // The line of BOX's units nearest the point X, Y. A point as near two
 // lines is on the lower, as a point on the edge between two boxes is in
-// the lower one.
+// the lower one. The line is found from the boxes of what is laid out
+// and never by asking what is under the point, since something drawn
+// over the text, such as a popup, would answer instead.
 export function lineNear(box, x, y) {
   let best = null
   let least = Infinity

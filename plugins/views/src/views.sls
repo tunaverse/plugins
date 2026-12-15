@@ -1953,7 +1953,6 @@
   ;; most, so the page's input is held for at most this many of them.
   (define most-asks 4)
 
-  ;; The questions commands wait on, each with its client.
   (define open-questions '())
 
   (define unfollowed "its buffer changed in a way its page's answer cannot be followed through")
@@ -2009,8 +2008,16 @@
                    (set! open-questions (remp (lambda (e) (memq (cdr e) open)) open-questions)))))])
         ;; Every answer's facts are taken before any answer is checked,
         ;; so refusing one loses nothing the page told with the others.
-        (let ([taken (map (lambda (o item) (take-answer-facts c o item)) open items)])
-          (map (lambda (o item facts) (read-answer who c o item facts)) open items taken)))))
+        (let ([taken (let loop ([os open] [is items])
+                       (if (null? os)
+                           '()
+                           (let ([facts (take-answer-facts c (car os) (car is))])
+                             (cons facts (loop (cdr os) (cdr is))))))])
+          (let loop ([os open] [is items] [fs taken])
+            (if (null? os)
+                '()
+                (let ([answer (read-answer who c (car os) (car is) (car fs))])
+                  (cons answer (loop (cdr os) (cdr is) (cdr fs))))))))))
 
   (define (answer-state item)
     (let ([e (assoc (field-or-false item "state") '(("ok" . ok) ("short" . short) ("end" . end) ("unsupported" . unsupported)))])
@@ -2168,11 +2175,13 @@
 
   ;; The page's later input waits for the step's answer: the facts of the
   ;; view once the page has taken the step and what is drawn covers the
-  ;; view, or #f where the page says the step met the text's end. A step
-  ;; that ends unanswered, by its limit or a quit, leaves the last place
-  ;; the page laid, so the next place drawn for it is the page's own.
+  ;; view, or #f where the page says the step met the text's end. However
+  ;; the wait ends, the view's place is where the page said the step left
+  ;; it, also when the command could not use the answer: the page is
+  ;; there. A step the page told nothing of leaves the last place the
+  ;; page laid, so the next place drawn for it is the page's own.
   (define (await-step who v b c cs step)
-    (let ([t (current-task)] [answered #f])
+    (let ([t (current-task)])
       (dynamic-wind
         void
         (lambda ()
@@ -2182,13 +2191,17 @@
               (view-record-moved?-set! v #f)
               (set! dirty? #t)))
           (let ([a (ask-until-read who c v 'settled (page-step-number step))])
-            (set! answered (cdr a))
             (and (eq? (car a) 'ok) (cdr a))))
         (lambda ()
           (unless (and t (memq (task-state t) '(paused woken)))
             (when (eq? (client-view-step cs) step)
               (client-view-step-set! cs #f)
-              (put-place! v (if answered (facts-place 'position answered) (view-record-place v)) c)))))))
+              (let ([f (client-view-facts cs)])
+                (put-place! v
+                  (if (and f (eqv? (facts-placed f) (page-step-number step)))
+                      (facts-place 'position f)
+                      (view-record-place v))
+                  c))))))))
 
   ;; Point the step left goes into view, or under page-scroll-keeps-row
   ;; as many rows on as the top row went, at its place in its row.
@@ -4049,14 +4062,15 @@
   ;; Only the page knows what of a view shows, every box around it
   ;; counted. ASKS lists a view with its ranges each; the ranges are
   ;; marked for the page, which is asked about every view at once. The
-  ;; value has for each view its ranges in order, each as the edits made
-  ;; while the page answered have left it where it shows, else #f; or
-  ;; short where the page had still not drawn the view's rows after
-  ;; most-asks answers, or unsupported where it cannot tell.
+  ;; value has for each view a pair: ok and its ranges in order, each as
+  ;; the edits made while the page answered have left it where it shows,
+  ;; else #f; short and no ranges where the page had still not drawn the
+  ;; view's rows after most-asks answers; or unsupported and none where
+  ;; it cannot tell.
   ;; A view the page's screen leaves out shows none of its ranges, and a
   ;; view with no ranges needs no question.
   (define (watch-in who c asks)
-    (let* ([results (list->vector (map (lambda (a) (if (null? (cdr a)) '() #f)) asks))]
+    (let* ([results (list->vector (map (lambda (a) (if (null? (cdr a)) '(ok) #f)) asks))]
            [entries (list->vector
                       (map (lambda (a)
                              (cons* (car a) 'shown (list->vector (cdr a)) (buffers:version (bound-buffer (car a)))))
@@ -4067,13 +4081,13 @@
             (loop (fold-right
                     (lambda (i a again)
                       (case (car a)
-                        [(ok) (vector-set! results i (cdr a)) again]
-                        [(absent) (vector-set! results i (map (lambda (r) #f) (cdr (list-ref asks i)))) again]
-                        [(unsupported) (vector-set! results i 'unsupported) again]
+                        [(ok) (vector-set! results i (cons 'ok (cdr a))) again]
+                        [(absent) (vector-set! results i (cons 'ok (map (lambda (r) #f) (cdr (list-ref asks i))))) again]
+                        [(unsupported) (vector-set! results i '(unsupported)) again]
                         [else
                          (if (fx< made most-asks)
                              (cons i again)
-                             (begin (vector-set! results i 'short) again))]))
+                             (begin (vector-set! results i '(short)) again))]))
                     '() pending answers)
                   (fx+ made 1)))))
       (vector->list results)))
@@ -4511,6 +4525,16 @@
   (define (malformed-facts item)
     (assertion-violation 'views "not a view's facts" item))
 
+  (define (facts-item? item)
+    (let ([top (field-or-false item "top")] [bottom (field-or-false item "bottom")]
+          [x (field-or-false item "x")] [left (field-or-false item "left")] [cells (field-or-false item "cells")]
+          [placed (field-or-false item "placed")] [ask (field-or-false item "ask")])
+      (and (count? (field-or-false item "id")) (count? (field-or-false item "version")) (count? (field-or-false item "r"))
+           (row-share? top) (row-share? bottom) (real? x) (finite? x) (>= x 0)
+           (vector? left) (for-all piece-share? (vector->list left))
+           (or (not cells) (counts? cells 2 count?)) (or (not placed) (fixnum? placed))
+           (or (not ask) (asked? ask)) (boolean? (field-or-false item "rest")))))
+
   ;; A page names rows by their numbers at the version it had, so they are
   ;; moved through the steps since, and kept as anchors, which edits move
   ;; from then on. Facts of a version older than the steps kept say
@@ -4523,16 +4547,6 @@
   ;; goes ahead of its turn, so facts older than those already taken are
   ;; left: they would put the view back where it was. The value is the
   ;; facts taken, or #f.
-  (define (facts-item? item)
-    (let ([top (field-or-false item "top")] [bottom (field-or-false item "bottom")]
-          [x (field-or-false item "x")] [left (field-or-false item "left")] [cells (field-or-false item "cells")]
-          [placed (field-or-false item "placed")] [ask (field-or-false item "ask")])
-      (and (count? (field-or-false item "id")) (count? (field-or-false item "version")) (count? (field-or-false item "r"))
-           (row-share? top) (row-share? bottom) (real? x) (finite? x) (>= x 0)
-           (vector? left) (for-all piece-share? (vector->list left))
-           (or (not cells) (counts? cells 2 count?)) (or (not placed) (fixnum? placed))
-           (or (not ask) (asked? ask)) (boolean? (field-or-false item "rest")))))
-
   (define (view-facts c item)
     (let ([id (field-or-false item "id")] [version (field-or-false item "version")] [r (field-or-false item "r")]
           [taken #f]

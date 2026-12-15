@@ -1219,13 +1219,14 @@ function start(host, root) {
   // the content's end, and the row named is then the content's last or
   // first.
   function row(s, question) {
+    const { at, off } = question
+    if (!['start', 'center', 'end'].includes(at) || !Number.isFinite(off)) return { state: 'unsupported' }
     const { lh } = cell()
-    if (!(lh > 0)) return { state: 'unsupported' }
     const o = corner()
     const c = getComputedStyle(scroller)
     const [top, bottom] = [parseFloat(c.scrollPaddingTop) || 0, length() - (parseFloat(c.scrollPaddingBottom) || 0)]
-    const inward = ((question.off ?? 0) + 0.5) * lh
-    const y = question.at === 'end' ? bottom - inward : question.at === 'center' ? (top + bottom) / 2 + (question.off ?? 0) * lh : top + inward
+    const inward = (off + 0.5) * lh
+    const y = at === 'end' ? bottom - inward : at === 'center' ? (top + bottom) / 2 + off * lh : top + inward
     const line = lineNear(host, o.x, o.y + y)
     if (line === null) return { state: 'unsupported' }
     const count = countAt(line.el, o.x, (line.top + line.bottom) / 2)
@@ -1237,8 +1238,6 @@ function start(host, root) {
     }
   }
 
-  // Which of the ranges the server marked show at all, by their numbers
-  // in rising order.
   function shown() {
     const known = new Map()
     const seen = new Set()
@@ -1270,8 +1269,8 @@ function start(host, root) {
 
   // A task that must tell before it ends, NOW, cannot wait a frame for
   // what the second hold laid, so it takes that as found; so does a
-  // frame after too many in which the hold went on moving, as under a
-  // row that never stops changing size, or nothing would be told.
+  // frame after too many in which the hold went on moving, or nothing
+  // would be told.
   function atFrame(now) {
     if (!live()) return
     // What was held goes back before it is found anew: a row may have
