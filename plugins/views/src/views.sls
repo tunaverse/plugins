@@ -1658,19 +1658,19 @@
     (rows-replaced! v)
     (put-place! v (view-record-place v) #f))
 
-  ;; The page that shows where the view is, as what it holds of the
-  ;; view: the page whose rest or step made the place, or else the
-  ;; leading page once it has told after laying the place. What a page
-  ;; told before a place a command made tells where the view was.
+  ;; What is kept of the view for the page that shows where the view
+  ;; is: the page whose rest or step made the place, or else the leading
+  ;; page once it has told after laying the place. What a page told
+  ;; before a place a command made tells where the view was.
   (define (telling-page v)
     (let ([telling (lambda (c newest?)
                      (let ([cs (and c (memq c (web:clients)) (hashtable-ref (view-record-clients v) c #f))])
                        (and cs (client-view-facts cs) (or (not newest?) (placed-now? v cs)) cs)))])
       (or (telling (view-record-place-by v) #f) (telling (leader-of v) #t))))
 
-  ;; Whether the page CS is of showed the primary cursor, as far as
-  ;; whole rows and whole columns say: the page is not asked, since no
-  ;; command waits where an option changes. It names rows by their
+  ;; Whether the page CS is kept for showed the primary cursor, as far
+  ;; as whole rows and whole columns say: the page is not asked, since
+  ;; no command waits where an option changes. It named rows by their
   ;; starts as rows were counted when it told, WRAPPED? or not, and rows
   ;; are counted otherwise now: the bottom row then ended where its
   ;; piece does, which is far short of where its line does.
@@ -1701,9 +1701,9 @@
   ;; row with that share above the edge, so what stood at the view's
   ;; corner stands there. Any other top row is a line and is laid from
   ;; its start: a share of its height under one wrapping is no place in
-  ;; it under the other. But a view scrolled further across than a line
-  ;; that is not cut is long showed text only in its cut lines, so the
-  ;; first of those is what stood at its corner.
+  ;; it under the other. A view scrolled further across than any line
+  ;; that is not cut is long showed text only in its cut lines, so there
+  ;; the first of those in view is what stood at its corner.
   (define (rewrapped-place v doc pl wrap?)
     (let ([spot (place-spot pl)] [rows (place-rows pl)])
       (if (and (eq? (place-kind pl) 'position) spot)
@@ -1744,7 +1744,8 @@
       (when follow?
         (follow! v)
         (for-each-client-view (lambda (c cs) (client-view-cursor-rows?-set! cs #t)) v)
-        ;; The far check reads the facts' rows as they are counted now.
+        ;; The check for a cursor far from what its page shows would
+        ;; read what the page told by the rows as they are counted now.
         (view-record-far-checked?-set! v #t))))
 
   ;; The steps after VERSION, oldest first; #f when they are not all kept
@@ -2250,12 +2251,12 @@
   ;; The landing a page names by X, its position, side and place across
   ;; and perhaps other positions; #f where no cursor can stand there.
   ;; Where one node ends and the next starts, positions with only the
-  ;; nodes' tokens between them are laid at one point, and the page
-  ;; cannot tell which of them is the stop: it names the one its reading
-  ;; came to and the others it found at that point, and the stop of the
-  ;; place it named is taken if it lies among those, where nothing drawn
-  ;; lies between. A stop outside them may be drawn elsewhere, as past
-  ;; the end of a block, so it is not taken.
+  ;; nodes' openings and closings between them are laid at one point,
+  ;; and the page cannot tell which of them is the stop: it names the
+  ;; one its reading came to and the others it found at that point, and
+  ;; the stop of the place it named is taken if it lies among those. A
+  ;; stop outside them may be drawn elsewhere, as past the end of a
+  ;; block, so it is not taken.
   (define (landing-at b x)
     (let* ([p (vector-ref x 0)] [goal (inexact (vector-ref x 2))] [s (buffers:stop b p)])
       (cond

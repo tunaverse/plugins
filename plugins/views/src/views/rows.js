@@ -461,9 +461,9 @@ export function read(roots, left, foreign) {
     let best = null
     for (const o of offers) if (best === null || Math.abs(o.x - x) < Math.abs(best.x - x)) best = o
     if (best === null) return null
-    // Where one thing ends and the next starts at one point with tokens
-    // between that draw nothing, both positions are that point, and only
-    // the server knows which of them a cursor stands at.
+    // Where one thing ends and the next starts at one point, with only
+    // what draws nothing between them, both positions are that point,
+    // and only the server knows which of them a cursor stands at.
     const also = []
     for (const o of offers) {
       if (o.pos !== best.pos && Math.abs(o.x - best.x) <= near && !also.includes(o.pos) && also.length < mostAlso) also.push(o.pos)
