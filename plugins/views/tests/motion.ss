@@ -30,9 +30,12 @@
 
 (define (mark) (views:view-mark v))
 
+;; The line at the page's top edge in the facts an answer carries.
+(define top (make-parameter 10))
+
 (define (with-facts state overrides . fields)
   (let* ([q (field (question) "q")]
-         [facts (apply views-test/page:report-item desktop v 10 0 #f overrides)])
+         [facts (apply views-test/page:report-item desktop v (top) 0 #f overrides)])
     (test-user:settle)
     (append facts `(("q" . ,q) ("state" . ,state)) fields)))
 
@@ -225,6 +228,48 @@
     (check-equal? unread (refused `("result" . (("at" . ,(mark))))))
     (check-equal? (list "its page answered for another view" (list (line-start 12) (line-start 14)) #f)
       (refused `("result" . (("at" . "v99999.0.0") ("to" . ,(vector good good))))))))
+
+(buffers:define-kind motion-page (content nodes))
+(buffers:define-kind motion-block)
+(buffers:define-kind motion-word (inline))
+
+(test "a landing off a stop is taken at the stop of its place where the page names that stop as laid at the same point; one that names no other position, another's, none or more than three is refused, as is the end of a block whose stop is the next block's start"
+  (let ([nodes (buffers:make (buffers:free-name "nodes")
+                 (motion-page '()
+                   (motion-block '() "ab" (motion-word '() "cd") (motion-word '() "ef") " gh\n")
+                   (motion-block '() "ij" (motion-word '() "kl") (motion-word '() "mn") " op\n")
+                   (motion-block '() "abc")
+                   (motion-block '() "def\n")))])
+    (views:set-buffer! v nodes)
+    (test-user:settle)
+    (views-test/page:report! desktop v 1 0 #t)
+    (let* ([from (views-test/text:position-of v "cd")]
+           [met (+ (views-test/text:position-of v "kl") 2)]
+           [stop (buffers:stop nodes met)]
+           [off (find (lambda (p) (not (= p stop))) (list met (+ met 1) (+ met 2)))]
+           [end (+ (views-test/text:position-of v "abc") 3)]
+           [move (lambda (result)
+                   (views:set-point! v from)
+                   (test-user:settle)
+                   (press! "C-n")
+                   (let ([failed (test-runner:reports-during
+                                   (lambda () (parameterize ([top 1]) (answer! (with-facts "ok" '() result)))))])
+                     (list (map condition-message failed) (views:point v) (views:cursor-side (cursor)) (question))))]
+           [unread (list (list "its page's answer is not one its question allows") from 1 #f)])
+      (check (memv stop (list met (+ met 1) (+ met 2))))
+      (check-equal? (list '() stop 1 #f) (move (landed (vector off -1 7 (vector stop)))))
+      (check-equal? (list '() stop -1 #f) (move (landed (vector stop -1 7 (vector off)))))
+      (check-equal? unread (move (landed (vector off 1 7))))
+      (check-equal? unread (move (landed (vector off 1 7 (vector from)))))
+      (check-equal? unread (move (landed (vector off 1 7 (vector)))))
+      (check-equal? unread (move (landed (vector off 1 7 (vector stop stop stop stop)))))
+      (check-equal? unread (move (landed (vector off 1 7 (vector stop "x")))))
+      (check-equal? unread (move (landed (vector off 1 7 stop))))
+      (check-equal? unread (move (landed (vector off 1 7 (vector stop) 0))))
+      (check (not (= end (buffers:stop nodes end))))
+      (check-equal? unread (move (landed (vector end 1 7)))))
+    (views:set-buffer! v b)
+    (buffers:kill! nodes)))
 
 (test "a scroller that says it cannot tell fails the move, though its facts say nothing new; a page with no scroller for the view moves by the buffer's lines"
   (start! 12)
