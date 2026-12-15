@@ -55,11 +55,11 @@
 
 (define (scroll-top) (evaluate (format "scrollBox(document.getElementById('view-~a')).scrollTop" id)))
 
-(test "the page tells its facts in the task that kept the cursor in view, with no frame between"
+(test "the page tells where a move by rows lands, and its facts once it kept the cursor in view, each in the task that brought its screen"
   (test-browser:press! page "M-<")
   (settle!)
   (let loop ([k 0])
     (test-browser:press! page "C-n")
     (settle!)
     (when (and (< k 100) (zero? (scroll-top))) (loop (+ k 1))))
-  (check-equal? '(0) (frames-before-facts "C-n")))
+  (check-equal? '(0 0) (frames-before-facts "C-n")))
