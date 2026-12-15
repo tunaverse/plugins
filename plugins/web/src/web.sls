@@ -445,8 +445,7 @@
            (with-lock (set! queued (fx- queued 1)))
            (handle c #f item restore)))]))
 
-  ;; Caller holds the lock. Each kind has one timer, for the number
-  ;; missing now.
+  ;; Caller holds the lock.
   (define (time-gaps! c)
     (let ([inputs (client-inputs c)] [reports (client-reports c)] [n (client-next-input c)] [r (client-next-report c)])
       (let ([input-missing? (and (not (client-removed? c)) (fx<= n (client-seen-input c)) (not (hashtable-contains? inputs n)))]
@@ -516,8 +515,8 @@
   (define (not-run-text count)
     (format "~a ~a typed after it ~a not run" count (if (fx= count 1) "input" "inputs") (if (fx= count 1) "was" "were")))
 
-  ;; Caller holds the lock. The value is how many were discarded. A code
-  ;; page's inputs come as they are posted, so none of its is on the way.
+  ;; Caller holds the lock. A code page's inputs come as they are posted,
+  ;; so none of its is on the way and it needs no fence.
   (define (discard-parked! c)
     (let ([count (hashtable-size (client-inputs c))])
       (hashtable-clear! (client-inputs c))
@@ -815,7 +814,6 @@
 
   (define (number? v) (and (fixnum? v) (fx> v 0)))
 
-  ;; The post's item under NAME, when the page gave it a number.
   (define (numbered signals name number)
     (let ([item (field signals name)])
       (and (json-object? item) (number? (field item number)) item)))

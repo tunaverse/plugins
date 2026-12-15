@@ -2004,15 +2004,14 @@
   (define (follows-point? v) (view-record-moved? v))
 
 
-  ;; A command that needs what only a page knows of a view draws its
-  ;; question for the page and waits. ASK is given the question's number
-  ;; and makes it part of what is drawn; USE is given the answer and a
-  ;; procedure that refuses it, with the reason. An answer is used only
-  ;; if it still fits the view: one made for another buffer, width or
-  ;; wrapping would be taken for the view as it is now. A width is known
-  ;; in whole columns, so a change of less than one is not seen. The
-  ;; error names the command that waited, which a user knows, rather than
-  ;; the procedure it called.
+  ;; ASK is given the question's number and makes it part of what is
+  ;; drawn; USE is given the answer, the view as it was asked about and a
+  ;; procedure that refuses the answer, with the reason. An answer is
+  ;; used only if it still fits the view: one made for another buffer,
+  ;; width or wrapping would be taken for the view as it is now. A width
+  ;; is known in whole columns, so a change of less than one is not seen.
+  ;; The error names the command that waited, which a user knows, rather
+  ;; than the procedure it called.
   (define (ask-page who v b c cs ask use)
     (let* ([who (let ([command (commands:this-command)]) (if command (commands:command-name command) who))]
            [asked (question-now v b cs)]
