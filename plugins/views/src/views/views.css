@@ -57,10 +57,6 @@
     visibility: hidden;
   }
 
-  tuna-watch {
-    display: none;
-  }
-
   /* A stand-in's margin after it is the page's: it takes the fraction of
      a pixel its size has past its whole pixels. It draws nothing, since
      the rows it stands for may be anything. */

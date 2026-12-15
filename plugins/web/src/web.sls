@@ -85,7 +85,7 @@
   ;; its command was told.
   ;; A wait is for the questions numbered from FIRST, one for each place
   ;; in ANSWERS, which holds for each its answer, #f once its asker ended
-  ;; it, or UNANSWERED; LEFT counts those.
+  ;; it, or UNANSWERED; LEFT counts the unanswered.
   (define-record-type page-wait
     (sealed #t)
     (fields first answers (mutable left) who task resume seconds (mutable drawn?) (mutable timer) (mutable failure)
