@@ -2150,18 +2150,40 @@
            (cons 'short (map (lambda (x) (cons (vector-ref x 0) (vector-ref x 1))) short)))]
         [else
          (let-values ([(lo hi) (bounds-of v)])
-           (let ([to (listed "to" (lambda (x)
-                                    (and (vector? x) (fx= (vector-length x) 3)
-                                         (let ([p (vector-ref x 0)] [x (vector-ref x 2)])
-                                           (and (fixnum? p) (fx<= lo p hi) (eqv? (buffers:stop b p) p)
-                                                (real? x) (finite? x)))
-                                         (memv (vector-ref x 1) '(1 -1)))))]
-                 [ended (if (eq? state 'end) (listed "ended" index?) '())])
-             (unless (and to (fx= (length to) count) ended (eq? (pair? ended) (eq? state 'end)))
+           (let* ([within? (lambda (p) (and (fixnum? p) (fx<= lo p hi)))]
+                  [to (listed "to" (lambda (x)
+                                     (and (vector? x) (fx<= 3 (vector-length x) 4)
+                                          (within? (vector-ref x 0))
+                                          (memv (vector-ref x 1) '(1 -1))
+                                          (let ([x (vector-ref x 2)]) (and (real? x) (finite? x)))
+                                          (or (fx= (vector-length x) 3)
+                                              (let ([also (vector-ref x 3)])
+                                                (and (vector? also) (fx<= 1 (vector-length also) most-also)
+                                                     (for-all within? (vector->list also))))))))]
+                  [landings (and to (map (lambda (x) (landing-at b x)) to))]
+                  [ended (if (eq? state 'end) (listed "ended" index?) '())])
+             (unless (and landings (for-all values landings) (fx= (length landings) count) ended (eq? (pair? ended) (eq? state 'end)))
                (refuse unreadable))
-             (cons state
-                   (cons ended
-                         (map (lambda (x) (make-row-landing (vector-ref x 0) (vector-ref x 1) (inexact (vector-ref x 2)))) to)))))])))
+             (cons state (cons ended landings))))])))
+
+  ;; A page names beside a landing at most this many other positions.
+  (define most-also 3)
+
+  ;; The landing a page names by X, its position, side and place across
+  ;; and perhaps other positions; #f where no cursor can stand there.
+  ;; Where one node ends and the next starts, two positions with only
+  ;; the nodes' tokens between them are laid at one point, and the page
+  ;; cannot tell which of them is the stop: it names the one its reading
+  ;; came to and the others at that point, and the stop of the place it
+  ;; named is taken if it is one of those. A stop the page did not name
+  ;; may be drawn elsewhere, as past the end of a block, so it is not
+  ;; taken.
+  (define (landing-at b x)
+    (let* ([p (vector-ref x 0)] [goal (inexact (vector-ref x 2))] [s (buffers:stop b p)])
+      (cond
+        [(eqv? s p) (make-row-landing p (vector-ref x 1) goal)]
+        [(and s (fx= (vector-length x) 4) (memv s (vector->list (vector-ref x 3)))) (make-row-landing s 1 goal)]
+        [else #f])))
 
   ;; The position a row's answer names, by the marks of the row's text
   ;; and the caret in it, as a pointer's spot does.

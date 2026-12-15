@@ -4,7 +4,8 @@
 // as several characters. An element marked as a token that ends past
 // where it starts, and holds no other mark, stands whole for its
 // positions. A token with no end, or one that ends where it starts, is
-// drawn text that holds no position.
+// drawn text that holds no position. A marked text that draws nothing
+// still holds its position: a cursor stands in an empty field.
 import { codePoints } from 'views-marks'
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
@@ -18,6 +19,9 @@ const inLine = /^(inline|contents|ruby)/
 const mostProbes = 64
 // Boxes are laid in 64ths of a pixel, so edges nearer than this are one.
 const near = 1
+// A landing names no more positions than this beside its own: the
+// server reads no more.
+const mostAlso = 3
 
 export class Unreadable extends Error {}
 
@@ -64,6 +68,10 @@ export function read(roots, left, foreign) {
   const byElement = new Map()
   const blockElements = new Map()
   const range = document.createRange()
+  // How many stand-ins for content the page does not hold the walk has
+  // passed: two things read with the same count have nothing left out
+  // between them.
+  let gaps = 0
 
   function blockElement(el) {
     let found = blockElements.get(el)
@@ -78,28 +86,41 @@ export function read(roots, left, foreign) {
     const at = blockElement(el)
     let b = byElement.get(at)
     if (b === undefined) {
-      b = { el: at, runs: [], units: null, emptyAt: null, index: blocks.length }
+      b = { el: at, runs: [], units: null, emptyAt: null, index: blocks.length, gaps }
       byElement.set(at, b)
       blocks.push(b)
     }
     return b
   }
 
+  // A marked text that draws nothing. One that is a block is a row of
+  // its own; one laid in a line of other things is a place in that
+  // line, as wide as nothing.
+  function empty(el, at) {
+    const b = blockOf(el)
+    if (b.el === el) b.emptyAt ??= at
+    else b.runs.push({ el, start: at, end: at, gaps })
+  }
+
   function walk(node, owner) {
     for (const child of node.childNodes) {
       if (child.nodeType === Node.TEXT_NODE) {
         if (owner === null || child.data.length === 0) continue
-        blockOf(child.parentElement).runs.push({ node: child, at: owner.at, per: owner.per, from: owner.count })
+        blockOf(child.parentElement).runs.push({ node: child, at: owner.at, per: owner.per, from: owner.count, gaps })
         owner.count += codePoints(child.data)
         owner.held = true
       } else if (child.nodeType === Node.ELEMENT_NODE && !foreign(child)) {
+        if (child.hasAttribute('data-tuna-count')) {
+          if (+child.getAttribute('data-tuna-count') > 0) gaps++
+          continue
+        }
         const place = placeOf(child)
         if (place === null) {
           walk(child, owner)
         } else if (!place.token) {
           const own = { at: place.at, per: place.per, count: 0, held: false }
           walk(child, own)
-          if (!own.held) blockOf(child).emptyAt ??= place.at
+          if (!own.held) empty(child, place.at)
           if (owner !== null) owner.held = true
         } else if (child.querySelector('[data-tuna-at]') !== null) {
           walk(child, null)
@@ -107,7 +128,7 @@ export function read(roots, left, foreign) {
         } else {
           const to = child.hasAttribute('data-to') ? +child.getAttribute('data-to') : place.at
           if (to > place.at) {
-            blockOf(child.parentElement ?? child).runs.push({ el: child, start: place.at, end: to })
+            blockOf(child.parentElement ?? child).runs.push({ el: child, start: place.at, end: to, gaps })
             if (owner !== null) owner.held = true
           }
         }
@@ -119,7 +140,7 @@ export function read(roots, left, foreign) {
     if (place !== null && !place.token) {
       const own = { at: place.at, per: place.per, count: 0, held: false }
       walk(root, own)
-      if (!own.held) blockOf(root).emptyAt ??= place.at
+      if (!own.held) empty(root, place.at)
     } else {
       walk(root, null)
     }
@@ -131,7 +152,7 @@ export function read(roots, left, foreign) {
     let mixed = false
     for (const run of b.runs) {
       if (run.el !== undefined) {
-        units.push({ el: run.el, start: run.start, end: run.end, way: 1 })
+        units.push({ el: run.el, start: run.start, end: run.end, way: 1, gaps: run.gaps })
         continue
       }
       const text = run.node.data
@@ -143,7 +164,7 @@ export function read(roots, left, foreign) {
           i += c.length
           n++
           if (n % run.per === 0) {
-            units.push({ node: run.node, a, b: i, start: run.at + n / run.per - 1, end: run.at + n / run.per, way: 1 })
+            units.push({ node: run.node, a, b: i, start: run.at + n / run.per - 1, end: run.at + n / run.per, way: 1, gaps: run.gaps })
             a = i
           }
         }
@@ -154,7 +175,7 @@ export function read(roots, left, foreign) {
         const size = codePoints(segment)
         const way = rightToLeft.test(segment) ? -1 : letter.test(segment) ? 1 : 0
         if (way < 0) mixed = true
-        units.push({ node: run.node, a: index, b: index + segment.length, start: run.at + n, end: run.at + n + size, way })
+        units.push({ node: run.node, a: index, b: index + segment.length, start: run.at + n, end: run.at + n + size, way, gaps: run.gaps })
         n += size
       }
     }
@@ -260,6 +281,34 @@ export function read(roots, left, foreign) {
 
   const firstOf = (b) => (unitsOf(b).length > 0 ? b.units[0].start : b.emptyAt)
 
+  const rowStart = (b) => {
+    const row = emptyRow(b)
+    return row === null ? null : { b, i: -1, lead: true, x: row.x, top: row.top, bottom: row.bottom }
+  }
+
+  // The first thing laid out from unit I of block K on, the WAY given:
+  // how many stand-ins the walk had passed when it read it, and for one
+  // that follows, where it starts. Null where so many units have no box
+  // that the search gives up, or what is read ends first.
+  function laid(k, i, way) {
+    for (let probes = 0; probes < mostProbes && k >= 0 && k < blocks.length; probes++) {
+      const b = blocks[k]
+      const units = unitsOf(b)
+      if (i >= 0 && i < units.length) {
+        if (boxOf(units[i]) !== null) return { gaps: units[i].gaps, edge: way > 0 ? edge(b, i, true) : null }
+        i += way
+        continue
+      }
+      if (units.length === 0 && b.emptyAt !== null) {
+        const start = rowStart(b)
+        if (start !== null) return { gaps: b.gaps, edge: way > 0 ? start : null }
+      }
+      k += way
+      if (k >= 0 && k < blocks.length) i = way > 0 ? 0 : unitsOf(blocks[k]).length - 1
+    }
+    return null
+  }
+
   // Where a cursor at POS on SIDE is drawn. A position is laid twice
   // where what ends at it and what starts at it lie apart; laid once,
   // either side names its one place.
@@ -279,13 +328,24 @@ export function read(roots, left, foreign) {
     if (order.length > 0) return order[0]
     // A position that nothing laid out starts or ends at, as before a
     // node that holds rows and draws no box of its own, is shown where
-    // what follows it starts. Past either end of what is read it is not
-    // laid out here.
-    if (lo < 1 || lo >= blocks.length) return null
-    const next = blocks[lo]
-    if (unitsOf(next).length > 0) return edge(next, 0, true)
-    const row = emptyRow(next)
-    return row === null ? null : { b: next, i: -1, lead: true, x: row.x, top: row.top, bottom: row.bottom }
+    // what follows it starts: but only where everything between what is
+    // laid before it and what is laid after it is in the page. With a
+    // stand-in between them the position may lie anywhere in the text
+    // left out, and it is not laid out here; nor is one past either end
+    // of what is read.
+    if (lo < 1) return null
+    const within = blocks[lo - 1]
+    const units = unitsOf(within)
+    let next = 0
+    let end = units.length
+    while (next < end) {
+      const mid = (next + end) >> 1
+      if (units[mid].end <= pos) next = mid + 1
+      else end = mid
+    }
+    const before = laid(lo - 1, next - 1, -1)
+    const after = next < units.length ? laid(lo - 1, next, 1) : lo < blocks.length ? laid(lo, 0, 1) : null
+    return before === null || after === null || before.gaps !== after.gaps ? null : after.edge
   }
 
   function rowOf(b, i) {
@@ -361,7 +421,7 @@ export function read(roots, left, foreign) {
   // at and the one it ends at.
   function nearest(row, x) {
     const b = row.b
-    if (row.hi <= row.lo) return { pos: b.emptyAt, lead: true, x: row.x, top: row.top }
+    if (row.hi <= row.lo) return { pos: b.emptyAt, lead: true, x: row.x, top: row.top, also: [] }
     const units = unitsOf(b)
     const offers = []
     const offer = (j, lead) => {
@@ -389,7 +449,15 @@ export function read(roots, left, foreign) {
     }
     let best = null
     for (const o of offers) if (best === null || Math.abs(o.x - x) < Math.abs(best.x - x)) best = o
-    return best
+    if (best === null) return null
+    // Where one thing ends and the next starts at one point with tokens
+    // between that draw nothing, both positions are that point, and only
+    // the server knows which of them a cursor stands at.
+    const also = []
+    for (const o of offers) {
+      if (o.pos !== best.pos && Math.abs(o.x - best.x) <= near && !also.includes(o.pos) && also.length < mostAlso) also.push(o.pos)
+    }
+    return { ...best, also }
   }
 
   // A place that ends a unit is on the upstream side only where the
@@ -407,8 +475,9 @@ export function read(roots, left, foreign) {
       return c === null ? null : { x: c.x - left, top: c.top, bottom: c.bottom, el: c.i < 0 ? c.b.el : unitsOf(c.b)[c.i].el ?? unitsOf(c.b)[c.i].node.parentElement }
     },
     // ROWS rows from the cursor, toward GOAL where one is kept: where
-    // the walk ends and how many rows it went, fewer where what is
-    // read ends first. Null where the cursor is not laid out.
+    // the walk ends, the other positions laid at that point, and how
+    // many rows it went, fewer where what is read ends first. Null
+    // where the cursor is not laid out.
     move(pos, side, goal, rows) {
       const c = caret(pos, side)
       if (c === null) return null
@@ -425,7 +494,7 @@ export function read(roots, left, foreign) {
       }
       const place = nearest(row, x)
       if (place === null) return null
-      return { pos: place.pos, side: sideOf(place), x: x - left, found }
+      return { pos: place.pos, side: sideOf(place), x: x - left, found, also: place.also }
     },
   }
 }
