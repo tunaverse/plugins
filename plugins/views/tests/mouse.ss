@@ -287,6 +287,21 @@
     (check-equal? (format "k~a clickable" close-mark) (views:keymap-mark close-keys))
     (check-raises (lambda (e) (equal? "not a keymap" (condition-message e))) (views:keymap-mark 'close-keys))))
 
+(test "a position's mark with a keymap and a part reads back as that position, keymap and part, and is the keymap's mark, a space and the position's"
+  (mouse! w (list (views:position-mark 6 tab-keys)) '("action" . "up"))
+  (check-equal? '((tab 7)) (take!))
+  (let ([posn (posn-of-click (list (views:position-mark 6 part-keys "pcpu")) '("action" . "up"))])
+    (check-equal? '(7 "pcpu") (list (views:posn-point posn) (views:posn-part posn))))
+  (check-equal? (list (token 6)
+                      (string-append (views:keymap-mark tab-keys) " " (token 6))
+                      (string-append (views:keymap-mark part-keys "pcpu") " " (token 6)))
+    (list (views:position-mark 6) (views:position-mark 6 tab-keys) (views:position-mark 6 part-keys "pcpu")))
+  (check-raises (lambda (e) (equal? '(views:position-mark "not a position") (list (condition-who e) (condition-message e))))
+    (views:position-mark -1 tab-keys))
+  (check-raises (lambda (e) (equal? '(views:position-mark "not a keymap") (list (condition-who e) (condition-message e))))
+    (views:position-mark 6 'tab-keys))
+  (check-raises (lambda (e) (eq? 'views:position-mark (condition-who e))) (views:position-mark 6 tab-keys "two words")))
+
 (test "a click in a marked element looks the key up there first, then in the marked keymaps around it, innermost first, then at the position"
   (let ([close (format "k~a" (mark-number close-keys))] [tab (format "k~a" (mark-number tab-keys))])
     (mouse! w (list (token 6) close) '("action" . "down"))
