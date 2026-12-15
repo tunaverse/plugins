@@ -1658,26 +1658,26 @@
     (rows-replaced! v)
     (put-place! v (view-record-place v) #f))
 
-  ;; What the page that shows where the view is last told: the page
-  ;; whose rest or step made the place, or else the leading page once it
-  ;; has told after laying the place. Facts older than a place a command
-  ;; made tell where the view was.
-  (define (told-place v)
-    (let ([told (lambda (c newest?)
-                  (let* ([cs (and c (memq c (web:clients)) (hashtable-ref (view-record-clients v) c #f))]
-                         [f (and cs (client-view-facts cs))])
-                    (and f (or (not newest?) (placed-now? v cs)) f)))])
-      (or (told (view-record-place-by v) #f) (told (leader-of v) #t))))
+  ;; The page that shows where the view is, as what it holds of the
+  ;; view: the page whose rest or step made the place, or else the
+  ;; leading page once it has told after laying the place. What a page
+  ;; told before a place a command made tells where the view was.
+  (define (telling-page v)
+    (let ([telling (lambda (c newest?)
+                     (let ([cs (and c (memq c (web:clients)) (hashtable-ref (view-record-clients v) c #f))])
+                       (and cs (client-view-facts cs) (or (not newest?) (placed-now? v cs)) cs)))])
+      (or (telling (view-record-place-by v) #f) (telling (leader-of v) #t))))
 
-  ;; Whether the page that told F showed the primary cursor, as far as
+  ;; Whether the page CS is of showed the primary cursor, as far as
   ;; whole rows and whole columns say: the page is not asked, since no
-  ;; command waits where an option changes. F names rows by their starts
-  ;; as rows were counted when it was told, WRAPPED? or not, and rows are
-  ;; counted otherwise now: the bottom row then ended where its piece
-  ;; does, which is far short of where its line does.
-  (define (told-cursor? v doc f wrapped?)
-    (let ([p (point-of (car (view-record-cursors v)))]
-          [top (spot-position (facts-top f))] [bottom (spot-position (facts-bottom f))])
+  ;; command waits where an option changes. It names rows by their
+  ;; starts as rows were counted when it told, WRAPPED? or not, and rows
+  ;; are counted otherwise now: the bottom row then ended where its
+  ;; piece does, which is far short of where its line does.
+  (define (told-cursor? v doc cs wrapped?)
+    (let* ([f (client-view-facts cs)]
+           [p (point-of (car (view-record-cursors v)))]
+           [top (spot-position (facts-top f))] [bottom (spot-position (facts-bottom f))])
       (and (fx>= p top)
            (let-values ([(n s e) (row-at v doc bottom)] [(lo hi) (item-bounds v doc)])
              (let* ([cut (and wrapped? (row-cut-line v doc s e))]
@@ -1688,7 +1688,7 @@
                (or (fx< p end) (fx>= end hi))))
            (or wrapped?
                (let-values ([(n s e) (row-at v doc p)])
-                 (let* ([columns (facts-columns f)]
+                 (let* ([columns (or (facts-columns f) (let ([sized (client-view-sized cs)]) (and sized (car sized))))]
                         [piece (find-first (lambda (l) (fx<= s (spot-position (car l)) (fx- e 1))) (facts-left f))]
                         [left (if piece
                                   (+ (fx- (spot-position (car piece)) s) (* (cdr piece) segment-length))
@@ -1729,8 +1729,8 @@
   ;; a page drawn the cursor's rows holds no row of the place. A cursor
   ;; that was out of view brings no view to it.
   (define (rewrapped! v doc wrap?)
-    (let* ([f (told-place v)]
-           [follow? (or (view-record-moved? v) (and f (told-cursor? v doc f (not wrap?))))]
+    (let* ([cs (telling-page v)]
+           [follow? (or (view-record-moved? v) (and cs (told-cursor? v doc cs (not wrap?))))]
            [pl (rewrapped-place v doc (current-place v) wrap?)]
            [guess (first-guess v doc (place-row v doc pl) (place-kind pl))])
       (rows-replaced! v)
