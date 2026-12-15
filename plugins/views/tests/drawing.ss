@@ -10,6 +10,10 @@
 
 (define (attribute e name) (test-user:element-attribute e name))
 
+;; The carets a view's element tells its page to paint: each cursor's
+;; position, its side and whether it is the primary.
+(define (carets e) (map vector->list (vector->list (or (views-test/page:prop e "carets") '#()))))
+
 (define (number e name) (string->number (attribute e name)))
 
 (define (lines-of e)
@@ -47,18 +51,16 @@
     (check-equal? '("one" "two") (texts (test-user:elements e "list-item")))
     (check-equal? '("a.png") (map (lambda (i) (attribute i "src")) (test-user:elements (list-ref lines 4) "md-image")))
     (check-equal? '((1 9) (9 31) (16 22) (31 45) (32 38) (38 44) (45 60) (51 52)) (ranges (test-user:elements e "node")))
-    (check-equal? '("T") (texts (test-user:elements e "cursor-on")))))
+    (check-equal? '((2 1 #t)) (carets e))))
 
 (test "a link not sticky at its edges keeps the cursor before it or inside it, where its own draw shows it"
   (let ([v (views:make (kinds-buffer))])
     (views:set-point! v 17)
     (check-equal? 16 (views:point v))
     (let ([e (drawn v)])
-      (check-equal? '("cursor primary") (classes (test-user:elements e "cursor")))
-      (check-equal? '() (test-user:elements (car (test-user:elements e "md-link")) "cursor")))
+      (check-equal? '((16 1 #t)) (carets e)))
     (views:set-point! v 20)
-    (let ([e (drawn v)])
-      (check-equal? '("a") (texts (test-user:elements (car (test-user:elements e "md-link")) "cursor-on"))))))
+    (check-equal? '((20 1 #t)) (carets (drawn v)))))
 
 (test "every cursor shows, the primary marked, and a region covers the text between a cursor's point and mark"
   (let ([v (views:make (kinds-buffer))])
@@ -67,8 +69,7 @@
     (views:set-mark! v 13)
     (let ([e (drawn v)])
       (check-equal? '("ha " "bet") (texts (test-user:elements e "region")))
-      (check-equal? '("cursor-on primary" "cursor-on") (classes (test-user:elements e "cursor-on")))
-      (check-equal? '("a" " ") (texts (test-user:elements e "cursor-on"))))))
+      (check-equal? '((20 1 #t) (22 1 #f)) (carets e)))))
 
 
 (test "a draw procedure that raises is reported, and the node draws as its content"
@@ -87,10 +88,11 @@
     (check-equal? '("1" "1") (map (lambda (l) (number->string (document:line (buffers:document (views:buffer v)) (views-test/page:mark-position l)))) lines))
     (check (not (equal? (attribute (car lines) "id") (attribute (cadr lines) "id"))))))
 
-(test "an empty buffer draws one empty line holding the cursor"
-  (let ([lines (lines-of (drawn (views:make (make-buffer "empty" ""))))])
+(test "an empty buffer draws one empty line, which the cursor's caret is painted in"
+  (let* ([v (views:make (make-buffer "empty" ""))] [e (drawn v)] [lines (lines-of e)])
     (check-equal? '("") (texts lines))
-    (check-equal? '("cursor primary") (classes (test-user:elements (car lines) "cursor")))))
+    (check-equal? (list (views:point v)) (map views-test/page:mark-position lines))
+    (check-equal? (list (list (views:point v) 1 #t)) (carets e))))
 
 (define (spans-buffer)
   (make-buffer "notes" "Buy milk today.\nAnd bread.\n"))
@@ -118,20 +120,20 @@
       (check-equal? '("b.png") (map (lambda (i) (attribute i "src")) (test-user:elements e "md-image"))))
     (check-equal? #f (assoc "mine" (faces (drawn (views:make notes)))))))
 
-(test "a cursor in text a span's replace value hides is a bar at the replacement's end, and at its start where the hidden text starts"
+(test "a cursor in text a span's replace value hides is no element of the line: its caret is named by its position, which the replacement's element holds"
   (let* ([notes (spans-buffer)] [n (views:make notes)])
     (add-spans! notes n)
     (for-each
-      (lambda (p shown)
+      (lambda (p)
         (views:set-point! n p)
-        (check-equal? shown
-          (map (lambda (e) (list (attribute e "class") (test-user:element-text e)))
-               (filter (lambda (e) (member (attribute e "class") '("datum" "cursor primary" "cursor-on primary")))
-                       (test-user:elements-with (car (lines-of (drawn n))) "class")))))
-      '(10 12 14)
-      '((("datum" "") ("datum" "[x] ") ("cursor primary" "") ("datum" "now"))
-        (("datum" "") ("datum" "[x] ") ("datum" "now") ("cursor primary" ""))
-        (("datum" "") ("datum" "[x] ") ("datum" "now") ("cursor primary" ""))))))
+        (let ([e (drawn n)])
+          (check-equal? '(("datum" "") ("datum" "[x] ") ("datum" "now"))
+            (map (lambda (e) (list (attribute e "class") (test-user:element-text e)))
+                 (filter (lambda (e) (equal? (attribute e "class") "datum"))
+                         (test-user:elements-with (car (lines-of e)) "class"))))
+          (check-equal? (list (list p 1 #t)) (carets e))))
+      '(10 12 14))
+    (check-equal? '(10 15) (car (ranges (list (caddr (test-user:elements (car (lines-of (drawn n))) "datum"))))))))
 
 (test "a span-properties entry that raises goes to report, and its span draws without it"
   (let* ([notes (spans-buffer)] [n (views:make notes)])
@@ -215,8 +217,8 @@
     (views:set-point! rv 6)
     (let ([e (drawn rv)])
       (check-equal? '(("escape-glyph" "\\351") ("escape-glyph" "\\007")) (faces e))
-      (check-equal? '((4 5) (6 7)) (ranges (test-user:elements e "node")))
-      (check-equal? '("cursor primary") (classes (test-user:elements e "cursor"))))))
+      (check-equal? '((4 5) (6 7)) (ranges (test-user:elements-with e "data-face")))
+      (check-equal? '((6 1 #t)) (carets e)))))
 
 (test "a control character other than a tab or a line break draws as ^ and a character in the face escape-glyph, one position"
   (let* ([ctl (make-buffer "ctl" "a\rb\x0;\x7f;\x1b;\tc\nx\x7;y\nz\x1f;w\n")]
@@ -239,18 +241,19 @@
   (let ([x (views:make (pictures-buffer))])
     (views:set-point! x 4)
     (check-equal? '("node whole at-cursor primary" "node whole") (classes (test-user:elements (drawn x) "whole")))
+    (check-equal? '() (carets (drawn x)))
     (views:add-cursor! x 6)
     (check-equal? '("node whole at-cursor primary" "node whole at-cursor") (classes (test-user:elements (drawn x) "whole")))
     (views:add-cursor! x 4)
     (check-equal? 3 (length (views:cursors x)))
     (check-equal? '("node whole at-cursor primary" "node whole at-cursor") (classes (test-user:elements (drawn x) "whole")))))
 
-(test "a cursor before an atom that draws no element stays a bar"
+(test "a cursor before an atom that draws no element is drawn on no item, and its caret is named"
   (let ([y (views:make (make-buffer "blanks" (views-test/md:doc '() (views-test/md:heading '() "a\n") (views-test/md:blank '())
                                                                     (views-test/md:heading '() "b\n"))))])
     (views:set-point! y 4)
     (let ([e (drawn y)])
-      (check-equal? '("cursor primary") (classes (test-user:elements e "cursor")))
+      (check-equal? (list (list (views:point y) 1 #t)) (carets e))
       (check-equal? '("node whole") (classes (test-user:elements e "whole"))))))
 
 (test "with cursor-visible #f a view draws no cursor, bar or outline, and still draws the region"
@@ -260,8 +263,7 @@
     (views:set-option! x views:cursor-visible #f)
     (let ([e (drawn x)])
       (check-equal? '() (test-user:elements e "at-cursor"))
-      (check-equal? '() (test-user:elements e "cursor-on"))
-      (check-equal? '() (test-user:elements e "cursor")))
+      (check-equal? '() (carets e)))
     (views:remove-cursor! x (cadr (views:cursors x)))
     (views:set-point! x 2)
     (views:set-mark! x 3)

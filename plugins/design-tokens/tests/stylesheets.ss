@@ -45,11 +45,10 @@
                      (apply append (map (lambda (d) (design-tokens-test/css:references (cdr d)))
                                         (filter (lambda (d) (not (design-tokens-test/css:prefix? "--" (car d)))) (design-tokens-test/css:rule-declarations r))))))))
 
-(test "without the token file the cursor, the region and the selected view's edge still show; only other cursors need the tokens"
-  (check-equal? '(("--tuna-text-muted") () () () () () ())
+(test "without the token file the region and the selected view's edge still show"
+  (check-equal? '(() () () () ())
     (map (lambda (r) (apply bare-tokens r))
-         '(("views/views.css" ".cursor") ("views/views.css" ".cursor.primary")
-           ("views/views.css" ".region :not(.cursor, .view-anchor, .above-region, .above-region *, .view-gutter, .view-gutter *)")
+         '(("views/views.css" ".region :not(.view-anchor, .above-region, .above-region *, .view-gutter, .view-gutter *)")
            ("views/views.css" ".view .line.region-line") ("views/views.css" ".view.nowrap .line.region-line")
            ("layout/layout.css" ".layout-view:not(.locked)") ("layout/layout.css" ".layout-view.selected:not(.locked)")))))
 

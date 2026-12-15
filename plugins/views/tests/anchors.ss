@@ -20,14 +20,15 @@
   (check-equal? 12 (views:anchor-position a))
   (views:move-anchor! a 9))
 
-(test "an anchor is drawn as an empty element named by its number, before a cursor at the same position"
+(test "an anchor is drawn as an empty element named by its number, and a cursor at the same position is no element beside it"
   (views:set-point! v 9)
   (let* ([e (views-test/page:view-element desktop v)]
          [classed (map (lambda (x) (test-user:element-attribute x "class")) (test-user:elements-with e "class"))]
          [anchor (car (test-user:elements e "view-anchor"))])
     (check-equal? (format "--views-anchor-name:--view-anchor-~a" (views:anchor-id a)) (test-user:element-attribute anchor "style"))
     (check-equal? "" (test-user:element-text anchor))
-    (check (member "cursor primary" (member "view-anchor" classed)))))
+    (check-equal? '("view-anchor") (filter (lambda (class) (member class '("view-anchor" "cursor primary" "cursor-on primary"))) classed))
+    (check-equal? '#(#(9 1 #t)) (views-test/page:prop e "carets"))))
 
 (test "an anchor is drawn for a client when its view was drawn for it in this batch and the lines drawn hold the anchor"
   (test-user:settle)

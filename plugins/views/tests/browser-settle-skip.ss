@@ -91,7 +91,7 @@
 (define (cursor-room)
   (let ([room (evaluate
                 (format (string-append
-                          "(() => { const v = ~a; const c = document.getElementById(v.id + '-point');"
+                          "(() => { const v = ~a; const c = caretOf(v);"
                           " const s = getComputedStyle(v.shadowRoot.getElementById('cell')); const a = v.getBoundingClientRect(); const r = c.getBoundingClientRect();"
                           " return [Math.round((a.top + scrollBox(v).clientTop + scrollBox(v).clientHeight - r.bottom) / parseFloat(s.blockSize)),"
                           "         Math.round((a.left + scrollBox(v).clientLeft + scrollBox(v).clientWidth - r.right) / parseFloat(s.inlineSize))]; })()")

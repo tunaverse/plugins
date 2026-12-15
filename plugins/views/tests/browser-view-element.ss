@@ -61,7 +61,7 @@
 (define (cursor-in-view? v)
   (evaluate
     (format (string-append
-              "(() => { const v = document.getElementById('view-~a'); const c = document.getElementById('view-~a-point');"
+              "(() => { const v = document.getElementById('view-~a'); const c = caretOf(document.getElementById('view-~a'));"
               " if (c === null) return false; const a = v.getBoundingClientRect(); const r = c.getBoundingClientRect();"
               " return r.top >= a.top && r.bottom <= a.bottom; })()")
             (views:id v) (views:id v))))

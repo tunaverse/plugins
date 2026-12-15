@@ -64,10 +64,26 @@
 (define (holds? element id)
   (exists (lambda (x) (equal? id (attribute x "id"))) (test-user:elements-with element "id")))
 
-;; The innermost row holding the element whose id is ID.
-(define (box-holding boxes id)
-  (let ([found (filter (lambda (b) (holds? (item-box-element b) id)) boxes)])
+;; The innermost row holding what a placement or a keep names: the
+;; element whose id it gives, or the primary cursor's caret, which lies
+;; in the line whose text holds the cursor's position. The items here
+;; draw nothing, so a cursor before one has no caret a page could paint.
+(define (box-holding boxes to)
+  (let ([found (if (eq? to #t)
+                   (let ([p (caret-position)])
+                     (filter (lambda (b)
+                               (let* ([e (item-box-element b)] [at (views-test/page:mark-position e)])
+                                 (and p at (not (whole-item? e)) (<= at p (+ at (string-length (test-user:element-text e)))))))
+                             boxes))
+                   (filter (lambda (b) (holds? (item-box-element b) to)) boxes))])
     (and (pair? found) (car (last-pair found)))))
+
+(define (caret-position)
+  (let ([primary (find (lambda (c) (vector-ref c 2))
+                       (vector->list (or (views-test/page:prop (views-test/page:view-element desktop v) "carets") '#())))])
+    (and primary (vector-ref primary 0))))
+
+(define (names? to) (or (string? to) (eq? to #t)))
 
 ;; The row at Y, and the share of it above Y, read in a stand-in by its
 ;; count.
@@ -95,7 +111,7 @@
   (let* ([p (views-test/page:prop e "place")] [to (views-test/page:field p "to")]
          [at (or (views-test/page:field p "at") "start")] [off (* 20 (or (views-test/page:field p "off") 0))])
     (cond
-      [(string? to)
+      [(names? to)
        (let ([b (box-holding boxes to)] [margin (margin-of h)])
          (when b
            (set! scroll-top
@@ -111,7 +127,7 @@
 
 (define (follow! e boxes h)
   (let* ([keep (views-test/page:prop e "keep")] [to (and keep (views-test/page:field keep "to"))]
-         [b (and (string? to) (box-holding boxes to))] [margin (margin-of h)])
+         [b (and (names? to) (box-holding boxes to))] [margin (margin-of h)])
     (when b
       (set! scroll-top (+ scroll-top (least (item-box-top b) (item-box-bottom b) (+ scroll-top margin) (- (+ scroll-top h) margin)))))))
 
@@ -177,16 +193,17 @@
       [(char=? (car cs) #\space) (loop (cdr cs) '() (if (null? word) acc (cons (list->string (reverse word)) acc)))]
       [else (loop (cdr cs) (cons (car cs) word) acc)])))
 
-;; A cursor alone between two rows, as at a node's opening, is shown with
-;; the row after it.
+;; The row the primary cursor shows in: the one it is drawn on, or the
+;; one its caret is painted in. A cursor alone between two rows, as at a
+;; node's opening, is shown with the row after it.
 (define (point-box)
   (let ([found (filter (lambda (b) (exists primary? (test-user:elements-with (item-box-element b) "class"))) shown-boxes)])
-    (if (pair? found)
-        (car (last-pair found))
-        (let* ([all (test-user:elements-with (views-test/page:view-element desktop v) "class")]
-               [after (let loop ([xs all]) (cond [(null? xs) '()] [(primary? (car xs)) (cdr xs)] [else (loop (cdr xs))]))])
-          (find (lambda (b) (exists (lambda (x) (equal? (attribute x "id") (attribute (item-box-element b) "id"))) after))
-                shown-boxes)))))
+    (cond
+      [(pair? found) (car (last-pair found))]
+      [(box-holding shown-boxes #t)]
+      [else
+       (let ([p (caret-position)])
+         (find (lambda (b) (let ([at (views-test/page:mark-position (item-box-element b))]) (and p at (> at p)))) shown-boxes))])))
 
 (define (point-shown?)
   (let ([b (point-box)])

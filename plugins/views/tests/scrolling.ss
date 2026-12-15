@@ -161,12 +161,11 @@
     (check-equal? '(("center" 0) ("start" 0) ("end" 0) ("start" 3)) (reverse asked))
     (views-test/page:set-answer! desktop (lambda (name value) 'null))))
 
-(test "C-l lays point's element at the centre, then the top, then the bottom"
+(test "C-l lays point's caret at the centre, then the top, then the bottom"
   (go-to-line! desktop 70)
   (test-user:press! (client desktop) "C-l")
   (check-equal? '(new center 70) (placement desktop v))
-  (check-equal? (format "view-~a-point" (views:id v))
-                (views-test/page:field (views-test/page:prop (views-test/page:view-element desktop v) "place") "to"))
+  (check-equal? #t (views-test/page:field (views-test/page:prop (views-test/page:view-element desktop v) "place") "to"))
   (test-user:press! (client desktop) "C-l")
   (check-equal? '(new top 70) (placement desktop v))
   (test-user:press! (client desktop) "C-l")

@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp page) (views) (layout) (buffers) (document) (editing) (echo-area)
-        (status-line) (minibuffer) (options) (design-tokens))
+        (status-line) (minibuffer) (options) (design-tokens) (views-test box))
 
 (define options (page-options [width 1200] [height 900] [color-scheme (color-scheme light)]))
 
@@ -19,10 +19,10 @@
   (test-browser:call
     (lambda ()
       (let* ([view (car (page-query page (format "#view-~a" (views:id v))))]
-             [cursor (car (page-query page (format "#view-~a .primary" (views:id v))))]
+             [cursor (views-test/box:caret page (views:id v))]
              [line (px (element-style view "--views-line-height"))]
              [top (+ (rectangle-y (element-box view)) (px (element-style view "padding-top")))])
-        (exact (round (/ (- (rectangle-y (element-box cursor)) top) line)))))))
+        (exact (round (/ (- (rectangle-y cursor) top) line)))))))
 
 (define (string-index s c)
   (let loop ([i 0]) (cond [(= i (string-length s)) #f] [(char=? (string-ref s i) c) i] [else (loop (+ i 1))])))
@@ -90,7 +90,7 @@
           (test-browser:call
             (lambda ()
               (let* ([view (car (page-query first-page (format "#view-~a" (views:id v))))]
-                     [cursor (element-box (car (page-query first-page (format "#view-~a-point" (views:id v)))))]
+                     [cursor (views-test/box:caret first-page (views:id v))]
                      [line (px (element-style view "--views-line-height"))]
                      [top (+ (rectangle-y (element-box view)) (px (element-style view "padding-top")))]
                      [line-top (- (+ (rectangle-y cursor) (/ (rectangle-height cursor) 2)) (/ line 2))])

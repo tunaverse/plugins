@@ -42,7 +42,7 @@
 (define (text-left)
   (+ (test-browser:call (lambda () (rectangle-x (element-box (view-element))))) (padding "Left")))
 
-(define (cursor-box) (element-box (car (page-query page (format "#view-~a .cursor.primary, #view-~a .cursor-on.primary" (views:id v) (views:id v))))))
+(define (cursor-box) (views-test/box:caret page (views:id v)))
 
 (define (row-of-point)
   (test-browser:call

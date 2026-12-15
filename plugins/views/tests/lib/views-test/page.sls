@@ -318,12 +318,22 @@
          [place (prop e "place")] [keep (prop e "keep")]
          [n (field place "n")] [k (and keep (field keep "n"))]
          [seen (hashtable-ref (%page-placements page) (views:id view) '(#f . #f))]
-         [follow? (and keep (string? (field keep "to")))]
+         [follow? (and keep (let ([to (field keep "to")]) (or (string? to) (eq? to #t))))]
          [at (field place "at")] [to (field place "to")]
          [kind (cond [follow? 'follow] [(not at) 'position] [(equal? at "start") 'top] [(equal? at "end") 'bottom] [else 'center])]
          [new? (if follow? (not (eqv? k (cdr seen))) (not (or (eqv? n (car seen)) (and (car seen) (field place "mine")))))])
     (hashtable-set! (%page-placements page) (views:id view) (cons n k))
-    (list (if new? 'new 'same) kind (if (string? to) (line-of-element e to) (line-of-row e (vector-ref to 0))))))
+    (list (if new? 'new 'same) kind
+          (cond
+            [(eq? to #t) (caret-line e)]
+            [(string? to) (line-of-element e to)]
+            [else (line-of-row e (vector-ref to 0))]))))
+
+;; The line the primary cursor's caret is painted in, which a placement
+;; or a keep names as true.
+(define (caret-line element)
+  (let ([primary (find (lambda (c) (vector-ref c 2)) (vector->list (or (prop element "carets") '#())))])
+    (and primary (document:line (%view-document element) (vector-ref primary 0)))))
 
 ;; The page lays out every line 20 px high: TOP is the line at its top
 ;; edge and OFFSET the px of it above the edge. A line not drawn lies in

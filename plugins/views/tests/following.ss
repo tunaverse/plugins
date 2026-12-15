@@ -35,7 +35,8 @@
 
 (define (drawn-lines page) (let ([d (views-test/page:drawn page v)]) (list (car d) (cadr d))))
 
-(define point-id (format "view-~a-point" (views:id v)))
+;; What a keep or a placement names the primary cursor's caret by.
+(define point-id #t)
 
 (test "a command that moves point arms every page to keep the cursor's element in view under one number, and a page whose ask misses the cursor's row is drawn the rows around it"
   (report! desktop v 1 0 #t)
@@ -169,8 +170,7 @@
     (lambda (wrap?)
       (views:set-option! v views:wrap-lines wrap?)
       (go-to! desktop (- (line-start v 3) 1))
-      (check (pair? (filter (lambda (e) (equal? point-id (test-user:element-attribute e "id")))
-                            (test-user:elements-with (views-test/page:view-element desktop v) "id")))))
+      (check-equal? (vector (vector (views:point v) 1 #t)) (prop desktop "carets")))
     '(#t #f))
   (views:remove-option! v views:wrap-lines)
   (views:set-buffer! v b))

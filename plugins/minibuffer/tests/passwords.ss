@@ -1,23 +1,21 @@
 (import (tuna) (test) (test-user) (test-runner) (hooks) (options) (keys) (buffers) (views) (layout) (editing) (undo) (echo-area) (ask) (lossage)
-        (minibuffer) (minibuffer-test reading) (minibuffer-test screen))
+        (minibuffer) (minibuffer-test reading) (minibuffer-test screen) (views-test page))
 
 (define (asking) (minibuffer-test/reading:start! (lambda () (ask:password "Password: "))))
 
 (define (input-element) (car (test-user:elements (test-user:screen) "minibuffer-input")))
 
-;; The input as drawn, with | where the cursor is.
+;; The input as drawn, with | where the view's page paints the caret:
+;; the input holds a position for each character it draws, counted from
+;; the first mark in it.
 (define (drawn-input)
-  (let walk ([node (input-element)])
-    (cond
-      [(string? node) node]
-      [(and (pair? node) (symbol? (car node)))
-       (let ([class (test-user:element-attribute node "class")])
-         (if (and class (string=? class "cursor primary"))
-             "|"
-             (apply string-append
-               (map walk (let ([rest (cdr node)])
-                           (if (and (pair? rest) (pair? (car rest)) (eq? (caar rest) '\x40;)) (cdr rest) rest))))))]
-      [else ""])))
+  (let* ([input (input-element)] [text (test-user:element-text input)]
+         [marked (filter views-test/page:mark-position (test-user:elements-with input "data-tuna-at"))]
+         [view (car (last-pair (filter (lambda (e) (pair? (test-user:elements e "minibuffer-input")))
+                                       (test-user:elements-with (test-user:screen) "carets"))))]
+         [caret (vector-ref (views-test/page:prop view "carets") 0)]
+         [at (if (null? marked) 0 (- (vector-ref caret 0) (views-test/page:mark-position (car marked))))])
+    (string-append (substring text 0 at) "|" (substring text at (string-length text)))))
 
 (test "a password's characters are drawn as dots, never as the text, with the cursor between dots as between characters; RET returns the text"
   (let ([r (asking)])

@@ -161,7 +161,7 @@
     (check (near? edge (rectangle-x (box (cell-selector 3 "marks")))))
     (check (near? edge (rectangle-x (box (cell-selector 2 "marks")))))
     (check (not (equal? "rgba(0, 0, 0, 0)" (style (format "~a .view-gutter-cells" (line-selector 2)) "background-color"))))
-    (let ([cursor (box (format "~a .cursor.primary, ~a .cursor-on.primary" (view-selector) (view-selector)))])
+    (let ([cursor (test-browser:call (lambda () (views-test/box:caret page (views:id v))))])
       (check (>= (rectangle-x cursor) (- (text-left) 0.5)))))
   (test-browser:press! page "C-a C-p C-p")
   (test-runner:wait-until (lambda () (< (view-js "scrollBox(view).scrollLeft") 1)))

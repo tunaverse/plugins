@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-browser) (test-runner) (cdp page) (options) (buffers) (document) (views) (layout) (layout-split) (editing)
-        (echo-area) (status-line) (minibuffer) (ui) (diff) (diff-sections) (diff-sections-test))
+        (echo-area) (status-line) (minibuffer) (ui) (diff) (diff-sections) (diff-sections-test) (views-test box))
 
 (define page (test-browser:open (page-options [width 1400] [height 900])))
 
@@ -76,7 +76,9 @@
   (show!)
   (views:set-point! (diff-sections-test:view) (+ 1 (diff-sections-test:line-position (views:buffer (diff-sections-test:view)) "+TWO")))
   (test-browser:wait-for-applied page)
-  (let ([cursor (box ".cursor.primary, .cursor-on.primary" 0)] [right (box ".diff-sections-line[data-side=\"right\"]" 0)])
+  (let* ([view (views:id (diff-sections-test:view))]
+         [cursor (test-browser:call (lambda () (views-test/box:caret page view)))]
+         [right (box ".diff-sections-line[data-side=\"right\"]" 0)])
     (check (<= (rectangle-x right) (rectangle-x cursor) (+ (rectangle-x right) (rectangle-width right))))
     (check (<= (rectangle-y right) (rectangle-y cursor) (+ (rectangle-y right) (rectangle-height right))))))
 

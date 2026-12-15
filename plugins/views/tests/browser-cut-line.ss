@@ -65,7 +65,9 @@
   (evaluate
     (string-append
       "(() => { const v = document.querySelector('" (selector) "');"
-      " const p = document.getElementById('view-" (id) "-point').closest('[data-tuna-piece]');"
+      " const c = caretOf(v).getBoundingClientRect(); const x = c.left + 1; const y = (c.top + c.bottom) / 2;"
+      " const p = Array.from(v.querySelectorAll('[data-tuna-piece]'))"
+      ".find((e) => Array.from(e.getClientRects()).some((r) => r.left <= x && x <= r.right && r.top <= y && y <= r.bottom));"
       " return p.getBoundingClientRect().left - v.getBoundingClientRect().left; })()")))
 
 (define (typed-twenty-across!)

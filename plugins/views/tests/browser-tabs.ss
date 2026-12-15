@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-browser) (cdp page) (views) (layout) (buffers) (document) (indentation) (options))
+(import (tuna) (test) (test-browser) (cdp page) (views) (layout) (buffers) (document) (indentation) (options) (views-test box))
 
 (define page (test-browser:open (page-options [width 1200] [height 900] [color-scheme (color-scheme light)])))
 
@@ -15,9 +15,9 @@
   (test-browser:call
     (lambda ()
       (let ([lines (car (page-query page (format "#view-~a .view-lines" (views:id v))))]
-            [cursor (car (page-query page (format "#view-~a .primary" (views:id v))))])
+            [cursor (views-test/box:caret page (views:id v))])
         (list (element-style lines "tab-size")
-              (- (rectangle-x (element-box cursor)) (rectangle-x (element-box lines))))))))
+              (- (rectangle-x cursor) (rectangle-x (element-box lines))))))))
 
 (test "a view draws its buffer's tabs views:tab-width columns wide, read in the buffer's scope"
   (let ([eight (drawn)])
