@@ -446,6 +446,17 @@ export function read(roots, left, foreign) {
       }
       if (q < row.hi) offer(q, true)
       if (e >= row.lo) offer(e, false)
+      // A text that draws nothing is as wide as nothing, so what lies
+      // past it lies at its point too.
+      const nothing = (i) => units[i].start === units[i].end
+      for (let i = q; i < row.hi && nothing(i); ) {
+        i = on(i + 1)
+        if (i < row.hi) offer(i, true)
+      }
+      for (let i = p; i >= row.lo && nothing(i); ) {
+        i = back(i - 1)
+        if (i >= row.lo) offer(i, false)
+      }
     }
     let best = null
     for (const o of offers) if (best === null || Math.abs(o.x - x) < Math.abs(best.x - x)) best = o

@@ -2171,18 +2171,21 @@
 
   ;; The landing a page names by X, its position, side and place across
   ;; and perhaps other positions; #f where no cursor can stand there.
-  ;; Where one node ends and the next starts, two positions with only
-  ;; the nodes' tokens between them are laid at one point, and the page
+  ;; Where one node ends and the next starts, positions with only the
+  ;; nodes' tokens between them are laid at one point, and the page
   ;; cannot tell which of them is the stop: it names the one its reading
-  ;; came to and the others at that point, and the stop of the place it
-  ;; named is taken if it is one of those. A stop the page did not name
-  ;; may be drawn elsewhere, as past the end of a block, so it is not
-  ;; taken.
+  ;; came to and the others it found at that point, and the stop of the
+  ;; place it named is taken if it lies among those, where nothing drawn
+  ;; lies between. A stop outside them may be drawn elsewhere, as past
+  ;; the end of a block, so it is not taken.
   (define (landing-at b x)
     (let* ([p (vector-ref x 0)] [goal (inexact (vector-ref x 2))] [s (buffers:stop b p)])
       (cond
         [(eqv? s p) (make-row-landing p (vector-ref x 1) goal)]
-        [(and s (fx= (vector-length x) 4) (memv s (vector->list (vector-ref x 3)))) (make-row-landing s 1 goal)]
+        [(and s (fx= (vector-length x) 4)
+              (let ([also (vector->list (vector-ref x 3))])
+                (fx<= (apply fxmin p also) s (apply fxmax p also))))
+         (make-row-landing s 1 goal)]
         [else #f])))
 
   ;; The position a row's answer names, by the marks of the row's text
