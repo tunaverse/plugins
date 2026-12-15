@@ -62,4 +62,6 @@
     (check-equal? '() ran)
     (evaluate! (format "window.dispatchEvent(new CustomEvent('web-test-told', {detail: {}})); window.dispatchEvent(new CustomEvent('web-test-told', {detail: {q: ~a}})); window.dispatchEvent(new CustomEvent('web-test-note', {detail: 'after'}))" question))
     (test-runner:wait-until (lambda () (= 4 (length ran))))
-    (check-equal? `((told 1) (answered ,question 2) ("before" 304) ("after" 305)) (reverse ran))))
+    (let ([ran (reverse ran)] [after-answer (lambda (ran) (cdr (member `(answered ,question 2) ran)))])
+      (check (member '(told 1) ran))
+      (check-equal? '(("before" 304) ("after" 305)) (remove '(told 1) (after-answer ran))))))

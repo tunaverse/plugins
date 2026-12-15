@@ -38,10 +38,10 @@
     (lambda (answered? w)
       (let* ([n (string->number (test-user:element-attribute w "n"))] [in (test-user:element-attribute w "in")]
              [v (views:find (string->number (substring in 5 (string-length in))))])
-        (if (hashtable-contains? %watches n)
+        (if (member (cons client n) %watches)
             answered?
             (begin
-              (hashtable-set! %watches n #t)
+              (set! %watches (cons (cons client n) %watches))
               (web:post-report! client
                 (list (cons "type" "seen") (cons "q" n)
                       (cons "seen" (list->vector
@@ -51,7 +51,8 @@
     #f
     (test-user:elements-with (test-user:screen client) "data-on:tuna-seen")))
 
-(define %watches (make-eqv-hashtable))
+;; A client numbers its own questions, so a watch is known by both.
+(define %watches '())
 
 (define (%open)
   (letrec ([client (test-user:open-client (lambda (name value) 'null) (lambda (c) (%answer-watches! client)))])

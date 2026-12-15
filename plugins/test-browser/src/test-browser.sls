@@ -149,12 +149,14 @@
               (string=? route (substring url (fx- (string-length url) (string-length route)) (string-length url)))))))
 
 ;; A page posts each screen's number to /input too, and its views'
-;; scroll reports, so the request awaited is told by the event it carries.
+;; scroll reports, so the request awaited is told by the item it carries,
+;; an input's or a report's.
 (define (%input-item event)
   (and (%posted-to? event "/input")
        (let ([data (assoc "postData" (%field (event-params event) "request"))])
          (and data
-              (let* ([signals (string->json (cdr data))] [posted (and (pair? signals) (assoc "event" signals))])
+              (let* ([signals (string->json (cdr data))]
+                     [posted (and (pair? signals) (or (assoc "event" signals) (assoc "report" signals)))])
                 (and posted (pair? (cdr posted)) (cdr posted)))))))
 
 ;; The page reads no answer to an item, so Chromium ends each request
