@@ -1463,7 +1463,7 @@
                    [to (call/cc
                          (lambda (done)
                            (for-each-row (new-context v #f doc lo hi (fxmax from lo) we 0 0 0 0 (document:token doc 0) '() '()
-                                                      '#() '#() 0 spans marks #f #f ends #f '() 0 #f #f #f)
+                                                      '#() '#() 0 spans marks #f #f ends #f '() 0 #f #f #f '())
                              (document:token doc 0)
                              (lambda (s e k)
                                (let absorb ()
@@ -2298,7 +2298,8 @@
   (define-record-type (context new-context context?)
     (sealed #t)
     (fields view client doc lo hi ws we first-row first-start first-piece end-row root cursors anchors regions spans longest
-            folds fold-marks item-ids marks? ends pieces gaps (mutable row) gutter (mutable point) (mutable point-row)))
+            folds fold-marks item-ids marks? ends pieces gaps (mutable row) gutter (mutable point) (mutable point-row)
+            (mutable outlined)))
 
   (define-record-type gutter
     (sealed #t)
@@ -2327,61 +2328,20 @@
 
   (define (by-position marks) (list-sort (lambda (a b) (fx< (car a) (car b))) marks))
 
-  ;; A cursor before a character is drawn on the grapheme cluster that
-  ;; starts there, so a cursor where a line wraps shows at the start of
-  ;; the row the cluster starts: an element of its own between the two
-  ;; would stay at the end of the row before, in every browser.
-  (define (on-character? doc p)
-    (and (fx< p (document:length doc))
-         (let ([t (document:token doc p)]) (and (char? t) (not (char=? t #\newline))))))
-
-  (define (cluster-after doc p)
-    (let loop ([q (fx+ p 1)])
-      (if (document:grapheme-boundary? doc q) q (loop (fx+ q 1)))))
-
-  ;; A cluster that a span's replace value hides draws no text to put the
-  ;; cursor on, so its cursor is a bar.
-  (define (on-shown-character? doc replacing p)
-    (and (on-character? doc p)
-         (let ([q (cluster-after doc p)])
-           (not (exists (lambda (s) (and (fx<= (span-entry-start s) p) (fx>= (span-entry-end s) q))) replacing)))))
-
-  (define (cursor-points v doc replacing)
+  ;; The cursors a view draws, by their positions, the primary flagged.
+  (define (cursor-points v)
     (if (cursor-visible)
         (by-position
           (let loop ([cs (view-record-cursors v)] [primary? #t])
-            (cond
-              [(null? cs) '()]
-              [(on-shown-character? doc replacing (point-of (car cs))) (loop (cdr cs) #f)]
-              [else (cons (cons (point-of (car cs)) primary?) (loop (cdr cs) #f))])))
+            (if (null? cs)
+                '()
+                (cons (cons (point-of (car cs)) primary?) (loop (cdr cs) #f)))))
         '()))
 
   (define (anchor-points v)
     (by-position
       (map (lambda (a) (cons (spot-position (anchor-record-spot a)) (anchor-html a)))
            (hashtable-ref anchors-by-view v '()))))
-
-  (define cursor-rank (greatest-fixnum))
-
-  (define cursor-on-text "<span class=\"cursor-on\">")
-  (define cursor-on-open (raw-html cursor-on-text))
-
-  (define (cursor-spans v doc ws we replacing)
-    (if (cursor-visible)
-        (let loop ([cs (view-record-cursors v)] [primary? #t] [acc '()])
-          (if (null? cs)
-              acc
-              (let ([p (point-of (car cs))])
-                (loop (cdr cs) #f
-                      (if (and (fx<= ws p) (fx< p we) (on-shown-character? doc replacing p))
-                          (cons (let ([text (if primary?
-                                                (string-append "<span id=\"" (point-element-id v) "\" class=\"cursor-on primary\">")
-                                                cursor-on-text)])
-                                  (make-span-entry p (cluster-after doc p) cursor-rank (if primary? (raw-html text) cursor-on-open) text
-                                                   span-close #f #f #f '() '()))
-                                acc)
-                          acc)))))
-        '()))
 
   (define (escape-attribute s p)
     (string-for-each
@@ -2600,7 +2560,6 @@
                                                     (span-click (span-group-keymap g) s))])
                                   (cons (styled-entry style (car s) (cadr s) rank) acc)))
                               acc ((span-group-spans g))))))))]
-           [replacing (filter span-entry-replace entries)]
            [pieces
             (let loop ([i 0] [acc '()])
               (if (fx= i (vector-length regions))
@@ -2610,9 +2569,7 @@
                           (if (or (fx< (cdr r) ws) (fx> (car r) we))
                               acc
                               (append (region-pieces doc (car r) (cdr r) ws we) acc))))))])
-      (values (list->vector (list-sort (lambda (a b) (fx< (span-entry-start a) (span-entry-start b)))
-                                       (append pieces entries (cursor-spans v doc ws we replacing))))
-              replacing)))
+      (list->vector (list-sort (lambda (a b) (fx< (span-entry-start a) (span-entry-start b))) (append pieces entries)))))
 
   ;; Ranges of several cursors that overlap or meet are joined, so a line
   ;; two of them hold between them is held, and they draw one span.
@@ -2717,9 +2674,9 @@
     (let-values ([(lo hi) (bounds-of v)])
       (let ([cs (view-client v client)] [rows (view-rows v doc)])
         (let-values ([(ws we first-row end-row) (client-run! v doc cs)])
-          (let*-values ([(regions) (list->vector (region-ranges-of v doc (view-record-cursors v)))]
-                        [(spans replacing) (window-spans b v client doc regions ws we)]
-                        [(end) (fxmin hi (fx- (document:length doc) 1))])
+          (let* ([regions (list->vector (region-ranges-of v doc (view-record-cursors v)))]
+                 [spans (window-spans b v client doc regions ws we)]
+                 [end (fxmin hi (fx- (document:length doc) 1))])
             (define (shown marks) (filter (lambda (m) (or (fx< (fx- ws 1) (car m) we) (fx= (car m) we end))) marks))
             (let-values ([(pieces gaps) (if (wrap-lines)
                                             (values #f '())
@@ -2729,19 +2686,15 @@
                                                                    (values first-row ws ws))])
               (new-context v client doc lo hi ws (if (fx< end-row (row-map-total rows)) we (fx+ we 1)) first-row first-start
                            (fx- first-row first-number) end-row (document:token doc 0)
-                           (shown (cursor-points v doc replacing)) (shown (anchor-points v))
+                           (shown (cursor-points v)) (shown (anchor-points v))
                            regions spans (longest-span spans) (fold-index-spans (fold-index-of v)) (row-map-marks rows)
                            (item-ids v b) #t (make-eqv-hashtable) pieces gaps first-row
                            (and client (gutter-of v doc client ws we))
-                           (let ([p (point-of (car (view-record-cursors v)))])
-                             (and (cursor-visible) (fx<= ws p) (fx< p we) (on-shown-character? doc replacing p)
-                                  (point-element-id v)))
-                           #f)))))))
+                           #f #f '())))))))
 
-  ;; Keeping the cursor in view, or laying it at an edge, names the
-  ;; element drawn around it, or where cursors are not drawn the row that
-  ;; holds it.
-  (define (point-element-id v) (string-append "view-" (number->string (view-record-id v)) "-point"))
+  ;; Keeping the cursor in view, or laying it at an edge, names the caret
+  ;; the page paints for it; the node the cursor is drawn on; or, where
+  ;; cursors are not drawn, the row that holds it.
 
   (define (note-point-row! ctx id s e)
     (when (and id (not (context-point-row ctx)))
@@ -2936,7 +2889,9 @@
   ;; cancels the facts it posts, so the page knows facts nothing posted.
   (define (view-html v doc ctx cs root-html first end)
     (let* ([id (view-record-id v)] [total (view-total v doc)] [c (context-client ctx)]
-           [point (or (context-point ctx) (context-point-row ctx))] [keep (keep-prop v cs point)]
+           [carets (carets-of v ctx)]
+           [point (or (context-point ctx) (and (pair? carets) (vector-ref (car carets) 2)) (context-point-row ctx))]
+           [keep (keep-prop v cs point)]
            [scale (and (not (fx= (text-scale) 0)) (number-text (inexact (expt (text-scale-step) (text-scale)))))]
            [gutter (let ([g (context-gutter ctx)]) (and g (em-text (gutter-size g))))]
            [prop (lambda (value) (web:attribute-json value))]
@@ -2957,6 +2912,7 @@
                               ["edits" (prop (edits-prop v cs))]
                               ["place" (prop (place-prop v doc c cs point))]
                               ["keep" (and keep (prop keep))]
+                              ["carets" (and (pair? carets) (prop (list->vector carets)))]
                               ["asks" (client-view-asks cs)]
                               ["question" (and question (prop (question-prop question)))]
                               ["reach" (number->string (inexact (drawn-screens)))]
@@ -2967,6 +2923,21 @@
           (:div.view-lines ([data-click (let ([root (context-root ctx)]) (and root (node-click ctx root)))])
             root-html)
           (stand-in (fxmax 0 (fx- total end)))))))
+
+  ;; The cursors the page paints a caret for: each one in the rows drawn
+  ;; that is not drawn on a node, as its position, its side and whether
+  ;; it is the primary. A caret in the text would be an element between
+  ;; two characters, which changes how browsers shape and break the text
+  ;; around it.
+  (define (carets-of v ctx)
+    (let ([drawn (context-cursors ctx)] [outlined (context-outlined ctx)])
+      (let loop ([cs (view-record-cursors v)] [primary? #t])
+        (if (null? cs)
+            '()
+            (let ([p (point-of (car cs))])
+              (if (and (assv p drawn) (not (memv p outlined)))
+                  (cons (vector p (cursor-record-side (car cs)) primary?) (loop (cdr cs) #f))
+                  (loop (cdr cs) #f)))))))
 
   (define (empty-view-html v)
     (haml (:div.view ([data-view (view-record-id v)]))))
@@ -3021,6 +2992,7 @@
                              (cons "data-to" (number->string end)) (cons "data-tuna-at" (token-mark start))
                              (cons "data-tuna-row" (let ([row (and whole? (take-rows! ctx 1))]) (and row (number->string row))))
                              (cons "data-region" (atom-in-region? ctx node)) (cons "data-click" (node-click ctx node))))])
+           (when cursor (context-outlined-set! ctx (cons start (context-outlined ctx))))
            (when (eq? cursor 'primary) (context-point-set! ctx (item-id ctx start)))
            (when whole? (note-point-row! ctx (item-id ctx start) start (fx- end 1)))
            (list (raw-html
@@ -3564,13 +3536,6 @@
                 content
                 (unless text? (:br))))))
 
-  (define (cursor-html ctx primary?)
-    (if primary?
-        (let ([id (point-element-id (context-view ctx))])
-          (context-point-set! ctx id)
-          (haml (:span.cursor.primary ([id id]))))
-        (haml (:span.cursor))))
-
   (define (anchor-html a)
     (haml (:span.view-anchor ([style "--views-anchor-name:--view-anchor-" (anchor-record-id a)]))))
 
@@ -3581,13 +3546,10 @@
 
   (define (block-items ctx run rs re wrapped)
     (let loop ([items run] [cursors (cursors-in ctx rs re)] [anchors (anchors-in ctx rs re)] [acc '()])
-      (define (before p q acc cursors anchors)
-        (cond
-          [(and (pair? anchors) (fx<= (caar anchors) q) (not (and (pair? cursors) (fx< (caar cursors) (caar anchors)))))
-           (before p q (cons (cdar anchors) acc) cursors (cdr anchors))]
-          [(and (pair? cursors) (fx<= (caar cursors) p))
-           (before p q (cons (cursor-html ctx (cdar cursors)) acc) (cdr cursors) anchors)]
-          [else (values acc cursors anchors)]))
+      (define (before q acc anchors)
+        (if (and (pair? anchors) (fx<= (caar anchors) q))
+            (before q (cons (cdar anchors) acc) (cdr anchors))
+            (values acc anchors)))
       (define (cursor-at p cursors cursor)
         (if (and (pair? cursors) (fx= (caar cursors) p))
             (cursor-at p (cdr cursors) (if (or (eq? cursor 'primary) (cdar cursors)) 'primary 'other))
@@ -3595,10 +3557,10 @@
       (define (past p marks)
         (if (and (pair? marks) (fx< (caar marks) p)) (past p (cdr marks)) marks))
       (if (null? items)
-          (let-values ([(acc cursors anchors) (before re re acc cursors anchors)]) (reverse acc))
+          (let-values ([(acc anchors) (before re acc anchors)]) (reverse acc))
           (let ([item (car items)])
             (if (fold-mark? item)
-                (let-values ([(acc cursors anchors) (before (fold-mark-at item) (fold-mark-at item) acc cursors anchors)]
+                (let-values ([(acc anchors) (before (fold-mark-at item) acc anchors)]
                              [(row) (take-rows! ctx 1)])
                   (loop (cdr items) cursors anchors
                         (cons (wrapped (fold-mark-at item)
@@ -3606,15 +3568,14 @@
                                                   (fold-html ctx item) #t row))
                               acc)))
                 (let*-values ([(start) (document:node-start item)]
-                              [(acc cursors anchors) (before (fx- start 1) start acc cursors anchors)]
-                              [(cursors cursor) (cursor-at start cursors #f)])
+                              [(acc anchors) (before start acc anchors)]
+                              [(cursors cursor) (cursor-at start (past start cursors) #f)])
                   (let* ([html (if (and (not (in-whole?)) (whole-node? item))
                                    (parameterize ([in-whole? #t]) (node-html ctx item #f))
                                    (node-html ctx item #f))]
                          [on-item? (and cursor (not (no-element? html)))] [end (node-end ctx item)])
                     (loop (cdr items) (past end cursors) (past end anchors)
-                          (cons (wrapped item (mark-node ctx item #f html (and on-item? cursor)))
-                                (if (and cursor (not on-item?)) (cons (cursor-html ctx (eq? cursor 'primary)) acc) acc))))))))))
+                          (cons (wrapped item (mark-node ctx item #f html (and on-item? cursor))) acc)))))))))
 
   (define (cursors-in ctx lo hi)
     (filter (lambda (m) (fx<= lo (car m) hi)) (context-cursors ctx)))
@@ -3646,7 +3607,7 @@
         (guard (c [(not (cancelled? c)) (report c) '()])
           (let* ([doc (document:from-datum datum)] [n (document:length doc)]
                  [sub (new-context (context-view ctx) (context-client ctx) doc 0 n 0 n 0 0 0 0 #f '() '() '#() '#() 0 '#() '#() #f #f
-                                   (make-eqv-hashtable) #f '() 0 #f #f #f)])
+                                   (make-eqv-hashtable) #f '() 0 #f #f #f '())])
             (parameterize ([current-context sub])
               (let loop ([p 0] [acc '()])
                 (if (fx>= p n)
@@ -3676,15 +3637,9 @@
     (define plain? (or (not (context-marks? ctx)) (and (not gutter) (plain-items? items rs))))
     (let ([spans (let ([near (spans-near ctx rs re)] [open (enclosing-regions)])
                    (if (null? open) near (remp (lambda (s) (memq s open)) near)))]
-          [cursors (cursors-in ctx rs re)]
           [anchors (anchors-in ctx rs re)])
-      ;; A bar cursor where hidden text starts goes before its replacement,
-      ;; as between two characters each replaced alone; one inside the
-      ;; text goes after it.
-      (define (replaced-from? p)
-        (exists (lambda (s) (and (span-entry-replace s) (fx= (span-entry-start s) p) (fx< p (span-entry-end s)))) spans))
       (cond
-        [(and (null? spans) (null? cursors) (null? anchors))
+        [(and (null? spans) (null? anchors))
          (let loop ([items items] [acc (with-gutter '())])
            (cond
              [(null? items) (reverse acc)]
@@ -3703,7 +3658,7 @@
                               [(gap-mark? item) '()]
                               [else (fold-html ctx item)])
                             acc)))]))]
-        [(and (null? cursors) (null? anchors) (for-all text-piece? items) (flat? spans)) (with-gutter (flat-content ctx items spans plain?))]
+        [(and (null? anchors) (for-all text-piece? items) (flat? spans)) (with-gutter (flat-content ctx items spans plain?))]
         [else
           (let ([insertions (list-sort
                                (lambda (a b) (or (fx< (insertion-at a) (insertion-at b))
@@ -3728,10 +3683,7 @@
                                                    acc)))
                                            (if gutter (list (make-insertion rs gutter-order (lambda () gutter) #f #t)) '())
                                            spans)
-                                         (map (lambda (m) (make-insertion (car m) 4 (lambda () (cdr m)) #f #f)) anchors)
-                                         (map (lambda (m)
-                                                (make-insertion (car m) (if (replaced-from? (car m)) 0 4) (lambda () (cursor-html ctx (cdr m))) #f #f))
-                                              cursors))))]
+                                         (map (lambda (m) (make-insertion (car m) 4 (lambda () (cdr m)) #f #f)) anchors))))]
                 [solid (filter (lambda (s) (fx< (span-entry-start s) (span-entry-end s))) spans)]
                 [pieces '()])
             (define shown (by-rank (filter span-entry-open solid)))
@@ -3823,7 +3775,7 @@
                                   (cons (styled-entry (style (caddr s) '() #f) (car s) (cadr s) rank) acc)))))]
            [sorted (list->vector (list-sort (lambda (a b) (fx< (span-entry-start a) (span-entry-start b))) entries))]
            [ctx (new-context v client #f 0 n 0 n 0 0 0 0 #f '() '() '#() sorted (longest-span sorted) '#() '#() #f #f
-                             (make-eqv-hashtable) #f '() 0 #f #f #f)])
+                             (make-eqv-hashtable) #f '() 0 #f #f #f '())])
       (parameterize ([current-context ctx] [enclosing-regions '()])
         (line-content ctx (list (make-text-piece 0 text)) 0 n #f))))
 
@@ -5998,6 +5950,7 @@
 (tables:set! web:scripts 'views "views/scroller.js")
 (tables:set! web:scripts 'views-spot "views/spot.js")
 (tables:set! web:scripts 'views-marks "views/marks.js")
+(tables:set! web:scripts 'views-rows "views/rows.js")
 (for-each (lambda (event) (tables:set! web:page-attributes (string-append "data-on:" event) "@tunaPointer(evt)"))
           '("mousedown__window" "mouseup__window" "mousemove__window__throttle.32ms.trailing"))
 ;; A press is Tuna's, so the browser's menu for it is not shown.

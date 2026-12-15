@@ -1,4 +1,5 @@
 import { marksFrom, namesOf, countAt, lineNear } from 'views-marks'
+import { read, placeOf } from 'views-rows'
 
 // Firefox lays out nothing taller than 17.9M px; past 2^24 Chromium shifts
 // a held row a pixel at each correction.
@@ -192,9 +193,56 @@ sheet.replaceSync(`
     inline-size: 1ch;
     block-size: 1lh;
   }
+
+  /* A caret is painted over the text, never laid out in it: an element
+     between two characters changes how the text around it is shaped and
+     where its rows break. The box covers what the content's floor does,
+     so a caret shows as far as the view scrolls sideways, and clips what
+     it holds, so no caret widens that range. */
+  #carets {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    inline-size: max(100%, var(--views-floor, 0px));
+    overflow: clip;
+    pointer-events: none;
+  }
+
+  #carets > i {
+    position: absolute;
+    inline-size: var(--tuna-border-width-2, 2px);
+    background: var(--views-cursor-other-background, var(--tuna-text-muted));
+  }
+
+  #carets > i[part~="primary"] {
+    background: var(--tuna-cursor, CanvasText);
+  }
+
+  /* Forced colours drop backgrounds, which are all a caret shows. */
+  @media (forced-colors: active) {
+    #carets > i {
+      forced-color-adjust: none;
+      background: CanvasText;
+    }
+  }
+
+  /* Text in the view's own font, sized by it alone, so a change of that
+     font is seen though no box of the view changes size. */
+  #font {
+    position: absolute;
+    inline-size: 0;
+    block-size: 0;
+    overflow: hidden;
+    visibility: hidden;
+  }
+
+  #sample {
+    position: absolute;
+    white-space: pre;
+  }
 `)
 
-const propNames = ['showing', 'edits', 'place', 'keep', 'asks', 'reach', 'question']
+const propNames = ['showing', 'edits', 'place', 'keep', 'asks', 'reach', 'question', 'carets']
 
 // How many frames running the element waits for a listener to post its
 // facts, or for what it holds to stop moving.
@@ -238,6 +286,17 @@ function readProps(host) {
     keep: numbered('keep', { n: 0 }),
     edits: object('edits'),
     question: question(),
+    carets: carets(),
+  }
+  function carets() {
+    const text = host.getAttribute('carets')
+    if (text === null) return []
+    let value = null
+    try {
+      value = JSON.parse(text)
+    } catch (e) {}
+    const caret = (c) => Array.isArray(c) && Number.isInteger(c[0]) && (c[1] === 1 || c[1] === -1) && typeof c[2] === 'boolean'
+    return Array.isArray(value) && value.every(caret) ? value : fail('carets')
   }
   function question() {
     if (host.getAttribute('question') === null) return null
@@ -288,6 +347,8 @@ function start(host, root) {
   const content = root.getElementById('content')
   const text = root.getElementById('text')
   const cellBox = root.getElementById('cell')
+  const caretBox = root.getElementById('carets')
+  const sample = root.getElementById('sample')
   let props = null
   // View lengths asked for beyond each edge, and the least left drawn there
   // before asking again.
@@ -419,7 +480,7 @@ function start(host, root) {
       for (let e = el.parentElement; e !== host; e = e.parentElement) if (inner.has(e)) return false
       return true
     }
-    for (const el of host.querySelectorAll('[data-tuna-row], [data-tuna-piece]')) {
+    for (const el of doc().querySelectorAll('[data-tuna-row], [data-tuna-piece]')) {
       if (inner.size > 0 && !own(el)) continue
       if (el.hasAttribute('data-tuna-row')) found.push({ el, n: +el.dataset.tunaRow, pieces: [] })
       else found[found.length - 1].pieces.push(el)
@@ -814,6 +875,100 @@ function start(host, root) {
     }
   }
 
+  // What a scroller inside this one holds is that one's to read.
+  const foreign = (el) => el.localName === host.localName
+
+  // The row that holds a position, and the one after it, where a
+  // position no row holds is shown: the marks come in the order of
+  // their positions, so the last one at or before it is found by
+  // halving, and a mark that names no position stands where the one
+  // before it does.
+  function rowsNear(pos) {
+    let marks = doc().querySelectorAll('[data-tuna-at]')
+    if (doc().querySelector(host.localName) !== null) {
+      marks = [...marks].filter((el) => {
+        for (let e = el.parentElement; e !== host; e = e.parentElement) if (foreign(e)) return false
+        return true
+      })
+    }
+    const at = (i) => {
+      for (; i >= 0; i--) {
+        const place = placeOf(marks[i])
+        if (place !== null) return place.at
+      }
+      return -Infinity
+    }
+    let lo = 0
+    let hi = marks.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (at(mid) <= pos) lo = mid + 1
+      else hi = mid
+    }
+    const rowOf = (mark) => {
+      const row = mark.closest('[data-tuna-row]')
+      return row !== null && row !== doc() && doc().contains(row) ? row : mark
+    }
+    if (lo === 0) return []
+    const row = rowOf(marks[lo - 1])
+    let next = lo
+    while (next < marks.length && row.contains(marks[next])) next++
+    return next < marks.length ? [row, rowOf(marks[next])] : [row]
+  }
+
+  // Where the caret of a cursor is painted, against the window: at the
+  // edge of the text its side names, as tall as the line of text there.
+  function caretAt(pos, side) {
+    const c = read(rowsNear(pos), 0, foreign).caret(pos, side)
+    if (c === null) return null
+    const line = parseFloat(getComputedStyle(c.el).lineHeight)
+    const tall = line > c.bottom - c.top
+    const middle = (c.top + c.bottom) / 2
+    return { x: c.x, top: tall ? middle - line / 2 : c.top, bottom: tall ? middle + line / 2 : c.bottom }
+  }
+
+  // A caret past the edge of what scrolls, as after a space that hangs
+  // there, is painted at the edge. What the carets are is the server's to say;
+  // where each lies is read again whenever the layout may have changed.
+  function paintCarets() {
+    const marks = []
+    if (live()) {
+      const o = caretBox.getBoundingClientRect()
+      const [left, top] = [o.left, o.top]
+      for (const [pos, side, primary] of props.carets) {
+        const c = caretAt(pos, side)
+        if (c !== null) marks.push({ primary, x: Math.min(c.x - left, caretBox.clientWidth - 2), y: c.top - top, size: c.bottom - c.top })
+      }
+    }
+    while (caretBox.children.length < marks.length) caretBox.append(document.createElement('i'))
+    for (let k = 0; k < caretBox.children.length; k++) {
+      const el = caretBox.children[k]
+      const m = marks[k]
+      if (el.hidden !== (m === undefined)) el.hidden = m === undefined
+      if (m === undefined) continue
+      const part = m.primary ? 'caret primary' : 'caret'
+      if (el.getAttribute('part') !== part) el.setAttribute('part', part)
+      setStyle(el, 'inset-inline-start', `${round(m.x)}px`)
+      setStyle(el, 'inset-block-start', `${round(m.y)}px`)
+      setStyle(el, 'block-size', `${round(m.size)}px`)
+    }
+  }
+
+  // What a placement or a keep names: an element by its id, or the
+  // primary cursor's caret.
+  function named(to) {
+    if (to === true) {
+      const primary = props.carets.find((c) => c[2])
+      const c = primary === undefined ? null : caretAt(primary[0], primary[1])
+      if (c === null) return null
+      const o = corner()
+      return { along: [c.top - o.y, c.bottom - o.y], across: [c.x - o.x, c.x - o.x + 2] }
+    }
+    const el = document.getElementById(to)
+    return el === null || !host.contains(el) ? null : spanOf(el, corner())
+  }
+  const names = (to) => to === true || typeof to === 'string'
+
   // The least move along one axis that brings A to B inside LO to HI,
   // as the browser's own "nearest": nothing when it is inside or covers
   // the range, else the nearer edges meet.
@@ -875,10 +1030,9 @@ function start(host, root) {
   }
   const tailing = () => armed && props.keep.to === 'end'
   function follow(s) {
-    if (!armed || hand || typeof props.keep.to !== 'string' || tailing()) return false
-    const el = document.getElementById(props.keep.to)
-    if (el === null || !host.contains(el)) return false
-    const at = spanOf(el, corner())
+    if (!armed || hand || !names(props.keep.to) || tailing()) return false
+    const at = named(props.keep.to)
+    if (at === null) return false
     const box = inside()
     moved = false
     move(s, least(at.along[0], at.along[1], box.along[0], box.along[1]))
@@ -909,8 +1063,7 @@ function start(host, root) {
       return true
     }
     const { ch, lh } = cell()
-    const el = typeof p.to === 'string' ? document.getElementById(p.to) : null
-    if (typeof p.to === 'string' && (el === null || !host.contains(el))) return false
+    if (names(p.to) && named(p.to) === null) return false
     if (Array.isArray(p.to) && box(s, p.to[0]) === null) return false
     const stepping = p.by || p.cells
     // An element that has laid no place steps from the one the server
@@ -951,8 +1104,8 @@ function start(host, root) {
       move(s, along)
       if (across !== 0) write(undefined, offsetAcross() + across)
       stepped = { n: p.n, went: [across === 0 ? 0 : round((offsetAcross() - from[1]) / across), along === 0 ? 0 : round((offset() - from[0]) / along)] }
-    } else if (el !== null) {
-      const at = spanOf(el, corner())
+    } else if (names(p.to)) {
+      const at = named(p.to)
       const box = inside()
       const point = p.at === 'end' ? at.along[1] : p.at === 'center' ? (at.along[0] + at.along[1]) / 2 : at.along[0]
       move(s, point - edge(p.at, p.off, lh, box.along[0], box.along[1]))
@@ -962,7 +1115,7 @@ function start(host, root) {
     } else if (offset() !== 0) {
       write(0)
     }
-    if (el === null && !stepping) laidAcross(p)
+    if (!names(p.to) && !stepping) laidAcross(p)
     placed = p.n
     owed = true
     // The offsets are the page's even where it found them already
@@ -1037,6 +1190,7 @@ function start(host, root) {
     changed()
     if (!live()) {
       if (!hand) unpin()
+      paintCarets()
       return
     }
     forget()
@@ -1068,6 +1222,7 @@ function start(host, root) {
       reach()
     }
     watch()
+    paintCarets()
     // What a placement or a keep moved is told in this task: a frame
     // asked for now may start a display's whole interval later.
     if (owed && !hand) tellNow()
@@ -1227,7 +1382,7 @@ function start(host, root) {
     const [top, bottom] = [parseFloat(c.scrollPaddingTop) || 0, length() - (parseFloat(c.scrollPaddingBottom) || 0)]
     const inward = (off + 0.5) * lh
     const y = at === 'end' ? bottom - inward : at === 'center' ? (top + bottom) / 2 + off * lh : top + inward
-    const line = lineNear(host, o.x, o.y + y)
+    const line = lineNear(doc(), o.x, o.y + y)
     if (line === null) return { state: 'unsupported' }
     const count = countAt(line.el, o.x, (line.top + line.bottom) / 2)
     const last = s.starts.length - 1
@@ -1241,7 +1396,7 @@ function start(host, root) {
   function shown() {
     const known = new Map()
     const seen = new Set()
-    for (const mark of host.querySelectorAll('[data-tuna-range]')) {
+    for (const mark of doc().querySelectorAll('[data-tuna-range]')) {
       const i = Number(mark.getAttribute('data-tuna-range'))
       if (!seen.has(i) && shows(mark, known)) seen.add(i)
     }
@@ -1286,6 +1441,7 @@ function start(host, root) {
     // A thing to lay may already be drawn, off where an estimate put it.
     moved = false
     hold(s)
+    paintCarets()
     if (moved) {
       if (!now && moving < patience) {
         moving++
@@ -1432,13 +1588,14 @@ function start(host, root) {
       resized.observe(doc())
       watched = doc()
     }
-    for (const el of [scroller, watched]) {
+    for (const el of [scroller, watched, sample]) {
       const r = el.getBoundingClientRect()
       seen.set(el, { w: r.width, h: r.height })
     }
   }
 
   resized.observe(scroller)
+  resized.observe(sample)
   const events = new AbortController()
   const listen = (target, type, handler, options) => target.addEventListener(type, handler, { ...options, signal: events.signal })
   listen(scroller, 'scroll', onScroll, { passive: true })
@@ -1550,7 +1707,9 @@ customElements.define('tuna-scroller', class extends HTMLElement {
       }
       const root = this.attachShadow({ mode: 'open' })
       root.adoptedStyleSheets = [sheet]
-      root.append(box('scroller', box('content', box('text', document.createElement('slot')))), box('cell'))
+      const text = box('sample')
+      text.textContent = 'The quick brown fox jumps over the lazy dog 0123456789'
+      root.append(box('scroller', box('content', box('text', document.createElement('slot')), box('carets'))), box('cell'), box('font', text))
     }
     this.#running = start(this, this.shadowRoot)
   }

@@ -139,18 +139,6 @@
     display: contents;
   }
 
-  /* A cursor sits between characters, so it takes no room in the line
-     and the text does not shift as it moves. Its width falls back as its
-     colour does, or without the design tokens it has none. */
-  .cursor {
-    display: inline-block;
-    inline-size: var(--tuna-border-width-2, 2px);
-    block-size: 1lh;
-    margin-inline-end: calc(-1 * var(--tuna-border-width-2, 2px));
-    vertical-align: top;
-    background: var(--views-cursor-other-background, var(--tuna-text-muted));
-  }
-
   /* WebKit never paints a box anchored to an empty element, so an anchor
      has a line's height, and the text does not shift around it. */
   .view-anchor {
@@ -160,37 +148,6 @@
     margin-inline-end: -1px;
     vertical-align: top;
     anchor-name: var(--views-anchor-name, none);
-  }
-
-  .cursor.primary {
-    background: var(--tuna-cursor, CanvasText);
-  }
-
-  /* A cursor before a character is the element of the grapheme cluster
-     there, and its bar the element's ::before, so a cursor where a line
-     wraps shows on the row the cluster starts. The bar takes no pointer:
-     WebKit names a point on a positioned box with no text as the end of
-     another segment of the line, so a click, or a row the page probes at
-     the line's left edge, where point rests after a scroll, would name a
-     place far above the view. */
-  .cursor-on {
-    position: relative;
-  }
-
-  .cursor-on::before {
-    content: "";
-    pointer-events: none;
-    position: absolute;
-    inset-inline-start: 0;
-    inset-block-start: 50%;
-    translate: 0 -50%;
-    inline-size: var(--tuna-border-width-2, 2px);
-    block-size: 1lh;
-    background: var(--views-cursor-other-background, var(--tuna-text-muted));
-  }
-
-  .cursor-on.primary::before {
-    background: var(--tuna-cursor, CanvasText);
   }
 
   /* A node's own element draws nothing, so the outline goes on what its
@@ -208,7 +165,7 @@
      atom's own background. Views' marks take no room; the anchor's pixel
      would show. */
   .region,
-  .region :not(.cursor, .view-anchor, .above-region, .above-region *, .view-gutter, .view-gutter *) {
+  .region :not(.view-anchor, .above-region, .above-region *, .view-gutter, .view-gutter *) {
     background-color: var(--tuna-region, Highlight);
   }
 
@@ -297,17 +254,8 @@
     }
   }
 
-  /* Forced colours drop backgrounds, which are all a cursor and the region
-     show. A theme's blend mode survives them, and would turn a CanvasText
-     cursor into the page's own colour. */
+  /* Forced colours drop backgrounds, which are all the region shows. */
   @media (forced-colors: active) {
-    .cursor,
-    .cursor-on::before {
-      forced-color-adjust: none;
-      background: CanvasText;
-      mix-blend-mode: normal;
-    }
-
     /* The whole outline, so a mark a plugin's own forced-colours rule
        puts on the item, such as a selected list row's, does not thin it. */
     .view .node.at-cursor > * {
@@ -316,7 +264,7 @@
     }
 
     .region,
-    .region :not(.cursor, .view-anchor, .view-gutter, .view-gutter *),
+    .region :not(.view-anchor, .view-gutter, .view-gutter *),
     .view .line.region-line,
     .view .node[data-region] > * {
       forced-color-adjust: none;
@@ -352,7 +300,7 @@
 @layer themes {
   @media not (forced-colors: active) {
     .region,
-    .region :not(.cursor, .above-region, .above-region *, .view-gutter, .view-gutter *) {
+    .region :not(.above-region, .above-region *, .view-gutter, .view-gutter *) {
       color: var(--views-region-color, revert-layer);
     }
   }
