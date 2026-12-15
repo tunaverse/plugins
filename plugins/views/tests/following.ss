@@ -236,6 +236,15 @@
     (options:unset! views:hand-scroll-moves-point))
   (views:set-buffer! v b))
 
+(test "a wrap switch in a view that follows its cursor lays the place where the leading page last told the view is, not where the view was last placed"
+  (views:set-buffer! v b)
+  (report! desktop v 1 0 #t)
+  (go-to! desktop (line-start v 40))
+  (report! desktop v 30 0 #f)
+  (views:set-option! v views:wrap-lines #t)
+  (check-equal? '#(29 0.0) (field (prop desktop "place") "to"))
+  (views:remove-option! v views:wrap-lines))
+
 (test "a wrap switch before the page has told where a command's place left it keeps no cursor in view: nothing says the page shows it"
   (views:set-buffer! v b)
   (go-to! desktop (line-start v 40))
