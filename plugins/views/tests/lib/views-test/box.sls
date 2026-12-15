@@ -32,3 +32,17 @@
     (and value (vector? (cdr value))
          (let ([b (cdr value)])
            (make-rectangle (vector-ref b 0) (vector-ref b 1) (vector-ref b 2) (vector-ref b 3))))))
+
+;; Every caret the view paints, the primary's or not, as its box; called
+;; as caret is.
+(define (carets page view)
+  (let* ([answer (cdp-call (page-session page) "Runtime.evaluate"
+                   (list (cons "expression"
+                               (format (string-append
+                                         "[...document.getElementById('view-~a').shadowRoot.querySelectorAll('#carets > [part~~=\"caret\"]:not([hidden])')]"
+                                         ".map((c) => { const r = c.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })")
+                                       view))
+                         (cons "returnByValue" #t)))]
+         [value (assoc "value" (cdr (assoc "result" answer)))])
+    (map (lambda (b) (make-rectangle (vector-ref b 0) (vector-ref b 1) (vector-ref b 2) (vector-ref b 3)))
+         (if (and value (vector? (cdr value))) (vector->list (cdr value)) '()))))

@@ -1,0 +1,125 @@
+(import (tuna) (test) (test-runner) (test-browser) (cdp page) (views) (layout) (buffers) (editing) (ask) (minibuffer)
+        (commands) (keys) (views-test settled) (views-test box) (views-test reader) (views-test carets))
+
+(define page (test-browser:open (page-options [width 700] [height 600]) views-test/reader:script))
+
+(views-test/box:install! page)
+
+(define (evaluate js) (views-test/settled:evaluate page js))
+
+(evaluate views-test/settled:install-js)
+
+(define answer 'waiting)
+
+(commands:define-command (ask-name)
+  "Reads a line and keeps it."
+  (set! answer (ask:line "Name: ")))
+
+(commands:define-command (ask-choice)
+  "Reads one key and keeps its option's value."
+  (set! answer (ask:multiple-choice "Go on? " (list (ask:option "y" "yes" 'yes) (ask:option "n" "no" 'no)))))
+
+(keys:bind! keys:global "C-c l" ask-name)
+(keys:bind! keys:global "C-c k" ask-choice)
+
+(define (prompt) (minibuffer:current-prompt))
+
+(define (view) (minibuffer:prompt-view (prompt)))
+
+(define (settle!) (views-test/settled:settle! page (views:id (view))))
+
+(define (start! key)
+  (set! answer 'waiting)
+  (test-browser:press! page key)
+  (test-runner:wait-until
+    (lambda () (pair? (test-browser:call (lambda () (page-query page ".minibuffer-question"))))))
+  (settle!))
+
+(define (failures thunk)
+  (map (lambda (r) (list (condition-who r) (condition-message r))) (test-runner:reports-during thunk 1)))
+
+(define (press-failing key)
+  (failures (lambda () (test-browser:press! page key) (settle!))))
+
+(define (press-reporting key)
+  (map (lambda (r) (list (condition-who r) (condition-message r)))
+       (test-runner:reports-during (lambda () (test-browser:press! page key) (settle!)))))
+
+(define ends '((editing:next-line "end of buffer")))
+(define begins '((editing:previous-line "beginning of buffer")))
+
+(define (field alist name) (let ([p (assoc name alist)]) (and p (cdr p))))
+
+;; Where the question's text ends on the page, and the row it ends on.
+(define (question-end)
+  (evaluate (format (string-append
+                      "(() => { const rects = document.querySelector('#view-~a .minibuffer-question').getClientRects();"
+                      " const r = rects[rects.length - 1]; return { x: r.right, top: r.top, bottom: r.bottom }; })()")
+                    (views:id (view)))))
+
+(define (caret)
+  (let ([id (views:id (view))])
+    (test-browser:call (lambda () (views-test/box:caret page id)))))
+
+(define (caret-at-question-end?)
+  (let ([c (caret)] [q (question-end)])
+    (and c
+         (< (abs (- (rectangle-x c) (field q "x"))) 2.5)
+         (< (field q "top") (+ (rectangle-y c) (/ (rectangle-height c) 2)) (field q "bottom")))))
+
+(define (source) (views-test/reader:runs (views:buffer (view))))
+
+(define (read-move pos goal rows)
+  (let ([r (evaluate (views-test/reader:call "move" (views:id (view)) (source) pos 1 (or goal 'null) rows))])
+    (and (pair? r) (list (field r "pos") (field r "x") (field r "went")))))
+
+(test "a prompt whose input is empty paints its caret where the question ends, whether it reads a line or one key"
+  (start! "C-c l")
+  (check (caret-at-question-end?))
+  (test-browser:press! page "C-g")
+  (start! "C-c k")
+  (check (caret-at-question-end?))
+  (test-browser:press! page "n")
+  (check-equal? 'no answer))
+
+(test "Down and Up in a prompt of one row say that the buffer ends and begins and move nothing: with the input empty, at the end of its text, and at its start, where the question's end stands at the same place"
+  (start! "C-c l")
+  (check-equal? (list ends begins) (list (press-failing "<down>") (press-failing "<up>")))
+  (test-browser:type! page "abc")
+  (settle!)
+  (check-equal? (list ends begins) (list (press-failing "<down>") (press-failing "<up>")))
+  (check-equal? (minibuffer:input-end (prompt)) (views:point (view)))
+  (test-browser:press! page "C-a")
+  (settle!)
+  (check-equal? (list ends begins) (list (press-failing "<down>") (press-failing "<up>")))
+  (check-equal? (minibuffer:input-start (prompt)) (views:point (view)))
+  (check-equal? '() (views-test/carets:untrue page (view) (source)))
+  (test-browser:press! page "RET")
+  (check-equal? "abc" answer))
+
+(test "Down and Up at a one-key question move nothing, and the question goes on waiting for its key"
+  (start! "C-c k")
+  (check-equal? (list ends begins) (list (press-failing "<down>") (press-failing "<up>")))
+  (check-equal? 'waiting answer)
+  (test-browser:press! page "y")
+  (check-equal? 'yes answer))
+
+(test "in an input that wraps over several rows, Down and Up move by the rows the page lays out, to where an independent reading of the page lands them"
+  (start! "C-c l")
+  (minibuffer:set-input! (prompt) (apply string-append (map (lambda (i) (format "word~a " i)) (iota 40))))
+  (test-browser:press! page "C-a C-u 9 C-f")
+  (settle!)
+  (let* ([start (views:point (view))] [first (read-move start #f 1)] [goal (cadr first)])
+    (check-equal? 1 (caddr first))
+    (check-equal? '() (press-reporting "<down>"))
+    (check-equal? (car first) (views:point (view)))
+    (check-equal? '() (views-test/carets:untrue page (view) (source)))
+    (let ([second (read-move (views:point (view)) goal 1)])
+      (check-equal? 1 (caddr second))
+      (check-equal? '() (press-reporting "<down>"))
+      (check-equal? (car second) (views:point (view))))
+    (let ([back (read-move (views:point (view)) goal -2)])
+      (check-equal? '() (press-reporting "C-u 2 <up>"))
+      (check-equal? (list start start) (list (car back) (views:point (view))))
+      (check-equal? '() (views-test/carets:untrue page (view) (source)))))
+  (test-browser:press! page "C-g"))

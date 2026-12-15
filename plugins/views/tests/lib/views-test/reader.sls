@@ -205,6 +205,34 @@
                (list (cons "parts" (vector (vector start (if (< start stop) (buffers:text-between doc start stop) "")))))))
            (iota last)))))
 
+;; A buffer's text as the reader takes it where nodes lie inside its
+;; lines: each line its runs of characters, each with the position it
+;; starts at, a run ending where a node opens or closes. A line that
+;; draws no character is one empty part, at the first position past the
+;; openings it starts with.
+(define (runs buffer)
+  (let* ([doc (buffers:document buffer)] [end (document:length doc)] [last (document:line doc end)])
+    (list->vector
+      (map (lambda (i)
+             (let* ([line (+ i 1)] [from (document:line-start doc line)]
+                    [to (if (= line last) end (- (document:line-start doc (+ line 1)) 1))])
+               (let loop ([p from] [start #f] [chars '()] [parts '()])
+                 (define (closed)
+                   (if start (cons (vector start (list->string (reverse chars))) parts) parts))
+                 (if (>= p to)
+                     (let ([parts (closed)])
+                       (list (cons "parts"
+                                   (if (null? parts)
+                                       (vector (vector (let skip ([q from])
+                                                         (if (and (< q to) (document:node? (document:token doc q))) (skip (+ q 1)) q))
+                                                       ""))
+                                       (list->vector (reverse parts))))))
+                     (let ([t (document:token doc p)])
+                       (if (char? t)
+                           (loop (+ p 1) (or start p) (cons t chars) parts)
+                           (loop (+ p 1) #f '() (closed))))))))
+           (iota last)))))
+
 ;; The call of one of the reader's procedures on a view, with a source.
 (define (call name view source . arguments)
   (format "window.__reader.~a(document.getElementById('view-~a'), ~a~a)" name view (json->string source)
