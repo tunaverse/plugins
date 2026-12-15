@@ -53,7 +53,7 @@
        => (lambda (details) (assertion-violation 'views-test/settled:evaluate "the page's script raised" js (cdr details)))]
       [else (let ([value (assoc "value" (cdr (assoc "result" answer)))]) (and value (cdr value)))])))
 
-(define passes 100)
+(define %passes 100)
 
 ;; One pass: Tuna has run what the page posted and the page has applied
 ;; what Tuna drew; then the page is quiet; then Tuna again, for facts the
@@ -63,8 +63,8 @@
   (unless (and (fixnum? view) (fx>= view 0))
     (assertion-violation 'views-test/settled:settle! "not a view's number" view))
   (let loop ([pass 0])
-    (when (fx= pass passes)
-      (assertion-violation 'views-test/settled:settle! "the page did not settle" view passes))
+    (when (fx= pass %passes)
+      (assertion-violation 'views-test/settled:settle! "the page did not settle" view %passes))
     (test-browser:wait-for-applied page)
     (let ([quiet (evaluate page (format "window.__settled(~a).then(() => window.__activity())" view))])
       (test-browser:wait-for-applied page)

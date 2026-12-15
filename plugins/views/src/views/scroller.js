@@ -127,10 +127,6 @@ function setStyle(el, name, value) {
 
 const round = (share) => Math.round(share * 1e5) / 1e5
 
-// A view's rows are the document's and stay in the page's scope, so the
-// element that holds them is no Rocket component: Rocket takes a host's
-// children for the component's own, rewrites every data-* value under
-// them after each morph, and applies them again.
 const sheet = new CSSStyleSheet()
 sheet.replaceSync(`
   #scroller {
@@ -1393,6 +1389,10 @@ function start(host, root) {
   }
 }
 
+// A view's rows are the document's and stay in the page's scope, so the
+// element that holds them is no Rocket component: Rocket takes a host's
+// children for the component's own, rewrites every data-* value under
+// them after each morph, and applies them again.
 customElements.define('tuna-scroller', class extends HTMLElement {
   static observedAttributes = propNames
   #running = null
