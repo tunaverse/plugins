@@ -146,6 +146,17 @@
     (check-equal? at (place))
     (check-move! "<up>" -1 #f)))
 
+(test "the upstream side of a position laid once, as on an empty line, is that one place: the caret is painted there and a move goes on from it"
+  (go! (line-start 3))
+  (let ([downstream (read-move (line-start 3) 1 #f 1)])
+    (views:set-cursor-side! (cursor) -1)
+    (test-browser:wait-for-applied page)
+    (settle!)
+    (check (caret-agrees?))
+    (test-browser:press! page "<down>")
+    (settle!)
+    (check-equal? (list (car downstream) (cadr downstream)) (place))))
+
 (define (mouse! type x y . more)
   (test-browser:call
     (lambda ()

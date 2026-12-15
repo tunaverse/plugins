@@ -2472,7 +2472,6 @@
 
   (define (by-position marks) (list-sort (lambda (a b) (fx< (car a) (car b))) marks))
 
-  ;; The cursors a view draws, by their positions, the primary flagged.
   (define (cursor-points v)
     (if (cursor-visible)
         (by-position
