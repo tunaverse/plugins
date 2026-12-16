@@ -129,9 +129,9 @@
     (views:drop! v)
     (buffers:kill! b)))
 
-;; The page here tells 80 by 20 cells, of which four view lengths past
-;; each edge hold fewer positions than four lines drawn whole do: so
-;; four such lines are drawn each side of the row the page is at.
+;; The page here tells 80 by 20 cells, whose three view lengths hold
+;; fewer positions than two lines drawn whole do: so a draw adds two
+;; such lines each side.
 (define (drawn-rows v top lo hi)
   (views-test/page:report! page v 1 0 #f
     (cons "top" (vector top 0.0)) (cons "bottom" (vector top 0.0)) (cons "ask" (list (cons "rows" (vector lo hi)))))
@@ -140,39 +140,46 @@
           (length (test-user:elements-with e "data-tuna-row"))
           (stand-in e "below"))))
 
-(test "a page that asks for many rows of lines drawn whole is drawn those within four such lines of the row at its top edge, each way, and every row that is no such line; where lines do not wrap it is drawn all it asks"
+(test "a page that asks for many rows of lines drawn whole is drawn two such lines past the row at its top edge, each way, and every row that is no such line; asking again from there it is drawn two more each time; where lines do not wrap it is drawn all it asks"
   (let* ([b (buffers:make (buffers:free-name "bounded")
               (string-append (views-test/text:lines 100)
                              (apply string-append (map (lambda (i) (line whole)) (iota 40)))
                              (views-test/text:lines 100)))]
          [v (views:make b)])
     (views-test/page:view-element page v)
+    (check-equal? '(0 102 139) (drawn-rows v 0 0 241))
+    (check-equal? '(0 102 139) (list (stand-in (views-test/page:view-element page v) "above")
+                                     (length (test-user:elements-with (views-test/page:view-element page v) "data-tuna-row"))
+                                     (stand-in (views-test/page:view-element page v) "below")))
     (check-equal? '(0 104 137) (drawn-rows v 0 0 241))
+    (check-equal? '(118 5 118) (drawn-rows v 120 0 241))
     (check-equal? '(116 9 116) (drawn-rows v 120 0 241))
-    (check-equal? '(136 105 0) (drawn-rows v 200 0 241))
+    (check-equal? '(138 103 0) (drawn-rows v 200 0 241))
+    (check-equal? '(100 3 138) (drawn-rows v 100 100 110))
     (check-equal? '(100 5 136) (drawn-rows v 100 100 110))
+    (check-equal? '(100 7 134) (drawn-rows v 100 100 110))
     (views:set-option! v views:wrap-lines #f)
     (check-equal? '(0 241 0) (drawn-rows v 0 0 241))
     (views:drop! v)
     (buffers:kill! b)))
 
-(test "the first rows a page is drawn of a buffer of lines drawn whole, before it has told anything, hold four such lines past the first"
+(test "the first rows a page is drawn of a buffer of lines drawn whole, before it has told anything, hold two such lines past the first"
   (let* ([b (buffers:make (buffers:free-name "first draw") (apply string-append (map (lambda (i) (line whole)) (iota 100))))]
          [v (views:make b)] [e (views-test/page:element-for-no-client v)])
-    (check-equal? 5 (length (test-user:elements-with e "data-tuna-row")))
+    (check-equal? 3 (length (test-user:elements-with e "data-tuna-row")))
     (views:drop! v)
     (buffers:kill! b)))
 
 ;; The fold joins the first of the eight lines to the last characters of
-;; the third: that row counts as the first line, the two lines whose
-;; starts the fold hides count for nothing, and three more lines fit.
+;; the third: that row counts as the first line, and the two lines whose
+;; starts the fold hides count for nothing.
 (test "lines cut into pieces, and lines whose start a fold hides, count for nothing against that bound"
   (let* ([b (buffers:make (buffers:free-name "pieces")
               (string-append (views-test/text:lines 10) (line (* 6 whole)) (apply string-append (map (lambda (i) (line whole)) (iota 8)))))]
-         [v (views:make b)] [n (pieces (* 6 whole))])
+         [v (views:make b)])
     (views-test/page:view-element page v)
-    (check-equal? (list 0 (+ 10 1 4) 5) (drawn-rows v 0 0 100000))
+    (check-equal? (list 0 (+ 10 1 2) 7) (drawn-rows v 0 0 100000))
     (views:fold! v (+ (views-test/text:line-start v 12) 10) (- (views-test/text:line-start v 15) 10))
-    (check-equal? (list 0 (+ 10 1 1 3) 3) (drawn-rows v 0 0 100000))
+    (check-equal? (list 0 (+ 10 1 1 2) 4) (drawn-rows v 0 0 100000))
     (views:drop! v)
     (buffers:kill! b)))
