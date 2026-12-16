@@ -20,6 +20,8 @@
 (buffers:define-kind stops-none (inline) (stops none))
 (buffers:define-kind stops-held (inline) (stops children))
 (buffers:define-kind stops-row (stops none))
+(buffers:define-kind stops-drawn (inline) (stops none) (draw (lambda (node view) (haml (:span "drawn")))))
+(buffers:define-kind stops-drawn-row (stops none) (draw (lambda (node view) (haml (:div "a row its kind draws")))))
 (buffers:define-kind stops-chip (inline)
   (draw (lambda (node view) (haml (:span ([style "padding: 0 7px"]) (views:draw-children view node))))))
 
@@ -168,7 +170,7 @@
   (go! (cdr (car (reverse (nodes-of stops-none)))))
   (check-equal? 0 (step! "<down>" 1)))
 
-(test "a row's end where the line ends is the downstream side of its position, as before, so Up in the first row from there moves nothing and says that the buffer begins"
+(test "a row's end where the line ends is the downstream side of its position, so Up in the first row from there moves nothing and says that the buffer begins"
   (show! barred)
   (go! (+ (at "a first") 2))
   (step! "<down>" 1)
@@ -276,6 +278,73 @@
           '(0.0 5000.0)))
       (buffers:kill! b))
     (list (numbered stops-word "wo~3,'0d-") (numbered stops-word "wo~3,'0d ") (numbered stops-chip "chip~3,'0d-"))))
+
+(define edges
+  (buffers:make (buffers:free-name "edges")
+    (stops-page '()
+      (stops-para '() (stops-none '() "this starts the buffer") " and text ends the line\n")
+      (stops-para '() "a line of plain text\n")
+      (stops-para '() "text, then "
+                  (stops-none '() (apply string-append (map (lambda (i) (format "words no cursor stands in ~a " i)) (iota 12))))
+                  "and text after it\n")
+      (stops-para '() "a last line of plain text\n"))))
+
+(test "a node that holds no stop at the very start of the buffer, and one that runs over several rows, are walked as the reader walks them: the rows that hold only the long node's text are passed, and Up at the first row says that the buffer begins"
+  (show! edges)
+  (let ([nodes (nodes-of stops-none)] [rows (row-count)])
+    (check (> rows 7))
+    (for-each
+      (lambda (x)
+        (go! (+ (at "a last") 4))
+        (step! "<up>" -1)
+        (when x (aim! x))
+        (let* ([up (let loop ([n 0]) (if (or (= n 20) (= 0 (step! "<up>" -1))) n (loop (+ n 1))))]
+               [down (let loop ([n 0]) (if (or (= n 20) (= 0 (step! "<down>" 1))) n (loop (+ n 1))))])
+          (check (< 2 up (- rows 2)))
+          (check-equal? (+ up 1) down)))
+      '(#f 150.0 5000.0))
+    (go! (car (car nodes)))
+    (check-equal? (car (car nodes)) (views:point v))
+    (check (caret-agrees?))
+    (check-equal? 0 (step! "<up>" -1))
+    (check-equal? 1 (step! "<down>" 1))))
+
+(define drawn
+  (buffers:make (buffers:free-name "drawn")
+    (stops-page '()
+      (stops-para '() "a first line of plain text\n")
+      (stops-drawn-row '() "text the row does not show\n")
+      (stops-para '() "ab " (stops-held '() "own " (stops-drawn '() "drawn") " text " (stops-word '() "child") " own") " cd\n")
+      (stops-para '() "and " (stops-drawn '() "drawn") " in a line of text\n")
+      (stops-para '() "a last line of plain text\n"))))
+
+(test "a node whose kind draws it without its text, and lets no cursor stand in it, is passed where it is a row of its own, offers no place inside a node whose own text holds no stop, and offers its two edges in a line of text: every move lands where the reader lands it"
+  (show! drawn)
+  (for-each
+    (lambda (x)
+      (go! (+ (at "a first") 2))
+      (step! "<down>" 1)
+      (step! "<up>" -1)
+      (when x (aim! x))
+      (let* ([down (walk! "<down>" 1 3)] [up (walk! "<up>" -1 3)])
+        (check-equal? (+ (at "a first") 2) (if x (car up) (car (reverse up))))))
+    '(#f 30.0 45.0 60.0 90.0 5000.0)))
+
+(define many
+  (buffers:make (buffers:free-name "many")
+    (apply stops-page '()
+      (append (list (stops-para '() "a first line\n"))
+              (map (lambda (i) (stops-row '() "no cursor stands here\n")) (iota 1200))
+              (list (stops-para '() "a last line\n"))))))
+
+(test "a move that meets more rows that hold no stop than a page is drawn for one move fails by its command's name and moves nothing: one row down after six answers, three rows down where the page gives the walk up"
+  (show! many)
+  (go! (+ (at "a first") 2))
+  (check-equal? '("its page had not laid out the move's rows after 6 answers") (pressing "<down>"))
+  (check-equal? (list (+ (at "a first") 2) 1) (place))
+  (check-equal? '("its page cannot tell this view's layout") (pressing "C-u 3 <down>"))
+  (check-equal? (list (+ (at "a first") 2) 1) (place))
+  (buffers:kill! many))
 
 (test "the page reported no error"
   (check-equal? '#() (evaluate "window.__errors")))

@@ -65,7 +65,7 @@
   (let loop ([went 0])
     (if (or (= went 20) (= 0 (step! key rows))) went (loop (+ went 1)))))
 
-(test "the commands that move by rows, called in a listing that wraps its lines, go through its entries to where the reader lands them, with the goal at a name's start and inside the names, and pass the folder's header, where no cursor stands: above the first entry the buffer begins"
+(test "the commands that move by rows, called in a listing that wraps its lines, go through its entries to where the reader lands them, with the goal at a name's start, left of the names under the header's text, inside the names and past every row's end, and pass the folder's header, where no cursor stands: above the first entry the buffer begins"
   (check-equal? '("  ." "  .." "  alpha.txt" "  beta.txt" "  delta.txt" "  gamma.txt") (dired-test:lines b))
   (for-each
     (lambda (x)
@@ -81,4 +81,4 @@
       (check-equal? "." (dired-test:point-name))
       (check-equal? 5 (run! "<f5>" 1))
       (check-equal? "gamma.txt" (dired-test:point-name)))
-    '(#f 336.0)))
+    '(#f 10.0 336.0 5000.0)))

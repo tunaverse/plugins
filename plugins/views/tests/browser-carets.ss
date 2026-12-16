@@ -322,3 +322,42 @@
       (list (moving "" boxed 10 1 "null" 1) (moving "" boxed 10 1 "null" -1) (moving "" boxed 3 1 "null" 2) (moving "" boxed 13 1 "null" -2)))
     (check-equal? '((13 1 1 null 1) (3 1 1 null 1) (13 1 1 null 1))
       (list (moving "" boxless 3 1 "null" 1) (moving "" boxless 13 1 "null" -1) (moving "" boxless 3 1 "null" 2)))))
+
+(test "a node drawn without its text, whose mark says that no cursor stands in it, is a place for the reader of rows only at its two edges in text that offers places: standing in no text it is a row the walk passes, and in text that holds no stop of its own it offers nothing"
+  (let ([block (string-append "<div><div class=\"line\" data-tuna-at=\"t1\">abcd</div>"
+                              "<div data-tuna-at=\"n6 stops-none\" data-to=\"14\" style=\"display: contents\"><div>hidden</div></div>"
+                              "<div class=\"line\" data-tuna-at=\"t15\">wxyz</div></div>")]
+        [held (string-append "<div><div data-tuna-at=\"n0 stops-children\" data-to=\"30\"><div class=\"line\" data-tuna-at=\"t1\">"
+                             "<span data-tuna-at=\"t1\">own </span><span data-tuna-at=\"n5 stops-none\" data-to=\"12\">hidden</span>"
+                             "<span data-tuna-at=\"t12\"> own </span><span data-tuna-at=\"n17\" data-to=\"24\"><span data-tuna-at=\"t18\">child</span></span>"
+                             "</div></div><div class=\"line\" data-tuna-at=\"t31\">abcdefghijklmnopqrstuvwxyz</div></div>")]
+        [amid (string-append "<div class=\"line\" data-tuna-at=\"t1\"><span data-tuna-at=\"t1\">ab</span>"
+                             "<span data-tuna-at=\"n3 stops-none\" data-to=\"9\">hidden</span><span data-tuna-at=\"t9\">gh</span></div>"
+                             "<div class=\"line\" data-tuna-at=\"t12\">ijklmnopqr</div>")]
+        [ch (lambda (n) (format "~a * parseFloat(getComputedStyle(box).fontSize) * 0.6" n))])
+    (check-equal? '((17 1 1 null 1) (3 1 1 null 1)) (list (moving "" block 3 1 "null" 1) (moving "" block 17 1 "null" -1)))
+    (check-equal? '((18 1 1 #(17 18) 1) (18 1 1 #(17 18) 1) (18 1 1 #(17 18) 1) (18 1 1 #(17 18) 1))
+      (map (lambda (x) (moving "" held 33 1 (ch x) -1)) '(0 3 6 9)))
+    (check-equal? '(2 3 3 3 9 10) (map (lambda (x) (car (moving "" amid 13 1 (ch x) -1))) '(1.2 2.2 3.4 4.6 5.8 8.8)))))
+
+(test "the reader of rows takes for the row past a row the nearest block past it down the page, and of the blocks side by side there the nearest across: a wide block further on does not draw a walk whose goal lies beside a narrow one, and a taller block beside the row is no row past it"
+  (let ([narrow (string-append "<div><div class=\"line\" data-tuna-at=\"t1\">a wide first line of text</div>"
+                               "<div style=\"margin-left: 30ch; width: 6ch\"><div class=\"line\" data-tuna-at=\"t30\">name1</div></div>"
+                               "<div style=\"margin-left: 30ch; width: 6ch\"><div class=\"line\" data-tuna-at=\"t40\">name2</div></div></div>")]
+        [beside (string-append "<div style=\"display: flex; align-items: flex-start\">"
+                               "<div style=\"width: 10ch\"><div class=\"line\" data-tuna-at=\"t1\">aa</div><div class=\"line\" data-tuna-at=\"t10\">bb</div></div>"
+                               "<div style=\"width: 10ch\"><div class=\"line\" style=\"line-height: 3\" data-tuna-at=\"t20\">cc</div>"
+                               "<div class=\"line\" data-tuna-at=\"t30\">dd</div></div></div>")]
+        [ch (lambda (n) (format "~a * parseFloat(getComputedStyle(box).fontSize) * 0.6" n))])
+    (check-equal? '(30 30 35 35) (map (lambda (x) (car (moving "width: 60ch" narrow 42 1 (ch x) -1))) '(2 20 40 58)))
+    (check-equal? '(3 21 26) (map (lambda (x) (car (moving "width: 60ch" narrow 32 1 (ch x) -1))) '(2 20 58)))
+    (check-equal? '((30 1 1 null 1) (11 1 1 null 1) (20 1 1 null 1))
+      (list (moving "" beside 10 1 "null" 1) (moving "" beside 2 1 "null" 1) (moving "" beside 30 1 "null" -1)))))
+
+(test "a run of tokens that show no box, read from its far end, costs the reader of rows one reading of each: the walk past two thousand of them lands on the row after them"
+  (let ([run (apply string-append
+               (map (lambda (i) (format "<div data-tuna-at=\"n~a\" data-to=\"~a\" style=\"display: contents\"><hr style=\"border: 0; height: 0; margin: 0\"></div>" (+ 10 i) (+ 11 i)))
+                    (iota 2000)))])
+    (check-equal? '(3013 1 1 null 1)
+      (moving "" (string-append "<div><div class=\"line\" data-tuna-at=\"t1\">abcd</div>" run "<div class=\"line\" data-tuna-at=\"t3010\">wxyz</div></div>")
+              4 1 "null" 1))))

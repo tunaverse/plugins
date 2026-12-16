@@ -59,7 +59,7 @@
   (let loop ([went 0])
     (if (or (= went 30) (= 0 (step! key rows))) went (loop (+ went 1)))))
 
-(test "Up and Down in a chat that shows a question with buttons go through the transcript, the question and the prompt to where the reader lands them, with the goal at the left and at places on and between the two buttons: in the row of buttons, whose own text holds no stop, on a button"
+(test "Up and Down in a chat that shows a question with buttons go through the transcript, the question and the prompt to where the reader lands them, with the goal at the left, at places on and between the two buttons, past the last button and at the view's right: in the row of buttons, whose own text holds no stop, on a button"
   (check-equal? 1 (length (test-browser:call (lambda () (page-query page ".chat-actions")))))
   (for-each
     (lambda (x)
@@ -74,4 +74,4 @@
       (let* ([up (run! "<up>" -1)] [down (run! "<down>" 1)])
         (check (> up 2))
         (check-equal? (+ up 1) down)))
-    '(#f 22.0 30.0 38.0)))
+    '(#f 22.0 30.0 38.0 60.0 120.0 5000.0)))
