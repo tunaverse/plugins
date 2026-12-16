@@ -245,10 +245,16 @@
   ;; Where lines wrap, the pieces of a cut line each wrap from where the
   ;; first one drawn starts, so its rows of text depend on which pieces a
   ;; page holds. A line up to this long is drawn whole instead, one row
-  ;; whose text every page lays out alike. A browser splits a text node
-  ;; longer than 65,536 characters, so a whole line stays under that.
+  ;; whose text every page lays out alike. A whole line is drawn past
+  ;; the view at both ends, so the longer it may be, the more a screen
+  ;; holds that no one sees: in densely coloured text, 4,096 drew, sent
+  ;; and laid out a scroll, a jump and a key in the time pieces took,
+  ;; 8,192 took 1.7 times as long to fill in a scroll where short lines
+  ;; lead into long ones, and 16,384 took 3.9 times. A browser splits a
+  ;; text node longer than 65,536 characters, so a whole line stays
+  ;; under that.
   (define wrap-whole-length
-    (let ([n 16384])
+    (let ([n 4096])
       (assert (fx<= wrap-piece-length n 65535))
       n))
 

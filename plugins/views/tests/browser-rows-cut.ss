@@ -66,8 +66,10 @@
 (define (key! key code)
   (evaluate (format "document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: '~a', code: '~a' }))" key code)))
 
-(define (read-move pos rows)
-  (let ([r (evaluate (views-test/reader:call "move" id (source) pos 1 'null rows))])
+;; Where the reader lands a cursor at POS so many rows on, toward GOAL
+;; where a run of moves keeps one.
+(define (read-move pos rows . goal)
+  (let ([r (evaluate (views-test/reader:call "move" id (source) pos 1 (if (and (pair? goal) (car goal)) (car goal) 'null) rows))])
     (and (pair? r) (field r "pos"))))
 
 (define (show! pos)
@@ -90,7 +92,7 @@
 
 (define near (+ (line-start 2) 3))
 (define in-pieces (+ (line-start 201) 9000))
-(define in-whole (+ (line-start 402) 9000))
+(define in-whole (+ (line-start 402) (quotient wrap-whole-length 2)))
 
 (define (measured)
   (evaluate (format "[...document.getElementById('view-~a').children].filter((el) => el.slot === 'measure').length" id)))
@@ -101,9 +103,11 @@
   (cursors! in-pieces)
   (show! in-pieces)
   (check (< 3 (evaluate (format "document.querySelectorAll('#view-~a [data-tuna-piece]').length" id))))
+  ;; A run of moves keeps its goal though the pieces the page holds
+  ;; change under it and the line's rows break elsewhere.
   (for-each
     (lambda (key rows)
-      (let ([want (read-move (views:point v) rows)])
+      (let ([want (read-move (views:point v) rows (views:cursor-goal-x (car (views:cursors v))))])
         (check (not (= want (views:point v))))
         (test-browser:press! page key)
         (settle!)

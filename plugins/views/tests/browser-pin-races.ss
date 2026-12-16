@@ -99,7 +99,10 @@
 (define cut (buffers:make (buffers:free-name "cut") (string-append (views-test/one-line:text 750000) "\n")))
 
 (define whole-line
-  (buffers:make (buffers:free-name "whole") (string-append "first\n" (views-test/one-line:text (- wrap-whole-length 100)) "\nlast\n")))
+  (buffers:make (buffers:free-name "whole")
+    (string-append "first\n"
+                   (apply string-append (map (lambda (i) (string-append (views-test/one-line:text (- wrap-whole-length 100)) "\n")) (iota 6)))
+                   "last\n")))
 
 (define below (buffers:make (buffers:free-name "below") (string-append "first\n" (views-test/one-line:text 750000) "\n")))
 
@@ -207,7 +210,7 @@
 (test "at a hand's rest inside a row taller than the view, a point the view shows stays where it is, and one it has left comes into view"
   (show! whole-line)
   (layout:select! reading)
-  (wheel-by! reading 1500)
+  (wheel-by! reading 300)
   (let ([box (test-browser:call (lambda () (element-box (car (page-query page (format "#view-~a" (views:id reading)))))))])
     (click-at! (+ (rectangle-x box) 300) (+ (rectangle-y box) (quotient (exact (round (rectangle-height box))) 2)))
     (test-browser:wait-for-applied page)
@@ -221,7 +224,7 @@
       (wheel-by! reading 1200)
       (check (not (= clicked (views:point reading))))
       (check (caret-in-view? reading))
-      (check (< clicked (views:point reading) (document:line-start (buffers:document whole-line) 3)))))
+      (check (< clicked (views:point reading)))))
   (layout:select! typing))
 
 (test "the page reported no error"

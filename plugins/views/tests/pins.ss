@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (views) (buffers) (document) (options) (layout) (web) (tables) (test-user)
-        (views-test page) (views-test text))
+        (views rows) (views-test page) (views-test text))
 
 (options:set! views:scroll-margin 0 views:wrap-lines #t)
 
@@ -95,7 +95,9 @@
 
 ;; A row of the view that is many rows of text: the page shows the
 ;; middle of it, and tells the rows of text it shows whole.
-(define tall (buffers:make (buffers:free-name "tall") (string-append "first\n" (make-string 9000 #\x) "\nlast\n")))
+(define tall (buffers:make (buffers:free-name "tall") (string-append "first\n" (make-string 4000 #\x) "\nlast\n")))
+
+(assert (< 4000 wrap-whole-length))
 
 (define (rest-inside! n first last end)
   (report! page v 2 0 #t (cons "top" '#(1 0.4)) (cons "bottom" '#(1 0.6)) (pin n (mark) first last end)))
@@ -103,18 +105,18 @@
 (test "at a hand's rest inside a row taller than the view, point in the text the page shows stays, point before it goes to the first row of that text and point after it to the last"
   (views:set-buffer! v tall)
   (buffers:with-buffer tall (options:set-local! views:hand-scroll-moves-point #t))
-  (let* ([start (line-start v 2)] [first (+ start 3600)] [last (+ start 5300)] [end (+ start 5400)]
+  (let* ([start (line-start v 2)] [first (+ start 1600)] [last (+ start 2300)] [end (+ start 2400)]
          [rested (lambda (point n)
                    (views:set-point! v point)
                    (rest-inside! n first last end)
                    (views:point v))])
-    (check-equal? (+ start 4000) (rested (+ start 4000) 20))
-    (check-equal? (+ start 5350) (rested (+ start 5350) 21))
+    (check-equal? (+ start 2000) (rested (+ start 2000) 20))
+    (check-equal? (+ start 2350) (rested (+ start 2350) 21))
     (check-equal? first (rested first 22))
     (check-equal? end (rested end 23))
     (check-equal? first (rested (+ start 100) 24))
     (check-equal? first (rested 2 25))
-    (check-equal? last (rested (+ start 8000) 26))
+    (check-equal? last (rested (+ start 3500) 26))
     (check-equal? last (rested (+ (line-start v 3) 2) 27))))
 
 (test "a page that tells no pin moves point by the view's rows, and so does a view that does not wrap, whatever pin its page tells"
@@ -124,7 +126,7 @@
     (check-equal? (line-start v 3) (views:point v))
     (views:set-option! v views:wrap-lines #f)
     (views:set-point! v (+ start 100))
-    (report! page v 1 0 #t (pin 30 (mark) (+ start 3600) (+ start 5300) (+ start 5400)))
+    (report! page v 1 0 #t (pin 30 (mark) (+ start 1600) (+ start 2300) (+ start 2400)))
     (check-equal? (+ start 100) (views:point v))
     (views:remove-option! v views:wrap-lines)))
 
@@ -134,12 +136,12 @@
          [switched (lambda (point n)
                      (views:set-point! v point)
                      (report! page v 1 0 #t)
-                     (rest-inside! n (+ start 3600) (+ start 5300) (+ start 5400))
+                     (rest-inside! n (+ start 1600) (+ start 2300) (+ start 2400))
                      (views:set-option! v views:wrap-lines #f)
                      (let ([kept (field (views-test/page:prop (element) "keep") "to")])
                        (views:remove-option! v views:wrap-lines)
                        kept))])
-    (check-equal? #t (switched (+ start 4000) 40))
+    (check-equal? #t (switched (+ start 2000) 40))
     (check-equal? #f (switched (+ start 100) 41))
-    (check-equal? #f (switched (+ start 8000) 42)))
+    (check-equal? #f (switched (+ start 3500) 42)))
   (views:set-buffer! v b))

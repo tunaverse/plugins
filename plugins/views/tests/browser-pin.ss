@@ -132,8 +132,8 @@
 
 (test "so it does in a line drawn whole, a row of the view far taller than the view"
   (show! whole-line)
-  (wheel-by! reading 1500)
-  (check (> (first-shown whole-line) 2000))
+  (wheel-by! reading 300)
+  (check (> (first-shown whole-line) 1000))
   (check-equal? 0 (evaluate (format "document.querySelectorAll('#view-~a [data-tuna-piece]').length" (views:id reading))))
   (views:set-point! typing (document:line-start (buffers:document whole-line) 2))
   (test-browser:wait-for-applied page)

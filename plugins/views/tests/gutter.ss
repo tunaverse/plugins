@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (haml) (views) (buffers) (document) (options) (tables) (keys) (commands) (test-user)
-        (views-test page) (views-test text))
+        (views rows) (views-test page) (views-test text))
 
 (define desktop (views-test/page:open 400))
 (define phone (views-test/page:open 200))
@@ -132,8 +132,8 @@
   (views:set-mark! v #f)
   (buffers:remove-span! (buffers:layer b headings) '((before . "Heading"))))
 
-(test "a line longer than a segment, wrapped, carries its cells on its first segment only"
-  (let* ([long (buffers:make (buffers:free-name "long") (string-append (make-string 1500 #\x) "\nshort\n"))]
+(test "a line cut into segments, wrapped, carries its cells on its first segment only"
+  (let* ([long (buffers:make (buffers:free-name "long") (string-append (make-string (+ wrap-whole-length 1500) #\x) "\nshort\n"))]
          [lv (views:make long)]
          [every-line (lambda (view c start end)
                        (and (eq? view lv) (list (list 1 "1") (list (views-test/text:line-start lv 2) "2"))))])
@@ -142,6 +142,18 @@
       (check (> (length pieces) 1))
       (check-equal? '("0") (map (lambda (p) (test-user:element-attribute p "data-tuna-piece"))
                                 (filter (lambda (p) (pair? (test-user:elements p "view-gutter"))) pieces)))
+      (check-equal? '((("numbers" "1")) (("numbers" "2")))
+                    (list-head (map cells-of (filter (lambda (l) (pair? (test-user:elements l "view-gutter"))) items)) 2)))
+    (tables:remove! views:gutter-sources every-line)))
+
+(test "a wrapped line longer than a segment that is drawn whole is one row with no segment, and carries its cells once"
+  (let* ([long (buffers:make (buffers:free-name "whole") (string-append (make-string 1500 #\x) "\nshort\n"))]
+         [lv (views:make long)]
+         [every-line (lambda (view c start end)
+                       (and (eq? view lv) (list (list 1 "1") (list (views-test/text:line-start lv 2) "2"))))])
+    (tables:set! views:gutter-sources every-line (views:gutter-column 30 "numbers" 2))
+    (let* ([e (drawn desktop lv)] [items (lines-of e)])
+      (check-equal? '() (test-user:elements-with e "data-tuna-piece"))
       (check-equal? '((("numbers" "1")) (("numbers" "2")))
                     (list-head (map cells-of (filter (lambda (l) (pair? (test-user:elements l "view-gutter"))) items)) 2)))
     (tables:remove! views:gutter-sources every-line)))

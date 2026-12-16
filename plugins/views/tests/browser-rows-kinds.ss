@@ -1,6 +1,6 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (json) (web) (views) (layout) (buffers) (document)
-        (editing) (undo) (echo-area) (options) (tables) (web-test relay) (views-test settled) (views-test box) (views-test reader)
-        (views-test prose))
+        (editing) (undo) (echo-area) (options) (tables) (views rows) (web-test relay) (views-test settled) (views-test box)
+        (views-test reader) (views-test prose))
 
 (define early
   (string-append web-test/relay:script
@@ -163,11 +163,11 @@
         (check (> (views:point v) (line-start 300)))
         (check-equal? (car serial) (views:point v))))))
 
-(test "a line longer than one of its pieces is walked row by row, through piece after piece, as the reader walks it"
-  (let ([long (apply string-append (map (lambda (i) (views-test/prose:line (+ 2 (* 7 i)))) (iota 12)))])
+(test "a line cut into pieces is walked row by row, through piece after piece, as the reader walks it"
+  (let ([long (apply string-append (map (lambda (i) (views-test/prose:line (+ 2 (* 7 i)))) (iota 40)))])
     (show! (buffers:make (buffers:free-name "pieces") (string-append "first\n" long "\nlast\n")))
     (set! source plain)
-    (check (> (string-length long) 2000))
+    (check (> (string-length long) wrap-whole-length))
     (check-equal? (vector 0 #t)
       (evaluate (format (string-append "(() => { const ps = [...document.getElementById('view-~a').children[1].querySelectorAll('[data-tuna-piece]')];"
                                        " return [Number(ps[0].dataset.tunaPiece), ps.length >= 4]; })()")

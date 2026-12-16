@@ -2521,7 +2521,9 @@
   ;; The rows drawn beside the view's own for one move hold at most this
   ;; many positions, over all its cursors: a line drawn whole may be many
   ;; times a row of text, and a screen has a size it must stay under.
-  (define most-route-positions (fx* 8 wrap-whole-length))
+  ;; Densely coloured text drew as some six bytes a position, so this
+  ;; many is under a megabyte of the four a screen may be.
+  (define most-route-positions 131072)
 
   ;; The pieces of a cut line wrap from where the first one drawn starts,
   ;; so rows drawn apart from the view's own to be read would break
