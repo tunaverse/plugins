@@ -679,6 +679,37 @@ export function read(roots, left, foreign) {
       }
       return found
     },
+    // The rows of text that lie wholly between TOP and BOTTOM: where
+    // the first of them starts, and where the last starts and ends.
+    // Null where none does. A block's rows come in the order of its
+    // text, so the first row past TOP and the last before BOTTOM are
+    // found by halving.
+    shown(top, bottom) {
+      let first = null
+      let last = null
+      for (const b of blocks) {
+        const r = outerOf(b)
+        if (r.bottom <= top || r.top >= bottom) continue
+        const units = unitsOf(b)
+        if (units.length === 0) {
+          const row = b.emptyAt === null ? null : emptyRow(b)
+          if (row === null || row.top < top - near || row.bottom > bottom + near) continue
+          first ??= b.emptyAt
+          last = [b.emptyAt, b.emptyAt]
+          continue
+        }
+        const inside = (row) => row !== null && row.top >= top - near && row.bottom <= bottom + near
+        if (first === null) {
+          const k = firstFrom(-1, 1, units.length, (i) => { const g = boxOf(units[i]); return g !== null && g.top >= top - near })
+          const row = k < units.length ? rowOf(b, k) : null
+          if (inside(row)) first = units[row.lo].start
+        }
+        const k = firstFrom(units.length, -1, -1, (i) => { const g = boxOf(units[i]); return g !== null && g.bottom <= bottom + near })
+        const row = k >= 0 ? rowOf(b, k) : null
+        if (inside(row)) last = [units[row.lo].start, units[row.hi - 1].end]
+      }
+      return first === null || last === null ? null : { first, last }
+    },
     // The caret's box, or null where the position is not laid out.
     caret(pos, side) {
       const c = caret(pos, side)

@@ -233,10 +233,22 @@
   ;; left edge, the cells that fit, and whether the view showed the
   ;; text's end.
   ;; PLACED is the number of the last place the page laid, or passed
-  ;; over under a hand.
+  ;; over under a hand. PIN is the text the page saw at its edges, or #f
+  ;; where it told none.
   (define-record-type facts
     (sealed #t)
-    (fields top top-share bottom bottom-share x left columns rows at-end? placed))
+    (fields top top-share bottom bottom-share x left columns rows at-end? placed pin))
+
+  ;; The rows of text a page showed whole, as anchors: FIRST where the
+  ;; first of them starts, LAST where the last starts and END where that
+  ;; one ends. A row of the view may be many rows of text, so these say
+  ;; what a reader sees where the rows at the view's edges do not. NUMBER
+  ;; is the page's name for the reading, which a screen gives back with
+  ;; where FIRST is after an edit, so the page can lay that text where it
+  ;; stood. VERSION is the buffer's that the page read the text at.
+  (define-record-type pin
+    (sealed #t)
+    (fields number version first last end))
 
   (define (facts-place kind f)
     (make-place kind (facts-top f) (facts-top-share f) (facts-x f) (facts-left f) #f))
@@ -1690,32 +1702,36 @@
                        (and cs (client-view-facts cs) (or (not newest?) (placed-now? v cs)) cs)))])
       (or (telling (view-record-place-by v) #f) (telling (leader-of v) #t))))
 
-  ;; Whether the page CS is kept for showed the primary cursor, as far
-  ;; as whole rows and whole columns say: the page is not asked, since
-  ;; no command waits where an option changes. It named rows by their
-  ;; starts as rows were counted when it told, WRAPPED? or not, and rows
-  ;; are counted otherwise now: the bottom row then ended where its
-  ;; piece does, which is far short of where its line does.
+  ;; Whether the page CS is kept for showed the primary cursor: the page
+  ;; is not asked, since no command waits where an option changes. Where
+  ;; lines wrapped and the page told the rows of text it showed whole,
+  ;; those say. Else whole rows and whole columns do: the page named rows
+  ;; by their starts as rows were counted when it told, WRAPPED? or not,
+  ;; and rows are counted otherwise now: the bottom row then ended where
+  ;; its piece does, which is far short of where its line does.
   (define (told-cursor? v doc cs wrapped?)
     (let* ([f (client-view-facts cs)]
            [p (point-of (car (view-record-cursors v)))]
-           [top (spot-position (facts-top f))] [bottom (spot-position (facts-bottom f))])
-      (and (fx>= p top)
-           (let-values ([(n s e) (row-at v doc bottom)] [(lo hi) (item-bounds v doc)])
-             (let* ([cut (and wrapped? (row-cut-line-under v doc s e #t))]
-                    [end (cond
-                           [(not (> (facts-bottom-share f) 0)) bottom]
-                           [cut (let-values ([(a z i) (cut-piece-at v doc cut bottom)]) z)]
-                           [else e])])
-               (or (fx< p end) (fx>= end hi))))
-           (or wrapped?
-               (let-values ([(n s e) (row-at v doc p)])
-                 (let* ([columns (or (facts-columns f) (let ([sized (client-view-sized cs)]) (and sized (car sized))))]
-                        [piece (find-first (lambda (l) (fx<= s (spot-position (car l)) (fx- e 1))) (facts-left f))]
-                        [left (if piece
-                                  (+ (fx- (spot-position (car piece)) s) (* (cdr piece) segment-length))
-                                  (facts-x f))])
-                   (and columns (<= left (fx- p s) (+ left columns)))))))))
+           [top (spot-position (facts-top f))] [bottom (spot-position (facts-bottom f))]
+           [pin (and wrapped? (facts-pin f))])
+      (if pin
+          (fx<= (spot-position (pin-first pin)) p (spot-position (pin-end pin)))
+          (and (fx>= p top)
+               (let-values ([(n s e) (row-at v doc bottom)] [(lo hi) (item-bounds v doc)])
+                 (let* ([cut (and wrapped? (row-cut-line-under v doc s e #t))]
+                        [end (cond
+                               [(not (> (facts-bottom-share f) 0)) bottom]
+                               [cut (let-values ([(a z i) (cut-piece-at v doc cut bottom)]) z)]
+                               [else e])])
+                   (or (fx< p end) (fx>= end hi))))
+               (or wrapped?
+                   (let-values ([(n s e) (row-at v doc p)])
+                     (let* ([columns (or (facts-columns f) (let ([sized (client-view-sized cs)]) (and sized (car sized))))]
+                            [piece (find-first (lambda (l) (fx<= s (spot-position (car l)) (fx- e 1))) (facts-left f))]
+                            [left (if piece
+                                      (+ (fx- (spot-position (car piece)) s) (* (cdr piece) segment-length))
+                                      (facts-x f))])
+                       (and columns (<= left (fx- p s) (+ left columns))))))))))
 
   ;; The place PL as the other wrapping lays it. What stood at the
   ;; view's corner was so far into a row that was the top one, or into a
@@ -2085,23 +2101,31 @@
 
   ;; As Emacs's scrolling does, point that the view left goes to the start
   ;; of the first row wholly in view past the scroll margin, or of the
-  ;; last, whichever it passed. Where an edge falls between two rows, it
-  ;; names the row that starts there with a share of 0, so the last row
-  ;; wholly in view is the one before the bottom edge's, unless all of
-  ;; that row shows.
+  ;; last, whichever it passed. Where lines wrap, a row of the view may
+  ;; be many rows of text and taller than the view, so the rows are the
+  ;; rows of text the page told it showed whole, inside its scroll
+  ;; margin. A page that told none, and a view that does not wrap, go by
+  ;; the view's rows: where an edge falls between two rows, it names the
+  ;; row that starts there with a share of 0, so the last row wholly in
+  ;; view is the one before the bottom edge's, unless all of that row
+  ;; shows.
   (define (move-point-into-view! v b doc f)
-    (let* ([p (point-of (car (view-record-cursors v)))]
-           [top (row-of v doc (spot-position (facts-top f)))]
-           [bottom (row-of v doc (spot-position (facts-bottom f)))]
-           [whole (if (> (facts-top-share f) 0) (fx+ top 1) top)]
-           [end (fxmax whole (if (>= (facts-bottom-share f) 1) bottom (fx- bottom 1)))]
-           [margin (fxmin (scroll-margin) (fxquotient (fx+ (fx- end whole) 1) 4))]
-           [first (fx+ whole margin)]
-           [last (fxmax first (fx- end margin))]
-           [row (row-of v doc p)])
-      (cond
-        [(fx< row first) (set-point-quietly! v b (row-position v doc first))]
-        [(fx> row last) (set-point-quietly! v b (row-position v doc last))])))
+    (let ([p (point-of (car (view-record-cursors v)))] [pin (and (wrap-lines) (facts-pin f))])
+      (if pin
+          (cond
+            [(fx< p (spot-position (pin-first pin))) (set-point-quietly! v b (spot-position (pin-first pin)))]
+            [(fx> p (spot-position (pin-end pin))) (set-point-quietly! v b (spot-position (pin-last pin)))])
+          (let* ([top (row-of v doc (spot-position (facts-top f)))]
+                 [bottom (row-of v doc (spot-position (facts-bottom f)))]
+                 [whole (if (> (facts-top-share f) 0) (fx+ top 1) top)]
+                 [end (fxmax whole (if (>= (facts-bottom-share f) 1) bottom (fx- bottom 1)))]
+                 [margin (fxmin (scroll-margin) (fxquotient (fx+ (fx- end whole) 1) 4))]
+                 [first (fx+ whole margin)]
+                 [last (fxmax first (fx- end margin))]
+                 [row (row-of v doc p)])
+            (cond
+              [(fx< row first) (set-point-quietly! v b (row-position v doc first))]
+              [(fx> row last) (set-point-quietly! v b (row-position v doc last))])))))
 
   (define (follows-point? v) (view-record-moved? v))
 
@@ -2554,7 +2578,11 @@
            [to (fxmax 0 (fxmin (fx- total 1) (fx+ row (exact (round (- (top f) (top before)))))))]
            [s (row-position v doc to)]
            [e (if (fx< (fx+ to 1) total) (fx- (row-position v doc (fx+ to 1)) 1) (let-values ([(lo hi) (bounds-of v)]) hi))])
-      (set-point-quietly! v b (fxmax s (fxmin e (fx+ s (fx- p (row-position v doc row))))))))
+      (set-point-quietly! v b (fxmax s (fxmin e (fx+ s (fx- p (row-position v doc row))))))
+      ;; Inside a row of many rows of text the step is a share of one
+      ;; row, and point's place in it would be left out of view.
+      (when (and (wrap-lines) (facts-pin f))
+        (move-point-into-view! v b doc f))))
 
   (define (raise-scroll-limit who forward?)
     (raise (condition (%make-scroll-limit) (make-who-condition who)
@@ -3233,6 +3261,7 @@
                               ["keep" (and keep (prop keep))]
                               ["carets" (and (pair? carets) (prop (list->vector carets)))]
                               ["regions" (let ([marks (region-marks ctx)]) (and marks (prop marks)))]
+                              ["pin" (let ([pin (pin-prop v ctx cs)]) (and pin (prop pin)))]
                               ["asks" (client-view-asks cs)]
                               ["question" (and question (prop (question-prop question)))]
                               ["reach" (number->string (inexact (drawn-screens)))]
@@ -3244,6 +3273,18 @@
             root-html)
           (stand-in (fxmax 0 (fx- total end)))
           routes-html))))
+
+  ;; Once the text has changed since a page read what it showed, the
+  ;; page is told where the first of that text is, by the page's own
+  ;; name for the reading, so it can lay the text where it stood: the
+  ;; rows it held by their numbers may be other text since. A position
+  ;; the page is not drawn has no place for it to lay.
+  (define (pin-prop v ctx cs)
+    (let* ([f (client-view-facts cs)] [pin (and f (facts-pin f))])
+      (and pin (fx< (pin-version pin) (buffers:version (view-record-buffer v)))
+           (let ([p (spot-position (pin-first pin))])
+             (and (fx<= (context-ws ctx) p) (fx< p (context-we ctx))
+                  (list (cons "n" (pin-number pin)) (cons "to" (vector p 1))))))))
 
   ;; The cursors the page paints a caret for: each one in the rows drawn
   ;; that is not drawn on a node, as its position, its side and whether
@@ -4837,15 +4878,39 @@
   (define (malformed-facts item)
     (assertion-violation 'views "not a view's facts" item))
 
+  (define (told-pin? x)
+    (and (list? x) (for-all pair? x)
+         (count? (field-or-false x "n")) (string? (field-or-false x "at"))
+         (let ([rows (field-or-false x "rows")])
+           (and (counts? rows 3 count?) (fx<= (vector-ref rows 0) (vector-ref rows 1) (vector-ref rows 2))))))
+
+  ;; The pin a page told, or #f where it read another view or another
+  ;; showing of this one, or text whose edits since are kept no longer.
+  ;; Its positions are counted at the version its mark names, and are
+  ;; kept as anchors from where the edits since have left them.
+  (define (pin-told v b item)
+    (let* ([x (field-or-false item "pin")] [sm (and x (read-marks (vector (field x "at"))))])
+      (and sm (eqv? (spot-marks-view sm) (view-record-id v)) (fx= (spot-marks-showing sm) (view-record-shown-count v))
+           (let ([version (spot-marks-version sm)] [rows (field x "rows")])
+             (unless (fx<= version (buffers:version b))
+               (malformed-facts item))
+             (let ([edits (buffers:edits-since b version)])
+               (and edits
+                    (let ([size (fold-left (lambda (n e) (fx- n (edit-delta e))) (buffer-length b) edits)])
+                      (unless (fx< (vector-ref rows 2) size)
+                        (malformed-facts item))
+                      (let ([now (lambda (i) (make-spot b (buffers:map-position b (vector-ref rows i) version) #f))])
+                        (make-pin (field x "n") version (now 0) (now 1) (now 2))))))))))
+
   (define (facts-item? item)
     (let ([top (field-or-false item "top")] [bottom (field-or-false item "bottom")]
           [x (field-or-false item "x")] [left (field-or-false item "left")] [cells (field-or-false item "cells")]
-          [placed (field-or-false item "placed")] [ask (field-or-false item "ask")])
+          [placed (field-or-false item "placed")] [ask (field-or-false item "ask")] [pin (field-or-false item "pin")])
       (and (count? (field-or-false item "id")) (count? (field-or-false item "version")) (count? (field-or-false item "r"))
            (row-share? top) (row-share? bottom) (real? x) (finite? x) (>= x 0)
            (vector? left) (for-all piece-share? (vector->list left))
            (or (not cells) (counts? cells 2 count?)) (or (not placed) (fixnum? placed))
-           (or (not ask) (asked? ask)) (boolean? (field-or-false item "rest")))))
+           (or (not ask) (asked? ask)) (or (not pin) (told-pin? pin)) (boolean? (field-or-false item "rest")))))
 
   ;; A page names rows by their numbers at the version it had, so they are
   ;; moved through the steps since, and kept as anchors, which edits move
@@ -4869,7 +4934,10 @@
         (malformed-facts item))
       (let ([v (find-view id)])
         (when v
-          (let* ([b (bound-buffer v)] [cs (view-client v c)] [newer? (fx> r (client-view-told cs))])
+          ;; A pin that names no text of the buffer is refused before the
+          ;; report changes anything.
+          (let* ([b (bound-buffer v)] [cs (view-client v c)] [newer? (fx> r (client-view-told cs))]
+                 [pin (and b (pin-told v b item))])
             (when (and ask newer?) (client-view-asks-set! cs (fx+ (client-view-asks cs) 1)))
             (when (and b newer?)
               (client-view-told-set! cs r)
@@ -4898,7 +4966,7 @@
                                             (if cells (vector-ref cells 0) (and old (facts-columns old)))
                                             (if cells (vector-ref cells 1) (and old (facts-rows old)))
                                             (and (fx>= (vector-ref bottom 0) (fx- then 1)) (>= (vector-ref bottom 1) 1))
-                                            placed)]
+                                            placed pin)]
                              [step (client-view-step cs)]
                              [now? (eqv? placed (if step (page-step-number step) (view-record-place-number v)))])
                         (client-view-facts-set! cs f)
@@ -4939,7 +5007,7 @@
                       (client-view-facts-set! cs
                         (make-facts (facts-top old) (facts-top-share old) (facts-bottom old) (facts-bottom-share old)
                                     (facts-x old) (facts-left old) (vector-ref cells 0) (vector-ref cells 1)
-                                    (facts-at-end? old) (facts-placed old)))))))))))
+                                    (facts-at-end? old) (facts-placed old) (facts-pin old)))))))))))
       taken))
 
   ;; A stale press is kept too, so the release after it reports nothing

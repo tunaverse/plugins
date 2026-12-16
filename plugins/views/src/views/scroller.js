@@ -269,7 +269,13 @@ sheet.replaceSync(`
   }
 `)
 
-const propNames = ['showing', 'edits', 'place', 'keep', 'asks', 'reach', 'question', 'carets', 'regions']
+const propNames = ['showing', 'edits', 'place', 'keep', 'asks', 'reach', 'question', 'carets', 'regions', 'pin']
+
+// A reading of the text in view is kept until the server has given back
+// a later one: it is given back by a screen that may have been drawn
+// before the server took the readings told since. So many told and not
+// given back say the server takes none, and the oldest is dropped.
+const mostPins = 16
 
 // The region's text is coloured by a highlight the whole document
 // shares, to which each view adds the stretches of its own text: a
@@ -331,6 +337,13 @@ function readProps(host) {
     question: question(),
     carets: carets(),
     regions: regions(),
+    pin: pin(),
+  }
+  function pin() {
+    if (host.getAttribute('pin') === null) return null
+    const value = object('pin')
+    const to = value.to
+    return Number.isInteger(value.n) && Array.isArray(to) && Number.isInteger(to[0]) && (to[1] === 1 || to[1] === -1) ? value : fail('pin')
   }
   // The stretches come in order and apart, each from a position up to
   // a later one.
@@ -433,6 +446,16 @@ function start(host, root) {
   let guest = null
   let known = { top: 0, left: 0, height: 0, width: 0, boxHeight: 0, boxWidth: 0 }
   let held = null
+  // The readings of the text in view told to the server and not yet
+  // outdated: each with the position its first row of text starts at,
+  // the mark of the text that position is counted in, where the row
+  // stood below the view's corner, and the offset then. ALONG moves
+  // with what the page itself writes to keep things still, so the offset
+  // less it is how far the reader has scrolled.
+  let pins = []
+  let pinCount = 0
+  let pinKey = ''
+  let holding = false
   let placed = null
   // The placement a step carried out and the share of it the view went,
   // across and along, kept until the next placement: a question about
@@ -715,6 +738,7 @@ function start(host, root) {
       held.along += offset() - was.along
       held.across += offsetAcross() - was.across
     }
+    if (holding) for (const pin of pins) pin.along += offset() - was.along
   }
 
   // A scroll to an offset the page did not write is a hand's, unless
@@ -741,6 +765,7 @@ function start(host, root) {
       held.along += offset() - known.top
       held.across += offsetAcross() - known.left
     }
+    for (const pin of pins) pin.along += offset() - known.top
     known = look()
   }
 
@@ -814,6 +839,7 @@ function start(host, root) {
     lines = new Map()
     pieces = { sum: 0, n: 0 }
     widest = 0
+    forgetPins()
     // A hand on the old document says nothing of where to show this
     // one, and until this one is placed the view shows nothing.
     if (other) {
@@ -879,6 +905,60 @@ function start(host, root) {
   // size.
   function hold(s) {
     if (held === null) return
+    holding = true
+    try {
+      holdAll(s)
+    } finally {
+      holding = false
+    }
+  }
+
+  const rowTop = (pos) => {
+    const c = read(rowsNear(ownMarks(), pos), 0, foreign).caret(pos, 1)
+    return c === null ? null : c.top - corner().y
+  }
+
+  // The reading the server gave back, where the text has changed since
+  // the page made it: where the first row of text it named is now, and
+  // where that row should stand, which is where it stood less what the
+  // reader has scrolled since. From then the reading names the text as
+  // it is now. AGAIN says what is held was laid by it already: a second
+  // look in the same screen finds the row where the first one laid it.
+  function givenPin(again) {
+    const given = props.pin
+    if (given === null) return null
+    const told = pins.find((pin) => pin.n === given.n)
+    const at = host.getAttribute('data-tuna-at')
+    if (told === undefined || (told.at === at && !again)) return null
+    const top = rowTop(given.to[0])
+    if (top === null) return null
+    told.at = at
+    told.pos = given.to[0]
+    return { top, at: told.y - (offset() - told.along) }
+  }
+
+  function forgetPins() {
+    pins = []
+    pinKey = ''
+  }
+
+  // A screen may lay the same text out otherwise, as when it draws more
+  // of a cut line above, so where a reading's row stands is read again
+  // once the screen is settled: of the newest reading, and of the one
+  // the server last gave back.
+  function refreshPins() {
+    const at = host.getAttribute('data-tuna-at')
+    const newest = pins[pins.length - 1]
+    for (const pin of pins) {
+      if (pin.at !== at || (pin !== newest && pin.n !== props.pin?.n)) continue
+      const top = rowTop(pin.pos)
+      if (top === null) continue
+      pin.y = top
+      pin.along = offset()
+    }
+  }
+
+  function holdAll(s) {
     const scrolledY = offset() - held.along
     const scrolledX = offsetAcross() - held.across
     const resized = held.basis !== basis
@@ -912,11 +992,21 @@ function start(host, root) {
       // the scroll has brought to the edge, by where the rows stood then.
       // An edit since may have taken that row: the next one down is
       // then the first thing the reader still has.
+      // Where the row at the edge is itself other text since, as a
+      // piece of a cut line is after an edit before it in its line, or
+      // the page cannot tell, the text the server gave back is laid
+      // where the reader had it: the rows hold nothing of it.
       let k = under(held.starts, scrolledY)
-      while (k < held.starts.length - 2 && renumbered(k) === null) k++
-      const n = renumbered(k)
-      const b = n === null ? null : box(s, n)
-      if (b !== null) move(s, b.start - (held.starts[k] - scrolledY))
+      const pin = held.unknown || renumbered(k) === null ? givenPin(held.pinned === true) : null
+      if (pin !== null) {
+        held.pinned = true
+        move(s, pin.top - pin.at)
+      } else {
+        while (k < held.starts.length - 2 && renumbered(k) === null) k++
+        const n = renumbered(k)
+        const b = n === null ? null : box(s, n)
+        if (b !== null) move(s, b.start - (held.starts[k] - scrolledY))
+      }
     }
     for (const line of s.lines) {
       const was = held.left.get(line.n)
@@ -1161,7 +1251,12 @@ function start(host, root) {
     moved = false
     move(s, least(at.along[0], at.along[1], box.along[0], box.along[1]))
     showAcross(at.across, box.across)
-    if (moved) owed = true
+    if (moved) {
+      owed = true
+      // The page moved the view itself: where the reader had the text
+      // is where the view was.
+      forgetPins()
+    }
     return moved
   }
 
@@ -1242,6 +1337,7 @@ function start(host, root) {
     if (!names(p.to) && !stepping) laidAcross(p)
     placed = p.n
     owed = true
+    forgetPins()
     // The offsets are the page's even where it found them already
     // there: Firefox puts back a reloaded view's offsets itself, and its
     // scroll event comes later.
@@ -1302,6 +1398,7 @@ function start(host, root) {
         rows = new Sizes()
         lines = new Map()
         pieces = { sum: 0, n: 0 }
+        if (held !== null) held.unknown = true
       }
     }
     version = e.version
@@ -1345,6 +1442,7 @@ function start(host, root) {
     if (!hand) {
       unpin()
       reach()
+      refreshPins()
     }
     watch()
     colourRegion()
@@ -1431,6 +1529,8 @@ function start(host, root) {
     const ended = rest ? reached : offset() >= extent() - height - 1
     const bottom = ended ? { i: s.total - 1, f: 1 } : childAt(s, rows, height)
     const facts = { version, top: [held.top.i, round(held.top.f)], bottom: [bottom.i, round(bottom.f)], x: round(offsetAcross() / ch), left }
+    const pin = readPin(s)
+    if (pin !== null) facts.pin = pin
     if (placed !== null) facts.placed = placed
     if (sized) facts.cells = cells
     if (asking) {
@@ -1461,6 +1561,44 @@ function start(host, root) {
     }
     if (reply !== null) answered = reply.q
     return true
+  }
+
+  // The rows of text wholly inside the box's scroll padding, as the
+  // positions the first starts at and the last starts and ends at, by
+  // the mark of the text they are counted in. A row of the view may be
+  // many rows of text, more than the box holds, so the rows at its edges
+  // do not say what the reader sees. A reading that differs from the
+  // last is numbered anew and kept, with where its first row stands.
+  function readPin(s) {
+    if (s.els.length === 0) return null
+    const pad = padding()
+    const o = corner()
+    const roots = []
+    for (let k = under(s.starts, pad.top), end = under(s.starts, length() - pad.bottom); k <= end; k++) {
+      const line = s.els[k].closest('[data-tuna-row]') ?? s.els[k]
+      if (roots[roots.length - 1] !== line) roots.push(line)
+    }
+    let reader
+    let shown
+    try {
+      reader = read(roots, 0, foreign)
+      shown = reader.shown(o.y + pad.top, o.y + length() - pad.bottom)
+    } catch (e) {
+      if (e instanceof Unreadable) return null
+      throw e
+    }
+    const c = shown === null ? null : reader.caret(shown.first, 1)
+    if (c === null) return null
+    const at = host.getAttribute('data-tuna-at')
+    const rows = [shown.first, shown.last[0], shown.last[1]]
+    const y = Math.round((c.top - o.y) / unit) * unit
+    const key = `${at} ${rows} ${y}`
+    if (key !== pinKey) {
+      pinKey = key
+      pins.push({ n: ++pinCount, at, pos: shown.first, y, along: offset() })
+      if (pins.length > mostPins) pins.shift()
+    }
+    return { n: pinCount, at, rows }
   }
 
   // The rest told with a lost ask was lost with it.
