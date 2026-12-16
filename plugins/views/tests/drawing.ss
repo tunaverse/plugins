@@ -53,6 +53,26 @@
     (check-equal? '((1 9) (9 31) (16 22) (31 45) (32 38) (38 44) (45 60) (51 52)) (ranges (test-user:elements e "node")))
     (check-equal? '((2 1 #t)) (carets e))))
 
+(buffers:define-kind barred-doc (content nodes))
+(buffers:define-kind barred-inline (inline) (stops none))
+(buffers:define-kind held-inline (inline) (stops children))
+(buffers:define-kind barred-block (stops none))
+(buffers:define-kind held-block (stops children))
+(buffers:define-kind barred-atom (content atom) (stops none))
+
+(define (node-marks e) (map (lambda (n) (attribute n "data-tuna-at")) (test-user:elements e "node")))
+
+(test "a node's mark says that its kind lets no cursor stand inside it, or only inside its children; the mark of an atom, which has no inside, and of a kind that says neither, is its position alone"
+  (let ([v (views:make (make-buffer "stops"
+                         (barred-doc '()
+                           (views-test/md:para '() "a " (barred-inline '() "b") (held-inline '() "c" (views-test/md:link '() "d")) "\n")
+                           (barred-block '() "e\n")
+                           (held-block '() "f\n")
+                           (barred-atom '()))))])
+    (check-equal? '("n1" "n4 stops-none" "n7 stops-children" "n9" "n15 stops-none" "n19 stops-children" "n23")
+      (node-marks (drawn v))))
+  (check-equal? '("n1" "n9" "n16" "n31" "n32" "n38" "n45" "n51") (node-marks (drawn (views:make (kinds-buffer))))))
+
 (test "a link not sticky at its edges keeps the cursor before it or inside it, where its own draw shows it"
   (let ([v (views:make (kinds-buffer))])
     (views:set-point! v 17)

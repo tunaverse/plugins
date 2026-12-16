@@ -275,6 +275,45 @@
     (views:set-buffer! v b)
     (buffers:kill! nodes)))
 
+(buffers:define-kind motion-barred (inline) (stops none))
+
+(test "a landing inside text whose kind lets no cursor stand there is refused, whatever the page names beside it; at the node's edge it is taken at the stop outside the node; and a stop the page names by another position lands on the side the page gives for it, the downstream side where it gives none"
+  (let ([nodes (buffers:make (buffers:free-name "barred")
+                 (motion-page '()
+                   (motion-block '() "ab" (motion-barred '() "cdef") " gh\n")
+                   (motion-block '() "ij" (motion-word '() "kl") (motion-word '() "mn") " op\n")))])
+    (views:set-buffer! v nodes)
+    (test-user:settle)
+    (views-test/page:report! desktop v 1 0 #t)
+    (let* ([from (views-test/text:position-of v "ij")]
+           [inside (+ (views-test/text:position-of v "cdef") 2)]
+           [first (views-test/text:position-of v "cdef")]
+           [off (+ (views-test/text:position-of v "kl") 2)]
+           [stop (buffers:stop nodes off)]
+           [move (lambda (result)
+                   (views:set-point! v from)
+                   (test-user:settle)
+                   (press! "C-p")
+                   (let ([failed (test-runner:reports-during
+                                   (lambda () (parameterize ([top 1]) (answer! (with-facts "ok" '() result)))))])
+                     (list (map condition-message failed) (views:point v) (views:cursor-side (cursor)) (question))))]
+           [unread (list (list "its page's answer is not one its question allows") from 1 #f)])
+      (check-equal? #f (buffers:stop nodes inside))
+      (check-equal? (- first 1) (buffers:stop nodes first))
+      (check-equal? unread (move (landed (vector inside 1 7))))
+      (check-equal? unread (move (landed (vector inside 1 7 (vector (- inside 1) (+ inside 1))))))
+      (check-equal? unread (move (landed (vector inside 1 7 (vector (- first 1) (+ inside 1)) -1))))
+      (check-equal? (list '() (- first 1) 1 #f) (move (landed (vector first 1 7 (vector (- first 1) first)))))
+      (check-equal? (list '() stop -1 #f) (move (landed (vector off -1 7 (vector off stop) -1))))
+      (check-equal? (list '() stop 1 #f) (move (landed (vector off -1 7 (vector off stop) 1))))
+      (check-equal? (list '() stop 1 #f) (move (landed (vector off -1 7 (vector off stop)))))
+      (check-equal? unread (move (landed (vector off -1 7 (vector off (- stop 1)) -1))))
+      (check-equal? unread (move (landed (vector off -1 7 (vector off stop) 2))))
+      (check-equal? unread (move (landed (vector off -1 7 (vector off stop) -1 -1))))
+      (check-equal? unread (move (landed (vector off -1 7 -1)))))
+    (views:set-buffer! v b)
+    (buffers:kill! nodes)))
+
 (test "a scroller that says it cannot tell fails the move, though its facts say nothing new; a page with no scroller for the view moves by the buffer's lines"
   (start! 12)
   (press! "C-n")
