@@ -167,10 +167,22 @@
   ;; anchors at their starts, or to the view's end where TO is #f, which
   ;; held ROWS rows when it asked; the pieces of each line cut across
   ;; that it named, by an anchor at the line's start; and OTHER, the
-  ;; pieces of the lines it did not name.
+  ;; pieces of the lines it did not name. GRANT is what of those rows
+  ;; its page is let be drawn.
   (define-record-type ask
     (sealed #t)
-    (fields from to rows pieces other))
+    (fields from to rows pieces other grant))
+
+  ;; The rows of an ask that its page is let be drawn: those from the
+  ;; anchor FIRST up to the anchor PAST, each #f where the ask's own end
+  ;; is as far, and of those none that starts more than ABOVE positions
+  ;; before the anchor AT or BELOW after it. AT is the row that stood at
+  ;; the page's top edge when it asked. The anchors keep what the page
+  ;; asked for drawn through edits around it, and the positions keep
+  ;; text put among those rows from growing a screen without limit.
+  (define-record-type grant
+    (sealed #t)
+    (fields first past at above below))
 
   ;; RANGE-BUFFER is the buffer whose drawn ranges the hook was last told
   ;; hold this client's range. A range can go with no draw to notice it,
@@ -185,20 +197,17 @@
   ;; command moved the cursor since the page last asked, so it is drawn
   ;; the cursor's rows where its ask misses them. ROUTES are the rows a
   ;; move by rows walks, each a pair of the first and the one past the
-  ;; last, drawn for this page to read while the move waits. ALLOWED is
-  ;; how far the page's asks have let lines drawn whole be drawn it, as
-  ;; a pair of anchors, or #f.
+  ;; last, drawn for this page to read while the move waits.
   (define-record-type client-view
     (sealed #t)
     (fields (mutable facts) (mutable told) (mutable ask) (mutable asks)
             (mutable from) (mutable to) (mutable drawn-batch) (mutable sized)
             (mutable range-buffer) (mutable gutter-size) (mutable screen-version) (mutable edits)
-            (mutable step) (mutable tail) (mutable cursor-rows?) (mutable question) (mutable routes)
-            (mutable allowed))
+            (mutable step) (mutable tail) (mutable cursor-rows?) (mutable question) (mutable routes))
     (protocol
       (lambda (new)
         (lambda ()
-          (new #f 0 #f 0 #f #f -1 #f #f 0 #f #f #f #f #f #f '() #f)))))
+          (new #f 0 #f 0 #f #f -1 #f #f 0 #f #f #f #f #f #f '())))))
 
   ;; A step moves the view by BY, a pair of across and down, in lengths
   ;; of the view less OFF of its cells, or in its cells where CELLS? is
@@ -1941,22 +1950,27 @@
   ;; rows it asked for.
   (define kept-past-ask 2)
 
+  ;; The rows an ask names as the text stands: those from the anchor
+  ;; FROM up to the anchor TO, which held COUNT rows when the page asked.
+  ;; #f where they hold none.
+  (define (asked-rows v doc from to count)
+    (let* ([total (view-total v doc)]
+           [from (spot-position from)] [to (and to (spot-position to))]
+           [lo (fxmin total (row-of v doc from))]
+           ;; Anchors at one position, as at the empty pieces that end a
+           ;; cut line, hold no text, and the place says what to draw.
+           [hi (cond [(not to) total] [(fx> to from) (fxmin total (row-from v doc to))] [else lo])]
+           [hi (fxmin hi (fx+ lo (fxmin (most-rows) (fx* kept-past-ask count))))])
+      (and (fx< lo hi) (cons lo hi))))
+
   ;; The rows a page is drawn: those it asked for, while they hold the
   ;; place or it has laid the newest place; else a guess around the place.
   ;; A page that has laid a place and whose ask misses the row a command
   ;; moved the cursor to is drawn the rows around it, until it asks again:
   ;; a hand may have taken it elsewhere since.
   (define (client-rows v doc cs)
-    (let* ([ask (client-view-ask cs)] [total (view-total v doc)]
-           [asked (and ask
-                       (let* ([from (spot-position (ask-from ask))] [to (and (ask-to ask) (spot-position (ask-to ask)))]
-                              [lo (fxmin total (row-of v doc from))]
-                              ;; Anchors at one position, as at the empty
-                              ;; pieces that end a cut line, hold no text,
-                              ;; and the place says what to draw.
-                              [hi (cond [(not to) total] [(fx> to from) (fxmin total (row-from v doc to))] [else lo])]
-                              [hi (fxmin hi (fx+ lo (fxmin (most-rows) (fx* kept-past-ask (ask-rows ask)))))])
-                         (and (fx< lo hi) (allowed-rows v doc cs (cons lo hi)))))]
+    (let* ([ask (client-view-ask cs)]
+           [asked (and ask (granted-rows v doc ask))]
            [holds? (lambda (n) (fx<= (car asked) n (fx- (cdr asked) 1)))]
            [pl (current-place v)] [at (place-row v doc pl)]
            [cursor (and (client-view-cursor-rows? cs) (keeps-cursor? v cs) (client-view-facts cs) (cursor-row v doc))])
@@ -1978,15 +1992,16 @@
   ;; is drawn a guess of so many rows before it has measured any: so
   ;; rows of long lines could be many times the text a page shows, and a
   ;; screen past the size the stream takes is not sent at all. Each ask
-  ;; therefore adds such lines only so far as holds this many positions
-  ;; of them, each side: past those its page's asks have allowed so far,
-  ;; where the row the page is at is among them, else past that row. A
-  ;; page that still lacks rows asks again and is allowed as many more,
-  ;; so it gets all it needs however its text is laid out, an ask at a
-  ;; time. A view's length holds at most a position for each of its
-  ;; cells, and is kept drawn drawn-screens lengths past each edge, so
-  ;; that many lengths serve most pages in one ask; the least is for a
-  ;; page that has not told its cells yet.
+  ;; therefore lets its page be drawn such lines only so far as holds
+  ;; this many positions of them, each side of the rows it holds. A page
+  ;; that still lacks rows asks again and is let as many more, so it
+  ;; gets all it needs however its text is laid out, an ask at a time.
+  ;; A view's length holds at most a position for each of its cells, and
+  ;; is kept drawn drawn-screens lengths past each edge, so that many
+  ;; lengths serve most pages in one ask; the least is for a page that
+  ;; has not told its cells yet. Text put among the rows an ask let
+  ;; grows what is drawn by as many positions at most, each side of the
+  ;; row the page was at, until the page asks again.
   (define (most-long-positions cs)
     (let* ([f (client-view-facts cs)]
            [cells (cond
@@ -1996,28 +2011,27 @@
            [n (* (+ 1 (drawn-screens)) cells)])
       (fxmax (fx* 2 wrap-whole-length) (if (< n (greatest-fixnum)) (exact (ceiling n)) (greatest-fixnum)))))
 
-  ;; ROWS without those past the long lines drawn whole that hold the
-  ;; most positions an ask adds, each side of the positions FROM to TO.
-  ;; Rows that are no such line are bounded by their number alone, as
-  ;; where no line is drawn whole; a line whose start a fold hides is
-  ;; counted as nothing.
-  (define (short-of-long-rows v doc cs rows from to)
-    (let ([idx (index-of v doc)] [most (most-long-positions cs)])
+  ;; ROWS short of the first long line drawn whole that would make more
+  ;; than MOST positions of such lines before the position FROM, and of
+  ;; the first that would make more from the position TO on. Rows that
+  ;; are no such line are bounded by their number alone, as where no
+  ;; line is drawn whole: a line cut into pieces is a row a piece, and
+  ;; one whose start a fold hides is drawn in the row of the line the
+  ;; fold joins it to.
+  (define (short-of-long-rows v doc rows from to most)
+    (let ([idx (index-of v doc)])
       (define (size start)
         (let-values ([(kind s e) (row-index-block-at idx doc start)])
           (if (or (fx> (wrapped-pieces (fx- e s)) 1) (fold-holding v start)) 0 (fx- e s))))
+      (define (edge starts past all)
+        (let loop ([starts starts] [sum 0])
+          (cond
+            [(null? starts) all]
+            [(fx> (fx+ sum (size (car starts))) most) (past (row-of v doc (car starts)))]
+            [else (loop (cdr starts) (fx+ sum (size (car starts))))])))
       (let-values ([(starts read) (row-index-long-lines idx doc (row-position v doc (car rows)) (row-position v doc (cdr rows)))])
-        (let ([below (let loop ([starts (filter (lambda (s) (fx>= s to)) starts)] [sum 0])
-                       (cond
-                         [(null? starts) (cdr rows)]
-                         [(fx> (fx+ sum (size (car starts))) most) (row-of v doc (car starts))]
-                         [else (loop (cdr starts) (fx+ sum (size (car starts))))]))]
-              [above (let loop ([starts (reverse (filter (lambda (s) (fx< s from)) starts))] [sum 0])
-                       (cond
-                         [(null? starts) (car rows)]
-                         [(fx> (fx+ sum (size (car starts))) most) (fx+ (row-of v doc (car starts)) 1)]
-                         [else (loop (cdr starts) (fx+ sum (size (car starts))))]))])
-          (cons (fxmax (car rows) above) (fxmin (cdr rows) below))))))
+        (cons (edge (reverse (filter (lambda (s) (fx< s from)) starts)) (lambda (row) (fxmax (car rows) (fx+ row 1))) (car rows))
+              (edge (filter (lambda (s) (fx>= s to)) starts) (lambda (row) (fxmin (cdr rows) row)) (cdr rows))))))
 
   ;; The rows around AT that a guess draws: the guess, short of the long
   ;; lines past the row at AT.
@@ -2025,32 +2039,49 @@
     (if (or (not (wrap-lines)) (fx>= (car guess) (cdr guess)))
         guess
         (let* ([at (fxmax (car guess) (fxmin at (fx- (cdr guess) 1)))] [here (row-position v doc at)])
-          (short-of-long-rows v doc cs guess here (fx+ here 1)))))
+          (short-of-long-rows v doc guess here (fx+ here 1) (most-long-positions cs)))))
 
-  ;; A page asked for the rows LO to HI with the row AT at its top edge:
-  ;; how far its asks now allow lines drawn whole to be drawn it, as the
-  ;; start of the first row allowed and of the first past the last; #f
-  ;; for an end the ask's own rows reach, which bounds nothing.
-  (define (allow-long-rows! v doc cs lo hi at)
-    (client-view-allowed-set! cs
-      (and (wrap-lines) (fx< lo hi)
-           (let* ([b (view-record-buffer v)] [was (client-view-allowed cs)]
-                  [at (fxmax lo (fxmin at (fx- hi 1)))] [here (row-position v doc at)]
-                  [first (if (and was (car was)) (spot-position (car was)) 0)]
-                  [past (if (and was (cdr was)) (spot-position (cdr was)) (greatest-fixnum))]
-                  [held? (and was (fx<= first here) (fx< here past))]
-                  [rows (short-of-long-rows v doc cs (cons lo hi) (if held? first here) (if held? past (fx+ here 1)))])
-             (cons (and (fx> (car rows) lo) (make-spot b (row-position v doc (car rows)) #f))
-                   (and (fx< (cdr rows) hi) (make-spot b (row-position v doc (cdr rows)) #f)))))))
+  ;; The rows ASK names that its page is let be drawn, as the text
+  ;; stands; #f where they hold no row.
+  (define (granted-rows v doc ask)
+    (let ([rows (asked-rows v doc (ask-from ask) (ask-to ask) (ask-rows ask))] [g (ask-grant ask)])
+      (if (and rows (wrap-lines))
+          (let-values ([(start end) (item-bounds v doc)])
+            (let* ([here (spot-position (grant-at g))]
+                   [first (grant-first g)] [past (grant-past g)]
+                   [low (- here (grant-above g))] [high (+ here (grant-below g))]
+                   [lo (fxmax (car rows)
+                              (if first (row-of v doc (spot-position first)) 0)
+                              (if (> low start) (row-from v doc low) 0))]
+                   [hi (fxmin (cdr rows)
+                              (if past (row-from v doc (spot-position past)) (cdr rows))
+                              (if (<= high end) (row-from v doc high) (cdr rows)))])
+              (and (fx< lo hi) (cons lo hi))))
+          rows)))
 
-  ;; The rows asked for that the page's asks allow.
-  (define (allowed-rows v doc cs asked)
-    (let ([allowed (client-view-allowed cs)])
-      (if (and allowed (wrap-lines))
-          (let ([lo (if (car allowed) (fxmax (car asked) (row-of v doc (spot-position (car allowed)))) (car asked))]
-                [hi (if (cdr allowed) (fxmin (cdr asked) (row-from v doc (spot-position (cdr allowed)))) (cdr asked))])
-            (and (fx< lo hi) (cons lo hi)))
-          asked)))
+  ;; What an ask for ROWS, made after the ask WAS with the row AT at
+  ;; the page's top edge, lets its page be drawn. A page at a row the
+  ;; ask before let it be drawn holds what that ask lets it of the rows
+  ;; it asks for now, and is let long lines past those; a page that
+  ;; asks from any other row has moved to rows no ask of its let it be
+  ;; drawn, and is let long lines past that row.
+  (define (grant-rows v doc cs was rows at)
+    (let* ([b (view-record-buffer v)] [most (most-long-positions cs)]
+           [rows (or rows (cons at (fx+ at 1)))]
+           [at (fxmax (car rows) (fxmin at (fx- (cdr rows) 1)))] [here (row-position v doc at)]
+           [had (and was (wrap-lines) (granted-rows v doc was))]
+           [held (if (and had (fx<= (car had) at) (fx< at (cdr had)))
+                     (cons (fxmax (car rows) (car had)) (fxmin (cdr rows) (cdr had)))
+                     (cons at (fx+ at 1)))]
+           [granted (if (wrap-lines)
+                        (short-of-long-rows v doc rows (row-position v doc (car held)) (row-position v doc (cdr held)) most)
+                        rows)]
+           [first (row-position v doc (car granted))] [past (row-position v doc (cdr granted))])
+      (make-grant (and (fx> (car granted) (car rows)) (make-spot b first #f))
+                  (and (fx< (cdr granted) (cdr rows)) (make-spot b past #f))
+                  (make-spot b here #f)
+                  (+ (fx- here first) most)
+                  (+ (fx- past here) most))))
 
   (define (keeps-cursor? v cs) (and (view-record-moved? v) (not (client-view-step cs))))
 
@@ -4705,7 +4736,10 @@
                 (when ask
                   (client-view-ask-set! (view-client to c)
                     (make-ask (fresh (ask-from ask)) (and (ask-to ask) (fresh (ask-to ask))) (ask-rows ask)
-                              (map (lambda (e) (cons (fresh (car e)) (cdr e))) (ask-pieces ask)) (ask-other ask))))))
+                              (map (lambda (e) (cons (fresh (car e)) (cdr e))) (ask-pieces ask)) (ask-other ask)
+                              (let ([g (ask-grant ask)])
+                                (make-grant (and (grant-first g) (fresh (grant-first g))) (and (grant-past g) (fresh (grant-past g)))
+                                            (fresh (grant-at g)) (grant-above g) (grant-below g))))))))
             from)))))
 
   (define (copy-state-in! from to)
@@ -5152,16 +5186,19 @@
                           (client-view-cursor-rows?-set! cs #f)
                           (let ([rows (field ask "rows")] [pieces (field-or-false ask "pieces")] [other (field-or-false ask "other")])
                             (let* ([lo (row (vector-ref rows 0))] [hi (fxmin total (moved-end steps (fxmin (vector-ref rows 1) then)))]
-                                   [from (spot lo)])
+                                   [from (spot lo)] [to (and (fx< hi total) (spot hi))]
+                                   ;; The anchor names the first of the rows that start where it is.
+                                   [count (fxmax 1 (fx- hi (row-of v doc (spot-position from))))]
+                                   [grant (grant-rows v doc cs (client-view-ask cs) (asked-rows v doc from to count)
+                                                      (row (vector-ref top 0)))])
                               (client-view-ask-set! cs
-                                ;; The anchor names the first of the rows that start where it is.
-                                (make-ask from (and (fx< hi total) (spot hi)) (fxmax 1 (fx- hi (row-of v doc (spot-position from))))
+                                (make-ask from to count
                                           (if pieces
                                               (map (lambda (p) (cons (spot (row (vector-ref p 0))) (cons (vector-ref p 1) (vector-ref p 2))))
                                                    (vector->list pieces))
                                               '())
-                                          (and other (cons (vector-ref other 0) (vector-ref other 1)))))
-                              (allow-long-rows! v doc cs lo hi (row (vector-ref top 0))))))
+                                          (and other (cons (vector-ref other 0) (vector-ref other 1)))
+                                          grant)))))
                         ;; A hand moved the view, so no page keeps the cursor
                         ;; in view until a command moves it. A page the hand
                         ;; left at the end of a view that tails is kept there
