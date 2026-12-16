@@ -7,6 +7,9 @@
      columns. */
   .header-line {
     flex: none;
+    /* The content is out of the flow, so it gives the line no height:
+       the line is one of its own lines high, and what a segment draws
+       taller than that is cut. */
     min-block-size: 1lh;
     overflow: clip;
     /* The content is placed against the part, its containing block, so

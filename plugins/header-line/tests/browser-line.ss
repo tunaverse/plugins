@@ -93,6 +93,11 @@
     (check-equal? (list "pid" v) clicked)
     (check-equal? point (views:point v))))
 
+(test "the line is as high as the names it shows, which take no room in it themselves"
+  (let ([line (box (line-element))] [name (box (name-element))])
+    (check (<= (rectangle-y line) (rectangle-y name)))
+    (check (<= (+ (rectangle-y name) (rectangle-height name)) (+ (rectangle-y line) (rectangle-height line))))))
+
 (define (wheel-across! view by)
   (let ([r (box (car (query (format "#view-~a" (views:id view)))))])
     (test-browser:call
