@@ -307,3 +307,18 @@
       (reading "" (string-append "<div>" first (barred-rows 1030) (last 1030) "</div>")
         "(() => { try { reader.move(3, 1, null, 1); return 'landed' } catch (e) { return e.constructor.name } })()"))
     (check-equal? '(3 1 0 null 1) (moving "" (string-append "<div>" first (barred-rows 20) "</div>") 3 1 "null" 1))))
+
+(define (around-atom atom)
+  (string-append "<div><div class=\"line\" data-tuna-at=\"t1\">abcdefgh</div>"
+                 "<div data-tuna-at=\"n10\" data-to=\"11\" style=\"display: contents\">" atom "</div>"
+                 "<div class=\"line\" data-tuna-at=\"t11\">ijklmnop</div></div>"))
+
+(test "the reader of rows takes a token that stands in no text for a row of its own, whose only place is its start: a walk lands there from either side, whatever the goal, and goes on past it; a token that shows no box is no row, and a walk passes it"
+  (let ([boxed (around-atom "<div>-------</div>")]
+        [boxless (around-atom "<hr style=\"border: 0; height: 0; margin: 4px 0\">")])
+    (check-equal? '((10 1 1 null 1) (10 1 1 null 1) (10 1 1 null 1) (10 1 1 null 1))
+      (list (moving "" boxed 3 1 "null" 1) (moving "" boxed 3 1 500 1) (moving "" boxed 13 1 "null" -1) (moving "" boxed 13 1 500 -1)))
+    (check-equal? '((11 1 1 null 1) (1 1 1 null 1) (13 1 2 null 1) (3 1 2 null 1))
+      (list (moving "" boxed 10 1 "null" 1) (moving "" boxed 10 1 "null" -1) (moving "" boxed 3 1 "null" 2) (moving "" boxed 13 1 "null" -2)))
+    (check-equal? '((13 1 1 null 1) (3 1 1 null 1) (13 1 1 null 1))
+      (list (moving "" boxless 3 1 "null" 1) (moving "" boxless 13 1 "null" -1) (moving "" boxless 3 1 "null" 2)))))
