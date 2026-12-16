@@ -26,8 +26,11 @@
       (web:await client 'refuser ask!)
       (web:refuse-answer client 'refuser "no fit"))))
 
+(define stepping #f)
+
 (tables:set! web:input-handlers "step"
   (lambda (client item)
+    (set! stepping (current-task))
     (guard (e [(cancelled? e) (note! 'cancelled) (raise e)]
               [(error? e) (note! (list 'failed (condition-message e)))])
       (web:await client 'step ask!)
@@ -109,6 +112,39 @@
   (check-equal? 204 (post-now! 'input "note" 9 1))
   (test-runner:wait-for-batch)
   (check-equal? '((note 9)) (taken!))
+  (web:set-quit-test! c #f))
+
+(test "a cancel that is no quit, landing as the limit is reached, ends the command before it can raise: the failure is reported all the same, with the count, and the page types again once it has applied a screen sent since"
+  (check-equal? 204 (post-now! 'input "step" 10 1))
+  (test-runner:wait-for-batch)
+  (check-equal? 204 (post-now! 'input "note" 11 1))
+  (check-equal? 'screen (draw!))
+  (timers:run-after 1 (lambda () (cancel-task stepping 'stopped)))
+  (check-equal? '((step "its page did not answer in 1 s, so 1 input typed after it was not run"))
+    (failures (lambda () (timers:advance! 1.1))))
+  (check-equal? '(cancelled) (taken!))
+  (confirm!)
+  (check-equal? 'screen (draw!))
+  (confirm!)
+  (check-equal? 204 (post-now! 'input "note" 12 1))
+  (test-runner:wait-for-batch)
+  (check-equal? '((note 12)) (taken!)))
+
+;; The handler meets no point where a cancel lands between its answer and
+;; its end, so it ends answered.
+(test "a quit that arrives once the answer has, before the command has run again, finds the wait over: nothing is discarded or reported, and the key held behind the command runs after it"
+  (web:set-quit-test! c (lambda (event) (equal? "quit" (cdr (assoc "type" event)))))
+  (check-equal? 204 (post-now! 'input "step" 13 1))
+  (test-runner:wait-for-batch)
+  (check-equal? 204 (post-now! 'input "note" 14 1))
+  (check-equal? 204 (post-now! 'report "view" 2 14 asked))
+  (check-equal? '()
+    (test-runner:reports-during
+      (lambda ()
+        (check-equal? 204 (post-now! 'input "quit" 15 2))
+        (test-runner:wait-for-batch)
+        (test-runner:wait-for-batch))))
+  (check-equal? '(answered (note 14) quit-ran) (taken!))
   (web:set-quit-test! c #f))
 
 (timers:release-clock!)

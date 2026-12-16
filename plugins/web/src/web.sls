@@ -549,6 +549,9 @@
   ;; first, and no fence is raised, which would discard the quit itself:
   ;; the user knows of a quit without being shown it. An input sent
   ;; before the quit that comes after it is late, and is not counted.
+  ;; A quit that comes once the answer has finds no wait, though its
+  ;; command may not have run again: what is held behind the command then
+  ;; runs after it, as it would had the quit come a moment later.
   (define (quit-wait! c t n)
     (let ([w (client-wait c)])
       (when (and w (eq? (page-wait-task w) t))
