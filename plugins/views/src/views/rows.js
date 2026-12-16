@@ -101,10 +101,19 @@ export function read(roots, left, foreign) {
     const at = blockElement(el)
     let b = byElement.get(at)
     if (b === undefined) {
-      b = { el: at, runs: [], units: null, emptyAt: null, emptyOffers: false, joins: new Set(), index: blocks.length, gaps }
+      b = { el: at, runs: [], units: null, emptyAt: null, emptyOffers: false, joins: new Set(), alone: false, index: blocks.length, gaps }
       byElement.set(at, b)
       blocks.push(b)
     }
+    return b
+  }
+
+  // A token that stands in no text is a row of its own. Its element
+  // may lay out no box itself, so the block is sized by what the token
+  // shows, never by an ancestor that holds other rows too.
+  function aloneBlock(el) {
+    const b = { el, runs: [], units: null, emptyAt: null, emptyOffers: false, joins: new Set(), alone: true, index: blocks.length, gaps }
+    blocks.push(b)
     return b
   }
 
@@ -161,8 +170,15 @@ export function read(roots, left, foreign) {
             if (edges) line.runs.push({ el: child, start: to, end: to, gaps, offers: 2, edge: 'end' })
             if (owner !== null) owner.held = true
           } else if (to > place.at) {
-            blockOf(child.parentElement ?? child).runs.push({ el: child, start: place.at, end: to, gaps, offers: bar === all ? 0 : bar === own ? 1 : 2 })
-            if (owner !== null) owner.held = true
+            // The position after a token in text is a position of that
+            // text; after one that stands in no text it is whatever
+            // comes next, on a row of its own.
+            if (owner !== null) {
+              blockOf(child.parentElement).runs.push({ el: child, start: place.at, end: to, gaps, offers: bar === all ? 0 : bar === own ? 1 : 2 })
+              owner.held = true
+            } else {
+              aloneBlock(child).runs.push({ el: child, start: place.at, end: to, gaps, offers: bar === all ? 0 : 1 })
+            }
           }
         }
       }
@@ -280,13 +296,28 @@ export function read(roots, left, foreign) {
     return u.box
   }
 
+  // A block's own box, for telling which block a point lies in. A
+  // token that shows nothing has none; it lies where the block before
+  // it ends, so that the blocks stay in order down the page.
   const outer = new Map()
   function outerOf(b) {
     let r = outer.get(b)
-    if (r === undefined) {
+    if (r !== undefined) return r
+    if (!b.alone) {
       r = plain(b.el.getBoundingClientRect())
-      outer.set(b, r)
+    } else {
+      const rects = rectsOf(b.el)
+      if (rects.length > 0) {
+        r = plain(rects[0])
+        for (const o of rects) r = { left: Math.min(r.left, o.left), right: Math.max(r.right, o.right), top: Math.min(r.top, o.top), bottom: Math.max(r.bottom, o.bottom) }
+      } else {
+        let k = b.index - 1
+        while (k >= 0 && !outer.has(blocks[k]) && blocks[k].alone && rectsOf(blocks[k].el).length === 0) k--
+        const y = k < 0 ? 0 : outerOf(blocks[k]).bottom
+        r = { left: 0, right: 0, top: y, bottom: y }
+      }
     }
+    outer.set(b, r)
     return r
   }
 
