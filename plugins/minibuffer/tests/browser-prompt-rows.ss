@@ -185,3 +185,43 @@
     (check-equal? 2 (step! "C-u 2 <down>" 2))
     (check-equal? -2 (step! "C-u 2 <up>" -2)))
   (test-browser:press! page "C-g"))
+
+;; The keys that reach COMMAND through the keymaps in force for a key
+;; typed at the prompt.
+(define (keys-of command) (views:with-view (view) (keys:where-is (test-browser:client page) command)))
+
+(test "every key that the keymaps in force give to the commands that move by rows while a prompt holds the input moves, in an input of several rows, to where the reader lands it, out of the question, or says that the buffer ends or begins and moves nothing; at a one-key question each says that and the question goes on waiting"
+  (start! "C-c l")
+  (minibuffer:set-input! (prompt) (apply string-append (map (lambda (i) (format "word~a " i)) (iota 60))))
+  (settle!)
+  (for-each
+    (lambda (command rows)
+      (let ([keys (keys-of command)] [first (minibuffer:input-start (prompt))])
+        (check (pair? keys))
+        (for-each
+          (lambda (key)
+            (test-browser:press! page "C-a")
+            (settle!)
+            (set! goal #f)
+            (check-equal? 2 (step! "C-u 2 <down>" 2))
+            (views:set-cursor-goal-x! (cursor) 10.0)
+            (set! goal 10.0)
+            (check-equal? rows (step! key rows))
+            (step! key rows)
+            (step! key rows)
+            (check (>= (views:point (view)) first)))
+          keys)))
+    (list editing:next-line editing:previous-line)
+    '(1 -1))
+  (test-browser:press! page "C-g")
+  (start! "C-c k")
+  (for-each
+    (lambda (command said)
+      (let ([keys (keys-of command)])
+        (check (pair? keys))
+        (for-each (lambda (key) (check-equal? said (press-failing key))) keys)))
+    (list editing:next-line editing:previous-line)
+    (list ends begins))
+  (check-equal? 'waiting answer)
+  (test-browser:press! page "y")
+  (check-equal? 'yes answer))
