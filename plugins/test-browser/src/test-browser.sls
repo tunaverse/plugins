@@ -168,16 +168,14 @@
 
 ;; A page sends its items at once, and Tuna answers an item that came
 ;; before one sent earlier while holding it unrun, so the item awaited
-;; has run only once every item sent up to it has been answered. An
-;; answer to a question the page was asked, such as a drag's at its
-;; release, resumes the command that holds the items after it.
+;; has run only once every item sent up to it has been answered.
 (define (%send! who page act! sent? what)
   (call (lambda ()
           (with-events (events (page-session page) "Network.requestWillBeSent" "Network.responseReceived"
                                "Network.loadingFailed")
             (act!)
             (let loop ([ids '()])
-              (let* ([event (events-wait events (lambda (e) (or (%input-item e) (%posted-to? e "/answer"))))]
+              (let* ([event (events-wait events %input-item)]
                      [ids (cons (%field (event-params event) "requestId") ids)])
                 (if (let ([item (%input-item event)]) (and item (sent? item)))
                     (for-each (lambda (id)

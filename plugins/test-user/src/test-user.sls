@@ -37,8 +37,7 @@
                         (%page-calls-set! page (cons (cons name value) (%page-calls page)))
                         (spawn-task
                           (lambda (restore)
-                            (when (and (%page-screen page) ((%page-screened page) client)) (set! %answered? #t)))))
-                      (lambda (client name value) 'null))])
+                            (when (and (%page-screen page) ((%page-screened page) client)) (set! %answered? #t))))))])
     (hashtable-set! %pages client page)
     client))
 

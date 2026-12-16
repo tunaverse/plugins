@@ -6,7 +6,7 @@
 ;; The server's threads run this code, so none of it may be a top-level
 ;; definition, which can change under a running thread.
 (module %internals
-  (client-record? code-client? connected-clients give-screen! call-page ask-and-wait await-answers skip-question refuse-resumed
+  (client-record? code-client? connected-clients give-screen! call-page await-answers skip-question refuse-resumed
    install-quit-test! late-event-count ignored-answer-count refused-post-count start-server! restart-server!
    stop-server! allow-hosts! refresh-head-files! refresh-upload-handlers! post-start! release-first-screens!
    home-path? action-name? on-main-thread? open-code-client! post-code-input! post-code-report! close-code-client!
@@ -54,9 +54,9 @@
             (mutable removed?) (mutable stream)
             (mutable through) (mutable removal-timer)
             (mutable last) (mutable count) (mutable in-flight) (mutable sent-at) (mutable unconfirmed)
-            (mutable waiting) (mutable waiting-timer) (mutable scripts) (mutable calls) (mutable call-count)
+            (mutable waiting) (mutable waiting-timer) (mutable calls) (mutable call-count)
             (mutable links) (mutable scripts-version) (mutable title) (mutable first)
-            (mutable asks) (mutable held) (mutable deferred) (mutable item-tasks) (mutable quit-cancelled)
+            (mutable held) (mutable deferred) (mutable item-tasks) (mutable quit-cancelled)
             (mutable quit-tests) (mutable question) (mutable wait) (mutable resumed) (mutable fence) (mutable fenced)
             (mutable held-shown?) (mutable input-readers) (mutable applied-waiters))
     (protocol
@@ -65,8 +65,8 @@
           (new id number code
                (make-eqv-hashtable) 1 0 #f 0 0
                (make-eqv-hashtable) 1 0 #f '()
-               #f #f 0 #f #f 0 #f 0 '() #f #f '() '() 0
-               links scripts-version "Tuna" #f '() 0 '() '() #f '() 0 #f #f #f 0 #f '() '())))))
+               #f #f 0 #f #f 0 #f 0 '() #f #f '() 0
+               links scripts-version "Tuna" #f 0 '() '() #f '() 0 #f #f #f 0 #f '() '())))))
 
   (define-record-type page-call
     (sealed #t)
@@ -99,11 +99,7 @@
 
   (define-record-type code-page
     (sealed #t)
-    (fields receive-screen receive-call answer owner))
-
-  (define-record-type code-question
-    (sealed #t)
-    (fields id name value))
+    (fields receive-screen receive-call owner))
 
   (define (code-client? v)
     (and (client-record? v) (client-code v) #t))
@@ -151,8 +147,6 @@
 
   (define max-held-items 10000)
 
-  (define questions (make-eqv-hashtable))
-  (define last-question 0)
   (define confirmation-wait 1000)
 
   ;; Each post is its own request, so a later one can overtake an earlier
@@ -275,13 +269,6 @@
   ;; Caller holds the lock.
   (define (remove-client! c)
     (client-removed?-set! c #t)
-    (let-values ([(ids entries) (hashtable-entries questions)])
-      (vector-for-each
-        (lambda (id e)
-          (when (eq? (car e) c)
-            (hashtable-delete! questions id)
-            ((cdr e) (lambda () #f))))
-        ids entries))
     (fail-wait! c "its page has gone")
     (drop-waiting! c)
     (hashtable-clear! (client-inputs c))
@@ -318,11 +305,6 @@
           (resume void)))))
 
   ;; Caller holds the lock.
-  (define (take-question! id c)
-    (let ([e (hashtable-ref questions id #f)])
-      (and e (eq? (car e) c)
-           (begin (hashtable-delete! questions id) (cdr e)))))
-
   (define (forget-client! c)
     (let ([timer (client-removal-timer c)])
       (when timer
@@ -880,50 +862,6 @@
           (when next
             (handle c (car next) (cadr next) restore))))))
 
-  ;; The question goes after the screen the batch draws, so the page
-  ;; answers about what the asking command has done so far.
-  (define (ask-and-wait c name value)
-    (let* ([id (begin (set! last-question (fx+ last-question 1)) last-question)]
-           [ask (if (client-code c)
-                    (make-code-question id name value)
-                    (format "tuna.ask(~a, ~s, ~a)" id name (parameterize ([json-escape-html? #t]) (json->string value))))])
-      (holding c
-        (lambda (hold!)
-          (suspend
-            (lambda (resume)
-              (hold!)
-              (unless (with-lock
-                        (and (or (client-code c) (client-stream c)) (not (client-removed? c))
-                             (begin
-                               (hashtable-set! questions id (cons c resume))
-                               (client-asks-set! c (append (client-asks c) (list ask)))
-                               #t)))
-                (resume (lambda () #f))))))
-        (lambda () (hashtable-delete! questions id)))))
-
-  ;; Caller holds the lock.
-  (define (send-asks! c)
-    (let ([asks (client-asks c)] [stream (client-stream c)])
-      (client-asks-set! c '())
-      (when stream
-        (for-each
-          (lambda (script)
-            (if (client-waiting c)
-                (client-scripts-set! c (cons script (client-scripts c)))
-                (enqueue! (lambda () (execute-script stream script)))))
-          asks))))
-
-  (define (answer request)
-    (let ([item (guard (e [(json-error? e) #f]) (bytevector->json (request-body request)))])
-      (when (pair? item)
-        (let ([id (field item "id")] [c (with-lock (client-with-id (field item "client")))])
-          (when (and c (fixnum? id))
-            (let ([resume (with-lock (take-question! id c))])
-              (when resume
-                (let ([value (let ([p (assoc "value" item)]) (if p (cdr p) 'null))])
-                  (resume (lambda () value)))))))))
-    no-content)
-
   (define (handle-item c item)
     (let* ([type (field item "type")]
            [handler (and (string? type) (tables:ref input-handlers type #f))])
@@ -1169,20 +1107,17 @@
       (start-limit! c)
       (if (fx> size stream-limit)
           (begin (too-large c size) (wake-applied! c))
-          (let ([n (fx+ (client-count c) 1)] [stream (client-stream c)] [scripts (reverse (client-scripts c))]
-                [held? (and (client-wait c) #t)])
+          (let ([n (fx+ (client-count c) 1)] [stream (client-stream c)] [held? (and (client-wait c) #t)])
             (client-count-set! c n)
             (client-held-shown?-set! c held?)
             (client-in-flight-set! c n)
             (client-sent-at-set! c now)
             (client-unconfirmed-set! c (append (client-unconfirmed c) (list (cons n size))))
-            (client-scripts-set! c '())
             (enqueue!
               (lambda ()
                 (unless (or (patch-elements stream (screen-element n through held? content))
                             (not (with-lock (eq? (client-stream c) stream))))
-                  (stream-failed c))
-                (for-each (lambda (script) (execute-script stream script)) scripts)))))))
+                  (stream-failed c))))))))
 
   ;; The raise may come inside another plugin's draw or command, so the
   ;; removal hook runs in a task of its own. A cancel is its caller's.
@@ -1210,18 +1145,7 @@
                      (not (and last (bytevector=? content last) (equal? title (client-title c))))
                      (begin (client-last-set! c content) (client-title-set! c title) #t))))
         (call-code-page c (code-page-receive-screen (client-code c)) screen title))
-      (with-lock (limit-wait-now! c))
-      (let ([asks (with-lock (let ([asks (client-asks c)]) (client-asks-set! c '()) asks))]
-            [answer (code-page-answer (client-code c))])
-        (for-each
-          (lambda (q)
-            (let ([resume (with-lock (take-question! (code-question-id q) c))])
-              (when resume
-                (let ([value (call-code-page c
-                               (lambda (client name value) (as-page-would (answer client name value)))
-                               (code-question-name q) (as-page-would (code-question-value q)))])
-                  (resume (lambda () value))))))
-          asks))))
+      (with-lock (limit-wait-now! c))))
 
   (define (give-screen! c screen title)
     (if (client-code c)
@@ -1304,8 +1228,7 @@
                   (time-waiting! c now))
                 (dispatch-screen! c content through now)))
           (unless (client-waiting c)
-            (start-limit! c))
-          (send-asks! c)))))
+            (start-limit! c))))))
 
   ;; A call is drawn in every screen until the page says it ran it, so a
   ;; screen lost with its stream loses no call; a page that reloads is a
@@ -1335,7 +1258,6 @@
     (client-in-flight-set! c #f)
     (client-unconfirmed-set! c '())
     (drop-waiting! c)
-    (client-scripts-set! c '())
     (unless (memq c connected)
       (set! connected (add-connected-to c connected)))
     (sync-head! c)
@@ -1347,7 +1269,6 @@
                  (begin
                    (client-stream-set! c #f)
                    (drop-waiting! c)
-                   (client-scripts-set! c '())
                    (set! connected (remq c connected))
                    (limit-wait-now! c)
                    (wake-applied! c)
@@ -1526,7 +1447,6 @@
          (client-links-set! c links)
          (client-stream-set! c #f)
          (drop-waiting! c)
-         (client-scripts-set! c '())
          (set! connected (remq c connected))
          (limit-wait-now! c)
          (wake-applied! c)
@@ -1676,6 +1596,9 @@
   ;; plugins' names come from a table, so the body's start tag is written
   ;; here. The plugins' attributes follow the page's own: of two of one
   ;; name a browser keeps the first.
+  ;; The client is drawn a second time as an attribute, for page code
+  ;; that sends what no post of the body's can carry, an upload's bytes:
+  ;; a signal's value is read only in an attribute's expression.
   (define (body-start id attributes)
     (call-with-string-output-port
       (lambda (p)
@@ -1683,6 +1606,7 @@
         (for-each
           (lambda (attribute) (put-attribute p (car attribute) (cdr attribute)))
           (cons* (cons "data-signals" (page-signals id))
+                 (cons "data-tuna-client" id)
                  (cons "data-init" screen-action)
                  (cons "data-on:tuna-post__prevent" item-action)
                  (cons "data-on:pagehide__window" goodbye-action)
@@ -1877,7 +1801,6 @@
               (list (route "/screen" (checked screen)
                       (compress (encodings zstd br gzip) (qualities [zstd 9] [br 5] [gzip 1])))
                     (route "/input" (checked input))
-                    (route "/answer" (checked answer))
                     (route "/upload/" (checked upload))
                     (route "/goodbye" (checked goodbye))
                     (route "/web/" (checked page-file))
@@ -1971,11 +1894,11 @@
 
   ;; A code page's client is in no table a request reads, so no request
   ;; can reach it.
-  (define (open-code-client! receive-screen receive-call answer)
+  (define (open-code-client! receive-screen receive-call)
     (let ([c (with-lock
                (set! added (fx+ added 1))
                (let ([c (make-client (format "code-~a" added) added
-                          (make-code-page receive-screen receive-call answer (current-owner)) '() 0)])
+                          (make-code-page receive-screen receive-call (current-owner)) '() 0)])
                  (set! code-clients (cons c code-clients))
                  c))])
       (client-added c)
@@ -2079,18 +2002,6 @@
   (guard (e [(json-error? e) (assertion-violation 'web:attribute-json "(json) cannot write it" value)])
     (json->string value)))
 
-(define (ask-page client name value)
-  (unless (client-record? client)
-    (assertion-violation 'web:ask-page "not a client" client))
-  (unless (and (string? name)
-               (fx<= 1 (string-length name) 64)
-               (for-all (lambda (c) (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char<=? #\0 c #\9) (char=? c #\-)))
-                        (string->list name)))
-    (assertion-violation 'web:ask-page "not 1 to 64 letters, digits and hyphens" name))
-  (guard (e [(json-error? e) (assertion-violation 'web:ask-page "(json) cannot write it" value)])
-    (json->string value))
-  (ask-and-wait client name value))
-
 (define (await client who ask)
   (unless (client-record? client)
     (assertion-violation 'web:await "not a client" client))
@@ -2147,15 +2058,15 @@
 
 (define (refused-posts) (refused-post-count))
 
-(define (open-client receive-screen receive-call answer)
+(define (open-client receive-screen receive-call)
   (unless (on-main-thread?)
     (assertion-violation 'web:open-client "not on the main thread"))
   (for-each
     (lambda (v)
       (unless (procedure? v)
         (assertion-violation 'web:open-client "not a procedure" v)))
-    (list receive-screen receive-call answer))
-  (open-code-client! receive-screen receive-call answer))
+    (list receive-screen receive-call))
+  (open-code-client! receive-screen receive-call))
 
 (define (post-input! client item)
   (unless (code-client? client)
