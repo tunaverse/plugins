@@ -114,6 +114,51 @@
         (check-equal? want (views:point v))))
     '("<down>" "<down>" "<down>" "<up>" "<up>" "<up>" "<up>") '(1 1 1 -1 -1 -1 -1)))
 
+;; The rows of text the cut line lays out, counted from the boxes of
+;; its text once the page holds every piece of it from the first.
+(define (cut-line-rows)
+  (show! (+ (line-start 201) (quotient (+ wrap-whole-length 6000) 2)))
+  (check-equal? (quotient (+ wrap-whole-length 6000 wrap-piece-length) wrap-piece-length)
+                (evaluate (format "document.querySelectorAll('#view-~a [data-tuna-piece]').length" id)))
+  (evaluate (format (string-append
+                      "(() => { const row = document.querySelector('#view-~a [data-tuna-piece]').closest('[data-tuna-row]');"
+                      " const range = document.createRange(); range.selectNodeContents(row);"
+                      " return new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size; })()")
+                    id)))
+
+;; Fifty rows down from line 150 is line 200, the next row the cut
+;; line's first, and the row after its last is line 202.
+(test "a cursor in view moves by rows through the whole of such a line, of which the page held the start at most, in one answer: it lands as many rows on as the line's rows of text leave, and the same move up brings it back"
+  (cursors! (line-start 150))
+  (show! (line-start 150))
+  (check (> 10 (evaluate (format "document.querySelectorAll('#view-~a [data-tuna-piece]').length" id))))
+  (let ([from (posts)])
+    (test-browser:press! page "C-u 3 0 0 <down>")
+    (settle!)
+    (check-equal? '("ok") (answers-since from)))
+  (let ([landed (views:point v)])
+    (test-browser:press! page "C-u 3 0 0 <up>")
+    (settle!)
+    (check-equal? (line-start 150) (views:point v))
+    (let ([rows (cut-line-rows)])
+      (check (< 50 rows 249))
+      (check-equal? (line-start (+ 202 (- 300 51 rows))) landed))))
+
+(test "with a far cursor whose rows drawn apart hold the row of a cursor in view, the one in view lands in such a line where it lands alone, and the far one as many lines on, in one answer"
+  (cursors! (line-start 175))
+  (show! (line-start 185))
+  (test-browser:press! page "C-u 1 2 0 <down>")
+  (settle!)
+  (let ([alone (views:point v)])
+    (check (< (line-start 201) alone (line-start 202)))
+    (cursors! (line-start 175) (line-start 60))
+    (show! (line-start 185))
+    (let ([from (posts)])
+      (test-browser:press! page "C-u 1 2 0 <down>")
+      (settle!)
+      (check-equal? '("ok") (answers-since from))
+      (check-equal? (list alone (line-start 180)) (points)))))
+
 (test "a cursor out of view in such a line refuses the move for every cursor, after one answer: none moves, no rows are drawn apart for it, and the message names the command"
   (cursors! near in-pieces)
   (show! near)
@@ -180,6 +225,35 @@
   (show! near)
   (check-equal? (list (list 'editing:next-line refused)) (failure (lambda () (test-browser:press! page "<down>") (settle!))))
   (check-equal? (list near in-whole in-pieces) (points)))
+
+(define (starts-with? text prefix)
+  (and (>= (string-length text) (string-length prefix)) (string=? prefix (substring text 0 (string-length prefix)))))
+
+(define (ends-with? text suffix)
+  (let ([n (string-length text)] [k (string-length suffix)])
+    (and (>= n k) (string=? suffix (substring text (- n k) n)))))
+
+;; A row of the view here is a piece of 512 positions, so the rows of a
+;; move by 400 hold more positions than one move may add to a screen.
+(test "a move by rows in such a line that would draw more than a move may add fails, names how much, and moves nothing; a shorter one lands"
+  (let ([long (buffers:make (buffers:free-name "long cut") (string-append (views-test/one-line:text 750000) "\nlast\n"))])
+    (layout:switch-to-buffer long)
+    (test-browser:wait-for-applied page)
+    (settle!)
+    (check-equal? 1 (views:point v))
+    (let ([said (failure (lambda () (test-browser:press! page "C-u 4 0 0 <down>") (settle!)))])
+      (check-equal? '(editing:next-line) (map car said))
+      (check (and (pair? said)
+                  (starts-with? (cadar said) "cannot lay out ")
+                  (ends-with? (cadar said) " characters for one move")))
+      (check-equal? 1 (views:point v)))
+    (test-browser:press! page "C-u 1 0 0 <down>")
+    (settle!)
+    (check (< 1000 (views:point v) 20000))
+    (layout:switch-to-buffer b)
+    (test-browser:wait-for-applied page)
+    (settle!)
+    (buffers:kill! long)))
 
 (test "the page reported no error"
   (cursors! near)
