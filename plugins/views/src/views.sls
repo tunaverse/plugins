@@ -2251,7 +2251,12 @@
               ;; An answer with none of the view's facts comes from a
               ;; page that has no scroller for the view; a scroller that
               ;; cannot tell sends them, though they say nothing new.
-              [(eq? state 'unsupported) (cons 'unsupported (and (bare-answer? item) 'bare))]
+              [(eq? state 'unsupported)
+               (cond
+                 [(bare-answer? item) (cons 'unsupported 'bare)]
+                 [(and (eq? (page-question-kind q) 'move) (field-or-false item "result"))
+                  => (lambda (result) (unplaced-cursors v b q result refuse))]
+                 [else (cons 'unsupported #f)])]
               [(eq? facts 'stale)
                (if (eq? (page-question-kind q) 'settled)
                    (refuse "its page's answer is older than what the page has told since")
@@ -2327,6 +2332,28 @@
              (unless (and landings (for-all values landings) (fx= (length landings) count) ended (eq? (pair? ended) (eq? state 'end)))
                (refuse unreadable))
              (cons state (cons ended landings))))])))
+
+  ;; The cursors a page holds no row of, by their places among the
+  ;; view's cursors: read for the text and the cursors its mark names, as
+  ;; a landing is, so one for others is stale.
+  (define (unplaced-cursors v b q result refuse)
+    (let* ([fields? (and (list? result) (for-all pair? result))]
+           [at (and fields? (field-or-false result "at"))]
+           [sm (and (string? at) (read-marks (vector at)))]
+           [cursors (view-record-cursors v)] [count (length cursors)]
+           [absent (and fields? (field-or-false result "absent"))]
+           [indices (and (vector? absent) (vector->list absent))])
+      (unless (and sm indices (pair? indices) (for-all (lambda (i) (and (fixnum? i) (fx<= 0 i (fx- count 1)))) indices))
+        (refuse unreadable))
+      (unless (and (eqv? (spot-marks-view sm) (view-record-id v)) (fx= (spot-marks-showing sm) (view-record-shown-count v)))
+        (refuse "its page answered for another view"))
+      (cond
+        [(not (and (fx= (spot-marks-version sm) (buffers:version b)) (fx= (cadr (page-question-args q)) (buffers:version b))))
+         (cons 'stale 'edited)]
+        [(not (equal? (map (lambda (c) (cons (point-of c) (cursor-record-side c))) cursors)
+                      (map (lambda (c) (cons (vector-ref c 0) (vector-ref c 1))) (cddr (page-question-args q)))))
+         (cons 'stale #f)]
+        [else (cons 'unsupported indices)])))
 
   ;; The landing a page names by X: its position, side and place
   ;; across, and where other positions are laid at the same point, the
@@ -2409,6 +2436,38 @@
   ;; text, or under edits; each waits web:answer-seconds at most.
   (define most-move-asks 6)
 
+  ;; The rows drawn beside the view's own for one move hold at most this
+  ;; many positions, over all its cursors: a line drawn whole may be many
+  ;; times a row of text, and a screen has a size it must stay under.
+  (define most-route-positions (fx* 8 wrap-whole-length))
+
+  ;; The pieces of a cut line wrap from where the first one drawn starts,
+  ;; so rows drawn apart from the view's own to be read would break
+  ;; otherwise than the rows the view shows, and a cursor would land
+  ;; where the same move read in view does not. A walk is drawn apart
+  ;; only as far as the first piece it would meet: ROUTE from ROW the way
+  ;; it goes, cut short there, and nothing of it where ROW is a piece.
+  (define (short-of-pieces v doc row route down?)
+    (define (piece? n)
+      (let-values ([(first s e) (row-numbered v doc n)])
+        (and (row-cut-line v doc s e) #t)))
+    (cond
+      [(not (wrap-lines)) route]
+      [down?
+       (let loop ([n row])
+         (cond
+           [(fx>= n (cdr route)) route]
+           [(piece? n) (cons row n)]
+           [else (loop (fx+ n 1))]))]
+      [else
+       (let loop ([n row])
+         (cond
+           [(fx< n (car route)) route]
+           [(piece? n) (cons (fx+ n 1) (fx+ row 1))]
+           [else (loop (fx- n 1))]))]))
+
+  (define refused-in-pieces "a cursor out of view cannot move by rows through a line too long to draw whole")
+
   (define (merge-routes routes)
     (let loop ([rs (list-sort (lambda (a b) (fx< (car a) (car b))) routes)] [acc '()])
       (cond
@@ -2446,10 +2505,25 @@
                                             (cons (fxmax 0 (fx- row extent)) (fx+ row 1)))))
                                     cursors extents)))]
                    [reaches? (lambda (i) (let ([r (list-ref routes i)]) (if down? (fx= (cdr r) total) (fx= (car r) 0))))]
-                   [merged (merge-routes routes)]
+                   [apart (with-view-bound v b
+                            (lambda ()
+                              (map (lambda (cursor route) (short-of-pieces v doc (row-of v doc (point-of cursor)) route down?))
+                                   cursors routes)))]
+                   ;; A walk cut short can be read only in the view's own
+                   ;; rows, and one with no rows apart only there.
+                   [cut-short? (lambda (i) (not (equal? (list-ref apart i) (list-ref routes i))))]
+                   [in-pieces? (lambda (i) (let ([r (list-ref apart i)]) (fx= (car r) (cdr r))))]
+                   [merged (merge-routes (filter (lambda (r) (fx< (car r) (cdr r))) apart))]
                    [rows (fold-left (lambda (sum r) (fx+ sum (fx- (cdr r) (car r)))) 0 merged)]
-                   [over (format "cannot lay out ~a rows for one move" rows)])
-              (when (fx> rows most-route-rows)
+                   [positions (with-view-bound v b
+                                (lambda ()
+                                  (fold-left (lambda (sum r) (fx+ sum (fx- (row-position v doc (cdr r)) (row-position v doc (car r)))))
+                                             0 merged)))]
+                   [over (cond
+                           [(fx> rows most-route-rows) (format "cannot lay out ~a rows for one move" rows)]
+                           [(fx> positions most-route-positions) (format "cannot lay out ~a characters for one move" positions)]
+                           [else #f])])
+              (when over
                 (if asked? (refuse over) (error (asker-name who) over)))
               (call-with-cancellation-masked
                 (lambda (restore)
@@ -2470,13 +2544,18 @@
                      (refuse unreadable))
                    (cddr a)]
                   [(short)
-                   (when (exists (lambda (s) (reaches? (car s))) (cdr a))
+                   (when (exists (lambda (s) (and (reaches? (car s)) (not (cut-short? (car s))))) (cdr a))
                      (refuse unreadable))
+                   ;; The rows a walk cut short lacks may be on their way
+                   ;; to the view's own, so it is asked again as it is;
+                   ;; any other is drawn further.
+                   (when (and (exists (lambda (s) (cut-short? (car s))) (cdr a)) (fx= asks most-move-asks))
+                     (refuse refused-in-pieces))
                    (again (let grow ([i 0] [es extents])
                             (if (null? es)
                                 '()
                                 (cons (let ([s (assv i (cdr a))])
-                                        (if s
+                                        (if (and s (not (cut-short? i)))
                                             (fxmax (fx+ (car es) 1) (fxquotient (fx+ (fx* (car es) (fx+ n 1)) (fxmax 1 (cdr s)) -1) (fxmax 1 (cdr s))))
                                             (car es)))
                                       (grow (fx+ i 1) (cdr es)))))
@@ -2485,7 +2564,13 @@
                    (again extents (if (eq? (cdr a) 'edited)
                                       "its buffer changed while its page read each of ~a answers"
                                       "its page had not laid out the move's rows after ~a answers"))]
-                  [(unsupported) (if (cdr a) #f (refuse "its page cannot tell this view's layout"))]
+                  ;; A page that holds no row of a cursor was drawn none
+                  ;; for it where the cursor stands in a piece.
+                  [(unsupported)
+                   (cond
+                     [(eq? (cdr a) 'bare) #f]
+                     [(and (pair? (cdr a)) (for-all in-pieces? (cdr a))) (refuse refused-in-pieces)]
+                     [else (refuse "its page cannot tell this view's layout")])]
                   [(absent) #f]
                   [else (assertion-violation 'views:row-motion "not a state of a move's answer" (car a))])))))
         (lambda ()

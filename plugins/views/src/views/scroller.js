@@ -1682,6 +1682,7 @@ function start(host, root) {
     const to = []
     const short = []
     const ended = []
+    const absent = []
     try {
       for (let i = 0; i < cursors.length; i++) {
         const [pos, side, goal] = cursors[i]
@@ -1692,7 +1693,12 @@ function start(host, root) {
           found = part.reader.move(pos, side, goal, rows)
           if (found !== null) break
         }
-        if (found === null) return { state: 'unsupported' }
+        // No row of the cursor is here to read: the server says which
+        // cursors it drew none for.
+        if (found === null) {
+          absent.push(i)
+          continue
+        }
         const landing = [found.pos, found.side, Math.round(found.x / unit) * unit]
         to.push(found.span === null ? landing : found.others < 0 ? [...landing, found.span, -1] : [...landing, found.span])
         if (found.found === Math.abs(rows)) continue
@@ -1704,6 +1710,7 @@ function start(host, root) {
       throw e
     }
     const at = host.getAttribute('data-tuna-at')
+    if (absent.length > 0) return { state: 'unsupported', result: { at, absent } }
     if (short.length > 0) return { state: 'short', result: { at, short } }
     return ended.length > 0 ? { state: 'end', result: { at, to, ended } } : { state: 'ok', result: { at, to } }
   }
