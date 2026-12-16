@@ -97,19 +97,6 @@
   (check-equal? '(screen 9 2) (list-head (next) 3))
   (web-test/http:confirm! p 9))
 
-(test "a question to the page goes after the screen of its batch, and the page's answer, on its own route, resumes the asking task"
-  (let ([asker (spawn-task (lambda (restore) (web:ask-page c "size" 5)))])
-    (test-runner:wait-for-batch)
-    (web:send-screen! c (haml (:p "asked")) "Tuna")
-    (check-equal? '((screen 10 2 ((p "asked"))) (script "tuna.ask(1, \"size\", 5)")) (web-test/http:take p 2))
-    (check-equal? 204
-      (web-test/http:status
-        (web-test/http:post "/answer" '()
-          (format "{\"client\":\"~a\",\"id\":1,\"value\":{\"rows\":24}}" (web-test/http:id p)))))
-    (test-runner:wait-until (lambda () (eq? 'done (task-state asker))))
-    (check-equal? '(returned ((("rows" . 24)))) (let-values ([(how detail) (join-task asker)]) (list how detail))))
-  (web-test/http:confirm! p 10))
-
 (define (call-element n action json)
   `(div (\x40; (id ,(format "tuna-call-~a" n)) (hidden "")
                (data-init ,(format "@~a(JSON.parse(el.textContent)); @tunaReport({type: 'ran', call: ~a})" action n)))
@@ -126,13 +113,15 @@
         (web:send-screen! c shown (format "Closed? ~a" n))
         (null? (web:clients))))))
 
-(test "a client whose stream has closed is not connected, is sent no screen, and its questions are answered #f"
+(test "a client whose stream has closed is not connected and is sent no screen"
+  (web:send-screen! c (haml (:p "asked")) "Tuna")
+  (check-equal? '(screen 10 2 ((p "asked"))) (next))
+  (web-test/http:confirm! p 10)
   (web-test/http:close! p)
   (written-until-closed! (haml (:p "asked")))
   (web:send-screen! c (haml (:p "unseen")) "Tuna")
   (web:call-page! c "tunaCopy" "unseen")
   (web:call-page! c "tunaOpen" "https://tuna.example/")
-  (check-equal? #f (web:ask-page c "size" 1))
   (check-equal? '() (web:clients)))
 
 (define (drawing ended)

@@ -366,7 +366,7 @@
 (define numbered-note '(("type" . "note") ("n" . 0)))
 
 (define (open-code-page)
-  (web:open-client (lambda (client screen title) (void)) (lambda (client call value) (void)) (lambda (client question value) 'null)))
+  (web:open-client (lambda (client screen title) (void)) (lambda (client call value) (void))))
 
 (test "a code page's answer is posted as a report, which is given its number, past the inputs posted before it, and the limit runs from the next screen the page is given"
   (let* ([page (open-code-page)]

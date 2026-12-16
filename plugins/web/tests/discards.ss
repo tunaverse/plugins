@@ -92,17 +92,19 @@
   (test-runner:wait-for-batch)
   (check-equal? '((note 6)) (taken!)))
 
-(test "a quit that arrives as the limit is reached ends the command before it can raise: the failure is reported all the same, with the count, and the page types again once it has applied a screen sent since"
+(test "a quit that arrives as the limit is reached ends the wait before the limit can: nothing fails and nothing is reported, the quit runs, and the page types on"
   (web:set-quit-test! c (lambda (event) (equal? "quit" (cdr (assoc "type" event)))))
   (check-equal? 204 (post-now! 'input "step" 7 1))
   (test-runner:wait-for-batch)
   (check-equal? 'screen (draw!))
   (timers:run-after 1 (lambda () (post-now! 'input "quit" 8 1)))
-  (check-equal? '((step "its page did not answer in 1 s, so 1 input typed after it was not run"))
-    (failures (lambda () (timers:advance! 1.1))))
-  (check-equal? '(cancelled) (taken!))
-  (confirm!)
-  (check-equal? 'screen (draw!))
+  (check-equal? '()
+    (test-runner:reports-during
+      (lambda ()
+        (timers:advance! 1.1)
+        (test-runner:wait-for-batch)
+        (test-runner:wait-for-batch))))
+  (check-equal? '(cancelled quit-ran) (taken!))
   (confirm!)
   (check-equal? 204 (post-now! 'input "note" 9 1))
   (test-runner:wait-for-batch)

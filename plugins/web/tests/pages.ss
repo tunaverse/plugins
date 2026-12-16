@@ -49,6 +49,10 @@
     (check-equal? "evt.persisted || navigator.sendBeacon('/goodbye', JSON.stringify({client: $client}))"
                   (body-attribute p "data-on:pagehide__window"))))
 
+(test "a page's body names its client where page code that sends no item reads it"
+  (let ([p (web-test/http:page)])
+    (check-equal? (web-test/http:id p) (body-attribute p "data-tuna-client"))))
+
 (test "a page loads its own module from the address that modules importing it by name are given, so the page has it once"
   (let* ([scripts (named (web-test/http:page-markup (web-test/http:page)) 'script)]
          [type? (lambda (type) (lambda (script) (equal? type (web-test/http:element-attribute script "type"))))]

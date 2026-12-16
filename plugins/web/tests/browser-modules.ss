@@ -4,34 +4,29 @@
 
 (call-with-output-file (home-file "asker.js")
   (lambda (p)
-    (put-string p "import { define } from \"tuna\";\nimport { shared } from \"shared\";\n\n")
-    (put-string p "define(\"shared\", () => shared);\n")
-    (put-string p "define(\"at-once\", (n) => n + 1);\n")
-    (put-string p "define(\"later\", (n) => new Promise((resolve) => setTimeout(() => resolve(n + 1), 50)));\n")
-    (put-string p "define(\"refused\", () => Promise.reject(new Error(\"no\")));\n"))
+    (put-string p "import { action } from \"datastar\";\nimport { report } from \"tuna\";\nimport { shared } from \"shared\";\n\n")
+    (put-string p "action({ name: \"tunaShared\", apply: () => report({ type: \"shared\", value: shared }) });\n"))
   'replace)
 
 (call-with-output-file (home-file "shared.js") (lambda (p) (put-string p "export const shared = 7;\n")) 'replace)
 
+(define told '())
+
+(tables:set! web:input-handlers "shared" (lambda (client item) (set! told (cons (cdr (assoc "value" item)) told))))
 (tables:set! web:scripts 'asker "asker.js")
 (tables:set! web:scripts 'shared "shared.js")
 (test-runner:wait-for-batch)
 
 (define page (test-browser:open))
 
-(define client (find (lambda (c) (not (eq? c (test-user:client)))) (web:clients)))
-
-(test "a page procedure's value is the answer"
-  (check-equal? 42 (web:ask-page client "at-once" 41)))
-
-(test "a page procedure that returns a promise answers when the promise settles"
-  (check-equal? 42 (web:ask-page client "later" 41)))
-
-(test "a promise that rejects answers null"
-  (check-equal? 'null (web:ask-page client "refused" 0)))
+(define (ask!)
+  (set! told '())
+  (web:call-page! (test-browser:client page) "tunaShared" 'null)
+  (test-runner:wait-until (lambda () (pair? told)))
+  told)
 
 (test "a page module imports another module of web:scripts by its name"
-  (check-equal? 7 (web:ask-page client "shared" #f)))
+  (check-equal? '(7) (ask!)))
 
 (test "a script named as a module of the page's own is reported and left out"
   (check-equal? '((web:scripts "~s is the name of a module of the page's own" (tuna)))
@@ -42,4 +37,4 @@
                          (test-runner:wait-for-batch)))))
   (tables:remove! web:scripts 'tuna)
   (test-runner:wait-for-batch)
-  (check-equal? 7 (web:ask-page client "shared" #f)))
+  (check-equal? '(7) (ask!)))
