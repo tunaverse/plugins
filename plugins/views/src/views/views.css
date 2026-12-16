@@ -161,11 +161,13 @@
     outline-color: var(--tuna-cursor, CanvasText);
   }
 
-  /* Each run inside paints its own band, in its own font, over an inline
-     atom's own background. Views' marks take no room; the anchor's pixel
-     would show. */
-  .region,
-  .region :not(.view-anchor, .above-region, .above-region *, .view-gutter, .view-gutter *) {
+  /* The region colours its text where the text lies, as a highlight the
+     view's script names the text to: an element around the text would
+     change where its rows break. Text of a span above the region that
+     has no background of its own is in a highlight of its own, which
+     shows the region's background and leaves the span its colour. */
+  ::highlight(views-region),
+  ::highlight(views-region-above) {
     background-color: var(--tuna-region, Highlight);
   }
 
@@ -183,14 +185,6 @@
      as the longest grows. */
   .view.nowrap .line.region-line {
     border-image: linear-gradient(var(--tuna-region, Highlight)) 0 fill / 0 / 0 calc(infinity * 1px) 0 0;
-  }
-
-  /* A line the region goes on past shows its newline, so an empty line
-     is not lost. The box takes no room, as a cursor does, so selecting
-     moves no text. */
-  .region.eol {
-    padding-inline-end: var(--views-region-newline-size, 0.6ch);
-    margin-inline-end: calc(-1 * var(--views-region-newline-size, 0.6ch));
   }
 
   /* An atom has no characters, so one the region holds whole is filled;
@@ -263,16 +257,18 @@
       outline-offset: calc(-1 * var(--tuna-border-width-2, 2px));
     }
 
-    .region,
-    .region :not(.view-anchor, .view-gutter, .view-gutter *),
     .view .line.region-line,
     .view .node[data-region] > * {
       forced-color-adjust: none;
       background-color: Highlight;
     }
 
-    .region,
-    .region :not(.view-gutter, .view-gutter *),
+    ::highlight(views-region),
+    ::highlight(views-region-above) {
+      background-color: Highlight;
+      color: HighlightText;
+    }
+
     .view .line.region-line,
     .view .line.region-line :not(.view-gutter, .view-gutter *) {
       color: HighlightText;
@@ -295,12 +291,11 @@
    colour, revert-layer leaves each element the colour its own rules
    give, as Emacs's region face sets none; where a theme sets one, it
    colours all the region's text but what is drawn above the region, as
-   Modus's region face does. Forced colours set it in the defaults
-   layer, which this would override. */
+   Modus's region face does. Forced colours set it in the preferences
+   layer, which is above this one. */
 @layer themes {
   @media not (forced-colors: active) {
-    .region,
-    .region :not(.above-region, .above-region *, .view-gutter, .view-gutter *) {
+    ::highlight(views-region) {
       color: var(--views-region-color, revert-layer);
     }
   }

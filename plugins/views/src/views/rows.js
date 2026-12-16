@@ -74,6 +74,16 @@ function firstFrom(from, step, end, pred) {
 
 const away = (r, x) => (x < r.left ? r.left - x : x > r.right ? x - r.right : 0)
 
+// Where in TEXT its code point K starts, counted as the DOM counts.
+function unitsBefore(text, k) {
+  let i = 0
+  for (const c of text) {
+    if (k-- <= 0) break
+    i += c.length
+  }
+  return i
+}
+
 // What ROOTS hold, read as it is laid out now, but for what lies in an
 // element FOREIGN says is another's. X is counted from LEFT. Nothing
 // read is kept past the task that reads it: a layout changes with no
@@ -644,6 +654,31 @@ export function read(roots, left, foreign) {
   }
 
   return {
+    // The text from FROM up to TO, for each block that holds any of
+    // it: the text node and offset where it starts there and where it
+    // ends. What a block holds between the two goes with them, as a
+    // datum drawn in the text does. A token drawn as several characters
+    // is taken whole.
+    stretches(from, to) {
+      const found = []
+      for (const b of blocks) {
+        let first = null
+        let last = null
+        for (const run of b.runs) {
+          if (run.node === undefined) continue
+          const text = run.node.data
+          const count = codePoints(text)
+          const [start, end] = run.per === 1 ? [run.at + run.from, run.at + run.from + count]
+            : [run.at + Math.floor(run.from / run.per), run.at + Math.ceil((run.from + count) / run.per)]
+          if (end <= from || start >= to) continue
+          const within = run.per === 1
+          first ??= [run.node, within && from > start ? unitsBefore(text, from - start) : 0]
+          last = [run.node, within && to < end ? unitsBefore(text, to - start) : text.length]
+        }
+        if (first !== null) found.push([first, last])
+      }
+      return found
+    },
     // The caret's box, or null where the position is not laid out.
     caret(pos, side) {
       const c = caret(pos, side)

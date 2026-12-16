@@ -199,7 +199,8 @@ sheet.replaceSync(`
      where its rows break. The box covers what the content's floor does,
      so a caret shows as far as the view scrolls sideways, and clips what
      it holds, so no caret widens that range. */
-  #carets {
+  #carets,
+  #ends {
     position: absolute;
     inset-block: 0;
     inset-inline-start: 0;
@@ -218,11 +219,25 @@ sheet.replaceSync(`
     background: var(--tuna-cursor, CanvasText);
   }
 
+  /* Where the region goes on past a line's end, its newline shows as
+     a box after the line's last character, so an empty line it starts
+     in is not lost. */
+  #ends > i {
+    position: absolute;
+    inline-size: var(--views-region-newline-size, 0.6ch);
+    background: var(--tuna-region, Highlight);
+  }
+
   /* Forced colours drop backgrounds, which are all a caret shows. */
   @media (forced-colors: active) {
     #carets > i {
       forced-color-adjust: none;
       background: CanvasText;
+    }
+
+    #ends > i {
+      forced-color-adjust: none;
+      background: Highlight;
     }
   }
 
@@ -254,7 +269,23 @@ sheet.replaceSync(`
   }
 `)
 
-const propNames = ['showing', 'edits', 'place', 'keep', 'asks', 'reach', 'question', 'carets']
+const propNames = ['showing', 'edits', 'place', 'keep', 'asks', 'reach', 'question', 'carets', 'regions']
+
+// The region's text is coloured by a highlight the whole document
+// shares, to which each view adds the stretches of its own text: a
+// highlight colours text where it lies and adds no element to it.
+const regionName = 'views-region'
+// A span drawn above the region that has a background keeps it, and one
+// that has none shows the region's and keeps its own colour: its text
+// goes to a highlight that gives the background alone.
+const aboveName = 'views-region-above'
+const aboveSelector = '.above-region'
+
+const sharedHighlight = (name) => {
+  let shared = CSS.highlights.get(name)
+  if (shared === undefined) CSS.highlights.set(name, shared = new Highlight())
+  return shared
+}
 
 // How many frames running the element waits for a listener to post its
 // facts, or for what it holds to stop moving.
@@ -299,6 +330,21 @@ function readProps(host) {
     edits: object('edits'),
     question: question(),
     carets: carets(),
+    regions: regions(),
+  }
+  // The stretches come in order and apart, each from a position up to
+  // a later one.
+  function regions() {
+    if (host.getAttribute('regions') === null) return { text: [], ends: [] }
+    const value = object('regions')
+    const { text, ends } = value
+    let last = 0
+    const stretch = (r) => {
+      const ok = Array.isArray(r) && r.length === 2 && Number.isInteger(r[0]) && Number.isInteger(r[1]) && last <= r[0] && r[0] < r[1]
+      if (ok) last = r[1]
+      return ok
+    }
+    return Array.isArray(text) && text.every(stretch) && Array.isArray(ends) && ends.every((p) => Number.isInteger(p) && p >= 0) ? value : fail('regions')
   }
   function carets() {
     const text = host.getAttribute('carets')
@@ -360,6 +406,7 @@ function start(host, root) {
   const text = root.getElementById('text')
   const cellBox = root.getElementById('cell')
   const caretBox = root.getElementById('carets')
+  const endBox = root.getElementById('ends')
   const sample = root.getElementById('sample')
   let props = null
   // View lengths asked for beyond each edge, and the least left drawn there
@@ -942,31 +989,92 @@ function start(host, root) {
     return { x: c.x, top: tall ? middle - line / 2 : c.top, bottom: tall ? middle + line / 2 : c.bottom }
   }
 
+  function lay(box, marks) {
+    while (box.children.length < marks.length) box.append(document.createElement('i'))
+    for (let k = 0; k < box.children.length; k++) {
+      const el = box.children[k]
+      const m = marks[k]
+      if (el.hidden !== (m === undefined)) el.hidden = m === undefined
+      if (m === undefined) continue
+      if (el.getAttribute('part') !== m.part) el.setAttribute('part', m.part)
+      setStyle(el, 'inset-inline-start', `${round(m.x)}px`)
+      setStyle(el, 'inset-block-start', `${round(m.y)}px`)
+      setStyle(el, 'block-size', `${round(m.size)}px`)
+    }
+  }
+
   // A caret past the edge of what scrolls, as after a space that hangs
-  // there, is painted at the edge. What the carets are is the server's to say;
-  // where each lies is read again whenever the layout may have changed.
+  // there, is painted at the edge. What the carets and the region's line
+  // ends are is the server's to say; where each lies is read again
+  // whenever the layout may have changed.
   function paintCarets() {
-    const marks = []
+    const carets = []
+    const ends = []
     if (live()) {
       const o = caretBox.getBoundingClientRect()
       const [left, top] = [o.left, o.top]
       const own = ownMarks()
       for (const [pos, side, primary] of props.carets) {
         const c = caretAt(own, pos, side)
-        if (c !== null) marks.push({ primary, x: Math.min(c.x - left, caretBox.clientWidth - 2), y: c.top - top, size: c.bottom - c.top })
+        if (c !== null) carets.push({ part: primary ? 'caret primary' : 'caret', x: Math.min(c.x - left, caretBox.clientWidth - 2), y: c.top - top, size: c.bottom - c.top })
+      }
+      for (const pos of props.regions.ends) {
+        const c = caretAt(own, pos, 1)
+        if (c !== null) ends.push({ part: 'region-end', x: c.x - left, y: c.top - top, size: c.bottom - c.top })
       }
     }
-    while (caretBox.children.length < marks.length) caretBox.append(document.createElement('i'))
-    for (let k = 0; k < caretBox.children.length; k++) {
-      const el = caretBox.children[k]
-      const m = marks[k]
-      if (el.hidden !== (m === undefined)) el.hidden = m === undefined
-      if (m === undefined) continue
-      const part = m.primary ? 'caret primary' : 'caret'
-      if (el.getAttribute('part') !== part) el.setAttribute('part', part)
-      setStyle(el, 'inset-inline-start', `${round(m.x)}px`)
-      setStyle(el, 'inset-block-start', `${round(m.y)}px`)
-      setStyle(el, 'block-size', `${round(m.size)}px`)
+    lay(caretBox, carets)
+    lay(endBox, ends)
+  }
+
+  // The stretches this view has in the shared highlights. A morph puts
+  // other text in the nodes a range names, so they are made anew after
+  // every screen.
+  let coloured = []
+  function uncolour() {
+    for (const [name, range] of coloured) CSS.highlights.get(name)?.delete(range)
+    coloured = []
+  }
+  function colour(name, range) {
+    if (range.collapsed) return
+    sharedHighlight(name).add(range)
+    coloured.push([name, range])
+  }
+  function colourRegion() {
+    const text = live() ? props.regions.text : []
+    if (globalThis.CSS?.highlights === undefined) {
+      if (text.length > 0) throw new Error('tuna-scroller: this browser has no CSS highlights, so no region shows')
+      return
+    }
+    uncolour()
+    if (text.length === 0) return
+    const reader = read([doc()], 0, foreign)
+    // Of the spans above the region, the outermost: what one holds is
+    // above the region with it.
+    const above = [...doc().querySelectorAll(aboveSelector)].filter((el) => el.parentElement.closest(aboveSelector) === null)
+    for (const [from, to] of text) {
+      for (const [[first, start], [last, end]] of reader.stretches(from, to)) {
+        const rest = document.createRange()
+        rest.setStart(first, start)
+        rest.setEnd(last, end)
+        for (const el of above) {
+          if (!rest.intersectsNode(el)) continue
+          const inner = document.createRange()
+          inner.selectNodeContents(el)
+          if (rest.compareBoundaryPoints(Range.START_TO_START, inner) < 0) {
+            const before = rest.cloneRange()
+            before.setEnd(inner.startContainer, inner.startOffset)
+            colour(regionName, before)
+            rest.setStart(inner.startContainer, inner.startOffset)
+          }
+          const held = rest.cloneRange()
+          if (rest.compareBoundaryPoints(Range.END_TO_END, inner) > 0) held.setEnd(inner.endContainer, inner.endOffset)
+          const own = getComputedStyle(el).backgroundColor
+          if (own === 'rgba(0, 0, 0, 0)' || own === 'transparent') colour(aboveName, held)
+          rest.setStart(held.endContainer, held.endOffset)
+        }
+        colour(regionName, rest)
+      }
     }
   }
 
@@ -1206,6 +1314,7 @@ function start(host, root) {
     changed()
     if (!live()) {
       if (!hand) unpin()
+      colourRegion()
       paintCarets()
       return
     }
@@ -1238,6 +1347,7 @@ function start(host, root) {
       reach()
     }
     watch()
+    colourRegion()
     paintCarets()
     // What a placement or a keep moved is told in this task: a frame
     // asked for now may start a display's whole interval later. So is
@@ -1760,6 +1870,7 @@ function start(host, root) {
       cancelAnimationFrame(frame)
       clearTimeout(again)
       unpin()
+      uncolour()
       content.style.removeProperty('opacity')
       content.style.removeProperty('--views-floor')
     },
@@ -1788,7 +1899,7 @@ customElements.define('tuna-scroller', class extends HTMLElement {
       text.textContent = 'The quick brown fox jumps over the lazy dog 0123456789'
       const measured = document.createElement('slot')
       measured.name = 'measure'
-      root.append(box('scroller', box('content', box('text', document.createElement('slot')), box('measure', measured), box('carets'))),
+      root.append(box('scroller', box('content', box('text', document.createElement('slot')), box('measure', measured), box('ends'), box('carets'))),
                   box('cell'), box('font', text))
     }
     this.#running = start(this, this.shadowRoot)

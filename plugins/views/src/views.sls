@@ -2774,12 +2774,6 @@
     (and (list? value)
          (let ([e (find-first (lambda (e) (and (pair? e) (eq? (car e) key))) value)]) (and e (cdr e)))))
 
-  ;; A span of a layer above priority 0 that the region reaches is
-  ;; marked as above it and keeps its own background, as Emacs's region
-  ;; overlay, with no primary priority, sits above text properties and
-  ;; below an overlay with one, such as a search match.
-  (define region-rank -1)
-
   ;; One styler serves a whole draw, so each value's attributes are made
   ;; once and a malformed entry of views:span-properties is reported once.
   (define (span-styler)
@@ -2855,39 +2849,55 @@
   (define (range-attributes index)
     (if (string? index) (list (cons "data-tuna-range" index)) '()))
 
+  ;; A span of a layer above priority 0 that the region reaches is
+  ;; marked as above it and keeps its own background, as Emacs's region
+  ;; overlay, with no primary priority, sits above text properties and
+  ;; below an overlay with one, such as a search match.
+  (define above-region '("above-region"))
+
   (define (window-spans b v client doc regions ws we)
-    (let* ([groups (span-groups b v client ws we)]
-           [entries
-            (let ([style (span-styler)])
-              (define (span-click keymap s)
-                (and keymap
-                     (let ([state (click-state keymap (make-posn-record (view-record-id v) (car s) #f '() #f #f #f))])
-                       (and state (symbol->string state)))))
-              (let loop ([groups groups] [rank 0] [acc '()])
-                (if (null? groups)
-                    acc
-                    (let ([g (car groups)])
-                      (loop (cdr groups) (fx+ rank 1)
-                            (fold-left
-                              (lambda (acc s)
-                                (let ([style (style (caddr s)
-                                                    (if (and (> (span-group-priority g) 0)
-                                                             (region-reaches? regions (car s) (cadr s)))
-                                                        above-region
-                                                        '())
-                                                    (span-click (span-group-keymap g) s))])
-                                  (cons (styled-entry style (car s) (cadr s) rank) acc)))
-                              acc ((span-group-spans g))))))))]
-           [pieces
-            (let loop ([i 0] [acc '()])
-              (if (fx= i (vector-length regions))
-                  acc
-                  (let ([r (vector-ref regions i)])
-                    (loop (fx+ i 1)
-                          (if (or (fx< (cdr r) ws) (fx> (car r) we))
-                              acc
-                              (append (region-pieces doc (car r) (cdr r) ws we) acc))))))])
-      (list->vector (list-sort (lambda (a b) (fx< (span-entry-start a) (span-entry-start b))) (append pieces entries)))))
+    (let ([groups (span-groups b v client ws we)] [style (span-styler)])
+      (define (span-click keymap s)
+        (and keymap
+             (let ([state (click-state keymap (make-posn-record (view-record-id v) (car s) #f '() #f #f #f))])
+               (and state (symbol->string state)))))
+      (let loop ([groups groups] [rank 0] [acc '()])
+        (if (null? groups)
+            (list->vector (list-sort (lambda (a b) (fx< (span-entry-start a) (span-entry-start b))) acc))
+            (let ([g (car groups)])
+              (loop (cdr groups) (fx+ rank 1)
+                    (fold-left
+                      (lambda (acc s)
+                        (let ([style (style (caddr s)
+                                            (if (and (> (span-group-priority g) 0)
+                                                     (region-reaches? regions (car s) (cadr s)))
+                                                above-region
+                                                '())
+                                            (span-click (span-group-keymap g) s))])
+                          (cons (styled-entry style (car s) (cadr s) rank) acc)))
+                      acc ((span-group-spans g)))))))))
+
+  ;; What a page is told of the region in the text drawn: the stretches
+  ;; of text it colours, and the line ends it goes on past in lines it
+  ;; does not hold whole, where the newline shows. The page colours the
+  ;; text with no element in it: an element between two characters
+  ;; changes how the text around it is shaped and where its rows break.
+  (define (region-marks ctx)
+    (let ([doc (context-doc ctx)] [ws (context-ws ctx)] [we (context-we ctx)] [regions (context-regions ctx)])
+      (define (line-end s e)
+        (let ([line (document:line doc s)])
+          (and (fx< line (document:line doc (document:length doc)))
+               (fx> s (document:line-start doc line))
+               (let ([newline (fx- (document:line-start doc (fx+ line 1)) 1)])
+                 (and (fx< newline e) (fx<= ws newline) (fx< newline we) newline)))))
+      (let loop ([i (fx- (vector-length regions) 1)] [text '()] [ends '()])
+        (if (fx< i 0)
+            (and (or (pair? text) (pair? ends))
+                 (list (cons "text" (list->vector text)) (cons "ends" (list->vector ends))))
+            (let* ([r (vector-ref regions i)] [from (fxmax (car r) ws)] [to (fxmin (cdr r) we)] [end (line-end (car r) (cdr r))])
+              (loop (fx- i 1)
+                    (if (fx< from to) (cons (vector from to) text) text)
+                    (if end (cons end ends) ends)))))))
 
   ;; Ranges of several cursors that overlap or meet are joined, so a line
   ;; two of them hold between them is held, and they draw one span.
@@ -2934,52 +2944,12 @@
       (and (fx< i (vector-length regions))
            (fx< (car (vector-ref regions i)) (fxmax end (fx+ start 1))))))
 
-  (define region-open-text "<span class=\"region\">")
-  (define region-eol-open-text "<span class=\"region eol\">")
-  (define region-open (raw-html region-open-text))
-  (define region-eol-open (raw-html region-eol-open-text))
-  (define above-region '("above-region"))
-
-  (define (region-pieces doc s e ws we)
-    (let* ([first (document:line doc s)] [end-line (document:line doc e)]
-           [last (if (and (fx> end-line first) (fx= e (document:line-start doc end-line))) (fx- end-line 1) end-line)]
-           [from (fxmax first (document:line doc ws))] [to (fxmin last (document:line doc we))])
-      (let loop ([line to] [acc '()])
-        (if (fx< line from)
-            acc
-            (loop (fx- line 1)
-                  (let ([eol? (or (fx< line last) (fx< last end-line))])
-                    (cons (make-span-entry (if (fx= line first) s (document:line-start doc line))
-                                           (if eol? (fx- (document:line-start doc (fx+ line 1)) 1) e)
-                                           region-rank (if eol? region-eol-open region-open) (if eol? region-eol-open-text region-open-text)
-                                           span-close #f #f #f '() '())
-                          acc)))))))
-
-  (define (region-piece? s) (fx= (span-entry-rank s) region-rank))
-
-  ;; Where a node's element cuts a line's piece of the region into
-  ;; fragments, only the last shows the newline, or each would.
-  (define (fragment-open s from to)
-    (let ([open (span-entry-open s)])
-      (if (and (eq? open region-eol-open) (fx< to (span-entry-end s))) region-open open)))
-
   ;; A span that holds a stretch of text and no other mark carries the
   ;; stretch's mark itself, on its outermost element.
-  (define (marked-fragment-open s from to at)
-    (let* ([text (if (and (eq? (span-entry-open s) region-eol-open) (fx< to (span-entry-end s)))
-                     region-open-text
-                     (span-entry-open-text s))]
+  (define (marked-open s at)
+    (let* ([text (span-entry-open-text s)]
            [i (let loop ([i 0]) (if (char=? (string-ref text i) #\>) i (loop (fx+ i 1))))])
       (raw-html (string-append (substring text 0 i) " data-tuna-at=\"" (text-mark at) "\"" (substring text i (string-length text))))))
-
-  ;; A region that covers a whole node is opened around the node's
-  ;; element, so drawing the node's content must not open it again.
-  (define enclosing-regions (make-thread-parameter '()))
-
-  ;; A line inside the region that holds nothing of it, an empty line or
-  ;; one the region starts at the end of, still shows its newline.
-  (define (empty-region-piece? s)
-    (and (region-piece? s) (fx= (span-entry-start s) (span-entry-end s))))
 
   (define (longest-span spans)
     (let loop ([i 0] [longest 0])
@@ -3000,10 +2970,10 @@
     (let-values ([(lo hi) (bounds-of v)])
       (let* ([cs (view-client v client)] [rows (view-rows v doc)]
              [regions (list->vector (region-ranges-of v doc (view-record-cursors v)))]
-             [spans (window-spans b v client doc regions ws we)]
              [end (fxmin hi (fx- (document:length doc) 1))])
         (define (shown marks) (filter (lambda (m) (or (fx< (fx- ws 1) (car m) we) (fx= (car m) we end))) marks))
-        (let-values ([(pieces gaps) (if (wrap-lines)
+        (let-values ([(spans) (window-spans b v client doc regions ws we)]
+                     [(pieces gaps) (if (wrap-lines)
                                         (values #f '())
                                         (sideways-pieces v doc ws we (wanted-pieces v doc cs)))]
                      [(first-number first-start first-end) (if (fx< first-row end-row)
@@ -3262,6 +3232,7 @@
                               ["place" (prop (place-prop v doc c cs point))]
                               ["keep" (and keep (prop keep))]
                               ["carets" (and (pair? carets) (prop (list->vector carets)))]
+                              ["regions" (let ([marks (region-marks ctx)]) (and marks (prop marks)))]
                               ["asks" (client-view-asks cs)]
                               ["question" (and question (prop (question-prop question)))]
                               ["reach" (number->string (inexact (drawn-screens)))]
@@ -4000,8 +3971,8 @@
   ;; A cursor or span datum inside an inline node is the node's own to
   ;; draw, so the line passes over it.
   ;; The gutter comes after any datum drawn before the line's text and
-  ;; outside every span, so a span covering the line's start, as the
-  ;; region does, never paints it.
+  ;; outside every span, so a span covering the line's start never
+  ;; paints it.
   (define gutter-order 1)
 
   ;; The element around a line's content is marked with RS, so where the
@@ -4009,8 +3980,7 @@
   (define (line-content ctx items rs re gutter)
     (define (with-gutter html) (if gutter (cons gutter html) html))
     (define plain? (or (not (context-marks? ctx)) (and (not gutter) (plain-items? items rs))))
-    (let ([spans (let ([near (spans-near ctx rs re)] [open (enclosing-regions)])
-                   (if (null? open) near (remp (lambda (s) (memq s open)) near)))]
+    (let ([spans (spans-near ctx rs re)]
           [anchors (anchors-in ctx rs re)])
       (cond
         [(and (null? spans) (null? anchors))
@@ -4048,9 +4018,6 @@
                                                              acc)]
                                                     [acc (if (span-entry-replace s)
                                                              (cons (make-insertion start 2 (datum (span-entry-replace s) start end) s #t) acc)
-                                                             acc)]
-                                                    [acc (if (empty-region-piece? s)
-                                                             (cons (make-insertion start 5 (lambda () (list (fragment-open s start end) (span-entry-close s))) #f #f) acc)
                                                              acc)])
                                                (if (span-entry-after s)
                                                    (cons (make-insertion end 3 (datum (span-entry-after s) end end) #f #t) acc)
@@ -4107,13 +4074,7 @@
                      (let ([ns (document:node-start item)] [ne (node-end ctx item)])
                        (emit-insertions! ns)
                        (set! insertions (remp (lambda (i) (fx< ns (insertion-at i) ne)) insertions))
-                       (let* ([stack (covering ns ne)] [regions (filter region-piece? stack)])
-                         (add! stack ns ne
-                               (if (null? regions)
-                                   (draw-node ctx item #t)
-                                   (parameterize ([enclosing-regions (append regions (enclosing-regions))])
-                                     (draw-node ctx item #t)))
-                               'marked)))]
+                       (add! (covering ns ne) ns ne (draw-node ctx item #t) 'marked))]
                     [(text-piece? item)
                      (let* ([at (text-piece-at item)] [str (text-piece-string item)] [z (fx+ at (string-length str))])
                        (let loop ([a at] [cuts (filter (lambda (c) (fx< at c z)) cuts)])
@@ -4150,7 +4111,7 @@
            [sorted (list->vector (list-sort (lambda (a b) (fx< (span-entry-start a) (span-entry-start b))) entries))]
            [ctx (new-context v client #f 0 n 0 n 0 0 0 0 #f '() '() '#() sorted (longest-span sorted) '#() '#() #f #f
                              (make-eqv-hashtable) #f '() 0 #f #f #f '())])
-      (parameterize ([current-context ctx] [enclosing-regions '()])
+      (parameterize ([current-context ctx])
         (line-content ctx (list (make-text-piece 0 text)) 0 n #f))))
 
   ;; Highlighting's spans seldom overlap: a line whose spans are apart,
@@ -4160,7 +4121,7 @@
       (or (null? spans)
           (let ([s (car spans)])
             (cond
-              [(or (span-entry-before s) (span-entry-after s) (span-entry-replace s) (empty-region-piece? s)) #f]
+              [(or (span-entry-before s) (span-entry-after s) (span-entry-replace s)) #f]
               [(or (not (span-entry-open s)) (fx= (span-entry-start s) (span-entry-end s))) (loop (cdr spans) end)]
               [(fx< (span-entry-start s) end) #f]
               [else (loop (cdr spans) (span-entry-end s))])))))
@@ -4170,8 +4131,8 @@
     (let ([spans (filter (lambda (s) (and (span-entry-open s) (fx< (span-entry-start s) (span-entry-end s)))) spans)])
       (define (spanned s from text)
         (if (or plain? (not (plain-text? text)))
-            (list (fragment-open s from (fx+ from (string-length text))) (text-html ctx from text (not plain?)) (span-entry-close s))
-            (list (marked-fragment-open s from (fx+ from (string-length text)) from) text (span-entry-close s))))
+            (list (span-entry-open s) (text-html ctx from text (not plain?)) (span-entry-close s))
+            (list (marked-open s from) text (span-entry-close s))))
       (let next ([items items] [spans spans] [acc '()])
         (if (null? items)
             (reverse acc)
@@ -4226,7 +4187,7 @@
                         (take (cdr rest) (cons (car rest) run))
                         (let ([from (content-piece-from (car pieces))] [to (content-piece-to (car run))] [run (reverse run)])
                           (let-values ([(plain? start) (if bare? (values #t #f) (plain-pieces run))])
-                            (loop rest (cons (list (if start (marked-fragment-open s from to start) (fragment-open s from to))
+                            (loop rest (cons (list (if start (marked-open s start) (span-entry-open s))
                                                    (nest ctx run (fx+ depth 1) plain?)
                                                    (span-entry-close s))
                                              acc))))))))))))
