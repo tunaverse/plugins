@@ -58,7 +58,10 @@
     (list reports (views:point v) (length (test-browser:call (lambda () (views-test/box:carets page (views:id v))))))))
 
 (define (walk key steps)
-  (map (lambda (i) (press key)) (iota steps)))
+  (let loop ([k 0] [pressed '()])
+    (if (= k steps)
+        (reverse pressed)
+        (loop (+ k 1) (cons (press key) pressed)))))
 
 ;; A cursor at an atom that is a row of its own is shown on the atom,
 ;; with no caret.
