@@ -58,6 +58,80 @@
     (layout:ask-drag 'drag! page part '() '(0) (lambda (now changes) (set! stored (document:node-start now))))
     (check-equal? (document:node-start (split-now)) stored)))
 
+;; The split's start is the edit's own position: where the split was,
+;; and where what is put before it is.
+(define (insert-before! part datum)
+  (buffers:insert! layout:buffer (document:node-start part) datum))
+
+;; A split's element names no position, so the split a question is drawn
+;; on is told by the views drawn in it.
+(define (views-under-drag client)
+  (test-user:settle)
+  (map (lambda (e) (string->number (test-user:element-attribute e "data-at")))
+       (apply append (map (lambda (e) (test-user:elements e "layout-view"))
+                          (test-user:elements-with (test-user:screen client) "drag")))))
+
+(define (starts . views) (map (lambda (v) (document:node-start (layout:view-node v))) views))
+
+;; A client that answers nothing by itself, and the answer a test posts
+;; for it.
+(define (answer! client . fields)
+  (web:post-report! client
+    (cons* (cons "type" "drag") (cons "q" (cdr (assoc "q" (car (layout-test/drags:questions client))))) fields)))
+
+(define (dragging client part store!)
+  (let ([t (spawn-task
+             (lambda (restore)
+               (guard (e [(error? e) (list (condition-who e) (condition-message e))])
+                 (layout:ask-drag 'drag! client part '() '(0) store!)
+                 'stored)))])
+    (test-user:settle)
+    t))
+
+(define (ended t) (let-values ([(how detail) (join-task t)]) (car detail)))
+
+(test "a view put right before the part during the drag moves the part: its question stays drawn on it, and store! is given it where it is now"
+  (let* ([stored #f] [part (split!)] [silent (test-user:open-client (lambda (client) #f))]
+         [t (dragging silent part (lambda (now changes) (set! stored (document:node-start now))))])
+    (insert-before! part (atom (fresh "put-before")))
+    (check-equal? (starts a b) (views-under-drag silent))
+    (check-equal? 'paused (task-state t))
+    (answer! silent (cons "changes" (vector (change 0 300 340))))
+    (check-equal? 'stored (ended t))
+    (check-equal? (document:node-start (split-now)) stored)
+    (web:close-client! silent)))
+
+(test "a split put right before the part during the drag is drawn no question: the part asked about is, and an answer is stored into it"
+  (let* ([stored #f] [part (split!)] [silent (test-user:open-client (lambda (client) #f))]
+         [d (fresh "put-before")] [e (fresh "put-beside")]
+         [t (dragging silent part (lambda (now changes) (set! stored (document:node-start now))))])
+    (insert-before! part (layout-split:container '((direction . row)) (atom d) (atom e)))
+    (check-equal? (starts a b) (views-under-drag silent))
+    (answer! silent (cons "changes" (vector (change 0 300 340))))
+    (check-equal? 'stored (ended t))
+    (check-equal? (document:node-start (split-now)) stored)
+    (web:close-client! silent)))
+
+(test "a part replaced during the drag keeps the question, drawn on what replaced it, and an answer for it is refused by name and stores nothing"
+  (let* ([called #f] [part (split!)] [silent (test-user:open-client (lambda (client) #f))]
+         [t (dragging silent part (lambda (now changes) (set! called #t)))])
+    (layout:set-part-attribute! part 'weight 3)
+    (check-equal? (starts a b) (views-under-drag silent))
+    (check-equal? 'paused (task-state t))
+    (answer! silent (cons "changes" (vector (change 0 300 340))))
+    (check-equal? '(drag! "the layout changed during the drag") (ended t))
+    (check (not called))
+    (check (not (layout-test/drags:drawn? silent)))
+    (web:close-client! silent)))
+
+(test "an answer that says nothing of changes is no drag answer"
+  (let* ([called #f] [part (split!)] [silent (test-user:open-client (lambda (client) #f))]
+         [t (dragging silent part (lambda (now changes) (set! called #t)))])
+    (answer! silent)
+    (check-equal? '(drag! "not a drag answer") (ended t))
+    (check (not called))
+    (web:close-client! silent)))
+
 (test "a part edited during the drag is refused: store! is not called, and the question is drawn no more"
   (let ([called #f] [part (split!)])
     (set! reply (lambda (question)
@@ -157,8 +231,8 @@
     (check-raises assertion-violation? (layout:ask-drag 'drag! page part (list (cons "edge" car)) '(0) void))
     (check-raises assertion-violation? (layout:ask-drag 'drag! page part '() '(a) void))
     (check-raises assertion-violation? (layout:ask-drag 'drag! page part '() '(0) 'store))
-    (check-raises assertion-violation? (layout:drag-question 'page part))
-    (check-raises assertion-violation? (layout:drag-question page 'part))))
+    (check-raises assertion-violation? (layout:take-drag-question! 'page part))
+    (check-raises assertion-violation? (layout:take-drag-question! page 'part))))
 
 (test "pressed-part raises for a procedure that is no container kind, whatever the press names"
   (for-each
