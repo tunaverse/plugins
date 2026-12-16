@@ -42,3 +42,73 @@
   (test-runner:wait-for-batch)
   (check-equal? `((cancelled quit) (unclaimed ,(car asked) 1) (unclaimed ,(cadr asked) 2) quit)
                 (list-sort (lambda (x y) (string<? (format "~s" x) (format "~s" y))) log)))
+
+(tables:set! web:input-handlers "note" (lambda (client item) (note! (list 'note (told item "n")))))
+
+(tables:set! web:input-handlers "step"
+  (lambda (client item)
+    (guard (e [(cancelled? e) (note! (list 'cancelled (cancelled-reason e)))])
+      (note! (list 'answered (web:await client 'test-step (lambda (question) (set! asked question))))))))
+
+(define (taken!) (let ([l (reverse log)]) (set! log '()) l))
+
+(define (shown reports) (map (lambda (r) (list (condition-who r) (condition-message r))) reports))
+
+(define (step! n)
+  (taken!)
+  (check-equal? '(204) (web-test/http:send-posts! p (list (list 'input n 2 '(("type" . "step"))))))
+  (test-runner:wait-for-batch))
+
+(define (settle!)
+  (test-runner:wait-for-batch)
+  (test-runner:wait-for-batch))
+
+(test "a quit discards the inputs that arrived before it and tells how many; the quit and the input sent after it run"
+  (step! 3)
+  (check-equal? '((test-step "a quit ended it, so 2 inputs typed after it were not run"))
+    (shown
+      (test-runner:reports-during
+        (lambda ()
+          (web-test/http:send-posts! p
+            (list (list 'input 4 2 '(("type" . "note"))) (list 'input 5 2 '(("type" . "note")))
+                  (list 'input 6 2 '(("type" . "quit"))) (list 'input 7 2 '(("type" . "note"))))))
+        1)))
+  (settle!)
+  (check-equal? '((cancelled quit) quit (note 7)) (taken!)))
+
+(test "an input sent after the quit whose post arrives first runs once, with no report"
+  (step! 8)
+  (check-equal? '()
+    (shown
+      (test-runner:reports-during
+        (lambda ()
+          (web-test/http:send-posts! p
+            (list (list 'input 10 2 '(("type" . "note"))) (list 'input 9 2 '(("type" . "quit")))))
+          (settle!)))))
+  (check-equal? '((cancelled quit) quit (note 10)) (taken!)))
+
+(test "an input sent before the quit that arrives after it is not run and is counted late, with no report"
+  (step! 11)
+  (let ([late (web:late-events)])
+    (check-equal? '()
+      (shown
+        (test-runner:reports-during
+          (lambda ()
+            (web-test/http:send-posts! p
+              (list (list 'input 13 2 '(("type" . "quit"))) (list 'input 12 2 '(("type" . "note")))))
+            (settle!)))))
+    (check-equal? '((cancelled quit) quit) (taken!))
+    (check-equal? (+ late 1) (web:late-events))))
+
+(test "a quit with nothing held behind the wait reports nothing, and a second quit in a row discards nothing"
+  (step! 14)
+  (check-equal? '()
+    (shown
+      (test-runner:reports-during
+        (lambda ()
+          (web-test/http:send-posts! p (list (list 'input 15 2 '(("type" . "quit"))) (list 'input 16 2 '(("type" . "quit")))))
+          (settle!)))))
+  (check-equal? '(quit quit) (filter (lambda (x) (eq? x 'quit)) (taken!)))
+  (check-equal? '(204) (web-test/http:send-posts! p (list (list 'input 17 2 '(("type" . "note"))))))
+  (settle!)
+  (check-equal? '((note 17)) (taken!)))

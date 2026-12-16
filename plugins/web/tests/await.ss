@@ -275,14 +275,19 @@
     (stop-task late)
     (test-runner:wait-until (lambda () (eq? 'done (task-state late))))))
 
-(test "an input the page's quit test accepts cancels the waiting command, and the inputs held behind it then run in order, the quit among them"
+(test "an input the page's quit test accepts cancels the waiting command: the input held behind it is not run and is counted, and the quit and the input after it run"
   (tables:set! web:input-handlers "quit" (lambda (client item) (note! 'quit-ran)))
   (web:set-quit-test! c (lambda (event) (equal? "quit" (cdr (assoc "type" event)))))
   (web-test/http:send! p step)
-  (check-equal? '(204 204 204) (web-test/http:send-all! p (list note '(("type" . "quit")) note)))
+  (check-equal? '((test-step "a quit ended it, so 1 input typed after it was not run"))
+    (map (lambda (r) (list (condition-who r) (condition-message r)))
+         (test-runner:reports-during
+           (lambda () (check-equal? '(204 204 204) (web-test/http:send-all! p (list note '(("type" . "quit")) note))))
+           1)))
   (test-runner:wait-for-batch)
   (let ([ran (taken!)])
-    (check-equal? '((cancelled quit) p quit-ran p) (list (car ran) (car (cadr ran)) (caddr ran) (car (cadddr ran)))))
+    (check-equal? '((cancelled quit) quit-ran p) (list (car ran) (cadr ran) (car (caddr ran))))
+    (check-equal? 3 (length ran)))
   (web:set-quit-test! c #f)
   (web-test/http:send! p step)
   (web-test/http:send-report! p (answer asked))
