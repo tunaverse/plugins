@@ -50,10 +50,14 @@
        (%answer-questions! page client)))
 
 (define (%holds? text word)
-  (let ([n (string-length word)])
+  (let ([n (string-length word)] [end (string-length text)])
     (let loop ([i 0])
-      (and (fx<= (fx+ i n) (string-length text))
-           (or (string=? word (substring text i (fx+ i n))) (loop (fx+ i 1)))))))
+      (and (fx<= (fx+ i n) end)
+           (or (let match ([j 0])
+                 (or (fx= j n)
+                     (and (char=? (string-ref word j) (string-ref text (fx+ i j)))
+                          (match (fx+ j 1)))))
+               (loop (fx+ i 1)))))))
 
 ;; Most screens ask nothing, and a test may send one no reader of HTML
 ;; takes, so a screen is read only when it can hold a question.
