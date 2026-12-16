@@ -201,7 +201,7 @@
   (define (reading-input? c t)
     (and (memq (task-state t) '(paused woken)) (memq t (client-input-readers c)) #t))
 
-  (define (quit-item-task! c)
+  (define (quit-item-task! c n)
     (let ([tasks (live-item-tasks c)])
       (client-item-tasks-set! c tasks)
       (let ([t (find (lambda (t) (memq (task-state t) '(running paused woken))) tasks)])
@@ -210,6 +210,7 @@
               (stop-task t)
               (begin
                 (client-quit-cancelled-set! c t)
+                (quit-wait! c t n)
                 (cancel-task t 'quit)))))))
 
   ;; LEFT runs under the lock. A stop passes every handler, so a wind sees
@@ -347,7 +348,7 @@
       [(hashtable-contains? (client-inputs c) n) #f]
       [else
        (when (quit? c item)
-         (quit-item-task! c))
+         (quit-item-task! c n))
        (hashtable-set! (client-inputs c) n (make-parked item after applied))
        (client-seen-input-set! c (fxmax n (client-seen-input c)))
        (client-seen-report-set! c (fxmax after (client-seen-report c)))
@@ -549,10 +550,35 @@
   ;; taken up is in neither list, so it is counted here and dropped when
   ;; its turn comes, by the count it was handed over with.
   (define (discard-unrun! c)
+    (fx+ (discard-held! c) (discard-parked! c)))
+
+  (define (discard-held! c)
     (let ([deferred (length (client-deferred c))])
       (client-deferred-set! c '())
       (client-discards-set! c (fx+ (client-discards c) 1))
-      (fx+ deferred (client-posted c) (discard-parked! c))))
+      (fx+ deferred (client-posted c))))
+
+  ;; Caller holds the lock. T is the task the quit numbered N cancels.
+  ;; Its wait ends here and not when the task next runs, so a second quit
+  ;; finds no wait to end again. What came from the page before the quit
+  ;; and has not run is discarded, as Emacs discards what was typed ahead
+  ;; of a quit. What the page sent after the quit stays, though it came
+  ;; first, and no fence is raised, which would discard the quit itself:
+  ;; the user knows of a quit without being shown it. An input sent
+  ;; before the quit that comes after it is late, and is not counted.
+  (define (quit-wait! c t n)
+    (let ([w (client-wait c)])
+      (when (and w (eq? (page-wait-task w) t))
+        (client-wait-set! c #f)
+        (cancel-limit! w)
+        (leave-answers! c w)
+        (let* ([inputs (client-inputs c)]
+               [before (filter (lambda (k) (fx< k n)) (vector->list (hashtable-keys inputs)))]
+               [count (fx+ (discard-held! c) (length before))])
+          (for-each (lambda (k) (hashtable-delete! inputs k)) before)
+          (client-next-input-set! c (fxmax (client-next-input c) n))
+          (when (fx> count 0)
+            (page-wait-failure-set! w (failure-text "a quit ended it" count)))))))
 
   ;; Caller holds the lock. From here the next screen given to the page
   ;; is drawn with the failure reported.
