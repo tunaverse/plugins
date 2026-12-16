@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (layout) (layout-split) (views) (buffers) (document) (keys) (commands) (options)
-        (layout-split-test parts))
+        (layout-split-test parts) (layout-test drags))
 
 (define atom layout-split-test/parts:atom)
 (define named layout-split-test/parts:named)
@@ -14,10 +14,7 @@
 
 (define page
   (test-user:open-client
-    (lambda (name value)
-      (if (equal? name "layout-split-drag")
-          (begin (set! questions (cons value questions)) (reply value))
-          'null))))
+    (layout-test/drags:answering (lambda (question) (set! questions (cons question questions)) (reply question)))))
 
 (define (change index old new) (list (cons "index" index) (cons "old" old) (cons "new" new)))
 
@@ -37,9 +34,9 @@
   (let* ([mark (test-user:element-attribute e "data-tuna-at")] [space (let loop ([i 0]) (if (char=? #\space (string-ref mark i)) i (loop (+ i 1))))])
     (substring mark (+ space 1) (let loop ([i (+ space 1)]) (cond [(= i (string-length mark)) i] [(char=? #\space (string-ref mark i)) i] [else (loop (+ i 1))])))))
 
-;; A page answers lengths only for a pointer moved past a few pixels, so
-;; the release is a drag's.
-(define (drag-divider! e) (test-user:drag-cells! page e 0 0 1 0 "<drag-mouse-1>"))
+;; A split keeps the moves of a press on its divider to itself, so a page
+;; posts the press and the release alone.
+(define (drag-divider! e) (test-user:click-element! page e "<mouse-1>"))
 
 (define (drag! v . changes)
   (set! reply (apply answering changes))
@@ -48,7 +45,9 @@
 
 (define (refusals-during thunk) (map (lambda (r) (list (car r) (cadr r))) (test-runner:shown-reports-during thunk)))
 
-(define (restores) (filter (lambda (call) (equal? (car call) "tunaDragRestore")) (test-user:take-page-calls! page)))
+(define (drawn?)
+  (test-user:settle)
+  (layout-test/drags:drawn? page))
 
 (define (row . parts) (apply layout-split:container '((direction . row)) parts))
 
@@ -79,11 +78,10 @@
     (layout:select! a)
     (check-equal? '() (drag! b (change 0 600 700) (change 1 300 200)))
     (check-equal? '(((weight . 7/3)) ((weight . 2/3)) ()) (map attributes-of (list a b c)))
-    (check-equal? '((("at" . 0) ("clicks" . 1) ("index" . 1) ("axis" . "row")
+    (check-equal? '((("clicks" . 1) ("index" . 1) ("axis" . "row")
                      ("before" . #((("index" . 0) ("minimum" . 10) ("counted" . #f))))
                      ("after" . #((("index" . 1) ("minimum" . 10) ("counted" . #f))))))
-                  (map (lambda (q) (cons (cons "at" 0) (cdr q))) questions))
-    (check-equal? (document:node-start (layout:view-node b)) (cdr (assoc "at" (car questions))))))
+                  questions)))
 
 (test "a fraction is multiplied, at most 1, and a weight beside it scales by its own lengths"
   (let ([a (fresh "a")] [b (fresh "b")])
@@ -129,7 +127,7 @@
     (check (eq? a (layout:selected-view)))
     (check-equal? '(() ((size . content)) ((locked . #t))) (map attributes-of (list a b c)))))
 
-(test "the dividers of a locked split are fixed, and a split locked during the drag refuses what the page answers"
+(test "the dividers of a locked split are fixed, and a split locked during the drag refuses what the page answers and draws its question no more"
   (let ([a (fresh "a")] [b (fresh "b")] [c (fresh "c")])
     (set-parts! (row (atom c) (layout:region '((locked . #t)) (row (atom a) (atom b)))))
     (test-user:settle)
@@ -139,24 +137,22 @@
     (set! reply (lambda (question)
                   (layout:set-part-attribute! (layout:region-of a) 'locked #t)
                   (vector (change 0 500 600) (change 1 500 400))))
-    (test-user:take-page-calls! page)
     (check-equal? '((layout-split:mouse-drag-divider "the layout changed during the drag"))
                   (refusals-during (lambda () (drag-divider! (divider-before b)))))
     (check-equal? '(() ()) (map attributes-of (list a b)))
-    (check-equal? 1 (length (restores)))))
+    (check (not (drawn?)))))
 
-(test "an answer to a split edited since the question is refused, nothing is stored, and the page puts its lengths back"
+(test "an answer to a split edited since the question is refused, nothing is stored, and the question is drawn no more"
   (let ([a (fresh "a")] [b (fresh "b")] [c (fresh "c")])
     (set-parts! (row (atom a) (atom b) (atom c)))
     (layout:select! a)
     (set! reply (lambda (question)
                   (layout:set-part-attribute! (layout:view-node c) 'weight 3)
                   (vector (change 0 300 400) (change 1 300 200))))
-    (test-user:take-page-calls! page)
     (check-equal? '((layout-split:mouse-drag-divider "the layout changed during the drag"))
                   (refusals-during (lambda () (drag-divider! (divider-before b)))))
     (check-equal? '(() () ((weight . 3))) (map attributes-of (list a b c)))
-    (check-equal? 1 (length (restores)))))
+    (check (not (drawn?)))))
 
 (test "an edit beside the split, outside it, does not refuse the answer"
   (let ([a (fresh "a")] [b (fresh "b")] [c (fresh "c")])
@@ -168,22 +164,21 @@
     (check-equal? '() (refusals-during (lambda () (drag-divider! (divider-before b)))))
     (check-equal? '(((weight . 4/3)) ((weight . 2/3)) ((weight . 3))) (map attributes-of (list a b c)))))
 
-(test "a malformed answer raises not a drag answer, stores nothing, and the page puts its lengths back"
+(test "a malformed answer raises not a drag answer, stores nothing, and the question is drawn no more"
   (let ([a (fresh "a")] [b (fresh "b")])
     (set-parts! (row (atom a) (atom b)))
     (layout:select! a)
-    (test-user:take-page-calls! page)
     (for-each
       (lambda (answer)
         (set! reply (lambda (question) answer))
         (check-equal? '((layout-split:mouse-drag-divider "not a drag answer"))
                       (refusals-during (lambda () (drag-divider! (divider-before b)))))
         (check-equal? '(() ()) (map attributes-of (list a b)))
-        (check-equal? 1 (length (restores))))
+        (check (not (drawn?))))
       (list "parts" (vector "part") (vector (change 0 -1 100)) (vector (change 0 100 -5)) (vector (change 0 100 0))
             (vector (change 2 100 200)) (vector (change 0 100 200) (change 0 100 150)) (vector (list (cons "index" 0)))))))
 
-(test "a page that answers nothing, as one without the page's script, changes nothing"
+(test "a page that answers no drag changes nothing"
   (let ([a (fresh "a")] [b (fresh "b")])
     (set-parts! (row (atom a) (atom b)))
     (layout:select! a)

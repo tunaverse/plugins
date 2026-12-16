@@ -27,10 +27,22 @@
   (set! pressed-by (cons (web:current-client) pressed-by)))
 
 (define asked #f)
+(define asking #f)
 
+;; A code page is given a screen only when it differs from its last, so
+;; the command changes what is drawn before it waits.
 (commands:define-command (ask-the-page)
   "Asks its client's page a question and keeps the answer."
-  (set! asked (web:ask-page (web:current-client) "times-ten" 4)))
+  (let ([client (web:current-client)])
+    (buffers:insert! (views:buffer (layout:selected-view)) 1 "?")
+    (set! asked (cdr (assoc "value" (web:await client 'ask-the-page (lambda (question) (set! asking question))))))))
+
+(define (answer-asking! client)
+  (and asking
+       (let ([question asking])
+         (set! asking #f)
+         (web:post-report! client (list (cons "type" "asked") (cons "q" question) (cons "value" 40)))
+         #t)))
 
 (commands:define-command (insert-read-key)
   "Reads a key and inserts it at the start of the selected view's buffer."
@@ -65,7 +77,7 @@
   (check-equal? "one two\nt|hree" (test-user:text)))
 
 (test "a command that asks its page has continued with the answer when press! returns"
-  (let ([other (test-user:open-client (lambda (name value) (* 10 value)))])
+  (let ([other (test-user:open-client answer-asking!)])
     (set! asked #f)
     (test-user:press! other "C-c a")
     (check-equal? 40 asked)
@@ -144,18 +156,13 @@
     (check-equal? '(("first" . 3)) (calls-named '("first") (test-user:take-page-calls!)))
     (web:close-client! other)))
 
-(test "a client's page questions are answered by the procedure it was opened with, by default with null"
-  (let* ([other (test-user:open-client (lambda (name value) (vector name (* 2 value))))]
-         [asker (spawn-task (lambda (restore) (web:ask-page other "double" 21)))])
+(test "open-client takes a procedure of the client, called with each screen the client is given"
+  (let* ([seen '()] [other (test-user:open-client (lambda (client) (set! seen (cons client seen)) #f))])
+    (test-user:show! "seen|")
     (test-user:settle)
-    (let-values ([(how detail) (join-task asker)])
-      (check-equal? '(returned (#("double" 42))) (list how detail)))
-    (let ([unanswered (spawn-task (lambda (restore) (web:ask-page (test-user:client) "double" 1)))])
-      (test-user:settle)
-      (let-values ([(how detail) (join-task unanswered)])
-        (check-equal? '(returned (null)) (list how detail))))
+    (check (and (pair? seen) (for-all (lambda (client) (eq? client other)) seen)))
     (web:close-client! other)
-    (check-raises (raised-by 'test-user:open-client) (test-user:open-client 'answer))))
+    (check-raises (raised-by 'test-user:open-client) (test-user:open-client 'screened))))
 
 (test "what a client does with each screen it is given can be set after it is opened, for the first client too, and takes a procedure"
   (let ([seen 0])

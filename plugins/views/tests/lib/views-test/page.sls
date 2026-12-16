@@ -7,8 +7,7 @@
 
 (define (open height)
   (letrec ([page (make-%page
-                   (test-user:open-client (lambda (name value) ((%page-answer page) name value))
-                                          (lambda (client) (answer-questions! page)))
+                   (test-user:open-client (lambda (client) (answer-questions! page)))
                    height
                    (lambda (name value) 'null)
                    (make-eqv-hashtable)

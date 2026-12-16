@@ -60,7 +60,7 @@
 (define %watches '())
 
 (define (%open)
-  (letrec ([client (test-user:open-client (lambda (name value) 'null) (lambda (c) (%answer-watches! client)))])
+  (letrec ([client (test-user:open-client (lambda (c) (%answer-watches! client)))])
     client))
 
 (define %user (%open))

@@ -1,15 +1,17 @@
-(import (tuna) (test) (test-runner) (test-user) (layout) (layout-split) (views) (buffers) (document) (web))
+(import (tuna) (test) (test-runner) (test-user) (layout) (layout-split) (views) (buffers) (document) (web) (timers)
+        (layout-test drags))
 
 (define reply (lambda (question) 'null))
 
-(define page
-  (test-user:open-client (lambda (name value) (if (equal? name "drag-edge") (reply value) 'null))))
+(define page (test-user:open-client (layout-test/drags:answering (lambda (question) (reply question)))))
 
 (define (change index old new) (list (cons "index" index) (cons "old" old) (cons "new" new)))
 
 (define (fields c) (list (layout:drag-change-index c) (layout:drag-change-old c) (layout:drag-change-new c)))
 
-(define (restores) (filter (lambda (call) (equal? (car call) "tunaDragRestore")) (test-user:take-page-calls! page)))
+(define (drawn?)
+  (test-user:settle)
+  (layout-test/drags:drawn? page))
 
 (define (fresh name) (views:make (or (buffers:find name) (buffers:make name (string-append name "\n")))))
 
@@ -35,87 +37,125 @@
 
 (define (ask! part answer indexes store!)
   (set! reply (lambda (question) answer))
-  (test-user:take-page-calls! page)
-  (layout:ask-drag 'drag! page part "drag-edge" '(("at" . 1)) indexes store!))
+  (layout:ask-drag 'drag! page part '(("edge" . 1)) indexes store!))
 
-(test "ask-drag gives store! the part as it is now and the parts the page changed, their lengths exact"
-  (let ([stored #f] [part (split!)])
-    (ask! part (vector (change 0 300 340.5) (change 1 300 259.5)) '(0 1)
-          (lambda (now changes) (set! stored (list (document:node-start now) (map fields changes)))))
+(test "ask-drag draws its question on the part for its client alone, gives store! the part as it is now and the parts the page changed, their lengths exact, and draws the question no more"
+  (let ([stored #f] [asked #f] [part (split!)])
+    (set! reply (lambda (question)
+                  (set! asked (list question (layout-test/drags:drawn? (test-user:client))))
+                  (vector (change 0 300 340.5) (change 1 300 259.5))))
+    (layout:ask-drag 'drag! page part '(("edge" . 1)) '(0 1)
+      (lambda (now changes) (set! stored (list (document:node-start now) (map fields changes)))))
+    (check-equal? '(((("edge" . 1)) #f)) (list asked))
     (check-equal? (list (document:node-start (split-now)) '((0 300 681/2) (1 300 519/2))) stored)
-    (check-equal? '() (restores))))
+    (check (not (drawn?)))))
 
 (test "an edit beside the part during the drag moves it, and store! is given it where it is now"
   (let ([stored #f] [part (split!)])
     (set! reply (lambda (question)
                   (layout:set-part-attribute! (layout:view-node c) 'weight 3)
                   (vector (change 0 300 340))))
-    (layout:ask-drag 'drag! page part "drag-edge" '() '(0) (lambda (now changes) (set! stored (document:node-start now))))
+    (layout:ask-drag 'drag! page part '() '(0) (lambda (now changes) (set! stored (document:node-start now))))
     (check-equal? (document:node-start (split-now)) stored)))
 
-(test "a part edited during the drag is refused: store! is not called, and the page puts its lengths back"
+(test "a part edited during the drag is refused: store! is not called, and the question is drawn no more"
   (let ([called #f] [part (split!)])
     (set! reply (lambda (question)
                   (layout:set-part-attribute! (layout:view-node b) 'weight 3)
                   (vector (change 0 300 340))))
-    (test-user:take-page-calls! page)
     (check-raises (lambda (e) (and (error? e) (eq? 'drag! (condition-who e))
                                    (equal? "the layout changed during the drag" (condition-message e))))
-                  (layout:ask-drag 'drag! page part "drag-edge" '() '(0) (lambda (now changes) (set! called #t))))
+                  (layout:ask-drag 'drag! page part '() '(0) (lambda (now changes) (set! called #t))))
     (check (not called))
-    (check-equal? 1 (length (restores)))))
+    (check (not (drawn?)))))
 
-(test "a page that answers nothing or no parts stores nothing, and is not told to restore"
+(test "a page that answers no drag or no parts stores nothing"
   (let ([called #f] [part (split!)])
     (ask! part 'null '(0) (lambda (now changes) (set! called #t)))
-    (check-equal? '() (restores))
     (ask! part (vector) '(0) (lambda (now changes) (set! called #t)))
-    (check-equal? '() (restores))
+    (check (not called))
+    (check (not (drawn?)))))
+
+(test "a client opened with no procedure of its own answers a drag it is drawn with no drag"
+  (let ([called #f] [part (split!)])
+    (layout:ask-drag 'drag! (test-user:client) part '() '(0) (lambda (now changes) (set! called #t)))
     (check (not called))))
 
-(test "a malformed answer raises not a drag answer under the caller's name, and the page puts its lengths back"
+(test "a malformed answer raises not a drag answer under the caller's name, and the question is drawn no more"
   (let ([part (split!)])
     (for-each
       (lambda (answer)
         (check-raises (lambda (e) (and (error? e) (eq? 'drag! (condition-who e)) (equal? "not a drag answer" (condition-message e))))
                       (ask! part answer '(0 1) (lambda (now changes) (void))))
-        (check-equal? 1 (length (restores))))
+        (check (not (drawn?))))
       (list "parts" (vector "part") (vector (change 0 -1 100)) (vector (change 0 100 0)) (vector (change 5 100 200))
             (vector (change 0 100 200) (change 0 100 150))))))
 
-(test "a raise from store! has the page put its lengths back, and goes on"
+(test "a raise from store! goes on, and the question is drawn no more"
   (let ([part (split!)])
     (check-raises (lambda (e) (equal? "refused" (condition-message e)))
                   (ask! part (vector (change 0 100 200)) '(0) (lambda (now changes) (error 'store! "refused"))))
-    (check-equal? 1 (length (restores)))))
+    (check (not (drawn?)))))
 
-;; A stop passes every handler, so only a winder tells the page.
-(test "a drag whose task is stopped has the page put its lengths back, and a pause on the way tells it nothing"
+;; A stop passes every handler, so only a winder ends the question.
+(test "a drag whose store! pauses stays drawn for its page until its task ends, as when it is stopped"
   (let* ([part (split!)] [paused #f]
          [t (begin
               (set! reply (lambda (question) (vector (change 0 300 340))))
-              (test-user:take-page-calls! page)
               (spawn-task
                 (lambda (restore)
-                  (layout:ask-drag 'drag! page part "drag-edge" '() '(0)
+                  (layout:ask-drag 'drag! page part '() '(0)
                     (lambda (now changes)
                       (set! paused #t)
                       (suspend (lambda (resume) (void))))))))])
     (test-runner:wait-until (lambda () (and paused (eq? 'paused (task-state t)))))
-    (test-user:settle)
-    (check-equal? '() (restores))
+    (check (drawn?))
     (stop-task t)
     (test-runner:wait-until (lambda () (eq? 'done (task-state t))))
-    (test-user:settle)
-    (check-equal? 1 (length (restores)))))
+    (check (not (drawn?)))))
 
-(test "ask-drag checks its caller's name, client, part, indexes and store!"
+(test "a question whose part leaves its client's screen is ended at once: nothing is stored and nothing reported"
+  (let* ([called #f] [part (split!)] [silent (test-user:open-client (lambda (client) #f))]
+         [t (spawn-task (lambda (restore) (layout:ask-drag 'drag! silent part '() '(0) (lambda (now changes) (set! called #t)))))])
+    (test-user:settle)
+    (check (layout-test/drags:drawn? silent))
+    (check-equal? '() (test-runner:shown-reports-during (lambda () (set-parts! (atom c)))))
+    (let-values ([(how detail) (join-task t)])
+      (check-equal? 'returned how))
+    (check (not called))
+    (web:close-client! silent)))
+
+(test "a drag no page answers fails after 300 s under the caller's name, and the question is drawn no more"
+  (let* ([part (split!)] [silent (test-user:open-client (lambda (client) #f))]
+         [t (spawn-task
+              (lambda (restore)
+                (guard (e [(error? e) (list (condition-who e) (condition-message e))])
+                  (layout:ask-drag 'drag! silent part '() '(0) (lambda (now changes) (void))))))])
+    (timers:hold-clock!)
+    (test-user:settle)
+    (check (layout-test/drags:drawn? silent))
+    (timers:advance! 299)
+    (test-user:settle)
+    (check-equal? 'paused (task-state t))
+    (timers:advance! 2)
+    (let-values ([(how detail) (join-task t)])
+      (check-equal? '(returned ((drag! "its page did not answer in 300 s"))) (list how detail)))
+    (timers:release-clock!)
+    (test-user:settle)
+    (check (not (layout-test/drags:drawn? silent)))
+    (web:close-client! silent)))
+
+(test "ask-drag checks its caller's name, client, part, question, indexes and store!"
   (let ([part (split!)])
-    (check-raises assertion-violation? (layout:ask-drag "drag!" page part "drag-edge" '() '(0) void))
-    (check-raises assertion-violation? (layout:ask-drag 'drag! 'page part "drag-edge" '() '(0) void))
-    (check-raises assertion-violation? (layout:ask-drag 'drag! page 'part "drag-edge" '() '(0) void))
-    (check-raises assertion-violation? (layout:ask-drag 'drag! page part "drag-edge" '() '(a) void))
-    (check-raises assertion-violation? (layout:ask-drag 'drag! page part "drag-edge" '() '(0) 'store))))
+    (check-raises assertion-violation? (layout:ask-drag "drag!" page part '() '(0) void))
+    (check-raises assertion-violation? (layout:ask-drag 'drag! 'page part '() '(0) void))
+    (check-raises assertion-violation? (layout:ask-drag 'drag! page 'part '() '(0) void))
+    (check-raises assertion-violation? (layout:ask-drag 'drag! page part '(edge) '(0) void))
+    (check-raises assertion-violation? (layout:ask-drag 'drag! page part '(("q" . 1)) '(0) void))
+    (check-raises assertion-violation? (layout:ask-drag 'drag! page part '() '(a) void))
+    (check-raises assertion-violation? (layout:ask-drag 'drag! page part '() '(0) 'store))
+    (check-raises assertion-violation? (layout:drag-question 'page part))
+    (check-raises assertion-violation? (layout:drag-question page 'part))))
 
 (test "pressed-part raises for a procedure that is no container kind, whatever the press names"
   (for-each

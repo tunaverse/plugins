@@ -36,7 +36,7 @@
             [else (set! waiting (cons (list view q e) waiting)) answered?])))
       #f fresh)))
 
-(define page (test-user:open-client (lambda (name value) 'null) answer-questions!))
+(define page (test-user:open-client answer-questions!))
 
 (define (release! view)
   (let ([held (assq view waiting)])
