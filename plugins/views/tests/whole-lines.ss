@@ -132,13 +132,18 @@
 ;; The page here tells 80 by 20 cells, whose three view lengths hold
 ;; fewer positions than two lines drawn whole do: so a draw adds two
 ;; such lines each side.
-(define (drawn-rows v top lo hi)
-  (views-test/page:report! page v 1 0 #f
-    (cons "top" (vector top 0.0)) (cons "bottom" (vector top 0.0)) (cons "ask" (list (cons "rows" (vector lo hi)))))
+(define (drawn v)
   (let ([e (views-test/page:view-element page v)])
     (list (stand-in e "above")
           (length (test-user:elements-with e "data-tuna-row"))
           (stand-in e "below"))))
+
+(define (drawn-rows v top lo hi)
+  (views-test/page:report! page v 1 0 #f
+    (cons "top" (vector top 0.0)) (cons "bottom" (vector top 0.0)) (cons "ask" (list (cons "rows" (vector lo hi)))))
+  (drawn v))
+
+(define (whole-lines n) (apply string-append (map (lambda (i) (line whole)) (iota n))))
 
 (test "a page that asks for many rows of lines drawn whole is drawn two such lines past the row at its top edge, each way, and every row that is no such line; asking again from there it is drawn two more each time; where lines do not wrap it is drawn all it asks"
   (let* ([b (buffers:make (buffers:free-name "bounded")
@@ -148,9 +153,7 @@
          [v (views:make b)])
     (views-test/page:view-element page v)
     (check-equal? '(0 102 139) (drawn-rows v 0 0 241))
-    (check-equal? '(0 102 139) (list (stand-in (views-test/page:view-element page v) "above")
-                                     (length (test-user:elements-with (views-test/page:view-element page v) "data-tuna-row"))
-                                     (stand-in (views-test/page:view-element page v) "below")))
+    (check-equal? '(0 102 139) (drawn v))
     (check-equal? '(0 104 137) (drawn-rows v 0 0 241))
     (check-equal? '(118 5 118) (drawn-rows v 120 0 241))
     (check-equal? '(116 9 116) (drawn-rows v 120 0 241))
@@ -182,4 +185,49 @@
     (views:fold! v (+ (views-test/text:line-start v 12) 10) (- (views-test/text:line-start v 15) 10))
     (check-equal? (list 0 (+ 10 1 1 2) 4) (drawn-rows v 0 0 100000))
     (views:drop! v)
+    (buffers:kill! b)))
+
+(test "a page that asked among short lines and asks next from rows far from any it was drawn is drawn two lines drawn whole past the row at its top edge, as a page that asks there first is"
+  (let* ([text (string-append (views-test/text:lines 300) (whole-lines 100) (views-test/text:lines 100))]
+         [b (buffers:make (buffers:free-name "asked before") text)] [v (views:make b)]
+         [fresh (buffers:make (buffers:free-name "asked first") text)] [w (views:make fresh)])
+    (views-test/page:view-element page v)
+    (views-test/page:view-element page w)
+    (check-equal? '(0 100 401) (drawn-rows v 0 0 100))
+    (check-equal? '(200 102 199) (drawn-rows v 250 200 500))
+    (check-equal? '(200 102 199) (drawn-rows w 250 200 500))
+    (check-equal? '(200 104 197) (drawn-rows v 250 200 500))
+    (views:drop! v)
+    (views:drop! w)
+    (buffers:kill! b)
+    (buffers:kill! fresh)))
+
+(test "lines drawn whole put by one edit among the rows a page asked for are drawn no further than its ask let, before it asks again and after"
+  (let* ([b (buffers:make (buffers:free-name "pasted") (views-test/text:lines 200))] [v (views:make b)])
+    (views-test/page:view-element page v)
+    (check-equal? '(0 100 101) (drawn-rows v 0 0 100))
+    (buffers:insert! b (views-test/text:line-start v 51) (whole-lines 100))
+    (check-equal? '(0 53 248) (drawn v))
+    (check-equal? '(0 55 246) (drawn-rows v 0 0 152))
+    (views:drop! v)
+    (buffers:kill! b)))
+
+(test "lines drawn whole that arrive at the end of text a page asked for to its end are drawn no further than its ask let"
+  (let* ([b (buffers:make (buffers:free-name "arriving") (views-test/text:lines 50))] [v (views:make b)])
+    (views-test/page:view-element page v)
+    (check-equal? '(0 51 0) (drawn-rows v 0 0 51))
+    (buffers:insert! b (views-test/text:line-start v 51) (whole-lines 100))
+    (check-equal? '(0 52 99) (drawn v))
+    (views:drop! v)
+    (buffers:kill! b)))
+
+(test "a view given another's state is drawn its page's ask no further than that ask let"
+  (let* ([b (buffers:make (buffers:free-name "copied") (string-append (views-test/text:lines 100) (whole-lines 40)))]
+         [v (views:make b)] [w (views:make b)])
+    (views-test/page:view-element page v)
+    (check-equal? '(0 102 39) (drawn-rows v 0 0 140))
+    (views:copy-state! v w)
+    (check-equal? '(0 102 39) (drawn w))
+    (views:drop! v)
+    (views:drop! w)
     (buffers:kill! b)))

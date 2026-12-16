@@ -58,6 +58,21 @@
 (define (short-lines n)
   (apply string-append (map (lambda (i) (format "line ~a\n" (+ i 1))) (iota n))))
 
+;; The most lines drawn whole the view held, and the most its HTML came
+;; to, after any change to what the page holds since WATCH! was called:
+;; every screen is counted, not only the one the page rests with.
+(define (watch! v)
+  (evaluate (format (string-append
+                      "(() => { window.__most = { rows: 0, size: 0 };"
+                      " window.__watch?.disconnect();"
+                      " window.__watch = new MutationObserver(() => { const view = document.getElementById('view-~a'); if (view === null) return;"
+                      "   const rows = [...view.querySelectorAll('.line')].filter((l) => l.textContent.length > 1000).length;"
+                      "   window.__most = { rows: Math.max(window.__most.rows, rows), size: Math.max(window.__most.size, view.outerHTML.length) }; });"
+                      " window.__watch.observe(document.body, { childList: true, subtree: true }); return true; })()")
+                    (views:id v))))
+
+(define (most-watched name) (cdr (assoc name (evaluate "window.__most"))))
+
 ;; Each line here is a row of the view some fifty rows of text tall. The
 ;; page asks for rows by the mean height of those it has measured, which
 ;; at the buffer's start are the short ones.
@@ -65,6 +80,7 @@
   (let* ([b (buffers:make (buffers:free-name "long after short") (string-append (short-lines 100) (long-lines views-test/one-line:text 200)))]
          [v (show! b)] [largest (html-size v)] [most 0])
     (check (not (blank? v)))
+    (watch! v)
     (do ([k 0 (+ k 1)]) ((= k 12))
       (do ([j 0 (+ j 1)]) ((= j 5)) (wheel! v 300))
       (rest! v)
@@ -73,6 +89,9 @@
       (check (not (blank? v))))
     (check (< 0 most 20))
     (check (< largest (* 1024 1024)))
+    (check (< (most-watched "rows") 20))
+    (check (< (most-watched "size") (* 1024 1024)))
+    (evaluate "window.__watch.disconnect()")
     (let ([asked (asks v)] [told (evaluate (format "window.__reportsSent(~a)" (views:id v)))])
       (frames! 30)
       (test-browser:wait-for-applied page)
@@ -97,6 +116,44 @@
       (frames! 30)
       (test-browser:wait-for-applied page)
       (check-equal? asked (asks v)))
+    (buffers:kill! b)))
+
+;; Four hundred short lines are more than the page asks for at the
+;; buffer's start, so its first asks meet no long line, and the ask
+;; that first does comes from a page that has been let all it asked.
+;; An ask adds two of these lines each side of what its page holds.
+(test "a page whose first asks met only short lines is drawn, on no screen of a scroll into lines drawn whole, more of them than it rests with and one ask adds"
+  (let* ([b (buffers:make (buffers:free-name "long far after short") (string-append (short-lines 400) (long-lines views-test/one-line:text 200)))]
+         [v (show! b)] [resting 0])
+    (check-equal? 0 (long-rows v))
+    (watch! v)
+    (do ([k 0 (+ k 1)]) ((= k 30))
+      (do ([j 0 (+ j 1)]) ((= j 5)) (wheel! v 300))
+      (rest! v)
+      (set! resting (max resting (long-rows v)))
+      (check (not (blank? v))))
+    (check (< 0 resting 20))
+    (check (<= (most-watched "rows") (+ resting 4)))
+    (check (< (most-watched "size") (* 1024 1024)))
+    (evaluate "window.__watch.disconnect()")
+    (buffers:kill! b)))
+
+;; The page has scrolled, so it has asked for the rows around line 60,
+;; and the lines are put among the rows that ask holds.
+(test "a hundred lines drawn whole put by one edit among the rows a page asked for are drawn it, on every screen, no more of them than it rests with and one ask adds, and it rests with no gap"
+  (let* ([b (buffers:make (buffers:free-name "pasted into an ask") (short-lines 400))] [v (show! b)])
+    (do ([j 0 (+ j 1)]) ((= j 4)) (wheel! v 300))
+    (rest! v)
+    (check (< 0 (asks v)))
+    (watch! v)
+    (buffers:insert! b (document:line-start (buffers:document b) 70) (long-lines views-test/one-line:text 100))
+    (test-browser:wait-for-applied page)
+    (rest! v)
+    (check (not (blank? v)))
+    (check (< 0 (long-rows v) 20))
+    (check (<= (most-watched "rows") (+ (long-rows v) 4)))
+    (check (< (most-watched "size") (* 1024 1024)))
+    (evaluate "window.__watch.disconnect()")
     (buffers:kill! b)))
 
 (test "the page reported no error"
