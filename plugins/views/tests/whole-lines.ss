@@ -1,0 +1,130 @@
+(import (tuna) (test) (views) (buffers) (document) (options) (test-user) (views rows) (views-test page) (views-test text))
+
+(options:set! views:scroll-margin 0 views:wrap-lines #t)
+
+(define page (views-test/page:open 400))
+
+(define whole wrap-whole-length)
+(define piece wrap-piece-length)
+
+;; A line's length counts its newline.
+(define (line n) (string-append (make-string (- n 1) #\x) "\n"))
+
+(define (pieces n) (quotient (+ n (- piece 1)) piece))
+
+(define (stand-in e side)
+  (string->number (test-user:element-attribute (views-test/page:spacer e side) "data-tuna-count")))
+
+;; Each row's element the page is drawn after asking for every row, as
+;; its number and how many pieces it holds.
+(define (rows-of v)
+  (views-test/page:report! page v 1 0 #f
+    (cons "top" (vector 0 0.0)) (cons "bottom" (vector 0 0.0)) (cons "ask" (list (cons "rows" (vector 0 1000000)))))
+  (let ([e (views-test/page:view-element page v)])
+    (assert (= 0 (stand-in e "above") (stand-in e "below")))
+    (map (lambda (row)
+           (cons (string->number (test-user:element-attribute row "data-tuna-row"))
+                 (length (test-user:elements-with row "data-tuna-piece"))))
+         (test-user:elements-with e "data-tuna-row"))))
+
+(define (kept v)
+  (views-test/page:field (views-test/page:prop (views-test/page:view-element page v) "edits") "kept"))
+
+(define (place v) (views-test/page:prop (views-test/page:view-element page v) "place"))
+
+(define (field alist key) (views-test/page:field alist key))
+
+(test "where lines wrap, a line of wrap-whole-length positions is one row and holds no piece, and a line one position longer is a row a piece of wrap-piece-length"
+  (let* ([b (buffers:make (buffers:free-name "whole") (string-append "short\n" (line whole) (line (+ whole 1)) "end\n"))]
+         [v (views:make b)] [n (pieces (+ whole 1))])
+    (check-equal? (list (cons 0 0) (cons 1 0) (cons 2 n) (cons (+ 2 n) 0) (cons (+ 3 n) 0)) (rows-of v))
+    (views:drop! v)
+    (buffers:kill! b)))
+
+(test "two views of one buffer count its rows each by its own wrapping: the one that does not wrap has a row a line, each long line cut across"
+  (let* ([b (buffers:make (buffers:free-name "two views") (string-append "short\n" (line whole) (line (+ whole 1)) "end\n"))]
+         [wrapped (views:make b)] [flat (views:make b)])
+    (views:set-option! flat views:wrap-lines #f)
+    (let ([rows (rows-of flat)])
+      (check-equal? '(0 1 2 3 4) (map car rows))
+      (check (and (= 0 (cdr (car rows))) (> (cdr (cadr rows)) 0) (> (cdr (caddr rows)) 0))))
+    (check-equal? (+ 4 (pieces (+ whole 1))) (length (apply append (map (lambda (r) (make-list (max 1 (cdr r)) r)) (rows-of wrapped)))))
+    (buffers:insert! b 3 "y")
+    (check-equal? '(0 1 2 3 4) (map car (rows-of flat)))
+    (views:drop! wrapped)
+    (views:drop! flat)
+    (buffers:kill! b)))
+
+(test "an insert that takes a line past wrap-whole-length cuts it into pieces and a deletion that brings it back makes it one row, and each time the page is told that the rows before the line and after it are kept"
+  (let* ([b (buffers:make (buffers:free-name "crossing") (string-append (views-test/text:lines 10) (line whole) (views-test/text:lines 10)))]
+         [v (views:make b)] [start (views-test/text:line-start v 11)] [n (pieces (+ whole 1))])
+    (check-equal? (cons 10 0) (list-ref (rows-of v) 10))
+    (buffers:insert! b (+ start 9000) "y")
+    (check-equal? '#(10 11) (kept v))
+    (check-equal? (list (cons 10 n) (cons (+ 10 n) 0)) (list (list-ref (rows-of v) 10) (list-ref (rows-of v) 11)))
+    (buffers:insert! b (+ start 9000) "y")
+    (check-equal? (vector (+ 10 (quotient 9000 piece)) 11) (kept v))
+    (buffers:replace! b (+ start 9000) (+ start 9002) "")
+    (check-equal? '#(10 11) (kept v))
+    (check-equal? (list (cons 10 0) (cons 11 0)) (list (list-ref (rows-of v) 10) (list-ref (rows-of v) 11)))
+    (views:drop! v)
+    (buffers:kill! b)))
+
+(test "a line break put into a cut line leaves two lines each drawn whole, and taking it out cuts the line again"
+  (let* ([b (buffers:make (buffers:free-name "split") (string-append "first\n" (line (+ whole 100)) "last\n"))]
+         [v (views:make b)] [start (views-test/text:line-start v 2)] [n (pieces (+ whole 100))])
+    (check-equal? (list (cons 0 0) (cons 1 n) (cons (+ 1 n) 0) (cons (+ 2 n) 0)) (rows-of v))
+    (buffers:insert! b (+ start 5000) "\n")
+    (check-equal? '#(1 2) (kept v))
+    (check-equal? (list (cons 0 0) (cons 1 0) (cons 2 0) (cons 3 0) (cons 4 0)) (rows-of v))
+    (buffers:replace! b (+ start 5000) (+ start 5001) "")
+    (check-equal? '#(1 2) (kept v))
+    (check-equal? (list (cons 0 0) (cons 1 n) (cons (+ 1 n) 0) (cons (+ 2 n) 0)) (rows-of v))
+    (views:drop! v)
+    (buffers:kill! b)))
+
+(test "a fold inside a line drawn whole leaves it one row, and a fold that joins two such lines makes them one row that is not cut"
+  (let* ([b (buffers:make (buffers:free-name "folded") (string-append "first\n" (line (- whole 100)) (line (- whole 100)) "last\n"))]
+         [v (views:make b)] [second (views-test/text:line-start v 2)] [third (views-test/text:line-start v 3)])
+    (views:fold! v (+ second 100) (+ second 5000))
+    (check-equal? (list (cons 0 0) (cons 1 0) (cons 2 0) (cons 3 0) (cons 4 0)) (rows-of v))
+    (views:unfold! v (+ second 100))
+    (views:fold! v (- third 10) (+ third 10))
+    (check-equal? (list (cons 0 0) (cons 1 0) (cons 2 0) (cons 3 0)) (rows-of v))
+    (views:unfold! v (- third 10))
+    (check-equal? (list (cons 0 0) (cons 1 0) (cons 2 0) (cons 3 0) (cons 4 0)) (rows-of v))
+    (views:drop! v)
+    (buffers:kill! b)))
+
+;; The line is the second row, 8,192 positions and so 16 pieces of 512
+;; where lines do not wrap: the place is given as that row and the share
+;; of it past the edge, and where lines do not wrap as the piece at the
+;; left edge and the share of that.
+(test "turning wrapping off inside a line drawn whole lays at the left edge the piece that holds what stood at the top, and turning it on again lays the line as far above the top"
+  (let* ([b (buffers:make (buffers:free-name "switched") (string-append "first\n" (line 8192) "last\n"))] [v (views:make b)])
+    (assert (< 8192 whole))
+    (views-test/page:view-element page v)
+    (views-test/page:report! page v 1 0 #t (cons "top" '#(1 0.53125)) (cons "bottom" '#(1 0.75)))
+    (views:set-option! v views:wrap-lines #f)
+    (let ([p (place v)])
+      (check-equal? (list '#(1 0.0) 4352.0 '#(#(1 8 0.5))) (list (field p "to") (field p "x") (field p "left"))))
+    (views-test/page:report! page v 2 0 #t (cons "x" 1280) (cons "left" '#(#(1 2 0.5))))
+    (views:set-option! v views:wrap-lines #t)
+    (let ([p (place v)])
+      (check-equal? (list '#(1 0.15625) 0.0 '#()) (list (field p "to") (field p "x") (field p "left"))))
+    (views:drop! v)
+    (buffers:kill! b)))
+
+(test "turning wrapping off inside a cut line lays the same piece at the left edge with the same share of it past the edge, and turning it on lays it at the top again"
+  (let* ([b (buffers:make (buffers:free-name "switched cut") (string-append "first\n" (line (+ whole 6000)) "last\n"))] [v (views:make b)])
+    (views-test/page:view-element page v)
+    (views-test/page:report! page v 1 0 #t (cons "top" '#(5 0.25)) (cons "bottom" '#(11 0.5)))
+    (views:set-option! v views:wrap-lines #f)
+    (let ([p (place v)])
+      (check-equal? (list '#(1 0.0) (+ (* 4 512) 128.0) '#(#(1 4 0.25))) (list (field p "to") (field p "x") (field p "left"))))
+    (views-test/page:report! page v 2 0 #t (cons "x" 3328) (cons "left" '#(#(1 6 0.5))))
+    (views:set-option! v views:wrap-lines #t)
+    (let ([p (place v)])
+      (check-equal? (list '#(7 0.5) 0.0 '#()) (list (field p "to") (field p "x") (field p "left"))))
+    (views:drop! v)
+    (buffers:kill! b)))
