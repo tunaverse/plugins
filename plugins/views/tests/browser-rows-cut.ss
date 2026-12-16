@@ -233,27 +233,58 @@
   (let ([n (string-length text)] [k (string-length suffix)])
     (and (>= n k) (string=? suffix (substring text (- n k) n)))))
 
-;; A row of the view here is a piece of 512 positions, so the rows of a
-;; move by 400 hold more positions than one move may add to a screen.
-(test "a move by rows in such a line that would draw more than a move may add fails, names how much, and moves nothing; a shorter one lands"
+;; A row of the view here is a piece of 512 positions and several rows
+;; of text. The rows of the view a move of 400 is first guessed to walk
+;; hold more positions than one move may add to a screen, and half of
+;; them hold the move; 3,000 rows of text hold more themselves.
+(test "a move by rows in such a line lands where fewer rows of the view than its count hold it, and one whose rows of text hold more than a move may add fails, names how much, and moves nothing"
   (let ([long (buffers:make (buffers:free-name "long cut") (string-append (views-test/one-line:text 750000) "\nlast\n"))])
     (layout:switch-to-buffer long)
     (test-browser:wait-for-applied page)
     (settle!)
     (check-equal? 1 (views:point v))
-    (let ([said (failure (lambda () (test-browser:press! page "C-u 4 0 0 <down>") (settle!)))])
+    (let ([want (evaluate (views-test/reader:call "move" id (views-test/reader:plain long) 1 1 'null 20))])
+      (test-browser:press! page "C-u 2 0 <down>")
+      (settle!)
+      (check-equal? (field want "pos") (views:point v))
+      (test-browser:press! page "C-u 3 8 0 <down>")
+      (settle!)
+      (test-browser:press! page "C-u 4 0 0 <up>")
+      (settle!)
+      (check-equal? 1 (views:point v)))
+    (let ([said (failure (lambda () (test-browser:press! page "C-u 3 0 0 0 <down>") (settle!)))])
       (check-equal? '(editing:next-line) (map car said))
       (check (and (pair? said)
                   (starts-with? (cadar said) "cannot lay out ")
                   (ends-with? (cadar said) " characters for one move")))
       (check-equal? 1 (views:point v)))
-    (test-browser:press! page "C-u 1 0 0 <down>")
-    (settle!)
-    (check (< 1000 (views:point v) 20000))
     (layout:switch-to-buffer b)
     (test-browser:wait-for-applied page)
     (settle!)
     (buffers:kill! long)))
+
+;; Each line is a row of the view and some fifty rows of text, so the
+;; rows of the view first guessed for a move hold many times the move.
+(test "a move by as many rows as two lines drawn whole hold lands at the start of the line two on, in a buffer of such lines"
+  (let ([whole (buffers:make (buffers:free-name "whole lines")
+                 (apply string-append (map (lambda (i) (string-append (views-test/one-line:text (- wrap-whole-length 100)) "\n")) (iota 100))))])
+    (layout:switch-to-buffer whole)
+    (test-browser:wait-for-applied page)
+    (settle!)
+    (let ([rows (evaluate (format (string-append
+                                    "(() => { const range = document.createRange(); range.selectNodeContents(document.querySelector('#view-~a .line'));"
+                                    " return new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size; })()")
+                                  id))])
+      (check (< 20 rows 200))
+      (check-equal? 1 (views:point v))
+      (test-browser:press! page
+        (format "C-u ~{~a ~}<down>" (map (lambda (c) (string c)) (string->list (number->string (* 2 rows))))))
+      (settle!)
+      (check-equal? (document:line-start (buffers:document whole) 3) (views:point v)))
+    (layout:switch-to-buffer b)
+    (test-browser:wait-for-applied page)
+    (settle!)
+    (buffers:kill! whole)))
 
 (test "the page reported no error"
   (cursors! near)

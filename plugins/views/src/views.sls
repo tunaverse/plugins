@@ -2639,95 +2639,106 @@
                    [bound (lambda (thunk) (with-view-bound v b thunk))]
                    [total (bound (lambda () (view-total v doc)))]
                    [rows (bound (lambda () (map (lambda (cursor) (row-of v doc (point-of cursor))) cursors)))]
-                   [routes (map (lambda (row extent)
-                                  (if down?
-                                      (cons row (fxmin total (fx+ row extent 1)))
-                                      (cons (fxmax 0 (fx- row extent)) (fx+ row 1))))
-                                rows extents)]
-                   [reaches? (lambda (i) (let ([r (list-ref routes i)]) (if down? (fx= (cdr r) total) (fx= (car r) 0))))]
-                   [too-much (lambda (what) (if asked? (refuse what) (error (asker-name who) what)))]
-                   [walked (merge-routes routes)]
-                   [pieces (let ([count (fold-left (lambda (sum r) (fx+ sum (fx- (cdr r) (car r)))) 0 walked)])
-                             (when (fx> count most-route-rows)
-                               (too-much (format "cannot lay out ~a rows for one move" count)))
-                             (bound (lambda () (piece-rows v doc walked))))]
                    [standing (bound (lambda () (standing-rows v doc cs)))]
-                   [met (map (lambda (route) (first-piece pieces route down?)) routes)]
-                   [own (fold-right
-                          (lambda (row route piece acc)
-                            (if (and piece (fx<= (car standing) row) (fx< row (cdr standing))) (cons route acc) acc))
-                          '() rows routes met)]
-                   [cut? (lambda (i) (and (list-ref met i) (not (memq (list-ref routes i) own))))]
-                   [apart (merge-routes
-                            (fold-right
-                              (lambda (route piece acc)
-                                (cond
-                                  [(memq route own) acc]
-                                  [(not piece) (cons route acc)]
-                                  [down? (if (fx< (car route) piece) (cons (cons (car route) piece) acc) acc)]
-                                  [else (if (fx< (fx+ piece 1) (cdr route)) (cons (cons (fx+ piece 1) (cdr route)) acc) acc)]))
-                              '() routes met))]
-                   ;; Each way read in the view's own rows starts among
-                   ;; the standing rows, so those and the ways are one
-                   ;; run of rows.
-                   [walk (and (pair? own) (cons (apply fxmin (map car own)) (apply fxmax (map cdr own))))]
-                   [positions (bound
-                                (lambda ()
-                                  (fold-left (lambda (sum r) (fx+ sum (positions-in v doc r)))
-                                             (if walk
-                                                 (fx+ (positions-in v doc (cons (fxmin (car walk) (car standing)) (car standing)))
-                                                      (positions-in v doc (cons (cdr standing) (fxmax (cdr walk) (cdr standing)))))
-                                                 0)
-                                             apart)))])
-              (when (fx> positions most-route-positions)
-                (too-much (format "cannot lay out ~a characters for one move" positions)))
-              (call-with-cancellation-masked
-                (lambda (restore)
-                  (client-view-routes-set! cs apart)
-                  (client-view-walk-set! cs walk)
-                  (set! dirty? #t)))
-              (let* ([starts (map (lambda (cursor)
-                                    (vector (point-of cursor) (cursor-record-side cursor)
-                                            (and keep-goals? (cursor-record-goal-x cursor))))
-                                  cursors)]
-                     [a (car (ask-views who c (list (cons* v 'move count (buffers:version b) starts))))]
-                     [again (lambda (extents why)
-                              (if (fx< asks most-move-asks)
-                                  (loop (fx+ asks 1) extents #t)
-                                  (refuse (format why most-move-asks))))])
-                (case (car a)
-                  [(ok end)
-                   (unless (for-all reaches? (cadr a))
-                     (refuse unreadable))
-                   (cddr a)]
-                  [(short)
-                   (when (exists (lambda (s) (cut? (car s))) (cdr a))
-                     (refuse refused-in-pieces))
-                   (when (exists (lambda (s) (reaches? (car s))) (cdr a))
-                     (refuse unreadable))
-                   (again (let grow ([i 0] [es extents])
-                            (if (null? es)
-                                '()
-                                (cons (let ([s (assv i (cdr a))])
-                                        (if s
-                                            (fxmax (fx+ (car es) 1) (fxquotient (fx+ (fx* (car es) (fx+ n 1)) (fxmax 1 (cdr s)) -1) (fxmax 1 (cdr s))))
-                                            (car es)))
-                                      (grow (fx+ i 1) (cdr es)))))
-                          "its page had not laid out the move's rows after ~a answers")]
-                  [(stale)
-                   (again extents (if (eq? (cdr a) 'edited)
-                                      "its buffer changed while its page read each of ~a answers"
-                                      "its page had not laid out the move's rows after ~a answers"))]
-                  ;; A page that holds no row of a cursor was drawn none
-                  ;; for it where the cursor stands in a piece out of
-                  ;; the view's own rows.
-                  [(unsupported)
-                   (cond
-                     [(eq? (cdr a) 'bare) #f]
-                     [(and (pair? (cdr a)) (exists cut? (cdr a))) (refuse refused-in-pieces)]
-                     [else (refuse "its page cannot tell this view's layout")])]
-                  [(absent) #f]
-                  [else (assertion-violation 'views:row-motion "not a state of a move's answer" (car a))])))))
+                   [too-much (lambda (what) (if asked? (refuse what) (error (asker-name who) what)))])
+              (let fit ([extents extents])
+                (let* ([routes (map (lambda (row extent)
+                                      (if down?
+                                          (cons row (fxmin total (fx+ row extent 1)))
+                                          (cons (fxmax 0 (fx- row extent)) (fx+ row 1))))
+                                    rows extents)]
+                       [reaches? (lambda (i) (let ([r (list-ref routes i)]) (if down? (fx= (cdr r) total) (fx= (car r) 0))))]
+                       [walked (merge-routes routes)]
+                       [pieces (let ([count (fold-left (lambda (sum r) (fx+ sum (fx- (cdr r) (car r)))) 0 walked)])
+                                 (when (fx> count most-route-rows)
+                                   (too-much (format "cannot lay out ~a rows for one move" count)))
+                                 (bound (lambda () (piece-rows v doc walked))))]
+                       [met (map (lambda (route) (first-piece pieces route down?)) routes)]
+                       [own (fold-right
+                              (lambda (row route piece acc)
+                                (if (and piece (fx<= (car standing) row) (fx< row (cdr standing))) (cons route acc) acc))
+                              '() rows routes met)]
+                       [cut? (lambda (i) (and (list-ref met i) (not (memq (list-ref routes i) own))))]
+                       [apart (merge-routes
+                                (fold-right
+                                  (lambda (route piece acc)
+                                    (cond
+                                      [(memq route own) acc]
+                                      [(not piece) (cons route acc)]
+                                      [down? (if (fx< (car route) piece) (cons (cons (car route) piece) acc) acc)]
+                                      [else (if (fx< (fx+ piece 1) (cdr route)) (cons (cons (fx+ piece 1) (cdr route)) acc) acc)]))
+                                  '() routes met))]
+                       ;; Each way read in the view's own rows starts among
+                       ;; the standing rows, so those and the ways are one
+                       ;; run of rows.
+                       [walk (and (pair? own) (cons (apply fxmin (map car own)) (apply fxmax (map cdr own))))]
+                       [positions (bound
+                                    (lambda ()
+                                      (fold-left (lambda (sum r) (fx+ sum (positions-in v doc r)))
+                                                 (if walk
+                                                     (fx+ (positions-in v doc (cons (fxmin (car walk) (car standing)) (car standing)))
+                                                          (positions-in v doc (cons (cdr standing) (fxmax (cdr walk) (cdr standing)))))
+                                                     0)
+                                                 apart)))])
+                  (cond
+                    ;; A first ask's ways are a guess, a row of the view
+                    ;; for each row of the move, and a row of the view
+                    ;; may be many rows of text: ways that hold too much
+                    ;; are halved until they fit, and the page says
+                    ;; whether they hold the move. Later ways are what
+                    ;; the page's count says the move needs.
+                    [(and (fx> positions most-route-positions) (not asked?) (exists (lambda (e) (fx> e 1)) extents))
+                     (fit (map (lambda (e) (fxmax 1 (fxquotient e 2))) extents))]
+                    [(fx> positions most-route-positions)
+                     (too-much (format "cannot lay out ~a characters for one move" positions))]
+                    [else
+                     (call-with-cancellation-masked
+                       (lambda (restore)
+                         (client-view-routes-set! cs apart)
+                         (client-view-walk-set! cs walk)
+                         (set! dirty? #t)))
+                     (let* ([starts (map (lambda (cursor)
+                                           (vector (point-of cursor) (cursor-record-side cursor)
+                                                   (and keep-goals? (cursor-record-goal-x cursor))))
+                                         cursors)]
+                            [a (car (ask-views who c (list (cons* v 'move count (buffers:version b) starts))))]
+                            [again (lambda (extents why)
+                                     (if (fx< asks most-move-asks)
+                                         (loop (fx+ asks 1) extents #t)
+                                         (refuse (format why most-move-asks))))])
+                       (case (car a)
+                         [(ok end)
+                          (unless (for-all reaches? (cadr a))
+                            (refuse unreadable))
+                          (cddr a)]
+                         [(short)
+                          (when (exists (lambda (s) (cut? (car s))) (cdr a))
+                            (refuse refused-in-pieces))
+                          (when (exists (lambda (s) (reaches? (car s))) (cdr a))
+                            (refuse unreadable))
+                          (again (let grow ([i 0] [es extents])
+                                   (if (null? es)
+                                       '()
+                                       (cons (let ([s (assv i (cdr a))])
+                                               (if s
+                                                   (fxmax (fx+ (car es) 1) (fxquotient (fx+ (fx* (car es) (fx+ n 1)) (fxmax 1 (cdr s)) -1) (fxmax 1 (cdr s))))
+                                                   (car es)))
+                                             (grow (fx+ i 1) (cdr es)))))
+                                 "its page had not laid out the move's rows after ~a answers")]
+                         [(stale)
+                          (again extents (if (eq? (cdr a) 'edited)
+                                             "its buffer changed while its page read each of ~a answers"
+                                             "its page had not laid out the move's rows after ~a answers"))]
+                         ;; A page that holds no row of a cursor was drawn
+                         ;; none for it where the cursor stands in a piece
+                         ;; out of the view's own rows.
+                         [(unsupported)
+                          (cond
+                            [(eq? (cdr a) 'bare) #f]
+                            [(and (pair? (cdr a)) (exists cut? (cdr a))) (refuse refused-in-pieces)]
+                            [else (refuse "its page cannot tell this view's layout")])]
+                         [(absent) #f]
+                         [else (assertion-violation 'views:row-motion "not a state of a move's answer" (car a))]))]))))))
         (lambda ()
           (unless (and t (memq (task-state t) '(paused woken)))
             (unless (and (null? (client-view-routes cs)) (not (client-view-walk cs)))
