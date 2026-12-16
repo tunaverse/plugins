@@ -170,6 +170,23 @@
       (check-equal? 1 (length (buffers:edits-since layout:buffer version)))
       (check-compare near? (+ before 30) (width page a)))))
 
+(test "of two clicks made before the first's question is drawn, each question is answered once: the first with no lengths, the second, about a press already asked about, with no drag"
+  (let ([a (fresh "a")] [b (fresh "b")])
+    (show! (row (atom a) (atom b)))
+    (let ([at (centre (divider-before page b))] [from (posts)])
+      (relay "holdStream()")
+      (press-at! at)
+      (release-at! at)
+      (press-at! (moved at 1 0))
+      (release-at! (moved at 1 0))
+      (test-runner:wait-until (lambda () (= 2 (posts-since from "b.event && b.event.action === 'up'"))))
+      (relay "sendStream()")
+      (test-runner:wait-until (lambda () (= 2 (answers-since from "true"))))
+      (settle!)
+      (check-equal? (list 1 1)
+        (list (answers-since from "b.report.changes !== null && b.report.changes.length === 0") (answers-since from "b.report.changes === null")))
+      (check-equal? '(() ()) (map attributes-of (list a b))))))
+
 (test "after a button released outside the window ends a drag, a click on text moves point"
   (let ([a (views:make (buffers:make (buffers:free-name "pointed") "one two three\n"))] [b (fresh "b")])
     (show! (row (atom a) (atom b)))
