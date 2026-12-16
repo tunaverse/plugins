@@ -172,12 +172,16 @@ export function read(roots, left, foreign) {
           } else if (to > place.at) {
             // The position after a token in text is a position of that
             // text; after one that stands in no text it is whatever
-            // comes next, on a row of its own.
+            // comes next, on a row of its own. A token whose own mark
+            // bars what it holds is a node drawn without its text, and
+            // a cursor stands before a node only in text that offers
+            // places.
+            const start = place.bars === null ? 1 : 0
             if (owner !== null) {
-              blockOf(child.parentElement).runs.push({ el: child, start: place.at, end: to, gaps, offers: bar === all ? 0 : bar === own ? 1 : 2 })
+              blockOf(child.parentElement).runs.push({ el: child, start: place.at, end: to, gaps, offers: bar === all ? 0 : bar === own ? start : 2 })
               owner.held = true
             } else {
-              aloneBlock(child).runs.push({ el: child, start: place.at, end: to, gaps, offers: bar === all ? 0 : 1 })
+              aloneBlock(child).runs.push({ el: child, start: place.at, end: to, gaps, offers: bar === all ? 0 : start })
             }
           }
         }
@@ -315,6 +319,9 @@ export function read(roots, left, foreign) {
         while (k >= 0 && !outer.has(blocks[k]) && blocks[k].alone && rectsOf(blocks[k].el).length === 0) k--
         const y = k < 0 ? 0 : outerOf(blocks[k]).bottom
         r = { left: 0, right: 0, top: y, bottom: y }
+        // The tokens passed on the way lie there too: kept, a run of
+        // them is read once however it is come upon.
+        for (let j = k + 1; j < b.index; j++) outer.set(blocks[j], r)
       }
     }
     outer.set(b, r)
@@ -480,10 +487,17 @@ export function read(roots, left, foreign) {
     return { b, lo, hi, top: g.top, bottom: g.bottom }
   }
 
-  // The block nearest the point among those at Y or past it the way
-  // the walk goes. Blocks come in the order of their positions, and
-  // their bottoms nearly so, so the ones near Y are found by halving.
-  function blockAt(y, x, way) {
+  // The block the row past ROW lies in: of the blocks at Y or past it
+  // the way the walk goes, the nearest down the page, and of those
+  // that lie side by side with it, the nearest across. Distance across
+  // counts only among them, or a wide block further on would draw a
+  // walk whose goal lies beside a narrow one. A block that starts
+  // before the middle of ROW the way the walk goes lies beside ROW,
+  // as a taller cell beside a cell does, and holds no row past it
+  // unless it is ROW's own. Blocks come in the order of their
+  // positions, and their bottoms nearly so, so the ones near Y are
+  // found by halving.
+  function blockAt(y, x, way, row) {
     let lo = 0
     let hi = blocks.length
     while (lo < hi) {
@@ -491,25 +505,32 @@ export function read(roots, left, foreign) {
       if (outerOf(blocks[mid]).bottom > y) hi = mid
       else lo = mid + 1
     }
-    let best = null
-    let least = Infinity
+    const middle = (row.top + row.bottom) / 2
+    const past = []
+    let nearest = null
     for (let k = Math.max(0, lo - 16); k < Math.min(blocks.length, lo + 17); k++) {
       const r = outerOf(blocks[k])
       if (r.bottom - r.top <= 0) continue
       if (unitsOf(blocks[k]).length === 0 && blocks[k].emptyAt === null) continue
+      if (blocks[k] !== row.b && (way > 0 ? r.top < middle : r.bottom > middle)) continue
       let far
       if (r.top <= y && y < r.bottom) far = 0
       else if (way > 0 && r.top > y) far = r.top - y
       else if (way < 0 && r.bottom <= y) far = y - r.bottom
       else continue
-      const d = far + away(r, x)
-      if (d < least) [best, least] = [blocks[k], d]
+      const found = { b: blocks[k], r, far }
+      past.push(found)
+      if (nearest === null || far < nearest.far) nearest = found
     }
-    return best
+    let best = nearest
+    for (const found of past) {
+      if (!apart(found.r, nearest.r) && away(found.r, x) < away(best.r, x)) best = found
+    }
+    return best === null ? null : best.b
   }
 
-  function rowAt(y, x, way) {
-    const b = blockAt(y, x, way)
+  function rowAt(y, x, way, row) {
+    const b = blockAt(y, x, way, row)
     if (b === null) return null
     const units = unitsOf(b)
     if (units.length === 0) return emptyRow(b)
@@ -531,7 +552,7 @@ export function read(roots, left, foreign) {
   function rowPast(row, way, x) {
     let y = way > 0 ? row.bottom + 0.5 : row.top - 0.5
     for (let probes = 0; probes < mostProbes; probes++) {
-      const next = rowAt(y, x, way)
+      const next = rowAt(y, x, way, row)
       if (next === null) return null
       if (!same(next, row)) return next
       y = way > 0 ? Math.max(y, next.bottom) + 0.5 : Math.min(y, next.top) - 0.5

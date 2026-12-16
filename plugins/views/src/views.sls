@@ -3276,11 +3276,6 @@
   (define (draw-node ctx node inline?)
     (mark-node ctx node inline? (node-html ctx node inline?) #f))
 
-  ;; A cursor right before a node standing alone is drawn on the node's
-  ;; elements: as a mark before it, it would take a line of its own. Such
-  ;; a node's element is written as a span's is, since the attributes of
-  ;; a span that covers it come from views:span-properties, by names no
-  ;; form knows.
   ;; A page lays a row's text out and finds the place in it nearest a
   ;; point, so it is told which text holds no place for a cursor: all a
   ;; node holds, or the node's own text and not its children's. An atom
@@ -3294,6 +3289,11 @@
                [(children) "stops-children"]
                [else #f]))))
 
+  ;; A cursor right before a node standing alone is drawn on the node's
+  ;; elements: as a mark before it, it would take a line of its own. Such
+  ;; a node's element is written as a span's is, since the attributes of
+  ;; a span that covers it come from views:span-properties, by names no
+  ;; form knows.
   (define (mark-node ctx node inline? html cursor)
     (let ([start (document:node-start node)])
       (cond
