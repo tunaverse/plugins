@@ -128,13 +128,6 @@ customElements.define('tuna-split', class extends HTMLElement {
     listen(this, 'mousedown', (e) => {
       if (this.#press !== null && this.#press.clicks === null) this.#press.clicks = e.detail
     })
-    // A move of the press, told as the page's pointer input, would wait
-    // behind the command that asks about the press and count as typed
-    // after it. A move with the button up goes on, so whatever else keeps
-    // the press learns it has ended.
-    listen(this, 'mousemove', (e) => {
-      if (this.#press !== null && this.#press.down && (e.buttons & 1) !== 0) e.stopPropagation()
-    })
     listen(this.shadowRoot.firstElementChild, 'slotchange', () => this.#check())
     this.#asked()
   }
@@ -192,6 +185,15 @@ customElements.define('tuna-split', class extends HTMLElement {
     listen('pointerup', own((event) => this.#up(press, event)))
     listen('pointercancel', own(() => this.#lose(press)))
     listen('blur', () => this.#up(press, null))
+    // A move of the press, told as the page's pointer input, would wait
+    // behind the command that asks about the press and count as typed
+    // after it. It is stopped at the window, before any listener there
+    // that is not capturing, wherever it is aimed: the divider's capture
+    // ends if a screen replaces the divider. A pointer's move comes
+    // before the mouse's, so a move with the button up has ended the
+    // press, and this listener with it, and goes on to whatever else
+    // keeps the press.
+    window.addEventListener('mousemove', (event) => event.stopPropagation(), { capture: true, signal: press.listening.signal })
   }
 
   #moved(press, e) {
