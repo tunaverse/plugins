@@ -9,7 +9,14 @@
 ;; caret, as (missing P), and each caret that is no cursor's, as
 ;; (extra X Y); it is empty where the page paints what the server holds.
 ;; SOURCE is the buffer's text as the reader takes it.
-(define (untrue page view source)
+;; STOPS, where given, is where the server lets a cursor stand, as the
+;; reader takes it.
+(define untrue
+  (case-lambda
+    [(page view source) (%untrue page view source 'null)]
+    [(page view source stops) (%untrue page view source stops)]))
+
+(define (%untrue page view source stops)
   (unless (views:view? view)
     (assertion-violation 'views-test/carets:untrue "not a view" view))
   (let* ([id (views:id view)]
@@ -20,7 +27,7 @@
                   (map (lambda (r) (list 'extra (rectangle-x r) (rectangle-y r))) painted))
           (let* ([p (views:cursor-point (car cursors))]
                  [want (views-test/settled:evaluate page
-                         (views-test/reader:call "caret" id source p (views:cursor-side (car cursors))))])
+                         (views-test/reader:call "caret" id source p (views:cursor-side (car cursors)) stops))])
             (if (pair? want)
                 (let* ([field (lambda (name) (cdr (assoc name want)))]
                        [at? (lambda (r)
