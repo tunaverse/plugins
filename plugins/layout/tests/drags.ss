@@ -119,7 +119,9 @@
          [t (spawn-task (lambda (restore) (layout:ask-drag 'drag! silent part '() '(0) (lambda (now changes) (set! called #t)))))])
     (test-user:settle)
     (check (layout-test/drags:drawn? silent))
-    (check-equal? '() (test-runner:shown-reports-during (lambda () (set-parts! (atom c)))))
+    (check-equal? '()
+      (test-runner:shown-reports-during
+        (lambda () (set-parts! (layout-split:container '((direction . column)) (atom c) (atom a) (atom b))))))
     (let-values ([(how detail) (join-task t)])
       (check-equal? 'returned how))
     (check (not called))

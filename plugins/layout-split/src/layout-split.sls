@@ -254,7 +254,10 @@
 (define (%draw-split node children focused draw-child client)
   (let ([direction (if (column? node) "column" "row")] [part (layout:part-class node)]
         [least (least-weight node)])
-    (haml (:div.split ([class (if part (string-append direction " " part) direction)])
+    (haml (:tuna-split.split ([class (if part (string-append direction " " part) direction)]
+                              ["drag" (let ([question (layout:drag-question client node)])
+                                        (and question (web:attribute-json question)))]
+                              ["data-on:tuna-drag" "@tunaReport({type: 'drag', ...evt.detail})"])
             (let loop ([cs children] [before '()])
               (if (null? cs)
                   '()
@@ -672,12 +675,11 @@
          [before-side (reverse (list-head cs k))] [after-side (list-tail cs k)]
          [before (drag-chain split before-side)] [after (drag-chain split after-side)])
     (when (and (pair? before) (pair? after))
-      (let ([question (list (cons "at" (document:node-start (list-ref cs k))) (cons "clicks" clicks) (cons "index" k)
-                            (cons "axis" (symbol->string axis))
+      (let ([question (list (cons "clicks" clicks) (cons "index" k) (cons "axis" (symbol->string axis))
                             (cons "before" (list->vector (%chain-entries split before-side before cs)))
                             (cons "after" (list->vector (%chain-entries split after-side after cs))))]
             [indexes (map (lambda (p) (position-of p cs)) (append before after))])
-        (layout:ask-drag who client split "layout-split-drag" question indexes
+        (layout:ask-drag who client split question indexes
           (lambda (now changes) (replace-node! now (%stored (node-datum now) changes axis))))))))
 
 (commands:define-command (mouse-drag-divider [event (keys:command-event)])

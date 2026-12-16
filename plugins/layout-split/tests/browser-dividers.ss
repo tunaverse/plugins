@@ -27,6 +27,14 @@
 
 (define (attribute e name) (test-browser:call (lambda () (element-attribute e name))))
 
+;; A divider's mark names its keymap, the state its click has, then its
+;; part.
+(define (state-of e)
+  (let* ([mark (attribute e "data-tuna-at")]
+         [space (lambda (from) (let loop ([i from]) (if (or (= i (string-length mark)) (char=? #\space (string-ref mark i))) i (loop (+ i 1)))))]
+         [start (+ (space 0) 1)])
+    (substring mark start (space start))))
+
 (define (start-of v) (document:node-start (if (views:view? v) (layout:view-node v) v)))
 
 (define (divider-before v) (car (query page (format ".split-divider[data-at=\"~a\"]" (start-of v)))))
@@ -79,10 +87,7 @@
     (show! (row (column (atom a) (atom b)) (atom c) (atom d '(size . content))))
     (check-equal? '("col-resize" "row-resize" "default")
                   (map (lambda (v) (style (divider-before v) "cursor")) (list c b d)))
-    (check-equal? '(#t #t #t)
-                  (map (lambda (v e) (let ([mark (attribute (divider-before v) "data-tuna-at")])
-                                       (string=? e (substring mark (- (string-length mark) (string-length e)) (string-length mark)))))
-                       (list c b d) '("clickable" "clickable" "inert")))
+    (check-equal? '("clickable" "clickable" "inert") (map (lambda (v) (state-of (divider-before v))) (list c b d)))
     (check-equal? "none" (style (divider-before c) "background-image"))))
 
 (test "a press at a divider, on either edge of it, reaches the divider, not the part beside it"

@@ -2034,8 +2034,8 @@
         (%not-a-drag-answer who entry))
       (%make-drag-change index (exact old) (exact new)))))
 
-;; A page answers null when it has no drag to give, as one without the
-;; page's script does, and web gives #f for a client gone.
+;; A page answers null when it has no drag to give, and no answer comes
+;; for a question that was ended because no screen drew it.
 (define (%drag-changes who answer indexes)
   (cond
     [(or (not answer) (eq? answer 'null)) '()]
@@ -2050,11 +2050,33 @@
        changes)]
     [else (%not-a-drag-answer who answer)]))
 
-;; The page leaves the lengths it reached until a screen brings the
-;; stored ones, so a drag that ends any other way has it put them back. A
+;; The question a client is drawn about the part that started at START
+;; when the layout's buffer was at VERSION. DRAWN? says whether the screen
+;; being made for the client holds it.
+(define-record-type %drag
+  (sealed #t)
+  (fields number start version question (mutable drawn?)))
+
+(define %drags (make-weak-eq-hashtable))
+
+;; A person holds the edge, so the wait is as long as a drag may last, not
+;; as long as a page takes to answer: the bound of a selection dragged
+;; past a view's edge.
+(define %drag-seconds 300)
+
+(define (%drag-question? v)
+  (and (list? v)
+       (for-all (lambda (field) (and (pair? field) (string? (car field)) (not (string=? (car field) "q")))) v)))
+
+;; The question stays drawn until the command leaves, so the page keeps
+;; the lengths it reached until the screen that brings the stored ones. A
 ;; stop passes every handler, so a wind sees the task leave; its after
 ;; thunk also runs at each pause, which is no leaving.
-(define (ask-drag who client part name question indexes store!)
+;; It is drawn on whatever part starts where the asked one did, also one
+;; that an edit put in its place: the page goes on following, and its
+;; answer is then refused, which tells the user why the drag stored
+;; nothing.
+(define (ask-drag who client part question indexes store!)
   (unless (symbol? who)
     (assertion-violation 'layout:ask-drag "not a symbol" who))
   (unless (web:client? client)
@@ -2062,26 +2084,45 @@
   (let-values ([(ix n) (part-of 'layout:ask-drag part)])
     (unless (eq? ix (current-index))
       (assertion-violation 'layout:ask-drag "not a part of the layout" part)))
+  (unless (%drag-question? question)
+    (assertion-violation 'layout:ask-drag "not a list of fields, each a string and a value, none named q" question))
   (unless (and (list? indexes) (for-all fixnum? indexes))
     (assertion-violation 'layout:ask-drag "not a list of part indexes" indexes))
   (unless (procedure? store!)
     (assertion-violation 'layout:ask-drag "not a procedure" store!))
   (let ([t (current-task)] [start (document:node-start part)] [version (buffers:version buffer)]
-        [was (node-datum (current-index) part)] [ended #f])
+        [was (node-datum (current-index) part)] [asked #f])
     (dynamic-wind
       void
       (lambda ()
-        (let ([changes (%drag-changes who (web:ask-page client name question) indexes)])
+        (let* ([answer (options:with ([web:answer-seconds %drag-seconds])
+                         (web:await client who
+                           (lambda (number)
+                             (set! asked (make-%drag number start version (cons (cons "q" number) question) #f))
+                             (eq-hashtable-set! %drags client asked))))]
+               [changes (%drag-changes who (and answer (let ([p (assoc "changes" answer)]) (and p (cdr p)))) indexes)])
           (when (pair? changes)
             (let* ([p (buffers:map-position-after buffer start version)]
                    [now (and p (document:token (buffers:document buffer) p))])
               (unless (and (document:node? now) (equal? (node-datum (current-index) now) was))
                 (error who "the layout changed during the drag"))
-              (store! now changes))))
-        (set! ended #t))
+              (store! now changes)))))
       (lambda ()
-        (unless (or ended (and t (memq (task-state t) '(paused woken))))
-          (web:call-page! client "tunaDragRestore" #f))))))
+        (unless (and t (memq (task-state t) '(paused woken)))
+          (when (and asked (eq? (eq-hashtable-ref %drags client #f) asked))
+            (eq-hashtable-delete! %drags client)))))))
+
+(define (drag-question client part)
+  (unless (web:client? client)
+    (assertion-violation 'layout:drag-question "not a client" client))
+  (unless (document:node? part)
+    (assertion-violation 'layout:drag-question "not a part" part))
+  (let ([asked (eq-hashtable-ref %drags client #f)])
+    (and asked
+         (eqv? (buffers:map-position buffer (%drag-start asked) (%drag-version asked)) (document:node-start part))
+         (begin
+           (%drag-drawn?-set! asked #t)
+           (%drag-question asked)))))
 
 (define (draw-view-atom node view client)
   (list (views:draw view client)))
@@ -2821,15 +2862,26 @@
 ;; screen is made; clearing the mark after the send instead would leave
 ;; the client marked when a cancel lands between the two.
 (define (%draw client title)
-  (guard (c [(cancelled? c) (void)]
-            [(not (warning-only? c))
-             (unless (hashtable-ref %failing client #f)
-               (report c)
-               (hashtable-set! %failing client #t))
-             (web:send-screen! client (%page client (haml (:pre.layout-error (%condition-text c)))) title)])
-    (let ([html (screen client)])
-      (hashtable-delete! %failing client)
-      (web:send-screen! client (%page client html) title))))
+  (let ([asked (eq-hashtable-ref %drags client #f)])
+    (when asked (%drag-drawn?-set! asked #f))
+    (when (guard (c [(cancelled? c) #f]
+                    [(not (warning-only? c))
+                     (unless (hashtable-ref %failing client #f)
+                       (report c)
+                       (hashtable-set! %failing client #t))
+                     (web:send-screen! client (%page client (haml (:pre.layout-error (%condition-text c)))) title)
+                     #t])
+            (let ([html (screen client)])
+              (hashtable-delete! %failing client)
+              (web:send-screen! client (%page client html) title)
+              #t))
+      (%end-undrawn-drag! client asked))))
+
+;; Nothing on a screen that left the question out answers it, so it is
+;; ended as that screen goes, or its command would wait out its limit.
+(define (%end-undrawn-drag! client asked)
+  (when (and asked (eq? (eq-hashtable-ref %drags client #f) asked) (not (%drag-drawn? asked)))
+    (web:skip-question! client (%drag-number asked))))
 
 ;; The column is drawn with no entry below too, so an entry that comes or
 ;; goes morphs only itself.
@@ -2959,6 +3011,5 @@
 (hooks:add! buffers:killed %forget-displays-of)
 (tables:set! web:input-handlers "key" %handle-key)
 (tables:set! web:stylesheets 'layout "layout/layout.css")
-(tables:set! web:scripts 'layout "layout/layout.js")
 (advice-add! batch-ended %end-batch)
 (on-exit save-now!)
