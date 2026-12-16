@@ -1,4 +1,6 @@
-(import (tuna) (test) (test-runner) (git) (git-test repositories))
+(import (tuna) (test) (test-runner) (git) (git-test repositories)
+        (rename (only (chezscheme) sleep fork-thread thread-join) (sleep chez:sleep) (fork-thread chez:fork-thread)
+                (thread-join chez:thread-join)))
 
 (define git! git-test/repositories:git!)
 
@@ -27,6 +29,49 @@
     (check-equal? 'merge (git:sequence-kind s))
     (check-equal? (list (line "rev-parse" "other")) (git:sequence-heads s))
     (check-equal? (line "rev-parse" "HEAD") (git:sequence-orig-head s)))
+  (git! "repo" "merge" "--abort")
+  (check-equal? #f (git:sequence-state repo)))
+
+(define c-mkfifo (begin (load-shared-object #f) (foreign-procedure "mkfifo" (string int) int)))
+(define c-open (foreign-procedure "open" (string int) int))
+(define c-close (foreign-procedure "close" (int) int))
+
+(define write-only-nonblocking (fxior 1 (if (memq (machine-type) '(ta6osx tarm64osx)) 4 #o4000)))
+
+;; git:sequence-state reads on the calling thread, here the main one, so
+;; an open waiting on the pipe would hold the test as well; after 10 s
+;; another thread opens the pipe's other end, which ends the wait, and
+;; the test fails.
+(define (waited-on-pipe? fifo thunk)
+  (let* ([done (box #f)]
+         [released (box #f)]
+         [watcher (chez:fork-thread
+                    (lambda ()
+                      (let loop ([left 1000])
+                        (cond
+                          [(unbox done) (void)]
+                          [(= left 0)
+                           (set-box! released #t)
+                           (let ([fd (c-open fifo write-only-nonblocking)]) (when (>= fd 0) (c-close fd)))]
+                          [else (chez:sleep (make-time 'time-duration 10000000 0)) (loop (- left 1))]))))])
+    (let ([result (thunk)])
+      (set-box! done #t)
+      (chez:thread-join watcher)
+      (list result (unbox released)))))
+
+(test "a stopped merge whose MERGE_HEAD is a pipe has no heads, without waiting on the pipe; its ORIG_HEAD reads as before"
+  (fails! "merge" "other")
+  (let* ([merge-head (git-test/repositories:path "repo/.git/MERGE_HEAD")]
+         [heads (call-with-input-file merge-head get-string-all)])
+    (delete-file merge-head)
+    (assert (= 0 (c-mkfifo merge-head #o600)))
+    (check-equal? (list (list 'merge '() (line "rev-parse" "HEAD")) #f)
+      (waited-on-pipe? merge-head
+        (lambda ()
+          (let ([s (git:sequence-state repo)])
+            (list (git:sequence-kind s) (git:sequence-heads s) (git:sequence-orig-head s))))))
+    (delete-file merge-head)
+    (call-with-output-file merge-head (lambda (p) (put-string p heads))))
   (git! "repo" "merge" "--abort")
   (check-equal? #f (git:sequence-state repo)))
 

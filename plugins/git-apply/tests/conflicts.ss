@@ -1,5 +1,7 @@
 (import (tuna) (test) (test-user) (test-runner) (options) (ask) (buffers) (document) (views) (layout) (layout-split) (editing) (files) (ui)
-        (git) (git-mode) (git-status) (git-apply) (conflicts) (git-file) (git-status-test) (git-test repositories))
+        (git) (git-mode) (git-status) (git-apply) (conflicts) (git-file) (git-status-test) (git-test repositories)
+        (rename (only (chezscheme) sleep fork-thread thread-join) (sleep chez:sleep) (fork-thread chez:fork-thread)
+                (thread-join chez:thread-join)))
 
 (define git! git-test/repositories:git!)
 
@@ -186,3 +188,39 @@
   (git-status-test:go-to-in! "  a" '(file . "f.txt") '(unstaged . #f))
   (refused 'git-apply:keep-current "Point not in conflict region" "C-c ^ RET")
   (check-equal? conflicted (file)))
+
+(define c-mkfifo (begin (load-shared-object #f) (foreign-procedure "mkfifo" (string int) int)))
+(define c-open (foreign-procedure "open" (string int) int))
+(define c-close (foreign-procedure "close" (int) int))
+
+(define write-only-nonblocking (fxior 1 (if (memq (machine-type) '(ta6osx tarm64osx)) 4 #o4000)))
+
+;; The command runs on the main thread, so an open waiting on the pipe
+;; would hold the test as well; after 10 s another thread opens the
+;; pipe's other end, which ends the wait, and the test fails.
+(define (waited-on-pipe? fifo thunk)
+  (let* ([done (box #f)]
+         [released (box #f)]
+         [watcher (chez:fork-thread
+                    (lambda ()
+                      (let loop ([left 1000])
+                        (cond
+                          [(unbox done) (void)]
+                          [(= left 0)
+                           (set-box! released #t)
+                           (let ([fd (c-open fifo write-only-nonblocking)]) (when (>= fd 0) (c-close fd)))]
+                          [else (chez:sleep (make-time 'time-duration 10000000 0)) (loop (- left 1))]))))])
+    (let ([result (thunk)])
+      (set-box! done #t)
+      (chez:thread-join watcher)
+      (list result (unbox released)))))
+
+(test "k on the combined hunk of a file that became a pipe refuses as for a file with no conflict left, without waiting on the pipe"
+  (merge!)
+  (git-status-test:go-to-in! "+ OTHER" '(file . "f.txt") '(unstaged . #f))
+  (let ([fifo (git-status-test:path "c/f.txt")])
+    (delete-file fifo)
+    (assert (= 0 (c-mkfifo fifo #o600)))
+    (check-equal? (list '((diff:reverse-hunks-patch "Cannot un-/stage resolution hunks.  Stage the whole file")) #f)
+      (waited-on-pipe? fifo (lambda () (git-status-test:press-reporting! "k"))))
+    (delete-file fifo)))

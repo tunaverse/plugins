@@ -151,3 +151,28 @@
     (check-equal? '(("words" . "a")) (braces "{aardvark..antelope}"))
     (check-equal? '(("other_digits" . "literal")) (braces "{\x661;..\x665;}"))
     (for-each (lambda (name) (check-equal? '() (braces name))) '("a" "aardvark" "agreement" "antelope" "antimatter"))))
+
+(define c-mkfifo (begin (load-shared-object #f) (foreign-procedure "mkfifo" (string int) int)))
+
+;; A read that waited on the pipe would hold its job, not the main
+;; thread, so the wait gives up and fails the test.
+(define (raised-within-bound thunk)
+  (let ([result (box #f)])
+    (spawn-task
+      (lambda (restore)
+        (set-box! result (guard (c [(error? c) (list (condition-who c) (condition-message c))]) (thunk) 'returned))))
+    (test-runner:wait-until (lambda () (unbox result)))
+    (unbox result)))
+
+(test "a pipe, a folder or a link to a device named .editorconfig fails the read at once as not a regular file"
+  (for-each
+    (lambda (make! folder)
+      (let ([config (editorconfig-test/project:home-file (string-append folder "/.editorconfig"))])
+        (write-file! (string-append folder "/a.c") "")
+        (make! config)
+        (check-equal? (list 'editorconfig:file-properties (format "~a is not a regular file" config))
+          (raised-within-bound (lambda () (properties-of (string-append folder "/a.c")))))))
+    (list (lambda (config) (assert (= 0 (c-mkfifo config #o600))))
+          mkdir
+          (lambda (config) (assert (= 0 (system (format "ln -s /dev/null '~a'" config))))))
+    '("pipe" "folder" "device")))

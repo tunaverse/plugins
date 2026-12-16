@@ -1,7 +1,7 @@
 (library (files attributes)
   (export read-file-attributes file-attributes? file-type file-system-space
           file-attributes-type file-attributes-size file-attributes-blocks file-attributes-modified
-          file-attributes-modified-nanoseconds
+          file-attributes-modified-nanoseconds file-attributes-device file-attributes-inode
           file-attributes-mode file-attributes-links file-attributes-uid file-attributes-gid
           file-attributes-owner file-attributes-group file-attributes-target make-owner-names)
   (import (chezscheme) (files system) (host))
@@ -92,10 +92,12 @@
                         (if names (cached (owner-names-users names) host-user-name uid) (host-user-name uid))
                         (if names (cached (owner-names-groups names) host-group-name gid) (host-group-name gid))
                         (and (eq? type (file-type link)) (read-link 'read-file-attributes path p))
-                        (ftype-ref stat (modified-nanoseconds) s)))))))))
+                        (ftype-ref stat (modified-nanoseconds) s)
+                        (ftype-ref stat (device) s)
+                        (ftype-ref stat (inode) s)))))))))
 
   (define (file-attributes? v)
-    (and (vector? v) (fx= (vector-length v) 13) (eq? (vector-ref v 0) tag)))
+    (and (vector? v) (fx= (vector-length v) 15) (eq? (vector-ref v 0) tag)))
 
   (define-syntax define-accessor
     (syntax-rules ()
@@ -117,6 +119,8 @@
   (define-accessor file-attributes-group 10)
   (define-accessor file-attributes-target 11)
   (define-accessor file-attributes-modified-nanoseconds 12)
+  (define-accessor file-attributes-device 13)
+  (define-accessor file-attributes-inode 14)
 
   (define (file-system-space path)
     (unless (string? path)

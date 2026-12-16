@@ -1,6 +1,6 @@
 (library (editorconfig properties)
   (export file-properties error-text)
-  (import (chezscheme))
+  (import (chezscheme) (only (host) host-open-regular-file))
 
   (define-record-type char-class (sealed #t) (fields negated? members))
   (define-record-type alternatives (sealed #t) (fields choices))
@@ -226,13 +226,20 @@
                       (loop (cdr lines) (fx+ number 1) preamble sections)))]
               [else (errorf 'file-properties "~a:~a: ~s is not a section, a pair or a comment" path number line)])))))
 
+  ;; Opening a pipe with no writer waits for one, and a device such as
+  ;; /dev/zero never ends, so only a regular file is opened.
   (define (read-text path)
     (guard (c [(or (i/o-file-does-not-exist-error? c) (i/o-file-protection-error? c)) #f])
-      (let* ([bytes (call-with-port (open-file-input-port path) get-bytevector-all)]
-             [text (if (eof-object? bytes) "" (utf8->string bytes))])
-        (if (and (fx> (string-length text) 0) (char=? (string-ref text 0) #\xFEFF))
-            (substring text 1 (string-length text))
-            text))))
+      (let ([port (host-open-regular-file path)])
+        (unless port
+          (raise (condition (make-i/o-filename-error path) (make-who-condition 'file-properties)
+                            (make-format-condition) (make-message-condition "~a is not a regular file")
+                            (make-irritants-condition (list path)))))
+        (let* ([bytes (call-with-port port get-bytevector-all)]
+               [text (if (eof-object? bytes) "" (utf8->string bytes))])
+          (if (and (fx> (string-length text) 0) (char=? (string-ref text 0) #\xFEFF))
+              (substring text 1 (string-length text))
+              text)))))
 
   (define (folder-above folder)
     (let loop ([i (fx- (string-length folder) 1)])

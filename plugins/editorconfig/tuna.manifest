@@ -1,0 +1,5 @@
+(library chez-host
+  (git "https://github.com/jaybonthius/chez-host.git")
+  (commit "de5f04f52a0902bb496986785d865652ab006793")
+  (library-directories ("src" . "build/obj/src"))
+  (build "make" "-s" "layout" "LAYOUT=src/build/host/layout.ss"))

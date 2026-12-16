@@ -1,5 +1,5 @@
 #!tuna
-(import (processes) (diff) (hooks) (options))
+(import (processes) (diff) (hooks) (options) (only (host) host-open-regular-file))
 
 (options:define-option program "git" string? "The git program run.")
 
@@ -1959,9 +1959,8 @@
 ;; Git writes and removes these files while it runs, so one may go
 ;; between finding it and reading it.
 (define (%file-bytes path)
-  (guard (c [(i/o-file-does-not-exist-error? c) #f])
-    (and (file-regular? path)
-         (call-with-port (open-file-input-port path) (lambda (p) (let ([b (get-bytevector-all p)]) (if (eof-object? b) #vu8() b)))))))
+  (let ([port (guard (c [(i/o-file-does-not-exist-error? c) #f]) (host-open-regular-file path))])
+    (and port (call-with-port port (lambda (p) (let ([b (get-bytevector-all p)]) (if (eof-object? b) #vu8() b)))))))
 
 (define (%file-line repository name)
   (let ([b (%file-bytes (%git-file repository name))])

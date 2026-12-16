@@ -11,7 +11,8 @@
           decode-bytes encode-document line-hunks new-line plain-text-format text-format? text-format-bom? text-format-crlf?
           text-format-literal?)
   (import (chezscheme) (document) (sequence-diff) (files attributes) (files system) (files paths)
-          (only (host) host-sync-file! host-set-modified-time! enotdir eisdir exdev enotempty))
+          (only (host) host-sync-file! host-set-modified-time! host-open-regular-file host-open-new-file
+                host-file-device-and-inode enotdir eisdir exdev enotempty))
 
   ;; Each call that can wait on a slow or network file system lets other
   ;; threads collect meanwhile, so it takes no Scheme string: memory it
@@ -111,18 +112,15 @@
            [else (make-i/o-filename-error filename)])])))
 
   ;; Opening a pipe with no writer waits for one, and a device such as
-  ;; /dev/zero never ends, so only a regular file is opened. A path
-  ;; swapped for a pipe between the check and the open still waits.
-  (define (check-regular path)
-    (unless (or (file-regular? path) (not (file-exists? path)))
-      (raise (condition (make-i/o-filename-error path) (make-format-condition)
-                        (make-message-condition "~a is not a regular file")
-                        (make-irritants-condition (list path))))))
-
+  ;; /dev/zero never ends, so only a regular file is opened.
   (define (read-bytes path)
-    (check-regular path)
-    (let ([bytes (call-with-port (open-file-input-port path) get-bytevector-all)])
-      (if (eof-object? bytes) (make-bytevector 0) bytes)))
+    (let ([port (host-open-regular-file path)])
+      (unless port
+        (raise (condition (make-i/o-filename-error path) (make-format-condition)
+                          (make-message-condition "~a is not a regular file")
+                          (make-irritants-condition (list path)))))
+      (let ([bytes (call-with-port port get-bytevector-all)])
+        (if (eof-object? bytes) (make-bytevector 0) bytes))))
 
   (define (check-not-folder path)
     (when (file-directory? path)
@@ -247,11 +245,13 @@
       (let loop ([i 0]) (and (fx< i n) (or (fx= (bytevector-u8-ref prefix i) 0) (loop (fx+ i 1)))))))
 
   (define (look-at-file path)
-    (and (file-regular? path) (readable? path)
-         (call-with-port (open-file-input-port path)
-           (lambda (port)
-             (let ([prefix (get-bytevector-n port prefix-length)])
-               (cons (file-length port) (and (bytevector? prefix) (binary-prefix? prefix))))))))
+    (and (file-exists? path) (readable? path)
+         (let ([port (host-open-regular-file path)])
+           (and port
+                (call-with-port port
+                  (lambda (port)
+                    (let ([prefix (get-bytevector-n port prefix-length)])
+                      (cons (file-length port) (and (bytevector? prefix) (binary-prefix? prefix))))))))))
 
   (define (look-size look) (car look))
   (define (look-binary? look) (cdr look))
@@ -581,17 +581,31 @@
 
   (define copy-chunk 65536)
 
-  (define (copy-bytes! from to replace?)
-    (call-with-port (open-file-input-port from)
-      (lambda (in)
-        (call-with-port (open-file-output-port to (if replace? (file-options no-fail) (file-options)))
-          (lambda (out)
-            (let ([chunk (make-bytevector copy-chunk)])
-              (let loop ()
-                (let ([n (get-bytevector-n! in chunk 0 copy-chunk)])
-                  (unless (eof-object? n)
-                    (put-bytevector out chunk 0 n)
-                    (loop))))))))))
+  (define (special-file-refusal from)
+    (condition (make-i/o-filename-error from) (make-who-condition 'copy-path)
+               (make-message-condition "cannot copy a special file")
+               (make-irritants-condition (list from))))
+
+  ;; A file put in place of the one examined would be copied with the
+  ;; examined one's mode and time, so it is refused, as cp refuses it.
+  (define (copy-bytes! from to replace? examined)
+    (let ([in (host-open-regular-file from)])
+      (unless in (raise (special-file-refusal from)))
+      (unless (equal? (host-file-device-and-inode (port-file-descriptor in)) examined)
+        (close-port in)
+        (raise (condition (make-i/o-filename-error from) (make-who-condition 'copy-path)
+                          (make-message-condition "replaced while being copied")
+                          (make-irritants-condition (list from)))))
+      (call-with-port in
+        (lambda (in)
+          (call-with-port (open-file-output-port to (if replace? (file-options no-fail) (file-options)))
+            (lambda (out)
+              (let ([chunk (make-bytevector copy-chunk)])
+                (let loop ()
+                  (let ([n (get-bytevector-n! in chunk 0 copy-chunk)])
+                    (unless (eof-object? n)
+                      (put-bytevector out chunk 0 n)
+                      (loop)))))))))))
 
   (define (copy-path from to replace?)
     (check-not-inside 'copy-path from to)
@@ -618,12 +632,10 @@
                              (lambda (target) (call-with-c-string to (lambda (p) (c-symlink target p)))))])
                (unless (fx= result 0)
                  (raise-system-failure 'copy-path to errno)))]
-            [(eq? type (file-type other))
-             (raise (condition (make-i/o-filename-error from) (make-who-condition 'copy-path)
-                               (make-message-condition "cannot copy a special file")
-                               (make-irritants-condition (list from))))]
+            [(eq? type (file-type other)) (raise (special-file-refusal from))]
             [else
-             (copy-bytes! from to replace?)
+             (copy-bytes! from to replace?
+               (cons (file-attributes-device attributes) (file-attributes-inode attributes)))
              (chmod to (file-attributes-mode attributes))])
           (host-set-modified-time! to (file-attributes-modified attributes)))))
     #t)
@@ -748,13 +760,15 @@
   ;; an escape from one would leave interrupts disabled. A stop can land
   ;; anywhere in the body, and the out deletes the file it leaves part
   ;; written, which would look whole under its name. An unbuffered port
-  ;; holds no bytes for the out's close to write.
-  (define (write-new-path! path bytes options)
+  ;; holds no bytes for the out's close to write. Chez's own open, made
+  ;; with interrupts disabled, keeps every other thread from collecting
+  ;; while a slow file system answers; host-open-new-file does not.
+  (define (write-new-path! path bytes mode)
     (let ([port #f] [refusal #f] [written #f])
       (dynamic-wind #t
         (lambda ()
-          (guard (c [(i/o-file-already-exists-error? c) #f] [#t (set! refusal c)])
-            (set! port (open-file-output-port path options (buffer-mode none)))))
+          (guard (c [#t (set! refusal c)])
+            (set! port (host-open-new-file path mode (buffer-mode none)))))
         (lambda ()
           (when refusal (raise refusal))
           (and port
@@ -769,6 +783,17 @@
             (guard (c [#t #f]) (close-port port))
             (delete-file path #f))))))
 
+  ;; The mode Chez's open-file-output-port gives a file it makes with
+  ;; these permission options.
+  (define (permission-mode permissions)
+    (define (with option bits) (if (memq option permissions) bits 0))
+    (define (without option bits) (if (memq option permissions) 0 bits))
+    (fold-left fxior 0
+      (list (with 'perm-set-user-id #o4000) (with 'perm-set-group-id #o2000) (with 'perm-sticky #o1000)
+            (without 'perm-no-user-read #o400) (without 'perm-no-user-write #o200) (with 'perm-user-execute #o100)
+            (without 'perm-no-group-read #o40) (without 'perm-no-group-write #o20) (with 'perm-group-execute #o10)
+            (without 'perm-no-other-read #o4) (without 'perm-no-other-write #o2) (with 'perm-other-execute #o1))))
+
   ;; Each name is claimed by an exclusive create rather than looked up
   ;; first, so another writer, a link planted at the name, and a folder
   ;; that ignores case or normalization all make it take the next number.
@@ -776,9 +801,9 @@
     (unless (file-directory? folder)
       (raise (condition (make-i/o-file-does-not-exist-error folder) (make-message-condition "no such folder")
                         (make-irritants-condition (list folder)))))
-    (let ([options ((enum-set-constructor (file-options)) permissions)])
+    (let ([mode (permission-mode permissions)])
       (let loop ([n 1])
         (let ([path (join folder (numbered-name name n))])
-          (if (write-new-path! path bytes options)
+          (if (write-new-path! path bytes mode)
               (begin (flush-folder! folder) path)
               (loop (fx+ n 1))))))))
