@@ -100,14 +100,14 @@
 
 (define (show-names v)
   (and (eq? (views:buffer v) notes)
-       (haml (:span ([data-keymap (views:keymap-mark name-keys)] [data-part "size"]) "Size"))))
+       (haml (:span ([data-tuna-at (views:keymap-mark name-keys "size")]) "Size"))))
 
 (ui:define-segment names (show show-names))
 
 (test "a click on a marked element of the line runs its keymap's command in layout:screen-view, which finds the view and the part"
   (tables:remove! header-line:segments columns)
   (tables:set! header-line:segments names 10)
-  (let ([name (car (test-user:elements-with (line-of (view)) "data-part"))])
+  (let ([name (car (test-user:elements-with (line-of (view)) "data-tuna-at"))])
     (test-user:click-element! name)
     (check-equal? (list #t (view) "size") clicked)))
 
