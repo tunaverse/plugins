@@ -6,7 +6,7 @@
   (build))
 (library chez-host
   (git "https://github.com/jaybonthius/chez-host.git")
-  (commit "de5f04f52a0902bb496986785d865652ab006793")
+  (commit "ead147b259339a2652c8be69e8106c33d3f6b0e9")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "-s" "layout" "LAYOUT=src/build/host/layout.ss"))
 (library chez-process

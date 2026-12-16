@@ -1497,7 +1497,7 @@
        (unless (enum-set-subset? options %permission-options)
          (assertion-violation who "only permission options" options))
        (check-task who)
-       (run-operation who %new-file-writer (list (true-path folder) name bytes (enum-set->list options))))]))
+       (run-operation who %new-file-writer (list (true-path folder) name bytes (permission-mode options))))]))
 
 (hooks:add! buffers:killed %forget-killed!)
 (hooks:add! after-visit %record-recent!)

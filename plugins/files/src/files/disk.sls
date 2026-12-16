@@ -4,7 +4,7 @@
           failure failure? failure-violation? failure-message failure-irritants failure-format?
           failure-base-condition same-file? inside-itself?
           check-rename rename-path copy-path delete-path trash-path make-new-folder
-          write-new-file name-limit file-name-extension-start utf8-prefix
+          write-new-file permission-mode name-limit file-name-extension-start utf8-prefix
           contents-document contents-length contents-hash contents-format contents-missing?
           contents-folder-missing? contents-write-protected?
           disk-fingerprint
@@ -783,27 +783,28 @@
             (guard (c [#t #f]) (close-port port))
             (delete-file path #f))))))
 
-  ;; The mode Chez's open-file-output-port gives a file it makes with
-  ;; these permission options.
-  (define (permission-mode permissions)
-    (define (with option bits) (if (memq option permissions) bits 0))
-    (define (without option bits) (if (memq option permissions) 0 bits))
+  ;; write-new! takes Chez's file options, so a mode is what Chez's own
+  ;; open would give for them.
+  (define (permission-mode options)
+    (define (when-given option bits) (if (enum-set-subset? option options) bits 0))
+    (define (unless-given option bits) (if (enum-set-subset? option options) 0 bits))
     (fold-left fxior 0
-      (list (with 'perm-set-user-id #o4000) (with 'perm-set-group-id #o2000) (with 'perm-sticky #o1000)
-            (without 'perm-no-user-read #o400) (without 'perm-no-user-write #o200) (with 'perm-user-execute #o100)
-            (without 'perm-no-group-read #o40) (without 'perm-no-group-write #o20) (with 'perm-group-execute #o10)
-            (without 'perm-no-other-read #o4) (without 'perm-no-other-write #o2) (with 'perm-other-execute #o1))))
+      (list (when-given (file-options perm-set-user-id) #o4000) (when-given (file-options perm-set-group-id) #o2000)
+            (when-given (file-options perm-sticky) #o1000) (unless-given (file-options perm-no-user-read) #o400)
+            (unless-given (file-options perm-no-user-write) #o200) (when-given (file-options perm-user-execute) #o100)
+            (unless-given (file-options perm-no-group-read) #o40) (unless-given (file-options perm-no-group-write) #o20)
+            (when-given (file-options perm-group-execute) #o10) (unless-given (file-options perm-no-other-read) #o4)
+            (unless-given (file-options perm-no-other-write) #o2) (when-given (file-options perm-other-execute) #o1))))
 
   ;; Each name is claimed by an exclusive create rather than looked up
   ;; first, so another writer, a link planted at the name, and a folder
   ;; that ignores case or normalization all make it take the next number.
-  (define (write-new-file folder name bytes permissions)
+  (define (write-new-file folder name bytes mode)
     (unless (file-directory? folder)
       (raise (condition (make-i/o-file-does-not-exist-error folder) (make-message-condition "no such folder")
                         (make-irritants-condition (list folder)))))
-    (let ([mode (permission-mode permissions)])
-      (let loop ([n 1])
-        (let ([path (join folder (numbered-name name n))])
-          (if (write-new-path! path bytes mode)
-              (begin (flush-folder! folder) path)
-              (loop (fx+ n 1))))))))
+    (let loop ([n 1])
+      (let ([path (join folder (numbered-name name n))])
+        (if (write-new-path! path bytes mode)
+            (begin (flush-folder! folder) path)
+            (loop (fx+ n 1)))))))

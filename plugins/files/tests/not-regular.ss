@@ -1,8 +1,7 @@
 (import (tuna) (test) (eval-test caught-reports) (test-runner) (test-user) (options) (ask) (commands) (keys) (buffers)
         (layout) (echo-area) (files) (files-test))
 
-(define c-mkfifo (begin (load-shared-object #f) (foreign-procedure "mkfifo" (string int) int)))
-(define c-socket (foreign-procedure "socket" (int int int) int))
+(define c-socket (begin (load-shared-object #f) (foreign-procedure "socket" (int int int) int)))
 (define c-bind (foreign-procedure "bind" (int u8* int) int))
 (define c-open (foreign-procedure "open" (string int) int))
 (define c-read (foreign-procedure "read" (int u8* size_t) ssize_t))
@@ -12,8 +11,6 @@
 (define macos? (memq (machine-type) '(ta6osx tarm64osx)))
 
 (define o-nonblock (if macos? 4 #o4000))
-
-(define (fifo! path) (assert (= 0 (c-mkfifo (files-test:expand path) #o600))))
 
 ;; macOS's sockaddr_un starts with its length, then a one-byte family;
 ;; Linux's with a two-byte family. AF_UNIX and SOCK_STREAM are 1 on both.
@@ -30,7 +27,7 @@
     (assert (= 0 (c-bind fd address (bytevector-length address))))
     fd))
 
-(fifo! "~/fifo")
+(files-test:fifo! "~/fifo")
 (define socket (socket! "~/socket"))
 (files-test:folder! "~/folder")
 (files-test:write-text! "~/plain.txt" "plain\n")
@@ -118,7 +115,7 @@
   (files-test:write-text! "~/swapped.txt" "before\n")
   (set! swapped (files:visit "~/swapped.txt"))
   (delete-file (files-test:expand "~/swapped.txt"))
-  (fifo! "~/swapped.txt")
+  (files-test:fifo! "~/swapped.txt")
   (layout:switch-to-buffer swapped)
   (check-equal? '("~/swapped.txt is not a regular file" 1) (echoed "C-x x g" "~/swapped.txt"))
   (check-equal? '("before\n" #f) (list (files-test:text swapped) (buffers:modified? swapped))))

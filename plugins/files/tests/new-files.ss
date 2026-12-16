@@ -195,6 +195,25 @@
   (check-raises (refused-with "only permission options") (files:write-new! "~/modes" "replace" #vu8(1) (file-options no-fail)))
   (check-equal? #f (files-test:exists? "~/modes/replace")))
 
+(test "each permission option gives the mode Chez's own open gives for it"
+  (files-test:folder! "~/options")
+  (let ([umask (c-umask 0)])
+    (for-each
+      (lambda (name options)
+        ;; A write clears set-user-id and set-group-id, so the files stay
+        ;; empty.
+        (files:write-new! "~/options" name #vu8() options)
+        (close-port (open-file-output-port (files-test:expand (string-append "~/options/chez-" name)) options))
+        (check-equal? (list name (files-test:mode (string-append "~/options/chez-" name)))
+          (list name (files-test:mode (string-append "~/options/" name)))))
+      '("none" "set-user-id" "set-group-id" "sticky" "no-user-read" "no-user-write" "user-execute" "no-group-read"
+        "no-group-write" "group-execute" "no-other-read" "no-other-write" "other-execute")
+      (list (file-options) (file-options perm-set-user-id) (file-options perm-set-group-id) (file-options perm-sticky)
+            (file-options perm-no-user-read) (file-options perm-no-user-write) (file-options perm-user-execute)
+            (file-options perm-no-group-read) (file-options perm-no-group-write) (file-options perm-group-execute)
+            (file-options perm-no-other-read) (file-options perm-no-other-write) (file-options perm-other-execute)))
+    (c-umask umask)))
+
 (test "empty bytes make an empty file"
   (files-test:folder! "~/empty")
   (files:write-new! "~/empty" "empty" #vu8())

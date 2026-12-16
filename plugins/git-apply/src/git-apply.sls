@@ -520,11 +520,14 @@
      (git:apply repository patch '("--reverse" "--reject"))]
     [else (git:apply repository patch '("--reverse" "--index"))]))
 
+;; A path through a file, or a link loop, holds no conflicts, where the
+;; open would raise.
 (define (%holds-conflicts? view)
   (let-values ([(path line column) (git-mode:worktree-place view)])
-    (let ([port (guard (c [(i/o-file-does-not-exist-error? c) #f]) (host-open-regular-file path))])
-      (and port
-           (pair? (conflicts:document-conflicts (document:from-utf8 (call-with-port port get-bytevector-all))))))))
+    (and (file-exists? path)
+         (let ([port (guard (c [(i/o-file-does-not-exist-error? c) #f]) (host-open-regular-file path))])
+           (and port
+                (pair? (conflicts:document-conflicts (document:from-utf8 (call-with-port port get-bytevector-all)))))))))
 
 (define (%discard! view section)
   (let* ([b (views:buffer view)] [repository (%repository-of view)])

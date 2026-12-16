@@ -22,6 +22,10 @@
 
 (define %symlink (foreign-procedure "symlink" (string string) int))
 
+(define %mkfifo (foreign-procedure "mkfifo" (string int) int))
+
+(define (fifo! path) (assert (= 0 (%mkfifo (expand path) #o600))))
+
 (define (link! from to) (%link (expand from) (expand to)))
 
 (define (symlink! target link) (%symlink (expand target) (expand link)))

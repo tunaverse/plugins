@@ -1,13 +1,8 @@
 (import (tuna) (test) (test-runner) (files) (files disk) (files paths) (files-test)
         (rename (only (chezscheme) fork-thread thread-join) (fork-thread chez:fork-thread) (thread-join chez:thread-join)))
 
-(define c-mkfifo (begin (load-shared-object #f) (foreign-procedure "mkfifo" (string int) int)))
-
-(define (fifo! path) (assert (= 0 (c-mkfifo (files-test:expand path) #o600))))
-
-;; Each source in turn is hard-linked and renamed over the name, and no
-;; two in a row are one file, since a rename between two links to one
-;; file does nothing.
+;; No two sources in a row may be one file, since a rename between two
+;; links to one file does nothing.
 (define (swapping name sources)
   (assert (= 0 (files-test:link! (vector-ref sources 0) name)))
   (let* ([stop (box #f)]
@@ -46,7 +41,7 @@
 
 (files-test:folder! "~/swap")
 (files-test:write-text! "~/swap/plain" "plain\n")
-(fifo! "~/swap/fifo")
+(files-test:fifo! "~/swap/fifo")
 
 (test "a path swapped between a regular file and a pipe while it is read or looked at gives the file's bytes, or not a regular file, never a wait"
   (let* ([stop (swapping "~/swap/read" (vector "~/swap/plain" "~/swap/fifo"))]
@@ -96,7 +91,7 @@
   (check-equal? '("a" #o600) (list (files-test:read-text "~/swap/a-copy") (files-test:mode "~/swap/a-copy"))))
 
 (test "files:write-new! takes the next number over a pipe of the name, at once, and never writes into it"
-  (fifo! "~/swap/report.pdf")
+  (files-test:fifo! "~/swap/report.pdf")
   (check-equal? (list 'returned (string-append (true-path "~/swap") "/report (2).pdf"))
     (finished-within-bound (lambda () (files:write-new! "~/swap" "report.pdf" #vu8(1 2 3)))))
   (check-equal? #vu8(1 2 3) (files-test:read-bytes "~/swap/report (2).pdf")))

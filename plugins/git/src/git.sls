@@ -1166,11 +1166,8 @@
 ;; branch at once, without a git run a key typed meanwhile would overtake.
 (define (head-branch repository)
   (check-repository 'git:head-branch repository)
-  (let ([file (string-append (vector-ref repository 2) "HEAD")])
-    (and (file-exists? file)
-         (let ([line (call-with-input-file file get-line)])
-           (and (string? line) (starts-with? line "ref: refs/heads/")
-                (substring line 16 (string-length line)))))))
+  (let ([line (%file-line repository "HEAD")])
+    (and line (starts-with? line "ref: refs/heads/") (substring line 16 (string-length line)))))
 
 (define (previous-branch repository)
   (check-repository 'git:previous-branch repository)
@@ -1957,10 +1954,12 @@
 (define (%git-file repository name) (string-append (vector-ref repository 2) name))
 
 ;; Git writes and removes these files while it runs, so one may go
-;; between finding it and reading it.
+;; between finding it and reading it. A path through a file, or a link
+;; loop, counts as absent, where the open would raise.
 (define (%file-bytes path)
-  (let ([port (guard (c [(i/o-file-does-not-exist-error? c) #f]) (host-open-regular-file path))])
-    (and port (call-with-port port (lambda (p) (let ([b (get-bytevector-all p)]) (if (eof-object? b) #vu8() b)))))))
+  (and (file-exists? path)
+       (let ([port (guard (c [(i/o-file-does-not-exist-error? c) #f]) (host-open-regular-file path))])
+         (and port (call-with-port port (lambda (p) (let ([b (get-bytevector-all p)]) (if (eof-object? b) #vu8() b))))))))
 
 (define (%file-line repository name)
   (let ([b (%file-bytes (%git-file repository name))])
