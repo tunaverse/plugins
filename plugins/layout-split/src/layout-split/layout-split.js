@@ -1,8 +1,9 @@
 const dragThreshold = 3
 
 // An answer is one post, which may be lost, and the command that asked
-// holds its page's keys until it has one: so the answer is raised again
-// after this long while the question is still drawn, this many times.
+// holds its page's keys until it has one: so while the question is still
+// drawn the answer is raised again after this long, this many times in
+// all. After that only a quit, or the command's own limit, ends the wait.
 const answerWait = 2000
 const mostAnswers = 4
 
@@ -107,10 +108,10 @@ customElements.define('tuna-split', class extends HTMLElement {
   static observedAttributes = ['drag']
   #sheet = new CSSStyleSheet()
   #listening = null
-  // The newest press on one of the split's dividers.
+  // One press is kept, the newest: its question comes a round trip after
+  // it, when it may be over, and a press that is never asked about, as a
+  // double click's second, is forgotten at the next.
   #press = null
-  // The number of the last question taken, its press while that is
-  // followed, and the timer that raises its answer again.
   #q = null
   #drag = null
   #again = null

@@ -528,12 +528,13 @@
         (client-fence-set! c 'unreported))
       count))
 
-  ;; Caller holds the lock. An input handed to the main loop and not yet
-  ;; taken up is in neither list, so it is counted here and dropped when
-  ;; its turn comes, by the count it was handed over with.
+  ;; Caller holds the lock.
   (define (discard-unrun! c)
     (fx+ (discard-held! c) (discard-parked! c)))
 
+  ;; Caller holds the lock. An input handed to the main loop and not yet
+  ;; taken up is in neither list, so it is counted here and dropped when
+  ;; its turn comes, by the count it was handed over with.
   (define (discard-held! c)
     (let ([deferred (length (client-deferred c))])
       (client-deferred-set! c '())

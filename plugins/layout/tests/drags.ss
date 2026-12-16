@@ -154,6 +154,7 @@
     (check-raises assertion-violation? (layout:ask-drag 'drag! page 'part '() '(0) void))
     (check-raises assertion-violation? (layout:ask-drag 'drag! page part '(edge) '(0) void))
     (check-raises assertion-violation? (layout:ask-drag 'drag! page part '(("q" . 1)) '(0) void))
+    (check-raises assertion-violation? (layout:ask-drag 'drag! page part (list (cons "edge" car)) '(0) void))
     (check-raises assertion-violation? (layout:ask-drag 'drag! page part '() '(a) void))
     (check-raises assertion-violation? (layout:ask-drag 'drag! page part '() '(0) 'store))
     (check-raises assertion-violation? (layout:drag-question 'page part))

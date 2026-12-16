@@ -2064,9 +2064,12 @@
 ;; past a view's edge.
 (define %drag-seconds 300)
 
+;; The question is drawn as an attribute at the next screen, where a
+;; value (json) cannot write would fail the draw and not its asker.
 (define (%drag-question? v)
   (and (list? v)
-       (for-all (lambda (field) (and (pair? field) (string? (car field)) (not (string=? (car field) "q")))) v)))
+       (for-all (lambda (field) (and (pair? field) (string? (car field)) (not (string=? (car field) "q")))) v)
+       (guard (e [(assertion-violation? e) #f]) (web:attribute-json v) #t)))
 
 ;; The question stays drawn until the command leaves, so the page keeps
 ;; the lengths it reached until the screen that brings the stored ones. A
@@ -2085,7 +2088,8 @@
     (unless (eq? ix (current-index))
       (assertion-violation 'layout:ask-drag "not a part of the layout" part)))
   (unless (%drag-question? question)
-    (assertion-violation 'layout:ask-drag "not a list of fields, each a string and a value, none named q" question))
+    (assertion-violation 'layout:ask-drag "not a list of fields, each a string and a value (json) can write, none named q"
+      question))
   (unless (and (list? indexes) (for-all fixnum? indexes))
     (assertion-violation 'layout:ask-drag "not a list of part indexes" indexes))
   (unless (procedure? store!)
