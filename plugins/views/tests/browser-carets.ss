@@ -215,3 +215,95 @@
     (check-equal? '(3 1 null) (list (vector-ref landing 0) (vector-ref landing 1) (vector-ref landing 2)))
     (check-equal? (vector-ref (vector-ref landing 3) 0) (vector-ref (vector-ref landing 4) 0))
     (check (< (vector-ref (vector-ref landing 3) 1) (vector-ref (vector-ref landing 4) 1)))))
+
+;; A move the reader of rows makes over markup of the test's making: the
+;; position it names, its side, the rows it went, the positions it
+;; names beside it and the side they lie on.
+(define (moving style html pos side goal rows)
+  (vector->list
+    (reading style html
+      (format "(() => { const m = reader.move(~a, ~a, ~a, ~a); return m === null ? [null] : [m.pos, m.side, m.found, m.span, m.others]; })()"
+              pos side (or goal "null") rows))))
+
+(test "the reader of rows names the end of a line, and of a block whose text no line break ends, alone: the line or block below starts at another place, whatever lies between the two positions"
+  (let ([lines (string-append "<div class=\"line\" data-tuna-at=\"t1\">abcdef</div>"
+                              "<div class=\"line\" data-tuna-at=\"t8\">gh</div>")]
+        [blocks (string-append "<div data-tuna-at=\"n1\" data-to=\"9\"><div data-tuna-at=\"t2\">abcdef</div></div>"
+                               "<div data-tuna-at=\"n9\" data-to=\"13\"><div data-tuna-at=\"t10\">gh</div></div>")])
+    (check-equal? '(7 1 1 null 1) (moving "" lines 10 1 500 -1))
+    (check-equal? '(8 1 1 null 1) (moving "" lines 4 1 0 1))
+    (check-equal? '(8 1 1 null 1) (moving "" blocks 12 1 500 -1))
+    (check-equal? '(10 1 1 null 1) (moving "" blocks 4 1 0 1))
+    (let ([places (reading "" lines "[place(7, 1), place(7, -1), place(8, 1), place(8, -1)]")])
+      (check-equal? (vector-ref places 0) (vector-ref places 1))
+      (check-equal? (vector-ref places 2) (vector-ref places 3))
+      (check (< (vector-ref (vector-ref places 0) 1) (vector-ref (vector-ref places 2) 1))))))
+
+(test "where a row breaks between two nodes of a line, the reader of rows names every position from the end of the upper node's text to the start of the lower's at the upper row's end, as their upstream side, and at the lower row's start; either position is laid upstream at the first and downstream at the second; on one row each is laid at its own edge"
+  (let* ([html (string-append "<div class=\"line\" data-tuna-at=\"t1\">"
+                              "<span data-tuna-at=\"n1\" data-to=\"8\"><span data-tuna-at=\"t2\">aaaa-</span></span>"
+                              "<span data-tuna-at=\"n8\" data-to=\"14\"><span style=\"padding-left: 2ch\" data-tuna-at=\"t9\">bbbb</span></span></div>"
+                              "<div class=\"line\" data-tuna-at=\"t15\">cc</div>")]
+         [places "[place(7, -1), place(7, 1), place(9, -1), place(9, 1), place(8, -1), place(8, 1)]"]
+         [broken (reading "width: 8ch" html places)] [whole (reading "width: 20ch" html places)])
+    (check-equal? '(7 -1 2 #(7 9) -1) (moving "width: 8ch" html 16 1 500 -2))
+    (check-equal? '(9 1 1 #(7 9) 1) (moving "width: 8ch" html 16 1 0 -1))
+    (check-equal? '(9 1 1 #(7 9) 1) (moving "width: 8ch" html 3 1 0 1))
+    (check-equal? (vector-ref broken 0) (vector-ref broken 2))
+    (check-equal? (vector-ref broken 1) (vector-ref broken 3))
+    (check-equal? (list (vector-ref broken 0) (vector-ref broken 1)) (list (vector-ref broken 4) (vector-ref broken 5)))
+    (check (< (vector-ref (vector-ref broken 0) 1) (vector-ref (vector-ref broken 1) 1)))
+    (check-equal? (vector-ref whole 0) (vector-ref whole 1))
+    (check-equal? (vector-ref whole 2) (vector-ref whole 3))
+    (check (< (vector-ref (vector-ref whole 0) 0) (vector-ref (vector-ref whole 2) 0)))
+    (check-equal? '((7 1 1 #(7 9) 1) (9 1 1 #(7 9) 1)) (map (lambda (x) (moving "width: 20ch" html 16 1 x -1)) '(50 65)))))
+
+(test "a place the reader of rows cannot lay out on one of its sides, as where the text after it starts with a character that has no box, is laid on the other for either side, and a move that names it says nothing of a side"
+  (let ([html (string-append "<div class=\"line\" data-tuna-at=\"t1\">"
+                             "<span data-tuna-at=\"n1\" data-to=\"8\"><span data-tuna-at=\"t2\">aaaa-</span></span>"
+                             "<span data-tuna-at=\"n8\" data-to=\"14\"><span data-tuna-at=\"t9\"><span style=\"display: none\">x</span>bbb</span></span></div>"
+                             "<div class=\"line\" data-tuna-at=\"t15\">cc</div>")])
+    (check-equal? '(7 1 2 #(7 9) 1) (moving "width: 7ch" html 16 1 500 -2))
+    (let ([places (reading "width: 7ch" html "[place(7, 1), place(9, 1), place(9, -1)]")])
+      (check-equal? (vector-ref places 0) (vector-ref places 1))
+      (check-equal? (vector-ref places 0) (vector-ref places 2)))))
+
+(test "the reader of rows offers no place in what a node marked as holding no stop holds, and the node's own two edges only where the text around it is not so marked itself; in a node whose own text holds none it offers the places of the nodes inside; beside a position at a node's opening or closing it names the positions on the other side of it"
+  (let ([amid (string-append "<div class=\"line\" data-tuna-at=\"t1\"><span data-tuna-at=\"t1\">ab</span>"
+                             "<span data-tuna-at=\"n3 stops-none\" data-to=\"9\"><span data-tuna-at=\"t4\">cdef</span></span>"
+                             "<span data-tuna-at=\"t9\">gh</span></div>"
+                             "<div class=\"line\" data-tuna-at=\"t12\">ijklmnopqr</div>")]
+        [alone (string-append "<div class=\"line\" data-tuna-at=\"t1\"><span data-tuna-at=\"n1 stops-none\" data-to=\"7\">"
+                              "<span data-tuna-at=\"t2\">cdef</span></span></div>"
+                              "<div class=\"line\" data-tuna-at=\"t8\">ijklmnopqr</div>")]
+        [prompt (string-append "<div><div data-tuna-at=\"n0 stops-children\" data-to=\"22\"><div class=\"line\" data-tuna-at=\"t1\">"
+                               "<span data-tuna-at=\"n1 stops-none\" data-to=\"6\"><span data-tuna-at=\"t2\">Q: </span></span>"
+                               "<span data-tuna-at=\"n6\" data-to=\"20\"><span data-tuna-at=\"t7\">inputinputxy</span></span></div></div></div>")]
+        [ch (lambda (n) (format "~a * parseFloat(getComputedStyle(box).fontSize) * 0.6" n))])
+    (check-equal? '((2 1 1 null 1) (3 1 1 #(3 4) 1) (3 1 1 #(3 4) 1) (9 1 1 #(8 9) 1) (9 1 1 #(8 9) 1) (10 1 1 null 1))
+      (map (lambda (x) (moving "" amid 13 1 (ch x) -1)) '(1.2 2.2 3.4 4.6 5.8 6.8)))
+    (check-equal? '((1 1 1 #(1 2) 1) (1 1 1 #(1 2) 1) (7 1 1 #(6 7) 1) (7 1 1 #(6 7) 1))
+      (map (lambda (x) (moving "" alone 9 1 (ch x) -1)) '(0 1.4 2.8 9)))
+    (check-equal? '((7 1 1 #(5 7) 1) (7 1 1 #(5 7) 1) (9 1 1 null 1))
+      (map (lambda (x) (moving "width: 8ch; word-break: break-all" prompt 16 1 (ch x) -1)) '(0 2.2 5.2)))
+    (let ([places (reading "" alone "[place(1, 1), place(7, 1), place(2, 1), place(6, 1)]")])
+      (check-equal? (vector-ref places 0) (vector-ref places 2))
+      (check-equal? (vector-ref places 1) (vector-ref places 3))
+      (check (< (vector-ref (vector-ref places 0) 0) (vector-ref (vector-ref places 1) 0))))))
+
+(define (barred-rows n)
+  (apply string-append
+    (map (lambda (i)
+           (let ([at (+ 10 (* i 4))])
+             (format "<div data-tuna-at=\"n~a stops-none\" data-to=\"~a\"><div class=\"line\" data-tuna-at=\"t~a\">x</div></div>" at (+ at 4) (+ at 1))))
+         (iota n))))
+
+(test "a walk of the reader of rows passes a thousand rows that offer no place and lands on the row after them; past 1,024 such rows it gives the walk up, as a layout it cannot read; and where the rows it holds end among them it lands on the cursor's own row, having gone none"
+  (let ([first "<div class=\"line\" data-tuna-at=\"t1\">abcd</div>"]
+        [last (lambda (n) (format "<div class=\"line\" data-tuna-at=\"t~a\">wxyz</div>" (+ 10 (* n 4))))])
+    (check-equal? (list (+ 10 4000 2) 1 1 'null 1)
+      (moving "" (string-append "<div>" first (barred-rows 1000) (last 1000) "</div>") 3 1 "null" 1))
+    (check-equal? "Unreadable"
+      (reading "" (string-append "<div>" first (barred-rows 1030) (last 1030) "</div>")
+        "(() => { try { reader.move(3, 1, null, 1); return 'landed' } catch (e) { return e.constructor.name } })()"))
+    (check-equal? '(3 1 0 null 1) (moving "" (string-append "<div>" first (barred-rows 20) "</div>") 3 1 "null" 1))))
