@@ -25,3 +25,7 @@
   (scheme! "light")
   (test-runner:wait-until (lambda () (= 3 (length seen))) (lambda () seen))
   (check-equal? (field (caddr seen) "background") (field (car seen) "background")))
+
+(test "the elements whose colours are read stand beside the media element, not in it, where its component would take them for its own"
+  (let ([query (lambda (selector) (test-browser:call (lambda () (page-query page selector))))])
+    (check-equal? '(0 1) (list (length (query "tuna-media *")) (length (query ".terminal-colors > tuna-media + .terminal"))))))
