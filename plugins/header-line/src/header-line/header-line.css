@@ -7,7 +7,11 @@
      columns. */
   .header-line {
     flex: none;
+    min-block-size: 1lh;
     overflow: clip;
+    /* The content is placed against the part, its containing block, so
+       the line's own overflow does not clip it. */
+    clip-path: inset(0);
     padding-inline-start: calc(var(--views-padding-inline, 0px) + var(--header-line-gutter, 0em));
     padding-inline-end: var(--views-padding-inline, 0px);
     border-block-end: var(--tuna-border-width) solid var(--tuna-border);
@@ -27,10 +31,31 @@
     --tuna-text-scale: var(--header-line-text-scale, 1);
   }
 
+  /* The view's lines move with its sideways scroll, which happens inside
+     the view's element where no rule of the page sees it, so the content
+     is anchored to their start: it stands over the rows' first characters
+     however far the view is scrolled, and the line itself never moves.
+     The name is scoped to the part, so a view drawn in the lines of
+     another is not taken for it. The lines drawn may all be scrolled out
+     of the view for a moment, as after a jump, and the content shows all
+     the same. Where a browser has no anchors the content keeps the place
+     the line's padding gives it, and does not follow. */
+  .layout-view:has(> .header-line) {
+    anchor-scope: --header-line-lines;
+  }
+
+  .layout-view:has(> .header-line) > .view > .view-lines {
+    anchor-name: --header-line-lines;
+  }
+
   .header-line-content {
     display: flex;
     gap: 1ch;
     inline-size: max-content;
+    position: absolute;
+    position-anchor: --header-line-lines;
+    inset-inline-start: anchor(start);
+    position-visibility: always;
   }
 
   button.header-line-segment {

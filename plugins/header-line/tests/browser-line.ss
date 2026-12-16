@@ -50,9 +50,12 @@
 
 (define (name-element) (name-of v))
 
+;; A page asks for the rows a placement brings into view once it has
+;; applied the placement's screen, so they come with a later one.
 (define (first-row-x)
-  (let ([line (car (query (format "#view-~a .line[data-tuna-at=\"t~a\"]" (views:id v) (views-test/text:row-start v 1))))])
-    (rectangle-x (box line))))
+  (let ([selector (format "#view-~a .line[data-tuna-at=\"t~a\"]" (views:id v) (views-test/text:row-start v 1))])
+    (test-runner:wait-until (lambda () (pair? (query selector))))
+    (rectangle-x (box (car (query selector))))))
 
 (test "the line is drawn above the view and stays put while the view scrolls down"
   (let ([before (rectangle-y (box (line-element)))])
@@ -110,8 +113,14 @@
     (wheel-across! v -3000)
     (test-runner:wait-until (lambda () (< (abs (- (rectangle-x (box (name-element))) x)) 0.5)))))
 
-;; Last in the file: its click is sent with no wait for what Tuna makes
-;; of it.
+(define key-ran #f)
+
+(commands:define-command (note-key) "Notes that its key ran." (set! key-ran #t))
+
+(keys:bind! keys:global "C-c k" note-key)
+
+;; The click is sent with no wait for what Tuna makes of it, and input
+;; runs in the order sent, so the key that follows it is the wait.
 (test "of two views side by side, one's sideways scroll moves its own line alone, and a click where its name has gone, over the other view, is the other view's"
   (layout-split:split-view! v (layout-split:direction row))
   (test-browser:wait-for-applied page)
@@ -136,5 +145,5 @@
                       (cons "clickCount" (if (string=? type "mouseMoved") 0 1)))))
             '("mouseMoved" "mousePressed" "mouseReleased") '(0 1 0))))
       (test-runner:wait-until (lambda () (eq? left (layout:selected-view))))
-      (test-browser:press! page "C-f")
-      (check-equal? #f clicked))))
+      (test-browser:press! page "C-c k")
+      (check-equal? (list #t #f) (list key-ran clicked)))))

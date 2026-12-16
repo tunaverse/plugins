@@ -43,5 +43,4 @@
         content)))
 
 (tables:set! web:stylesheets 'header-line "header-line/header-line.css")
-(tables:set! web:scripts 'header-line "header-line/header-line.js")
 (advice-add! layout:draw-view-atom %add-header-line)
