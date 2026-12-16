@@ -126,8 +126,9 @@
   (let ([line (cadr (lines-of (drawn desktop v)))])
     (check-equal? '("datum" "view-gutter")
                   (filter (lambda (c) (member c '("datum" "view-gutter"))) (reverse (classes-in line))))
-    (check (pair? (test-user:elements line "region")))
-    (check-equal? '() (filter (lambda (r) (pair? (test-user:elements r "view-gutter"))) (test-user:elements line "region"))))
+    (check-equal? (vector (vector 1 (line-start 3)))
+                  (views-test/page:field (views-test/page:prop (drawn desktop v) "regions") "text"))
+    (check-equal? '() (filter (lambda (c) (test-user:element-attribute c "data-to")) (test-user:elements line "view-gutter-cell"))))
   (views:set-mark! v #f)
   (buffers:remove-span! (buffers:layer b headings) '((before . "Heading"))))
 

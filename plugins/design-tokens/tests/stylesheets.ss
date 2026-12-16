@@ -50,7 +50,7 @@
 (test "without the token file the region and the selected view's edge still show"
   (check-equal? '(() () () () ())
     (map (lambda (r) (apply bare-tokens r))
-         '(("views/views.css" ".region :not(.view-anchor, .above-region, .above-region *, .view-gutter, .view-gutter *)")
+         '(("views/views.css" "::highlight(views-region)")
            ("views/views.css" ".view .line.region-line") ("views/views.css" ".view.nowrap .line.region-line")
            ("layout/layout.css" ".layout-view:not(.locked)") ("layout/layout.css" ".layout-view.selected:not(.locked)")))))
 

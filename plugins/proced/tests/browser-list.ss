@@ -94,7 +94,7 @@
   (test-browser:press! page "C-n C-n")
   (test-browser:wait-for-applied page)
   (let ([order (proced-test:pids)] [region (lambda () (map (lambda (e) (test-browser:call (lambda () (element-text e))))
-                                                           (query (format "#view-~a .region" (view-id)))))])
+                                                           (query (format "#view-~a .region-line" (view-id)))))])
     (let ([covered (region)])
       (proced-test:set-local! proced:descending? #f)
       (proced-test:wait-for-rewrite)

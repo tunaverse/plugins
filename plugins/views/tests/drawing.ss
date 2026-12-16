@@ -21,6 +21,11 @@
 
 (define (texts es) (map test-user:element-text es))
 
+(define (region-texts v e)
+  (let ([marks (views-test/page:prop e "regions")] [doc (buffers:document (views:buffer v))])
+    (map (lambda (r) (buffers:text-between doc (vector-ref r 0) (vector-ref r 1)))
+         (vector->list (if marks (views-test/page:field marks "text") '#())))))
+
 (define (classes es) (map (lambda (e) (attribute e "class")) es))
 
 (define (ranges es) (map (lambda (e) (list (views-test/page:mark-position e) (number e "data-to"))) es))
@@ -88,7 +93,7 @@
     (views:add-cursor! v 22)
     (views:set-mark! v 13)
     (let ([e (drawn v)])
-      (check-equal? '("ha " "bet") (texts (test-user:elements e "region")))
+      (check-equal? '("ha bet") (region-texts v e))
       (check-equal? '((20 1 #t) (22 1 #f)) (carets e)))))
 
 
@@ -287,7 +292,7 @@
     (views:remove-cursor! x (cadr (views:cursors x)))
     (views:set-point! x 2)
     (views:set-mark! x 3)
-    (check-equal? '("a") (texts (test-user:elements (drawn x) "region")))))
+    (check-equal? '("a") (region-texts x (drawn x)))))
 
 (test "a kind's draw procedure draws its node's content with draw-children, wrapping each child"
   (let* ([status (make-buffer "*status*"

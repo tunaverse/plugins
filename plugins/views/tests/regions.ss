@@ -11,9 +11,19 @@
 
 (define (attribute e name) (test-user:element-attribute e name))
 
-(define (pieces v)
-  (map (lambda (r) (list (attribute r "class") (test-user:element-text r)))
-       (test-user:elements (drawn v) "region")))
+;; What the page is told of the region: the text of each stretch it
+;; colours, and the positions of the line ends it shows.
+(define (told v)
+  (let ([marks (views-test/page:prop (drawn v) "regions")] [doc (buffers:document (views:buffer v))])
+    (if marks
+        (list (map (lambda (r) (buffers:text-between doc (vector-ref r 0) (vector-ref r 1)))
+                   (vector->list (views-test/page:field marks "text")))
+              (vector->list (views-test/page:field marks "ends")))
+        '(() ()))))
+
+(define (stretches v)
+  (let ([marks (views-test/page:prop (drawn v) "regions")])
+    (if marks (views-test/page:field marks "text") '#())))
 
 (define (line-of v e) (document:line (buffers:document (views:buffer v)) (views-test/page:mark-position e)))
 
@@ -32,17 +42,16 @@
   (let* ([b (buffers:make (buffers:free-name "region") text)] [v (views:make b)] [doc (buffers:document b)])
     (views:set-point! v (at doc to-line to-column))
     (views:set-mark! v (at doc from-line from-column))
-    (pieces v)))
+    (told v)))
 
-(test "each line's piece of the region is a span of its own, and a line the region goes on past is eol, its newline shown"
-  (check-equal? '(("region eol" "56789") ("region eol" "0123") ("region eol" "") ("region eol" "01234567")
-                  ("region eol" "0123456789ab") ("region" "01"))
+(test "the region is told as one stretch of text over its lines, and the end of a line it starts inside and goes on past is told, its newline shown"
+  (check-equal? '(("56789\n0123\n\n01234567\n0123456789ab\n01") (11))
     (region-of "0123456789\n0123\n\n01234567\n0123456789ab\n0123\n" 1 5 6 2)))
 
 (test "a region that ends where a line starts holds nothing of it, and one that starts at a line's end shows only its newline"
-  (check-equal? '(("region eol" "ab")) (region-of "ab\ncd\n" 1 0 2 0))
-  (check-equal? '(("region eol" "") ("region" "c")) (region-of "ab\ncd\n" 1 2 2 1))
-  (check-equal? '(("region" "bcd")) (region-of "abcdef\n" 1 1 1 4)))
+  (check-equal? '(("ab\n") ()) (region-of "ab\ncd\n" 1 0 2 0))
+  (check-equal? '(("\nc") (3)) (region-of "ab\ncd\n" 1 2 2 1))
+  (check-equal? '(("bcd") ()) (region-of "abcdef\n" 1 1 1 4)))
 
 (define (linked)
   (buffers:make (buffers:free-name "m")
@@ -51,23 +60,24 @@
       (views-test/md:para '() "Al " (views-test/md:link '((href . "https://x")) "beta") " gamma.\n")
       (views-test/md:para '() "Last line.\n"))))
 
-(define (second-line-regions from to)
+(define (linked-view from to)
   (let ([v (views:make (linked))])
     (views:set-mark! v from)
     (views:set-point! v to)
-    (let ([line (find (lambda (l) (and (views-test/page:mark-position l) (= 2 (line-of v l)))) (test-user:elements (drawn v) "line"))])
-      (test-user:elements line "region"))))
+    v))
 
-(define (piece-list regions)
-  (map (lambda (r) (list (attribute r "class") (test-user:element-text r))) regions))
+(define (second-line v)
+  (find (lambda (l) (and (views-test/page:mark-position l) (= 2 (line-of v l)))) (test-user:elements (drawn v) "line")))
 
-(test "a link's element cuts the region where it starts or ends inside the link; a region covering the link is opened once, around it"
-  (let ([covering (second-line-regions 3 40)])
-    (check-equal? '(("region eol" "Al beta gamma.")) (piece-list covering))
-    (check-equal? 1 (length (test-user:elements (car covering) "md-link"))))
-  (check-equal? '(("region" "Al ") ("region" "b")) (piece-list (second-line-regions 3 27)))
-  (check-equal? '(("region" "eta") ("region eol" " gamma.")) (piece-list (second-line-regions 27 40)))
-  (check-equal? '(("region" "be")) (piece-list (second-line-regions 26 28))))
+(test "the region puts no element in a line: one that starts or ends inside a link is one stretch, and the line is drawn as with no region"
+  (let ([plain (test-user:element-text (second-line (views:make (linked))))])
+    (for-each
+      (lambda (from to)
+        (let ([v (linked-view from to)])
+          (check-equal? (vector (vector from (views:point v))) (stretches v))
+          (check-equal? '() (test-user:elements (drawn v) "region"))
+          (check-equal? (list plain 1) (list (test-user:element-text (second-line v)) (length (test-user:elements (second-line v) "md-link"))))))
+      '(3 3 27 26) '(40 27 40 28))))
 
 (test "a line the region holds from its start through its newline is a region-line; regions of two cursors that meet are one"
   (let* ([lines (buffers:make (buffers:free-name "lines") "one\ntwo\nthree\nfour\nfive\n")]
@@ -89,34 +99,33 @@
       (check-equal? '("4") (map (lambda (n) (number->string (views-test/page:mark-position n))) marked))
       (check-equal? '("node") (map (lambda (n) (attribute n "class")) marked)))))
 
-(test "the region holds every layer's spans, and marks those of a layer above priority 0 that it reaches as above-region"
+(test "the region's text holds every layer's spans and cuts none, and those of a layer above priority 0 that it reaches are marked as above-region"
   (let* ([found (buffers:make (buffers:free-name "found") "find the needle here\n")] [fv (views:make found)])
     (buffers:add-span! (buffers:layer found matches) 10 16 '((face . match)))
     (buffers:add-span! (buffers:layer found faces) 1 5 '((face . keyword)))
     (views:set-mark! fv 3)
     (views:set-point! fv 20)
     (let ([e (drawn fv)])
-      (check-equal? '(("region" "nd the needle her")) (map (lambda (r) (list (attribute r "class") (test-user:element-text r)))
-                                                            (test-user:elements e "region")))
+      (check-equal? '(("nd the needle her") ()) (told fv))
       (check-equal? '(("match" "needle")) (faced (car (test-user:elements e "above-region"))))
-      (check-equal? '(("keyword" "fi") ("keyword" "nd") ("match" "needle")) (faced e)))
+      (check-equal? '(("keyword" "find") ("match" "needle")) (faced e)))
     (views:set-mark! fv 1)
     (views:set-point! fv 6)
     (let ([e (drawn fv)])
-      (check-equal? '("find ") (map test-user:element-text (test-user:elements e "region")))
+      (check-equal? '(("find ") ()) (told fv))
       (check-equal? '() (test-user:elements e "above-region")))))
 
-(test "the region is cut only where a node's element begins or ends, and each face of a layer above it is marked"
+(test "the region cuts no span, and each face of a layer above it is marked"
   (let* ([code (buffers:make (buffers:free-name "code") "(define x 1)\n")] [v (views:make code)])
     (buffers:add-span! (buffers:layer code hints) 2 8 '((face . keyword)))
     (buffers:add-span! (buffers:layer code marks) 9 10 '((face . (spell.misspelled variable))))
     (views:set-point! v 5)
     (views:set-mark! v 12)
     (let ([e (drawn v)])
-      (check-equal? '("ine x 1") (map test-user:element-text (test-user:elements e "region")))
+      (check-equal? '(("ine x 1") ()) (told v))
       (check-equal? '(("variable" "x") ("spell.misspelled" "x"))
         (map (lambda (s) (list (attribute s "data-face") (test-user:element-text s))) (test-user:elements e "above-region")))
-      (check-equal? '(("keyword" "def") ("keyword" "ine")) (filter (lambda (f) (equal? "keyword" (car f))) (faced e))))))
+      (check-equal? '(("keyword" "define")) (filter (lambda (f) (equal? "keyword" (car f))) (faced e))))))
 
 (define (rectangle region-ranges view cursor)
   (let ([p (views:cursor-point cursor)] [m (views:cursor-mark cursor)]
@@ -148,11 +157,11 @@
     (views:set-mark! ov 3)
     (views:set-point! ov 14)
     (advice-add! views:region-ranges rectangle)
-    (check-equal? '(("region" "2345") ("region" "2345")) (pieces bv))
+    (check-equal? '(("2345" "2345") ()) (told bv))
     (check-equal? '() (held-lines bv))
-    (check-equal? '(("region" "cdef") ("region" "ijkl")) (pieces ov))
+    (check-equal? '(("cdef" "ijkl") ()) (told ov))
     (advice-remove! views:region-ranges rectangle)
-    (check-equal? '(("region eol" "23456789") ("region eol" "01") ("region" "012345")) (pieces bv))))
+    (check-equal? '(("23456789\n01\n012345") (11)) (told bv))))
 
 (test "ranges outside the buffer are reported, and the cursor draws no region"
   (let* ([bv (views:make (buffers:make (buffers:free-name "box") "0123456789\n01\n"))]
@@ -160,9 +169,9 @@
     (views:set-mark! bv 3)
     (views:set-point! bv 8)
     (advice-add! views:region-ranges outside)
-    (let* ([drawn-pieces #f] [reported (test-runner:reports-during (lambda () (set! drawn-pieces (pieces bv))))])
+    (let* ([drawn-pieces #f] [reported (test-runner:reports-during (lambda () (set! drawn-pieces (told bv))))])
       (advice-remove! views:region-ranges outside)
-      (check-equal? '() drawn-pieces)
+      (check-equal? '(() ()) drawn-pieces)
       (check-equal? 1 (length reported))
       (check-equal? 'views:region-ranges (condition-who (car reported)))
       (check-equal? "not a list of ranges in the buffer" (condition-message (car reported))))))

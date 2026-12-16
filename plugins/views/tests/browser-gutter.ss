@@ -186,8 +186,9 @@
   (views:set-mark! v (line-start v 1))
   (views:set-point! v (line-start v 3))
   (settle!)
-  (check (not (equal? (style ".region" "background-color") (style (format "~a .view-gutter-cells" (line-selector 2)) "background-color"))))
-  (check (not (equal? (style ".region" "background-color") (style (cell-selector 2 "margin") "background-color"))))
+  (let ([region (style (format "~a.region-line" (line-selector 2)) "background-color")])
+    (check (not (equal? region (style (format "~a .view-gutter-cells" (line-selector 2)) "background-color"))))
+    (check (not (equal? region (style (cell-selector 2 "margin") "background-color")))))
   (views:set-mark! v #f)
   (settle!))
 
