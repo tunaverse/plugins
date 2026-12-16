@@ -140,6 +140,37 @@
   (settle! typing)
   (check-equal? '() (edits-hold whole-line)))
 
+;; Ten positions short of the longest line drawn whole: the eleventh
+;; key typed into it cuts it into pieces, whose rows the page then lays
+;; out piece by piece, and the tenth deletion after twenty keys makes it
+;; one row again.
+(define crossing
+  (buffers:make (buffers:free-name "crossing")
+    (string-append "first\n" (views-test/one-line:text (- wrap-whole-length 11)) "\nlast\n")))
+
+(define (pieces v) (evaluate (format "document.querySelectorAll('#view-~a [data-tuna-piece]').length" (views:id v))))
+
+(test "a reader inside a line drawn whole keeps its text where it stood at every key while another window's typing cuts the line into pieces, and at every deletion that makes it one row again"
+  (show! crossing)
+  (wheel-by! reading 300)
+  (check (> (first-shown crossing) 1000))
+  (check-equal? 0 (pieces reading))
+  (views:set-point! typing (document:line-start (buffers:document crossing) 2))
+  (test-browser:wait-for-applied page)
+  (settle! typing)
+  (let* ([p (pinned)] [was (stands crossing p)] [moved '()])
+    (define (held! what p)
+      (unless (still? was (stands crossing p)) (set! moved (cons (list what was (stands crossing p)) moved))))
+    (do ([k 1 (+ k 1)]) ((> k 20))
+      (press! "z")
+      (held! (list 'key k) (+ p k)))
+    (check (< 0 (pieces reading)))
+    (do ([k 19 (- k 1)]) ((< k 0))
+      (press! "DEL")
+      (held! (list 'deleted k) (+ p k)))
+    (check-equal? 0 (pieces reading))
+    (check-equal? '() (reverse moved))))
+
 (test "where the text the reader's place names is taken out, what stood after it stands where it stood"
   (show! cut)
   (wheel-by! reading 30000)

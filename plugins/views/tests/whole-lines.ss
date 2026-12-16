@@ -1,4 +1,4 @@
-(import (tuna) (test) (views) (buffers) (document) (options) (test-user) (views rows) (views-test page) (views-test text))
+(import (tuna) (test) (views) (buffers) (document) (options) (undo) (test-user) (views rows) (views-test page) (views-test text))
 
 (options:set! views:scroll-margin 0 views:wrap-lines #t)
 
@@ -67,6 +67,25 @@
     (buffers:replace! b (+ start in) (+ start in 2) "")
     (check-equal? '#(10 11) (kept v))
     (check-equal? (list (cons 10 0) (cons 11 0)) (list (list-ref (rows-of v) 10) (list-ref (rows-of v) 11)))
+    (views:drop! v)
+    (buffers:kill! b)))
+
+(test "an undo that brings a line back to wrap-whole-length makes it one row again, and a redo cuts it, and each time the page is told that the rows before the line and after it are kept"
+  (let* ([b (buffers:make (buffers:free-name "undone") (string-append (views-test/text:lines 10) (line whole) (views-test/text:lines 10)))]
+         [v (views:make b)] [start (views-test/text:line-start v 11)] [n (pieces (+ whole 1))])
+    (check-equal? (cons 10 0) (list-ref (rows-of v) 10))
+    (let ([before (car (undo:history b))] [text (document:text (buffers:document b))])
+      (buffers:insert! b (+ start (quotient whole 2)) "y")
+      (check-equal? (list (cons 10 n) (cons (+ 10 n) 0)) (list (list-ref (rows-of v) 10) (list-ref (rows-of v) 11)))
+      (let ([after (car (undo:history b))])
+        (check (not (eqv? before after)))
+        (undo:go-to! b before)
+        (check-equal? text (document:text (buffers:document b)))
+        (check-equal? '#(10 11) (kept v))
+        (check-equal? (list (cons 10 0) (cons 11 0)) (list (list-ref (rows-of v) 10) (list-ref (rows-of v) 11)))
+        (undo:go-to! b after)))
+    (check-equal? '#(10 11) (kept v))
+    (check-equal? (list (cons 10 n) (cons (+ 10 n) 0)) (list (list-ref (rows-of v) 10) (list-ref (rows-of v) 11)))
     (views:drop! v)
     (buffers:kill! b)))
 

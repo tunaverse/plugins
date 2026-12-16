@@ -141,9 +141,10 @@
   (buffers:with-buffer below (options:unset-local! views:wrap-lines))
   (test-browser:wait-for-applied page))
 
-;; Every frame from when the held screen reaches the page until the page
-;; is at rest: where the caret of POS stands in the reading view, or
-;; null in a frame whose text is not yet the edited one.
+;; Every frame from before the held screen reaches the page until the
+;; page is at rest: where the caret of POS stands in the reading view,
+;; or null in a frame that does not lay that text out. The text the
+;; page showed before the screen is the source's too, a character on.
 (define (film-js b pos)
   (format (string-append
             "(() => { window.__film = []; const view = document.getElementById('view-~a');"
@@ -184,9 +185,9 @@
       (test-browser:wait-for-applied page)
       (settle! reading)
       (evaluate "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => { window.__filming = false; done(true); })))")
-      (let ([seen (filter number? (vector->list (evaluate "window.__film")))])
+      (let ([seen (vector->list (evaluate "window.__film"))])
         (check (pair? seen))
-        (check-equal? '() (filter (lambda (y) (> (abs (- y want)) 0.02)) seen))))
+        (check-equal? '() (filter (lambda (y) (not (and (number? y) (<= (abs (- y want)) 0.02)))) seen))))
     (press! "C-/")))
 
 (define (click-at! x y)
