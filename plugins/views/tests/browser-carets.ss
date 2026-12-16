@@ -368,3 +368,25 @@
     (check-equal? '(4 1) (list (vector-ref walk 0) (vector-ref walk 1)))
     (check (> (vector-ref walk 2) 500))
     (check-equal? 1 (vector-ref walk 3))))
+
+(test "from inside a box of its own rows that a line holds, the reader of rows walks down to the line's text after the box and up to its text before it: the line's block holds the box's block and is no block beside it"
+  (let ([boxed (string-append "<div><div class=\"line\" data-tuna-at=\"t1\">aaaa</div>"
+                              "<div class=\"line\" data-tuna-at=\"t10\"><span data-tuna-at=\"t10\">before </span>"
+                              "<span data-tuna-at=\"n17\" data-to=\"25\" style=\"display: contents\"><div style=\"padding: 3px\"><span data-tuna-at=\"t18\">boxed</span></div></span>"
+                              "<span data-tuna-at=\"t25\"> after</span></div>"
+                              "<div class=\"line\" data-tuna-at=\"t40\">zzzz</div></div>")])
+    (check-equal? '((27 1) (12 1) (42 2) (3 2))
+      (map (lambda (rows) (let ([m (moving "" boxed 20 1 "null" rows)]) (list (car m) (caddr m)))) '(1 -1 2 -2)))))
+
+(test "a token that stands for several positions is named by the reader of rows with all of them: its start with every position before its end, and its end with every position after its start, so that the server can take a stop inside it"
+  (let ([card (string-append "<div><div class=\"line\" data-tuna-at=\"t1\">abcd</div>"
+                             "<div data-tuna-at=\"n6\" data-to=\"14\" style=\"display: contents\"><div>a card</div></div>"
+                             "<div class=\"line\" data-tuna-at=\"t15\">wxyz</div></div>")]
+        [inline (string-append "<div class=\"line\" data-tuna-at=\"t1\"><span data-tuna-at=\"t1\">ab</span>"
+                               "<span data-tuna-at=\"n3\" data-to=\"9\">hidden</span><span data-tuna-at=\"t9\">gh</span></div>"
+                               "<div class=\"line\" data-tuna-at=\"t12\">ijklmnopqr</div>")]
+        [ch (lambda (n) (format "~a * parseFloat(getComputedStyle(box).fontSize) * 0.6" n))])
+    (check-equal? '((6 1 1 #(6 13) 1) (6 1 1 #(6 13) 1) (17 1 2 null 1))
+      (list (moving "" card 3 1 "null" 1) (moving "" card 17 1 500 -1) (moving "" card 3 1 "null" 2)))
+    (check-equal? '((3 1 1 #(3 8) 1) (9 1 1 #(4 9) 1))
+      (map (lambda (x) (moving "" inline 13 1 (ch x) -1)) '(3 6)))))
