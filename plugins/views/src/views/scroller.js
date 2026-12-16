@@ -1472,6 +1472,7 @@ function start(host, root) {
 
   let resting = false
   let reached = false
+  let unsettled = false
   let unheard = 0
   let silent = false
   let moving = 0
@@ -1494,6 +1495,10 @@ function start(host, root) {
   // frame after too many in which the hold went on moving, or nothing
   // would be told.
   function atFrame(now) {
+    if (unsettled) {
+      unsettled = false
+      settle()
+    }
     if (!live()) return
     // What was held goes back before it is found anew: a row may have
     // changed size since the last frame with no word from the observer
@@ -1638,14 +1643,19 @@ function start(host, root) {
   // document's box: an image that loads or a font that swaps changes a
   // row's size with no screen. SEEN holds each size as last measured, so
   // the observer's report of what the page itself laid out says nothing
-  // new.
+  // new. Settling writes sizes, and a browser reports as an error a
+  // size that changes while its observers are being told, so what the
+  // observer saw is settled at the next frame, which also tells it.
   const seen = new WeakMap()
   let watched = null
   const resized = new ResizeObserver((entries) => {
     for (const entry of entries) {
       const r = entry.target.getBoundingClientRect()
       const old = seen.get(entry.target)
-      if (old === undefined || Math.abs(old.w - r.width) > unit || Math.abs(old.h - r.height) > unit) return settle()
+      if (old === undefined || Math.abs(old.w - r.width) > unit || Math.abs(old.h - r.height) > unit) {
+        unsettled = true
+        return onFrame()
+      }
     }
   })
 
