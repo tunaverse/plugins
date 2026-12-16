@@ -494,7 +494,8 @@ export function read(roots, left, foreign) {
   // walk whose goal lies beside a narrow one. A block that starts
   // before the middle of ROW the way the walk goes lies beside ROW,
   // as a taller cell beside a cell does, and holds no row past it
-  // unless it is ROW's own. Blocks come in the order of their
+  // unless it is ROW's own or holds ROW's own, as a line holds a box
+  // drawn inside it. Blocks come in the order of their
   // positions, and their bottoms nearly so, so the ones near Y are
   // found by halving.
   function blockAt(y, x, way, row) {
@@ -512,7 +513,7 @@ export function read(roots, left, foreign) {
       const r = outerOf(blocks[k])
       if (r.bottom - r.top <= 0) continue
       if (unitsOf(blocks[k]).length === 0 && blocks[k].emptyAt === null) continue
-      if (blocks[k] !== row.b && (way > 0 ? r.top < middle : r.bottom > middle)) continue
+      if ((way > 0 ? r.top < middle : r.bottom > middle) && !blocks[k].el.contains(row.b.el)) continue
       let far
       if (r.top <= y && y < r.bottom) far = 0
       else if (way > 0 && r.top > y) far = r.top - y
@@ -570,7 +571,7 @@ export function read(roots, left, foreign) {
     const offer = (j, lead) => {
       if (units[j].offers < (lead ? 1 : 2)) return
       const e = edge(b, j, lead)
-      if (e !== null) offers.push({ pos: lead ? units[j].start : units[j].end, lead, x: e.x, top: e.top, bottom: e.bottom })
+      if (e !== null) offers.push({ pos: lead ? units[j].start : units[j].end, lead, j, x: e.x, top: e.top, bottom: e.bottom })
     }
     if (b.mixed) {
       for (let j = row.lo; j < row.hi; j++) {
@@ -622,6 +623,14 @@ export function read(roots, left, foreign) {
     }
     least = joined(b, least)[0]
     greatest = joined(b, greatest)[1]
+    // A token stands whole for its positions, so a stop among them is
+    // at its edges: its start is every position before its end too,
+    // and its end every position after its start.
+    const u = units[best.j]
+    if (u.el !== undefined && u.edge === undefined && u.end > u.start + 1) {
+      if (best.lead) greatest = Math.max(greatest, u.end - 1)
+      else least = Math.min(least, u.start + 1)
+    }
     const after = best.lead || least === greatest ? null : edgesAt(b, greatest).lead
     return { ...best, span: least < greatest ? [least, greatest] : null, others: after !== null && apart(after, best) ? -1 : 1 }
   }
