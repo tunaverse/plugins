@@ -123,3 +123,65 @@
       (check-equal? (list start start) (list (car back) (views:point (view))))
       (check-equal? '() (views-test/carets:untrue page (view) (source)))))
   (test-browser:press! page "C-g"))
+
+(define (cursor) (car (views:cursors (view))))
+
+(define (place) (list (views:point (view)) (views:cursor-side (cursor))))
+
+(define (stops) (views-test/reader:stops (views:buffer (view))))
+
+(define goal #f)
+
+;; One press of KEY, which moves ROWS rows, read by the reader before it
+;; is pressed: the cursor must land where the reader lands it, among the
+;; places the server lets a cursor stand, with its caret painted there;
+;; a key that moves nothing must say that the buffer ends or begins and
+;; one that moves must say nothing. How many rows the reader went.
+(define (step! key rows)
+  (let* ([from (place)]
+         [want (evaluate (views-test/reader:call "move" (views:id (view)) (source) (car from) (cadr from) (or goal 'null) rows (stops)))]
+         [reports (press-reporting key)])
+    (check-equal? (list (field want "pos") (field want "side")) (place))
+    (check-equal? (cond [(not (equal? from (place))) '()] [(> rows 0) ends] [else begins]) reports)
+    (check-equal? '() (views-test/carets:untrue page (view) (source) (stops)))
+    (set! goal (field want "x"))
+    (field want "went")))
+
+(define (rows-of-input)
+  (vector-length (evaluate (views-test/reader:call "rows" (views:id (view)) (source)))))
+
+(test "in an input of several rows after a question, Down and Up from every row, with the goal under the question, in the middle of a row and past every row's end, land where the reader lands them, in the input and never in the question; Down in the last row and Up in the first move nothing and say that the buffer ends and begins"
+  (start! "C-c l")
+  (minibuffer:set-input! (prompt) (apply string-append (map (lambda (i) (format "word~a " i)) (iota 60))))
+  (settle!)
+  (let ([rows (rows-of-input)] [first (minibuffer:input-start (prompt))])
+    (check (> rows 4))
+    (for-each
+      (lambda (x)
+        (test-browser:press! page "C-a")
+        (settle!)
+        (set! goal #f)
+        (check-equal? first (views:point (view)))
+        (check-equal? 1 (step! "<down>" 1))
+        (views:set-cursor-goal-x! (cursor) x)
+        (set! goal x)
+        (let down ([k 2])
+          (when (< k rows)
+            (check-equal? 1 (step! "<down>" 1))
+            (check (>= (views:point (view)) first))
+            (down (+ k 1))))
+        (let ([last (place)])
+          (check-equal? 0 (step! "<down>" 1))
+          (check-equal? last (place)))
+        (let up ([k 1])
+          (when (< k rows)
+            (check-equal? -1 (step! "<up>" -1))
+            (check (>= (views:point (view)) first))
+            (up (+ k 1))))
+        (let ([top (place)])
+          (check-equal? 0 (step! "<up>" -1))
+          (check-equal? top (place))))
+      '(10.0 300.0 5000.0))
+    (check-equal? 2 (step! "C-u 2 <down>" 2))
+    (check-equal? -2 (step! "C-u 2 <up>" -2)))
+  (test-browser:press! page "C-g"))
