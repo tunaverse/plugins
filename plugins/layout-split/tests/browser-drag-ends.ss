@@ -324,3 +324,71 @@
       (test-browser:press! page "x")
       (check-equal? "xone" (text-of a))
       (check-equal? '(() ()) (map attributes-of (list a b))))))
+
+(define (sheet-rules)
+  (evaluate page "[...document.querySelectorAll('tuna-split')].reduce((n, s) => n + s.shadowRoot.adoptedStyleSheets[0].cssRules.length, 0)"))
+
+(test "a part of the chain taken away while the button is held ends the drag: the page answers once with no drag and gives up the lengths it reached, nothing is stored, and the next key runs"
+  (let ([a (views:make (buffers:make (buffers:free-name "kept") "one"))] [b (fresh "b")] [c (fresh "c")])
+    (show! (row (atom a) (atom b) (atom c)))
+    (let* ([divider (divider-before page b)] [at (centre divider)] [before (width page a)] [from (posts)])
+      (test-browser:press-button! page divider)
+      (test-browser:move-pointer! page (moved at 40 0))
+      (test-browser:move-pointer! page (moved at 80 0))
+      (test-runner:wait-until (lambda () (near? (+ before 80) (width page a))))
+      (check (> (sheet-rules) 0))
+      (check-equal? '()
+        (test-runner:shown-reports-during
+          (lambda ()
+            (layout:delete-part! (layout:view-node b))
+            (test-runner:wait-until (lambda () (= 1 (answers-since from "true"))))
+            (settle!))))
+      (check-equal? (list 1 0 0) (list (answers-since from "b.report.changes === null") (sheet-rules) (drawn-drags page)))
+      (check-compare near? (width page a) (- (width page c) 1))
+      (check-equal? '() (test-runner:shown-reports-during (lambda () (test-browser:release-button! page))))
+      (test-browser:press! page "x")
+      (check-equal? (list "xone" '(() ()) 1) (list (text-of a) (map attributes-of (list a c)) (answers-since from "true"))))))
+
+;; Chromium's debugging protocol takes no mouse pointer away, so the
+;; event a browser raises when it does is raised in the page, for the
+;; pointer of the press.
+(evaluate page "(window.addEventListener('pointerdown', (e) => { window.__pressed = e.pointerId }, true), true)")
+
+(define (cancel-pointer!)
+  (evaluate page
+    "(window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: window.__pressed, pointerType: 'mouse', bubbles: true })), true)"))
+
+(test "a pointer the browser takes away while the drag is followed ends it: the page answers once with no drag and gives up the lengths it reached, and the release that follows stores nothing"
+  (let ([a (fresh "a")] [b (fresh "b")])
+    (show! (row (atom a) (atom b)))
+    (let* ([divider (divider-before page b)] [at (centre divider)] [before (map (lambda (v) (width page v)) (list a b))] [from (posts)])
+      (test-browser:press-button! page divider)
+      (test-browser:move-pointer! page (moved at 40 0))
+      (test-browser:move-pointer! page (moved at 80 0))
+      (test-runner:wait-until (lambda () (near? (+ (car before) 80) (width page a))))
+      (cancel-pointer!)
+      (test-runner:wait-until (lambda () (= 1 (answers-since from "true"))))
+      (settle!)
+      (check-equal? (list 1 0 0) (list (answers-since from "b.report.changes === null") (sheet-rules) (drawn-drags page)))
+      (check-equal? before (map (lambda (v) (width page v)) (list a b)))
+      (check-equal? '() (test-runner:shown-reports-during (lambda () (test-browser:release-button! page))))
+      (check-equal? (list '(() ()) 1) (list (map attributes-of (list a b)) (answers-since from "true"))))))
+
+(test "a pointer the browser takes away before the press's question is drawn leaves no drag to follow: the question is answered once with no drag, and the next key runs"
+  (let ([a (views:make (buffers:make (buffers:free-name "taken") "one"))] [b (fresh "b")])
+    (show! (row (atom a) (atom b)))
+    (let ([at (centre (divider-before page b))] [before (width page a)] [from (posts)])
+      (relay "holdStream()")
+      (press-at! at)
+      (drag-to! (moved at 60 0))
+      (test-runner:wait-until (lambda () (= 1 (posts-since from "b.event && b.event.action === 'down'"))))
+      (cancel-pointer!)
+      (relay "sendStream()")
+      (test-runner:wait-until (lambda () (= 1 (answers-since from "true"))))
+      (release-at! (moved at 60 0))
+      (test-runner:wait-until (lambda () (= 1 (posts-since from "b.event && b.event.action === 'up'"))))
+      (settle!)
+      (check-equal? (list 1 1 0) (list (answers-since from "true") (answers-since from "b.report.changes === null") (sheet-rules)))
+      (check-compare near? before (width page a))
+      (test-browser:press! page "x")
+      (check-equal? (list "xone" '(() ())) (list (text-of a) (map attributes-of (list a b)))))))
