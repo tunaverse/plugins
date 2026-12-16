@@ -350,13 +350,16 @@
   (with-overrides (facts-in page view (if (%page-own? page) (view-element page view) (shown-element page view)) top offset settled?)
                   overrides))
 
+;; A page tells a pin only where a row of text lies wholly in its view,
+;; so the facts made here hold none unless an override gives one.
 (define (with-overrides facts overrides)
   (for-each
     (lambda (o)
-      (unless (assoc (car o) facts)
+      (unless (or (assoc (car o) facts) (equal? (car o) "pin"))
         (assertion-violation 'views-test/page:report-item "not a field of a view's facts" (car o))))
     overrides)
-  (map (lambda (field) (or (assoc (car field) overrides) field)) facts))
+  (append (map (lambda (field) (or (assoc (car field) overrides) field)) facts)
+          (filter (lambda (o) (not (assoc (car o) facts))) overrides)))
 
 (define (facts-in page view e top offset settled?)
   (let* ([h (%page-height page)]
