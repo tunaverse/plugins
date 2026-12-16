@@ -392,3 +392,29 @@
       (check-compare near? before (width page a))
       (test-browser:press! page "x")
       (check-equal? (list "xone" '(() ())) (list (text-of a) (map attributes-of (list a b)))))))
+
+(define (column . parts) (apply layout-split:container '((direction . column)) parts))
+
+(test "a press whose divider a screen takes away, before Tuna has heard of the press, still keeps its moves from the page's pointer input, also over another part"
+  (let ([a (fresh "a")] [b (fresh "b")] [c (fresh "c")] [d (fresh "d")])
+    (show! (column (row (atom a) (atom b) (atom c)) (atom d)))
+    (let* ([at (centre (divider-before page c))] [below (centre (part-element page d))] [from (posts)])
+      (relay "hold('\"action\":\"down\"')")
+      (press-at! at)
+      (wait-held 1)
+      (layout:delete-part! (layout:view-node c))
+      (test-browser:wait-for-applied page)
+      (check-equal? 2 (length (query page ".split-divider")))
+      (drag-to! (moved below 0 -20))
+      (drag-to! below)
+      (check-equal? '("Stale click: what was clicked is gone")
+        (map condition-message
+             (test-runner:reports-during
+               (lambda ()
+                 (release-at! below)
+                 (test-runner:wait-until (lambda () (= 1 (posts-since from "b.event && b.event.action === 'up'"))))
+                 (relay "hold(null)")
+                 (relay "send(0)"))
+               1)))
+      (settle!)
+      (check-equal? 0 (posts-since from "b.event && b.event.type === 'pointer' && b.event.action === 'move'")))))
