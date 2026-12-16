@@ -5,7 +5,8 @@
   (export for-each-frame-run
           make-row-index row-index? row-index-version row-index-update row-count row-index-rows
           row-index-starts-before row-index-row-start row-index-block-at row-index-long-lines
-          row-index-kinds-changed? row-index-read row-index-read?)
+          row-index-kinds-changed? row-index-read row-index-read?
+          row-index-line-length wrap-whole-length wrap-piece-length wrapped-pieces)
   (import (chezscheme) (document))
 
   (define gap 0)
@@ -212,9 +213,9 @@
   ;; A leaf is a bytevector of kinds and three fxvectors of lengths, rows
   ;; and wrapped rows, not a record per entry: a leaf of 64 entries is four
   ;; objects, and an index of a million whole nodes holds an entry for
-  ;; each. Where lines wrap, a long line is drawn as its pieces, each a row
-  ;; of its own, so it counts one wrapped row a piece; text not read for
-  ;; long lines counts its lines.
+  ;; each. Where lines wrap, a line cut into pieces is drawn as them, each
+  ;; a row of its own, so it counts one wrapped row a piece; text not
+  ;; read for long lines counts its lines.
   (define leaf-max 64)
   (define branch-max 32)
 
@@ -237,10 +238,29 @@
 
   (define (pieces-of len limit) (fxquotient (fx+ len (fx- limit 1)) limit))
 
-  (define (wrapped-rows kind len rows limit)
-    (if (and (fx= kind line) (fx> len limit)) (pieces-of len limit) rows))
+  ;; A wrapped line too long to draw whole is cut every so many
+  ;; positions, as one that does not wrap is.
+  (define wrap-piece-length 512)
 
-  (define (make-leaf limit entries)
+  ;; Where lines wrap, the pieces of a cut line each wrap from where the
+  ;; first one drawn starts, so its rows of text depend on which pieces a
+  ;; page holds. A line up to this long is drawn whole instead, one row
+  ;; whose text every page lays out alike. A browser splits a text node
+  ;; longer than 65,536 characters, so a whole line stays under that.
+  (define wrap-whole-length
+    (let ([n 16384])
+      (assert (fx<= wrap-piece-length n 65535))
+      n))
+
+  ;; The rows a line of LEN positions is where lines wrap. The index
+  ;; counts by this and a draw cuts by it, so the two agree.
+  (define (wrapped-pieces len)
+    (if (fx> len wrap-whole-length) (pieces-of len wrap-piece-length) 1))
+
+  (define (wrapped-rows kind len rows)
+    (if (fx= kind line) (wrapped-pieces len) rows))
+
+  (define (make-leaf entries)
     (let* ([n (length entries)] [k (make-bytevector n)] [l (make-fxvector n)] [r (make-fxvector n)] [w (make-fxvector n)])
       (let loop ([es entries] [i 0])
         (unless (null? es)
@@ -248,7 +268,7 @@
             (bytevector-u8-set! k i kind)
             (fxvector-set! l i len)
             (fxvector-set! r i rows)
-            (fxvector-set! w i (wrapped-rows kind len rows limit)))
+            (fxvector-set! w i (wrapped-rows kind len rows)))
           (loop (cdr es) (fx+ i 1))))
       (vector k l r w)))
 
@@ -271,10 +291,10 @@
         (car nodes)
         (raise-up (map make-branch (chunks nodes branch-max)))))
 
-  (define (tree-from-entries limit entries)
+  (define (tree-from-entries entries)
     (if (null? entries)
         (make-branch '())
-        (make-branch (list (raise-up (map (lambda (es) (make-leaf limit es)) (chunks entries leaf-max)))))))
+        (make-branch (list (raise-up (map make-leaf (chunks entries leaf-max)))))))
 
   ;; KINDS holds each kind the rule asked about with its answer, so a kind
   ;; redefined to be whole, or no longer, is noticed. A line longer than
@@ -292,7 +312,7 @@
 
   (define (make-row-index doc version whole? limit)
     (let ([kinds (make-eq-hashtable)])
-      (new-row-index (tree-from-entries limit (build-entries doc (asking whole? kinds) limit #f)) version kinds limit #f)))
+      (new-row-index (tree-from-entries (build-entries doc (asking whole? kinds) limit #f)) version kinds limit #f)))
 
   (define (row-index-kinds-changed? idx kind-whole?)
     (let-values ([(ks vs) (hashtable-entries (row-index-kinds idx))])
@@ -351,6 +371,12 @@
             [(leaf? x) (values (bytevector-u8-ref (vector-ref x 0) i) off (fxvector-ref lens i))]
             [else (down (vector-ref (vector-ref x 0) i) p off)])))))
 
+  ;; How long the line holding P is, where the index keeps that line as
+  ;; an entry of its own, as it does every long line once read; else #f.
+  (define (row-index-line-length idx p)
+    (let-values ([(kind start len) (entry-at (row-index-tree idx) p)])
+      (and kind (fx= kind line) len)))
+
   (define (row-index-block-at idx doc p)
     (let-values ([(kind start len) (entry-at (row-index-tree idx) p)])
       (cond
@@ -404,7 +430,7 @@
                   (if (null? reads)
                       idx
                       (new-row-index
-                        (fold-left (lambda (t r) (splice t doc (vector-ref r 0) (vector-ref r 1) (vector-ref r 2) 0 limit)) (row-index-tree idx) reads)
+                        (fold-left (lambda (t r) (splice t doc (vector-ref r 0) (vector-ref r 1) (vector-ref r 2) 0)) (row-index-tree idx) reads)
                         (row-index-version idx) (row-index-kinds idx) limit (row-index-read? idx)))))))
 
   ;; Every text not yet read is read once, so the wrapped rows are exact
@@ -439,7 +465,7 @@
                               (cdr acc)))]
         [else (loop (cdr es) (cons (car es) acc))])))
 
-  (define (splice t doc a b new delta limit)
+  (define (splice t doc a b new delta)
     (define pending new)
     (define (place out) (let ([o (append (reverse pending) out)]) (set! pending '()) o))
     (define (go x off)
@@ -448,7 +474,7 @@
             (let loop ([i 0] [s off] [out '()])
               (if (fx= i k)
                   (let ([es (merge-entries (reverse (place out)))])
-                    (if (null? es) '() (map (lambda (c) (make-leaf limit c)) (chunks es leaf-max))))
+                    (if (null? es) '() (map make-leaf (chunks es leaf-max))))
                   (let* ([kind (bytevector-u8-ref (vector-ref x 0) i)] [len (fxvector-ref lens i)] [e (fx+ s len)]
                          [entry (vector kind len (fxvector-ref (vector-ref x 2) i))])
                     (cond
@@ -471,7 +497,7 @@
     ;; The root holds one node, which the splice rebuilds; splicing the
     ;; root itself would wrap the tree in one more level at every edit.
     (let ([nodes (if (fx= (size-of t) 0)
-                     (map (lambda (c) (make-leaf limit c)) (chunks (merge-entries new) leaf-max))
+                     (map make-leaf (chunks (merge-entries new) leaf-max))
                      (go (vector-ref (vector-ref t 0) 0) 0))])
       (make-branch (if (null? nodes) '() (list (raise-up nodes))))))
 
@@ -598,5 +624,5 @@
               (when tail?
                 (if (root-last-empty? doc) (emit! acc last-line 1 1) (emit! acc gap 1 0)))
               (let* ([b (if tail? (fx+ b 1) b)]
-                     [t2 (splice t doc a (fx- b delta) (acc-entries acc) delta (row-index-limit idx))])
+                     [t2 (splice t doc a (fx- b delta) (acc-entries acc) delta)])
                 (values (new-row-index t2 version kinds (row-index-limit idx) (row-index-read? idx)) a b)))))))))

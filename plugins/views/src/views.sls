@@ -1129,7 +1129,7 @@
                                      (apply fxmin (map (lambda (f) (spot-position (car f))) changed))
                                      (apply fxmax (map (lambda (f) (spot-position (cdr f))) changed)))])
                  (view-record-folds-set! v folds)
-                 (step-change! v doc a z a)))))]
+                 (step-change! v doc a z a 'as-now)))))]
         [else
          (view-record-folds-set! v folds)
          (renumbered! v)])))
@@ -1222,7 +1222,12 @@
   ;; segment draws more of a line beyond the window, and a shorter one
   ;; more elements for the same text: 512 drew a binary's screen with the
   ;; least HTML and time, and a one-line file's within a sixth of 256's.
-  (define segment-length 512)
+  (define segment-length
+    (let ([n 512])
+      ;; The index reads a line as long by this length alone, so a line
+      ;; cut where lines wrap must be longer than it.
+      (assert (fx<= n wrap-whole-length))
+      n))
 
   (define (child-within doc n x)
     (and (fx< (document:node-start n) (document:node-start x) (document:node-end n))
@@ -1269,12 +1274,15 @@
       (if (or (null? xs) (fx= n 0)) (reverse acc) (loop (cdr xs) (fx- n 1) (cons (car xs) acc)))))
 
   ;; The stretch of the buffer whose rows the edit made anew, as the
-  ;; index kept through it says; all of it where no index was kept.
+  ;; index kept through it says, and how long the line the edit starts
+  ;; in was before it, where the index kept that line apart; all of the
+  ;; buffer where no index was kept.
   (define (note-row-edit! b edit)
     (let ([idx (hashtable-ref row-indexes b #f)] [version (buffers:edit-version edit)] [doc (buffers:document b)])
       (cond
         [(and idx (fx= (row-index-version idx) (fx- version 1)))
-         (let-values ([(next a z)
+         (let-values ([(was) (row-index-line-length idx (buffers:edit-start edit))]
+                      [(next a z)
                        (row-index-update idx doc version (buffers:edit-start edit)
                                          (buffers:piece-length (buffers:edit-removed edit))
                                          (buffers:piece-length (buffers:edit-inserted edit))
@@ -1284,11 +1292,11 @@
            (eq-hashtable-set! last-edits b
              (make-edit-step version (buffers:edit-start edit) (buffers:piece-length (buffers:edit-removed edit))
                              (buffers:piece-length (buffers:edit-inserted edit)) a z))
-           (values a z))]
+           (values a z was))]
         [else
          (hashtable-delete! row-indexes b)
          (eq-hashtable-delete! last-edits b)
-         (values 0 (document:length doc))])))
+         (values 0 (document:length doc) #f)])))
 
   (define (row-counting) (if (wrap-lines) (row-count pieces) (row-count lines)))
 
@@ -1304,19 +1312,31 @@
   ;; What a fold joins to the line lengthens its last piece and adds none.
   (define-record-type cut-line
     (sealed #t)
-    (fields node start end pieces first upto))
+    (fields node start end piece pieces first upto))
+
+  ;; How long a piece is, and how many a line of LEN positions is cut
+  ;; into, where lines wrap and where they do not.
+  (define (cut-of len wrap?)
+    (if wrap?
+        (values wrap-piece-length (wrapped-pieces len))
+        (values segment-length (fxquotient (fx+ len (fx- segment-length 1)) segment-length))))
 
   ;; RS to END is a row of a view that starts at LO.
-  (define (cut-line-at v doc lo rs end)
+  (define (cut-line-at v doc lo rs end) (cut-line-under v doc lo rs end (and (wrap-lines) #t)))
+
+  ;; The cut under one wrapping or the other, whichever the view has: a
+  ;; change of wrapping maps a place from the old cut to the new.
+  (define (cut-line-under v doc lo rs end wrap?)
     (let-values ([(kind s e) (row-index-block-at (index-of v doc) doc rs)])
-      (and (eq? kind 'line) (fx> (fx- e s) segment-length)
-           (let* ([pieces (fxquotient (fx+ (fx- e s) (fx- segment-length 1)) segment-length)]
-                  [whole (make-cut-line (document:enclosing doc s) s end pieces 0 pieces)])
-             (if (and (fx<= lo s) (fx>= end e))
-                 whole
-                 (make-cut-line (cut-line-node whole) s end pieces
-                   (if (fx<= lo s) 0 (let-values ([(a z i) (cut-piece-at v doc whole (fxmin lo (fx- end 1)))]) i))
-                   (if (fx>= end e) pieces (least 0 pieces (lambda (i) (fx>= (cut-edge v doc whole i) end))))))))))
+      (and (eq? kind 'line)
+           (let-values ([(piece pieces) (cut-of (fx- e s) wrap?)])
+             (and (fx> pieces 1)
+                  (let ([whole (make-cut-line (document:enclosing doc s) s end piece pieces 0 pieces)])
+                    (if (and (fx<= lo s) (fx>= end e))
+                        whole
+                        (make-cut-line (cut-line-node whole) s end piece pieces
+                          (if (fx<= lo s) 0 (let-values ([(a z i) (cut-piece-at v doc whole (fxmin lo (fx- end 1)))]) i))
+                          (if (fx>= end e) pieces (least 0 pieces (lambda (i) (fx>= (cut-edge v doc whole i) end))))))))))))
 
   (define (shown-pieces cut) (fx- (cut-line-upto cut) (cut-line-first cut)))
 
@@ -1334,7 +1354,7 @@
     (let ([n (cut-line-node cut)] [s (cut-line-start cut)] [end (cut-line-end cut)])
       (if (fx>= i (cut-line-pieces cut))
           end
-          (let loop ([c (fx+ s (fx* i segment-length))])
+          (let loop ([c (fx+ s (fx* i (cut-line-piece cut)))])
             (cond
               [(fx<= c s) s]
               [(fx>= c end) end]
@@ -1352,7 +1372,7 @@
   (define (cut-piece-at v doc cut p)
     (define (edge i) (cut-edge v doc cut i))
     (let* ([pieces (cut-line-pieces cut)]
-           [top (fxmin pieces (fx+ (fxquotient (fx- p (cut-line-start cut)) segment-length) 1))]
+           [top (fxmin pieces (fx+ (fxquotient (fx- p (cut-line-start cut)) (cut-line-piece cut)) 1))]
            [i0 (fx- (least 0 top (lambda (i) (fx> (edge i) p))) 1)]
            [a (edge i0)])
       (values a
@@ -1586,10 +1606,12 @@
   ;; A row is looked up in the index only where it may be of a cut line:
   ;; where it is longer than a piece, or an edge of the view may have cut
   ;; it short.
-  (define (row-cut-line v doc s e)
+  (define (row-cut-line v doc s e) (row-cut-line-under v doc s e (and (wrap-lines) #t)))
+
+  (define (row-cut-line-under v doc s e wrap?)
     (let-values ([(lo hi) (item-bounds v doc)])
       (and (or (fx> (fx- e s) segment-length) (fx<= s lo) (fx>= e hi))
-           (cut-line-at v doc lo s e))))
+           (cut-line-under v doc lo s e wrap?))))
 
   ;; Where a view wraps, each piece of a cut line is a row.
   (define (row-of v doc p)
@@ -1680,7 +1702,7 @@
            [top (spot-position (facts-top f))] [bottom (spot-position (facts-bottom f))])
       (and (fx>= p top)
            (let-values ([(n s e) (row-at v doc bottom)] [(lo hi) (item-bounds v doc)])
-             (let* ([cut (and wrapped? (row-cut-line v doc s e))]
+             (let* ([cut (and wrapped? (row-cut-line-under v doc s e #t))]
                     [end (cond
                            [(not (> (facts-bottom-share f) 0)) bottom]
                            [cut (let-values ([(a z i) (cut-piece-at v doc cut bottom)]) z)]
@@ -1695,30 +1717,57 @@
                                   (facts-x f))])
                    (and columns (<= left (fx- p s) (+ left columns)))))))))
 
-  ;; The place PL as the other wrapping lays it. A piece of a cut line
-  ;; that was the top row goes to the left edge with the same share of
-  ;; it past the edge, and the piece at the left edge becomes the top
-  ;; row with that share above the edge, so what stood at the view's
-  ;; corner stands there. Any other top row is a line and is laid from
-  ;; its start: a share of its height under one wrapping is no place in
-  ;; it under the other. A view scrolled further across than any line
-  ;; that is not cut is long showed text only in its cut lines, so there
-  ;; the first of those in view is what stood at its corner.
+  ;; The place PL as the other wrapping lays it. What stood at the
+  ;; view's corner was so far into a row that was the top one, or into a
+  ;; piece at the left edge: a share of a row's length is a share of its
+  ;; characters, as near as its text fills its rows evenly, so the
+  ;; position that far into it is found, and the row or piece that holds
+  ;; that position under the new wrapping is laid at the corner with as
+  ;; much of it past the edge. A line too short to be cut where lines
+  ;; do not wrap is laid from its start. A view scrolled further across
+  ;; than any line that is not cut is long showed text only in its cut
+  ;; lines, so there the first of those in view is what stood at its
+  ;; corner.
   (define (rewrapped-place v doc pl wrap?)
-    (let ([spot (place-spot pl)] [rows (place-rows pl)])
+    (let ([spot (place-spot pl)] [rows (place-rows pl)] [b (view-record-buffer v)])
+      ;; The row or piece P is in as WRAPPED? lines are cut, of the line
+      ;; S to E.
+      (define (extent s e p wrapped?)
+        (let ([cut (row-cut-line-under v doc s e wrapped?)])
+          (if cut
+              (let-values ([(a z i) (cut-piece-at v doc cut (fxmax s (fxmin p (fx- e 1))))]) (values a z #t))
+              (values s e #f))))
+      (define (share-of q a z) (if (fx> z a) (max 0.0 (min 1.0 (inexact (/ (- q a) (fx- z a))))) 0.0))
+      ;; FROM is the start of the row or piece that was at the corner,
+      ;; SHARE of it past the edge. LAID gets where the one that holds
+      ;; the same position now starts, the share of that before the
+      ;; position, whether it is a piece, and how far into its line the
+      ;; position lies.
+      (define (carried from share laid)
+        (let*-values ([(p) (spot-position from)]
+                      [(n s e) (row-at v doc p)]
+                      [(a z was-piece?) (extent s e p (not wrap?))]
+                      [(q) (+ a (* share (fx- z a)))]
+                      [(a2 z2 piece?) (extent s e (exact (floor q)) wrap?)])
+          (if (and (fx= a a2) (fx= z z2))
+              (laid from share piece? (- q s))
+              (laid (make-spot b a2 #f) (share-of q a2 z2) piece? (- q s)))))
       (if (and (eq? (place-kind pl) 'position) spot)
           (let-values ([(n s e) (row-at v doc (spot-position spot))])
-            (let ([cut (row-cut-line v doc s e)])
-              (cond
-                [(and wrap?
-                      (or (and cut (find-first (lambda (l) (fx<= s (spot-position (car l)) (fx- e 1))) (place-left pl)))
-                          (and (>= (place-x pl) segment-length) (pair? (place-left pl)) (car (place-left pl)))))
-                 => (lambda (piece) (make-place 'position (car piece) (cdr piece) 0 '() rows))]
-                [(and (not wrap?) cut)
-                 (let-values ([(a z i) (cut-piece-at v doc cut (spot-position spot))])
-                   (let ([share (place-share pl)])
-                     (make-place 'position spot 0.0 (+ (fx- a s) (* share (fx- z a))) (list (cons spot share)) rows)))]
-                [else (make-place 'position spot 0.0 0 '() rows)])))
+            (cond
+              [(and wrap?
+                    (or (find-first (lambda (l) (fx<= s (spot-position (car l)) (fx- e 1))) (place-left pl))
+                        (and (>= (place-x pl) segment-length) (pair? (place-left pl)) (car (place-left pl)))))
+               => (lambda (piece)
+                    (carried (car piece) (cdr piece)
+                      (lambda (at share piece? x) (make-place 'position at share 0 '() rows))))]
+              [wrap? (make-place 'position spot 0.0 0 '() rows)]
+              [else
+               (carried spot (place-share pl)
+                 (lambda (at share piece? x)
+                   (if piece?
+                       (make-place 'position at 0.0 x (list (cons at share)) rows)
+                       (make-place 'position spot 0.0 0 '() rows))))]))
           (make-place (place-kind pl) spot (place-share pl) (if wrap? 0 (place-x pl)) '() rows))))
 
   ;; What a page asked for was counted under the other wrapping, so
@@ -1771,7 +1820,10 @@
   ;; the rows that end at or before A are kept, with the pieces of a cut
   ;; line before the one holding AT, which are cut from the line's start;
   ;; and so are the rows that start at or after Z.
-  (define (step-change! v doc a z at)
+  ;; WAS-LENGTH is how long the line holding AT was before the change,
+  ;; as-now where the change left its text alone, or #f where that is
+  ;; not known: a line cut only since had no pieces to keep.
+  (define (step-change! v doc a z at was-length)
     (let ([was (view-record-rows v)])
       (cond
         ;; No page was drawn rows since every row was last replaced, so
@@ -1783,7 +1835,11 @@
            (let* ([total (view-total v doc)]
                   [before (cond
                             [(fx>= a e) (rows-before v doc a)]
-                            [(fx<= s at (fx- e 1)) (row-of v doc at)]
+                            [(and (fx<= s at (fx- e 1))
+                                  (or (eq? was-length 'as-now)
+                                      (not (wrap-lines))
+                                      (and was-length (fx> (wrapped-pieces was-length) 1))))
+                             (row-of v doc at)]
                             [else n])]
                   [after (fx- total (fxmax before (rows-before v doc z)))]
                   [out (fx- (fx- was before) after)] [put (fx- (fx- total before) after)])
@@ -4717,7 +4773,7 @@
 
   (define (note-edit buffer edit)
     (set! history-dirty? #t)
-    (let-values ([(vs) (hashtable-ref by-buffer buffer '())] [(a z) (note-row-edit! buffer edit)])
+    (let-values ([(vs) (hashtable-ref by-buffer buffer '())] [(a z was-length) (note-row-edit! buffer edit)])
       (unless (null? vs)
         (set! dirty? #t)
         (unless (memq buffer edited) (set! edited (cons buffer edited)))
@@ -4735,7 +4791,7 @@
           vs)
         (let ([doc (buffers:document buffer)])
           (for-each
-            (lambda (v) (with-view-bound v buffer (lambda () (step-change! v doc a z (buffers:edit-start edit)))))
+            (lambda (v) (with-view-bound v buffer (lambda () (step-change! v doc a z (buffers:edit-start edit) was-length))))
             vs))
         (let ([inserted (buffers:piece-length (buffers:edit-inserted edit))])
           (when (and (fx> inserted 0) (point-after-insertion?))
