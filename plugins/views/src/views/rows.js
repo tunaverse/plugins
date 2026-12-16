@@ -74,7 +74,8 @@ function firstFrom(from, step, end, pred) {
 
 const away = (r, x) => (x < r.left ? r.left - x : x > r.right ? x - r.right : 0)
 
-// Where in TEXT its code point K starts, counted as the DOM counts.
+// A position is a code point, and an offset into a text node counts
+// UTF-16 units.
 function unitsBefore(text, k) {
   let i = 0
   for (const c of text) {

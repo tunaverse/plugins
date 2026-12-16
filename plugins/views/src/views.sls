@@ -1341,8 +1341,6 @@
     (sealed #t)
     (fields node start end piece pieces first upto))
 
-  ;; How long a piece is, and how many a line of LEN positions is cut
-  ;; into, where lines wrap and where they do not.
   (define (cut-of len wrap?)
     (if wrap?
         (values wrap-piece-length (wrapped-pieces len))
@@ -1777,7 +1775,7 @@
       (define (carried from share laid)
         (let*-values ([(p) (spot-position from)]
                       [(n s e) (row-at v doc p)]
-                      [(a z was-piece?) (extent s e p (not wrap?))]
+                      [(a z piece?) (extent s e p (not wrap?))]
                       [(q) (+ a (* share (fx- z a)))]
                       [(a2 z2 piece?) (extent s e (exact (floor q)) wrap?)])
           (if (and (fx= a a2) (fx= z z2))
@@ -3011,7 +3009,7 @@
   ;; its rules win, as Emacs gives a list's earlier faces priority.
   ;; What the value gives a node standing alone comes with the first
   ;; face, whose rules win.
-  (define (span-open value classes malformed! click)
+  (define (span-open value marks malformed! click)
     (let* ([value (if (list? value) value '())]
            [face? (lambda (e) (and (pair? e) (eq? (car e) 'face)))]
            [faces (let ([f (value-ref value 'face)]) (if (and (pair? f) (list? f)) f (list f)))]
@@ -3027,7 +3025,7 @@
            [element-start (lambda (parts click)
                             (call-with-string-output-port
                               (lambda (p)
-                                (put-element p "span" classes (if click (list (cons "data-click" click)) '()) (car parts) (cdr parts)))))]
+                                (put-element p "span" '() (if click (cons (cons "data-click" click) marks) marks) (car parts) (cdr parts)))))]
            [bare (element-start (cons '() '()) #f)]
            [outer-first (reverse face-parts)]
            [elements (filter (lambda (open) (not (string=? open bare)))
@@ -3055,10 +3053,10 @@
           (report (condition (make-who-condition 'views:span-properties)
                              (make-message-condition "not a list of attribute names and values")
                              (make-irritants-condition (list key as))))))
-      (lambda (value classes click)
-        (let ([key (cons (cons click classes) value)])
+      (lambda (value marks click)
+        (let ([key (cons (cons click marks) value)])
           (or (hashtable-ref styles key #f)
-              (let ([style (let-values ([(open n node-classes node-others) (span-open value classes malformed! click)])
+              (let ([style (let-values ([(open n node-classes node-others) (span-open value marks malformed! click)])
                              (make-span-style (and open (raw-html open)) open (span-closing n)
                                               (value-ref value 'before) (value-ref value 'after) (value-ref value 'replace)
                                               node-classes node-others))])
@@ -3124,9 +3122,9 @@
   ;; marked as above it and keeps its own background, as Emacs's region
   ;; overlay, with no primary priority, sits above text properties and
   ;; below an overlay with one, such as a search match.
-  (define above-region '("above-region"))
+  (define above-region '(("data-tuna-above" . #t)))
 
-  (define (window-spans b v client doc regions ws we)
+  (define (window-spans b v client regions ws we)
     (let ([groups (span-groups b v client ws we)] [style (span-styler)])
       (define (span-click keymap s)
         (and keymap
@@ -3243,7 +3241,7 @@
              [regions (list->vector (region-ranges-of v doc (view-record-cursors v)))]
              [end (fxmin hi (fx- (document:length doc) 1))])
         (define (shown marks) (filter (lambda (m) (or (fx< (fx- ws 1) (car m) we) (fx= (car m) we end))) marks))
-        (let-values ([(spans) (window-spans b v client doc regions ws we)]
+        (let-values ([(spans) (window-spans b v client regions ws we)]
                      [(pieces gaps) (if (wrap-lines)
                                         (values #f '())
                                         (sideways-pieces v doc ws we (wanted-pieces v doc cs)))]

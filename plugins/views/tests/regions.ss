@@ -107,13 +107,13 @@
     (views:set-point! fv 20)
     (let ([e (drawn fv)])
       (check-equal? '(("nd the needle her") ()) (told fv))
-      (check-equal? '(("match" "needle")) (faced (car (test-user:elements e "above-region"))))
+      (check-equal? '(("match" "needle")) (faced (car (test-user:elements-with e "data-tuna-above"))))
       (check-equal? '(("keyword" "find") ("match" "needle")) (faced e)))
     (views:set-mark! fv 1)
     (views:set-point! fv 6)
     (let ([e (drawn fv)])
       (check-equal? '(("find ") ()) (told fv))
-      (check-equal? '() (test-user:elements e "above-region")))))
+      (check-equal? '() (test-user:elements-with e "data-tuna-above")))))
 
 (test "the region cuts no span, and each face of a layer above it is marked"
   (let* ([code (buffers:make (buffers:free-name "code") "(define x 1)\n")] [v (views:make code)])
@@ -124,7 +124,7 @@
     (let ([e (drawn v)])
       (check-equal? '(("ine x 1") ()) (told v))
       (check-equal? '(("variable" "x") ("spell.misspelled" "x"))
-        (map (lambda (s) (list (attribute s "data-face") (test-user:element-text s))) (test-user:elements e "above-region")))
+        (map (lambda (s) (list (attribute s "data-face") (test-user:element-text s))) (test-user:elements-with e "data-tuna-above")))
       (check-equal? '(("keyword" "define")) (filter (lambda (f) (equal? "keyword" (car f))) (faced e))))))
 
 (define (rectangle region-ranges view cursor)

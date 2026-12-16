@@ -57,7 +57,7 @@
   (views:set-point! v 13)
   (let ([e (drawn desktop v)])
     (check-equal? '(("match" "beta") ("match.other" "beta")) (faced e))
-    (check-equal? '("match") (map (lambda (f) (test-user:element-attribute f "data-face")) (test-user:elements e "above-region"))))
+    (check-equal? '("match") (map (lambda (f) (test-user:element-attribute f "data-face")) (test-user:elements-with e "data-tuna-above"))))
   (views:set-mark! v 13))
 
 (test "a source that raises, or returns what is not a list of spans, is reported, and the view still draws"

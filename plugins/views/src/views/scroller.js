@@ -281,11 +281,12 @@ const mostPins = 16
 // shares, to which each view adds the stretches of its own text: a
 // highlight colours text where it lies and adds no element to it.
 const regionName = 'views-region'
-// A span drawn above the region that has a background keeps it, and one
-// that has none shows the region's and keeps its own colour: its text
-// goes to a highlight that gives the background alone.
+// Text in a span drawn above the region keeps the background of the
+// nearest element around it, up to that span, that has one. Where none
+// has, it shows the region's and keeps its own colour: it goes to a
+// highlight that gives the background alone.
 const aboveName = 'views-region-above'
-const aboveSelector = '.above-region'
+const aboveSelector = '[data-tuna-above]'
 
 const sharedHighlight = (name) => {
   let shared = CSS.highlights.get(name)
@@ -447,9 +448,10 @@ function start(host, root) {
   let known = { top: 0, left: 0, height: 0, width: 0, boxHeight: 0, boxWidth: 0 }
   let held = null
   // The readings of the text in view told to the server and not yet
-  // outdated: each with the position its first row of text starts at,
-  // the mark of the text that position is counted in, where the row
-  // stood below the view's corner, and the offset then. ALONG moves
+  // outdated: each with the position its first row of text starts at
+  // and the side of a wrap that is on, the mark of the text the position
+  // is counted in, where the row stood below the view's corner, and the
+  // offset then. ALONG moves
   // with what the page itself writes to keep things still, so the offset
   // less it is how far the reader has scrolled.
   let pins = []
@@ -913,8 +915,8 @@ function start(host, root) {
     }
   }
 
-  const rowTop = (pos) => {
-    const c = read(rowsNear(ownMarks(), pos), 0, foreign).caret(pos, 1)
+  const rowTop = (pos, side) => {
+    const c = read(rowsNear(ownMarks(), pos), 0, foreign).caret(pos, side)
     return c === null ? null : c.top - corner().y
   }
 
@@ -930,10 +932,12 @@ function start(host, root) {
     const told = pins.find((pin) => pin.n === given.n)
     const at = host.getAttribute('data-tuna-at')
     if (told === undefined || (told.at === at && !again)) return null
-    const top = rowTop(given.to[0])
+    const [pos, side] = given.to
+    const top = rowTop(pos, side)
     if (top === null) return null
     told.at = at
-    told.pos = given.to[0]
+    told.pos = pos
+    told.side = side
     return { top, at: told.y - (offset() - told.along) }
   }
 
@@ -951,7 +955,7 @@ function start(host, root) {
     const newest = pins[pins.length - 1]
     for (const pin of pins) {
       if (pin.at !== at || (pin !== newest && pin.n !== props.pin?.n)) continue
-      const top = rowTop(pin.pos)
+      const top = rowTop(pin.pos, pin.side)
       if (top === null) continue
       pin.y = top
       pin.along = offset()
@@ -1131,6 +1135,45 @@ function start(host, root) {
     sharedHighlight(name).add(range)
     coloured.push([name, range])
   }
+  // The text of HELD, which lies in the span EL, that no element from
+  // it up to EL gives a background: each run of such text is a stretch.
+  function colourAbove(el, held, backed) {
+    const own = (e) => {
+      let has = backed.get(e)
+      if (has === undefined) {
+        const c = getComputedStyle(e).backgroundColor
+        backed.set(e, has = c !== 'rgba(0, 0, 0, 0)' && c !== 'transparent')
+      }
+      return has
+    }
+    const bare = (t) => {
+      for (let e = t.parentElement; ; e = e.parentElement) {
+        if (own(e)) return false
+        if (e === el) return true
+      }
+    }
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    let run = null
+    const close = () => {
+      if (run !== null) colour(aboveName, run)
+      run = null
+    }
+    for (let t = walk.nextNode(); t !== null; t = walk.nextNode()) {
+      if (!held.intersectsNode(t)) continue
+      if (!bare(t)) {
+        close()
+        continue
+      }
+      const part = document.createRange()
+      part.selectNodeContents(t)
+      if (part.compareBoundaryPoints(Range.START_TO_START, held) < 0) part.setStart(held.startContainer, held.startOffset)
+      if (part.compareBoundaryPoints(Range.END_TO_END, held) > 0) part.setEnd(held.endContainer, held.endOffset)
+      if (run === null) run = part
+      else run.setEnd(part.endContainer, part.endOffset)
+    }
+    close()
+  }
+
   function colourRegion() {
     const text = live() ? props.regions.text : []
     if (globalThis.CSS?.highlights === undefined) {
@@ -1145,6 +1188,7 @@ function start(host, root) {
     // Of the spans above the region, the outermost: what one holds is
     // above the region with it.
     const above = [...doc().querySelectorAll(aboveSelector)].filter((el) => el.parentElement.closest(aboveSelector) === null)
+    const backed = new Map()
     for (const [from, to] of text) {
       for (const [[first, start], [last, end]] of reader.stretches(from, to)) {
         const rest = document.createRange()
@@ -1162,8 +1206,7 @@ function start(host, root) {
           }
           const held = rest.cloneRange()
           if (rest.compareBoundaryPoints(Range.END_TO_END, inner) > 0) held.setEnd(inner.endContainer, inner.endOffset)
-          const own = getComputedStyle(el).backgroundColor
-          if (own === 'rgba(0, 0, 0, 0)' || own === 'transparent') colour(aboveName, held)
+          colourAbove(el, held, backed)
           rest.setStart(held.endContainer, held.endOffset)
         }
         colour(regionName, rest)
@@ -1591,7 +1634,7 @@ function start(host, root) {
     const key = `${at} ${rows} ${y}`
     if (key !== pinKey) {
       pinKey = key
-      pins.push({ n: ++pinCount, at, pos: shown.first, y, along: offset() })
+      pins.push({ n: ++pinCount, at, pos: shown.first, side: 1, y, along: offset() })
       if (pins.length > mostPins) pins.shift()
     }
     return { n: pinCount, at, rows }

@@ -187,6 +187,19 @@
     (deselect! v)
     (check-equal? '(() ()) (list (coloured v) (highlit v "views-region-above")))))
 
+(test "a span with a background inside a span above the region that has none keeps its background, and the rest of the outer span shows the region's"
+  (buffers:define-layer region-test-outer (priority 1000))
+  (buffers:define-layer region-test-inner (priority 2000))
+  (let* ([b (buffers:make (buffers:free-name "nested") "Alpha needle here.\n")] [v (show! b)])
+    (buffers:add-span! (buffers:layer b region-test-outer) 7 18 '((face . keyword)))
+    (buffers:add-span! (buffers:layer b region-test-inner) 9 12 '((face . match)))
+    (select! v 3 19)
+    (check-equal? '("needle here" "edl") (list (text-between b 7 18) (text-between b 9 12)))
+    (check-equal? "edl" (evaluate (format "document.querySelector('#view-~a [data-face=\"keyword\"] [data-face=\"match\"]').textContent" (views:id v))))
+    (check-equal? (list (list "pha " ".") '("ne" "e here"))
+                  (list (coloured v) (highlit v "views-region-above")))
+    (deselect! v)))
+
 (test "of two windows on one buffer each colours its own region in its own text, and a view with three cursors colours each cursor's"
   (let ([v (show! prose)])
     (test-browser:press! page "C-x 3")
