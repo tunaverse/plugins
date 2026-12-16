@@ -2,7 +2,9 @@ import { rocket } from "datastar";
 
 // Datastar's own media attribute is in Pro only. The first answer is told
 // once Datastar has applied the host's attributes, or no listener the
-// server drew on it would hear it.
+// server drew on it would hear it. The element is drawn with no children:
+// a light component takes its host's for its own, and rewrites their
+// data attributes after each morph.
 rocket("tuna-media", {
   mode: "light",
   props: ({ string }) => ({ query: string }),

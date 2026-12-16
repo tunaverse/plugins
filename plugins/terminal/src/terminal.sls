@@ -1008,8 +1008,11 @@
 ;; Programs ask the terminal for its colours to choose a light or dark
 ;; theme, so each page tells the colours its theme gives a terminal's
 ;; text, and tells them again when its light or dark setting changes.
+;; The probe stands beside the media element: a component takes its
+;; host's children for its own and rewrites their attributes.
 (define %colors-probe
-  (haml (:tuna-media.terminal-colors (["query" "(prefers-color-scheme: dark)"] [data-on:tuna-media "@tunaColors()"])
+  (haml (:div.terminal-colors
+          (:tuna-media (["query" "(prefers-color-scheme: dark)"] [data-on:tuna-media "@tunaColors()"]))
           (:div.terminal ([aria-hidden "true"])
             (map (lambda (name) (haml (:span ([data-face (string-append "ansi-colors." name)]) " ")))
                  (append %color-names (map (lambda (name) (string-append "bright-" name)) %color-names)))))))

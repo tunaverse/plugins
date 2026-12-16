@@ -18,7 +18,7 @@ let last = null;
 action({
   name: "tunaColors",
   apply(ctx) {
-    const probe = ctx.el.querySelector(".terminal");
+    const probe = ctx.el.nextElementSibling;
     const style = getComputedStyle(probe);
     const item = {
       type: "terminal-colors",
