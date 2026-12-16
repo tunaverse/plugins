@@ -354,10 +354,17 @@
     (check-equal? '((30 1 1 null 1) (11 1 1 null 1) (20 1 1 null 1))
       (list (moving "" beside 10 1 "null" 1) (moving "" beside 2 1 "null" 1) (moving "" beside 30 1 "null" -1)))))
 
-(test "a run of tokens that show no box, read from its far end, costs the reader of rows one reading of each: the walk past two thousand of them lands on the row after them"
-  (let ([run (apply string-append
-               (map (lambda (i) (format "<div data-tuna-at=\"n~a\" data-to=\"~a\" style=\"display: contents\"><hr style=\"border: 0; height: 0; margin: 0\"></div>" (+ 10 i) (+ 11 i)))
-                    (iota 2000)))])
-    (check-equal? '(3013 1 1 null 1)
-      (moving "" (string-append "<div><div class=\"line\" data-tuna-at=\"t1\">abcd</div>" run "<div class=\"line\" data-tuna-at=\"t3010\">wxyz</div></div>")
-              4 1 "null" 1))))
+(test "a walk of the reader of rows up from below two thousand tokens that show nothing lands on the row above them, and asks the browser for the boxes of no token twice"
+  (let* ([run (apply string-append
+                (map (lambda (i) (format "<div data-tuna-at=\"n~a\" data-to=\"~a\" style=\"display: contents\"><hr style=\"display: none\"></div>" (+ 10 i) (+ 11 i)))
+                     (iota 2000)))]
+         [walk (reading ""
+                 (string-append "<div><div class=\"line\" data-tuna-at=\"t1\">abcd</div>" run "<div class=\"line\" data-tuna-at=\"t3010\">wxyz</div></div>")
+                 (string-append
+                   "(() => { const asked = new Map(); const boxes = Element.prototype.getClientRects;"
+                   " Element.prototype.getClientRects = function () { asked.set(this, (asked.get(this) ?? 0) + 1); return boxes.call(this) };"
+                   " try { const m = reader.move(3013, 1, null, -1); return [m.pos, m.found, asked.size, Math.max(...asked.values())] }"
+                   " finally { Element.prototype.getClientRects = boxes } })()"))])
+    (check-equal? '(4 1) (list (vector-ref walk 0) (vector-ref walk 1)))
+    (check (> (vector-ref walk 2) 500))
+    (check-equal? 1 (vector-ref walk 3))))

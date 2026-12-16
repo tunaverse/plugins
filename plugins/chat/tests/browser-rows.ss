@@ -60,7 +60,7 @@
     (if (or (= went 30) (= 0 (step! key rows))) went (loop (+ went 1)))))
 
 (test "Up and Down in a chat that shows a question with buttons go through the transcript, the question and the prompt to where the reader lands them, with the goal at the left, at places on and between the two buttons, past the last button and at the view's right: in the row of buttons, whose own text holds no stop, on a button"
-  (check-equal? 1 (length (test-browser:call (lambda () (page-query page ".chat-actions")))))
+  (check-equal? 1 (length (test-browser:call (lambda () (page-query page ".node[data-tuna-at~=\"stops-children\"] > .chat-actions")))))
   (for-each
     (lambda (x)
       (views:set-point! v (chat:prompt-start e))
