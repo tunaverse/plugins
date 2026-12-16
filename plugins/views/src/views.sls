@@ -1958,7 +1958,9 @@
            [pl (current-place v)] [at (place-row v doc pl)]
            [cursor (and (client-view-cursor-rows? cs) (keeps-cursor? v cs) (client-view-facts cs) (cursor-row v doc))])
       (cond
-        [(and asked (or (placed-now? v cs) (holds? at)) (or (not cursor) (holds? cursor))) asked]
+        [(and asked (or (placed-now? v cs) (holds? at)) (or (not cursor) (holds? cursor)))
+         (short-of-long-rows v doc cs asked
+           (let ([f (client-view-facts cs)]) (if f (row-of v doc (spot-position (facts-top f))) at)))]
         [else
          ;; A page that has asked for nothing since the view showed its
          ;; buffer holds the place's guess. While that holds the cursor
@@ -1967,8 +1969,56 @@
          ;; ask beyond.
          (let ([guess (first-guess v doc at (place-kind pl))])
            (if (and cursor (or ask (not (fx<= (car guess) cursor (fx- (cdr guess) 1)))))
-               (first-guess v doc cursor 'center)
-               guess))])))
+               (short-of-long-rows v doc cs (first-guess v doc cursor 'center) cursor)
+               (short-of-long-rows v doc cs guess at)))])))
+
+  ;; A line drawn whole where lines wrap is one row however long, and a
+  ;; page asks for rows by the mean height of those it has measured, and
+  ;; is drawn a guess of so many rows before it has measured any: so
+  ;; rows of long lines could be many times the text a page shows, and a
+  ;; screen past the size the stream takes is not sent at all. A page is
+  ;; drawn such lines only so far each side of the row it is at as holds
+  ;; this many positions of them, and asks again when its reader nears
+  ;; the rest. A view's length holds at most a position for each of its
+  ;; cells, and is kept drawn drawn-screens lengths past each edge, so
+  ;; four times that is more than a page that has measured them needs;
+  ;; the least is for a page that has not told its cells yet.
+  (define least-long-positions (fx* 4 wrap-whole-length))
+
+  (define (most-long-positions cs)
+    (let* ([f (client-view-facts cs)]
+           [cells (cond
+                    [(and f (facts-columns f)) (fx* (facts-columns f) (facts-rows f))]
+                    [(client-view-sized cs) => (lambda (sized) (fx* (car sized) (cdr sized)))]
+                    [else 0])]
+           [n (* 4 (+ 1 (drawn-screens)) cells)])
+      (fxmax least-long-positions (if (< n (greatest-fixnum)) (exact (ceiling n)) (greatest-fixnum)))))
+
+  ;; ROWS without those past the long lines drawn whole that hold the
+  ;; most positions allowed, each side of the row AT, which is drawn
+  ;; whatever it holds. Rows that are no such line are bounded by their
+  ;; number alone, as where no line is drawn whole.
+  (define (short-of-long-rows v doc cs rows at)
+    (if (or (not (wrap-lines)) (fx>= (car rows) (cdr rows)))
+        rows
+        (let* ([idx (index-of v doc)] [most (most-long-positions cs)]
+               [at (fxmax (car rows) (fxmin at (fx- (cdr rows) 1)))]
+               [here (row-position v doc at)])
+          (define (size start)
+            (let-values ([(kind s e) (row-index-block-at idx doc start)])
+              (if (or (fx> (wrapped-pieces (fx- e s)) 1) (fold-holding v start)) 0 (fx- e s))))
+          (let-values ([(starts read) (row-index-long-lines idx doc (row-position v doc (car rows)) (row-position v doc (cdr rows)))])
+            (let ([below (let loop ([starts (filter (lambda (s) (fx> s here)) starts)] [sum 0])
+                           (cond
+                             [(null? starts) (cdr rows)]
+                             [(fx> (fx+ sum (size (car starts))) most) (fxmax (fx+ at 1) (row-of v doc (car starts)))]
+                             [else (loop (cdr starts) (fx+ sum (size (car starts))))]))]
+                  [above (let loop ([starts (reverse (filter (lambda (s) (fx< s here)) starts))] [sum 0])
+                           (cond
+                             [(null? starts) (car rows)]
+                             [(fx> (fx+ sum (size (car starts))) most) (fxmax (car rows) (fxmin at (fx+ (row-of v doc (car starts)) 1)))]
+                             [else (loop (cdr starts) (fx+ sum (size (car starts))))]))])
+              (cons above below))))))
 
   (define (keeps-cursor? v cs) (and (view-record-moved? v) (not (client-view-step cs))))
 
