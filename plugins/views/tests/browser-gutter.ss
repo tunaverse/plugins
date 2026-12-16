@@ -182,15 +182,36 @@
     (check-equal? 3 (column))
     (wheel! -2000 0)))
 
-(test "the region over whole lines does not paint the cells"
+;; How many stretches of text the region's highlights colour in the
+;; view, how many of them take in text of the line, and how many of the
+;; view's gutter cells any of them takes in.
+(define (region-stretches line)
+  (vector->list
+    (view-js (format (string-append
+                       "(() => { const ranges = ['views-region', 'views-region-above'].flatMap((n) => [...(CSS.highlights.get(n) ?? [])]);"
+                       " const text = [...document.querySelector('~a').childNodes].filter((n) => n.nodeType === Node.TEXT_NODE || !n.matches('.view-gutter, .datum'));"
+                       " return [ranges.length, ranges.filter((r) => text.some((n) => r.intersectsNode(n))).length,"
+                       "         [...view.querySelectorAll('.view-gutter-cell')].filter((c) => ranges.some((r) => r.intersectsNode(c))).length]; })()")
+                     (line-selector line)))))
+
+(test "the region over whole lines does not paint the cells: no stretch it colours takes in a cell, with a datum drawn before the line's text or with none"
   (views:set-mark! v (line-start v 1))
   (views:set-point! v (line-start v 3))
   (settle!)
   (let ([region (style (format "~a.region-line" (line-selector 2)) "background-color")])
     (check (not (equal? region (style (format "~a .view-gutter-cells" (line-selector 2)) "background-color"))))
     (check (not (equal? region (style (cell-selector 2 "margin") "background-color")))))
+  (check-equal? '(2 1 0) (region-stretches 2))
+  (for-each
+    (lambda (heading)
+      (buffers:add-span! (buffers:layer b headings) (line-start v 2) (line-start v 2) (list (cons 'before heading)))
+      (settle!)
+      (check-equal? '(2 1 0) (region-stretches 2))
+      (buffers:remove-span! (buffers:layer b headings) (list (cons 'before heading))))
+    '("A heading\n" "Heading"))
   (views:set-mark! v #f)
-  (settle!))
+  (settle!)
+  (check-equal? '(0 0 0) (region-stretches 2)))
 
 (test "when the widest line shrinks, the view's scroll width follows it in one screen"
   (check (> (view-js "scrollBox(view).scrollWidth") (+ (view-js "scrollBox(view).clientWidth") 1000)))

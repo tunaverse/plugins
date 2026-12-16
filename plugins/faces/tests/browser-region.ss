@@ -27,6 +27,8 @@
 
 (define (region-background text face) (car (region-over text face)))
 
+(define (region-color text face) (cadr (region-over text face)))
+
 (faces-test:show-fixture!)
 
 (faces-test:set-case! page #f "")
@@ -38,9 +40,9 @@
 (test-browser:wait-for-applied page)
 
 (test "the region draws its background over a face's and keeps the face's colour, weight and slant"
-  (let* ([shot (faces-test:snapshot page)] [region (region-background "rkw" faces:keyword)])
+  (let ([region (region-background "rkw" faces:keyword)])
     (check-equal? (list keyword-color region)
-                  (list (style-of shot "rkw" faces:keyword "color") (region-background "r+" faces:diff.plus)))
+                  (list (region-color "rkw" faces:keyword) (region-background "r+" faces:diff.plus)))
     (faces-test:set-case! page #f
       ":root { --faces-keyword-font-weight: bold; --faces-keyword-font-style: italic; --faces-keyword-background: rgb(4, 5, 6); }")
     (let ([shot (faces-test:snapshot page)])
@@ -69,4 +71,4 @@
   (faces-test:set-case! page #t "")
   (faces-test:region! "ab" 0 "rka")
   (test-browser:wait-for-applied page)
-  (check-equal? "rgb(0, 0, 0)" (cadr (region-over "rkw" faces:keyword))))
+  (check-equal? "rgb(0, 0, 0)" (region-color "rkw" faces:keyword)))
