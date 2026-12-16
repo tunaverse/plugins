@@ -2034,11 +2034,10 @@
         (%not-a-drag-answer who entry))
       (%make-drag-change index (exact old) (exact new)))))
 
-;; A page answers null when it has no drag to give, and no answer comes
-;; for a question that was ended because no screen drew it.
+;; A page answers null when it has no drag to give.
 (define (%drag-changes who answer indexes)
   (cond
-    [(or (not answer) (eq? answer 'null)) '()]
+    [(eq? answer 'null) '()]
     [(vector? answer)
      (let ([changes (map (lambda (e) (%drag-change who e)) (vector->list answer))])
        (let loop ([seen '()] [cs changes])
@@ -2050,14 +2049,29 @@
        changes)]
     [else (%not-a-drag-answer who answer)]))
 
-;; The question a client is drawn about the part that started at START
-;; when the layout's buffer was at VERSION. DRAWN? says whether the screen
-;; being made for the client holds it.
 (define-record-type %drag
   (sealed #t)
-  (fields number start version question (mutable drawn?)))
+  (fields number asked-start version question (mutable drawn?)))
 
 (define %drags (make-weak-eq-hashtable))
+
+;; Where the part a drag was asked about starts by now, or #f where the
+;; buffer no longer keeps the edits since. Neither of the buffer's own
+;; mappings follows a part: one leaves a position where something is
+;; inserted at it, which moves the part on, and the other moves a
+;; position past what replaces the text at it, where the part's
+;; replacement starts.
+(define (%drag-start-now asked)
+  (let ([edits (buffers:edits-since buffer (%drag-version asked))])
+    (and edits
+         (fold-left
+           (lambda (p e)
+             (let ([s (buffers:edit-start e)] [removed (buffers:piece-length (buffers:edit-removed e))])
+               (cond
+                 [(or (fx< p s) (not (buffers:edit-moves? e))) p]
+                 [(fx>= p (fx+ s removed)) (fx+ p (fx- (buffers:piece-length (buffers:edit-inserted e)) removed))]
+                 [else s])))
+           (%drag-asked-start asked) edits))))
 
 ;; A person holds the edge, so the wait is as long as a drag may last, not
 ;; as long as a page takes to answer: the bound of a selection dragged
@@ -2075,10 +2089,11 @@
 ;; the lengths it reached until the screen that brings the stored ones. A
 ;; stop passes every handler, so a wind sees the task leave; its after
 ;; thunk also runs at each pause, which is no leaving.
-;; It is drawn on whatever part starts where the asked one did, also one
-;; that an edit put in its place: the page goes on following, and its
-;; answer is then refused, which tells the user why the drag stored
-;; nothing.
+;; It is drawn on the part that starts where the asked one does by now,
+;; also one that replaced it: the page goes on following, and its answer
+;; is then refused, which tells the user why the drag stored nothing.
+;; No answer comes for a question that was ended because no screen drew
+;; it.
 (define (ask-drag who client part question indexes store!)
   (unless (symbol? who)
     (assertion-violation 'layout:ask-drag "not a symbol" who))
@@ -2104,9 +2119,12 @@
                            (lambda (number)
                              (set! asked (make-%drag number start version (cons (cons "q" number) question) #f))
                              (eq-hashtable-set! %drags client asked))))]
-               [changes (%drag-changes who (and answer (let ([p (assoc "changes" answer)]) (and p (cdr p)))) indexes)])
+               [changes (cond
+                          [(not answer) '()]
+                          [(assoc "changes" answer) => (lambda (field) (%drag-changes who (cdr field) indexes))]
+                          [else (%not-a-drag-answer who answer)])])
           (when (pair? changes)
-            (let* ([p (buffers:map-position-after buffer start version)]
+            (let* ([p (%drag-start-now asked)]
                    [now (and p (document:token (buffers:document buffer) p))])
               (unless (and (document:node? now) (equal? (node-datum (current-index) now) was))
                 (error who "the layout changed during the drag"))
@@ -2116,14 +2134,14 @@
           (when (and asked (eq? (eq-hashtable-ref %drags client #f) asked))
             (eq-hashtable-delete! %drags client)))))))
 
-(define (drag-question client part)
+(define (take-drag-question! client part)
   (unless (web:client? client)
-    (assertion-violation 'layout:drag-question "not a client" client))
+    (assertion-violation 'layout:take-drag-question! "not a client" client))
   (unless (document:node? part)
-    (assertion-violation 'layout:drag-question "not a part" part))
+    (assertion-violation 'layout:take-drag-question! "not a part" part))
   (let ([asked (eq-hashtable-ref %drags client #f)])
     (and asked
-         (eqv? (buffers:map-position buffer (%drag-start asked) (%drag-version asked)) (document:node-start part))
+         (eqv? (%drag-start-now asked) (document:node-start part))
          (begin
            (%drag-drawn?-set! asked #t)
            (%drag-question asked)))))

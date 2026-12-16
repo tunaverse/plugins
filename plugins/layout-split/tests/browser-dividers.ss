@@ -27,8 +27,6 @@
 
 (define (attribute e name) (test-browser:call (lambda () (element-attribute e name))))
 
-;; A divider's mark names its keymap, the state its click has, then its
-;; part.
 (define (state-of e)
   (let* ([mark (attribute e "data-tuna-at")]
          [space (lambda (from) (let loop ([i from]) (if (or (= i (string-length mark)) (char=? #\space (string-ref mark i))) i (loop (+ i 1)))))]

@@ -255,7 +255,7 @@
   (let ([direction (if (column? node) "column" "row")] [part (layout:part-class node)]
         [least (least-weight node)])
     (haml (:tuna-split.split ([class (if part (string-append direction " " part) direction)]
-                              ["drag" (let ([question (layout:drag-question client node)])
+                              ["drag" (let ([question (layout:take-drag-question! client node)])
                                         (and question (web:attribute-json question)))]
                               ["data-on:tuna-drag" "@tunaReport({type: 'drag', ...evt.detail})"])
             (let loop ([cs children] [before '()])
