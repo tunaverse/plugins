@@ -2362,6 +2362,18 @@
   (define (caret? x)
     (and (vector? x) (fx= (vector-length x) 2) (string? (vector-ref x 0)) (count? (vector-ref x 1))))
 
+  ;; A move's answer read at the mark SM says nothing of the text as it
+  ;; is once the buffer has changed, or of cursors that have moved since
+  ;; they were asked about: the stale answer it is then, or #f.
+  (define (outdated-move v b q sm)
+    (cond
+      [(not (and (fx= (spot-marks-version sm) (buffers:version b)) (fx= (cadr (page-question-args q)) (buffers:version b))))
+       (cons 'stale 'edited)]
+      [(not (equal? (map (lambda (c) (cons (point-of c) (cursor-record-side c))) (view-record-cursors v))
+                    (map (lambda (c) (cons (vector-ref c 0) (vector-ref c 1))) (cddr (page-question-args q)))))
+       (cons 'stale #f)]
+      [else #f]))
+
   ;; What a move's answer names: for ok and end, each cursor's landing,
   ;; and for end the cursors whose way met the content's end; for short,
   ;; the cursors whose way left what the page holds, each with the rows
@@ -2383,11 +2395,7 @@
       (unless (and (eqv? (spot-marks-view sm) (view-record-id v)) (fx= (spot-marks-showing sm) (view-record-shown-count v)))
         (refuse "its page answered for another view"))
       (cond
-        [(not (and (fx= (spot-marks-version sm) (buffers:version b)) (fx= (cadr (page-question-args q)) (buffers:version b))))
-         (cons 'stale 'edited)]
-        [(not (equal? (map (lambda (c) (cons (point-of c) (cursor-record-side c))) cursors)
-                      (map (lambda (c) (cons (vector-ref c 0) (vector-ref c 1))) (cddr (page-question-args q)))))
-         (cons 'stale #f)]
+        [(outdated-move v b q sm) => values]
         [(eq? state 'short)
          (let ([short (listed "short" (lambda (x) (and (vector? x) (fx= (vector-length x) 2) (index? (vector-ref x 0))
                                                         (count? (vector-ref x 1)))))])
@@ -2422,20 +2430,14 @@
     (let* ([fields? (and (list? result) (for-all pair? result))]
            [at (and fields? (field-or-false result "at"))]
            [sm (and (string? at) (read-marks (vector at)))]
-           [cursors (view-record-cursors v)] [count (length cursors)]
+           [count (length (view-record-cursors v))]
            [absent (and fields? (field-or-false result "absent"))]
            [indices (and (vector? absent) (vector->list absent))])
       (unless (and sm indices (pair? indices) (for-all (lambda (i) (and (fixnum? i) (fx<= 0 i (fx- count 1)))) indices))
         (refuse unreadable))
       (unless (and (eqv? (spot-marks-view sm) (view-record-id v)) (fx= (spot-marks-showing sm) (view-record-shown-count v)))
         (refuse "its page answered for another view"))
-      (cond
-        [(not (and (fx= (spot-marks-version sm) (buffers:version b)) (fx= (cadr (page-question-args q)) (buffers:version b))))
-         (cons 'stale 'edited)]
-        [(not (equal? (map (lambda (c) (cons (point-of c) (cursor-record-side c))) cursors)
-                      (map (lambda (c) (cons (vector-ref c 0) (vector-ref c 1))) (cddr (page-question-args q)))))
-         (cons 'stale #f)]
-        [else (cons 'unsupported indices)])))
+      (or (outdated-move v b q sm) (cons 'unsupported indices))))
 
   ;; The landing a page names by X: its position, side and place
   ;; across, and where other positions are laid at the same point, the
@@ -2589,26 +2591,28 @@
                                             (cons (fxmax 0 (fx- row extent)) (fx+ row 1)))))
                                     cursors extents)))]
                    [reaches? (lambda (i) (let ([r (list-ref routes i)]) (if down? (fx= (cdr r) total) (fx= (car r) 0))))]
-                   [apart (with-view-bound v b
-                            (lambda ()
-                              (map (lambda (cursor route) (short-of-pieces v doc (row-of v doc (point-of cursor)) route down?))
-                                   cursors routes)))]
+                   [too-much (lambda (what) (if asked? (refuse what) (error (asker-name who) what)))]
+                   [walked (fold-left (lambda (sum r) (fx+ sum (fx- (cdr r) (car r)))) 0 (merge-routes routes))]
+                   ;; Each walk is followed a row at a time, so their rows
+                   ;; are bounded first.
+                   [apart (begin
+                            (when (fx> walked most-route-rows)
+                              (too-much (format "cannot lay out ~a rows for one move" walked)))
+                            (with-view-bound v b
+                              (lambda ()
+                                (map (lambda (cursor route) (short-of-pieces v doc (row-of v doc (point-of cursor)) route down?))
+                                     cursors routes))))]
                    ;; A walk cut short can be read only in the view's own
                    ;; rows, and one with no rows apart only there.
                    [cut-short? (lambda (i) (not (equal? (list-ref apart i) (list-ref routes i))))]
                    [in-pieces? (lambda (i) (let ([r (list-ref apart i)]) (fx= (car r) (cdr r))))]
                    [merged (merge-routes (filter (lambda (r) (fx< (car r) (cdr r))) apart))]
-                   [rows (fold-left (lambda (sum r) (fx+ sum (fx- (cdr r) (car r)))) 0 merged)]
                    [positions (with-view-bound v b
                                 (lambda ()
                                   (fold-left (lambda (sum r) (fx+ sum (fx- (row-position v doc (cdr r)) (row-position v doc (car r)))))
-                                             0 merged)))]
-                   [over (cond
-                           [(fx> rows most-route-rows) (format "cannot lay out ~a rows for one move" rows)]
-                           [(fx> positions most-route-positions) (format "cannot lay out ~a characters for one move" positions)]
-                           [else #f])])
-              (when over
-                (if asked? (refuse over) (error (asker-name who) over)))
+                                             0 merged)))])
+              (when (fx> positions most-route-positions)
+                (too-much (format "cannot lay out ~a characters for one move" positions)))
               (call-with-cancellation-masked
                 (lambda (restore)
                   (client-view-routes-set! cs merged)

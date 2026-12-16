@@ -1121,6 +1121,7 @@ function start(host, root) {
   // other text in the nodes a range names, so they are made anew after
   // every screen.
   let coloured = []
+  let uncoloured = false
   function uncolour() {
     for (const [name, range] of coloured) CSS.highlights.get(name)?.delete(range)
     coloured = []
@@ -1133,7 +1134,9 @@ function start(host, root) {
   function colourRegion() {
     const text = live() ? props.regions.text : []
     if (globalThis.CSS?.highlights === undefined) {
-      if (text.length > 0) throw new Error('tuna-scroller: this browser has no CSS highlights, so no region shows')
+      // Told once: the view goes on showing its text, with no region.
+      if (text.length > 0 && !uncoloured) reportError(new Error('tuna-scroller: this browser has no CSS highlights, so no region shows'))
+      uncoloured ||= text.length > 0
       return
     }
     uncolour()
@@ -1578,15 +1581,8 @@ function start(host, root) {
       const line = s.els[k].closest('[data-tuna-row]') ?? s.els[k]
       if (roots[roots.length - 1] !== line) roots.push(line)
     }
-    let reader
-    let shown
-    try {
-      reader = read(roots, 0, foreign)
-      shown = reader.shown(o.y + pad.top, o.y + length() - pad.bottom)
-    } catch (e) {
-      if (e instanceof Unreadable) return null
-      throw e
-    }
+    const reader = read(roots, 0, foreign)
+    const shown = reader.shown(o.y + pad.top, o.y + length() - pad.bottom)
     const c = shown === null ? null : reader.caret(shown.first, 1)
     if (c === null) return null
     const at = host.getAttribute('data-tuna-at')
