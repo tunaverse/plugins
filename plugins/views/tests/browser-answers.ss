@@ -341,22 +341,24 @@
     (check-equal? (list (- (views:point v) 1)) (typed #\d))
     (check-equal? top (scroll-top))))
 
-(test "a quit ends the waiting command; the key held behind it runs once, and the answer changes nothing when it comes"
+(test "a quit ends the waiting command and says so with the count; the key held behind it never runs, a key typed after the quit runs, and the answer changes nothing when it comes"
   (start!)
   (relay answers)
   (test-browser:press! page "M-r")
   (wait-held 1)
   (test-browser:press! page "f")
-  (test-browser:press! page "C-g")
-  (test-runner:wait-until (lambda () (pair? (typed #\f))))
+  (check-equal? '((views:move-to-window-line-top-bottom "a quit ended it, so 1 input typed after it was not run"))
+    (failure (lambda () (test-browser:press! page "C-g"))))
+  (test-browser:press! page "j")
+  (test-runner:wait-until (lambda () (pair? (typed #\j))))
   (settle!)
   (let ([at (views:point v)] [ignored (web:ignored-answers)])
-    (check-equal? (list '(1) #f) (list (typed #\f) (held-shown?)))
+    (check-equal? (list '() '(1) #f) (list (typed #\f) (typed #\j) (held-shown?)))
     (relay "hold(null)")
     (relay "send(0)")
     (check-equal? (+ ignored 1) (web:ignored-answers))
     (test-runner:wait-for-batch)
-    (check-equal? (list '(1) at) (list (typed #\f) (views:point v)))))
+    (check-equal? (list '() at) (list (typed #\f) (views:point v)))))
 
 ;; Last in the file: the page's asks went with the facts dropped here,
 ;; so the aid that waits for the screen after each ask would wait for one
