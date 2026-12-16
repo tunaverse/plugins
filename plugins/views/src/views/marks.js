@@ -18,6 +18,18 @@ export function marksFrom(el) {
   return at
 }
 
+// The box of what EL lays out. An element that lays out none of its own,
+// as a node's, whose display is contents, has the box around what it
+// holds: its own is empty and at the page's corner, which would put
+// every point outside it.
+export function boxOf(el) {
+  const own = el.getBoundingClientRect()
+  if (own.width > 0 || own.height > 0 || el.firstChild === null) return own
+  const held = document.createRange()
+  held.selectNodeContents(el)
+  return held.getBoundingClientRect()
+}
+
 export function codePoints(text) {
   let n = 0
   for (const _ of text) n++

@@ -1,6 +1,6 @@
 import { action } from 'datastar'
 import { event } from 'tuna'
-import { MARKS, namesOf, marksFrom, codePoints } from 'views-marks'
+import { MARKS, namesOf, marksFrom, codePoints, boxOf } from 'views-marks'
 
 // The marked elements from EL outwards, each once for every mark it is
 // named by, so they stand in the order of the marks.
@@ -50,7 +50,7 @@ function inText(caret, within) {
 function spotUnder(target, x, y) {
   const mark = target.closest(MARKS)
   if (mark === null) return null
-  const r = mark.getBoundingClientRect()
+  const r = boxOf(mark)
   const spot = { at: marksFrom(mark), in: [share((x - r.left) / r.width), share((y - r.top) / r.height)] }
   const found = caretAt(x, y)
   const caret = found !== null && mark.contains(found.node) ? inText(found, mark) : null
@@ -92,7 +92,7 @@ function onBar(e) {
 // of them is the box that scrolls.
 function beyond(marked, e) {
   const out = marked.map((el) => {
-    const r = el.getBoundingClientRect()
+    const r = boxOf(el)
     return [e.clientX < r.left ? -1 : e.clientX > r.right ? 1 : 0, e.clientY < r.top ? -1 : e.clientY > r.bottom ? 1 : 0]
   })
   return out.some(([x, y]) => x || y) ? { out } : {}
