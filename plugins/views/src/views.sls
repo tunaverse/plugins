@@ -2231,7 +2231,7 @@
          (let-values ([(lo hi) (bounds-of v)])
            (let* ([within? (lambda (p) (and (fixnum? p) (fx<= lo p hi)))]
                   [to (listed "to" (lambda (x)
-                                     (and (vector? x) (fx<= 3 (vector-length x) 4)
+                                     (and (vector? x) (fx<= 3 (vector-length x) 5)
                                           (within? (vector-ref x 0))
                                           (memv (vector-ref x 1) '(1 -1))
                                           (let ([x (vector-ref x 2)]) (and (real? x) (finite? x)))
@@ -2240,7 +2240,8 @@
                                                 (and (vector? span) (fx= (vector-length span) 2)
                                                      (within? (vector-ref span 0)) (within? (vector-ref span 1))
                                                      (fx< (vector-ref span 0) (vector-ref span 1))
-                                                     (fx<= (vector-ref span 0) (vector-ref x 0) (vector-ref span 1))))))))]
+                                                     (fx<= (vector-ref span 0) (vector-ref x 0) (vector-ref span 1)))))
+                                          (or (fx< (vector-length x) 5) (memv (vector-ref x 4) '(1 -1))))))]
                   [landings (and to (map (lambda (x) (landing-at b x)) to))]
                   [ended (if (eq? state 'end) (listed "ended" index?) '())])
              (unless (and landings (for-all values landings) (fx= (length landings) count) ended (eq? (pair? ended) (eq? state 'end)))
@@ -2255,13 +2256,16 @@
   ;; point, and the page cannot tell which of them is the stop: the stop
   ;; of the place it named is taken if it lies among those. A stop
   ;; outside them may be drawn elsewhere, as past the end of a block, so
-  ;; it is not taken.
+  ;; it is not taken. The side the page gives is the named position's:
+  ;; the others lie on their downstream side unless the page says, last,
+  ;; that the point is their upstream side, as where a row breaks
+  ;; between two of them.
   (define (landing-at b x)
-    (let* ([p (vector-ref x 0)] [goal (inexact (vector-ref x 2))] [s (buffers:stop b p)])
+    (let* ([p (vector-ref x 0)] [goal (inexact (vector-ref x 2))] [s (buffers:stop b p)] [n (vector-length x)])
       (cond
         [(eqv? s p) (make-row-landing p (vector-ref x 1) goal)]
-        [(and s (fx= (vector-length x) 4) (fx<= (vector-ref (vector-ref x 3) 0) s (vector-ref (vector-ref x 3) 1)))
-         (make-row-landing s 1 goal)]
+        [(and s (fx>= n 4) (fx<= (vector-ref (vector-ref x 3) 0) s (vector-ref (vector-ref x 3) 1)))
+         (make-row-landing s (if (fx= n 5) (vector-ref x 4) 1) goal)]
         [else #f])))
 
   ;; The position a row's answer names, by the marks of the row's text
@@ -3277,11 +3281,24 @@
   ;; a node's element is written as a span's is, since the attributes of
   ;; a span that covers it come from views:span-properties, by names no
   ;; form knows.
+  ;; A page lays a row's text out and finds the place in it nearest a
+  ;; point, so it is told which text holds no place for a cursor: all a
+  ;; node holds, or the node's own text and not its children's. An atom
+  ;; holds nothing.
+  (define (node-mark node start)
+    (let* ([kind (and (not (document:atom? node)) (buffers:kind (document:node-kind node)))]
+           [stops (if kind (buffers:kind-stops kind) 'all)])
+      (%mark (token-mark start)
+             (case stops
+               [(none) "stops-none"]
+               [(children) "stops-children"]
+               [else #f]))))
+
   (define (mark-node ctx node inline? html cursor)
     (let ([start (document:node-start node)])
       (cond
         [(not (context-marks? ctx)) html]
-        [inline? (haml (:span.node ([data-to (node-end ctx node)] [data-tuna-at "n" start]
+        [inline? (haml (:span.node ([data-to (node-end ctx node)] [data-tuna-at (node-mark node start)]
                                     [data-region (atom-in-region? ctx node)]
                                     [data-click (node-click ctx node)])
                          html))]
@@ -3290,7 +3307,7 @@
                 [covering (if (document:atom? node) (covering-spans ctx start end) '())]
                 [own (filter cdr
                        (list (cons "id" (item-id ctx start))
-                             (cons "data-to" (number->string end)) (cons "data-tuna-at" (token-mark start))
+                             (cons "data-to" (number->string end)) (cons "data-tuna-at" (node-mark node start))
                              (cons "data-tuna-row" (let ([row (and whole? (take-rows! ctx 1))]) (and row (number->string row))))
                              (cons "data-region" (atom-in-region? ctx node)) (cons "data-click" (node-click ctx node))))])
            (when cursor (context-outlined-set! ctx (cons start (context-outlined ctx))))
