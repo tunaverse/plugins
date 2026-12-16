@@ -323,7 +323,12 @@
 ;; A user clicks what the client was last drawn, so a position is pressed
 ;; on the stretch of text that holds it on that screen, the pointer over
 ;; that stretch and the caret in it, counted from its start; text on a
-;; line not drawn cannot be clicked.
+;; line not drawn cannot be clicked. The pointer is over the middle of the
+;; position's character, as if the stretch were one row.
+;; A position at a stretch's end, with no character of its own, is past
+;; the end of its line's text: the pointer is over the line there, not
+;; over the stretch or anything marked around it, and the caret is still
+;; in the stretch. In text of no characters a page finds no caret.
 (define (%text-spot who client view position)
   (unless (views:view? view)
     (assertion-violation who "not a view" view))
@@ -338,12 +343,19 @@
                          (let ([m (%text-mark e)])
                            (list e (car m) (cdr m) (fxquotient (string-length (element-text e)) (cdr m)))))
                        leaves)]
-           [found (or (find (lambda (s) (fx<= (cadr s) position (fx- (fx+ (cadr s) (cadddr s)) 1))) spans)
-                      (find (lambda (s) (fx= position (fx+ (cadr s) (cadddr s)))) spans))])
+           [on (find (lambda (s) (fx<= (cadr s) position (fx- (fx+ (cadr s) (cadddr s)) 1))) spans)]
+           [found (or on (find (lambda (s) (fx= position (fx+ (cadr s) (cadddr s)))) spans))])
       (unless found
         (assertion-violation who "the position's line is not drawn" position))
-      (values (%marks (%chain who client (car found)))
-              (vector (%attribute (car found) "data-tuna-at") (fx* (fx- position (cadr found)) (caddr found)))))))
+      (let* ([chain (%chain who client (car found))] [count (cadddr found)] [offset (fx- position (cadr found))])
+        (values (%marks (if on chain (%from-line chain)))
+                (and (fx> count 0) (vector (%attribute (car found) "data-tuna-at") (fx* offset (caddr found))))
+                (if on (vector (inexact (/ (+ offset 1/2) count)) 0.5) (vector 1.0 0.5)))))))
+
+;; Text drawn in no line element is its own line.
+(define (%from-line chain)
+  (or (memp (lambda (e) (let ([class (%attribute e "class")]) (and class (member "line" (%words class)) #t))) chain)
+      chain))
 
 ;; An element is pressed at its middle, off any text of its own, where the
 ;; page names the marks from the innermost marked element around it.
@@ -432,8 +444,8 @@
     (append (list (cons "type" "pointer") (cons "action" "up")) (if moved? (list (cons "drag" #t)) '()) button-fields end)))
 
 (define (%text-fields who client view position)
-  (let-values ([(at caret) (%text-spot who client view position)])
-    (%spot-fields at caret #f)))
+  (let-values ([(at caret in) (%text-spot who client view position)])
+    (%spot-fields at caret in)))
 
 (define %middle (vector 0.5 0.5))
 
