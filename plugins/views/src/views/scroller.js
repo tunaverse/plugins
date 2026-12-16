@@ -1659,10 +1659,12 @@ function start(host, root) {
 
   // Where each cursor lands so many rows on. A cursor is read where its
   // whole way is drawn: among the rows drawn beside the view's own for
-  // this, each named by its rows' numbers, or else among the view's own.
-  // A way that leaves what is drawn has met the content's end only where
-  // the rows drawn end at the view's first or last row; anywhere else
-  // more must be drawn to tell.
+  // this, each named by its rows' numbers, or among the view's own.
+  // Rows drawn beside for one cursor may hold another's row and not its
+  // way, so where no rows hold the whole way the cursor is read in
+  // those that hold the most of it. A way that leaves what is drawn has
+  // met the content's end only where the rows drawn end at the view's
+  // first or last row; anywhere else more must be drawn to tell.
   function landings(s, question) {
     const { rows, cursors } = question
     const cursor = (c) => Array.isArray(c) && Number.isInteger(c[0]) && (c[1] === 1 || c[1] === -1) && (c[2] === null || Number.isFinite(c[2]))
@@ -1684,10 +1686,13 @@ function start(host, root) {
         const [pos, side, goal] = cursors[i]
         let found = null
         let part = null
-        for (part of parts) {
-          part.reader ??= read([part.el], part.el.getBoundingClientRect().left, foreign)
-          found = part.reader.move(pos, side, goal, rows)
-          if (found !== null) break
+        for (const p of parts) {
+          p.reader ??= read([p.el], p.el.getBoundingClientRect().left, foreign)
+          const here = p.reader.move(pos, side, goal, rows)
+          if (here === null || (found !== null && here.found <= found.found)) continue
+          found = here
+          part = p
+          if (found.found === Math.abs(rows)) break
         }
         // No row of the cursor is here to read: the server says which
         // cursors it drew none for.

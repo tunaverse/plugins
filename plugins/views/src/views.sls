@@ -197,17 +197,20 @@
   ;; command moved the cursor since the page last asked, so it is drawn
   ;; the cursor's rows where its ask misses them. ROUTES are the rows a
   ;; move by rows walks, each a pair of the first and the one past the
-  ;; last, drawn for this page to read while the move waits.
+  ;; last, drawn beside the view's own rows for this page to read while
+  ;; the move waits. WALK is the rows such a move walks that the view's
+  ;; own rows are drawn on to hold meanwhile, or #f.
   (define-record-type client-view
     (sealed #t)
     (fields (mutable facts) (mutable told) (mutable ask) (mutable asks)
             (mutable from) (mutable to) (mutable drawn-batch) (mutable sized)
             (mutable range-buffer) (mutable gutter-size) (mutable screen-version) (mutable edits)
-            (mutable step) (mutable tail) (mutable cursor-rows?) (mutable question) (mutable routes))
+            (mutable step) (mutable tail) (mutable cursor-rows?) (mutable question) (mutable routes)
+            (mutable walk))
     (protocol
       (lambda (new)
         (lambda ()
-          (new #f 0 #f 0 #f #f -1 #f #f 0 #f #f #f #f #f #f '())))))
+          (new #f 0 #f 0 #f #f -1 #f #f 0 #f #f #f #f #f #f '() #f)))))
 
   ;; A step moves the view by BY, a pair of across and down, in lengths
   ;; of the view less OFF of its cells, or in its cells where CELLS? is
@@ -1963,12 +1966,24 @@
            [hi (fxmin hi (fx+ lo (fxmin (most-rows) (fx* kept-past-ask count))))])
       (and (fx< lo hi) (cons lo hi))))
 
-  ;; The rows a page is drawn: those it asked for, while they hold the
-  ;; place or it has laid the newest place; else a guess around the place.
-  ;; A page that has laid a place and whose ask misses the row a command
-  ;; moved the cursor to is drawn the rows around it, until it asks again:
-  ;; a hand may have taken it elsewhere since.
+  ;; The rows a page is drawn: its standing rows, and on from them the
+  ;; rows a move that waits walks there. A walk the standing rows have
+  ;; left since the move asked is not joined to them: the rows between
+  ;; are none the page asked for, and it answers that it holds no row of
+  ;; the cursor.
   (define (client-rows v doc cs)
+    (let ([rows (standing-rows v doc cs)] [walk (client-view-walk cs)])
+      (if (and walk (fx<= (car walk) (cdr rows)) (fx<= (car rows) (cdr walk)))
+          (cons (fxmin (car rows) (car walk)) (fxmax (cdr rows) (cdr walk)))
+          rows)))
+
+  ;; The rows a page is drawn while no move waits: those it asked for,
+  ;; while they hold the place or it has laid the newest place; else a
+  ;; guess around the place. A page that has laid a place and whose ask
+  ;; misses the row a command moved the cursor to is drawn the rows
+  ;; around it, until it asks again: a hand may have taken it elsewhere
+  ;; since.
+  (define (standing-rows v doc cs)
     (let* ([ask (client-view-ask cs)]
            [asked (and ask (granted-rows v doc ask))]
            [holds? (lambda (n) (fx<= (car asked) n (fx- (cdr asked) 1)))]
@@ -2551,37 +2566,38 @@
   ;; text, or under edits; each waits web:answer-seconds at most.
   (define most-move-asks 6)
 
-  ;; The rows drawn beside the view's own for one move hold at most this
-  ;; many positions, over all its cursors: a line drawn whole may be many
-  ;; times a row of text, and a screen has a size it must stay under.
-  ;; Densely coloured text drew as some six bytes a position, so this
-  ;; many is under a megabyte of the four a screen may be.
+  ;; The rows drawn for one move past those its page holds, beside the
+  ;; view's own and on from them, hold at most this many positions over
+  ;; all its cursors: a line drawn whole may be many times a row of
+  ;; text, and a screen has a size it must stay under. Densely coloured
+  ;; text drew as some six bytes a position, so this many is under a
+  ;; megabyte of the four a screen may be.
   (define most-route-positions 131072)
 
-  ;; The pieces of a cut line wrap from where the first one drawn starts,
-  ;; so rows drawn apart from the view's own to be read would break
-  ;; otherwise than the rows the view shows, and a cursor would land
-  ;; where the same move read in view does not. A walk is drawn apart
-  ;; only as far as the first piece it would meet: ROUTE from ROW the way
-  ;; it goes, cut short there, and nothing of it where ROW is a piece.
-  (define (short-of-pieces v doc row route down?)
-    (define (piece? n)
-      (let-values ([(first s e) (row-numbered v doc n)])
-        (and (row-cut-line v doc s e) #t)))
-    (cond
-      [(not (wrap-lines)) route]
-      [down?
-       (let loop ([n row])
-         (cond
-           [(fx>= n (cdr route)) route]
-           [(piece? n) (cons row n)]
-           [else (loop (fx+ n 1))]))]
-      [else
-       (let loop ([n row])
-         (cond
-           [(fx< n (car route)) route]
-           [(piece? n) (cons (fx+ n 1) (fx+ row 1))]
-           [else (loop (fx- n 1))]))]))
+  ;; The rows among ROUTES that are pieces of a cut line, in order.
+  ;; ROUTES are merged and hold most-route-rows rows at most.
+  (define (piece-rows v doc routes)
+    (if (wrap-lines)
+        (list->vector
+          (fold-right
+            (lambda (route acc)
+              (let loop ([n (fx- (cdr route) 1)] [acc acc])
+                (if (fx< n (car route))
+                    acc
+                    (loop (fx- n 1)
+                          (let-values ([(first s e) (row-numbered v doc n)])
+                            (if (row-cut-line v doc s e) (cons n acc) acc))))))
+            '() routes))
+        '#()))
+
+  ;; The row among PIECES that a way over ROUTE meets first, or #f.
+  (define (first-piece pieces route down?)
+    (let* ([n (vector-length pieces)]
+           [i (least 0 n (lambda (i) (fx>= (vector-ref pieces i) (if down? (car route) (cdr route)))))]
+           [i (if down? i (fx- i 1))])
+      (and (fx< -1 i n) (fx<= (car route) (vector-ref pieces i) (fx- (cdr route) 1)) (vector-ref pieces i))))
+
+  (define (positions-in v doc rows) (fx- (row-position v doc (cdr rows)) (row-position v doc (car rows))))
 
   (define refused-in-pieces "a cursor out of view cannot move by rows through a line too long to draw whole")
 
@@ -2601,6 +2617,16 @@
   ;; A cursor's way is its own row and EXTENT more, which holds the move
   ;; unless a row of the view lays out as no row of text; the page says
   ;; how many rows it found, and the way grows by that share.
+  ;; The pieces of a cut line wrap from where the first one drawn starts,
+  ;; so rows drawn apart from the view's own to be read would break
+  ;; otherwise than the rows the view shows, and a cursor would land
+  ;; where the same move read in view does not. A way that meets a piece
+  ;; is therefore read in the view's own rows alone: from a row the page
+  ;; is drawn, those rows are drawn on to hold the way. From any other
+  ;; row the way is drawn apart only as far as the piece, so a move that
+  ;; ends before it lands, and one that goes on is refused for every
+  ;; cursor: the page answers that the way is short, or that it holds no
+  ;; row of a cursor that stands in a piece.
   (define (move-rows who v b c count keep-goals?)
     (let* ([cs (view-client v c)] [n (fxabs count)] [down? (fx> count 0)] [t (current-task)]
            [refuse (lambda (why) (web:refuse-answer c (asker-name who) why))]
@@ -2612,41 +2638,55 @@
             (let* ([cursors (view-record-cursors v)]
                    [extents (if (fx= (length extents) (length cursors)) extents (fresh cursors))]
                    [doc (buffers:document b)]
-                   [total (with-view-bound v b (lambda () (view-total v doc)))]
-                   [routes (with-view-bound v b
-                             (lambda ()
-                               (map (lambda (cursor extent)
-                                      (let ([row (row-of v doc (point-of cursor))])
-                                        (if down?
-                                            (cons row (fxmin total (fx+ row extent 1)))
-                                            (cons (fxmax 0 (fx- row extent)) (fx+ row 1)))))
-                                    cursors extents)))]
+                   [bound (lambda (thunk) (with-view-bound v b thunk))]
+                   [total (bound (lambda () (view-total v doc)))]
+                   [rows (bound (lambda () (map (lambda (cursor) (row-of v doc (point-of cursor))) cursors)))]
+                   [routes (map (lambda (row extent)
+                                  (if down?
+                                      (cons row (fxmin total (fx+ row extent 1)))
+                                      (cons (fxmax 0 (fx- row extent)) (fx+ row 1))))
+                                rows extents)]
                    [reaches? (lambda (i) (let ([r (list-ref routes i)]) (if down? (fx= (cdr r) total) (fx= (car r) 0))))]
                    [too-much (lambda (what) (if asked? (refuse what) (error (asker-name who) what)))]
-                   [walked (fold-left (lambda (sum r) (fx+ sum (fx- (cdr r) (car r)))) 0 (merge-routes routes))]
-                   ;; Each walk is followed a row at a time, so their rows
-                   ;; are bounded first.
-                   [apart (begin
-                            (when (fx> walked most-route-rows)
-                              (too-much (format "cannot lay out ~a rows for one move" walked)))
-                            (with-view-bound v b
-                              (lambda ()
-                                (map (lambda (cursor route) (short-of-pieces v doc (row-of v doc (point-of cursor)) route down?))
-                                     cursors routes))))]
-                   ;; A walk cut short can be read only in the view's own
-                   ;; rows, and one with no rows apart only there.
-                   [cut-short? (lambda (i) (not (equal? (list-ref apart i) (list-ref routes i))))]
-                   [in-pieces? (lambda (i) (let ([r (list-ref apart i)]) (fx= (car r) (cdr r))))]
-                   [merged (merge-routes (filter (lambda (r) (fx< (car r) (cdr r))) apart))]
-                   [positions (with-view-bound v b
+                   [walked (merge-routes routes)]
+                   [pieces (let ([count (fold-left (lambda (sum r) (fx+ sum (fx- (cdr r) (car r)))) 0 walked)])
+                             (when (fx> count most-route-rows)
+                               (too-much (format "cannot lay out ~a rows for one move" count)))
+                             (bound (lambda () (piece-rows v doc walked))))]
+                   [standing (bound (lambda () (standing-rows v doc cs)))]
+                   [met (map (lambda (route) (first-piece pieces route down?)) routes)]
+                   [own (fold-right
+                          (lambda (row route piece acc)
+                            (if (and piece (fx<= (car standing) row) (fx< row (cdr standing))) (cons route acc) acc))
+                          '() rows routes met)]
+                   [cut? (lambda (i) (and (list-ref met i) (not (memq (list-ref routes i) own))))]
+                   [apart (merge-routes
+                            (fold-right
+                              (lambda (route piece acc)
+                                (cond
+                                  [(memq route own) acc]
+                                  [(not piece) (cons route acc)]
+                                  [down? (if (fx< (car route) piece) (cons (cons (car route) piece) acc) acc)]
+                                  [else (if (fx< (fx+ piece 1) (cdr route)) (cons (cons (fx+ piece 1) (cdr route)) acc) acc)]))
+                              '() routes met))]
+                   ;; Each way read in the view's own rows starts among
+                   ;; the standing rows, so those and the ways are one
+                   ;; run of rows.
+                   [walk (and (pair? own) (cons (apply fxmin (map car own)) (apply fxmax (map cdr own))))]
+                   [positions (bound
                                 (lambda ()
-                                  (fold-left (lambda (sum r) (fx+ sum (fx- (row-position v doc (cdr r)) (row-position v doc (car r)))))
-                                             0 merged)))])
+                                  (fold-left (lambda (sum r) (fx+ sum (positions-in v doc r)))
+                                             (if walk
+                                                 (fx+ (positions-in v doc (cons (fxmin (car walk) (car standing)) (car standing)))
+                                                      (positions-in v doc (cons (cdr standing) (fxmax (cdr walk) (cdr standing)))))
+                                                 0)
+                                             apart)))])
               (when (fx> positions most-route-positions)
                 (too-much (format "cannot lay out ~a characters for one move" positions)))
               (call-with-cancellation-masked
                 (lambda (restore)
-                  (client-view-routes-set! cs merged)
+                  (client-view-routes-set! cs apart)
+                  (client-view-walk-set! cs walk)
                   (set! dirty? #t)))
               (let* ([starts (map (lambda (cursor)
                                     (vector (point-of cursor) (cursor-record-side cursor)
@@ -2663,18 +2703,15 @@
                      (refuse unreadable))
                    (cddr a)]
                   [(short)
-                   (when (exists (lambda (s) (and (reaches? (car s)) (not (cut-short? (car s))))) (cdr a))
-                     (refuse unreadable))
-                   ;; The rows a walk cut short lacks may be on their way
-                   ;; to the view's own, so it is asked again as it is;
-                   ;; any other is drawn further.
-                   (when (and (exists (lambda (s) (cut-short? (car s))) (cdr a)) (fx= asks most-move-asks))
+                   (when (exists (lambda (s) (cut? (car s))) (cdr a))
                      (refuse refused-in-pieces))
+                   (when (exists (lambda (s) (reaches? (car s))) (cdr a))
+                     (refuse unreadable))
                    (again (let grow ([i 0] [es extents])
                             (if (null? es)
                                 '()
                                 (cons (let ([s (assv i (cdr a))])
-                                        (if (and s (not (cut-short? i)))
+                                        (if s
                                             (fxmax (fx+ (car es) 1) (fxquotient (fx+ (fx* (car es) (fx+ n 1)) (fxmax 1 (cdr s)) -1) (fxmax 1 (cdr s))))
                                             (car es)))
                                       (grow (fx+ i 1) (cdr es)))))
@@ -2684,18 +2721,20 @@
                                       "its buffer changed while its page read each of ~a answers"
                                       "its page had not laid out the move's rows after ~a answers"))]
                   ;; A page that holds no row of a cursor was drawn none
-                  ;; for it where the cursor stands in a piece.
+                  ;; for it where the cursor stands in a piece out of
+                  ;; the view's own rows.
                   [(unsupported)
                    (cond
                      [(eq? (cdr a) 'bare) #f]
-                     [(and (pair? (cdr a)) (for-all in-pieces? (cdr a))) (refuse refused-in-pieces)]
+                     [(and (pair? (cdr a)) (exists cut? (cdr a))) (refuse refused-in-pieces)]
                      [else (refuse "its page cannot tell this view's layout")])]
                   [(absent) #f]
                   [else (assertion-violation 'views:row-motion "not a state of a move's answer" (car a))])))))
         (lambda ()
           (unless (and t (memq (task-state t) '(paused woken)))
-            (unless (null? (client-view-routes cs))
+            (unless (and (null? (client-view-routes cs)) (not (client-view-walk cs)))
               (client-view-routes-set! cs '())
+              (client-view-walk-set! cs #f)
               (set! dirty? #t)))))))
 
   ;; One view's read, asked again while its page answers that it has not
