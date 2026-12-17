@@ -19,7 +19,7 @@
 (module %internals
   (make-highlighter-record highlighter-record? check-main-thread note-faces-changed! note-mode-set!
    note-mode-set-delaying-hooks! note-module-loaded! stop-stale! start-pending! stop! forget-buffer! send-edit!
-   update-buffer! reread-input! update-all! buffer-data-version)
+   update-buffer! reread-input! update-all! buffer-data-version buffer-running?)
 
   (define main-thread (get-thread-id))
 
@@ -254,6 +254,9 @@
     (let ([s (eq-hashtable-ref running buffer #f)])
       (and s (state-data-version s))))
 
+  (define (buffer-running? buffer)
+    (and (eq-hashtable-ref running buffer #f) #t))
+
   (record-writer (record-type-descriptor highlighter-record)
     (lambda (h p wr) (display "#<highlighter>" p))))
 
@@ -297,6 +300,12 @@
   (unless (buffers:buffer? buffer)
     (assertion-violation 'syntax-highlighting:data-version "not a buffer" buffer))
   (buffer-data-version buffer))
+
+(define (running? buffer)
+  (check-main-thread 'syntax-highlighting:running?)
+  (unless (buffers:buffer? buffer)
+    (assertion-violation 'syntax-highlighting:running? "not a buffer" buffer))
+  (buffer-running? buffer))
 
 (define (%note-faces-changed!) (note-faces-changed!))
 

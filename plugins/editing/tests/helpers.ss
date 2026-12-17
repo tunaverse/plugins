@@ -64,6 +64,22 @@
   (check-raises (editing-test/scene:raised? 'editing:kill-ranges! "not two positions in the buffer")
     (editing:kill-ranges! (view) (lambda (buffer point) (values point 99)))))
 
+(commands:define-command (kill-second-word)
+  "Kills the second word of the buffer and the blank after it, as one range."
+  (editing:kill-range! (view) 5 (+ 1 (editing:forward-word-position (views:buffer (view)) 5 1))))
+
+(test "kill-range! kills one range as one kill whatever the cursors, and a kill right after adds to it"
+  (editing-test/scene:show! "one two three four" 1 14)
+  (editing-test/scene:run kill-second-word)
+  (check-equal? "one three four" (editing-test/scene:text))
+  (check-equal? '("two ") (editing-test/scene:kills 1))
+  (check-equal? 1 (length (kill-ring:current)))
+  (editing-test/scene:run kill-second-word)
+  (check-equal? '("two three ") (editing-test/scene:kills 1))
+  (check-equal? 1 (length (kill-ring:current)))
+  (check-raises (editing-test/scene:raised? 'editing:kill-range! "not two positions in the buffer, the first not after the second")
+    (editing:kill-range! (view) 9 5)))
+
 (test "a backward range is a backward kill, so it goes before the entry it joins"
   (editing-test/scene:show! "one two" 8)
   (editing-test/scene:run kill-word-before)

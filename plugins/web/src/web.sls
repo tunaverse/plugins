@@ -10,7 +10,7 @@
    install-quit-test! late-event-count ignored-answer-count refused-post-count start-server! restart-server!
    stop-server! allow-hosts! refresh-head-files! refresh-upload-handlers! post-start! release-first-screens!
    home-path? action-name? on-main-thread? open-code-client! post-code-input! post-code-report! close-code-client!
-   wait-until-applied listening-url as-page-would suspend-for-client-input)
+   wait-until-applied listening-url as-page-would suspend-for-client-input suspend-holding-client)
 
   (define main-thread (get-thread-id))
   (define lock (make-mutex))
@@ -184,8 +184,10 @@
   ;; the same task stops it, as a third C-g overrides inhibit-quit in
   ;; Emacs. A task paused for its client's input is left to read the quit
   ;; as input, as Emacs reads C-g as a key while it waits for one;
-  ;; cancelling it too would make one key act twice. Request threads and
-  ;; the main thread both reach these, under the lock.
+  ;; cancelling it too would make one key act twice. A report runs no
+  ;; command, so its task is none a quit names: one quit while a report
+  ;; ran would stop the report and leave the command it was meant for.
+  ;; Request threads and the main thread both reach these, under the lock.
   (define (live-tasks-of tasks)
     (filter (lambda (t) (not (eq? (task-state t) 'done))) tasks))
 
@@ -238,6 +240,15 @@
           (with-lock (client-input-readers-set! c (cons t (client-input-readers c))))
           (suspend (lambda (resume) (receiver (lambda (thunk) (resume thunk) (hold!))))))
         (lambda () (client-input-readers-set! c (remq t (client-input-readers c)))))))
+
+  ;; Unlike a reader, a waiter holds its client from the start of its
+  ;; pause, since a key typed before it continues must act on what it does.
+  (define (suspend-holding-client c receiver)
+    (holding c
+      (lambda (hold!)
+        (hold!)
+        (suspend receiver))
+      void))
 
   (define (post-item c procedure)
     (let ([t (spawn-as-web procedure)])
@@ -442,7 +453,7 @@
                (post-unclaimed! c item)]))]
       [else
        (set! queued (fx+ queued 1))
-       (post-item c
+       (spawn-as-web
          (lambda (restore)
            (with-lock (set! queued (fx- queued 1)))
            (handle c #f item restore)))]))
@@ -623,7 +634,7 @@
   ;; given goes to its type's entry for such answers.
   (define (post-unclaimed! c item)
     (set! queued (fx+ queued 1))
-    (post-item c
+    (spawn-as-web
       (lambda (restore)
         (with-lock (set! queued (fx- queued 1)))
         (run-handler c #f restore (lambda () (handle-unclaimed c item))))))
@@ -1979,6 +1990,12 @@
     (assertion-violation 'web:suspend-for-input "not a procedure" receiver))
   (let ([c (current-client)])
     (if c (suspend-for-client-input c receiver) (suspend receiver))))
+
+(define (suspend-holding-input receiver)
+  (unless (procedure? receiver)
+    (assertion-violation 'web:suspend-holding-input "not a procedure" receiver))
+  (let ([c (current-client)])
+    (if c (suspend-holding-client c receiver) (suspend receiver))))
 
 (define (clients) (connected-clients))
 

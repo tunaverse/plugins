@@ -90,6 +90,7 @@
 
 ;;; Programming
 (use-plugin prog)
+(use-plugin text)
 (use-plugin treesit)
 (use-plugin show-paren)
 (use-plugin electric-pair)

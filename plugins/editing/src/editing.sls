@@ -29,7 +29,7 @@
    place-kept! move-kept! merge-met! edge-error stops-from code-points-back chars end-of-line first-stop clear-view-marks!
    set-cursor-marks! forget-temporary! exchange-marks! word-characters-in words-from word-motion
    within-isolating delete-fitted! ranges-kill edge-at?
-   line-motion-continues? note-line-motion! tab-repeated? note-tab-completed! recase! capitalizer replace-region-or! insert-at-cursors! kill-cursor-ranges! kill-ends! after-kill?
+   line-motion-continues? note-line-motion! tab-repeated? note-tab-completed! recase! capitalizer replace-region-or! insert-at-cursors! kill-cursor-ranges! kill-one-range! kill-ends! after-kill?
    remember-kill! yank-kills! yanked-in? replace-yank! selected-ranges replaced-ranges range-bounds pure-text note-change! clear-changed-marks!
    nonempty-region? shift-selected keep-changed-marks! place! place-temporary! select-between! drag-keymap start-drag! drag-in
    drag-anchor-position drag-mode mouse-range
@@ -492,6 +492,15 @@
           cursors
           (map (lambda (c rs) (map (lambda (r) (anchor-range b c (car r) (cdr r))) rs)) cursors per-cursor)))))
 
+  ;; A range a command picks at point is one kill however many cursors
+  ;; there are, so a yank at one cursor gets no blank line for each other.
+  (define (kill-one-range! b start end)
+    (let ([fitted (buffers:fitted-ranges b start end)])
+      (when (pair? fitted)
+        (add-kill! (list (ranges-kill b fitted)) #f (after-kill?))
+        (when (commands:this-command) (set! killing? #t))
+        (delete-fitted! b start end))))
+
   ;; A kill the buffer refuses has still copied its text, so each cursor
   ;; goes to the far end of what it copied, as Emacs's kill-line and
   ;; kill-word move point before they kill: the next kill then copies on
@@ -697,6 +706,12 @@
   (check-main-thread 'editing:clear-marks!)
   (clear-view-marks! view))
 
+(define (keep-marks! view)
+  (unless (views:view? view)
+    (assertion-violation 'editing:keep-marks! "not a view" view))
+  (check-main-thread 'editing:keep-marks!)
+  (keep-changed-marks! view (shift-selected view)))
+
 (define (set-marks! view mark-of)
   (unless (views:view? view)
     (assertion-violation 'editing:set-marks! "not a view" view))
@@ -721,6 +736,16 @@
             (assertion-violation 'editing:kill-ranges! "not two positions in the buffer" from to))
           (values from to)))
       #t)))
+
+(define (kill-range! view start end)
+  (unless (views:view? view)
+    (assertion-violation 'editing:kill-range! "not a view" view))
+  (check-main-thread 'editing:kill-range!)
+  (let* ([b (views:buffer (check-view 'editing:kill-range! view))]
+         [n (document:length (buffers:document b))])
+    (unless (and (fixnum? start) (fixnum? end) (fx<= 0 start end n))
+      (assertion-violation 'editing:kill-range! "not two positions in the buffer, the first not after the second" start end))
+    (kill-one-range! b start end)))
 
 (define (lines-bounds buffer point mark)
   (unless (buffers:buffer? buffer)

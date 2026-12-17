@@ -1,6 +1,6 @@
 (library (buffers spans)
   (export make-spans spans-empty? spans-map! spans-split! spans-add! spans-take! spans-overlapping
-          spans-touching spans-taking spans-all)
+          spans-touching spans-taking spans-all span-moved)
   (import (chezscheme))
 
   ;; An edit moves every span after it, so spans sit in chunks whose
@@ -186,6 +186,21 @@
       [(and (fx= e s) rear?) (fx+ e i)]
       [else e]))
 
+  ;; One rule for spans-map! and for a caller that moves spans it holds
+  ;; outside a store, so the two cannot drift apart. #f when evaporate?
+  ;; and the removal empties the span.
+  (define (span-moved a e s r i front? rear? evaporate?)
+    (let ([b (fx+ s r)])
+      (cond
+        [(fx> a b) (values (fx+ a (fx- i r)) (fx+ e (fx- i r)))]
+        [(fx< e s) (values a e)]
+        [else
+         (let ([a* (cut a s b)] [e* (cut e s b)])
+           (cond
+             [(and evaporate? (fx= a* e*) (fx< a e)) (values #f #f)]
+             [(fx= i 0) (values a* e*)]
+             [else (values (insert-start a* e* s i front? rear?) (insert-end e* s i rear?))]))])))
+
   (define (reaching-below store k s)
     (let ([lowest (fx- s (spans-longest store))])
       (let loop ([k (fx- k 1)] [acc '()])
@@ -220,15 +235,10 @@
                 (vector-set! items w v)
                 (lengthen! store a e)
                 (loop (fx+ j 1) (fx+ w 1) (if last-end (fxmax last-end (fx- e base)) (fx- e base)) unsorted?))
-              (cond
-                [(fx> a0 b) (let ([d (fx- i (fx- b s))]) (keep! (fx+ a0 d) (fx+ e0 d) unsorted?))]
-                [(fx< e0 s) (keep! a0 e0 unsorted?)]
-                [else
-                 (let ([a (cut a0 s b)] [e (cut e0 s b)])
-                   (cond
-                     [(and evaporate? (fx= a e) (fx< a0 e0)) (loop (fx+ j 1) w last-end unsorted?)]
-                     [(fx= i 0) (keep! a e (or unsorted? (fx>= a0 s)))]
-                     [else (keep! (insert-start a e s i front? rear?) (insert-end e s i rear?) (or unsorted? (fx>= a0 s)))]))]))))))
+              (let-values ([(a e) (span-moved a0 e0 s (fx- b s) i front? rear? evaporate?)])
+                (if a
+                    (keep! a e (or unsorted? (fx<= s a0 b)))
+                    (loop (fx+ j 1) w last-end unsorted?))))))))
 
   (define (spans-split! store s i)
     (unless (spans-empty? store)

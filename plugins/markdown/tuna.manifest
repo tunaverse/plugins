@@ -10,6 +10,6 @@
   (build))
 (library chez-md4c
   (git "https://github.com/jaybonthius/chez-md4c")
-  (commit "e794b38657505963ec7880e0b88fd970958e91b6")
+  (commit "a86f85f6628d65ab48ef55702d2ca5dab73d50a6")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "OBJ=." "src/md4c/libchez-md4c.so"))

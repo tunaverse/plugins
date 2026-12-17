@@ -1,5 +1,5 @@
 (library (syntax-highlighting job)
-  (export serve)
+  (export serve position-mapping)
   (import (chezscheme) (document) (buffers spans))
 
   ;; A file buffer's text sits in one root node, one position after its
@@ -52,23 +52,51 @@
   (define (overlapping store start end)
     (list->vector (spans-overlapping store start end)))
 
-  (define (difference old new)
-    (let* ([on (vector-length old)] [nn (vector-length new)]
-           [first (let loop ([i 0])
-                    (if (and (fx< i on) (fx< i nn) (equal? (vector-ref old i) (vector-ref new i)))
-                        (loop (fx+ i 1))
-                        i))]
-           [last (let loop ([i 0])
-                   (if (and (fx< (fx+ first i) on) (fx< (fx+ first i) nn)
-                            (equal? (vector-ref old (fx- on i 1)) (vector-ref new (fx- nn i 1))))
-                       (loop (fx+ i 1))
-                       i))])
-      (and (not (and (fx= first on) (fx= first nn)))
-           (let ([starts (append (if (fx< first on) (list (car (vector-ref old first))) '())
-                                 (if (fx< first nn) (list (car (vector-ref new first))) '()))]
-                 [ends (append (if (fx< first (fx- on last)) (list (cadr (vector-ref old (fx- on last 1)))) '())
-                               (if (fx< first (fx- nn last)) (list (cadr (vector-ref new (fx- nn last 1)))) '()))])
-             (cons (apply fxmin starts) (apply fxmax ends))))))
+  (define (moved-span a e edits)
+    (if (null? edits)
+        (values a e)
+        (let ([edit (car edits)])
+          (let-values ([(a e) (span-moved a e (car edit) (cadr edit) (caddr edit) #f #f #t)])
+            (if a (moved-span a e (cdr edits)) (values #f #f))))))
+
+  ;; Old is moved through edits as the record's store would move it. The
+  ;; moved vector is never made, since it would copy every span after the
+  ;; first edit.
+  (define (difference old edits new)
+    (let ([on (vector-length old)] [nn (vector-length new)])
+      (define (same? k a e j)
+        (let ([n (vector-ref new j)])
+          (and (fx= a (car n)) (fx= e (cadr n)) (equal? (caddr (vector-ref old k)) (caddr n)))))
+      (define (kept k)
+        (let ([span (vector-ref old k)])
+          (moved-span (car span) (cadr span) edits)))
+      (let ([kept-count (let loop ([k 0] [c 0])
+                          (if (fx= k on) c (loop (fx+ k 1) (let-values ([(a e) (kept k)]) (if a (fx+ c 1) c)))))])
+        ;; The counts are of the spans that remain, as they would be in the
+        ;; moved vector.
+        (let-values ([(first first-start)
+                      (let loop ([k 0] [j 0])
+                        (if (fx= k on)
+                            (values j #f)
+                            (let-values ([(a e) (kept k)])
+                              (cond
+                                [(not a) (loop (fx+ k 1) j)]
+                                [(and (fx< j nn) (same? k a e j)) (loop (fx+ k 1) (fx+ j 1))]
+                                [else (values j a)]))))])
+          (let-values ([(last last-end)
+                        (let loop ([k (fx- on 1)] [j 0])
+                          (let-values ([(a e) (if (fx< k 0) (values #f #f) (kept k))])
+                            (cond
+                              [(and (fx>= k 0) (not a)) (loop (fx- k 1) j)]
+                              [(or (fx< k 0) (fx>= (fx+ first j) kept-count) (fx>= (fx+ first j) nn)) (values j e)]
+                              [(same? k a e (fx- nn j 1)) (loop (fx- k 1) (fx+ j 1))]
+                              [else (values j e)])))])
+            (and (not (and (fx= first kept-count) (fx= first nn)))
+                 (let ([starts (append (if (fx< first kept-count) (list first-start) '())
+                                       (if (fx< first nn) (list (car (vector-ref new first))) '()))]
+                       [ends (append (if (fx< first (fx- kept-count last)) (list last-end) '())
+                                     (if (fx< first (fx- nn last)) (list (cadr (vector-ref new (fx- nn last 1)))) '()))])
+                   (cons (apply fxmin starts) (apply fxmax ends)))))))))
 
   (define (hull a b)
     (cond
@@ -114,8 +142,12 @@
   ;; of a span outside its range.
   (define (update index record range n size start-of end-of)
     (let* ([spans (if (vector? record)
-                      (filter (lambda (s) (and (fx< (car s) (cdr range)) (fx> (cadr s) (car range))))
-                              (vector->list record))
+                      (let loop ([k (fx- (vector-length record) 1)] [acc '()])
+                        (if (fx< k 0)
+                            acc
+                            (loop (fx- k 1)
+                                  (let ([s (vector-ref record k)])
+                                    (if (and (fx< (car s) (cdr range)) (fx> (cadr s) (car range))) (cons s acc) acc)))))
                       (spans-overlapping record (car range) (cdr range)))]
            [start (fold-left (lambda (m s) (fxmin m (car s))) (car range) spans)]
            [end (fold-left (lambda (m s) (fxmax m (cadr s))) (cdr range) spans)])
@@ -136,21 +168,26 @@
   (define (serve input emit receive highlight)
     (let ([version (list-ref input 0)] [doc (list-ref input 1)] [given (list-ref input 2)]
           [faces? (list-ref input 3)] [faces-index (list-ref input 4)] [count (list-ref input 5)])
-      (let ([records (make-vector count #f)] [edited (make-vector count '())]
+      (let ([records (make-vector count #f)] [held (make-vector count '())] [edited (make-vector count '())]
             [edits '()] [dirty? #t] [more? #f] [last-data #f] [data-version #f])
         (define (shown? i) (or faces? (not (eqv? i faces-index))))
-        ;; A whole answer stays the vector it came as until an edit or a
-        ;; range answer needs a store: filling one costs every span, and a
-        ;; highlighter may answer whole again first, as when its input
-        ;; changes.
+        ;; A whole answer stays the vector it came as, holding the edits since,
+        ;; until a range answer or a resend needs a store: filling one costs
+        ;; every span, and a highlighter that answers whole answers whole
+        ;; again after the edits.
         (define (store-of! i)
           (let ([record (vector-ref records i)])
             (if (vector? record)
                 (let ([store (make-spans)])
                   (vector-for-each (lambda (span) (spans-add! store (car span) (cadr span) (caddr span))) record)
+                  (for-each (lambda (edit) (spans-map! store (car edit) (cadr edit) (caddr edit) #f #f #t))
+                            (reverse (vector-ref held i)))
+                  (vector-set! held i '())
                   (vector-set! records i store)
                   store)
                 record)))
+        (define (current-record! i)
+          (if (null? (vector-ref held i)) (vector-ref records i) (store-of! i)))
         (define (emit-updates! updates)
           (unless (null? updates)
             (emit (list 'spans version updates))))
@@ -159,7 +196,7 @@
             (let-values ([(start-of end-of) (position-mapping doc n)])
               (fold-right
                 (lambda (i acc)
-                  (let ([record (vector-ref records i)])
+                  (let ([record (current-record! i)])
                     (if record (cons (update i record (cons 0 n) n (document:length doc) start-of end-of) acc) acc)))
                 '() indices))))
         (define (answer! i answer n start-of end-of)
@@ -168,13 +205,13 @@
                    [record (if (and (not whole?) (vector-ref records i)) (store-of! i) (vector-ref records i))]
                    [new (if whole? spans (clipped spans start end))]
                    [changed (cond
-                              [(not record) (difference '#() new)]
-                              [(vector? record) (difference record new)]
-                              [whole? (difference (list->vector (spans-all record)) new)]
-                              [else (difference (clipped (overlapping record start end) start end) new)])]
+                              [(not record) (difference '#() '() new)]
+                              [(vector? record) (difference record (reverse (vector-ref held i)) new)]
+                              [whole? (difference (list->vector (spans-all record)) '() new)]
+                              [else (difference (clipped (overlapping record start end) start end) '() new)])]
                    [range (hull changed (ranges-hull (vector-ref edited i) start end))])
               (cond
-                [whole? (vector-set! records i new)]
+                [whole? (vector-set! records i new) (vector-set! held i '())]
                 [record (splice! record start end new)]
                 [else
                  (let ([store (make-spans)])
@@ -222,8 +259,10 @@
                  ;; edges, unlike a sticky layer's, since the edited range
                  ;; is always sent again and so the difference never
                  ;; reaches the buffer.
-                 (when (vector-ref records i)
-                   (spans-map! (store-of! i) start (list-ref message 3) inserted #f #f #t))
+                 (let ([record (vector-ref records i)])
+                   (cond
+                     [(vector? record) (vector-set! held i (cons edit (vector-ref held i)))]
+                     [record (spans-map! record start (list-ref message 3) inserted #f #f #t)]))
                  (vector-set! edited i (ranges-with (ranges-moved (vector-ref edited i) edit)
                                                     start (fx+ start inserted))))
                (set! dirty? #t))]

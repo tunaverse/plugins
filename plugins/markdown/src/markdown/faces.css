@@ -1,0 +1,13 @@
+@layer defaults, themes, preferences;
+
+@layer defaults.faces {
+  [data-face="markdown.markup"] {
+    color: var(--markdown-markup-color, var(--tuna-text-faint));
+    background-color: var(--markdown-markup-background, revert-layer);
+    font-weight: var(--markdown-markup-font-weight, var(--tuna-font-weight-regular));
+    font-style: var(--markdown-markup-font-style, normal);
+    font-family: var(--markdown-markup-font-family, revert-layer);
+    font-size: var(--markdown-markup-font-size, revert-layer);
+    text-decoration: var(--markdown-markup-text-decoration, revert-layer);
+  }
+}

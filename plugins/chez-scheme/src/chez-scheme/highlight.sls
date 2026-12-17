@@ -1,21 +1,6 @@
 (library (chez-scheme highlight)
   (export lex-document make-highlight)
-  (import (chezscheme) (document) (chez-scheme lexer))
-
-  ;; A file buffer's text sits in one root node, one position after its
-  ;; offset, which spares a search of the tree for each lexeme.
-  (define (position-mapping doc n)
-    (let ([size (document:length doc)])
-      (cond
-        [(fx= size n) (values (lambda (offset) offset) (lambda (offset) offset))]
-        [(and (fx= size (fx+ n 2))
-              (not (char? (document:token doc 0)))
-              (eq? (document:token doc (fx- size 1)) 'close))
-         (values (lambda (offset) (fx+ offset 1)) (lambda (offset) (fx+ offset 1)))]
-        [else
-         (let ([unit (document:unit characters)])
-           (values (lambda (offset) (fx- (document:position doc (fx+ offset 1) unit) 1))
-                   (lambda (offset) (document:position doc offset unit))))])))
+  (import (chezscheme) (document) (only (syntax-highlighting job) position-mapping) (chez-scheme lexer))
 
   (define (lex-document doc proc)
     (let ([text (document:text doc)])

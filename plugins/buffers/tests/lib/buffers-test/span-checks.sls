@@ -86,6 +86,12 @@
           [(3)
            (let* ([s (position)] [r (random 4)] [i (random 3)]
                   [front? (= (random 2) 0)] [rear? (= (random 2) 0)] [evaporate? (= (random 2) 0)])
+             (check! "moved one by one" (model-map model s r i front? rear? evaporate?)
+                     (fold-right
+                       (lambda (x acc)
+                         (let-values ([(a e) (span-moved (car x) (cadr x) s r i front? rear? evaporate?)])
+                           (if a (cons (list a e (caddr x)) acc) acc)))
+                       '() model))
              (spans-map! store s r i front? rear? evaporate?)
              (set! model (model-map model s r i front? rear? evaporate?)))]
           [(4)

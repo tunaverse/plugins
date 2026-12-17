@@ -31,6 +31,12 @@
 (hooks:define-hook pieces-hook "Setup.")
 (modes:define-major-mode pieces (keymap pieces-keymap) (hook pieces-hook))
 
+(tables:define-table gated-keymap "Keys.")
+(hooks:define-hook gated-hook "Setup.")
+(modes:define-major-mode gated (keymap gated-keymap) (hook gated-hook))
+
+(options:define-option gated-range #f (lambda (v) (or (not v) (list? v))) "The range the gated highlighter answers for, or #f for the whole text.")
+
 (tables:define-table misshapen-keymap "Keys.")
 (hooks:define-hook misshapen-hook "Setup.")
 (modes:define-major-mode misshapen (keymap misshapen-keymap) (hook misshapen-hook))
@@ -71,6 +77,10 @@
 (jobs:define-worker (%pieces input emit receive)
   (import (syntax-highlighting job) (syntax-highlighting-test highlight))
   (serve input emit receive (make-pieces-highlight)))
+
+(jobs:define-worker (%gated input emit receive)
+  (import (syntax-highlighting job) (syntax-highlighting-test highlight))
+  (serve input emit receive (make-gated-highlight)))
 
 (jobs:define-worker (%misshapen input emit receive)
   (import (syntax-highlighting job) (syntax-highlighting-test highlight))
@@ -114,6 +124,9 @@
   (set! %inputs (cons (list (buffers:name buffer) data) %inputs))
   (list (string-append (getenv "HOME") "/gates/" (buffers:name buffer))))
 
+(define (%gated-input buffer data)
+  (list (string-append (getenv "HOME") "/gates/" (buffers:name buffer)) (gated-range)))
+
 (define (%texts b type)
   (buffers:spans (buffers:layer b type) 0 (document:length (buffers:document b))))
 
@@ -142,6 +155,8 @@
   (syntax-highlighting:make-highlighter %ranged (list syntax-highlighting:faces) (lambda (buffer data) (range))))
 (tables:set! syntax-highlighting:highlighters pieces
   (syntax-highlighting:make-highlighter %pieces (list syntax-highlighting:faces) %pieces-input))
+(tables:set! syntax-highlighting:highlighters gated
+  (syntax-highlighting:make-highlighter %gated (list syntax-highlighting:faces) %gated-input))
 (tables:set! syntax-highlighting:highlighters misshapen
   (syntax-highlighting:make-highlighter %misshapen (list syntax-highlighting:faces) (lambda (buffer data) (shape))))
 (tables:set! auto-mode:file-names "mk" mode)

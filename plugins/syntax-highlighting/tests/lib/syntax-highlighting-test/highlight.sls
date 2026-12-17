@@ -1,6 +1,6 @@
 (library (syntax-highlighting-test highlight)
   (export make-marks-highlight make-raising-highlight make-ranged-highlight make-pieces-highlight make-misshapen-highlight
-          make-counting-highlight)
+          make-counting-highlight make-gated-highlight)
   (import (chezscheme) (document))
 
   (define (separator? c) (memv c '(#\space #\newline #\( #\))))
@@ -88,6 +88,18 @@
                 (values (list (list (car range) (cdr range) (mark-spans text #\# (car range) (cdr range))))
                         (list calls piece edits)
                         (fx< next (length lines)))))))))
+
+  ;; Each call leaves a file once it has started and then waits for its
+  ;; gate, so a test can queue edits while the job is inside a call.
+  (define (make-gated-highlight)
+    (let ([calls 0])
+      (lambda (doc input edits)
+        (set! calls (fx+ calls 1))
+        (let ([folder (car input)] [range (cadr input)] [n (number->string calls)])
+          (call-with-output-file (string-append folder "/started-" n) (lambda (p) (void)))
+          (wait-for (string-append folder "/gate-" n))
+          (let* ([text (document:text doc)] [spans (mark-spans text #\# 0 (string-length text))])
+            (values (list (if range (list (car range) (cadr range) spans) spans)) calls))))))
 
   (define (make-misshapen-highlight)
     (lambda (doc input edits)

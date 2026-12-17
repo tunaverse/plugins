@@ -17,9 +17,11 @@
 (define (session) (completion-test/picking:session))
 
 ;; The command asks for the outlines before it reads, which can take
-;; more than the batches a key's press waits for.
+;; more than the batches a key's press waits for. The wait can end in
+;; the batch that started the read, before that batch draws its prompt.
 (define (rows)
   (test-runner:wait-until (lambda () (session)))
+  (test-user:settle)
   (completion-test/picking:choices)
   (let ([s (session)])
     (map (lambda (m) (list (completion:title s m) (completion:text s m))) (completion-test/sessions:matches s))))

@@ -84,6 +84,26 @@
   (check-equal? '("#axbcd" ((4 4))) (editing-test/scene:state))
   (editing-test/scene:take-said!))
 
+(commands:define-command (stamp-keeping-marks)
+  "Writes a stamp at the buffer's start and keeps the marks."
+  (let ([view (views:current)])
+    (buffers:replace! (views:buffer view) 1 1 "#")
+    (editing:keep-marks! view)))
+
+(commands:define-command (stamp)
+  "Writes a stamp at the buffer's start."
+  (buffers:replace! (views:buffer (views:current)) 1 1 "#"))
+
+(test "editing:keep-marks! keeps each cursor's region after the command's edits, which otherwise clear it; it checks its argument"
+  (editing-test/scene:show! "axbcd" 3)
+  (test-user:press! "C-SPC")
+  (views:with-view (editing-test/scene:view) (commands:run stamp-keeping-marks))
+  (check-equal? '("#axbcd" ((4 4))) (editing-test/scene:state))
+  (views:with-view (editing-test/scene:view) (commands:run stamp))
+  (check-equal? '("##axbcd" ((5 #f))) (editing-test/scene:state))
+  (check-raises (editing-test/scene:raised? 'editing:keep-marks! "not a view") (editing:keep-marks! 'view))
+  (editing-test/scene:take-said!))
+
 (test "an edit outside a command, as from a job's result, leaves the marks"
   (let ([b (editing-test/scene:show! "one two" 1)])
     (test-user:press! "C-SPC C-e")
