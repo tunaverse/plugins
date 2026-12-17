@@ -25,7 +25,7 @@
   (let ([number (voice-test:capture laptop)])
     (test-runner:reports-during (lambda () (test-user:press! key)))
     (and (not (dictating?))
-         (equal? (list number) (voice-test:calls-named laptop "voice-stop")))))
+         (equal? (list number) (voice-test:calls-named laptop "tunaVoiceStop")))))
 
 (define (quit-leaves-dictation-on keys key)
   (test-user:press! keys)

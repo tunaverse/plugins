@@ -37,21 +37,33 @@
 ;; Without the token file a declaration that reads a token with no
 ;; fallback is invalid as a whole, so a fallback beside it never shows. A
 ;; custom property's declaration draws nothing itself.
-(define (bare-tokens file selector)
-  (let ([r (find (lambda (r) (and (string=? "defaults" (design-tokens-test/css:rule-layer r))
+(define (bare-tokens file selector) (bare-tokens-in (design-tokens-test/css:file-rules file) "defaults" selector))
+
+(define (bare-tokens-in rules layer selector)
+  (let ([r (find (lambda (r) (and (string=? layer (design-tokens-test/css:rule-layer r))
                                   (member selector (map design-tokens-test/css:trim (design-tokens-test/css:split (design-tokens-test/css:rule-selector r) #\,)))))
-                 (design-tokens-test/css:file-rules file))])
+                 rules)])
     (map car (filter (lambda (ref) (not (cdr ref)))
                      (apply append (map (lambda (d) (design-tokens-test/css:references (cdr d)))
                                         (filter (lambda (d) (not (design-tokens-test/css:prefix? "--" (car d)))) (design-tokens-test/css:rule-declarations r))))))))
 
-(test "without the token file the cursor, the region and the selected view's edge still show; only other cursors need the tokens"
-  (check-equal? '(("--tuna-text-muted") () () () () () ())
+(test "without the token file the region and the selected view's edge still show"
+  (check-equal? '(() () () () ())
     (map (lambda (r) (apply bare-tokens r))
-         '(("views/views.css" ".cursor") ("views/views.css" ".cursor.primary")
-           ("views/views.css" ".region :not(.cursor, .view-anchor, .view-place, .above-region, .above-region *, .view-gutter, .view-gutter *)")
+         '(("views/views.css" "::highlight(views-region)")
            ("views/views.css" ".view .line.region-line") ("views/views.css" ".view.nowrap .line.region-line")
            ("layout/layout.css" ".layout-view:not(.locked)") ("layout/layout.css" ".layout-view.selected:not(.locked)")))))
+
+;; A view's element paints the carets in its own shadow tree, by rules its
+;; script gives that tree, in no layer.
+(define (caret-rules)
+  (let* ([script (design-tokens-test/css:file-text "views/scroller.js")] [open "sheet.replaceSync(`"]
+         [from (+ (design-tokens-test/css:search script open 0) (string-length open))])
+    (design-tokens-test/css:rules (substring script from (design-tokens-test/css:search script "`)" from)))))
+
+(test "without the token file the primary cursor's caret still shows; only other cursors' carets need the tokens"
+  (check-equal? '(("--tuna-text-muted") ())
+    (map (lambda (selector) (bare-tokens-in (caret-rules) "" selector)) '("#carets > i" "#carets > i[part~=\"primary\"]"))))
 
 (test "so do the focus outline and a list's selected row, which ui draws; the row loses only its weight"
   (check-equal? '(() ("--tuna-font-weight-semibold"))

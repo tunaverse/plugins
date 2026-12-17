@@ -34,26 +34,41 @@
       (begin (test-user:settle) (web:url))
       (errorf 'test-browser:open "web listens on no port")))
 
+;; The page options are chez-cdp's, which have no place for a script, so
+;; a script every document of the page runs before its own comes apart.
+;; With one the page opens blank, takes the script and then loads Tuna.
 (define open
   (case-lambda
     [() (open (page-options))]
-    [(options)
-     (unless (page-options? options)
-       (assertion-violation 'test-browser:open "not page options" options))
-     (let* ([browser (%browser!)]
-            [url (%url)]
-            [before (web:clients)]
-            [page (call (lambda ()
-                          (let ([page (open-page browser url options)])
-                            (cdp-call (page-session page) "Network.enable")
-                            page)))]
-            [added (%connected-since before (browser-timeout browser))])
-       (unless (fx= (length added) 1)
-         (call (lambda () (page-close! page)))
-         (errorf 'test-browser:open "~a clients came with the page, not one" (length added)))
-       (hashtable-set! %clients page (car added))
-       (wait-for-applied page)
-       page)]))
+    [(options) (%open options #f)]
+    [(options script)
+     (unless (string? script)
+       (assertion-violation 'test-browser:open "not a string" script))
+     (%open options script)]))
+
+(define (%open options script)
+  (unless (page-options? options)
+    (assertion-violation 'test-browser:open "not page options" options))
+  (let* ([browser (%browser!)]
+         [url (%url)]
+         [before (web:clients)]
+         [page (call (lambda ()
+                       (if script
+                           (let ([page (open-page browser "about:blank" options)])
+                             (cdp-call (page-session page) "Page.addScriptToEvaluateOnNewDocument" (list (cons "source" script)))
+                             (cdp-call (page-session page) "Network.enable")
+                             (page-navigate! page url)
+                             page)
+                           (let ([page (open-page browser url options)])
+                             (cdp-call (page-session page) "Network.enable")
+                             page))))]
+         [added (%connected-since before (browser-timeout browser))])
+    (unless (fx= (length added) 1)
+      (call (lambda () (page-close! page)))
+      (errorf 'test-browser:open "~a clients came with the page, not one" (length added)))
+    (hashtable-set! %clients page (car added))
+    (wait-for-applied page)
+    page))
 
 (define %connect-waiters '())
 
@@ -133,12 +148,16 @@
          (and (fx>= (string-length url) (string-length route))
               (string=? route (substring url (fx- (string-length url) (string-length route)) (string-length url)))))))
 
-;; A page posts its views' scroll reports to /input too, so the request
-;; awaited is told by the item it carries.
+;; A page posts each screen's number to /input too, and its views'
+;; scroll reports, so the request awaited is told by the item it carries,
+;; an input's or a report's.
 (define (%input-item event)
   (and (%posted-to? event "/input")
        (let ([data (assoc "postData" (%field (event-params event) "request"))])
-         (and data (let ([item (string->json (cdr data))]) (and (pair? item) item))))))
+         (and data
+              (let* ([signals (string->json (cdr data))]
+                     [posted (and (pair? signals) (or (assoc "event" signals) (assoc "report" signals)))])
+                (and posted (pair? (cdr posted)) (cdr posted)))))))
 
 ;; The page reads no answer to an item, so Chromium ends each request
 ;; as cancelled once its answer has come.
@@ -149,16 +168,14 @@
 
 ;; A page sends its items at once, and Tuna answers an item that came
 ;; before one sent earlier while holding it unrun, so the item awaited
-;; has run only once every item sent up to it has been answered. An
-;; answer to a question the page was asked, such as a drag's at its
-;; release, resumes the command that holds the items after it.
+;; has run only once every item sent up to it has been answered.
 (define (%send! who page act! sent? what)
   (call (lambda ()
           (with-events (events (page-session page) "Network.requestWillBeSent" "Network.responseReceived"
                                "Network.loadingFailed")
             (act!)
             (let loop ([ids '()])
-              (let* ([event (events-wait events (lambda (e) (or (%input-item e) (%posted-to? e "/answer"))))]
+              (let* ([event (events-wait events %input-item)]
                      [ids (cons (%field (event-params event) "requestId") ids)])
                 (if (let ([item (%input-item event)]) (and item (sent? item)))
                     (for-each (lambda (id)
@@ -169,7 +186,7 @@
   (wait-for-applied page))
 
 ;; A user presses a key once the screen shows what the one before did, so
-;; the quit mark the page gives it is the one Tuna's state asks for.
+;; whether the key quits as it arrives is what Tuna's state then asks for.
 (define (%press-key! page key)
   (%send! 'test-browser:press! page
           (lambda () (page-press! page (%browser-key-name key) (%browser-key-held key)))
@@ -199,7 +216,7 @@
   (%check-element 'test-browser:click! page element)
   (%send! 'test-browser:click! page
           (lambda () (element-click! element))
-          (lambda (item) (or ((%mouse-action? "click") item) (equal? "key" (%field item "type"))))
+          (lambda (item) (or ((%pointer-action? "up") item) (equal? "key" (%field item "type"))))
           "the click"))
 
 (define (%check-element who page element)
@@ -207,8 +224,8 @@
   (unless (and (element? element) (eq? page (element-page element)))
     (assertion-violation who "not an element of the page" element)))
 
-(define (%mouse-action? action)
-  (lambda (item) (and (equal? "mouse" (%field item "type")) (equal? action (%field item "action")))))
+(define (%pointer-action? action)
+  (lambda (item) (and (equal? "pointer" (%field item "type")) (equal? action (%field item "action")))))
 
 (define %held (make-weak-eq-hashtable))
 
@@ -230,7 +247,7 @@
   (hashtable-set! %held page at)
   (%send! who page
           (lambda () (%mouse! page "mouseMoved" at 0 0) (%mouse! page "mousePressed" at 1 clicks))
-          (%mouse-action? "down")
+          (%pointer-action? "down")
           "the press"))
 
 (define (%release! who page clicks)
@@ -240,7 +257,7 @@
 (define (%end-press! who page act!)
   (hashtable-delete! %held page)
   (%send! who page act!
-          (lambda (item) (or ((%mouse-action? "click") item) ((%mouse-action? "drag") item)))
+          (%pointer-action? "up")
           "the release"))
 
 (define (press-button! page element)
@@ -292,13 +309,15 @@
     (%press! 'test-browser:double-click! page at 2)
     (%release! 'test-browser:double-click! page 2)))
 
+;; The page tells its device when it starts too, which may be after the
+;; emulation begins, so the report awaited is the one of a touch screen.
 (define (emulate-touch! page)
   (%client-of 'test-browser:emulate-touch! page)
   (%send! 'test-browser:emulate-touch! page
           (lambda ()
             (cdp-call (page-session page) "Emulation.setTouchEmulationEnabled"
               (list (cons "enabled" #t) (cons "maxTouchPoints" 5))))
-          (%touch-action? "device")
+          (lambda (item) (and ((%touch-action? "device") item) (equal? '("coarse" . #t) (assoc "coarse" item))))
           "the device"))
 
 ;; Chromium compares each touch event's points with the last one's, so

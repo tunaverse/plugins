@@ -767,11 +767,16 @@
       (if b (buffers:name b) (let ([name (document:node-attribute atom 'buffer "")]) (if (string? name) name "")))))
 
   ;; A popup is drawn outside the layout's screen view, so its element
-  ;; carries no positions, which would name the layout's.
+  ;; carries no positions, which would name the layout's. The morph pairs
+  ;; an old element with no id with a new one whose content shares its
+  ;; ids, so without one this element could take the view's place when
+  ;; the parts around it change.
   (define (draw-atom atom selected client marks?)
     (let ([v (view-of atom)] [part (drawn-part-class atom)])
-      (haml (:div.layout-view ([class (if (eqv? (atom-id atom) selected) (if part (string-append "selected " part) "selected") part)]
+      (haml (:div.layout-view ([id (let ([n (atom-id atom)]) (and n (string-append "layout-view-" (number->string n))))]
+                               [class (if (eqv? (atom-id atom) selected) (if part (string-append "selected " part) "selected") part)]
                                [data-at (and marks? (document:node-start atom))]
+                               [data-tuna-at (and marks? (views:position-mark (document:node-start atom)))]
                                [data-to (and marks? (document:node-end atom))])
               (draw-view-atom atom v client)))))
 
@@ -1243,7 +1248,7 @@
     (append (list-head ds k) new (list-tail ds (fx+ k 1))))
 
   ;; One replacement of the children that changed, so anchors in the
-  ;; others, such as a strip's, stay where they are.
+  ;; others stay where they are.
   (define (set-children! ix node old new)
     (let* ([kids (kids-of ix node)] [n (length old)] [m (length new)]
            [p (let loop ([o old] [d new] [p 0])
@@ -1393,8 +1398,8 @@
                moved)))))
 
   ;; Layout does not know which attribute weighs a child, so the children
-  ;; share the container's numeric place attributes, such as a strip's
-  ;; size, equally. A region holds one part, so only a container of one
+  ;; share the container's numeric place attributes, such as a split's
+  ;; weight, equally. A region holds one part, so only a container of one
   ;; part is spliced into one.
   (define (splice-part! who ix n)
     (let ([g (parent-in ix n)] [ks (kids-of ix n)])
@@ -1805,6 +1810,7 @@
     (assertion-violation 'layout:screen "not a client" client))
   (check-main-thread 'layout:screen)
   (haml (:div.layout-screen ([data-view (views:id screen-view)] [data-version (buffers:version buffer)]
+                             [data-tuna-at (views:view-mark screen-view)]
                              [data-showing (views:shown-count screen-view)])
           (draw-layout client)
           (draw-popups client))))
@@ -2009,10 +2015,10 @@
 (define (%positive-count? v) (and (fixnum? v) (fx> v 0)))
 
 (options:define-option min-width 10 %positive-count?
-  "The fewest columns a mouse drag leaves a part along a row, such as a part of a row split or a column of a row strip.")
+  "The fewest columns a mouse drag leaves a part along a row, such as a part of a row split.")
 
 (options:define-option min-height 4 %positive-count?
-  "The fewest lines a mouse drag leaves a part along a column, such as a part of a column split or a column of a column strip.")
+  "The fewest lines a mouse drag leaves a part along a column, such as a part of a column split.")
 
 (define-record-type (drag-change %make-drag-change drag-change?)
   (sealed #t)
@@ -2028,11 +2034,10 @@
         (%not-a-drag-answer who entry))
       (%make-drag-change index (exact old) (exact new)))))
 
-;; A page answers null when it has no drag to give, as one without the
-;; page's script does, and web gives #f for a client gone.
+;; A page answers null when it has no drag to give.
 (define (%drag-changes who answer indexes)
   (cond
-    [(or (not answer) (eq? answer 'null)) '()]
+    [(eq? answer 'null) '()]
     [(vector? answer)
      (let ([changes (map (lambda (e) (%drag-change who e)) (vector->list answer))])
        (let loop ([seen '()] [cs changes])
@@ -2044,11 +2049,52 @@
        changes)]
     [else (%not-a-drag-answer who answer)]))
 
-;; The page leaves the lengths it reached until a screen brings the
-;; stored ones, so a drag that ends any other way has it put them back. A
+(define-record-type %drag
+  (sealed #t)
+  (fields number asked-start version question (mutable drawn?)))
+
+(define %drags (make-weak-eq-hashtable))
+
+;; Where the part a drag was asked about starts by now, or #f where the
+;; buffer no longer keeps the edits since. Neither of the buffer's own
+;; mappings follows a part: one leaves a position where something is
+;; inserted at it, which moves the part on, and the other moves a
+;; position past what replaces the text at it, where the part's
+;; replacement starts.
+(define (%drag-start-now asked)
+  (let ([edits (buffers:edits-since buffer (%drag-version asked))])
+    (and edits
+         (fold-left
+           (lambda (p e)
+             (let ([s (buffers:edit-start e)] [removed (buffers:piece-length (buffers:edit-removed e))])
+               (cond
+                 [(or (fx< p s) (not (buffers:edit-moves? e))) p]
+                 [(fx>= p (fx+ s removed)) (fx+ p (fx- (buffers:piece-length (buffers:edit-inserted e)) removed))]
+                 [else s])))
+           (%drag-asked-start asked) edits))))
+
+;; A person holds the edge, so the wait is as long as a drag may last, not
+;; as long as a page takes to answer: the bound of a selection dragged
+;; past a view's edge.
+(define %drag-seconds 300)
+
+;; The question is drawn as an attribute at the next screen, where a
+;; value (json) cannot write would fail the draw and not its asker.
+(define (%drag-question? v)
+  (and (list? v)
+       (for-all (lambda (field) (and (pair? field) (string? (car field)) (not (string=? (car field) "q")))) v)
+       (guard (e [(assertion-violation? e) #f]) (web:attribute-json v) #t)))
+
+;; The question stays drawn until the command leaves, so the page keeps
+;; the lengths it reached until the screen that brings the stored ones. A
 ;; stop passes every handler, so a wind sees the task leave; its after
 ;; thunk also runs at each pause, which is no leaving.
-(define (ask-drag who client part name question indexes store!)
+;; It is drawn on the part that starts where the asked one does by now,
+;; also one that replaced it: the page goes on following, and its answer
+;; is then refused, which tells the user why the drag stored nothing.
+;; No answer comes for a question that was ended because no screen drew
+;; it.
+(define (ask-drag who client part question indexes store!)
   (unless (symbol? who)
     (assertion-violation 'layout:ask-drag "not a symbol" who))
   (unless (web:client? client)
@@ -2056,26 +2102,49 @@
   (let-values ([(ix n) (part-of 'layout:ask-drag part)])
     (unless (eq? ix (current-index))
       (assertion-violation 'layout:ask-drag "not a part of the layout" part)))
+  (unless (%drag-question? question)
+    (assertion-violation 'layout:ask-drag "not a list of fields, each a string and a value (json) can write, none named q"
+      question))
   (unless (and (list? indexes) (for-all fixnum? indexes))
     (assertion-violation 'layout:ask-drag "not a list of part indexes" indexes))
   (unless (procedure? store!)
     (assertion-violation 'layout:ask-drag "not a procedure" store!))
   (let ([t (current-task)] [start (document:node-start part)] [version (buffers:version buffer)]
-        [was (node-datum (current-index) part)] [ended #f])
+        [was (node-datum (current-index) part)] [asked #f])
     (dynamic-wind
       void
       (lambda ()
-        (let ([changes (%drag-changes who (web:ask-page client name question) indexes)])
+        (let* ([answer (options:with ([web:answer-seconds %drag-seconds])
+                         (web:await client who
+                           (lambda (number)
+                             (set! asked (make-%drag number start version (cons (cons "q" number) question) #f))
+                             (eq-hashtable-set! %drags client asked))))]
+               [changes (cond
+                          [(not answer) '()]
+                          [(assoc "changes" answer) => (lambda (field) (%drag-changes who (cdr field) indexes))]
+                          [else (%not-a-drag-answer who answer)])])
           (when (pair? changes)
-            (let* ([p (buffers:map-position-after buffer start version)]
+            (let* ([p (%drag-start-now asked)]
                    [now (and p (document:token (buffers:document buffer) p))])
               (unless (and (document:node? now) (equal? (node-datum (current-index) now) was))
                 (error who "the layout changed during the drag"))
-              (store! now changes))))
-        (set! ended #t))
+              (store! now changes)))))
       (lambda ()
-        (unless (or ended (and t (memq (task-state t) '(paused woken))))
-          (web:call-page! client "layout-drag-restore" #f))))))
+        (unless (and t (memq (task-state t) '(paused woken)))
+          (when (and asked (eq? (eq-hashtable-ref %drags client #f) asked))
+            (eq-hashtable-delete! %drags client)))))))
+
+(define (take-drag-question! client part)
+  (unless (web:client? client)
+    (assertion-violation 'layout:take-drag-question! "not a client" client))
+  (unless (document:node? part)
+    (assertion-violation 'layout:take-drag-question! "not a part" part))
+  (let ([asked (eq-hashtable-ref %drags client #f)])
+    (and asked
+         (eqv? (%drag-start-now asked) (document:node-start part))
+         (begin
+           (%drag-drawn?-set! asked #t)
+           (%drag-question asked)))))
 
 (define (draw-view-atom node view client)
   (list (views:draw view client)))
@@ -2594,9 +2663,8 @@
       (let* ([doc (buffers:document buffer)]
              [t (and (fx< p (document:length doc)) (document:token doc p))]
              [named (views:posn-node posn)]
-             ;; A strip's placeholder or band stands for its column and is
-             ;; sent as the column's start, whose next token is only the
-             ;; column's first child.
+             ;; An element marked with a part names it by the part's
+             ;; start, whose next token is only the part's first child.
              [part (cond
                      [(document:node? named) named]
                      [(and (document:node? t) (document:atom? t)) t]
@@ -2816,15 +2884,26 @@
 ;; screen is made; clearing the mark after the send instead would leave
 ;; the client marked when a cancel lands between the two.
 (define (%draw client title)
-  (guard (c [(cancelled? c) (void)]
-            [(not (warning-only? c))
-             (unless (hashtable-ref %failing client #f)
-               (report c)
-               (hashtable-set! %failing client #t))
-             (web:send-screen! client (%page client (haml (:pre.layout-error (%condition-text c)))) title)])
-    (let ([html (screen client)])
-      (hashtable-delete! %failing client)
-      (web:send-screen! client (%page client html) title))))
+  (let ([asked (eq-hashtable-ref %drags client #f)])
+    (when asked (%drag-drawn?-set! asked #f))
+    (when (guard (c [(cancelled? c) #f]
+                    [(not (warning-only? c))
+                     (unless (hashtable-ref %failing client #f)
+                       (report c)
+                       (hashtable-set! %failing client #t))
+                     (web:send-screen! client (%page client (haml (:pre.layout-error (%condition-text c)))) title)
+                     #t])
+            (let ([html (screen client)])
+              (hashtable-delete! %failing client)
+              (web:send-screen! client (%page client html) title)
+              #t))
+      (%end-undrawn-drag! client asked))))
+
+;; Nothing on a screen that left the question out answers it, so it is
+;; ended as that screen goes, or its command would wait out its limit.
+(define (%end-undrawn-drag! client asked)
+  (when (and asked (eq? (eq-hashtable-ref %drags client #f) asked) (not (%drag-drawn? asked)))
+    (web:skip-question! client (%drag-number asked))))
 
 ;; The column is drawn with no entry below too, so an entry that comes or
 ;; goes morphs only itself.
@@ -2954,6 +3033,5 @@
 (hooks:add! buffers:killed %forget-displays-of)
 (tables:set! web:input-handlers "key" %handle-key)
 (tables:set! web:stylesheets 'layout "layout/layout.css")
-(tables:set! web:scripts 'layout "layout/layout.js")
 (advice-add! batch-ended %end-batch)
 (on-exit save-now!)

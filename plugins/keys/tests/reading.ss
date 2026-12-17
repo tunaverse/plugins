@@ -295,18 +295,20 @@
     (check-equal? '(("c" #f "C-c k") ("d" #f "C-c k")) (take-got!))
     (web:close-client! two)))
 
-(test "while a client reads, its page marks no key as a quit, and gets its quit keys back once the read has its key"
+(test "while a client reads, no key of its quits as it arrives, and its quit keys quit again once the read has its key"
   (let* ([c (test-user:open-client)]
-         [settings (lambda () (map (lambda (call) (cdr (assoc "quitKeys" (cdr call))))
-                                   (filter (lambda (call) (equal? "keys-settings" (car call))) (test-user:take-page-calls! c))))])
+         [quits (lambda (key) (keys-test:quits-on-arrival? c (list (cons "type" "key") (cons "name" key))))])
     (test-user:settle)
-    (check-equal? '(#("C-g" "ESC")) (settings))
+    (check-equal? '(#t #t) (let* ([c-g (quits "C-g")] [esc (quits "ESC")]) (list c-g esc)))
     (test-user:press! c "C-c k")
-    (check-equal? '(#()) (settings))
-    (check-equal? '() (keys:page-quit-keys c))
-    (test-user:press! c "C-g")
+    (check-equal? '() (keys:active-quit-keys c))
+    (check-equal? #f (quits "C-g"))
     (check-equal? '(("C-g" #f "C-c k")) (take-got!))
-    (check-equal? '(#("C-g" "ESC")) (settings))
+    (check-equal? '(#t #t) (let* ([c-g (quits "C-g")] [esc (quits "ESC")]) (list c-g esc)))
+    (test-user:press! c "C-c k")
+    (check-equal? #f (quits "ESC"))
+    (check-equal? '(("ESC" #f "C-c k")) (take-got!))
+    (check-equal? '() (test-user:take-page-calls! c))
     (web:close-client! c)))
 
 (test "when its client is removed, a read raises &cancelled in its command; a key handed to the read just before reaches it first"

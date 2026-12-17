@@ -12,6 +12,3 @@
 (test "keys:input-device takes a symbol or #f"
   (check-equal? '("not a symbol or #f")
     (map condition-message (list (guard (c [#t c]) (parameterize ([keys:input-device "keyboard"]) #t))))))
-
-(test "keys:on-screen-keyboard takes editable, always or a procedure of a view"
-  (check-equal? 'editable (keys:on-screen-keyboard)))

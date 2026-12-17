@@ -20,7 +20,7 @@
 
 (test "a status line is a footer marked with status-line:keymap, the right side's segments in their own element"
   (let ([f (status-line-test:footer (view))])
-    (check-equal? (views:keymap-mark status-line:keymap) (test-user:element-attribute f "data-keymap"))
+    (check-equal? (views:keymap-mark status-line:keymap) (test-user:element-attribute f "data-tuna-at"))
     (check-equal? '("status-line:major-mode" "status-line:minor-modes")
       (map (lambda (e) (test-user:element-attribute e "data-segment"))
            (test-user:elements (car (test-user:elements f "status-line-right")) "status-line-segment"))))

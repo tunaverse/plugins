@@ -1,7 +1,9 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (design-tokens) (views) (layout) (buffers)
-        (minibuffer) (completion) (completion-list) (command-picker))
+        (minibuffer) (completion) (completion-list) (command-picker) (views-test box))
 
 (define page (test-browser:open (page-options [width 1000] [height 700])))
+
+(views-test/box:install! page)
 
 (define (evaluate js)
   (let ([answer (test-browser:call
@@ -17,7 +19,7 @@
 ;; The thumb's alpha, the first colour of the computed scrollbar-color,
 ;; which Chromium writes as rgba() or with a slash before the alpha.
 (define (thumb-alpha selector)
-  (evaluate (string-append "(() => { const c = getComputedStyle(document.querySelector('" selector "')).scrollbarColor.split(')')[0];"
+  (evaluate (string-append "(() => { const c = getComputedStyle(scrollBox(document.querySelector('" selector "'))).scrollbarColor.split(')')[0];"
                            " return Number(c.includes('/') ? c.split('/')[1] : c.startsWith('rgba') ? c.split(',')[3] : 1); })()")))
 
 (define (point-at selector)

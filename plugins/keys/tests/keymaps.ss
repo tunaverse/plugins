@@ -248,7 +248,7 @@
   (keys:bind! decided-e "C-c z a" keys-test/completions:dabbrev)
   (keys:remap! decided-d second-command third-command)
   (test-user:show! "|text")
-  (let ([posn (keys-test:posn-at 0)])
+  (let ([posn (keys-test:posn-at 1)])
     (with-keymaps-entry (lambda (client posn) (if posn (list decided-e decided-g) (list decided-d decided-g)))
       (lambda ()
         (let ([typed (keys:active-bindings client)] [clicked (keys:active-bindings client posn)])

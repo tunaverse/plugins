@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (layout) (layout-split) (layout-tabs) (layout-scroll) (layout-float)
+(import (tuna) (test) (test-runner) (test-user) (layout) (layout-split) (layout-tabs) (layout-float)
         (views) (buffers) (document) (haml)
         (layout-test parts))
 
@@ -56,17 +56,6 @@
   (check-equal? '((layout:shift-forward "a locked part")) (test-runner:shown-reports-during (lambda () (test-user:press! "k L"))))
   (check-equal? '(layout-split:container "n3" (layout-split:container "n4" "n5")) (main)))
 
-(define (strip-placement)
-  (test-user:settle)
-  (test-user:element-attribute (car (test-user:elements (test-user:screen) "layout-strip")) "data-placement"))
-
-(test "moving the focused column along a strip places the strip again, so it scrolls to the column's new place"
-  (start! 4 (lambda () (layout-scroll:container '() (v 3) (v 4) (v 5))))
-  (let ([placed (strip-placement)])
-    (test-user:press! "L")
-    (check-equal? '(layout-scroll:container "n3" "n5" "n4") (main))
-    (check (not (equal? placed (strip-placement))))))
-
 (test "I lifts the part out of its container, before it from its first place and after it from any other; a split left one child collapses"
   (start! 5 (lambda () (row (v 3) (column (v 4) (v 5 '(weight . 5)) (v 6)))))
   (test-user:press! "I")
@@ -90,9 +79,9 @@
   (check-equal? '(layout-split:container "n3" "n4") (main)))
 
 (test "K moves the part into the nearest container after it, as its first child, else before it, as its last, taking that kind's place attributes"
-  (start! 3 (lambda () (row (v 3 '(weight . 2)) (v 4) (layout-scroll:container '() (v 5 '(size . 1/3))))))
+  (start! 3 (lambda () (row (v 3 '(weight . 2)) (v 4) (layout-tabs:container '() (v 5)))))
   (test-user:press! "K")
-  (check-equal? (row (v 4) (layout-scroll:container '() (v 3 '(size . 1/2)) (v 5 '(size . 1/3)))) (main-datum))
+  (check-equal? (row (v 4) (layout-tabs:container '() (v 3) (v 5))) (main-datum))
   (check-equal? '("n3" "n3") (list (part) (selected)))
   (start! 6 (lambda () (row (layout-float:container '() (v 3)) (v 4) (v 6))))
   (test-user:press! "K")
@@ -123,9 +112,9 @@
   (check-equal? "n4" (main)))
 
 (test "- replaces a container with its children, which share its numeric place attributes; the root's part only when one part takes its place"
-  (start! 4 (lambda () (layout-scroll:container '() (v 3 '(size . 1/2)) (layout-split:container '((direction . column) (size . 1/2)) (v 4) (v 5 '(weight . 4))))))
+  (start! 4 (lambda () (row (v 3 '(weight . 2)) (layout-split:container '((direction . column) (weight . 2)) (v 4) (v 5 '(weight . 4))))))
   (test-user:press! "i -")
-  (check-equal? (layout-scroll:container '() (v 3 '(size . 1/2)) (v 4 '(size . 1/4)) (v 5 '(size . 1/4))) (main-datum))
+  (check-equal? (row (v 3 '(weight . 2)) (v 4 '(weight . 1)) (v 5 '(weight . 1))) (main-datum))
   (check-equal? "n4" (part))
   (start! 3 (lambda () (row (v 3) (v 4))))
   (test-user:press! "i -")
@@ -148,9 +137,9 @@
   (check-equal? '(layout-split:container "n4") (part))
   (check-raises (test-runner:raised-with 'layout:wrap! "not the datum of a container")
                 (layout:wrap! (lambda (parts) (list 'nonsense '() (car parts)))))
-  (test-user:press! "w t w s w f w r")
+  (test-user:press! "w t w f w r")
   (check-equal? '(layout-split:container "n3"
-                   (layout-split:container (layout-float:container (layout-scroll:container (layout-tabs:container (layout-split:container "n4"))))))
+                   (layout-split:container (layout-float:container (layout-tabs:container (layout-split:container "n4")))))
                 (main)))
 
 (test "the verbs act on the selected view's atom outside the mode"

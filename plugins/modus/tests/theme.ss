@@ -68,6 +68,6 @@
     (list (modus-test/modus-file:theme-contrast "focus" "bar") (modus-test/modus-file:theme-contrast "focus" "surface")
           (modus-test/modus-file:theme-contrast "border" "surface") (modus-test/modus-file:theme-contrast "chrome" "surface"))))
 
-(test "a strip's edge cards, bordered in the strong border on the chrome, meet WCAG's 3:1 for graphics"
+(test "the strong border on the chrome meets WCAG's 3:1 for graphics"
   (check-equal? '(5.22 4.45) (modus-test/modus-file:theme-contrast "border-strong" "chrome")))
 

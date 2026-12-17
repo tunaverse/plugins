@@ -63,7 +63,8 @@
                          (exists (lambda (l) (equal? name (test-user:element-text l)))
                                  (test-user:elements n "ui-link")))
                        (test-user:elements (%help-element) "node"))])
-    (string->number (test-user:element-attribute (car (last-pair nodes)) "data-at"))))
+    (let ([mark (test-user:element-attribute (car (last-pair nodes)) "data-tuna-at")])
+      (string->number (substring mark 1 (string-length mark))))))
 
 (define (click-link! name)
   (test-user:click-element!

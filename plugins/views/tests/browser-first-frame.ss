@@ -1,7 +1,9 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (haml) (views) (layout) (buffers) (document) (options) (ui) (views-test md)
-        (minibuffer) (completion) (completion-list) (command-picker) (views-test settled))
+        (minibuffer) (completion) (completion-list) (command-picker) (views-test settled) (views-test box))
 
 (define page (test-browser:open (page-options [width 1000] [height 700])))
+
+(views-test/box:install! page)
 
 (define (evaluate js)
   (let ([answer (test-browser:call
@@ -12,27 +14,33 @@
 
 (evaluate views-test/settled:install-js)
 
+;; The view's rows: those drawn and those its own stand-ins stand for.
+(define total-js
+  (string-append
+    "(Array.from(v.querySelectorAll(':scope > .view-spacer'), (s) => Number(s.dataset.tunaCount)).reduce((a, n) => a + n, 0)"
+    " + Array.from(v.querySelectorAll('[data-tuna-row]')).filter((r) => r.closest('.view') === v).length)"))
+
 (define rows-js
   (string-append
-    "Number(v.dataset.blocks)"
-    " * v.querySelector('.ui-list-row, .line[data-block]').getBoundingClientRect().height"))
+    total-js
+    " * v.querySelector('.ui-list-row, .line[data-tuna-row]').getBoundingClientRect().height"))
 
 (define (frames-js selector expected-js)
   (string-append
     "(async () => { const v = document.querySelector('" selector "');"
     " const expected = " expected-js ";"
-    " const heights = new Set([v.scrollHeight]);"
+    " const heights = new Set([scrollBox(v).scrollHeight]);"
     " const r = v.getBoundingClientRect();"
-    " v.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
-    " const range = v.scrollHeight - v.clientHeight;"
-    " let on = true; const watch = () => { if (!on) return; heights.add(v.scrollHeight); requestAnimationFrame(watch); };"
+    " scrollBox(v).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
+    " const range = scrollBox(v).scrollHeight - scrollBox(v).clientHeight;"
+    " let on = true; const watch = () => { if (!on) return; heights.add(scrollBox(v).scrollHeight); requestAnimationFrame(watch); };"
     " requestAnimationFrame(watch);"
     " const view = Number(v.dataset.view);"
-    " for (let i = 1; i <= 10; i++) { v.scrollTop = Math.round(range * i / 10); await window.__settled(view); }"
-    " const released = v.scrollTop;"
+    " for (let i = 1; i <= 10; i++) { scrollBox(v).scrollTop = Math.round(range * i / 10); await window.__settled(view); }"
+    " const released = scrollBox(v).scrollTop;"
     " window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));"
-    " await window.__settled(view); on = false; heights.add(v.scrollHeight);"
-    " return [expected, Array.from(heights), released, v.scrollTop]; })()"))
+    " await window.__settled(view); on = false; heights.add(scrollBox(v).scrollHeight);"
+    " return [expected, Array.from(heights), released, scrollBox(v).scrollTop]; })()"))
 
 (define check-exact
   (case-lambda
@@ -53,13 +61,54 @@
     (buffers:with-buffer b (options:set-local! views:wrap-lines #f))
     (check-exact (show! b))))
 
-(test "a wrapped long line is as tall as its pieces from the first frame, those not drawn in stand-ins, and nothing moves at rest"
-  (let ([b (buffers:make (buffers:free-name "one-line") (make-string (* 512 300) #\x))])
-    (check-exact (show! b)
-      (string-append
-        "(v.querySelectorAll('.line[data-segment]').length"
-        " + Array.from(v.querySelectorAll(':scope > .view-content > [data-pieces]'), (s) => Number(s.dataset.pieces)).reduce((a, n) => a + n, 0))"
-        " * v.querySelector('.line[data-segment]').getBoundingClientRect().height"))))
+;; The scroll height of the first frame in which a view showing another
+;; buffer is seen.
+(define first-height-js
+  (string-append
+    "(() => { const old = document.querySelector('.layout-view.selected .view').dataset.showing; window.__firstHeight = null;"
+    " const look = () => { const v = document.querySelector('.layout-view.selected .view');"
+    "   const c = v && v.shadowRoot && v.shadowRoot.getElementById('content');"
+    "   if (v && v.dataset.showing !== old && c && c.style.opacity === '') { window.__firstHeight = scrollBox(v).scrollHeight; return; }"
+    "   requestAnimationFrame(look); };"
+    " requestAnimationFrame(look); return true; })()"))
+
+;; A thumb drawn down the whole range and back to the middle draws the
+;; line's pieces all along it; what was at the view's top when the thumb
+;; let go is where it was once the page rests.
+(define (settled-js selector)
+  (string-append
+    "(async () => { const v = document.querySelector('" selector "');"
+    " const r = v.getBoundingClientRect(); const view = Number(v.dataset.view);"
+    " scrollBox(v).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, pointerType: 'mouse', clientX: r.right - 2, clientY: r.top + 5 }));"
+    " for (const share of [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 0.5]) {"
+    "   scrollBox(v).scrollTop = Math.round((scrollBox(v).scrollHeight - scrollBox(v).clientHeight) * share); await window.__settled(view); }"
+    " const top = () => { const p = Array.from(v.querySelectorAll('[data-tuna-piece]')).find((e) => e.getClientRects()[0].bottom > r.top);"
+    "   return [p.dataset.tunaPiece, p.getClientRects()[0].top - r.top]; };"
+    " const held = top();"
+    " window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));"
+    " await window.__settled(view);"
+    " return [scrollBox(v).scrollHeight, held, top()]; })()"))
+
+;; A wrapped line's pieces flow as one paragraph, so the rows each takes
+;; differ: the stand-ins' estimate of those not drawn is off by a share
+;; until a hand has drawn them. At 1000 and 600 px wide it was off by
+;; 0.7 and 0.4 per cent.
+(define (first-share b)
+  (evaluate first-height-js)
+  (let* ([selector (show! b)]
+         [first (begin (test-runner:wait-until (lambda () (evaluate "window.__firstHeight !== null"))) (evaluate "window.__firstHeight"))]
+         [answer (vector->list (evaluate (settled-js selector)))]
+         [held (vector->list (cadr answer))] [rested (vector->list (caddr answer))])
+    (check-equal? (car held) (car rested))
+    (check (< (abs (- (cadr held) (cadr rested))) 1))
+    (/ (abs (- first (car answer))) (car answer))))
+
+(define (wrapped-line)
+  (buffers:make (buffers:free-name "one-line")
+    (apply string-append (map (lambda (i) (vector-ref '#("alpha " "be " "gamma " "delta ") (mod (* i 7919) 4))) (iota 40000)))))
+
+(test "a wrapped long line's first frame is within a fiftieth of its settled height, and nothing moves at rest"
+  (check (< (first-share (wrapped-line)) 1/50)))
 
 (test "a list of rows is its true height from the first frame, and nothing moves at rest"
   (let ([b (buffers:make (buffers:free-name "rows") (ui:list '()))])
@@ -83,9 +132,9 @@
   (evaluate
     (string-append
       "(() => { window.unseenSeen = false;"
-      " new MutationObserver(() => { for (const c of document.querySelectorAll('.view-content'))"
-      "   if (c.style.opacity === '0') window.unseenSeen = true; })"
-      "   .observe(document.body, { subtree: true, attributes: true, attributeFilter: ['style'] });"
+      " for (const v of document.querySelectorAll('.view')) { const c = v.shadowRoot?.getElementById('content'); if (!c) continue;"
+      "   new MutationObserver(() => { if (c.style.opacity === '0') window.unseenSeen = true; })"
+      "     .observe(c, { attributes: true, attributeFilter: ['style'] }); }"
       " return true; })()"))
   (let ([b (buffers:make (buffers:free-name "thin")
              (apply views-test/md:doc '() (map (lambda (i) (thin '() (format "row ~a" i))) (iota 3000))))])
@@ -95,8 +144,8 @@
           (evaluate
             (string-append
               "(() => { const v = document.querySelector('" selector "');"
-              " const c = v.querySelector(':scope > .view-content');"
-              " const lines = c.querySelector(':scope > .view-lines').getBoundingClientRect();"
+              " const c = v.shadowRoot.getElementById('content');"
+              " const lines = v.querySelector(':scope > .view-lines').getBoundingClientRect();"
               " const r = v.getBoundingClientRect();"
               " return c.style.opacity === '' && lines.bottom >= r.bottom - 1; })()"))))
       (check-equal? #t (evaluate "window.unseenSeen")))))
@@ -113,23 +162,23 @@
           " if (!v) return false;"
           " const row = v.querySelector('.ui-list-row').getBoundingClientRect().height;"
           " const drawn = v.querySelectorAll('.ui-list-row').length * row;"
-          " return drawn <= v.clientHeight * (1 + 2 * Number(v.dataset.drawnScreens)) + row; })()"))))
+          " return drawn <= scrollBox(v).clientHeight * (1 + 2 * Number(v.getAttribute('reach'))) + row; })()"))))
   (test-browser:press! page "C-g"))
 
 (test "a view keeps views:drawn-screens view heights drawn beyond its edges, and once that covers its reach a screen that changes no size makes it ask nothing"
   (let* ([b (buffers:make (buffers:free-name "covered")
               (apply string-append (map (lambda (i) (format "line ~a of a file\n" i)) (iota 3000))))]
          [selector (show! b)])
-    (views:scroll-to! (layout:selected-view) (document:line-start (buffers:document b) 1500) (views:align top))
+    (views:place! (layout:selected-view) (document:line-start (buffers:document b) 1500) (views:edge start))
     (test-browser:wait-for-applied page)
     (test-runner:wait-until
       (lambda ()
         (evaluate
           (string-append
             "(() => { const v = document.querySelector('" selector "');"
-            " const lines = v.querySelector(':scope > .view-content > .view-lines').getBoundingClientRect();"
-            " const r = v.getBoundingClientRect(); const reach = Number(v.dataset.drawnScreens) * v.clientHeight;"
-            " const row = v.querySelector('.line[data-block]').getBoundingClientRect().height;"
+            " const lines = v.querySelector(':scope > .view-lines').getBoundingClientRect();"
+            " const r = v.getBoundingClientRect(); const reach = Number(v.getAttribute('reach')) * scrollBox(v).clientHeight;"
+            " const row = v.querySelector('.line[data-tuna-row]').getBoundingClientRect().height;"
             " const above = r.top - lines.top, below = lines.bottom - r.bottom;"
             " return above >= reach / 2 && below >= reach / 2 && above <= reach + 3 * row && below <= reach + 3 * row; })()"))))
     (let ([sent (evaluate (format "window.__reportsSent(~a)" (views:id (layout:selected-view))))])

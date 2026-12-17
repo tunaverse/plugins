@@ -54,7 +54,7 @@
   (check-equal? `(span (\x40; (class "test-line-segment") (data-segment ,(symbol->string greeting))) "hi")
     (sxml (ui:segment-element greeting "test-line-segment" "hi")))
   (check-equal? `(button (\x40; (class "test-line-segment") (type "button") (tabindex "-1")
-                                 (data-segment ,(symbol->string clickable)) (data-keymap ,(views:keymap-mark clicks)))
+                                 (data-segment ,(symbol->string clickable)) (data-tuna-at ,(views:keymap-mark clicks)))
                   "click")
     (sxml (ui:segment-element clickable "test-line-segment" "click")))
   (check-equal? `(span (\x40; (class "test-line-segment") (data-segment ,(symbol->string greeting))))

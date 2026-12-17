@@ -121,14 +121,14 @@
   (%check-listening 'voice:stop! l)
   (unless (%listening-ended? l)
     (jobs:stop! (%listening-job l))
-    (web:call-page! (%listening-client l) "voice-stop" (%listening-number l))
+    (web:call-page! (%listening-client l) "tunaVoiceStop" (%listening-number l))
     (%end! l 'stopped)))
 
 (define (close-input! l)
   (%check-main-thread 'voice:close-input!)
   (%check-listening 'voice:close-input! l)
   (unless (%listening-ended? l)
-    (web:call-page! (%listening-client l) "voice-stop" (%listening-number l))))
+    (web:call-page! (%listening-client l) "tunaVoiceStop" (%listening-number l))))
 
 (define (listening? v) (and (%listening? v) (not (%listening-ended? v))))
 
@@ -158,7 +158,7 @@
                      (lambda (end) (unless (eq? end 'stopped) (%end! l end)))))))
              (set! %current l)
              (%publish!)
-             (web:call-page! client "voice-start"
+             (web:call-page! client "tunaVoiceStart"
                (list (cons "capture" (%listening-number l)) (cons "rate" 16000) (cons "chunk" 1600)))
              l)))))
 

@@ -16,6 +16,13 @@
 
 (define (scroll! top) (views-test/page:report! desktop v top 0 #t))
 
+;; A page is drawn the rows it asks for: those the fake page asks with
+;; TOP at its top edge, a row a line, read as the lines of that range.
+(define (asked-lines top)
+  (let ([rows (views-test/page:field (views-test/page:field (views-test/page:report-item desktop v top 0 #t) "ask") "rows")])
+    (treesit-test:lines-of b (cons (treesit-test:line-start b (+ (vector-ref rows 0) 1))
+                                   (treesit-test:line-start b (+ (vector-ref rows 1) 1))))))
+
 (define (reported thunk)
   (map (lambda (c) (list (condition-who c) (condition-message c))) (test-runner:reports-during thunk)))
 
@@ -27,7 +34,7 @@
                     (views:set-buffer! v b)
                     (modes:set-major-mode python:mode b))))
   (check-equal? '() (reported (lambda () (scroll! 300) (scroll! 600) (scroll! 603))))
-  (check-equal? '((564 661)) (map (lambda (r) (treesit-test:lines-of b r)) (views:drawn-ranges v)))
+  (check-equal? (list (asked-lines 603)) (map (lambda (r) (treesit-test:lines-of b r)) (views:drawn-ranges v)))
   (check-equal? '() (treesit-test:spans b))
   (check-equal? '() (treesit-test:job-events)))
 

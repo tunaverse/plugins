@@ -18,8 +18,9 @@
 (define (scroll-report! page view k)
   (let ([c (views-test/page:client page)])
     (parameterize ([web:current-client c])
-      ((tables:ref web:input-handlers "scroll") c
-       (views-test/page:report-item page view (+ 1 (mod k 300)) (mod k 7) (odd? (quotient k 9)))))))
+      ((tables:ref web:input-handlers "view") c
+       (append (views-test/page:report-item page view (+ 1 (mod k 300)) (mod k 7) (odd? (quotient k 9)))
+               (list (cons "r" (+ k 1))))))))
 
 (define (step! k)
   (let* ([v (list-ref all (mod k 2))]
@@ -33,7 +34,7 @@
       [(4) (scroll-report! (if (even? k) desktop phone) v k)]
       [(5) (if (null? (cdr (views:cursors v))) (views:add-cursor! v p) (views:remove-cursor! v (cadr (views:cursors v))))]
       [(6) (buffers:replace! text p (min (- size 1) (+ p 5)) "")]
-      [(7) (views:scroll-to! v p (views:align center))
+      [(7) (views:place! v p (views:edge center))
            (when (zero? (mod k 63))
              (web:close-client! (views-test/page:client phone))
              (set! phone (views-test/page:open 200)))]

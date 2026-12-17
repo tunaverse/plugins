@@ -148,16 +148,16 @@
   (let* ([jumped '()] [note (lambda (v) (set! jumped (cons (views:point v) jumped)))]
          [placements '()] [placed (lambda (next v p align) (set! placements (cons (list p align) placements)) (next v p align))])
     (hooks:add! jump-history:after-jump note)
-    (advice-add! views:scroll-to! placed)
+    (advice-add! views:place! placed)
     (commands:run jump first 9)
     (commands:run show (buffers:make "fourth" "x\n"))
     (check-equal? '("fourth" () ()) (list (car (here)) jumped placements))
     (commands:run jump first 5)
     (check-equal? '() placements)
     (jump-history:after-jump (jump-history-test:view))
-    (advice-remove! views:scroll-to! placed)
+    (advice-remove! views:place! placed)
     (hooks:remove! jump-history:after-jump note)
-    (check-equal? (list '(5) (list (list 5 (views:align center)))) (list jumped placements))))
+    (check-equal? (list '(5) (list (list 5 (views:edge center)))) (list jumped placements))))
 
 (test "after-jump and after-return mark point's line for a moment, until the next command"
   (jump-history:after-jump (jump-history-test:view))

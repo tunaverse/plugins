@@ -68,7 +68,7 @@
 (test "a view placed at line 1000 is drawn around it, and the job's first answer holds that range in its final colours"
   (watch! b)
   (views:set-buffer! v b)
-  (views:scroll-to! v (treesit-test:line-start b 1000) (views:align top))
+  (views:place! v (treesit-test:line-start b 1000) (views:edge start))
   (test-user:settle)
   (let ([drawn (drawn-lines v b)])
     (check-equal? 1 (length drawn))
@@ -80,10 +80,17 @@
   (check-equal? (drawn-runs b) first-runs)
   (check (pair? (car first-runs))))
 
+;; A page is drawn the rows it asks for: those the fake page asks with
+;; TOP at its top edge, a row a line, read as the lines of that range.
+(define (asked-lines top)
+  (let ([rows (views-test/page:field (views-test/page:field (views-test/page:report-item desktop v top 0 #t) "ask") "rows")])
+    (treesit-test:lines-of b (cons (treesit-test:line-start b (+ (vector-ref rows 0) 1))
+                                   (treesit-test:line-start b (+ (vector-ref rows 1) 1))))))
+
 (test "once the buffer is coloured, a scroll that moves the drawn range colours nothing again"
   (treesit-test:sets b)
   (views-test/page:report! desktop v 1300 0 #t)
-  (check-equal? '((1259 1341)) (drawn-lines v b))
+  (check-equal? (list (asked-lines 1300)) (drawn-lines v b))
   (test-user:settle)
   (check-equal? '() (treesit-test:sets b)))
 
@@ -102,9 +109,9 @@
 
 (test "of two views of a buffer, each drawn range is coloured before anything else, and both show the same colours"
   (views:set-buffer! v c)
-  (views:scroll-to! v (treesit-test:line-start c 1000) (views:align top))
+  (views:place! v (treesit-test:line-start c 1000) (views:edge start))
   (let ([w (layout-split:split-view! v (layout-split:direction column) c)])
-    (views:scroll-to! w (treesit-test:line-start c 300) (views:align top))
+    (views:place! w (treesit-test:line-start c 300) (views:edge start))
     (test-user:settle)
     (let ([ranges (append (views:drawn-ranges v) (views:drawn-ranges w))])
       (check-equal? '(#t #t)

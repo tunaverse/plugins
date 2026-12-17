@@ -23,7 +23,7 @@
     (buffers:insert! out end "line 4\n")
     (check-equal? (+ end 7) (views:point v))
     (check-equal? 1 (views:point w))
-    (check-equal? '(same follow) (kind-of v))
+    (check-equal? '(new follow) (kind-of v))
     (buffers:replace! out end (+ end 7) "line 4, again\n")
     (check-equal? (end-of out) (views:point v))))
 

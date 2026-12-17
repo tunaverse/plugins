@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (web) (layout) (views) (buffers) (document) (keys) (commands) (editing) (ui) (ui-test))
+(import (tuna) (test) (test-runner) (test-user) (web) (layout) (views) (buffers) (document) (keys) (commands) (editing) (ui) (ui-test) (views-test page))
 
 (define view ui-test:view)
 
@@ -37,15 +37,19 @@
     (views:with-view (view) (commands:run ui:next-row 500))
     (check-equal? (list 99 0) (list (selected) (- (buffers:version b) v0)))))
 
-(test "only the rows a view draws are drawn: before its page reports, the row above point's and a run below it"
-  (let ([drawn-rows (make-eqv-hashtable)])
+;; A command that takes point far from what a page shows lays it at the
+;; centre, and the rows drawn before the page reports are the first guess
+;; around a centre: half the guess, less point's own, each side of it.
+(test "only the rows a view draws are drawn: before its page reports, a run around point's row"
+  (let ([drawn-rows (make-eqv-hashtable)] [half (quotient (views-test/page:first-guess) 2)])
     (ui:set-rows! b (lst) 1000 (lambda (i) (hashtable-set! drawn-rows i #t) (number-row i)) choose)
     (ui:select-row! (lst) (view) 500)
     (hashtable-clear! drawn-rows)
     (ui-test:drawn (view))
     (let ([rows (vector->list (hashtable-keys drawn-rows))])
-      (check-equal? (list 499 (+ (- (apply max rows) 499) 1)) (list (apply min rows) (length rows)))
-      (check (< 510 (apply max rows) 999)))))
+      (check-equal? (list (- 500 half) (+ half 1 half)) (list (apply min rows) (length rows)))
+      (check (<= (apply min rows) 500 (apply max rows)))
+      (check (< (length rows) 1000)))))
 
 (test "a million rows are one edit, and new rows keep each view's index clamped"
   (ui:set-rows! b (lst) 1000000 number-row choose)
@@ -61,7 +65,7 @@
 (test "RET, or a click or middle click on a row, calls choose with the row, the click first moving point to it"
   ;; The page here never reports, so rows above the selected one are
   ;; drawn once the view is scrolled above it.
-  (views:scroll-to! (view) 91 (views:align top))
+  (views:place! (view) 91 (views:edge start))
   (test-user:press! "RET")
   (ui-test:click-token! (view) 97)
   (check-equal? '((96 99) 96) (list chosen (selected)))
@@ -169,7 +173,7 @@
   (ui:select-row! (hl) (view) 3)
   (let* ([drawn (ui-test:drawn (view))]
          [heading (find (lambda (e) (equal? "mid" (test-user:element-text e))) (test-user:elements drawn "ui-list-heading"))]
-         [row-holders (filter (lambda (e) (pair? (test-user:elements e "ui-list-row"))) (test-user:elements-with drawn "data-at"))])
+         [row-holders (filter (lambda (e) (pair? (test-user:elements e "ui-list-row"))) (test-user:elements-with drawn "data-to"))])
     (check (for-all (lambda (e) (null? (test-user:elements e "ui-list-heading"))) row-holders))
     (check-equal? 'li (car heading))))
 
@@ -238,7 +242,7 @@
   (ui-test:show! b)
   (ui:set-rows! b (lst) 3 number-row choose)
   (ui:select-row! (lst) (view) 2)
-  (views:scroll-to! (view) (views:point (view)) (views:align top))
+  (views:place! (view) (views:point (view)) (views:edge start))
   (check (not (views:following? (view))))
   (ui:select-row! (lst) (view) #f)
   (check-equal? '(#f (("0" #f clickable) ("1" #f clickable) ("2" #f clickable))) (list (selected) (rows-drawn (view))))

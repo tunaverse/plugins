@@ -451,30 +451,30 @@
     (let ([b (show-revision (git-mode:current-repository) revision (git:diff-arguments))])
       (layout:select! (layout:display-buffer b)))))
 
-(define (%show-or-scroll! who scroll)
+(define (%show-or-scroll! who direction)
   (let ([repository (git-mode:current-repository)])
-    (show-or-scroll-revision! repository (or (%revision-at (views:current)) (%read-revision "Show commit: ")) scroll)))
+    (show-or-scroll-revision! repository (or (%revision-at (views:current)) (%read-revision "Show commit: ")) direction)))
 
 ;; As Magit's magit-diff-show-or-scroll: a commit buffer shown with this
 ;; commit scrolls, else it shows the commit, unselected.
-(define (show-or-scroll-revision! repository revision scroll)
+(define (show-or-scroll-revision! repository revision direction)
   (let* ([name (%commit-name repository revision)]
          [existing (let ([b (git-mode:unlocked-buffer repository revision-mode)])
                      (and b (pair? (views:showing b)) (equal? (%spec-range (buffers:with-buffer b (git-mode:value))) name) b))])
     (if existing
         (let ([v (car (views:showing existing))])
           (guard (c [(views:scroll-limit? c)
-                     (views:set-point! v (if (eq? scroll views:scroll-forward!) 0 (views:previous-stop v (document:length (buffers:document existing)))))])
-            (scroll v)))
+                     (views:set-point! v (if (eq? direction (views:direction forward)) 0 (views:previous-stop v (document:length (buffers:document existing)))))])
+            (views:page! v direction)))
         (layout:display-buffer (show-revision repository revision (git:diff-arguments))))))
 
 (commands:define-command (show-or-scroll-up)
   "Shows the commit at point in the commit buffer without selecting it; when that buffer already shows it, scrolls its view up a page."
-  (%show-or-scroll! 'git-diff:show-or-scroll-up views:scroll-forward!))
+  (%show-or-scroll! 'git-diff:show-or-scroll-up (views:direction forward)))
 
 (commands:define-command (show-or-scroll-down)
   "As git-diff:show-or-scroll-up, scrolling down."
-  (%show-or-scroll! 'git-diff:show-or-scroll-down views:scroll-backward!))
+  (%show-or-scroll! 'git-diff:show-or-scroll-down (views:direction backward)))
 
 (define (%list-diff section view)
   (case (ui:section-type section)

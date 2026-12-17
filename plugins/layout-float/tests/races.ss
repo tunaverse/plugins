@@ -1,5 +1,5 @@
-(import (tuna) (test) (layout) (layout-scroll) (layout-float) (views) (buffers) (document) (tables) (web) (plugins)
-        (haml) (test-user) (test-runner) (rename (only (chezscheme) sleep) (sleep chez:sleep)))
+(import (tuna) (test) (layout) (layout-split) (layout-float) (views) (buffers) (document) (plugins)
+        (test-user) (test-runner) (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 
 (define request-quit! (test-runner:running-task-canceller))
 
@@ -22,7 +22,7 @@
   (buffers:replace! layout:buffer 1 (- n 1)
     (document:from-datum
       (layout:region '((other-view . #t))
-        (layout-scroll:container '() (atom (views:make notes)) (atom (views:make notes))
+        (layout-split:container '((direction . row)) (atom (views:make notes)) (atom (views:make notes))
           (layout-float:container '() (atom (views:make notes))))))))
 (test-user:settle)
 
@@ -33,21 +33,8 @@
 
 (define (pick ls k) (list-ref ls (mod k (length ls))))
 
-(define %reports 0)
-
-(define (strip-report! client shown k)
-  (let ([scrollers (test-user:elements-with (html->sxml (layout:screen client)) "data-scroller")])
-    (unless (null? scrollers)
-      (set! %reports (+ %reports 1))
-      (let ([s (car scrollers)] [focus (views:id (pick shown k))])
-        ((tables:ref web:input-handlers "scroller") client
-         `(("type" . "scroller") ("scroller" . ,(string->number (test-user:element-attribute s "data-scroller")))
-           ("placement" . ,(string->number (test-user:element-attribute s "data-placement"))) ("report" . ,%reports)
-           ("items" . ,(list->vector (map views:id shown))) ("whole" . ,(list->vector (map views:id shown))) ("settled" . #t)
-           ("item" . ,focus) ("align" . "start") ("focus" . ,focus)))))))
-
-;; The commands refuse many of these steps, as a locked part or no strip;
-;; any other raise is a fault the stress found.
+;; The commands refuse many of these steps, as a locked part; any other
+;; raise is a fault the stress found.
 (define (attempt thunk) (guard (c [(error? c) #f]) (thunk)))
 
 ;; A plugin asks before it deletes a part, as the API's refusal is a
@@ -58,25 +45,18 @@
   (let* ([shown (layout:views)] [many? (> (length (atom-ids (tree))) 10)])
     (attempt
       (lambda ()
-        (case (mod k 16)
-          [(0) (if many? (delete! (layout:view-node (pick shown k))) (layout-scroll:display-in-new-column notes))]
-          [(1) (layout-scroll:consume)]
-          [(2) (layout-scroll:expel)]
-          [(3) (if (even? k) (layout-scroll:consume-or-expel-left) (layout-scroll:consume-or-expel-right))]
-          [(4) (layout-scroll:cycle-size)]
-          [(5) (layout-scroll:full-size)]
-          [(6) (layout:screen desktop) (layout:screen phone)]
-          [(7) (strip-report! desktop shown k)]
-          [(8) (layout-float:toggle)]
-          [(9) (layout-float:cycle)]
-          [(10) (let ([palettes (views:showing question)])
-                  (layout-float:show-at! (if (and (odd? k) (pair? palettes)) (car palettes) (pick shown k))
-                                         1 completions 1/2 '(lines 4)))]
-          [(11) (let ([p (find (lambda (v) (eq? (views:buffer v) completions)) (views:showing completions))])
-                  (when p (layout-float:close! p)))]
-          [(12) (layout:select! (layout-float:display-palette question))]
-          [(13) (when (pair? (layout:other-views)) (layout:other-view 1))]
-          [(14) (if (even? k) (layout-scroll:first) (layout-scroll:last))]
+        (case (mod k 9)
+          [(0) (if many? (delete! (layout:view-node (pick shown k))) (layout-split:display-right notes))]
+          [(1) (layout:screen desktop) (layout:screen phone)]
+          [(2) (layout-float:toggle)]
+          [(3) (layout-float:cycle)]
+          [(4) (let ([palettes (views:showing question)])
+                 (layout-float:show-at! (if (and (odd? k) (pair? palettes)) (car palettes) (pick shown k))
+                                        1 completions 1/2 '(lines 4)))]
+          [(5) (let ([p (find (lambda (v) (eq? (views:buffer v) completions)) (views:showing completions))])
+                 (when p (layout-float:close! p)))]
+          [(6) (layout:select! (layout-float:display-palette question))]
+          [(7) (when (pair? (layout:other-views)) (layout:other-view 1))]
           [else (layout:select! (pick shown (* k 7)))])))))
 
 ;; A quit lands up to a thousand calls after its request, and the
@@ -115,7 +95,7 @@
 
 (define (once? ids) (or (null? ids) (and (not (memv (car ids) (cdr ids))) (once? (cdr ids)))))
 
-(test "quits landing in every strip and float command, draws and scroll reports leave the layout and the popups whole"
+(test "quits landing in every float command and draws leave the layout and the popups whole"
   (let ([quiet (lambda (next c) (unless (cancelled? c) (next c)))])
     (advice-add! report quiet)
     (check (> (stress! 2) 100))

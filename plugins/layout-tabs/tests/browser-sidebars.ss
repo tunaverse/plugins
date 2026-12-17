@@ -36,9 +36,9 @@
 (define (label title) (one (format ".layout-tabs-label[aria-label=\"~a\"]" title)))
 
 (define (keymap-state element)
-  (let* ([mark (test-browser:call (lambda () (element-attribute element "data-keymap")))]
+  (let* ([mark (test-browser:call (lambda () (element-attribute element "data-tuna-at")))]
          [space (let loop ([i 0]) (cond [(= i (string-length mark)) #f] [(char=? #\space (string-ref mark i)) i] [else (loop (+ i 1))]))])
-    (and space (substring mark (+ space 1) (string-length mark)))))
+    (and space (substring mark (+ space 1) (let loop ([i (+ space 1)]) (cond [(= i (string-length mark)) i] [(char=? #\space (string-ref mark i)) i] [else (loop (+ i 1))]))))))
 
 (define (click! element) (test-browser:click! page element))
 

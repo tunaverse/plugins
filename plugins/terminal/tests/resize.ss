@@ -4,7 +4,7 @@
 (define phone (views-test/page:open 100))
 
 (define (measure! page columns rows)
-  (views-test/page:report! page (terminal-test:view) 1 0 #t (cons "columns" columns) (cons "rows" rows)))
+  (views-test/page:report! page (terminal-test:view) 1 0 #t (cons "cells" (vector columns rows))))
 
 (define (body-size page) (call-with-values (lambda () (views:body-size (terminal-test:view) (views-test/page:client page))) list))
 

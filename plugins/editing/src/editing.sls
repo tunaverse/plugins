@@ -14,6 +14,9 @@
 (options:define-option backward-kill-word-stops-at-whitespace? #f boolean?
   "When true, backward-kill-word with a count of 1 after spaces, tabs or line breaks deletes only them, without putting them on the kill ring.")
 
+(options:define-option line-move-visual #t boolean?
+  "When true, next-line and previous-line move by the rows the page that sent the key shows a wrapped line in, as Emacs's line-move-visual; when false, and wherever no page shows the view's rows, they move by the buffer's lines.")
+
 (modes:define-minor-mode electric-indent
   "Whether newline, run as a command in a buffer whose major mode has an indenter, indents the line it starts and the line it ends."
   (default #t))
@@ -920,13 +923,15 @@
 
 (define move-cursors!
   (case-lambda
-    [(who view n target) (%move-cursors! who view n target #f)]
+    [(who view n target) (%move-cursors! who view n target #f views:set-cursor-goal!)]
     [(who view n target message)
      (unless (or (string? message) (procedure? message))
        (assertion-violation 'editing:move-cursors! "not a string or a procedure" message))
-     (%move-cursors! who view n target message)]))
+     (%move-cursors! who view n target message views:set-cursor-goal!)]))
 
-(define (%move-cursors! who view n target message)
+;; SET-GOAL! is given each cursor with what TARGET kept for it, once the
+;; cursor is placed and before cursors that met are merged.
+(define (%move-cursors! who view n target message set-goal!)
   (check-main-thread 'editing:move-cursors!)
   (unless (symbol? who)
     (assertion-violation 'editing:move-cursors! "not a symbol" who))
@@ -937,17 +942,21 @@
   (let* ([doc (buffers:document (views:buffer view))]
          [shift? (keys:shift-translated?)]
          [primary (car (views:cursors view))]
-         [before (views:cursor-point primary)])
+         [before (views:cursor-point primary)]
+         [side (views:cursor-side primary)])
     (let-values ([(lo hi) (content-bounds view doc)])
       (let loop ([cs (views:cursors view)] [goals? #f])
         (if (null? cs)
             (when goals? (note-line-motion!))
             (let-values ([(p goal) (target (car cs) doc lo hi)])
               (place! (car cs) (fxmax lo (fxmin hi p)) shift?)
-              (when goal (views:set-cursor-goal! (car cs) goal))
+              (when goal (set-goal! (car cs) goal))
               (loop (cdr cs) (or goals? (and goal #t)))))))
     (merge-met! view)
-    (when (and (not (= n 0)) (memq primary (views:cursors view)) (fx= (views:cursor-point primary) before))
+    ;; A cursor that went to the other side of its position, as from the
+    ;; start of a row to the end of the row above, has moved.
+    (when (and (not (= n 0)) (memq primary (views:cursors view)) (fx= (views:cursor-point primary) before)
+               (eqv? (views:cursor-side primary) side))
       (cond
         [(string? message) (error who message)]
         [message (error who (message n))]
@@ -1051,19 +1060,48 @@
   (check-count 'editing:backward-char n)
   (%move-chars 'editing:backward-char (- n)))
 
-(define (%move-lines who n)
+(define (%move-logical-lines who n)
   (let ([view (views:command-view who)])
     (move-cursors! who view n (line-motion-target view n))))
 
+;; Only the page lays the text out, so it says where each cursor lands;
+;; every cursor then moves in this one turn, or none does.
+(define (%move-lines who n)
+  (let* ([view (views:command-view who)]
+         [landed (and (line-move-visual) (fixnum? n) (not (fx= n 0))
+                      (views:row-motion who view n (if (line-motion-continues?) 'kept-goals 'fresh-goals)))])
+    (if landed
+        (let ([landings (make-eq-hashtable)])
+          (for-each (lambda (cursor landing) (eq-hashtable-set! landings cursor landing)) (views:cursors view) landed)
+          (%move-cursors! who view n
+            (lambda (cursor doc lo hi)
+              (let ([landing (eq-hashtable-ref landings cursor #f)])
+                (values (views:landing-position landing) landing)))
+            #f
+            (lambda (cursor landing)
+              (views:set-cursor-side! cursor (views:landing-side landing))
+              (views:set-cursor-goal-x! cursor (views:landing-goal-x landing)))))
+        (move-cursors! who view n (line-motion-target view n)))))
+
 (commands:define-command (next-line [n (commands:prefix-number)])
-  "Moves each cursor N lines down, keeping the column the run of line motions began at."
+  "Moves each cursor N lines down, keeping the column the run of line motions began at. Under line-move-visual, on a page that shows the view's rows, a line is a row of the text as the page wraps it, and what is kept is the place across the row."
   (check-count 'editing:next-line n)
   (%move-lines 'editing:next-line n))
 
 (commands:define-command (previous-line [n (commands:prefix-number)])
-  "Moves each cursor N lines up, keeping the column the run of line motions began at."
+  "Moves each cursor N lines up, as next-line moves them down."
   (check-count 'editing:previous-line n)
   (%move-lines 'editing:previous-line (- n)))
+
+(commands:define-command (next-logical-line [n (commands:prefix-number)])
+  "Moves each cursor N of the buffer's lines down, whatever rows a page shows them in, keeping the column the run of line motions began at."
+  (check-count 'editing:next-logical-line n)
+  (%move-logical-lines 'editing:next-logical-line n))
+
+(commands:define-command (previous-logical-line [n (commands:prefix-number)])
+  "Moves each cursor N of the buffer's lines up, whatever rows a page shows them in, keeping the column the run of line motions began at."
+  (check-count 'editing:previous-logical-line n)
+  (%move-logical-lines 'editing:previous-logical-line (- n)))
 
 (commands:define-command (move-beginning-of-line)
   "Moves each cursor to the start of its line."

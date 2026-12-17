@@ -7,17 +7,33 @@
     (set! seen '())
     l))
 
+(define (marked-quit? event)
+  (let ([quit (assoc "quit" event)])
+    (and quit (eq? (cdr quit) #t))))
+
+;; Each client's quit test accepts the events a test marks as quits.
 (define (open-noting name)
   (set! seen '())
-  (web:open-client
-    (lambda (client screen title) (note! (list name 'screen title)))
-    (lambda (client call value) (note! (list name 'call call value)))
-    (lambda (client question value) (note! (list name 'ask question value)) (vector "answer" value))))
+  (let ([c (web:open-client
+             (lambda (client screen title) (note! (list name 'screen title)))
+             (lambda (client call value) (note! (list name 'call call value))))])
+    (web:set-quit-test! c marked-quit?)
+    c))
 
 ;; A file of web's tests imports no plugin above web, since layout's own
 ;; draws would reach every code page a test opens.
-(define (paused-asker client name value)
-  (let ([t (spawn-task (lambda (restore) (web:ask-page client name value)))])
+(define asked #f)
+
+(define (ask! question) (set! asked question))
+
+(define (answer . fields) (cons* (cons "type" "answer") (cons "q" asked) fields))
+
+;; A raise that left a task would be reported, so the task returns it.
+(define (paused-waiter client)
+  (let ([t (spawn-task
+             (lambda (restore)
+               (guard (e [(error? e) (list 'failed (condition-message e))])
+                 (web:await client 'waiter ask!))))])
     (test-runner:wait-for-batch)
     t))
 
@@ -50,8 +66,7 @@
               (lambda ()
                 (web:open-client
                   (lambda (client screen title) (note! (list (current-owner) screen title)))
-                  (lambda (client call value) (void))
-                  (lambda (client question value) 'null))))]
+                  (lambda (client call value) (void)))))]
          [one (haml (:p "one"))]
          [two (string->utf8 "<p>two</p>")])
     (web:send-screen! c one "One")
@@ -77,8 +92,7 @@
   (let* ([main (get-thread-id)]
          [c (web:open-client
               (lambda (client screen title) (void))
-              (lambda (client call value) (note! (list call value (= main (get-thread-id)))))
-              (lambda (client question value) #f))])
+              (lambda (client call value) (note! (list call value (= main (get-thread-id))))))])
     (web:call-page! c "first" 1)
     (web:call-page! c "second" '#("two"))
     (join-task (fork-task (lambda (restore) (web:call-page! c "third" 3))))
@@ -86,78 +100,35 @@
     (check-equal? '(("first" 1 #t) ("second" #("two") #t) ("third" 3 #t)) (taken!))
     (web:close-client! c)))
 
-(test "a question is answered after the next screen given, and the asking task gets the answer"
-  (let* ([c (open-noting 'a)] [asker (paused-asker c "size" 5)])
-    (check-equal? 'paused (task-state asker))
-    (check-equal? '() (taken!))
-    (web:send-screen! c (haml (:p "one")) "One")
-    (check-equal? '(#("answer" 5)) (task-values asker))
-    (check-equal? '((a screen "One") (a ask "size" 5)) (taken!))
-    (web:close-client! c)))
-
-(test "a question about an unchanged screen is answered all the same"
-  (let ([c (open-noting 'a)])
-    (web:send-screen! c (haml (:p "one")) "One")
-    (let ([asker (paused-asker c "size" 6)])
-      (web:send-screen! c (haml (:p "one")) "One")
-      (check-equal? '(#("answer" 6)) (task-values asker)))
-    (web:close-client! c)))
-
-(test "a question to a closed client is answered #f"
-  (let ([c (open-noting 'a)])
-    (web:close-client! c)
-    (check-equal? #f (web:ask-page c "size" 1))))
-
-(test "a raise in receive-screen is reported, the client is closed and client-removed runs, and a waiting question gets #f"
+(test "a raise in receive-screen is reported, the client is closed and client-removed runs, and a command that waits for it fails"
   (let* ([removed '()] [entry (lambda (c) (set! removed (cons c removed)))]
          [c (web:open-client (lambda (client screen title) (error 'page "cannot draw"))
-                             (lambda (client call value) (void))
-                             (lambda (client question value) 'null))]
-         [asker (paused-asker c "size" 1)])
+                             (lambda (client call value) (void)))]
+         [waiter (paused-waiter c)])
     (hooks:add! web:client-removed entry)
     (check-equal? '("cannot draw") (reported-messages (lambda () (web:send-screen! c (haml (:p "one")) "One"))))
     (hooks:remove! web:client-removed entry)
-    (check-equal? '(#f) (task-values asker))
+    (check-equal? '((failed "its page has gone")) (task-values waiter))
     (check (not (memq c (web:clients))))
     (check-equal? (list c) removed)))
 
 (test "a raise in receive-call is reported and closes the client"
   (let ([c (web:open-client (lambda (client screen title) (void))
-                            (lambda (client call value) (error 'page "no such call"))
-                            (lambda (client question value) 'null))])
+                            (lambda (client call value) (error 'page "no such call")))])
     (check-equal? '("no such call") (reported-messages (lambda () (web:call-page! c "missing" 1))))
     (check (not (memq c (web:clients))))))
 
-(test "a raise in answer is reported and closes the client, and the asking task gets #f"
-  (let* ([c (web:open-client (lambda (client screen title) (void))
-                             (lambda (client call value) (void))
-                             (lambda (client question value) (error 'page "cannot answer")))]
-         [asker (paused-asker c "size" 1)])
-    (check-equal? '("cannot answer") (reported-messages (lambda () (web:send-screen! c (haml (:p "one")) "One"))))
-    (check-equal? '(#f) (task-values asker))
-    (check (not (memq c (web:clients))))))
-
-(test "calls, questions and answers cross as JSON, as they do to a browser page"
+(test "calls and answers cross as JSON, as they do to a browser page"
   (let* ([received '()]
          [c (web:open-client
               (lambda (client screen title) (void))
-              (lambda (client call value) (set! received (cons value received)))
-              (lambda (client question value) (set! received (cons value received)) (list (cons "got" value))))]
-         [asker (paused-asker c "size" '(("n" . 1) ("list" . #(1 2))))])
+              (lambda (client call value) (set! received (cons value received))))]
+         [waiter (paused-waiter c)])
     (web:call-page! c "show" '#(1 "two" #t null))
-    (web:send-screen! c (haml (:p "one")) "One")
-    (check-equal? '((("got" . (("n" . 1) ("list" . #(1 2)))))) (task-values asker))
-    (check-equal? '(#(1 "two" #t null) (("n" . 1) ("list" . #(1 2)))) (reverse received))
+    (check-equal? '(#(1 "two" #t null)) received)
+    (web:post-report! c (answer (cons "got" '(("n" . 1) ("list" . #(1 2))))))
+    (check-equal? '(("n" . 1) ("list" . #(1 2))) (cdr (assoc "got" (car (task-values waiter)))))
     (web:close-client! c)))
-
-(test "an answer JSON cannot write is a raise of the page: reported, the client closed, the asking task given #f"
-  (let* ([c (web:open-client (lambda (client screen title) (void))
-                             (lambda (client call value) (void))
-                             (lambda (client question value) car))]
-         [asker (paused-asker c "size" 1)])
-    (check-equal? 1 (length (reported-messages (lambda () (web:send-screen! c (haml (:p "one")) "One")))))
-    (check-equal? '(#f) (task-values asker))
-    (check (not (memq c (web:clients))))))
 
 (test "web:close-client! removes the client and runs client-removed; closing it again does nothing"
   (let* ([removed '()] [entry (lambda (c) (set! removed (cons c removed)))] [c (open-noting 'a)])
@@ -181,7 +152,7 @@
     (tables:remove! web:input-handlers "number")
     (web:close-client! c)))
 
-(test "an item marked as a quit cancels the client's item paused for anything but its input, with the reason quit"
+(test "an event the client's quit test accepts cancels the client's item paused for anything but its input, with the reason quit"
   (let ([c (open-noting 'a)])
     (tables:set! web:input-handlers "wait"
       (lambda (client item)
@@ -268,31 +239,6 @@
     (check-equal? 'stopped (call-with-values (lambda () (join-task reader-task)) (lambda (how detail) how)))
     (close-reading c)))
 
-;; A page that is sent no screen never answers, so its asker waits.
-(define (open-asking)
-  (let ([c (open-noting 'a)] [asker #f])
-    (tables:set! web:input-handlers "note" (lambda (client item) (note! (cdr (assoc "n" item)))))
-    (values c (lambda (ask) (tables:set! web:input-handlers "ask" (lambda (client item) (set! asker (current-task)) (ask client))))
-            (lambda () asker))))
-
-(define (asked-and-left! c leave!)
-  (web:post-input! c '(("type" . "ask")))
-  (test-runner:wait-for-batch)
-  (leave!)
-  (web:post-input! c '(("type" . "note") ("n" . 1)))
-  (wait-for-notes 1)
-  (check-equal? '(1) (taken!))
-  (for-each (lambda (type) (tables:remove! web:input-handlers type)) '("ask" "note"))
-  (web:close-client! c))
-
-(test "a command stopped while it asks its page holds its client's later items no longer"
-  (let-values ([(c set-ask! asker) (open-asking)])
-    (set-ask! (lambda (client) (web:ask-page client "size" 1)))
-    (asked-and-left! c
-      (lambda ()
-        (stop-task (asker))
-        (test-runner:wait-until (lambda () (eq? 'done (task-state (asker)))))))))
-
 ;; The spinning item holds the main thread, so the quit comes from a
 ;; thread of its own, as a page's would; a second quit, should the first
 ;; not end the item within 5 s, lets the test end and fail.
@@ -329,9 +275,9 @@
     (check-equal? '(other) (taken!))
     (web:close-client! c)))
 
-(test "items that wait behind a question run after the answer in order, each in its turn: one that raises is reported and the rest run"
+(test "items that wait behind a command waiting for its page run after the answer in order, each in its turn: one that raises is reported and the rest run"
   (let ([c (open-noting 'a)])
-    (tables:set! web:input-handlers "ask" (lambda (client item) (note! (web:ask-page client "size" 1))))
+    (tables:set! web:input-handlers "ask" (lambda (client item) (note! (cdr (assoc "size" (web:await client 'ask ask!))))))
     (tables:set! web:input-handlers "fail" (lambda (client item) (note! 'fail) (car '())))
     (tables:set! web:input-handlers "note" (lambda (client item) (note! (cdr (assoc "n" item)))))
     (web:post-input! c '(("type" . "ask")))
@@ -342,18 +288,18 @@
     (check-equal? '("~s is not a pair")
       (reported-messages
         (lambda ()
-          (web:send-screen! c (haml (:p "one")) "One")
+          (web:post-report! c (answer (cons "size" 24)))
           (test-runner:wait-for-batch))))
-    (check-equal? '((a screen "One") (a ask "size" 1) #("answer" 1) 1 fail 2) (taken!))
+    (check-equal? '(24 1 fail 2) (taken!))
     (web:post-input! c '(("type" . "note") ("n" . 3)))
     (test-runner:wait-for-batch)
     (check-equal? '(3) (taken!))
     (for-each (lambda (type) (tables:remove! web:input-handlers type)) '("ask" "fail" "note"))
     (web:close-client! c)))
 
-(test "a quit item cancels a running item that waited behind a question, at the first quit"
+(test "a quit item cancels a running item that waited behind a command waiting for its page, at the first quit"
   (let ([c (open-noting 'a)])
-    (tables:set! web:input-handlers "ask" (lambda (client item) (web:ask-page client "size" 1)))
+    (tables:set! web:input-handlers "ask" (lambda (client item) (web:await client 'ask ask!)))
     (web:post-input! c '(("type" . "ask")))
     (test-runner:wait-for-batch)
     (check-equal? '(cancelled quit ())
@@ -361,8 +307,8 @@
         (lambda ()
           (web:post-input! c '(("type" . "spin")))
           (test-runner:wait-for-batch)
-          (web:send-screen! c (haml (:p "one")) "One"))))
-    (check-equal? '((a screen "One") (a ask "size" 1) other) (taken!))
+          (web:post-report! c (answer)))))
+    (check-equal? '(other) (taken!))
     (tables:remove! web:input-handlers "ask")
     (web:close-client! c)))
 
@@ -374,6 +320,6 @@
     (check-raises (raised-by 'web:post-input!) (web:post-input! 'client '(("type" . "x"))))
     (web:close-client! c)
     (check-raises (raised-by 'web:post-input!) (web:post-input! c '(("type" . "x"))))
-    (check-raises (raised-by 'web:open-client) (web:open-client void void 'answer))
+    (check-raises (raised-by 'web:open-client) (web:open-client void 'call))
     (check-raises (raised-by 'web:close-client!) (web:close-client! 'client))
     (check-raises (raised-by 'web:wait-for-applied) (web:wait-for-applied 'client))))

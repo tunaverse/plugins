@@ -43,7 +43,7 @@
   (check-equal? '() (texts ".minibuffer-question"))
   (check-equal? '("Quit") (texts ".echo-area-message")))
 
-(test "a quit key the page marks as a quit stops a command paused for anything but input"
+(test "a quit key stops, as it arrives, a command paused for anything but input"
   (test-browser:press! page "C-c w")
   (check-equal? 'paused waiting)
   (test-browser:press! page "C-g")

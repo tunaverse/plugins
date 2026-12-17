@@ -49,7 +49,7 @@
                     (keys:pending "not on the main thread") (keys:push-keymap! "not on the main thread")
                     (keys:bind! "not on the main thread") (keys:remap! "not on the main thread")
                     (keys:lookup-in "not on the main thread") (keys:prompt "not on the main thread")
-                    (keys:page-quit-keys "not on the main thread")
+                    (keys:active-quit-keys "not on the main thread")
                     1 (#f #f #f #f) "C-x")
                   (map keys-test:on-thread
                        (list (lambda () (keys:press! one "a"))
@@ -64,7 +64,7 @@
                              (lambda () (keys:remap! threads-keymap other visit))
                              (lambda () (keys:lookup-in (list threads-keymap) "a"))
                              (lambda () (keys:prompt one))
-                             (lambda () (keys:page-quit-keys one))
+                             (lambda () (keys:active-quit-keys one))
                              (lambda () (length (keys:bindings threads-keymap)))
                              (lambda () (list (keys:command-keys) (keys:command-event) (keys:typed-char) (keys:shift-translated?)))
                              (lambda () (keys:item-key '(("key" . "x") ("code" . "KeyX") ("modifiers" . #("control"))))))))

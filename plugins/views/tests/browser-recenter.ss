@@ -1,7 +1,9 @@
-(import (tuna) (test) (test-browser) (cdp page) (views) (layout) (buffers) (document) (options) (tables) (editing) (echo-area)
-        (status-line) (minibuffer))
+(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (document) (options) (tables) (editing) (echo-area)
+        (status-line) (minibuffer) (web) (views-test box))
 
 (define page (test-browser:open (page-options [width 1200] [height 900] [color-scheme (color-scheme light)])))
+
+(views-test/box:install! page)
 
 (define b (buffers:make (buffers:free-name "long") (apply string-append (map (lambda (i) (format "line ~a\n" (+ i 1))) (iota 300)))))
 
@@ -15,12 +17,11 @@
   (test-browser:call
     (lambda ()
       (let* ([view (car (page-query page (format "#view-~a" (views:id v))))]
-             [cursor (car (page-query page (format "#view-~a .primary" (views:id v))))]
              [line (px (element-style view "--views-line-height"))]
              [box (element-box view)]
              [top (+ (rectangle-y box) (px (element-style view "padding-top")))]
              [bottom (- (+ (rectangle-y box) (rectangle-height box)) (px (element-style view "padding-bottom")))]
-             [c (element-box cursor)])
+             [c (views-test/box:caret page (views:id v))])
         (list (exact (round (/ (- (rectangle-y c) top) line)))
               (exact (round (/ (- bottom (+ (rectangle-y c) (rectangle-height c))) line))))))))
 
@@ -63,3 +64,40 @@
       (test-browser:press! page "C-u - 4 C-l")
       (test-browser:press! page "C-u - 4 M-r")
       (check-equal? p (views:point v)))))
+
+(define (evaluate js)
+  (let ([answer (test-browser:call
+                  (lambda ()
+                    (cdp-call (page-session page) "Runtime.evaluate"
+                      (list (cons "expression" js) (cons "awaitPromise" #t) (cons "returnByValue" #t)))))])
+    (cdr (assoc "value" (cdr (assoc "result" answer))))))
+
+(define probed '())
+
+;; A key's screen can be applied before the page's answer has moved
+;; point, so point is read only once the answer has come. A wait that
+;; fails gives no answer, which is not an answer that names no place.
+(define (note-answer next client who count ask)
+  (let ([answers (guard (e [(error? e) (set! probed (cons 'failed probed)) (raise e)])
+                   (next client who count ask))])
+    (set! probed
+      (cons (let* ([answer (car answers)] [result (assoc "result" answer)])
+              (list (cdr (assoc "state" answer))
+                    (and result (assoc "at" (cdr result)) (assoc "caret" (cdr result)) 'place)))
+            probed))
+    answers))
+
+(define (move-to-row! row)
+  (let ([before (length probed)])
+    (test-browser:press! page (format "C-u ~a M-r" row))
+    (test-runner:wait-until (lambda () (> (length probed) before)))
+    (test-browser:wait-for-applied page)
+    (list (views:point v) (car probed))))
+
+(test "M-r counts in the length of the view's lines, and the page names each row by its marks and the caret at its start"
+  (advice-add! web:await-all note-answer)
+  (let* ([fourth (move-to-row! 4)] [ninth (move-to-row! 9)])
+    (check-equal? '(("ok" place) ("ok" place)) (list (cadr fourth) (cadr ninth)))
+    (check (not (= (car fourth) (car ninth))))
+    (check-equal? fourth (move-to-row! 4)))
+  (advice-remove! web:await-all note-answer))

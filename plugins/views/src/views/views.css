@@ -7,43 +7,39 @@
 }
 
 @layer defaults {
-  /* The page holds what is in view still itself, by the ids of items:
-     the browser's own anchoring would hold whatever node it found, and
-     the morph reuses nodes without ids for other text. */
+  /* The view's element holds its scrolling box in a shadow root, with the
+     rules that box needs, and lays it out as its one item. What is set
+     here is what the view's text inherits and what a theme may change. */
   .view {
     cursor: text;
     font-family: var(--tuna-font-code);
     font-size: var(--tuna-font-size-code);
     line-height: var(--tuna-line-height-code);
     --views-line-height: 1lh;
-    display: block;
-    overflow: auto;
-    overflow-anchor: none;
+    display: flex;
+    flex-direction: column;
+    min-inline-size: 0;
+    min-block-size: 0;
     /* The browser's own bars, whose thumb shows only under the pointer.
        The gutter is kept whether the bar shows or not, so a bar coming or
        going never changes the view's width. A part sized by its content
-       never scrolls, so its kind may give up the gutter. */
+       never scrolls, so its kind may give up the gutter. The scrolling
+       box takes all three from here. */
     scrollbar-width: auto;
     scrollbar-gutter: var(--views-scroll-bar-gutter, stable);
     scrollbar-color: transparent transparent;
+    /* The margins the cursor is kept from the edges, in the view's own
+       lines and cells; across, from the text's edges, inside the padding
+       and the gutter, which is drawn over text scrolled under it. The
+       scrolling box takes these too. */
+    scroll-padding-block: calc(var(--views-margin-block, 0) * 1lh);
+    scroll-padding-inline: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size, 0em) + var(--views-margin-inline, 0) * 1ch)
+                           calc(var(--views-padding-inline, 0px) + var(--views-margin-inline, 0) * 1ch);
     white-space: pre-wrap;
     /* Unlike break-word, anywhere lowers a box's min-content width, so a
        long word also breaks inside a box sized by its content, such as an
        item of a row. */
     overflow-wrap: anywhere;
-    /* A swipe across a view goes on to a row strip around it, and a
-       column strip sets the variable so that a swipe past a view's end
-       scrolls the strip. */
-    overscroll-behavior-block: var(--view-overscroll-block, contain);
-    overscroll-behavior-inline: auto;
-    /* The gutter stands in the padding at the text's start, so every
-       measure of the view's text, which reads the padding as holding
-       none, starts after it. */
-    padding-inline-start: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size, 0em));
-    padding-inline-end: var(--views-padding-inline, 0px);
-    /* The gutter's containing block, so its cells scroll with the text
-       both ways. */
-    position: relative;
   }
 
   .view:hover {
@@ -55,44 +51,24 @@
     white-space: pre;
   }
 
-  /* A style attribute carries only views' own property, and the font-size
-     tokens design-tokens declares again on a scaled view read the scale
-     as --tuna-text-scale. */
-  .view[data-text-scale] {
-    --tuna-text-scale: var(--views-text-scale, 1);
-  }
-
-  /* The page pins the content's box under a hand, so no margin inside it
-     may fall outside it and count in the scroll height on its own. */
-  .view-content {
-    display: flow-root;
-    /* A view drawn inside another's content, such as a prompt's list, is
-       sized apart from it. */
-    --views-scroll-bar-gutter: initial;
-  }
-
-  /* The content covers the view's padding box, its padding where the
-     view's was, so a press anywhere but on the view's own scroll bars
-     lands on content, and the page tells a press on a bar, overlay bars
-     included, by its target alone. Where lines do not wrap its end
-     padding, which its end margin takes back, reaches past the view's
-     edge as far as the widest block the page measured and the sideways
-     place: a border box counts in the scroll range exactly, and the
-     content box, so every line, stays as wide as the view, as in plain
-     HTML, so what floats at a line's end stays in view. */
-  .view > .view-content {
-    margin-inline: calc(-1 * (var(--views-padding-inline, 0px) + var(--views-gutter-size, 0em)))
-                   calc(-1 * (var(--views-padding-inline, 0px) + var(--views-content-reach, 0px)));
-    padding-inline: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size, 0em))
-                    calc(var(--views-padding-inline, 0px) + var(--views-content-reach, 0px));
-    min-block-size: 100%;
+  /* A first screen drawn in the page's own HTML is not shown before its
+     element is defined and can place it. */
+  .view:not(:defined) {
+    visibility: hidden;
   }
 
   /* A stand-in's margin after it is the page's: it takes the fraction of
      a pixel its size has past its whole pixels. It draws nothing, since
-     the blocks it stands for may be anything. */
-  .view-content > .view-spacer {
+     the rows it stands for may be anything. */
+  .view > .view-spacer {
     margin-block-start: 0;
+  }
+
+  /* The stand-ins of a line cut across stand for its pieces before and
+     after those drawn; a box with no height would widen no line. */
+  .view-lines span.view-spacer {
+    display: inline-block;
+    min-block-size: 1px;
   }
 
   /* Margins would fall outside what the page measures of a line. */
@@ -107,14 +83,6 @@
     contain: inline-size;
     position: sticky;
     inset-inline-start: 0;
-  }
-
-  /* A gap stands for a stretch of a long line never drawn; the page sizes
-     it. It is an inline box, not an inline-block: the browser may break a
-     row after an atomic inline, so a word longer than the rest of the row
-     would start the next one. */
-  .view .view-gap {
-    padding-inline-start: var(--views-gap, 0px);
   }
 
   /* A line's cells are placed against the view, at the start of the
@@ -147,14 +115,15 @@
     pointer-events: auto;
   }
 
-  /* Where lines do not wrap, the box spans the widest text the view lays
-     out, so its cells, sticky inside it, keep to the view's edge however
-     far it scrolls sideways, whatever their own line's length. A sticky
-     box keeps to the scroll box's content edge, past the padding the
-     gutter stands in, so its inset is minus the gutter. It hides the
-     text scrolled under it. */
+  /* Where lines do not wrap, the box spans the scroll range, so its
+     cells, sticky inside it, keep to the view's edge however far it
+     scrolls sideways, whatever their own line's length. Its containing
+     block, the content, is one view wide, so the range's width comes from
+     the floor the page writes. A sticky box keeps to the scroll box's
+     content edge, past the padding the gutter stands in, so its inset is
+     minus the gutter. It hides the text scrolled under it. */
   .view.nowrap .view-gutter {
-    inline-size: calc(var(--views-gutter-size, 0em) + var(--views-text-extent, 0px));
+    inline-size: calc(max(100%, var(--views-floor, 0px)) - var(--views-padding-inline, 0px));
   }
 
   .view.nowrap .view-gutter-cells {
@@ -170,18 +139,6 @@
     display: contents;
   }
 
-  /* A cursor sits between characters, so it takes no room in the line
-     and the text does not shift as it moves. Its width falls back as its
-     colour does, or without the design tokens it has none. */
-  .cursor {
-    display: inline-block;
-    inline-size: var(--tuna-border-width-2, 2px);
-    block-size: 1lh;
-    margin-inline-end: calc(-1 * var(--tuna-border-width-2, 2px));
-    vertical-align: top;
-    background: var(--views-cursor-other-background, var(--tuna-text-muted));
-  }
-
   /* WebKit never paints a box anchored to an empty element, so an anchor
      has a line's height, and the text does not shift around it. */
   .view-anchor {
@@ -191,37 +148,6 @@
     margin-inline-end: -1px;
     vertical-align: top;
     anchor-name: var(--views-anchor-name, none);
-  }
-
-  .cursor.primary {
-    background: var(--tuna-cursor, CanvasText);
-  }
-
-  /* A cursor before a character is the element of the grapheme cluster
-     there, and its bar the element's ::before, so a cursor where a line
-     wraps shows on the row the cluster starts. The bar takes no pointer:
-     WebKit names a point on a positioned box with no text as the end of
-     another segment of the line, so a click, or a row the page probes at
-     the line's left edge, where point rests after a scroll, would name a
-     place far above the view. */
-  .cursor-on {
-    position: relative;
-  }
-
-  .cursor-on::before {
-    content: "";
-    pointer-events: none;
-    position: absolute;
-    inset-inline-start: 0;
-    inset-block-start: 50%;
-    translate: 0 -50%;
-    inline-size: var(--tuna-border-width-2, 2px);
-    block-size: 1lh;
-    background: var(--views-cursor-other-background, var(--tuna-text-muted));
-  }
-
-  .cursor-on.primary::before {
-    background: var(--tuna-cursor, CanvasText);
   }
 
   /* A node's own element draws nothing, so the outline goes on what its
@@ -235,19 +161,13 @@
     outline-color: var(--tuna-cursor, CanvasText);
   }
 
-  /* A placement's place in text: a row's box, as the cursor has, with no
-     width, so the text does not shift around it. */
-  .view-place {
-    display: inline-block;
-    block-size: 1lh;
-    vertical-align: top;
-  }
-
-  /* Each run inside paints its own band, in its own font, over an inline
-     atom's own background. Views' marks take no room; the anchor's pixel
-     would show. */
-  .region,
-  .region :not(.cursor, .view-anchor, .view-place, .above-region, .above-region *, .view-gutter, .view-gutter *) {
+  /* The region colours its text where the text lies, as a highlight the
+     view's script names the text to: an element around the text would
+     change where its rows break. Text of a span above the region that
+     has no background of its own is in a highlight of its own, which
+     shows the region's background and leaves the span its colour. */
+  ::highlight(views-region),
+  ::highlight(views-region-above) {
     background-color: var(--tuna-region, Highlight);
   }
 
@@ -267,14 +187,6 @@
     border-image: linear-gradient(var(--tuna-region, Highlight)) 0 fill / 0 / 0 calc(infinity * 1px) 0 0;
   }
 
-  /* A line the region goes on past shows its newline, so an empty line
-     is not lost. The box takes no room, as a cursor does, so selecting
-     moves no text. */
-  .region.eol {
-    padding-inline-end: var(--views-region-newline-size, 0.6ch);
-    margin-inline-end: calc(-1 * var(--views-region-newline-size, 0.6ch));
-  }
-
   /* An atom has no characters, so one the region holds whole is filled;
      a picture shows the fill around it. */
   .view .node[data-region] > * {
@@ -287,44 +199,44 @@
      around it from lighting, since a click there runs nothing. Every
      selector is inside :where(), so a plugin's class beats it; a browser
      gives a button the arrow, so a button takes the cursor around it. */
-  :where(:is([data-keymap~="clickable"],
+  :where(:is([data-tuna-at~="clickable"],
              [data-key],
              [data-click="clickable"]:not(.node, [data-grid] *),
-             .node[data-click="clickable"]:not([data-grid] *) > *,
-             [data-keymap~="inert"],
+             .node[data-click="clickable"]:not([data-tuna-at~="grid"] *) > *,
+             [data-tuna-at~="inert"],
              [data-click="inert"]:not(.node, [data-grid] *),
-             .node[data-click="inert"]:not([data-grid] *) > *) button) {
+             .node[data-click="inert"]:not([data-tuna-at~="grid"] *) > *) button) {
     cursor: inherit;
   }
 
-  :where([data-keymap~="clickable"],
+  :where([data-tuna-at~="clickable"],
          [data-key],
          [data-click="clickable"]:not(.node, [data-grid] *),
-         .node[data-click="clickable"]:not([data-grid] *) > *) {
+         .node[data-click="clickable"]:not([data-tuna-at~="grid"] *) > *) {
     cursor: pointer;
   }
 
-  :where([data-keymap~="inert"],
+  :where([data-tuna-at~="inert"],
          [data-click="inert"]:not(.node, [data-grid] *),
-         .node[data-click="inert"]:not([data-grid] *) > *) {
+         .node[data-click="inert"]:not([data-tuna-at~="grid"] *) > *) {
     cursor: default;
   }
 
-  :where(:is([data-keymap~="clickable"],
+  :where(:is([data-tuna-at~="clickable"],
              [data-key],
              [data-click="clickable"]:not(.node, [data-grid] *),
-             .node[data-click="clickable"]:not([data-grid] *) > *):hover:not(:has(:is([data-keymap~="inert"],
+             .node[data-click="clickable"]:not([data-tuna-at~="grid"] *) > *):hover:not(:has(:is([data-tuna-at~="inert"],
                                  [data-click="inert"]:not(.node, [data-grid] *),
-                                 .node[data-click="inert"]:not([data-grid] *) > *):hover))) {
+                                 .node[data-click="inert"]:not([data-tuna-at~="grid"] *) > *):hover))) {
     background-image: linear-gradient(var(--tuna-hover), var(--tuna-hover));
   }
 
-  :where(:is([data-keymap~="clickable"],
+  :where(:is([data-tuna-at~="clickable"],
              [data-key],
              [data-click="clickable"]:not(.node, [data-grid] *),
-             .node[data-click="clickable"]:not([data-grid] *) > *):active:not(:has(:is([data-keymap~="inert"],
+             .node[data-click="clickable"]:not([data-tuna-at~="grid"] *) > *):active:not(:has(:is([data-tuna-at~="inert"],
                                   [data-click="inert"]:not(.node, [data-grid] *),
-                                  .node[data-click="inert"]:not([data-grid] *) > *):active))) {
+                                  .node[data-click="inert"]:not([data-tuna-at~="grid"] *) > *):active))) {
     background-image: linear-gradient(var(--tuna-pressed), var(--tuna-pressed));
   }
 }
@@ -336,17 +248,8 @@
     }
   }
 
-  /* Forced colours drop backgrounds, which are all a cursor and the region
-     show. A theme's blend mode survives them, and would turn a CanvasText
-     cursor into the page's own colour. */
+  /* Forced colours drop backgrounds, which are all the region shows. */
   @media (forced-colors: active) {
-    .cursor,
-    .cursor-on::before {
-      forced-color-adjust: none;
-      background: CanvasText;
-      mix-blend-mode: normal;
-    }
-
     /* The whole outline, so a mark a plugin's own forced-colours rule
        puts on the item, such as a selected list row's, does not thin it. */
     .view .node.at-cursor > * {
@@ -354,28 +257,30 @@
       outline-offset: calc(-1 * var(--tuna-border-width-2, 2px));
     }
 
-    .region,
-    .region :not(.cursor, .view-anchor, .view-place, .view-gutter, .view-gutter *),
     .view .line.region-line,
     .view .node[data-region] > * {
       forced-color-adjust: none;
       background-color: Highlight;
     }
 
-    .region,
-    .region :not(.view-gutter, .view-gutter *),
+    ::highlight(views-region),
+    ::highlight(views-region-above) {
+      background-color: Highlight;
+      color: HighlightText;
+    }
+
     .view .line.region-line,
     .view .line.region-line :not(.view-gutter, .view-gutter *) {
       color: HighlightText;
     }
 
     /* Forced colours drop the overlay. */
-    :where(:is([data-keymap~="clickable"],
+    :where(:is([data-tuna-at~="clickable"],
                [data-key],
                [data-click="clickable"]:not(.node, [data-grid] *),
-               .node[data-click="clickable"]:not([data-grid] *) > *):hover:not(:has(:is([data-keymap~="inert"],
+               .node[data-click="clickable"]:not([data-tuna-at~="grid"] *) > *):hover:not(:has(:is([data-tuna-at~="inert"],
                                    [data-click="inert"]:not(.node, [data-grid] *),
-                                   .node[data-click="inert"]:not([data-grid] *) > *):hover))) {
+                                   .node[data-click="inert"]:not([data-tuna-at~="grid"] *) > *):hover))) {
       outline: var(--tuna-focus-width, 2px) solid Highlight;
       outline-offset: calc(-1 * var(--tuna-focus-width, 2px));
     }
@@ -386,12 +291,11 @@
    colour, revert-layer leaves each element the colour its own rules
    give, as Emacs's region face sets none; where a theme sets one, it
    colours all the region's text but what is drawn above the region, as
-   Modus's region face does. Forced colours set it in the defaults
-   layer, which this would override. */
+   Modus's region face does. Forced colours set it in the preferences
+   layer, which is above this one. */
 @layer themes {
   @media not (forced-colors: active) {
-    .region,
-    .region :not(.cursor, .above-region, .above-region *, .view-gutter, .view-gutter *) {
+    ::highlight(views-region) {
       color: var(--views-region-color, revert-layer);
     }
   }

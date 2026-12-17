@@ -1,5 +1,7 @@
 (import (tuna) (test) (test-runner) (test-user) (layout) (layout-split) (views) (buffers) (commands)
-        (layout-test parts))
+        (layout-test parts) (views-test page))
+
+(views-test/page:stepping (test-user:client) 400)
 
 (define atom layout-test/parts:atom)
 (define name-of layout-test/parts:name-of)

@@ -1,7 +1,9 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (document) (options) (commands)
-        (editing) (echo-area) (status-line) (minibuffer))
+        (editing) (echo-area) (status-line) (minibuffer) (views-test box))
 
 (define page (test-browser:open (page-options [width 1200] [height 900] [color-scheme (color-scheme light)])))
+
+(views-test/box:install! page)
 
 (define b (buffers:make (buffers:free-name "long") (apply string-append (map (lambda (i) (format "line ~a\n" (+ i 1))) (iota 300)))))
 
@@ -19,11 +21,28 @@
   (let ([answer (test-browser:call
                   (lambda ()
                     (cdp-call (page-session page) "Runtime.evaluate"
-                      (list (cons "expression" (format "(() => { const v = document.getElementById('view-~a'); return v.getBoundingClientRect().left + v.clientLeft + v.clientWidth; })()" (views:id v)))
+                      (list (cons "expression" (format "(() => { const v = document.getElementById('view-~a'); return v.getBoundingClientRect().left + scrollBox(v).clientLeft + scrollBox(v).clientWidth; })()" (views:id v)))
                             (cons "returnByValue" #t)))))])
     (cdr (assoc "value" (cdr (assoc "result" answer))))))
 
-(define (cursor-box) (element-box (car (page-query page (format "#view-~a .cursor.primary, #view-~a .cursor-on.primary" (views:id v) (views:id v))))))
+(define (view-number expression)
+  (let ([answer (test-browser:call
+                  (lambda ()
+                    (cdp-call (page-session page) "Runtime.evaluate"
+                      (list (cons "expression" (format "(() => { const view = document.getElementById('view-~a'); return ~a; })()" (views:id v) expression))
+                            (cons "returnByValue" #t)))))])
+    (cdr (assoc "value" (cdr (assoc "result" answer))))))
+
+(define (scroll-left) (view-number "scrollBox(view).scrollLeft"))
+
+;; The padding beside the text is the scrolling box's.
+(define (padding side)
+  (view-number (format "parseFloat(getComputedStyle(scrollBox(view)).padding~a)" side)))
+
+(define (text-left)
+  (+ (test-browser:call (lambda () (rectangle-x (element-box (view-element))))) (padding "Left")))
+
+(define (cursor-box) (views-test/box:caret page (views:id v)))
 
 (define (row-of-point)
   (test-browser:call
@@ -78,15 +97,26 @@
         (views:set-point! v 195)
         (test-browser:wait-for-applied page)
         (let* ([column (/ (- (rectangle-x at-200) (rectangle-x (test-browser:call cursor-box))) 5)]
-               [right (- (client-right) (test-browser:call (lambda () (px (element-style (view-element) "padding-right")))))]
+               [right (- (client-right) (padding "Right"))]
                [gap (- right (+ (rectangle-x at-200) (rectangle-width at-200)))])
           (check (< (abs (- gap (* margin column))) 2))
+          ;; Column 30 shows with the view at offset 0, so the view goes
+          ;; back there rather than by the least move.
           (views:set-point! v 30)
           (test-browser:wait-for-applied page)
-          (let ([left (test-browser:call
-                        (lambda ()
-                          (let ([view (view-element)])
-                            (+ (rectangle-x (element-box view)) (px (element-style view "padding-left"))))))])
-            (check (< (abs (- (- (rectangle-x (test-browser:call cursor-box)) left) (* margin column))) 2))))))
+          (check-equal? 0 (scroll-left))
+          (let ([cursor (test-browser:call cursor-box)])
+            (check (<= (text-left) (rectangle-x cursor) (+ (rectangle-x cursor) (rectangle-width cursor)) right)))
+          ;; A column left of the view that offset 0 would not show comes
+          ;; in by the least move, the margin from the left edge.
+          (views:set-point! v 399)
+          (test-browser:wait-for-applied page)
+          (let-values ([(columns rows) (views:body-size v (test-browser:client page))])
+            (views:set-point! v (+ columns margin 5)))
+          (test-browser:wait-for-applied page)
+          ;; The page moves to the cursor in the frame after the screen.
+          (test-runner:wait-until (lambda () (>= (rectangle-x (test-browser:call cursor-box)) (text-left))))
+          (check (> (scroll-left) 0))
+          (check (< (abs (- (- (rectangle-x (test-browser:call cursor-box)) (text-left)) (* margin column))) 2)))))
     '(0 5 12))
   (check-raises message-condition? (options:set! views:sideways-margin -1)))

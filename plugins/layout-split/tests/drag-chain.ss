@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (layout) (layout-split) (views) (buffers) (document)
-        (layout-split-test parts))
+        (layout-split-test parts) (layout-test drags))
 
 (define atom layout-split-test/parts:atom)
 (define named layout-split-test/parts:named)
@@ -19,10 +19,7 @@
 
 (define page
   (test-user:open-client
-    (lambda (name value)
-      (if (equal? name "layout-split-drag")
-          (begin (set! questions (cons value questions)) (reply value))
-          'null))))
+    (layout-test/drags:answering (lambda (question) (set! questions (cons question questions)) (reply question)))))
 
 (define (change index old new) (list (cons "index" index) (cons "old" old) (cons "new" new)))
 
@@ -35,7 +32,7 @@
 (define (drag! v . changes)
   (set! reply (lambda (question) (list->vector changes)))
   (map (lambda (r) (list (car r) (cadr r)))
-       (test-runner:shown-reports-during (lambda () (test-user:drag-cells! page (divider-before v) 0 0 1 0 "<drag-mouse-1>")))))
+       (test-runner:shown-reports-during (lambda () (test-user:click-element! page (divider-before v) "<mouse-1>")))))
 
 (define (chain-indexes side) (map (lambda (e) (cdr (assoc "index" e))) (vector->list (cdr (assoc side (car questions))))))
 

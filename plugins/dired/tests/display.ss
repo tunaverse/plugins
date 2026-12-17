@@ -62,7 +62,7 @@
   (check-equal? 5 (length (dired-test:drawn "dired-group")))
   (check-equal? '("16" "Jan  2  2020")
     (list (dired-test:drawn-field "dired-size" "new.txt") (dired-test:drawn-field "dired-time" "old.txt")))
-  (check (for-all (lambda (e) (test-user:element-attribute e "data-keymap")) (dired-test:drawn "dired-name")))
+  (check (for-all (lambda (e) (test-user:element-attribute e "data-tuna-at")) (dired-test:drawn "dired-name")))
   (check (space-shown?)))
 
 (test "( hides every column but the mark and the name, and the line of space used, as the minor mode dired:hide-details?"

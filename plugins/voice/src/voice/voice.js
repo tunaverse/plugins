@@ -1,4 +1,5 @@
-import { send, upload, define } from "tuna";
+import { action } from "datastar";
+import { report, upload } from "tuna";
 
 const constraints = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } };
 
@@ -15,8 +16,8 @@ function errorName(error) {
 
 function fail(number, problem, name) {
   if (opening === number) opening = 0;
-  send(name === undefined ? { type: "voice-problem", capture: number, problem }
-                          : { type: "voice-problem", capture: number, problem, name });
+  return report(name === undefined ? { type: "voice-problem", capture: number, problem }
+                                        : { type: "voice-problem", capture: number, problem, name });
 }
 
 function stopTracks(stream) {
@@ -146,22 +147,28 @@ async function open(start) {
   }
 }
 
-define("voice-start", (start) => {
-  void open(start);
+action({
+  name: "tunaVoiceStart",
+  apply(ctx, start) {
+    void open(start);
+  },
 });
 
 // Tuna waits for the empty chunk that ends a capture's audio, so a stop
 // sends one even when the capture was still opening.
-define("voice-stop", (number) => {
-  dropPrepared();
-  if (capture?.number === number) {
-    release(capture);
-    capture = null;
-    queue(number, null);
-  } else if (opening === number) {
-    opening = 0;
-    queue(number, null);
-  }
+action({
+  name: "tunaVoiceStop",
+  apply(ctx, number) {
+    dropPrepared();
+    if (capture?.number === number) {
+      release(capture);
+      capture = null;
+      queue(number, null);
+    } else if (opening === number) {
+      opening = 0;
+      queue(number, null);
+    }
+  },
 });
 
 // One upload at a time, so chunks arrive in order.

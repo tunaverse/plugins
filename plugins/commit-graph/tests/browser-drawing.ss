@@ -1,6 +1,17 @@
-(import (tuna) (test) (test-browser) (test-runner) (cdp page) (design-tokens) (buffers) (document) (views) (layout) (commit-graph))
+(import (tuna) (test) (test-browser) (test-runner) (cdp) (cdp page) (design-tokens) (buffers) (document) (views) (layout) (commit-graph)
+        (views-test settled))
 
 (define page (test-browser:open (page-options [width 1200] [height 700] [color-scheme (color-scheme light)])))
+
+(define (evaluate js)
+  (test-browser:call
+    (lambda () (cdp-call (page-session page) "Runtime.evaluate" (list (cons "expression" js) (cons "awaitPromise" #t) (cons "returnByValue" #t))))))
+
+(evaluate views-test/settled:install-js)
+
+;; The page asks for the rows around what it shows once it is placed, so
+;; what is measured is read once it has them.
+(define (settled!) (views-test/settled:settle! page (views:id (layout:selected-view))))
 
 (define (direct id) (commit-graph:edge id (commit-graph:edge-kind direct)))
 
@@ -30,6 +41,7 @@
     (views:set-buffer! (layout:selected-view) b)
     (views:set-point! (layout:selected-view) 0)
     (test-browser:wait-for-applied page)
+    (settled!)
     b))
 
 (define (boxes selector) (test-browser:call (lambda () (map element-box (page-query page selector)))))
@@ -59,9 +71,10 @@
   (let* ([b (show! "abc1234")] [v (layout:selected-view)] [doc (buffers:document b)])
     (let loop ([p 0])
       (if (and (char? (document:token doc p)) (string=? "body line 160" (document:text doc p (+ p 13))))
-          (begin (views:set-point! v p) (views:scroll-to! v p (views:align top)))
+          (begin (views:set-point! v p) (views:place! v p (views:edge start)))
           (loop (+ p 1))))
     (test-browser:wait-for-applied page)
+    (settled!)
     (let* ([lanes (car (boxes ".commit-graph-lanes"))] [lines (boxes (format "[data-view=\"~a\"]" (views:id v)))]
            [shown (car lines)])
       (check-equal? "body line 160" (test-browser:call (lambda () (element-text (find (lambda (e) (near? (rectangle-y (element-box e)) (rectangle-y shown))) (page-query page ".line"))))))

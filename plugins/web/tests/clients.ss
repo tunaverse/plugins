@@ -23,12 +23,15 @@
 (define (remove-now!)
   (for-each (lambda (timer) (timers:cancel! timer) ((timers:procedure timer))) (timers:live)))
 
-;; Tuna learns that a stream has closed when it next writes to it.
+;; Tuna learns that a stream has closed when it next writes to it, and it
+;; writes a title it has not sent at once.
 (define (written-until done?)
-  (test-runner:wait-until
-    (lambda ()
-      (for-each (lambda (client) (web:call-page! client "ping" 0)) (web:clients))
-      (done?))))
+  (let ([n 0])
+    (test-runner:wait-until
+      (lambda ()
+        (set! n (+ n 1))
+        (for-each (lambda (client) (web:send-screen! client (haml (:p "busy")) (format "Closed? ~a" n))) (web:clients))
+        (done?)))))
 
 (define a (web-test/http:page))
 (define b (web-test/http:page))
@@ -62,7 +65,10 @@
   (test-runner:wait-until (lambda () (= 3 (length connected))))
   (check-equal? (map client-of (list c a a)) connected))
 
+;; Once the page has the screen, each new title is one write.
 (test "an idle stream gets a comment every 15 seconds, even while another client's stream is busy"
+  (web:send-screen! (client-of a) (haml (:p "busy")) "Busy")
+  (web-test/http:take a 2)
   (let ([seen (web-test/http:heartbeats c)])
     (let loop ([n 0])
       (cond
@@ -70,7 +76,7 @@
          (check-equal? n (length (web-test/http:take a n)))]
         [(= n 40) (check (> (web-test/http:heartbeats c) seen))]
         [else
-         (web:call-page! (client-of a) "ping" n)
+         (web:send-screen! (client-of a) (haml (:p "busy")) (format "Busy ~a" n))
          (timers:sleep 0.5)
          (loop (+ n 1))])))
   (check-equal? (list (client-of a) (client-of c)) (web:clients)))

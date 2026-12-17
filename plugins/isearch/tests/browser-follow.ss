@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-browser) (cdp page) (views) (layout) (buffers) (document) (isearch) (echo-area) (status-line) (minibuffer))
+(import (tuna) (test) (test-browser) (cdp page) (views) (layout) (buffers) (document) (isearch) (echo-area) (status-line) (minibuffer) (views-test box))
 
 (define page (test-browser:open (page-options [width 1200] [height 600] [color-scheme (color-scheme light)])))
 
@@ -14,12 +14,11 @@
   (test-browser:call
     (lambda ()
       (let* ([view (car (page-query page (format "#view-~a" (views:id v))))]
-             [cursor (car (page-query page (format "#view-~a .primary" (views:id v))))]
              [line (px (element-style view "--views-line-height"))]
              [box (element-box view)]
              [top (+ (rectangle-y box) (px (element-style view "padding-top")))]
              [bottom (- (+ (rectangle-y box) (rectangle-height box)) (px (element-style view "padding-bottom")))]
-             [c (element-box cursor)])
+             [c (views-test/box:caret page (views:id v))])
         (list (exact (round (/ (- (rectangle-y c) top) line)))
               (exact (round (/ (- bottom (+ (rectangle-y c) (rectangle-height c))) line))))))))
 

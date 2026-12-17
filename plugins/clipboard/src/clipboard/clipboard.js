@@ -1,23 +1,26 @@
-import { send, define } from "tuna";
+import { action } from "datastar";
+import { event, report } from "tuna";
 
-document.addEventListener("paste", (event) => {
-  event.preventDefault();
-  const text = event.clipboardData?.getData("text/plain") ?? "";
-  if (text !== "") send({ type: "paste", text });
+action({
+  name: "tunaCopy",
+  apply(ctx, text) {
+    const clipboard = navigator.clipboard;
+    if (clipboard === undefined) return report({ type: "clipboard", outcome: "unavailable" });
+    return clipboard.writeText(text).catch((error) => {
+      const name = error?.name;
+      return report({
+        type: "clipboard",
+        outcome: "refused",
+        reason: typeof name === "string" && /^[A-Za-z]{1,64}$/.test(name) ? name : "Error",
+      });
+    });
+  },
 });
 
-define("copy", (text) => {
-  const clipboard = navigator.clipboard;
-  if (clipboard === undefined) {
-    send({ type: "clipboard", outcome: "unavailable" });
-    return;
-  }
-  clipboard.writeText(text).catch((error) => {
-    const name = error?.name;
-    send({
-      type: "clipboard",
-      outcome: "refused",
-      reason: typeof name === "string" && /^[A-Za-z]{1,64}$/.test(name) ? name : "Error",
-    });
-  });
+action({
+  name: "tunaPaste",
+  apply(ctx, e) {
+    const text = e.clipboardData?.getData("text/plain") ?? "";
+    if (text !== "") return event({ type: "paste", text });
+  },
 });

@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (layout) (layout-split) (layout-tabs) (layout-scroll) (layout-float) (views) (buffers)
+(import (tuna) (test) (test-user) (layout) (layout-split) (layout-tabs) (layout-float) (views) (buffers)
         (document) (haml) (web) (plugins) (timers) (commands)
         (layout-test parts) (test-runner)
         (rename (only (chezscheme) sleep) (sleep chez:sleep)))
@@ -125,11 +125,10 @@
     [(7) (layout:lower)]
     [(8) (if (> (length (atom-ids (tree))) 3) (layout:raise) (layout-split:split-right #f))]
     [(9) (layout:splice)]
-    [(10) (if (> (length (atom-ids (tree))) 3) (layout:delete-view) (layout-scroll:display-in-new-column notes))]
-    [(11) (case (mod k 4)
+    [(10) (if (> (length (atom-ids (tree))) 3) (layout:delete-view) (layout-split:display-right notes))]
+    [(11) (case (mod k 3)
             [(0) (layout-split:wrap-in-row)]
             [(1) (layout-tabs:wrap-in-tabs)]
-            [(2) (layout-scroll:wrap-in-strip)]
             [else (layout-float:wrap-in-float)])]
     [(12) (layout:wrap-in-region)]
     [(13) (case (mod k 4)

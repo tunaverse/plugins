@@ -1230,7 +1230,7 @@
             (:div.dired-mark ([data-face "dired.mark"]) (if mark (string mark) " "))
             (map (lambda (c) (haml (:div ([class "dired-" (symbol->string c)]) (%column-text c a))))
                  (%shown-columns))
-            (:div.dired-name ([data-keymap (views:keymap-mark name-keymap)] [data-face (%name-face node a)])
+            (:div.dired-name ([data-tuna-at (views:keymap-mark name-keymap)] [data-face (%name-face node a)])
               (views:draw-children view node))
             (when (and (not (hide-details?)) (file-attributes-target a))
               (:div.dired-target "-> " (file-attributes-target a)))))))
@@ -1306,8 +1306,11 @@
            (completion:make-target completion:file-category path (files:abbreviated-path path)
                                    (document:node-start entry) (document:node-end entry))))))
 
+;; An entry's line never wraps, and a long link target can take it past
+;; the length at which a view that wraps counts a line as many rows.
 (define (%set-local-options)
-  (options:set-local! files:offer-save? #f buffers:revert-function refresh buffers:stale-function %stale?)
+  (options:set-local! files:offer-save? #f buffers:revert-function refresh buffers:stale-function %stale?
+                      views:wrap-lines #f)
   (hooks:add-local! completion:target-finders %entry-target -20))
 
 (hooks:add! mode-hook %set-local-options)

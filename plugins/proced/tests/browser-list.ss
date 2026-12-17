@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp page) (proced) (proced-test) (system-processes)
+(import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp page) (proced) (proced-test) (system-processes) (views-test text)
         (processes) (buffers) (document) (views) (layout) (options) (echo-area) (minibuffer) (completion)
         (command-picker) (header-line) (design-tokens))
 
@@ -28,11 +28,11 @@
 (define (view-id) (views:id (proced-test:view)))
 
 (define (header-name part)
-  (car (query (format ".layout-view:has(> #view-~a) > .header-line [data-part=\"~a\"]" (view-id) part))))
+  (car (query (format ".layout-view:has(> #view-~a) > .header-line [data-tuna-at~~=\"part:~a\"]" (view-id) part))))
 
 (test "the column names show over their columns, with Emacs's help text as each name's title"
   (check-equal? "mouse-1, mouse-2: sort by attribute -%CPU (descending)" (attribute (header-name "proced:cpu") "title"))
-  (let ([name (box (header-name "proced:pid"))] [row (box (car (query (format "#view-~a .line[data-line=\"1\"]" (view-id)))))])
+  (let ([name (box (header-name "proced:pid"))] [row (box (car (query (format "#view-~a .line[data-tuna-at=\"t~a\"]" (view-id) (views-test/text:row-start (proced-test:view) 1)))))])
     (check (< (abs (- (rectangle-x name) (+ (rectangle-x row) (* 2 (/ (rectangle-width name) 3))))) (rectangle-width name)))))
 
 (test "a click on a column name sorts by it and leaves point"
@@ -81,7 +81,7 @@
       (test-browser:call
         (lambda () (page-wheel! page (make-point (+ (rectangle-x view) 200) (+ (rectangle-y view) 40)) 400 0)))
       (test-runner:wait-until (lambda () (< (rectangle-x (box (header-name "proced:args"))) (- before 100)))
-        (lambda () (list before (rectangle-x (box (header-name "proced:args"))) (call-with-values (lambda () (views:hscroll (proced-test:view) (test-browser:client page))) list))))
+        (lambda () (list before (rectangle-x (box (header-name "proced:args"))) (views:edges-across (views:edges (proced-test:view) (test-browser:client page))))))
       (check (< (rectangle-x (box (header-name "proced:args"))) (- before 100))))
     (processes:stop! long)))
 
@@ -94,7 +94,7 @@
   (test-browser:press! page "C-n C-n")
   (test-browser:wait-for-applied page)
   (let ([order (proced-test:pids)] [region (lambda () (map (lambda (e) (test-browser:call (lambda () (element-text e))))
-                                                           (query (format "#view-~a .region" (view-id)))))])
+                                                           (query (format "#view-~a .region-line" (view-id)))))])
     (let ([covered (region)])
       (proced-test:set-local! proced:descending? #f)
       (proced-test:wait-for-rewrite)

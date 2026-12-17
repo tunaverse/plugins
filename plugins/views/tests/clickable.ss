@@ -67,7 +67,7 @@
              marked)))))
 
 (define (state-of keymap)
-  (let* ([m (views:keymap-mark keymap)] [n (string-length (number->string (read (open-input-string m))))])
+  (let* ([m (views:keymap-mark keymap)] [n (let loop ([i 1]) (if (and (< i (string-length m)) (char-numeric? (string-ref m i))) (loop (+ i 1)) i))])
     (substring m n (string-length m))))
 
 (test "a marked keymap is looked up alone: its mark ends in its state, inert only when it binds both keys to nothing"

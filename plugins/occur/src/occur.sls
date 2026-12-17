@@ -555,7 +555,7 @@
               (let ([shown (or (find (lambda (v) (not (eq? v (views:current)))) (views:showing source))
                                (layout:display-buffer source layout:display-in-other-view))])
                 (views:set-point! shown (+ at (string-length inserted)))
-                (views:scroll-to! shown (views:point shown) (views:align center))))))))))
+                (views:place! shown (views:point shown) (views:edge center))))))))))
 
 (define (%set-local-options)
   (options:set-local! buffers:revert-function refresh next-error:function next-error-function))

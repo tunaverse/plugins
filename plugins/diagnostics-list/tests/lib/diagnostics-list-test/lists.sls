@@ -36,7 +36,7 @@
   (test-user:settle)
   (map (lambda (row) (map test-user:element-text (test-user:elements row "ui-label"))) (row-elements v)))
 
-(define (links v i) (test-user:elements-with (list-ref (row-elements v) i) "data-keymap"))
+(define (links v i) (test-user:elements-with (list-ref (row-elements v) i) "data-tuna-at"))
 
 (define (selected v) (ui:selected-row (document:token (buffers:document (views:buffer v)) 0) v))
 

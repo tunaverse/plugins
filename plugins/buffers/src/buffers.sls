@@ -2220,6 +2220,10 @@
   (check-kind 'buffers:kind-whole? kind)
   (kind-entry-whole? kind))
 
+(define (kind-stops kind)
+  (check-kind 'buffers:kind-stops kind)
+  (kind-entry-stops kind))
+
 (define (kind-isolating? kind)
   (check-kind 'buffers:kind-isolating? kind)
   (kind-entry-isolating? kind))

@@ -1,6 +1,8 @@
 (import (tuna) (test) (test-runner) (test-user) (buffers) (document) (files) (layout) (views) (options) (editing) (undo)
         (commands) (git) (git-mode) (git-diff) (git-log) (git-file) (git-blame) (python) (transient-test) (git-status-test)
-        (git-file-test) (git-test repositories))
+        (git-file-test) (git-test repositories) (views-test page))
+
+(views-test/page:stepping (test-user:client) 400)
 
 (define repo (git-file-test:repository! "repo"))
 
@@ -211,9 +213,10 @@
   (git-status-test:press! "C-e")
   (test-user:type! (make-string 700 #\y))
   (test-runner:wait-until (lambda () (pair? (test-user:elements (git-status-test:drawn) "git-blame-line"))))
-  (let* ([lines (filter (lambda (l) (pair? (test-user:elements l "git-blame-line"))) (test-user:elements (git-status-test:drawn) "line"))]
+  (let* ([lines (filter (lambda (l) (pair? (test-user:elements l "git-blame-line")))
+                        (test-user:elements (git-status-test:drawn) "line"))]
          [line (car (last-pair lines))])
-    (check-equal? "1" (test-user:element-attribute line "data-segment"))
+    (check-equal? '() (test-user:elements-with line "data-tuna-piece"))
     (check (contains? (test-user:element-text line) (string-append "yyyyNot Committed Yet")))))
 
 (test "git-blame:line-text, changed, gives the text drawn"

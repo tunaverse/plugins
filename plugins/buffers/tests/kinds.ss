@@ -72,6 +72,14 @@
 (test "a node with (stops none) has no stops inside"
   (check-equal? '(2 3 4 8 9 10) (buffers-test:all-stops (buffers-test:fresh (buffers-test/md:doc '() (buffers-test/md:para '() "ab" (passed '() "cd") "ef\n"))))))
 
+(buffers:define-kind held (stops children))
+
+(test "kind-stops tells where a kind lets a cursor stand: anywhere in its text, only in its children, or nowhere inside"
+  (check-equal? '(none children all)
+    (map (lambda (constructor) (buffers:kind-stops (buffers:kind (buffers:kind-name (buffers:constructor-kind constructor)))))
+         (list passed held own)))
+  (check-raises (buffers-test:raised-with? 'buffers:kind-stops "not a kind" '(passed)) (buffers:kind-stops 'passed)))
+
 (test "a node of an undefined kind has the stops of text but typing goes outside it, and it refuses edits inside while deleting it whole is allowed"
   (let ([u (buffers-test:fresh '(buffers-test/md:doc () (buffers-test/md:para () "ab" (unknown:kind () "cd") "ef\n")))])
     (check-equal? '(2 3 4 6 8 9 10) (buffers-test:all-stops u))

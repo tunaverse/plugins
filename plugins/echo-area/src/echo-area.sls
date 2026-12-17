@@ -538,7 +538,7 @@
   (let ([text (and view (eq? (views:buffer view) echo-buffer) (not (hidden?)) (shown-echo client))])
     (if text
         (let ([prompt (echo-text-prompt text)] [keys (keys-text client)])
-          (list (haml (:div.echo-area-message ([role "status"] [data-keymap (views:keymap-mark keymap)] [style (%max-height-style)])
+          (list (haml (:div.echo-area-message ([role "status"] [data-tuna-at (views:keymap-mark keymap)] [style (%max-height-style)])
                         (:div.echo-area-echo
                           (when prompt (%prompt-html prompt))
                           (when keys keys))))))

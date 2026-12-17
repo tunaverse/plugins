@@ -1,7 +1,9 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (haml) (design-tokens) (views) (layout) (buffers) (document)
-        (options) (tables) (keys) (commands) (editing) (views-test text))
+        (options) (tables) (keys) (commands) (editing) (views-test text) (views-test box))
 
 (define page (test-browser:open (page-options [width 800] [height 600] [color-scheme (color-scheme light)])))
+
+(views-test/box:install! page)
 
 (define long-text (string-append (make-string 1500 #\x) " end"))
 
@@ -48,7 +50,8 @@
 
 (define (view-selector) (format "#view-~a" (views:id v)))
 
-(define (line-selector line) (format "~a .line[data-line=\"~a\"]" (view-selector) line))
+;; A line's element is marked with where its row starts.
+(define (line-selector line) (format "~a .line[data-tuna-at=\"t~a\"]" (view-selector) (views-test/text:row-start v line)))
 
 (define (cell-selector line column) (format "~a .view-gutter-cell[data-gutter=\"~a\"]" (line-selector line) column))
 
@@ -66,14 +69,14 @@
 
 (define (near? a b) (< (abs (- a b)) 1.5))
 
-(define (padding-start) (view-js "parseFloat(getComputedStyle(view).paddingInlineStart)"))
+(define (padding-start) (view-js "parseFloat(getComputedStyle(scrollBox(view)).paddingInlineStart)"))
 
-(define (padding-end) (view-js "parseFloat(getComputedStyle(view).paddingInlineEnd)"))
+(define (padding-end) (view-js "parseFloat(getComputedStyle(scrollBox(view)).paddingInlineEnd)"))
 
 ;; Where the view's padding starts, on the screen: its border box's left.
-(define (view-left) (view-js "view.getBoundingClientRect().left + view.clientLeft"))
+(define (view-left) (view-js "view.getBoundingClientRect().left + scrollBox(view).clientLeft"))
 
-(define (text-left) (+ (view-left) (padding-start) (- (view-js "view.scrollLeft"))))
+(define (text-left) (+ (view-left) (padding-start) (- (view-js "scrollBox(view).scrollLeft"))))
 
 ;; The x where the line's text starts, from a range after its gutter.
 (define (line-text-left line)
@@ -117,11 +120,13 @@
   (settle!))
 
 (test "a click on a cell's text, or on its mark, is a click at its line's start; a click on the text is the text's"
-  (test-browser:click! page (test-browser:call (lambda () (car (page-query page (cell-selector 2 "margin"))))))
+  (let ([selector (cell-selector 2 "margin")])
+    (test-browser:click! page (test-browser:call (lambda () (car (page-query page selector))))))
   (check-equal? (line-start v 2) (views:point v))
   (buffers:add-span! (buffers:layer b words) 7 11 '((face . keyword)))
   (settle!)
-  (test-browser:click! page (test-browser:call (lambda () (car (page-query page (format "~a [data-face=\"keyword\"]" (line-selector 1)))))))
+  (let ([selector (format "~a [data-face=\"keyword\"]" (line-selector 1))])
+    (test-browser:click! page (test-browser:call (lambda () (car (page-query page selector))))))
   (check-equal? 9 (views:point v))
   (buffers:remove-span! (buffers:layer b words) '((face . keyword)))
   (settle!))
@@ -134,15 +139,15 @@
     (views:set-text-scale! b #f)
     (settle!)))
 
-(define (column) (let-values ([(column line) (views:hscroll v (test-browser:client page))]) column))
+(define (column) (views:edges-across (views:edges v (test-browser:client page))))
 
 ;; A hand's scroll is reported once it comes to rest.
 (define (wheel! dx dy)
-  (let ([view (box (view-selector))] [left (view-js "view.scrollLeft")] [top (view-js "view.scrollTop")])
+  (let ([view (box (view-selector))] [left (view-js "scrollBox(view).scrollLeft")] [top (view-js "scrollBox(view).scrollTop")])
     (test-browser:call
       (lambda ()
         (page-wheel! page (make-point (+ (rectangle-x view) (/ (rectangle-width view) 2)) (+ (rectangle-y view) 40)) dx dy)))
-    (test-runner:wait-until (lambda () (not (and (= left (view-js "view.scrollLeft")) (= top (view-js "view.scrollTop"))))))
+    (test-runner:wait-until (lambda () (not (and (= left (view-js "scrollBox(view).scrollLeft")) (= top (view-js "scrollBox(view).scrollTop"))))))
     (settle!)))
 
 (test "where lines do not wrap, the cells stay at the view's edge however far it scrolls sideways, over a background, and move with their lines down"
@@ -151,21 +156,21 @@
   (let ([edge (+ (view-left) (padding-end))])
     (check (near? edge (rectangle-x (box (cell-selector 2 "marks")))))
     (test-browser:press! page "C-n C-n C-e")
-    (test-runner:wait-until (lambda () (> (view-js "view.scrollLeft") 1000)))
+    (test-runner:wait-until (lambda () (> (view-js "scrollBox(view).scrollLeft") 1000)))
     (settle!)
     (check (near? edge (rectangle-x (box (cell-selector 3 "marks")))))
     (check (near? edge (rectangle-x (box (cell-selector 2 "marks")))))
     (check (not (equal? "rgba(0, 0, 0, 0)" (style (format "~a .view-gutter-cells" (line-selector 2)) "background-color"))))
-    (let ([cursor (box (format "~a .cursor.primary, ~a .cursor-on.primary" (view-selector) (view-selector)))])
+    (let ([cursor (test-browser:call (lambda () (views-test/box:caret page (views:id v))))])
       (check (>= (rectangle-x cursor) (- (text-left) 0.5)))))
   (test-browser:press! page "C-a C-p C-p")
-  (test-runner:wait-until (lambda () (< (view-js "view.scrollLeft") 1)))
+  (test-runner:wait-until (lambda () (< (view-js "scrollBox(view).scrollLeft") 1)))
   (settle!)
   (let ([before (rectangle-y (box (cell-selector 4 "marks")))])
     (wheel! 0 40)
-    (test-runner:wait-until (lambda () (> (view-js "view.scrollTop") 0)))
+    (test-runner:wait-until (lambda () (> (view-js "scrollBox(view).scrollTop") 0)))
     (settle!)
-    (let ([top (view-js "view.scrollTop")])
+    (let ([top (view-js "scrollBox(view).scrollTop")])
       (check (near? (- before top) (rectangle-y (box (cell-selector 4 "marks")))))
       (check (near? (rectangle-y (box (line-selector 4))) (rectangle-y (box (cell-selector 4 "marks"))))))
     (wheel! 0 -2000)))
@@ -177,18 +182,53 @@
     (check-equal? 3 (column))
     (wheel! -2000 0)))
 
-(test "the region over whole lines does not paint the cells"
+;; How many stretches of text the region's highlights colour in the
+;; view, how many of them take in text of the line, and how many of the
+;; view's gutter cells any of them takes in.
+(define (region-stretches line)
+  (vector->list
+    (view-js (format (string-append
+                       "(() => { const ranges = ['views-region', 'views-region-above'].flatMap((n) => [...(CSS.highlights.get(n) ?? [])]);"
+                       " const text = [...document.querySelector('~a').childNodes].filter((n) => n.nodeType === Node.TEXT_NODE || !n.matches('.view-gutter, .datum'));"
+                       " return [ranges.length, ranges.filter((r) => text.some((n) => r.intersectsNode(n))).length,"
+                       "         [...view.querySelectorAll('.view-gutter-cell')].filter((c) => ranges.some((r) => r.intersectsNode(c))).length]; })()")
+                     (line-selector line)))))
+
+(test "the region over whole lines does not paint the cells: no stretch it colours takes in a cell, with a datum drawn before the line's text or with none"
   (views:set-mark! v (line-start v 1))
   (views:set-point! v (line-start v 3))
   (settle!)
-  (check (not (equal? (style ".region" "background-color") (style (format "~a .view-gutter-cells" (line-selector 2)) "background-color"))))
-  (check (not (equal? (style ".region" "background-color") (style (cell-selector 2 "margin") "background-color"))))
+  (let ([region (style (format "~a.region-line" (line-selector 2)) "background-color")])
+    (check (not (equal? region (style (format "~a .view-gutter-cells" (line-selector 2)) "background-color"))))
+    (check (not (equal? region (style (cell-selector 2 "margin") "background-color")))))
+  (check-equal? '(2 1 0) (region-stretches 2))
+  (for-each
+    (lambda (heading)
+      (buffers:add-span! (buffers:layer b headings) (line-start v 2) (line-start v 2) (list (cons 'before heading)))
+      (settle!)
+      (check-equal? '(2 1 0) (region-stretches 2))
+      (buffers:remove-span! (buffers:layer b headings) (list (cons 'before heading))))
+    '("A heading\n" "Heading"))
   (views:set-mark! v #f)
-  (settle!))
+  (settle!)
+  (check-equal? '(0 0 0) (region-stretches 2)))
 
 (test "when the widest line shrinks, the view's scroll width follows it in one screen"
-  (check (> (view-js "view.scrollWidth") (+ (view-js "view.clientWidth") 1000)))
+  (check (> (view-js "scrollBox(view).scrollWidth") (+ (view-js "scrollBox(view).clientWidth") 1000)))
   (let ([doc (buffers:document b)])
     (buffers:replace! b (line-start v 3) (- (line-start v 4) 1) "now short"))
   (settle!)
-  (check (<= (view-js "view.scrollWidth") (+ (view-js "view.clientWidth") 1))))
+  (check (<= (view-js "scrollBox(view).scrollWidth") (+ (view-js "scrollBox(view).clientWidth") 1))))
+
+(test "where lines do not wrap, the cells stay at the view's edge when a wider line comes after the view has scrolled sideways"
+  (let ([edge (+ (view-left) (padding-end))] [doc (buffers:document b)])
+    (views:set-point! v (- (line-start v 4) 1))
+    (test-browser:wait-for-applied page)
+    (settle!)
+    (buffers:insert! b (- (line-start v 3) 1) (make-string 3000 #\y))
+    (views:set-point! v (- (line-start v 3) 1))
+    (test-browser:wait-for-applied page)
+    (test-runner:wait-until (lambda () (> (view-js "scrollBox(view).scrollLeft") 3000)))
+    (settle!)
+    (check (near? edge (rectangle-x (box (cell-selector 2 "marks")))))
+    (check (near? edge (rectangle-x (box (cell-selector 3 "marks")))))))

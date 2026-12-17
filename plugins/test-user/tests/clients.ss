@@ -27,10 +27,22 @@
   (set! pressed-by (cons (web:current-client) pressed-by)))
 
 (define asked #f)
+(define asking #f)
 
+;; A code page is given a screen only when it differs from its last, so
+;; the command changes what is drawn before it waits.
 (commands:define-command (ask-the-page)
   "Asks its client's page a question and keeps the answer."
-  (set! asked (web:ask-page (web:current-client) "times-ten" 4)))
+  (let ([client (web:current-client)])
+    (buffers:insert! (views:buffer (layout:selected-view)) 1 "?")
+    (set! asked (cdr (assoc "value" (web:await client 'ask-the-page (lambda (question) (set! asking question))))))))
+
+(define (answer-asking! client)
+  (and asking
+       (let ([question asking])
+         (set! asking #f)
+         (web:post-report! client (list (cons "type" "asked") (cons "q" question) (cons "value" 40)))
+         #t)))
 
 (commands:define-command (insert-read-key)
   "Reads a key and inserts it at the start of the selected view's buffer."
@@ -65,7 +77,7 @@
   (check-equal? "one two\nt|hree" (test-user:text)))
 
 (test "a command that asks its page has continued with the answer when press! returns"
-  (let ([other (test-user:open-client (lambda (name value) (* 10 value)))])
+  (let ([other (test-user:open-client answer-asking!)])
     (set! asked #f)
     (test-user:press! other "C-c a")
     (check-equal? 40 asked)
@@ -89,7 +101,7 @@
     (fork-task
       (lambda (restore)
         (let wait () (unless spinning (sleep (make-time 'time-duration 1000000 0)) (wait)))
-        (web:post-input! (test-user:client) '(("type" . "key") ("name" . "C-g") ("quit" . #t)))))
+        (web:post-input! (test-user:client) '(("type" . "key") ("name" . "C-g")))))
     (test-user:press! "C-c s")
     (advice-remove! report keep)
     (hooks:remove! commands:after-command note-end)
@@ -100,21 +112,14 @@
   (test-user:press! "C-q C-g")
   (check-equal? "\x7;|" (test-user:text))
   (test-user:press! "C-q")
-  (check-equal? '() (keys:page-quit-keys (test-user:client)))
+  (check-equal? '() (keys:active-quit-keys (test-user:client)))
   (test-user:press! "C-g")
   (check-equal? "\x7;\x7;|" (test-user:text)))
-
-(test "a key posted as a quit to a command that reads a key, as by a page not yet told of the read, is the key it reads"
-  (test-user:show! "|")
-  (test-user:press! "C-q")
-  (web:post-input! (test-user:client) '(("type" . "key") ("name" . "C-g") ("quit" . #t)))
-  (test-user:settle)
-  (check-equal? "\x7;|" (test-user:text)))
 
 (test "a quit key typed in a prompt is read as a key, whose binding quits the prompt, and cancels nothing as it arrives"
   (test-user:press! "C-c l")
   (check-equal? 'paused waiting)
-  (check-equal? (keys:quit-keys) (keys:page-quit-keys (test-user:client)))
+  (check-equal? (keys:quit-keys) (keys:active-quit-keys (test-user:client)))
   (test-user:press! "C-g")
   (check-equal? '(cancelled #f) waiting))
 
@@ -151,18 +156,27 @@
     (check-equal? '(("first" . 3)) (calls-named '("first") (test-user:take-page-calls!)))
     (web:close-client! other)))
 
-(test "a client's page questions are answered by the procedure it was opened with, by default with null"
-  (let* ([other (test-user:open-client (lambda (name value) (vector name (* 2 value))))]
-         [asker (spawn-task (lambda (restore) (web:ask-page other "double" 21)))])
+(test "open-client takes a procedure of the client, called with each screen the client is given"
+  (let* ([seen '()] [other (test-user:open-client (lambda (client) (set! seen (cons client seen)) #f))])
+    (test-user:show! "seen|")
     (test-user:settle)
-    (let-values ([(how detail) (join-task asker)])
-      (check-equal? '(returned (#("double" 42))) (list how detail)))
-    (let ([unanswered (spawn-task (lambda (restore) (web:ask-page (test-user:client) "double" 1)))])
-      (test-user:settle)
-      (let-values ([(how detail) (join-task unanswered)])
-        (check-equal? '(returned (null)) (list how detail))))
+    (check (and (pair? seen) (for-all (lambda (client) (eq? client other)) seen)))
     (web:close-client! other)
-    (check-raises (raised-by 'test-user:open-client) (test-user:open-client 'answer))))
+    (check-raises (raised-by 'test-user:open-client) (test-user:open-client 'screened))))
+
+(test "what a client does with each screen it is given can be set after it is opened, for the first client too, and takes a procedure"
+  (let ([seen 0])
+    (test-user:set-screened! (test-user:client) (lambda (client) (set! seen (+ seen 1)) #f))
+    (test-user:show! "set|")
+    (test-user:settle)
+    (check (> seen 0))
+    (test-user:set-screened! (test-user:client) (lambda (client) #f))
+    (let ([before seen])
+      (test-user:show! "again|")
+      (test-user:settle)
+      (check-equal? before seen))
+    (check-raises (raised-by 'test-user:set-screened!) (test-user:set-screened! (test-user:client) 'screened))
+    (check-raises (raised-by 'test-user:set-screened!) (test-user:set-screened! 'nobody (lambda (client) #f)))))
 
 (test "test-user:title is the title of the client's last screen, a new title alone included"
   (test-user:show! "|")

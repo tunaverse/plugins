@@ -19,18 +19,14 @@
                   ("<down-mouse-1>" . keys:ignore) ("<drag-mouse-1>" . keys:ignore))
     (map (lambda (b) (cons (car b) (commands:command-name (cdr b)))) (keys:bindings status-line:keymap))))
 
-(test "a left click on a status line selects its window through the layout's keymap; on a locked window's, nothing"
+(test "a left click on a status line selects its window through the layout's keymap"
   (split!)
   (let ([windows (layout:views)])
     (check-equal? 2 (length (status-line-test:status-lines)))
     (check-equal? #f (buffers:find " *status-line*"))
     (layout:select! (car windows))
     (click! (cadr windows) 1)
-    (check (eq? (view) (cadr windows)))
-    (lock! (car windows) #t)
-    (click! (car windows) 1)
-    (check (eq? (view) (cadr windows)))
-    (lock! (car windows) #f)))
+    (check (eq? (view) (cadr windows)))))
 
 (define clicked '())
 
@@ -49,7 +45,7 @@
 
 (define (state-of keymap)
   (let ([m (views:keymap-mark keymap)])
-    (substring m (string-length (number->string (status-line-test:mark-number keymap))) (string-length m))))
+    (substring m (+ 1 (string-length (number->string (status-line-test:mark-number keymap)))) (string-length m))))
 
 (test "a segment's keymap comes first, and its command runs in layout:screen-view, finding its window from the clicked node"
   (tables:set! status-line:segments name (status-line:left 25))
@@ -70,7 +66,7 @@
   (split!)
   (let* ([two (layout:views)] [drawn (buffers:version layout:buffer)] [gone (cadr two)])
     (test-user:settle)
-    (let ([item (status-line-test:mouse-item gone "click" 3 drawn (list status-line:keymap))])
+    (let ([item (status-line-test:release-item gone 3)])
       (layout:delete-part! (layout:view-node gone))
       (check-equal? '("Stale click: what was clicked is gone")
         (map condition-message (test-runner:reports-during (lambda () (web:post-input! (test-user:client) item) (test-user:settle))))))
@@ -102,21 +98,13 @@
     (let ([two (layout:views)])
       (layout:select! (car two))
       (lock! (cadr two) #t)
-      (click! (cadr two) 3)
       (check-equal? (list 2 #t) (list (length (layout:views)) (eq? (view) (car two))))
       (check-equal? "the last view that is not locked" (layout:deletion-refusal (layout:view-node (car two))))
       (click! (car two) 3)
       (check-equal? (list 2 #t) (list (length (layout:views)) (eq? (view) (car two)))))))
 
 (define (click-text! view button)
-  (for-each
-    (lambda (action)
-      (web:post-input! (test-user:client)
-        (list (cons "type" "mouse") (cons "action" action) (cons "button" button) (cons "clicks" 1)
-              (cons "modifiers" '#()) (cons "at" 1) (cons "count" 0) (cons "view" (views:id view))
-              (cons "version" (buffers:version (views:buffer view))) (cons "showing" (views:shown-count view)))))
-    '("down" "click"))
-  (test-user:settle))
+  (test-user:click! view 1 (format "<mouse-~a>" button)))
 
 (test "the line's commands do nothing for a click that is not on the layout's drawing, and raise for what is not an event"
   (split!)

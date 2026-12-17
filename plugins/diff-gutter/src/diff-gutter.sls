@@ -237,7 +237,7 @@
     (haml (:span.diff-gutter-mark ([data-kind (document:node-attribute node 'kind "changed")]
                                    [data-staged staged?]
                                    [data-hollow (and staged? (eq? (document:node-attribute node 'look 'hollow) 'hollow))]
-                                   [data-keymap (views:keymap-mark mark-keymap)])))))
+                                   [data-tuna-at (views:keymap-mark mark-keymap)])))))
 
 (buffers:define-kind %mark (content atom) (draw %draw-mark))
 
@@ -262,7 +262,7 @@
              '() (%state-hunks st))))))
 
 (define (%button keymap label)
-  (haml (:button.ui-button ([type "button"] [tabindex "-1"] [data-keymap (views:keymap-mark keymap)]) label)))
+  (haml (:button.ui-button ([type "button"] [tabindex "-1"] [data-tuna-at (views:keymap-mark keymap)]) label)))
 
 (define (%draw-old node view)
   (let ([old (document:node-attribute node 'old "")])

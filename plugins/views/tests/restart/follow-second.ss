@@ -5,5 +5,5 @@
 
 (test "a view that followed point comes back at the top line its leading page last reported, and a page starts from it"
   (let ([v (views:find 301)])
-    (check-equal? '(75 61) (list (views-test/text:line-of v (views:point v)) (views-test/text:line-of v (views:top v #f))))
+    (check-equal? '(75 61) (list (views-test/text:line-of v (views:point v)) (views-test/text:line-of v (views:edges-start (views:edges v #f)))))
     (check-equal? '(new follow 61) (views-test/page:placement (views-test/page:open 400) v))))

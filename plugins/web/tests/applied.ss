@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (web) (haml) (web-test http))
+(import (tuna) (test) (test-runner) (web) (haml) (tables) (timers) (web-test http))
 
 (web-test/http:use-url! (lambda () (web:url)))
 (test-runner:wait-until (lambda () (web:url)))
@@ -30,8 +30,14 @@
   (check-equal? '(screen 3 0 ((p "three"))) (web-test/http:next p))
   (let ([w (waiter)])
     (web-test/http:close! p)
-    ;; Tuna learns that a stream has closed when it next writes to it.
-    (test-runner:wait-until (lambda () (web:call-page! c "ping" 0) (ended? w)))))
+    ;; Tuna learns that a stream has closed when it next writes to it, and
+    ;; it writes a title it has not sent at once.
+    (let ([n 0])
+      (test-runner:wait-until
+        (lambda ()
+          (set! n (+ n 1))
+          (web:send-screen! c (haml (:p "three")) (format "Closed? ~a" n))
+          (ended? w))))))
 
 (test "the wait ends when the client is removed"
   (web-test/http:connect! p)
@@ -40,6 +46,38 @@
   (let ([w (waiter)])
     (check-equal? 204 (web-test/http:goodbye! p))
     (test-runner:wait-until (lambda () (ended? w)))))
+
+(test "every post of a page carries the number of the last screen it applied, so an event's post confirms a screen as the screen's own does, and a later screen's number confirms the ones before it"
+  (tables:set! web:input-handlers "noop" (lambda (client item) (void)))
+  (let ([q (web-test/http:page)])
+    (web-test/http:connect! q)
+    (let* ([d (car (web:clients))] [waiter (lambda () (spawn-task (lambda (restore) (web:wait-for-applied d))))])
+      (web:send-screen! d (haml (:p "one")) "Tuna")
+      (check-equal? '(screen 1 0 ((p "one"))) (web-test/http:next q))
+      (let ([w (waiter)])
+        (test-runner:wait-for-batch)
+        (check-equal? 'paused (task-state w))
+        (web-test/http:applied! q 1)
+        (check-equal? 204 (web-test/http:send! q '(("type" . "noop"))))
+        (test-runner:wait-until (lambda () (ended? w))))
+      (web:send-screen! d (haml (:p "two")) "Tuna")
+      (check-equal? '(screen 2 1 ((p "two"))) (web-test/http:next q))
+      (timers:sleep 1.1)
+      (web:send-screen! d (haml (:p "three")) "Tuna")
+      (check-equal? '(screen 3 1 ((p "three"))) (web-test/http:next q))
+      (let ([w (waiter)])
+        (web:send-screen! d (haml (:p "four")) "Tuna")
+        (test-runner:wait-for-batch)
+        (check-equal? 'paused (task-state w))
+        (web-test/http:confirm! q 3)
+        (check-equal? '(screen 4 1 ((p "four"))) (web-test/http:next q))
+        (web-test/http:confirm! q 4)
+        (test-runner:wait-until (lambda () (ended? w)))))
+    (web-test/http:goodbye! q))
+  (tables:remove! web:input-handlers "noop"))
+
+(test "no route takes a screen's number but /input"
+  (check-equal? 404 (web-test/http:status (web-test/http:post "/applied?count=1" '() (format "{\"client\":\"~a\"}" (web-test/http:id p))))))
 
 (test "web:wait-for-applied takes a client"
   (check-raises (lambda (e) (and (who-condition? e) (eq? 'web:wait-for-applied (condition-who e)) (equal? "not a client" (condition-message e))))

@@ -264,7 +264,7 @@
     (check-equal? "clickable" (test-user:element-attribute link "data-click"))
     (test-user:click-element! link))
   (check-equal? '("https://tuna.example/guide" "https://tuna.example/guide")
-    (map cdr (filter (lambda (call) (equal? "browse-url" (car call))) (test-user:take-page-calls!))))
+    (map cdr (filter (lambda (call) (equal? "tunaOpen" (car call))) (test-user:take-page-calls!))))
   (check-equal? (list b) (shown-buffers)))
 
 (test "chat:files-edited! reverts an unmodified buffer visiting the file, and leaves a modified one with a notice naming the source"

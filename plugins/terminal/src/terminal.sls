@@ -239,9 +239,11 @@
 (define (%draw-screen node view)
   (let* ([t (%of (views:buffer view))] [mouse? (and t (%takes-mouse? t))])
     (haml (:div.terminal-screen ([data-cursor (if t (symbol->string (%terminal-cursor-style t)) "block")]
-                                 [data-keymap (and mouse? (views:keymap-mark mouse-keymap))]
-                                 [data-wheel (and (or mouse? (and t (%alternate-scroll? t))) "shift")]
-                                 [data-grid (and mouse? "shift")]
+                                 [data-tuna-at (and mouse? (let ([emu (%terminal-emulator t)])
+                                                             (views:grid-mark mouse-keymap 'shift (ghostty:terminal-columns emu)
+                                                                              (ghostty:terminal-rows emu))))]
+                                 [data-on:wheel (and (or mouse? (and t (%alternate-scroll? t)))
+                                                     "evt.shiftKey || (evt.preventDefault(), @tunaPointer(evt))")]
                                  [data-body-cells])
             (views:draw-children view node)))))
 
@@ -1000,6 +1002,20 @@
           (%apply-colors! t)
           (%report-scheme! t)))
       (%all))))
+
+(define %color-names '("black" "red" "green" "yellow" "blue" "magenta" "cyan" "white"))
+
+;; Programs ask the terminal for its colours to choose a light or dark
+;; theme, so each page tells the colours its theme gives a terminal's
+;; text, and tells them again when its light or dark setting changes.
+;; The probe stands beside the media element: a component takes its
+;; host's children for its own and rewrites their attributes.
+(define %colors-probe
+  (haml (:div.terminal-colors
+          (:tuna-media (["query" "(prefers-color-scheme: dark)"] [data-on:tuna-media "@tunaColors()"]))
+          (:div.terminal ([aria-hidden "true"])
+            (map (lambda (name) (haml (:span ([data-face (string-append "ansi-colors." name)]) " ")))
+                 (append %color-names (map (lambda (name) (string-append "bright-" name)) %color-names)))))))
 
 (define (%program-name command)
   (let* ([program (car command)]
@@ -1951,9 +1967,6 @@
 
 (define (%tail) (options:set-local! views:tail #t))
 
-;; The buffer is read-only, yet every key typed goes to its program.
-(define (%show-on-screen-keyboard) (options:set-local! keys:on-screen-keyboard 'always))
-
 (modes:define-major-mode mode
   (lighter "Terminal")
   (keymap keymap)
@@ -1961,12 +1974,12 @@
   (plugin-only #t))
 
 (hooks:add! mode-hook %tail)
-(hooks:add! mode-hook %show-on-screen-keyboard)
 
 (tables:set! views:span-properties 'terminal-cells %cells-attributes)
 (tables:set! views:span-properties 'terminal-link %link-attributes)
 (tables:set! web:stylesheets 'terminal "terminal/terminal.css")
 (tables:set! web:scripts 'terminal "terminal/terminal.js")
+(tables:set! layout:below-screen 'terminal (lambda (client) %colors-probe))
 (tables:set! web:input-handlers "terminal-colors" %colors-item)
 (hooks:add! buffers:kill-queries kill-query)
 (hooks:add! files:directory-finders %terminal-buffer-directory)

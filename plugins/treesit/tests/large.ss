@@ -32,7 +32,7 @@
 
 (test "a 1 MB file opened at line 20,000: what views has drawn is coloured first, in its final colours, and the rest follows in pieces"
   (let ([b (open! "large.py" (treesit-test:grown-text 1000000))])
-    (views:scroll-to! v (treesit-test:line-start b 20000) (views:align top))
+    (views:place! v (treesit-test:line-start b 20000) (views:edge start))
     (test-user:settle)
     ;; How far views draws beyond the place is its own; the job's first
     ;; answer starts where the drawn range starts and ends within it.

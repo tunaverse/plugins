@@ -6,6 +6,6 @@
 (let ([v (layout:selected-view)] [g (files:visit (command-line-test:home-path "g.txt"))])
   (layout:switch-to-buffer g)
   (views:set-point! v (document:length (buffers:document g)))
-  (views:scroll-to! v (views:point v) (views:align bottom)))
+  (views:place! v (views:point v) (views:edge end)))
 
 (test-user:settle)

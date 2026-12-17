@@ -77,8 +77,14 @@
 (define (header-named text)
   (find (lambda (e) (equal? text (test-user:element-text e))) (header-names)))
 
+;; A header name's mark names its attribute as a part.
+(define (part-of e)
+  (let ([word (find (lambda (w) (and (> (string-length w) 5) (string=? "part:" (substring w 0 5))))
+                    (string-split (or (test-user:element-attribute e "data-tuna-at") "")))])
+    (and word (substring word 5 (string-length word)))))
+
 (define (name-of attribute)
-  (find (lambda (e) (equal? (symbol->string attribute) (test-user:element-attribute e "data-part"))) (header-names)))
+  (find (lambda (e) (equal? (symbol->string attribute) (part-of e))) (header-names)))
 
 (define (string-split s)
   (let loop ([cs (string->list s)] [word '()] [acc '()])
@@ -92,7 +98,7 @@
   (let ([cpu (name-of 'proced:cpu)] [pid (name-of 'proced:pid)])
     (check-equal? "mouse-1, mouse-2: sort by attribute -%CPU (descending)" (test-user:element-attribute cpu "title"))
     (check-equal? "mouse-1, mouse-2: sort by attribute +PID (ascending)" (test-user:element-attribute pid "title"))
-    (check-equal? (views:keymap-mark proced:header-keymap) (test-user:element-attribute cpu "data-keymap"))
+    (check-equal? (views:keymap-mark proced:header-keymap "proced:cpu") (test-user:element-attribute cpu "data-tuna-at"))
     (check (member "proced-sorted" (string-split (test-user:element-attribute cpu "class"))))))
 
 (test "a click on a column name sorts by it, toggling, and leaves point, the mark and the selected view"
@@ -194,12 +200,12 @@
   (set-local! proced:format (list proced:pid threads proced:args))
   (proced-test:press-and-wait! "g")
   (check-equal? "1" (proced-test:cell-text (proced-test:line-of-pid (car (proced-test:ours)))
-                                          (string->symbol (test-user:element-attribute (header-named "Thr") "data-part"))))
+                                          (string->symbol (part-of (header-named "Thr")))))
   (test-user:click-element! (header-named "Thr"))
   (check-equal? (list threads) (local proced:sort))
   (views:set-point! (proced-test:view)
                     (proced-test:cell-position (proced-test:line-of-pid (car (proced-test:ours)))
-                                               (string->symbol (test-user:element-attribute (header-named "Thr") "data-part"))))
+                                               (string->symbol (part-of (header-named "Thr")))))
   (test-user:press! "RET")
   (check (for-all (lambda (pid) (= 1 (system-processes:row-thcount (system-processes:row pid)))) (proced-test:pids))))
 

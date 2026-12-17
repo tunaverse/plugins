@@ -38,9 +38,9 @@
 (define (tab-names) (map (lambda (c) (name-of (layout:part-view c))) (children-of (sidebar))))
 
 (define (keymap-state element)
-  (let* ([mark (test-user:element-attribute element "data-keymap")]
+  (let* ([mark (test-user:element-attribute element "data-tuna-at")]
          [space (let loop ([i 0]) (cond [(= i (string-length mark)) #f] [(char=? #\space (string-ref mark i)) i] [else (loop (+ i 1))]))])
-    (and space (substring mark (+ space 1) (string-length mark)))))
+    (and space (substring mark (+ space 1) (let loop ([i (+ space 1)]) (cond [(= i (string-length mark)) i] [(char=? #\space (string-ref mark i)) i] [else (loop (+ i 1))]))))))
 
 (define (start!)
   (set! scratch (views:make (named "*scratch*")))

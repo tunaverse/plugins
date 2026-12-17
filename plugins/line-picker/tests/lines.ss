@@ -1,6 +1,6 @@
 (import (tuna) (test) (test-user) (test-runner) (options) (hooks) (tables) (saved) (faces) (buffers) (document) (views) (layout) (web)
         (minibuffer) (isearch) (jump-history) (completion) (completion-list) (line-picker)
-        (completion-test sessions) (minibuffer-test reading) (completion-test picking) (minibuffer-test screen) (buffers-test cards) (line-picker-test para))
+        (completion-test sessions) (minibuffer-test reading) (completion-test picking) (minibuffer-test screen) (buffers-test cards) (line-picker-test para) (views-test page))
 
 (define (lines-text from to) (apply string-append (map (lambda (i) (format "line ~a\n" (+ from i))) (iota (- to from)))))
 
@@ -266,22 +266,10 @@
 
 (define %reports 0)
 
-;; A scroll by hand is a page's report at rest of the line now at the
-;; view's top; the first report on a new placement confirms it, so the
-;; hand's is the second.
+;; A scroll by hand is a page's facts at rest, with the line now at the
+;; view's top.
 (define (scroll-by-hand! line)
-  (let ([e (src-element)] [mark (lambda (k) (list (cons "line" (+ line k))))])
-    (for-each
-      (lambda (i)
-        (set! %reports (+ %reports 1))
-        (web:post-input! (test-user:client)
-          `(("type" . "scroll") ("view" . ,(views:id src)) ("placement" . ,(string->number (test-user:element-attribute e "data-placement")))
-            ("report" . ,%reports) ("version" . ,(buffers:version (buffer))) ("top" . ,(mark 0)) ("spacer" . #f) ("fraction" . 0)
-            ("left" . null) ("length" . null) ("sides" . #()) ("start" . ,(mark 2)) ("end" . ,(mark 7)) ("shownStart" . null) ("shownEnd" . null) ("atStart" . #f) ("atEnd" . #f)
-            ("columns" . 80) ("rows" . 10) ("pointVisible" . #t)
-            ("wanted" . (("above" . 41) ("below" . 41) ("side" . 160)))
-            ("settled" . #t) ("hand" . #t) ("edge" . "top"))))
-      '(1 2))))
+  (views-test/page:report! (views-test/page:of (test-user:client) 200) src line 0 #t))
 
 (test "while a long buffer's lines fill the list, the selected line is previewed once, and a hand scroll of its view stays"
   (show! (string-append "|" (apply string-append (map (lambda (i) (format "row ~a\n" i)) (iota 60000)))))
@@ -296,6 +284,6 @@
       (check-equal? 60000 (length (choices)))
       (test-user:settle)
       (check-equal? (list #t "row 29999" 1 100)
-                    (list (< scrolled-at 60000) (completion-test/picking:selected) jumps (line-of (views:top src #f)))))
+                    (list (< scrolled-at 60000) (completion-test/picking:selected) jumps (line-of (views:edges-start (views:edges src #f))))))
     (hooks:remove! jump-history:after-jump note)
     (quit!)))

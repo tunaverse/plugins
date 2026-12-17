@@ -113,8 +113,8 @@
 
 (test "C-o, n and p show a place without recentring the source's view; RET, a jump, recentres it"
   (let* ([centred '()]
-         [note (lambda (orig v p align) (when (eq? align (views:align center)) (set! centred (cons (buffers:name (views:buffer v)) centred))) (orig v p align))])
-    (advice-add! views:scroll-to! note)
+         [note (lambda (orig v p align) (when (eq? align (views:edge center)) (set! centred (cons (buffers:name (views:buffer v)) centred))) (orig v p align))])
+    (advice-add! views:place! note)
     (occur-test:in-occur!)
     (at-line! "foo three")
     (test-user:press! "C-o")
@@ -123,4 +123,4 @@
     (check-equal? '() centred)
     (test-user:press! "RET")
     (check-equal? '("src") centred)
-    (advice-remove! views:scroll-to! note)))
+    (advice-remove! views:place! note)))

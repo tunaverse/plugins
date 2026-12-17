@@ -1,6 +1,8 @@
-(import (tuna) (test) (test-user) (layout) (layout-split) (layout-tabs) (layout-scroll) (layout-float) (echo-area) (minibuffer)
-        (status-line) (views) (buffers) (document) (web)
-        (layout-test parts) (layout-test focus))
+(import (tuna) (test) (test-user) (layout) (layout-split) (layout-tabs) (layout-float) (echo-area) (minibuffer)
+        (status-line) (views) (buffers) (document)
+        (layout-test parts) (layout-test focus) (views-test page))
+
+(views-test/page:stepping (test-user:client) 400)
 
 (define atom layout-test/parts:atom)
 (define view-named layout-test/focus:view-named)
@@ -36,55 +38,6 @@
   (check-equal? "b" (selected))
   (layout:select! p)
   (check-equal? "b" (who (layout:part-view (enclosing b)))))
-
-(define (strip-of-locked)
-  (layout-scroll:container '() (atom a '(size . 1/2))
-    (layout-split:container '((direction . column) (size . 1/2)) (atom p '(locked . #t)) (atom b))))
-
-(define reports 0)
-
-;; A strip draws a column its page has not reported in view as a
-;; placeholder, and the column past the last it shows whole as a band.
-(define (report-strip-shows! v)
-  (test-user:settle)
-  (set! reports (+ reports 1))
-  (let ([strip (car (test-user:elements (test-user:screen) "layout-strip"))] [ids (vector (views:id v))])
-    (web:post-input! (test-user:client)
-      (list (cons "type" "scroller")
-            (cons "scroller" (string->number (test-user:element-attribute strip "data-scroller")))
-            (cons "placement" (string->number (test-user:element-attribute strip "data-placement")))
-            (cons "report" reports) (cons "items" ids) (cons "whole" ids) (cons "settled" #f))))
-  (test-user:settle))
-
-(test "a click on a strip column's placeholder or band names the column, and the strip's first and last moves reach it"
-  (holding-locked! strip-of-locked)
-  (report-strip-shows! a)
-  (test-user:click-element! (layout-test/parts:marked-element "strip-placeholder" (start-of (enclosing b))))
-  (check-equal? "b" (selected))
-  (holding-locked! strip-of-locked)
-  (report-strip-shows! a)
-  (test-user:click-element! (layout-test/parts:marked-element "strip-edge" (start-of (enclosing b))))
-  (check-equal? "b" (selected))
-  (layout:select! p)
-  (layout:select! a)
-  (test-user:press! "s-<end>")
-  (check-equal? "b" (selected))
-  (layout:select! p)
-  (test-user:press! "s-<home>")
-  (check-equal? "a" (selected)))
-
-(test "a hand scroll that comes to rest on a column selects its view that is not locked"
-  (holding-locked! strip-of-locked)
-  (test-user:settle)
-  (let ([strip (car (test-user:elements (test-user:screen) "layout-strip"))] [focus (views:id b)])
-    (web:post-input! (test-user:client)
-      (list (cons "type" "scroller")
-            (cons "scroller" (string->number (test-user:element-attribute strip "data-scroller")))
-            (cons "placement" (string->number (test-user:element-attribute strip "data-placement")))
-            (cons "report" 1) (cons "items" (vector focus)) (cons "whole" (vector focus)) (cons "settled" #t)
-            (cons "item" focus) (cons "align" "start") (cons "focus" focus)))
-    (test-user:settle)
-    (check-equal? "b" (selected))))
 
 (test "C-x t o, and a click on a tab's label, reach a tab whose last selected view is locked"
   (holding-locked! (lambda () (layout-tabs:container '() (atom a) (column-of-locked))))

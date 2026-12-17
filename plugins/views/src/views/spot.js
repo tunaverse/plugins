@@ -1,0 +1,175 @@
+import { action } from 'datastar'
+import { event } from 'tuna'
+import { MARKS, namesOf, marksFrom, codePoints, boxOf } from 'views-marks'
+
+// The marked elements from EL outwards, each once for every mark it is
+// named by, so they stand in the order of the marks.
+function markedFrom(el) {
+  const els = []
+  for (let e = el.closest(MARKS); e !== null; e = e.parentElement?.closest(MARKS) ?? null) els.push(...namesOf(e).map(() => e))
+  return els
+}
+
+const share = (x) => Math.round(x * 1e4) / 1e4
+
+// WebKit gives an offset past the end of an empty element under the
+// point.
+function caretAt(x, y) {
+  const within = (node, offset) =>
+    ({ node, offset: Math.min(offset, node.nodeType === Node.TEXT_NODE ? node.data.length : node.childNodes.length) })
+  if (typeof document.caretPositionFromPoint === 'function') {
+    const caret = document.caretPositionFromPoint(x, y)
+    return caret && within(caret.offsetNode, caret.offset)
+  }
+  const range = document.caretRangeFromPoint(x, y)
+  return range && within(range.startContainer, range.startOffset)
+}
+
+// A caret is a boundary point: in text its offset counts characters, in
+// an element it counts children, so a caret in an element names the end
+// of the text before that boundary, or else the start of the text after.
+function inText(caret, within) {
+  if (caret.node.nodeType === Node.TEXT_NODE) return caret
+  const boundary = document.createRange()
+  boundary.setStart(caret.node, caret.offset)
+  const walk = document.createTreeWalker(within, NodeFilter.SHOW_TEXT)
+  let before = null
+  for (let t = walk.nextNode(); t !== null; t = walk.nextNode()) {
+    if (boundary.comparePoint(t, t.data.length) > 0) return before ? { node: before, offset: before.data.length } : { node: t, offset: 0 }
+    before = t
+  }
+  return before && { node: before, offset: before.data.length }
+}
+
+// The spot under the pointer, and its innermost marked element. A spot
+// is two facts: the marks of what the pointer is over, from the innermost
+// out, with the point's share of the innermost; and where the caret
+// would go, the mark of the text it is in and the code points from that
+// mark's start, which need not be among the first, as past the end of a
+// name in a row.
+function spotUnder(target, x, y) {
+  const mark = target.closest(MARKS)
+  if (mark === null) return null
+  const r = boxOf(mark)
+  const spot = { at: marksFrom(mark), in: [share((x - r.left) / r.width), share((y - r.top) / r.height)] }
+  const found = caretAt(x, y)
+  const caret = found !== null && mark.contains(found.node) ? inText(found, mark) : null
+  if (caret !== null) {
+    const own = caret.node.parentElement.closest(MARKS)
+    const range = document.createRange()
+    range.selectNodeContents(own)
+    range.setEnd(caret.node, caret.offset)
+    spot.caret = [namesOf(own)[0], codePoints(range.toString())]
+  }
+  return { mark, spot }
+}
+
+function mods(e) {
+  const names = []
+  if (e.ctrlKey) names.push('control')
+  if (e.altKey) names.push('alt')
+  if (e.shiftKey) names.push('shift')
+  if (e.metaKey) names.push('super')
+  return names
+}
+
+// A press past the padding box of a target that scrolls is on the
+// target's own scroll bar, which is the browser's. Past the padding box
+// of any other target it is on the target's border, and an element laid
+// out in a line has no such box. A listener on the window is told the
+// host of a box that scrolls inside a shadow root, so the box is the
+// first of the event's path.
+function onBar(e) {
+  const t = e.composedPath()[0]
+  if (!(t instanceof Element) || (t.clientWidth === 0 && t.clientHeight === 0)) return false
+  if (t.scrollWidth <= t.clientWidth && t.scrollHeight <= t.clientHeight) return false
+  const r = t.getBoundingClientRect()
+  return e.clientX >= r.left + t.clientLeft + t.clientWidth || e.clientY >= r.top + t.clientTop + t.clientHeight
+}
+
+// Which edges of each of the press's marked elements the pointer is
+// beyond, in the order of the press's marks: only the server knows which
+// of them is the box that scrolls.
+function beyond(marked, e) {
+  const out = marked.map((el) => {
+    const r = boxOf(el)
+    return [e.clientX < r.left ? -1 : e.clientX > r.right ? 1 : 0, e.clientY < r.top ? -1 : e.clientY > r.bottom ? 1 : 0]
+  })
+  return out.some(([x, y]) => x || y) ? { out } : {}
+}
+
+// The buttons are numbered as Emacs numbers them on X: left, middle and
+// right, then back and forward.
+const buttons = [1, 2, 3, 8, 9]
+const masks = [1, 4, 2, 8, 16]
+const dragThreshold = 4
+let press = null
+
+function release(e) {
+  const p = press
+  press = null
+  const spot = e.target instanceof Element ? spotUnder(e.target, e.clientX, e.clientY)?.spot : null
+  return event({ type: 'pointer', action: 'up', button: p.button, clicks: p.clicks, mods: mods(e), ...(p.drag ? { drag: true } : {}), ...spot })
+}
+
+// The length of one of EL's own lines.
+function lineOf(el) {
+  const style = getComputedStyle(el)
+  return parseFloat(style.lineHeight) || parseFloat(style.fontSize)
+}
+
+// What a wheel has turned over an element and not yet told, in the
+// element's lines: whole steps are told, the rest waits for the next.
+const turned = new WeakMap()
+
+function wheel(ctx, e) {
+  const line = lineOf(ctx.el)
+  const per = e.deltaMode === 1 ? 1 : e.deltaMode === 2 ? ctx.el.clientHeight / line : 1 / line
+  const was = turned.get(ctx.el) ?? [0, 0]
+  const now = [was[0] + e.deltaX * per, was[1] + e.deltaY * per]
+  const turn = now.map(Math.trunc)
+  turned.set(ctx.el, [now[0] - turn[0], now[1] - turn[1]])
+  if (turn[0] === 0 && turn[1] === 0) return
+  return event({ type: 'pointer', action: 'wheel', mods: mods(e), at: marksFrom(ctx.el), turn })
+}
+
+action({
+  name: 'tunaPointer',
+  apply(ctx, e) {
+    switch (e.type) {
+      case 'mousedown': {
+        const button = buttons[e.button]
+        if (press !== null || button === undefined || !(e.target instanceof Element) || onBar(e)) return
+        const found = spotUnder(e.target, e.clientX, e.clientY)
+        if (found === null) return
+        const { mark, spot } = found
+        // Taking the press keeps the browser from selecting text.
+        e.preventDefault()
+        press = { x: e.clientX, y: e.clientY, at: e.timeStamp, button, mask: masks[e.button], clicks: e.detail, drag: false, marked: markedFrom(mark), told: '' }
+        return event({ type: 'pointer', action: 'down', button, clicks: e.detail, mods: mods(e), ...spot })
+      }
+      case 'mousemove': {
+        const p = press
+        // A throttled move arrives late, and one made before the press
+        // has no button down.
+        if (p === null || e.timeStamp <= p.at) return
+        // A release outside the window sends no mouseup, so a move with
+        // the button up ends the press.
+        if ((e.buttons & p.mask) === 0) return release(e)
+        if (!p.drag && Math.hypot(e.clientX - p.x, e.clientY - p.y) <= dragThreshold) return
+        p.drag = true
+        const spot = e.target instanceof Element ? spotUnder(e.target, e.clientX, e.clientY)?.spot : null
+        const out = beyond(p.marked, e)
+        const now = JSON.stringify([spot?.at, spot?.caret, out])
+        if (now === p.told) return
+        p.told = now
+        return event({ type: 'pointer', action: 'move', mods: mods(e), ...spot, ...out })
+      }
+      case 'mouseup':
+        if (press !== null && buttons[e.button] === press.button) return release(e)
+        return
+      case 'wheel':
+        return wheel(ctx, e)
+    }
+  },
+})

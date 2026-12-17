@@ -1,5 +1,8 @@
 (import (tuna) (test) (test-user) (test-runner) (hooks) (modes) (buffers) (views) (layout) (ui) (git) (git-mode) (git-status) (git-diff)
-        (git-apply) (git-stash) (status-line-test) (transient-test) (git-status-test) (git-branches-test) (git-test repositories))
+        (git-apply) (git-stash) (status-line-test) (transient-test) (git-status-test) (git-branches-test) (git-test repositories)
+        (views-test page))
+
+(views-test/page:stepping (test-user:client) 400)
 
 (define repo (git-status-test:fresh! "repo"))
 

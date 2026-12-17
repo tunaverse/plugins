@@ -322,23 +322,23 @@
   "Shows the stash buffer of STASH, the one at point unless C-u, in another view, and selects it."
   (layout:select! (layout:display-buffer (%stash-buffer (git-mode:current-repository) stash))))
 
-(define (%show-or-scroll! scroll)
+(define (%show-or-scroll! direction)
   (let* ([repository (git-mode:current-repository)] [stash (%stash-or-read "Show stash")]
          [existing (let ([b (git-mode:unlocked-buffer repository mode)])
                      (and b (pair? (views:showing b)) (equal? stash (buffers:with-buffer b (%stash-of))) b))])
     (if existing
         (let ([v (car (views:showing existing))])
           (guard (c [(views:scroll-limit? c) (views:set-point! v 0)])
-            (scroll v)))
+            (views:page! v direction)))
         (layout:display-buffer (%stash-buffer repository stash)))))
 
 (commands:define-command (show-or-scroll-up)
   "Shows the stash at point without selecting it; when its buffer already shows it, scrolls it up a page."
-  (%show-or-scroll! views:scroll-forward!))
+  (%show-or-scroll! (views:direction forward)))
 
 (commands:define-command (show-or-scroll-down)
   "As git-stash:show-or-scroll-up, scrolling down."
-  (%show-or-scroll! views:scroll-backward!))
+  (%show-or-scroll! (views:direction backward)))
 
 (define (%show-description view)
   (let* ([b (views:buffer view)] [stash (and b (eq? (modes:major-mode b) mode) (buffers:with-buffer b (%stash-of)))])

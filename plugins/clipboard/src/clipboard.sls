@@ -22,7 +22,7 @@
     (assertion-violation 'clipboard:copy-to! "not a client" client))
   (unless (string? text)
     (assertion-violation 'clipboard:copy-to! "not a string" text))
-  (web:call-page! client "copy" text))
+  (web:call-page! client "tunaCopy" text))
 
 (define (copy entry)
   (let ([text (kill-ring:text entry)] [client (web:current-client)])
@@ -39,6 +39,7 @@
         (format "Copy failed: the browser refused the clipboard (~a)" (%text item "reason")))))
 
 (tables:set! web:scripts 'clipboard "clipboard/clipboard.js")
+(tables:set! web:page-attributes "data-on:paste__window__prevent" "@tunaPaste(evt)")
 (tables:set! web:input-handlers "paste" %paste)
 (tables:set! web:input-handlers "clipboard" %failed)
 (hooks:add! kill-ring:after-push copy)

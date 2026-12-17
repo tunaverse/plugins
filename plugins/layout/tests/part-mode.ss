@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (layout) (layout-split) (layout-tabs) (layout-scroll) (layout-float) (editing) (undo)
+(import (tuna) (test) (test-user) (layout) (layout-split) (layout-tabs) (layout-float) (editing) (undo)
         (views) (buffers) (document) (keys) (options) (ask) (tables)
         (layout-test parts))
 
@@ -224,47 +224,34 @@
         (layout-test/parts:yours
           (layout-split:container '((direction . row))
             (atom (v "files") '(weight . 1))
-            (layout-scroll:container '((direction . row) (weight . 3))
+            (layout-split:container '((direction . row) (weight . 3))
               (layout-split:container '((direction . column) (size . 1/2)) (atom (v "main.ss")) (atom (v "*shell*")))
               (atom (v "notes.org") '(size . 1/2))
               (layout-float:container '((size . 1/2)) (atom (v "*magit*") '(place box 1/4 1/4)) (atom (v "*help*") '(place box 3/4 3/4))))))
         (layout:region '((depth . 90) (size . content) (locked . #t)) (atom (view "*Echo*")))))
     (layout:select! (v selected-name))))
 
-(define (strip-datum) (cadddr (main-datum)))
-(define (strip) (outline-of (strip-datum)))
+(define (columns-datum) (cadddr (main-datum)))
+(define (columns) (outline-of (columns-datum)))
 
 (define desk '(layout-float:container "*magit*" "*help*"))
-(define split '(layout-split:container "main.ss" "*shell*"))
-
-(test "with main.ss selected, s-' i L L RET moves its whole column along the strip, keeping its size, and s-' i J J RET moves it back"
-  (example! "main.ss")
-  (test-user:press! "s-' i L")
-  (check-equal? (list 'layout-scroll:container "notes.org" split desk) (strip))
-  (test-user:press! "L")
-  (check-equal? (list 'layout-scroll:container "notes.org" desk split) (strip))
-  (check-equal? '(layout-split:container ((direction . column) (size . 1/2))) (list-head (car (last-pair (strip-datum))) 2))
-  (test-user:press! "RET")
-  (check-equal? '(#f "main.ss") (list (layout:part-mode?) (selected)))
-  (test-user:press! "s-' i J J RET")
-  (check-equal? (list 'layout-scroll:container split "notes.org" desk) (strip)))
 
 (test "s-' J K L L moves notes.org into the first column, below *shell*, keeping its size, which a split names too"
   (example! "notes.org")
   (test-user:press! "s-' J K L L")
-  (check-equal? '(layout-split:container "main.ss" "*shell*" "notes.org") (outline-of (caddr (strip-datum))))
+  (check-equal? '(layout-split:container "main.ss" "*shell*" "notes.org") (outline-of (caddr (columns-datum))))
   (check-equal? '((size . 1/2)) (cddr (layout-test/parts:attributes-of (find (lambda (v) (equal? "notes.org" (layout-test/parts:name-of v))) (layout:views)))))
   (test-user:press! "RET"))
 
 (test "s-' w t wraps main.ss in tabs inside its column; s-' i - dissolves the column into two columns sharing its size"
   (example! "main.ss")
   (test-user:press! "s-' w t")
-  (check-equal? '(layout-split:container (layout-tabs:container "main.ss") "*shell*") (outline-of (caddr (strip-datum))))
+  (check-equal? '(layout-split:container (layout-tabs:container "main.ss") "*shell*") (outline-of (caddr (columns-datum))))
   (example! "main.ss")
   (test-user:press! "s-' i -")
-  (check-equal? (list 'layout-scroll:container "main.ss" "*shell*" "notes.org" desk) (strip))
+  (check-equal? (list 'layout-split:container "main.ss" "*shell*" "notes.org" desk) (columns))
   (check-equal? '((size . 1/4) (size . 1/4))
-                (map (lambda (d) (caddr (vector-ref d 1))) (list-head (cddr (strip-datum)) 2)))
+                (map (lambda (d) (caddr (vector-ref d 1))) (list-head (cddr (columns-datum)) 2)))
   (test-user:press! "RET"))
 
 (test "s-' l selects the float desktop and focuses its first float; l selects the next, which rises, as floats stack by their last selection"
@@ -274,15 +261,4 @@
   (test-user:press! "k l")
   (check-equal? '("*help*" "*help*" ("*help*" "*magit*"))
                 (list (part) (selected) (map layout-test/parts:name-of (list-head (layout:selection-order) 2))))
-  (test-user:press! "RET"))
-
-(test "s-' K L L K moves files into the strip as a column of the default size, past two columns, and onto the desktop, where it floats in the middle"
-  (example! "files")
-  (test-user:press! "s-' K")
-  (check-equal? 'layout-scroll:container (car (main)))
-  (check-equal? "files" (cadr (main)))
-  (test-user:press! "L L K")
-  (check-equal? (list 'layout-scroll:container split "notes.org" '(layout-float:container "files" "*magit*" "*help*")) (main))
-  (check-equal? '((place box 1/2 1/2))
-                (cddr (layout-test/parts:attributes-of (find (lambda (v) (equal? "files" (layout-test/parts:name-of v))) (layout:views)))))
   (test-user:press! "RET"))

@@ -36,25 +36,47 @@
   (let ([s (assoc (if (symbol? name) (symbol->string name) name) (status window))])
     (and s (cdr s))))
 
-;; The page sends a marked keymap's number, before its state.
-(define (mark-number keymap) (read (open-input-string (views:keymap-mark keymap))))
+;; A keymap's mark is "k", its number and its state.
+(define (mark-number keymap)
+  (let ([mark (views:keymap-mark keymap)])
+    (string->number (substring mark 1 (let loop ([i 1]) (if (and (< i (string-length mark)) (char-numeric? (string-ref mark i))) (loop (+ i 1)) i))))))
 
-(define (mouse-item window action button version keymaps)
-  (list (cons "type" "mouse") (cons "action" action) (cons "button" button) (cons "clicks" 1)
-        (cons "modifiers" '#()) (cons "token" (document:node-start (layout:view-node window)))
-        (cons "view" (views:id layout:screen-view)) (cons "version" version)
-        (cons "showing" (views:shown-count layout:screen-view))
-        (cons "keymaps" (list->vector (map mark-number keymaps)))))
+;; The release a page sends for a click on a window's line, as the last
+;; screen has it: the marks of the line and of everything around it.
+(define (release-item window button)
+  (test-user:settle)
+  (let* ([f (footer window)]
+         [names (lambda (e)
+                  (let ([at (test-user:element-attribute e "data-tuna-at")]) (if at (list at) '())))]
+         [chain (let walk ([node (test-user:screen (test-user:client))] [above '()])
+                  (cond
+                    [(eq? node f) (cons node above)]
+                    [(and (pair? node) (symbol? (car node)))
+                     (exists (lambda (child) (walk child (cons node above))) (cdr node))]
+                    [else #f]))])
+    (list (cons "type" "pointer") (cons "action" "up") (cons "button" button) (cons "clicks" 1) (cons "mods" '#())
+          (cons "at" (list->vector (apply append (map names chain)))) (cons "in" '#(0.5 0.5)))))
 
-;; The page sends the keymaps of the segment clicked, if any, before the
-;; line's.
+;; A user clicks a segment where it is drawn, or the line off every
+;; segment, so the page sends the marks of what was clicked.
 (define (click! window button . segment-keymaps)
-  (let ([version (buffers:version layout:buffer)] [client (test-user:client)])
-    (for-each
-      (lambda (action)
-        (web:post-input! client (mouse-item window action button version (append segment-keymaps (list status-line:keymap)))))
-      '("down" "click"))
-    (test-user:settle)))
+  (test-user:settle)
+  (let* ([client (test-user:client)] [f (footer window)]
+         [element (if (null? segment-keymaps)
+                      f
+                      (let ([word (format "k~a" (mark-number (car segment-keymaps)))])
+                        (find (lambda (e)
+                                (let ([mark (test-user:element-attribute e "data-tuna-at")])
+                                  (and mark (member word (%words mark)))))
+                              (test-user:elements-with f "data-tuna-at"))))])
+    (test-user:click-element! client element (format "<mouse-~a>" button))))
+
+(define (%words s)
+  (let loop ([cs (string->list s)] [word '()] [acc '()])
+    (cond
+      [(null? cs) (reverse (if (null? word) acc (cons (list->string (reverse word)) acc)))]
+      [(char=? (car cs) #\space) (loop (cdr cs) '() (if (null? word) acc (cons (list->string (reverse word)) acc)))]
+      [else (loop (cdr cs) (cons (car cs) word) acc)])))
 
 (define (raised? who message)
   (lambda (c)

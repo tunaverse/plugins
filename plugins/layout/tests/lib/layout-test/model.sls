@@ -1,5 +1,5 @@
 #!tuna
-(import (layout) (layout-split) (layout-tabs) (layout-scroll) (layout-float) (buffers) (document) (views)
+(import (layout) (layout-split) (layout-tabs) (layout-float) (buffers) (document) (views)
         (commands) (minibuffer) (web) (keys) (status-line) (recent-views) (test-user) (test-runner))
 
 (define-record-type %node
@@ -196,15 +196,13 @@
           (if (fxzero? (random 10)) '((other-view . #t)) '())))
 
 (define (%random-part depth)
-  (let ([r (if (fx>= depth 4) 0 (random 7))])
+  (let ([r (if (fx>= depth 4) 0 (random 6))])
     (case r
       [(0 1) (%view-datum (%fresh-view) (%marks))]
       [(2) (apply layout-split:container (cons* (cons 'direction (if (fxzero? (random 2)) 'row 'column)) (%marks))
                   (map (lambda (k) (%random-part (fx+ depth 1))) (iota (fx+ 2 (random 3)))))]
       [(3) (apply layout-tabs:container (%marks) (map (lambda (k) (%random-part (fx+ depth 1))) (iota (fx+ 1 (random 3)))))]
       [(4) (layout:region (append (%marks) (%rules)) (%random-part (fx+ depth 1)))]
-      [(5) (apply layout-scroll:container (%marks)
-                  (map (lambda (k) (%with-attribute (%random-part (fx+ depth 1)) '(size . 1/2))) (iota (fx+ 1 (random 4)))))]
       [else (apply layout-float:container (%marks)
                    (cons (%random-part (fx+ depth 1))
                          (map (lambda (k) (%with-attribute (%random-part (fx+ depth 1)) '(place box 1/2 1/2)))
@@ -234,7 +232,7 @@
   '("the last view of its region" "the last view that is not locked" "a locked part"
     "no more back history in this region" "no more forward history in this region" "no window history here"
     "cannot switch buffers here" "no view can show the buffer"
-    "the selected view is in no tabs" "the selected view is in no strip" "no more recent tabs"))
+    "the selected view is in no tabs" "no more recent tabs"))
 
 (define (%refused? thunk)
   (set! %refused #f)
@@ -453,8 +451,7 @@
 ;; A page names a part only through an element of the layout's screen
 ;; marked with the part's tokens, such as a view's or a tab's; a view
 ;; drawn inside it marks its own buffer's. A split's divider is marked
-;; with the part after it, and a strip's handle with its column, and a
-;; click on either selects nothing.
+;; with the part after it, and a click on it selects nothing.
 (define (%marked-elements client)
   (let ([screen (car (test-user:elements (test-user:screen client) "layout-screen"))])
     (let walk ([node screen])
@@ -475,7 +472,7 @@
         (%refused? (lambda () (test-user:click-element! client e "<mouse-1>")))
         (let* ([atoms (filter (lambda (a) (memv (%node-id a) (%node-ids n))) (%atoms (car before)))]
                [m (%mru atoms (caddr before))])
-          (%check! 'click (if (and m (not (%locked? m)) (not (member (test-user:element-attribute e "class") '("split-divider" "strip-handle"))))
+          (%check! 'click (if (and m (not (%locked? m)) (not (equal? (test-user:element-attribute e "class") "split-divider")))
                               (%node-id m)
                               (car (caddr before)))
                    (%selected-id)))))))
@@ -497,8 +494,7 @@
 
 (define (%op-reach! client)
   (let ([before (%before)] [command (%pick-one (list layout:select-left layout:select-right layout:select-up layout:select-down
-                                                     layout-tabs:next-tab layout-tabs:previous-tab layout-tabs:recent-tab
-                                                     layout-scroll:first layout-scroll:last))])
+                                                     layout-tabs:next-tab layout-tabs:previous-tab layout-tabs:recent-tab))])
     (%command! client command)
     (%check-part-reach! 'reach before)))
 

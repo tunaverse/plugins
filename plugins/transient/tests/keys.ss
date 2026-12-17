@@ -1,5 +1,7 @@
 (import (tuna) (test) (test-user) (web) (views) (buffers) (layout) (hooks) (tables) (commands) (keys) (transient)
-        (transient-test))
+        (transient-test) (views-test page))
+
+(views-test/page:stepping (test-user:client) 400)
 
 (define log '())
 

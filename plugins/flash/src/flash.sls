@@ -57,7 +57,8 @@
 (define-record-type %jump
   (sealed #t)
   (fields client task query given views (mutable areas) (mutable pattern) (mutable error) (mutable labelled)
-          (mutable drawn) (mutable sources) (mutable end-keymap) (mutable resume) (mutable ended?) (mutable outcome)))
+          (mutable drawn) (mutable sources) (mutable end-keymap) (mutable resume) (mutable ended?) (mutable outcome)
+          (mutable unread)))
 
 (define %jumps (make-weak-eq-hashtable))
 
@@ -82,12 +83,9 @@
           (if (and selected (%open? selected)) (cons selected others) others))
         (if (and selected (%open? selected)) (list selected) '()))))
 
-(define (%shown? ranges p)
-  (exists (lambda (r) (and (fx<= (car r) p) (fx< p (cdr r)))) ranges))
-
-(define (%filter v ranges)
+(define (%filter v)
   (lambda (buffer start end)
-    (and (null? (views:folds-at v start)) (buffers:stop buffer start) (%shown? ranges start))))
+    (and (null? (views:folds-at v start)) (buffers:stop buffer start))))
 
 (define (%query-for j text)
   (let ([base (%jump-query j)])
@@ -104,30 +102,69 @@
                   (cons (make-target v (search:match-start m) (search:match-end m)) acc))
             (reverse acc))))))
 
+;; What is looked through: from the row the page last told was at the
+;; view's top to the end of what was drawn of the view below it, rows
+;; drawn whole included; with no word from the page yet, from the view's
+;; place. The page says which of it shows.
+(define (%searched v client)
+  (let-values ([(lo hi) (views:bounds v)])
+    (let ([start (fxmax lo (views:edges-start (views:edges v client)))])
+      (values start
+              (fxmin hi (fold-left (lambda (end r) (if (fx<= (car r) start (cdr r)) (fxmax end (cdr r)) end))
+                                   start (views:drawn-ranges v)))))))
+
+;; A target is watched on its first character, where its label goes.
+(define (%watched t)
+  (cons (target-start t) (fxmax (target-end t) (fx+ (target-start t) 1))))
+
+;; A candidate the page says shows, where the edits made while the page
+;; answered have left it. One whose text changed length matches no longer.
+;; One that did not move stays the same target, which a caller that gave
+;; it may know it by.
+(define (%shown t range)
+  (let ([watched (%watched t)])
+    (cond
+      [(not range) #f]
+      [(equal? range watched) t]
+      [(fx= (fx- (cdr range) (car range)) (fx- (cdr watched) (car watched)))
+       (make-target (target-view t) (car range) (if (fx= (target-start t) (target-end t)) (car range) (cdr range)))]
+      [else #f])))
+
+;; The page says which candidates show, every box around them counted, in
+;; one answer for all the views; until it answers, they are drawn matched,
+;; and those a label was on keep it. A view whose page cannot tell, or
+;; had not drawn it, has no target, and the prompt counts such views.
 (define (%search! j)
-  (let ([client (%jump-client j)] [text (%jump-pattern j)])
-    (%jump-error-set! j #f)
-    (%jump-areas-set! j
-      (fold-right
-        (lambda (v acc)
-          (let ([ranges (views:shown-ranges v client)])
-            (if (pair? ranges)
-                (let-values ([(lo hi) (views:bounds v)])
-                  (let ([start (fxmax lo (caar ranges))] [end (fxmin hi (cdar (last-pair ranges)))])
-                    (cons (make-%area v start end
+  (%jump-error-set! j #f)
+  (let* ([client (%jump-client j)] [text (%jump-pattern j)]
+         [candidates
+          (fold-right
+            (lambda (v acc)
+              (let-values ([(start end) (%searched v client)])
+                (let ([n (document:length (buffers:document (views:buffer v)))])
+                  (cons (make-%area v start end
+                          (filter (lambda (t) (fx< (target-start t) n))
                             (cond
                               [(%jump-given j)
-                               (filter (lambda (t)
-                                         (and (eq? (target-view t) v) (fx<= start (target-start t) end)
-                                              (%shown? ranges (target-start t))))
+                               (filter (lambda (t) (and (eq? (target-view t) v) (fx<= start (target-start t) end)))
                                        (%jump-given j))]
                               [(string=? text "") '()]
                               [else
                                (guard (c [(search:pattern-error? c) (%jump-error-set! j (search:pattern-error-description c text)) '()])
-                                 (%matches v (search:query-with-filter (%query-for j text) (%filter v ranges)) start end))]))
-                          acc)))
-                acc)))
-        '() (%jump-views j)))
+                                 (%matches v (search:query-with-filter (%query-for j text) (%filter v)) start end))])))
+                        acc))))
+            '() (%jump-views j))])
+    (%jump-drawn-set! j
+      (%drawing j candidates
+        (filter (lambda (e) (exists (lambda (a) (exists (lambda (t) (%same-place? (car e) t)) (%area-targets a))) candidates))
+                (%jump-labelled j))))
+    (let ([seen (views:watch client (map (lambda (a) (cons (%area-view a) (map %watched (%area-targets a)))) candidates))])
+      (%jump-unread-set! j (length (filter (lambda (shown) (not (eq? (car shown) 'ok))) seen)))
+      (%jump-areas-set! j
+        (map (lambda (a shown)
+               (make-%area (%area-view a) (%area-start a) (%area-end a)
+                           (if (eq? (car shown) 'ok) (filter values (map %shown (%area-targets a) (cdr shown))) '())))
+             candidates seen)))
     (%label! j)))
 
 ;;; Labels
@@ -225,14 +262,14 @@
 
 ;; Made in the jump's task, where options bound around the call hold;
 ;; views only reads them.
-(define (%drawing j)
+(define (%drawing j areas labelled)
   (let ([rainbow? (rainbow)] [dim? (dim)])
     (map (lambda (a)
            (let* ([v (%area-view a)] [n (document:length (buffers:document (views:buffer v)))]
                   [ranges (map (lambda (t) (cons (target-start t) (target-end t)))
                                (filter (lambda (t) (fx< (target-start t) (target-end t))) (%area-targets a)))])
              (make-%drawn v
-               (let loop ([es (%jump-labelled j)] [i 0] [acc '()])
+               (let loop ([es labelled] [i 0] [acc '()])
                  (cond
                    [(null? es) (reverse acc)]
                    [(and (eq? (target-view (caar es)) v) (fx< (target-start (caar es)) n))
@@ -244,7 +281,7 @@
                    [else (loop (cdr es) (fx+ i 1) acc)]))
                (map (lambda (r) (list (car r) (cdr r) (list (cons 'face match)))) ranges)
                dim?)))
-         (%jump-areas j))))
+         areas)))
 
 (define (%backdrop-spans labels start end)
   (let loop ([at start] [labels (list-sort (lambda (x y) (fx< (car x) (car y))) labels)] [acc '()])
@@ -274,7 +311,7 @@
       (lambda ()
         (for-each (lambda (s) (tables:set! views:span-sources (car s) (cdr s))) (%jump-sources j))))))
 
-(define (%redraw! j) (%jump-drawn-set! j (%drawing j)))
+(define (%redraw! j) (%jump-drawn-set! j (%drawing j (%jump-areas j) (%jump-labelled j))))
 
 (define (%remove-sources! j)
   (call-as-owner %self
@@ -287,6 +324,8 @@
         "Flash: "
         (string-append "Flash [" text "] (" (number->string (length (%targets j))) ")"
                        (if (%jump-error j) (string-append " [" (%jump-error j) "]") "")
+                       (let ([unread (%jump-unread j)])
+                         (if (fx> unread 0) (format " [~a ~a not read]" unread (if (fx= unread 1) "view" "views")) ""))
                        ": "))))
 
 ;;; Running a jump
@@ -353,7 +392,7 @@
   (and (memq command (list type delete-char pick-first insert-last-pattern cancel)) #t))
 
 (define (%run client query given)
-  (let ([j (make-%jump client (current-task) query given (%views) '() (search:query-text query) #f '() '() #f #f #f #f #f)])
+  (let ([j (make-%jump client (current-task) query given (%views) '() (search:query-text query) #f '() '() #f #f #f #f #f 0)])
     (eq-hashtable-set! %jumps client j)
     ;; A stop passes every handler, so a winder ends the jump; it also
     ;; runs each time the loop switches the waiting task out, which ends

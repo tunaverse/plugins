@@ -85,14 +85,19 @@
     (lambda (line acc)
       (let ([mark (test-user:elements line "diff-gutter-mark")])
         (if (pair? mark)
-            (cons (list (string->number (test-user:element-attribute line "data-line"))
+            (cons (list (%drawn-line line)
                         (test-user:element-attribute (car mark) "data-kind")
                         (and (test-user:element-attribute (car mark) "data-staged") #t)
                         (and (test-user:element-attribute (car mark) "data-hollow") #t))
                   acc)
             acc)))
     '()
-    (filter (lambda (l) (test-user:element-attribute l "data-line")) (test-user:elements (view-element) "line"))))
+    (filter (lambda (l) (test-user:element-attribute l "data-tuna-at")) (test-user:elements (view-element) "line"))))
+
+;; A line's mark is "t" and where it starts.
+(define (%drawn-line line)
+  (let ([mark (test-user:element-attribute line "data-tuna-at")])
+    (document:line (buffers:document (views:buffer (layout:selected-view))) (string->number (substring mark 1 (string-length mark))))))
 
 (define (gutter-drawn?)
   (test-user:settle)

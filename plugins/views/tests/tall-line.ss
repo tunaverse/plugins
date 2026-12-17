@@ -27,11 +27,11 @@
 (define (line-of p) (views-test/text:line-of v p))
 (define (line-start n) (views-test/text:line-start v n))
 
-;; The page lays out lines 20 px high and atoms 30, each spacer a line per
-;; row. Every redraw keeps the item at the top edge still, then the page
-;; carries out a new placement; a place in a spacer is the line its counts
-;; put there.
-(define-record-type item-box (fields mark to top height index))
+;; The page lays out lines 20 px high and atoms 30, what a stand-in
+;; stands for 20 a row. Every redraw keeps the row at the top edge still;
+;; then the page lays a place whose number it has not seen, and keeps the
+;; element its keep names in view by the least move inside the margins.
+(define-record-type item-box (fields row element top height))
 
 (define (item-box-bottom b) (+ (item-box-top b) (item-box-height b)))
 
@@ -39,95 +39,101 @@
 
 (define (number e name) (let ([s (attribute e name)]) (and s (string->number s))))
 
-(define (classed e) (test-user:elements-with e "class"))
-
-(define (line-item? x) (equal? "line" (attribute x "class")))
-
 (define (whole-item? x)
   (let ([class (attribute x "class")])
-    (and (>= (string-length class) 10) (string=? "node whole" (substring class 0 10)))))
+    (and class (>= (string-length class) 10) (string=? "node whole" (substring class 0 10)))))
 
-(define (spacer-field e side name)
-  (let ([s (find (lambda (s) (equal? side (attribute s "data-spacer"))) (test-user:elements e "view-spacer"))])
-    (and s (number s name))))
+(define (stand-in e side)
+  (let ([s (views-test/page:spacer e side)]) (if s (number s "data-tuna-count") 0)))
 
 (define (lay-out e)
-  (let loop ([xs (classed e)] [i 0] [y (* 20 (or (spacer-field e "above" "data-blocks") 0))] [acc '()])
-    (cond
-      [(null? xs) (values (reverse acc) (+ y (* 20 (or (spacer-field e "below" "data-blocks") 0))))]
-      [(or (line-item? (car xs)) (whole-item? (car xs)))
-       (let* ([x (car xs)]
-              [mark (if (number x "data-at") (list (cons "at" (number x "data-at"))) (list (cons "line" (number x "data-line"))))]
-              [to (and (whole-item? x) (number x "data-to"))]
-              [px (if to 30 20)])
-         (loop (cdr xs) (+ i 1) (+ y px) (cons (make-item-box mark to y px i) acc)))]
-      [else (loop (cdr xs) (+ i 1) y acc)])))
+  (let loop ([xs (test-user:elements-with e "data-tuna-row")] [y (* 20 (stand-in e "above"))] [acc '()])
+    (if (null? xs)
+        (values (reverse acc) (+ y (* 20 (stand-in e "below"))))
+        (let ([px (if (whole-item? (car xs)) 30 20)])
+          (loop (cdr xs) (+ y px) (cons (make-item-box (number (car xs) "data-tuna-row") (car xs) y px) acc))))))
 
 (define scroll-top 0)
-(define shown-placement #f)
+(define laid #f)
+(define kept #f)
+(define armed? #f)
 (define shown-boxes '())
 
 (define (margin-of h) (min 40 (/ h 4)))
 
-(define (box-of boxes mark) (find (lambda (b) (equal? (item-box-mark b) mark)) boxes))
+(define (holds? element id)
+  (exists (lambda (x) (equal? id (attribute x "id"))) (test-user:elements-with element "id")))
 
-(define (index-of e found?)
-  (let loop ([xs (classed e)] [i 0])
-    (cond [(null? xs) #f] [(found? (car xs)) i] [else (loop (cdr xs) (+ i 1))])))
+;; The innermost row holding what a placement or a keep names: the
+;; element whose id it gives, or the primary cursor's caret, which lies
+;; in the line whose text holds the cursor's position. The items here
+;; draw nothing, so a cursor before one has no caret a page could paint.
+(define (box-holding boxes to)
+  (let ([found (if (eq? to #t)
+                   (let ([p (caret-position)])
+                     (filter (lambda (b)
+                               (let* ([e (item-box-element b)] [at (views-test/page:mark-position e)])
+                                 (and p at (not (whole-item? e)) (<= at p (+ at (string-length (test-user:element-text e)))))))
+                             boxes))
+                   (filter (lambda (b) (holds? (item-box-element b) to)) boxes))])
+    (and (pair? found) (car (last-pair found)))))
 
-(define (class-is name) (lambda (x) (equal? name (attribute x "class"))))
+(define (caret-position)
+  (let ([primary (find (lambda (c) (vector-ref c 2))
+                       (vector->list (or (views-test/page:prop (views-test/page:view-element desktop v) "carets") '#())))])
+    (and primary (vector-ref primary 0))))
 
-(define (item-holding e boxes found?)
-  (let ([i (index-of e found?)])
-    (and i (let ([before (filter (lambda (b) (<= (item-box-index b) i)) boxes)])
-             (and (pair? before) (car (last-pair before)))))))
+(define (names? to) (or (string? to) (eq? to #t)))
 
-(define (item-after e boxes found?)
-  (let ([i (index-of e found?)])
-    (and i (find (lambda (b) (> (item-box-index b) i)) boxes))))
+;; The row at Y, and the share of it above Y, read in a stand-in by its
+;; count.
+(define (row-at boxes y)
+  (let ([first (car boxes)] [last (car (last-pair boxes))])
+    (cond
+      [(< y (item-box-top first)) (values (exact (floor (/ y 20))) (/ (mod y 20) 20))]
+      [(>= y (item-box-bottom last))
+       (let ([d (- y (item-box-bottom last))])
+         (values (+ (item-box-row last) 1 (exact (floor (/ d 20)))) (/ (mod d 20) 20)))]
+      [else (let ([b (find (lambda (b) (> (item-box-bottom b) y)) boxes)])
+              (values (item-box-row b) (/ (- y (item-box-top b)) (item-box-height b))))])))
 
-(define (point-box e boxes)
-  (or (item-holding e boxes (class-is "cursor-on primary"))
-      (item-holding e boxes (class-is "node whole at-cursor primary"))
-      (item-after e boxes (class-is "cursor primary"))))
+(define (row-top boxes row)
+  (let ([b (find (lambda (b) (= row (item-box-row b))) boxes)])
+    (if b (values (item-box-top b) (item-box-height b)) (values (* 20 row) 20))))
 
-(define (centered b h) (- (+ (item-box-top b) (/ (item-box-height b) 2)) (/ h 2)))
-
-(define (position! e boxes)
-  (let ([b (box-of boxes (let ([line (number e "data-place-line")])
-                           (if line (list (cons "line" line)) (list (cons "at" (number e "data-place-item"))))))])
-    (when b
-      (set! scroll-top (+ (item-box-top b) (* (or (number e "data-place-fraction") 0) (item-box-height b)))))))
-
-(define (follow! e boxes h)
-  (let ([b (point-box e boxes)] [margin (margin-of h)] [top scroll-top])
-    (when b
-      (let ([bottom (item-box-bottom b)])
-        (unless (if (> (item-box-height b) (- h (* 2 margin)))
-                    (and (> bottom top) (< (item-box-top b) (+ top h)))
-                    (and (>= (item-box-top b) (+ top margin -1/2)) (<= bottom (+ top h (- margin) 1/2))))
-          (set! scroll-top
-            (if (< (item-box-top b) (+ top margin))
-                (if (<= (- (+ top margin) (item-box-top b)) h) (- (item-box-top b) margin) (centered b h))
-                (if (<= (- bottom (+ top h (- margin))) h) (+ (- bottom h) margin) (centered b h)))))))))
-
-(define (box-start b)
-  (let ([m (car (item-box-mark b))]) (if (equal? (car m) "at") (cdr m) (line-start (cdr m)))))
+(define (least a z lo hi)
+  (cond
+    [(or (and (>= a lo) (<= z hi)) (and (<= a lo) (>= z hi))) 0]
+    [(eq? (< a lo) (<= (- z a) (- hi lo))) (- a lo)]
+    [else (- z hi)]))
 
 (define (place! e boxes h)
-  (let ([b (or (item-holding e boxes (class-is "view-place"))
-               (let ([at (number e "data-place-at")])
-                 (and at (find (lambda (b) (>= (box-start b) at)) boxes))))])
-    (case (string->symbol (attribute e "data-place-kind"))
-      [(position) (position! e boxes)]
-      [(follow) (unless shown-placement (position! e boxes)) (follow! e boxes h)]
-      [(top) (when b (set! scroll-top (item-box-top b)))]
-      [(center) (when b (set! scroll-top (centered b h)))]
-      [(bottom) (when b (set! scroll-top (- (item-box-bottom b) h)))])))
+  (let* ([p (views-test/page:prop e "place")] [to (views-test/page:field p "to")]
+         [at (or (views-test/page:field p "at") "start")] [off (* 20 (or (views-test/page:field p "off") 0))])
+    (cond
+      [(names? to)
+       (let ([b (box-holding boxes to)] [margin (margin-of h)])
+         (when b
+           (set! scroll-top
+             (cond
+               [(equal? at "end") (- (item-box-bottom b) (- h margin off))]
+               [(equal? at "center") (- (/ (+ (item-box-top b) (item-box-bottom b)) 2) (+ (/ h 2) off))]
+               [else (- (item-box-top b) (+ margin off))]))))]
+      [(vector? to)
+       (let-values ([(top height) (row-top boxes (vector-ref to 0))])
+         (set! scroll-top
+           (- (+ top (* (vector-ref to 1) height))
+              (cond [(equal? at "end") (- h off)] [(equal? at "center") (+ (/ h 2) off)] [else off]))))])))
+
+(define (follow! e boxes h)
+  (let* ([keep (views-test/page:prop e "keep")] [to (and keep (views-test/page:field keep "to"))]
+         [b (and (names? to) (box-holding boxes to))] [margin (margin-of h)])
+    (when b
+      (set! scroll-top (+ scroll-top (least (item-box-top b) (item-box-bottom b) (+ scroll-top margin) (- (+ scroll-top h) margin)))))))
 
 (define (anchor! boxes)
   (let* ([old (find (lambda (b) (> (item-box-bottom b) scroll-top)) shown-boxes)]
-         [new (and old (<= (item-box-top old) scroll-top) (box-of boxes (item-box-mark old)))])
+         [new (and old (<= (item-box-top old) scroll-top) (find (lambda (b) (= (item-box-row b) (item-box-row old))) boxes))])
     (when new (set! scroll-top (+ scroll-top (- (item-box-top new) (item-box-top old)))))))
 
 (define (show!)
@@ -136,86 +142,88 @@
       (define (clamp!) (set! scroll-top (max 0 (min scroll-top (- total height)))))
       (anchor! boxes)
       (clamp!)
-      (let ([placement (number e "data-placement")])
-        (unless (eqv? placement shown-placement)
+      (let ([n (views-test/page:field (views-test/page:prop e "place") "n")]
+            [keep (views-test/page:prop e "keep")])
+        (unless (or (eqv? n laid) (and laid (views-test/page:field (views-test/page:prop e "place") "mine")))
           (place! e boxes height)
           (clamp!))
-        (set! shown-placement placement))
+        (set! laid n)
+        (let ([k (and keep (views-test/page:field keep "n"))])
+          (unless (eqv? k kept) (set! kept k) (set! armed? (and k #t))))
+        (when armed? (follow! e boxes height) (clamp!)))
       (set! shown-boxes boxes)
-      e)))
+      (values e total))))
 
-(define (place-at e boxes y)
-  (let ([first (car boxes)] [last (car (last-pair boxes))])
-    (cond
-      [(and (< y (item-box-top first)) (spacer-field e "above" "data-block"))
-       => (lambda (block) (values (list (cons "block" (+ block (exact (floor (/ y 20)))))) (/ (mod y 20) 20) #t #f))]
-      [(and (>= y (item-box-bottom last)) (spacer-field e "below" "data-block"))
-       => (lambda (block)
-            (let ([d (- y (item-box-bottom last))])
-              (values (list (cons "block" (+ block (exact (floor (/ d 20)))))) (/ (mod d 20) 20) #t #f)))]
-      [else (let ([b (find (lambda (b) (> (item-box-bottom b) y)) boxes)])
-              (values (item-box-mark b) (/ (- y (item-box-top b)) (item-box-height b)) #f b))])))
+(define (measure e total rest?)
+  (let*-values ([(top top-share) (row-at shown-boxes scroll-top)]
+                [(bottom bottom-share) (if (>= (+ scroll-top height) total)
+                                           (values (- (views-test/page:total-rows e) 1) 1)
+                                           (row-at shown-boxes (+ scroll-top height)))])
+    `(("type" . "view") ("id" . ,(views:id v)) ("version" . ,(views-test/page:field (views-test/page:prop e "edits") "version"))
+      ("top" . ,(vector top (inexact top-share))) ("bottom" . ,(vector bottom (inexact bottom-share))) ("x" . 0) ("left" . #())
+      ("cells" . #(80 ,(quotient height 20))) ("placed" . ,laid)
+      ("ask" . (("rows" . ,(vector (max 0 (- top 40)) (+ bottom 41)))))
+      ("rest" . ,rest?))))
 
-(define (measure e hand?)
-  (let* ([h height] [boxes shown-boxes] [margin (margin-of h)] [room (- h (* 2 margin))]
-         [row (lambda (y down?)
-                (let-values ([(mark fraction spacer? b) (place-at e boxes y)])
-                  (cond
-                    [(and b (item-box-to b) (> (item-box-height b) room)) (item-box-mark b)]
-                    [(> fraction 1/40)
-                     (let-values ([(next f s n) (place-at e boxes (if down?
-                                                                      (+ y (* (- 1 fraction) (if b (item-box-height b) 20)) 1/2)
-                                                                      (- y (* fraction (if b (item-box-height b) 20)) 1/2)))])
-                       next)]
-                    [else mark])))]
-         [p (point-box e boxes)])
-    (let-values ([(top fraction spacer? b) (place-at e boxes scroll-top)])
-      `(("type" . "scroll") ("view" . ,(views:id v)) ("placement" . ,(number e "data-placement"))
-        ("version" . ,(number e "data-version"))
-        ("top" . ,top) ("spacer" . ,spacer?) ("fraction" . ,(inexact fraction)) ("left" . null) ("length" . null) ("sides" . #())
-        ("start" . ,(row (+ scroll-top margin) #t)) ("end" . ,(row (- (+ scroll-top h) margin 1) #f))
-        ("shownStart" . null) ("shownEnd" . null)
-        ("atStart" . ,(<= scroll-top 0)) ("atEnd" . #f) ("columns" . 80) ("rows" . ,(quotient h 20))
-        ("pointVisible" . ,(and p (>= (item-box-top p) scroll-top) (<= (item-box-bottom p) (+ scroll-top h)) #t))
-        ("wanted" . (("above" . 41) ("below" . 41) ("side" . 160)))
-        ("hand" . ,hand?) ("edge" . "top")))))
-
-(define reports 0)
-
-(define (send! r settled?)
-  (set! reports (+ reports 1))
-  (web:post-input! c (append r `(("report" . ,reports) ("settled" . ,settled?))))
-  (test-user:settle))
-
+;; The page tells its facts until what it is drawn leaves it where it
+;; was, and a hand's last facts are its rest.
 (define (settle-reports! hand?)
   (let loop ([k 0] [last #f])
-    (let ([r (measure (show!) hand?)])
-      (cond
-        [(equal? r last) (send! r #t) (show!) (void)]
-        [(= k 50) (error 'settle-reports! "the reports never settle")]
-        [else (send! r #f) (loop (+ k 1) r)]))))
+    (let-values ([(e total) (show!)])
+      (let ([r (measure e total #f)])
+        (cond
+          [(equal? r last)
+           (when hand? (web:post-report! c (measure e total #t)) (test-user:settle) (show!))
+           (void)]
+          [(= k 50) (error 'settle-reports! "the reports never settle")]
+          [else (web:post-report! c r) (test-user:settle) (loop (+ k 1) r)])))))
 
-(define (scroll-by-hand! px) (set! scroll-top px) (settle-reports! #t))
+(define (scroll-by-hand! px) (set! scroll-top px) (set! armed? #f) (settle-reports! #t))
+
+;; The cursor is drawn as an element of class primary: around a
+;; character, alone where none is, or on a node it stands on.
+(define (primary? x)
+  (let ([class (attribute x "class")])
+    (and class (exists (lambda (word) (string=? word "primary")) (split-words class)))))
+
+(define (split-words s)
+  (let loop ([cs (string->list s)] [word '()] [acc '()])
+    (cond
+      [(null? cs) (reverse (if (null? word) acc (cons (list->string (reverse word)) acc)))]
+      [(char=? (car cs) #\space) (loop (cdr cs) '() (if (null? word) acc (cons (list->string (reverse word)) acc)))]
+      [else (loop (cdr cs) (cons (car cs) word) acc)])))
+
+;; The row the primary cursor shows in: the one it is drawn on, or the
+;; one its caret is painted in. A cursor alone between two rows, as at a
+;; node's opening, is shown with the row after it.
+(define (point-box)
+  (let ([found (filter (lambda (b) (exists primary? (test-user:elements-with (item-box-element b) "class"))) shown-boxes)])
+    (cond
+      [(pair? found) (car (last-pair found))]
+      [(box-holding shown-boxes #t)]
+      [else
+       (let ([p (caret-position)])
+         (find (lambda (b) (let ([at (views-test/page:mark-position (item-box-element b))]) (and p at (> at p)))) shown-boxes))])))
 
 (define (point-shown?)
-  (let ([b (point-box (views-test/page:view-element desktop v) shown-boxes)])
+  (let ([b (point-box)])
     (and b (<= scroll-top (item-box-top b)) (<= (item-box-bottom b) (+ scroll-top height)))))
 
 (test "a view placed at the heading above a line taller than the view shows the heading at its top"
   (settle-reports! #f)
   (views:set-point! v (line-start 101))
-  (views:scroll-to! v (line-start 101) (views:align top))
+  (views:place! v (line-start 101) (views:edge start))
   (settle-reports! #f)
-  (check-equal? '(101 101) (list (line-of (views:point v)) (line-of (views:top v c)))))
+  (check-equal? '(101 101) (list (line-of (views:point v)) (line-of (views:edges-start (views:edges v c))))))
 
 (test "C-n from the heading puts point on the tall line, and the view follows it there and stays once the page's reports settle"
   (test-user:press! c "C-n")
   (check-equal? 102 (line-of (views:point v)))
   (settle-reports! #f)
-  (check-equal? '(102 100 #t) (list (line-of (views:point v)) (line-of (views:top v c)) (point-shown?)))
+  (check-equal? '(102 101 #t) (list (line-of (views:point v)) (line-of (views:edges-start (views:edges v c))) (point-shown?)))
   (settle-reports! #f)
-  (check-equal? '(102 100 #t) (list (line-of (views:point v)) (line-of (views:top v c)) (point-shown?))))
+  (check-equal? '(102 101 #t) (list (line-of (views:point v)) (line-of (views:edges-start (views:edges v c))) (point-shown?))))
 
 (test "scrolled by hand into the spacer above the drawn run, the view stays where the hand left it, and point comes into view"
   (scroll-by-hand! 500)
-  (check-equal? '(42 26 #t) (list (line-of (views:point v)) (line-of (views:top v c)) (point-shown?))))
+  (check-equal? '(43 26 #t) (list (line-of (views:point v)) (line-of (views:edges-start (views:edges v c))) (point-shown?))))

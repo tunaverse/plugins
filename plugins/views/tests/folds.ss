@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (views) (buffers) (document) (hooks) (options) (test-user)
-        (views-test page) (views-test md))
+        (views-test page) (views-test md) (views-test text))
 
 (options:set! views:scroll-margin 2 views:wrap-lines #f)
 
@@ -13,7 +13,7 @@
 
 (define (fold-marks v)
   (map (lambda (f)
-         (list (string->number (test-user:element-attribute f "data-at"))
+         (list (views-test/page:mark-position f)
                (string->number (test-user:element-attribute f "data-to"))
                (test-user:element-text f)))
        (test-user:elements (views-test/page:element-for-no-client v) "fold")))
@@ -64,7 +64,7 @@
     (views:set-point! v 2)
     (check-equal? 15 (views:point v))
     (check-equal? '("ive six" "sev") (line-texts v))
-    (check-equal? "15" (test-user:element-attribute (car (drawn-lines v)) "data-at"))
+    (check-equal? "15" (number->string (views-test/page:mark-position (car (drawn-lines v)))))
     (check-equal? '(0 30) (bounds w))
     (buffers:replace! notes 15 15 "x")
     (buffers:replace! notes 27 27 "y")
@@ -82,8 +82,8 @@
     (views:narrow! v 5 7)
     (let ([e (views-test/page:element-for-no-client v)])
       (check-equal? '() (filter (lambda (x) (equal? "line" (test-user:element-attribute x "class")))
-                                (test-user:elements-with e "data-block")))
-      (check-equal? '() (test-user:elements e "view-spacer")))
+                                (test-user:elements-with e "data-tuna-row")))
+      (check-equal? '(() ()) (list (views-test/page:spacer-lines e "above") (views-test/page:spacer-lines e "below"))))
     (views:drop! v)
     (buffers:kill! b)))
 
@@ -94,16 +94,17 @@
          [doc (buffers:document b)]
          [g 6])
     (views:narrow! v g (document:node-end (document:token doc g)))
-    (views:scroll-to! v (document:line-start doc 290) (views:align top))
+    (views:place! v (document:line-start doc 290) (views:edge start))
     (let* ([e (views-test/page:element-for-no-client v)]
-           [above (find (lambda (x) (equal? "above" (test-user:element-attribute x "data-spacer")))
-                        (test-user:elements e "view-spacer"))]
            [first (string->number (test-user:element-attribute
                                     (find (lambda (x) (equal? "line" (test-user:element-attribute x "class")))
-                                          (test-user:elements-with e "data-block"))
-                                    "data-block"))])
-      (check-equal? "1" (test-user:element-attribute above "data-block"))
-      (check-equal? (number->string (- first 1)) (test-user:element-attribute above "data-blocks")))
+                                          (test-user:elements-with e "data-tuna-row"))
+                                    "data-tuna-row"))])
+      (check-equal? (list first) (views-test/page:spacer-lines e "above"))
+      (check-equal? "288"
+        (test-user:element-attribute
+          (find (lambda (x) (equal? "line 288" (test-user:element-text x))) (test-user:elements-with e "data-tuna-row"))
+          "data-tuna-row")))
     (views:drop! v)
     (buffers:kill! b)))
 
@@ -121,6 +122,59 @@
     (views:set-point! across 6)
     (check-equal? '("one" "…" "our" "five") (line-texts across))
     (check-equal? '((6 21 "…")) (fold-marks across))))
+
+(define (three-paragraphs)
+  (buffers:make (buffers:free-name "across")
+    (views-test/md:doc '() (views-test/md:para '() "one\ntwo\n") (views-test/md:para '() "three\n")
+                           (views-test/md:para '() "four\nfive\n"))))
+
+;; The view as a page is drawn it after asking for rows LO to HI.
+(define (asked page v lo hi)
+  (views-test/page:report! page v 1 0 #f
+    (cons "top" (vector 0 0.0)) (cons "bottom" (vector 0 0.0)) (cons "ask" (list (cons "rows" (vector lo hi)))))
+  (views-test/page:view-element page v))
+
+(define (texts-and-marks e)
+  (list (map test-user:element-text (test-user:elements-with e "data-tuna-row"))
+        (map views-test/page:mark-position (test-user:elements e "fold"))))
+
+(test "a fold's mark stands where the first thing it hides was, whichever rows a page asks for"
+  (let* ([page (views-test/page:open 400)] [v (views:make (three-paragraphs))])
+    (views:fold! v 6 21)
+    (check-equal? '(("one" "…") (6)) (texts-and-marks (asked page v 0 2)))
+    (check-equal? '(("…" "our") (6)) (texts-and-marks (asked page v 1 3)))
+    (check-equal? '(("our" "five") ()) (texts-and-marks (asked page v 2 4)))))
+
+;; Nothing in such a narrowing is a row but the mark: without it the view
+;; would be empty, with no sign of the fold.
+(test "a narrowed view that holds only nodes a fold hides whole draws one row, the fold's mark, and counts it"
+  (let ([v (views:make (buffers:make (buffers:free-name "hidden")
+                         (views-test/md:doc '()
+                           (views-test/md:heading '() (views-test/md:image '()) (views-test/md:grid '() (views-test/md:para '())))
+                           (views-test/md:heading '() (views-test/md:heading '()))
+                           (views-test/md:image '()) (views-test/md:image '())
+                           (views-test/md:para '() (views-test/md:image '())))))])
+    (views:fold! v 8 17)
+    (views:narrow! v 8 11)
+    (let ([drawn (views-test/page:element-for-no-client v)])
+      (check-equal? '((8 17 "…")) (fold-marks v))
+      (check-equal? '(("…") 1 ("0"))
+        (list (line-texts v) (views-test/page:total-rows drawn)
+              (map (lambda (x) (test-user:element-attribute x "data-tuna-row")) (test-user:elements-with drawn "data-tuna-row")))))))
+
+(test "narrowing and widening number the rows anew, so every page lays the view's place again and it keeps its text"
+  (let* ([page (views-test/page:open 400)] [v (views:make (buffers:make (buffers:free-name "lines") (views-test/text:lines 300)))])
+    (views-test/page:report! page v 120 0 #t)
+    (check-equal? '(new position 120) (views-test/page:placement page v))
+    (views:narrow! v (views-test/text:line-start v 101) (views-test/text:line-start v 201))
+    (check-equal? '(new position 120) (views-test/page:placement page v))
+    (views:widen! v)
+    (check-equal? '(new position 120) (views-test/page:placement page v))
+    (views:narrow! v (views-test/text:line-start v 131) (views-test/text:line-start v 201))
+    (check-equal? '(new top 131) (views-test/page:placement page v))
+    (views:widen! v)
+    (check-equal? '(new top 131) (views-test/page:placement page v))
+    (check-equal? '(same top 131) (views-test/page:placement page v))))
 
 (test "a fold that ends at a node's closing ends its line there, so many hidden nodes draw as many lines as the page wants"
   (let* ([desktop (views-test/page:open 400)]

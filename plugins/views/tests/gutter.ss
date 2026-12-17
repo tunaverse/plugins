@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (haml) (views) (buffers) (document) (options) (tables) (keys) (commands) (test-user)
-        (views-test page) (views-test text))
+        (views rows) (views-test page) (views-test text))
 
 (define desktop (views-test/page:open 400))
 (define phone (views-test/page:open 200))
@@ -25,7 +25,7 @@
 (keys:bind! mark-keys "<mouse-1>" note-mark-click)
 
 (define (draw-mark node view)
-  (haml (:span.test-mark ([data-keymap (views:keymap-mark mark-keys)]) "+")))
+  (haml (:span.test-mark ([data-tuna-at (views:keymap-mark mark-keys)]) "+")))
 
 (buffers:define-kind mark (content atom) (draw draw-mark))
 
@@ -59,9 +59,9 @@
   (map (lambda (cell) (list (test-user:element-attribute cell "data-gutter") (test-user:element-text cell)))
        (test-user:elements line "view-gutter-cell")))
 
-(define (lines-of e) (filter (lambda (l) (test-user:element-attribute l "data-line")) (test-user:elements e "line")))
+(define (lines-of e) (filter (lambda (l) (test-user:element-attribute l "data-tuna-at")) (test-user:elements e "line")))
 
-(define (gutter-size e) (test-user:element-attribute e "data-gutter-size"))
+(define (gutter-size page view) (views-test/page:style-property (views-test/page:shown-element page view) "--views-gutter-size"))
 
 (test "each line starting in the drawn run holds one cell per drawn column, in column order, empty where its source has no entry"
   (tables:set! views:gutter-sources authors (views:gutter-column 20 "authors" 4))
@@ -70,13 +70,13 @@
     (check-equal? '((("changes" "+") ("authors" "Ada")) (("changes" "") ("authors" "Bob")) (("changes" "+") ("authors" ""))
                     (("changes" "") ("authors" "Ada")) (("changes" "") ("authors" "")))
                   (map cells-of (lines-of e)))
-    (check-equal? "4.5em" (gutter-size e))))
+    (check-equal? "4.5em" (gutter-size desktop v))))
 
 (test "a source returning #f for a client draws no column for it, and its padding is not added"
   (let ([e (drawn phone v)])
     (check-equal? '((("changes" "+")) (("changes" "")) (("changes" "+")) (("changes" "")) (("changes" "")))
                   (map cells-of (lines-of e)))
-    (check-equal? "0.5em" (gutter-size e))))
+    (check-equal? "0.5em" (gutter-size phone v))))
 
 (test "views:gutter-size gives each client the width drawn for it, and raises for what is not a view or a client"
   (drawn desktop v)
@@ -86,10 +86,10 @@
   (check-raises assertion-violation? (views:gutter-size 'v (client desktop)))
   (check-raises assertion-violation? (views:gutter-size v 'desktop)))
 
-(test "a cell stands for where its line's first item starts: data-at and data-to both that place; each cell is its column's width"
+(test "a cell stands for where its line's first item starts: its mark names that place; each cell is its column's width"
   (let ([cells (test-user:elements (drawn desktop v) "view-gutter-cell")])
-    (check-equal? (list (line-start 2) (line-start 2))
-                  (map (lambda (a) (string->number (test-user:element-attribute (caddr cells) a))) '("data-at" "data-to")))
+    (check-equal? (string-append "n" (number->string (line-start 2)))
+                  (test-user:element-attribute (caddr cells) "data-tuna-at"))
     (check-equal? '("--views-gutter-cell-size: 0.5em" "--views-gutter-cell-size: 4em")
                   (map (lambda (c) (test-user:element-attribute c "style")) (list (car cells) (cadr cells))))))
 
@@ -107,7 +107,7 @@
   (tables:remove! views:gutter-sources changes)
   (let ([e (drawn desktop v)])
     (check-equal? '() (test-user:elements e "view-gutter"))
-    (check-equal? #f (gutter-size e))
+    (check-equal? #f (gutter-size desktop v))
     (check-equal? 0 (views:gutter-size v (client desktop)))))
 
 (define (classes-in e)
@@ -126,21 +126,33 @@
   (let ([line (cadr (lines-of (drawn desktop v)))])
     (check-equal? '("datum" "view-gutter")
                   (filter (lambda (c) (member c '("datum" "view-gutter"))) (reverse (classes-in line))))
-    (check (pair? (test-user:elements line "region")))
-    (check-equal? '() (filter (lambda (r) (pair? (test-user:elements r "view-gutter"))) (test-user:elements line "region"))))
+    (check-equal? (vector (vector 1 (line-start 3)))
+                  (views-test/page:field (views-test/page:prop (drawn desktop v) "regions") "text")))
   (views:set-mark! v #f)
   (buffers:remove-span! (buffers:layer b headings) '((before . "Heading"))))
 
-(test "a line longer than a segment, wrapped, carries its cells on its first segment only"
-  (let* ([long (buffers:make (buffers:free-name "long") (string-append (make-string 1500 #\x) "\nshort\n"))]
+(test "a line cut into segments, wrapped, carries its cells on its first segment only"
+  (let* ([long (buffers:make (buffers:free-name "long") (string-append (make-string (+ wrap-whole-length 1500) #\x) "\nshort\n"))]
+         [lv (views:make long)]
+         [every-line (lambda (view c start end)
+                       (and (eq? view lv) (list (list 1 "1") (list (views-test/text:line-start lv 2) "2"))))])
+    (tables:set! views:gutter-sources every-line (views:gutter-column 30 "numbers" 2))
+    (let* ([e (drawn desktop lv)] [items (lines-of e)] [pieces (test-user:elements-with e "data-tuna-piece")])
+      (check (> (length pieces) 1))
+      (check-equal? '("0") (map (lambda (p) (test-user:element-attribute p "data-tuna-piece"))
+                                (filter (lambda (p) (pair? (test-user:elements p "view-gutter"))) pieces)))
+      (check-equal? '((("numbers" "1")) (("numbers" "2")))
+                    (list-head (map cells-of (filter (lambda (l) (pair? (test-user:elements l "view-gutter"))) items)) 2)))
+    (tables:remove! views:gutter-sources every-line)))
+
+(test "a wrapped line longer than a segment that is drawn whole is one row with no segment, and carries its cells once"
+  (let* ([long (buffers:make (buffers:free-name "whole") (string-append (make-string 1500 #\x) "\nshort\n"))]
          [lv (views:make long)]
          [every-line (lambda (view c start end)
                        (and (eq? view lv) (list (list 1 "1") (list (views-test/text:line-start lv 2) "2"))))])
     (tables:set! views:gutter-sources every-line (views:gutter-column 30 "numbers" 2))
     (let* ([e (drawn desktop lv)] [items (lines-of e)])
-      (check (> (length (filter (lambda (l) (test-user:element-attribute l "data-segment")) items)) 1))
-      (check-equal? '("0") (filter values (map (lambda (l) (test-user:element-attribute l "data-segment"))
-                                               (filter (lambda (l) (pair? (test-user:elements l "view-gutter"))) items))))
+      (check-equal? '() (test-user:elements-with e "data-tuna-piece"))
       (check-equal? '((("numbers" "1")) (("numbers" "2")))
                     (list-head (map cells-of (filter (lambda (l) (pair? (test-user:elements l "view-gutter"))) items)) 2)))
     (tables:remove! views:gutter-sources every-line)))

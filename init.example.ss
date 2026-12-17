@@ -22,7 +22,6 @@
 (use-plugin layout)
 (use-plugin layout-split)
 (use-plugin layout-tabs)
-(use-plugin layout-scroll)
 (use-plugin layout-float)
 (use-plugin echo-area)
 (use-plugin status-line)
@@ -77,10 +76,6 @@
 (use-plugin persist-text-scale)
 (use-plugin editorconfig)
 (use-plugin dired)
-
-;;; Keyboard
-(use-plugin keyboard)
-(use-plugin keyboard-us)
 
 ;;; Processes
 (use-plugin ansi-colors)

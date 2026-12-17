@@ -253,9 +253,11 @@
 
 (define (%draw-split node children focused draw-child client)
   (let ([direction (if (column? node) "column" "row")] [part (layout:part-class node)]
-        [movable (views:keymap-mark divider-keymap)] [fixed (views:keymap-mark fixed-divider-keymap)]
         [least (least-weight node)])
-    (haml (:div.split ([class (if part (string-append direction " " part) direction)])
+    (haml (:tuna-split.split ([class (if part (string-append direction " " part) direction)]
+                              ["drag" (let ([question (layout:take-drag-question! client node)])
+                                        (and question (web:attribute-json question)))]
+                              ["data-on:tuna-drag" "@tunaReport({type: 'drag', ...evt.detail})"])
             (let loop ([cs children] [before '()])
               (if (null? cs)
                   '()
@@ -264,15 +266,15 @@
                                                    [style "--layout-split-flex:" (flex-text node c least (%shows-a-view? c))])
                                   (draw-child c)
                                   (when (pair? (cdr cs))
-                                    (%draw-divider node (cadr cs) (if (%movable? node (cons c before) (cdr cs)) movable fixed)))))
+                                    (%draw-divider node (cadr cs) (if (%movable? node (cons c before) (cdr cs)) divider-keymap fixed-divider-keymap)))))
                           (loop (cdr cs) (cons c before))))))))))
 
 ;; A divider carries the marks of the part after it, as a tab carries its
 ;; child's, so a press on it names that part.
-(define (%draw-divider node next mark)
+(define (%draw-divider node next keymap)
   (haml (:div.split-divider ([role "separator"] [aria-orientation (if (column? node) "horizontal" "vertical")]
                              [data-at (document:node-start next)] [data-to (document:node-end next)]
-                             [data-keymap mark]))))
+                             [data-tuna-at (views:position-mark (document:node-start next) keymap)]))))
 
 (define (%shows-a-view? part)
   (let ([s (document:node-start part)] [e (document:node-end part)])
@@ -501,8 +503,8 @@
         (layout:set-part-attribute! (if (> size 0) (%part-beside v new) (layout:view-node new)) 'size (list unit (abs size))))
       (void))))
 
-;; The new view may have gone beside a part around the view, such as a
-;; strip's column, and the size is that part's.
+;; The new view may have gone beside a part around the view, and the
+;; size is that part's.
 (define (%part-beside view new)
   (let* ([doc (buffers:document layout:buffer)]
          [beside (document:enclosing doc (document:node-start (layout:view-node new)))])
@@ -673,12 +675,11 @@
          [before-side (reverse (list-head cs k))] [after-side (list-tail cs k)]
          [before (drag-chain split before-side)] [after (drag-chain split after-side)])
     (when (and (pair? before) (pair? after))
-      (let ([question (list (cons "at" (document:node-start (list-ref cs k))) (cons "clicks" clicks) (cons "index" k)
-                            (cons "axis" (symbol->string axis))
+      (let ([question (list (cons "clicks" clicks) (cons "index" k) (cons "axis" (symbol->string axis))
                             (cons "before" (list->vector (%chain-entries split before-side before cs)))
                             (cons "after" (list->vector (%chain-entries split after-side after cs))))]
             [indexes (map (lambda (p) (position-of p cs)) (append before after))])
-        (layout:ask-drag who client split "layout-split-drag" question indexes
+        (layout:ask-drag who client split question indexes
           (lambda (now changes) (replace-node! now (%stored (node-datum now) changes axis))))))))
 
 (commands:define-command (mouse-drag-divider [event (keys:command-event)])

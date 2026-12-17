@@ -1,18 +1,6 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp page) (web) (haml) (tables) (layout) (views) (buffers) (keys)
         (commands))
 
-(define (home-file path) (string-append (getenv "HOME") "/.config/tuna/" path))
-
-(call-with-output-file (home-file "part-probe.js")
-  (lambda (p)
-    (put-string p "document.addEventListener(\"tuna-part\", (event) => {\n")
-    (put-string p "  if (event.target.closest(\".views-part-probe\") !== null)\n")
-    (put-string p "    event.detail.part = { x: Math.round(event.detail.x), y: Math.round(event.detail.y) };\n")
-    (put-string p "});\n"))
-  'replace)
-
-(tables:set! web:scripts 'part-probe "part-probe.js")
-
 (define parts '())
 
 (define (note! part) (set! parts (cons part parts)))
@@ -36,7 +24,7 @@
 (keys:bind! probe-keys "<drag-mouse-1>" note-drag)
 
 (define (draw-probe node view)
-  (haml (:div.views-part-probe ([data-keymap (views:keymap-mark probe-keys)] [data-part "named"]
+  (haml (:div.views-part-probe ([data-tuna-at (views:keymap-mark probe-keys "named")]
                                 [style "inline-size: 200px; block-size: 100px"]))))
 
 (buffers:define-kind probe (content atom) (draw draw-probe))
@@ -51,22 +39,14 @@
 
 (define (probe-element) (car (test-browser:call (lambda () (page-query page ".views-part-probe")))))
 
-(define (field part name) (cdr (assoc name part)))
-
-(test "a part page code names for the press comes before the attribute's, and reads as an input item's value"
+(test "a part a mark names is the press's and the click's"
   (set! parts '())
   (test-browser:click! page (probe-element))
-  (let ([press (cadr (assq 'press parts))] [click (cadr (assq 'click parts))])
-    (check-equal? 100 (field press "x"))
-    (check-equal? 50 (field press "y"))
-    (check-equal? press click)))
+  (check-equal? '((press "named") (click "named")) (reverse parts)))
 
-(test "the release of a drag asks the element that answered the press again, with its own place, outside the element too"
+(test "the release of a drag outside the element names the press's part at its start and none at its end, over no part"
   (set! parts '())
   (let* ([box (test-browser:call (lambda () (element-box (probe-element))))]
          [to (make-point (+ (rectangle-x box) 350) (+ (rectangle-y box) 50))])
     (test-browser:drag! page (probe-element) to)
-    (let ([drag (assq 'drag parts)])
-      (check drag)
-      (check-equal? 100 (field (cadr drag) "x"))
-      (check-equal? 350 (field (caddr drag) "x")))))
+    (check-equal? '(drag "named" #f) (assq 'drag parts))))

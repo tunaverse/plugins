@@ -92,9 +92,8 @@
   (test-user:settle)
   (let* ([v (layout:selected-view)] [c (test-user:open-client)])
     (web:send-screen! c
-      (haml (:div ([data-view (number->string (views:id v))] [data-version (number->string (buffers:version (views:buffer v)))]
-                   [data-showing (number->string (views:shown-count v))])
-              (:div ([data-at "3"] [data-to "5"] [data-keymap (views:keymap-mark marked-keymap)])
+      (haml (:div ([data-view (number->string (views:id v))] [data-tuna-at (views:view-mark v)])
+              (:div ([data-tuna-at "n3 " (views:keymap-mark marked-keymap)])
                 (:span.target "two"))))
       "Title")
     (take-seen!)
@@ -113,16 +112,15 @@
 
 (keys:bind! part-keymap "<mouse-2>" note-part)
 
-(test "click-element! names the part the innermost element around it names with data-part, at the press and the release, as the page does"
+(test "click-element! names the part the innermost mark around it names, at the press and the release, as the page does"
   (test-user:show! "|one two")
   (test-user:settle)
   (let* ([v (layout:selected-view)] [c (test-user:open-client)])
     (define (click! class)
       (web:send-screen! c
-        (haml (:div ([data-view (number->string (views:id v))] [data-version (number->string (buffers:version (views:buffer v)))]
-                     [data-showing (number->string (views:shown-count v))])
-                (:div ([data-at "3"] [data-to "5"] [data-keymap (views:keymap-mark part-keymap)] [data-part "outer"])
-                  (:span.inner ([data-part "pid"]) "two")
+        (haml (:div ([data-view (number->string (views:id v))] [data-tuna-at (views:view-mark v)])
+                (:div ([data-tuna-at "n3 " (views:keymap-mark part-keymap "outer")])
+                  (:span.inner ([data-tuna-at (views:keymap-mark part-keymap "pid")]) "two")
                   (:span.plain "one"))))
         "Title")
       (test-user:click-element! c (car (test-user:elements (test-user:screen c) class)) "<mouse-2>"))
@@ -137,11 +135,10 @@
   (test-user:settle)
   (let* ([v (layout:selected-view)] [c (test-user:open-client)])
     (web:send-screen! c
-      (haml (:div ([data-view (number->string (views:id v))] [data-version (number->string (buffers:version (views:buffer v)))]
-                   [data-showing (number->string (views:shown-count v))])
-              (:ul ([data-keymap (views:keymap-mark marked-keymap)])
+      (haml (:div ([data-view (number->string (views:id v))] [data-tuna-at (views:view-mark v)])
+              (:ul ([data-tuna-at (views:keymap-mark marked-keymap)])
                 (:li.heading "Heading")
-                (:div ([data-at "1"] [data-to "3"]) (:li "one")))))
+                (:div ([data-tuna-at "n1"]) (:li "one")))))
       "Title")
     (take-seen!)
     (test-user:click-element! c (car (test-user:elements (test-user:screen c) "heading")) "<mouse-2>")
@@ -166,11 +163,11 @@
 (define (grid-screen c)
   (let ([v (layout:selected-view)])
     (web:send-screen! c
-      (haml (:div ([data-view (number->string (views:id v))] [data-version (number->string (buffers:version (views:buffer v)))]
-                   [data-showing (number->string (views:shown-count v))])
-              (:div ([data-at "3"] [data-to "5"] [data-keymap (views:keymap-mark cell-keymap)] [data-grid "shift"] [data-wheel "shift"])
+      (haml (:div ([data-view (number->string (views:id v))] [data-tuna-at (views:view-mark v)])
+              (:div ([data-tuna-at "n3 " (views:grid-mark cell-keymap 'shift 80 24)]
+                     [data-on:wheel "evt.shiftKey || (evt.preventDefault(), @tunaPointer(evt))"])
                 (:span.grid "two"))
-              (:div ([data-at "1"] [data-to "3"])
+              (:div ([data-tuna-at "n1"])
                 (:span.plain "one"))))
       "Title")
     (test-user:screen c)))
@@ -194,9 +191,9 @@
   (let ([c (test-user:open-client)])
     (take-seen!)
     (test-user:drag-cells! c (grid c) 30 4 31 4 "<drag-mouse-3>")
-        ;; A move carries no keymaps, as a page's does not, so it runs the
-    ;; global binding.
-    (check-equal? '(("<down-mouse-3>" 3 (30 4)) ("<mouse-movement>" 3 3) ("<drag-mouse-3>" 3 (31 4))) (take-seen!))
+    ;; A move names the marks under the pointer, as a press does, so the
+    ;; grid's keymap takes it.
+    (check-equal? '(("<down-mouse-3>" 3 (30 4)) ("<mouse-movement>" 3 (31 4)) ("<drag-mouse-3>" 3 (31 4))) (take-seen!))
     (web:close-client! c)))
 
 (test "wheel! turns the wheel over a cell of an element that takes it"
@@ -215,7 +212,7 @@
     (check-equal? '() (take-seen!))
     (web:close-client! c)))
 
-(test "a click is refused before anything is posted: a key that is no click or drag, a view or a line not drawn, an element of no screen or standing for no tokens"
+(test "a click is refused before anything is posted: a key that is no click or drag, a view or a line not drawn, an element of no screen"
   (test-user:show! "|one")
   (test-user:settle)
   (take-seen!)
@@ -226,8 +223,66 @@
     (check-raises (raised-by 'test-user:drag!) (test-user:drag! v 1 2 "<mouse-1>"))
     (check-raises (raised-by 'test-user:click!) (test-user:click! v 99 "<mouse-1>"))
     (check-raises (raised-by 'test-user:click!) (test-user:click! (views:make (buffers:make (buffers:free-name "elsewhere") "x")) 0))
-    (check-raises (raised-by 'test-user:click-element!) (test-user:click-element! '(span "x")))
-    (check-raises (raised-by 'test-user:click-element!)
-                  (test-user:click-element! (car (test-user:elements (test-user:screen) "view-lines")))))
+    (check-raises (raised-by 'test-user:click-element!) (test-user:click-element! '(span "x"))))
   (test-user:settle)
   (check-equal? '() (take-seen!)))
+
+(define posted '())
+
+(define (keep-posted next client item)
+  (set! posted (cons item posted))
+  (next client item))
+
+(define (posted-during thunk)
+  (set! posted '())
+  (advice-add! web:post-input! keep-posted)
+  (thunk)
+  (advice-remove! web:post-input! keep-posted)
+  (reverse posted))
+
+(define (told item name) (let ([field (assoc name item)]) (and field (cdr field))))
+
+(test "a click on text tells where in its stretch the pointer is, as a page does, and one on an empty line tells no caret, since a page finds none in no text"
+  (test-user:show! "|one\n\ntwo")
+  (test-user:settle)
+  (take-seen!)
+  (let* ([on-text (posted-during (lambda () (test-user:click! (layout:selected-view) 2)))]
+         [on-empty (posted-during (lambda () (test-user:click! (layout:selected-view) 5)))])
+    (check-equal? '(("down" #("t1" 1) #(0.5 0.5)) ("up" #("t1" 1) #(0.5 0.5)))
+                  (map (lambda (item) (list (told item "action") (told item "caret") (told item "in"))) on-text))
+    (check-equal? '(("down" #f "t5") ("up" #f "t5"))
+                  (map (lambda (item) (list (told item "action") (told item "caret") (vector-ref (told item "at") 0))) on-empty))
+    (check-equal? '(("<down-mouse-1>" 2 2) ("<mouse-1>" 2 2) ("<down-mouse-1>" 5 5) ("<mouse-1>" 5 5)) (take-seen!))))
+
+(tables:define-table name-keymap "The keymap of a name the tests draw at a line's end.")
+
+(define named 0)
+
+(commands:define-command (note-name) "Counts a click on the name." (set! named (+ named 1)))
+
+(keys:bind! name-keymap "<mouse-1>" note-name)
+
+(test "a click at the end of a line that ends in a marked name is on the line, past the name, as a page's is: it lands after the name and runs no key of the name's"
+  (test-user:show! "|see name\nnext")
+  (test-user:settle)
+  (let* ([v (layout:selected-view)] [c (test-user:open-client)])
+    ;; Layout draws the client again after each click.
+    (define (draw!)
+      (web:send-screen! c
+        (haml (:div ([data-view (number->string (views:id v))] [data-tuna-at (views:view-mark v)])
+                (:div.line ([data-tuna-at "t1"])
+                  (:span ([data-tuna-at "t1"]) "see ")
+                  (:span ([data-tuna-at (views:keymap-mark name-keymap)]) (:span ([data-tuna-at "t5"]) "name")))
+                (:div.line ([data-tuna-at "t10"]) "next")))
+        "Title"))
+    (draw!)
+    (take-seen!)
+    (set! named 0)
+    (let ([past (posted-during (lambda () (test-user:click! c v 9 "<mouse-1>")))])
+      (check-equal? '(("t1" #("t5" 4)) ("t1" #("t5" 4)))
+                    (map (lambda (item) (list (vector-ref (told item "at") 0) (told item "caret"))) past)))
+    (check-equal? (list 0 '(("<down-mouse-1>" 9 9) ("<mouse-1>" 9 9))) (list named (take-seen!)))
+    (draw!)
+    (test-user:click! c v 6 "<mouse-1>")
+    (check-equal? 1 named)
+    (web:close-client! c)))

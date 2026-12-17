@@ -41,7 +41,7 @@
 
 (test "each entry's name is marked clickable, and shows the pointer"
   (start!)
-  (let ([names (in-list "[data-kind][data-keymap~=\"clickable\"]")])
+  (let ([names (in-list "[data-kind][data-tuna-at~=\"clickable\"]")])
     (check-equal? '("Cart" "total" "add" "helper") (test-browser:call (lambda () (map element-text names))))
     (check-equal? '("pointer" "pointer" "pointer" "pointer")
                   (test-browser:call (lambda () (map (lambda (e) (element-style e "cursor")) names)))))

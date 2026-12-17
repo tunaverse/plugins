@@ -124,7 +124,7 @@
   (test-user:press! "C-x")
   (check-equal? "Key: C-x-" (echo))
   (let ([e (echo-area-test:element (test-user:client))])
-    (check-equal? (views:keymap-mark echo-area:keymap) (test-user:element-attribute e "data-keymap"))
+    (check-equal? (views:keymap-mark echo-area:keymap) (test-user:element-attribute e "data-tuna-at"))
     (check-equal? '("Key: ") (echo-area-test:prompt-parts (test-user:client))))
   (test-user:press! "4")
   (check-equal? "Key: C-x 4-" (echo))

@@ -10,7 +10,7 @@
 (views:add-cursor! v 2)
 (views:fold! v 18 22)
 (views:narrow! v 1 25)
-(views:scroll-to! v 9 (views:align top))
+(views:place! v 9 (views:edge start))
 (views:set-option! v views:wrap-lines #f)
 
 (views-test/session:end-batch!)

@@ -58,7 +58,7 @@
 (define (%field alist key) (cdr (assoc key alist)))
 
 (define (capture client)
-  (let ([starts (calls-named client "voice-start")])
+  (let ([starts (calls-named client "tunaVoiceStart")])
     (and (pair? starts) (%field (car (last-pair starts)) "capture"))))
 
 (define (chunk number text)

@@ -85,26 +85,26 @@
   (let ([seen (observed v)])
     (check-equal? (list (screen-range desktop v)) (car seen)))
   (report! desktop v 150 0 #f)
-  (check-equal? `(((109 191)) ((v ,long-name #t))) (observed v))
+  (check-equal? `(((110 210)) ((v ,long-name #t))) (observed v))
   (report! desktop v 150 0 #f)
-  (check-equal? `(((111 208)) ((v ,long-name #t))) (observed v))
+  (check-equal? `(((110 210)) ()) (observed v))
   (report! desktop v 151 5 #t)
-  (check-equal? `(((113 209)) ((v ,long-name #t))) (observed v))
+  (check-equal? `(((111 211)) ((v ,long-name #t))) (observed v))
   (report! desktop v 152 0 #t)
-  (check-equal? `(((113 210)) ((v ,long-name #t))) (observed v))
+  (check-equal? `(((112 212)) ((v ,long-name #t))) (observed v))
   (report! desktop v 153 0 #t)
-  (check-equal? `(((114 211)) ((v ,long-name #t))) (observed v)))
+  (check-equal? `(((113 213)) ((v ,long-name #t))) (observed v)))
 
 (test "a report that repeats the last, and a batch that changes nothing drawn, run no hook"
   (report! desktop v 153 0 #t)
-  (check-equal? '(((114 211)) ()) (observed v))
-  (check-equal? '(((114 211)) ()) (observed v)))
+  (check-equal? '(((113 213)) ()) (observed v))
+  (check-equal? '(((113 213)) ()) (observed v)))
 
 (test "the ends move with an edit, which runs no hook"
   (buffers:insert! b (line-start v 160) "new line\n")
-  (check-equal? '(((114 212)) ()) (observed v))
+  (check-equal? '(((113 214)) ()) (observed v))
   (buffers:replace! b (line-start v 160) (line-start v 161) "")
-  (check-equal? '(((114 211)) ()) (observed v)))
+  (check-equal? '(((113 213)) ()) (observed v)))
 
 (test "text typed at the end of a buffer whose end is drawn stays in the range and runs no hook, and a screen that leaves it out runs it"
   (let* ([s (make-buffer "short" "one\ntwo\n")] [u (views:make s)]
@@ -137,46 +137,47 @@
     (show! desktop v)
     (check-equal? `(() ((ev ,(buffers:name e) #t))) (observed-positions ev))))
 
-(test "a fold or an unfold changes the range, and runs the hook, only when it leaves the range short or long for what the page asks"
+(test "a fold or an unfold leaves the range where the page's ask holds it, and runs no hook"
   (views:fold! v (line-start v 170) (line-start v 180))
-  (check-equal? `(((114 221)) ((v ,long-name #t))) (observed v))
+  (check-equal? '(((113 213)) ()) (observed v))
   (views:unfold! v (line-start v 175))
-  (check-equal? '(((114 221)) ()) (observed v))
+  (check-equal? '(((113 213)) ()) (observed v))
   (views:fold! v (line-start v 120) (line-start v 200))
-  (check-equal? '(((114 221)) ()) (observed v))
+  (check-equal? '(((113 213)) ()) (observed v))
   (views:unfold! v (line-start v 150))
-  (check-equal? '(((114 221)) ()) (observed v)))
+  (check-equal? '(((113 213)) ()) (observed v)))
 
 (test "narrowing to a region holding the place keeps the range, and to one that does not scrolls to its start"
   (views:narrow! v (line-start v 50) (line-start v 260))
-  (check-equal? '(((114 221)) ()) (observed v))
+  (check-equal? '(((113 213)) ()) (observed v))
   (views:widen! v)
-  (check-equal? '(((114 221)) ()) (observed v))
+  (check-equal? '(((113 213)) ()) (observed v))
   (views:narrow! v (line-start v 20) (line-start v 60))
   (check-equal? `(((20 59)) ((v ,long-name #t))) (observed v))
   (views:widen! v)
-  (check-equal? `(((19 101)) ((v ,long-name #t))) (observed v)))
+  (check-equal? `(((19 99)) ((v ,long-name #t))) (observed v)))
 
 (test "a jump draws the range anew around the new place"
-  (views:scroll-to! v (line-start v 250) (views:align top))
-  (check-equal? `(((209 291)) ((v ,long-name #t))) (observed v))
+  (views:place! v (line-start v 250) (views:edge start))
+  (check-equal? `(((249 300)) ((v ,long-name #t))) (observed v))
   (report! desktop v 250 0 #f)
-  (check-equal? `(((211 300)) ((v ,long-name #t))) (observed v)))
+  (check-equal? `(((210 300)) ((v ,long-name #t))) (observed v)))
 
-(test "a paste inside the range carries its end along, and the next report sets it to what the page asks"
+(test "a paste inside an ask that reaches the end carries its end along, to twice the rows asked, and the next report sets it to what the page asks"
   (buffers:insert! b (line-start v 260) (views-test/text:lines 300))
-  (check-equal? '(((211 600)) ()) (observed v))
+  (check-equal? `(((210 393)) ((v ,long-name #t))) (observed v))
   (report! desktop v 250 0 #f)
-  (check-equal? `(((211 308)) ((v ,long-name #t))) (observed v)))
+  (check-equal? `(((210 310)) ((v ,long-name #t))) (observed v)))
 
+;; A page 800 px tall asks for two of its heights beyond each edge.
 (define taller
-  '(("above" . 81) ("below" . 81) ("side" . 160)))
+  '(("rows" . #(169 370))))
 
 (test "a taller page asks for more, which moves the range, and new columns that leave the ask as it was keep it"
-  (report! desktop v 250 0 #f (cons "rows" 40) (cons "wanted" taller))
-  (check-equal? `(((171 348)) ((v ,long-name #t))) (observed v))
-  (report! desktop v 250 0 #f (cons "rows" 40) (cons "columns" 60) (cons "wanted" taller))
-  (check-equal? '(((171 348)) ()) (observed v)))
+  (report! desktop v 250 0 #f (cons "cells" '#(80 40)) (cons "ask" taller))
+  (check-equal? `(((170 370)) ((v ,long-name #t))) (observed v))
+  (report! desktop v 250 0 #f (cons "cells" '#(60 40)) (cons "ask" taller))
+  (check-equal? '(((170 370)) ()) (observed v)))
 
 (test "each client has a range of its own, and ranges of one view that change in one batch run the hook once"
   (show! phone v)
@@ -185,15 +186,15 @@
                     ((v ,long-name #t)))
                   seen))
   (report! phone v 250 0 #f)
-  (check-equal? `(((171 348) (231 278)) ((v ,long-name #t))) (observed v))
+  (check-equal? `(((170 370) (230 280)) ((v ,long-name #t))) (observed v))
   (views-test/page:post-report! desktop v 240 0 #f)
   (views-test/page:post-report! phone v 240 0 #f)
-  (check-equal? `(((201 298) (221 268)) ((v ,long-name #t))) (observed v)))
+  (check-equal? `(((200 300) (220 270)) ((v ,long-name #t))) (observed v)))
 
 (test "a client that leaves takes its ranges with it, and two clients that draw the same range give it twice"
   (show! phone)
   (web:close-client! (client phone))
-  (check-equal? `(((201 298)) ((v ,long-name #t))) (observed v))
+  (check-equal? `(((200 300)) ((v ,long-name #t))) (observed v))
   (let ([laptop (views-test/page:open 400)])
     (show! laptop v)
     (let ([seen (observed v)])
@@ -274,11 +275,11 @@
 (test "an entry that raises is reported and kept, and the others run"
   (let ([fails (lambda (view buffer) (car '()))])
     (hooks:add! views:drawn-ranges-changed fails -1)
-    (let ([reported (test-runner:reports-during (lambda () (views:scroll-to! v (line-start v 20) (views:align top)) (told)))])
+    (let ([reported (test-runner:reports-during (lambda () (views:place! v (line-start v 20) (views:edge start)) (told)))])
       (check-equal? '(car) (map condition-who reported)))
     (check-equal? (list (screen-range desktop v)) (ranges v))
     (let* ([seen #f]
-           [reported (test-runner:reports-during (lambda () (views:scroll-to! v (line-start v 200) (views:align top)) (set! seen (told))))])
+           [reported (test-runner:reports-during (lambda () (views:place! v (line-start v 200) (views:edge start)) (set! seen (told))))])
       (check-equal? '(car) (map condition-who reported))
       (let ([now (list (ranges v) seen)])
         (check-equal? `((,(screen-range desktop v)) ((v ,long-name #t))) now)))
@@ -289,9 +290,9 @@
          [move-once (lambda (view buffer)
                       (when (and (eq? view v) (= moves 0))
                         (set! moves (+ moves 1))
-                        (views:scroll-to! v (line-start v 100) (views:align top))))])
+                        (views:place! v (line-start v 100) (views:edge start))))])
     (hooks:add! views:drawn-ranges-changed move-once)
-    (views:scroll-to! v (line-start v 20) (views:align top))
+    (views:place! v (line-start v 20) (views:edge start))
     (test-user:settle)
     (let* ([t (told)] [now (list (ranges v) moves t)])
       (check-equal? `((,(screen-range desktop v)) 1 ((v ,long-name #t) (v ,long-name #t))) now)
@@ -305,9 +306,9 @@
          [move-always (lambda (view buffer)
                         (when (eq? view v)
                           (set! rounds (+ rounds 1))
-                          (views:scroll-to! v (line-start v (if (even? rounds) 20 200)) (views:align top))))])
+                          (views:place! v (line-start v (if (even? rounds) 20 200)) (views:edge start))))])
     (hooks:add! views:drawn-ranges-changed move-always)
-    (views:scroll-to! v (line-start v 150) (views:align top))
+    (views:place! v (line-start v 150) (views:edge start))
     (test-user:settle)
     (check (> rounds 0))
     (test-user:settle)
@@ -340,6 +341,6 @@
     (views:set-option! y views:wrap-lines #t)
     ;; The pieces drawn from the line's start, each 512 positions.
     (let* ([seen (observed-positions y)]
-           [drawn-to (+ 1 (* 512 (length (test-user:elements-with (drawn-element desktop y) "data-segment"))))])
+           [drawn-to (+ 1 (* 512 (length (test-user:elements-with (drawn-element desktop y) "data-tuna-piece"))))])
       (check-equal? `(((1 . ,drawn-to)) ((y ,(buffers:name m) #t))) seen)
       (check (< drawn-to 100001)))))

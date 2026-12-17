@@ -54,7 +54,7 @@
                  (if (and (commands:command? found) (not (memq found acc))) (cons found acc) acc)))
              '() keys))
 
-(define (press-quit!) (web:post-input! (test-user:client) '(("type" . "key") ("name" . "C-g") ("quit" . #t))))
+(define (press-quit!) (web:post-input! (test-user:client) '(("type" . "key") ("name" . "C-g"))))
 
 (define (on-stops? b)
   (for-all (lambda (c) (eqv? (buffers:stop b (views:cursor-point c)) (views:cursor-point c))) (views:cursors (editing-test/scene:view))))

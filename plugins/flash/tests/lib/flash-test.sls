@@ -1,8 +1,10 @@
 #!tuna
-(import (test-user) (test-runner) (views) (buffers) (document) (layout) (keys) (echo-area) (haml) (flash))
+(import (test-user) (test-runner) (views) (buffers) (document) (layout) (keys) (echo-area) (haml) (web) (flash)
+        (views-test page))
 
-;; A user's page reports what it shows of each view; this one shows the
-;; whole of a view unless a test gives the range.
+;; A user's page says which marks of a watch show; this one shows the
+;; whole of a view unless a test gives the range, and in it, of a line a
+;; side names, only what lies between its left and right edges.
 (define %ranges (make-weak-eq-hashtable))
 
 (define show-range!
@@ -12,22 +14,60 @@
 
 (define (show-all! view) (eq-hashtable-delete! %ranges view))
 
-(define (%answer name value)
-  (let ([v (and (equal? name "views-shown") (views:find (cdr (assoc "view" value))))])
-    (if (and v (views:buffer v))
-        (let ([shown (or (eq-hashtable-ref %ranges v #f)
-                         (let-values ([(lo hi) (views:bounds v)]) (list lo hi '())))])
-          (list (cons "version" (buffers:version (views:buffer v)))
-                (cons "start" (list (cons "at" (car shown))))
-                (cons "end" (list (cons "at" (cadr shown))))
-                (cons "sides" (list->vector (caddr shown)))))
-        'null)))
+(define (%field alist key) (let ([e (assoc key alist)]) (and e (cdr e))))
 
-(define %user (test-user:open-client %answer))
+(define (%at mark) (and (pair? mark) (%field mark "at")))
+
+(define (%shows? v start end)
+  (let ([shown (or (eq-hashtable-ref %ranges v #f) (let-values ([(lo hi) (views:bounds v)]) (list lo hi '())))]
+        [doc (buffers:document (views:buffer v))])
+    (and (< start (cadr shown)) (< (car shown) end)
+         (for-all
+           (lambda (side)
+             (let* ([line (document:line doc (%at (%field side "line")))]
+                    [ls (document:line-start doc line)]
+                    [le (if (= line (document:line doc (document:length doc))) (document:length doc) (document:line-start doc (+ line 1)))])
+               (or (<= end ls) (<= le start)
+                   (and (not (member (%field side "beyond") '("left" "right")))
+                        (< start (or (%at (%field side "right")) le))
+                        (< (or (%at (%field side "left")) ls) end)))))
+           (caddr shown)))))
+
+(define (%answer-watches! client)
+  (fold-left
+    (lambda (answered? e)
+      (let* ([question (views-test/page:read-json (test-user:element-attribute e "question"))] [q (cdr (assoc "q" question))]
+             [v (views:find (string->number (test-user:element-attribute e "data-view")))])
+        (if (or (not (equal? "shown" (cdr (assoc "kind" question)))) (member (cons client q) %watches))
+            answered?
+            (begin
+              (set! %watches (cons (cons client q) %watches))
+              (web:post-report! client
+                (list (cons "type" "view") (cons "id" (views:id v)) (cons "q" q) (cons "state" "ok")
+                      (cons "result"
+                            (list->vector
+                              (fold-left (lambda (acc i) (if (memv i acc) acc (append acc (list i))))
+                                         '()
+                                         (list-sort <
+                                           (map (lambda (m) (string->number (car m)))
+                                                (filter (lambda (m) (%shows? v (cadr m) (caddr m)))
+                                                        (views-test/page:watched e)))))))))
+              #t))))
+    #f
+    (test-user:elements-with (test-user:screen client) "question")))
+
+;; A client numbers its own questions, so a watch is known by both.
+(define %watches '())
+
+(define (%open)
+  (letrec ([client (test-user:open-client (lambda (c) (%answer-watches! client)))])
+    client))
+
+(define %user (%open))
 
 (define (user) %user)
 
-(define (open-user) (test-user:open-client %answer))
+(define (open-user) (%open))
 
 (define press!
   (case-lambda
@@ -84,7 +124,7 @@
                            (let ([label (test-user:element-attribute node "data-flash-label")])
                              (when label (put-string p (string-append "{" label "}")))
                              (for-each walk (%children node)))])))))
-                (filter (lambda (l) (test-user:element-attribute l "data-line")) (test-user:elements e "line")))
+                (filter (lambda (l) (test-user:element-attribute l "data-tuna-at")) (test-user:elements e "line")))
            '()))]))
 
 (define faced

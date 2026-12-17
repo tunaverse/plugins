@@ -6,7 +6,7 @@
 (define phone (test-user:open-client))
 
 (define (opened client)
-  (map cdr (filter (lambda (call) (equal? "browse-url" (car call))) (test-user:take-page-calls! client))))
+  (map cdr (filter (lambda (call) (equal? "tunaOpen" (car call))) (test-user:take-page-calls! client))))
 
 (define refused (test-runner:raised-with 'browse-url:open "Tuna does not open this kind of address"))
 

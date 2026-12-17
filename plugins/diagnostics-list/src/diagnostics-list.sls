@@ -35,7 +35,7 @@
   (haml (:span.ui-label ([data-face (%face s)]) (symbol->string s))))
 
 (define (%link text)
-  (haml (:span.ui-label ([data-keymap (views:keymap-mark link-keymap)]) text)))
+  (haml (:span.ui-label ([data-tuna-at (views:keymap-mark link-keymap)]) text)))
 
 (define (%draw-row target d)
   (let ([lc (%line-and-column d)] [origin (diagnostics:diagnostic-origin d)] [code (diagnostics:diagnostic-code d)])
