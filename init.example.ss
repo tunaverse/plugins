@@ -119,6 +119,7 @@
 (use-plugin markdown)
 (use-plugin nix)
 (use-plugin python)
+(use-plugin ron)
 (use-plugin rust)
 (use-plugin sql)
 (use-plugin ssh-config)
