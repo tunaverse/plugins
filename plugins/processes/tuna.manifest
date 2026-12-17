@@ -5,7 +5,7 @@
   (build "make" "OBJ=." "src/process/libchez-process.so"))
 (library chez-net
   (git "https://github.com/jaybonthius/chez-net.git")
-  (commit "79a376754146982d176919022aa1554656e5114e")
+  (commit "c72ab5df0f71de8a6f8c0be08e9fcfe96ac7cb81")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "-s" "layout" "LAYOUT=src/net/build/net/layout.ss"))
 (library chez-host
