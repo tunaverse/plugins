@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (plugins) (processes) (options) (timers) (buffers) (document) (ask) (unix-socket)
+(import (tuna) (test) (test-runner) (plugins) (processes) (options) (timers) (buffers) (document) (ask) (net) (net unix)
         (server-test) (server client))
 
 (server-test:use-own-runtime-folder!)
@@ -89,7 +89,7 @@
 
 (test "a socket file that refuses a connection is deleted by the client that finds it"
   (let ([stale (string-append (server/client:socket-folder) "/0000000000000000")])
-    (unix-socket-close! (unix-listen stale))
+    (socket-close! (unix-listen stale))
     (remote "--list")
     (check (not (file-exists? stale)))))
 

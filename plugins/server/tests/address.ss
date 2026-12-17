@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (processes) (options) (unix-socket) (server-test) (server client)
+(import (tuna) (test) (test-runner) (processes) (options) (net) (net unix) (server-test) (server client)
         (only (host) host-path-owner-and-mode))
 
 (server-test:use-own-runtime-folder!)
@@ -149,7 +149,7 @@
 (test "a socket file no Tuna answers on, left by one that died, is replaced"
   (let* ([home (home-of "stale")]
          [address (string-append (server/client:socket-folder) "/" (fnv-1a (string-append home "/.local/share/tuna")))])
-    (unix-socket-close! (unix-listen address))
+    (socket-close! (unix-listen address))
     (check (file-exists? address))
     (let-values ([(p listening) (server-test:start-tuna! home "server/listening.ss")])
       (check-equal? address listening)

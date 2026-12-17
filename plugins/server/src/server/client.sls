@@ -1,5 +1,5 @@
 #!tuna
-(import (json) (json-rpc) (json-rpc framing) (unix-socket) (only (tuna version) tuna-version)
+(import (json) (json-rpc) (json-rpc framing) (net) (net unix) (only (tuna version) tuna-version)
         (only (plugins files) runtime-folder) (only (host) host-path-owner-and-mode) (only (process) pid-alive?)
         (only (datetime) format-date-time instant->zoned-date-time make-instant local-time-zone))
 
@@ -118,28 +118,28 @@
       (raise (condition (%make-not-own)
                (make-message-condition (format "~a is not this user's Tuna: its folder belongs to user ~a" path (car folder))))))
     (let* ([s (unix-connect path)]
-           [peer (guard (e [(unix-socket-error? e) (unix-socket-close! s) (raise e)]) (unix-socket-peer-credentials s))])
+           [peer (guard (e [(socket-error? e) (socket-close! s) (raise e)]) (unix-socket-peer-credentials s))])
       (unless (= (unix-credentials-uid peer) (%uid))
-        (unix-socket-close! s)
+        (socket-close! s)
         (raise (condition (%make-not-own)
                  (make-message-condition
                    (format "~a is not this user's Tuna: user ~a answers there" path (unix-credentials-uid peer))))))
       s)))
 
 (define (%send! s message)
-  (unix-socket-send s (body->line (json-rpc-message->bytevector message))))
+  (socket-send s (body->line (json-rpc-message->bytevector message))))
 
 ;; A Tuna that answers nothing within the time is passed over, so one
 ;; whose main thread is busy does not hold up a listing.
 (define (%describe path)
-  (guard (e [(unix-socket-error? e)
-             (when (eq? (unix-socket-error-errno e) 'econnrefused) (delete-file path #f))
+  (guard (e [(socket-error? e)
+             (when (eq? (socket-error-errno e) 'econnrefused) (delete-file path #f))
              #f]
             [(%not-own? e) #f])
     (let ([s (%connect path)] [reader (make-line-reader)])
       (define (answer)
-        (and (unix-socket-wait-input s 2)
-             (let ([piece (unix-socket-receive s 65536)])
+        (and (socket-wait-input s 2)
+             (let ([piece (socket-receive s 65536)])
                (and (not (eof-object? piece))
                     (or (exists
                           (lambda (line)
@@ -152,8 +152,8 @@
       (let ([result (guard (e [#t #f])
                       (%send! s (make-json-rpc-request 1 "describe"))
                       (answer))])
-        (unix-socket-shutdown! s)
-        (unix-socket-close! s)
+        (socket-shutdown! s)
+        (socket-close! s)
         result))))
 
 (define (%running)
@@ -186,8 +186,8 @@
     (and found (car found))))
 
 (define (%reachable? path)
-  (guard (e [(unix-socket-error? e) #f] [(%not-own? e) #t])
-    (unix-socket-close! (%connect path))
+  (guard (e [(socket-error? e) #f] [(%not-own? e) #t])
+    (socket-close! (%connect path))
     #t))
 
 (define (%target-path target wait?)
@@ -279,19 +279,19 @@
 
 ;; A connection Tuna refuses has lost its Tuna, so its socket file goes.
 (define (%evaluation path code module client on-connected on-notification)
-  (guard (e [(unix-socket-error? e)
-             (when (eq? (unix-socket-error-errno e) 'econnrefused) (delete-file path #f))
-             (values 'unreachable (format "cannot reach Tuna at ~a: ~a" path (unix-socket-error-errno e)))]
+  (guard (e [(socket-error? e)
+             (when (eq? (socket-error-errno e) 'econnrefused) (delete-file path #f))
+             (values 'unreachable (format "cannot reach Tuna at ~a: ~a" path (socket-error-errno e)))]
             [(%not-own? e) (values 'unreachable (condition-message e))])
     (let ([s (%connect path)] [box (make-inbox)])
       (on-connected s)
-      (start-reading-lines! (lambda () (unix-socket-receive s 65536)) box)
+      (start-reading-lines! (lambda () (socket-receive s 65536)) box)
       (%send! s (make-json-rpc-request 1 "eval" (%eval-params code module client)))
       (let loop ()
         (let ([item (inbox-take! box)])
           (cond
             [(eof-object? item)
-             (unix-socket-close! s)
+             (socket-close! s)
              (values 'ended "the connection to Tuna ended before its answer")]
             [(bad-line? item) (loop)]
             [else
@@ -310,9 +310,9 @@
 ;; The socket is closed only once its reader has seen the end, since a
 ;; closed descriptor's number may be given at once to another file.
 (define (%close-after-reader! s box)
-  (unix-socket-shutdown! s)
+  (socket-shutdown! s)
   (let drain () (unless (eof-object? (inbox-take! box)) (drain)))
-  (unix-socket-close! s))
+  (socket-close! s))
 
 (define (%cancel! s)
   (guard (e [#t (void)])
@@ -334,7 +334,7 @@
         (when socket
           (if (= interrupts 1)
               (%cancel! socket)
-              (guard (e [#t (void)]) (unix-socket-shutdown! socket))))))
+              (guard (e [#t (void)]) (socket-shutdown! socket))))))
     (let-values ([(how detail)
                   (%evaluation path code (%request-module request) "tuna --remote"
                     (lambda (s) (set! socket s))

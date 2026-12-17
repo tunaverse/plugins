@@ -1,6 +1,6 @@
 #!tuna
 (import (plugins) (plugins conditions) (only (plugins files) make-folders!) (only (host) host-path-owner-and-mode) (options) (ask) (jsonrpc) (json-rpc)
-        (unix-socket) (server client)
+        (net) (net unix) (server client)
         (only (tuna version) tuna-version))
 
 (define %self (current-owner))
@@ -73,8 +73,8 @@
   (define (listening-path) (and current (listener-path current)))
 
   (define (taken? path)
-    (guard (e [(and (unix-socket-error? e) (eq? (unix-socket-error-errno e) 'econnrefused)) #f])
-      (unix-socket-close! (unix-connect path))
+    (guard (e [(and (socket-error? e) (eq? (socket-error-errno e) 'econnrefused)) #f])
+      (socket-close! (unix-connect path))
       #t))
 
   (define (listen! path)
@@ -100,25 +100,25 @@
       (when l
         (set! current #f)
         (unsetenv "TUNA_SOCKET")
-        (unix-socket-shutdown! (listener-socket l))
+        (socket-shutdown! (listener-socket l))
         (delete-file (listener-path l) #f))))
 
   (define unsetenv (foreign-procedure "unsetenv" (string) int))
 
   (define (accept-loop l)
     (let loop ()
-      (let ([s (guard (e [(unix-socket-error? e) #f]) (unix-socket-accept (listener-socket l)))])
+      (let ([s (guard (e [(socket-error? e) #f]) (socket-accept (listener-socket l)))])
         (when s
-          (let ([peer (guard (e [(unix-socket-error? e) #f]) (unix-socket-peer-credentials s))])
+          (let ([peer (guard (e [(socket-error? e) #f]) (unix-socket-peer-credentials s))])
             (if (and peer (= (unix-credentials-uid peer) %uid))
                 (spawn-task (lambda (restore) (%accepted! s (unix-credentials-pid peer))))
                 (begin
-                  (unix-socket-close! s)
+                  (socket-close! s)
                   (spawn-task
                     (lambda (restore)
                       (report-warning 'server "refused a connection from user ~a" (if peer (unix-credentials-uid peer) "unknown")))))))
           (loop))))
-    (unix-socket-close! (listener-socket l)))
+    (socket-close! (listener-socket l)))
 
   (define (start-remote! s c)
     (let ([r (make-remote s)])
@@ -139,7 +139,7 @@
       (remote-closing?-set! r #t)
       (condition-broadcast (remote-wake r))
       (when (fx> (remote-left r) 0)
-        (guard (e [(unix-socket-error? e) (void)]) (unix-socket-shutdown! (remote-socket r))))))
+        (guard (e [(socket-error? e) (void)]) (socket-shutdown! (remote-socket r))))))
 
   (define (shut-down-all!)
     (vector-for-each shut! (hashtable-values remotes)))
@@ -147,11 +147,11 @@
   (define (thread-ended! r)
     (with-mutex (remote-mutex r)
       (remote-left-set! r (fx- (remote-left r) 1))
-      (when (fx= (remote-left r) 0) (unix-socket-close! (remote-socket r)))))
+      (when (fx= (remote-left r) 0) (socket-close! (remote-socket r)))))
 
   (define (read-loop r c)
     (let loop ()
-      (let ([bytes (guard (e [(i/o-error? e) (eof-object)]) (unix-socket-receive (remote-socket r) 65536))])
+      (let ([bytes (guard (e [(i/o-error? e) (eof-object)]) (socket-receive (remote-socket r) 65536))])
         (if (eof-object? bytes)
             (begin
               (with-mutex (remote-mutex r)
@@ -176,7 +176,7 @@
                         [else (condition-wait (remote-wake r) (remote-mutex r)) (wait)])))])
         (when (and work
                    (guard (e [(i/o-error? e) #f])
-                     (for-each (lambda (bytes) (unix-socket-send (remote-socket r) bytes)) work)
+                     (for-each (lambda (bytes) (socket-send (remote-socket r) bytes)) work)
                      #t))
           (loop))))
     (shut! r)
