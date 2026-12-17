@@ -23,3 +23,8 @@
   (commit "cdaf66c480b7237243366d0ae1c3d1b815d5776f")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "OBJ=." "src/process/libchez-process.so"))
+(library chez-datetime
+  (git "https://github.com/jaybonthius/chez-datetime.git")
+  (commit "0d9a09c8c1bd0c4395b7529d2d42d600a40177d0")
+  (library-directories ("src" . "build/obj/src"))
+  (build))

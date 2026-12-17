@@ -1,5 +1,6 @@
 #!tuna
-(import (jsonrpc) (processes) (downloads) (json-rpc) (hooks) (tables) (saved))
+(import (jsonrpc) (processes) (downloads) (json-rpc) (hooks) (tables) (saved)
+        (only (datetime) rfc3339->instant instant->time-utc))
 
 (define %self (current-owner))
 
@@ -1160,11 +1161,8 @@
   (%changed! s))
 
 (define (%time-of text)
-  (and (string? text) (fx>= (string-length text) 19)
-       (let ([n (lambda (from to) (string->number (substring text from to)))])
-         (let ([parts (list (n 17 19) (n 14 16) (n 11 13) (n 8 10) (n 5 7) (n 0 4))])
-           (and (for-all fixnum? parts)
-                (date->time-utc (apply make-date 0 (append parts '(0)))))))))
+  (let ([at (and (string? text) (rfc3339->instant text))])
+    (and at (instant->time-utc at))))
 
 (define (%release-hold! link)
   (link-holds-set! link (fx- (link-holds link) 1))

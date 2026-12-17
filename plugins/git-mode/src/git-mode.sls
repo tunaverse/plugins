@@ -1,7 +1,7 @@
 #!tuna
 (import (git) (diff) (diff-sections) (processes) (runs) (with-editor) (ui) (buffers) (document) (views) (layout) (modes) (keys)
         (commands) (transient) (files) (browse-url) (web) (haml) (ask) (status-line) (program-requests) (askpass) (hooks)
-        (options) (tables) (saved))
+        (options) (tables) (saved) (only (datetime) format-date-time instant->zoned-date-time make-instant local-time-zone))
 
 (define %self (current-owner))
 
@@ -1654,12 +1654,8 @@
                   (string-append (number->string n) " " (if (= n 1) (cadr u) (caddr u)))))
             (loop (cdr units)))))))
 
-(define (%two n) (if (< n 10) (string-append "0" (number->string n)) (number->string n)))
-
 (define (date seconds)
-  (let ([d (time-utc->date (make-time 'time-utc 0 seconds))])
-    (string-append (number->string (date-year d)) "-" (%two (date-month d)) "-" (%two (date-day d)) " "
-                   (%two (date-hour d)) ":" (%two (date-minute d)))))
+  (format-date-time "%-Y-%m-%d %H:%M" (instant->zoned-date-time (make-instant seconds 0) (local-time-zone))))
 
 (define (%cut text width)
   (if (fx> (string-length text) width)

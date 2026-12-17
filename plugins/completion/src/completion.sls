@@ -4,6 +4,8 @@
 (import (minibuffer) (buffers) (document) (views) (layout) (keys) (commands) (jobs) (web) (ask) (editing) (kill-ring) (faces)
         (modes) (syntax) (browse-url) (files)
         (completion matcher)
+        (only (datetime) format-date-time make-instant time-utc->instant instant->zoned-date-time local-time-zone
+              zoned-date-time-year)
         (rename (only (chezscheme) substring) (substring string-part)))
 
 (define %self (current-owner))
@@ -106,10 +108,6 @@
                   [(> rest 0) (format "~a~a ~a~a ago" whole (car unit) rest (caar smaller))]
                   [else (format "~a~a ago" whole (car unit))])))))))
 
-(define %month-names '#("Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"))
-
-(define (%two-digits n) (if (< n 10) (format "0~a" n) (number->string n)))
-
 ;; Marginalia's marginalia-max-relative-age.
 (define %relative-age (* 14 86400))
 
@@ -119,11 +117,12 @@
   (let ([now (time-second (current-time 'time-utc))] [seconds (time-second t)])
     (if (< (- now seconds) %relative-age)
         (%age (max 0 (- now seconds)))
-        (let ([d (time-utc->date t)] [year (date-year (time-utc->date (make-time 'time-utc 0 now)))])
-          (if (> year (date-year d))
-              (format "~a ~a ~a" (date-year d) (vector-ref %month-names (fx- (date-month d) 1)) (%two-digits (date-day d)))
-              (format "~a ~a ~a:~a" (vector-ref %month-names (fx- (date-month d) 1)) (%two-digits (date-day d))
-                      (%two-digits (date-hour d)) (%two-digits (date-minute d))))))))
+        (let* ([zone (local-time-zone)] [date (instant->zoned-date-time (time-utc->instant t) zone)])
+          (format-date-time
+            (if (< (zoned-date-time-year date) (zoned-date-time-year (instant->zoned-date-time (make-instant now 0) zone)))
+                "%-Y %b %d"
+                "%b %d %H:%M")
+            date)))))
 
 (define-category url-category "Web addresses, valued by their text.")
 

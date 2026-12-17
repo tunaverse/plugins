@@ -1,6 +1,7 @@
 #!tuna
 (import (processes) (buffers) (document) (views) (modes) (keys) (commands) (faces) (ask) (files)
-        (ansi-colors) (hooks) (options) (tables) (saved))
+        (ansi-colors) (hooks) (options) (tables) (saved)
+        (only (datetime) format-date-time instant->zoned-date-time make-instant local-time-zone))
 
 (define %self (current-owner))
 
@@ -110,9 +111,8 @@
   (define (now) (let ([t (current-time 'time-utc)]) (+ (time-second t) (/ (time-nanosecond t) 1e9))))
 
   (define (time-text seconds)
-    (let ([d (time-utc->date (make-time 'time-utc 0 (exact (floor seconds))))])
-      (format "~4,'0d-~2,'0d-~2,'0d ~2,'0d:~2,'0d:~2,'0d"
-        (date-year d) (date-month d) (date-day d) (date-hour d) (date-minute d) (date-second d))))
+    (format-date-time "%Y-%m-%d %H:%M:%S"
+      (instant->zoned-date-time (make-instant (exact (floor seconds)) 0) (local-time-zone))))
 
   (define (quoted-line command)
     (if (string? command)

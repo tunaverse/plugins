@@ -1,6 +1,7 @@
 #!tuna
 (import (json) (json-rpc) (json-rpc framing) (unix-socket) (only (tuna version) tuna-version)
-        (only (plugins files) runtime-folder) (only (host) host-path-owner-and-mode) (only (process) pid-alive?))
+        (only (plugins files) runtime-folder) (only (host) host-path-owner-and-mode) (only (process) pid-alive?)
+        (only (datetime) format-date-time instant->zoned-date-time make-instant local-time-zone))
 
 (define (%variable name)
   (let ([value (getenv name)])
@@ -166,9 +167,7 @@
         '())))
 
 (define (%time-text seconds)
-  (let ([d (time-utc->date (make-time 'time-utc 0 seconds))])
-    (format "~4,'0d-~2,'0d-~2,'0d ~2,'0d:~2,'0d:~2,'0d"
-      (date-year d) (date-month d) (date-day d) (date-hour d) (date-minute d) (date-second d))))
+  (format-date-time "%Y-%m-%d %H:%M:%S" (instant->zoned-date-time (make-instant seconds 0) (local-time-zone))))
 
 (define (%list-text tunas)
   (apply string-append

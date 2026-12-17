@@ -1,5 +1,6 @@
 #!tuna
-(import (profiler) (profiler recording) (buffers) (document) (layout) (modes) (commands) (ask) (options) (tables) (hooks))
+(import (profiler) (profiler recording) (buffers) (document) (layout) (modes) (commands) (ask) (options) (tables) (hooks)
+        (only (datetime) format-date-time instant->zoned-date-time make-instant local-time-zone))
 
 (tables:define-table keymap "Keys in *Profile*.")
 
@@ -23,9 +24,7 @@
       (fold-left (lambda (all s) (string-append all separator s)) (car strings) (cdr strings))))
 
 (define (%date seconds)
-  (let ([d (time-utc->date (make-time 'time-utc 0 seconds))])
-    (format "~4,'0d-~2,'0d-~2,'0d ~2,'0d:~2,'0d:~2,'0d"
-      (date-year d) (date-month d) (date-day d) (date-hour d) (date-minute d) (date-second d))))
+  (format-date-time "%Y-%m-%d %H:%M:%S" (instant->zoned-date-time (make-instant seconds 0) (local-time-zone))))
 
 (define (%collections n time)
   (if (= n 0) "" (format "  ~a collection~a ~a" n (if (= n 1) "" "s") (%ms time))))

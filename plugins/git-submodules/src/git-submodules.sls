@@ -1,6 +1,6 @@
 #!tuna
 (import (git) (git-mode) (git-status) (git-remotes) (dired) (files) (transient) (ask) (buffers) (document) (layout) (keys)
-        (commands) (modes) (ui) (faces) (hooks) (options) (tables))
+        (commands) (modes) (ui) (faces) (hooks) (options) (tables) (only (datetime) format-date-time current-zoned-date-time))
 
 (options:define-option offer-trash-gitdirs? #f boolean?
   "Whether git-submodules:remove offers to remove the modules' git folders without C-u.")
@@ -135,12 +135,7 @@
 (define (%delete-folder! path)
   (if (files:delete-by-moving-to-trash?) (files:move-to-trash path) (files:delete-file path)))
 
-(define (%two n) (if (< n 10) (string-append "0" (number->string n)) (number->string n)))
-
-(define (%timestamp)
-  (let ([d (current-date)])
-    (string-append (number->string (date-year d)) "-" (%two (date-month d)) "-" (%two (date-day d)) "-"
-                   (%two (date-hour d)) ":" (%two (date-minute d)) ":" (%two (date-second d)))))
+(define (%timestamp) (format-date-time "%-Y-%m-%d-%H:%M:%S" (current-zoned-date-time)))
 
 ;; As Magit's magit-submodule--maybe-reuse-gitdir: a module removed
 ;; before leaves its git folder, which git submodule add would refuse.

@@ -484,7 +484,7 @@
                                          [meta (and id (call-with-input-file (meta-file id) read))])
                                     (and meta (equal? (car meta) cwd)
                                          (list (cons "sessionId" id) (cons "cwd" cwd) (cons "title" (or (cadr meta) 'null))
-                                               (cons "updatedAt" (updated-at (meta-file id)))))))
+                                               (cons "updatedAt" (if (pair? (cddr meta)) (caddr meta) (updated-at (meta-file id))))))))
                                 (sort string>? (directory-list (path "sessions"))))))))))]
       [else (refuse! id json-rpc-method-not-found-code "no such method")])))
 

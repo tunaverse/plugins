@@ -3,6 +3,20 @@
 
 (options:set! git:command-log-size 1000)
 
+;; A zone with daylight saving, for the whole process: libc reads TZ again
+;; only in tzset, and Chez's own dates, which these tests compare with,
+;; come from libc.
+(putenv "TZ" "America/New_York")
+(load-shared-object #f)
+((foreign-procedure "tzset" () void))
+
+(define (now) (time-second (current-time 'time-utc)))
+
+(define (local-stamp seconds)
+  (let ([d (time-utc->date (make-time 'time-utc 0 seconds))])
+    (format "~a-~2,'0d-~2,'0d-~2,'0d:~2,'0d:~2,'0d" (date-year d) (date-month d) (date-day d) (date-hour d) (date-minute d)
+      (date-second d))))
+
 (define repo (git-submodules-test:repository!))
 
 (define git! git-submodules-test:git!)
@@ -69,16 +83,18 @@
     (git-status-test:settle!))
   (check (git-submodules-test:populated? "vendor/lib3")))
 
-(test "o a where the module's git folder is left: r renames that folder aside and clones again"
+(test "o a where the module's git folder is left: r renames that folder aside, named with the local time, and clones again"
   (drop-lib3!)
   (answer! (git-submodules-test:path "lib3.git") (git-submodules-test:path "repo/vendor/lib3") "" "r")
-  (let ([n (git-submodules-test:command-count repo)])
+  (let ([n (git-submodules-test:command-count repo)] [before (now)])
     (git-status-test:press! "o a")
     (asked)
     (test-runner:wait-until (lambda () (= (git-submodules-test:command-count repo) (+ n 2))))
-    (git-status-test:settle!))
-  (check (exists (lambda (f) (and (> (string-length f) 5) (string=? "lib3-" (substring f 0 5))))
-                 (directory-list (git-submodules-test:path "repo/.git/modules/vendor"))))
+    (git-status-test:settle!)
+    (let ([names (directory-list (git-submodules-test:path "repo/.git/modules/vendor"))]
+          [stamps (map (lambda (i) (string-append "lib3-" (local-stamp (+ before i)))) (iota (+ (- (now) before) 1)))])
+      (check (exists (lambda (f) (and (> (string-length f) 5) (string=? "lib3-" (substring f 0 5)))) names))
+      (check (exists (lambda (f) (member f stamps)) names))))
   (check (git-submodules-test:populated? "vendor/lib3")))
 
 (test "o a where the module's git folder is left: u makes the working tree from it, then adds the module"

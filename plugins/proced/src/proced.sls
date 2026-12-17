@@ -4,6 +4,8 @@
 ;; The options proced:filter and proced:format take these names, so
 ;; Chez's procedures go by others.
 (import (rename (only (chezscheme) filter format) (filter keep) (format formatted)))
+(import (only (datetime) format-date-time instant->zoned-date-time make-instant local-time-zone current-zoned-date-time
+              zoned-date-time-year zoned-date-time-month zoned-date-time-day))
 
 (define %self (current-owner))
 
@@ -93,15 +95,18 @@
       [(> hours 0) (formatted "~a:~a:~a" (%two-digits hours) (%two-digits minutes) (%two-digits secs))]
       [else (formatted "~a:~a" (%two-digits minutes) (%two-digits secs))])))
 
-(define %month-names '#("Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"))
-
 (define (%start-text seconds)
-  (let ([d (time-utc->date (make-time 'time-utc 0 (exact (floor seconds))))] [now (current-date)])
-    (cond
-      [(< (date-year d) (date-year now)) (formatted "  ~a" (date-year d))]
-      [(and (= (date-day d) (date-day now)) (= (date-month d) (date-month now)))
-       (formatted " ~a:~a" (%two-digits (date-hour d)) (%two-digits (date-minute d)))]
-      [else (formatted "~a ~2@a" (vector-ref %month-names (- (date-month d) 1)) (date-day d))])))
+  (let* ([zone (local-time-zone)]
+         [start (instant->zoned-date-time (make-instant (exact (floor seconds)) 0) zone)]
+         [now (current-zoned-date-time zone)])
+    (format-date-time
+      (cond
+        [(< (zoned-date-time-year start) (zoned-date-time-year now)) "  %-Y"]
+        [(and (= (zoned-date-time-month start) (zoned-date-time-month now))
+              (= (zoned-date-time-day start) (zoned-date-time-day now)))
+         " %H:%M"]
+        [else "%b %e"])
+      start)))
 
 ;; As Emacs's file-size-human-readable-iec, after GNU ls -lh.
 (define (%memory-text bytes)

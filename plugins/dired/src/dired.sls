@@ -1,6 +1,7 @@
 #!tuna
 (import (buffers) (document) (views) (keys) (commands) (modes) (editing) (kill-ring) (layout) (ui)
-        (files) (jobs) (ask) (web) (haml) (completion) (files attributes) (dired reading) (hooks) (options) (tables) (saved))
+        (files) (jobs) (ask) (web) (haml) (completion) (files attributes) (dired reading) (hooks) (options) (tables) (saved)
+        (only (datetime) format-date-time instant->zoned-date-time make-instant local-time-zone))
 
 (define %self (current-owner))
 
@@ -1142,25 +1143,16 @@
     (assertion-violation 'dired:size-text "not a size" size))
   (number->string size))
 
-(define %month-names '#("Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"))
-
 ;; As ls: a time more than six months ago, or in the future, gives its
 ;; year in place of the hour.
 (define %half-year 15778476)
 
-(define (%two-digits n) (if (< n 10) (format "0~a" n) (number->string n)))
-
 (define (time-text seconds)
   (unless (and (integer? seconds) (exact? seconds))
     (assertion-violation 'dired:time-text "not a time in seconds" seconds))
-  (let* ([d (time-utc->date (make-time 'time-utc 0 seconds))]
-         [now (time-second (current-time 'time-utc))]
-         [day (date-day d)])
-    (string-append (vector-ref %month-names (fx- (date-month d) 1))
-                   (if (< day 10) "  " " ") (number->string day) " "
-                   (if (and (<= seconds now) (> seconds (- now %half-year)))
-                       (string-append (%two-digits (date-hour d)) ":" (%two-digits (date-minute d)))
-                       (format "~5@a" (date-year d))))))
+  (let ([now (time-second (current-time 'time-utc))])
+    (format-date-time (if (and (<= seconds now) (> seconds (- now %half-year))) "%b %e %H:%M" "%b %e %_5Y")
+      (instant->zoned-date-time (make-instant seconds 0) (local-time-zone)))))
 
 (define (%owner-text a) (or (file-attributes-owner a) (number->string (file-attributes-uid a))))
 
