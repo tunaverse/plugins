@@ -1,6 +1,6 @@
 (library chez-net
   (git "https://github.com/jaybonthius/chez-net.git")
-  (commit "b17bd0b15a8a00d2d49bd9d963f9a1f9fd6b8ba5")
+  (commit "3013dd19ab41b39adf6dc1c7dee4093b510d241f")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "-s" "layout" "LAYOUT=src/net/build/net/layout.ss"))
 (library chez-json-rpc
