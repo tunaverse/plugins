@@ -2,7 +2,7 @@
 
 (library-directories (call-with-input-file libraries read))
 
-(import (unix-socket) (json) (json-rpc framing))
+(import (net) (net unix) (json) (json-rpc framing))
 
 (define s (unix-connect path))
 (define reader (make-line-reader))
@@ -18,9 +18,9 @@
         [else (loop (+ i 1))]))))
 
 (define (read-lines!)
-  (unless (unix-socket-wait-input s 20)
+  (unless (socket-wait-input s 20)
     (error 'raw-client "no line within 20 s"))
-  (let ([piece (unix-socket-receive s 65536)])
+  (let ([piece (socket-receive s 65536)])
     (when (eof-object? piece)
       (error 'raw-client "the server ended the connection"))
     (for-each
@@ -40,7 +40,7 @@
     (cond
       [(eof-object? line)
        (let wait () (unless (for-all answered? asked) (read-lines!) (wait)))]
-      [(string=? line "close") (unix-socket-close! s) (exit 0)]
+      [(string=? line "close") (socket-close! s) (exit 0)]
       [(and (> (string-length line) 9) (string=? (substring line 0 9) "wait-for "))
        (let ([part (substring line 9 (string-length line))])
          (let wait ()
@@ -51,5 +51,5 @@
       [else
        (let ([m (string->json line)])
          (when (assoc "id" m) (set! asked (cons (cdr (assoc "id" m)) asked))))
-       (unix-socket-send s (string->utf8 (string-append line "\n")))
+       (socket-send s (string->utf8 (string-append line "\n")))
        (loop)])))

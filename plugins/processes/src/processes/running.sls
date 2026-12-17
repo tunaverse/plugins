@@ -26,7 +26,7 @@
                 mutex-release path-parent record-writer rename-file set-car! set-cdr! sleep time-difference time-nanosecond
                 time-second time>=? void
                 with-interrupts-disabled with-mutex)
-          (prefix (process) native-) (unix-socket) (only (host) host-path-owner-and-mode host-path-missing? host-user-home))
+          (prefix (process) native-) (net) (net unix) (only (host) host-path-owner-and-mode host-path-missing? host-user-home))
 
   (define poster #f)
 
@@ -924,7 +924,7 @@
       (let loop ([got 0])
         (if (fx= got n)
             bv
-            (let ([part (unix-socket-receive s (fxmin read-size (fx- n got)))])
+            (let ([part (socket-receive s (fxmin read-size (fx- n got)))])
               (if (eof-object? part)
                   part
                   (begin
@@ -950,16 +950,16 @@
   ;; A socket another thread closed raises a violation, not an i/o error.
   (define (send-frame! s bv)
     (guard (c [#t #f])
-      (unix-socket-send s bv)
+      (socket-send s bv)
       #t))
 
   (define (close-socket! s)
     (guard (c [#t (void)])
-      (unix-socket-shutdown! s))
-    (unix-socket-close! s))
+      (socket-shutdown! s))
+    (socket-close! s))
 
   (define (read-reply s seconds)
-    (if (guard (c [(i/o-error? c) #f]) (unix-socket-wait-input s seconds))
+    (if (guard (c [(i/o-error? c) #f]) (socket-wait-input s seconds))
         (read-frame s)
         (eof-object)))
 
@@ -973,7 +973,7 @@
   ;; refuses was left by a holder that died, and nothing else would delete
   ;; it.
   (define (connect-held path)
-    (guard (c [(and (unix-socket-error? c) (eq? (unix-socket-error-errno c) 'econnrefused))
+    (guard (c [(and (socket-error? c) (eq? (socket-error-errno c) 'econnrefused))
                (guard (e [(i/o-error? e) (void)]) (delete-file path))
                #f]
               [(i/o-error? c) #f])
@@ -1072,7 +1072,7 @@
                           [else (condition-wait (process-input-ready p) (process-mutex p)) (wait)])))])
           (if (and (pair? next) (for-all (lambda (bv) (send-frame! (link-socket link) bv)) next))
               (loop)
-              (guard (c [#t (void)]) (unix-socket-shutdown! (link-socket link))))))))
+              (guard (c [#t (void)]) (socket-shutdown! (link-socket link))))))))
 
   ;; Called on the main thread once the exit is delivered: the holder may
   ;; end once it learns so.
@@ -1399,17 +1399,17 @@
                                  (list connection (frame frame-exit (datum->bytes (encode-status (process-status p)))))]
                                 [else (condition-wait wake (process-mutex p)) (wait)]))))])
               (cond
-                [(eq? work 'end) (guard (c [#t (void)]) (unix-socket-shutdown! listener))]
+                [(eq? work 'end) (guard (c [#t (void)]) (socket-shutdown! listener))]
                 [else
                  (let ([s (car work)])
                    (unless (for-all (lambda (bv) (or (not bv) (with-mutex write-mutex (send-frame! s bv)))) (cdr work))
-                     (guard (c [#t (void)]) (unix-socket-shutdown! s))))
+                     (guard (c [#t (void)]) (socket-shutdown! s))))
                  (loop)]))))
         (define (attached-reader s)
           (let loop ()
             (let ([f (read-frame s)])
               (cond
-                [(eof-object? f) (detach! s) (with-mutex write-mutex (unix-socket-close! s))]
+                [(eof-object? f) (detach! s) (with-mutex write-mutex (socket-close! s))]
                 [else
                  (let ([type (car f)] [payload (cdr f)])
                    (cond
@@ -1495,10 +1495,10 @@
         (fork-thread sender)
         (fork-thread watch-instance)
         (let accept ()
-          (let ([s (guard (c [(i/o-error? c) #f]) (unix-socket-accept listener))])
+          (let ([s (guard (c [(i/o-error? c) #f]) (socket-accept listener))])
             (cond
               [(not s)
-               (unix-socket-close! listener)
+               (socket-close! listener)
                (guard (c [#t (void)]) (delete-file socket-path))
                (guard (c [#t (void)]) (delete-file (spec-ref spec 'log)))
                ;; No Tuna can come back to an instance whose data folder is

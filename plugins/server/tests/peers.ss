@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (processes) (options) (json) (unix-socket) (server-test))
+(import (tuna) (test) (test-runner) (processes) (options) (json) (net) (net unix) (server-test))
 
 (unless (and (server-test:another-user?) (processes:program-path "socat"))
   (test-runner:skip-file "acting as another user needs unshare and socat"))
@@ -82,8 +82,8 @@
         (check-equal? 2 status)
         (check-equal? "" output)
         (check-equal? (format "tuna: ~a/socket is not this user's Tuna: its folder belongs to user 100000\n" folder) errors))
-      (check (not (unix-socket-wait-input listener 0)))
-      (unix-socket-close! listener))))
+      (check (not (socket-wait-input listener 0)))
+      (socket-close! listener))))
 
 (test "the MCP bridge refuses another user's socket too, with an error result, and sends it nothing"
   (let* ([folder (shared-folder "forging-mcp")] [listener (forging-listener folder)] [lines '()]

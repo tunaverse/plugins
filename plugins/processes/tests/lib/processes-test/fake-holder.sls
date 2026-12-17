@@ -1,5 +1,5 @@
 #!tuna
-(import (unix-socket) (rename (only (chezscheme) fork-thread) (fork-thread chez:fork-thread)))
+(import (net) (net unix) (rename (only (chezscheme) fork-thread) (fork-thread chez:fork-thread)))
 
 ;; A holder of a later protocol version: it answers hello, which keeps its
 ;; meaning in every version, and takes a stop.
@@ -18,7 +18,7 @@
   (let loop ([got (bytevector)])
     (if (= (bytevector-length got) n)
         got
-        (let ([part (unix-socket-receive s (- n (bytevector-length got)))])
+        (let ([part (socket-receive s (- n (bytevector-length got)))])
           (if (eof-object? part)
               part
               (let ([joined (make-bytevector (+ (bytevector-length got) (bytevector-length part)))])
@@ -39,16 +39,16 @@
     (chez:fork-thread
       (lambda ()
         (let accept ()
-          (let ([s (unix-socket-accept listener)])
+          (let ([s (socket-accept listener)])
             (when (eqv? (%read-type s) 1)
               (%fake-hellos-set! fake (+ 1 (%fake-hellos fake)))
-              (unix-socket-send s (%frame 1 '(tuna-held 999 pid 1 command ("fake-holder") starter (fake)))))
+              (socket-send s (%frame 1 '(tuna-held 999 pid 1 command ("fake-holder") starter (fake)))))
             (let ([next (%read-type s)])
-              (unix-socket-close! s)
+              (socket-close! s)
               (cond
                 [(eqv? next 7)
                  (%fake-stopped?-set! fake #t)
-                 (unix-socket-close! listener)
+                 (socket-close! listener)
                  (delete-file path)]
                 [else (accept)]))))))
     fake))
