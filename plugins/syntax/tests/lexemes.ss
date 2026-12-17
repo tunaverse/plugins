@@ -95,6 +95,20 @@
     (check-equal? '(1) (map syntax:lexeme-start (syntax:openings o 15)))
     (check-equal? '(15) (map syntax:lexeme-start (syntax:openings o 16)))))
 
+(test "form-range gives the lines a question near a position reads as one form, from the lex it keeps"
+  (let* ([text "(define (f x)\n  (g x))\n(define (h y)\n  \"s\n(not a form)\"\n  y)\n"]
+         [r (unhighlighted-buffer "r.ss" text)]
+         [range (lambda (p) (call-with-values (lambda () (syntax:form-range r p)) list))])
+    (check-equal? '(0 24) (range 1))
+    (check-equal? '(0 24) (range 10))
+    (check-equal? '(0 24) (range 24))
+    (check-equal? '(24 43) (range 25))
+    (check-equal? (list 43 (document:length (buffers:document r))) (range 45))
+    (syntax:lexeme-at r 30)
+    (set! lexed 0)
+    (check-equal? '(24 43) (range 30))
+    (check-equal? 0 lexed)))
+
 (test "a whitespace edit between lexemes moves the lexemes read rather than lexing again; any other edit lexes again"
   (let ([w (unhighlighted-buffer "w.ss" "(define (f x)\n  (g x\n    (h x)))\n")])
     (check-equal? '(1 17) (map syntax:lexeme-start (syntax:openings w 26)))
@@ -159,6 +173,25 @@
     (buffers:insert! deep core "(")
     (check-equal? '(open) (map syntax:lexeme-class (syntax:lexemes deep core (+ core 1))))
     (check (< lexed (* 2 (document:length (buffers:document deep)))))))
+
+(test "a string or block comment opened deep in a long form reads that form about once, not every list holding it"
+  (for-each
+    (lambda (typed class name)
+      (let* ([pad (apply string-append (map (lambda (k) (format "  (p~a \"s\" x)\n" k)) (iota 40)))]
+             [deep (unhighlighted-buffer name
+                     (string-append "(define (f x)\n"
+                       (let nest ([k 0])
+                         (if (= k 30) " (core x)" (string-append " (l" (number->string k) "\n" pad (nest (+ k 1)) "\n" pad ")")))
+                       ")\n"))]
+             [core (+ (syntax-test:after deep "(core") 1)])
+        (syntax:lexeme-ending-at deep core)
+        (set! lexed 0)
+        (buffers:insert! deep core typed)
+        (check-equal? (list class) (map syntax:lexeme-class (syntax:lexemes deep core (+ core 1))))
+        (check (< lexed (* 2 (document:length (buffers:document deep)))))))
+    '("\"" "#|")
+    (list (syntax:class string) (syntax:class comment))
+    '("deep-string.ss" "deep-comment.ss")))
 
 (test "questions raise on another thread, past the end of the buffer, and for a mode without a lexer"
   (check-equal? '(syntax:sexp-before "not on the main thread") (buffers-test:on-thread (lambda () (syntax:sexp-before d 3))))

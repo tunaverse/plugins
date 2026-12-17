@@ -37,7 +37,7 @@
 (module %internals
   (check-main-thread make-lexeme-record lexeme-record? lexeme-record-class lexeme-record-start
    lexeme-record-end lexeme-record-depth lexeme-record-open-ended? lexeme-record-mismatched?
-   check-lexeme all-marks lexer-of buffer-mode lexed-of local-lexed-of follow-edit! lexed-lexeme-at lexed-lexemes-between lexed-openings
+   check-lexeme all-marks lexer-of buffer-mode lexed-of local-lexed-of local-lex-of follow-edit! lexed-lexeme-at lexed-lexemes-between lexed-openings
    lexed-sexp-before lexed-sexp-after lexed-top-level-form lexed-top-level-forms comment-sexp-before
    partners-touched? seam-balanced? check-question lex-range entry-of lexed-inserted-lexeme lexed-lexeme-starting lexed-lexeme-ending lexed-match)
 
@@ -258,10 +258,11 @@
   (define (resumer-of lexer) (tables:ref resumers lexer #f))
 
   ;; A list with no match ends with the last lexeme, so the end of that
-  ;; one is kept beside the matches.
+  ;; one is kept beside the matches. The lexemes are the first count of
+  ;; the vector, which a buffer's lines may hold room after.
   (define-record-type (lexed new-lexed lexed?)
     (sealed #t)
-    (fields document lexemes matches openers last-end (mutable forms)))
+    (fields document lexemes count matches openers last-end (mutable forms)))
 
   (define (open? l) (eq? (lexeme-record-class l) 'open))
   (define (close? l) (eq? (lexeme-record-class l) 'close))
@@ -332,7 +333,7 @@
         (do ([o 0 (fx+ o 1)]) ((fx= o n))
           (let ([m (fxvector-ref matches o)])
             (when (fx>= m 0) (fxvector-set! openers m o))))
-        (new-lexed doc v matches openers (if (fx= n 0) 0 (lexeme-record-end (vector-ref v (fx- n 1)))) #f))))
+        (new-lexed doc v n matches openers (if (fx= n 0) 0 (lexeme-record-end (vector-ref v (fx- n 1)))) #f))))
 
   (define (lex-range who mode lexer doc start end)
     (make-lexed doc
@@ -360,7 +361,7 @@
   ;; string, is lexed alone.
   (define (opening-at? who mode lexer doc v line last-line)
     (let* ([start (document:line-start doc line)]
-           [i (last-before v start)]
+           [i (last-before v (vector-length v) start)]
            [j (fx+ i 1)])
       (cond
         [(and (fx>= i 0) (fx> (lexeme-record-end (vector-ref v i)) start))
@@ -398,10 +399,14 @@
     (fields (mutable document) (mutable version) (mutable lexes) (mutable walks) (mutable lines)))
 
   ;; An edit keeps the lexemes and states above the line it touches, as
-  ;; Emacs's syntax-ppss keeps its states above an edit.
+  ;; Emacs's syntax-ppss keeps its states above an edit. The lexemes, their
+  ;; matches and the opening waiting at each depth are kept in place, with
+  ;; room after them, so an edit and the lexing after it cost what they
+  ;; drop and add rather than every lexeme above them.
   (define-record-type lines
     (sealed #t)
-    (fields lexer (mutable lexemes) (mutable end) (mutable line) (mutable states) (mutable lexed)))
+    (fields lexer (mutable lexemes) (mutable count) (mutable matches) (mutable openers) (mutable waiting)
+            (mutable end) (mutable line) (mutable states) (mutable lexed)))
 
   ;; A local lex whose form an edit after it joined to the next line
   ;; is outgrown: it answers no question, as a list left open in it may
@@ -446,7 +451,7 @@
                           [else (known-lexes-set! k (remq old (known-lexes k))) (loop (cdr ls))]))]
                      [else (car ls)]))])
       (if found
-          (lex-lexed found)
+          (values (lex-lexed found) (lex-start found) (lex-end found))
           (let-values ([(start end lexed keep?) (make)])
             ;; Lexes of one form start at its first line, so this one, made
             ;; because an older one ended too soon, holds all it did.
@@ -458,7 +463,7 @@
                                           (not (edited? (lex-lexed l)))
                                           (eq? kind 'local) (fx< (lex-start l) end) (fx< start (lex-end l)))))
                               (known-lexes k)))))
-            lexed))))
+            (values lexed start end)))))
 
   ;; Every line from the one a walk found to the one it started from finds
   ;; the same line, and with none found every line above finds none, so
@@ -533,13 +538,13 @@
                                  (document:line doc (document:length doc))))))))
          (and (fx<= end e) (make-lex 'outgrown (lex-lexer l) start end lexed))]
         [(and (fx<= end e) (fx< end old-length))
-         (let ([n (vector-length v)])
+         (let ([n (lexed-count lexed)])
            (and (not (and (fx= e end) (fx> n 0)
                           (let ([x (vector-ref v (fx- n 1))])
                             (and (lexeme-record-open-ended? x) (fx= (lexeme-record-end x) end)))))
                 l))]
         [(fx<= e start) #f]
-        [(let ([i (last-before v (fx+ e removed))])
+        [(let ([i (last-before v (lexed-count lexed) (fx+ e removed))])
            (and (fx>= i 0)
                 (let ([x (vector-ref v i)])
                   (or (fx> (lexeme-record-end x) e)
@@ -549,9 +554,9 @@
         ;; as `foo bar` becomes `foobar`, or an escaped line break and the
         ;; symbol after it, which no shift of the old lexemes gives.
         [(and (fx= inserted 0)
-              (let ([i (last-before v e)] [j (fx+ (last-before v (fx+ e removed)) 1)])
+              (let ([i (last-before v (lexed-count lexed) e)] [j (fx+ (last-before v (lexed-count lexed) (fx+ e removed)) 1)])
                 (and (fx>= i 0) (fx= (lexeme-record-end (vector-ref v i)) e)
-                     (fx< j (vector-length v)) (fx= (lexeme-record-start (vector-ref v j)) (fx+ e removed)))))
+                     (fx< j (lexed-count lexed)) (fx= (lexeme-record-start (vector-ref v j)) (fx+ e removed)))))
          #f]
         [(makes-form-start? 'syntax:follow-edit mode (lex-lexer l) doc
            (fxmax (fx+ start 1) (document:line-start doc (document:line doc e)))
@@ -567,7 +572,7 @@
                                 (lexeme-record-open-ended? x) (lexeme-record-mismatched? x))))
                         v)])
            (make-lex 'local (lex-lexer l) start (fx+ end by)
-             (new-lexed doc moved (lexed-matches lexed) (lexed-openers lexed)
+             (new-lexed doc moved (lexed-count lexed) (lexed-matches lexed) (lexed-openers lexed)
                (if (fx< (lexed-last-end lexed) e) (lexed-last-end lexed) (fx+ (lexed-last-end lexed) by))
                #f)))])))
 
@@ -579,15 +584,88 @@
     (let ([line (fxmin (lines-line ls) (document:line doc position))])
       (unless (and (fx= line (lines-line ls)) (fx= (lines-end ls) (document:line-start doc line)))
         (let* ([end (document:line-start doc line)] [v (lines-lexemes ls)]
-               [kept (let loop ([low 0] [high (vector-length v)])
+               [kept (let loop ([low 0] [high (lines-count ls)])
                        (if (fx= low high)
                            low
                            (let ([mid (fxsrl (fx+ low high) 1)])
                              (if (fx< (lexeme-record-end (vector-ref v mid)) end) (loop (fx+ mid 1) high) (loop low mid)))))])
-          (lines-lexemes-set! ls (if (fx= kept (vector-length v)) v (vector-copy v 0 kept)))
+          (unless (fx= kept (lines-count ls))
+            (cut-lines! ls kept))
           (lines-end-set! ls end)
           (lines-line-set! ls line)
           (lines-lexed-set! ls #f)))))
+
+  ;; A lexeme's depth is the number of lists holding it, so the lists open
+  ;; at the cut are one opening for each depth up to the depth after the
+  ;; last lexeme kept, and no other lexeme kept needs its match undone.
+  (define (cut-lines! ls kept)
+    (let* ([v (lines-lexemes ls)] [matches (lines-matches ls)] [openers (lines-openers ls)]
+           [waiting (lines-waiting ls)]
+           [open-at-cut (if (fx= kept 0)
+                            0
+                            (let ([l (vector-ref v (fx- kept 1))])
+                              (cond
+                                [(close? l) (fxmax 0 (fx- (lexeme-record-depth l) 1))]
+                                [else (lexeme-record-depth l)])))])
+      (do ([i kept (fx+ i 1)]) ((fx= i (lines-count ls))) (vector-set! v i #f))
+      (lines-count-set! ls kept)
+      (fxvector-fill! waiting -1)
+      (let loop ([i (fx- kept 1)] [d open-at-cut])
+        (cond
+          [(fx= d 0)]
+          [(fx< i 0)
+           (fxvector-fill! (lines-waiting ls) -1)
+           (match-lines! ls 0 kept)]
+          [else
+           (let ([l (vector-ref v i)])
+             (cond
+               [(and (close? l) (fx>= (fxvector-ref openers i) 0)) (loop (fx- (fxvector-ref openers i) 1) d)]
+               [(and (open? l) (fx= (lexeme-record-depth l) d))
+                (fxvector-set! matches i -1)
+                (waiting-set! ls d i)
+                (loop (fx- i 1) (fx- d 1))]
+               [else (loop (fx- i 1) d)]))]))))
+
+  (define (waiting-set! ls d i)
+    (let ([waiting (lines-waiting ls)])
+      (if (fx< d (fxvector-length waiting))
+          (fxvector-set! waiting d i)
+          (let ([w (make-fxvector (fx* 2 (fx+ d 1)) -1)])
+            (do ([k 0 (fx+ k 1)]) ((fx= k (fxvector-length waiting))) (fxvector-set! w k (fxvector-ref waiting k)))
+            (fxvector-set! w d i)
+            (lines-waiting-set! ls w)))))
+
+  (define (match-lines! ls from to)
+    (let ([v (lines-lexemes ls)] [matches (lines-matches ls)] [openers (lines-openers ls)])
+      (do ([i from (fx+ i 1)]) ((fx= i to))
+        (let* ([l (vector-ref v i)] [d (lexeme-record-depth l)] [waiting (lines-waiting ls)])
+          (fxvector-set! matches i -1)
+          (fxvector-set! openers i -1)
+          (cond
+            [(open? l) (waiting-set! ls d i)]
+            [(and (close? l) (fx< d (fxvector-length waiting)) (fx>= (fxvector-ref waiting d) 0))
+             (let ([o (fxvector-ref waiting d)])
+               (fxvector-set! matches o i)
+               (fxvector-set! openers i o)
+               (fxvector-set! waiting d -1))])))
+      (lines-count-set! ls to)))
+
+  (define (add-lines! ls new)
+    (let* ([count (lines-count ls)] [n (fx+ count (vector-length new))] [v (lines-lexemes ls)])
+      (when (fx> n (vector-length v))
+        (let ([size (fxmax n (fx* 2 (vector-length v)))])
+          (let ([grown (make-vector size #f)] [matches (make-fxvector size -1)] [openers (make-fxvector size -1)])
+            (do ([i 0 (fx+ i 1)]) ((fx= i count))
+              (vector-set! grown i (vector-ref v i))
+              (fxvector-set! matches i (fxvector-ref (lines-matches ls) i))
+              (fxvector-set! openers i (fxvector-ref (lines-openers ls) i)))
+            (lines-lexemes-set! ls grown)
+            (lines-matches-set! ls matches)
+            (lines-openers-set! ls openers))))
+      (let ([v (lines-lexemes ls)])
+        (do ([i 0 (fx+ i 1)]) ((fx= i (vector-length new)))
+          (vector-set! v (fx+ count i) (vector-ref new i))))
+      (match-lines! ls count n)))
 
   (define (follow-edit! buffer edit)
     (let ([k (eq-hashtable-ref known-by-buffer buffer #f)] [doc (buffers:document buffer)])
@@ -662,10 +740,10 @@
             (and (pair? opens)
                  (let* ([o (car opens)] [m (fxvector-ref matches o)])
                    (if (and (fx>= m 0) (fx<= edit-end (lexeme-record-start (vector-ref v m))))
-                       (let-values ([(lexed unbalanced?) (relexed-list who mode (lex-lexer l) doc old o m by)])
+                       (let-values ([(lexed read-form?) (relexed-list who mode (lex-lexer l) doc old o m by)])
                          (cond
                            [lexed (make-lex 'local (lex-lexer l) (lex-start l) (lex-end l) lexed)]
-                           [unbalanced? #f]
+                           [read-form? #f]
                            [else (loop (cdr opens))]))
                        (loop (cdr opens)))))))))
 
@@ -678,7 +756,7 @@
         (and (eq? (lex-kind l) 'local) (eq? (lex-lexer l) lexer) (fx= (lex-start l) start) (fx< end (lex-end l))
              (edited? (lex-lexed l))
              (let* ([x (lex-lexed l)] [e (edited-start x)] [v (lexed-lexemes (edited-lexed x))]
-                    [n (fx+ (last-before v e) 1)])
+                    [n (fx+ (last-before v (lexed-count (edited-lexed x)) e) 1)])
                (and (fx<= e end)
                     (or (fx= n 0)
                         (let ([last (vector-ref v (fx- n 1))])
@@ -692,7 +770,11 @@
   ;; A list that leaves a list open at its end, or closes one it did not
   ;; open, takes or gives a bracket that every list around it needed, so
   ;; none of them reads as one list either, and reading them is wasted:
-  ;; typing an opening bracket would read every list holding it.
+  ;; typing an opening bracket would read every list holding it. A string
+  ;; or comment left open at its end runs on through every list around it,
+  ;; which then reads as one list only where a delimiter the old text did
+  ;; not read as one ends it, as a quote inside a comment does, so the form
+  ;; is read at once then too, rather than every list holding a typed quote.
   (define (relexed-list who mode lexer doc old o m by)
     (let* ([v (lexed-lexemes old)] [open (vector-ref v o)] [close (vector-ref v m)]
            [from (lexeme-record-start open)] [to (fx+ (lexeme-record-end close) by)]
@@ -711,18 +793,18 @@
               (vector-append
                 (vector-copy v 0 o)
                 (moved-lexemes r from (fx- (lexeme-record-depth open) 1))
-                (moved-lexemes (vector-copy v (fx+ m 1) (fx- (vector-length v) (fx+ m 1))) by 0)))
+                (moved-lexemes (vector-copy v (fx+ m 1) (fx- (lexed-count old) (fx+ m 1))) by 0)))
             #f)
           (values #f
             (and (fx> n 0)
                  (let* ([last (vector-ref r (fx- n 1))]
                         [after (if (close? last) (fxmax 0 (fx- (lexeme-record-depth last) 1)) (lexeme-record-depth last))])
-                   (and (not (lexeme-record-open-ended? last))
-                        (or (fx> after 0)
-                            (let loop ([i 0])
-                              (and (fx< i n)
-                                   (or (and (close? (vector-ref r i)) (fx= (lexeme-record-depth (vector-ref r i)) 0))
-                                       (loop (fx+ i 1)))))))))))))
+                   (or (lexeme-record-open-ended? last)
+                       (fx> after 0)
+                       (let loop ([i 0])
+                         (and (fx< i n)
+                              (or (and (close? (vector-ref r i)) (fx= (lexeme-record-depth (vector-ref r i)) 0))
+                                  (loop (fx+ i 1))))))))))))
 
   (define (check-question who buffer position mode)
     (check-main-thread who)
@@ -754,7 +836,7 @@
                     ((resumer-of lexer) doc (lines-end ls) (vector-ref (lines-states ls) (lines-line ls)) need))])
       (let ([size (document:length doc)] [old (lines-lexemes ls)])
         (unless (and (vector? v) (vector? states) (fixnum? stop) (fx<= (lines-end ls) stop size)
-                     (let loop ([i 0] [after (let ([n (vector-length old)])
+                     (let loop ([i 0] [after (let ([n (lines-count ls)])
                                                (if (fx= n 0) 0 (lexeme-record-end (vector-ref old (fx- n 1)))))])
                        (or (fx= i (vector-length v))
                            (let ([l (vector-ref v i)])
@@ -773,7 +855,7 @@
            [ls (let ([ls (known-lines k)])
                  (if (and ls (eq? (lines-lexer ls) lexer))
                      ls
-                     (let ([ls (make-lines lexer '#() 0 1 (make-vector 2 #f) #f)])
+                     (let ([ls (make-lines lexer '#() 0 (make-fxvector 0) (make-fxvector 0) (make-fxvector 16 -1) 0 1 (make-vector 2 #f) #f)])
                        (known-lines-set! k ls)
                        ls)))])
       (unless (fx= (lines-end ls) (document:length doc))
@@ -787,12 +869,14 @@
               (do ([i 0 (fx+ i 1)]) ((fx= i (vector-length states)))
                 (vector-set! grown (fx+ (lines-line ls) i 1) (vector-ref states i)))
               (lines-states-set! ls grown)
-              (lines-lexemes-set! ls (vector-append (lines-lexemes ls) v))
+              (add-lines! ls v)
               (lines-end-set! ls stop)
               (lines-line-set! ls line)
               (lines-lexed-set! ls #f)))))
       (or (lines-lexed ls)
-          (let ([lexed (make-lexed doc (lines-lexemes ls))])
+          (let* ([n (lines-count ls)] [v (lines-lexemes ls)]
+                 [lexed (new-lexed doc v n (lines-matches ls) (lines-openers ls)
+                          (if (fx= n 0) 0 (lexeme-record-end (vector-ref v (fx- n 1)))) #f)])
             (lines-lexed-set! ls lexed)
             lexed))))
 
@@ -807,6 +891,10 @@
           (lexed-of-start who buffer doc lexer position mode))))
 
   (define (lexed-of-start who buffer doc lexer position mode)
+    (let-values ([(lexed start end) (lex-of-start who buffer doc lexer position mode)])
+      lexed))
+
+  (define (lex-of-start who buffer doc lexer position mode)
     (let* ([k (known-of buffer doc)]
            [start (if (own-lexer? buffer lexer)
                       0
@@ -827,7 +915,7 @@
                                       (fx= (lex-start l) start) (fx< (lex-end l) end)))
                      (known-lexes k))])
       (and old
-           (let* ([from (lex-end old)] [lexed (lex-lexed old)] [v (lexed-lexemes lexed)] [n (vector-length v)])
+           (let* ([from (lex-end old)] [lexed (lex-lexed old)] [v (lexed-lexemes lexed)] [n (lexed-count lexed)])
              (and (or (fx= n 0)
                       (let ([last (vector-ref v (fx- n 1))])
                         (not (and (lexeme-record-open-ended? last) (fx= (lexeme-record-end last) from)))))
@@ -852,9 +940,10 @@
                                    (make-lexeme-record (lexeme-record-class l) (lexeme-record-start l) (lexeme-record-end l)
                                      (fx+ (lexeme-record-depth l) depth) (lexeme-record-open-ended? l) (lexeme-record-mismatched? l)))
                                  (lexed-lexemes gained)))
+                             (fx+ n (lexed-count gained))
                              (joined (lexed-matches lexed) (lexed-matches gained))
                              (joined (lexed-openers lexed) (lexed-openers gained))
-                             (if (fx= (vector-length (lexed-lexemes gained)) 0) (lexed-last-end lexed) (lexed-last-end gained))
+                             (if (fx= (lexed-count gained) 0) (lexed-last-end lexed) (lexed-last-end gained))
                              #f)))))))))
 
   ;; For the buffer's own mode, a question about the text near its
@@ -864,12 +953,18 @@
   ;; starts at `low` goes with the form above, as beginning-of-defun finds
   ;; only an opening before point.
   (define (local-lexed-of who buffer low high mode)
+    (let-values ([(lexed start end) (local-lex-of who buffer low high mode)])
+      lexed))
+
+  (define (local-lex-of who buffer low high mode)
     (let-values ([(doc lexer) (check-question who buffer low mode)])
       (unless (fx<= high (document:length doc))
         (assertion-violation who "not a position in the buffer" high))
       (cond
-        [(not (own-lexer? buffer lexer)) (lexed-of-start who buffer doc lexer low mode)]
-        [(resumer-of lexer) (lexed-from-lines who buffer doc mode lexer high)]
+        [(not (own-lexer? buffer lexer))
+         (let-values ([(lexed start end) (lex-of-start who buffer doc lexer low mode)])
+           (values lexed start (document:length doc)))]
+        [(resumer-of lexer) (values (lexed-from-lines who buffer doc mode lexer high) 0 (document:length doc))]
         [else
          (let* ([k (known-of buffer doc)]
                 [before (fxmax 0 (fx- low 1))]
@@ -897,8 +992,8 @@
                       (values start end (lex-range who mode lexer doc start end) #f))])))
              (lambda (l) (relexed who mode doc l))))])))
 
-  (define (last-before v position)
-    (let loop ([low 0] [high (vector-length v)])
+  (define (last-before v n position)
+    (let loop ([low 0] [high n])
       (if (fx= low high)
           (fx- low 1)
           (let ([mid (fxsrl (fx+ low high) 1)])
@@ -906,8 +1001,11 @@
                 (loop (fx+ mid 1) high)
                 (loop low mid))))))
 
+  (define (lexed-last-before lexed position)
+    (last-before (lexed-lexemes lexed) (lexed-count lexed) position))
+
   (define (lexed-lexeme-at lexed position)
-    (let* ([v (lexed-lexemes lexed)] [i (last-before v position)])
+    (let* ([v (lexed-lexemes lexed)] [i (lexed-last-before lexed position)])
       (and (fx>= i 0)
            (let ([l (vector-ref v i)])
              (and (or (fx< position (lexeme-record-end l))
@@ -915,8 +1013,8 @@
                   l)))))
 
   (define (lexed-lexemes-between lexed start end)
-    (let* ([v (lexed-lexemes lexed)] [n (vector-length v)]
-           [first (let ([i (last-before v start)])
+    (let* ([v (lexed-lexemes lexed)] [n (lexed-count lexed)]
+           [first (let ([i (last-before v n start)])
                     (if (and (fx>= i 0) (fx> (lexeme-record-end (vector-ref v i)) start)) i (fx+ i 1)))])
       (let loop ([i first] [acc '()])
         (if (and (fx< i n) (fx< (lexeme-record-start (vector-ref v i)) end))
@@ -934,7 +1032,7 @@
   ;; it.
   (define (openings-of lexed position)
     (let ([v (lexed-lexemes lexed)] [openers (lexed-openers lexed)])
-      (let loop ([i (last-before v position)] [acc '()])
+      (let loop ([i (lexed-last-before lexed position)] [acc '()])
         (if (fx< i 0)
             (reverse acc)
             (let ([l (vector-ref v i)])
@@ -965,7 +1063,7 @@
                       (loop (fx+ i 1) #f))]))))))
 
   (define (container lexed position)
-    (let ([openings (openings-of lexed position)] [n (vector-length (lexed-lexemes lexed))])
+    (let ([openings (openings-of lexed position)] [n (lexed-count lexed)])
       (if (null? openings)
           (values 0 n)
           (let* ([o (car openings)] [m (fxvector-ref (lexed-matches lexed) o)])
@@ -995,7 +1093,7 @@
   ;; end of the text.
   (define (forms-of lexed)
     (or (lexed-forms lexed)
-        (let* ([v (lexed-lexemes lexed)] [n (vector-length v)] [doc (lexed-document lexed)]
+        (let* ([v (lexed-lexemes lexed)] [n (lexed-count lexed)] [doc (lexed-document lexed)]
                [nested (let loop ([i 0] [acc '()])
                          (if (fx= i n)
                              (reverse acc)
@@ -1012,7 +1110,7 @@
                [cut (lambda (form)
                       (let ([inner (find (lambda (f) (and (fx< (car form) (car f)) (fx< (car f) (cdr form)))) nested)])
                         (if inner
-                            (let ([i (last-before v (car inner))])
+                            (let ([i (last-before v n (car inner))])
                               (cons (car form) (fxmax (car form) (lexeme-record-end (vector-ref v i)))))
                             form)))]
                [forms (map cut starts)])
@@ -1029,13 +1127,13 @@
         [else (values #f #f)])))
 
   (define (lexed-lexeme-starting lexed position)
-    (let* ([v (lexed-lexemes lexed)] [i (fx+ (last-before v position) 1)])
-      (and (fx< i (vector-length v))
+    (let* ([v (lexed-lexemes lexed)] [i (fx+ (lexed-last-before lexed position) 1)])
+      (and (fx< i (lexed-count lexed))
            (fx= (lexeme-record-start (vector-ref v i)) position)
            (vector-ref v i))))
 
   (define (lexed-lexeme-ending lexed position)
-    (let* ([v (lexed-lexemes lexed)] [i (last-before v position)])
+    (let* ([v (lexed-lexemes lexed)] [i (lexed-last-before lexed position)])
       (and (fx>= i 0)
            (fx= (lexeme-record-end (vector-ref v i)) position)
            (vector-ref v i))))
@@ -1043,8 +1141,8 @@
   ;; The lexeme is found again by its start, since each answer makes its
   ;; own lexeme records.
   (define (lexed-match who lexed lexeme)
-    (let* ([v (lexed-lexemes lexed)] [i (fx+ (last-before v (lexeme-record-start lexeme)) 1)])
-      (unless (and (fx< i (vector-length v))
+    (let* ([v (lexed-lexemes lexed)] [i (fx+ (lexed-last-before lexed (lexeme-record-start lexeme)) 1)])
+      (unless (and (fx< i (lexed-count lexed))
                    (let ([l (vector-ref v i)])
                      (and (fx= (lexeme-record-start l) (lexeme-record-start lexeme))
                           (fx= (lexeme-record-end l) (lexeme-record-end lexeme))
@@ -1059,7 +1157,7 @@
   (define (lexed-inserted-lexeme who mode lexed position text)
     (let* ([doc (lexed-document lexed)]
            [v (lexed-lexemes lexed)]
-           [from (let ([i (last-before v position)])
+           [from (let ([i (lexed-last-before lexed position)])
                    (if (and (fx>= i 0) (fx>= (lexeme-record-end (vector-ref v i)) position))
                        (lexeme-record-start (vector-ref v i))
                        position))]
@@ -1070,7 +1168,7 @@
            [at (fx- position from)]
            [read (run-lexer who mode (lexer-of mode)
                    (document:replace (document:slice doc from to) at at (document:from-datum text)))]
-           [i (last-before read (fx+ at 1))])
+           [i (last-before read (vector-length read) (fx+ at 1))])
       (and (fx>= i 0)
            (let ([l (vector-ref read i)])
              (and (fx< at (lexeme-record-end l))
@@ -1089,9 +1187,9 @@
   ;; A bracket lexeme the range cuts, as #( cut after its #, is taken
   ;; with the range, so its partner must be taken too.
   (define (partners-touched? lexed from to)
-    (let* ([v (lexed-lexemes lexed)] [n (vector-length v)]
+    (let* ([v (lexed-lexemes lexed)] [n (lexed-count lexed)]
            [touched? (lambda (l) (and (fx< (lexeme-record-start l) to) (fx> (lexeme-record-end l) from)))])
-      (let loop ([i (fxmax 0 (last-before v from))])
+      (let loop ([i (fxmax 0 (last-before v n from))])
         (or (fx>= i n)
             (let ([l (vector-ref v i)])
               (or (fx>= (lexeme-record-start l) to)
@@ -1106,9 +1204,9 @@
   ;; outside.
   (define (inserted-partnered? lexed from to)
     (or (fx= from to)
-        (let* ([v (lexed-lexemes lexed)] [n (vector-length v)]
+        (let* ([v (lexed-lexemes lexed)] [n (lexed-count lexed)]
                [touched? (lambda (l) (and (fx< (lexeme-record-start l) to) (fx> (lexeme-record-end l) from)))])
-          (let loop ([i (fxmax 0 (last-before v from))])
+          (let loop ([i (fxmax 0 (last-before v n from))])
             (or (fx>= i n)
                 (let ([l (vector-ref v i)])
                   (or (fx>= (lexeme-record-start l) to)
@@ -1328,6 +1426,13 @@
     [(buffer position) (openings buffer position (buffer-mode 'syntax:openings buffer))]
     [(buffer position mode)
      (lexed-openings (local-lexed-of 'syntax:openings buffer position position mode) position)]))
+
+(define form-range
+  (case-lambda
+    [(buffer position) (form-range buffer position (buffer-mode 'syntax:form-range buffer))]
+    [(buffer position mode)
+     (let-values ([(lexed start end) (local-lex-of 'syntax:form-range buffer position position mode)])
+       (values start end))]))
 
 (define sexp-before
   (case-lambda

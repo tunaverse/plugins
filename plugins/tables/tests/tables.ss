@@ -32,6 +32,7 @@
 (tables:define-table keymap-9 "Keys and what they do.")
 (tables:define-table keymap-10 "Keys and what they do.")
 (tables:define-table keymap-11 "Keys and what they do.")
+(tables:define-table keymap-12 "Keys and what they do.")
 
 (define table-set!
   (case-lambda
@@ -82,6 +83,21 @@
   (table-set! keymap-4 'kept 1)
   (eval '(tables:define-table keymap-4 "Keys and what they do.") (interaction-environment))
   (check-equal? 1 (table-ref keymap-4 'kept)))
+
+(test "a table's version grows at each change to its entries and at its definition evaluated again, not at a read"
+  (let ([v (tables:version keymap-12)])
+    (table-set! keymap-12 'k 1)
+    (check (> (tables:version keymap-12) v))
+    (let ([v (tables:version keymap-12)])
+      (table-ref keymap-12 'k)
+      (tables:entries keymap-12)
+      (check-equal? v (tables:version keymap-12))
+      (table-remove! keymap-12 'k)
+      (check (> (tables:version keymap-12) v)))
+    (let ([v (tables:version keymap-12)])
+      (eval '(tables:define-table keymap-12 "Keys and what they do.") (interaction-environment))
+      (check (> (tables:version keymap-12) v))))
+  (check-raises assertion-violation? (tables:version car)))
 
 (test "a key of a kind the table has never held is not found, on any thread"
   (table-set! symbols-only-5 'a 1)

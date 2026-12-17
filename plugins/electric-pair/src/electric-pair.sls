@@ -38,13 +38,19 @@
            (or (and (not (vector-ref matched i)) (exists (lambda (p) (char=? (cdr p) (string-ref text i))) pairs))
                (loop (fx+ i 1)))))))
 
+;; A position at the start of a line that starts a form ends the form
+;; above it, but what is typed there joins the form after it.
+(define (%form-after b p)
+  (syntax:form-range b (fxmin (fx+ p 1) (document:length (buffers:document b)))))
+
 (define (%unmatched-closer-after? b p)
   (let ([in (syntax:string-or-comment-at b p)])
     (if in
         (let ([start (syntax:lexeme-start in)])
           (%text-unmatched-closer-after? (%text (buffers:document b) start (syntax:lexeme-end in)) (fx- p start) (%bracket-pairs b)))
-        (exists (lambda (l) (and (%class? l (syntax:class close)) (fx>= (syntax:lexeme-start l) p) (fx= (syntax:lexeme-depth l) 0)))
-                (syntax:lexemes b p (document:length (buffers:document b)))))))
+        (let-values ([(start end) (%form-after b p)])
+          (exists (lambda (l) (and (%class? l (syntax:class close)) (fx>= (syntax:lexeme-start l) p) (fx= (syntax:lexeme-depth l) 0)))
+                  (syntax:lexemes b p end))))))
 
 (define (pair-typed? buffer position char)
   (unless (buffers:buffer? buffer)
@@ -73,10 +79,20 @@
          (let ([last (vector-ref v (fx- (vector-length v) 1))])
            (and (%class? last (syntax:class string)) (syntax:lexeme-open-ended? last))))))
 
+;; Only the form at point is read, as syntax reads each form alone; Emacs
+;; reads to electric-pair-string-bound-function, the end of the buffer
+;; unless a mode sets it nearer. Strings read from an opening bracket as
+;; they do in the form, so the form is read from the innermost list
+;; holding the quote.
 (define (%quote-pairs? b p char)
-  (let ([doc (buffers:document b)])
-    (and (not (%ends-in-open-string? b doc))
-         (%ends-in-open-string? b (document:replace doc p p (document:from-datum (string char)))))))
+  (let-values ([(start end) (%form-after b p)])
+    (let ([open-at-end (and (fx< start end) (syntax:string-or-comment-at b (fx- end 1)))])
+      (and (not (and open-at-end (%class? open-at-end (syntax:class string)) (syntax:lexeme-open-ended? open-at-end)))
+           (let* ([openings (syntax:openings b p)]
+                  [from (if (null? openings) start (syntax:lexeme-start (car (last-pair openings))))])
+             (%ends-in-open-string? b
+               (document:replace (document:slice (buffers:document b) from end) (fx- p from) (fx- p from)
+                 (document:from-datum (string char)))))))))
 
 (define (%blank? t) (memv t '(#\space #\tab #\newline)))
 
@@ -113,12 +129,13 @@
   (let ([doc (buffers:document b)] [in (syntax:string-or-comment-at b p)])
     (if in
         (%text doc (syntax:lexeme-start in) (syntax:lexeme-end in))
-        (let loop ([ls (syntax:lexemes b 0 (document:length doc))] [from 0] [acc '()])
-          (cond
-            [(null? ls) (apply string-append (reverse (cons (%text doc from (fx- (document:length doc) 1)) acc)))]
-            [(or (%class? (car ls) (syntax:class string)) (%class? (car ls) (syntax:class comment)))
-             (loop (cdr ls) (syntax:lexeme-end (car ls)) (cons (%text doc from (fxmax from (syntax:lexeme-start (car ls)))) acc))]
-            [else (loop (cdr ls) from acc)])))))
+        (let-values ([(start end) (%form-after b p)])
+          (let loop ([ls (syntax:lexemes b start end)] [from start] [acc '()])
+            (cond
+              [(null? ls) (apply string-append (reverse (cons (%text doc from (fxmin end (fx- (document:length doc) 1))) acc)))]
+              [(or (%class? (car ls) (syntax:class string)) (%class? (car ls) (syntax:class comment)))
+               (loop (cdr ls) (syntax:lexeme-end (car ls)) (cons (%text doc from (fxmax from (syntax:lexeme-start (car ls)))) acc))]
+              [else (loop (cdr ls) from acc)]))))))
 
 (define (%pair-of-pairs-pairs? b p char closer)
   (or (not (char=? char closer))

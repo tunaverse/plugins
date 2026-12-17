@@ -13,7 +13,7 @@
   (sealed #t)
   (fields symbol (mutable doc) (mutable set)
           (mutable symbol-keys) (mutable eqv-keys) (mutable string-keys) (mutable eq-keys)
-          (mutable equal-keys) (mutable order) mutex))
+          (mutable equal-keys) (mutable order) mutex (mutable version)))
 
 (define %tables (make-eq-hashtable))
 (define %main-thread (get-thread-id))
@@ -29,7 +29,7 @@
 
 ;; In a module, so Chez may inline these calls, as it never does a call of
 ;; a changeable procedure: every lookup makes several.
-(module %internals (%on-main-thread? %of %refresh-key! %refresh-all! %cell-entry %entry)
+(module %internals (%on-main-thread? %of %refresh-key! %refresh-all! %changed! %cell-entry %entry)
   (define (%on-main-thread?) (eqv? (get-thread-id) %main-thread))
 
   ;; An equal-hash lookup costs several times a symbol, eqv or string one,
@@ -96,6 +96,8 @@
       (for-each (lambda (key+cell) (%refresh-key-keeping! t (car key+cell) #t)) order))
     (for-each (lambda (e) (%refresh-key! t (owned:entry-key e))) (owned:entries (%table-set t))))
 
+  (define (%changed! t) (%table-version-set! t (fx+ (%table-version t) 1)))
+
   (define (%cell-entry t key cell) (unbox cell))
 
   (define (%entry t key)
@@ -108,12 +110,13 @@
   (unless (or (not doc) (string? doc)) (assertion-violation 'tables:define-table "not a documentation string" doc))
   (let* ([symbol (%full-symbol module name)]
          [t (or (hashtable-ref %tables symbol #f)
-                (let ([t (%make-table symbol doc #f #f #f #f #f #f '() (make-mutex))])
+                (let ([t (%make-table symbol doc #f #f #f #f #f #f '() (make-mutex) 0)])
                   (hashtable-set! %tables symbol t)
                   t))])
     (%table-doc-set! t doc)
     (%table-set-set! t (owned:make symbol))
     (%refresh-all! t)
+    (%changed! t)
     t))
 
 (define-syntax define-table
@@ -129,14 +132,16 @@
      (call-with-cancellation-masked
        (lambda (restore)
          (owned:add! (%table-set t) key v)
-         (%refresh-key! t key)))]))
+         (%refresh-key! t key)
+         (%changed! t)))]))
 
 (define (remove! t key)
   (%of 'tables:remove! t)
   (call-with-cancellation-masked
     (lambda (restore)
       (owned:remove! (%table-set t) key)
-      (%refresh-key! t key))))
+      (%refresh-key! t key)
+      (%changed! t))))
 
 (define ref
   (case-lambda
@@ -162,3 +167,5 @@
 (define (documentation t) (%table-doc (%of 'tables:documentation t)))
 
 (define (name t) (%table-symbol (%of 'tables:name t)))
+
+(define (version t) (%table-version (%of 'tables:version t)))

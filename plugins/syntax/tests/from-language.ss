@@ -131,6 +131,11 @@
                     (reads (lambda () (check (syntax:lexeme-at b (fx+ (line-start 4) 1)))))))
     (check-equal? (whole-lex b) (all-lexemes b))))
 
+(test "with a lexer that has a resumer, form-range gives the whole text, which the questions read as one"
+  (let ([b (buffer-of pyish "a = (1)\n(b)\n")])
+    (check-equal? (list 0 (document:length (buffers:document b)))
+                  (call-with-values (lambda () (syntax:form-range b 9)) list))))
+
 (test "the lexers made from a language have resumers, the plugin's own entries"
   (check (procedure? (tables:ref syntax:resumers (syntax:lexer pyish) #f)))
   (check-equal? '(syntax) (tables:owner syntax:resumers (syntax:lexer pyish))))
@@ -160,6 +165,38 @@
 (test "any run of edits and questions leaves the plugin's lexemes those of lexing the whole text"
   (random-edits! pyish '("\"" "\"\"\"" "#" "\n" "(" ")" "x" " " "\\"))
   (random-edits! css '("/*" "*/" "\"" "\n" "{" "}" "x" " " "\\")))
+
+;; Every bracket's match and the openings at a position, after the text
+;; is read to its end.
+(define (matched b position)
+  (let ([all (syntax:lexemes b 0 (document:length (buffers:document b)))])
+    (list (map syntax-test:lexeme->list (syntax:openings b position))
+          (map (lambda (l)
+                 (and (memq (syntax:lexeme-class l) (list (syntax:class open) (syntax:class close)))
+                      (let ([m (syntax:match b l)]) (and m (syntax-test:lexeme->list m)))))
+               all))))
+
+(define (random-matches! mode pieces)
+  (let ([b (buffer-of mode "")])
+    (do ([i 0 (+ i 1)]) ((= i 300))
+      (let* ([doc (buffers:document b)] [last (- (document:length doc) 1)] [at (+ 1 (random last))])
+        (if (and (> last 1) (= (random 3) 0))
+            (let ([end (min last (+ at 1 (random 3)))])
+              (when (< at end) (buffers:replace! b at end "")))
+            (buffers:replace! b at at (list-ref pieces (random (length pieces)))))
+        (let ([p (+ 1 (random (- (document:length (buffers:document b)) 1)))])
+          (syntax:lexeme-at b p)
+          (when (= (random 2) 0)
+            (let ([fresh (buffer-of mode (document:text (buffers:document b)))])
+              (unless (equal? (matched fresh p) (matched b p))
+                (errorf 'random-matches! "matches differ after edit ~a of ~s" i (document:text (buffers:document b))))
+              (buffers:kill! fresh))))))
+    (buffers:kill! b)))
+
+(test "any run of edits and questions matches each bracket as a buffer holding the same text afresh does"
+  (random-seed 5)
+  (random-matches! pyish '("\"" "\"\"\"" "#" "\n" "(" ")" "x" " " "\\" "(\n" "\n)"))
+  (random-matches! shell '("\"" "'" "#" "\n" "(" ")" "[" "]" "{" "}" "x" " " "\\")))
 
 (test "a language's entry of the wrong shape is reported when the lexer is made, by the reader of its table, naming the language"
   (let ([configuration '(configuration)])

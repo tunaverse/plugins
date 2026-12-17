@@ -26,7 +26,7 @@
    read-next end-read! waiting-read-sequence? reading-keys reading-prompt-of reading-keymaps-of quit-reads! quit-client-reads!
    temporary-prompt-of prompt?
    keymaps-of resolve-key resolve-sequence prefix-binding? lone-escape? remapped
-   keymap-bindings bindings-found found-binding-keymap found-binding-sequence found-binding-command
+   keymap-bindings bindings-found found-binding-keymap found-binding-sequence found-binding-command command-sequences
    last-key key-count key-digit browser-key mouse-item-key screen-key valid-event? key-or-event? check-event event-key-clicks
    event-basic-type-of event-modifiers-of dropped-mouse-key? drag-as-click pending-typed pending-seq pending-posn make-pending
    current-press make-press current-keys current-shifted current-session current-event make-quit
@@ -446,13 +446,15 @@
 
   ;; Each bound sequence is looked up as a typed one is, rather than read
   ;; from its keymap, so shadowing, prefixes and remapping follow lookup's
-  ;; one rule.
-  (define (bindings-found keymaps)
+  ;; one rule. read! sees every keymap lookup can read, prefix keymaps
+  ;; included, since a change to any of them can change an answer.
+  (define (bindings-found keymaps read!)
     (let ([seen (make-hashtable string-hash string=?)] [found '()])
       (let walk ([walked keymaps] [prefix #f] [path '()])
         (for-each
           (lambda (keymap)
             (unless (memq keymap path)
+              (read! keymap)
               (for-each
                 (lambda (entry)
                   (let* ([k (car entry)] [v (cdr entry)] [seq (if prefix (string-append prefix " " k) k)])
@@ -468,6 +470,47 @@
                 (keymap-bindings keymap))))
           walked))
       (reverse found)))
+
+  (define-record-type where-is-walk
+    (sealed #t)
+    (fields keymaps escape-meta? versions sequences))
+
+  ;; One walk answers for every command until a keymap it read changes,
+  ;; as Emacs's where_is_cache does, since completion asks about each
+  ;; row's command in turn and each walk reads every binding. Whether ESC
+  ;; makes the next key Meta is an option, not a keymap, so it is kept too.
+  (define where-is-cache #f)
+
+  (define (cache-current? c keymaps)
+    (and c
+         (let same ([a (where-is-walk-keymaps c)] [b keymaps])
+           (if (null? a) (null? b) (and (pair? b) (eq? (car a) (car b)) (same (cdr a) (cdr b)))))
+         (eq? (where-is-walk-escape-meta? c) (escape-meta?))
+         (for-all (lambda (version) (fx= (tables:version (car version)) (cdr version))) (where-is-walk-versions c))))
+
+  (define (command-sequences keymaps)
+    (let ([c where-is-cache])
+      (if (cache-current? c keymaps)
+          (where-is-walk-sequences c)
+          (let* ([versions (make-eq-hashtable)]
+                 [found (bindings-found keymaps (lambda (keymap) (eq-hashtable-set! versions keymap (tables:version keymap))))]
+                 [sequences (make-eq-hashtable)])
+            (for-each
+              (lambda (b)
+                (eq-hashtable-update! sequences (found-binding-command b)
+                  (lambda (seqs) (cons (found-binding-sequence b) seqs)) '()))
+              found)
+            (let-values ([(commands seqs) (hashtable-entries sequences)])
+              (vector-for-each
+                (lambda (command seqs)
+                  (eq-hashtable-set! sequences command
+                    (list-sort (lambda (a b) (fx< (key-count a) (key-count b))) (reverse seqs))))
+                commands seqs))
+            (let-values ([(keymaps-read read-versions) (hashtable-entries versions)])
+              (set! where-is-cache
+                (make-where-is-walk keymaps (escape-meta?) (map cons (vector->list keymaps-read) (vector->list read-versions))
+                  sequences)))
+            sequences))))
 
   (define named-keys
     (let ([t (make-hashtable string-hash string=?)])
@@ -941,7 +984,7 @@
   (check-main-thread 'keys:bindings-in)
   (unless (and (list? keymaps) (for-all tables:table? keymaps))
     (assertion-violation 'keys:bindings-in "not a list of keymaps" keymaps))
-  (let ([found (bindings-found keymaps)])
+  (let ([found (bindings-found keymaps (lambda (keymap) (void)))])
     (map (lambda (keymap)
            (cons keymap
                  (fold-right
@@ -963,13 +1006,7 @@
   (check-main-thread 'keys:where-is)
   (unless (commands:command? command)
     (assertion-violation 'keys:where-is "not a command" command))
-  (list-sort (lambda (a b) (fx< (key-count a) (key-count b)))
-             (fold-right
-               (lambda (b sequences)
-                 (if (eq? (found-binding-command b) command)
-                     (cons (found-binding-sequence b) sequences)
-                     sequences))
-               '() (bindings-found (keymaps-of client #f)))))
+  (list-copy (eq-hashtable-ref (command-sequences (keymaps-of client #f)) command '())))
 
 (define (press! client key)
   (check-main-thread 'keys:press!)
