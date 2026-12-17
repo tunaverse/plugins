@@ -105,6 +105,7 @@
 (use-plugin diff-mode)
 (use-plugin dockerfile)
 (use-plugin dotenv)
+(use-plugin dust)
 (use-plugin gitattributes)
 (use-plugin gitignore)
 (use-plugin go)
