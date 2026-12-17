@@ -5,3 +5,8 @@
   (commit "6d4c59722df30e6e5e1c26bb954857ed6dd8a38a")
   (library-directories ("src" . "build/obj/src") ("build/gen" . "build/obj/gen"))
   (build "make" "-s" "curl"))
+(library chez-host
+  (git "https://github.com/jaybonthius/chez-host.git")
+  (commit "ead147b259339a2652c8be69e8106c33d3f6b0e9")
+  (library-directories ("src" . "build/obj/src"))
+  (build "make" "-s" "layout" "LAYOUT=src/build/host/layout.ss"))

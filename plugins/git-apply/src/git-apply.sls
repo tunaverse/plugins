@@ -1,6 +1,6 @@
 #!tuna
 (import (editing) (git-mode) (git) (diff) (diff-sections) (conflicts) (ui) (buffers) (document) (views) (layout) (modes) (keys) (commands) (files)
-        (ask) (transient) (web) (haml) (options) (tables) (hooks))
+        (ask) (transient) (web) (haml) (options) (tables) (hooks) (only (host) host-open-regular-file))
 
 (options:define-option unstage-committed? #t boolean?
   "Whether u on a committed change reverses it in the index and leaves the working tree; #f raises Cannot unstage committed changes.")
@@ -520,10 +520,14 @@
      (git:apply repository patch '("--reverse" "--reject"))]
     [else (git:apply repository patch '("--reverse" "--index"))]))
 
+;; A path through a file, or a link loop, holds no conflicts, where the
+;; open would raise.
 (define (%holds-conflicts? view)
   (let-values ([(path line column) (git-mode:worktree-place view)])
     (and (file-exists? path)
-         (pair? (conflicts:document-conflicts (document:from-utf8 (call-with-port (open-file-input-port path) get-bytevector-all)))))))
+         (let ([port (guard (c [(i/o-file-does-not-exist-error? c) #f]) (host-open-regular-file path))])
+           (and port
+                (pair? (conflicts:document-conflicts (document:from-utf8 (call-with-port port get-bytevector-all)))))))))
 
 (define (%discard! view section)
   (let* ([b (views:buffer view)] [repository (%repository-of view)])

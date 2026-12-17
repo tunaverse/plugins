@@ -33,3 +33,21 @@
       (downloads:remove-unused)
       (check-equal? '("Removed 1 unused download, 0 MB") (downloads-test:take-told!))
       (check-equal? #f (file-exists? folder)))))
+
+(define c-mkfifo (begin (load-shared-object #f) (foreign-procedure "mkfifo" (string int) int)))
+
+;; The sizes are read on a thread of their own, so a read waiting on the
+;; pipe would leave the wait here to give up and fail the test.
+(define (told-within-bound thunk)
+  (let ([told (box #f)])
+    (spawn-task (lambda (restore) (thunk) (set-box! told (downloads-test:take-told!))))
+    (test-runner:wait-until (lambda () (unbox told)))
+    (unbox told)))
+
+(test "an unused version holding a pipe is removed, at once, its pipe counting no bytes and its files their size"
+  (let ([folder (downloads-test:version-folder 'test:model "0")])
+    (downloads-test:write-file! (string-append folder "/model.bin") (make-string 3000000 #\m))
+    (downloads-test:write-file! (string-append folder ".built") "")
+    (assert (= 0 (c-mkfifo (string-append folder "/pipe") #o600)))
+    (check-equal? '("Removed 1 unused download, 3 MB") (told-within-bound downloads:remove-unused))
+    (check-equal? #f (file-exists? folder))))

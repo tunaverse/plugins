@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-user) (test-runner) (options) (ask) (buffers) (document) (views) (layout) (layout-split) (editing) (files) (ui)
-        (git) (git-mode) (git-status) (git-apply) (conflicts) (git-file) (git-status-test) (git-test repositories))
+        (git) (git-mode) (git-status) (git-apply) (conflicts) (git-file) (git-status-test) (git-test repositories) (git-test pipes))
 
 (define git! git-test/repositories:git!)
 
@@ -186,3 +186,23 @@
   (git-status-test:go-to-in! "  a" '(file . "f.txt") '(unstaged . #f))
   (refused 'git-apply:keep-current "Point not in conflict region" "C-c ^ RET")
   (check-equal? conflicted (file)))
+
+(test "k on the combined hunk of a file that became a pipe refuses as for a file with no conflict left, without waiting on the pipe"
+  (merge!)
+  (git-status-test:go-to-in! "+ OTHER" '(file . "f.txt") '(unstaged . #f))
+  (let ([fifo (git-status-test:path "c/f.txt")])
+    (delete-file fifo)
+    (git-test/pipes:make! fifo)
+    (check-equal? (list '((diff:reverse-hunks-patch "Cannot un-/stage resolution hunks.  Stage the whole file")) #f)
+      (git-test/pipes:waited-on? fifo (lambda () (git-status-test:press-reporting! "k"))))
+    (delete-file fifo)))
+
+(test "k on the combined hunk of a file that became a link to itself refuses as for a file with no conflict left"
+  (merge!)
+  (git-status-test:go-to-in! "+ OTHER" '(file . "f.txt") '(unstaged . #f))
+  (let ([link (git-status-test:path "c/f.txt")])
+    (delete-file link)
+    (git-test/repositories:run! "c" "ln" "-s" "f.txt" "f.txt")
+    (check-equal? '((diff:reverse-hunks-patch "Cannot un-/stage resolution hunks.  Stage the whole file"))
+      (git-status-test:press-reporting! "k"))
+    (delete-file link)))

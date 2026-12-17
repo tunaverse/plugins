@@ -2,7 +2,7 @@
 (import (ask) (processes) (commands) (options) (tables) (libcurl)
         (only (plugins store) use-entry! try-use-entry entry-built? prune-entry!)
         (only (plugins installs) call-off-main install-id?)
-        (only (plugins files) make-folders! string-prefix?))
+        (only (plugins files) make-folders! string-prefix?) (only (host) host-open-regular-file))
 
 (define %self (current-owner))
 
@@ -460,7 +460,8 @@
   (cond
     [(file-directory? path #f)
      (fold-left (lambda (total entry) (+ total (%size (string-append path "/" entry)))) 0 (directory-list path))]
-    [(file-regular? path #f) (call-with-port (open-file-input-port path) port-length)]
+    [(file-regular? path #f)
+     (let ([port (host-open-regular-file path)]) (if port (call-with-port port port-length) 0))]
     [else 0]))
 
 (define (%remove-unused! kept)

@@ -1,4 +1,5 @@
-(import (tuna) (test) (test-runner) (git) (git-test repositories))
+(import (tuna) (test) (test-runner) (git) (git-test repositories) (git-test pipes)
+        (rename (only (chezscheme) fork-thread thread-join) (fork-thread chez:fork-thread) (thread-join chez:thread-join)))
 
 (define git! git-test/repositories:git!)
 
@@ -29,6 +30,80 @@
     (check-equal? (line "rev-parse" "HEAD") (git:sequence-orig-head s)))
   (git! "repo" "merge" "--abort")
   (check-equal? #f (git:sequence-state repo)))
+
+(test "a stopped merge whose MERGE_HEAD is a pipe has no heads, without waiting on the pipe; its ORIG_HEAD reads as before"
+  (fails! "merge" "other")
+  (let* ([merge-head (git-test/repositories:path "repo/.git/MERGE_HEAD")]
+         [heads (call-with-input-file merge-head get-string-all)])
+    (delete-file merge-head)
+    (git-test/pipes:make! merge-head)
+    (check-equal? (list (list 'merge '() (line "rev-parse" "HEAD")) #f)
+      (git-test/pipes:waited-on? merge-head
+        (lambda ()
+          (let ([s (git:sequence-state repo)])
+            (list (git:sequence-kind s) (git:sequence-heads s) (git:sequence-orig-head s))))))
+    (delete-file merge-head)
+    (call-with-output-file merge-head (lambda (p) (put-string p heads))))
+  (git! "repo" "merge" "--abort")
+  (check-equal? #f (git:sequence-state repo)))
+
+(define git-folder (git-test/repositories:path "repo/.git"))
+
+(define c-link (begin (load-shared-object #f) (foreign-procedure "link" (string string) int)))
+
+(test "a MERGE_HEAD swapped between a regular file and a pipe while the state is read gives its heads or none, never a wait"
+  (fails! "merge" "other")
+  (let* ([heads (list (line "rev-parse" "other"))]
+         [merge-head (string-append git-folder "/MERGE_HEAD")]
+         [plain (string-append git-folder "/plain-head")]
+         [fifo (string-append git-folder "/fifo-head")]
+         [staging (string-append git-folder "/staging-head")]
+         [stop (box #f)]
+         [result (box #f)])
+    (rename-file merge-head plain)
+    (git-test/pipes:make! fifo)
+    (assert (= 0 (c-link plain merge-head)))
+    (let ([swapper (chez:fork-thread
+                     (lambda ()
+                       (let loop ([i 0])
+                         (unless (unbox stop)
+                           (assert (= 0 (c-link (if (even? i) fifo plain) staging)))
+                           (rename-file staging merge-head)
+                           (loop (+ i 1))))))])
+      (chez:fork-thread
+        (lambda ()
+          (set-box! result
+            (guard (c [#t (list 'raised c)])
+              (let loop ([i 0] [heads-read 0] [none 0] [wrong 0])
+                (if (= i 2000)
+                    (list (> heads-read 0) (> none 0) wrong)
+                    (let ([found (git:sequence-heads (git:sequence-state repo))])
+                      (cond
+                        [(equal? found heads) (loop (+ i 1) (+ heads-read 1) none wrong)]
+                        [(null? found) (loop (+ i 1) heads-read (+ none 1) wrong)]
+                        [else (loop (+ i 1) heads-read none (+ wrong 1))]))))))))
+      (test-runner:wait-until (lambda () (unbox result)))
+      (set-box! stop #t)
+      (chez:thread-join swapper))
+    (check-equal? '(#t #t 0) (unbox result))
+    (for-each delete-file (list merge-head fifo))
+    (rename-file plain merge-head))
+  (git! "repo" "merge" "--abort")
+  (check-equal? #f (git:sequence-state repo)))
+
+(test "a folder git keeps that is a file instead reads as absent, as before"
+  (call-with-output-file (string-append git-folder "/sequencer") (lambda (p) (put-string p "not a folder")))
+  (check-equal? #f (git:sequence-state repo))
+  (delete-file (string-append git-folder "/sequencer")))
+
+(test "git:head-branch of a HEAD that is a pipe is #f, without waiting on the pipe"
+  (let ([head (string-append git-folder "/HEAD")] [saved (string-append git-folder "/HEAD.saved")])
+    (rename-file head saved)
+    (git-test/pipes:make! head)
+    (check-equal? '(#f #f) (git-test/pipes:waited-on? head (lambda () (git:head-branch repo))))
+    (delete-file head)
+    (rename-file saved head)
+    (check-equal? "main" (git:head-branch repo))))
 
 (test "a stopped rebase: the branch, its base, the stopped commit, the steps left and done"
   (fails! "rebase" "other")
