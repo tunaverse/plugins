@@ -1,0 +1,14 @@
+@layer defaults, themes, preferences;
+
+@font-face {
+  font-family: "Geist";
+  src: url("Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@layer themes {
+  :root {
+    --tuna-font-ui: "Geist", var(--tuna-font-sans);
+  }
+}

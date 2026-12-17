@@ -6,8 +6,9 @@
      the float is the surface already, and an island inside it would be
      drawn twice. */
   .layout-view.locked .minibuffer-prompt {
-    padding-block: var(--tuna-space-2);
-    padding-inline: var(--tuna-space-4);
+    padding-block: var(--minibuffer-prompt-padding-block, var(--tuna-space-3));
+    padding-inline: var(--tuna-panel-inset);
+    line-height: var(--minibuffer-prompt-line-height, 1.375rem);
     background: var(--minibuffer-prompt-background, var(--tuna-surface));
     border: var(--tuna-border-width) solid var(--tuna-border);
     border-radius: var(--tuna-panel-radius);
@@ -23,8 +24,9 @@
      types after it is buffer text, in the code font. */
   .minibuffer-question {
     font-family: var(--tuna-font-ui);
-    font-weight: var(--tuna-font-weight-bold);
-    color: var(--minibuffer-prompt-color, var(--tuna-info));
+    font-size: var(--minibuffer-question-font-size, var(--tuna-font-size-ui));
+    font-weight: var(--minibuffer-question-font-weight, var(--tuna-font-weight-semibold));
+    color: var(--minibuffer-question-color, var(--tuna-info));
   }
 
   .minibuffer-depth,

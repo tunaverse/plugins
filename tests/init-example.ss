@@ -5,7 +5,8 @@
 (define example (string-append (path-parent plugins-folder) "/init.example.ss"))
 
 (define not-in-example
-  '(start console test-browser test-pi test-runner test-user machine sensors system-processes))
+  '(start console test-browser test-pi test-runner test-user machine sensors system-processes
+    modus geist geist-mono plex-sans lilex fira-sans fira-code lucide))
 
 (define (file-data path)
   (let* ([text (call-with-input-file path get-string-all)]

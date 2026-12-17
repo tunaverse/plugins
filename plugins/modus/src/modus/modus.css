@@ -293,9 +293,10 @@
     --completion-match-1-font-weight: var(--modus-bold-constructs, normal);
     --completion-match-2-font-weight: var(--modus-bold-constructs, normal);
     --completion-match-3-font-weight: var(--modus-bold-constructs, normal);
+    --completion-match-selected-font-weight: var(--modus-bold-constructs, var(--tuna-font-weight-semibold));
     --dired-header-font-weight: var(--modus-bold-constructs, normal);
     --dired-mark-font-weight: var(--modus-bold-constructs, normal);
-    --minibuffer-prompt-color: var(--modus-fg-prompt);
+    --minibuffer-question-color: var(--modus-fg-prompt);
     --echo-area-prompt-color: var(--modus-fg-prompt);
     --search-group-1-background: var(--modus-bg-blue-intense);
     --isearch-fail-background: var(--modus-bg-red-intense);

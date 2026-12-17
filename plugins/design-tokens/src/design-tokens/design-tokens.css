@@ -1,33 +1,5 @@
 @layer defaults, themes, preferences;
 
-@font-face {
-  font-family: "Fira Sans";
-  src: url("fonts/FiraSans-Regular.woff2") format("woff2");
-  font-weight: 400;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Fira Sans";
-  src: url("fonts/FiraSans-SemiBold.woff2") format("woff2");
-  font-weight: 600;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Fira Sans";
-  src: url("fonts/FiraSans-Bold.woff2") format("woff2");
-  font-weight: 700;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Fira Code";
-  src: url("fonts/FiraCode-VF.woff2") format("woff2");
-  font-weight: 300 700;
-  font-display: swap;
-}
-
 @layer defaults {
   :root {
     color-scheme: light dark;
@@ -263,8 +235,6 @@
     --tuna-font-antique: Superclarendon, "Bookman Old Style", "URW Bookman", "Georgia Pro", Georgia, serif;
     --tuna-font-didone: Didot, "Bodoni MT", "Noto Serif Display", "Bodoni 72", P052, serif;
     --tuna-font-handwritten: "Segoe Print", "Bradley Hand", Chilanka, "Comic Neue", casual, cursive;
-    --tuna-font-fira-sans: "Fira Sans", var(--tuna-font-humanist);
-    --tuna-font-fira-code: "Fira Code", var(--tuna-font-monospace-code);
 
     --tuna-text-scale: 1;
     --tuna-font-weight-thin: 100;
@@ -627,19 +597,19 @@
     /* Semantic tokens name primitives, never each other: a var() in a
        custom property is resolved where it is declared, so a part that
        redefines --tuna-text would not reach a token defined from it here. */
-    --tuna-surface: var(--tuna-gray-1);
-    --tuna-surface-subtle: var(--tuna-gray-2);
-    --tuna-surface-raised: var(--tuna-gray-2);
-    --tuna-chrome: var(--tuna-gray-4);
-    --tuna-text: var(--tuna-gray-12);
-    --tuna-text-muted: var(--tuna-gray-11);
-    --tuna-text-faint: var(--tuna-gray-10);
-    --tuna-bar: var(--tuna-gray-4);
-    --tuna-on-bar: var(--tuna-gray-12);
-    --tuna-bar-inactive: var(--tuna-gray-2);
-    --tuna-on-bar-inactive: var(--tuna-gray-11);
-    --tuna-border: var(--tuna-gray-6);
-    --tuna-border-strong: var(--tuna-gray-8);
+    --tuna-surface: light-dark(oklch(100% 0 0), oklch(20.5% 0.004 260));
+    --tuna-surface-subtle: light-dark(oklch(97% 0.003 260), oklch(23.5% 0.005 260));
+    --tuna-surface-raised: light-dark(oklch(100% 0 0), oklch(24% 0.005 260));
+    --tuna-chrome: light-dark(oklch(95.5% 0.003 260), oklch(16.5% 0.004 260));
+    --tuna-text: light-dark(oklch(25% 0.006 260), oklch(88% 0.004 260));
+    --tuna-text-muted: light-dark(oklch(46% 0.006 260), oklch(70% 0.006 260));
+    --tuna-text-faint: light-dark(oklch(54% 0.006 260), oklch(62% 0.006 260));
+    --tuna-bar: light-dark(oklch(97% 0.003 260), oklch(23.5% 0.005 260));
+    --tuna-on-bar: light-dark(oklch(25% 0.006 260), oklch(88% 0.004 260));
+    --tuna-bar-inactive: light-dark(oklch(100% 0 0), oklch(20.5% 0.004 260));
+    --tuna-on-bar-inactive: light-dark(oklch(46% 0.006 260), oklch(68% 0.006 260));
+    --tuna-border: light-dark(oklch(90% 0.004 260), oklch(27.5% 0.006 260));
+    --tuna-border-strong: light-dark(oklch(78% 0.005 260), oklch(42% 0.006 260));
     --tuna-focus: var(--tuna-blue-10);
     --tuna-accent: var(--tuna-blue-9);
     --tuna-on-accent: var(--tuna-white);
@@ -649,8 +619,8 @@
     --tuna-pressed: color-mix(in oklch, var(--tuna-gray-12) 14%, transparent);
     --tuna-selected: var(--tuna-blue-4);
     --tuna-on-selected: var(--tuna-gray-12);
-    --tuna-control: var(--tuna-gray-3);
-    --tuna-cursor: var(--tuna-gray-12);
+    --tuna-control: light-dark(oklch(95% 0.003 260), oklch(27% 0.006 260));
+    --tuna-cursor: light-dark(oklch(25% 0.006 260), oklch(88% 0.004 260));
     --tuna-region: var(--tuna-blue-5);
     --tuna-line-current: var(--tuna-blue-2);
     --tuna-match: var(--tuna-amber-6);
@@ -669,19 +639,24 @@
     --tuna-removed-surface: var(--tuna-red-3);
     --tuna-changed: var(--tuna-amber-11);
     --tuna-changed-surface: var(--tuna-amber-3);
-    --tuna-font-ui: var(--tuna-font-fira-sans);
-    --tuna-font-code: var(--tuna-font-fira-code);
-    --tuna-line-height-code: var(--tuna-line-height-3);
+    --tuna-font-ui: var(--tuna-font-sans);
+    --tuna-font-code: var(--tuna-font-monospace-code);
+    --tuna-font-size-ui-base: 0.8125rem;
+    --tuna-font-size-ui-small-base: 0.75rem;
+    --tuna-font-size-ui-tiny-base: 0.6875rem;
+    --tuna-font-size-code-base: 0.875rem;
+    --tuna-font-size-prose-base: 0.875rem;
+    --tuna-line-height-code: calc(10 / 7);
+    --tuna-line-height-prose: 1.6;
+    --tuna-panel-inset: var(--tuna-space-4);
+    --tuna-row-padding: var(--tuna-space-3);
     --tuna-control-radius: var(--tuna-radius-2);
     --tuna-panel-radius: var(--tuna-radius-4);
     --tuna-border-width: var(--tuna-border-width-1);
     --tuna-focus-width: var(--tuna-border-width-2);
     --tuna-shadow-raised: var(--tuna-shadow-3);
-    /* These follow the window, not the view as the fluid scales do, so
-       every bar on a screen has one size, as every mode line in Emacs
-       has. */
-    --tuna-bar-size: clamp(1.75rem, 1.678571rem + 0.357143vw, 2rem);
-    --tuna-control-size: clamp(1.875rem, 1.839286rem + 0.178571vw, 2rem);
+    --tuna-bar-size: 1.5rem;
+    --tuna-control-size: 1.625rem;
     --tuna-duration: var(--tuna-duration-3);
     --tuna-ease: var(--tuna-ease-out-5);
   }
@@ -689,7 +664,8 @@
   /* A var() in a custom property is resolved where it is declared, so a
      size declared only here would not follow a scaled element's own
      --tuna-text-scale; each element marked data-text-scale declares the
-     sizes again. */
+     sizes again. The semantic sizes read their base from :root, so a base
+     set there once reaches every scaled element. */
   :root, [data-text-scale] {
     --tuna-font-size-1: calc(0.75rem * var(--tuna-text-scale));
     --tuna-font-size-2: calc(0.875rem * var(--tuna-text-scale));
@@ -705,8 +681,11 @@
     --tuna-font-size-fluid-2: calc(clamp(1rem, 4cqi, 1.5rem) * var(--tuna-text-scale));
     --tuna-font-size-fluid-3: calc(clamp(1.5rem, 6cqi, 2.5rem) * var(--tuna-text-scale));
     --tuna-font-size-fluid-4: calc(clamp(2rem, 9cqi, 3.5rem) * var(--tuna-text-scale));
-    --tuna-font-size-ui: var(--tuna-font-size-2);
-    --tuna-font-size-code: var(--tuna-font-size-3);
+    --tuna-font-size-ui: calc(var(--tuna-font-size-ui-base) * var(--tuna-text-scale));
+    --tuna-font-size-ui-small: calc(var(--tuna-font-size-ui-small-base) * var(--tuna-text-scale));
+    --tuna-font-size-ui-tiny: calc(var(--tuna-font-size-ui-tiny-base) * var(--tuna-text-scale));
+    --tuna-font-size-code: calc(var(--tuna-font-size-code-base) * var(--tuna-text-scale));
+    --tuna-font-size-prose: calc(var(--tuna-font-size-prose-base) * var(--tuna-text-scale));
   }
 
   /* A custom property cannot hold a keyframe rule, so each one ships

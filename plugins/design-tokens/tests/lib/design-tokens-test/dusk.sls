@@ -1,4 +1,4 @@
 #!tuna
 (import (web) (tables))
 
-(tables:set! web:stylesheets 'theme "dusk/dusk.css")
+(tables:set! web:stylesheets 'palette "dusk/dusk.css")

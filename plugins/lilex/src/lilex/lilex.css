@@ -1,0 +1,14 @@
+@layer defaults, themes, preferences;
+
+@font-face {
+  font-family: "Lilex";
+  src: url("Lilex-Variable.woff2") format("woff2");
+  font-weight: 100 700;
+  font-display: swap;
+}
+
+@layer themes {
+  :root {
+    --tuna-font-code: "Lilex", var(--tuna-font-monospace-code);
+  }
+}

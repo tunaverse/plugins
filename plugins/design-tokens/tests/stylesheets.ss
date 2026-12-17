@@ -1,9 +1,6 @@
-(import (tuna) (test) (design-tokens-test css) (design-tokens-test token-file))
+(import (test-runner) (tuna) (test) (design-tokens-test css) (design-tokens-test token-file))
 
-(define stylesheets
-  '("design-tokens/design-tokens.css" "faces/faces.css" "views/views.css" "layout/layout.css" "layout-split/layout-split.css" "ui/ui.css"
-    "layout-tabs/layout-tabs.css" "status-line/status-line.css" "completion-list/completion-list.css"
-    "echo-area/echo-area.css" "minibuffer/minibuffer.css" "completion/completion.css"))
+(define stylesheets (design-tokens-test/css:stylesheets))
 
 (test "every Tuna stylesheet declares the three layers first, so their order holds whichever file loads first"
   (check-equal? '()
@@ -17,9 +14,24 @@
                       (design-tokens-test/css:file-rules file)))
             stylesheets)))
 
+;; A plugin's draw writes a computed value as its own custom property in
+;; a style attribute, so its Scheme names the property.
+(define (set-by-scheme? file name)
+  (let* ([plugin (substring file 0 (design-tokens-test/css:search file "/" 0))]
+         [source (string-append (test-runner:plugins-folder) "/" plugin "/src/" plugin ".sls")])
+    (and (design-tokens-test/css:prefix? (string-append "--" plugin "-") name)
+         (file-exists? source)
+         (design-tokens-test/css:search (call-with-input-file source get-string-all) name 0)
+         #t)))
+
+;; Modus leaves these options undeclared until the user sets one, so the
+;; faces that read them take the weight and slant of the text around them.
+(define modus-options '("--modus-bold-constructs" "--modus-italic-constructs"))
+
 ;; A design token must be declared; any other custom property is a
 ;; component token or a plugin's own, which nobody need declare, so it
-;; must carry a fallback unless its own file declares it.
+;; must carry a fallback unless its own file declares it or its plugin's
+;; Scheme sets it.
 (test "a design token a stylesheet reads is declared, and any other custom property it reads has a fallback or is its own"
   (check-equal? '()
     (apply append
@@ -29,10 +41,32 @@
                (map (lambda (r) (list file (car r)))
                     (filter (lambda (r) (not (if (design-tokens-test/css:prefix? "--tuna-" (car r))
                                                  (design-tokens-test/token-file:declared? (car r))
-                                                 (or (cdr r) (member (car r) own)))))
+                                                 (or (cdr r) (member (car r) own) (set-by-scheme? file (car r))
+                                                     (and (string=? file "modus/modus.css") (member (car r) modus-options))))))
                             (apply append (map (lambda (r) (apply append (map (lambda (d) (design-tokens-test/css:references (cdr d))) (design-tokens-test/css:rule-declarations r))))
                                                rules))))))
            stylesheets))))
+
+;; A component token is read and never declared, so its name alone tells a
+;; theme which plugin draws it. A property another stylesheet declares is
+;; that stylesheet's to name.
+(test "every custom property a stylesheet reads with a fallback starts with a plugin's name, unless a stylesheet declares it"
+  (let ([declared (apply append
+                    (map (lambda (file)
+                           (apply append (map (lambda (r) (map car (design-tokens-test/css:rule-declarations r))) (design-tokens-test/css:file-rules file))))
+                         stylesheets))]
+        [plugins (directory-list (test-runner:plugins-folder))])
+    (check-equal? '()
+      (apply append
+        (map (lambda (file)
+               (map (lambda (name) (list file name))
+                    (filter (lambda (name)
+                              (not (or (design-tokens-test/css:prefix? "--tuna-" name)
+                                       (member name declared)
+                                       (exists (lambda (p) (design-tokens-test/css:prefix? (string-append "--" p "-") name)) plugins))))
+                            (map car (filter cdr (apply append (map (lambda (r) (apply append (map (lambda (d) (design-tokens-test/css:references (cdr d))) (design-tokens-test/css:rule-declarations r))))
+                                                                    (design-tokens-test/css:file-rules file))))))))
+             stylesheets)))))
 
 ;; Without the token file a declaration that reads a token with no
 ;; fallback is invalid as a whole, so a fallback beside it never shows. A
@@ -65,7 +99,7 @@
   (check-equal? '(("--tuna-text-muted") ())
     (map (lambda (selector) (bare-tokens-in (caret-rules) "" selector)) '("#carets > i" "#carets > i[part~=\"primary\"]"))))
 
-(test "so do the focus outline and a list's selected row, which ui draws; the row loses only its weight"
-  (check-equal? '(() ("--tuna-font-weight-semibold"))
+(test "so do the focus outline and a list's selected row, which ui draws; the row loses nothing"
+  (check-equal? '(() ())
     (map (lambda (r) (apply bare-tokens r))
          '(("ui/ui.css" ":where(:focus-visible)") ("ui/ui.css" ".ui-list-row[aria-current=\"true\"]")))))

@@ -105,7 +105,7 @@
   /* Views adds its gutter to the space at the text's start. Set on the
      part, so a line drawn beside the view starts its text there too. */
   .layout-view:not(.locked) {
-    --views-padding-inline: var(--tuna-space-4, 0.5rem);
+    --views-padding-inline: var(--tuna-panel-inset, 0.5rem);
   }
 
   /* An inset shadow paints under the part's children, so a status line
@@ -114,7 +114,7 @@
      chrome's. Without the design tokens a width with no fallback would
      make the whole shadow invalid. */
   .layout-view.selected:not(.locked) {
-    box-shadow: inset 0 calc(-1 * var(--tuna-focus-width, 2px)) var(--tuna-focus, Highlight);
+    box-shadow: var(--layout-view-selected-shadow, inset 0 calc(-1 * var(--tuna-focus-width, 2px)) var(--tuna-focus, Highlight));
   }
 
   .layout-view:not(.selected) {

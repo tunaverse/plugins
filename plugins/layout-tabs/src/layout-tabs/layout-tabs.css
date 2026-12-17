@@ -34,17 +34,21 @@
     cursor: default;
     display: flex;
     flex: none;
+    gap: var(--layout-tabs-strip-gap, var(--tuna-space-1));
+    padding: var(--layout-tabs-strip-padding, var(--tuna-space-2));
+    padding-block-end: 0;
     overflow-x: auto;
     scrollbar-width: thin;
     scrollbar-color: var(--tuna-border-strong) transparent;
     font-family: var(--tuna-font-ui);
     font-size: var(--tuna-font-size-ui);
     background: var(--layout-tabs-strip-background, var(--tuna-chrome));
-    box-shadow: inset 0 calc(-1 * var(--tuna-border-width)) var(--tuna-border);
+    box-shadow: inset 0 calc(-1 * var(--tuna-border-width)) var(--layout-tabs-strip-border, transparent);
   }
 
   .tabs[data-strip="down"] > .tabs-strip {
-    box-shadow: inset 0 var(--tuna-border-width) var(--tuna-border);
+    padding-block: 0 var(--layout-tabs-strip-padding, var(--tuna-space-2));
+    box-shadow: inset 0 var(--tuna-border-width) var(--layout-tabs-strip-border, transparent);
   }
 
   .tabs:is([data-strip="left"], [data-strip="right"]) > .tabs-strip {
@@ -53,25 +57,50 @@
   }
 
   .tabs[data-strip="left"] > .tabs-strip {
-    box-shadow: inset calc(-1 * var(--tuna-border-width)) 0 var(--tuna-border);
+    padding-block: var(--layout-tabs-strip-padding, var(--tuna-space-2));
+    padding-inline: var(--layout-tabs-strip-padding, var(--tuna-space-2)) 0;
+    box-shadow: inset calc(-1 * var(--tuna-border-width)) 0 var(--layout-tabs-strip-border, transparent);
   }
 
   .tabs[data-strip="right"] > .tabs-strip {
-    box-shadow: inset var(--tuna-border-width) 0 var(--tuna-border);
+    padding-block: var(--layout-tabs-strip-padding, var(--tuna-space-2));
+    padding-inline: 0 var(--layout-tabs-strip-padding, var(--tuna-space-2));
+    box-shadow: inset var(--tuna-border-width) 0 var(--layout-tabs-strip-border, transparent);
   }
 
+  /* A tab's corners are rounded only away from its panel, so the
+     selected tab still opens into it. */
   .tab {
     flex: none;
     display: flex;
     align-items: stretch;
-    min-block-size: var(--tuna-control-size);
-    border-inline-end: var(--tuna-border-width) solid var(--tuna-border);
-    color: var(--layout-tabs-tab-text, var(--tuna-text));
+    min-block-size: var(--layout-tabs-tab-size, var(--tuna-control-size));
+    border-inline-end: var(--tuna-border-width) solid var(--layout-tabs-tab-border, transparent);
+    border-start-start-radius: var(--layout-tabs-tab-radius, var(--tuna-radius-3));
+    border-start-end-radius: var(--layout-tabs-tab-radius, var(--tuna-radius-3));
+    color: var(--layout-tabs-tab-text, var(--tuna-text-muted));
   }
 
   .tabs:is([data-strip="left"], [data-strip="right"]) > .tabs-strip > .tab {
     border-inline-end: 0;
-    border-block-end: var(--tuna-border-width) solid var(--tuna-border);
+    border-block-end: var(--tuna-border-width) solid var(--layout-tabs-tab-border, transparent);
+  }
+
+  .tabs[data-strip="down"] > .tabs-strip > .tab {
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
+    border-end-start-radius: var(--layout-tabs-tab-radius, var(--tuna-radius-3));
+    border-end-end-radius: var(--layout-tabs-tab-radius, var(--tuna-radius-3));
+  }
+
+  .tabs[data-strip="left"] > .tabs-strip > .tab {
+    border-start-end-radius: 0;
+    border-end-start-radius: var(--layout-tabs-tab-radius, var(--tuna-radius-3));
+  }
+
+  .tabs[data-strip="right"] > .tabs-strip > .tab {
+    border-start-start-radius: 0;
+    border-end-end-radius: var(--layout-tabs-tab-radius, var(--tuna-radius-3));
   }
 
   .layout-tabs-label,
@@ -89,7 +118,7 @@
     display: flex;
     align-items: center;
     gap: var(--tuna-space-2);
-    padding-inline-start: var(--layout-tabs-tab-padding, var(--tuna-space-5));
+    padding-inline-start: var(--layout-tabs-tab-padding, 0.625rem);
     padding-inline-end: var(--tuna-space-2);
     white-space: nowrap;
   }
@@ -99,37 +128,57 @@
     padding-inline: var(--layout-tabs-tab-padding, var(--tuna-space-3));
   }
 
-  /* The selected tab is semibold, as Emacs's current tab is bold; an
-     invisible semibold copy of the title holds every tab at that width,
-     so the strip does not shift when the selection moves. */
   .layout-tabs-title {
     display: flex;
     flex-direction: column;
   }
 
+  /* Reserve the selected title's width so a change of weight does not
+     shift the strip when the selection moves. */
   .layout-tabs-title::after {
     content: attr(data-label);
     block-size: 0;
     overflow: hidden;
     visibility: hidden;
-    font-weight: var(--tuna-font-weight-semibold);
+    font-weight: var(--layout-tabs-selected-font-weight, var(--tuna-font-weight-medium));
   }
 
+  /* A hidden button is no target, so a tap on a tab that is not selected
+     selects it instead of closing it. */
   .layout-tabs-close {
-    padding-inline: var(--tuna-space-2) var(--tuna-space-3);
+    align-self: center;
+    display: grid;
+    place-items: center;
+    inline-size: 1.25rem;
+    block-size: 1.25rem;
+    margin-inline-end: var(--tuna-space-2);
+    padding: 0;
+    border-radius: var(--tuna-control-radius);
     color: var(--layout-tabs-close-text, var(--tuna-text-muted));
+    visibility: hidden;
+  }
+
+  .layout-tabs-label[aria-selected="true"] + .layout-tabs-close,
+  .tab:hover > .layout-tabs-close {
+    visibility: visible;
   }
 
   .layout-tabs-close:hover {
     color: var(--layout-tabs-tab-text, var(--tuna-text));
   }
 
-  .layout-tabs-label[aria-selected="true"] {
-    font-weight: var(--tuna-font-weight-semibold);
+  /* A fill under the pointer would bring an unselected tab to the
+     selected tab's colour, so the pointer shows in the text and the
+     close button instead. */
+  .tab:hover {
+    background-image: none;
+    color: var(--layout-tabs-hover-text, var(--tuna-text));
   }
 
-  /* A theme or an icon set draws the glyph for each data-icon in
-     ::before; until one does, the title's first letter stands in. */
+  .layout-tabs-label[aria-selected="true"] {
+    font-weight: var(--layout-tabs-selected-font-weight, var(--tuna-font-weight-medium));
+  }
+
   .layout-tabs-icon {
     flex: none;
     display: inline-flex;
@@ -144,6 +193,12 @@
     content: attr(data-initial);
   }
 
+  .tabs[data-labels="title"] > .tabs-strip > .tab > .layout-tabs-label > .layout-tabs-icon {
+    display: none;
+    inline-size: auto;
+    block-size: auto;
+  }
+
   .layout-tabs-label[aria-selected="true"] > .layout-tabs-icon {
     color: var(--layout-tabs-icon-selected-color, var(--tuna-text));
   }
@@ -151,11 +206,11 @@
   .tab:has(> .layout-tabs-label[aria-selected="true"]) {
     background-color: var(--layout-tabs-selected-background, var(--tuna-surface));
     color: var(--layout-tabs-selected-text, var(--tuna-text));
-    box-shadow: inset var(--layout-tabs-edge) var(--tuna-border-strong);
+    box-shadow: inset var(--layout-tabs-edge) var(--layout-tabs-selected-border, transparent);
   }
 
   .tabs.focus-path > .tabs-strip > .tab:has(> .layout-tabs-label[aria-selected="true"]) {
-    box-shadow: inset var(--layout-tabs-edge) var(--tuna-focus);
+    box-shadow: inset var(--layout-tabs-edge) var(--layout-tabs-selected-focus-border, transparent);
   }
 
   .tabs-panel {

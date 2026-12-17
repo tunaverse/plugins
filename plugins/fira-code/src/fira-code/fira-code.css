@@ -1,0 +1,14 @@
+@layer defaults, themes, preferences;
+
+@font-face {
+  font-family: "Fira Code";
+  src: url("FiraCode-VF.woff2") format("woff2");
+  font-weight: 300 700;
+  font-display: swap;
+}
+
+@layer themes {
+  :root {
+    --tuna-font-code: "Fira Code", var(--tuna-font-monospace-code);
+  }
+}

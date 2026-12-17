@@ -14,16 +14,18 @@
   }
 
   .help-title {
-    font-size: var(--tuna-font-size-5);
+    font-size: calc(var(--tuna-font-size-prose) * 1.25);
     margin-block: 0 var(--tuna-space-4);
   }
 
   .help-heading {
-    font-size: var(--tuna-font-size-3);
+    font-size: var(--tuna-font-size-prose);
     margin-block: var(--tuna-space-5) var(--tuna-space-2);
   }
 
   .help-text {
+    font-size: var(--tuna-font-size-prose);
+    line-height: var(--tuna-line-height-prose);
     margin-block-end: var(--tuna-space-3);
   }
 

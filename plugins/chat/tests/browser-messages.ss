@@ -15,11 +15,13 @@
 
 (define b (chat:buffer e))
 
+;; A view scrolls no further than its content ends, so the messages after
+;; the one put on the top line fill the view whatever the text size.
 (for-each
   (lambda (i)
     (chat-test/fake-talks:add! e 'user (format "Question ~a" i))
     (chat-test/fake-talks:reply! e (apply string-append (map (lambda (j) (format "Line ~a of answer ~a.\n\n" j i)) (iota 6)))))
-  (iota 30))
+  (iota 40))
 
 (define (view-selector) (format "[data-view=\"~a\"]" (views:id (chat-test:view))))
 

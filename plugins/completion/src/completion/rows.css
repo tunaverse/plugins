@@ -39,17 +39,25 @@
      face. */
   .completion-text .completion-match:not([data-face]) {
     color: var(--completion-match-text, var(--tuna-link));
-    font-weight: var(--tuna-font-weight-bold);
+    font-weight: var(--completion-match-font-weight, var(--tuna-font-weight-semibold));
   }
 
   /* The link colour and the faces of any-order's components can fall
      under 4.5:1 on the selection, as Modus's do in dark, so on the
-     selected row a match takes the row's own colour and an underline. */
+     selected row a match takes the row's own colour. */
   .ui-list-row[aria-current="true"] .completion-text .completion-match {
     color: inherit;
-    text-decoration: underline;
+    text-decoration: var(--completion-match-selected-text-decoration, none);
     text-decoration-thickness: 1px;
     text-underline-offset: 0.15em;
+  }
+
+  .ui-list-row[aria-current="true"] .completion-text .completion-match:not([data-face]) {
+    font-weight: var(--completion-match-selected-font-weight, var(--completion-match-font-weight, var(--tuna-font-weight-semibold)));
+  }
+
+  .ui-list-row[aria-current="true"] .completion-text .completion-match[data-face] {
+    font-weight: var(--completion-match-selected-font-weight, var(--tuna-font-weight-bold));
   }
 
   /* The candidates take the widest one's room, so every annotation starts
@@ -68,7 +76,7 @@
     display: grid;
     grid-template-columns: minmax(0, max-content);
     font-family: var(--tuna-font-ui);
-    font-size: var(--tuna-font-size-ui);
+    font-size: var(--tuna-font-size-ui-small);
     font-variant-numeric: tabular-nums;
   }
 

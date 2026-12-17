@@ -1,0 +1,28 @@
+@layer defaults, themes, preferences;
+
+@font-face {
+  font-family: "Fira Sans";
+  src: url("FiraSans-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Fira Sans";
+  src: url("FiraSans-SemiBold.woff2") format("woff2");
+  font-weight: 600;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Fira Sans";
+  src: url("FiraSans-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
+@layer themes {
+  :root {
+    --tuna-font-ui: "Fira Sans", var(--tuna-font-humanist);
+  }
+}

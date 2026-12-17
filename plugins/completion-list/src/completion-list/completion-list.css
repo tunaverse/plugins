@@ -10,11 +10,12 @@
 
   .completion-list .view {
     block-size: calc(var(--completion-list-lines, 0) * 1lh);
+    line-height: var(--completion-list-line-height, var(--tuna-line-height-code));
   }
 
   .completion-list-count {
     font-family: var(--tuna-font-ui);
-    font-size: var(--tuna-font-size-1);
+    font-size: var(--tuna-font-size-ui-tiny);
     font-variant-numeric: tabular-nums;
   }
 

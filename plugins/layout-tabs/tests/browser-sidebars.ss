@@ -1,6 +1,6 @@
 (import (tuna) (test) (test-browser) (test-runner) (cdp) (cdp page) (options) (web) (design-tokens) (layout) (layout-split) (layout-tabs) (views)
         (buffers) (document) (editing) (echo-area) (minibuffer) (ui)
-        (layout-tabs-test panels))
+        (layout-tabs-test panels) (layout-tabs-test parts))
 
 (buffers:make "*scratch*" "")
 
@@ -151,13 +151,13 @@
   (check-equal? '(" *Tabs panel*" #f) (list (selected) (collapsed?)))
   (check-equal? 1 (length (query ".tabs-panel"))))
 
-(test "a tab shows the pointer and the hover overlay by views' rule, from its keymap, and the strip around it the arrow and none"
+(test "a tab shows the pointer by views' rule, from its keymap, and no hover overlay, and the strip around it the arrow"
   (start!)
   (let ([tab (one ".tab")] [strip (one ".tabs-strip")])
     (check-equal? '("clickable" "inert") (list (keymap-state tab) (keymap-state strip)))
     (check-equal? '("pointer" "default") (list (style (label "Tabs") "cursor") (style strip "cursor")))
     (test-browser:call (lambda () (element-hover! tab)))
-    (check (not (equal? "none" (style tab "background-image"))))))
+    (check-equal? "none" (style tab "background-image"))))
 
 (test "a click on the counter's button in the shown panel runs its command, and leaves the selected view as it was"
   (start!)
@@ -172,13 +172,14 @@
 
 (define (other-tab) (one ".tab:has(> [aria-selected=\"false\"])"))
 
-(test "the selected tab is told by more than colour, its colours follow the colour scheme, and nothing in the strip moves under reduced motion"
+(test "the selected tab has a distinct fill and text colour, follows the colour scheme and stays still under reduced motion"
   (start!)
   (click! (label "Counter"))
   (layout:select! scratch)
   (applied)
   (let ([light (list (style (one ".tabs-strip") "background-color") (style (selected-tab) "background-color"))])
-    (check (not (equal? (style (selected-tab) "box-shadow") (style (other-tab) "box-shadow"))))
+    (check (not (equal? (style (selected-tab) "background-color") (style (other-tab) "background-color"))))
+    (check (not (equal? (style (selected-tab) "color") (style (other-tab) "color"))))
     (media! (cons "prefers-color-scheme" "dark"))
     (check (not (equal? light (list (style (one ".tabs-strip") "background-color") (style (selected-tab) "background-color"))))))
   (media! (cons "prefers-reduced-motion" "reduce"))
@@ -195,4 +196,14 @@
   (click! (cadr (query ".tabs-panel .ui-list-row")))
   (applied)
   (check-equal? " *Counter*" (selected)))
+
+(test "without an icon set a strip of titles hides its own icons but not the initials in a nested strip of icons"
+  (layout-tabs-test/parts:set-parts!
+    (layout-tabs:container '()
+      (layout-tabs:container `((labels . ,(layout-tabs:labels icon)))
+        (layout-tabs-test/parts:atom scratch))))
+  (layout:select! scratch)
+  (applied)
+  (check-equal? "none" (style (one ".tabs[data-labels=title] > .tabs-strip .layout-tabs-icon") "display"))
+  (check (> (width (one ".tabs-panel .tabs[data-labels=icon] .layout-tabs-icon")) 0)))
 

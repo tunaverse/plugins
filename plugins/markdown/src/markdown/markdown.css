@@ -5,6 +5,7 @@
 @layer defaults {
   .markdown {
     white-space: pre-wrap;
+    max-inline-size: var(--markdown-max-inline-size, 72ch);
   }
 
   .markdown-paragraph,
@@ -13,6 +14,14 @@
   .markdown-list,
   .markdown-table {
     font-family: var(--tuna-font-ui);
+  }
+
+  .markdown-paragraph,
+  .markdown-quote,
+  .markdown-list,
+  .markdown-table {
+    font-size: var(--tuna-font-size-prose);
+    line-height: var(--tuna-line-height-prose);
   }
 
   .markdown-paragraph,
@@ -31,15 +40,15 @@
   }
 
   .markdown-heading[aria-level="1"] {
-    font-size: var(--tuna-font-size-6);
+    font-size: calc(var(--tuna-font-size-prose) * 1.5);
   }
 
   .markdown-heading[aria-level="2"] {
-    font-size: var(--tuna-font-size-5);
+    font-size: calc(var(--tuna-font-size-prose) * 1.25);
   }
 
   .markdown-heading[aria-level="3"] {
-    font-size: var(--tuna-font-size-4);
+    font-size: calc(var(--tuna-font-size-prose) * 1.125);
   }
 
   .markdown-code-block,
@@ -51,6 +60,7 @@
 
   .markdown-code-block {
     position: relative;
+    line-height: var(--tuna-line-height-code);
     border-radius: var(--markdown-code-block-radius, var(--tuna-panel-radius));
     padding: var(--tuna-space-4) var(--tuna-space-5);
   }
@@ -62,10 +72,13 @@
     inset-inline-end: var(--tuna-space-4);
     color: var(--tuna-text-muted);
     font-family: var(--tuna-font-ui);
-    font-size: var(--tuna-font-size-1);
+    font-size: var(--tuna-font-size-ui-tiny);
   }
 
+  /* Inline code sits in a line of prose, so it takes the prose size, not
+     the code size the rule above gives code blocks. */
   .markdown-code {
+    font-size: var(--tuna-font-size-prose);
     border-radius: var(--tuna-control-radius);
     padding-inline: var(--tuna-space-1);
   }

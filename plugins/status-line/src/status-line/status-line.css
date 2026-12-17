@@ -5,14 +5,14 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: var(--tuna-space-5);
+    gap: var(--status-line-gap, var(--tuna-space-5));
     min-block-size: var(--tuna-bar-size);
-    padding-inline: var(--tuna-space-4);
+    padding-inline: var(--status-line-padding, 0.625rem);
     border-block-start: var(--tuna-border-width) solid var(--tuna-border);
     background: var(--status-line-inactive-background, var(--tuna-bar-inactive));
     color: var(--status-line-inactive-color, var(--tuna-on-bar-inactive));
     font-family: var(--tuna-font-ui);
-    font-size: var(--tuna-font-size-ui);
+    font-size: var(--tuna-font-size-ui-small);
     line-height: var(--tuna-line-height-1);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -25,7 +25,7 @@
   .layout-view.selected > .status-line {
     background: var(--status-line-background, var(--tuna-bar));
     color: var(--status-line-color, var(--tuna-on-bar));
-    box-shadow: inset 0 var(--tuna-focus-width) var(--tuna-focus);
+    box-shadow: var(--status-line-shadow, inset 0 var(--tuna-border-width) var(--tuna-focus));
   }
 
   .status-line-segment {
@@ -57,7 +57,7 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: var(--tuna-space-5);
+    gap: var(--status-line-gap, var(--tuna-space-5));
     margin-inline-start: auto;
   }
 

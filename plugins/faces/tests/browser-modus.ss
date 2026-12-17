@@ -29,13 +29,16 @@
           (weight (car (faces-test:with-face shot 'dired.marked)))
           (weight (car (faces-test:with-face shot 'dired.flagged))))))
 
-(define (completion-match-weight)
+(define (unselected-match-weight)
   (let ([shot (faces-test:completion-rows page)])
     (faces-test:style shot
       (find (lambda (i)
-              (let ([face (faces-test:attribute shot i "data-face")])
-                (and face (> (string-length face) 16) (string=? "completion.match" (substring face 0 16)))))
-            (faces-test:with-class shot "completion-match"))
+              (and (faces-test:has-class? shot i "completion-match")
+                   (exists (lambda (row)
+                             (and (faces-test:has-class? shot row "ui-list-row")
+                                  (not (equal? "true" (faces-test:attribute shot row "aria-current")))))
+                           (faces-test:ancestors shot i))))
+            (faces-test:with-face shot completion:match-0))
       "font-weight")))
 
 (define constructs
@@ -60,19 +63,19 @@
 (define (size-ratio looks face)
   (/ (exact (round (* 100 (/ (pixels (item-style looks face "font-size")) text-size)))) 100))
 
-(test "Modus's constructs are plain by default: no bold, no slanted comments, dired's header and mark and completion's match at 400"
+(test "Modus's constructs are plain by default: no bold, no slanted comments, dired's header and mark and an unselected completion's match at 400"
   (check-equal? (map (lambda (f) "400") constructs) (weights modus constructs))
   (check-equal? '("normal" "normal" "normal")
                 (map (lambda (f) (item-style modus f "font-style")) (list faces:comment faces:comment.documentation faces:string.documentation)))
   (check-equal? '("400" "400") (list-head (dired-weights) 2))
-  (check-equal? "400" (completion-match-weight)))
+  (check-equal? "400" (unselected-match-weight)))
 
 (test "under Modus a keyword in a heading is bold, a directive in one is not"
   (let ([shot (faces-test:snapshot page)])
     (check-equal? '("700" "400")
                   (list (style-of shot "hkw" faces:keyword "font-weight") (style-of shot "hdir" faces:keyword.directive "font-weight")))))
 
-(test "Modus always bolds headings, strong text, key bindings, dired's marked and flagged entries and the prompt"
+(test "Modus always bolds headings, strong text, key bindings, and dired's marked and flagged entries; the prompt keeps the interface's semibold"
   (check-equal? (map (lambda (f) "700") (append headings (list faces:markup.strong faces:key-binding)))
                 (weights modus (append headings (list faces:markup.strong faces:key-binding))))
   (check-equal? '("700" "700") (list-tail (dired-weights) 2))
@@ -80,7 +83,7 @@
   (faces-test:wait-for page ".minibuffer-question")
   (let ([shot (faces-test:snapshot page)])
     (faces-test:quit-prompt! page)
-    (check-equal? "700" (faces-test:style shot (car (faces-test:with-class shot "minibuffer-question")) "font-weight")))
+    (check-equal? "600" (faces-test:style shot (car (faces-test:with-class shot "minibuffer-question")) "font-weight")))
   (check-equal? "rgb(166, 0, 0)" (item-style modus faces:key-binding "color")))
 
 (test "--modus-bold-constructs bolds the constructs alone, with dired's header and mark and completion's match"
@@ -89,7 +92,7 @@
     (check-equal? '("400" "400" "400" "400" "400")
                   (weights looks (list faces:keyword.directive faces:function faces:function.call faces:string faces:constant)))
     (check-equal? '("700" "700") (list-head (dired-weights) 2))
-    (check-equal? "700" (completion-match-weight))))
+    (check-equal? "700" (unselected-match-weight))))
 
 (test "Modus's bold follows --tuna-font-weight-bold, and the constructs follow it when set to it"
   (let ([looks (case-looks #t ":root { --tuna-font-weight-bold: 600; }")])

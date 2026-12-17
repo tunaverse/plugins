@@ -24,7 +24,7 @@
   (message! faces:error "Error")
   (let* ([shot (faces-test:snapshot page)]
          [message (find (lambda (i) (faces-test:has-class? shot i "echo-area-message")) (faces-test:with-face shot faces:error))])
-    (check-equal? (list "Fira Code" (style-of shot "if" faces:keyword "font-size"))
+    (check-equal? (list "ui-monospace" (style-of shot "if" faces:keyword "font-size"))
                   (list (faces-test:family shot message) (faces-test:style shot message "font-size")))))
 
 (transient:define-menu faces-menu "Two entries whose keys the test reads.")
@@ -38,18 +38,18 @@
   (test-browser:wait-for-applied page)
   (let ([shot (faces-test:snapshot page)])
     (faces-test:run-command transient:quit)
-    (check-equal? '("Fira Code" "Fira Code") (map (lambda (k) (faces-test:family shot k)) (faces-test:with-class shot "transient-key")))
-    (check-equal? "Fira Sans"
+    (check-equal? '("ui-monospace" "ui-monospace") (map (lambda (k) (faces-test:family shot k)) (faces-test:with-class shot "transient-key")))
+    (check-equal? "system-ui"
                   (faces-test:family shot (find (lambda (i) (exists (lambda (a) (faces-test:has-class? shot a "transient-entry"))
                                                                     (faces-test:ancestors shot i)))
                                                 (faces-test:with-class shot "ui-label"))))))
 
-(test "a completion row's key and documentation draw in the interface font and size, and the list's count in size 1"
-  (faces-test:set-case! page #f ":root { --tuna-font-size-ui: 13px; --tuna-font-size-1: 11px; }")
+(test "a completion row's key and documentation draw in the interface font at its small size, and the list's count at its tiny size"
+  (faces-test:set-case! page #f ":root { --tuna-font-size-ui-small-base: 13px; --tuna-font-size-ui-tiny-base: 11px; }")
   (let* ([shot (faces-test:completion-rows page)]
          [column (lambda (face) (find (lambda (i) (faces-test:has-class? shot i "completion-column")) (faces-test:with-face shot face)))]
          [font (lambda (i) (list (faces-test:family shot i) (faces-test:style shot i "font-size")))])
-    (check-equal? '(("Fira Sans" "13px") ("Fira Sans" "13px") ("Fira Sans" "11px"))
+    (check-equal? '(("system-ui" "13px") ("system-ui" "13px") ("system-ui" "11px"))
                   (list (font (column completion-annotations:key)) (font (column faces:shadow)) (font (classed shot "completion-list-count"))))))
 
 (test "a chat notice draws in the interface font and size, and an added line in diff.plus's background"
@@ -58,7 +58,7 @@
       '(chat:transcript () (chat:notice ((level . error)) "Failed") (chat:diff () (chat:removed () "old") (chat:added () "new")))))
   (faces-test:set-case! page #f ":root { --tuna-font-size-ui: 13px; --faces-diff-plus-background: rgb(1, 2, 3); }")
   (let* ([shot (faces-test:snapshot page)] [notice (classed shot "chat-notice")])
-    (check-equal? '("Fira Sans" "13px" "rgb(1, 2, 3)")
+    (check-equal? '("system-ui" "13px" "rgb(1, 2, 3)")
                   (list (faces-test:family shot notice) (faces-test:style shot notice "font-size")
                         (faces-test:style shot (classed shot "chat-added") "background-color"))))
   (faces-test:show-fixture!))

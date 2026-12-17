@@ -815,7 +815,8 @@
          [hidden? (and section (folded-at? view section))]
          [chevron (if (and section (empty-body? section))
                       '()
-                      (haml (:span.ui-section-chevron ([data-tuna-at (views:keymap-mark %section-chevron-keys)] [aria-hidden "true"])
+                      (haml (:span.ui-section-chevron ([data-tuna-at (views:keymap-mark %section-chevron-keys)] [aria-hidden "true"]
+                                                       [data-icon (if hidden? "chevron-right" "chevron-down")])
                               (if hidden? "▸" "▾"))))]
          [ellipsis (if hidden? (haml (:span.ui-section-ellipsis "…")) '())]
          [adornments (if section

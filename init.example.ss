@@ -17,7 +17,9 @@
 
 ;;; Display
 (use-plugin design-tokens)
-(use-plugin modus)
+(use-plugin inter)
+(use-plugin jetbrains-mono)
+(use-plugin codicons)
 (use-plugin ui)
 (use-plugin layout)
 (use-plugin layout-split)

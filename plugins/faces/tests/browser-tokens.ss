@@ -59,12 +59,12 @@
 (test "in a list of faces the inner face's rules win and the outer face's show where the inner sets none"
   (let* ([shot (faces-test:snapshot page)] [x (faces-test:faced shot "x" faces:markup.strong)] [y (faces-test:faced shot "y" faces:markup.raw)])
     (check-equal? (list "700" (base-style faces:keyword "color")) (list (faces-test:style shot x "font-weight") (faces-test:style shot x "color")))
-    (check-equal? (list (base-style faces:markup.raw "color") "Fira Code") (list (faces-test:style shot y "color") (faces-test:family shot y)))))
+    (check-equal? (list (base-style faces:markup.raw "color") "ui-monospace") (list (faces-test:style shot y "color") (faces-test:family shot y)))))
 
 (test "key-binding draws in the code font and the info colour, on no background"
   (faces-test:set-case! page #f ":root { --tuna-info: rgb(9, 8, 7); }")
   (let* ([shot (faces-test:snapshot page)] [k (faces-test:faced shot "C-x" faces:key-binding)])
-    (check-equal? '("Fira Code" "rgb(9, 8, 7)" "rgba(0, 0, 0, 0)")
+    (check-equal? '("ui-monospace" "rgb(9, 8, 7)" "rgba(0, 0, 0, 0)")
                   (list (faces-test:family shot k) (faces-test:style shot k "color") (faces-test:style shot k "background-color")))))
 
 ;; Text decorations are drawn through every inline element inside the one
@@ -97,14 +97,14 @@
 
 (faces-test:show-samples!)
 
-(faces-test:set-case! page #f ":root { --tuna-font-size-code: 17px; --tuna-surface-subtle: rgb(1, 2, 3); }")
+(faces-test:set-case! page #f ":root { --tuna-font-size-code: 17px; --tuna-font-size-prose-base: 17px; --tuna-surface-subtle: rgb(1, 2, 3); }")
 
-(test "Markdown's inline code and code blocks draw in the code font and size, on the subtle surface, in markup.raw's colour"
+(test "Markdown's inline code draws in the code font at the prose size, and code blocks at the code size, on the subtle surface, in markup.raw's colour"
   (let ([shot (faces-test:snapshot page)])
     (for-each
       (lambda (class)
         (let ([e (car (faces-test:with-class shot class))])
-          (check-equal? (list class "Fira Code" "17px" "rgb(1, 2, 3)" (base-style faces:markup.raw "color"))
+          (check-equal? (list class "ui-monospace" "17px" "rgb(1, 2, 3)" (base-style faces:markup.raw "color"))
                         (list class (faces-test:family shot e) (faces-test:style shot e "font-size")
                               (faces-test:style shot e "background-color") (faces-test:style shot e "color")))))
       '("markdown-code" "markdown-code-block"))))
@@ -117,4 +117,4 @@
 
 (test "a transient key drawn in key-binding takes key-binding's font and colour"
   (let* ([shot (faces-test:snapshot page)] [k (car (faces-test:with-class shot "transient-key"))])
-    (check-equal? (list "Fira Code" (base-style faces:key-binding "color")) (list (faces-test:family shot k) (faces-test:style shot k "color")))))
+    (check-equal? (list "ui-monospace" (base-style faces:key-binding "color")) (list (faces-test:family shot k) (faces-test:style shot k "color")))))

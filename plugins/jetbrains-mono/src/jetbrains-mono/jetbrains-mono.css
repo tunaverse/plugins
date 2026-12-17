@@ -1,0 +1,14 @@
+@layer defaults, themes, preferences;
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("JetBrainsMono-Variable.ttf") format("truetype");
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+@layer themes {
+  :root {
+    --tuna-font-code: "JetBrains Mono", var(--tuna-font-monospace-code);
+  }
+}

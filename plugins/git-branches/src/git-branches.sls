@@ -961,10 +961,11 @@
 (define (show-segment view)
   (let* ([b (views:buffer view)] [shown (and b (eq-hashtable-ref %shown b #f))] [mark (and shown (%marks (cdr shown)))])
     (and mark
-         (case (segment-display)
-           [(backend) "Git"]
-           [(no-backend) (string-append mark (car shown))]
-           [else (string-append "Git" mark (car shown))]))))
+         (haml (:span (:span ([data-icon "git-branch"] [aria-hidden "true"]))
+                 (case (segment-display)
+                   [(backend) "Git"]
+                   [(no-backend) (string-append mark (car shown))]
+                   [else (string-append "Git" mark (car shown))]))))))
 
 (define (%buffers-of root)
   (filter (lambda (b) (let ([f (eq-hashtable-ref %file-of b #f)]) (and f (buffers:live? b) (string=? root (git:repository-root (car f))))))

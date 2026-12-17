@@ -101,16 +101,14 @@
                      [data-tuna-at (views:position-mark (document:node-start c) keymap)])
             (:button.layout-tabs-label ([type "button"] [role "tab"] [tabindex "-1"] [aria-selected (if selected? "true" "false")]
                                         [aria-label title] [title title])
-              (if (eq? labels 'title)
-                  (list)
-                  (list (haml (:span.layout-tabs-icon ([aria-hidden "true"] [data-icon (and icon-name (symbol->string icon-name))]
-                                                       [data-initial (%initial title)])))))
+              (haml (:span.layout-tabs-icon ([aria-hidden "true"] [data-icon (symbol->string (or icon-name 'file))]
+                                             [data-initial (%initial title)])))
               (if (eq? labels 'icon)
                   (list)
                   (list (haml (:span.layout-tabs-title ([data-label title]) title)))))
             (if (eq? labels 'icon)
                 (list)
-                (list (haml (:button.layout-tabs-close ([type "button"] [tabindex "-1"] [aria-hidden "true"]
+                (list (haml (:button.layout-tabs-close ([type "button"] [tabindex "-1"] [aria-hidden "true"] [data-icon "close"]
                                                         [data-tuna-at (views:keymap-mark close-keymap)])
                               "×"))))))))
 

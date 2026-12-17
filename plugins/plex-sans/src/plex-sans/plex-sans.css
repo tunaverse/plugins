@@ -1,0 +1,15 @@
+@layer defaults, themes, preferences;
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("IBMPlexSans-Var-Roman.woff2") format("woff2");
+  font-weight: 100 700;
+  font-stretch: 85% 100%;
+  font-display: swap;
+}
+
+@layer themes {
+  :root {
+    --tuna-font-ui: "IBM Plex Sans", var(--tuna-font-sans);
+  }
+}

@@ -75,10 +75,12 @@
       (test-runner:wait-until (lambda () (test-browser:call point-row-shown?))))))
 
 ;; A paragraph is one row however many lines it wraps into, so only the
-;; cursor's element says which of them to lay at the edge.
+;; cursor's element says which of them to lay at the edge. A view scrolls
+;; no further than its content ends, so the lines after the paragraph give
+;; the cursor's line room to reach the edge whatever the text size.
 (test "a place at the top edge on the cursor in a wrapped paragraph lays the top of the cursor's line of it on the edge"
   (let* ([words (apply string-append (map (lambda (i) (vector-ref '#("alpha " "be " "gamma " "delta ") (mod (* i 7919) 4))) (iota 1500)))]
-         [para (buffers:make (buffers:free-name "paragraph") (string-append "before\n" words "\nafter\n"))])
+         [para (buffers:make (buffers:free-name "paragraph") (string-append "before\n" words "\n" (apply string-append (make-list 60 "after\n"))))])
     (layout:switch-to-buffer para)
     (test-browser:wait-for-applied first-page)
     (let ([v (layout:selected-view)] [at (+ 7 (quotient (string-length words) 2))])

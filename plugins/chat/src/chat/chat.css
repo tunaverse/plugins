@@ -17,10 +17,12 @@
     margin-block-start: var(--tuna-space-6);
   }
 
-  /* The user's own text is in the code font, as typed, even where it
-     reads as Markdown. */
+  /* The user's own text keeps the code font, size and line height, as
+     typed, even where it reads as Markdown. */
   .chat-user-message {
     --tuna-font-ui: var(--tuna-font-code);
+    --tuna-font-size-prose: var(--tuna-font-size-code);
+    --tuna-line-height-prose: var(--tuna-line-height-code);
     padding-block: var(--tuna-space-3);
     padding-inline: var(--tuna-space-4);
     background: var(--chat-user-message-background, var(--tuna-surface-subtle));
@@ -192,7 +194,7 @@
 
   .chat-tag {
     font-family: var(--tuna-font-ui);
-    font-size: var(--tuna-font-size-1);
+    font-size: var(--tuna-font-size-ui-tiny);
     font-weight: var(--tuna-font-weight-semibold);
     color: var(--tuna-text-faint);
   }

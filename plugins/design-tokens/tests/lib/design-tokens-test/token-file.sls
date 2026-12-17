@@ -29,7 +29,9 @@
     "cursor" "region" "line-current" "match" "match-other"
     "error" "error-surface" "warning" "warning-surface" "success" "success-surface" "info" "info-surface"
     "added" "added-surface" "removed" "removed-surface" "changed" "changed-surface"
-    "font-ui" "font-code" "font-size-ui" "font-size-code" "line-height-code"
+    "font-ui" "font-code" "font-size-ui" "font-size-ui-small" "font-size-ui-tiny" "font-size-code" "font-size-prose"
+    "font-size-ui-base" "font-size-ui-small-base" "font-size-ui-tiny-base" "font-size-code-base" "font-size-prose-base"
+    "line-height-code" "line-height-prose" "panel-inset" "row-padding"
     "control-radius" "panel-radius" "border-width" "focus-width" "shadow-raised" "bar-size" "control-size"
     "duration" "ease"))
 
@@ -65,8 +67,6 @@
 (define (token-contrast fg bg mode)
   (design-tokens-test/colours:contrast (colour (primitive-of fg) mode) (colour (primitive-of bg) mode)))
 
-;; Faint text is meant for the page alone, where a pair of its own checks
-;; it.
 (define face-colours
   (let loop ([rules (filter (lambda (r) (string=? "defaults.faces" (design-tokens-test/css:rule-layer r))) (design-tokens-test/css:file-rules "faces/faces.css"))] [acc '()])
     (if (null? rules)
@@ -88,5 +88,6 @@
     (apply append
       (map (lambda (s) (list (list s "surface" 4.5) (list s (string-append s "-surface") 4.5)))
            '("error" "warning" "success" "info" "added" "removed" "changed")))
-    '(("text" "chrome" 7) ("text-faint" "surface" 4.5) ("focus" "surface" 3) ("focus" "bar" 3) ("focus" "bar-inactive" 3)
+    (map (lambda (bg) (list "text-faint" bg 4.5)) '("surface" "surface-raised" "surface-subtle"))
+    '(("text" "chrome" 7) ("focus" "surface" 3) ("focus" "bar" 3) ("focus" "bar-inactive" 3)
       ("cursor" "surface" 3))))

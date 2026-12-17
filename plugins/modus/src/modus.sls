@@ -1,4 +1,4 @@
 #!tuna
 (import (web) (tables))
 
-(tables:set! web:stylesheets 'theme "modus/modus.css")
+(tables:set! web:stylesheets 'palette "modus/modus.css")
