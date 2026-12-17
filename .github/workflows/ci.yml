@@ -46,6 +46,10 @@ jobs:
       fail-fast: false
       matrix:
         name: ${{ fromJSON(inputs.legs || '["linux-x86-64", "linux-arm64", "macos-arm64", "macos-x86-64"]') }}
+    # A store's libraries link the package manager's, so the Intel Mac's,
+    # from MacPorts, never starts from one built against Homebrew's.
+    env:
+      STORE_KEY: store-${{ matrix.name }}${{ matrix.name == 'macos-x86-64' && '-macports' || '' }}
     steps:
       # A branch's affected tests compare it with main.
       - uses: actions/checkout@v7
@@ -68,10 +72,31 @@ jobs:
             # namespaces it needs.
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
             os=linux
+          elif [ "${{ matrix.name }}" = macos-x86-64 ]; then
+            # Homebrew has no bottles for Intel Macs and sends their users
+            # to MacPorts. Its folders leave /usr/local first, where the
+            # compiler and linker search, and its links with them, so that
+            # nothing a build finds is Homebrew's; moving them is quicker
+            # than deleting them.
+            away=$(mktemp -d)
+            for d in Homebrew Cellar Caskroom opt var/homebrew; do
+              if [ -e "/usr/local/$d" ]; then sudo mv "/usr/local/$d" "$away/${d//\//-}"; fi
+            done
+            sudo bash -c 'find /usr/local -type l -print0 | while IFS= read -r -d "" l; do [ -e "$l" ] || printf "%s\0" "$l"; done | xargs -0 rm -f'
+            curl -fsSL -o "$RUNNER_TEMP/macports.pkg" https://github.com/macports/macports-base/releases/download/v2.12.7/MacPorts-2.12.7-26-Tahoe.pkg
+            sudo installer -pkg "$RUNNER_TEMP/macports.pkg" -target /
+            export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
+            echo /opt/local/sbin >> "$GITHUB_PATH"
+            echo /opt/local/bin >> "$GITHUB_PATH"
+            sudo port -N selfupdate
+            # What the README asks of an Intel Mac user, and no more.
+            sudo port -N install cmake pkgconfig openssl brotli zstd pcre2
           else
             # What the README asks of a Mac user, and no more, so CI fails
             # where a user's install would.
             brew install cmake pkgconf openssl@3 brotli zstd pcre2
+          fi
+          if [ "$RUNNER_OS" = macOS ]; then
             # macOS's loopback answers only 127.0.0.1, and web's proxy tests
             # listen on and connect from another loopback address.
             sudo ifconfig lo0 alias 127.0.0.2 up
@@ -104,9 +129,11 @@ jobs:
       # The programs that tests of the terminal, grep, difftastic, lsp and
       # mail plugins run, at the versions those tests pass with. Ubuntu's
       # fish is 3.7, which the terminal plugin's integration does not mark
-      # input in. Homebrew pins no version, so the Macs get the day's bash
-      # and fish; macOS's own bash is 3.2, older than the integration
-      # needs. Homebrew's sbin, where dovecot is, is not on the PATH.
+      # input in. Homebrew and MacPorts pin no version, so the Macs get the
+      # day's bash and fish; macOS's own bash is 3.2, older than the
+      # integration needs. Homebrew's sbin, where dovecot is, is not on the
+      # PATH. Mail is not supported on Intel Macs, so that leg installs no
+      # mail program and mail's tests skip there.
       # msmtp's package asks whether to turn on its AppArmor profile, so
       # apt takes the default, off, rather than wait for an answer.
       - name: Test programs
@@ -119,8 +146,12 @@ jobs:
             curl -fsSL "https://github.com/Wilfred/difftastic/releases/download/0.68.0/difft-$a-unknown-linux-gnu.tar.gz" | tar xz -C ~/.local/bin difft
             curl -fsSL "https://github.com/fish-shell/fish-shell/releases/download/4.6.0/fish-4.6.0-linux-$a.tar.xz" | tar xJ -C ~/.local/bin fish
           else
-            brew install ripgrep bash fish ccache notmuch isync dovecot msmtp
-            echo "$(brew --prefix)/sbin" >> "$GITHUB_PATH"
+            if [ "${{ matrix.name }}" = macos-x86-64 ]; then
+              sudo port -N install ripgrep bash fish ccache
+            else
+              brew install ripgrep bash fish ccache notmuch isync dovecot msmtp
+              echo "$(brew --prefix)/sbin" >> "$GITHUB_PATH"
+            fi
             curl -fsSL "https://github.com/Wilfred/difftastic/releases/download/0.68.0/difft-${a/arm64/aarch64}-apple-darwin.tar.gz" | tar xz -C ~/.local/bin difft
           fi
           python3 -m venv ~/python-servers
@@ -146,8 +177,8 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/store
-          key: store-${{ matrix.name }}-${{ github.run_id }}
-          restore-keys: store-${{ matrix.name }}-
+          key: ${{ env.STORE_KEY }}-${{ github.run_id }}
+          restore-keys: ${{ env.STORE_KEY }}-
       # The highlighting tests build each language's grammar as a user's
       # first buffer of it does, from the repository and commit it
       # declares. CI keeps a copy of each at its commit, so a test reads
@@ -199,7 +230,11 @@ jobs:
       # the language does, and the parser's compile alone took over 30 s
       # on the Intel runner. ccache keeps each compile by its source,
       # flags and compiler, so CC is ccache in front of the compiler Tuna
-      # would take; which compiler that is has tests of its own.
+      # would take; which compiler that is has tests of its own. The cache
+      # is kept under the compiler's version, and ccache knows the compiler
+      # by that version too: by default it knows it by the file's time,
+      # which a macOS update to the image changes while the compiler stays
+      # the same, so every compile would miss a cache that still restores.
       - name: Parser compiler
         id: parsers
         run: |
@@ -209,11 +244,13 @@ jobs:
           mkdir -p ~/ccache-bin
           printf '#!/bin/sh\nexec ccache %s "$@"\n' "$compiler" > ~/ccache-bin/cc
           chmod +x ~/ccache-bin/cc
+          version=$("$compiler" --version | shasum -a 256 | cut -c1-16)
           {
             echo "CC=$HOME/ccache-bin/cc"
             echo "CCACHE_DIR=$HOME/ccache"
+            echo "CCACHE_COMPILERCHECK=string:$version"
           } >> "$GITHUB_ENV"
-          echo "key=parsers-${{ matrix.name }}-$(shasum -a 256 < "$RUNNER_TEMP/grammars" | cut -c1-16)-$("$compiler" --version | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          echo "key=ccache-${{ matrix.name }}-$(shasum -a 256 < "$RUNNER_TEMP/grammars" | cut -c1-16)-$version" >> "$GITHUB_OUTPUT"
       - name: Parser cache
         id: parser-cache
         uses: actions/cache/restore@v6
@@ -261,7 +298,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ~/store
-          key: store-${{ matrix.name }}-${{ github.run_id }}
+          key: ${{ env.STORE_KEY }}-${{ github.run_id }}
       - name: Debug shell
         if: ${{ failure() && inputs.debug_enabled }}
         uses: owenthereal/action-upterm@v2

@@ -16,15 +16,15 @@ Some plugins need other programs installed:
 |---|---|
 | ansi-colors, terminal | Zig 0.16.x (macOS 13) |
 | difftastic | difft 0.68 |
-| downloads | sha256sum, tar; CMake 3.18, a C compiler, pkg-config, OpenSSL, zlib, brotli and zstd development files (macOS: Homebrew's cmake, pkg-config, openssl@3, brotli, zstd) |
+| downloads | sha256sum, tar; CMake 3.18, a C compiler, pkg-config, OpenSSL, zlib, brotli and zstd development files (macOS: Homebrew's cmake, pkg-config, openssl@3, brotli, zstd; on an Intel Mac, MacPorts' cmake, pkgconfig, openssl, brotli, zstd) |
 | git | git 2.38 |
 | grep | rg |
-| mail | notmuch 0.34 built with sexp queries; isync 1.4.4, not 1.5.0; msmtp 1.8; on Debian, Ubuntu and Mint, libsecret-tools for secret-tool, which reads passwords from the keyring (macOS: Homebrew's notmuch, isync, msmtp) |
+| mail | notmuch 0.34 built with sexp queries; isync 1.4.4, not 1.5.0; msmtp 1.8; on Debian, Ubuntu and Mint, libsecret-tools for secret-tool, which reads passwords from the keyring (macOS: Homebrew's notmuch, isync, msmtp; not on Intel Macs) |
 | pi | Pi 1.5.0 |
 | processes | Linux 5.4, or macOS 11 |
 | system-processes | Linux 5.4 |
-| search | libpcre2-8 built with JIT (macOS: Homebrew's pcre2) |
+| search | libpcre2-8 built with JIT (macOS: Homebrew's pcre2; on an Intel Mac, MacPorts' pcre2) |
 | test-browser | Chromium, Linux |
 | voice | CMake 3.18, a C++17 compiler |
-| web | CMake 3.13, a C++ compiler, pkg-config, OpenSSL, zlib, brotli and zstd development files (macOS: Homebrew's cmake, pkg-config, openssl@3, brotli, zstd); Chrome 123, Firefox 121 or Safari 17.5 |
+| web | CMake 3.13, a C++ compiler, pkg-config, OpenSSL, zlib, brotli and zstd development files (macOS: Homebrew's cmake, pkg-config, openssl@3, brotli, zstd; on an Intel Mac, MacPorts' cmake, pkgconfig, openssl, brotli, zstd); Chrome 123, Firefox 121 or Safari 17.5 |
 | language plugins | the language server each README names |
