@@ -110,10 +110,10 @@
 
 (define edited #f)
 
-(commands:define-command (answer-after-edit)
-  "Inserts A at the start of the buffer under test and answers the open question, in one task."
-  (buffers:replace! edited 1 1 "A")
-  (minibuffer:exit))
+(commands:define-command (answer-then-edit)
+  "Answers the open question and inserts A at the start of the buffer under test, in one task."
+  (minibuffer:exit)
+  (buffers:replace! edited 1 1 "A"))
 
 (define (answer! client answer)
   (let ([p (minibuffer:current-prompt)])
@@ -121,11 +121,10 @@
     (test-user:press! client "RET")
     (test-runner:wait-until (lambda () (not (eq? p (minibuffer:current-prompt)))))))
 
-;; The edit and the answer run in one task, which queues the command's
-;; continuation before the batch's end starts the parse of the edit; a
-;; job's result comes in a later task, so the command meets the edit
-;; unread and waits, and is still waiting, its link not inserted, when
-;; that parse arrives.
+;; The answer queues the command's continuation before the edit reaches
+;; the parse, whose result is a task queued after it however fast the
+;; parse is, so the command meets the edit unread and waits, and is still
+;; waiting, its link not inserted, when that result arrives.
 (test "a link inserted after a wait for the parse goes where its anchors are once the wait ends, past text inserted before it meanwhile"
   (let* ([b (markdown-test/commands:show! "see |here\n")] [client (views-test/page:client page)]
          [typed #f] [armed #t] [waiting? #f]
@@ -141,7 +140,7 @@
     (set! edited b)
     (set! typed (buffers:version b))
     (advice-add! batch-ended run)
-    (keys:run-as-input (test-user:client) answer-after-edit)
+    (keys:run-as-input (test-user:client) answer-then-edit)
     (test-runner:wait-until (lambda () (not armed)))
     (markdown-test/source:settled b)
     (test-user:settle)
