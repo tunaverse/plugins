@@ -26,3 +26,5 @@ The server is a held run, so it outlives a restart or a crash of Tuna, and the n
 | `C-c C-q` | `stardust:disconnect` | disconnects; with `C-u`, also stops a server Tuna started |
 
 Values show as the server's hints after each form and in the echo area; the file is not edited. With `stardust:comment-values?` true, the server writes each value after its form as a comment instead; `C-u` before an evaluate key does the other. The server's Evaluate and Subscribe lenses and code actions follow the same rule. Subscribe, or `stardust:subscribe` at a `defquery`, opens a read-only buffer of the query's latest rows with a Stop button. After a publish, Stardust rewrites the file in its canonical form. A server that answers that a file is outside its namespace folder is named, with the project, since it is often another project's server.
+
+The log, list and live-query buffers' icon is the Stardust logo, `src/stardust/icons/stardust.svg`, copied unmodified from https://www.stardustdb.com/assets/stardust-logo-26d20ffecf9b4974380794fb1bf9ccc63b27030b23d1fd26479991681d5ce89a.svg on 2026-12-18.

@@ -26,3 +26,5 @@ Compare the lexer with the same grammar, over the test’s own cases and any `.d
 ```sh
 DUST_GRAMMAR=/path/to/libtree-sitter-dust.so DUST_CORPUS=/path/to/project tuna --test plugins/dust/tests/reference.ss
 ```
+
+The mode's icon is the Stardust logo, `src/dust/icons/stardust.svg`, copied unmodified from https://www.stardustdb.com/assets/stardust-logo-26d20ffecf9b4974380794fb1bf9ccc63b27030b23d1fd26479991681d5ce89a.svg on 2026-12-18.

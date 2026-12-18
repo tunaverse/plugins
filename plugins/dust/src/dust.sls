@@ -1,5 +1,5 @@
 #!tuna
-(import (languages) (modes) (prog) (hooks) (tables) (document) (syntax) (dust lexer))
+(import (languages) (modes) (prog) (hooks) (tables) (document) (syntax) (icons) (mode-icons) (dust lexer))
 
 (tables:define-table keymap "Keys in DUST buffers.")
 
@@ -10,6 +10,8 @@
   (lighter "DUST")
   (keymap keymap)
   (hook mode-hook))
+
+(icons:define-set logo (folder "dust/icons"))
 
 (languages:define-language "dust"
   (mode mode)
@@ -70,3 +72,4 @@
 (tables:set! syntax:lexers mode lexer)
 (tables:set! syntax:resumers lexer
   (lambda (doc start state need) (%lex-from doc start (or state start-state) need)))
+(tables:set! mode-icons:icons mode 'stardust)

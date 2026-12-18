@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (dust) (modes) (prog) (languages) (tables)
-        (files) (auto-mode) (buffers) (layout) (editing) (treesit) (treesit highlight) (treesit-test) (ask) (options))
+        (files) (auto-mode) (mode-icons) (buffers) (layout) (editing) (treesit) (treesit highlight) (treesit-test) (ask) (options))
 
 (test "DUST derives from Prog and supplies an empty keymap and a mode hook"
   (check-equal? (list dust:mode prog:mode) (modes:ancestry dust:mode))
@@ -8,6 +8,9 @@
   (check (eq? dust:mode-hook (tables:ref modes:hooks dust:mode)))
   (check (eq? dust:keymap (tables:ref modes:keymaps dust:mode)))
   (check-equal? '() (tables:entries dust:keymap)))
+
+(test "DUST has the Stardust logo for its icon"
+  (check-equal? 'stardust (mode-icons:for-mode dust:mode)))
 
 (test "a .dust file opens for plain editing without a grammar"
   (define path (treesit-test:home-file "example.dust"))

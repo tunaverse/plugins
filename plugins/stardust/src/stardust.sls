@@ -1,6 +1,8 @@
 #!tuna
 (import (lsp) (dust) (projects) (files) (buffers) (document) (views) (layout) (modes) (commands) (keys) (ask) (ui)
-        (hooks) (options) (tables) (runs) (processes) (timers) (status-line) (ending) (plugins))
+        (hooks) (options) (tables) (runs) (processes) (timers) (status-line) (ending) (plugins) (icons) (mode-icons))
+
+(icons:define-set logo (folder "stardust/icons"))
 
 (define %self (current-owner))
 
@@ -1043,3 +1045,6 @@
 (keys:bind! dust:keymap "C-c C-b" evaluate-buffer)
 (keys:bind! dust:keymap "C-c C-l" load-namespace)
 (keys:bind! dust:keymap "C-c C-s" publish)
+(tables:set! mode-icons:icons live-mode 'stardust)
+(tables:set! mode-icons:icons server-mode 'stardust)
+(tables:set! mode-icons:icons servers-mode 'stardust)
