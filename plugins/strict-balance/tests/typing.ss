@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (options) (buffers) (views) (modes) (editing) (strict-balance) (editing-test scene) (sexp-test scene))
+(import (tuna) (test) (test-user) (options) (buffers) (views) (modes) (languages) (hooks) (tables) (editing) (strict-balance) (editing-test scene) (sexp-test scene))
 
 (define after sexp-test/scene:after)
 
@@ -31,6 +31,20 @@
 (test "after #\\ a bracket inserts nothing; C-q inserts it"
   (check-equal? "#\\|" (after "#\\|" "("))
   (check-equal? "#\\(|" (after "#\\|" "C-q (")))
+
+(tables:define-table words-keymap "Keys in a mode whose quotes and comments start only at a word's start.")
+(hooks:define-hook words-hook "Called in each buffer that turns on words.")
+(modes:define-major-mode words (keymap words-keymap) (hook words-hook))
+(languages:define-language "words" (mode words) (line-comments (";" word-start)) (strings ("'" "'" word-start line-bound)))
+
+(define (after-in-words marked keys)
+  (sexp-test/scene:show-in! words marked)
+  (test-user:press! keys)
+  (sexp-test/scene:shown))
+
+(test "in a mode without an escape, a quote or comment start typed inside a word is part of it"
+  (check-equal? "don'|t" (after-in-words "don|t" "'"))
+  (check-equal? "a;|b" (after-in-words "a|b" ";")))
 
 (test "an opening bracket joining the lexeme before it gets no space"
   (check-equal? "#(|)" (after "#|" "("))

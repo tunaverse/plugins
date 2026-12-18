@@ -2,6 +2,8 @@
 
 `auto-mode` opens `.dust` files in `dust:mode` for Stardust’s DUST language. The mode derives from `prog:mode`, which adds a missing final newline on save. You can edit files without a grammar. Opening a file runs no DUST code.
 
+`dust:lexer` gives `syntax` DUST’s comments, strings and brackets, so `comment`, `sexp`, `show-paren` and `strict-balance` work in DUST buffers with or without a grammar.
+
 For highlighting, load `treesit` and replace `(use-plugin dust)` in `init.ss` with the following, using the absolute path to your trusted native DUST grammar:
 
 ```scheme
@@ -17,4 +19,10 @@ Run the highlighting and undo tests from the repository root with the same gramm
 
 ```sh
 DUST_GRAMMAR=/path/to/libtree-sitter-dust.so tuna --test plugins/dust/local/tests
+```
+
+Compare the lexer with the same grammar, over the test’s own cases and any `.dust` files, or `.md` files’ `dust` blocks, under the colon-separated paths in `DUST_CORPUS`:
+
+```sh
+DUST_GRAMMAR=/path/to/libtree-sitter-dust.so DUST_CORPUS=/path/to/project tuna --test plugins/dust/tests/reference.ss
 ```

@@ -117,6 +117,13 @@
                       (ask:message "inserted a missing bracket")
                       #f)))))))))
 
+;; A fenced string holds a run of quotes shorter than its fence as text, so
+;; a quote after which the string still goes on needs no escape.
+(define (%quote-stays-text? b l p char)
+  (let ([read (syntax:inserted-lexeme b p (string char))])
+    (and read (%class? read (syntax:class string)) (fx= (syntax:lexeme-start read) (syntax:lexeme-start l))
+         (or (syntax:lexeme-open-ended? read) (fx> (syntax:lexeme-end read) (fx+ p 1))))))
+
 ;; An unescaped quote would end the string where it is typed, and one typed
 ;; between an escape and its character would turn the escape into an
 ;; escaped escape, so it goes after the character.
@@ -129,6 +136,9 @@
             [(and l (%class? l (syntax:class string)) (not (syntax:lexeme-open-ended? l))
                   (fx= p (fx- (syntax:lexeme-end l) 1)) (eqv? (%char-at b p) char))
              (editing:place-cursor! view c (syntax:lexeme-end l) #f)]
+            [(and l (%class? l (syntax:class string)) (not (%escape-at? b l (fx- p 1))) (%quote-stays-text? b l p char))
+             (buffers:replace! b p p (string char))
+             (editing:place-cursor! view c (fx+ p 1) #f)]
             [(and l (%class? l (syntax:class string)))
              (let ([escape (syntax:mode-escape (modes:major-mode b))]
                    [at (if (%escape-at? b l (fx- p 1)) (fx+ p 1) p)])
@@ -213,7 +223,8 @@
                 (cond
                   ;; After #\ the character only ends a character literal, a
                   ;; split no command makes; C-q inserts it.
-                  [(and joined? (%class? l (syntax:class atom)))]
+                  [(and joined? (%class? l (syntax:class atom))
+                        (eqv? (%char-at b (fx- primary 1)) (syntax:mode-escape (modes:major-mode b))))]
                   [(and (%class? l (syntax:class open)) (assv char pairs))
                    => (lambda (pr) (%insert-pair! 'strict-balance:self-insert view prefix char (cdr pr)))]
                   [(exists (lambda (pr) (char=? (cdr pr) char)) pairs) (%close! view char)]
