@@ -515,9 +515,10 @@ function start(host, root) {
   let kept = 0
   let armed = false
   let owed = false
-  // Facts are owed after a screen, a scroll, a resize, a font, or an ask
-  // due again; the page's own text, written quietly, owes none, and
-  // what is told is measured on the rows Tuna drew.
+  // Facts are owed after a screen, a scroll, a resize, a font, an ask
+  // due again, or while a question is unanswered; the page's own text,
+  // written quietly, owes none, and what is told is measured on the rows
+  // Tuna drew.
   let due = true
   let cellsTold = ''
   let unseen = true
@@ -1932,7 +1933,7 @@ function start(host, root) {
     if (unseen && placed === props.place.n && covered(s)) unseen = false
     setStyle(content, 'opacity', unseen ? '0' : null)
     // Facts kept while nothing posts them stay owed, a rest among them.
-    if (silent || !(due || owed || resting)) return
+    if (silent || !(due || owed || resting || (props.question !== null && props.question.q !== answered))) return
     if (confirmed(tellAsDrawn)) {
       due = false
       resting = false
