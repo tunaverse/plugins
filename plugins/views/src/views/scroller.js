@@ -1933,7 +1933,7 @@ function start(host, root) {
     setStyle(content, 'opacity', unseen ? '0' : null)
     // Facts kept while nothing posts them stay owed, a rest among them.
     if (silent || !(due || owed || resting)) return
-    if (confirmed(() => tell(scan(), resting))) {
+    if (confirmed(tellAsDrawn)) {
       due = false
       resting = false
       unheard = 0
@@ -1944,6 +1944,19 @@ function start(host, root) {
       // ends, until the host's attributes change.
       silent = true
       throw new Error(`tuna-scroller: nothing posts the facts of ${host.id}`)
+    }
+  }
+
+  // What is told is read on the rows Tuna drew, at the offset the
+  // reader left: the place held on the rows shown is put back after.
+  function tellAsDrawn() {
+    const shown = held
+    const s = scan()
+    capture(s)
+    try {
+      return tell(s, resting)
+    } finally {
+      held = shown
     }
   }
 

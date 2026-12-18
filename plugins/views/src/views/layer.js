@@ -33,7 +33,12 @@ let count = null
 // A write the browser made for the input posted next: its range as
 // shown, its text, the changes it made, and the text node it wrote in.
 let browserWrite = null
-const observer = new MutationObserver(() => {})
+// The changes to the rows since they were last taken. A change the
+// browser makes is told to the observer before the event that ends its
+// write, so the observer keeps what it is told.
+const changes = []
+const observer = new MutationObserver((records) => { changes.push(...records) })
+const taken = () => changes.splice(0).concat(observer.takeRecords())
 const observed = { characterData: true, characterDataOldValue: true, childList: true, subtree: true }
 // Every live range is moved on each change to the page until it is
 // collected, so the layer keeps one.
@@ -169,11 +174,12 @@ function leavesOf(el, into = []) {
 // its parts: each text and closed element, where it starts by its mark
 // and ends; a closed element is as wide as its marks say. Null in a line
 // with a stand-in, which leaves out what is drawn past it. A position
-// between two lines is the second's.
+// between two lines is the second's. A view drawn inside this one holds
+// lines of its own.
 function lineAt(pos) {
   let found = null
-  for (const el of host.children) {
-    const place = el.matches('.line') ? placeOf(el) : null
+  for (const el of host.querySelectorAll('.line')) {
+    const place = el.parentElement.closest('tuna-scroller') === host.parentElement ? placeOf(el) : null
     if (place === null) continue
     const start = shownStart(el, place.at)
     if (start > pos) break
@@ -301,14 +307,14 @@ function invert(records) {
 // and keeps the changes they made to the rows. False, with nothing
 // changed, where an edit lies where the page cannot write.
 function apply(step) {
-  observer.takeRecords()
+  taken()
   const before = written.length
   let ok = true
   for (let i = step.edits.length - 1; i >= 0 && ok; i--) ok = replace(step.n, step.edits[i])
-  step.records = observer.takeRecords()
+  step.records = taken()
   if (!ok) {
     invert(step.records)
-    observer.takeRecords()
+    taken()
     step.records = []
     written.length = before
   }
@@ -318,9 +324,9 @@ function apply(step) {
 // Takes every step out of the rows, newest first: they are then as the
 // last screen drew them.
 function undo() {
-  observer.takeRecords()
+  taken()
   for (let i = steps.length - 1; i >= 0; i--) invert(steps[i].records)
-  observer.takeRecords()
+  taken()
   written = []
 }
 
@@ -410,7 +416,7 @@ export function compose(scroller) {
 // FROM, a position as shown, to the caret, the changes it made, and the
 // text node it wrote in; null where the caret is not in text after it.
 export function readWrite(from, caret) {
-  const records = observer.takeRecords()
+  const records = taken()
   const a = pointAt(from)
   const before = caret.node.childNodes[caret.offset - 1]
   const c = caret.node.nodeType === Node.TEXT_NODE ? caret : before?.nodeType === Node.TEXT_NODE ? { node: before, offset: before.data.length } : null
@@ -422,11 +428,11 @@ export function readWrite(from, caret) {
   return { records, text, node: c.node }
 }
 
-export const startWrite = () => observer.takeRecords()
+export const startWrite = () => taken()
 
 export function undoWrite(records) {
   quietly(() => invert(records))
-  observer.takeRecords()
+  taken()
 }
 
 // Posts with FN the input the browser's write W makes, and takes the
@@ -673,6 +679,7 @@ function screen() {
   const now = document.querySelector('main#screen')?.getAttribute('data-count') ?? null
   if (now === count) return
   count = now
+  taken()
   const was = host
   host = document.querySelector('.view-lines[contenteditable="true"]')
   if (host !== was) {

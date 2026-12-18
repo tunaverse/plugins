@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (json) (hooks) (web) (views) (layout) (buffers) (document)
-        (editing) (keys) (commands) (ask) (options) (tables) (haml) (web-test relay) (views-test box) (views-test settled))
+        (editing) (keys) (commands) (ask) (options) (tables) (haml) (isearch) (web-test relay) (views-test box) (views-test settled))
 
 (define page (test-browser:open (page-options [width 1000] [height 700]) web-test/relay:script))
 
@@ -571,3 +571,150 @@
   (wait-for-text "abxddE\n")
   (check-equal? '((key "a") (edit "b") (edit "x") (key "d") (edit "d") (key "E" #("shift")))
     (map (lambda (i) (if (eq? (car i) 'edit) (list-head i 2) i)) (filter (lambda (i) (memq (car i) '(key edit))) (posted!)))))
+
+(define view-js (format "document.getElementById('view-~a')" (views:id v)))
+
+(define (numbered n) (apply string-append (map (lambda (i) (format "line ~a\n" (+ 1000 i))) (iota n))))
+
+;; The primary caret, painted inside the view's box.
+(define (caret-in-view?)
+  (evaluate (format "(() => { const c = caretOf(~a); if (c === null) return false; const r = c.getBoundingClientRect(); const s = scrollBox(~a).getBoundingClientRect(); return r.top >= s.top - 1 && r.bottom <= s.bottom + 1; })()" view-js view-js)))
+
+(test "a pending join that takes the caret above the view's top brings it into view"
+  (set-text! (numbered 200) (+ 1 (* 10 100)))
+  (evaluate (format "(() => { const box = scrollBox(~a); const line = window.__lines()[window.__caretLine()[0]]; box.scrollTop += line.getBoundingClientRect().top - box.getBoundingClientRect().top; return true; })()" view-js))
+  (evaluate (format "window.__settled(~a)" (views:id v)))
+  (settle!)
+  (check-equal? 0 (vector-ref (caret-line) 1))
+  (hold!)
+  (let ([l (vector-ref (caret-line) 0)])
+    (dispatch! "deleteContentBackward" #f (cons (- l 1) 9) (cons l 0)))
+  (evaluate (format "window.__settled(~a)" (views:id v)))
+  (check-equal? #t (caret-in-view?))
+  (release!)
+  (quiet!))
+
+;; The facts the page tells as a hand's scroll rests, with text the page
+;; shows of its own wrapping the row above the view's top, or with none.
+(define (facts-at-rest edit?)
+  (set-text! (string-append (make-string 70 #\x) "\n" (numbered 100)) 71)
+  (evaluate (format "(() => { scrollBox(~a).scrollTop = 0; return true; })()" view-js))
+  (evaluate (format "window.__settled(~a)" (views:id v)))
+  (settle!)
+  (relay "log.splice(0)")
+  (hold!)
+  (when edit? (dispatch! "insertText" (make-string 60 #\y) #f))
+  (evaluate (format "(() => { scrollBox(~a).scrollBy(0, 37); return true; })()" view-js))
+  (let ([rest (lambda ()
+                (exists (lambda (body)
+                          (let ([report (assoc "report" (string->json body))])
+                            (and report (assoc "rest" (cdr report))
+                                 (map (lambda (name) (cdr (or (assoc name (cdr report)) '(#f . #f)))) '("top" "bottom" "x")))))
+                        (vector->list (relay "log"))))])
+    (test-runner:wait-until rest)
+    (let ([told (rest)])
+      (release!)
+      (quiet!)
+      told)))
+
+(test "what the page tells at rest is of the rows Tuna drew, as with no text of its own"
+  (let ([with (facts-at-rest #t)] [without (facts-at-rest #f)])
+    (check-equal? without with)))
+
+(test "a frame that owes no fact leaves the page's own text in the rows"
+  (set-text! "hello world\n" 6)
+  (hold!)
+  (dispatch! "insertText" "abc" #f)
+  (evaluate (format "window.__settled(~a)" (views:id v)))
+  (check-equal? 0
+    (evaluate (string-append "(async () => { let n = 0; const o = new MutationObserver((r) => { n += r.length; }); o.observe(window.__host(), { subtree: true, childList: true, characterData: true });"
+              " for (let i = 0; i < 10; i++) await new Promise((done) => requestAnimationFrame(done)); o.disconnect(); return n; })()")))
+  (release!)
+  (quiet!))
+
+(define (compose! . texts)
+  (for-each (lambda (t) (cdp! "Input.imeSetComposition" (cons "text" t) (cons "selectionStart" (string-length t)) (cons "selectionEnd" (string-length t))))
+            texts))
+
+(test "a composition over a selection and in an empty line is the edit of the range it started from, shown at once"
+  (set-text! "hello world\n" 12)
+  (views:set-cursor! (car (views:cursors v)) 12 7)
+  (settle!)
+  (hold!)
+  (compose! "ear")
+  (cdp! "Input.insertText" '("text" . "earth"))
+  (check-equal? "hello earth" (line 0))
+  (check-equal? '((edit "earth" #(#("t7" 0) #("t12" 0)))) (posted!))
+  (release!)
+  (wait-for-text "hello earth\n")
+  (set-text! "\nnext\n" 1)
+  (hold!)
+  (compose! "App")
+  (cdp! "Input.insertText" '("text" . "Apple"))
+  (check-equal? '("Apple" "next" "") (lines))
+  (check-equal? '((edit "Apple" #(#("t1" 0) #("t1" 0)))) (posted!))
+  (release!)
+  (wait-for-text "Apple\nnext\n"))
+
+(test "a composition of one code point is its key, shown at once as the browser wrote it"
+  (set-text! "x\n" 1)
+  (hold!)
+  (compose! "´")
+  (cdp! "Input.insertText" '("text" . "é"))
+  (check-equal? "éx" (line 0))
+  (check-equal? '((key "é")) (posted!))
+  (release!)
+  (wait-for-text "éx\n"))
+
+(test "a composition in a view taking keys posts its text as keys, and the browser's text goes"
+  (set-text! "café\n" 1)
+  (test-browser:press! page "C-s")
+  (settle!)
+  (check-equal? "keys" (evaluate "window.__host().dataset.input"))
+  (posted!)
+  (compose! "´")
+  (cdp! "Input.insertText" '("text" . "é"))
+  (check-equal? "café" (line 0))
+  (quiet!)
+  (check-equal? '((key "é")) (posted!))
+  (check-equal? 5 (views:point v))
+  (refusals (lambda () (test-browser:press! page "C-g") (settle!)))
+  (check-equal? "café\n" (text)))
+
+(test "a screen that comes while an input method composes changes nothing in the view composed in"
+  (set-text! "say \nother\n" 5)
+  (compose! "App")
+  (let ([composed (html)])
+    (buffers:replace! b 6 6 "an")
+    (settle!)
+    (check-equal? composed (html)))
+  (compose! "Apple")
+  (cdp! "Input.insertText" '("text" . "Apple"))
+  (wait-for-text "say Apple\nanother\n")
+  (quiet!)
+  (check-equal? '("say Apple" "another" "") (lines)))
+
+(test "a screen puts the caret beside an escape in text, never in the escape"
+  (for-each
+    (lambda (p)
+      (set-text! plain p)
+      (check-equal? (list p #t)
+        (list p (evaluate "(() => { const s = document.getSelection(); const out = (n) => (n.nodeType === Node.TEXT_NODE ? n.parentElement : n).closest('[contenteditable=\"false\"]') === null; return s.rangeCount === 1 && out(s.anchorNode) && out(s.focusNode); })()"))))
+    '(16 17)))
+
+(test "after a composition, a key and a click before any screen, the key runs where the composed text ends and the click lands where the user saw it"
+  (set-text! "the end\n" 5)
+  (hold!)
+  (compose! "App" "Apple")
+  (cdp! "Input.insertText" '("text" . "Apple"))
+  (press-held! "x")
+  (check-equal? "the Appleend" (line 0))
+  (let ([at (left-of 0 10)])
+    (mouse! "mousePressed" (vector-ref at 0) (vector-ref at 1))
+    (mouse! "mouseReleased" (vector-ref at 0) (vector-ref at 1)))
+  (test-runner:wait-until (lambda () (>= (posted-count) 4)))
+  (check-equal? '((edit "Apple" #(#("t5" 0) #("t5" 0))) (key "x") (pointer "down" #("t6" 0)) (pointer "up" #("t6" 0))) (posted!))
+  (release!)
+  (wait-for-text "the Applexend\n")
+  (quiet!)
+  (check-equal? 12 (views:point v)))
