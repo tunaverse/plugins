@@ -1,5 +1,7 @@
 (define-values (libraries config record) (apply values (list-head (command-line-arguments) 3)))
 
+(define run-arguments (list-tail (command-line-arguments) 3))
+
 (library-directories (call-with-input-file libraries read))
 
 (import (json-rpc framing) (json-rpc) (json) (net) (net tcp))
@@ -15,7 +17,8 @@
           path)))))
 
 (define (settings)
-  (if (file-exists? config) (call-with-input-file config read) '()))
+  (append (if (and (pair? run-arguments) (file-exists? ".fake-run-settings")) (call-with-input-file ".fake-run-settings" read) '())
+          (if (file-exists? config) (call-with-input-file config read) '())))
 
 (define (setting key default)
   (let ([e (assq key (settings))]) (if e (cdr e) default)))
@@ -386,16 +389,83 @@
   (newline (current-output-port))
   (flush-output-port (current-output-port)))
 
+(define (accept-all listener)
+  (fork-thread
+    (lambda ()
+      (let loop ()
+        (let ([s (socket-accept listener)])
+          (fork-thread (lambda () (serve-socket s)))
+          (loop))))))
+
+(define getpid (begin (load-shared-object #f) (foreign-procedure "getpid" () int)))
+
+;; What stardust run did is kept beside the project it runs in, one datum
+;; a line, so a test reads it after this program has ended.
+(define (note-run! datum)
+  (call-with-port (open-file-output-port ".fake-run" (file-options no-fail no-truncate append) (buffer-mode block) (native-transcoder))
+    (lambda (p) (write datum p) (newline p))))
+
+(define (complain! text)
+  (put-string (current-error-port) text)
+  (newline (current-error-port))
+  (flush-output-port (current-error-port)))
+
+;; Stardust ignores SIGHUP when http is selected, and a test of the
+;; polite stop needs the same.
+(define (run-server)
+  (note-run! (list 'started (getpid) run-arguments))
+  (for-each
+    (lambda (signal name)
+      (register-signal-handler signal
+        (lambda (n)
+          (note-run! (list 'signal name))
+          (unless (setting (string->symbol (string-append "ignore-" (symbol->string name))) #f)
+            (note-run! '(ended))
+            (exit (if (eq? name 'hup) 129 0))))))
+    '(1 2 15) '(hup int term))
+  (cond
+    [(setting 'locked #f)
+     (complain! "stardust: unable to open database: database file is locked")
+     (exit 1)]
+    [(setting 'no-port #f) (complain! "stardust: opening the database")]
+    [(and (not (member "--config" run-arguments)) (not (file-exists? "config.dust")))
+     (with-output-to-file "config.dust" (lambda () (display "{}\n")))
+     (serve-run)]
+    [else (serve-run)])
+  (run-rest))
+
+(define (serve-run)
+  (let ([listener (tcp-listen "127.0.0.1" 0)])
+    (let-values ([(address port) (tcp-socket-address listener)])
+      (complain! (format "stardust: warning: plugin lsp listens on ~a:~a without authentication; a peer that connects can evaluate code and write the database"
+                         (setting 'printed-host "127.0.0.1") port))
+      (say! "stardust: plugin http listens on http://127.0.0.1:8080/")
+      (accept-all listener))))
+
+(define (run-rest)
+  (let ([flood (setting 'flood #f)])
+    (when flood
+      (sleep (make-time 'time-duration 0 (car flood)))
+      (let loop ([i 1])
+        (when (<= i (cdr flood))
+          (put-string (current-output-port) (format "line ~a\n" i))
+          (loop (+ i 1))))
+      (flush-output-port (current-output-port))
+      (note-run! '(flooded))))
+  (let wait ()
+    (sleep (make-time 'time-duration 20000000 0))
+    (wait)))
+
 ;; The test that started this server ends it by closing its standard
 ;; input, as its Tuna's exit does too.
-(let ([listener (tcp-listen "127.0.0.1" 0)])
-  (let-values ([(address port) (tcp-socket-address listener)])
-    (say! (number->string port))
-    (fork-thread
-      (lambda ()
-        (let loop ()
-          (let ([s (socket-accept listener)])
-            (fork-thread (lambda () (serve-socket s)))
-            (loop)))))
-    (get-u8 (standard-input-port))
-    (exit 0)))
+(define (serve-test)
+  (let ([listener (tcp-listen "127.0.0.1" 0)])
+    (let-values ([(address port) (tcp-socket-address listener)])
+      (say! (number->string port))
+      (accept-all listener)
+      (get-u8 (standard-input-port))
+      (exit 0))))
+
+(if (and (pair? run-arguments) (string=? (car run-arguments) "run"))
+    (run-server)
+    (serve-test))

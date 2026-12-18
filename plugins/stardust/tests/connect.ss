@@ -33,11 +33,13 @@
 
 (define demo (stardust-test/server:visit! (in-project "namespaces/live/demo.dust")))
 
-(test "with no port file and no endpoint chosen, the prompt offers no default, and an empty answer is not an address"
-  (stardust-test/server:answer! "")
-  (check-equal? '((stardust:connect "Not an address: "))
+(define fallback (list (string-append "Stardust for " root " at (default 127.0.0.1:1980): ") "127.0.0.1:1980"))
+
+(test "with no port file and no endpoint chosen, the prompt offers Stardust's own default, 127.0.0.1:1980"
+  (stardust-test/server:answer! "nonsense")
+  (check-equal? '((stardust:connect "Not an address: nonsense"))
                 (reports-of (lambda () (test-user:press! "C-c M-c") (test-user:settle))))
-  (check-equal? (list (list (string-append "Stardust for " root " at: ") #f)) (stardust-test/server:asked!)))
+  (check-equal? (list fallback) (stardust-test/server:asked!)))
 
 (test "an answer that is not a port, HOST:PORT or [HOST]:PORT is not an address"
   (for-each
@@ -48,27 +50,27 @@
       (stardust-test/server:asked!))
     '("nonsense" "host:" ":1981" "1981:host" "::1:1981" "[::1]1981" "localhost:70000" "0" "99999999999999999999" "\x661;\x669;\x668;\x661;")))
 
-(test "a port file holding no port, or one that cannot be read, gives no default, and the prompt is still asked"
+(test "a port file holding no port, or one that cannot be read, is passed over for 127.0.0.1:1980"
   (for-each
     (lambda (content)
       (stardust-test/server:write-file! port-file content)
-      (stardust-test/server:answer! "")
+      (stardust-test/server:answer! "nonsense")
       (reports-of (lambda () (test-user:press! "C-c M-c") (test-user:settle)))
-      (check-equal? (list (list (string-append "Stardust for " root " at: ") #f)) (stardust-test/server:asked!)))
+      (check-equal? (list fallback) (stardust-test/server:asked!)))
     '("99999999999999999999" "\x661;\x669;\x668;\x661;" "70000" "port"))
   (stardust-test/server:write-file! port-file (number->string port))
   (chmod port-file #o000)
-  (stardust-test/server:answer! "")
+  (stardust-test/server:answer! "nonsense")
   (reports-of (lambda () (test-user:press! "C-c M-c") (test-user:settle)))
-  (check-equal? (list (list (string-append "Stardust for " root " at: ") #f)) (stardust-test/server:asked!))
+  (check-equal? (list fallback) (stardust-test/server:asked!))
   (delete-file port-file))
 
 (test "a port file that is a link, even to a file holding a port, is not read"
   (stardust-test/server:write-file! (string-append (getenv "HOME") "/elsewhere") (number->string port))
   (system (format "ln -s '~a/elsewhere' '~a'" (getenv "HOME") port-file))
-  (stardust-test/server:answer! "")
+  (stardust-test/server:answer! "nonsense")
   (reports-of (lambda () (test-user:press! "C-c M-c") (test-user:settle)))
-  (check-equal? (list (list (string-append "Stardust for " root " at: ") #f)) (stardust-test/server:asked!))
+  (check-equal? (list fallback) (stardust-test/server:asked!))
   (delete-file port-file))
 
 (define (refused-value? c)
@@ -85,7 +87,7 @@
   (stardust-test/server:answer! "10.255.255.1:1981" #f)
   (test-user:press! "C-c M-c")
   (test-user:settle)
-  (check-equal? (list (list (string-append "Stardust for " root " at: ") #f)
+  (check-equal? (list fallback
                       "10.255.255.1 is another machine; the connection is not encrypted or authenticated. Connect? ")
                 (stardust-test/server:asked!))
   (check-equal? '() (lsp:buffer-connections demo))
@@ -153,7 +155,8 @@
       (stardust-test/server:answer! (format "127.0.0.1:~a" port))
       (test-user:press! "C-c M-c")
       (test-user:settle)
-      (check-equal? (list (list (string-append "Stardust for " nested-root " at: ") #f)) (stardust-test/server:asked!))
+      (check-equal? (list (list (string-append "Stardust for " nested-root " at (default 127.0.0.1:1980): ") "127.0.0.1:1980"))
+                    (stardust-test/server:asked!))
       (test-runner:wait-until (lambda () (connection-of n)))
       (stardust-test/server:wait-for-connections (+ before 1))
       (check (not (eq? (connection-of n) (connection-of demo))))

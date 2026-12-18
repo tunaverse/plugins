@@ -121,6 +121,17 @@
     (check-raises (test-runner:raised-with 'runs:stop "*long*'s run has ended") (runs:stop long))
     (check-equal? (string-append (getenv "HOME") "/") (files:directory long))))
 
+(test "runs:process gives a going run's program, which a plugin may signal as it likes, and #f once the run has ended"
+  (let ([b (runs:start "*signalled*" "trap 'echo terminated; exit 7' TERM; echo going; while :; do sleep 0.05; done" home)])
+    (test-runner:wait-until (lambda () (string=? (runs-test:output b) "going\n")))
+    (check (processes:process? (runs:process b)))
+    (processes:signal! (runs:process b) (processes:signal term))
+    (check-equal? 7 (runs-test:ended b))
+    (check (runs-test:index-of (runs-test:output b) "terminated"))
+    (check-equal? #f (runs:process b))
+    (taken-ends)
+    (runs-test:take-said!)))
+
 (test "C-c C-k stops the run of the buffer shown; once it has ended, C-c C-k says so"
   (let ([long (runs:start "*long*" "echo going; sleep 30" home)])
     (test-runner:wait-until (lambda () (string=? (runs-test:output long) "going\n")))
@@ -223,6 +234,7 @@
   (check-raises (test-runner:raised-with 'runs:start "not a non-empty command line or list of strings, free of NUL characters") (runs:start "*x*" ""))
   (check-raises (test-runner:raised-with 'runs:start "not a mode derived from runs:mode") (runs:start "*x*" "true" home modes:fundamental))
   (check-raises (test-runner:raised-with 'runs:status "the buffer shows no run") (runs:status (buffers:find "*plain*")))
+  (check-raises (test-runner:raised-with 'runs:process "the buffer shows no run") (runs:process (buffers:find "*plain*")))
   (check-raises (test-runner:raised-with 'runs:stop "*plain* shows no run") (runs:stop (buffers:find "*plain*")))
   (check-equal? #f (buffers:find "*x*")))
 

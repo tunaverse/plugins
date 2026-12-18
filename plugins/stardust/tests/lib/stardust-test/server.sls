@@ -21,11 +21,12 @@
     (with-output-to-file new (lambda () (write settings)))
     (rename-file new (%config))))
 
+(define (%fake) (string-append (path-parent (path-parent (module-file '(stardust-test server)))) "/fake-stardust.ss"))
+
 (define (listen!)
   (let ([said #f] [ended #f])
     (processes:start (car (command-line))
-      (list "--script" (string-append (path-parent (path-parent (module-file '(stardust-test server)))) "/fake-stardust.ss")
-            (test-runner:roots-file) (%config) (%record))
+      (list "--script" (%fake) (test-runner:roots-file) (%config) (%record))
       (processes:line-receiver (lambda (line end) (unless (or said (eof-object? line)) (set! said line))))
       (lambda (status) (set! ended status))
       (processes:options [query-on-exit #f]))
@@ -125,6 +126,26 @@
 (define (stardust-connection b)
   (find (lambda (c) (eq? (lsp:connection-server c) stardust:server)) (lsp:buffer-connections b)))
 
+(define (run-program) (list (car (command-line)) "--script" (%fake) (test-runner:roots-file) (%config) (%record)))
+
+(define (configure-run! root . settings)
+  (write-file! (string-append root ".fake-run-settings") (let-values ([(p get) (open-string-output-port)]) (write settings p) (get))))
+
+(define (run-events root)
+  (let ([path (string-append root ".fake-run")])
+    (if (file-exists? path)
+        (call-with-input-file path
+          (lambda (p) (let loop ([acc '()]) (let ([d (read p)]) (if (eof-object? d) (reverse acc) (loop (cons d acc)))))))
+        '())))
+
+(define (run-signals root) (map cadr (filter (lambda (e) (eq? (car e) 'signal)) (run-events root))))
+
+(define (run-pid root)
+  (let ([started (filter (lambda (e) (eq? (car e) 'started)) (run-events root))])
+    (and (pair? started) (cadr (list-ref started (- (length started) 1))))))
+
+(define (run-starts root) (filter (lambda (e) (eq? (car e) 'started)) (run-events root)))
+
 (hooks:add! commands:after-command (lambda (command) (set! %ended (cons command %ended))))
 
 (options:set! ask:message-writer (lambda (text) (set! %said (cons text %said))))
@@ -136,9 +157,13 @@
 
 (options:set! ask:yes-or-no-reader (lambda (question) (%next-answer question)))
 
+(options:set! ask:file-name-reader (lambda (question . rest) (%next-answer (list question (and (pair? rest) (car rest))))))
+
 (options:set! ask:choice-reader
   (lambda (question choices)
     (let ([a (%next-answer (cons question (map car choices)))])
       (cdr (assoc a choices)))))
 
 (write-file! (in-project "config.dust") "{plugins {<stdlib io events> database {path 'live.db'}}}\n")
+
+(options:set! stardust:program (run-program))

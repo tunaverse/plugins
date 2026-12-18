@@ -155,7 +155,10 @@
 (use-plugin xref)
 (use-plugin xref-picker)
 (use-plugin lsp)
-(use-plugin stardust)
+(use-plugin stardust
+  (config
+    ;; (options:set! stardust:program '("/opt/stardust/bin/stardust"))
+    ))
 
 ;;; Git
 (use-plugin git-status)

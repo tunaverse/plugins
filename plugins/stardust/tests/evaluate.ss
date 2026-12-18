@@ -79,6 +79,25 @@
     (lambda () (stardust-test/server:text b)))
   (set-text! "(defn double [x] (* 2 x))\n(def s 'é') (double 2)\n(double 7)\n"))
 
+(test "with stardust:comment-values? on, evaluating writes comments, C-u shows hints, and the server's commands gain comment true"
+  (options:set! stardust:comment-values? #t)
+  (go! 3 10)
+  (check-equal? `("stardust.forms.evaluate" (("uri" . ,uri) ("position" . ,(position 2 10)) ("form" . "last") ("comment" . #f)))
+                (run! "C-u C-c C-e" stardust:evaluate-last-form))
+  (check-equal? `("stardust.forms.evaluate" (("uri" . ,uri) ("position" . ,(position 2 10)) ("form" . "last") ("comment" . #t)))
+                (run! "C-c C-e" stardust:evaluate-last-form))
+  (test-runner:wait-for-value "(defn double [x] (* 2 x))\n(def s 'é') (double 2)\n(double 7)\n; => 14\n"
+    (lambda () (stardust-test/server:text b)))
+  (set-text! "(defn double [x] (* 2 x))\n(def s 'é') (double 2)\n(double 7)\n")
+  (let ([c (stardust-test/server:stardust-connection b)] [before (sent)])
+    (lsp:execute-command c `(("command" . "stardust.forms.evaluate") ("arguments" . ,(vector `(("uri" . ,uri) ("position" . ,(position 2 0)))))))
+    (test-runner:wait-until (lambda () (> (sent) before)))
+    (check-equal? #t (stardust-test/server:ref (cadr (stardust-test/server:last-command)) "comment")))
+  (test-runner:wait-for-value "(defn double [x] (* 2 x))\n(def s 'é') (double 2)\n(double 7)\n; => 14\n"
+    (lambda () (stardust-test/server:text b)))
+  (set-text! "(defn double [x] (* 2 x))\n(def s 'é') (double 2)\n(double 7)\n")
+  (options:set! stardust:comment-values? #f))
+
 (test "C-c C-r evaluates the region's forms by its range, and with no mark says there is no region"
   (views:set-mark! (view) #f)
   (check-equal? '((stardust:evaluate-region "The mark is not set now, so there is no region"))
@@ -185,11 +204,12 @@
   (check-equal? `("stardust.sessions.reset" (("uri" . ,uri))) (stardust-test/server:last-command))
   (stardust-test/server:wait-to-say "stardust: The session is reset"))
 
-(test "a DUST file outside namespaces/ is served, but its commands report the server's refusal plainly"
+(test "a DUST file outside namespaces/ is served, but the server's refusal of it says the endpoint does not serve the project"
   (let ([play (in-project "scratch/play.dust")])
     (stardust-test/server:write-file! play "(* 6 7)\n")
     (let ([p (stardust-test/server:visit! play)])
       (test-runner:wait-until (lambda () (stardust-test/server:stardust-connection p)))
       (views:set-point! (view) 7)
-      (check-equal? '((#f "the document is outside the namespace directory"))
+      (check-equal? `((stardust:evaluate-last-form
+                        ,(format "The Stardust at 127.0.0.1:~a does not serve ~~/proj/; C-c M-c connects to another" port)))
                     (reports-of (lambda () (stardust-test/server:press-until-ended! "C-c C-e" stardust:evaluate-last-form)))))))

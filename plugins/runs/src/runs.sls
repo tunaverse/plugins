@@ -66,7 +66,7 @@
 (define (%entry-started e) (vector-ref e 7))
 
 (module %internals
-  (check-main-thread check-command start-folder check-run-buffer run-of start-run! stop-run! run-command quoted-line run-mode
+  (check-main-thread check-command start-folder check-run-buffer run-of start-run! stop-run! run-process run-command quoted-line run-mode
    run-directory run-environment run-query-on-exit? run-end run-killed? going?
    forget-killed! end-words save-runs! remake-run! reattach-run!)
 
@@ -475,6 +475,10 @@
 
 (define (command buffer)
   (run-command (check-run-buffer 'runs:command buffer)))
+
+(define (process buffer)
+  (let ([r (check-run-buffer 'runs:process buffer)])
+    (and (going? r) (run-process r))))
 
 (define (options buffer)
   (let ([r (check-run-buffer 'runs:options buffer)])
