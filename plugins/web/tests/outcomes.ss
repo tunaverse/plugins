@@ -16,6 +16,15 @@
 
 (define reader #f)
 
+(tables:set! web:input-handlers "number"
+  (lambda (client item)
+    (note! (list 'number (web:input-number)))
+    (note! (list 'resumed (web:suspend-for-input (lambda (resume) (set! reader resume))) (web:input-number)))))
+
+(tables:set! web:input-handlers "field"
+  (lambda (client item)
+    (note! (list 'field (web:input-field client "n") (web:input-field client "absent")))))
+
 (tables:set! web:input-handlers "note"
   (lambda (client item)
     (let ([n (cdr (assoc "n" item))])
@@ -145,3 +154,27 @@
 (test "web:refuse-input refuses to run where no page's input is handled"
   (check-equal? #t (guard (e [(assertion-violation? e) #t]) (web:refuse-input 'nobody "why") #f))
   (check-equal? #t (guard (e [(assertion-violation? e) #t]) (web:refuse-input "nobody" "why") #f)))
+
+(test "web:input-number is the number of the input whose handler runs, and #f where none does, as in a command a later input resumed"
+  (check-equal? #f (web:input-number))
+  (check-equal? 204 (post! "number"))
+  (test-runner:wait-for-batch)
+  (check-equal? '((number 76)) (taken!))
+  (check-equal? 204 (post! "note"))
+  (test-runner:wait-for-batch)
+  (check-equal? '((resumed 77 #f)) (taken!)))
+
+(test "web:input-field is a field of the client's newest input whose handler has started: its own while it runs, still that one after it ends, and not one held behind a waiting command"
+  (check-equal? 204 (post! "field"))
+  (test-runner:wait-for-batch)
+  (check-equal? '((field 78 #f)) (taken!))
+  (check-equal? 78 (web:input-field c "n"))
+  (check-equal? 204 (post! "step"))
+  (check-equal? 204 (post! "note"))
+  (test-runner:wait-for-batch)
+  (check-equal? 79 (web:input-field c "n"))
+  (check-equal? 204 (answer!))
+  (test-runner:wait-for-batch)
+  (check-equal? '(answered (note 80)) (taken!))
+  (check-equal? 80 (web:input-field c "n"))
+  (check-equal? #t (guard (e [(assertion-violation? e) #t]) (web:input-field 'nobody "n") #f)))

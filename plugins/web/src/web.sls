@@ -12,7 +12,8 @@
    refresh-upload-handlers! post-start! release-first-screens! relative-path split-path home-path? action-name?
    on-main-thread? open-code-client! post-code-input! post-code-report! close-code-client! wait-until-applied
    add-publication! drop-publication! published-path?
-   listening-url as-page-would suspend-for-client-input suspend-holding-client call-holding-client command-waiting?)
+   listening-url as-page-would suspend-for-client-input suspend-holding-client call-holding-client command-waiting?
+   running-input-number started-input-field)
 
   (define main-thread (get-thread-id))
   (define lock (make-mutex))
@@ -109,6 +110,15 @@
   (define (handling-input)
     (let ([i (current-input)])
       (and i (eq? (handled-input-task i) (current-task)) (not (handled-input-ended? i)) i)))
+
+  (define (running-input-number)
+    (let ([i (handling-input)])
+      (and i (handled-input-number i))))
+
+  (define started-items (make-weak-eq-hashtable))
+
+  (define (started-input-field c name)
+    (field (with-lock (hashtable-ref started-items c '())) name))
 
   ;; Caller holds the lock. Each of the inputs FIRST to LAST that has not
   ;; ended ends with OUTCOME, and is never told another; the value is how
@@ -1004,6 +1014,7 @@
   ;; a quit would wait for the command it is meant to stop. SEQ is an
   ;; input's number, and #f for a report.
   (define (handle c seq item restore)
+    (when seq (with-lock (hashtable-set! started-items c item)))
     (run-handler c seq restore (lambda () (handle-item c item))))
 
   ;; An input whose handler returns or raises is applied; its wind's
@@ -1294,8 +1305,7 @@
   ;; A screen the stream library cannot hold whole would fail the stream,
   ;; and the page's next stream would be sent the same screen, so it is
   ;; not sent at all. Caller holds the lock.
-  ;; Caller holds the lock. What became of the page's inputs is told as
-  ;; of when the screen goes.
+  ;; What became of the page's inputs is told as of when the screen goes.
   (define (dispatch-screen! c content now)
     (let ([size (event-size content)])
       (drop-waiting! c)
@@ -2341,6 +2351,15 @@
   (unless (string? why)
     (assertion-violation 'web:refuse-answer "not a string" why))
   (refuse-resumed client who why))
+
+(define (input-number) (running-input-number))
+
+(define (input-field client name)
+  (unless (client-record? client)
+    (assertion-violation 'web:input-field "not a client" client))
+  (unless (string? name)
+    (assertion-violation 'web:input-field "not a string" name))
+  (started-input-field client name))
 
 (define (refuse-input who why)
   (unless (symbol? who)
