@@ -111,9 +111,18 @@
   (check-raises (ui-test:raised? 'ui:marked-button "not a keymap") (ui:marked-button 'keys "Run"))
   (check-raises (ui-test:raised? 'ui:marked-button "not a string") (ui:marked-button marked-keys 'run))
   (check-raises (ui-test:raised? 'ui:marked-button "not a string or #f") (ui:marked-button marked-keys "Run" 1))
-  (check-raises (ui-test:raised? 'ui:button-row "not HTML") (ui:button-row "x")))
+  (check-raises (ui-test:raised? 'ui:button-row "not HTML") (ui:button-row "x"))
+  (check-raises (ui-test:raised? 'ui:button-row "not a column") (ui:button-row -1 (ui:label "idle"))))
 
-(test "a marked button is a button.ui-button of type button, out of the tab order, marked with its keymap and part; a button row is a div.ui-button-row of its items"
+(test "a button row given a column first carries it as its indent, and one given none or 0 carries no style"
+  (let ([style (lambda (row)
+                 (let ([c (test-user:client)])
+                   (web:send-screen! c row "ui")
+                   (test-user:element-attribute (car (test-user:elements (test-user:screen c) "ui-button-row")) "style")))])
+    (check-equal? '("--ui-button-row-indent:4" #f #f)
+      (list (style (ui:button-row 4 (ui:label "idle"))) (style (ui:button-row 0 (ui:label "idle"))) (style (ui:button-row (ui:label "idle")))))))
+
+(test "a marked button is a button.ui-button of type button, out of the tab order, marked with its keymap and part; a button row is a div.ui-button-row of its items, with a separator hidden from assistive technology between each two"
   (let* ([c (test-user:client)]
          [sxml (begin (web:send-screen! c (ui:button-row (ui:marked-button marked-keys "Run" "3-0") (ui:marked-button marked-keys "Stop")
                                                          (ui:label "idle"))
@@ -125,7 +134,10 @@
       (map (lambda (e) (list (ui-test:classes e) (test-user:element-attribute e "type") (test-user:element-attribute e "tabindex")
                              (test-user:element-attribute e "data-tuna-at") (test-user:element-text e)))
            (test-user:elements row "ui-button")))
-    (check-equal? '("idle") (map test-user:element-text (test-user:elements row "ui-label")))))
+    (check-equal? '("idle") (map test-user:element-text (test-user:elements row "ui-label")))
+    (check-equal? '(("|" "true") ("|" "true"))
+      (map (lambda (e) (list (test-user:element-text e) (test-user:element-attribute e "aria-hidden")))
+           (test-user:elements row "ui-button-row-separator")))))
 
 (test "labels and rows are HTML: a span.ui-label with the class given, and a div.ui-row of items"
   (let* ([c (test-user:client)]

@@ -310,3 +310,21 @@
       (test-runner:wait-until (lambda () (member waiting (cancelled-ids)))))
     (lsp:notify long-c "fake/release" '(("key" . "resolving")))
     (lsp:disconnect long-c)))
+
+(define indented-path (string-append project "/indented.fk"))
+
+(lsp-test/servers:write-file! indented-path "(a\n    (b)\n\t(c)\n  \n(d)\n")
+
+(define (indents)
+  (test-user:settle)
+  (map (lambda (row) (test-user:element-attribute row "style")) (test-user:elements (test-user:screen) "ui-button-row")))
+
+(test "a lens row starts at its line's first non-blank column, a tab counted to the buffer's tab width; over a line of blanks alone it starts at the line's start"
+  (configure! (vector (lens 0 "Evaluate" "fake.evaluate") (lens 1 "Evaluate" "fake.evaluate") (lens 2 "Evaluate" "fake.evaluate")
+                      (lens 3 "Evaluate" "fake.evaluate"))
+              resolved)
+  (let ([asked (count "textDocument/codeLens")] [expected '(#f "--ui-button-row-indent:4" "--ui-button-row-indent:8" #f)])
+    (lsp-test/servers:visit! indented-path)
+    (lsp-test/servers:wait-for "lens" "textDocument/codeLens" (+ asked 1))
+    (test-runner:wait-until (lambda () (equal? expected (indents))))
+    (check-equal? expected (indents))))

@@ -134,11 +134,44 @@
     gap: var(--ui-row-gap, var(--tuna-space-4));
   }
 
+  /* A row of actions drawn above a line of code, as a code lens is:
+     quieter and smaller than the code, and one code line tall, so the
+     lines around it keep their rhythm. The row itself keeps the code's
+     font, so a ch of its indent is a column of the code below it. */
   .ui-button-row {
     display: flex;
-    gap: var(--ui-button-row-gap, var(--tuna-space-2));
-    padding-block: var(--tuna-space-1);
+    align-items: baseline;
+    gap: var(--ui-button-row-gap, var(--tuna-space-1));
+    padding-inline-start: calc(var(--ui-button-row-indent, 0) * 1ch);
+    /* In line-height, 1lh is the parent's: the line of code. */
+    line-height: 1lh;
+    color: var(--ui-button-row-text, var(--tuna-text-muted));
+  }
+
+  .ui-button-row > * {
     font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui-small);
+  }
+
+  .ui-button-row > :is(.ui-button, .ui-label) {
+    padding-inline: var(--tuna-space-1);
+  }
+
+  .ui-button-row > .ui-button {
+    margin-block: 0;
+    border: 0;
+    background-color: transparent;
+    color: inherit;
+  }
+
+  /* The padding is room for the hover fill; the first item's text
+     still starts where the code's does. */
+  .ui-button-row > :first-child {
+    margin-inline-start: calc(-1 * var(--tuna-space-1));
+  }
+
+  .ui-button-row-separator {
+    color: var(--tuna-text-faint);
   }
 
   .ui-list {
@@ -247,6 +280,12 @@
     .ui-list-row[aria-current="true"] {
       outline: 1px solid Highlight;
       outline-offset: -1px;
+    }
+
+    /* A button in a row draws no border, so forced colours would leave
+       it looking like the label beside it. */
+    .ui-button-row > .ui-button {
+      color: LinkText;
     }
 
     /* Forced colours grey a native disabled control, not one marked

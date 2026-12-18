@@ -179,7 +179,10 @@ export function read(roots, left, foreign) {
             walk(child, null, inside)
             if (line !== null) line.joins.add(to - 1)
             if (edges) line.runs.push({ el: child, start: to, end: to, gaps, offers: 2, edge: 'end' })
-            if (owner !== null) owner.held = true
+            // A token that ends where it starts holds no position, so a
+            // line that holds nothing else, as an empty line under a
+            // datum drawn before it, still has its empty place.
+            if (owner !== null && to > place.at) owner.held = true
           } else if (to > place.at) {
             // The position after a token in text is a position of that
             // text; after one that stands in no text it is whatever
@@ -339,13 +342,20 @@ export function read(roots, left, foreign) {
     return r
   }
 
-  function emptyRow(b) {
+  // A line with no text ends in the break that gives it a row, and a
+  // datum drawn before it, such as a row of buttons, may lie above
+  // that row: its caret, DRAWN, is on the line's last row. A walk keeps
+  // the whole line, or a step up from it would land inside it again.
+  function emptyRow(b, drawn) {
     const r = outerOf(b)
     if (r.bottom - r.top <= 0) return null
     const c = getComputedStyle(b.el)
     const x = c.direction === 'rtl' ? r.right - (parseFloat(c.paddingRight) || 0) - (parseFloat(c.borderRightWidth) || 0)
       : r.left + (parseFloat(c.paddingLeft) || 0) + (parseFloat(c.borderLeftWidth) || 0)
-    return { b, lo: 0, hi: 0, top: r.top, bottom: r.bottom, x }
+    const br = b.el.lastElementChild?.localName === 'br' ? b.el.lastElementChild.getBoundingClientRect() : null
+    const row = br === null ? 0 : parseFloat(c.lineHeight) || br.height
+    const top = drawn && row > 0 && r.bottom - r.top > row * 1.5 ? r.bottom - row : r.top
+    return { b, lo: 0, hi: 0, top, bottom: r.bottom, x }
   }
 
   // The edge of unit I of B where its text starts, LEAD, or ends.
@@ -357,7 +367,7 @@ export function read(roots, left, foreign) {
   }
 
   const rowStart = (b) => {
-    const row = emptyRow(b)
+    const row = emptyRow(b, true)
     return row === null ? null : { b, i: -1, lead: true, x: row.x, top: row.top, bottom: row.bottom }
   }
 

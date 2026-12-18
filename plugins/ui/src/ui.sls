@@ -265,9 +265,20 @@
                                [data-tuna-at (if part (views:keymap-mark keymap part) (views:keymap-mark keymap))])
              text))]))
 
-(define (button-row . items)
-  (for-each (lambda (item) (unless (html? item) (assertion-violation 'ui:button-row "not HTML" item))) items)
-  (haml (:div.ui-button-row items)))
+(define (button-row . arguments)
+  (let-values ([(column items) (if (and (pair? arguments) (fixnum? (car arguments)))
+                                   (values (car arguments) (cdr arguments))
+                                   (values 0 arguments))])
+    (unless (fx>= column 0)
+      (assertion-violation 'ui:button-row "not a column" column))
+    (for-each (lambda (item) (unless (html? item) (assertion-violation 'ui:button-row "not HTML" item))) items)
+    (let ([separated (if (null? items)
+                         items
+                         (cons (car items)
+                               (map (lambda (item) `(,(haml (:span.ui-button-row-separator ([aria-hidden "true"]) "|")) ,item))
+                                    (cdr items))))])
+      (haml (:div.ui-button-row ([style (and (fx> column 0) (string-append "--ui-button-row-indent:" (number->string column)))])
+              separated)))))
 
 ;; A heading goes beside its row's element, not inside it: that element
 ;; carries the row's position, so a click on the heading would choose the

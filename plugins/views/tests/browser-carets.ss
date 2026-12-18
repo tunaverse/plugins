@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (views) (layout) (layout-split) (buffers) (document)
+(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (haml) (tables) (views) (layout) (layout-split) (buffers) (document)
         (editing) (options) (views-test settled) (views-test box) (views-test reader) (views-test carets) (views-test prose)
         (views-test one-line))
 
@@ -99,6 +99,39 @@
         (settle! v)
         (check-equal? '(1 (#f #t)) (list (painted v) (edges))))
       (views:unfold! v start))))
+
+(tables:define-table run-keys)
+
+(buffers:define-layer rows-above)
+
+(buffers:define-kind run-row (content atom)
+  (draw (lambda (node view)
+          (haml (:div.run-row (:button ([type "button"] [tabindex "-1"] [data-tuna-at (views:keymap-mark run-keys)]) "Run"))))))
+
+(test "a cursor on a line under a row of buttons drawn before the line's start, empty or holding text, has its caret on the line's own row below the buttons, and C-n and C-p stop on the empty line"
+  (let* ([b (buffers:make (buffers:free-name "rows above") "(a)\n\n(b)\n")]
+         [start (lambda (n) (document:line-start (buffers:document b) n))])
+    (for-each (lambda (n) (buffers:add-span! (buffers:layer b rows-above) (start n) (start n) (list (cons 'before (run-row '())))))
+              '(2 3))
+    (let* ([v (show! b)]
+           [below-row? (lambda (n)
+                         (let ([c (let ([id (views:id v)]) (test-browser:call (lambda () (views-test/box:caret page id))))]
+                               [r (evaluate (format "(() => { const r = document.querySelector('#view-~a .line[data-tuna-at=\"t~a\"] .run-row').getBoundingClientRect(); return r.bottom; })()"
+                                                    (views:id v) (start n)))])
+                           (and c (> (rectangle-height c) 0) (>= (rectangle-y c) (- r 0.5)))))])
+      (views:set-point! v (start 1))
+      (test-browser:wait-for-applied page)
+      (settle! v)
+      (test-browser:press! page "C-n")
+      (settle! v)
+      (check-equal? (list (start 2) 1 #t) (list (views:point v) (painted v) (below-row? 2)))
+      (test-browser:press! page "C-n")
+      (settle! v)
+      (check-equal? (list (start 3) 1 #t) (list (views:point v) (painted v) (below-row? 3)))
+      (test-browser:press! page "C-p")
+      (settle! v)
+      (check-equal? (start 2) (views:point v)))
+    (buffers:kill! b)))
 
 (test "a cursor at the buffer's very end, on its empty last line, has its caret at that line's start"
   (let ([v (show! prose)])
@@ -322,6 +355,30 @@
       (list (moving "" boxed 10 1 "null" 1) (moving "" boxed 10 1 "null" -1) (moving "" boxed 3 1 "null" 2) (moving "" boxed 13 1 "null" -2)))
     (check-equal? '((13 1 1 null 1) (3 1 1 null 1) (13 1 1 null 1))
       (list (moving "" boxless 3 1 "null" 1) (moving "" boxless 13 1 "null" -1) (moving "" boxless 3 1 "null" 2)))))
+
+(test "the reader of rows lays a line under a datum drawn before its start, as a row of buttons, on the line's own row below the datum: an empty line keeps its place, and a walk lands there from either side"
+  (let ([html (string-append "<div><div class=\"line\" data-tuna-at=\"t1\">abcd</div>"
+                             "<div class=\"line\" data-tuna-at=\"t6\"><span class=\"datum\" data-tuna-at=\"n6\" data-to=\"6\">"
+                             "<div id=\"above-empty\"><button data-tuna-at=\"k1 clickable\">Run</button></div></span><br></div>"
+                             "<div class=\"line\" data-tuna-at=\"t7\"><span class=\"datum\" data-tuna-at=\"n7\" data-to=\"7\">"
+                             "<div id=\"above-text\"><button data-tuna-at=\"k1 clickable\">Run</button></div></span>"
+                             "<span data-tuna-at=\"t7\">efgh</span></div></div>")])
+    (let ([laid (reading "" html
+                  (string-append "[place(6, 1), place(7, 1), Math.round(document.getElementById('above-empty').getBoundingClientRect().bottom),"
+                                 " Math.round(document.getElementById('above-text').getBoundingClientRect().bottom)]"))])
+      (check (vector? (vector-ref laid 0)))
+      (check (>= (vector-ref (vector-ref laid 0) 1) (vector-ref laid 2)))
+      (check (>= (vector-ref (vector-ref laid 1) 1) (vector-ref laid 3))))
+    (check-equal? '((6 1 1 null 1) (6 1 1 null 1) (7 1 1 null 1) (1 1 1 null 1))
+      (list (moving "" html 1 1 "null" 1) (moving "" html 7 1 "null" -1) (moving "" html 6 1 "null" 1) (moving "" html 6 1 "null" -1)))
+    (let ([tall (string-append "<div><div class=\"line\" data-tuna-at=\"t1\">abcd</div>"
+                               "<div class=\"line\" data-tuna-at=\"t6\"><span class=\"datum\" data-tuna-at=\"n6\" data-to=\"6\">"
+                               "<div id=\"above-empty\" style=\"height: 60px\"><button data-tuna-at=\"k1 clickable\">Run</button></div></span><br></div>"
+                               "<div class=\"line\" data-tuna-at=\"t7\">efgh</div></div>")])
+      (let ([laid (reading "" tall "[place(6, 1), Math.round(document.getElementById('above-empty').getBoundingClientRect().bottom)]")])
+        (check (>= (vector-ref (vector-ref laid 0) 1) (vector-ref laid 1))))
+      (check-equal? '((1 1 1 null 1) (7 1 1 null 1))
+        (list (moving "" tall 6 1 "null" -1) (moving "" tall 6 1 "null" 1))))))
 
 (test "a node drawn without its text, whose mark says that no cursor stands in it, is a place for the reader of rows only at its two edges in text that offers places: standing in no text it is a row the walk passes, and in text that holds no stop of its own it offers nothing"
   (let ([block (string-append "<div><div class=\"line\" data-tuna-at=\"t1\">abcd</div>"

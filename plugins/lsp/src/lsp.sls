@@ -2377,7 +2377,7 @@
 (tables:define-table code-lens-keymap "Keys at a code lens's button.")
 
 (define (%draw-lens-row node view)
-  (apply ui:button-row
+  (apply ui:button-row (document:node-attribute node 'indent 0)
     (map (lambda (item) (if (cdr item) (ui:marked-button code-lens-keymap (car item) (cdr item)) (ui:label (car item))))
          (document:node-attribute node 'items '()))))
 
@@ -2399,6 +2399,15 @@
 
 (define (%lens-character lens) (or (%ref lens "range" "start" "character") 0))
 
+;; As VS Code places a lens at its line's first non-blank column; a
+;; line of blanks alone has no text to line up with.
+(define (%indent-column b p)
+  (let ([doc (buffers:document b)])
+    (let-values ([(start end) (%indentation-bounds doc p)])
+      (if (and (fx< end (%content-end doc)) (not (eqv? (document:token doc end) #\newline)))
+          (document:column doc end (buffers:with-buffer b (views:tab-width)))
+          0))))
+
 (define (%lens-row-spans b)
   (let ([rows (make-eqv-hashtable)])
     (for-each
@@ -2415,7 +2424,8 @@
                 (list-sort (lambda (i j) (< (%lens-character (vector-ref lenses i)) (%lens-character (vector-ref lenses j))))
                            (iota (vector-length lenses))))))))
       (%ordered-conns b))
-    (map (lambda (p) (list p p (list (cons 'before (%lens-row (list (cons 'items (reverse (hashtable-ref rows p '())))))))))
+    (map (lambda (p) (list p p (list (cons 'before (%lens-row (list (cons 'items (reverse (hashtable-ref rows p '())))
+                                                                    (cons 'indent (%indent-column b p))))))))
          (list-sort < (vector->list (hashtable-keys rows))))))
 
 (define (%draw-lenses! b)
