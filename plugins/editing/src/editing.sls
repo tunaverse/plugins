@@ -2567,11 +2567,13 @@
     (when (and v (views:buffer v)) (clear-view-marks! v)))
   (quit))
 
-;; The characters a key types, which a binding other than self-insert
-;; takes for a key: a page edits the view natively only where each of
-;; them would type itself.
-(define %typed-keys
-  (cons "SPC" (map (lambda (i) (string (integer->char (fx+ i 33)))) (iota 94))))
+;; A page edits a view natively only where each key that types a
+;; character would type it; a character no keymap names is typed by
+;; <printing-char>'s binding.
+(define (%keys-type? bindings)
+  (define (types? key) (eq? (cdr (or (assoc key bindings) '(#f . #f))) self-insert))
+  (and (types? "<printing-char>") (types? "SPC")
+       (for-all (lambda (b) (or (not (fx= (string-length (car b)) 1)) (eq? (cdr b) self-insert))) bindings)))
 
 ;; Why a page may not edit VIEW natively for CLIENT, or #f. A key read
 ;; or typed after a prefix means what the binding makes of it, and the
@@ -2584,8 +2586,7 @@
       [(keys:pending client) "a prefix key was pending"]
       [(keys:prefix-description client) "a prefix argument was given"]
       [(layout:part-mode?) "the layout was taking keys"]
-      [(let ([keymaps (views:call-with-view view (lambda () (keys:active-keymaps client)))])
-         (exists (lambda (key) (not (eq? (keys:lookup-in keymaps key) self-insert))) %typed-keys))
+      [(not (%keys-type? (views:call-with-view view (lambda () (keys:one-key-bindings client)))))
        "a key there runs a command other than typing"]
       [else #f])))
 
