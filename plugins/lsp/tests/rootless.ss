@@ -113,7 +113,7 @@
     (buffers:with-buffer t (lsp:ensure-now))
     (lsp-test/servers:wait-for "millet" "textDocument/didOpen" 2)
     (check-equal? (list '("millet-ls") (list "millet-ls" (string-append lsp-test/servers:project "/")))
-                  (map (lambda (b) (lsp:connection-command (car (lsp:buffer-connections b)))) (list s t)))))
+                  (map (lambda (b) (lsp:connection-contact (car (lsp:buffer-connections b)))) (list s t)))))
 
 (test "lsp:shutdown-all shuts down every connection"
   (lsp:shutdown-all)

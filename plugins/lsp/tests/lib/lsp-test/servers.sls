@@ -1,6 +1,6 @@
 #!tuna
 (import (buffers) (document) (views) (layout) (files) (languages) (modes) (tables) (hooks) (options) (commands) (auto-mode) (ask) (minibuffer) (json)
-        (test-runner) (test-user) (lsp))
+        (processes) (test-runner) (test-user) (lsp))
 
 (define home (getenv "HOME"))
 
@@ -29,17 +29,37 @@
 
 ;; The fake server is a Chez script, not a test file, so it sits in lib/,
 ;; found beside this module; it finds its libraries where this Tuna does.
-(define (fake-command name)
-  (list (car (command-line)) "--script"
-        (string-append (path-parent (path-parent (module-file '(lsp-test servers)))) "/fake-server.ss")
+(define (%fake-arguments name)
+  (list "--script" (string-append (path-parent (path-parent (module-file '(lsp-test servers)))) "/fake-server.ss")
         (test-runner:roots-file) (%config-of name) (%record-of name)))
+
+(define (fake-command name) (cons (car (command-line)) (%fake-arguments name)))
+
+;; A program apart, so a connection to it crosses a real socket.
+(define listen!
+  (case-lambda
+    [(name host) (listen! name host #f)]
+    [(name host full?)
+     (let ([said #f] [ended #f])
+       (processes:start (car (command-line)) (append (%fake-arguments name) (list (if full? "full" "listen") host))
+         (processes:line-receiver (lambda (line end) (unless (or said (eof-object? line)) (set! said line))))
+         (lambda (status) (set! ended status))
+         (processes:options [query-on-exit #f]))
+       (test-runner:wait-until (lambda () (or said ended)))
+       (unless said (error 'lsp-test/servers:listen! "the fake server ended before it listened" ended))
+       (string->number said))]))
 
 ;; Each process of a server writes a record of its own, numbered in the
 ;; order they started. The server may be writing a long message as the
 ;; record is read, so text after the last line break is not yet a message.
-(define (received name)
+(define received
+  (case-lambda
+    [(name) (received name home)]
+    [(name folder) (%received (string-append folder "/" name ".record"))]))
+
+(define (%received record)
   (let next ([n 1] [acc '()])
-    (let ([path (format "~a.~a" (%record-of name) n)])
+    (let ([path (format "~a.~a" record n)])
       (if (file-exists? path)
           (let ([all (call-with-input-file path get-string-all)])
             (let loop ([start 0] [i 0] [acc acc])

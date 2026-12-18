@@ -32,7 +32,7 @@
   (check-equal? (list (format "Command for ~a: " alpha) "") (list (minibuffer-test/screen:question) (minibuffer-test/reading:input)))
   (test-user:press! "M-n RET")
   (lsp-test/servers:wait-for "alpha" "textDocument/didOpen")
-  (check-equal? (list #t (lsp-test/servers:fake-command "alpha")) (list (lsp:managed? a) (lsp:connection-command (car (lsp:connections))))))
+  (check-equal? (list #t (lsp-test/servers:fake-command "alpha")) (list (lsp:managed? a) (lsp:connection-contact (car (lsp:connections))))))
 
 (test "asked again while they run, lsp:start first asks whether to shut them down"
   (test-user:press! "C-c s")

@@ -1,7 +1,9 @@
 #!tuna
 (import (ui) (jsonrpc) (projects) (files) (buffers) (document) (views) (layout) (languages) (modes) (commands) (keys) (ask) (faces)
         (completion) (xref) (diagnostics) (docs-at-point) (status-line) (syntax) (outline) (jobs) (processes) (haml)
-        (json-rpc) (rename (only (chezscheme) format) (format %fmt)) (hooks) (options) (tables) (timers))
+        (json-rpc) (rename (only (chezscheme) format) (format %fmt)) (hooks) (options) (tables) (timers)
+        (only (net) socket? socket-receive socket-send socket-shutdown! socket-close! make-socket-cancellation socket-cancel!)
+        (only (net tcp) tcp-connect))
 
 (define %self (current-owner))
 
@@ -32,10 +34,35 @@
 
 (define %no-capabilities (%capability-set))
 
+(define-record-type (%tcp-contact %make-tcp-contact tcp-contact?)
+  (sealed #t)
+  (fields (immutable host tcp-contact-host) (immutable port tcp-contact-port)))
+
+(define (make-tcp-contact host port)
+  (unless (and (string? host) (fx> (string-length host) 0) (not (memv #\nul (string->list host))))
+    (assertion-violation 'lsp:make-tcp-contact "not a nonempty host name or IP address without NUL" host))
+  (unless (and (fixnum? port) (fx<= 1 port 65535))
+    (assertion-violation 'lsp:make-tcp-contact "not a port number from 1 to 65535" port))
+  (%make-tcp-contact (string->immutable-string host) port))
+
+;; An IPv6 address holds colons, so it is bracketed, as in a URL, to keep
+;; the port apart.
+(define (%endpoint contact)
+  (let ([host (tcp-contact-host contact)])
+    (%fmt (if (memv #\: (string->list host)) "[~a]:~a" "~a:~a") host (tcp-contact-port contact))))
+
+(define (%same-contact? a b)
+  (if (and (tcp-contact? a) (tcp-contact? b))
+      (and (string=? (tcp-contact-host a) (tcp-contact-host b)) (fx= (tcp-contact-port a) (tcp-contact-port b)))
+      (equal? a b)))
+
+(define (%contact-text contact)
+  (if (tcp-contact? contact) (%endpoint contact) (%join contact)))
+
 (define (%check-and-make-server command initialization-options configuration root ignored caps)
   (define who 'lsp:server)
-  (unless (or (procedure? command) (and (list? command) (pair? command) (for-all string? command)))
-    (assertion-violation who "neither a program and its arguments nor a procedure" command))
+  (unless (or (procedure? command) (tcp-contact? command) (and (list? command) (pair? command) (for-all string? command)))
+    (assertion-violation who "neither a program and its arguments, a TCP contact nor a procedure" command))
   (unless (or (procedure? root) (not root) (and (list? root) (for-all string? root)))
     (assertion-violation who "neither file names nor a procedure" root))
   (unless (and (enum-set? ignored) (enum-set-subset? ignored (enum-set-universe %no-capabilities)))
@@ -107,7 +134,7 @@
   "Whether a connection whose server ends without being asked starts again: #t always, #f never, or a number: when it had run that many seconds.")
 
 (options:define-option connect-timeout 30 (lambda (v) (and (real? v) (> v 0)))
-  "Seconds a server has to answer initialize before it is stopped.")
+  "Seconds a server has to answer initialize before it is stopped, and, for a server reached by host and port, first to accept the connection.")
 
 (options:define-option send-process-id? #t boolean? "Whether initialize carries Tuna's process id.")
 
@@ -331,9 +358,9 @@
 
 (define-record-type %conn
   (sealed #t)
-  (fields rpc name root folder command (mutable title) (mutable caps) (mutable ready?) (mutable docs)
+  (fields rpc name root folder contact transport (mutable title) (mutable caps) (mutable ready?) (mutable docs)
           (mutable encoding) source (mutable started-at) (mutable shutting-down?) (mutable progress)
-          (mutable error) (mutable timer) description))
+          (mutable error) (mutable timer) description (mutable waiters)))
 
 (define-record-type %doc
   (sealed #t)
@@ -344,9 +371,29 @@
 
 (define %by-rpc (make-eq-hashtable))
 
+(define %lost '())
+
+(define %refused (make-weak-eq-hashtable))
+
 (define (%conn-of who c)
   (or (and (jsonrpc:connection? c) (eq-hashtable-ref %by-rpc c #f))
       (assertion-violation who "not a connection" c)))
+
+(define (%conn-or-lost-of who c)
+  (or (and (jsonrpc:connection? c)
+           (or (eq-hashtable-ref %by-rpc c #f) (find (lambda (conn) (eq? (%conn-rpc conn) c)) %lost)))
+      (assertion-violation who "not a connection" c)))
+
+(define (%wait-until conn done?)
+  (let loop ()
+    (unless (done?)
+      (suspend (lambda (resume) (%conn-waiters-set! conn (cons resume (%conn-waiters conn)))))
+      (loop))))
+
+(define (%wake! conn)
+  (let ([waiters (%conn-waiters conn)])
+    (%conn-waiters-set! conn '())
+    (for-each (lambda (resume) (resume void)) waiters)))
 
 (define (connection? v) (and (jsonrpc:connection? v) (eq-hashtable-ref %by-rpc v #f) #t))
 
@@ -375,7 +422,7 @@
 
 (define (connection-server c) (%conn-name (%conn-of 'lsp:connection-server c)))
 (define (connection-root c) (%conn-root (%conn-of 'lsp:connection-root c)))
-(define (connection-command c) (%conn-command (%conn-of 'lsp:connection-command c)))
+(define (connection-contact c) (%conn-contact (%conn-of 'lsp:connection-contact c)))
 (define (connection-title c) (%conn-title (%conn-of 'lsp:connection-title c)))
 
 (define (connection-capability c . keys)
@@ -420,7 +467,7 @@
       (eq-hashtable-set! %reported b (cons key seen))
       (ask:message message))))
 
-(define (%command-of description root)
+(define (%contact-of description root)
   (let ([command (%server-command description)])
     (if (procedure? command) (command root) command)))
 
@@ -492,46 +539,240 @@
          ("showMessage" ("messageActionItem" ("additionalPropertiesSupport" . #f)))))
       (if (procedure? extra) '() extra))))
 
+;; The transport's threads run this code, so none of it may be a top-level
+;; definition, which can change under a running thread.
+(module %tcp
+  (tcp-open tcp-start! tcp-send! tcp-close! tcp-await-connection tcp-failure tcp-abort-all!)
+
+  ;; The mutex guards socket, outbox, closing?, asked?, trouble and left,
+  ;; the threads still to end, the last of which closes the socket. outcome
+  ;; and waiters are the main thread's.
+  (define-record-type transport
+    (sealed #t)
+    (fields host port seconds cancel mutex wake
+            (mutable socket) (mutable outbox) (mutable closing?) (mutable asked?) (mutable trouble) (mutable left)
+            (mutable outcome) (mutable waiters))
+    (protocol
+      (lambda (new)
+        (lambda (host port seconds)
+          (new host port seconds (make-socket-cancellation) (make-mutex) (make-condition)
+               #f '() #f #f #f 2 #f '())))))
+
+  (define live '())
+
+  (define-syntax with-transport-lock
+    (syntax-rules ()
+      [(_ t e1 e2 ...)
+       (call-with-cancellation-masked (lambda (restore) (with-mutex (transport-mutex t) e1 e2 ...)))]))
+
+  ;; A peer that stops reading would hold a closing connection's last
+  ;; messages, and so the connection, forever; it gets as long as
+  ;; lsp:shutdown gives a server to exit.
+  (define drain-seconds 1.5)
+
+  (define (tcp-open host port seconds)
+    (let ([t (make-transport host port seconds)])
+      (set! live (cons t live))
+      t))
+
+  (define (tcp-start! t c)
+    (fork-task (lambda (restore) (dynamic-wind void (lambda () (connect-and-read t c)) (lambda () (thread-ended! t)))))
+    (fork-task (lambda (restore) (dynamic-wind void (lambda () (write-loop t)) (lambda () (thread-ended! t))))))
+
+  (define (tcp-send! t bytes)
+    (with-transport-lock t
+      (unless (transport-closing? t)
+        (transport-outbox-set! t (cons bytes (transport-outbox t)))
+        (condition-signal (transport-wake t)))))
+
+  ;; Cancelling a connected transport at once would drop what was queued
+  ;; before the close, such as an exit notification, so its writer cancels
+  ;; once that is sent.
+  (define (tcp-close! t)
+    (if (with-transport-lock t
+          (transport-asked?-set! t #t)
+          (transport-closing?-set! t #t)
+          (condition-broadcast (transport-wake t))
+          (transport-socket t))
+        (timers:run-after drain-seconds (lambda () (socket-cancel! (transport-cancel t))))
+        (socket-cancel! (transport-cancel t))))
+
+  (define (tcp-abort-all!)
+    (for-each
+      (lambda (t)
+        (with-transport-lock t
+          (transport-asked?-set! t #t)
+          (transport-closing?-set! t #t)
+          (condition-broadcast (transport-wake t)))
+        (socket-cancel! (transport-cancel t)))
+      live))
+
+  (define (tcp-await-connection t)
+    (unless (transport-outcome t)
+      (suspend (lambda (resume) (transport-waiters-set! t (cons resume (transport-waiters t))))))
+    (eq? (transport-outcome t) #t))
+
+  (define (tcp-failure t)
+    (let ([outcome (transport-outcome t)]) (and (condition? outcome) outcome)))
+
+  (define (settle! t outcome)
+    (transport-outcome-set! t outcome)
+    (let ([waiters (transport-waiters t)])
+      (transport-waiters-set! t '())
+      (for-each (lambda (resume) (resume void)) waiters)))
+
+  (define (end! t c status) (jsonrpc:ended! c status))
+
+  (define (connect-and-read t c)
+    ;; Whatever ends the connect, the connection must end, or a waiting
+    ;; lsp:disconnect would wait for it forever.
+    (let* ([s (guard (e [(not (cancelled? e)) e])
+                (tcp-connect (transport-host t) (transport-port t) (transport-seconds t) (transport-cancel t)))]
+           [connected? (and (socket? s)
+                            (with-transport-lock t
+                              (and (not (transport-closing? t))
+                                   (begin
+                                     (transport-socket-set! t s)
+                                     (condition-broadcast (transport-wake t))
+                                     #t))))])
+      (cond
+        [connected?
+         (spawn-task (lambda (restore) (settle! t #t)))
+         (read-loop t c s)]
+        [else
+         (when (socket? s) (socket-close! s))
+         (let ([outcome (with-transport-lock t
+                          (transport-closing?-set! t #t)
+                          (condition-broadcast (transport-wake t))
+                          (if (or (transport-asked? t) (socket? s)) 'closed s))])
+           (spawn-task (lambda (restore) (settle! t outcome) (end! t c 'closed))))])))
+
+  (define (read-loop t c s)
+    (let loop ()
+      (let ([got (guard (e [(not (cancelled? e)) e]) (socket-receive s 65536 #f (transport-cancel t)))])
+        (if (bytevector? got)
+            (begin
+              (spawn-task (lambda (restore) (jsonrpc:receive! c got)))
+              (loop))
+            (let-values ([(status asked?) (with-transport-lock t
+                                            (transport-closing?-set! t #t)
+                                            (condition-broadcast (transport-wake t))
+                                            (values (cond
+                                                      [(transport-asked? t) 'closed]
+                                                      [(transport-trouble t)]
+                                                      [(eof-object? got) 'closed]
+                                                      [else got])
+                                                    (transport-asked? t)))])
+              ;; A peer that ends its side but stops reading would hold the
+              ;; writer in a send, and the socket open, for good.
+              (unless asked? (socket-cancel! (transport-cancel t)))
+              (spawn-task (lambda (restore) (end! t c status))))))))
+
+  ;; Shutting the socket down tells the peer at once, and cancelling wakes
+  ;; the reader, which a peer that keeps the connection open would leave
+  ;; waiting.
+  (define (write-loop t)
+    (let loop ()
+      (let ([work (with-mutex (transport-mutex t)
+                    (let wait ()
+                      (cond
+                        [(and (transport-socket t) (pair? (transport-outbox t)))
+                         (let ([work (reverse (transport-outbox t))])
+                           (transport-outbox-set! t '())
+                           work)]
+                        [(transport-closing? t) #f]
+                        [else (condition-wait (transport-wake t) (transport-mutex t)) (wait)])))])
+        (when (and work
+                   (guard (e [(not (cancelled? e))
+                              (with-mutex (transport-mutex t)
+                                (unless (transport-trouble t) (transport-trouble-set! t e)))
+                              #f])
+                     (for-each (lambda (bytes) (socket-send (transport-socket t) bytes #f (transport-cancel t))) work)
+                     #t))
+          (loop))))
+    (let ([s (with-mutex (transport-mutex t)
+               (transport-closing?-set! t #t)
+               (transport-socket t))])
+      (when s (guard (e [(i/o-error? e) (void)]) (socket-shutdown! s))))
+    (socket-cancel! (transport-cancel t)))
+
+  ;; A transport stays live until both threads end, so exit can still
+  ;; cancel a writer the peer has stopped reading from.
+  (define (thread-ended! t)
+    (let-values ([(last? s) (with-mutex (transport-mutex t)
+                              (transport-left-set! t (fx- (transport-left t) 1))
+                              (values (fx= (transport-left t) 0) (transport-socket t)))])
+      (when last?
+        (when s (socket-close! s))
+        (spawn-task (lambda (restore) (set! live (remq t live))))))))
+
+(import %tcp)
+
 (define (%start! name description root folder)
-  (let* ([command (%command-of description root)]
+  (let* ([contact (%contact-of description root)]
          [source (call-as-owner %self (lambda () (diagnostics:make-source)))]
+         [handlers (jsonrpc:handlers
+                     [request %on-request]
+                     [notification %on-notification]
+                     [cancel (lambda (rpc id) (jsonrpc:notify rpc "$/cancelRequest" (list (cons "id" id))))]
+                     [exit %on-exit])]
+         [transport (and (tcp-contact? contact)
+                         (tcp-open (tcp-contact-host contact) (tcp-contact-port contact) (%connect-seconds)))]
          [rpc (call-as-owner %self
                 (lambda ()
-                  (jsonrpc:start (symbol->string name) command
-                    (jsonrpc:handlers
-                      [request %on-request]
-                      [notification %on-notification]
-                      [cancel (lambda (rpc id) (jsonrpc:notify rpc "$/cancelRequest" (list (cons "id" id))))]
-                      [exit %on-exit])
-                    (processes:options [directory folder]))))]
-         [conn (make-%conn rpc name root folder command (%program-name command) '() #f '() "utf-16" source (real-time) #f #f #f #f
-                           description)])
+                  (if transport
+                      (let ([rpc (jsonrpc:open (symbol->string name)
+                                   (lambda (bytes) (tcp-send! transport bytes))
+                                   (lambda () (tcp-close! transport))
+                                   handlers)])
+                        (tcp-start! transport rpc)
+                        rpc)
+                      (jsonrpc:start (symbol->string name) contact handlers (processes:options [directory folder])))))]
+         [conn (make-%conn rpc name root folder contact transport (%title-of contact) '() #f '() "utf-16" source (real-time)
+                           #f #f #f #f description '())])
     (eq-hashtable-set! %by-rpc rpc conn)
     (set! %connections (append %connections (list conn)))
+    (set! %lost (remp (lambda (lost) (and (eq? (%conn-name lost) name) (equal? (%conn-root lost) root))) %lost))
     (call-as-owner %self (lambda () (spawn-task (lambda (restore) (%initialize! conn)))))
     conn))
 
-(define (%program-name command)
-  (let ([p (car command)])
-    (let loop ([i (fx- (string-length p) 1)])
-      (cond [(fx< i 0) p] [(char=? (string-ref p i) #\/) (substring p (fx+ i 1) (string-length p))] [else (loop (fx- i 1))]))))
+(define (%connect-seconds)
+  (let ([seconds (connect-timeout)]) (and (not (infinite? seconds)) seconds)))
+
+(define (%title-of contact)
+  (if (tcp-contact? contact)
+      (%endpoint contact)
+      (let ([p (car contact)])
+        (let loop ([i (fx- (string-length p) 1)])
+          (cond [(fx< i 0) p] [(char=? (string-ref p i) #\/) (substring p (fx+ i 1) (string-length p))] [else (loop (fx- i 1))])))))
 
 (define (%initialize! conn)
+  (when (and (or (not (%conn-transport conn)) (tcp-await-connection (%conn-transport conn)))
+             (not (%conn-shutting-down? conn)))
+    (%send-initialize! conn))
+  (%wake! conn))
+
+(define (%send-initialize! conn)
   (let* ([description (%conn-description conn)] [root (%conn-root conn)]
          [options (let ([o (%server-initialization-options description)]) (if (procedure? o) (o root) o))])
     (guard (c [(not (cancelled? c))
-               (%conn-error-set! conn (%condition-text c))
-               (report c)
-               (when (jsonrpc:running? (%conn-rpc conn)) (jsonrpc:stop! (%conn-rpc conn)))])
+               ;; A connection reached by host and port closes at once when
+               ;; asked, even while it initializes, which is then no error.
+               (unless (and (%conn-transport conn) (%conn-shutting-down? conn) (jsonrpc:ended? c))
+                 (%conn-error-set! conn (%condition-text c))
+                 (report c))
+               (when (jsonrpc:running? (%conn-rpc conn))
+                 (when (%conn-transport conn) (%conn-shutting-down?-set! conn #t))
+                 (jsonrpc:stop! (%conn-rpc conn)))])
       (let ([result (jsonrpc:request (%conn-rpc conn) "initialize"
-                      `(("processId" . ,(if (send-process-id?) (%getpid) 'null))
+                      `(("processId" . ,(if (and (send-process-id?) (not (%conn-transport conn))) (%getpid) 'null))
                         ("clientInfo" ("name" . "Tuna"))
                         ("rootPath" . ,(or root 'null))
                         ("rootUri" . ,(if root (path->uri root) 'null))
                         ("workspaceFolders" . ,(%workspace-folders root))
                         ("capabilities" . ,(%client-capabilities description))
                         ("initializationOptions" . ,options))
-                      (connect-timeout))])
+                      (%connect-seconds))])
         (%conn-caps-set! conn (or (%ref result "capabilities") '()))
         (let ([name (%ref result "serverInfo" "name")]) (when (string? name) (%conn-title-set! conn name)))
         (%conn-encoding-set! conn (or (%ref result "capabilities" "positionEncoding") "utf-16"))
@@ -641,7 +882,8 @@
            [(not description)
             (%report-once! b (cons 'no-server name) (%fmt "lsp: no server is defined as ~a" name))
             (loop (cdr names))]
-           [(let ([command (%server-command description)]) (or (procedure? command) (processes:program-path (car command))))
+           [(let ([command (%server-command description)])
+              (or (procedure? command) (tcp-contact? command) (processes:program-path (car command))))
             name]
            [else (loop (cdr names))]))])))
 
@@ -677,6 +919,7 @@
 
 (define (%ensure! b)
   (eq-hashtable-delete! %undrawn b)
+  (eq-hashtable-delete! %refused b)
   (let* ([path (files:path b)] [mode (modes:major-mode b)] [language (languages:of mode)]
          [spec (and language (tables:ref language-servers language #f))])
     (cond
@@ -701,12 +944,32 @@
              (let* ([description (tables:ref servers name #f)]
                     [reached (and (extend-to-xref?) (hashtable-ref %xref-reached path #f))]
                     [root (let ([r (%root-of description path)]) (and r (%with-slash r)))]
-                    [conn (or (and reached (%conn-name reached) (eq? (%conn-name reached) name)
-                                   (memq reached %connections) reached)
-                              (%find-conn name root)
-                              (%start! name description root (or root (%folder-of path))))])
-               (unless (%doc-of conn b) (%manage! conn b path))))
+                    [found (%find-conn name root)]
+                    [conn (cond
+                            [(and reached (%conn-name reached) (eq? (%conn-name reached) name) (memq reached %connections))
+                             reached]
+                            [(not found) (%start! name description root (or root (%folder-of path)))]
+                            [(and (not (%doc-of found b)) (%refuse-if-moved! b found description)) #f]
+                            [else found])])
+               (when (and conn (not (%doc-of conn b))) (%manage! conn b path))))
            wanted))])))
+
+;; A buffer that joined a connection to another endpoint than its server's
+;; description now names would send its text where it was not meant to
+;; go, so it joins none, and connecting anew is the user's call. A changed
+;; command is joined.
+(define (%refuse-if-moved! b conn description)
+  (let ([live (%conn-contact conn)] [command (%server-command description)])
+    (and (or (tcp-contact? live) (not (list? command)))
+         (let ([now (%contact-of description (%conn-root conn))])
+           (and (or (tcp-contact? live) (tcp-contact? now))
+                (not (%same-contact? live now))
+                (begin
+                  (eq-hashtable-update! %refused b (lambda (conns) (if (memq conn conns) conns (cons conn conns))) '())
+                  (%report-once! b (list 'moved (%conn-name conn) (%contact-text live) (%contact-text now))
+                    (%fmt "lsp: ~a's connection for ~a is to ~a, but the server now names ~a; lsp:reconnect connects there"
+                          (%conn-name conn) (or (%conn-root conn) "files in no project") (%contact-text live) (%contact-text now)))
+                  #t))))))
 
 (define (%release-all! b keep)
   (for-each (lambda (conn) (unless (memq conn keep) (%release! conn b))) (%conns-of b)))
@@ -993,16 +1256,35 @@
         (for-each (lambda (d) (let ([b (%doc-buffer d)]) (when (buffers:live? b) (%remove-doc-entries! conn b)))) docs)
         (diagnostics:clear! (%conn-source conn))
         (for-each (lambda (d) (let ([b (%doc-buffer d)]) (when (and (buffers:live? b) (null? (%conns-of b))) (%tear-down-buffer! b) (buffers:with-buffer b (managed b))))) docs)
-        (ask:message (%fmt "~a exited with status ~a" (%conn-title conn) status))
-        (unless asked?
-          (let ([again (autoreconnect)])
-            (cond
-              [(or (eq? again #t) (and (real? again) (>= ran again)))
-               (ask:message "Reconnecting after unexpected server exit.")
-               (let ([new (%start! (%conn-name conn) (tables:ref servers (%conn-name conn) (%conn-description conn)) (%conn-root conn) (%conn-folder conn))])
-                 (for-each (lambda (d) (let ([b (%doc-buffer d)]) (when (buffers:live? b) (%manage! new b (%doc-path d))))) docs))
-               (ask:message "Reconnected!")]
-              [again (ask:message "Not auto-reconnecting, last one didn't last long.")])))))))
+        (%wake! conn)
+        (if (%conn-transport conn)
+            (%tcp-ended! conn status asked?)
+            (%process-ended! conn status asked? ran docs))))))
+
+;; Another program may hold the port once the connection is lost, so it
+;; is not made again unasked, whatever lsp:autoreconnect says.
+(define (%tcp-ended! conn status asked?)
+  (let* ([endpoint (%endpoint (%conn-contact conn))] [failure (tcp-failure (%conn-transport conn))]
+         [who (if (string=? (%conn-title conn) endpoint) (%fmt "lsp: ~a" (%conn-name conn)) (%conn-title conn))])
+    (cond
+      [failure (ask:message (%fmt "~a could not connect to ~a: ~a" who endpoint (%condition-text failure)))]
+      [asked? (ask:message (%fmt "~a disconnected from ~a" who endpoint))]
+      [else
+       (set! %lost (cons conn %lost))
+       (ask:message (%fmt "~a lost its connection to ~a~a; lsp:reconnect connects again" who endpoint
+                          (if (condition? status) (string-append ": " (%condition-text status)) "")))])))
+
+(define (%process-ended! conn status asked? ran docs)
+  (ask:message (%fmt "~a exited with status ~a" (%conn-title conn) status))
+  (unless asked?
+    (let ([again (autoreconnect)])
+      (cond
+        [(or (eq? again #t) (and (real? again) (>= ran again)))
+         (ask:message "Reconnecting after unexpected server exit.")
+         (let ([new (%start! (%conn-name conn) (tables:ref servers (%conn-name conn) (%conn-description conn)) (%conn-root conn) (%conn-folder conn))])
+           (for-each (lambda (d) (let ([b (%doc-buffer d)]) (when (buffers:live? b) (%manage! new b (%doc-path d))))) docs))
+         (ask:message "Reconnected!")]
+        [again (ask:message "Not auto-reconnecting, last one didn't last long.")]))))
 
 
 (define (%shutdown! conn)
@@ -1015,34 +1297,83 @@
         (when (%conn-ready? conn)
           (jsonrpc:request rpc "shutdown" 'null 1.5)
           (jsonrpc:notify rpc "exit" 'null)))
-      (let wait ([n 0])
-        (when (and (jsonrpc:running? rpc) (< n 15))
-          (timers:sleep 0.1)
-          (wait (+ n 1))))
-      (when (jsonrpc:running? rpc) (jsonrpc:stop! rpc)))))
+      (if (%conn-transport conn)
+          (%close-transport! conn)
+          (begin
+            (let wait ([n 0])
+              (when (and (jsonrpc:running? rpc) (< n 15))
+                (timers:sleep 0.1)
+                (wait (+ n 1))))
+            (when (jsonrpc:running? rpc) (jsonrpc:stop! rpc)))))))
+
+;; A server reached by host and port may serve others, so Tuna's ceasing
+;; to use it does not ask it to exit.
+(define (%disconnect! conn)
+  (if (%conn-transport conn)
+      (begin
+        (%conn-shutting-down?-set! conn #t)
+        (when (jsonrpc:running? (%conn-rpc conn))
+          (for-each (lambda (d) (%close! conn d)) (%conn-docs conn))
+          (%close-transport! conn)))
+      (%shutdown! conn)))
+
+(define (%close-transport! conn)
+  (jsonrpc:stop! (%conn-rpc conn))
+  (%wait-until conn (lambda () (not (%live? conn)))))
 
 (define (%current-conn who)
-  (let* ([b (buffers:current)] [conns (if b (%ordered-conns b) '())])
-    (cond
-      [(null? conns) (error who "The buffer is managed by no server")]
-      [(null? (cdr conns)) (%conn-rpc (car conns))]
-      [else (ask:choice "Connection: " (map (lambda (c) (cons (%conn-title c) (%conn-rpc c))) conns))])))
+  (%choose-conn who (let ([b (buffers:current)]) (if b (%ordered-conns b) '()))))
+
+(define (%choose-conn who conns)
+  (cond
+    [(null? conns) (error who "The buffer is managed by no server")]
+    [(null? (cdr conns)) (%conn-rpc (car conns))]
+    [else (ask:choice "Connection: " (map (lambda (c) (cons (%conn-title c) (%conn-rpc c))) conns))]))
 
 (commands:define-command (shutdown [c (%current-conn 'lsp:shutdown)])
-  "Asks connection C's server to shut down and exit, stopping it when it has not exited after 1.5 seconds."
+  "Asks connection C's server to shut down and exit, then stops it when it has not exited after 1.5 seconds or, for a server reached by host and port, closes the connection."
   (%shutdown! (%conn-of 'lsp:shutdown c)))
 
 (commands:define-command (shutdown-all)
   "Shuts down every connection."
   (for-each %shutdown! %connections))
 
-(commands:define-command (reconnect [c (%current-conn 'lsp:reconnect)])
-  "Shuts down connection C and starts its server again for the same root and buffers, with its description now."
-  (let* ([conn (%conn-of 'lsp:reconnect c)] [docs (%conn-docs conn)])
-    (%shutdown! conn)
+(commands:define-command (disconnect [c (%current-conn 'lsp:disconnect)])
+  "Closes connection C to a server reached by host and port without asking it to shut down or exit, releasing its buffers; shuts down one whose server Tuna started, as lsp:shutdown does."
+  (%disconnect! (%conn-of 'lsp:disconnect c)))
+
+(define (%reconnectable-conn)
+  (%choose-conn 'lsp:reconnect
+    (let ([b (buffers:current)])
+      (if b
+          (append (%ordered-conns b)
+                  (filter (lambda (conn) (%doc-of conn b)) %lost)
+                  (filter %live? (eq-hashtable-ref %refused b '())))
+          '()))))
+
+(define (%take-refused! conn)
+  (let-values ([(bs conns) (hashtable-entries %refused)])
+    (let loop ([i 0] [taken '()])
+      (if (fx= i (vector-length bs))
+          taken
+          (let ([b (vector-ref bs i)] [refused (vector-ref conns i)])
+            (if (memq conn refused)
+                (begin
+                  (eq-hashtable-set! %refused b (remq conn refused))
+                  (loop (fx+ i 1) (if (and (buffers:live? b) (files:path b)) (cons b taken) taken)))
+                (loop (fx+ i 1) taken)))))))
+
+(commands:define-command (reconnect [c (%reconnectable-conn)])
+  "Starts connection C's server again for the same root and buffers, with its description now, after shutting it down, or closing the connection when the server was reached by host and port; C may be such a connection that was lost, or one a buffer was refused because its server now names another endpoint, which then joins the new one."
+  (let* ([conn (%conn-or-lost-of 'lsp:reconnect c)] [docs (%conn-docs conn)] [refused (%take-refused! conn)])
+    (if (%live? conn) (%disconnect! conn) (set! %lost (remq conn %lost)))
     (let ([new (%start! (%conn-name conn) (tables:ref servers (%conn-name conn) (%conn-description conn)) (%conn-root conn) (%conn-folder conn))])
       (for-each (lambda (d) (let ([b (%doc-buffer d)]) (when (buffers:live? b) (%manage! new b (%doc-path d))))) docs)
-      (ask:message "Reconnected!"))))
+      (for-each (lambda (b) (unless (%doc-of new b) (%manage! new b (files:path b)))) refused)
+      (when (%conn-transport new)
+        (%wait-until new (lambda () (or (%conn-ready? new) (not (%live? new))))))
+      (when (or (not (%conn-transport new)) (%conn-ready? new))
+        (ask:message "Reconnected!")))))
 
 (commands:define-command (send-configuration [c (%current-conn 'lsp:send-configuration)])
   "Sends connection C its server's configuration as lsp:servers describes it now."
@@ -1053,25 +1384,27 @@
   (layout:display-buffer (jsonrpc:events-buffer c)))
 
 (commands:define-command (start)
-  "Starts the current buffer's connections, after asking whether to shut down those running, and makes it managed; with C-u, asks for each server's command line."
+  "Starts the current buffer's connections, after asking whether to shut down those running, or close those to a server reached by host and port, and makes it managed; with C-u, asks for each server's command line."
   (let ([b (buffers:current)])
     (unless (and b (files:path b))
       (error 'lsp:start "The buffer visits no file"))
     (let ([running (%conns-of b)])
       (when (and (pair? running) (ask:yes-or-no? "Shut down the buffer's servers first? "))
-        (for-each %shutdown! running)))
+        (for-each %disconnect! running)))
     (when (commands:prefix-argument)
       (let* ([language (%language-id b)] [spec (or (and language (tables:ref language-servers language #f)) '())])
         (for-each
           (lambda (element)
             (let* ([name (%resolve b element)] [description (and name (tables:ref servers name #f))])
               (when description
-                (let ([line (ask:line (%fmt "Command for ~a: " name)
-                              (let ([c (%server-command description)]) (if (procedure? c) "" (%join c))))])
-                  (tables:set! servers name
-                    (%make-server (%split-on line #\space) (%server-initialization-options description)
-                                  (%server-configuration description) (%server-root description)
-                                  (%server-ignored description) (%server-capabilities description)))))))
+                (let* ([command (%server-command description)]
+                       [offered (if (procedure? command) "" (%contact-text command))]
+                       [line (ask:line (%fmt "Command for ~a: " name) offered)])
+                  (unless (and (tcp-contact? command) (string=? line offered))
+                    (tables:set! servers name
+                      (%make-server (%split-on line #\space) (%server-initialization-options description)
+                                    (%server-configuration description) (%server-root description)
+                                    (%server-ignored description) (%server-capabilities description))))))))
           spec)))
     (%ensure! b)))
 
@@ -1082,8 +1415,10 @@
     (lambda (conn)
       (%release! conn b)
       (when (and (autoshutdown?) (null? (%conn-docs conn)))
-        (spawn-task (lambda (restore) (%shutdown! conn)))))
-    (%conns-of b)))
+        (spawn-task (lambda (restore) (%disconnect! conn)))))
+    (%conns-of b))
+  (for-each (lambda (conn) (%conn-docs-set! conn (remp (lambda (d) (eq? (%doc-buffer d) b)) (%conn-docs conn)))) %lost)
+  (set! %lost (filter (lambda (conn) (exists (lambda (d) (buffers:live? (%doc-buffer d))) (%conn-docs conn))) %lost)))
 
 ;; A mode change drops the buffer's scope with the local entries; the
 ;; connections that served the old mode let it go unless a mode hook's
@@ -2300,3 +2635,6 @@
 (hooks:add! files:after-save %did-save)
 (hooks:add! commands:before-command %clear-highlights!)
 (hooks:add! commands:after-command %after-command)
+;; A connection's reader waits in the system for its server, and exit
+;; waits for every thread to end.
+(on-exit tcp-abort-all!)
