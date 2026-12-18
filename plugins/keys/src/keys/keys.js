@@ -40,6 +40,17 @@ function modifiers(e) {
   return names;
 }
 
+// A character typed into text the page edits natively comes back as the
+// browser's beforeinput, which an input method, autocorrection or
+// dictation sends too, and is told from there: taken here as well, it
+// would reach Tuna twice. Text the selection is not in takes nothing.
+function typedNatively(e) {
+  if (e.ctrlKey || e.altKey || e.metaKey || [...e.key].length !== 1) return false;
+  if (!(e.target instanceof HTMLElement) || !e.target.isContentEditable) return false;
+  const s = document.getSelection();
+  return s !== null && s.rangeCount > 0 && e.target.contains(s.anchorNode) && e.target.contains(s.focusNode);
+}
+
 function typed(e) {
   // Key code 229 marks a key an input method takes, in browsers that do
   // not set isComposing on the first one.
@@ -48,7 +59,7 @@ function typed(e) {
   // which Tuna may take as Meta.
   if (e.key === "Dead" && !(mac && e.altKey)) return;
   if ([...e.key].length !== 1 && !/^[A-Za-z0-9]+$/.test(e.key)) return;
-  if (pasteKey(e)) return;
+  if (pasteKey(e) || typedNatively(e)) return;
   e.preventDefault();
   return event({ type: "key", key: e.key, code: e.code, modifiers: modifiers(e) });
 }
