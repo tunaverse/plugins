@@ -1,0 +1,177 @@
+(import (tuna) (test) (test-user) (test-runner) (json) (options) (tables) (hooks) (commands) (keys) (modes) (layout)
+        (views) (buffers) (editing) (editing-test scene))
+
+(commands:define-command (test-move) "Does nothing." (void))
+(commands:define-command (test-other) "Does nothing." (void))
+
+(tables:define-table test-keymap)
+
+(hooks:add! keys:find-keymaps (lambda (c posn) (list test-keymap)) -50)
+
+(tables:set! views:previews test-move "test-move")
+
+(define b (editing-test/scene:show! "hello world\n" 1))
+
+(define (view) (layout:selected-view))
+
+;; The preview the last screen drew on the selected view, as an
+;; association list, or #f.
+(define (preview-drawn)
+  (test-user:settle)
+  (let* ([id (number->string (views:id (view)))]
+         [el (find (lambda (e) (equal? id (test-user:element-attribute e "data-view")))
+                   (test-user:elements-with (test-user:screen) "data-view"))]
+         [p (test-user:element-attribute el "preview")])
+    (and p (string->json p))))
+
+;; The page's key names drawn, each with its kind or null, or #f.
+(define (keys-drawn) (let ([p (preview-drawn)]) (and p (cdr (assoc "keys" p)))))
+
+(define (drawn key) (let ([found (assoc key (or (keys-drawn) '()))]) (if found (cdr found) 'absent)))
+
+(define (preview-field name) (cdr (assoc name (preview-drawn))))
+
+(define (redraw!) (views:set-point! (view) (if (= (views:point (view)) 1) 2 1)))
+
+(test "each key whose command has a kind is drawn by the page's name for it, and a remapped command's kind is the remapping's"
+  (keys:bind! test-keymap "C-f" test-move)
+  (keys:bind! test-keymap "<down>" test-move)
+  (keys:bind! test-keymap "C-b" test-other)
+  (keys:remap! test-keymap test-other test-move)
+  (redraw!)
+  (check-equal? "test-move" (drawn "C-f"))
+  (check-equal? "test-move" (drawn "ArrowDown"))
+  (check-equal? "test-move" (drawn "C-b"))
+  (tables:remove! test-keymap test-other))
+
+(test "a character key that runs another command than an unnamed character is drawn, with its kind or none, and a key with neither is not"
+  (keys:bind! test-keymap "n" test-move)
+  (keys:bind! test-keymap "q" test-other)
+  (keys:bind! test-keymap "C-c" test-other)
+  (redraw!)
+  (check-equal? "test-move" (drawn "n"))
+  (check-equal? 'null (drawn "q"))
+  (check-equal? 'absent (drawn "C-c"))
+  (check-equal? 'absent (drawn "x"))
+  (tables:remove! test-keymap "n")
+  (tables:remove! test-keymap "q")
+  (tables:remove! test-keymap "C-c"))
+
+(test "a character key that starts a sequence is drawn with no kind"
+  (keys:bind! test-keymap "* m" test-move)
+  (redraw!)
+  (check-equal? 'null (drawn "*"))
+  (tables:remove! test-keymap "* m")
+  (tables:remove! test-keymap "*"))
+
+(test "a key bound with Shift is drawn, with its kind or none, so the page does not take it for the key without Shift"
+  (keys:bind! test-keymap "S-<down>" test-other)
+  (redraw!)
+  (check-equal? 'null (drawn "S-ArrowDown"))
+  (check-equal? 'absent (drawn "S-ArrowUp"))
+  (tables:remove! test-keymap "S-<down>"))
+
+(test "no preview is drawn while a prefix key or a prefix argument waits"
+  (keys:bind! test-keymap "C-f" test-move)
+  (test-user:press! "C-x")
+  (check-equal? #f (preview-drawn))
+  (test-runner:reports-during (lambda () (test-user:press! "C-g")))
+  (test-user:press! "C-u")
+  (check-equal? #f (preview-drawn))
+  (test-user:press! "C-g")
+  (check-equal? "test-move" (drawn "C-f")))
+
+(test "with views:show-previews? off the keys are still drawn, and the page told to show nothing; a secret buffer has no preview"
+  (options:set! views:show-previews? #f)
+  (redraw!)
+  (check-equal? "test-move" (drawn "C-f"))
+  (check-equal? #f (preview-field "show"))
+  (options:set! views:show-previews? #t)
+  (redraw!)
+  (check-equal? #t (preview-field "show"))
+  (buffers:with-buffer b (options:set-local! keys:secret? #t))
+  (redraw!)
+  (check-equal? #f (preview-drawn))
+  (buffers:with-buffer b (options:set-local! keys:secret? #f))
+  (redraw!)
+  (check-equal? "test-move" (drawn "C-f")))
+
+(test "a plugin's advice decides a key's kind"
+  (let ([advice (lambda (next view key command) (if (eq? command test-move) #f (next view key command)))])
+    (advice-add! views:preview-kind advice)
+    (redraw!)
+    (check-equal? 'absent (drawn "C-f"))
+    (advice-remove! views:preview-kind advice)
+    (redraw!)
+    (check-equal? "test-move" (drawn "C-f"))))
+
+(test "a kind that is not a name is reported and not drawn"
+  (tables:set! views:previews test-other "Not a name")
+  (keys:bind! test-keymap "C-o" test-other)
+  (let* ([seen #f] [reported (test-runner:reports-during (lambda () (redraw!) (set! seen (drawn "C-o"))))])
+    (check-equal? #t (and (pair? reported) (for-all (lambda (c) (eq? 'views:preview-kind (condition-who c))) reported)))
+    (check-equal? 'absent seen))
+  (tables:remove! views:previews test-other)
+  (tables:remove! test-keymap "C-o"))
+
+(test "a hundred screens of a view whose keymaps do not change take the keys from one walk"
+  (redraw!)
+  (test-user:settle)
+  (let ([walked (views:call-with-view (view) (lambda () (keys:one-key-bindings (test-user:client))))])
+    (do ([i 0 (+ i 1)]) ((= i 100))
+      (redraw!)
+      (test-user:settle))
+    (check-equal? #t (for-all eq? walked (views:call-with-view (view) (lambda () (keys:one-key-bindings (test-user:client))))))))
+
+(define (only-by? who reported) (and (pair? reported) (for-all (lambda (c) (eq? who (condition-who c))) reported)))
+
+(define (cursor-fields) (vector->list (preview-field "cursors")))
+
+(test "the preview lists the cursor of a view that has one, with its point, side and mark, and what an advice tells of it"
+  (views:set-mark! (view) #f)
+  (views:set-point! (view) 3)
+  (let ([c (car (cursor-fields))])
+    (check-equal? '(3 1 null) (map (lambda (k) (cdr (assoc k c))) '("point" "side" "mark"))))
+  (views:set-mark! (view) 5)
+  (check-equal? 5 (cdr (assoc "mark" (car (cursor-fields)))))
+  (let ([advice (lambda (next view cursor) (cons (cons "goal" 40) (next view cursor)))])
+    (advice-add! views:preview-cursor advice)
+    (redraw!)
+    (check-equal? 40 (cdr (assoc "goal" (car (cursor-fields)))))
+    (advice-remove! views:preview-cursor advice))
+  (views:set-mark! (view) #f))
+
+(test "a view with several cursors has no preview, unless an advice names the cursors shown, primary first"
+  (views:set-point! (view) 2)
+  (let ([second (views:add-cursor! (view) 6)])
+    (test-user:settle)
+    (check-equal? #f (preview-drawn))
+    (let ([all (lambda (next view) (views:cursors view))])
+      (advice-add! views:preview-cursors all)
+      (redraw!)
+      (check-equal? (list (views:point (view)) 6) (map (lambda (c) (cdr (assoc "point" c))) (cursor-fields)))
+      (advice-remove! views:preview-cursors all))
+    (views:remove-cursor! (view) second))
+  (redraw!)
+  (check-equal? 1 (length (cursor-fields))))
+
+(test "an advice tells the kinds what they need of the view"
+  (let ([advice (lambda (next view) (cons (cons "words" "_") (next view)))])
+    (advice-add! views:preview-data advice)
+    (redraw!)
+    (check-equal? "_" (cdr (assoc "words" (preview-field "data"))))
+    (advice-remove! views:preview-data advice)))
+
+(test "an advice that tells what the page cannot be sent, or names no cursor of the view, is reported, and the page told nothing of it"
+  (let ([bad (lambda (next view cursor) (list (cons "goal" (lambda () 1))))])
+    (advice-add! views:preview-cursor bad)
+    (let* ([seen #f] [reported (test-runner:reports-during (lambda () (redraw!) (set! seen (car (cursor-fields)))))])
+      (check-equal? #f (assoc "goal" seen))
+      (check-equal? #t (only-by? 'views:preview-cursor reported)))
+    (advice-remove! views:preview-cursor bad))
+  (let ([bad (lambda (next view) '(none))])
+    (advice-add! views:preview-cursors bad)
+    (let* ([seen 'unset] [reported (test-runner:reports-during (lambda () (redraw!) (set! seen (preview-drawn))))])
+      (check-equal? #f seen)
+      (check-equal? #t (only-by? 'views:preview-cursors reported)))
+    (advice-remove! views:preview-cursors bad)))

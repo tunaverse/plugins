@@ -39,6 +39,12 @@
 (options:define-option point-after-insertion? #f boolean?
   "Whether a view's point where text is inserted stays after the text, and the view follows it; read when the view shows the buffer, and set locally by a buffer's mode.")
 
+(options:define-option show-previews? #t boolean?
+  "Whether the page shows what keys and clicks do before Tuna confirms them.")
+
+(tables:define-table previews
+  "Commands whose effect the page shows before Tuna runs them, as keys; each value names a preview kind.")
+
 (tables:define-table span-properties
   "Maps a key of a span's value to a procedure that returns attributes for the span's element.")
 
@@ -3621,6 +3627,7 @@
                               ["pin" (let ([pin (pin-prop v ctx cs)]) (and pin (prop pin)))]
                               ["selection" (and native? (prop (vector (or (mark-of primary) (point-of primary)) (point-of primary))))]
                               ["moved" (let ([moved (and native? (moved-prop v c cs))]) (and moved (prop moved)))]
+                              ["preview" (let ([preview (and native? (preview-prop v c))]) (and preview (prop preview)))]
                               ["asks" (client-view-asks cs)]
                               ["question" (and question (prop (question-prop question)))]
                               ["reach" (number->string (inexact (drawn-screens)))]
@@ -3668,6 +3675,83 @@
                     (vector (buffers:edit-version e) (buffers:edit-start e) (buffers:piece-length (buffers:edit-removed e))
                             (buffers:piece-length (buffers:edit-inserted e)) (if r (receipt-number r) 'null) (if r (receipt-text r) 'null))))
                 (list-tail edits (fxmax 0 (fx- (length edits) most-moved)))))])))
+
+  ;; What the page may show before Tuna runs a key, by the page's name
+  ;; for the key: the preview kind of each key whose command has one,
+  ;; and no kind for each character key that does other than what an
+  ;; unnamed character does, or for a key bound with Shift, which the
+  ;; page would otherwise take for the key without it. With them the
+  ;; cursors whose effects it shows and what their kinds are told.
+  ;; Nothing while a key's meaning waits on what came before it, or for
+  ;; a secret buffer, whose typing no page shows. The keys are drawn
+  ;; with previews off too: what the page shows is a display setting,
+  ;; and must not change what the page measures and tells.
+  (define (preview-prop v c)
+    (let ([b (bound-buffer v)])
+      (and b (not (keys:pending c)) (not (keys:reading c)) (not (keys:prefix-description c))
+           (with-view-bound v b
+             (lambda ()
+               (let ([cursors (drawn-preview-cursors v)])
+                 (and (pair? cursors) (not (keys:secret?))
+                      (list (cons "keys" (preview-keys v (keys:one-key-bindings c)))
+                            (cons "cursors" (list->vector (map (lambda (cur) (preview-cursor-prop v cur)) cursors)))
+                            (cons "data" (drawn-entries 'views:preview-data (lambda () (preview-data v))))
+                            (cons "show" (show-previews?))))))))))
+
+  (define (preview-keys v bindings)
+    (let ([typing (cdr (or (assoc "<printing-char>" bindings) '(#f . #f)))])
+      (fold-right
+        (lambda (binding acc)
+          (let* ([key (car binding)] [command (cdr binding)]
+                 [kind (and (commands:command? command) (drawn-preview-kind v key command))]
+                 [name (and (or kind (and (fx= (string-length key) 1) (not (eq? command typing))) (shifted-key? key))
+                            (keys:page-key-name key))])
+            (if name (cons (cons name (or kind 'null)) acc) acc)))
+        '() bindings)))
+
+  (define (shifted-key? key)
+    (let loop ([i 0])
+      (and (fx< (fx+ i 1) (string-length key)) (char=? (string-ref key (fx+ i 1)) #\-)
+           (or (char=? (string-ref key i) #\S) (loop (fx+ i 2))))))
+
+  (define (preview-cursor-prop v cur)
+    (append (list (cons "point" (point-of cur)) (cons "side" (cursor-record-side cur)) (cons "mark" (or (mark-of cur) 'null)))
+            (drawn-entries 'views:preview-cursor (lambda () (preview-cursor v cur)))))
+
+  (define (drawn-preview-cursors v)
+    (let ([cs (guard (e [(not (cancelled? e)) (report e) '()]) (preview-cursors v))])
+      (if (and (list? cs) (for-all (lambda (c) (memq c (view-record-cursors v))) cs))
+          cs
+          (begin
+            (report (condition (make-who-condition 'views:preview-cursors) (make-message-condition "not a list of the view's cursors")
+                               (make-irritants-condition (list cs))))
+            '()))))
+
+  ;; An advice's mistake is reported and the screen still drawn, so
+  ;; what it tells the page is checked to be names with values the page
+  ;; can be sent.
+  (define (drawn-entries who thunk)
+    (let ([entries (guard (e [(not (cancelled? e)) (report e) '()]) (thunk))])
+      (if (and (list? entries) (for-all (lambda (e) (and (pair? e) (string? (car e)))) entries)
+               (guard (e [(assertion-violation? e) #f]) (web:attribute-json entries) #t))
+          entries
+          (begin
+            (report (condition (make-who-condition who) (make-message-condition "not a list of names and values the page can be sent")
+                               (make-irritants-condition (list entries))))
+            '()))))
+
+  (define (preview-kind-name? v)
+    (and (string? v) (fx<= 1 (string-length v) 64)
+         (for-all (lambda (c) (or (char<=? #\a c #\z) (char<=? #\0 c #\9) (char=? c #\-))) (string->list v))))
+
+  (define (drawn-preview-kind v key command)
+    (let ([kind (guard (e [(not (cancelled? e)) (report e) #f]) (preview-kind v key command))])
+      (if (or (not kind) (preview-kind-name? kind))
+          kind
+          (begin
+            (report (condition (make-who-condition 'views:preview-kind) (make-message-condition "not #f or a kind's name")
+                               (make-irritants-condition (list kind))))
+            #f))))
 
   (define (drawn-input-state v c)
     (let ([state (guard (e [(not (cancelled? e)) (report e) 'off]) (input-state v c))])
@@ -6922,6 +7006,36 @@
     (if (string? p)
         (web:refuse-input 'views:input-position p)
         p)))
+
+;; A plugin whose command's preview depends on more than the command
+;; advises this, as one whose command previews only under an option.
+(define (preview-kind view key command)
+  (check-view 'views:preview-kind view)
+  (unless (string? key)
+    (assertion-violation 'views:preview-kind "not a key" key))
+  (unless (commands:command? command)
+    (assertion-violation 'views:preview-kind "not a command" command))
+  (tables:ref previews command #f))
+
+;; Nothing here: what a kind needs beyond the rows, as a mode's word
+;; characters, is known to the plugin whose commands the kind shows,
+;; which advises this.
+(define (preview-data view)
+  (check-view 'views:preview-data view)
+  '())
+
+;; All of a view with one cursor; none where there are several, since no
+;; plugin yet checks that its commands at several cursors do what the
+;; kinds show.
+(define (preview-cursors view)
+  (let ([cs (cursors view)]) (if (null? (cdr cs)) cs '())))
+
+;; Nothing here: what a cursor's motion keeps, as its goal, is known to
+;; the plugin whose commands move it, which advises this.
+(define (preview-cursor view cursor)
+  (check-view 'views:preview-cursor view)
+  (check-cursor 'views:preview-cursor cursor)
+  '())
 
 ;; Off here: what a key runs is known to the plugins that bind keys,
 ;; which advise it.
