@@ -2567,11 +2567,100 @@
     (when (and v (views:buffer v)) (clear-view-marks! v)))
   (quit))
 
+;; The characters a key types, which a binding other than self-insert
+;; takes for a key: a page edits the view natively only where each of
+;; them would type itself.
+(define %typed-keys
+  (cons "SPC" (map (lambda (i) (string (integer->char (fx+ i 33)))) (iota 94))))
+
+;; Why a page may not edit VIEW natively for CLIENT, or #f. A key read
+;; or typed after a prefix means what the binding makes of it, and the
+;; text of a secret buffer goes to no input method.
+(define (%keys-only-reason view client)
+  (let ([b (views:buffer view)])
+    (cond
+      [(and b (buffers:with-buffer b (keys:secret?))) "the text is secret"]
+      [(keys:reading client) "a command was reading a key"]
+      [(keys:pending client) "a prefix key was pending"]
+      [(keys:prefix-description client) "a prefix argument was given"]
+      [(layout:part-mode?) "the layout was taking keys"]
+      [(let ([keymaps (views:call-with-view view (lambda () (keys:active-keymaps client)))])
+         (exists (lambda (key) (not (eq? (keys:lookup-in keymaps key) self-insert))) %typed-keys))
+       "a key there runs a command other than typing"]
+      [else #f])))
+
+(define (%input-state next view client)
+  (cond
+    [(not (and (eq? view (layout:selected-view)) (views:buffer view))) 'off]
+    [(%keys-only-reason view client) 'keys]
+    [else 'text]))
+
+(define (%input-field who item name valid?)
+  (let ([v (cdr (or (assoc name item) '(#f . #f)))])
+    (unless (valid? v)
+      (assertion-violation who "not an input of this type" item))
+    v))
+
+;; An edit is made where the page names, which only text it edits
+;; natively may be; one the page sent as keys would have been the keys'.
+(define (%edit-view who client)
+  (let ([view (layout:selected-view)])
+    (unless (eq? (views:input-state view client) 'text)
+      (web:refuse-input who
+        (string-append "an edit came where keys are taken: "
+          (or (%keys-only-reason view client) "the view takes no typing"))))
+    view))
+
+(define (%most-input-text? v)
+  (and (string? v) (fx<= (string-length v) 16384)))
+
+(define (%range? v)
+  (and (vector? v) (fx= (vector-length v) 2)))
+
+(commands:define-command (%replace-input view from to text)
+  "Replaces the text from FROM to TO with TEXT, leaving point after it, as an input method's edit does."
+  (let* ([b (views:buffer view)] [primary (car (views:cursors view))] [edit (buffers:replace! b from to text)])
+    (place-cursor! view primary (fx+ (buffers:edit-start edit) (buffers:piece-length (buffers:edit-inserted edit))) #f)))
+
+(define (%edit-input client item)
+  (let* ([text (%input-field 'editing:edit-input item "text" %most-input-text?)]
+         [range (cdr (or (assoc "range" item) '(#f . #f)))]
+         [view (%edit-view 'editing:edit-input client)])
+    (unless (or (not range) (%range? range))
+      (assertion-violation 'editing:edit-input "not an input of this type" item))
+    (let-values ([(from to)
+                  (if range
+                      (let ([a (views:input-position view item (vector-ref range 0))]
+                            [z (views:input-position view item (vector-ref range 1))])
+                        (values (fxmin a z) (fxmax a z)))
+                      (let ([p (views:point view)]) (values p p)))])
+      (views:call-with-view view (lambda () (keys:run-as-input client %replace-input view from to text))))))
+
+(commands:define-command (%select-input view anchor head)
+  "Moves point to HEAD, with the mark at ANCHOR where the two differ, as the page's selection was moved."
+  (for-each (lambda (c) (views:remove-cursor! view c)) (cdr (views:cursors view)))
+  (let ([c (car (views:cursors view))])
+    (clear-view-marks! view)
+    (if (fx= anchor head)
+        (views:set-cursor! c head #f)
+        (place-temporary! c head anchor))))
+
+(define (%select-input-item client item)
+  (let ([view (layout:selected-view)])
+    (when (eq? (views:input-state view client) 'off)
+      (web:refuse-input 'editing:select-input "a selection moved in a view that takes no typing"))
+    (let ([anchor (views:input-position view item (cdr (or (assoc "anchor" item) '(#f . #f))))]
+          [head (views:input-position view item (cdr (or (assoc "head" item) '(#f . #f))))])
+      (views:call-with-view view (lambda () (keys:run-as-input client %select-input view anchor head))))))
+
 (hooks:add! buffers:after-edit note-change!)
 (hooks:add! commands:after-command clear-changed-marks!)
 (hooks:add! commands:after-command remember-kill!)
 (hooks:add! commands:after-command %select-active-region!)
 (advice-add! keys:keyboard-quit %quit-clears-marks)
+(advice-add! views:input-state %input-state)
+(tables:set! web:input-handlers "edit" %edit-input)
+(tables:set! web:input-handlers "select" %select-input-item)
 
 (keys:bind! keys:global "<printing-char>" self-insert)
 (keys:bind! modes:special-keymap "<" beginning-of-buffer)
