@@ -17,8 +17,11 @@
 
 (define unresolved `(("range" ("start" ("line" . 1) ("character" . 0)) ("end" ("line" . 1) ("character" . 0))) ("data" . 7)))
 
-(define resolved `(("range" ("start" ("line" . 1) ("character" . 0)) ("end" ("line" . 1) ("character" . 0)))
-                   ("command" ("title" . "Run") ("command" . "fake.run"))))
+(define (resolved-titled title)
+  `(("range" ("start" ("line" . 1) ("character" . 0)) ("end" ("line" . 1) ("character" . 0)))
+    ("command" ("title" . ,title) ("command" . "fake.run"))))
+
+(define resolved (resolved-titled "Run"))
 
 (define first-lenses
   (vector (lens 0 "Evaluate" "fake.evaluate") (lens 0 "Subscribe" "fake.subscribe") unresolved (lens 2 "Evaluate" "fake.evaluate")
@@ -223,9 +226,15 @@
       (lsp-test/servers:send! c '(("jsonrpc" . "2.0") ("id" . "refresh-6") ("method" . "workspace/codeLens/refresh")))
       (lsp-test/servers:wait-for "lens" "textDocument/codeLens" (+ asked 2))
       (test-runner:wait-until (lambda () (member first (cancelled-ids))))))
-  (configure! first-lenses resolved)
+  ;; The screen already shows these lenses with the lens resolved, so the
+  ;; newer answer's lens is resolved under another title, or the screen
+  ;; from before the answer would pass for it.
+  (configure! first-lenses (resolved-titled "Run again"))
   (lsp:notify c "fake/release" '(("key" . "lenses")))
-  (check-equal? drawn (rows-become drawn)))
+  (let ([newer '(((button "Evaluate") (button "Subscribe")) ((button "Run again")) ((button "Evaluate"))
+                 ((label "reactor · 0 runs") (label "3 references")))])
+    (check-equal? newer (rows-become newer)))
+  (configure! first-lenses resolved))
 
 (lsp-test/servers:configure! "lens2"
   '(capabilities ("textDocumentSync" . 2) ("codeLensProvider" . #t))
