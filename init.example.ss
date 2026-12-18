@@ -67,6 +67,7 @@
 (use-plugin flash)
 (use-plugin outline-picker)
 (use-plugin outline-list)
+(use-plugin layout-tree)
 (use-plugin breadcrumb
   (config
     (tables:set! status-line:segments breadcrumb:path (status-line:left 40))))

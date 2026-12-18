@@ -15,29 +15,21 @@
   "A view's icon, read in the view, for the tabs whose part names none; a stylesheet draws each name.")
 
 (module %internals
-  (parts tabs-node? holding-tabs holds-locked? same-part? holds? leads-to-locked? place-attribute? wrapped)
-
-  (define (parts node)
-    (let ([acc '()])
-      (document:for-each-child node (fx+ (document:node-start node) 1) (fx- (document:node-end node) 1)
-        (lambda (c at) (when (document:node? c) (set! acc (cons c acc)))))
-      (reverse acc)))
+  (tabs-node? holding-tabs holds-locked? same-part? holds? leads-to-locked? place-attribute? wrapped)
 
   (define (tabs-node? node kind)
     (and node (not (document:atom? node)) (eq? (document:node-kind node) kind)))
 
-  (define (holding-tabs p kind)
-    (let ([doc (buffers:document layout:buffer)])
-      (let climb ([child (let ([t (document:token doc p)]) (and (document:node? t) t))]
-                  [n (document:enclosing doc p)])
-        (cond
-          [(not n) (values #f #f)]
-          [(tabs-node? n kind) (values (and child n) child)]
-          [else (climb n (document:enclosing doc (document:node-start n)))]))))
+  (define (holding-tabs node kind)
+    (let climb ([child node] [n (layout:parent node)])
+      (cond
+        [(not n) (values #f #f)]
+        [(tabs-node? n kind) (values n child)]
+        [else (climb n (layout:parent n))])))
 
   (define (holds-locked? node)
     (or (layout:locked? node)
-        (and (not (document:atom? node)) (exists holds-locked? (parts node)))))
+        (and (not (document:atom? node)) (exists holds-locked? (layout:parts node)))))
 
   (define (same-part? a b) (fx= (document:node-start a) (document:node-start b)))
 
@@ -144,7 +136,7 @@
 
 (define (%view-tabs view)
   (let ([atom (layout:view-node view)])
-    (if atom (holding-tabs (document:node-start atom) (%kind)) (values #f #f))))
+    (if atom (holding-tabs atom (%kind)) (values #f #f))))
 
 (define (%view-datum view b)
   (vector 'views:view (list (cons 'view (views:id view)) (cons 'buffer (buffers:name b)))))
@@ -178,7 +170,7 @@
   (unless (and (integer? n) (exact? n))
     (assertion-violation who "not an exact integer" n))
   (let-values ([(tabs tab) (%selected-tabs who)])
-    (let* ([stops (filter (lambda (c) (or (same-part? c tab) (not (leads-to-locked? c)))) (parts tabs))]
+    (let* ([stops (filter (lambda (c) (or (same-part? c tab) (not (leads-to-locked? c)))) (layout:parts tabs))]
            [k (let loop ([cs stops] [k 0]) (if (same-part? (car cs) tab) k (loop (cdr cs) (fx+ k 1))))])
       (layout:select! (layout:part-view (list-ref stops (mod (+ k (* sign n)) (length stops))))))))
 
@@ -232,7 +224,7 @@
     (let-values ([(tabs tab) (%selected-tabs 'layout-tabs:close-other-tabs)])
       (unless (fx< (document:node-start (layout:region-of (layout:selected-view))) (document:node-start tabs))
         (error 'layout-tabs:close-other-tabs "the selected view is in no tabs inside its region"))
-      (let ([other (find (lambda (c) (not (or (same-part? c tab) (holds-locked? c)))) (parts tabs))])
+      (let ([other (find (lambda (c) (not (or (same-part? c tab) (holds-locked? c)))) (layout:parts tabs))])
         (when other
           (layout:delete-part! other)
           (loop))))))
@@ -254,7 +246,7 @@
   (unless (and (integer? n) (exact? n) (> n 0))
     (assertion-violation 'layout-tabs:recent-tab "not a positive exact integer" n))
   (let-values ([(tabs tab) (%selected-tabs 'layout-tabs:recent-tab)])
-    (let* ([others (remp (lambda (c) (same-part? c tab)) (parts tabs))]
+    (let* ([others (remp (lambda (c) (same-part? c tab)) (layout:parts tabs))]
            [used (fold-left
                    (lambda (acc v)
                      (let* ([atom (layout:view-node v)]
@@ -266,14 +258,12 @@
         (error 'layout-tabs:recent-tab "no more recent tabs"))
       (layout:select! (layout:part-view (list-ref stops (- n 1)))))))
 
-(define (%shown-tab tabs)
-  (let ([shown (filter values (map layout:view-node (layout:views)))])
-    (find (lambda (c) (exists (lambda (a) (holds? c a)) shown)) (parts tabs))))
+(define (%shown-tab tabs) (find layout:shown? (layout:parts tabs)))
 
 (define (tabs node)
   (unless (%tabs? node)
     (assertion-violation 'layout-tabs:tabs "not a tabs container" node))
-  (parts node))
+  (layout:parts node))
 
 (define (set-collapsed! node collapsed?)
   (unless (%tabs? node)
@@ -305,12 +295,12 @@
 (commands:define-command (collapse)
   "Collapses the innermost collapsible tabs container holding the selected view to its strip."
   (let ([atom (layout:view-node (layout:selected-view))])
-    (let climb ([p (and atom (document:node-start atom))])
-      (let-values ([(tabs tab) (if p (holding-tabs p (%kind)) (values #f #f))])
+    (let climb ([n atom])
+      (let-values ([(tabs tab) (if n (holding-tabs n (%kind)) (values #f #f))])
         (cond
           [(not tabs) (error 'layout-tabs:collapse "the selected view is in no collapsible tabs")]
           [(%collapsible? tabs) (set-collapsed! tabs #t)]
-          [else (climb (document:node-start tabs))])))))
+          [else (climb tabs)])))))
 
 (define (%check-side who side)
   (unless (enum-set-member? side (enum-set-universe (layout:directions)))
@@ -323,7 +313,7 @@
 (define (%region-tabs n)
   (and (not (document:atom? n))
        (eq? (document:node-kind n) (buffers:kind-name (buffers:constructor-kind layout:region)))
-       (let ([part (car (parts n))]) (and (%tabs? part) part))))
+       (let ([part (car (layout:parts n))]) (and (%tabs? part) part))))
 
 (define (%side-tabs side depth)
   (exists (lambda (n)
@@ -419,7 +409,7 @@
 
 (define (%append-tab! tabs b)
   (let ([new (views:make b)])
-    (let ([at (document:node-end (car (reverse (parts tabs))))])
+    (let ([at (document:node-end (car (reverse (layout:parts tabs))))])
       (buffers:replace! layout:buffer at at (%view-datum new b)))
     new))
 

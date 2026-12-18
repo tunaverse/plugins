@@ -38,6 +38,26 @@
     content: "\eab4";
   }
 
+  [data-icon="region"]::before {
+    content: "\ea72";
+  }
+
+  [data-icon="split-horizontal"]::before {
+    content: "\eb56";
+  }
+
+  [data-icon="split-vertical"]::before {
+    content: "\eb57";
+  }
+
+  [data-icon="tabs"]::before {
+    content: "\eb7f";
+  }
+
+  [data-icon="floats"]::before {
+    content: "\ebd2";
+  }
+
   [data-icon="git-branch"]::before {
     content: "\ec6f";
     margin-block: -0.25rem;

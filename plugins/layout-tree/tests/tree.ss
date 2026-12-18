@@ -1,0 +1,441 @@
+(import (tuna) (test) (test-runner) (test-user) (layout) (layout-split) (layout-tabs) (layout-float) (layout-tree)
+        (views) (buffers) (document) (ui) (keys) (options) (tables) (web)
+        (layout-tabs-test parts) (layout-test focus))
+
+(define atom layout-tabs-test/parts:atom)
+(define yours layout-tabs-test/parts:yours)
+(define set-screen! layout-tabs-test/parts:set-screen!)
+(define set-parts! layout-tabs-test/parts:set-parts!)
+
+(keys:bind! keys:global "C-c l" layout-tree:show)
+
+(define (named name) (or (buffers:find name) (buffers:make name (string-append name "\n"))))
+
+(define tree (layout-tree:buffer))
+
+(define (heading-title section)
+  (let* ([doc (buffers:document tree)] [heading (document:token doc (+ (document:node-start section) 1))]
+         [row (document:token doc (+ (document:node-start heading) 1))])
+    (document:text doc (+ (document:node-start row) 1) (- (document:node-end row) 1))))
+
+(define (outline-of section)
+  (cons (heading-title section) (map outline-of (ui:section-children section))))
+
+(define (outline) (map outline-of (ui:top-sections tree)))
+
+(define (yours-outline) (cadr (outline-of (find-row "Your windows"))))
+
+(define (find-row title)
+  (let search ([sections (ui:top-sections tree)])
+    (and (pair? sections)
+         (if (equal? title (heading-title (car sections)))
+             (car sections)
+             (or (search (ui:section-children (car sections))) (search (cdr sections)))))))
+
+(define (tree-view) (layout:find-view tree))
+
+(define (row-at)
+  (let ([s (ui:section-at (tree-view))]) (and s (heading-title s))))
+
+(define (point-to! title)
+  (views:set-point! (tree-view) (ui:section-heading-start (find-row title))))
+
+(define (row-elements title)
+  (filter (lambda (e)
+            (exists (lambda (t) (equal? title (test-user:element-text t))) (test-user:elements e "layout-tree-title")))
+          (test-user:elements (test-user:screen) "layout-tree-row")))
+
+;; A region is titled by what it shows, so a view's row can share its
+;; title; the last row of a title is the innermost.
+(define (row-element title) (car (row-elements title)))
+
+(define (last-row-element title) (car (last-pair (row-elements title))))
+
+(define (has-class? title class . which)
+  (let loop ([words (let split ([s (test-user:element-attribute ((if (null? which) row-element last-row-element) title) "class")])
+                      (let ([i (let find-space ([i 0]) (cond [(= i (string-length s)) #f] [(char=? #\space (string-ref s i)) i] [else (find-space (+ i 1))]))])
+                        (if i (cons (substring s 0 i) (split (substring s (+ i 1) (string-length s)))) (list s))))])
+    (and (pair? words) (or (equal? class (car words)) (loop (cdr words))))))
+
+(define (badges title) (map test-user:element-text (test-user:elements (row-element title) "layout-tree-badge")))
+
+(define (selected) (buffers:name (views:buffer (layout:selected-view))))
+
+(define (shown? view) (and (memq view (layout:views)) #t))
+
+(define a #f)
+(define c #f)
+(define d #f)
+(define e #f)
+(define t #f)
+
+(define left (layout:direction left))
+
+(define (start!)
+  (set! a (views:make (named "a.txt")))
+  (set! c (views:make (named "c.txt")))
+  (set! d (views:make (named "d.txt")))
+  (set! t (views:make tree))
+  (set-screen!
+    (layout-split:container '()
+      (layout:region '((depth . 50) (size columns 30) (unsplittable . #t)) (atom t))
+      (yours (layout-split:container '() (atom a) (layout-tabs:container '() (atom c) (atom d))))))
+  (layout:select! d)
+  (layout:select! c)
+  (layout:select! a)
+  (layout:select! t)
+  (test-user:settle))
+
+(define (finish!)
+  (set-parts! (atom (views:make (named "a.txt"))))
+  (test-user:settle))
+
+(test "show displays the tree in another view and selects it, point on the row of the view selected before; the tree holds every part, its own view too"
+  (let ([v (views:make (named "a.txt"))] [b (views:make (named "b.txt"))])
+    (set-parts! (layout-split:container '() (atom v) (atom b)))
+    (layout:select! v)
+    (test-user:press! "C-c l")
+    (check-equal? '(("Screen" ("Your windows" ("Side by side" ("a.txt") ("Layout"))))) (outline))
+    (check (eq? (layout:selected-view) (tree-view)))
+    (check-equal? "a.txt" (row-at))
+    (check-equal? "Layout" (layout:part-title (layout:view-node (tree-view))))
+    (check-equal? '("unsplittable" "dedicated") (badges "Screen"))
+    (check-equal? '("other-view") (badges "Your windows")))
+  (finish!))
+
+(test "a second show reuses the view showing the tree, and a display rule sends it elsewhere"
+  (let ([v (views:make (named "a.txt"))] [b (views:make (named "b.txt"))])
+    (set-parts! (layout-split:container '() (atom v) (atom b)))
+    (layout:select! v)
+    (test-user:press! "C-c l")
+    (let ([first (tree-view)])
+      (layout:select! v)
+      (test-user:press! "C-c l")
+      (check (eq? first (layout:selected-view)))
+      (check-equal? 1 (length (filter (lambda (w) (eq? (views:buffer w) tree)) (layout:views))))))
+  (set-parts! (atom (views:make (named "a.txt"))))
+  (tables:set! layout:display-rules layout-tree:buffer?
+               (layout-tabs:display-in-side-tabs left 50 '(columns 30) '((unsplittable . #t))
+                 `((strip . ,(layout-tabs:strip left)) (collapsible . #t))))
+  (test-user:press! "C-c l")
+  (check (eq? (layout:selected-view) (tree-view)))
+  (check-equal? 50 (document:node-attribute (layout:region-of (tree-view)) 'depth #f))
+  (check-equal? '(("Screen" ("Side by side" ("Layout" ("Tabs" ("Layout"))) ("Your windows" ("a.txt"))))) (outline))
+  (tables:remove! layout:display-rules layout-tree:buffer?)
+  (finish!))
+
+(test "C-x 3, C-x 0 and a switch of buffer show at the end of their batch, and folds stay"
+  (start!)
+  (ui:hide-section! (tree-view) (find-row "Layout"))
+  (layout:select! a)
+  (test-user:press! "C-x 3")
+  (check-equal? '("Side by side" ("a.txt") ("a.txt") ("Tabs" ("c.txt") ("d.txt"))) (yours-outline))
+  (test-user:press! "C-x 0")
+  (check-equal? '("Side by side" ("a.txt") ("Tabs" ("c.txt") ("d.txt"))) (yours-outline))
+  (layout:select! (layout:find-view (named "a.txt")))
+  (layout:switch-to-buffer (named "b.txt"))
+  (test-user:settle)
+  (check-equal? '("Side by side" ("b.txt") ("Tabs" ("c.txt") ("d.txt"))) (yours-outline))
+  (check (ui:section-hidden? (tree-view) (find-row "Layout")))
+  (ui:show-section! (tree-view) (find-row "Layout"))
+  (finish!))
+
+(test "RET selects the row's view, bringing a hidden tab forward; on a container it selects the view used there last"
+  (start!)
+  (check (not (shown? d)))
+  (point-to! "d.txt")
+  (test-user:press! "RET")
+  (check (eq? d (layout:selected-view)))
+  (check (shown? d))
+  (layout:select! t)
+  (point-to! "Tabs")
+  (test-user:press! "RET")
+  (check (eq? d (layout:selected-view)))
+  (finish!))
+
+(test "a click on a row selects its view"
+  (start!)
+  (test-user:click-element! (row-element "c.txt"))
+  (check (eq? c (layout:selected-view)))
+  (test-user:settle)
+  (test-user:click-element! (row-element "a.txt"))
+  (check (eq? a (layout:selected-view)))
+  (finish!))
+
+(test "RET on a view in a collapsed sidebar expands it"
+  (set! a (views:make (named "a.txt")))
+  (set! e (views:make (named "e.txt")))
+  (set! t (views:make tree))
+  (set-screen!
+    (layout-split:container '()
+      (layout:region '((depth . 40) (size columns 20) (unsplittable . #t))
+        (layout-tabs:container '((collapsible . #t) (collapsed . #t) (strip . left)) (atom e)))
+      (yours (layout-split:container '() (atom a) (atom t)))))
+  (layout:select! t)
+  (test-user:settle)
+  (check (not (shown? e)))
+  (check (has-class? "e.txt" "layout-tree-hidden" 'last))
+  (check-equal? '("collapsed") (badges "Tabs"))
+  (point-to! "e.txt")
+  (test-user:press! "RET")
+  (check (eq? e (layout:selected-view)))
+  (check (shown? e))
+  (check-equal? '() (badges "Tabs"))
+  (finish!))
+
+(test "SPC selects the row's view, shown, and leaves the tree selected"
+  (start!)
+  (point-to! "d.txt")
+  (test-user:press! "SPC")
+  (check (eq? t (layout:selected-view)))
+  (check (shown? d))
+  (check (eq? d (cadr (layout:selection-order))))
+  (finish!))
+
+(test "point follows a selection made elsewhere, by C-x o too, and stays when the tree itself is selected"
+  (start!)
+  (point-to! "Screen")
+  (layout:select! c)
+  (test-user:settle)
+  (check-equal? "c.txt" (row-at))
+  (test-user:press! "C-x o")
+  (check (not (eq? (views:buffer (layout:selected-view)) tree)))
+  (check-equal? (selected) (row-at))
+  (layout:select! t)
+  (point-to! "Screen")
+  (test-user:settle)
+  (check-equal? "Screen" (row-at))
+  (options:set! layout-tree:follow? #f)
+  (layout:select! a)
+  (test-user:settle)
+  (check-equal? "Screen" (row-at))
+  (options:set! layout-tree:follow? #t)
+  (finish!))
+
+(test "the selected view's row is marked current, a hidden tab's row hidden, a zoomed view and a locked part have badges, and part mode outlines its part"
+  (start!)
+  (layout:select! a)
+  (test-user:settle)
+  (check-equal? "true" (test-user:element-attribute (row-element "a.txt") "aria-current"))
+  (check-equal? #f (test-user:element-attribute (row-element "c.txt") "aria-current"))
+  (check (has-class? "d.txt" "layout-tree-hidden"))
+  (check (not (has-class? "c.txt" "layout-tree-hidden")))
+  (check-equal? '("unsplittable") (badges "Layout"))
+  (test-user:press! "C-x 1")
+  (check-equal? '("zoomed") (badges "a.txt"))
+  (check (has-class? "c.txt" "layout-tree-hidden"))
+  (check (has-class? "Tabs" "layout-tree-hidden"))
+  (check (not (has-class? "a.txt" "layout-tree-hidden")))
+  (check (not (has-class? "Layout" "layout-tree-hidden")))
+  (test-user:press! "C-x 1")
+  (check-equal? '() (badges "a.txt"))
+  (layout:set-part-attribute! (layout:parent (layout:view-node c)) 'locked #t)
+  (test-user:settle)
+  (check-equal? '("locked") (badges "Tabs"))
+  (check-equal? '() (badges "c.txt"))
+  (test-user:press! "C-x w w")
+  (check (has-class? "a.txt" "layout-tree-part-selected"))
+  (test-user:press! "i")
+  (check (has-class? "Side by side" "layout-tree-part-selected" 'last))
+  (check (not (has-class? "a.txt" "layout-tree-part-selected")))
+  (test-user:press! "RET")
+  (check (not (has-class? "Side by side" "layout-tree-part-selected" 'last)))
+  (finish!))
+
+(test "a popup shows under Popups while it is open; its row refuses SPC, since a popup is locked"
+  (start!)
+  (let ([popup (layout-float:show-at! a 0 (named "pop.txt") '(columns 20) '(lines 3))])
+    (test-user:settle)
+    (check-equal? '("Popups" ("Floats" ("pop.txt"))) (cadr (outline)))
+    (check (layout:shown? (layout:popup-node popup)))
+    (point-to! "pop.txt")
+    (check-equal? '("a locked part") (map condition-message (test-runner:reports-during (lambda () (test-user:press! "SPC")) 1)))
+    (check (eq? t (layout:selected-view)))
+    (layout-float:close! popup)
+    (test-user:settle)
+    (check-equal? 1 (length (outline))))
+  (finish!))
+
+(test "a row whose part has left the layout says so"
+  (start!)
+  (point-to! "d.txt")
+  (layout:delete-part! (layout:view-node d))
+  (check-raises (lambda (c) (equal? "The part is gone" (condition-message c)))
+                (views:with-view (tree-view) (layout-tree:go-to-part)))
+  (finish!))
+
+(test "a tree no view draws is not rebuilt, and is current on the screen that shows it again"
+  (set! a (views:make (named "a.txt")))
+  (set! t (views:make tree))
+  (set! e (views:make (named "e.txt")))
+  (set-screen!
+    (layout-split:container '()
+      (layout:region '((depth . 50) (size columns 30) (unsplittable . #t)) (layout-tabs:container '() (atom t) (atom e)))
+      (yours (atom a))))
+  (layout:select! t)
+  (test-user:settle)
+  (layout:select! e)
+  (layout:select! a)
+  (test-user:settle)
+  (check (not (shown? t)))
+  (let ([version (buffers:version tree)])
+    (test-user:press! "C-x 3")
+    (check-equal? version (buffers:version tree))
+    (layout:select! t)
+    (test-user:settle)
+    (check-equal? '("Side by side" ("a.txt") ("a.txt")) (yours-outline))
+    (check-equal? 2 (length (filter (lambda (r) (equal? "a.txt" (test-user:element-text r)))
+                                    (test-user:elements (test-user:screen) "layout-tree-title")))))
+  (finish!))
+
+(define (show-marker view) "M")
+
+(ui:define-segment marker (show show-marker))
+
+(test "a segment placed in layout-tree:view-segments shows on every view row, the modified mark and the mode by default"
+  (start!)
+  (let ([views (length (filter (lambda (r) (equal? "view" (test-user:element-attribute r "data-row")))
+                               (test-user:elements (test-user:screen) "layout-tree-row")))]
+        [columns (lambda (name)
+                   (length (filter (lambda (e) (equal? name (test-user:element-attribute e "data-segment")))
+                                   (test-user:elements (test-user:screen) "layout-tree-column"))))])
+    (check-equal? 4 views)
+    (check-equal? 4 (columns "status-line:major-mode"))
+    (check-equal? 4 (columns "status-line:modified"))
+    (tables:set! layout-tree:view-segments marker 30)
+    (test-user:settle)
+    (check-equal? 4 (columns (symbol->string marker)))
+    (check-equal? "M" (test-user:element-text (list-ref (test-user:elements (row-element "a.txt") "layout-tree-column") 2)))
+    (tables:remove! layout-tree:view-segments marker))
+  (finish!))
+
+(test "a kind with no description shows its kind's name; a description that raises is reported once and shows the name"
+  (start!)
+  (tables:remove! layout-tree:kinds layout-tabs:container)
+  (test-user:settle)
+  (check (find-row "layout-tabs:container"))
+  (tables:set! layout-tree:kinds layout-tabs:container (lambda (node) (error 'describe "broken")))
+  (let ([reports (test-runner:reports-during (lambda () (test-user:press! "C-l") (test-user:press! "C-l")) 1)])
+    (check-equal? '("broken") (map condition-message reports)))
+  (check (find-row "layout-tabs:container"))
+  (tables:set! layout-tree:kinds layout-tabs:container layout-tree:describe-tabs)
+  (test-user:settle)
+  (check (find-row "Tabs"))
+  (finish!))
+
+(test "g makes the tree again"
+  (start!)
+  (point-to! "c.txt")
+  (test-user:press! "g")
+  (check-equal? "c.txt" (row-at))
+  (check (find-row "Tabs"))
+  (finish!))
+
+(test "two clients see the same tree"
+  (start!)
+  (let ([other (test-user:open-client)])
+    (test-user:settle)
+    (let ([titles (lambda (client) (map test-user:element-text (test-user:elements (test-user:screen client) "layout-tree-title")))])
+      (check-equal? '("Screen" "Side by side" "Layout" "Layout" "Your windows" "Side by side" "a.txt" "Tabs" "c.txt" "d.txt")
+                    (titles (test-user:client)))
+      (check-equal? (titles (test-user:client)) (titles other)))
+    (web:close-client! other))
+  (finish!))
+
+(test "an entry of layout-tree:kinds that is not a kind's constructor and a procedure is reported once"
+  (start!)
+  (let ([reports (test-runner:reports-during
+                   (lambda ()
+                     (tables:set! layout-tree:kinds 'tabs layout-tree:describe-tabs)
+                     (test-user:press! "C-l")
+                     (test-user:press! "C-l"))
+                   1)])
+    (check-equal? '("not a container kind's constructor and a procedure") (map condition-message reports)))
+  (tables:remove! layout-tree:kinds 'tabs)
+  (check-raises assertion-violation? (layout-tree:describe-split 'not-a-node))
+  (finish!))
+
+(test "show in a layout of one view puts point on that view's row, after the display has split it"
+  (set-parts! (atom (views:make (named "a.txt"))))
+  (layout:select! (layout:find-view (named "a.txt")))
+  (test-user:press! "C-c l")
+  (check (eq? (layout:selected-view) (tree-view)))
+  (check-equal? "a.txt" (row-at))
+  (finish!))
+
+(test "point does not follow a selection onto a locked view, such as a prompt asked from the tree"
+  (start!)
+  (point-to! "c.txt")
+  (layout-test/focus:ask!)
+  (check (not (eq? t (layout:selected-view))))
+  (check-equal? "c.txt" (row-at))
+  (layout-test/focus:end-prompt!)
+  (check-equal? "c.txt" (row-at))
+  (finish!))
+
+(test "RET, SPC and a click refuse a row whose view is locked, and select nothing"
+  (start!)
+  (layout:set-part-attribute! (layout:view-node c) 'locked #t)
+  (test-user:settle)
+  (point-to! "c.txt")
+  (check-equal? '("a locked part") (map condition-message (test-runner:reports-during (lambda () (test-user:press! "RET")) 1)))
+  (check (eq? t (layout:selected-view)))
+  (check-equal? '("a locked part") (map condition-message (test-runner:reports-during (lambda () (test-user:press! "SPC")) 1)))
+  (check (eq? t (layout:selected-view)))
+  (check-equal? '("a locked part")
+                (map condition-message (test-runner:reports-during (lambda () (test-user:click-element! (row-element "c.txt"))) 1)))
+  (check (eq? t (layout:selected-view)))
+  (finish!))
+
+(define (raise-title original node) (error 'test "no title"))
+
+(test "a rebuild that raises is reported and leaves every client drawn"
+  (start!)
+  (let ([selected-views (lambda () (length (test-user:elements (test-user:screen) "selected")))]
+        [reports (test-runner:reports-during
+                   (lambda ()
+                     (advice-add! layout:part-title raise-title)
+                     (layout:select! a)
+                     (test-user:settle))
+                   1)])
+    (check (pair? reports))
+    (check (for-all (lambda (c) (equal? "no title" (condition-message c))) reports))
+    (check-equal? "true" (test-user:element-attribute (row-element "a.txt") "aria-current"))
+    (test-runner:reports-during (lambda () (advice-remove! layout:part-title raise-title) (test-user:settle))))
+  (finish!))
+
+(test "a fold is kept by its part's first view and height, so a split above a container's first view forgets the folds of the containers above"
+  (set! a (views:make (named "a.txt")))
+  (set! c (views:make (named "c.txt")))
+  (set! t (views:make tree))
+  (set-screen!
+    (layout-split:container '()
+      (layout:region '((depth . 50) (size columns 30) (unsplittable . #t)) (atom t))
+      (yours (layout-split:container '((direction . row)) (atom a) (atom c)))))
+  (layout:select! a)
+  (test-user:settle)
+  (ui:hide-section! (tree-view) (find-row "Your windows"))
+  (test-user:press! "C-x 3")
+  (check (ui:section-hidden? (tree-view) (find-row "Your windows")))
+  (test-user:press! "C-x 0")
+  (test-user:press! "C-x 2")
+  (check-equal? #f (ui:section-hidden? (tree-view) (find-row "Your windows")))
+  (finish!))
+
+(test "a click on a hidden tab's row brings it forward and selects it"
+  (start!)
+  (check (not (shown? d)))
+  (test-user:click-element! (row-element "d.txt"))
+  (check (eq? d (layout:selected-view)))
+  (check (shown? d))
+  (finish!))
+
+(test "a click on a row whose part left the layout in the same batch says so"
+  (start!)
+  (let ([popup (layout-float:show-at! a 0 (named "pop.txt") '(columns 20) '(lines 3))])
+    (test-user:settle)
+    (layout:delete-part! (layout:view-node a))
+    (check-equal? '("The part is gone")
+                  (map condition-message
+                       (test-runner:reports-during (lambda () (test-user:click-element! (row-element "pop.txt"))) 1))))
+  (finish!))

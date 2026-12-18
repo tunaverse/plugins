@@ -30,7 +30,7 @@
    in-part-mode? enter-part-mode! leave-part-mode! selection-in choose-part! drawn-part-class
    choose-datum! parent-part child-part sibling-part end-part shift-part! lift-part! lower-part! raise-part!
    splice-part! wrap-part! deletion-successor check-unlocked check-holds-no-locked mode-key? beside-in! part-datum? container-entry
-   note-before! note-after! note-displayed! history-step! parent-in holds-range? popups-index index-atom-list datum-attributes with-attributes
+   note-before! note-after! note-displayed! history-step! kids-of parent-in drawn-in? holds-range? popups-index index-atom-list datum-attributes with-attributes
    rule? region? splittable-in? dedicated-in? keeps-history-in? cycle-atoms after-other-view other-view-set at-prompt?)
 
   (define main-thread (get-thread-id))
@@ -405,6 +405,20 @@
           [(and (chooses-shown? n) (not (exists (lambda (c) (same-node? c child)) (shown-of n (kids-of ix n) child))))
            (climb n (cons (cons n child) acc))]
           [else (climb n acc)]))))
+
+  ;; The zoom draws its view in place of its region's part and skips the
+  ;; containers between them, so the view is drawn through the region.
+  (define (drawn-in? ix n)
+    (let* ([z (current-zoom)] [za (and z (index-atom ix (car z)))] [zr (and za (zoom-region ix za (cdr z)))])
+      (let climb ([child (if (and za (same-node? n za)) zr n)])
+        (let ([p (parent-in ix child)])
+          (cond
+            [(not p) #t]
+            [(and zr (same-node? p zr)) #f]
+            [(and (chooses-shown? p)
+                  (not (exists (lambda (c) (same-node? c child)) (shown-of p (kids-of ix p) (focused-child ix p)))))
+             #f]
+            [else (climb p)])))))
 
   (define (hidden-in? ix id)
     (let ([a (index-atom ix id)]) (and a (pair? (hiding ix a)))))
@@ -1934,6 +1948,21 @@
   (check-main-thread 'layout:part-title)
   (let-values ([(ix n) (part-of 'layout:part-title node)])
     (title-of ix n)))
+
+(define (parts node)
+  (check-main-thread 'layout:parts)
+  (let-values ([(ix n) (part-of 'layout:parts node)])
+    (list-copy (kids-of ix n))))
+
+(define (parent node)
+  (check-main-thread 'layout:parent)
+  (let-values ([(ix n) (part-of 'layout:parent node)])
+    (parent-in ix n)))
+
+(define (shown? node)
+  (check-main-thread 'layout:shown?)
+  (let-values ([(ix n) (part-of 'layout:shown? node)])
+    (drawn-in? ix n)))
 
 (define (locked? node)
   (check-main-thread 'layout:locked?)

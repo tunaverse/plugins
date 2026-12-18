@@ -1,0 +1,100 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .ui-section-heading > .line:has(> .node > .layout-tree-row) {
+    display: flex;
+    flex: 1 1 auto;
+    min-inline-size: 0;
+  }
+
+  .layout-tree-row {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: var(--layout-tree-row-gap, var(--tuna-space-2));
+    min-inline-size: 0;
+    padding-inline-end: var(--tuna-space-2);
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    white-space: nowrap;
+  }
+
+  /* The step is wider than half the gutter, so a child's chevron clears
+     the guide under its parent's. */
+  .ui-section:has(> .node > .ui-section-heading .layout-tree-row) > .node > .ui-section {
+    margin-inline-start: calc(var(--ui-section-gutter, 1.25rem) / -2);
+    padding-inline-start: calc(var(--ui-section-gutter, 1.25rem) / 2 + var(--layout-tree-level-padding, var(--tuna-space-5)));
+    border-inline-start: var(--tuna-border-width) solid var(--layout-tree-guide-color, var(--tuna-border));
+  }
+
+  /* In rem, since an icon set hides the plain character with a font size
+     of zero. */
+  .layout-tree-icon {
+    flex: none;
+    inline-size: 1rem;
+    color: var(--layout-tree-icon-color, var(--tuna-text-muted));
+  }
+
+  .layout-tree-title {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .layout-tree-badge {
+    flex: 0 1000 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding-inline: var(--tuna-space-2);
+    border: var(--tuna-border-width) solid var(--layout-tree-badge-border, var(--tuna-border));
+    border-radius: var(--tuna-control-radius);
+    color: var(--layout-tree-badge-color, var(--tuna-text-muted));
+    font-size: var(--tuna-font-size-ui-tiny);
+    line-height: var(--tuna-line-height-1);
+  }
+
+  .layout-tree-columns {
+    display: flex;
+    flex: 0 1000 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    gap: var(--layout-tree-columns-gap, var(--tuna-space-4));
+    margin-inline-start: auto;
+    color: var(--layout-tree-column-color, var(--tuna-text-muted));
+    font-size: var(--tuna-font-size-ui-small);
+  }
+
+  .layout-tree-column:empty {
+    display: none;
+  }
+
+  .layout-tree-hidden {
+    color: var(--layout-tree-hidden-color, var(--tuna-text-faint));
+    font-style: italic;
+  }
+
+  .layout-tree-row[aria-current="true"] > .layout-tree-title {
+    color: var(--layout-tree-current-color, var(--tuna-link));
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  /* The part mode's own colour, so the row's outline matches the one the
+     mode draws around the part on the screen. */
+  .layout-tree-part-selected {
+    outline: var(--tuna-focus-width) solid var(--layout-part-mode-color, var(--tuna-violet-10));
+    outline-offset: calc(-1 * var(--tuna-focus-width));
+    border-radius: var(--tuna-control-radius);
+  }
+}
+
+@layer preferences {
+  /* Forced colours replace the faint text, so a hidden row keeps its
+     mark in the system's colour for disabled text. */
+  @media (forced-colors: active) {
+    .layout-tree-hidden {
+      color: GrayText;
+    }
+  }
+}

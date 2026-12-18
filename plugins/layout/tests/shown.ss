@@ -166,3 +166,40 @@
     (check-equal? '("b2") (remove "echo" (shown)))))
 
 (layout-test/focus:reset! (atom (view-named "a")))
+
+(test "layout:parts gives a part's children, none for a view's atom, and layout:parent its container, none for a root"
+  (let-values ([(a b c) (drawer-beside! drawer)])
+    (let* ([split (layout:parent (layout:view-node a))] [region (layout:parent split)])
+      (check-equal? (list (layout:view-node a) (layout:parent (layout:view-node b)))
+                    (layout:parts split))
+      (check-equal? (list (layout:view-node b) (layout:view-node c)) (layout:parts (layout:parent (layout:view-node b))))
+      (check-equal? '() (layout:parts (layout:view-node a)))
+      (check-equal? (list split) (layout:parts region))
+      (check-equal? #f (layout:parent (document:token (buffers:document layout:buffer) 0)))
+      (check-raises assertion-violation? (layout:parts 'nothing)))))
+
+(test "layout:shown? asks each container above a part whether it shows the child on the way, and the zoom skips what it hides"
+  (let-values ([(a b c) (drawer-beside! one-at-a-time)])
+    (let ([holder (lambda () (layout:parent (layout:view-node b)))])
+      (check (layout:shown? (holder)))
+      (check (layout:shown? (layout:view-node b)))
+      (check (not (layout:shown? (layout:view-node c))))
+      (layout:select! c)
+      (check (not (layout:shown? (layout:view-node b))))
+      (check (layout:shown? (layout:view-node c)))
+      (layout:select! a)
+      (test-user:press! "C-x 1")
+      (check (layout:shown? (layout:view-node a)))
+      (check (not (layout:shown? (layout:parent (layout:view-node a)))))
+      (check (not (layout:shown? (layout:view-node c))))
+      (check (layout:shown? (layout:region-of a)))
+      (test-user:press! "C-x 1")
+      (check (layout:shown? (layout:parent (layout:view-node a))))
+      (check (layout:shown? (layout:view-node c))))))
+
+(test "layout:shown? of a part in a closed container is false, and of the container true"
+  (let-values ([(a b c) (drawer-beside! drawer)])
+    (close! b)
+    (check (layout:shown? (part-of b)))
+    (check (not (layout:shown? (layout:view-node b))))
+    (check (not (layout:shown? (layout:view-node c))))))
