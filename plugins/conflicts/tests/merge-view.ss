@@ -141,7 +141,7 @@
     (check-equal? "1\n<<<<<<< HEAD\n" (substring (conflicts-test:text b) 0 15))
     (test-user:click-element! (car (filter (lambda (e) (equal? "Take" (test-user:element-text e)))
                                            (apply append (map (lambda (e) (test-user:elements e "ui-button"))
-                                                              (test-user:elements (test-user:screen) "conflicts-buttons"))))))
+                                                              (test-user:elements (test-user:screen) "ui-button-row"))))))
     (check-equal? "1\ntwo-mine\n3\n" (substring (conflicts-test:text b) 0 13))
     (test-user:press! "C-c ^ q")
     (check-equal? 1 (length %answers))

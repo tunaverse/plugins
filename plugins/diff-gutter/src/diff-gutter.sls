@@ -1,5 +1,5 @@
 #!tuna
-(import (buffers) (document) (views) (files) (jobs) (hooks) (options) (tables) (commands) (keys) (modes) (ask) (faces) (haml)
+(import (buffers) (document) (views) (files) (jobs) (hooks) (options) (tables) (commands) (keys) (modes) (ask) (faces) (ui) (haml)
         (web) (only (files disk) plain-text-format) (diff-gutter hunks))
 
 (define %self (current-owner))
@@ -261,19 +261,17 @@
                        (loop (fx- line 1) (cons (list (document:line-start doc line) datum) acc))))))
              '() (%state-hunks st))))))
 
-(define (%button keymap label)
-  (haml (:button.ui-button ([type "button"] [tabindex "-1"] [data-tuna-at (views:keymap-mark keymap)]) label)))
-
 (define (%draw-old node view)
   (let ([old (document:node-attribute node 'old "")])
     (haml (:div.diff-gutter-old
             (unless (string=? old "")
               (:div.diff-gutter-old-lines ([data-face (symbol->string faces:diff.minus)]) old))
-            (:div.diff-gutter-buttons
-              (unless (document:node-attribute node 'staged #f) (%button stage-button-keymap "Stage"))
-              (when (document:node-attribute node 'unstage #f) (%button unstage-button-keymap "Unstage"))
-              (%button revert-button-keymap "Revert")
-              (%button close-button-keymap "Close"))))))
+            (apply ui:button-row
+              (filter values
+                (list (and (not (document:node-attribute node 'staged #f)) (ui:marked-button stage-button-keymap "Stage"))
+                      (and (document:node-attribute node 'unstage #f) (ui:marked-button unstage-button-keymap "Unstage"))
+                      (ui:marked-button revert-button-keymap "Revert")
+                      (ui:marked-button close-button-keymap "Close"))))))))
 
 (buffers:define-kind %old (content atom) (draw %draw-old))
 

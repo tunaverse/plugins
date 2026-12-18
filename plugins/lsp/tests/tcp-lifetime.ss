@@ -65,7 +65,7 @@
   (lsp-test/servers:press-until-ended! "C-c r" lsp:reconnect)
   (check-equal? '("Reconnected!") (lsp-test/servers:said!))
   (let ([c (car (lsp:buffer-connections a))])
-    (check-equal? (list "listener" #t) (list (lsp:connection-title c) (lsp:managed? a))))
+    (check-equal? (list (string-append "listener " endpoint) #t) (list (lsp:connection-title c) (lsp:managed? a))))
   (lsp-test/servers:wait-for "tcp" "textDocument/didOpen" 2)
   (check-equal? '(2 1 "new one\n")
                 (list (count "initialize") (count "fake/hang-up")
@@ -85,6 +85,7 @@
       (check-equal? '(1 #f) (list (length new) (eq? old (car new)))))))
 
 (test "lsp:shutdown asks a server reached by host and port to shut down and exit, then closes the connection"
+  (test-runner:wait-until (lambda () (equal? (string-append "listener " endpoint) (lsp:connection-title (car (lsp:buffer-connections a))))))
   (lsp-test/servers:said!)
   (lsp:shutdown (car (lsp:buffer-connections a)))
   (check-equal? '(() #f) (list (lsp:connections) (lsp:managed? a)))
@@ -133,7 +134,7 @@
   (let ([opened (count "textDocument/didOpen")] [i (files:visit (in-project "i.fk"))])
     (buffers:with-buffer i (lsp:ensure-now))
     (lsp-test/servers:wait-for "tcp" "textDocument/didOpen" (+ opened 1))
-    (check-equal? "listener" (lsp:connection-title (car (lsp:buffer-connections i))))
+    (check-equal? (string-append "listener " endpoint) (lsp:connection-title (car (lsp:buffer-connections i))))
     (lsp:disconnect (car (lsp:buffer-connections i)))
     (check-equal? '(() #f) (list (lsp:connections) (lsp:managed? i))))
   (options:unset! lsp:connect-timeout))

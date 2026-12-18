@@ -15,7 +15,7 @@
 (define-enumeration %capability
   (completion hover signature-help definition declaration type-definition implementation references
    document-highlight document-symbol workspace-symbol code-action formatting range-formatting on-type-formatting rename
-   diagnostics)
+   diagnostics code-lens inlay-hint)
   %capability-set)
 
 (define-syntax capabilities
@@ -27,7 +27,7 @@
                        (memq (syntax->datum n)
                              '(completion hover signature-help definition declaration type-definition implementation
                                references document-highlight document-symbol workspace-symbol code-action formatting
-                               range-formatting on-type-formatting rename diagnostics))))
+                               range-formatting on-type-formatting rename diagnostics code-lens inlay-hint))))
                 #'(name ...))
        #'(%capability-set name ...)]
       [_ (syntax-violation 'lsp:capabilities "not a capability" x)])))
@@ -47,7 +47,9 @@
 
 ;; An IPv6 address holds colons, so it is bracketed, as in a URL, to keep
 ;; the port apart.
-(define (%endpoint contact)
+(define (tcp-contact->string contact)
+  (unless (tcp-contact? contact)
+    (assertion-violation 'lsp:tcp-contact->string "not a TCP contact" contact))
   (let ([host (tcp-contact-host contact)])
     (%fmt (if (memv #\: (string->list host)) "[~a]:~a" "~a:~a") host (tcp-contact-port contact))))
 
@@ -57,7 +59,7 @@
       (equal? a b)))
 
 (define (%contact-text contact)
-  (if (tcp-contact? contact) (%endpoint contact) (%join contact)))
+  (if (tcp-contact? contact) (tcp-contact->string contact) (%join contact)))
 
 (define (%check-and-make-server command initialization-options configuration root ignored caps)
   (define who 'lsp:server)
@@ -171,6 +173,8 @@
 
 (hooks:define-hook managed "Called with a buffer when a connection starts or stops managing it, with the buffer current.")
 
+(hooks:define-hook ended "Called with a connection once it has ended, asked or not, and its buffers are released.")
+
 (tables:define-table request-handlers
   "Maps a method's name to the procedure of a connection and the params that answers a server's request of it.")
 
@@ -226,8 +230,10 @@
 (define (%bytevector-for-each f bv)
   (do ([i 0 (fx+ i 1)]) ((fx= i (bytevector-length bv))) (f (bytevector-u8-ref bv i))))
 
+(define (%file-uri? uri) (and (string? uri) (fx>= (string-length uri) 7) (string=? (substring uri 0 7) "file://")))
+
 (define (uri->path uri)
-  (unless (and (string? uri) (fx>= (string-length uri) 7) (string=? (substring uri 0 7) "file://"))
+  (unless (%file-uri? uri)
     (assertion-violation 'lsp:uri->path "not a file: URI" uri))
   (let* ([s (substring uri 7 (string-length uri))]
          [s (if (and (fx> (string-length s) 0) (char=? (string-ref s 0) #\/)) s
@@ -358,14 +364,15 @@
 
 (define-record-type %conn
   (sealed #t)
-  (fields rpc name root folder contact transport (mutable title) (mutable caps) (mutable ready?) (mutable docs)
+  (fields rpc name root folder contact transport (mutable title) (mutable reported) (mutable caps) (mutable ready?) (mutable docs)
           (mutable encoding) source (mutable started-at) (mutable shutting-down?) (mutable progress)
           (mutable error) (mutable timer) description (mutable waiters)))
 
 (define-record-type %doc
   (sealed #t)
   (fields buffer (mutable path) (mutable language) (mutable mode) (mutable opened?) (mutable sent)
-          (mutable changes) (mutable full?)))
+          (mutable changes) (mutable full?) (mutable attached?) (mutable lenses) (mutable lenses-asked)
+          (mutable hints) (mutable hints-asked)))
 
 (define %connections '())
 
@@ -374,6 +381,10 @@
 (define %lost '())
 
 (define %refused (make-weak-eq-hashtable))
+
+;; A buffer refused an attachment that lsp:reconnect joined without it
+;; would be released by the next lsp:ensure.
+(define %refused-attach (make-weak-eq-hashtable))
 
 (define (%conn-of who c)
   (or (and (jsonrpc:connection? c) (eq-hashtable-ref %by-rpc c #f))
@@ -420,10 +431,22 @@
          [spec (and language (tables:ref language-servers language #f))])
     (if (list? spec) (apply append (map (lambda (e) (if (list? e) e (list e))) spec)) '())))
 
-(define (connection-server c) (%conn-name (%conn-of 'lsp:connection-server c)))
-(define (connection-root c) (%conn-root (%conn-of 'lsp:connection-root c)))
-(define (connection-contact c) (%conn-contact (%conn-of 'lsp:connection-contact c)))
-(define (connection-title c) (%conn-title (%conn-of 'lsp:connection-title c)))
+;; A connection that ended is still told apart by its server and root,
+;; as lsp:ended's entries need.
+(define %ended-conns (make-ephemeron-eq-hashtable))
+
+(define (%known-conn-of who c)
+  (or (and (jsonrpc:connection? c) (or (eq-hashtable-ref %by-rpc c #f) (eq-hashtable-ref %ended-conns c #f)))
+      (assertion-violation who "not a connection" c)))
+
+(define (connection-server c) (%conn-name (%known-conn-of 'lsp:connection-server c)))
+(define (connection-root c) (%conn-root (%known-conn-of 'lsp:connection-root c)))
+(define (connection-contact c) (%conn-contact (%known-conn-of 'lsp:connection-contact c)))
+(define (connection-title c) (%conn-title (%known-conn-of 'lsp:connection-title c)))
+
+;; The endpoint helps choose a connection, but repeated on every message
+;; the server sends it is noise, so messages name the server alone.
+(define (%conn-speaker conn) (or (%conn-reported conn) (%conn-title conn)))
 
 (define (connection-capability c . keys)
   (apply %ref (%conn-caps (%conn-of 'lsp:connection-capability c)) keys))
@@ -451,6 +474,8 @@
            [(range-formatting) (on? "documentRangeFormattingProvider")]
            [(on-type-formatting) (on? "documentOnTypeFormattingProvider")]
            [(rename) (on? "renameProvider")]
+           [(code-lens) (on? "codeLensProvider")]
+           [(inlay-hint) (on? "inlayHintProvider")]
            [(diagnostics) #t]
            [else #f]))))
 
@@ -504,7 +529,9 @@
          ("symbol" ("dynamicRegistration" . #f))
          ("executeCommand" ("dynamicRegistration" . #f))
          ("didChangeConfiguration" ("dynamicRegistration" . #f))
-         ("diagnostics" ("refreshSupport" . #f)))
+         ("diagnostics" ("refreshSupport" . #f))
+         ("codeLens" ("refreshSupport" . #t))
+         ("inlayHint" ("refreshSupport" . #t)))
         ("textDocument"
          ("synchronization" ("dynamicRegistration" . #f) ("willSave" . #t) ("willSaveWaitUntil" . #t) ("didSave" . #t))
          ("completion" ("dynamicRegistration" . #f)
@@ -534,7 +561,9 @@
          ("rename" ("dynamicRegistration" . #f) ("prepareSupport" . #t))
          ("publishDiagnostics" ("relatedInformation" . #f) ("versionSupport" . #t) ("codeDescriptionSupport" . #f)
           ("tagSupport" ("valueSet" . #(1 2))))
-         ("diagnostic" ("dynamicRegistration" . #f) ("relatedDocumentSupport" . #f)))
+         ("diagnostic" ("dynamicRegistration" . #f) ("relatedDocumentSupport" . #f))
+         ("codeLens" ("dynamicRegistration" . #f))
+         ("inlayHint" ("dynamicRegistration" . #f)))
         ("window" ("showDocument" ("support" . #t)) ("workDoneProgress" . #t)
          ("showMessage" ("messageActionItem" ("additionalPropertiesSupport" . #f)))))
       (if (procedure? extra) '() extra))))
@@ -728,7 +757,7 @@
                         (tcp-start! transport rpc)
                         rpc)
                       (jsonrpc:start (symbol->string name) contact handlers (processes:options [directory folder])))))]
-         [conn (make-%conn rpc name root folder contact transport (%title-of contact) '() #f '() "utf-16" source (real-time)
+         [conn (make-%conn rpc name root folder contact transport (%title-of contact) #f '() #f '() "utf-16" source (real-time)
                            #f #f #f #f description '())])
     (eq-hashtable-set! %by-rpc rpc conn)
     (set! %connections (append %connections (list conn)))
@@ -741,7 +770,7 @@
 
 (define (%title-of contact)
   (if (tcp-contact? contact)
-      (%endpoint contact)
+      (tcp-contact->string contact)
       (let ([p (car contact)])
         (let loop ([i (fx- (string-length p) 1)])
           (cond [(fx< i 0) p] [(char=? (string-ref p i) #\/) (substring p (fx+ i 1) (string-length p))] [else (loop (fx- i 1))])))))
@@ -774,7 +803,10 @@
                         ("initializationOptions" . ,options))
                       (%connect-seconds))])
         (%conn-caps-set! conn (or (%ref result "capabilities") '()))
-        (let ([name (%ref result "serverInfo" "name")]) (when (string? name) (%conn-title-set! conn name)))
+        (let ([name (%ref result "serverInfo" "name")])
+          (when (string? name)
+            (%conn-reported-set! conn name)
+            (%conn-title-set! conn (if (%conn-transport conn) (%fmt "~a ~a" name (tcp-contact->string (%conn-contact conn))) name))))
         (%conn-encoding-set! conn (or (%ref result "capabilities" "positionEncoding") "utf-16"))
         (jsonrpc:notify (%conn-rpc conn) "initialized" '())
         (%send-configuration! conn)
@@ -808,7 +840,9 @@
     (jsonrpc:notify (%conn-rpc conn) "textDocument/didOpen"
       `(("textDocument" ("uri" . ,(path->uri (%doc-path d))) ("languageId" . ,(%doc-language d))
                         ("version" . ,(buffers:version b)) ("text" . ,(%text b)))))
-    (%pull-diagnostics! conn d (buffers:version b))))
+    (%pull-diagnostics! conn d (buffers:version b))
+    (%ask-lenses! conn d)
+    (%ask-hints! conn d)))
 
 (define (%close! conn d)
   (when (and (%doc-opened? d) (jsonrpc:running? (%conn-rpc conn)) (%conn-ready? conn))
@@ -817,13 +851,14 @@
   (%doc-opened?-set! d #f))
 
 (define (%manage! conn b path)
-  (let ([d (make-%doc b path (%language-id b) (modes:major-mode b) #f (buffers:version b) '() #f)]
+  (let ([d (make-%doc b path (%language-id b) (modes:major-mode b) #f (buffers:version b) '() #f #f #f #f #f #f)]
         [first? (null? (%conns-of b))])
     (%conn-docs-set! conn (append (%conn-docs conn) (list d)))
     (%set-up-buffer! b first?)
     (when (%conn-ready? conn) (%open! conn d))
     (%add-doc-entries! conn b)
-    (buffers:with-buffer b (managed b))))
+    (buffers:with-buffer b (managed b))
+    d))
 
 (define (%release! conn b)
   (let ([d (%doc-of conn b)])
@@ -832,6 +867,8 @@
       (%remove-doc-entries! conn b)
       (%conn-docs-set! conn (remq d (%conn-docs conn)))
       (diagnostics:clear! (%conn-source conn) b)
+      (%draw-lenses! b)
+      (%draw-hints! b)
       (when (null? (%conns-of b)) (%tear-down-buffer! b))
       (when (buffers:live? b) (buffers:with-buffer b (managed b))))))
 
@@ -934,7 +971,7 @@
          (for-each
            (lambda (conn)
              (let ([d (%doc-of conn b)])
-               (when (or (not (memq (%conn-name conn) wanted))
+               (when (or (and (not (%doc-attached? d)) (not (memq (%conn-name conn) wanted)))
                          (not (eq? (%doc-mode d) mode))
                          (not (equal? (%doc-path d) path)))
                  (%release! conn b))))
@@ -972,7 +1009,29 @@
                   #t))))))
 
 (define (%release-all! b keep)
-  (for-each (lambda (conn) (unless (memq conn keep) (%release! conn b))) (%conns-of b)))
+  (for-each (lambda (conn) (unless (or (memq conn keep) (%doc-attached? (%doc-of conn b))) (%release! conn b))) (%conns-of b)))
+
+(define (attach! b name)
+  (unless (and (buffers:buffer? b) (buffers:live? b) (files:path b))
+    (assertion-violation 'lsp:attach! "not a buffer visiting a file" b))
+  (let ([description (tables:ref servers name #f)])
+    (unless description
+      (assertion-violation 'lsp:attach! (%fmt "no server is defined as ~a" name) name))
+    (and (%resolve b name)
+         (let* ([path (files:path b)]
+                [root (let ([r (%root-of description path)]) (and r (%with-slash r)))]
+                [found (%find-conn name root)]
+                [conn (cond
+                        [(not found) (%start! name description root (or root (%folder-of path)))]
+                        [(and (not (%doc-of found b)) (%refuse-if-moved! b found description)) #f]
+                        [else found])])
+           (if conn
+               (begin
+                 (%doc-attached?-set! (or (%doc-of conn b) (%manage! conn b path)) #t)
+                 (%conn-rpc conn))
+               (begin
+                 (eq-hashtable-update! %refused-attach b (lambda (conns) (if (memq found conns) conns (cons found conns))) '())
+                 #f))))))
 
 
 ;; The text before an edit's start is the same before and after it, so
@@ -1018,16 +1077,18 @@
   (when (%conn-timer conn)
     (timers:cancel! (%conn-timer conn))
     (%conn-timer-set! conn #f))
-  (when (and (%conn-ready? conn) (jsonrpc:running? (%conn-rpc conn)))
-    (let ([changed (filter values (map (lambda (d) (and (%send-changes! conn d) d)) (%conn-docs conn)))])
-      ;; No server yet sends the documents a change affects, so the others
-      ;; open on it are asked again, as Eglot does.
-      (unless (null? changed)
-        (for-each
-          (lambda (d)
-            (when (and (%doc-opened? d) (buffers:live? (%doc-buffer d)) (not (memq d changed)))
-              (%pull-diagnostics! conn d (%doc-sent d))))
-          (%conn-docs conn))))))
+  (if (and (%conn-ready? conn) (jsonrpc:running? (%conn-rpc conn)))
+      (let ([changed (filter values (map (lambda (d) (and (%send-changes! conn d) d)) (%conn-docs conn)))])
+        ;; No server yet sends the documents a change affects, so the others
+        ;; open on it are asked again, as Eglot does.
+        (unless (null? changed)
+          (for-each
+            (lambda (d)
+              (when (and (%doc-opened? d) (buffers:live? (%doc-buffer d)) (not (memq d changed)))
+                (%pull-diagnostics! conn d (%doc-sent d))))
+            (%conn-docs conn)))
+        changed)
+      '()))
 
 (define (%send-changes! conn d)
   (let ([b (%doc-buffer d)])
@@ -1043,15 +1104,35 @@
                     `(("textDocument" ("uri" . ,(path->uri (%doc-path d))) ("version" . ,version))
                       ("contentChanges" . ,(list->vector changes))))
                   (%pull-diagnostics! conn d version)
+                  (%ask-lenses! conn d)
+                  (%ask-hints! conn d)
                   #t))))))
 
-(define (request c method params)
-  (let ([conn (%conn-of 'lsp:request c)])
-    (%flush! conn)
-    (jsonrpc:request (%conn-rpc conn) method params)))
+;; A server may refuse anything before it answers initialize, and a
+;; caller cannot tell when that is, so a message waits for it; once the
+;; connection has ended, jsonrpc raises its end for a request and drops a
+;; notification.
+(define (%await-initialized! conn)
+  (%wait-until conn (lambda () (or (%conn-ready? conn) (not (%live? conn))))))
+
+(define request
+  (case-lambda
+    [(c method params)
+     (let ([conn (%conn-of 'lsp:request c)])
+       (%await-initialized! conn)
+       (%flush! conn)
+       (jsonrpc:request (%conn-rpc conn) method params))]
+    [(c method params timeout)
+     (let ([conn (%conn-of 'lsp:request c)])
+       (unless (or (not timeout) (and (real? timeout) (>= timeout 0)))
+         (assertion-violation 'lsp:request "not a number of seconds or #f" timeout))
+       (%await-initialized! conn)
+       (%flush! conn)
+       (jsonrpc:request (%conn-rpc conn) method params timeout))]))
 
 (define (notify c method params)
   (let ([conn (%conn-of 'lsp:notify c)])
+    (%await-initialized! conn)
     (%flush! conn)
     (jsonrpc:notify (%conn-rpc conn) method params)))
 
@@ -1123,7 +1204,7 @@
 
 (define (%details conn d)
   (let* ([tags (%list (%ref d "tags"))] [code (%ref d "code")]
-         [origin (or (%ref d "source") (%conn-title conn))]
+         [origin (or (%ref d "source") (%conn-speaker conn))]
          [code (and code (if (string? code) code (number->string code)))])
     (cond
       [(and (memv 1 tags) (memv 2 tags))
@@ -1171,7 +1252,7 @@
 
 (define (%on-publish conn params)
   (let ([uri (%ref params "uri")])
-    (when (and (string? uri) (fx>= (string-length uri) 7) (string=? (substring uri 0 7) "file://"))
+    (when (%file-uri? uri)
       (%report-diagnostics! conn (uri->path uri) (%ref params "version") (%list (%ref params "diagnostics"))))))
 
 (define (%pull-diagnostics! conn d version)
@@ -1210,7 +1291,7 @@
            (%list (%ref params "items"))))))
 
 (define (%titled-message rpc params)
-  (%fmt "~a: ~a" (%conn-title (eq-hashtable-ref %by-rpc rpc #f)) (or (%ref params "message") "")))
+  (%fmt "~a: ~a" (%conn-speaker (eq-hashtable-ref %by-rpc rpc #f)) (or (%ref params "message") "")))
 
 (define (%show-message-request rpc params)
   (let ([actions (%list (%ref params "actions"))] [message (%titled-message rpc params)])
@@ -1221,7 +1302,7 @@
 
 (define (%show-document rpc params)
   (let ([uri (%ref params "uri")])
-    (if (and (string? uri) (fx>= (string-length uri) 7) (string=? (substring uri 0 7) "file://"))
+    (if (%file-uri? uri)
         (let ([b (files:visit (uri->path uri))])
           (layout:switch-to-buffer b)
           '(("success" . #t)))
@@ -1253,9 +1334,20 @@
             [ran (/ (- (real-time) (%conn-started-at conn)) 1000.0)])
         (set! %connections (remq conn %connections))
         (eq-hashtable-delete! %by-rpc rpc)
+        (eq-hashtable-set! %ended-conns rpc conn)
         (for-each (lambda (d) (let ([b (%doc-buffer d)]) (when (buffers:live? b) (%remove-doc-entries! conn b)))) docs)
         (diagnostics:clear! (%conn-source conn))
-        (for-each (lambda (d) (let ([b (%doc-buffer d)]) (when (and (buffers:live? b) (null? (%conns-of b))) (%tear-down-buffer! b) (buffers:with-buffer b (managed b))))) docs)
+        (for-each
+          (lambda (d)
+            (let ([b (%doc-buffer d)])
+              (when (buffers:live? b)
+                (%draw-lenses! b)
+                (%draw-hints! b)
+                (when (null? (%conns-of b))
+                  (%tear-down-buffer! b)
+                  (buffers:with-buffer b (managed b))))))
+          docs)
+        (ended rpc)
         (%wake! conn)
         (if (%conn-transport conn)
             (%tcp-ended! conn status asked?)
@@ -1264,8 +1356,8 @@
 ;; Another program may hold the port once the connection is lost, so it
 ;; is not made again unasked, whatever lsp:autoreconnect says.
 (define (%tcp-ended! conn status asked?)
-  (let* ([endpoint (%endpoint (%conn-contact conn))] [failure (tcp-failure (%conn-transport conn))]
-         [who (if (string=? (%conn-title conn) endpoint) (%fmt "lsp: ~a" (%conn-name conn)) (%conn-title conn))])
+  (let* ([endpoint (tcp-contact->string (%conn-contact conn))] [failure (tcp-failure (%conn-transport conn))]
+         [who (or (%conn-reported conn) (%fmt "lsp: ~a" (%conn-name conn)))])
     (cond
       [failure (ask:message (%fmt "~a could not connect to ~a: ~a" who endpoint (%condition-text failure)))]
       [asked? (ask:message (%fmt "~a disconnected from ~a" who endpoint))]
@@ -1274,15 +1366,23 @@
        (ask:message (%fmt "~a lost its connection to ~a~a; lsp:reconnect connects again" who endpoint
                           (if (condition? status) (string-append ": " (%condition-text status)) "")))])))
 
+(define (%manage-again! conn docs)
+  (for-each
+    (lambda (d)
+      (let ([b (%doc-buffer d)])
+        (when (buffers:live? b)
+          (%doc-attached?-set! (%manage! conn b (%doc-path d)) (%doc-attached? d)))))
+    docs))
+
 (define (%process-ended! conn status asked? ran docs)
-  (ask:message (%fmt "~a exited with status ~a" (%conn-title conn) status))
+  (ask:message (%fmt "~a exited with status ~a" (%conn-speaker conn) status))
   (unless asked?
     (let ([again (autoreconnect)])
       (cond
         [(or (eq? again #t) (and (real? again) (>= ran again)))
          (ask:message "Reconnecting after unexpected server exit.")
-         (let ([new (%start! (%conn-name conn) (tables:ref servers (%conn-name conn) (%conn-description conn)) (%conn-root conn) (%conn-folder conn))])
-           (for-each (lambda (d) (let ([b (%doc-buffer d)]) (when (buffers:live? b) (%manage! new b (%doc-path d))))) docs))
+         (%manage-again! (%start! (%conn-name conn) (tables:ref servers (%conn-name conn) (%conn-description conn)) (%conn-root conn) (%conn-folder conn))
+                         docs)
          (ask:message "Reconnected!")]
         [again (ask:message "Not auto-reconnecting, last one didn't last long.")]))))
 
@@ -1291,7 +1391,7 @@
   (%conn-shutting-down?-set! conn #t)
   (let ([rpc (%conn-rpc conn)])
     (when (jsonrpc:running? rpc)
-      (ask:message (%fmt "Asking ~a politely to terminate" (%conn-title conn)))
+      (ask:message (%fmt "Asking ~a politely to terminate" (%conn-speaker conn)))
       (for-each (lambda (d) (%close! conn d)) (%conn-docs conn))
       (guard (c [(not (cancelled? c)) (void)])
         (when (%conn-ready? conn)
@@ -1368,8 +1468,14 @@
   (let* ([conn (%conn-or-lost-of 'lsp:reconnect c)] [docs (%conn-docs conn)] [refused (%take-refused! conn)])
     (if (%live? conn) (%disconnect! conn) (set! %lost (remq conn %lost)))
     (let ([new (%start! (%conn-name conn) (tables:ref servers (%conn-name conn) (%conn-description conn)) (%conn-root conn) (%conn-folder conn))])
-      (for-each (lambda (d) (let ([b (%doc-buffer d)]) (when (buffers:live? b) (%manage! new b (%doc-path d))))) docs)
-      (for-each (lambda (b) (unless (%doc-of new b) (%manage! new b (files:path b)))) refused)
+      (%manage-again! new docs)
+      (for-each
+        (lambda (b)
+          (let ([d (or (%doc-of new b) (%manage! new b (files:path b)))] [attaching (eq-hashtable-ref %refused-attach b '())])
+            (when (memq conn attaching)
+              (eq-hashtable-set! %refused-attach b (remq conn attaching))
+              (%doc-attached?-set! d #t))))
+        refused)
       (when (%conn-transport new)
         (%wait-until new (lambda () (or (%conn-ready? new) (not (%live? new))))))
       (when (or (not (%conn-transport new)) (%conn-ready? new))
@@ -1480,7 +1586,7 @@
 
 (define (%check-version! conn b version)
   (unless (eqv? (buffers:version b) version)
-    (error 'lsp (%fmt "~a changed while ~a answered" (buffers:name b) (%conn-title conn)))))
+    (error 'lsp (%fmt "~a changed while ~a answered" (buffers:name b) (%conn-speaker conn)))))
 
 (define-record-type (%text-edit %make-text-edit %text-edit?)
   (sealed #t)
@@ -1793,13 +1899,17 @@
             [(delete) (files:delete-file (cadr step))]))
         steps))))
 
-(define (execute-command c command)
-  (let* ([conn (%conn-of 'lsp:execute-command c)] [name (%ref command "command")]
+(define (%execute-command who c command timeout)
+  (let* ([conn (%conn-of who c)] [name (%ref command "command")]
          [arguments (or (%ref command "arguments") (vector))] [local (and (string? name) (tables:ref commands name #f))])
     (if local
         (local c (if (vector? arguments) arguments (list->vector (%list arguments))))
-        (request c "workspace/executeCommand" `(("command" . ,name) ("arguments" . ,arguments))))
+        (request c "workspace/executeCommand" `(("command" . ,name) ("arguments" . ,arguments)) timeout))
     (void)))
+
+;; A server's command may run as long as the user lets it, as Eglot's
+;; does; C-g cancels it.
+(define (execute-command c command) (%execute-command 'lsp:execute-command c command #f))
 
 
 (define (%trigger-characters conns)
@@ -1834,7 +1944,7 @@
   (completion:source
     (stream (%completion-stream conn b view start))
     (split string-length)
-    (title (%conn-title conn))
+    (title (%conn-speaker conn))
     (exit (lambda (asked status) (%completion-exit asked)))))
 
 (define (%completion-stream conn b view start)
@@ -1888,9 +1998,15 @@
           (let ([extra (%list (%ref item "additionalTextEdits"))])
             (unless (null? extra)
               (%apply-text-edits! conn b extra (buffers:version b))))
+          ;; No key started this task, so no C-g can end it, and it keeps
+          ;; the requests' usual limit.
           (let ([command (%ref item "command")])
             (when (pair? command)
-              (call-as-owner %self (lambda () (spawn-task (lambda (restore) (execute-command (%conn-rpc conn) command))))))))))))
+              (call-as-owner %self
+                (lambda ()
+                  (spawn-task
+                    (lambda (restore)
+                      (%execute-command 'lsp:execute-command (%conn-rpc conn) command (jsonrpc:request-timeout)))))))))))))
 
 
 (define (%location-parts location)
@@ -1948,17 +2064,35 @@
              (eq-hashtable-set! %identifier-places name (cons b p))
              name)))))
 
+(define (%location-uri location) (let-values ([(uri r) (%location-parts location)]) uri))
+
+(define %place-nouns
+  '((definition "definition" "definitions") (declaration "declaration" "declarations")
+    (implementation "implementation" "implementations") (type-definition "type definition" "type definitions")
+    (references "reference" "references")))
+
+;; Such a place cannot be visited, and raising for it would also lose
+;; the file locations in the same answer.
 (define (%place-requests b feature method extra)
   (lambda (name)
     (let ([place (eq-hashtable-ref %identifier-places name #f)])
       (if (and place (eq? (car place) b))
-          (apply append
-            (map (lambda (conn)
-                   (%flush! conn)
-                   (let* ([versions (%versions (list conn))]
-                          [result (jsonrpc:request (%conn-rpc conn) method (append (%point-params conn b (cdr place)) extra))])
-                     (%items conn (%locations result) versions)))
-                 (%give (%ordered-conns b) feature b)))
+          (let loop ([conns (%give (%ordered-conns b) feature b)] [items '()] [elsewhere '()])
+            (if (null? conns)
+                (begin
+                  (when (and (null? items) (pair? elsewhere))
+                    (let ([nouns (cdr (assq feature %place-nouns))] [uris (reverse elsewhere)])
+                      (error 'lsp (%fmt "The ~a ~a at ~a, which Tuna cannot open"
+                                        (if (null? (cdr uris)) (car nouns) (cadr nouns)) (if (null? (cdr uris)) "is" "are")
+                                        (fold-left (lambda (acc u) (string-append acc ", " u)) (car uris) (cdr uris))))))
+                  items)
+                (let ([conn (car conns)])
+                  (%flush! conn)
+                  (let*-values ([(versions) (%versions (list conn))]
+                                [(result) (jsonrpc:request (%conn-rpc conn) method (append (%point-params conn b (cdr place)) extra))]
+                                [(files others) (partition (lambda (l) (%file-uri? (%location-uri l))) (%locations result))])
+                    (loop (cdr conns) (append items (%items conn files versions))
+                          (append (reverse (filter string? (map %location-uri others))) elsewhere))))))
           (filter (lambda (item) (string=? (xref:item-summary item) name)) ((%apropos b) name))))))
 
 (define (%symbols conn b query)
@@ -1970,10 +2104,11 @@
   (lambda (pattern)
     (apply append
       (map (lambda (conn)
-             (let ([symbols (%symbols conn b pattern)] [versions (%versions (list conn))])
+             (let ([symbols (filter (lambda (s) (and (cdr s) (%file-uri? (%location-uri (cdr s))))) (%symbols conn b pattern))]
+                   [versions (%versions (list conn))])
                (map (lambda (item symbol) (xref:make-item (car symbol) (xref:item-path item) (xref:item-line item) (xref:item-column item)))
-                    (%items conn (filter values (map cdr symbols)) versions)
-                    (filter cdr symbols))))
+                    (%items conn (map cdr symbols) versions)
+                    symbols)))
            (%give (%ordered-conns b) 'workspace-symbol b)))))
 
 (define (xref-backend view)
@@ -2202,6 +2337,349 @@
         (spawn-task (lambda (restore) (guard (c [(not (cancelled? c)) (void)]) (highlight view))))))))
 
 
+;; Positions in an answer count on the text the request saw.
+(define-record-type %asked-request
+  (sealed #t)
+  (fields version start end (mutable pending)))
+
+(define (%ask! conn d method params start end on-answer)
+  (let ([b (%doc-buffer d)] [asked (make-%asked-request (buffers:version (%doc-buffer d)) start end #f)])
+    (%asked-request-pending-set! asked
+      (jsonrpc:request-async (%conn-rpc conn) method params
+        (lambda (result)
+          (when (and (%live? conn) (memq d (%conn-docs conn)) (buffers:live? b))
+            (on-answer asked result)))
+        (lambda (c) (void))))
+    asked))
+
+(define (%cancel-asked! asked)
+  (when (and asked (%asked-request-pending asked))
+    (jsonrpc:cancel! (%asked-request-pending asked))))
+
+(define (%lines-unchanged-since? b version)
+  (let ([edits (buffers:edits-since b version)])
+    (and edits (not (exists buffers:edit-moves? edits)))))
+
+
+(define-record-type %lens-answer
+  (sealed #t)
+  (fields generation version lenses line-starts resolving))
+
+(define %lens-generation 0)
+
+(buffers:define-layer %lens-rows)
+
+(tables:define-table code-lens-keymap "Keys at a code lens's button.")
+
+(define (%draw-lens-row node view)
+  (apply ui:button-row
+    (map (lambda (item) (if (cdr item) (ui:marked-button code-lens-keymap (car item) (cdr item)) (ui:label (car item))))
+         (document:node-attribute node 'items '()))))
+
+(buffers:define-kind %lens-row (content atom) (draw %draw-lens-row))
+
+(define (%resolves-lenses? conn) (%ref (%conn-caps conn) "codeLensProvider" "resolveProvider"))
+
+;; A command with an empty name is a count, not something to run;
+;; sending it would ask the server to run "".
+(define (%lens-item conn answer i)
+  (let* ([lens (vector-ref (%lens-answer-lenses answer) i)] [command (%ref lens "command")]
+         [title (and (pair? command) (%ref command "title"))])
+    (cond
+      [(and (string? title) (string? (%ref command "command")) (not (string=? (%ref command "command") "")))
+       (cons title (%fmt "~a-~a" (%lens-answer-generation answer) i))]
+      [(string? title) (cons title #f)]
+      [(%resolves-lenses? conn) (cons "…" #f)]
+      [else #f])))
+
+(define (%lens-character lens) (or (%ref lens "range" "start" "character") 0))
+
+(define (%lens-row-spans b)
+  (let ([rows (make-eqv-hashtable)])
+    (for-each
+      (lambda (conn)
+        (let* ([d (%doc-of conn b)] [answer (and d (%doc-lenses d))])
+          (when answer
+            (let ([lenses (%lens-answer-lenses answer)])
+              (for-each
+                (lambda (i)
+                  (let ([p (buffers:map-position b (vector-ref (%lens-answer-line-starts answer) i) (%lens-answer-version answer))]
+                        [item (%lens-item conn answer i)])
+                    (when (and p item)
+                      (hashtable-update! rows p (lambda (items) (cons item items)) '()))))
+                (list-sort (lambda (i j) (< (%lens-character (vector-ref lenses i)) (%lens-character (vector-ref lenses j))))
+                           (iota (vector-length lenses))))))))
+      (%ordered-conns b))
+    (map (lambda (p) (list p p (list (cons 'before (%lens-row (list (cons 'items (reverse (hashtable-ref rows p '())))))))))
+         (list-sort < (vector->list (hashtable-keys rows))))))
+
+(define (%draw-lenses! b)
+  (when (buffers:live? b)
+    (buffers:set-spans! (buffers:layer b %lens-rows) 0 (document:length (buffers:document b)) (%lens-row-spans b))))
+
+(define (%ask-lenses! conn d)
+  (let ([b (%doc-buffer d)])
+    (when (and (%doc-opened? d) (buffers:live? b) (jsonrpc:running? (%conn-rpc conn)))
+      (%cancel-asked! (%doc-lenses-asked d))
+      (%cancel-resolves! (%doc-lenses d))
+      (if (%offers? conn 'code-lens b)
+          (%doc-lenses-asked-set! d
+            (%ask! conn d "textDocument/codeLens" `(("textDocument" . ,(%doc-identifier conn b))) #f #f
+              (lambda (asked result)
+                (when (eq? asked (%doc-lenses-asked d))
+                  (%lenses-answered! conn d (%asked-request-version asked) result)))))
+          (when (%doc-lenses d)
+            (%doc-lenses-set! d #f)
+            (%draw-lenses! b))))))
+
+(define (%cancel-resolves! answer)
+  (when answer
+    (let ([resolving (%lens-answer-resolving answer)])
+      (do ([i 0 (fx+ i 1)]) ((fx= i (vector-length resolving)))
+        (let ([pending (vector-ref resolving i)])
+          (when (jsonrpc:pending? pending)
+            (jsonrpc:cancel! pending)
+            (vector-set! resolving i #f)))))))
+
+;; A server resolves each lens separately, so only those the views draw
+;; are resolved, as VS Code resolves the visible ones.
+(define (%resolve-drawn-lenses! conn d)
+  (let* ([b (%doc-buffer d)] [answer (%doc-lenses d)] [hull (and answer (%resolves-lenses? conn) (%drawn-hull b))])
+    (when hull
+      (let ([lenses (%lens-answer-lenses answer)] [resolving (%lens-answer-resolving answer)])
+        (do ([i 0 (fx+ i 1)]) ((fx= i (vector-length lenses)))
+          (let ([p (buffers:map-position b (vector-ref (%lens-answer-line-starts answer) i) (%lens-answer-version answer))])
+            (when (and p (<= (car hull) p (cdr hull)) (not (vector-ref resolving i)) (not (%ref (vector-ref lenses i) "command")))
+              (vector-set! resolving i
+                (jsonrpc:request-async (%conn-rpc conn) "codeLens/resolve" (vector-ref lenses i)
+                  (lambda (resolved)
+                    (vector-set! resolving i #t)
+                    (when (and (pair? resolved) (eq? (%doc-lenses d) answer) (buffers:live? b))
+                      (vector-set! lenses i resolved)
+                      (%draw-lenses! b)))
+                  ;; A lens whose resolve failed is asked again when the
+                  ;; views next draw it, rather than wait forever.
+                  (lambda (c) (vector-set! resolving i #f)))))))))))
+
+(define (%lenses-answered! conn d version result)
+  (let* ([b (%doc-buffer d)] [doc (buffers:document-at b version)])
+    (when doc
+      (set! %lens-generation (+ %lens-generation 1))
+      (let* ([lenses (list->vector (filter pair? (%list result)))]
+             [answer (make-%lens-answer %lens-generation version lenses
+                       (vector-map (lambda (lens) (%position-of doc (or (%ref lens "range" "start" "line") 0) 0 (%conn-encoding conn)))
+                                   lenses)
+                       (make-vector (vector-length lenses) #f))])
+        (%cancel-resolves! (%doc-lenses d))
+        (%doc-lenses-set! d answer)
+        (%draw-lenses! b)
+        (%resolve-drawn-lenses! conn d)))))
+
+(define (%refresh-lenses rpc params)
+  (let ([conn (eq-hashtable-ref %by-rpc rpc #f)])
+    (when conn
+      (let ([asked (%flush! conn)])
+        (for-each (lambda (d) (unless (memq d asked) (%ask-lenses! conn d))) (%conn-docs conn)))))
+  'null)
+
+(define (%run-lens! conn d lens)
+  (execute-command (%conn-rpc conn) (%ref lens "command"))
+  (when (and (%live? conn) (memq d (%conn-docs conn)) (not (memq d (%flush! conn))))
+    (%ask-lenses! conn d)))
+
+(define (%part-numbers part)
+  (let ([fields (%split-on part #\-)])
+    (and (= (length fields) 2)
+         (let ([g (string->number (car fields))] [i (string->number (cadr fields))])
+           (and (fixnum? g) (fixnum? i) (cons g i))))))
+
+;; Two answers can draw the same row at the same line start, which views
+;; takes for the same thing clicked, and a lens's arguments are the
+;; server's for the text it saw, so a click runs nothing unless its
+;; answer is still the newest and the lines have not moved since.
+(define (%run-clicked-lens! posn)
+  (let* ([view (views:posn-view posn)] [b (and view (views:buffer view))]
+         [numbers (%part-numbers (views:posn-part posn))]
+         [found (and b numbers
+                     (exists (lambda (conn)
+                               (let* ([d (%doc-of conn b)] [answer (and d (%doc-lenses d))])
+                                 (and answer (= (%lens-answer-generation answer) (car numbers))
+                                      (< (cdr numbers) (vector-length (%lens-answer-lenses answer)))
+                                      (%lines-unchanged-since? b (%lens-answer-version answer))
+                                      (list conn d (vector-ref (%lens-answer-lenses answer) (cdr numbers))))))
+                             (%ordered-conns b)))])
+    (unless found (error 'lsp:code-lens "Stale click: the code lens changed"))
+    (apply %run-lens! found)))
+
+(define (%lenses-at-point view)
+  (let* ([b (views:buffer view)] [p (views:point view)])
+    (apply append
+      (map (lambda (conn)
+             (if (not (%live? conn))
+                 '()
+                 (let* ([d (%doc-of conn b)]
+                        [line (let-values ([(line character) (%position (buffers:document b) p (%conn-encoding conn))]) line)]
+                        [result (request (%conn-rpc conn) "textDocument/codeLens" `(("textDocument" . ,(%doc-identifier conn b))))]
+                        [here (filter (lambda (lens) (and (pair? lens) (eqv? (%ref lens "range" "start" "line") line))) (%list result))])
+                   (filter values
+                     (map (lambda (lens)
+                            (let ([lens (if (and (not (%ref lens "command")) (%resolves-lenses? conn))
+                                            (or (request (%conn-rpc conn) "codeLens/resolve" lens) lens)
+                                            lens)])
+                              (and (string? (%ref lens "command" "command")) (not (string=? (%ref lens "command" "command") ""))
+                                   (list conn d lens))))
+                          (list-sort (lambda (x y) (< (%lens-character x) (%lens-character y))) here))))))
+           (%give (%ordered-conns b) 'code-lens b)))))
+
+(define (%run-lens-at-point!)
+  (let ([entries (%lenses-at-point (views:command-view 'lsp:code-lens))])
+    (cond
+      [(null? entries) (error 'lsp:code-lens "No code lens here")]
+      [(null? (cdr entries)) (apply %run-lens! (car entries))]
+      [else
+       (let ([several? (fx> (length (%remove-duplicates (map car entries))) 1)])
+         (apply %run-lens!
+           (ask:choice "Code lens: "
+             (map (lambda (e)
+                    (let ([title (or (%ref (caddr e) "command" "title") "")])
+                      (cons (if several? (%fmt "~a (~a)" title (%conn-title (car e))) title) e)))
+                  entries))))])))
+
+(commands:define-command (code-lens)
+  "Runs the code lens whose button was clicked, unless the server has answered again or the lines have moved since it was drawn; from a key, asks the servers for the lenses of point's line and runs the one there, asking which when there are several."
+  (let* ([e (keys:command-event)] [posn (and (keys:event? e) (keys:event-start e))])
+    (if (and posn (views:posn-part posn))
+        (%run-clicked-lens! posn)
+        (%run-lens-at-point!))))
+
+
+(define-record-type %hints-answer
+  (sealed #t)
+  (fields version hints))
+
+(buffers:define-layer %inlay-hints)
+
+(define (%draw-inlay-hint node view)
+  (let* ([label (document:node-attribute node 'label "")] [left? (document:node-attribute node 'left? #f)]
+         [tooltip (document:node-attribute node 'tooltip #f)] [start (if left? 1 0)])
+    (haml (:span.lsp-inlay-hint
+            (views:draw-text view (string-append (if left? " " "") label (if (document:node-attribute node 'right? #f) " " ""))
+              (list (list start (+ start (string-length label))
+                          `((face . (,(document:node-attribute node 'face 'lsp.inlay-hint) ,faces:shadow))
+                            ,@(if tooltip `((title . ,tooltip)) '())))))))))
+
+(buffers:define-kind %inlay-hint (content atom) (draw %draw-inlay-hint))
+
+(define (%hint-label hint)
+  (let ([label (%ref hint "label")])
+    (if (string? label)
+        label
+        (apply string-append (map (lambda (part) (let ([v (%ref part "value")]) (if (string? v) v ""))) (%list label))))))
+
+(define (%hint-datum hint)
+  (let ([tooltip (let ([t (%ref hint "tooltip")]) (if (string? t) t (%ref t "value")))])
+    (%inlay-hint
+      (list (cons 'label (%hint-label hint))
+            (cons 'face (case (%ref hint "kind") [(1) 'lsp.type-hint] [(2) 'lsp.parameter-hint] [else 'lsp.inlay-hint]))
+            (cons 'tooltip (and (string? tooltip) tooltip))
+            (cons 'left? (eq? (%ref hint "paddingLeft") #t))
+            (cons 'right? (eq? (%ref hint "paddingRight") #t))))))
+
+(define (%hint-spans b)
+  (apply append
+    (map (lambda (conn)
+           (let* ([d (%doc-of conn b)] [answer (and d (%doc-hints d))])
+             (if answer
+                 (filter values
+                   (map (lambda (hint)
+                          (let ([p (buffers:map-position b (car hint) (%hints-answer-version answer))])
+                            (and p (list p p (list (cons 'before (cdr hint)))))))
+                        (%hints-answer-hints answer)))
+                 '())))
+         (%ordered-conns b))))
+
+(define (%draw-hints! b)
+  (when (buffers:live? b)
+    (buffers:set-spans! (buffers:layer b %inlay-hints) 0 (document:length (buffers:document b)) (%hint-spans b))))
+
+(define (%drawn-hull b)
+  (let ([ranges (apply append (map views:drawn-ranges (views:showing b)))])
+    (and (pair? ranges) (cons (apply min (map car ranges)) (apply max (map cdr ranges))))))
+
+;; Hints asked for exactly what is drawn would be asked again at every
+;; line scrolled, and the line would show none until the answer came, so
+;; a view's height more is asked on each side, as jit-lock's chunks give
+;; Eglot a margin.
+(define (%hint-range doc hull)
+  (let* ([first (document:line doc (car hull))] [last (document:line doc (cdr hull))] [more (fx+ (fx- last first) 1)])
+    (cons (%clamp doc (document:line-start doc (fxmax 1 (fx- first more))))
+          (%line-end doc (fxmin (%last-line doc) (fx+ last more))))))
+
+(define (%ask-hints! conn d)
+  (let ([b (%doc-buffer d)])
+    (when (and (%doc-opened? d) (buffers:live? b) (jsonrpc:running? (%conn-rpc conn)))
+      (if (%offers? conn 'inlay-hint b)
+          (let ([hull (%drawn-hull b)])
+            (when hull
+              (%cancel-asked! (%doc-hints-asked d))
+              (let ([asking (%hint-range (buffers:document b) hull)])
+                (%doc-hints-asked-set! d
+                  (%ask! conn d "textDocument/inlayHint"
+                    `(("textDocument" . ,(%doc-identifier conn b))
+                      ("range" . ,(%range-at (buffers:document b) (car asking) (cdr asking) (%conn-encoding conn))))
+                    (car asking) (cdr asking)
+                    (lambda (asked result)
+                      (when (eq? asked (%doc-hints-asked d))
+                        (%hints-answered! conn d (%asked-request-version asked) result))))))))
+          (begin
+            (%cancel-asked! (%doc-hints-asked d))
+            (%doc-hints-asked-set! d #f)
+            (when (%doc-hints d)
+              (%doc-hints-set! d #f)
+              (%draw-hints! b)))))))
+
+(define (%hints-answered! conn d version result)
+  (let* ([b (%doc-buffer d)] [doc (buffers:document-at b version)])
+    (when doc
+      (%doc-hints-set! d
+        (make-%hints-answer version
+          (filter values
+            (map (lambda (hint)
+                   (and (pair? hint)
+                        (cons (%position-of doc (or (%ref hint "position" "line") 0) (or (%ref hint "position" "character") 0) (%conn-encoding conn))
+                              (%hint-datum hint))))
+                 (%list result)))))
+      (%draw-hints! b))))
+
+(define (%hull-asked? b d hull)
+  (let ([asked (%doc-hints-asked d)])
+    (and asked
+         (let ([start (buffers:map-position b (%asked-request-start asked) (%asked-request-version asked))]
+               [end (buffers:map-position-after b (%asked-request-end asked) (%asked-request-version asked))])
+           (and start end (<= start (car hull)) (<= (cdr hull) end))))))
+
+;; Typing moves what a view draws, and the edit itself asks again once it
+;; is sent, so only a view that draws past what was asked asks now.
+(define (%ask-when-drawn view b)
+  (for-each
+    (lambda (conn)
+      (let ([d (%doc-of conn b)] [hull (%drawn-hull b)])
+        (when (and d hull (%doc-opened? d))
+          (%resolve-drawn-lenses! conn d)
+          (when (and (%offers? conn 'inlay-hint b) (not (%hull-asked? b d hull)))
+            (%flush! conn)
+            (unless (%hull-asked? b d (or (%drawn-hull b) hull))
+              (%ask-hints! conn d))))))
+    (%conns-of b)))
+
+(define (%refresh-hints rpc params)
+  (let ([conn (eq-hashtable-ref %by-rpc rpc #f)])
+    (when conn
+      (let ([asked (%flush! conn)])
+        (for-each (lambda (d) (unless (memq d asked) (%ask-hints! conn d))) (%conn-docs conn)))))
+  'null)
+
+
 (define (%diagnostic-data b start end source)
   (filter values
     (map (lambda (d) (and (eq? (diagnostics:diagnostic-source d) source) (diagnostics:diagnostic-data d)))
@@ -2226,7 +2704,7 @@
 
 (define (%action-label entry several?)
   (let ([title (or (%ref (cadr entry) "title") "")])
-    (if several? (%fmt "~a (~a)" title (%conn-title (car entry))) title)))
+    (if several? (%fmt "~a (~a)" title (%conn-speaker (car entry))) title)))
 
 (define (%preferred-first entries)
   (append (filter (lambda (e) (eq? (%ref (cadr e) "isPreferred") #t)) entries)
@@ -2611,8 +3089,10 @@
 (tables:set! request-handlers "client/registerCapability" %nothing)
 (tables:set! request-handlers "client/unregisterCapability" %nothing)
 (for-each (lambda (method) (tables:set! request-handlers method %nothing))
-          '("workspace/diagnostic/refresh" "workspace/semanticTokens/refresh" "workspace/inlayHint/refresh"
-            "workspace/codeLens/refresh" "workspace/inlineValue/refresh" "workspace/foldingRange/refresh"))
+          '("workspace/diagnostic/refresh" "workspace/semanticTokens/refresh" "workspace/inlineValue/refresh"
+            "workspace/foldingRange/refresh"))
+(tables:set! request-handlers "workspace/codeLens/refresh" %refresh-lenses)
+(tables:set! request-handlers "workspace/inlayHint/refresh" %refresh-hints)
 
 (tables:set! notification-handlers "textDocument/publishDiagnostics"
   (lambda (rpc params) (%on-publish (eq-hashtable-ref %by-rpc rpc #f) params)))
@@ -2622,11 +3102,17 @@
 (tables:set! notification-handlers "$/progress" %progress)
 
 (keys:bind! diagnostic-keymap "<mouse-2>" code-actions)
+(keys:bind! code-lens-keymap "<mouse-1>" code-lens)
+(keys:bind! code-lens-keymap "<mouse-2>" code-lens)
+(keys:bind! code-lens-keymap "<down-mouse-1>" keys:ignore)
+(keys:bind! code-lens-keymap "<drag-mouse-1>" keys:ignore)
+(keys:bind! code-lens-keymap "<drag-mouse-2>" keys:ignore)
 (keys:bind! %status-keymap "<mouse-1>" %show-clicked-events)
 (tables:set! status-line:segments status (status-line:right 30))
 (hooks:add! buffers:killed %killed)
 (hooks:add! modes:major-mode-changed %mode-changed)
 (hooks:add! views:drawn-ranges-changed %ensure-when-drawn)
+(hooks:add! views:drawn-ranges-changed %ask-when-drawn)
 (hooks:add! outline:sources outline-source -10)
 (hooks:add! managed outline:forget!)
 (hooks:add! connected %forget-outlines)

@@ -33,7 +33,7 @@
 (test "every component is drawn: a live button and link, each disabled, held hovered and pressed, labels and a row"
   (let ([drawn (ui-test:drawn (view))])
     (check-equal? '((("ui-button") #f #f "Push me") (("ui-button") "hover" #f "Push me") (("ui-button") "pressed" #f "Push me")
-                    (("ui-button") #f "true" "Push me"))
+                    (("ui-button") #f "true" "Push me") (("ui-button") #f #f "Run") (("ui-button") #f #f "Debug"))
       (map described (test-user:elements drawn "ui-button")))
     (let ([links (map described (test-user:elements drawn "ui-link"))])
       (check-equal? 3 (length links))
@@ -71,6 +71,15 @@
         (test-user:press! "RET")))
     '(ui:%sample-button ui:%sample-link))
   (check-equal? '(0 0) (list (document:node-attribute (disabled 'ui:%sample-button) 'n) (document:node-attribute (disabled 'ui:%sample-link) 'n))))
+
+(test "a click on a marked button of the button row counts in the row's label"
+  (let ([buttons (lambda () (test-user:elements (car (ui-test:elements (view) "ui-button-row")) "ui-button"))])
+    (test-user:click-element! (car (buttons)))
+    (test-user:click-element! (cadr (buttons)))
+    (check-equal? '("Run" "Debug" "Pushed 2 times")
+      (map test-user:element-text
+           (let ([row (car (ui-test:elements (view) "ui-button-row"))])
+             (append (test-user:elements row "ui-button") (test-user:elements row "ui-label")))))))
 
 (test "C-n moves through the rows, and RET chooses and shows the row chosen"
   (ui:select-row! (short) (view) 0)

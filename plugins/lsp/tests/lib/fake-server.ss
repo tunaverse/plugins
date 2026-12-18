@@ -50,6 +50,9 @@
            (begin
              (note! (utf8->string body))
              (bytevector->json-rpc-message body)))))
+  ;; An answer held until the test releases it, so the test acts while
+  ;; the request waits however slow the machine is.
+  (define held '())
   (call/1cc
     (lambda (stop)
       (define (finish! status) (end! status) (stop (void)))
@@ -59,6 +62,8 @@
             [(and (pair? result) (eq? (car result) 'delay))
              (pause! (cadr result))
              (send! (make-json-rpc-response id (caddr result)))]
+            [(and (pair? result) (eq? (car result) 'hold))
+             (set! held (append held (list (list (cadr result) id (caddr result)))))]
             [(and (pair? result) (eq? (car result) 'hang-up))
              (let* ([frame (frame-of (make-json-rpc-response id 'null))] [half (make-bytevector (quotient (bytevector-length frame) 2))])
                (bytevector-copy! frame 0 half 0 (bytevector-length half))
@@ -87,9 +92,12 @@
                ;; needs while a connection initializes.
                [(and (string=? method "initialize") (setting 'unanswered-initialize #f)) (void)]
                [(string=? method "initialize")
-                (send! (make-json-rpc-response id
-                         (list (cons "capabilities" (setting 'capabilities '()))
-                               (cons "serverInfo" (list (cons "name" (setting 'name "fake")))))))]
+                (let ([result (list (cons "capabilities" (setting 'capabilities '()))
+                                    (cons "serverInfo" (list (cons "name" (setting 'name "fake")))))]
+                      [key (setting 'held-initialize #f)])
+                  (if key
+                      (set! held (append held (list (list key id result))))
+                      (send! (make-json-rpc-response id result))))]
                [(string=? method "fake/directory") (send! (make-json-rpc-response id (current-directory)))]
                [else (answer! id method)])
              (send-after! method))]
@@ -101,6 +109,10 @@
                [(string=? method "fake/send-frames")
                 (send-frames! (vector->list (ref params "messages")) (eq? (ref params "together") #t))]
                [(string=? method "fake/crash") (finish! 3)]
+               [(string=? method "fake/release")
+                (let-values ([(released kept) (partition (lambda (h) (equal? (car h) (ref params "key"))) held)])
+                  (set! held kept)
+                  (for-each (lambda (h) (send! (make-json-rpc-response (cadr h) (caddr h)))) released))]
                [(string=? method "fake/stderr")
                 (put-string (current-error-port) (string-append (ref params "line") "\n"))
                 (flush-output-port (current-error-port))]

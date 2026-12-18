@@ -14,11 +14,13 @@
 
 (define (params-of name method) (lsp-test/servers:ref (lsp-test/servers:last-of name method) "params"))
 
-(test "lsp:make-tcp-contact takes a nonempty host without NUL and a port from 1 to 65535, and makes a contact that cannot change"
+(test "lsp:make-tcp-contact takes a nonempty host without NUL and a port from 1 to 65535, and makes a contact that cannot change; lsp:tcp-contact->string writes it as host:port, an IPv6 address bracketed"
   (let ([c (lsp:make-tcp-contact "::1" 8123)])
     (check (lsp:tcp-contact? c))
     (check-equal? '("::1" 8123) (list (lsp:tcp-contact-host c) (lsp:tcp-contact-port c)))
-    (check (immutable-string? (lsp:tcp-contact-host c))))
+    (check (immutable-string? (lsp:tcp-contact-host c)))
+    (check-equal? '("[::1]:8123" "127.0.0.1:80") (list (lsp:tcp-contact->string c) (lsp:tcp-contact->string (lsp:make-tcp-contact "127.0.0.1" 80)))))
+  (check-raises (test-runner:raised-with 'lsp:tcp-contact->string "not a TCP contact") (lsp:tcp-contact->string '("127.0.0.1" 80)))
   (check (not (lsp:tcp-contact? '("127.0.0.1" 8123))))
   (for-each
     (lambda (host)
@@ -68,9 +70,9 @@
                       (lsp-test/servers:ref (params-of "tcp" "textDocument/didOpen") "textDocument" "text")))
   (check-equal? (list c) connected))
 
-(test "lsp:connection-contact is the contact the connection reached, and the title the name the server reports"
+(test "lsp:connection-contact is the contact the connection reached, and the title the name the server reports followed by the endpoint"
   (let ([contact (lsp:connection-contact c)])
-    (check-equal? (list #t "127.0.0.1" port "listener")
+    (check-equal? (list #t "127.0.0.1" port (format "listener 127.0.0.1:~a" port))
                   (list (lsp:tcp-contact? contact) (lsp:tcp-contact-host contact) (lsp:tcp-contact-port contact) (lsp:connection-title c)))))
 
 (define (show-message text)
@@ -109,7 +111,7 @@
 (lsp:define-server six (lsp:make-tcp-contact "::1" (or port6 1)))
 
 (if port6
-    (test "a server is reached by an IPv6 address, its endpoint bracketed until it reports its name"
+    (test "a server is reached by an IPv6 address, its endpoint bracketed in the title before and after it reports its name"
       (lsp-test/servers:configure! "tcp6" '(capabilities ("textDocumentSync" . 2)) '(name . "six"))
       (tables:set! lsp:language-servers "fakelang" (list six))
       (lsp-test/servers:write-file! (in-project "six.fk") "six\n")
@@ -118,7 +120,7 @@
         (let ([c6 (car (lsp:buffer-connections b))])
           (check-equal? (format "[::1]:~a" port6) (lsp:connection-title c6))
           (lsp-test/servers:wait-for "tcp6" "textDocument/didOpen")
-          (check-equal? '(null "six\n" "six")
+          (check-equal? (list 'null "six\n" (format "six [::1]:~a" port6))
                         (list (lsp-test/servers:ref (params-of "tcp6" "initialize") "processId")
                               (lsp-test/servers:ref (params-of "tcp6" "textDocument/didOpen") "textDocument" "text")
                               (lsp:connection-title c6))))))

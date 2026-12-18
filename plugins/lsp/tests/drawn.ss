@@ -74,6 +74,8 @@
     (buffers:with-buffer f (lsp:start))
     (check (lsp:managed? f))))
 
+;; A server Tuna started may end a moment after lsp:shutdown-all has
+;; stopped it, and its connection goes only then.
 (test "lsp:shutdown-all shuts down every connection"
   (lsp:shutdown-all)
-  (check-equal? '() (lsp:connections)))
+  (test-runner:wait-until (lambda () (null? (lsp:connections)))))

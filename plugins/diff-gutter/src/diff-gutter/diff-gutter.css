@@ -30,13 +30,6 @@
     padding-block: var(--tuna-space-1, 0.125rem);
     border-block: var(--tuna-border-width-1, 1px) solid var(--diff-gutter-old-border, var(--tuna-border));
   }
-
-  .diff-gutter-buttons {
-    display: flex;
-    gap: var(--diff-gutter-buttons-gap, var(--tuna-space-2, 0.25rem));
-    padding-block: var(--tuna-space-1, 0.125rem);
-    font-family: var(--tuna-font-ui);
-  }
 }
 
 @layer preferences {

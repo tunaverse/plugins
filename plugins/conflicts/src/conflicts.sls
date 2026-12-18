@@ -1,6 +1,6 @@
 #!tuna
 (import (buffers) (document) (views) (layout) (layout-split) (files) (keys) (commands) (modes) (hooks) (options) (tables)
-        (faces) (ask) (web) (haml))
+        (faces) (ask) (ui) (web))
 
 (define %self (current-owner))
 
@@ -416,16 +416,14 @@
 (tables:define-table base-button-keymap "Keys at a conflict's Keep base button.")
 (tables:define-table merge-view-button-keymap "Keys at a conflict's Merge view button.")
 
-(define (%button keymap label)
-  (haml (:button.ui-button ([type "button"] [tabindex "-1"] [data-tuna-at (views:keymap-mark keymap)]) label)))
-
 (define (%draw-buttons node view)
-  (haml (:div.conflicts-buttons
-          (%button upper-button-keymap (string-append "Keep " (document:node-attribute node 'upper "upper")))
-          (%button lower-button-keymap (string-append "Keep " (document:node-attribute node 'lower "lower")))
-          (%button both-button-keymap "Keep both")
-          (when (document:node-attribute node 'base #f) (%button base-button-keymap "Keep base"))
-          (%button merge-view-button-keymap "Merge view"))))
+  (apply ui:button-row
+    (filter values
+      (list (ui:marked-button upper-button-keymap (string-append "Keep " (document:node-attribute node 'upper "upper")))
+            (ui:marked-button lower-button-keymap (string-append "Keep " (document:node-attribute node 'lower "lower")))
+            (ui:marked-button both-button-keymap "Keep both")
+            (and (document:node-attribute node 'base #f) (ui:marked-button base-button-keymap "Keep base"))
+            (ui:marked-button merge-view-button-keymap "Merge view")))))
 
 (buffers:define-kind %buttons (content atom) (draw %draw-buttons))
 
@@ -543,7 +541,7 @@
 (buffers:define-layer %side-faces)
 
 (define (%draw-take node view)
-  (haml (:div.conflicts-buttons (%button take-button-keymap "Take"))))
+  (ui:button-row (ui:marked-button take-button-keymap "Take")))
 
 (buffers:define-kind %take (content atom) (draw %draw-take))
 

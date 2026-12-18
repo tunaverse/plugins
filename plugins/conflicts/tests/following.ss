@@ -12,7 +12,7 @@
 
 (define (buttons)
   (map test-user:element-text
-       (apply append (map (lambda (e) (test-user:elements e "ui-button")) (test-user:elements (test-user:screen) "conflicts-buttons")))))
+       (apply append (map (lambda (e) (test-user:elements e "ui-button")) (test-user:elements (test-user:screen) "ui-button-row")))))
 
 (test "visiting a file a check calls conflicted marks it, turns the mode on, moves point to the first conflict and says so"
   (conflicts-test:take-said!)
@@ -32,10 +32,10 @@
 (test "a button keeps its side of its conflict"
   (let ([b (conflicts-test:visit! "click.txt" diff3 #t)])
     (conflicts-test:go-to-line! b 1)
-    (test-user:click-element! (cadr (apply append (map (lambda (e) (test-user:elements e "ui-button")) (test-user:elements (test-user:screen) "conflicts-buttons")))))
+    (test-user:click-element! (cadr (apply append (map (lambda (e) (test-user:elements e "ui-button")) (test-user:elements (test-user:screen) "ui-button-row")))))
     (check-equal? "a\nB1\nc\n" (conflicts-test:text b))
     (test-user:press! "C-/")
-    (test-user:click-element! (caddr (apply append (map (lambda (e) (test-user:elements e "ui-button")) (test-user:elements (test-user:screen) "conflicts-buttons")))))
+    (test-user:click-element! (caddr (apply append (map (lambda (e) (test-user:elements e "ui-button")) (test-user:elements (test-user:screen) "ui-button-row")))))
     (check-equal? "a\nB2\nB1\nc\n" (conflicts-test:text b))))
 
 (test "point moved after the visit, as by the command that visited, stays where it was put"

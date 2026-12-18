@@ -251,6 +251,24 @@
   (for-each (lambda (item) (unless (html? item) (assertion-violation 'ui:row "not HTML" item))) items)
   (haml (:div.ui-row items)))
 
+(define marked-button
+  (case-lambda
+    [(keymap text) (marked-button keymap text #f)]
+    [(keymap text part)
+     (unless (tables:table? keymap)
+       (assertion-violation 'ui:marked-button "not a keymap" keymap))
+     (unless (string? text)
+       (assertion-violation 'ui:marked-button "not a string" text))
+     (unless (or (not part) (string? part))
+       (assertion-violation 'ui:marked-button "not a string or #f" part))
+     (haml (:button.ui-button ([type "button"] [tabindex "-1"]
+                               [data-tuna-at (if part (views:keymap-mark keymap part) (views:keymap-mark keymap))])
+             text))]))
+
+(define (button-row . items)
+  (for-each (lambda (item) (unless (html? item) (assertion-violation 'ui:button-row "not HTML" item))) items)
+  (haml (:div.ui-button-row items)))
+
 ;; A heading goes beside its row's element, not inside it: that element
 ;; carries the row's position, so a click on the heading would choose the
 ;; row, the cursor's outline would surround the heading too, and a sticky
@@ -1242,7 +1260,10 @@
   (case (document:node-attribute node 'of)
     [(label) (label "A label")]
     [(label-class) (label "A label with a class" "ui-showcase-muted")]
-    [(row) (row (label "notes.org") (label "~/notes" "ui-showcase-muted") (label "2 KB" "ui-showcase-faint"))]))
+    [(row) (row (label "notes.org") (label "~/notes" "ui-showcase-muted") (label "2 KB" "ui-showcase-faint"))]
+    [(button-row)
+     (button-row (marked-button %sample-row-keys "Run") (marked-button %sample-row-keys "Debug")
+                 (label (%times "Pushed" (document:node-attribute node 'n 0)) "ui-showcase-muted"))]))
 
 (define (%draw-chosen node view)
   (label (document:node-attribute node 'name "nothing yet")))
@@ -1270,6 +1291,16 @@
 (define-button %sample-button %count-push)
 
 (define-link %sample-link %count-push)
+
+(tables:define-table %sample-row-keys)
+
+(commands:define-command (%count-row-push)
+  "Counts a push of a showcase marked button in its row's label."
+  (let-values ([(v p) (posn-or-point)])
+    (let* ([b (views:buffer v)] [sample (document:token (buffers:document b) p)]
+           [n (+ (document:node-attribute sample 'n 0) 1)])
+      (buffers:splice! b p (document:node-end sample)
+        (document:from-datum (%helper-sample `((of . button-row) (n . ,n))))))))
 
 (define %short-rows
   '#(("init.ss" . "configuration") ("notes.org" . "outline") ("todo.txt" . "text") ("ui.sls" . "plugin")
@@ -1338,7 +1369,11 @@
       "label     " (%helper-sample '((of . label))) "\n"
       "class     " (%helper-sample '((of . label-class))) "\n"
       "A row of three labels, the second muted and the third faint:\n"
-      (%helper-sample '((of . row))) "\n")
+      (%helper-sample '((of . row))) "\n\n")
+    (%showcase-heading '() "Button rows: ui:button-row, ui:marked-button\n")
+    (%showcase-text '()
+      "Buttons drawn in a datum, each marked with a keymap; a click counts:\n"
+      (%helper-sample '((of . button-row) (n . 0))) "\n")
     (%showcase-heading '() "Lists: ui:list\n")
     (%showcase-text '()
       "C-n and C-p move, RET or a click chooses. Eight rows under two\n"
@@ -1527,6 +1562,11 @@
 (hooks:add! views:fold-opened %note-opened)
 (hooks:add! commands:after-command %note-section-change)
 (keys:bind! showcase-keymap "g" keys:undefined)
+(keys:bind! %sample-row-keys "<mouse-1>" %count-row-push)
+(keys:bind! %sample-row-keys "<mouse-2>" %count-row-push)
+(keys:bind! %sample-row-keys "<down-mouse-1>" keys:ignore)
+(keys:bind! %sample-row-keys "<drag-mouse-1>" keys:ignore)
+(keys:bind! %sample-row-keys "<drag-mouse-2>" keys:ignore)
 (keys:bind! list-keys "C-n" next-row)
 (keys:bind! list-keys "<down>" next-row)
 (keys:bind! list-keys "C-p" previous-row)

@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (web) (layout) (views) (buffers) (document) (keys) (commands) (editing) (ui) (ui-test))
+(import (tuna) (test) (test-user) (web) (layout) (views) (buffers) (document) (keys) (commands) (editing) (tables) (ui) (ui-test))
 
 (define view ui-test:view)
 
@@ -16,6 +16,8 @@
   (map (lambda (e) (list (car (ui-test:classes e)) (test-user:element-attribute e "type") (test-user:element-attribute e "tabindex")
                          (test-user:element-attribute e "aria-disabled") (test-user:element-text e)))
        (append (ui-test:elements v "ui-button") (ui-test:elements v "ui-link"))))
+
+(tables:define-table marked-keys)
 
 (define b (buffers:make "*buttons*" (buffers:text '() "Run " (go '((n . 1)) "Go") " or " (more '((n . 2)) "more") "\n")))
 
@@ -105,7 +107,25 @@
   (check-raises (ui-test:raised? 'ui:define-link "not a command") (load-module! '(ui-test link-number)))
   (check-raises (ui-test:raised? 'ui:label "not a string") (ui:label 'x))
   (check-raises (ui-test:raised? 'ui:label "not a string") (ui:label "x" 'y))
-  (check-raises (ui-test:raised? 'ui:row "not HTML") (ui:row "x")))
+  (check-raises (ui-test:raised? 'ui:row "not HTML") (ui:row "x"))
+  (check-raises (ui-test:raised? 'ui:marked-button "not a keymap") (ui:marked-button 'keys "Run"))
+  (check-raises (ui-test:raised? 'ui:marked-button "not a string") (ui:marked-button marked-keys 'run))
+  (check-raises (ui-test:raised? 'ui:marked-button "not a string or #f") (ui:marked-button marked-keys "Run" 1))
+  (check-raises (ui-test:raised? 'ui:button-row "not HTML") (ui:button-row "x")))
+
+(test "a marked button is a button.ui-button of type button, out of the tab order, marked with its keymap and part; a button row is a div.ui-button-row of its items"
+  (let* ([c (test-user:client)]
+         [sxml (begin (web:send-screen! c (ui:button-row (ui:marked-button marked-keys "Run" "3-0") (ui:marked-button marked-keys "Stop")
+                                                         (ui:label "idle"))
+                                        "ui")
+                      (test-user:screen c))]
+         [row (car (test-user:elements sxml "ui-button-row"))])
+    (check-equal? (list (list '("ui-button") "button" "-1" (views:keymap-mark marked-keys "3-0") "Run")
+                        (list '("ui-button") "button" "-1" (views:keymap-mark marked-keys) "Stop"))
+      (map (lambda (e) (list (ui-test:classes e) (test-user:element-attribute e "type") (test-user:element-attribute e "tabindex")
+                             (test-user:element-attribute e "data-tuna-at") (test-user:element-text e)))
+           (test-user:elements row "ui-button")))
+    (check-equal? '("idle") (map test-user:element-text (test-user:elements row "ui-label")))))
 
 (test "labels and rows are HTML: a span.ui-label with the class given, and a div.ui-row of items"
   (let* ([c (test-user:client)]

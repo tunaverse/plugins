@@ -134,6 +134,13 @@
     gap: var(--ui-row-gap, var(--tuna-space-4));
   }
 
+  .ui-button-row {
+    display: flex;
+    gap: var(--ui-button-row-gap, var(--tuna-space-2));
+    padding-block: var(--tuna-space-1);
+    font-family: var(--tuna-font-ui);
+  }
+
   .ui-list {
     list-style: none;
     margin: 0;
