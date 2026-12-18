@@ -79,7 +79,9 @@
     (key! "f" "KeyF")
     (wait-held 3)
     (check-equal? (list-sort < (map views:id all)) (list-sort < (held-views)))
-    (check-equal? (+ screen 1) (screen-number))
+    ;; The key's own outcome comes in a screen before the command reads
+    ;; it and asks.
+    (check-equal? (+ screen 2) (screen-number))
     (send-view! first)
     (send-view! third)
     (test-runner:wait-for-batch)

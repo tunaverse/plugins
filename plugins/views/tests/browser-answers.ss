@@ -62,7 +62,22 @@
 
 (define (scroll-top) (evaluate (format "scrollBox(document.getElementById('view-~a')).scrollTop" id)))
 
-(define (held-shown?) (evaluate "document.querySelector('main#screen').hasAttribute('data-tuna-held')"))
+;; Whether the screen leaves an input the page has posted unended, as
+;; one held behind a waiting command.
+(evaluate
+  (string-append
+    "(() => { window.__lastInput = 0;"
+    " document.body.addEventListener('tuna-post', (e) => {"
+    "   const n = e.detail?.event?.n; if (n > window.__lastInput) window.__lastInput = n; });"
+    " return true; })()"))
+
+(define (held-shown?)
+  (evaluate
+    (string-append
+      "(() => { const [finished, runs] = JSON.parse(document.querySelector('main#screen').dataset.inputs);"
+      " let n = finished + 1;"
+      " for (const [first, last] of runs) { if (last < n) continue; if (first > n) break; n = last + 1; }"
+      " return n <= window.__lastInput; })()")))
 
 ;; The lines the view shows, first and last, read from the page.
 (define (lines-in-view)
