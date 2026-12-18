@@ -155,6 +155,7 @@
 (use-plugin xref)
 (use-plugin xref-picker)
 (use-plugin lsp)
+(use-plugin stardust)
 
 ;;; Git
 (use-plugin git-status)

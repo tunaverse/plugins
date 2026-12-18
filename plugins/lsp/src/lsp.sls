@@ -1109,9 +1109,9 @@
                   #t))))))
 
 ;; A server may refuse anything before it answers initialize, and a
-;; caller cannot tell when that is, so a message waits for it; once the
-;; connection has ended, jsonrpc raises its end for a request and drops a
-;; notification.
+;; caller cannot tell when that is, so a message waits for it, as does a
+;; position, whose unit that answer chooses; once the connection has
+;; ended, jsonrpc raises its end for a request and drops a notification.
 (define (%await-initialized! conn)
   (%wait-until conn (lambda () (or (%conn-ready? conn) (not (%live? conn))))))
 
@@ -1145,13 +1145,16 @@
 
 (define (range c b start end)
   (let ([conn (%conn-of 'lsp:range c)])
+    (%await-initialized! conn)
     (%range-at (buffers:document b) start end (%conn-encoding conn))))
 
 (define (range-bounds c b r version)
-  (let* ([conn (%conn-of 'lsp:range-bounds c)] [doc (buffers:document-at b version)])
-    (unless doc
-      (assertion-violation 'lsp:range-bounds "the buffer's log no longer holds the version" version))
-    (%bounds-at doc r (%conn-encoding conn))))
+  (let ([conn (%conn-of 'lsp:range-bounds c)])
+    (%await-initialized! conn)
+    (let ([doc (buffers:document-at b version)])
+      (unless doc
+        (assertion-violation 'lsp:range-bounds "the buffer's log no longer holds the version" version))
+      (%bounds-at doc r (%conn-encoding conn)))))
 
 (define (%bounds-now conn b r version)
   (let ([doc (buffers:document-at b version)])

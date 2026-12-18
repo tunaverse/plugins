@@ -86,7 +86,8 @@
                 (reports-of (lambda () (lsp-test/servers:press-until-ended! "M-." xref:find-definitions) (test-user:settle)))))
 
 (lsp-test/servers:configure! "late"
-  '(capabilities ("textDocumentSync" . 2)) '(held-initialize . "init") '(responses ("custom/ask" ("ok" . #t))) '(name . "late"))
+  '(capabilities ("textDocumentSync" . 2) ("positionEncoding" . "utf-8")) '(held-initialize . "init") '(responses ("custom/ask" ("ok" . #t)))
+  '(name . "late"))
 
 (define late-port (lsp-test/servers:listen! "late" "127.0.0.1"))
 
@@ -116,4 +117,21 @@
     (lsp:disconnect lc)
     (test-runner:wait-until (lambda () failed))
     (check (jsonrpc:ended? failed))
+    (lsp-test/servers:said!)))
+
+(test "lsp:range and lsp:range-bounds wait for initialize's answer, which chooses the unit positions are counted in"
+  (lsp-test/servers:write-file! (string-append project "/wide.fk") "\x00e9; x\n")
+  (let* ([w (lsp-test/servers:visit! (string-append project "/wide.fk"))] [lc (lsp:attach! w late)] [range #f] [bounds #f])
+    (lsp-test/servers:wait-for "late" "initialize" 3)
+    (spawn-task
+      (lambda (restore)
+        (set! range (lsp:range lc w 3 3))
+        (set! bounds (call-with-values (lambda () (lsp:range-bounds lc w range (buffers:version w))) list))))
+    (test-user:settle)
+    (check-equal? #f range)
+    (jsonrpc:notify lc "fake/release" '(("key" . "init")))
+    (test-runner:wait-until (lambda () bounds))
+    (check-equal? '(("start" ("line" . 0) ("character" . 3)) ("end" ("line" . 0) ("character" . 3))) range)
+    (check-equal? '(3 3) bounds)
+    (lsp:disconnect lc)
     (lsp-test/servers:said!)))

@@ -24,6 +24,7 @@ Some plugins need other programs installed:
 | processes | Linux 5.4, or macOS 11 |
 | system-processes | Linux 5.4 |
 | search | libpcre2-8 built with JIT (macOS: Homebrew's pcre2; on an Intel Mac, MacPorts' pcre2) |
+| stardust | a running `stardust run` with its `lsp` plugin |
 | test-browser | Chromium, Linux |
 | voice | CMake 3.18, a C++17 compiler |
 | web | CMake 3.13, a C++ compiler, pkg-config, OpenSSL, zlib, brotli and zstd development files (macOS: Homebrew's cmake, pkg-config, openssl@3, brotli, zstd; on an Intel Mac, MacPorts' cmake, pkgconfig, openssl, brotli, zstd); Chrome 123, Firefox 121 or Safari 17.5 |
