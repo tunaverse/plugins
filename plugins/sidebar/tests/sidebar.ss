@@ -30,7 +30,6 @@
 
 (sidebar:add! layout-tree:buffer "Layout" 'layout)
 
-(keys:bind! keys:global "C-c s t" sidebar:toggle)
 (keys:bind! keys:global "C-c s f" sidebar:focus)
 
 ;; A tab is placed in a task the registration spawns, which runs once
@@ -106,13 +105,13 @@
   (check-equal? '("Layout" layout) (attributes-of (layout:view-node (layout:find-view tree)) '(title icon)))
   (check-equal? " *Layout*" (selected)))
 
-(test "sidebar:toggle collapses the sidebar and expands it, and sidebar:focus moves to its open panel and back"
+(test "C-x w s, sidebar:toggle, collapses the sidebar and expands it, and sidebar:focus moves to its open panel and back"
   (layout:select! (layout:find-view (buffers:find "*scratch*")))
-  (test-user:press! "C-c s t")
+  (test-user:press! "C-x w s")
   (check (collapsed?))
-  (test-user:press! "C-c s t")
+  (test-user:press! "C-x w s")
   (check (not (collapsed?)))
-  (test-user:press! "C-c s t")
+  (test-user:press! "C-x w s")
   (test-user:press! "C-c s f")
   (check-equal? '(" *Layout*" #f) (list (selected) (collapsed?)))
   (test-user:press! "C-c s f")
@@ -121,7 +120,7 @@
 (test "toggle and focus follow sidebar:side, and say when no sidebar is there"
   (options:set! sidebar:side (layout:direction right))
   (check-equal? '((layout-tabs:toggle-side! "no tabs at that side") (layout-tabs:focus-side! "no tabs at that side"))
-                (test-runner:shown-reports-during (lambda () (test-user:press! "C-c s t") (test-user:press! "C-c s f"))))
+                (test-runner:shown-reports-during (lambda () (test-user:press! "C-x w s") (test-user:press! "C-c s f"))))
   (options:set! sidebar:side left))
 
 (test "a second add! of one buffer raises, and add! and the options check their arguments"

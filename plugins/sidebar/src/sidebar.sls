@@ -1,5 +1,5 @@
 #!tuna
-(import (layout) (layout-tabs) (status-line) (views) (buffers) (commands) (options) (tables))
+(import (layout) (layout-tabs) (status-line) (views) (buffers) (commands) (keys) (options) (tables))
 
 (options:define-option side (layout:direction left)
   (lambda (v) (and (symbol? v) (enum-set-member? v (enum-set-universe (layout:directions)))))
@@ -50,3 +50,5 @@
 (commands:define-command (focus)
   "Selects the sidebar's open panel, expanding the sidebar, or, from inside it, the view selected before."
   (layout-tabs:focus-side! (side) %depth))
+
+(keys:bind! keys:global "C-x w s" toggle)
