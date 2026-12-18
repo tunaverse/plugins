@@ -785,9 +785,9 @@
   (let* ([description (%conn-description conn)] [root (%conn-root conn)]
          [options (let ([o (%server-initialization-options description)]) (if (procedure? o) (o root) o))])
     (guard (c [(not (cancelled? c))
-               ;; A connection reached by host and port closes at once when
-               ;; asked, even while it initializes, which is then no error.
-               (unless (and (%conn-transport conn) (%conn-shutting-down? conn) (jsonrpc:ended? c))
+               ;; A connection asked to end may end while it initializes,
+               ;; which is then no error.
+               (unless (and (%conn-shutting-down? conn) (jsonrpc:ended? c))
                  (%conn-error-set! conn (%condition-text c))
                  (report c))
                (when (jsonrpc:running? (%conn-rpc conn))
@@ -1400,14 +1400,14 @@
         (when (%conn-ready? conn)
           (jsonrpc:request rpc "shutdown" 'null 1.5)
           (jsonrpc:notify rpc "exit" 'null)))
-      (if (%conn-transport conn)
-          (%close-transport! conn)
-          (begin
-            (let wait ([n 0])
-              (when (and (jsonrpc:running? rpc) (< n 15))
-                (timers:sleep 0.1)
-                (wait (+ n 1))))
-            (when (jsonrpc:running? rpc) (jsonrpc:stop! rpc)))))))
+      (unless (%conn-transport conn)
+        (let wait ([n 0])
+          (when (and (jsonrpc:running? rpc) (< n 15))
+            (timers:sleep 0.1)
+            (wait (+ n 1)))))
+      (when (or (%conn-transport conn) (jsonrpc:running? rpc))
+        (jsonrpc:stop! rpc)))
+    (%await-end! conn)))
 
 ;; A server reached by host and port may serve others, so Tuna's ceasing
 ;; to use it does not ask it to exit.
@@ -1417,11 +1417,13 @@
         (%conn-shutting-down?-set! conn #t)
         (when (jsonrpc:running? (%conn-rpc conn))
           (for-each (lambda (d) (%close! conn d)) (%conn-docs conn))
-          (%close-transport! conn)))
+          (jsonrpc:stop! (%conn-rpc conn)))
+        (%await-end! conn))
       (%shutdown! conn)))
 
-(define (%close-transport! conn)
-  (jsonrpc:stop! (%conn-rpc conn))
+;; A program's exit stops the connection running before its reader has
+;; taken the rest of its output, and the end is handled only after that.
+(define (%await-end! conn)
   (%wait-until conn (lambda () (not (%live? conn)))))
 
 (define (%current-conn who)
@@ -1434,7 +1436,7 @@
     [else (ask:choice "Connection: " (map (lambda (c) (cons (%conn-title c) (%conn-rpc c))) conns))]))
 
 (commands:define-command (shutdown [c (%current-conn 'lsp:shutdown)])
-  "Asks connection C's server to shut down and exit, then stops it when it has not exited after 1.5 seconds or, for a server reached by host and port, closes the connection."
+  "Asks connection C's server to shut down and exit, then stops it when it has not exited after 1.5 seconds or, for a server reached by host and port, closes the connection; returns once the connection has ended and released its buffers."
   (%shutdown! (%conn-of 'lsp:shutdown c)))
 
 (commands:define-command (shutdown-all)

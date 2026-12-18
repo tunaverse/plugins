@@ -82,10 +82,7 @@
 
 (test "ruff with diagnostics, hover and formatting ignored is still offered formatting and still announces hover and formatting, and gives no diagnostic"
   (tables:set! lsp:servers lsp:ruff (lsp:server '("ruff" "server") (ignored-capabilities (lsp:capabilities diagnostics hover formatting))))
-  (let ([old (ruff-of cart)])
-    (lsp:reconnect old)
-    ;; The old connection's diagnostics are shown until it has exited.
-    (test-runner:wait-until (lambda () (not (memq old (lsp:connections))))))
+  (lsp:reconnect (ruff-of cart))
   (test-runner:wait-until (lambda () (let ([c (ruff-of cart)]) (and c (lsp:connection-capability c "textDocumentSync")))))
   (let ([c (ruff-of cart)])
     (check-equal? '(#t #t #t)

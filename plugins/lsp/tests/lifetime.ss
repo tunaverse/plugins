@@ -106,3 +106,17 @@
 (test "lsp:shutdown-all shuts down every connection"
   (lsp:shutdown-all)
   (check-equal? '() (lsp:connections)))
+
+(test "lsp:shutdown while the server has yet to answer initialize stops it and returns with its connection gone, reporting no error"
+  (lsp-test/servers:configure! "alpha" '(capabilities ("textDocumentSync" . 2)) '(unanswered-initialize . #t))
+  (let ([initialized (length (lsp-test/servers:of-method "alpha" "initialize"))])
+    (buffers:with-buffer c (lsp:ensure))
+    (lsp-test/servers:wait-for "alpha" "initialize" (+ initialized 1))
+    (lsp-test/servers:said!)
+    (let ([title (lsp:connection-title (car (lsp:connections)))])
+      (check-equal? '() (test-runner:reports-during
+                          (lambda ()
+                            (lsp:shutdown (car (lsp:connections)))
+                            (check-equal? '(() #f) (list (lsp:connections) (lsp:managed? c)))
+                            (test-runner:wait-for-batch))))
+      (check-equal? (format "Asking ~a politely to terminate" title) (car (lsp-test/servers:said!))))))

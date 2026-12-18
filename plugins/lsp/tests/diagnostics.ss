@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (timers) (keys) (jobs) (processes) (buffers) (document) (views)
+(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (timers) (keys) (jobs) (jsonrpc) (processes) (buffers) (document) (views)
         (layout) (files) (minibuffer) (completion) (completion-list) (diagnostics) (docs-at-point) (lsp) (lsp-test servers) (minibuffer-test screen) (completion-test picking))
 
 (options:set! lsp:send-changes-delay 0.05)
@@ -129,12 +129,36 @@
       (lsp:reconnect (cadr (lsp:buffer-connections a)))
       (check-equal? "Slow (C-c a)" (docs-at-point:doc-text (test-runner:join asked))))))
 
+(define (sources) (length (buffers:with-buffer a (hooks:entries docs-at-point:sources))))
+
 (test "a reconnect leaves the buffer one docs entry of each kind per connection, not the replaced connection's as well"
-  (let ([sources (lambda () (length (buffers:with-buffer a (hooks:entries docs-at-point:sources))))])
-    (test-runner:wait-until (lambda () (= 2 (length (lsp:buffer-connections a)))))
-    (let ([before (sources)])
-      (reconnect-all!)
-      (check-equal? before (sources)))))
+  (test-runner:wait-until (lambda () (= 2 (length (lsp:buffer-connections a)))))
+  (let ([before (sources)])
+    (reconnect-all!)
+    (check-equal? before (sources))))
+
+;; A connection ends once its reader has taken the end of the program's
+;; output, so the end withheld here keeps it from ending after the
+;; program has exited.
+(test "lsp:reconnect returns once the replaced connection has ended, its docs entries gone from the buffer, however late the end of its output is read"
+  (let* ([old (cadr (lsp:buffer-connections a))] [opened (length (lsp-test/servers:of-method "lint" "textDocument/didOpen"))]
+         [before (sources)] [withheld '()] [returned #f]
+         [withhold (lambda (next job value) (if (eq? value 'end) (set! withheld (cons job withheld)) (next job value)))])
+    (advice-add! jobs:send! withhold)
+    (let ([reconnecting (spawn-task
+                          (lambda (restore)
+                            (lsp:reconnect old)
+                            (set! returned (list (sources) (and (memq old (lsp:connections)) #t) (length (lsp:buffer-connections a))))))])
+      (test-runner:wait-until (lambda () (and (pair? withheld) (not (jsonrpc:running? old)))))
+      ;; A reconnect that waited for the program's exit alone has returned
+      ;; by now.
+      (timers:sleep 0.3)
+      (check-equal? #f returned)
+      (advice-remove! jobs:send! withhold)
+      (for-each (lambda (job) (jobs:send! job 'end)) withheld)
+      (test-runner:join reconnecting))
+    (check-equal? (list before #f 2) returned)
+    (lsp-test/servers:wait-for "lint" "textDocument/didOpen" (+ opened 1))))
 
 ;; The file is a FIFO, so the read of its lines waits until the test
 ;; writes to it, after the server has exited.
@@ -153,7 +177,6 @@
       (publish! c (lsp:path->uri fifo) #f (diagnostic 0 0 1 "late"))
       (test-runner:wait-until (lambda () reading))
       (lsp:shutdown c)
-      (test-runner:wait-until (lambda () (not (memq c (lsp:connections)))))
       (fork-task
         (lambda (restore)
           (call-with-port (open-file-output-port fifo (file-options no-create no-truncate))

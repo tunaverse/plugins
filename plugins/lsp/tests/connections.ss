@@ -111,5 +111,4 @@
 (test "lsp:managed is called again as the buffer is released"
   (set! managed '())
   (lsp:shutdown c)
-  (test-runner:wait-until (lambda () (pair? managed)))
   (check-equal? (list (list a #f a)) managed))
