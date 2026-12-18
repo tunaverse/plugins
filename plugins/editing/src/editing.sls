@@ -2618,8 +2618,8 @@
 (define (%range? v)
   (and (vector? v) (fx= (vector-length v) 2)))
 
-(commands:define-command (%replace-input view from to text)
-  "Replaces the text from FROM to TO with TEXT, leaving point after it, as an input method's edit does."
+(commands:define-command (input-replace view from to text)
+  "Replaces the text from FROM to TO with TEXT, leaving point after it, as an input method's edit does; runs each edit a page makes natively."
   (let* ([b (views:buffer view)] [primary (car (views:cursors view))] [edit (buffers:replace! b from to text)])
     (place-cursor! view primary (fx+ (buffers:edit-start edit) (buffers:piece-length (buffers:edit-inserted edit))) #f)))
 
@@ -2641,7 +2641,7 @@
                           (web:refuse-input 'editing:edit-input "the text it names has changed: its ends crossed"))
                         (values a z))
                       (let ([p (views:point view)]) (values p p)))])
-      (views:call-with-view view (lambda () (keys:run-as-input client %replace-input view from to text))))))
+      (views:call-with-view view (lambda () (keys:run-as-input client input-replace view from to text))))))
 
 (commands:define-command (%select-input view anchor head)
   "Moves point to HEAD, with the mark at ANCHOR where the two differ, as the page's selection was moved."
@@ -2660,12 +2660,55 @@
           [head (views:input-position view item (cdr (or (assoc "head" item) '(#f . #f))) #f)])
       (views:call-with-view view (lambda () (keys:run-as-input client %select-input view anchor head))))))
 
+;; A page shows what a command does to text only where it can tell: in a
+;; buffer that takes it, not where an active region would be replaced
+;; instead, DEL where it does not dedent, and a word killed back where
+;; it does not stop at blanks.
+(define (%preview-kind next view key command)
+  (let ([kind (next view key command)] [b (views:buffer view)] [c (car (views:cursors view))])
+    (if (and (member kind '("insert" "erase-back" "erase-forward" "newline" "erase-word-back" "erase-word-forward"))
+             (or (not b) (buffers:read-only? b)
+                 (and (delete-selection) (nonempty-region? (views:cursor-point c) (views:cursor-mark c)))
+                 (and (equal? kind "erase-back") (buffers:with-buffer b (delete-backward-dedents?)))
+                 (and (equal? kind "erase-word-back") (backward-kill-word-stops-at-whitespace?))))
+        #f
+        kind)))
+
+;; Where newline inserts a line break alone: with no electric
+;; indentation, or with it but no indenter, where it indents as the
+;; nearest line above, which the page can tell in some lines.
+(define (%preview-data next view)
+  (let ([b (views:buffer view)])
+    (append (list (cons "words" (word-characters-in b)))
+            (cond
+              [(not (buffers:with-buffer b (electric-indent))) (list (cons "newline" "plain"))]
+              [(not (indentation:indenter (modes:major-mode b))) (list (cons "newline" "unindented"))]
+              [else '()])
+            (next view))))
+
+(define (%preview-cursor next view c)
+  (append (list (cons "goal" (or (and (line-motion-continues?) (views:cursor-goal-x c)) 'null))
+                (cons "temporary" (and (memq c (shift-selected view)) #t)))
+          (next view c)))
+
 (hooks:add! buffers:after-edit note-change!)
 (hooks:add! commands:after-command clear-changed-marks!)
 (hooks:add! commands:after-command remember-kill!)
 (hooks:add! commands:after-command %select-active-region!)
 (advice-add! keys:keyboard-quit %quit-clears-marks)
 (advice-add! views:input-state %input-state)
+(advice-add! views:preview-kind %preview-kind)
+(advice-add! views:preview-data %preview-data)
+(advice-add! views:preview-cursor %preview-cursor)
+(tables:set! views:previews self-insert "insert")
+(tables:set! views:previews delete-backward-char "erase-back")
+(tables:set! views:previews delete-forward-char "erase-forward")
+(tables:set! views:previews delete-char "erase-forward")
+(tables:set! views:previews newline "newline")
+(tables:set! views:previews forward-word "word-forward")
+(tables:set! views:previews backward-word "word-back")
+(tables:set! views:previews backward-kill-word "erase-word-back")
+(tables:set! views:previews kill-word "erase-word-forward")
 (tables:set! web:input-handlers "edit" %edit-input)
 (tables:set! web:input-handlers "select" %select-input-item)
 
