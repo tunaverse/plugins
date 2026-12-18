@@ -1,5 +1,5 @@
 #!tuna
-(import (git-mode) (git-diff) (git-log) (git) (with-editor) (transient) (modes) (auto-mode) (keys) (commands) (buffers) (document) (views)
+(import (git-mode) (git-diff) (git-log) (git) (with-editor) (transient) (modes) (text) (auto-mode) (keys) (commands) (buffers) (document) (views)
         (layout) (files) (faces) (ask) (web) (hooks) (options) (tables) (saved))
 
 (define %self (current-owner))
@@ -29,7 +29,7 @@
 
 (options:define-option reword-override-date? #t boolean? "Whether rewording sets the committer date to now; #f keeps HEAD's.")
 
-(options:define-option major-mode modes:fundamental symbol? "The major mode of message buffers.")
+(options:define-option major-mode text:mode symbol? "The major mode of message buffers.")
 
 (options:define-option squash-confirm? #t boolean?
   "Whether the fixup and squash commands always pick their target commit in a log, even with a commit at point.")

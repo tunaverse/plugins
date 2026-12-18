@@ -1,6 +1,6 @@
 #!tuna
 (import (buffers) (document) (web) (haml) (keys) (commands) (faces) (hooks) (options) (tables) (timers) (saved) (plain-data)
-        (plugins) (views rows))
+        (plugins) (ask) (views rows))
 
 (define %self (current-owner))
 
@@ -6335,6 +6335,26 @@
   "Takes the current buffer's own text scale back, so its text is drawn at the scale views:text-scale has outside it; in a view with a scale of its own, takes that view's back instead."
   (%adjust-text-scale! 'views:text-scale-reset 0))
 
+(define (%wrap-lines-in-current-view buffer)
+  (let ([v (current-view)])
+    (if (and v (eq? (bound-buffer v) buffer))
+        (call-with-view v wrap-lines)
+        (buffers:with-buffer buffer (wrap-lines)))))
+
+(commands:define-command (toggle-wrap-lines [buffer (buffers:current)]
+                                            [on? (if (commands:prefix-argument)
+                                                     (>= (commands:prefix-number) 1)
+                                                     (not (%wrap-lines-in-current-view (buffers:current))))])
+  "Sets views:wrap-lines's local value in BUFFER to ON?. Run by a key, ON? is the opposite of the state in the current view; with a prefix argument, it is true when the argument's number is 1 or more."
+  (check-live-buffer 'views:toggle-wrap-lines buffer)
+  (unless (boolean? on?)
+    (assertion-violation 'views:toggle-wrap-lines "not a boolean" on?))
+  (buffers:with-buffer buffer (options:set-local! wrap-lines on?))
+  (when (eq? (commands:this-command) toggle-wrap-lines)
+    (ask:message
+      (format "views:wrap-lines ~a in current buffer~a" (if on? "enabled" "disabled")
+        (if (eq? (%wrap-lines-in-current-view buffer) on?) "" "; this view keeps its own value")))))
+
 (define (following? view)
   (check-view 'views:following? view)
   (or (view-record-moved? view) (follows-point? view)))
@@ -6752,6 +6772,7 @@
 (keys:bind! keys:global "C-x C-=" text-scale-increase)
 (keys:bind! keys:global "C-x C--" text-scale-decrease)
 (keys:bind! keys:global "C-x C-0" text-scale-reset)
+(keys:bind! keys:global "C-x x t" toggle-wrap-lines)
 (for-each (lambda (key) (keys:bind! text-scale-keymap key text-scale-increase)) '("+" "=" "C-+" "C-="))
 (for-each (lambda (key) (keys:bind! text-scale-keymap key text-scale-decrease)) '("-" "C--"))
 (for-each (lambda (key) (keys:bind! text-scale-keymap key text-scale-reset)) '("0" "C-0"))

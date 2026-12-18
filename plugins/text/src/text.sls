@@ -1,5 +1,5 @@
 #!tuna
-(import (modes) (files) (syntax) (hooks) (options) (tables))
+(import (modes) (files) (views) (languages) (syntax) (hooks) (options) (tables))
 
 (tables:define-table keymap
   "Keys in every buffer whose major mode derives from text:mode, searched after the mode's own keymap.")
@@ -12,9 +12,13 @@
   (keymap keymap)
   (hook mode-hook))
 
-(define (%require-final-newline) (options:set-local! files:require-final-newline #t))
+(languages:define-language "plaintext"
+  (mode mode)
+  (file-names "txt" "text"))
 
-(hooks:add! mode-hook %require-final-newline)
+(define (%set-local-options) (options:set-local! files:require-final-newline #t views:wrap-lines #t))
+
+(hooks:add! mode-hook %set-local-options)
 ;; Emacs's text-mode-syntax-table: the apostrophe, the Hebrew geresh and
 ;; gershayim, the middle dot, the hyphenation point and the fullwidth
 ;; colon join the letters around them, as Unicode's word boundaries say.

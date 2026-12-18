@@ -44,6 +44,15 @@
     (check-equal? '("*git: repo*" ("Commit canceled. Message saved") "First draft" #t)
                   (list (git-status-test:shown-buffer) (git-status-test:take-said!) (car (git-commit:messages)) (last-canceled?)))))
 
+(test "a message buffer's lines wrap, as text:mode's do, with views:wrap-lines #f globally"
+  (options:set! views:wrap-lines #f)
+  (press! "c c")
+  (let ([m (message!)])
+    (check-equal? '(text:mode #t) (list (modes:major-mode m) (buffers:with-buffer m (views:wrap-lines))))
+    (git-status-test:press! "C-c C-k")
+    (git-status-test:take-said!))
+  (options:unset! views:wrap-lines))
+
 (test "M-p brings back older messages and M-n newer ones; past the oldest it raises No previous message"
   (press! "c c")
   (buffers:replace! (message!) 1 1 "Second draft\n")
@@ -149,7 +158,7 @@
 (test "visiting a message file in a git folder any other way gives it git-commit:major-mode and git-commit:mode; one outside a git folder gets neither"
   (git-test/repositories:write-file! "repo/.git/TAG_EDITMSG" "tag\n")
   (let ([t (files:visit (git-status-test:path "repo/.git/TAG_EDITMSG"))])
-    (check-equal? '(modes:fundamental #t) (list (modes:major-mode t) (buffers:with-buffer t (git-commit:mode)))))
+    (check-equal? '(text:mode #t) (list (modes:major-mode t) (buffers:with-buffer t (git-commit:mode)))))
   (git-test/repositories:write-file! "repo/TAG_EDITMSG" "not git's\n")
   (check-equal? #f (buffers:with-buffer (files:visit (git-status-test:path "repo/TAG_EDITMSG")) (git-commit:mode))))
 

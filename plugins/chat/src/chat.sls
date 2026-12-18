@@ -34,7 +34,7 @@
 
 (modes:define-major-mode mode (lighter "Chat") (keymap keymap) (hook %mode-hook) (plugin-only #t))
 
-(define (%tail) (options:set-local! views:tail #t))
+(define (%set-local-options) (options:set-local! views:tail #t views:wrap-lines #t))
 
 (define-enumeration level (info warning error) %levels)
 
@@ -1617,7 +1617,7 @@
 (tables:set! views:position-describers prompt views:describe-line)
 (tables:set! web:stylesheets 'chat "chat/chat.css")
 
-(hooks:add! %mode-hook %tail)
+(hooks:add! %mode-hook %set-local-options)
 (hooks:add! buffers:after-edit %chat-edited)
 (hooks:add! buffers:killed %chat-buffer-killed)
 (hooks:add! files:directory-finders %chat-buffer-directory)

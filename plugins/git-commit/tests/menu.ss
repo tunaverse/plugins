@@ -53,7 +53,7 @@
   (git-status-test:take-said!)
   (test-user:press! "c c")
   (let ([m (message!)])
-    (check-equal? '(#t #t modes:fundamental)
+    (check-equal? '(#t #t text:mode)
                   (list (buffers:with-buffer m (with-editor:mode)) (buffers:with-buffer m (git-commit:mode)) (modes:major-mode m)))
     (check-equal? '("Type C-c C-c to finish, C-c C-k to cancel" "Type C-c C-c to finish, C-c C-k to cancel, and M-p and M-n to recover older messages"
                     "Diffing changes to be committed (C-g to abort diffing)")
