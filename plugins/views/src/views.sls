@@ -104,7 +104,7 @@
    bounds-of live-folds folds-holding open-folds! change-folds! tell-opened! add-fold! narrow-view! widen-view! stop-after stop-before
    set-view-option! remove-view-option! own-option? replace-own-option! state-entry view-record-states view-record-states-set!
    place-view! draw-view current-context context-view context-client in-line? make-context children-html drawing?
-   claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill after-batch view-facts pointer-item posn-of-item input-endpoint posn-keymaps forget-client!
+   claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill after-batch view-facts pointer-item posn-of-item input-endpoint note-receipt posn-keymaps forget-client!
    posn-record? make-posn-record posn-record-view posn-record-point posn-record-node posn-record-keymaps
    posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state token-mark view-mark-text
    view-client page-view! raise-scroll-limit page-to-end! recenter! follows-point? leader-of region-ranges-of
@@ -208,11 +208,11 @@
             (mutable from) (mutable to) (mutable drawn-batch) (mutable sized)
             (mutable range-buffer) (mutable gutter-size) (mutable screen-version) (mutable edits)
             (mutable step) (mutable tail) (mutable cursor-rows?) (mutable question) (mutable routes)
-            (mutable walk))
+            (mutable walk) (mutable seen))
     (protocol
       (lambda (new)
         (lambda ()
-          (new #f 0 #f 0 #f #f -1 #f #f 0 #f #f #f #f #f #f '() #f)))))
+          (new #f 0 #f 0 #f #f -1 #f #f 0 #f #f #f #f #f #f '() #f #f)))))
 
   ;; A step moves the view by BY, a pair of across and down, in lengths
   ;; of the view less OFF of its cells, or in its cells where CELLS? is
@@ -3620,6 +3620,7 @@
                               ["regions" (let ([marks (region-marks ctx)]) (and marks (prop marks)))]
                               ["pin" (let ([pin (pin-prop v ctx cs)]) (and pin (prop pin)))]
                               ["selection" (and native? (prop (vector (or (mark-of primary) (point-of primary)) (point-of primary))))]
+                              ["moved" (let ([moved (and native? (moved-prop v c cs))]) (and moved (prop moved)))]
                               ["asks" (client-view-asks cs)]
                               ["question" (and question (prop (question-prop question)))]
                               ["reach" (number->string (inexact (drawn-screens)))]
@@ -3634,6 +3635,39 @@
             root-html)
           (stand-in (fxmax 0 (fx- total end)))
           routes-html))))
+
+  ;; A page names a place by the screen it was shown on, and moves the
+  ;; places its pending inputs name through every edit since, as Tuna
+  ;; will. SEEN is the showing and the newest version of the buffer the
+  ;; client named in an input or a report: the edits after it are those
+  ;; the page may not have applied, the newest most-moved of them, each
+  ;; with the version after it, its start, what it took out and put in,
+  ;; and the input and text of the client's receipt that made it. The
+  ;; symbol null where the buffer keeps no edits that far back.
+  (define most-moved 64)
+
+  (define (note-seen! c seen)
+    (let* ([sm (and (string? seen) (read-marks (vector seen)))] [v (and sm (find-view (spot-marks-view sm)))])
+      (when (and v (fx= (spot-marks-showing sm) (view-record-shown-count v)))
+        (let* ([cs (view-client v c)] [was (client-view-seen cs)])
+          (unless (and was (fx= (car was) (spot-marks-showing sm)) (fx>= (cdr was) (spot-marks-version sm)))
+            (client-view-seen-set! cs (cons (spot-marks-showing sm) (spot-marks-version sm))))))))
+
+  (define (moved-prop v c cs)
+    (note-seen! c (web:input-field c "seen"))
+    (let* ([b (bound-buffer v)] [seen (client-view-seen cs)]
+           [version (and b seen (fx= (car seen) (view-record-shown-count v)) (fx< (cdr seen) (buffers:version b)) (cdr seen))]
+           [edits (and version (buffers:edits-since b version))])
+      (cond
+        [(not version) #f]
+        [(not edits) 'null]
+        [else
+         (list->vector
+           (map (lambda (e)
+                  (let ([r (receipt-of-edit v b c e)])
+                    (vector (buffers:edit-version e) (buffers:edit-start e) (buffers:piece-length (buffers:edit-removed e))
+                            (buffers:piece-length (buffers:edit-inserted e)) (if r (receipt-number r) 'null) (if r (receipt-text r) 'null))))
+                (list-tail edits (fxmax 0 (fx- (length edits) most-moved)))))])))
 
   (define (drawn-input-state v c)
     (let ([state (guard (e [(not (cancelled? e)) (report e) 'off]) (input-state v c))])
@@ -5327,6 +5361,7 @@
           [placed (field-or-false item "placed")] [ask (field-or-false item "ask")] [rest (field-or-false item "rest")])
       (unless (facts-item? item)
         (malformed-facts item))
+      (note-seen! c (field-or-false item "seen"))
       (let ([v (find-view id)])
         (when v
           ;; A pin that names no text of the buffer is refused before the
@@ -5838,12 +5873,10 @@
         (let ([held (eq-hashtable-ref presses c #f)])
           (when held (stop-run! held))))
       (unless (and (member action '("down" "up" "move" "wheel")) (or (not at) (vector? at))
-                   (or (not caret)
-                       (and (vector? caret) (fx= (vector-length caret) 2) (string? (vector-ref caret 0))
-                            (fixnum? (vector-ref caret 1)) (fx>= (vector-ref caret 1) 0)))
+                   (or (not caret) (caret-endpoint? caret) (inserted-endpoint? caret))
                    (or (not out) (edges? out)))
         (malformed item))
-      (let* ([sm (let ([sm (and at (read-marks at))]) (if (and sm caret) (at-caret sm caret) sm))]
+      (let* ([sm (let ([sm (and at (read-marks at))]) (if (and sm (caret-endpoint? caret)) (at-caret sm caret) sm))]
              [v (and sm (find-view (spot-marks-view sm)))]
              [b (and v (fx= (spot-marks-showing sm) (view-record-shown-count v)) (bound-buffer v))]
              [held (eq-hashtable-ref presses c #f)]
@@ -5856,6 +5889,8 @@
                                  [(let ([g (spot-marks-grid sm)])
                                     (and g (grid-start g) (not (released? g (field-or-false item "mods"))) g))
                                   => (lambda (g) (spot-place b sm (grid-start g) #t))]
+                                 [(inserted-endpoint? caret)
+                                  (let ([p (inserted-position v b c caret #f)]) (values (if (string? p) 'stale p) #f))]
                                  [else (spot-place b sm (spot-marks-position sm) (spot-marks-token? sm))])])
           (define (posn) (spot-posn v b sm p node item))
           (define (run! event)
@@ -5933,26 +5968,117 @@
                   (run! (list key (press-start press v) (if (eq? p 'stale) (spot-posn v b sm #f #f item) (posn))))]
                  [else (stale-click)]))])))))
 
-  ;; The position in V an input's endpoint names, as a click's caret: a
+  ;; What each recent input of a client inserted, so a later input may
+  ;; name a place in that text, which its page showed before any screen
+  ;; held it. An input that edits one buffer twice names no place in it.
+  ;; The buffer is held weakly, and the view by its number, so a receipt
+  ;; keeps neither from being collected.
+  (define-record-type receipt
+    (sealed #t)
+    (fields number view showing held start text version (mutable spoiled?)))
+
+  (define (receipt-buffer r) (car (receipt-held r)))
+
+  (define receipts (make-weak-eq-hashtable))
+
+  (define most-receipts 64)
+
+  ;; A page's edit carries at most this much text, so a longer insertion
+  ;; is never named and its text is not kept.
+  (define most-receipt-text 16384)
+
+  (define (receipt-of kept n buffer)
+    (cond
+      [(null? kept) #f]
+      [(and (fx= (receipt-number (car kept)) n) (eq? (receipt-buffer (car kept)) buffer)) (car kept)]
+      [else (receipt-of (cdr kept) n buffer)]))
+
+  (define (note-receipt buffer edit)
+    (let ([n (web:input-number)] [c (web:current-client)])
+      (when (and n c)
+        (let* ([kept (hashtable-ref receipts c '())]
+               [same (receipt-of kept n buffer)])
+          (if same
+              (receipt-spoiled?-set! same #t)
+              (let ([v (current-view)] [inserted (buffers:edit-inserted edit)])
+                (hashtable-set! receipts c
+                  (cons (make-receipt n (and v (view-record-id v)) (and v (view-record-shown-count v)) (weak-cons buffer #f)
+                                      (buffers:edit-start edit)
+                                      (and (fx<= (buffers:piece-length inserted) most-receipt-text) (buffers:piece-text inserted))
+                                      (buffers:edit-version edit) #f)
+                        (if (fx< (length kept) most-receipts) kept (list-head kept (fx- most-receipts 1)))))))))))
+
+  ;; The receipt of C's input whose one edit of V's buffer B made EDIT,
+  ;; with V showing the buffer as when the input ran, or #f.
+  (define (receipt-of-edit v b c edit)
+    (exists (lambda (r)
+              (and (eq? (receipt-buffer r) b) (fx= (receipt-version r) (buffers:edit-version edit)) (not (receipt-spoiled? r))
+                   (receipt-text r) (eqv? (receipt-view r) (view-record-id v)) (eqv? (receipt-showing r) (view-record-shown-count v))
+                   r))
+            (hashtable-ref receipts c '())))
+
+  (define (caret-endpoint? v)
+    (and (vector? v) (fx= (vector-length v) 2) (string? (vector-ref v 0))
+         (fixnum? (vector-ref v 1)) (fx>= (vector-ref v 1) 0)))
+
+  (define (inserted-endpoint? v)
+    (and (vector? v) (fx= (vector-length v) 3) (fixnum? (vector-ref v 0)) (fx> (vector-ref v 0) 0)
+         (fixnum? (vector-ref v 1)) (fx>= (vector-ref v 1) 0) (string? (vector-ref v 2))))
+
+  ;; The place that ends a range keeps to the text before it, and is
+  ;; gone with it, as a place that starts one keeps to the text after
+  ;; it: what is put in or taken out after a range's end is not taken
+  ;; into the range.
+  (define (follow-end p edits)
+    (let loop ([p p] [es edits])
+      (if (null? es)
+          p
+          (let* ([e (car es)] [s (buffers:edit-start e)] [removed (buffers:piece-length (buffers:edit-removed e))])
+            (cond
+              [(fx<= p s) (loop p (cdr es))]
+              [(fx<= p (fx+ s removed)) #f]
+              [else (loop (fx+ p (edit-delta e)) (cdr es))])))))
+
+  (define (followed b version p end?)
+    (and (fx<= version (buffers:version b))
+         (let ([edits (buffers:edits-since b version)])
+           (and edits (if end? (follow-end p edits) (follow p edits))))))
+
+  ;; A place in text input N inserted, as the page showed it: only where
+  ;; N's one edit of the buffer inserted that text, in the view and
+  ;; showing named, followed through the edits since.
+  (define (inserted-position v b c endpoint end?)
+    (let* ([n (vector-ref endpoint 0)] [offset (vector-ref endpoint 1)] [text (vector-ref endpoint 2)]
+           [r (receipt-of (hashtable-ref receipts c '()) n b)])
+      (if (not (and r (not (receipt-spoiled? r)) (eqv? (receipt-view r) (view-record-id v)) (eqv? (receipt-showing r) (view-record-shown-count v))
+                    (receipt-text r) (string=? (receipt-text r) text) (fx<= offset (string-length text))))
+          "it names text that was not typed as the page showed it"
+          (or (followed b (receipt-version r) (fx+ (receipt-start r) offset) end?)
+              "the text it names has changed"))))
+
+  ;; The position in V an input's endpoint names: a click's caret, a
   ;; place in text the page showed of V, followed through the edits
-  ;; since; or why it names none.
-  (define (input-endpoint v at endpoint)
+  ;; since; or a place in text an earlier input of client C inserted.
+  ;; Otherwise why it names none. END? is whether it ends a range.
+  (define (input-endpoint v c at endpoint end?)
     (let ([sm (and (string? at) (read-marks (vector at)))] [b (bound-buffer v)])
+      (define (placed p)
+        (let-values ([(lo hi) (bounds-of v)])
+          (if (and (fx<= lo p hi) (fx= p (buffers:stop b p))) p "it names no place a cursor stands")))
       (cond
-        [(not (and (vector? endpoint) (fx= (vector-length endpoint) 2) (string? (vector-ref endpoint 0))
-                   (fixnum? (vector-ref endpoint 1)) (fx>= (vector-ref endpoint 1) 0)))
+        [(not (or (caret-endpoint? endpoint) (inserted-endpoint? endpoint)))
          "the page could not name the place in the text it showed"]
         [(not (and sm b (fx= (spot-marks-view sm) (view-record-id v)) (fx= (spot-marks-showing sm) (view-record-shown-count v))))
          "it names a view that no longer shows that text"]
+        [(inserted-endpoint? endpoint)
+         (let ([p (if c (inserted-position v b c endpoint end?) "it names text that was not typed as the page showed it")])
+           (if (string? p) p (placed p)))]
         [else
          (let ([sm (at-caret sm endpoint)])
            (if (or (not (spot-marks-position sm)) (spot-marks-token? sm))
                "the page could not name the place in the text it showed"
-               (let-values ([(p node) (spot-place b sm (spot-marks-position sm) #f)] [(lo hi) (bounds-of v)])
-                 (cond
-                   [(not (fixnum? p)) "the text it names has changed"]
-                   [(not (and (fx<= lo p hi) (fx= p (buffers:stop b p)))) "it names no place a cursor stands"]
-                   [else p]))))])))
+               (let ([p (followed b (spot-marks-version sm) (spot-marks-position sm) end?)])
+                 (if p (placed p) "the text it names has changed"))))])))
 
   ;; A drag starts where its press was, followed through the edits since.
   (define (press-start press v)
@@ -6783,12 +6909,16 @@
   (view-mark-text view))
 
 ;; An input that names a place no cursor may stand, or one the page
-;; could not name, is refused, with those sent after it.
-(define (input-position view item endpoint)
+;; could not name, is refused, with those sent after it. The end of a
+;; range keeps to the text before it, so a range never takes in text
+;; taken out after it was named.
+(define (input-position view item endpoint end?)
   (check-view 'views:input-position view)
   (unless (and (list? item) (for-all pair? item))
     (assertion-violation 'views:input-position "not an item" item))
-  (let ([p (input-endpoint view (cdr (or (assoc "view" item) '(#f . #f))) endpoint)])
+  (unless (boolean? end?)
+    (assertion-violation 'views:input-position "not a boolean" end?))
+  (let ([p (input-endpoint view (web:current-client) (cdr (or (assoc "view" item) '(#f . #f))) endpoint end?)])
     (if (string? p)
         (web:refuse-input 'views:input-position p)
         p)))
@@ -6913,6 +7043,7 @@
 (tables:set! web:scripts 'views-spot "views/spot.js")
 (tables:set! web:scripts 'views-marks "views/marks.js")
 (tables:set! web:scripts 'views-rows "views/rows.js")
+(tables:set! web:scripts 'views-layer "views/layer.js")
 (tables:set! web:scripts 'views-input "views/input.js")
 (for-each (lambda (event) (tables:set! web:page-attributes (string-append "data-on:" event) "@tunaPointer(evt)"))
           '("mousedown__window" "mouseup__window" "mousemove__window__throttle.32ms.trailing"))
@@ -6946,6 +7077,7 @@
 (for-each (lambda (key) (keys:bind! text-scale-keymap key text-scale-reset)) '("0" "C-0"))
 (tables:set! keys:repeat-keymaps text-scale-keymap)
 (hooks:add! buffers:after-edit note-edit)
+(hooks:add! buffers:after-edit note-receipt)
 (hooks:add! buffers:killed note-kill)
 (advice-add! batch-ended after-batch)
 (advice-add! plugins:configuration-loaded drop-unclaimed)

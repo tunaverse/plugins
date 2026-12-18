@@ -2630,9 +2630,15 @@
       (assertion-violation 'editing:edit-input "not an input of this type" item))
     (let-values ([(from to)
                   (if range
-                      (let ([a (views:input-position view item (vector-ref range 0))]
-                            [z (views:input-position view item (vector-ref range 1))])
-                        (values (fxmin a z) (fxmax a z)))
+                      ;; One name at both ends is one place, which a start
+                      ;; names: an end would keep before text put in there
+                      ;; since, and the range would replace it.
+                      (let* ([one? (equal? (vector-ref range 0) (vector-ref range 1))]
+                             [a (views:input-position view item (vector-ref range 0) #f)]
+                             [z (if one? a (views:input-position view item (vector-ref range 1) #t))])
+                        (when (fx> a z)
+                          (web:refuse-input 'editing:edit-input "the text it names has changed: its ends crossed"))
+                        (values a z))
                       (let ([p (views:point view)]) (values p p)))])
       (views:call-with-view view (lambda () (keys:run-as-input client %replace-input view from to text))))))
 
@@ -2649,8 +2655,8 @@
   (let ([view (layout:selected-view)])
     (when (eq? (views:input-state view client) 'off)
       (web:refuse-input 'editing:select-input "a selection moved in a view that takes no typing"))
-    (let ([anchor (views:input-position view item (cdr (or (assoc "anchor" item) '(#f . #f))))]
-          [head (views:input-position view item (cdr (or (assoc "head" item) '(#f . #f))))])
+    (let ([anchor (views:input-position view item (cdr (or (assoc "anchor" item) '(#f . #f))) #f)]
+          [head (views:input-position view item (cdr (or (assoc "head" item) '(#f . #f))) #f)])
       (views:call-with-view view (lambda () (keys:run-as-input client %select-input view anchor head))))))
 
 (hooks:add! buffers:after-edit note-change!)
