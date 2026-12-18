@@ -156,16 +156,20 @@ export function caretName(node, offset) {
 }
 
 // An element the page never writes in or counts into: one closed to
-// editing, or marked with other than a position a code point.
+// editing, or marked with other than a position a code point. A node
+// drawn in a line is not closed: the text marked inside it is text like
+// any, and what it holds unmarked has no positions to count.
 function closed(el) {
   const place = placeOf(el)
-  return el.getAttribute('contenteditable') === 'false' || (place !== null && (place.token || place.per !== 1))
+  return el.getAttribute('contenteditable') === 'false' || (place !== null && !place.token && place.per !== 1)
 }
 
 function leavesOf(el, into = []) {
   for (const n of el.childNodes) {
-    if (n.nodeType === Node.TEXT_NODE) into.push(n)
-    else if (n.nodeType === Node.ELEMENT_NODE && n.localName !== 'br') (closed(n) ? into.push(n) : leavesOf(n, into))
+    if (n.nodeType === Node.TEXT_NODE) {
+      const mark = markOf(n)
+      if (mark !== null && placeOf(mark)?.token === false) into.push(n)
+    } else if (n.nodeType === Node.ELEMENT_NODE && n.localName !== 'br') (closed(n) ? into.push(n) : leavesOf(n, into))
   }
   return into
 }
