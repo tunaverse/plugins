@@ -86,10 +86,16 @@ function unitsBefore(text, k) {
 }
 
 // What ROOTS hold, read as it is laid out now, but for what lies in an
-// element FOREIGN says is another's. X is counted from LEFT. Nothing
-// read is kept past the task that reads it: a layout changes with no
-// word to this code.
-export function read(roots, left, foreign) {
+// element FOREIGN says is another's. X is counted from LEFT. SHIFT, if
+// given, says where an element's mark names a position to start, from
+// the position the mark names and the element, as where the page shows
+// text Tuna has not drawn. Nothing read is kept past the task that
+// reads it: a layout changes with no word to this code.
+export function read(roots, left, foreign, shift) {
+  const placed = (el) => {
+    const place = placeOf(el)
+    return place === null || shift === undefined ? place : { ...place, at: shift(place.at, el) }
+  }
   const blocks = []
   const byElement = new Map()
   const blockElements = new Map()
@@ -156,7 +162,7 @@ export function read(roots, left, foreign) {
           if (+child.getAttribute('data-tuna-count') > 0) gaps++
           continue
         }
-        const place = placeOf(child)
+        const place = placed(child)
         if (place === null) {
           walk(child, owner, bar)
         } else if (!place.token) {
@@ -165,7 +171,8 @@ export function read(roots, left, foreign) {
           if (!text.held) empty(child, place.at, bar)
           if (owner !== null) owner.held = true
         } else {
-          const to = child.hasAttribute('data-to') ? +child.getAttribute('data-to') : place.at
+          const to = !child.hasAttribute('data-to') ? place.at
+            : shift === undefined ? +child.getAttribute('data-to') : shift(+child.getAttribute('data-to'), child)
           if (child.querySelector('[data-tuna-at]') !== null) {
             const inside = bar === all || place.bars === 'none' ? all : place.bars === 'children' ? own : open
             // A node in a line's text opens at its position and closes
@@ -203,7 +210,7 @@ export function read(roots, left, foreign) {
     }
   }
   for (const root of roots) {
-    const place = placeOf(root)
+    const place = placed(root)
     if (place !== null && !place.token) {
       const text = { at: place.at, per: place.per, count: 0, held: false }
       walk(root, text, open)
@@ -720,48 +727,6 @@ export function read(roots, left, foreign) {
         if (inside(row)) last = [units[row.lo].start, units[row.hi - 1].end]
       }
       return first === null || last === null ? null : { first, last }
-    },
-    // The point in the page's text at POS, for a selection: where a
-    // cursor may stand, and in text rather than beside a token. The
-    // browser moves a selection out of text no cursor may stand in, and
-    // the move would be told as the user's. Null where nothing read
-    // starts or ends at POS.
-    boundary(pos) {
-      let lo = 0
-      let hi = blocks.length
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1
-        const first = firstOf(blocks[mid])
-        if (first !== null && first <= pos) lo = mid + 1
-        else hi = mid
-      }
-      const beside = (el, after) => ({ node: el.parentNode, offset: [...el.parentNode.childNodes].indexOf(el) + (after ? 1 : 0) })
-      const at = (u, lead) => {
-        if (u.node !== undefined) return { node: u.node, offset: lead ? u.a : u.b }
-        if (u.edge !== undefined) return beside(u.el, u.edge === 'end')
-        if (u.start === u.end) return { node: u.el, offset: 0 }
-        return beside(u.el, !lead)
-      }
-      for (const k of [lo - 1, lo - 2]) {
-        if (k < 0) continue
-        const b = blocks[k]
-        const units = unitsOf(b)
-        let i = 0
-        let j = units.length
-        while (i < j) {
-          const mid = (i + j) >> 1
-          if (units[mid].end <= pos) i = mid + 1
-          else j = mid
-        }
-        const found = []
-        if (i < units.length && units[i].start === pos) found.push([units[i], true])
-        for (let m = i - 1; m >= 0 && units[m].end === pos; m--) found.push([units[m], false])
-        const rank = ([u, lead]) => (u.offers >= (lead ? 1 : 2) ? 0 : 2) + (u.node !== undefined ? 0 : 1)
-        const best = found.reduce((a, f) => (a === null || rank(f) < rank(a) ? f : a), null)
-        if (best !== null) return at(...best)
-        if (b.emptyAt === pos) return { node: b.el, offset: 0 }
-      }
-      return null
     },
     // The caret's box, or null where the position is not laid out.
     caret(pos, side) {

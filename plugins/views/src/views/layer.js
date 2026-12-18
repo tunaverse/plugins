@@ -1,0 +1,703 @@
+import { caretOf, codePoints } from 'views-marks'
+import { placeOf } from 'views-rows'
+
+// The selected view's rows, which the page edits, and the screen they
+// were last drawn by: the primary cursor's point, side and mark, the
+// buffer's version, and the view and its showing.
+let host = null
+let confirmedState = null
+// The inputs posted and not yet ended, oldest first: each its number N,
+// its ITEM, and for an edit or a select its NAMES as Tuna will read
+// them, ONE where both ends are one name, HIDDEN once a screen no longer
+// says how its names moved, and the STEP it showed.
+let pending = []
+// The layer: what the page shows that no screen has confirmed, one step
+// per input shown, in order. A step's EDITS replace positions as shown
+// before it, apart and in order, each FROM, TO and TEXT, which may break
+// lines; CURSOR is the primary cursor after it; RECORDS are the changes
+// its last apply made to the rows, which undo inverts newest first.
+let steps = []
+// The edits now in the rows, as apply wrote them: a step's last first,
+// so each edit's positions are those as shown when it was written.
+let written = []
+// The elements an edit's text broke off: the position as shown where
+// each starts once the edit at AFTER - 1 is written.
+let made = new WeakMap()
+// The selection the page last set or told Tuna of, as two points in the
+// page; an end a screen placed also keeps its position, which names it
+// where the page's text cannot, as at the edge of the rows held.
+let shown = null
+let composing = null
+let reverted = false
+let count = null
+// A write the browser made for the input posted next: its range as
+// shown, its text, the changes it made, and the text node it wrote in.
+let browserWrite = null
+const observer = new MutationObserver(() => {})
+const observed = { characterData: true, characterDataOldValue: true, childList: true, subtree: true }
+// Every live range is moved on each change to the page until it is
+// collected, so the layer keeps one.
+const scratch = document.createRange()
+const highlightName = 'views-provisional'
+
+const viewMark = () => host?.parentElement.getAttribute('data-tuna-at') ?? null
+const same = (a, b) => a.node === b.node && a.offset === b.offset
+const markOf = (node) => (node.nodeType === Node.TEXT_NODE ? node.parentElement : node)?.closest('[data-tuna-at]') ?? null
+
+export const editable = () => host
+export const isMade = (el) => made.has(el)
+
+// A position moved on through the edits written from K: by every edit
+// that ends before it. A line whose start an edit takes out is joined
+// to the line before, so no line starts within an edit. Text put in
+// where MARK starts goes at the end of the text before it, so the mark
+// starts after that text unless the text went inside it.
+function forward(pos, k, mark) {
+  for (let i = k; i < written.length; i++) {
+    const e = written[i]
+    if (e.to < pos) pos += e.length - (e.to - e.from)
+    else if (e.from < pos) pos = e.from + e.length
+    else if (e.from === pos && e.length > 0 && mark !== undefined && !mark.contains(e.node)) pos += e.length
+  }
+  return pos
+}
+
+function shownStart(mark, at) {
+  const m = made.get(mark)
+  return m === undefined ? forward(at, 0, mark) : forward(m.at, m.after, mark)
+}
+
+// Where the mark of an element names a position, as shown: the tie at
+// an insertion is for where an element starts, not where it ends.
+const shownAt = (at, el) => (at === placeOf(el).at ? shownStart(el, at) : forward(at, 0))
+
+// A point in the page, as the page shows it: in a mark with one
+// position for each code point, open to typing. Null elsewhere.
+function shownPosition(point) {
+  const p = inText(point.node, point.offset)
+  if (p === null) return null
+  const el = p.node.nodeType === Node.TEXT_NODE ? p.node.parentElement : p.node
+  if (!host.contains(el) || el.closest('[contenteditable="false"]') !== null) return null
+  const mark = markOf(el)
+  const place = mark === null ? null : placeOf(mark)
+  if (place === null || place.token || place.per !== 1) return null
+  const counted = caretOf(p.node, p.offset)
+  return counted === null ? null : shownStart(mark, place.at) + counted[1]
+}
+
+// A point between elements stands for the text beside it, or for the
+// start of the next line's.
+function inText(node, offset) {
+  if (node.nodeType === Node.TEXT_NODE) return { node, offset }
+  const after = node.childNodes[offset]
+  const before = node.childNodes[offset - 1]
+  if (after?.nodeType === Node.TEXT_NODE) return { node: after, offset: 0 }
+  if (before?.nodeType === Node.TEXT_NODE) return { node: before, offset: before.data.length }
+  if (node.closest('[data-tuna-at]') !== null && host.contains(node) && node !== host) return { node, offset }
+  const first = after instanceof Element ? (after.matches('[data-tuna-at]') ? after : after.querySelector('[data-tuna-at]')) : null
+  return first === null ? null : { node: first, offset: 0 }
+}
+
+// A place the page shows, named as Tuna can find it: in text the screen
+// drew, by its position there; in text the page wrote for a pending
+// input, by that input and where in its text. Where the page took text
+// out for a pending input are two places to Tuna, and the one named
+// leaves that text out of a range, were Tuna not to take it out after
+// all: the far one for a place that starts a range or stands alone,
+// the near one for the END of a range.
+function named(pos, end) {
+  for (let k = written.length - 1; k >= 0; k--) {
+    const e = written[k]
+    const removed = e.to - e.from
+    if (pos < e.from) continue
+    if (e.length > 0 && pos <= e.from + e.length) return [e.n, pos - e.from, e.text]
+    pos = e.length === 0 && pos === e.from ? (end ? e.from : e.from + removed) : pos - e.length + removed
+  }
+  return [`t${pos}`, 0]
+}
+
+// A range that holds text the page took out for a pending input would
+// take that text in too, were Tuna not to take it out.
+const holdsTakenOut = (from, to) =>
+  written.some((e, k) => e.to > e.from && from < forward(e.from, k + 1) && forward(e.from + e.length, k + 1) < to)
+
+function placedName(point) {
+  const end = shown?.find((e) => e.pos !== undefined && same(point, e))
+  return end === undefined ? undefined : [`t${end.pos}`, 0]
+}
+
+// The names of a place, alone or as the ends of a range, in order, as an
+// input sends them, with the positions as shown they stand for; null
+// where the page cannot name it, and Tuna refuses the input.
+export function rangeNames(a, z) {
+  const [from, to] = [shownPosition(a), shownPosition(z)]
+  const [p, q] = [placedName(a), placedName(z)]
+  if ((from !== null && from === to) || same(a, z)) {
+    const one = p ?? (from === null ? null : named(from, false))
+    return { names: [one, one], from, to: from }
+  }
+  if (from !== null && to !== null && holdsTakenOut(from, to)) return { names: [null, null], from, to }
+  return { names: [p ?? (from === null ? null : named(from, false)), q ?? (to === null ? null : named(to, true))], from, to }
+}
+
+export const pointName = (point) => rangeNames(point, point).names[0]
+
+// A press's caret, named as an edit's start is where the page shows
+// text Tuna has not confirmed.
+export function caretName(node, offset) {
+  if (written.length === 0 || host === null || !host.contains(node)) return caretOf(node, offset)
+  const pos = shownPosition({ node, offset })
+  return pos === null ? null : named(pos, false)
+}
+
+// An element the page never writes in or counts into: one closed to
+// editing, or marked with other than a position a code point.
+function closed(el) {
+  const place = placeOf(el)
+  return el.getAttribute('contenteditable') === 'false' || (place !== null && (place.token || place.per !== 1))
+}
+
+function leavesOf(el, into = []) {
+  for (const n of el.childNodes) {
+    if (n.nodeType === Node.TEXT_NODE) into.push(n)
+    else if (n.nodeType === Node.ELEMENT_NODE && n.localName !== 'br') (closed(n) ? into.push(n) : leavesOf(n, into))
+  }
+  return into
+}
+
+// The line a position as shown is in, with where it starts and ends and
+// its parts: each text and closed element, where it starts by its mark
+// and ends; a closed element is as wide as its marks say. Null in a line
+// with a stand-in, which leaves out what is drawn past it. A position
+// between two lines is the second's.
+function lineAt(pos) {
+  let found = null
+  for (const el of host.children) {
+    const place = el.matches('.line') ? placeOf(el) : null
+    if (place === null) continue
+    const start = shownStart(el, place.at)
+    if (start > pos) break
+    found = { line: el, place, start, parts: [] }
+  }
+  if (found === null || found.place.per !== 1 || found.place.token) return null
+  for (const node of leavesOf(found.line)) {
+    const last = found.parts[found.parts.length - 1]?.end ?? found.start
+    if (node.nodeType === Node.TEXT_NODE) {
+      const mark = markOf(node)
+      const start = shownStart(mark, placeOf(mark).at) + caretOf(node, 0)[1]
+      found.parts.push({ node, start, end: start + codePoints(node.data) })
+    } else if (node.hasAttribute('data-tuna-count')) {
+      return null
+    } else {
+      const place = placeOf(node)
+      const start = place === null ? last : shownStart(node, place.at)
+      const width = place !== null && node.hasAttribute('data-to') ? +node.getAttribute('data-to') - place.at : 0
+      found.parts.push({ node, start, end: start + width, closed: true })
+    }
+  }
+  found.end = found.parts.reduce((end, p) => Math.max(end, p.end), found.start)
+  return pos <= found.end ? found : null
+}
+
+function unitsBefore(text, k) {
+  let i = 0
+  for (const c of text) {
+    if (k-- <= 0) break
+    i += c.length
+  }
+  return i
+}
+
+// The point in the rows at a position as shown: in text, at the end of
+// the text before it where there is any; else just after the closed
+// element before it, or at the start of its line. None inside a closed
+// element, where a browser would put typed text at the rows' start.
+function pointAt(pos) {
+  const at = lineAt(pos)
+  if (at === null) return null
+  const text = at.parts.find((p) => !p.closed && p.start <= pos && pos <= p.end)
+  if (text !== undefined) return { node: text.node, offset: unitsBefore(text.node.data, pos - text.start), line: at.line }
+  if (at.parts.some((p) => p.start < pos && pos < p.end)) return null
+  const before = at.parts.findLast((p) => p.end === pos)
+  if (before !== undefined) return { node: before.node.parentElement, offset: [...before.node.parentElement.childNodes].indexOf(before.node) + 1, line: at.line }
+  return pos === at.start ? { node: at.line, offset: 0, line: at.line } : null
+}
+
+// A line with no text is drawn with a break in it, as the server draws
+// an empty line, or it would have no height.
+function filled(line) {
+  if (line.querySelector('br') !== null) return
+  if (leavesOf(line).every((n) => (n.nodeType === Node.TEXT_NODE ? n.data === '' : !n.hasAttribute('data-to')))) line.append(document.createElement('br'))
+}
+
+// Writes edit E of input N: takes out its range, joining the lines it
+// ends in, and puts its text in, breaking a line at each newline.
+function replace(n, e) {
+  const a = pointAt(e.from)
+  const z = e.to === e.from ? a : pointAt(e.to)
+  if (a === null || z === null) return false
+  scratch.setStart(a.node, a.offset)
+  scratch.setEnd(z.node, z.offset)
+  scratch.deleteContents()
+  if (z.line !== a.line) {
+    a.line.append(...z.line.childNodes)
+    z.line.remove()
+  }
+  written.push({ n, from: e.from, to: e.to, text: e.text, length: codePoints(e.text), node: a.node })
+  const copies = []
+  // A range across lines collapses between them, so the text goes where
+  // its start was.
+  let [line, node, offset] = [a.line, a.node, a.offset]
+  let pos = e.from
+  e.text.split('\n').forEach((part, i) => {
+    if (i > 0) {
+      scratch.setStart(node, offset)
+      scratch.setEnd(line, line.childNodes.length)
+      // Taking out the rest of the line copies each element around its
+      // start; a copy starts where the text put in ends.
+      let depth = 0
+      for (let el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node; el !== line; el = el.parentElement) depth++
+      const next = line.cloneNode(false)
+      next.removeAttribute('id')
+      next.append(scratch.extractContents())
+      for (let el = next.firstChild, d = 0; d < depth; el = el.firstChild, d++) {
+        el.removeAttribute('id')
+        copies.push(el)
+      }
+      line.after(next)
+      filled(line)
+      made.set(next, { at: ++pos, after: written.length })
+      ;[line, node, offset] = [next, next, 0]
+    }
+    if (part === '') return
+    if (node.nodeType === Node.TEXT_NODE) {
+      node.insertData(offset, part)
+    } else {
+      const t = document.createTextNode(part)
+      node.insertBefore(t, node.childNodes[offset] ?? null)
+      ;[node, offset] = [t, 0]
+    }
+    offset += part.length
+    pos += codePoints(part)
+  })
+  for (const el of copies) made.set(el, { at: pos, after: written.length })
+  filled(line)
+  return true
+}
+
+function invert(records) {
+  for (let i = records.length - 1; i >= 0; i--) {
+    const r = records[i]
+    if (r.type === 'characterData') {
+      r.target.data = r.oldValue
+    } else {
+      for (const node of r.addedNodes) node.remove()
+      for (const node of r.removedNodes) r.target.insertBefore(node, r.nextSibling)
+    }
+  }
+}
+
+// Writes STEP's edits, last first so the positions of the others hold,
+// and keeps the changes they made to the rows. False, with nothing
+// changed, where an edit lies where the page cannot write.
+function apply(step) {
+  observer.takeRecords()
+  const before = written.length
+  let ok = true
+  for (let i = step.edits.length - 1; i >= 0 && ok; i--) ok = replace(step.n, step.edits[i])
+  step.records = observer.takeRecords()
+  if (!ok) {
+    invert(step.records)
+    observer.takeRecords()
+    step.records = []
+    written.length = before
+  }
+  return ok
+}
+
+// Takes every step out of the rows, newest first: they are then as the
+// last screen drew them.
+function undo() {
+  observer.takeRecords()
+  for (let i = steps.length - 1; i >= 0; i--) invert(steps[i].records)
+  observer.takeRecords()
+  written = []
+}
+
+function redo() {
+  for (const step of steps) apply(step)
+}
+
+// The page's own edits are no screen to the views around the text.
+function quietly(fn) {
+  const run = (el) => (el === null ? fn() : el.quietly(() => run(el.parentElement?.closest('tuna-scroller') ?? null)))
+  return run(host?.parentElement ?? null)
+}
+
+function highlight() {
+  if (globalThis.CSS?.highlights === undefined) return
+  const ranges = []
+  written.forEach((e, k) => {
+    if (e.length === 0) return
+    const a = pointAt(forward(e.from, k + 1))
+    const z = pointAt(forward(e.from + e.length, k + 1))
+    if (a === null || z === null || same(a, z)) return
+    ranges.push(new StaticRange({ startContainer: a.node, startOffset: a.offset, endContainer: z.node, endOffset: z.offset }))
+  })
+  if (ranges.length > 0) CSS.highlights.set(highlightName, new Highlight(...ranges))
+  else CSS.highlights.delete(highlightName)
+}
+
+const cursor = () => (steps.length === 0 ? null : steps[steps.length - 1].cursor)
+
+// The native selection at the primary cursor as shown, where it is in
+// the rows held.
+function selectCursor() {
+  const s = document.getSelection()
+  const c = cursor()
+  if (s === null || document.activeElement !== host || c === null) return
+  const at = pointAt(c.point)
+  if (at === null) return
+  const tail = c.mark === null ? at : pointAt(c.mark) ?? at
+  s.setBaseAndExtent(tail.node, tail.offset, at.node, at.offset)
+  shown = [{ node: tail.node, offset: tail.offset }, { node: at.node, offset: at.offset }]
+}
+
+function shownSteps() {
+  highlight()
+  selectCursor()
+  host.parentElement.paint()
+}
+
+// Runs FN on the rows as the last screen drew them: what the page tells
+// Tuna is of what Tuna drew, never of text Tuna has not confirmed. Not
+// while an input method composes: undoing what it wrote would end it.
+export function confirmed(fn) {
+  if (reverted || written.length === 0 || composing !== null) return fn()
+  quietly(undo)
+  reverted = true
+  try {
+    return fn()
+  } finally {
+    quietly(redo)
+    reverted = false
+    highlight()
+    selectCursor()
+  }
+}
+
+// The primary cursor of the view ELEMENT as the page shows it, with
+// SHIFT to read positions as shown; null where it is the screen's.
+export function displayed(element) {
+  const c = cursor()
+  if (reverted || c === null || element !== host?.parentElement) return null
+  return { point: c.point, side: c.side, mark: c.mark, shift: written.length === 0 ? undefined : shownAt }
+}
+
+export const selectionShown = (ends) => ends !== null && shown !== null && same(ends[0], shown[0]) && same(ends[1], shown[1])
+export const selectionTold = (ends) => {
+  shown = ends.map((end) => shown?.find((was) => was.pos !== undefined && same(was, end)) ?? end)
+}
+export const quiet = () => reverted || count === null || composing !== null
+
+// An input method composes in the view's rows: until it ends no screen
+// changes them and the layer is neither taken out nor put back there.
+export function compose(scroller) {
+  composing = scroller
+}
+
+// What the browser wrote in the rows since a write began: the text from
+// FROM, a position as shown, to the caret, the changes it made, and the
+// text node it wrote in; null where the caret is not in text after it.
+export function readWrite(from, caret) {
+  const records = observer.takeRecords()
+  const a = pointAt(from)
+  const before = caret.node.childNodes[caret.offset - 1]
+  const c = caret.node.nodeType === Node.TEXT_NODE ? caret : before?.nodeType === Node.TEXT_NODE ? { node: before, offset: before.data.length } : null
+  if (a === null || c === null) return { records, text: null }
+  scratch.setStart(a.node, a.offset)
+  scratch.setEnd(c.node, c.offset)
+  const text = scratch.toString()
+  scratch.collapse(true)
+  return { records, text, node: c.node }
+}
+
+export const startWrite = () => observer.takeRecords()
+
+export function undoWrite(records) {
+  quietly(() => invert(records))
+  observer.takeRecords()
+}
+
+// Posts with FN the input the browser's write W makes, and takes the
+// write as the input's step.
+export function wrote(w, fn) {
+  browserWrite = w
+  try {
+    fn()
+  } finally {
+    browserWrite = null
+  }
+}
+
+// Where a place goes through edits made after it was named, as Tuna
+// follows it: a place that starts a range or stands alone keeps to the
+// text after it, one that ends a range to the text before it, and one
+// inside text taken out is gone. EDITS are [start, removed, inserted].
+function follow(p, edits, end) {
+  for (const [s, removed, inserted] of edits) {
+    if (end ? p <= s : p < s) continue
+    if (end ? p <= s + removed : p < s + removed) return null
+    p += inserted - removed
+  }
+  return p
+}
+
+const writtenEdits = (k) => written.slice(k).map((e) => [e.from, e.to - e.from, e.length])
+
+// An end of a pending edit as a position as shown: a confirmed place
+// moved through what the page wrote before it, or a place in what a
+// pending input wrote, moved through what was written after that.
+function shownEnd(name, end) {
+  if (name === null) return null
+  if (name.pos !== undefined) return follow(name.pos, writtenEdits(0), end)
+  const k = written.findIndex((e) => e.n === name.n)
+  if (k < 0 || written.findIndex((e, i) => i > k && e.n === name.n) >= 0 || written[k].text !== name.text) return null
+  return follow(written[k].from + name.off, writtenEdits(k + 1), end)
+}
+
+// A name as posted, held as Tuna reads it: a confirmed place at the
+// version of the screen it was named on, or a place in what input N
+// inserted.
+function heldName(name) {
+  if (!Array.isArray(name)) return null
+  if (typeof name[0] === 'string' && /^t\d+$/.test(name[0])) return { pos: Number(name[0].slice(1)) + name[1], version: confirmedState.version }
+  if (Number.isInteger(name[0])) return { n: name[0], off: name[1], text: name[2] }
+  return null
+}
+
+// After a screen, the names of every pending edit and select move as
+// Tuna will move them, through how the screen says positions moved
+// since the last: MOVED, each [version, start, removed, inserted, n,
+// text], or null where it does not reach back that far, which hides
+// them until they end.
+function moveNames(moved, told, version) {
+  const follows = (from, end, after) => follow(from, moved.filter((e) => e[0] > after).map((e) => [e[1], e[2], e[3]]), end)
+  for (const entry of pending) {
+    if (entry.names === undefined || entry.names === null || entry.hidden) continue
+    if (moved === null) {
+      entry.hidden = true
+      continue
+    }
+    const one = (name, end) => {
+      if (name === null) return null
+      if (name.pos !== undefined) {
+        const p = follows(name.pos, end, name.version)
+        return p === null ? null : { pos: p, version }
+      }
+      if (!ended(told, name.n)) return name
+      const tagged = moved.filter((e) => e[4] === name.n)
+      if (tagged.length !== 1 || tagged[0][5] !== name.text) return null
+      const p = follows(tagged[0][1] + name.off, end, tagged[0][0])
+      return p === null ? null : { pos: p, version }
+    }
+    const a = one(entry.names[0], false)
+    entry.names = [a, entry.one ? a : one(entry.names[1], true)]
+  }
+}
+
+// The step an edit or a select of ENTRY makes, from where its names now
+// stand among the positions as shown; null where they do not resolve or
+// cross. An edit with no range goes at the cursor, where no mark is set.
+function stepOf(entry) {
+  const item = entry.item
+  if (entry.hidden || entry.names === undefined) return null
+  let from
+  let to
+  if (entry.names === null) {
+    const c = cursor() ?? startCursor()
+    if (c === null || c.mark !== null) return null
+    from = to = c.point
+  } else {
+    from = shownEnd(entry.names[0], false)
+    to = entry.one ? from : shownEnd(entry.names[1], item.type === 'edit')
+  }
+  if (from === null || to === null) return null
+  if (item.type === 'select') {
+    return { n: entry.n, edits: [], cursor: { point: to, side: 1, mark: from === to ? null : from } }
+  }
+  if (from > to || typeof item.text !== 'string') return null
+  return { n: entry.n, edits: [{ from, to, text: item.text }], cursor: { point: from + codePoints(item.text), side: 1, mark: null } }
+}
+
+function startCursor() {
+  if (confirmedState === null || !Number.isInteger(confirmedState.point)) return null
+  return { point: confirmedState.point, side: confirmedState.side, mark: confirmedState.mark === confirmedState.point ? null : confirmedState.mark }
+}
+
+// Shows ENTRY's step, from its names or as it was shown before; false
+// where it shows nothing.
+function show(entry, step) {
+  if (step === null || host === null) return false
+  let ok
+  quietly(() => { ok = apply(step) })
+  if (!ok) return false
+  steps.push(step)
+  entry.step = step
+  return true
+}
+
+// What the browser wrote, as the step of ENTRY: the range it was given
+// replaced by its text.
+function adopt(entry, w) {
+  const step = { n: entry.n, edits: [{ from: w.from, to: w.to, text: w.text }], cursor: { point: w.from + codePoints(w.text), side: 1, mark: null }, records: w.records }
+  written.push({ n: entry.n, from: w.from, to: w.to, text: w.text, length: codePoints(w.text), node: w.node })
+  steps.push(step)
+  entry.step = step
+}
+
+// Every item the page posts passes the document on its way to the
+// element that posts it, so each is told which screen of the selected
+// view the page has, and each input is kept until a screen ends it. An
+// edit or a select is shown at once, whatever is pending before it: the
+// platform's next event names its range in the rows as they now are.
+function note(detail) {
+  const item = detail?.event ?? detail?.report
+  if (item === undefined) return
+  const seen = viewMark()
+  if (seen !== null) item.seen = seen
+  if (detail.event === undefined || typeof item.n !== 'number') return
+  const entry = { n: item.n, item }
+  if ((item.type === 'edit' && item.range !== undefined) || item.type === 'select') {
+    const ends = item.type === 'edit' ? item.range : [item.anchor, item.head]
+    entry.names = Array.isArray(ends) && confirmedState !== null ? ends.map(heldName) : undefined
+    entry.one = Array.isArray(ends) && JSON.stringify(ends[0]) === JSON.stringify(ends[1])
+  } else if (item.type === 'edit') {
+    entry.names = null
+  }
+  pending.push(entry)
+  if (browserWrite !== null) {
+    adopt(entry, browserWrite)
+    shownSteps()
+    return
+  }
+  if (entry.names !== undefined && !reverted && show(entry, stepOf(entry))) {
+    shownSteps()
+    host.parentElement.reveal()
+  }
+}
+
+function outcomes() {
+  try {
+    const told = JSON.parse(document.querySelector('main#screen')?.getAttribute('data-inputs'))
+    return Array.isArray(told) && Number.isInteger(told[0]) && Array.isArray(told[1]) ? told : null
+  } catch (e) {
+    return null
+  }
+}
+
+const ended = (told, n) => n <= told[0] || told[1].some(([first, last]) => first <= n && n <= last)
+
+function prop(name) {
+  try {
+    return JSON.parse(host.parentElement.getAttribute(name))
+  } catch (e) {
+    return null
+  }
+}
+
+// After each screen the page shows its pending inputs again, from what
+// the screen drew: each edit and select where its names now stand, and
+// each other input as it showed before, while every one before it
+// showed.
+function replay() {
+  const told = outcomes()
+  if (host === null || told === null) return
+  const scroller = host.parentElement
+  const was = confirmedState
+  const selection = prop('selection')
+  const carets = prop('carets')
+  const primary = Array.isArray(carets) ? carets.find((c) => Array.isArray(c) && c[2]) : undefined
+  const version = Number(scroller.getAttribute('data-version'))
+  const view = `${scroller.getAttribute('data-view')}.${scroller.getAttribute('data-showing')}`
+  confirmedState = { point: selection?.[1], mark: selection?.[0], side: primary?.[1] === -1 ? -1 : 1, version, view }
+  pending = pending.filter((entry) => !ended(told, entry.n))
+  const moved = scroller.hasAttribute('moved') ? prop('moved') : []
+  const since = Array.isArray(moved) ? moved.filter((e) => e[0] > (was?.version ?? version)) : null
+  moveNames(was !== null && was.view === view && since !== null && since.length === version - was.version ? since : null, told, version)
+  let showing = true
+  for (const entry of pending) {
+    if (entry.names !== undefined) showing = show(entry, stepOf(entry)) && showing
+    else if (showing && entry.step !== undefined) showing = show(entry, entry.step)
+    else showing = false
+  }
+  if (steps.length > 0) shownSteps()
+}
+
+// Focus goes to the rows unless the user is typing into some other
+// field of the page.
+function focusable() {
+  const a = document.activeElement
+  return a === null || a === document.body || a === host || a.closest('.view-lines') !== null
+}
+
+// The selection a screen draws: the primary cursor and its region, on
+// the rows the page holds. An end in rows not held stands at the edge
+// of those held. Where point is not held there is none, and the rows
+// lose focus: Chromium puts a caret back in focused rows at the next
+// key, which would be told as a move, and a key typed to the page goes
+// to point.
+function setSelection() {
+  const selection = prop('selection')
+  const s = document.getSelection()
+  const [anchor, point] = Array.isArray(selection) ? selection : [null, null]
+  const head = Number.isInteger(point) ? pointAt(point) : null
+  if (head === null || s === null) {
+    if (s !== null && s.rangeCount > 0 && host.contains(s.anchorNode)) s.removeAllRanges()
+    if (document.activeElement === host) host.blur()
+    shown = null
+    return
+  }
+  if (document.activeElement !== host) host.focus({ preventScroll: true })
+  const tail = anchor === point ? head : (Number.isInteger(anchor) ? pointAt(anchor) : null)
+    ?? (anchor < point ? { node: host, offset: 0 } : { node: host, offset: host.childNodes.length })
+  s.setBaseAndExtent(tail.node, tail.offset, head.node, head.offset)
+  shown = [{ node: tail.node, offset: tail.offset, pos: anchor }, { node: head.node, offset: head.offset, pos: point }]
+}
+
+function screen() {
+  for (const el of document.querySelectorAll('tuna-scroller[data-ignore-morph]')) {
+    if (el !== composing) el.removeAttribute('data-ignore-morph')
+  }
+  if (composing !== null) return
+  const now = document.querySelector('main#screen')?.getAttribute('data-count') ?? null
+  if (now === count) return
+  count = now
+  const was = host
+  host = document.querySelector('.view-lines[contenteditable="true"]')
+  if (host !== was) {
+    observer.disconnect()
+    if (host !== null) observer.observe(host, observed)
+    confirmedState = null
+  }
+  if (host !== null && focusable()) setSelection()
+  replay()
+}
+
+// The text the page wrote is taken out before a screen is laid, so the
+// screen meets what the last one drew; a patch that brings no screen
+// gets it back.
+export function patching() {
+  if (composing !== null) return
+  if (steps.length > 0) quietly(undo)
+  steps = []
+  written = []
+  made = new WeakMap()
+  globalThis.CSS?.highlights?.delete(highlightName)
+  count = null
+  queueMicrotask(screen)
+}
+
+document.addEventListener('tuna-post', (e) => note(e.detail), { capture: true })
+new MutationObserver(screen).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-count'] })
+screen()

@@ -118,7 +118,7 @@
   (test-runner:wait-until (lambda () (eqv? 5 (point))))
   (settle!)
   (check-equal? '(5 2) (list (point) (views:mark v)))
-  (check-equal? '((select #("t1" 1) #("t1" 4))) (inputs-of '(key edit select))))
+  (check-equal? '((select #("t2" 0) #("t5" 0))) (inputs-of '(key edit select))))
 
 (test "a dictated word that replaces the selection the input method made replaces it, once"
   (set-text! "say App\n")
@@ -131,7 +131,7 @@
       "   data: 'Apple', targetRanges: [target] }));"
       " return true; })()"))
   (wait-for-text "say Apple\n")
-  (check-equal? '((edit "Apple" #(#("t1" 4) #("t1" 7)))) (inputs-of '(key edit select))))
+  (check-equal? '((edit "Apple" #(#("t5" 0) #("t8" 0)))) (inputs-of '(key edit select))))
 
 (test "autocorrect replaces its range in one edit, undone in one step"
   (set-text! "recieve it\n")
@@ -144,7 +144,7 @@
       " return true; })()"))
   (wait-for-text "receive it\n")
   (check-equal? 8 (point))
-  (check-equal? '((edit "receive" #(#("t1" 0) #("t1" 7)))) (inputs-of '(key edit select)))
+  (check-equal? '((edit "receive" #(#("t1" 0) #("t8" 0)))) (inputs-of '(key edit select)))
   (test-browser:press! page "C-/")
   (check-equal? "recieve it\n" (text))
   (check-equal? '("Undo") (said!)))
@@ -160,7 +160,7 @@
   (cdp! "Input.imeSetComposition" '("text" . "Apple") '("selectionStart" . 5) '("selectionEnd" . 5))
   (cdp! "Input.insertText" '("text" . "Apple"))
   (wait-for-text "say Apple\nanother\n")
-  (check-equal? '((edit "Apple" #f)) (inputs-of '(key edit select)))
+  (check-equal? '((edit "Apple" #(#("t5" 0) #("t5" 0)))) (inputs-of '(key edit select)))
   (check-equal? "say Apple" (evaluate "document.querySelector('.view-lines[contenteditable=\"true\"] .line').textContent")))
 
 (test "a character composed with a dead key is one key"
@@ -170,7 +170,7 @@
   (wait-for-text "éx\n")
   (check-equal? '((key "é" "")) (inputs-of '(key edit select))))
 
-(test "while the page's text is not the screen's, after a composition, a range it sends names nothing and is refused, and the key sent after it is not run"
+(test "text a composition wrote before its screen is named by its input: a range over it replaces it, and a key after it runs"
   (set-text! "say \n")
   (views:set-cursor! (car (views:cursors v)) 5 #f)
   (settle!)
@@ -181,19 +181,20 @@
   (evaluate
     (string-append
       "(() => { const t = document.querySelector('.view-lines[contenteditable=\"true\"] .line').firstChild;"
-      " const target = new StaticRange({ startContainer: t, startOffset: 0, endContainer: t, endOffset: 3 });"
-      " t.parentElement.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertReplacementText',"
-      "   data: 'Say', targetRanges: [target] }));"
+      " const replace = (from, to, data) => t.parentElement.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true,"
+      "   inputType: 'insertReplacementText', data, targetRanges: [new StaticRange({ startContainer: t, startOffset: from, endContainer: t, endOffset: to })] }));"
+      " replace(0, 3, 'Say'); replace(4, 7, 'Apple');"
       " document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'x', code: 'KeyX' }));"
       " return true; })()"))
+  (check-equal? "Say Apple" (evaluate "document.querySelector('.view-lines[contenteditable=\"true\"] .line').textContent"))
   (relay "hold(null)")
-  (check-equal? '((views:input-position "the page could not name the place in the text it showed, so 1 input typed after it was not run"))
-    (map (lambda (c) (list (condition-who c) (condition-message c)))
-         (test-runner:reports-during (lambda () (relay "send(0)") (wait-for-text "say App\n")) 1)))
-  (check-equal? '((edit "App" #f) (edit "Say" #(null null)) (key "x" "KeyX")) (inputs-of '(key edit select)))
-  (let ([told (outcomes)])
-    (check-equal? '(#("refused") #("discarded"))
-      (map (lambda (run) (vector (vector-ref run 2))) (vector->list (vector-ref told 1))))))
+  (check-equal? '() (test-runner:reports-during (lambda () (relay "send(0)") (wait-for-text "Say Applex\n"))))
+  (let ([inputs (inputs-of '(key edit select))])
+    (check-equal? '((edit "App" #(#("t5" 0) #("t5" 0))) (edit "Say" #(#("t1" 0) #("t4" 0)))) (list-head inputs 2))
+    (check-equal? '("Apple" #(0 "App") #(3 "App"))
+      (let ([e (list-ref inputs 2)])
+        (cons (cadr e) (map (lambda (end) (vector (vector-ref end 1) (vector-ref end 2))) (vector->list (caddr e))))))
+    (check-equal? '(key "x" "KeyX") (list-ref inputs 3))))
 
 (test "a mouse press moves point through the keymap, and the page tells no selection"
   (set-text! "hello world\n")

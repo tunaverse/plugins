@@ -1,86 +1,48 @@
 import { event } from 'tuna'
-import { caretOf, codePoints } from 'views-marks'
-import { read, placeOf } from 'views-rows'
+import { codePoints } from 'views-marks'
+import { editable, rangeNames, pointName, selectionShown, selectionTold, quiet, compose, startWrite, readWrite, undoWrite, wrote, patching } from 'views-layer'
 
-const foreign = (el) => el.localName === 'tuna-scroller'
-
-// The selection the page last set or told Tuna of, as two points in the
-// page; an end a screen placed also keeps its position, which names it
-// where the page's text cannot, as at the edge of the rows held.
-let host = null
-let shown = null
 // While an input method composes, the element of the view composed in
-// and the ends of the selection it started from, named before the
-// browser wrote anything.
+// and the range it started from, named before the browser wrote
+// anything.
 let composing = null
-// The browser wrote in the rows, as a composition does, so the text no
-// longer is what the screen drew and no end in it can be named, until
-// the next screen.
-let dirty = false
 // A dictated word or space, a swipe and an autocorrection come as the
 // same beforeinput as a typed character, but with no keydown: only the
 // character its own keydown typed is a key.
 let press = null
+// The range of a write left to the browser, named before it wrote.
+let writing = null
 
-const viewMark = () => host.parentElement.getAttribute('data-tuna-at')
+const viewMark = () => editable().parentElement.getAttribute('data-tuna-at')
 
 function nativeEnds() {
+  const host = editable()
   const s = document.getSelection()
-  if (s === null || s.rangeCount === 0 || !host.contains(s.anchorNode) || !host.contains(s.focusNode)) return null
+  if (host === null || s === null || s.rangeCount === 0 || !host.contains(s.anchorNode) || !host.contains(s.focusNode)) return null
   return [{ node: s.anchorNode, offset: s.anchorOffset }, { node: s.focusNode, offset: s.focusOffset }]
 }
 
 const same = (a, b) => a.node === b.node && a.offset === b.offset
 
-const asShown = (ends) => ends !== null && shown !== null && same(ends[0], shown[0]) && same(ends[1], shown[1])
-
-// A point between elements stands for the text beside it, or for the
-// start of the next line's.
-function inText(node, offset) {
-  if (node.nodeType === Node.TEXT_NODE) return { node, offset }
-  const after = node.childNodes[offset]
-  const before = node.childNodes[offset - 1]
-  if (after?.nodeType === Node.TEXT_NODE) return { node: after, offset: 0 }
-  if (before?.nodeType === Node.TEXT_NODE) return { node: before, offset: before.data.length }
-  if (node.closest('[data-tuna-at]') !== null && host.contains(node) && node !== host) return { node, offset }
-  const first = after instanceof Element ? (after.matches('[data-tuna-at]') ? after : after.querySelector('[data-tuna-at]')) : null
-  return first === null ? null : { node: first, offset: 0 }
-}
-
-// An end is named as Tuna reads a click's caret. One inside what cannot
-// be edited, or inside a character drawn as several, has no name, and
-// Tuna refuses the input that names it.
-function endOf(point) {
-  const placedEnd = shown?.find((end) => end.pos !== undefined && same(point, end))
-  if (placedEnd !== undefined) return [`t${placedEnd.pos}`, 0]
-  if (dirty) return null
-  const p = inText(point.node, point.offset)
-  if (p === null) return null
-  const el = p.node.nodeType === Node.TEXT_NODE ? p.node.parentElement : p.node
-  if (!host.contains(el) || el.closest('[contenteditable="false"]') !== null) return null
-  const place = placeOf(el.closest('[data-tuna-at]'))
-  if (place === null || place.token) return null
-  const caret = caretOf(p.node, p.offset)
-  return caret === null || caret[1] % place.per !== 0 ? null : caret
+function ordered([a, b]) {
+  const r = document.createRange()
+  r.setStart(a.node, a.offset)
+  return r.comparePoint(b.node, b.offset) < 0 ? [b, a] : [a, b]
 }
 
 function post(item) {
   event({ ...item, view: viewMark() })
 }
 
-function select(ends) {
-  post({ type: 'select', anchor: endOf(ends[0]), head: endOf(ends[1]) })
-  shown = keepPlaced(ends)
-}
-
-const keepPlaced = (ends) => ends.map((end) => shown?.find((was) => was.pos !== undefined && same(was, end)) ?? end)
-
 // The selection moved with no key: a tap, a handle, the space bar's
 // cursor. A key typed after it acts where it went, so it is told first.
 function told() {
-  if (host === null || composing !== null || dirty || document.activeElement !== host) return
+  const host = editable()
+  if (host === null || composing !== null || quiet() || document.activeElement !== host) return
   const ends = nativeEnds()
-  if (ends !== null && !asShown(ends)) select(ends)
+  if (ends === null || selectionShown(ends)) return
+  selectionTold(ends)
+  post({ type: 'select', anchor: pointName(ends[0]), head: pointName(ends[1]) })
 }
 
 const keyOf = (c) => (c === '\n' || c === '\r' ? 'Enter' : c === '\t' ? 'Tab' : c)
@@ -89,119 +51,122 @@ function key(name) {
   event({ type: 'key', key: name, code: '', modifiers: [] })
 }
 
+// The text an insertion puts in; null where the event does not carry it,
+// as an iPhone's dictation sends some words.
 function inserted(e, type) {
   if (type === 'insertParagraph' || type === 'insertLineBreak') return '\n'
-  return e.data ?? e.dataTransfer?.getData('text/plain') ?? ''
+  const text = e.data ?? e.dataTransfer?.getData('text/plain') ?? ''
+  return text === '' ? null : text
 }
 
-// The browser writes nothing in the rows but a composition's text.
+// The browser writes nothing in the rows but a composition's text and
+// text an event does not let the page read: the page names the range
+// before the write and reads what was written after it.
 function beforeInput(e) {
+  const host = editable()
   if (host === null || !host.contains(e.target) || composing !== null || e.isComposing) return
-  e.preventDefault()
   const type = e.inputType
-  if (/^(insertFromPaste|insertFromDrop|deleteByDrag|history|format|insertCompositionText|deleteCompositionText|insertFromComposition)/.test(type)) return
   const ends = nativeEnds()
   const deletion = type.startsWith('delete')
-  const backward = /Backward$/.test(type) || type === 'deleteContent' || type === 'deleteByCut'
   const text = deletion ? '' : inserted(e, type)
-  const pressed = type === 'insertText' && press?.item.key === text ? press.item : null
-  if (pressed !== null) press = null
   const target = e.getTargetRanges()[0]
   const range = target === undefined ? null : [{ node: target.startContainer, offset: target.startOffset }, { node: target.endContainer, offset: target.endOffset }]
+  const keys = host.getAttribute('data-input') === 'keys'
+  if (text === null && !keys && /^insert(Text|ReplacementText)$/.test(type) && (range ?? ends) !== null) {
+    const named = rangeNames(...ordered(range ?? ends))
+    if (named.from !== null && named.to !== null) {
+      writing = named
+      startWrite()
+      return
+    }
+  }
+  e.preventDefault()
+  if (text === null || /^(insertFromPaste|insertFromDrop|deleteByDrag|history|format|insertCompositionText|deleteCompositionText|insertFromComposition)/.test(type)) return
+  const backward = /Backward$/.test(type) || type === 'deleteContent' || type === 'deleteByCut'
+  const pressed = type === 'insertText' && press?.item.key === text ? press.item : null
+  if (pressed !== null) press = null
+  if (ends !== null) selectionTold(ends)
   if (pressed !== null) {
     event(pressed)
-  } else if (host.getAttribute('data-input') === 'keys') {
+  } else if (keys) {
     if (deletion) key(backward ? 'Backspace' : 'Delete')
     else for (const c of text) key(keyOf(c))
   } else if (range !== null || ends !== null) {
-    const [from, to] = range ?? ends
-    post({ type: 'edit', text, range: [endOf(from), endOf(to)] })
+    post({ type: 'edit', text, range: rangeNames(...ordered(range ?? ends)).names })
   }
-  if (ends !== null) shown = keepPlaced(ends)
+}
+
+// The text the browser wrote is taken in as the step of what it adds up
+// to; where the page cannot read it, it is taken out again, and nothing
+// is posted.
+function written(w) {
+  const caret = nativeEnds()?.[1] ?? null
+  const read = caret === null ? { records: startWrite(), text: null } : readWrite(w.from, caret)
+  if (read.text === null || read.text === '') {
+    undoWrite(read.records)
+    return null
+  }
+  return { from: w.from, to: w.to, text: read.text, records: read.records, node: read.node }
+}
+
+function input() {
+  const w = writing
+  if (w === null) return
+  writing = null
+  const step = written(w)
+  if (step !== null) wrote(step, () => post({ type: 'edit', text: step.text, range: w.names }))
 }
 
 function compositionStart(e) {
+  const host = editable()
   if (host === null || !host.contains(e.target)) return
   const ends = nativeEnds()
   const scroller = host.parentElement
-  composing = { scroller, collapsed: ends === null || same(ends[0], ends[1]), range: ends && [endOf(ends[0]), endOf(ends[1])] }
+  composing = { scroller, collapsed: ends === null || same(ends[0], ends[1]), range: ends === null ? null : rangeNames(...ordered(ends)) }
   scroller.setAttribute('data-ignore-morph', '')
+  compose(scroller)
+  startWrite()
 }
 
 // The browser owns the composing text until the composition ends; then
-// it goes as the key or the edit it adds up to. Tuna's cursor ends up
-// where the browser's caret is, so a character typed there before the
-// next screen is a key at the cursor.
+// it goes as the key or the edit it adds up to. In a view that takes
+// keys, what a key does is its binding's, so the browser's text goes and
+// the keys are posted.
 function compositionEnd(e) {
   const c = composing
   if (c === null) return
   composing = null
   c.scroller.removeAttribute('data-ignore-morph')
-  dirty = true
+  compose(null)
+  const host = editable()
   const text = e.data ?? ''
-  if (text === '' || !c.scroller.isConnected || c.scroller !== host?.parentElement) return
-  if (host.getAttribute('data-input') === 'keys') for (const ch of text) key(keyOf(ch))
-  else if (c.collapsed && codePoints(text) === 1) key(keyOf(text))
-  else if (c.collapsed) post({ type: 'edit', text })
-  else post({ type: 'edit', text, range: c.range })
-  shown = nativeEnds()
-}
-
-function placed(pos) {
-  return Number.isInteger(pos) ? read([host], 0, foreign).boundary(pos) : null
-}
-
-// The selection a screen draws: the primary cursor and its region, on
-// the rows the page holds. An end in rows not held stands at the edge
-// of those held. Where point is not held there is none, and the rows
-// lose focus: Chromium puts a caret back in focused rows at the next
-// key, which would be told as a move, and a key typed to the page goes
-// to point.
-function setSelection() {
-  let selection = null
-  try {
-    selection = JSON.parse(host.parentElement.getAttribute('selection'))
-  } catch (e) {}
-  const s = document.getSelection()
-  const [anchor, point] = Array.isArray(selection) ? selection : [null, null]
-  const head = placed(point)
-  if (head === null || s === null) {
-    if (s !== null && s.rangeCount > 0 && host.contains(s.anchorNode)) s.removeAllRanges()
-    if (document.activeElement === host) host.blur()
-    shown = null
+  if (!c.scroller.isConnected || c.scroller !== host?.parentElement) return
+  const range = c.range !== null && c.range.from !== null && c.range.to !== null ? c.range : null
+  const keys = host.getAttribute('data-input') === 'keys'
+  const step = text !== '' && range !== null && !keys ? written(range) : null
+  if (step !== null) {
+    wrote(step, () => {
+      if (c.collapsed && codePoints(step.text) === 1) key(keyOf(step.text))
+      else post({ type: 'edit', text: step.text, range: range.names })
+    })
     return
   }
-  if (document.activeElement !== host) host.focus({ preventScroll: true })
-  const tail = anchor === point ? head : placed(anchor) ?? (anchor < point ? { node: host, offset: 0 } : { node: host, offset: host.childNodes.length })
-  s.setBaseAndExtent(tail.node, tail.offset, head.node, head.offset)
-  const ends = nativeEnds()
-  shown = ends === null ? null : [{ ...ends[0], pos: anchor }, { ...ends[1], pos: point }]
-}
-
-// Focus goes to the rows unless the user is typing into some other
-// field of the page.
-function focusable() {
-  const a = document.activeElement
-  return a === null || a === document.body || a === host || a.closest('.view-lines') !== null
-}
-
-function screen() {
-  for (const el of document.querySelectorAll('tuna-scroller[data-ignore-morph]')) {
-    if (el !== composing?.scroller) el.removeAttribute('data-ignore-morph')
-  }
-  if (composing !== null) return
-  dirty = false
-  host = document.querySelector('.view-lines[contenteditable="true"]')
-  if (host !== null && focusable()) setSelection()
+  undoWrite(startWrite())
+  if (keys || (c.collapsed && codePoints(text) === 1)) for (const ch of text) key(keyOf(ch))
+  else if (text !== '') post({ type: 'edit', text, range: range?.names ?? [null, null] })
 }
 
 document.addEventListener('selectionchange', told)
 // A selection moved just before a screen is told before the screen
 // moves it back: a screen comes as Datastar's event to the document, so
 // the window hears it first.
-window.addEventListener('datastar-fetch', (e) => { if (e.detail?.type === 'datastar-patch-elements') told() }, { capture: true })
+window.addEventListener('datastar-fetch', (e) => {
+  if (e.detail?.type !== 'datastar-patch-elements') return
+  told()
+  patching()
+}, { capture: true })
 document.addEventListener('keydown', (e) => {
-  if (e.target !== host) return
+  if (e.target !== editable()) return
   told()
   if (!e.isComposing && !e.ctrlKey && !e.altKey && !e.metaKey && [...e.key].length === 1) {
     press = { code: e.code, item: { type: 'key', key: e.key, code: e.code, modifiers: e.shiftKey ? ['shift'] : [] } }
@@ -209,7 +174,6 @@ document.addEventListener('keydown', (e) => {
 }, { capture: true })
 document.addEventListener('keyup', (e) => { if (press?.code === e.code) press = null }, { capture: true })
 document.addEventListener('beforeinput', beforeInput)
+document.addEventListener('input', input)
 document.addEventListener('compositionstart', compositionStart)
 document.addEventListener('compositionend', compositionEnd)
-new MutationObserver(screen).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-count'] })
-screen()

@@ -1,6 +1,7 @@
 import { action } from 'datastar'
 import { event } from 'tuna'
-import { MARKS, namesOf, marksFrom, caretOf, boxOf } from 'views-marks'
+import { MARKS, namesOf, marksFrom, boxOf } from 'views-marks'
+import { caretName } from 'views-layer'
 
 // The marked elements from EL outwards, each once for every mark it is
 // named by, so they stand in the order of the marks.
@@ -74,7 +75,7 @@ export function spotUnder(target, x, y) {
   }
   const found = caretAt(x, y)
   const caret = found !== null && mark.contains(found.node) ? inText(found, mark) : null
-  const at = caret === null ? null : caretOf(caret.node, caret.offset)
+  const at = caret === null ? null : caretName(caret.node, caret.offset)
   if (at !== null) spot.caret = at
   return { mark, spot }
 }

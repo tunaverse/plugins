@@ -1,5 +1,6 @@
 import { marksFrom, namesOf, countAt, lineNear } from 'views-marks'
 import { read, placeOf, Unreadable } from 'views-rows'
+import { confirmed, displayed, isMade } from 'views-layer'
 
 // Firefox lays out nothing taller than 17.9M px; past 2^24 Chromium shifts
 // a held row a pixel at each correction.
@@ -514,6 +515,10 @@ function start(host, root) {
   let kept = 0
   let armed = false
   let owed = false
+  // Facts are owed after a screen, a scroll, a resize, a font, or an ask
+  // due again; the page's own text, written quietly, owes none, and
+  // what is told is measured on the rows Tuna drew.
+  let due = true
   let cellsTold = ''
   let unseen = true
   let asked = false
@@ -612,7 +617,7 @@ function start(host, root) {
       return true
     }
     for (const el of doc().querySelectorAll('[data-tuna-row], [data-tuna-piece]')) {
-      if (inner.size > 0 && !own(el)) continue
+      if ((inner.size > 0 && !own(el)) || isMade(el)) continue
       if (el.hasAttribute('data-tuna-row')) found.push({ el, n: +el.dataset.tunaRow, pieces: [] })
       else found[found.length - 1].pieces.push(el)
     }
@@ -1113,12 +1118,13 @@ function start(host, root) {
   // The row that holds a position, and the one after it, where a
   // position no row holds is shown: the last mark at or before the
   // position is found by halving, and a mark that names no position
-  // stands where the one before it does.
-  function rowsNear(marks, pos) {
+  // stands where the one before it does. SHIFT reads positions as the
+  // page shows them, as rows.js's read does.
+  function rowsNear(marks, pos, shift) {
     const at = (i) => {
       for (; i >= 0; i--) {
         const place = placeOf(marks[i])
-        if (place !== null) return place.at
+        if (place !== null) return shift === undefined ? place.at : shift(place.at, marks[i])
       }
       return -Infinity
     }
@@ -1142,8 +1148,8 @@ function start(host, root) {
 
   // Where the caret of a cursor is painted, against the window: at the
   // edge of the text its side names, as tall as the line of text there.
-  function caretAt(marks, pos, side) {
-    const c = read(rowsNear(marks, pos), 0, foreign).caret(pos, side)
+  function caretAt(marks, pos, side, shift) {
+    const c = read(rowsNear(marks, pos, shift), 0, foreign, shift).caret(pos, side)
     if (c === null) return null
     const line = parseFloat(getComputedStyle(c.el).lineHeight)
     const tall = line > c.bottom - c.top
@@ -1176,8 +1182,9 @@ function start(host, root) {
       const o = caretBox.getBoundingClientRect()
       const [left, top] = [o.left, o.top]
       const own = ownMarks()
+      const shown = displayed(host)
       for (const [pos, side, primary] of props.carets) {
-        const c = caretAt(own, pos, side)
+        const c = primary && shown !== null ? caretAt(own, shown.point, shown.side, shown.shift) : caretAt(own, pos, side)
         if (c !== null) carets.push({ part: primary ? 'caret primary' : 'caret', x: Math.min(c.x - left, caretBox.clientWidth - 2), y: c.top - top, size: c.bottom - c.top })
       }
       for (const pos of props.regions.ends) {
@@ -1287,7 +1294,9 @@ function start(host, root) {
   function named(to) {
     if (to === true) {
       const primary = props.carets.find((c) => c[2])
-      const c = primary === undefined ? null : caretAt(ownMarks(), primary[0], primary[1])
+      const shown = displayed(host)
+      const c = shown !== null ? caretAt(ownMarks(), shown.point, shown.side, shown.shift)
+        : primary === undefined ? null : caretAt(ownMarks(), primary[0], primary[1])
       if (c === null) return null
       const o = corner()
       return { along: [c.top - o.y, c.bottom - o.y], across: [c.x - o.x, c.x - o.x + 2] }
@@ -1370,9 +1379,11 @@ function start(host, root) {
     armed = !hand
   }
   const tailing = () => armed && props.keep.to === 'end'
+  // The caret followed is the one the reader sees: where the page shows
+  // the cursor moved ahead of Tuna, that one.
   function follow(s) {
-    if (!armed || hand || !names(props.keep.to) || tailing()) return false
-    const at = named(props.keep.to)
+    if (!armed || hand || tailing()) return false
+    const at = displayed(host) !== null ? named(true) : names(props.keep.to) ? named(props.keep.to) : null
     if (at === null) return false
     const box = inside()
     moved = false
@@ -1544,6 +1555,7 @@ function start(host, root) {
   // After a screen, a resize or a font: measure, size the stand-ins, and
   // put back what the reader was looking at.
   function settle() {
+    due = true
     changed()
     if (!live()) {
       if (!hand) unpin()
@@ -1738,6 +1750,7 @@ function start(host, root) {
     asks++
     asked = false
     told = ''
+    due = true
     resting ||= askedAtRest
     onFrame()
   }
@@ -1919,8 +1932,9 @@ function start(host, root) {
     if (unseen && placed === props.place.n && covered(s)) unseen = false
     setStyle(content, 'opacity', unseen ? '0' : null)
     // Facts kept while nothing posts them stay owed, a rest among them.
-    if (silent) return
-    if (tell(s, resting)) {
+    if (silent || !(due || owed || resting)) return
+    if (confirmed(() => tell(scan(), resting))) {
+      due = false
       resting = false
       unheard = 0
     } else if (++unheard < patience) {
@@ -1991,6 +2005,7 @@ function start(host, root) {
   }
 
   const onScroll = () => {
+    due = true
     if (!hand && byHand()) grab()
     scrolling = hand
     known = look()
@@ -2162,6 +2177,28 @@ function start(host, root) {
   arrived()
   return {
     arrived,
+    // The page's own text is no screen, and the size it gives the rows
+    // no resize.
+    quietly(fn) {
+      take(changes.takeRecords())
+      if (touched) arrived()
+      try {
+        return fn()
+      } finally {
+        changes.takeRecords()
+        watch()
+      }
+    },
+    paint() {
+      paintCarets()
+    },
+    // The page showed the cursor moved by an input of its own: it is kept
+    // in view, as a key's move is, unless a hand holds the view.
+    reveal() {
+      if (hand || !live()) return
+      armed = true
+      onFrame()
+    },
     stop() {
       stopped = true
       events.abort()
@@ -2217,5 +2254,17 @@ customElements.define('tuna-scroller', class extends HTMLElement {
 
   attributeChangedCallback() {
     this.#running?.arrived()
+  }
+
+  quietly(fn) {
+    return this.#running === null ? fn() : this.#running.quietly(fn)
+  }
+
+  paint() {
+    this.#running?.paint()
+  }
+
+  reveal() {
+    this.#running?.reveal()
   }
 })
