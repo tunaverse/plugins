@@ -721,6 +721,48 @@ export function read(roots, left, foreign) {
       }
       return first === null || last === null ? null : { first, last }
     },
+    // The point in the page's text at POS, for a selection: where a
+    // cursor may stand, and in text rather than beside a token. The
+    // browser moves a selection out of text no cursor may stand in, and
+    // the move would be told as the user's. Null where nothing read
+    // starts or ends at POS.
+    boundary(pos) {
+      let lo = 0
+      let hi = blocks.length
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        const first = firstOf(blocks[mid])
+        if (first !== null && first <= pos) lo = mid + 1
+        else hi = mid
+      }
+      const beside = (el, after) => ({ node: el.parentNode, offset: [...el.parentNode.childNodes].indexOf(el) + (after ? 1 : 0) })
+      const at = (u, lead) => {
+        if (u.node !== undefined) return { node: u.node, offset: lead ? u.a : u.b }
+        if (u.edge !== undefined) return beside(u.el, u.edge === 'end')
+        if (u.start === u.end) return { node: u.el, offset: 0 }
+        return beside(u.el, !lead)
+      }
+      for (const k of [lo - 1, lo - 2]) {
+        if (k < 0) continue
+        const b = blocks[k]
+        const units = unitsOf(b)
+        let i = 0
+        let j = units.length
+        while (i < j) {
+          const mid = (i + j) >> 1
+          if (units[mid].end <= pos) i = mid + 1
+          else j = mid
+        }
+        const found = []
+        if (i < units.length && units[i].start === pos) found.push([units[i], true])
+        for (let m = i - 1; m >= 0 && units[m].end === pos; m--) found.push([units[m], false])
+        const rank = ([u, lead]) => (u.offers >= (lead ? 1 : 2) ? 0 : 2) + (u.node !== undefined ? 0 : 1)
+        const best = found.reduce((a, f) => (a === null || rank(f) < rank(a) ? f : a), null)
+        if (best !== null) return at(...best)
+        if (b.emptyAt === pos) return { node: b.el, offset: 0 }
+      }
+      return null
+    },
     // The caret's box, or null where the position is not laid out.
     caret(pos, side) {
       const c = caret(pos, side)

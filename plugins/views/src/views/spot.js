@@ -1,6 +1,6 @@
 import { action } from 'datastar'
 import { event } from 'tuna'
-import { MARKS, namesOf, marksFrom, codePoints, boxOf } from 'views-marks'
+import { MARKS, namesOf, marksFrom, caretOf, boxOf } from 'views-marks'
 
 // The marked elements from EL outwards, each once for every mark it is
 // named by, so they stand in the order of the marks.
@@ -74,13 +74,8 @@ export function spotUnder(target, x, y) {
   }
   const found = caretAt(x, y)
   const caret = found !== null && mark.contains(found.node) ? inText(found, mark) : null
-  if (caret !== null) {
-    const own = caret.node.parentElement.closest(MARKS)
-    const range = document.createRange()
-    range.selectNodeContents(own)
-    range.setEnd(caret.node, caret.offset)
-    spot.caret = [namesOf(own)[0], codePoints(range.toString())]
-  }
+  const at = caret === null ? null : caretOf(caret.node, caret.offset)
+  if (at !== null) spot.caret = at
   return { mark, spot }
 }
 
@@ -153,13 +148,31 @@ function wheel(ctx, e) {
   return event({ type: 'pointer', action: 'wheel', mods: mods(e), at: marksFrom(ctx.el), turn })
 }
 
+// A touch on text the page edits natively is the browser's to place the
+// caret, show the handles and open the keyboard: the selection it makes
+// is told as an input of its own. A touch on what a keymap or a click
+// mark claims, or on what cannot be edited, stays a press, as every
+// mouse press does.
+let touching = false
+window.addEventListener('pointerdown', (e) => { touching = e.pointerType === 'touch' }, { capture: true })
+
+function natively(target) {
+  if (!touching) return false
+  const host = target.closest('[contenteditable]')
+  if (host === null || host.contentEditable !== 'true') return false
+  for (let e = target; e !== host; e = e.parentElement) {
+    if (e.hasAttribute('data-click') || /(^| )k\d/.test(e.getAttribute('data-tuna-at') ?? '')) return false
+  }
+  return true
+}
+
 action({
   name: 'tunaPointer',
   apply(ctx, e) {
     switch (e.type) {
       case 'mousedown': {
         const button = buttons[e.button]
-        if (press !== null || button === undefined || !(e.target instanceof Element) || onBar(e)) return
+        if (press !== null || button === undefined || !(e.target instanceof Element) || onBar(e) || natively(e.target)) return
         const found = spotUnder(e.target, e.clientX, e.clientY)
         if (found === null) return
         const { mark, spot } = found

@@ -204,6 +204,26 @@
     outline-color: var(--tuna-cursor, CanvasText);
   }
 
+  /* Text edited natively holds the browser's selection, which a screen
+     sets to the primary cursor and region: Tuna paints both, and the
+     browser's caret would be a second caret that cannot show a cursor's
+     side or a block. */
+  .view-lines[contenteditable="true"] {
+    caret-color: transparent;
+    outline: none;
+  }
+
+  .view-lines[contenteditable="true"] ::selection,
+  .view-lines[contenteditable="true"]::selection {
+    background: transparent;
+    color: inherit;
+  }
+
+  .view-lines [contenteditable="false"] {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
   /* The region colours its text where the text lies, as a highlight the
      view's script names the text to: an element around the text would
      change where its rows break. Text of a span above the region that

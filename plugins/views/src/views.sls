@@ -104,7 +104,7 @@
    bounds-of live-folds folds-holding open-folds! change-folds! tell-opened! add-fold! narrow-view! widen-view! stop-after stop-before
    set-view-option! remove-view-option! own-option? replace-own-option! state-entry view-record-states view-record-states-set!
    place-view! draw-view current-context context-view context-client in-line? make-context children-html drawing?
-   claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill after-batch view-facts pointer-item posn-of-item posn-keymaps forget-client!
+   claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill after-batch view-facts pointer-item posn-of-item input-endpoint posn-keymaps forget-client!
    posn-record? make-posn-record posn-record-view posn-record-point posn-record-node posn-record-keymaps
    posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state token-mark view-mark-text
    view-client page-view! raise-scroll-limit page-to-end! recenter! follows-point? leader-of region-ranges-of
@@ -3435,8 +3435,8 @@
                 [d (loop (cdr columns) (fx+ i 1) cells (cons (cell c d) gap))]
                 [else (loop (cdr columns) (fx+ i 1) cells gap)]))
             (and (or (pair? cells) (pair? gap))
-                 (haml (when (pair? cells) (:span.view-gutter (:span.view-gutter-cells (reverse cells))))
-                       (when (pair? gap) (:span.view-gutter.view-gutter-gap (reverse gap)))))))))
+                 (haml (when (pair? cells) (:span.view-gutter ([contenteditable "false"]) (:span.view-gutter-cells (reverse cells))))
+                       (when (pair? gap) (:span.view-gutter.view-gutter-gap ([contenteditable "false"]) (reverse gap)))))))))
 
   ;; Items are drawn in order, so a line's first item drawn takes its
   ;; cells; a segment past a long line's first, drawn where the run
@@ -3572,7 +3572,7 @@
   (define (token-mark at) (string-append "n" (number->string at)))
 
   (define (stand-in count)
-    (haml (:div.view-spacer ([data-tuna-count count] [data-preserve-attr "style"] [aria-hidden "true"]))))
+    (haml (:div.view-spacer ([contenteditable "false"] [data-tuna-count count] [data-preserve-attr "style"] [aria-hidden "true"]))))
 
   ;; The page sizes the stand-ins, and the morph keeps what it wrote on
   ;; them; it writes nothing else of what is drawn here. What sizes the
@@ -3581,8 +3581,16 @@
   ;; page code copies them. The scroller takes its first three children as
   ;; the stand-in above, the lines and the stand-in below. Its listener
   ;; cancels the facts it posts, so the page knows facts nothing posted.
+  ;; The page edits the rows of a view whose input is not off natively,
+  ;; and while an input method composes in them it marks the view's
+  ;; element to be left out of every morph, which skips an element only
+  ;; when the screen's has the mark too: the screen always has it, and
+  ;; the morph keeps the page's choice.
   (define (view-html v doc ctx cs root-html routes-html first end)
     (let* ([id (view-record-id v)] [total (view-total v doc)] [c (context-client ctx)]
+           [state (if c (drawn-input-state v c) 'off)]
+           [native? (not (eq? state 'off))]
+           [primary (car (view-record-cursors v))]
            [carets (carets-of v ctx)]
            [point (or (context-point ctx) (and (pair? carets) (vector-ref (car carets) 2)) (context-point-row ctx))]
            [keep (keep-prop v cs point)]
@@ -3597,6 +3605,8 @@
                               [data-showing (view-record-shown-count v)]
                               [data-tuna-at (view-mark-text v)]
                               [data-text-scale (and scale #t)]
+                              [data-ignore-morph (and native? #t)]
+                              [data-preserve-attr (and native? "data-ignore-morph")]
                               [class (and (not (wrap-lines)) "nowrap")]
                               [style (format "tab-size: ~a; --views-margin-block: ~a~a~a~a" (tab-width) (scroll-margin)
                                              (if (wrap-lines) "" (format "; --views-margin-inline: ~a" (sideways-margin)))
@@ -3609,6 +3619,7 @@
                               ["carets" (and (pair? carets) (prop (list->vector carets)))]
                               ["regions" (let ([marks (region-marks ctx)]) (and marks (prop marks)))]
                               ["pin" (let ([pin (pin-prop v ctx cs)]) (and pin (prop pin)))]
+                              ["selection" (and native? (prop (vector (or (mark-of primary) (point-of primary)) (point-of primary))))]
                               ["asks" (client-view-asks cs)]
                               ["question" (and question (prop (question-prop question)))]
                               ["reach" (number->string (inexact (drawn-screens)))]
@@ -3616,10 +3627,22 @@
           (stand-in first)
           ;; The root has no element of its own, so the lines' element
           ;; carries its state.
-          (:div.view-lines ([data-click (let ([root (context-root ctx)]) (and root (node-click ctx root)))])
+          (:div.view-lines ([contenteditable (and native? "true")] [spellcheck (and native? "false")]
+                            [autocorrect (and (eq? state 'keys) "off")] [autocapitalize (and (eq? state 'keys) "off")]
+                            [data-input (and native? (symbol->string state))]
+                            [data-click (let ([root (context-root ctx)]) (and root (node-click ctx root)))])
             root-html)
           (stand-in (fxmax 0 (fx- total end)))
           routes-html))))
+
+  (define (drawn-input-state v c)
+    (let ([state (guard (e [(not (cancelled? e)) (report e) 'off]) (input-state v c))])
+      (if (memq state '(off keys text))
+          state
+          (begin
+            (report (condition (make-who-condition 'views:input-state) (make-message-condition "not off, keys or text")
+                               (make-irritants-condition (list state))))
+            'off))))
 
   ;; Once the text has changed since a page read what it showed, the
   ;; page is told where the first of that text is, by the page's own
@@ -3718,7 +3741,7 @@
     (let ([start (document:node-start node)])
       (cond
         [(not (context-marks? ctx)) html]
-        [inline? (haml (:span.node ([data-to (node-end ctx node)] [data-tuna-at (node-mark node start)]
+        [inline? (haml (:span.node ([contenteditable (and (document:atom? node) "false")] [data-to (node-end ctx node)] [data-tuna-at (node-mark node start)]
                                     [data-region (atom-in-region? ctx node)]
                                     [data-click (node-click ctx node)])
                          html))]
@@ -3726,7 +3749,8 @@
          (let* ([end (node-end ctx node)] [whole? (whole-node? node)]
                 [covering (if (document:atom? node) (covering-spans ctx start end) '())]
                 [own (filter cdr
-                       (list (cons "id" (item-id ctx start))
+                       (list (cons "contenteditable" (and (document:atom? node) "false"))
+                             (cons "id" (item-id ctx start))
                              (cons "data-to" (number->string end)) (cons "data-tuna-at" (node-mark node start))
                              (cons "data-tuna-row" (let ([row (and whole? (take-rows! ctx 1))]) (and row (number->string row))))
                              (cons "data-region" (atom-in-region? ctx node)) (cons "data-click" (node-click ctx node))))])
@@ -3825,7 +3849,7 @@
     (let ([text (apply string-append (map raw-byte-text bytes))] [face (symbol->string faces:escape-glyph)]
           [a (document:node-start (car bytes))])
       (if (context-marks? ctx)
-          (haml (:span ([data-to (fx+ a (length bytes))] [data-tuna-at "t" a "x4"] [data-face face]) text))
+          (haml (:span ([contenteditable "false"] [data-to (fx+ a (length bytes))] [data-tuna-at "t" a "x4"] [data-face face]) text))
           (haml (:span ([data-face face]) text)))))
 
   (define (control-char? c)
@@ -3842,7 +3866,7 @@
                                 '() (string->list str)))]
           [face (symbol->string faces:escape-glyph)])
       (if (context-marks? ctx)
-          (haml (:span ([data-to (fx+ at (string-length str))] [data-tuna-at "t" at "x2"] [data-face face]) glyphs))
+          (haml (:span ([contenteditable "false"] [data-to (fx+ at (string-length str))] [data-tuna-at "t" at "x2"] [data-face face]) glyphs))
           (haml (:span ([data-face face]) glyphs)))))
 
   (define (plain-text? str)
@@ -4236,7 +4260,7 @@
         (haml (:span.piece ([data-tuna-piece number] [data-to z]) content))))
 
   (define (cut-stand-in count)
-    (haml (:span.view-spacer ([data-tuna-count count] [data-preserve-attr "style"] [aria-hidden "true"]))))
+    (haml (:span.view-spacer ([contenteditable "false"] [data-tuna-count count] [data-preserve-attr "style"] [aria-hidden "true"]))))
 
   ;; A cut line that does not wrap holds its own stand-ins, first and last,
   ;; around the pieces drawn. The cells go in the first piece drawn: placed
@@ -4279,7 +4303,7 @@
 
   (define (fold-html ctx f)
     (if (context-marks? ctx)
-        (haml (:span.fold ([data-to (fold-mark-to f)] [data-tuna-at "n" (fold-mark-at f)]) "…"))
+        (haml (:span.fold ([contenteditable "false"] [data-to (fold-mark-to f)] [data-tuna-at "n" (fold-mark-at f)]) "…"))
         (haml (:span.fold "…"))))
 
   (define (block-items ctx run rs re wrapped)
@@ -4358,7 +4382,7 @@
   (define (marked-datum ctx datum at to)
     (let ([html (datum-html ctx datum)])
       (if (context-marks? ctx)
-          (haml (:span.datum ([data-to to] [data-tuna-at "n" at]) html))
+          (haml (:span.datum ([contenteditable "false"] [data-to to] [data-tuna-at "n" at]) html))
           html)))
 
   ;; A cursor or span datum inside an inline node is the node's own to
@@ -5909,6 +5933,27 @@
                   (run! (list key (press-start press v) (if (eq? p 'stale) (spot-posn v b sm #f #f item) (posn))))]
                  [else (stale-click)]))])))))
 
+  ;; The position in V an input's endpoint names, as a click's caret: a
+  ;; place in text the page showed of V, followed through the edits
+  ;; since; or why it names none.
+  (define (input-endpoint v at endpoint)
+    (let ([sm (and (string? at) (read-marks (vector at)))] [b (bound-buffer v)])
+      (cond
+        [(not (and (vector? endpoint) (fx= (vector-length endpoint) 2) (string? (vector-ref endpoint 0))
+                   (fixnum? (vector-ref endpoint 1)) (fx>= (vector-ref endpoint 1) 0)))
+         "the page could not name the place in the text it showed"]
+        [(not (and sm b (fx= (spot-marks-view sm) (view-record-id v)) (fx= (spot-marks-showing sm) (view-record-shown-count v))))
+         "it names a view that no longer shows that text"]
+        [else
+         (let ([sm (at-caret sm endpoint)])
+           (if (or (not (spot-marks-position sm)) (spot-marks-token? sm))
+               "the page could not name the place in the text it showed"
+               (let-values ([(p node) (spot-place b sm (spot-marks-position sm) #f)] [(lo hi) (bounds-of v)])
+                 (cond
+                   [(not (fixnum? p)) "the text it names has changed"]
+                   [(not (and (fx<= lo p hi) (fx= p (buffers:stop b p)))) "it names no place a cursor stands"]
+                   [else p]))))])))
+
   ;; A drag starts where its press was, followed through the edits since.
   (define (press-start press v)
     (let ([start (mouse-press-anchor press)] [from (mouse-press-posn press)])
@@ -6736,6 +6781,25 @@
 (define (view-mark view)
   (check-view 'views:view-mark view)
   (view-mark-text view))
+
+;; An input that names a place no cursor may stand, or one the page
+;; could not name, is refused, with those sent after it.
+(define (input-position view item endpoint)
+  (check-view 'views:input-position view)
+  (unless (and (list? item) (for-all pair? item))
+    (assertion-violation 'views:input-position "not an item" item))
+  (let ([p (input-endpoint view (cdr (or (assoc "view" item) '(#f . #f))) endpoint)])
+    (if (string? p)
+        (web:refuse-input 'views:input-position p)
+        p)))
+
+;; Off here: what a key runs is known to the plugins that bind keys,
+;; which advise it.
+(define (input-state view client)
+  (check-view 'views:input-state view)
+  (unless (web:client? client)
+    (assertion-violation 'views:input-state "not a client" client))
+  'off)
 
 (define (%check-mark-position who position)
   (unless (and (fixnum? position) (fx>= position 0))
