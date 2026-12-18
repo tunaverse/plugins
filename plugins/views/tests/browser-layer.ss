@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (json) (web) (views) (layout) (buffers) (document)
+(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (json) (hooks) (web) (views) (layout) (buffers) (document)
         (editing) (keys) (commands) (ask) (options) (tables) (haml) (web-test relay) (views-test box) (views-test settled))
 
 (define page (test-browser:open (page-options [width 1000] [height 700]) web-test/relay:script))
@@ -32,7 +32,7 @@
   (string-append
     "(() => { if (window.__layer) return true; window.__layer = true;"
     " window.__host = () => document.querySelector('.view-lines[contenteditable=\"true\"]');"
-    " window.__lines = () => [...window.__host().querySelectorAll(':scope > .line')];"
+    " window.__lines = () => [...window.__host().querySelectorAll('.line')];"
     " const open = (t) => t.parentElement.closest('[contenteditable=\"false\"]') === null;"
     " window.__at = ([line, k]) => { const el = window.__lines()[line];"
     "   const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);"
@@ -85,7 +85,8 @@
 (define (hold!) (relay "hold('\"event\"')"))
 
 ;; A key pressed while posts are held: no post reaches the network.
-(define (press-held! name) (test-browser:call (lambda () (page-press! page name (modifiers)))))
+(define (press-held! name . control)
+  (test-browser:call (lambda () (page-press! page name (if (null? control) (modifiers) (modifiers control))))))
 
 (define (release!)
   (relay "hold(null)")
@@ -112,15 +113,18 @@
                (and event
                     (let* ([item (cdr event)] [field (lambda (name) (cdr (or (assoc name item) '(#f . #f))))])
                       (case (string->symbol (field "type"))
-                        [(key) (list 'key (field "key"))]
+                        [(key) (let ([mods (field "modifiers")])
+                                 (if (and (vector? mods) (> (vector-length mods) 0)) (list 'key (field "key") mods) (list 'key (field "key"))))]
                         [(edit) (list 'edit (field "text") (let ([r (field "range")]) (and r (vector-map end r))))]
                         [(select) (list 'select (end (field "anchor")) (end (field "head")))]
                         [(pointer) (list 'pointer (field "action") (end (field "caret")))]
                         [else (list (string->symbol (field "type")))])))))
            bodies))))
 
-;; Text starts at 1: 0 is before the document's own opening.
+;; Text starts at 1: 0 is before the document's own opening. Inputs a
+;; failed test left held are sent first.
 (define (set-text! s . point)
+  (release!)
   (buffers:replace! b 1 (- (document:length (buffers:document b)) 1) s)
   (views:set-cursor! (car (views:cursors v)) (if (null? point) 1 (car point)) #f)
   (settle!)
@@ -355,3 +359,215 @@
       (check-equal? all (line 0))
       (release!)
       (wait-for-text (string-append all "\n")))))
+
+(define (refusals thunk)
+  (map (lambda (c) (list (and (who-condition? c) (condition-who c)) (condition-message c))) (test-runner:reports-during thunk)))
+
+(define (post-raw-edit! text from to)
+  (evaluate (format "import('tuna').then((m) => { m.event({ type: 'edit', text: ~s, range: [[~s, 0], [~s, 0]], view: window.__host().parentElement.getAttribute('data-tuna-at') }); return true; })" text from to)))
+
+(test "dictation right after a Return that showed nothing goes after the indentation the Return put in, once its screen comes"
+  (set-text! "    abc\n" 8)
+  (hold!)
+  (press-held! "Enter")
+  (dispatch! "insertText" "x" #f)
+  (dispatch! "insertText" " " #f)
+  (dispatch! "insertText" "y" #f)
+  (check-equal? "    abcx y" (line 0))
+  (relay "send(0)")
+  (test-runner:wait-until (lambda () (equal? "    abc\n    \n" (text))) text)
+  (settle!)
+  (check-equal? '("    abc" "    x y" "") (lines))
+  (release!)
+  (wait-for-text "    abc\n    x y\n"))
+
+(test "an edit that reaches a view taking keys is refused with its reason, and the inputs after it are not run"
+  (set-text! "hello\n" 6)
+  (hold!)
+  (press-held! "x" 'control)
+  (dispatch! "insertText" "word" #f)
+  (dispatch! "insertText" "s" #f)
+  (let ([told (refusals (lambda () (release!) (quiet!) (test-browser:press! page "C-g") (settle!)))])
+    (check-equal? '(editing:edit-input "an edit came where keys are taken: a prefix key was pending") (car told)))
+  (check-equal? "hello\n" (text))
+  (check-equal? '("hello" "") (lines)))
+
+(test "a range named by one name at both ends after a pending insertion there goes after it; a range whose ends cross is refused"
+  (set-text! "hello world\n" 6)
+  (hold!)
+  (dispatch! "insertText" "abc" #f)
+  (post-raw-edit! "X" "t6" "t6")
+  (check-equal? "helloabcX world" (line 0))
+  (release!)
+  (wait-for-text "helloabcX world\n")
+  (hold!)
+  (post-raw-edit! "Y" "t9" "t3")
+  (check-equal? "helloabcX world" (line 0))
+  (check-equal? '((editing:edit-input "the text it names has changed: its ends crossed"))
+    (refusals (lambda () (release!) (quiet!))))
+  (check-equal? "helloabcX world\n" (text)))
+
+(test "a caret where a pending deletion took text out is named once, on the far side, and goes where the user saw it"
+  (set-text! "hello world\n" 6)
+  (hold!)
+  (dispatch! "deleteContentBackward" #f '(0 . 3) '(0 . 5))
+  (dispatch! "insertText" "X" #f)
+  (check-equal? "helX world" (line 0))
+  (check-equal? '((edit "" #(#("t4" 0) #("t6" 0))) (edit "X" #(#("t6" 0) #("t6" 0)))) (posted!))
+  (release!)
+  (wait-for-text "helX world\n"))
+
+(test "a pending edit is hidden once a screen no longer says how the text moved since the last, and runs where Tuna puts it"
+  (set-text! "hello world\n" 6)
+  (hold!)
+  (dispatch! "insertText" "abc" #f)
+  (check-equal? "helloabc world" (line 0))
+  (do ([i 0 (+ i 1)]) ((= i 65)) (buffers:replace! b 12 12 "!"))
+  (settle!)
+  (check-equal? (string-append "hello world" (make-string 65 #\!)) (line 0))
+  (check-equal? "" (dimmed))
+  (release!)
+  (wait-for-text (string-append "helloabc world" (make-string 65 #\!) "\n"))
+  (quiet!)
+  (check-equal? (string-append "helloabc world" (make-string 65 #\!)) (line 0)))
+
+(test "a word swiped after a key that showed nothing, with another writer taking out the text between, is shown where Tuna will put it"
+  (set-text! "hello world\n" 1)
+  (hold!)
+  (press-held! "x")
+  (dispatch! "insertText" "big " '(0 . 6))
+  (check-equal? "hello big world" (line 0))
+  (buffers:replace! b 1 7 "")
+  (settle!)
+  (check-equal? "big world" (line 0))
+  (release!)
+  (wait-for-text "xbig world\n"))
+
+(test "with a join pending, a caret at its seam is named on the far side, the end of a range there on the near side, and a range over it is refused"
+  (set-text! "ab\ncd\n" 3)
+  (hold!)
+  (dispatch! "deleteContentForward" #f '(0 . 2) '(1 . 0))
+  (check-equal? '("abcd" "") (lines))
+  (dispatch! "insertText" "X" #f)
+  (check-equal? '("abXcd" "") (lines))
+  (check-equal? '((edit "" #(#("t3" 0) #("t4" 0))) (edit "X" #(#("t4" 0) #("t4" 0)))) (posted!))
+  (release!)
+  (wait-for-text "abXcd\n")
+  (set-text! "ab\ncd\n" 3)
+  (hold!)
+  (dispatch! "deleteContentForward" #f '(0 . 2) '(1 . 0))
+  (dispatch! "insertReplacementText" "Y" '(0 . 1) '(0 . 2))
+  (check-equal? '("aYcd" "") (lines))
+  (check-equal? '((edit "" #(#("t3" 0) #("t4" 0))) (edit "Y" #(#("t2" 0) #("t3" 0)))) (posted!))
+  (release!)
+  (wait-for-text "aYcd\n")
+  (set-text! "ab\ncd\n" 3)
+  (hold!)
+  (dispatch! "deleteContentForward" #f '(0 . 2) '(1 . 0))
+  (dispatch! "insertReplacementText" "Z" '(0 . 1) '(0 . 3))
+  (check-equal? '("abcd" "") (lines))
+  (check-equal? '((edit "" #(#("t3" 0) #("t4" 0))) (edit "Z" #(null null))) (posted!))
+  (check-equal? '((views:input-position "the page could not name the place in the text it showed"))
+    (refusals (lambda () (release!) (quiet!))))
+  (check-equal? "abcd\n" (text)))
+
+(test "a selection moved in text a pending edit wrote is named by that edit's input"
+  (set-text! "hello\n" 1)
+  (hold!)
+  (dispatch! "insertText" "abc" #f)
+  (select! '(0 . 1) '(0 . 2))
+  (test-runner:wait-until (lambda () (= 2 (posted-count))))
+  (check-equal? '((edit "abc" #(#("t1" 0) #("t1" 0))) (select #(1 1 "abc") #(1 2 "abc"))) (posted!))
+  (release!)
+  (wait-for-text "abchello\n")
+  (quiet!)
+  (check-equal? '(3 2) (list (views:point v) (views:mark v))))
+
+(define (edits-twice buffer e)
+  (when (equal? "twice" (buffers:piece-text (buffers:edit-inserted e)))
+    (buffers:replace! buffer 1 1 "!")))
+
+(test "an input that edited its buffer twice names no place in its text: an edit that names one is refused, and the page writes it nowhere"
+  (hooks:add! buffers:after-edit edits-twice)
+  (set-text! "hello\n" 1)
+  (hold!)
+  (dispatch! "insertText" "twice" #f)
+  (dispatch! "insertReplacementText" "X" '(0 . 2) '(0 . 3))
+  (check-equal? "twXcehello" (line 0))
+  (check-equal? '((edit "twice" #(#("t1" 0) #("t1" 0))) (edit "X" #(#(1 2 "twice") #(1 3 "twice")))) (posted!))
+  (relay "send(0)")
+  (test-runner:wait-until (lambda () (equal? "!twicehello\n" (text))))
+  (settle!)
+  (check-equal? "!twicehello" (line 0))
+  (check-equal? "" (dimmed))
+  (check-equal? '((views:input-position "it names text that was not typed as the page showed it"))
+    (refusals (lambda () (release!) (quiet!))))
+  (check-equal? "!twicehello\n" (text))
+  (hooks:remove! buffers:after-edit edits-twice))
+
+(define (mouse! type x y)
+  (cdp! "Input.dispatchMouseEvent" (cons "type" type) (cons "x" x) (cons "y" y) (cons "button" "left")
+        (cons "buttons" (if (equal? type "mousePressed") 1 0)) (cons "clickCount" 1)))
+
+;; Where the code unit K of line L stands, as shown: a point inside its
+;; left edge.
+(define (left-of l k)
+  (evaluate (format "(() => { const [t, o] = window.__at([~a, ~a]); const r = document.createRange(); r.setStart(t, o); r.setEnd(t, o + 1); const b = r.getBoundingClientRect(); return [b.left + 1, b.top + b.height / 2]; })()" l k)))
+
+(test "a press on text a pending edit pushed names the place the user saw, and moves point there"
+  (set-text! "hello\n" 6)
+  (hold!)
+  (dispatch! "insertText" "abc" '(0 . 0))
+  (posted!)
+  (let ([at (left-of 0 3)])
+    (mouse! "mousePressed" (vector-ref at 0) (vector-ref at 1))
+    (mouse! "mouseReleased" (vector-ref at 0) (vector-ref at 1)))
+  (test-runner:wait-until (lambda () (>= (posted-count) 2)))
+  (check-equal? '(pointer "down" #(0 3 "abc")) (car (posted!)))
+  (release!)
+  (wait-for-text "abchello\n")
+  (quiet!)
+  (check-equal? 4 (views:point v)))
+
+(tables:define-table layer-name-keys "Clicks on a name.")
+(define named '())
+(commands:define-command (layer-note-name) "Notes a click on a name." (set! named (cons 'name named)))
+(keys:bind! layer-name-keys "<mouse-1>" layer-note-name)
+(buffers:define-layer clickable-here (priority 1) (keymap layer-name-keys))
+
+(test "a press on a name that pending text pushed runs the name's binding, where the user saw the name"
+  (set-text! "see name\n" 5)
+  (buffers:add-span! (buffers:layer b clickable-here) 5 9 '((face . link)))
+  (settle!)
+  (set! named '())
+  (hold!)
+  (dispatch! "insertText" "big " #f)
+  (check-equal? "see big name" (line 0))
+  (let ([at (left-of 0 9)])
+    (mouse! "mousePressed" (vector-ref at 0) (vector-ref at 1))
+    (mouse! "mouseReleased" (vector-ref at 0) (vector-ref at 1)))
+  (release!)
+  (quiet!)
+  (check-equal? '(name) named)
+  (check-equal? "see big name\n" (text))
+  (buffers:remove-span! (buffers:layer b clickable-here) '((face . link))))
+
+(define pairing-js
+  (string-append
+    "(() => { const h = window.__host();"
+    " const kd = (key, code, shift) => h.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, code, shiftKey: !!shift }));"
+    " const ku = (key, code) => h.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, cancelable: true, key, code }));"
+    " const bi = (data) => h.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data }));"
+    " kd('a', 'KeyA'); kd('Shift', 'ShiftLeft', true); ku('Shift', 'ShiftLeft'); bi('a'); ku('a', 'KeyA');"
+    " kd('b', 'KeyB'); ku('b', 'KeyB'); bi('b');"
+    " kd('c', 'KeyC'); bi('x'); ku('c', 'KeyC');"
+    " kd('d', 'KeyD'); bi('d'); bi('d'); ku('d', 'KeyD');"
+    " kd('Shift', 'ShiftLeft', true); kd('E', 'KeyE', true); bi('E'); ku('E', 'KeyE'); ku('Shift', 'ShiftLeft');"
+    " return true; })()"))
+
+(test "a key press is the character its own keydown typed, until its own keyup, whatever Shift does; any other text is an edit"
+  (set-text! "\n" 1)
+  (evaluate pairing-js)
+  (wait-for-text "abxddE\n")
+  (check-equal? '((key "a") (edit "b") (edit "x") (key "d") (edit "d") (key "E" #("shift")))
+    (map (lambda (i) (if (eq? (car i) 'edit) (list-head i 2) i)) (filter (lambda (i) (memq (car i) '(key edit))) (posted!)))))
