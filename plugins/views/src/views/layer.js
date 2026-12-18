@@ -30,12 +30,9 @@ let shown = null
 let composing = null
 let reverted = false
 let count = null
-// A write the browser made for the input posted next: its range as
-// shown, its text, the changes it made, and the text node it wrote in.
 let browserWrite = null
-// The changes to the rows since they were last taken. A change the
-// browser makes is told to the observer before the event that ends its
-// write, so the observer keeps what it is told.
+// A change the browser makes is told to the observer before the event
+// that ends its write, so the observer keeps what it is told.
 const changes = []
 const observer = new MutationObserver((records) => { changes.push(...records) })
 const taken = () => changes.splice(0).concat(observer.takeRecords())
@@ -76,8 +73,6 @@ function shownStart(mark, at) {
 // an insertion is for where an element starts, not where it ends.
 const shownAt = (at, el) => (at === placeOf(el).at ? shownStart(el, at) : forward(at, 0))
 
-// A point in the page, as the page shows it: in a mark with one
-// position for each code point, open to typing. Null elsewhere.
 function shownPosition(point) {
   const p = inText(point.node, point.offset)
   if (p === null) return null
@@ -131,9 +126,8 @@ function placedName(point) {
   return end === undefined ? undefined : [`t${end.pos}`, 0]
 }
 
-// The names of a place, alone or as the ends of a range, in order, as an
-// input sends them, with the positions as shown they stand for; null
-// where the page cannot name it, and Tuna refuses the input.
+// A place the page cannot name is sent as null, and Tuna refuses the
+// input that names it.
 export function rangeNames(a, z) {
   const [from, to] = [shownPosition(a), shownPosition(z)]
   const [p, q] = [placedName(a), placedName(z)]
@@ -240,8 +234,6 @@ function filled(line) {
   if (leavesOf(line).every((n) => (n.nodeType === Node.TEXT_NODE ? n.data === '' : !n.hasAttribute('data-to')))) line.append(document.createElement('br'))
 }
 
-// Writes edit E of input N: takes out its range, joining the lines it
-// ends in, and puts its text in, breaking a line at each newline.
 function replace(n, e) {
   const a = pointAt(e.from)
   const z = e.to === e.from ? a : pointAt(e.to)
@@ -307,9 +299,8 @@ function invert(records) {
   }
 }
 
-// Writes STEP's edits, last first so the positions of the others hold,
-// and keeps the changes they made to the rows. False, with nothing
-// changed, where an edit lies where the page cannot write.
+// A step's edits are written last first, so the positions of the others
+// hold; where one cannot be written, none is.
 function apply(step) {
   taken()
   const before = written.length
@@ -325,8 +316,6 @@ function apply(step) {
   return ok
 }
 
-// Takes every step out of the rows, newest first: they are then as the
-// last screen drew them.
 function undo() {
   taken()
   for (let i = steps.length - 1; i >= 0; i--) invert(steps[i].records)
@@ -360,8 +349,6 @@ function highlight() {
 
 const cursor = () => (steps.length === 0 ? null : steps[steps.length - 1].cursor)
 
-// The native selection at the primary cursor as shown, where it is in
-// the rows held.
 function selectCursor() {
   const s = document.getSelection()
   const c = cursor()
@@ -396,8 +383,6 @@ export function confirmed(fn) {
   }
 }
 
-// The primary cursor of the view ELEMENT as the page shows it, with
-// SHIFT to read positions as shown; null where it is the screen's.
 export function displayed(element) {
   const c = cursor()
   if (reverted || c === null || element !== host?.parentElement) return null
@@ -416,9 +401,6 @@ export function compose(scroller) {
   composing = scroller
 }
 
-// What the browser wrote in the rows since a write began: the text from
-// FROM, a position as shown, to the caret, the changes it made, and the
-// text node it wrote in; null where the caret is not in text after it.
 export function readWrite(from, caret) {
   const records = taken()
   const a = pointAt(from)
@@ -439,8 +421,6 @@ export function undoWrite(records) {
   taken()
 }
 
-// Posts with FN the input the browser's write W makes, and takes the
-// write as the input's step.
 export function wrote(w, fn) {
   browserWrite = w
   try {
@@ -545,8 +525,6 @@ function startCursor() {
   return { point: confirmedState.point, side: confirmedState.side, mark: confirmedState.mark === confirmedState.point ? null : confirmedState.mark }
 }
 
-// Shows ENTRY's step, from its names or as it was shown before; false
-// where it shows nothing.
 function show(entry, step) {
   if (step === null || host === null) return false
   let ok
@@ -557,8 +535,6 @@ function show(entry, step) {
   return true
 }
 
-// What the browser wrote, as the step of ENTRY: the range it was given
-// replaced by its text.
 function adopt(entry, w) {
   const step = { n: entry.n, edits: [{ from: w.from, to: w.to, text: w.text }], cursor: { point: w.from + codePoints(w.text), side: 1, mark: null }, records: w.records }
   written.push({ n: entry.n, from: w.from, to: w.to, text: w.text, length: codePoints(w.text), node: w.node })
