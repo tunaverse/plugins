@@ -3,4 +3,4 @@
 
 (icons:define-set lucide
   (stylesheet "lucide/lucide.css")
-  (names close file chevron-right chevron-down git-branch region split-horizontal split-vertical tabs floats))
+  (names close file chevron-right chevron-down git-branch region split-horizontal split-vertical tabs floats layout))

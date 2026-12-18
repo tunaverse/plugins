@@ -172,16 +172,24 @@
 
 (define (other-tab) (one ".tab:has(> [aria-selected=\"false\"])"))
 
-(test "the selected tab has a distinct fill and text colour, follows the colour scheme and stays still under reduced motion"
+(test "the selected tab of a strip of icons has a marked outer edge and no fill, its text and icon stand out, it follows the colour scheme and stays still under reduced motion"
   (start!)
   (click! (label "Counter"))
   (layout:select! scratch)
   (applied)
-  (let ([light (list (style (one ".tabs-strip") "background-color") (style (selected-tab) "background-color"))])
-    (check (not (equal? (style (selected-tab) "background-color") (style (other-tab) "background-color"))))
+  (let ([light (list (style (one ".tabs-strip") "background-color") (style (selected-tab) "box-shadow"))])
+    (check-equal? (style (other-tab) "background-color") (style (selected-tab) "background-color"))
+    (check-equal? "none" (style (other-tab) "box-shadow"))
+    (let ([edge (style (selected-tab) "box-shadow")])
+      (check (not (or (string=? "none" edge)
+                      (and (>= (string-length edge) 16) (string=? "rgba(0, 0, 0, 0)" (substring edge 0 16)))))))
     (check (not (equal? (style (selected-tab) "color") (style (other-tab) "color"))))
+    (check (not (equal? (style (one ".tab:has(> [aria-selected=\"true\"]) .layout-tabs-icon") "color")
+                        (style (one ".tab:has(> [aria-selected=\"false\"]) .layout-tabs-icon") "color"))))
+    (check-equal? (+ (rectangle-x (box (one ".tabs-strip"))) (/ (rectangle-width (box (one ".tabs-strip"))) 2))
+                  (+ (rectangle-x (box (selected-tab))) (/ (rectangle-width (box (selected-tab))) 2)))
     (media! (cons "prefers-color-scheme" "dark"))
-    (check (not (equal? light (list (style (one ".tabs-strip") "background-color") (style (selected-tab) "background-color"))))))
+    (check (not (equal? light (list (style (one ".tabs-strip") "background-color") (style (selected-tab) "box-shadow"))))))
   (media! (cons "prefers-reduced-motion" "reduce"))
   (check-equal? '(("0s" "none") ("0s" "none"))
                 (map (lambda (e) (list (style e "transition-duration") (style e "animation-name"))) (list (selected-tab) (one ".tabs-strip"))))

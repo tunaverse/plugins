@@ -71,6 +71,9 @@
 (use-plugin outline-picker)
 (use-plugin outline-list)
 (use-plugin layout-tree)
+(use-plugin sidebar
+  (config
+    (sidebar:add! layout-tree:buffer "Layout" 'layout)))
 (use-plugin breadcrumb
   (config
     (tables:set! status-line:segments breadcrumb:path (status-line:left 40))))

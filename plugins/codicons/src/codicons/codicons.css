@@ -51,4 +51,8 @@
   [data-icon-set="codicons:codicons"][data-icon="floats"]::before {
     content: "\ebd2";
   }
+
+  [data-icon-set="codicons:codicons"][data-icon="layout"]::before {
+    content: "\ebeb";
+  }
 }

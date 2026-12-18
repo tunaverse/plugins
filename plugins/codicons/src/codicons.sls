@@ -3,4 +3,4 @@
 
 (icons:define-set codicons
   (stylesheet "codicons/codicons.css")
-  (names close file chevron-right chevron-down git-branch region split-horizontal split-vertical tabs floats))
+  (names close file chevron-right chevron-down git-branch region split-horizontal split-vertical tabs floats layout))

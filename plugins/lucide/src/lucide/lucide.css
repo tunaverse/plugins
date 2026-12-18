@@ -51,4 +51,8 @@
   [data-icon-set="lucide:lucide"][data-icon="floats"]::before {
     content: "\e52a";
   }
+
+  [data-icon-set="lucide:lucide"][data-icon="layout"]::before {
+    content: "\e12c";
+  }
 }

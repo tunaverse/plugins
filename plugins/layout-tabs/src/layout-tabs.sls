@@ -423,12 +423,15 @@
                                                                   (document:node-start atom) (document:node-end atom))))))
     view))
 
+(define (side-size? v)
+  (or (layout-split:counted-size? v) (and (real? v) (exact? v) (< 0 v) (<= v 1))))
+
 (define display-in-side-tabs
   (case-lambda
     [(side depth size) (display-in-side-tabs side depth size '((unsplittable . #t)) '())]
     [(side depth size rules) (display-in-side-tabs side depth size rules '())]
     [(side depth size rules attributes)
-     (unless (or (layout-split:counted-size? size) (and (real? size) (exact? size) (< 0 size) (<= size 1)))
+     (unless (side-size? size)
        (assertion-violation 'layout-tabs:display-in-side-tabs "not a fraction, (columns n) or (lines n)" size))
      (let ([place (layout-split:display-at-side side depth size rules)])
        (%check-side-attributes 'layout-tabs:display-in-side-tabs attributes)

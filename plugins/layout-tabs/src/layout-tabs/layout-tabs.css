@@ -167,9 +167,9 @@
     color: var(--layout-tabs-tab-text, var(--tuna-text));
   }
 
-  /* A fill under the pointer would bring an unselected tab to the
-     selected tab's colour, so the pointer shows in the text and the
-     close button instead. */
+  /* In a strip of titles a fill under the pointer would bring an
+     unselected tab to the selected tab's colour, so the pointer shows
+     in the text and the close button instead. */
   .tab:hover {
     background-image: none;
     color: var(--layout-tabs-hover-text, var(--tuna-text));
@@ -201,6 +201,22 @@
 
   .tabs.focus-path > .tabs-strip > .tab:has(> .layout-tabs-label[aria-selected="true"]) {
     box-shadow: inset var(--layout-tabs-edge) var(--layout-tabs-selected-focus-border, transparent);
+  }
+
+  /* A tab of icons is too narrow to read as opening into its panel, so
+     a strip of icons marks the selected tab by its outer edge alone, as
+     VS Code's activity bar does. */
+  .tabs[data-labels="icon"] > .tabs-strip {
+    padding-inline: 0;
+  }
+
+  .tabs[data-labels="icon"] > .tabs-strip > .tab {
+    border-radius: 0;
+  }
+
+  .tabs[data-labels="icon"] > .tabs-strip > .tab:has(> .layout-tabs-label[aria-selected="true"]) {
+    background-color: transparent;
+    box-shadow: inset var(--layout-tabs-edge) var(--layout-tabs-icon-selected-border, var(--tuna-accent));
   }
 
   .tabs-panel {
