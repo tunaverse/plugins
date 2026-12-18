@@ -4,7 +4,7 @@
 (define page (test-browser:open (page-options [width 1200] [height 800])))
 
 (define (style property)
-  (test-browser:call (lambda () (element-style (car (page-query page ".echo-area-message")) property))))
+  (test-browser:call (lambda () (element-style (car (page-query page ".echo-area")) property))))
 
 (define (pixels text) (string->number (substring text 0 (- (string-length text) 2))))
 

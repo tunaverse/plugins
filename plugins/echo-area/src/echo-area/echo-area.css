@@ -1,6 +1,29 @@
 @layer defaults, themes, preferences;
 
 @layer defaults {
+  /* The message's font, so a height in lines counts its lines. */
+  .echo-area {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-inline-size: 0;
+    min-block-size: 0;
+    max-block-size: var(--echo-area-max-height, 25cqb);
+    font-size: var(--tuna-font-size-code);
+    line-height: var(--tuna-line-height-code);
+  }
+
+  .echo-area > .view {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  /* A client's echo is drawn in place of the view, so it scrolls itself. */
+  .echo-area > .echo-area-message {
+    overflow-y: auto;
+  }
+
   /* An empty echo area keeps a bar's height, so the layout does not move
      when a message comes. Its part is locked and sits on the chrome; its
      text lines up with the text of the islands beside it, which sits
@@ -11,8 +34,6 @@
     /* Safe, so a message taller than the area scrolls from its first line. */
     justify-content: safe center;
     min-block-size: var(--tuna-bar-size);
-    max-block-size: var(--echo-area-max-height, 25cqb);
-    overflow-y: auto;
     padding-inline: calc(var(--tuna-panel-inset) + var(--tuna-border-width));
     /* A client's echo is drawn in place of the area's view, outside it,
        so it takes the view's font here. */

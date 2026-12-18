@@ -51,7 +51,7 @@
   (if (hidden?)
       '()
       (let ([f (document:node-attribute node 'face #f)])
-        (haml (:div.echo-area-message ([role "status"] [data-face (and (symbol? f) (symbol->string f))] [style (%max-height-style)])
+        (haml (:div.echo-area-message ([role "status"] [data-face (and (symbol? f) (symbol->string f))])
                 (views:draw-children view node))))))
 
 (define (%max-height-style)
@@ -534,15 +534,23 @@
 
 ;; A view draws the same for every client, so a client's echo is drawn
 ;; here, where the client is known, in place of the echo area's view.
-(define (%draw-client-echo draw-view-atom node view client)
-  (let ([text (and view (eq? (views:buffer view) echo-buffer) (not (hidden?)) (shown-echo client))])
-    (if text
-        (let ([prompt (echo-text-prompt text)] [keys (keys-text client)])
-          (list (haml (:div.echo-area-message ([role "status"] [data-tuna-at (views:keymap-mark keymap)] [style (%max-height-style)])
-                        (:div.echo-area-echo
-                          (when prompt (%prompt-html prompt))
-                          (when keys keys))))))
-        (draw-view-atom node view client))))
+;; The height is bounded around the view, not on the message it draws:
+;; the view scrolls its own rows and draws only those near what it
+;; shows, so a bounded box among its rows would hold them where the view
+;; does not measure them, and the area's height would change with the
+;; rows drawn, which change with its height.
+(define (%draw-echo-area draw-view-atom node view client)
+  (if (and view (eq? (views:buffer view) echo-buffer))
+      (let ([text (and (not (hidden?)) (shown-echo client))])
+        (list (haml (:div.echo-area ([style (%max-height-style)])
+                      (if text
+                          (let ([prompt (echo-text-prompt text)] [keys (keys-text client)])
+                            (haml (:div.echo-area-message ([role "status"] [data-tuna-at (views:keymap-mark keymap)])
+                                    (:div.echo-area-echo
+                                      (when prompt (%prompt-html prompt))
+                                      (when keys keys)))))
+                          (draw-view-atom node view client))))))
+      (draw-view-atom node view client)))
 
 (define (%control-char? c)
   (let ([n (char->integer c)])
@@ -647,7 +655,7 @@
 (advice-add! keys:read-key %show-prompt)
 (advice-add! keys:push-keymap! %show-keymap-prompt)
 (advice-add! keys:read-key-sequence %show-prompt)
-(advice-add! layout:draw-view-atom %draw-client-echo)
+(advice-add! layout:draw-view-atom %draw-echo-area)
 (advice-add! batch-ended %show-reports)
 (advice-add! batch-ended %follow-echoes)
 (hooks:add! web:client-removed %forget-echo)

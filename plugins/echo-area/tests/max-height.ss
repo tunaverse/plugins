@@ -5,11 +5,13 @@
 
 (import (test-user) (test-runner) (options) (keys) (echo-area) (echo-area-test))
 
-(define (style) (test-user:element-attribute (echo-area-test:element) "style"))
+(define (style)
+  (let ([found (test-user:elements (test-user:screen) "echo-area")])
+    (and (pair? found) (test-user:element-attribute (car found) "style"))))
 
 (define (rejected? c) (and (assertion-violation? c) (who-condition? c)))
 
-(test "the echo area's message carries echo-area:max-height, a quarter of the page by default, as a custom property"
+(test "the echo area carries echo-area:max-height, a quarter of the page by default, as a custom property"
   (check-equal? 0.25 (echo-area:max-height))
   (echo-area:message! "Hello")
   (test-user:settle)
