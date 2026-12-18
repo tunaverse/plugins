@@ -1,5 +1,5 @@
 #!tuna
-(import (h2o) (datastar) (json) (haml) (hooks) (options) (tables) (timers))
+(import (except (h2o) files) (datastar) (json) (haml) (hooks) (options) (tables) (timers))
 
 (define %self (current-owner))
 
@@ -8,9 +8,10 @@
 (module %internals
   (client-record? code-client? connected-clients give-screen! call-page await-answers skip-question refuse-resumed
    install-quit-test! late-event-count ignored-answer-count refused-post-count start-server! restart-server!
-   stop-server! allow-hosts! refresh-head-files! refresh-upload-handlers! post-start! release-first-screens!
-   home-path? action-name? on-main-thread? open-code-client! post-code-input! post-code-report! close-code-client!
-   wait-until-applied listening-url as-page-would suspend-for-client-input suspend-holding-client)
+   stop-server! allow-hosts! refresh-head-files! refresh-file-entries! file-entry-url file-entry-path
+   refresh-upload-handlers! post-start! release-first-screens! relative-path split-path home-path? action-name?
+   on-main-thread? open-code-client! post-code-input! post-code-report! close-code-client! wait-until-applied
+   listening-url as-page-would suspend-for-client-input suspend-holding-client)
 
   (define main-thread (get-thread-id))
   (define lock (make-mutex))
@@ -110,6 +111,10 @@
     (sealed #t)
     (fields slot name path time bytes version))
 
+  (define-record-type file-entry
+    (sealed #t)
+    (fields slot name folder last))
+
   (define configuration-folder (string-append (getenv "HOME") "/.config/tuna"))
 
   (define clients-by-id (make-hashtable string-hash string=?))
@@ -131,6 +136,9 @@
   (define listening-port #f)
   (define first-free-port 7337)
 
+  (define file-table-entries '())
+  (define file-table-version #f)
+  (define file-entries '())
   (define stylesheet-entries '())
   (define script-entries '())
   (define stylesheet-files '())
@@ -1395,6 +1403,46 @@
     (format "/files/~a/~a?v=~a" (head-file-slot f) (percent-encode (path-last (head-file-path f)))
       (head-file-version f)))
 
+  ;; The URL names the entry's last part, so its folder's other files are
+  ;; never served under its slot.
+  (define (file-entry-of entry)
+    (let ([inside (and (string? (cadr entry)) (relative-path (split-path (cadr entry))))]
+          [folder (owner-folder (caddr entry))])
+      (and inside
+           (make-file-entry (slot-of 'file (car entry)) (car entry)
+             (path-parent (string-append folder "/" inside)) (path-last inside)))))
+
+  (define (refresh-file-entries!)
+    (let ([version (tables:version files)])
+      (unless (eqv? version file-table-version)
+        (let* ([entries (table-files files)]
+               [usable (let loop ([entries entries] [usable '()])
+                         (cond
+                           [(null? entries) (reverse usable)]
+                           [(file-entry-of (car entries)) => (lambda (e) (loop (cdr entries) (cons e usable)))]
+                           [else
+                            (unless (member (car entries) file-table-entries)
+                              (report-warning 'web:files "~s is not a path inside its plugin's folder" (cadar entries)))
+                            (loop (cdr entries) usable)]))])
+          (with-lock (set! file-entries usable))
+          (set! file-table-entries entries)
+          (set! file-table-version version)))))
+
+  (define (usable-file-entry who name path)
+    (refresh-file-entries!)
+    (let ([e (find (lambda (e) (eq? (file-entry-name e) name)) file-entries)])
+      (unless e
+        (assertion-violation who "no path inside its plugin's folder is in web:files under the name" name))
+      (values e (if path (string-append (file-entry-last e) "/" path) (file-entry-last e)))))
+
+  (define (file-entry-url who name path)
+    (let-values ([(e inside) (usable-file-entry who name path)])
+      (format "/files/~a/~{~a~^/~}" (file-entry-slot e) (map percent-encode (split-path inside)))))
+
+  (define (file-entry-path who name path)
+    (let-values ([(e inside) (usable-file-entry who name path)])
+      (string-append (file-entry-folder e) "/" inside)))
+
   ;; The name is written into the page as it is, so it holds nothing
   ;; that could end it.
   (define (attribute-name? v)
@@ -1550,16 +1598,22 @@
     (let ([parts (request-parts request "/files/")])
       (let ([slot (and parts (pair? (cdr parts)) (string->number (car parts)))]
             [file (and parts (relative-path (cdr parts)))])
-        (let ([f (and slot file
-                      (with-lock
-                        (find (lambda (f) (eqv? (head-file-slot f) slot))
-                              (append stylesheet-files script-files))))])
+        (let-values ([(f e) (if (and slot file)
+                                (with-lock
+                                  (values (find (lambda (f) (eqv? (head-file-slot f) slot))
+                                                (append stylesheet-files script-files))
+                                          (find (lambda (e) (eqv? (file-entry-slot e) slot)) file-entries)))
+                                (values #f #f))])
           (cond
-            [(not f) not-found]
-            [(string=? file (path-last (head-file-path f))) (file-response file (head-file-bytes f))]
-            [else
-             (let ([path (string-append (path-parent (head-file-path f)) "/" file)])
-               (file-response path (file-bytes path)))])))))
+            [f
+             (if (string=? file (path-last (head-file-path f)))
+                 (file-response file (head-file-bytes f))
+                 (let ([path (string-append (path-parent (head-file-path f)) "/" file)])
+                   (file-response path (file-bytes path))))]
+            [(and e (string=? (cadr parts) (file-entry-last e)))
+             (let ([path (string-append (file-entry-folder e) "/" file)])
+               (file-response path (file-bytes path)))]
+            [else not-found])))))
 
   (define (random-id)
     (let ([bytes (call-with-port (open-file-input-port "/dev/urandom")
@@ -1975,6 +2029,8 @@
 
 (tables:define-table scripts "Maps a name to a JavaScript module that every page loads.")
 
+(tables:define-table files "Maps a name to a file or folder that pages may fetch, at the URL web:file-url gives.")
+
 (tables:define-table page-attributes
   "Maps an attribute's name to its value, a Datastar expression, on the body of every page; a change reloads the open pages.")
 
@@ -2124,12 +2180,41 @@
 
 (define (url) (listening-url))
 
+(define (%check-file-name who name)
+  (unless (on-main-thread?)
+    (assertion-violation who "not on the main thread"))
+  (unless (symbol? name)
+    (assertion-violation who "not a name" name)))
+
+(define (%path-inside who path)
+  (or (and (string? path) (relative-path (split-path path)))
+      (assertion-violation who "not a relative path that stays inside its folder" path)))
+
+(define file-url
+  (case-lambda
+    [(name)
+     (%check-file-name 'web:file-url name)
+     (file-entry-url 'web:file-url name #f)]
+    [(name path)
+     (%check-file-name 'web:file-url name)
+     (file-entry-url 'web:file-url name (%path-inside 'web:file-url path))]))
+
+(define file-path
+  (case-lambda
+    [(name)
+     (%check-file-name 'web:file-path name)
+     (file-entry-path 'web:file-path name #f)]
+    [(name path)
+     (%check-file-name 'web:file-path name)
+     (file-entry-path 'web:file-path name (%path-inside 'web:file-path path))]))
+
 (advice-add! batch-ended
   (lambda (ended)
     (ended)
     (post-start!)
     (release-first-screens!)
     (refresh-head-files!)
+    (refresh-file-entries!)
     (refresh-upload-handlers!)))
 
 (on-exit stop-server!)

@@ -439,3 +439,17 @@
                   (map condition-message
                        (test-runner:reports-during (lambda () (test-user:click-element! (row-element "pop.txt"))) 1))))
   (finish!))
+
+(define (row-icons title)
+  (map (lambda (e)
+         (let ([drawn (test-user:elements-with e "data-icon")])
+           (list (test-user:element-text e) (and (pair? drawn) (test-user:element-attribute (car drawn) "data-icon")))))
+       (test-user:elements (row-element title) "layout-tree-icon")))
+
+(test "a row draws its kind's icon through icons: nothing where no set draws the name, the name where one does"
+  (start!)
+  (check-equal? '(("" #f)) (row-icons "Tabs"))
+  (load-module! '(layout-tabs-test tab-icons))
+  (test-user:settle)
+  (check-equal? '(("" "tabs")) (row-icons "Tabs"))
+  (finish!))

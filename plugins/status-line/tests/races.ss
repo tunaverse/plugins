@@ -76,7 +76,7 @@
     (check (for-all (lambda (l) (equal? l (car lines))) lines))
     (check-equal? (list (cons "status-line:modified" "") (cons "status-line:buffer-name" "notes") (cons (symbol->string seg-a) "a")
                         (cons "status-line:position" "L1") (cons "status-line:percent-position" "Top")
-                        (cons "status-line:region-size" "") (cons "status-line:major-mode" "Fundamental")
+                        (cons "status-line:region-size" "") (cons "mode-icons:icon" "") (cons "status-line:major-mode" "Fundamental")
                         (cons "status-line:minor-modes" ""))
                   (car lines))
     (check-equal? lines (status-line-test:status-lines other))))

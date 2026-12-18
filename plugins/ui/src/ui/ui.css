@@ -246,10 +246,9 @@
     padding-inline-start: var(--ui-section-gutter, 1.25rem);
   }
 
-  /* In rem, since an icon set hides the plain character with a font size
-     of zero, which would make a length in em zero. */
   .ui-section-chevron {
     flex: none;
+    text-align: center;
     inline-size: var(--ui-section-gutter, 1.25rem);
     margin-inline-start: calc(-1 * var(--ui-section-gutter, 1.25rem));
     color: var(--ui-section-chevron-text, var(--tuna-text-muted));

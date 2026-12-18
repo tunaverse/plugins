@@ -1,6 +1,10 @@
 @layer defaults, themes, preferences;
 
 @layer defaults {
+  .git-branches-segment > [data-icon-set] {
+    margin-inline-end: 0.25rem;
+  }
+
   .git-branches-counts {
     margin-inline-start: 1ch;
   }

@@ -6,61 +6,49 @@
   font-display: block;
 }
 
-@layer themes {
-  [data-icon] {
-    display: inline-grid;
-    place-items: center;
-    vertical-align: middle;
-  }
-
-  [data-icon]:not(:empty) {
-    font-size: 0;
-  }
-
-  [data-icon]::before {
+@layer defaults {
+  [data-icon-set="lucide:lucide"]::before {
     font: normal 0.9375rem/1 "Lucide";
     -webkit-font-smoothing: antialiased;
   }
 
-  [data-icon="close"]::before {
+  [data-icon-set="lucide:lucide"][data-icon="close"]::before {
     content: "\e1b2";
   }
 
-  [data-icon="file"]::before {
+  [data-icon-set="lucide:lucide"][data-icon="file"]::before {
     content: "\e0c0";
   }
 
-  [data-icon="chevron-right"]::before {
+  [data-icon-set="lucide:lucide"][data-icon="chevron-right"]::before {
     content: "\e06f";
   }
 
-  [data-icon="chevron-down"]::before {
+  [data-icon-set="lucide:lucide"][data-icon="chevron-down"]::before {
     content: "\e06d";
   }
 
-  [data-icon="region"]::before {
+  [data-icon-set="lucide:lucide"][data-icon="git-branch"]::before {
+    content: "\e0e2";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="region"]::before {
     content: "\e167";
   }
 
-  [data-icon="split-horizontal"]::before {
+  [data-icon-set="lucide:lucide"][data-icon="split-horizontal"]::before {
     content: "\e098";
   }
 
-  [data-icon="split-vertical"]::before {
+  [data-icon-set="lucide:lucide"][data-icon="split-vertical"]::before {
     content: "\e439";
   }
 
-  [data-icon="tabs"]::before {
+  [data-icon-set="lucide:lucide"][data-icon="tabs"]::before {
     content: "\e426";
   }
 
-  [data-icon="floats"]::before {
+  [data-icon-set="lucide:lucide"][data-icon="floats"]::before {
     content: "\e52a";
-  }
-
-  [data-icon="git-branch"]::before {
-    content: "\e0e2";
-    margin-block: -0.25rem;
-    margin-inline-end: 0.25rem;
   }
 }

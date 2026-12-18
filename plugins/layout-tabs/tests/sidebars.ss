@@ -96,16 +96,25 @@
     (check-equal? '(" *Tabs panel*" " *Counter*") (tab-names)))
   (check-equal? "*scratch*" (selected)))
 
-(test "a panel's tab is titled by the layout:view-title its buffer sets, and shows the icon its buffer's layout-tabs:icon names"
+(define (tab-icons)
+  (map (lambda (e) (list (test-user:element-text e) (test-user:element-attribute e "aria-hidden")
+                         (let ([icon (test-user:elements-with e "data-icon")])
+                           (and (pair? icon) (test-user:element-attribute (car icon) "data-icon")))))
+       (test-user:elements (test-user:screen) "layout-tabs-icon")))
+
+(test "a panel's tab is titled by the layout:view-title its buffer sets, and shows its initial where no set draws the icon its buffer's layout-tabs:icon names"
   (panels!)
   (check-equal? '("Tabs" "Counter") (map layout:part-title (children-of (sidebar))))
   (test-user:settle)
-  (check-equal? '(("tabs" "T" "true") ("counter" "C" "true"))
-                (map (lambda (e) (map (lambda (a) (test-user:element-attribute e a)) '("data-icon" "data-initial" "aria-hidden")))
-                     (test-user:elements (test-user:screen) "layout-tabs-icon")))
+  (check-equal? '(("T" "true" #f) ("C" "true" #f)) (tab-icons)))
+
+(test "a tab shows the icon its part or its buffer's layout-tabs:icon names, where a set draws it"
+  (load-module! '(layout-tabs-test tab-icons))
+  (test-user:settle)
+  (check-equal? '(("T" "true" "tabs") ("C" "true" "counter")) (tab-icons))
   (layout:set-part-attribute! (car (children-of (sidebar))) 'icon 'list)
   (test-user:settle)
-  (check-equal? "list" (test-user:element-attribute (car (test-user:elements (test-user:screen) "layout-tabs-icon")) "data-icon")))
+  (check-equal? '("T" "true" "list") (car (tab-icons))))
 
 (test "a tab of icons carries its title as aria-label and tooltip and draws no close button; its strip is inert and its tabs clickable"
   (panels!)

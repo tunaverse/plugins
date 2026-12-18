@@ -1,0 +1,15 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  [data-icon-set="icons-test/more-glyphs:more-glyphs"]::before {
+    font-family: serif;
+  }
+
+  [data-icon-set="icons-test/more-glyphs:more-glyphs"][data-icon="close"]::before {
+    content: "X";
+  }
+
+  [data-icon-set="icons-test/more-glyphs:more-glyphs"][data-icon="moon"]::before {
+    content: "C";
+  }
+}

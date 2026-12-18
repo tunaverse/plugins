@@ -1,0 +1,30 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  [data-icon-set] {
+    display: inline-grid;
+    place-items: center;
+    vertical-align: middle;
+    font-size: 0;
+  }
+
+  [data-icon-set]::before {
+    content: "";
+    text-align: center;
+    inline-size: 1rem;
+    block-size: 1rem;
+    background-image: var(--icons-url);
+    background-position: center;
+    background-size: contain;
+    background-repeat: no-repeat;
+  }
+
+  /* light-dark() follows a part's color-scheme, which prefers-color-scheme
+     ignores; a browser that does not take it over images keeps the
+     default picture. */
+  @supports (background-image: light-dark(url("a.svg"), url("b.svg"))) {
+    [data-icon-set]::before {
+      background-image: light-dark(var(--icons-light-url, var(--icons-url)), var(--icons-url));
+    }
+  }
+}

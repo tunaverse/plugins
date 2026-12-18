@@ -1,0 +1,7 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  [data-icon-set="mode-icons-test/marks:marks"]::before {
+    content: "*";
+  }
+}

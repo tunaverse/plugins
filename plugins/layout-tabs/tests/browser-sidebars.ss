@@ -197,13 +197,13 @@
   (applied)
   (check-equal? " *Counter*" (selected)))
 
-(test "without an icon set a strip of titles hides its own icons but not the initials in a nested strip of icons"
+(test "where no set draws a tab's icon, a strip of titles draws none, and a nested strip of icons shows the initial"
   (layout-tabs-test/parts:set-parts!
     (layout-tabs:container '()
       (layout-tabs:container `((labels . ,(layout-tabs:labels icon)))
         (layout-tabs-test/parts:atom scratch))))
   (layout:select! scratch)
   (applied)
-  (check-equal? "none" (style (one ".tabs[data-labels=title] > .tabs-strip .layout-tabs-icon") "display"))
+  (check-equal? '() (query ".tabs[data-labels=title] > .tabs-strip .layout-tabs-icon"))
   (check (> (width (one ".tabs-panel .tabs[data-labels=icon] .layout-tabs-icon")) 0)))
 

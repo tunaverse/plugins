@@ -1,5 +1,5 @@
 #!tuna
-(import (git-mode) (git) (with-editor) (transient) (ask) (status-line) (files) (file-watch) (ui) (buffers) (document)
+(import (git-mode) (git) (with-editor) (transient) (ask) (status-line) (files) (file-watch) (icons) (ui) (buffers) (document)
         (views) (layout) (keys) (commands) (modes) (faces) (web) (haml) (hooks) (options) (tables))
 
 (define %self (current-owner))
@@ -961,7 +961,7 @@
 (define (show-segment view)
   (let* ([b (views:buffer view)] [shown (and b (eq-hashtable-ref %shown b #f))] [mark (and shown (%marks (cdr shown)))])
     (and mark
-         (haml (:span (:span ([data-icon "git-branch"] [aria-hidden "true"]))
+         (haml (:span.git-branches-segment (icons:icon 'git-branch)
                  (case (segment-display)
                    [(backend) "Git"]
                    [(no-backend) (string-append mark (car shown))]

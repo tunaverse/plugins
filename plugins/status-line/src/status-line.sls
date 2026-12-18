@@ -1,5 +1,5 @@
 #!tuna
-(import (buffers) (document) (views) (layout) (keys) (commands) (modes) (ui) (web) (haml) (options) (tables))
+(import (buffers) (document) (views) (layout) (keys) (commands) (modes) (mode-icons) (ui) (web) (haml) (options) (tables))
 
 (options:define-option visible #t boolean? "Whether a view has a status line.")
 
@@ -198,6 +198,7 @@
 (tables:set! segments position (left 30))
 (tables:set! segments percent-position (left 40))
 (tables:set! segments region-size (left 50))
+(tables:set! segments mode-icons:icon (right 39))
 (tables:set! segments major-mode (right 40))
 (tables:set! segments minor-modes (right 50))
 (keys:bind! keymap "<mouse-2>" mouse-reset-layout)

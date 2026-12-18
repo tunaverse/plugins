@@ -11,7 +11,7 @@
 
 (test "the configuration hides the minor modes' lighters and moves the position to the right side"
   (check-equal? '(("status-line:modified" . "") ("status-line:buffer-name" . "notes") ("status-line:percent-position" . "65%")
-                  ("status-line:region-size" . "") ("status-line:major-mode" . "Fundamental") ("status-line:position" . "L2"))
+                  ("status-line:region-size" . "") ("mode-icons:icon" . "") ("status-line:major-mode" . "Fundamental") ("status-line:position" . "L2"))
                 (status-line-test:status (view))))
 
 (import (status-line-test cursors))

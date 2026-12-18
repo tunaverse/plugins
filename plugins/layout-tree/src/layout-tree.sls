@@ -1,5 +1,5 @@
 #!tuna
-(import (layout) (layout-split) (layout-tabs) (layout-float) (status-line) (ui) (views) (buffers) (document) (modes)
+(import (layout) (layout-split) (layout-tabs) (layout-float) (status-line) (icons) (ui) (views) (buffers) (document) (modes)
         (commands) (keys) (hooks) (options) (web) (haml) (tables))
 
 (tables:define-table keymap "Keys in the layout tree.")
@@ -287,7 +287,7 @@
                   [data-row (symbol->string type)]
                   [aria-current (and selected? "true")]
                   [data-tuna-at (views:keymap-mark row-keymap)])
-            (:span.layout-tree-icon ([aria-hidden "true"] [data-icon (and icon (symbol->string icon))]))
+            (:span.layout-tree-icon ([aria-hidden "true"]) (if icon (icons:icon icon) ""))
             (:span.layout-tree-title (views:draw-children view node))
             (if part (%badges type part) (list))
             (if (and part (eq? type 'view))

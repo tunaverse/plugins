@@ -1,5 +1,5 @@
 (import (ui) (tuna) (test) (test-runner) (test-user) (layout) (views) (buffers) (document) (options) (tables) (modes)
-        (status-line) (status-line-test lighters) (status-line-test cards) (status-line-test))
+        (status-line) (mode-icons) (status-line-test lighters) (status-line-test cards) (status-line-test))
 
 (define view status-line-test:view)
 (define status status-line-test:status)
@@ -7,21 +7,21 @@
 
 (define plugin-segments
   (list status-line:modified status-line:buffer-name status-line:position status-line:percent-position
-        status-line:region-size status-line:major-mode status-line:minor-modes))
+        status-line:region-size mode-icons:icon status-line:major-mode status-line:minor-modes))
 
 (define (show! content)
   (let ([b (buffers:make (buffers:free-name "notes") content)])
     (views:set-buffer! (view) b)
     b))
 
-(test "the plugin's seven segments show in their places, and each is its name, as a mode is"
+(test "the plugin's seven segments and the mode's icon before its name show in their places, and each is its name, as a mode is"
   (check-equal? (map symbol->string plugin-segments) (status-line-test:segment-names (view)))
   (check-equal? '(status-line:modified status-line:position) (list status-line:modified status-line:position)))
 
 (test "a status line is a footer marked with status-line:keymap, the right side's segments in their own element"
   (let ([f (status-line-test:footer (view))])
     (check-equal? (views:keymap-mark status-line:keymap) (test-user:element-attribute f "data-tuna-at"))
-    (check-equal? '("status-line:major-mode" "status-line:minor-modes")
+    (check-equal? '("mode-icons:icon" "status-line:major-mode" "status-line:minor-modes")
       (map (lambda (e) (test-user:element-attribute e "data-segment"))
            (test-user:elements (car (test-user:elements f "status-line-right")) "status-line-segment"))))
   (check-equal? #f (buffers:find " *status-line*")))
@@ -30,7 +30,7 @@
   (show! "Line one.\n\tTab and more.\n")
   (check-equal? (list (cons "status-line:modified" "") (cons "status-line:buffer-name" (buffers:name (views:buffer (view))))
                       (cons "status-line:position" "L1") (cons "status-line:percent-position" "Top")
-                      (cons "status-line:region-size" "") (cons "status-line:major-mode" "Fundamental")
+                      (cons "status-line:region-size" "") (cons "mode-icons:icon" "") (cons "status-line:major-mode" "Fundamental")
                       (cons "status-line:minor-modes" ""))
                 (status (view))))
 
@@ -77,12 +77,12 @@
   (tables:set! status-line:segments seg-a (status-line:left 20))
   (check-equal? (map symbol->string
                   (list status-line:modified status-line:buffer-name seg-b seg-a status-line:position status-line:percent-position
-                        status-line:region-size status-line:major-mode status-line:minor-modes))
+                        status-line:region-size mode-icons:icon status-line:major-mode status-line:minor-modes))
                 (status-line-test:segment-names (view)))
   (tables:set! status-line:segments seg-b (status-line:right 0))
   (check-equal? (map symbol->string
                   (list status-line:modified status-line:buffer-name seg-a status-line:position status-line:percent-position
-                        status-line:region-size seg-b status-line:major-mode status-line:minor-modes))
+                        status-line:region-size seg-b mode-icons:icon status-line:major-mode status-line:minor-modes))
                 (status-line-test:segment-names (view)))
   (tables:remove! status-line:segments seg-a)
   (tables:remove! status-line:segments seg-b))

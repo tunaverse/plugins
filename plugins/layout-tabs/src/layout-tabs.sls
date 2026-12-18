@@ -1,5 +1,5 @@
 #!tuna
-(import (layout) (layout-split) (buffers) (document) (views) (keys) (commands) (options) (web) (haml) (tables))
+(import (layout) (layout-split) (buffers) (document) (views) (keys) (commands) (options) (icons) (web) (haml) (tables))
 
 (define-enumeration strip (up down left right none) strips)
 
@@ -12,7 +12,7 @@
   "What a click on the tab a collapsible tabs container shows does: toggle collapses the container, focus selects the tab's view.")
 
 (options:define-option icon #f (lambda (v) (or (not v) (symbol? v)))
-  "A view's icon, read in the view, for the tabs whose part names none; a stylesheet draws each name.")
+  "A view's icon, read in the view, for the tabs whose part names none; a set of icons draws each name.")
 
 (module %internals
   (tabs-node? holding-tabs holds-locked? same-part? holds? leads-to-locked? place-attribute? wrapped)
@@ -86,23 +86,26 @@
 ;; hold another; the tab's element carries its child's marks, so a click
 ;; on either names the child. A tablist may own only tabs, so the close
 ;; button is hidden from assistive technology, which closes a tab by its
-;; key instead. A strip of icons has no room for one.
+;; key instead. A strip of icons has no room for one. A strip of titles
+;; draws no initial for an icon no set draws: it would only repeat the
+;; title's first letter.
 (define (%draw-tab c selected? labels)
-  (let ([title (layout:part-title c)] [icon-name (%icon-of c)])
+  (let ([title (layout:part-title c)] [icon-name (or (%icon-of c) 'file)])
     (haml (:div.tab ([data-at (document:node-start c)] [data-to (document:node-end c)]
                      [data-tuna-at (views:position-mark (document:node-start c) keymap)])
             (:button.layout-tabs-label ([type "button"] [role "tab"] [tabindex "-1"] [aria-selected (if selected? "true" "false")]
                                         [aria-label title] [title title])
-              (haml (:span.layout-tabs-icon ([aria-hidden "true"] [data-icon (symbol->string (or icon-name 'file))]
-                                             [data-initial (%initial title)])))
+              (if (or (not (eq? labels 'title)) (icons:has? icon-name))
+                  (list (haml (:span.layout-tabs-icon ([aria-hidden "true"]) (icons:icon icon-name (%initial title)))))
+                  (list))
               (if (eq? labels 'icon)
                   (list)
                   (list (haml (:span.layout-tabs-title ([data-label title]) title)))))
             (if (eq? labels 'icon)
                 (list)
-                (list (haml (:button.layout-tabs-close ([type "button"] [tabindex "-1"] [aria-hidden "true"] [data-icon "close"]
+                (list (haml (:button.layout-tabs-close ([type "button"] [tabindex "-1"] [aria-hidden "true"]
                                                         [data-tuna-at (views:keymap-mark close-keymap)])
-                              "×"))))))))
+                              (icons:icon 'close "×")))))))))
 
 ;; Source order follows the screen's, so a strip below or right of the
 ;; panel comes after it.

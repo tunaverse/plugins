@@ -1,0 +1,15 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  [data-icon-set="icons-test/glyphs:glyphs"]::before {
+    font-family: monospace;
+  }
+
+  [data-icon-set="icons-test/glyphs:glyphs"][data-icon="close"]::before {
+    content: "x";
+  }
+
+  [data-icon-set="icons-test/glyphs:glyphs"][data-icon="star"]::before {
+    content: "*";
+  }
+}

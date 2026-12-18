@@ -189,16 +189,6 @@
     color: var(--layout-tabs-icon-color, var(--tuna-text-muted));
   }
 
-  .layout-tabs-icon::before {
-    content: attr(data-initial);
-  }
-
-  .tabs[data-labels="title"] > .tabs-strip > .tab > .layout-tabs-label > .layout-tabs-icon {
-    display: none;
-    inline-size: auto;
-    block-size: auto;
-  }
-
   .layout-tabs-label[aria-selected="true"] > .layout-tabs-icon {
     color: var(--layout-tabs-icon-selected-color, var(--tuna-text));
   }

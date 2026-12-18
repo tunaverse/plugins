@@ -1,5 +1,5 @@
 #!tuna
-(import (buffers) (document) (views) (keys) (commands) (modes) (web) (haml) (hooks) (options) (tables))
+(import (buffers) (document) (views) (keys) (commands) (modes) (icons) (web) (haml) (hooks) (options) (tables))
 
 ;; This module defines list as a kind constructor, so its own code builds
 ;; lists with cons and quasiquote.
@@ -844,9 +844,8 @@
          [hidden? (and section (folded-at? view section))]
          [chevron (if (and section (empty-body? section))
                       '()
-                      (haml (:span.ui-section-chevron ([data-tuna-at (views:keymap-mark %section-chevron-keys)] [aria-hidden "true"]
-                                                       [data-icon (if hidden? "chevron-right" "chevron-down")])
-                              (if hidden? "▸" "▾"))))]
+                      (haml (:span.ui-section-chevron ([data-tuna-at (views:keymap-mark %section-chevron-keys)] [aria-hidden "true"])
+                              (if hidden? (icons:icon 'chevron-right "▸") (icons:icon 'chevron-down "▾")))))]
          [ellipsis (if hidden? (haml (:span.ui-section-ellipsis "…")) '())]
          [adornments (if section
                          (fold-right (lambda (entry acc) (let ([h (entry view section)]) (if h (cons h acc) acc)))
