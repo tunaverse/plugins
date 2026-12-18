@@ -17,9 +17,9 @@ let composing = null
 // longer is what the screen drew and no end in it can be named, until
 // the next screen.
 let dirty = false
-// The character key held down whose typing has not yet come as a
-// beforeinput. A dictated word or space, a swipe and an autocorrection
-// come with no keydown, so only the character a keydown typed is a key.
+// A dictated word or space, a swipe and an autocorrection come as the
+// same beforeinput as a typed character, but with no keydown: only the
+// character its own keydown typed is a key.
 let press = null
 
 const viewMark = () => host.parentElement.getAttribute('data-tuna-at')
