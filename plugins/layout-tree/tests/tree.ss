@@ -363,12 +363,14 @@
   (check-equal? "a.txt" (row-at))
   (finish!))
 
-(test "point does not follow a selection onto a locked view, such as a prompt asked from the tree"
+(test "point does not follow a selection onto a locked view, such as a prompt asked from the tree, and the prompt's region is not called Your windows"
   (start!)
   (point-to! "c.txt")
   (layout-test/focus:ask!)
   (check (not (eq? t (layout:selected-view))))
   (check-equal? "c.txt" (row-at))
+  (check-equal? 1 (let count ([o (outline)])
+                    (if (pair? o) (+ (if (equal? (car o) "Your windows") 1 0) (count (car o)) (count (cdr o))) 0)))
   (layout-test/focus:end-prompt!)
   (check-equal? "c.txt" (row-at))
   (finish!))

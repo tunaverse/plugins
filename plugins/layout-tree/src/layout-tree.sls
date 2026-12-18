@@ -71,7 +71,7 @@
   (values 'region
           (cond
             [(not (layout:parent node)) "Screen"]
-            [(document:node-attribute node 'other-view #f) "Your windows"]
+            [(and (document:node-attribute node 'other-view #f) (not (layout:locked? node))) "Your windows"]
             [else (layout:part-title node)])))
 
 (define (describe-split node)

@@ -1,15 +1,19 @@
 @layer defaults, themes, preferences;
 
 @layer defaults {
-  .ui-section-heading > .line:has(> .node > .layout-tree-row) {
-    display: flex;
+  .ui-section-heading > .line:has(.layout-tree-row) {
     flex: 1 1 auto;
     min-inline-size: 0;
   }
 
+  /* A span covering the row, as flash's backdrop or a preview's highlight,
+     wraps the row's node in an inline element, so the row is an inline box
+     as wide as its line rather than a flex item of the line. */
   .layout-tree-row {
-    display: flex;
-    flex: 1 1 auto;
+    display: inline-flex;
+    inline-size: 100%;
+    box-sizing: border-box;
+    vertical-align: top;
     align-items: center;
     gap: var(--layout-tree-row-gap, var(--tuna-space-2));
     min-inline-size: 0;
