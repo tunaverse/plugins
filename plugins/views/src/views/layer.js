@@ -537,8 +537,6 @@ function edited(n, e) {
   return { n, edits: [e], cursors: [typed(e.from + length), ...cursorsNow().slice(1).map(past)] }
 }
 
-// The cursors as shown, where the next input starts: the screen's, or
-// where the inputs shown since left them.
 const cursorsNow = () => (steps.length > 0 ? steps[steps.length - 1].cursors : screenCursors())
 
 function screenCursors() {
@@ -555,8 +553,7 @@ export function definePreview(name, fn) {
   kinds.set(name, fn)
 }
 
-// As keys:page-key-name names the keys of the screen's map; a key
-// named WITHOUT Shift leaves it out.
+// As keys:page-key-name names the keys of the screen's map.
 function keyName(item, without) {
   const mods = item.modifiers ?? []
   if (mods.includes('alt-graph')) return item.key
@@ -567,10 +564,9 @@ function keyName(item, without) {
     + item.key
 }
 
-// The kind the map gives a key: a key it lists, by its entry; a
-// character it does not list types; any other is bound to nothing,
-// undefined. As in Emacs, a key bound to nothing with Shift is the key
-// without it, and moves the region's end.
+// A character the map does not list types, as <printing-char> binds
+// it. As in Emacs, a key bound to nothing with Shift is the key without
+// it, and moves the region's end.
 function callOf(item) {
   const keys = preview.keys ?? {}
   const kindOf = (name) => (Object.hasOwn(keys, name) ? keys[name]
@@ -581,8 +577,6 @@ function callOf(item) {
   return other == null ? null : { kind: other, extend: true }
 }
 
-// The text of the line AT from FROM to TO, where no closed element
-// lies within them.
 function textIn(at, from, to) {
   let text = ''
   for (const p of at.parts) {
@@ -593,8 +587,6 @@ function textIn(at, from, to) {
   return text
 }
 
-// The text from FROM to TO as shown, in lines held one after the
-// other, a newline between two.
 function textAsShown(from, to) {
   let text = ''
   for (let pos = from; ; ) {
@@ -612,9 +604,7 @@ function textAsShown(from, to) {
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
-// The rows as shown, for a kind, all within the rows the page holds:
-// the text between two positions, and the grapheme cluster beside one
-// in a line's text; where a word ends; whether a place is laid out.
+// A kind reads the rows the page holds, as shown, and nothing past them.
 function rowsAsShown() {
   let reader = null
   const r = () => (reader ??= read([host], host.getBoundingClientRect().left, (el) => el.localName === 'tuna-scroller', written.length === 0 ? undefined : shownAt))
@@ -639,10 +629,8 @@ function rowsAsShown() {
 const isEdit = (r) => Number.isInteger(r?.from) && Number.isInteger(r.to) && r.from <= r.to && typeof r.text === 'string'
 const isMove = (r) => Number.isInteger(r?.point) && (r.side === 1 || r.side === -1) && (r.goal == null || Number.isFinite(r.goal)) && (r.mark ?? null) === null
 
-// What a key's kind makes of each cursor shown, on the rows as shown
-// before it: the edits, written at once, or the moves. A kind that
-// gives nothing, edits that meet, and an edit where a region is set,
-// which Tuna's options say what typing does to, show nothing.
+// An edit where a region is set shows nothing: what typing does to a
+// region is Tuna's options' to say.
 function keyStep(entry) {
   const item = entry.item
   if (host === null || composing !== null || preview?.show !== true || item.type !== 'key' || typeof item.key !== 'string') return null

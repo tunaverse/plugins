@@ -3676,16 +3676,13 @@
                             (buffers:piece-length (buffers:edit-inserted e)) (if r (receipt-number r) 'null) (if r (receipt-text r) 'null))))
                 (list-tail edits (fxmax 0 (fx- (length edits) most-moved)))))])))
 
-  ;; What the page may show before Tuna runs a key, by the page's name
-  ;; for the key: the preview kind of each key whose command has one,
-  ;; and no kind for each character key that does other than what an
-  ;; unnamed character does, or for a key bound with Shift, which the
-  ;; page would otherwise take for the key without it. With them the
-  ;; cursors whose effects it shows and what their kinds are told.
-  ;; Nothing while a key's meaning waits on what came before it, or for
-  ;; a secret buffer, whose typing no page shows. The keys are drawn
-  ;; with previews off too: what the page shows is a display setting,
-  ;; and must not change what the page measures and tells.
+  ;; A character key that runs other than what an unnamed character
+  ;; runs is drawn with no kind, as is a key bound with Shift, or the
+  ;; page would take it for the key without them. Nothing is drawn while
+  ;; a key's meaning waits on what came before it, or for a secret
+  ;; buffer, whose typing no page shows. The keys are drawn with
+  ;; previews off too: what the page shows is a display setting, and
+  ;; must not change what it measures and tells.
   (define (preview-prop v c)
     (let ([b (bound-buffer v)])
       (and b (not (keys:pending c)) (not (keys:reading c)) (not (keys:prefix-description c))
