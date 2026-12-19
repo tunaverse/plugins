@@ -186,7 +186,7 @@
       " replace(0, 3, 'Say'); replace(4, 7, 'Apple');"
       " document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'x', code: 'KeyX' }));"
       " return true; })()"))
-  (check-equal? "Say Apple" (evaluate "document.querySelector('.view-lines[contenteditable=\"true\"] .line').textContent"))
+  (check-equal? "Say Applex" (evaluate "document.querySelector('.view-lines[contenteditable=\"true\"] .line').textContent"))
   (relay "hold(null)")
   (check-equal? '() (test-runner:reports-during (lambda () (relay "send(0)") (wait-for-text "Say Applex\n"))))
   (let ([inputs (inputs-of '(key edit select))])

@@ -219,6 +219,7 @@ export function read(roots, left, foreign, shift) {
       walk(root, null, open)
     }
   }
+  const allGaps = gaps
 
   function unitsOf(b) {
     if (b.units !== null) return b.units
@@ -442,6 +443,50 @@ export function read(roots, left, foreign, shift) {
   }
 
   const firstOf = (b) => (unitsOf(b).length > 0 ? b.units[0].start : b.emptyAt)
+  const lastOf = (b) => (unitsOf(b).length > 0 ? b.units[b.units.length - 1].end : b.emptyAt)
+
+  function blockWith(pos) {
+    let lo = 0
+    let hi = blocks.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      const first = firstOf(blocks[mid])
+      if (first !== null && first <= pos) lo = mid + 1
+      else hi = mid
+    }
+    const b = blocks[lo - 1]
+    return b !== undefined && lastOf(b) !== null && pos <= lastOf(b) ? b : null
+  }
+
+  // A line of text held whole, every position of it a place in text
+  // the page edits as characters, and its grapheme clusters those of
+  // its text as one: a face may part a cluster between two nodes, and
+  // neither part alone tells where the cluster ends.
+  function plainLine(b) {
+    if (b === null || !b.el.matches('.line[data-tuna-at]') || b.el.querySelector('[data-tuna-piece], [data-tuna-count]') !== null) return false
+    if (b.plain !== undefined) return b.plain
+    b.plain = false
+    if (b.runs.length === 0) return (b.plain = b.emptyOffers)
+    if (!b.runs.every((r) => r.node !== undefined && r.per === 1 && r.offers === 2) || b.joins.size > 0) return false
+    const units = unitsOf(b)
+    if (b.runs.length > 1) {
+      let i = 0
+      for (const { segment } of graphemes.segment(b.runs.map((r) => r.node.data).join(''))) {
+        const u = units[i++]
+        if (u === undefined || segment.length !== u.b - u.a) return false
+      }
+      if (i !== units.length) return false
+    }
+    return (b.plain = true)
+  }
+
+  // The line before or after B, where nothing left out lies between.
+  function besideLine(b, way) {
+    const next = blocks[b.index + way]
+    if (next === undefined) return null
+    const [a, z] = way > 0 ? [b, next] : [next, b]
+    return a.gaps === z.gaps && lastOf(a) !== null && firstOf(z) === lastOf(a) + 1 ? next : null
+  }
 
   // The first thing laid out from unit I of block K on, the WAY given:
   // how many stand-ins the walk had passed when it read it, and for one
@@ -672,6 +717,32 @@ export function read(roots, left, foreign, shift) {
   }
 
   return {
+    // From POS past what is no word and then past a word, the WAY
+    // given, as Tuna's word motion goes: a letter, a digit or one of
+    // WORDS is of a word, a line's end is not. The walk stops at the
+    // first or last line of the text where nothing is left out beyond
+    // it. Null where it meets other than plain lines held whole.
+    word(pos, way, words) {
+      const inWord = (c) => /[\p{Alphabetic}\p{N}]/u.test(c) || words.includes(c)
+      let b = blockWith(pos)
+      let found = false
+      for (;;) {
+        if (!plainLine(b)) return null
+        const text = [...b.runs.map((r) => r.node.data).join('')]
+        const first = firstOf(b)
+        for (let i = pos - first; way > 0 ? i < text.length : i > 0; i += way) {
+          if (inWord(text[way > 0 ? i : i - 1])) found = true
+          else if (found) return first + i
+        }
+        const next = besideLine(b, way)
+        if (found || next === null) {
+          const edge = way > 0 ? b.index === blocks.length - 1 && b.gaps === allGaps : b.index === 0 && b.gaps === 0
+          return found || edge ? (way > 0 ? lastOf(b) : first) : null
+        }
+        b = next
+        pos = way > 0 ? firstOf(b) : lastOf(b)
+      }
+    },
     // The text from FROM up to TO, for each block that holds any of
     // it: the text node and offset where it starts there and where it
     // ends. What a block holds between the two goes with them, as a

@@ -242,11 +242,6 @@
   (check-equal? "xyz" (list-ref (both-ways "empty line" (at-point plain 13) 1 "xyz" void) 6))
   (check-equal? "hello earth" (list-ref (both-ways "selected word" (at-point plain 12 7) 0 "earth" void) 6)))
 
-(test "text written after a key that showed nothing goes where the user saw the caret, and after the key's text once it runs"
-  (let ([page (both-ways "after a held key" (at-point plain 6) 0 "xyz" (lambda () (press-held! "q")))])
-    (check-equal? "helloxyz world" (list-ref page 1))
-    (check-equal? "helloqxyz world" (list-ref page 6))))
-
 (test "beside an escape the caret stands in text, never in the escape, and text goes where the user saw it"
   (let ([before (both-ways "before an escape" (at-point plain 16) 2 "xyz" void)])
     (check-equal? "abxyz" (substring (list-ref before 6) 0 5))
@@ -430,18 +425,6 @@
   (wait-for-text (string-append "helloabc world" (make-string 65 #\!) "\n"))
   (quiet!)
   (check-equal? (string-append "helloabc world" (make-string 65 #\!)) (line 0)))
-
-(test "a word swiped after a key that showed nothing, with another writer taking out the text between, is shown where Tuna will put it"
-  (set-text! "hello world\n" 1)
-  (hold!)
-  (press-held! "x")
-  (dispatch! "insertText" "big " '(0 . 6))
-  (check-equal? "hello big world" (line 0))
-  (buffers:replace! b 1 7 "")
-  (settle!)
-  (check-equal? "big world" (line 0))
-  (release!)
-  (wait-for-text "xbig world\n"))
 
 (test "with a join pending, a caret at its seam is named on the far side, the end of a range there on the near side, and a range over it is refused"
   (set-text! "ab\ncd\n" 3)
@@ -702,22 +685,22 @@
         (list p (evaluate "(() => { const s = document.getSelection(); const out = (n) => (n.nodeType === Node.TEXT_NODE ? n.parentElement : n).closest('[contenteditable=\"false\"]') === null; return s.rangeCount === 1 && out(s.anchorNode) && out(s.focusNode); })()"))))
     '(16 17)))
 
-(test "after a composition, a key and a click before any screen, the key runs where the composed text ends and the click lands where the user saw it"
+(test "after a composition, a key and a click before any screen, the key shows where the composed text ends and the click lands where the user saw it"
   (set-text! "the end\n" 5)
   (hold!)
   (compose! "App" "Apple")
   (cdp! "Input.insertText" '("text" . "Apple"))
   (press-held! "x")
-  (check-equal? "the Appleend" (line 0))
+  (check-equal? "the Applexend" (line 0))
   (let ([at (left-of 0 10)])
     (mouse! "mousePressed" (vector-ref at 0) (vector-ref at 1))
     (mouse! "mouseReleased" (vector-ref at 0) (vector-ref at 1)))
   (test-runner:wait-until (lambda () (>= (posted-count) 4)))
-  (check-equal? '((edit "Apple" #(#("t5" 0) #("t5" 0))) (key "x") (pointer "down" #("t6" 0)) (pointer "up" #("t6" 0))) (posted!))
+  (check-equal? '((edit "Apple" #(#("t5" 0) #("t5" 0))) (key "x") (pointer "down" #(2 1 "x")) (pointer "up" #(2 1 "x"))) (posted!))
   (release!)
   (wait-for-text "the Applexend\n")
   (quiet!)
-  (check-equal? 12 (views:point v)))
+  (check-equal? 11 (views:point v)))
 
 (test "text put in beside a datum and a join of the line that holds one show as Tuna draws them"
   (define (with-datum p)

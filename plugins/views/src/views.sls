@@ -7159,6 +7159,7 @@
 (tables:set! web:scripts 'views-rows "views/rows.js")
 (tables:set! web:scripts 'views-layer "views/layer.js")
 (tables:set! web:scripts 'views-input "views/input.js")
+(tables:set! web:scripts 'views-previews "views/previews.js")
 (for-each (lambda (event) (tables:set! web:page-attributes (string-append "data-on:" event) "@tunaPointer(evt)"))
           '("mousedown__window" "mouseup__window" "mousemove__window__throttle.32ms.trailing"))
 ;; A press is Tuna's, so the browser's menu for it is not shown.

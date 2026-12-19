@@ -1,5 +1,5 @@
 import { caretOf, codePoints } from 'views-marks'
-import { placeOf } from 'views-rows'
+import { placeOf, read } from 'views-rows'
 
 // The selected view's rows, which the page edits, and the screen they
 // were last drawn by: the primary cursor's point, side and mark, the
@@ -14,8 +14,10 @@ let pending = []
 // The layer: what the page shows that no screen has confirmed, one step
 // per input shown, in order. A step's EDITS replace positions as shown
 // before it, apart and in order, each FROM, TO and TEXT, which may break
-// lines; CURSOR is the primary cursor after it; RECORDS are the changes
-// its last apply made to the rows, which undo inverts newest first.
+// lines; CURSORS are the cursors shown after it, primary first, each its
+// POINT, SIDE, MARK, GOAL, whether the mark is TEMPORARY, and what a kind
+// KEPT through a run; RECORDS are the changes its last apply made to
+// the rows, which undo inverts newest first.
 let steps = []
 // The edits now in the rows, as apply wrote them: a step's last first,
 // so each edit's positions are those as shown when it was written.
@@ -31,6 +33,11 @@ let composing = null
 let reverted = false
 let count = null
 let browserWrite = null
+let preview = null
+const kinds = new Map()
+// Keys are shown only while fewer inputs than this are pending, which
+// bounds what a screen replays.
+const mostPending = 64
 // A change the browser makes is told to the observer before the event
 // that ends its write, so the observer keeps what it is told.
 const changes = []
@@ -347,7 +354,7 @@ function highlight() {
   else CSS.highlights.delete(highlightName)
 }
 
-const cursor = () => (steps.length === 0 ? null : steps[steps.length - 1].cursor)
+const cursor = () => (steps.length === 0 ? null : steps[steps.length - 1].cursors[0])
 
 function selectCursor() {
   const s = document.getSelection()
@@ -505,8 +512,8 @@ function stepOf(entry) {
   let from
   let to
   if (entry.names === null) {
-    const c = cursor() ?? startCursor()
-    if (c === null || c.mark !== null) return null
+    const c = cursorsNow()[0]
+    if (c === undefined || c.mark !== null) return null
     from = to = c.point
   } else {
     from = shownEnd(entry.names[0], false)
@@ -514,15 +521,165 @@ function stepOf(entry) {
   }
   if (from === null || to === null) return null
   if (item.type === 'select') {
-    return { n: entry.n, edits: [], cursor: { point: to, side: 1, mark: from === to ? null : from } }
+    return { n: entry.n, edits: [], cursors: [{ ...typed(to), mark: from === to ? null : from, temporary: from !== to }] }
   }
   if (from > to || typeof item.text !== 'string') return null
-  return { n: entry.n, edits: [{ from, to, text: item.text }], cursor: { point: from + codePoints(item.text), side: 1, mark: null } }
+  return edited(entry.n, { from, to, text: item.text })
 }
 
-function startCursor() {
-  if (confirmedState === null || !Number.isInteger(confirmedState.point)) return null
-  return { point: confirmedState.point, side: confirmedState.side, mark: confirmedState.mark === confirmedState.point ? null : confirmedState.mark }
+const typed = (point) => ({ point, side: 1, mark: null, goal: null, temporary: false, kept: null })
+
+// An edit the platform makes is the primary cursor's; the others keep
+// to the text around them.
+function edited(n, e) {
+  const length = codePoints(e.text)
+  const past = (c) => ({ ...c, point: c.point <= e.from ? c.point : c.point >= e.to ? c.point + length - (e.to - e.from) : e.from + length })
+  return { n, edits: [e], cursors: [typed(e.from + length), ...cursorsNow().slice(1).map(past)] }
+}
+
+// The cursors as shown, where the next input starts: the screen's, or
+// where the inputs shown since left them.
+const cursorsNow = () => (steps.length > 0 ? steps[steps.length - 1].cursors : screenCursors())
+
+function screenCursors() {
+  if (confirmedState === null || !Number.isInteger(confirmedState.point)) return []
+  const given = Array.isArray(preview?.cursors) && preview.cursors.length > 0 ? preview.cursors
+    : [{ point: confirmedState.point, side: confirmedState.side, mark: confirmedState.mark === confirmedState.point ? null : confirmedState.mark }]
+  return given.map((c) => ({ point: c.point, side: c.side === -1 ? -1 : 1, mark: Number.isInteger(c.mark) ? c.mark : null,
+                             goal: Number.isFinite(c.goal) ? c.goal : null, temporary: c.temporary === true, kept: null }))
+}
+
+export function definePreview(name, fn) {
+  if (typeof name !== 'string' || !/^[a-z0-9-]{1,64}$/.test(name)) throw new TypeError(`not a preview kind's name: ${name}`)
+  if (typeof fn !== 'function') throw new TypeError(`not a function: ${fn}`)
+  kinds.set(name, fn)
+}
+
+// As keys:page-key-name names the keys of the screen's map; a key
+// named WITHOUT Shift leaves it out.
+function keyName(item, without) {
+  const mods = item.modifiers ?? []
+  if (mods.includes('alt-graph')) return item.key
+  return (mods.includes('control') ? 'C-' : '')
+    + (mods.some((m) => m === 'alt' || m === 'left-option' || m === 'right-option') ? 'M-' : '')
+    + (mods.includes('shift') && codePoints(item.key) !== 1 && !without ? 'S-' : '')
+    + (mods.includes('super') ? 's-' : '')
+    + item.key
+}
+
+// The kind the map gives a key: a key it lists, by its entry; a
+// character it does not list types; any other is bound to nothing,
+// undefined. As in Emacs, a key bound to nothing with Shift is the key
+// without it, and moves the region's end.
+function callOf(item) {
+  const keys = preview.keys ?? {}
+  const kindOf = (name) => (Object.hasOwn(keys, name) ? keys[name]
+    : codePoints(name) === 1 && name !== ' ' && !/\p{Cc}/u.test(name) ? keys['<printing-char>'] ?? null : undefined)
+  const kind = kindOf(keyName(item))
+  if (kind !== undefined || !keyName(item).includes('S-')) return kind == null ? null : { kind, extend: false }
+  const other = kindOf(keyName(item, true))
+  return other == null ? null : { kind: other, extend: true }
+}
+
+// The text of the line AT from FROM to TO, where no closed element
+// lies within them.
+function textIn(at, from, to) {
+  let text = ''
+  for (const p of at.parts) {
+    if (p.end <= from || p.start >= to) continue
+    if (p.closed) return null
+    text += p.node.data.slice(unitsBefore(p.node.data, Math.max(from, p.start) - p.start), unitsBefore(p.node.data, Math.min(to, p.end) - p.start))
+  }
+  return text
+}
+
+// The text from FROM to TO as shown, in lines held one after the
+// other, a newline between two.
+function textAsShown(from, to) {
+  let text = ''
+  for (let pos = from; ; ) {
+    const at = lineAt(pos)
+    if (at === null) return null
+    const part = textIn(at, pos, Math.min(to, at.end))
+    if (part === null) return null
+    text += part
+    if (to <= at.end) return text
+    text += '\n'
+    pos = at.end + 1
+    if (lineAt(pos)?.start !== pos) return null
+  }
+}
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+// The rows as shown, for a kind, all within the rows the page holds:
+// the text between two positions, and the grapheme cluster beside one
+// in a line's text; where a word ends; whether a place is laid out.
+function rowsAsShown() {
+  let reader = null
+  const r = () => (reader ??= read([host], host.getBoundingClientRect().left, (el) => el.localName === 'tuna-scroller', written.length === 0 ? undefined : shownAt))
+  const position = (pos) => Number.isInteger(pos)
+  return {
+    text: (from, to) => (position(from) && position(to) && from <= to ? textAsShown(from, to) : null),
+    cluster(pos, way) {
+      const at = position(pos) ? lineAt(pos) : null
+      if (at === null) return null
+      const edges = at.parts.filter((p) => p.closed && p.end > p.start)
+      const text = way < 0 ? textIn(at, Math.max(at.start, ...edges.filter((p) => p.end <= pos).map((p) => p.end)), pos)
+        : textIn(at, pos, Math.min(at.end, ...edges.filter((p) => p.start >= pos).map((p) => p.start)))
+      if (text === null) return null
+      const parts = [...graphemes.segment(text)]
+      return (way < 0 ? parts[parts.length - 1] : parts[0])?.segment ?? textAsShown(way < 0 ? pos - 1 : pos, way < 0 ? pos : pos + 1)
+    },
+    word: (pos, way, words) => (position(pos) && (way === 1 || way === -1) ? r().word(pos, way, typeof words === 'string' ? words : '') : null),
+    laid: (pos, side) => position(pos) && r().caret(pos, side) !== null,
+  }
+}
+
+const isEdit = (r) => Number.isInteger(r?.from) && Number.isInteger(r.to) && r.from <= r.to && typeof r.text === 'string'
+const isMove = (r) => Number.isInteger(r?.point) && (r.side === 1 || r.side === -1) && (r.goal == null || Number.isFinite(r.goal)) && (r.mark ?? null) === null
+
+// What a key's kind makes of each cursor shown, on the rows as shown
+// before it: the edits, written at once, or the moves. A kind that
+// gives nothing, edits that meet, and an edit where a region is set,
+// which Tuna's options say what typing does to, show nothing.
+function keyStep(entry) {
+  const item = entry.item
+  if (host === null || composing !== null || preview?.show !== true || item.type !== 'key' || typeof item.key !== 'string') return null
+  const call = callOf(item)
+  const fn = call === null ? undefined : kinds.get(call.kind)
+  const from = cursorsNow()
+  if (fn === undefined || from.length === 0) return null
+  const rows = rowsAsShown()
+  const results = from.map((c, index) => {
+    try {
+      return fn({ ...c, index, view: host.parentElement, key: keyName(item), text: item.key, hit: null, data: preview.data ?? {}, rows })
+    } catch (e) {
+      reportError(e)
+      return null
+    }
+  })
+  if (results.every(isEdit)) {
+    if (call.extend || from.some((c) => c.mark !== null)) return null
+    const order = results.map((e, i) => ({ ...e, i })).sort((a, b) => a.from - b.from)
+    if (order.some((e, k) => k > 0 && (e.from < order[k - 1].to || e.from === order[k - 1].from))) return null
+    const cursors = []
+    order.reduce((delta, e) => {
+      cursors[e.i] = typed(e.from + delta + codePoints(e.text))
+      return delta + codePoints(e.text) - (e.to - e.from)
+    }, 0)
+    return { n: entry.n, edits: order.map(({ from, to, text }) => ({ from, to, text })), cursors }
+  }
+  if (!results.every((r) => isMove(r) && rows.laid(r.point, r.side))) return null
+  // A move with Shift sets the mark where the cursor was, or keeps the
+  // one set; one without takes a mark Shift set away, and keeps any
+  // other; a kind that says the mark goes takes it away.
+  return { n: entry.n, edits: [], cursors: results.map((r, i) => {
+    const c = from[i]
+    const [mark, temporary] = call.extend ? [c.mark ?? c.point, c.mark === null || c.temporary]
+      : r.mark === null || c.temporary ? [null, false] : [c.mark, false]
+    return { point: r.point, side: r.side, mark, goal: r.goal ?? null, temporary, kept: r.kept ?? null }
+  }) }
 }
 
 function show(entry, step) {
@@ -536,7 +693,7 @@ function show(entry, step) {
 }
 
 function adopt(entry, w) {
-  const step = { n: entry.n, edits: [{ from: w.from, to: w.to, text: w.text }], cursor: { point: w.from + codePoints(w.text), side: 1, mark: null }, records: w.records }
+  const step = { ...edited(entry.n, { from: w.from, to: w.to, text: w.text }), records: w.records }
   written.push({ n: entry.n, from: w.from, to: w.to, text: w.text, length: codePoints(w.text), node: w.node })
   steps.push(step)
   entry.step = step
@@ -567,7 +724,10 @@ function note(detail) {
     shownSteps()
     return
   }
-  if (entry.names !== undefined && !reverted && show(entry, stepOf(entry))) {
+  if (reverted) return
+  const step = entry.names !== undefined ? stepOf(entry)
+    : pending.length <= mostPending && pending.every((e) => e === entry || e.step !== undefined) ? keyStep(entry) : null
+  if (show(entry, step)) {
     shownSteps()
     host.parentElement.reveal()
   }
@@ -592,10 +752,22 @@ function prop(name) {
   }
 }
 
+// A screen bears the layer out where every input it ended showed, and
+// it drew what the layer showed after the newest of them, or, ending
+// none, what the screen before drew: the steps after them then hold.
+function correction(was, gone) {
+  if (was === null || was.view !== confirmedState.view || gone.some((e) => e.step === undefined)) return true
+  const differs = (a, b) => a.point !== b.point || a.side !== b.side || (a.mark ?? null) !== (b.mark ?? null)
+  if (gone.length === 0) return confirmedState.version !== was.version || differs(was, confirmedState)
+  const [now, predicted] = [screenCursors(), gone[gone.length - 1].step.cursors]
+  return gone.reduce((v, e) => v + e.step.edits.length, was.version) !== confirmedState.version
+    || now.length !== predicted.length || predicted.some((c, i) => differs(c, now[i]))
+}
+
 // After each screen the page shows its pending inputs again, from what
 // the screen drew: each edit and select where its names now stand, and
-// each other input as it showed before, while every one before it
-// showed.
+// each key, while every key before it showed, as it showed before; or,
+// where the screen is not what the layer showed, as its kind now says.
 function replay() {
   const told = outcomes()
   if (host === null || told === null) return
@@ -607,16 +779,19 @@ function replay() {
   const version = Number(scroller.getAttribute('data-version'))
   const view = `${scroller.getAttribute('data-view')}.${scroller.getAttribute('data-showing')}`
   confirmedState = { point: selection?.[1], mark: selection?.[0], side: primary?.[1] === -1 ? -1 : 1, version, view }
+  preview = prop('preview')
+  const corrected = correction(was, pending.filter((entry) => ended(told, entry.n)))
   pending = pending.filter((entry) => !ended(told, entry.n))
   const moved = scroller.hasAttribute('moved') ? prop('moved') : []
   const since = Array.isArray(moved) ? moved.filter((e) => e[0] > (was?.version ?? version)) : null
   moveNames(was !== null && was.view === view && since !== null && since.length === version - was.version ? since : null, told, version)
   let showing = true
-  for (const entry of pending) {
+  pending.forEach((entry, i) => {
+    const kept = entry.step
+    entry.step = undefined
     if (entry.names !== undefined) showing = show(entry, stepOf(entry)) && showing
-    else if (showing && entry.step !== undefined) showing = show(entry, entry.step)
-    else showing = false
-  }
+    else showing = showing && i < mostPending && show(entry, corrected ? keyStep(entry) : kept ?? null)
+  })
   if (steps.length > 0) shownSteps()
 }
 
