@@ -44,7 +44,9 @@
 
 (test "killing the last buffer shows *scratch* in the user's views it emptied; a dedicated region's and a locked part's stay empty"
   (let ([notes (buffers:make "notes" "")])
+    (layout:set-part-attribute! (layout:region-of sidebar) 'dedicated #f)
     (for-each (lambda (v) (views:set-buffer! v notes)) (list gone kept sidebar locked))
+    (layout:set-part-attribute! (layout:region-of sidebar) 'dedicated #t)
     (buffers:kill! (buffers:find "*scratch*"))
     (settle)
     (check-equal? '("notes" "notes" "notes" "notes") (map shown (list gone kept sidebar locked)))

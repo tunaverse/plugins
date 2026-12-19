@@ -31,7 +31,7 @@
    choose-datum! parent-part child-part sibling-part end-part shift-part! lift-part! lower-part! raise-part!
    splice-part! wrap-part! deletion-successor check-unlocked check-holds-no-locked mode-key? beside-in! part-datum? container-entry
    note-before! note-after! note-displayed! history-step! kids-of parent-in drawn-in? holds-range? popups-index index-atom-list datum-attributes with-attributes
-   rule? region? splittable-in? dedicated-in? keeps-history-in? cycle-atoms after-other-view other-view-set at-prompt?)
+   rule? region? splittable-in? dedicated-in? undedicated-view keeps-history-in? cycle-atoms after-other-view other-view-set at-prompt?)
 
   (define main-thread (get-thread-id))
 
@@ -349,6 +349,11 @@
 
   (define (dedicated-in? ix n)
     (let ([r (enclosing-region ix n)]) (and r (rule? r 'dedicated))))
+
+  ;; The one view views:set-buffer! may give another buffer whatever its
+  ;; region's rules, as Emacs code binds window-dedicated-p to nil around
+  ;; set-window-buffer.
+  (define undedicated-view (make-thread-parameter #f))
 
   (define (keeps-history-in? ix region)
     (not (or (locked-in? ix region) (and (rule? region 'unsplittable) (rule? region 'dedicated)))))
@@ -1711,9 +1716,12 @@
                  [b (let ([p (assq 'buffer (vector-ref d 1))]) (and p (buffers:find (cdr p))))]
                  [p (let ([p (assv id points)]) (and p (cdr p)))])
             (cond
+              ;; A step restores what each view showed whatever its
+              ;; region's rules, as Emacs's set-window-configuration does.
               [b
                (unless (eq? (views:buffer v) b)
-                 (views:set-buffer! v b))
+                 (parameterize ([undedicated-view v])
+                   (views:set-buffer! v b)))
                (when p
                  (views:set-point! v (fxmin p (fx- (document:length (buffers:document b)) 1))))]
               [(not (views:buffer v)) (views:replace-buffer! v)]))
@@ -2311,6 +2319,18 @@
 
 (define (%dedicated? v)
   (let ([a (view-node v)]) (and a (dedicated-in? (current-index) a))))
+
+;; views knows no regions, so the rule that binds code too, as Emacs's
+;; set-window-buffer refuses a strongly dedicated window another buffer,
+;; is advice here.
+(define (%refuse-dedicated next v b)
+  (when (and (views:view? v) (buffers:buffer? b) (buffers:live? b)
+             (not (eq? v (undedicated-view)))
+             (not (eq? (views:buffer v) b)))
+    (let* ([id (views:id v)] [ix (index-of-id id)])
+      (when (and ix (dedicated-in? ix (index-atom ix id)))
+        (error 'views:set-buffer! "the view's region is dedicated to its buffers" v))))
+  (next v b))
 
 (hooks:define-hook after-switch-to-buffer
   "Called with the selected view, the buffer it showed and its point there, after layout:switch-to-buffer shows another buffer in it.")
@@ -3063,4 +3083,5 @@
 (tables:set! web:input-handlers "key" %handle-key)
 (tables:set! web:stylesheets 'layout "layout/layout.css")
 (advice-add! batch-ended %end-batch)
+(advice-add! views:set-buffer! %refuse-dedicated)
 (on-exit save-now!)

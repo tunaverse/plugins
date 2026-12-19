@@ -243,6 +243,26 @@
   (test-user:press! "C-x w d")
   (check-equal? #f (document:node-attribute (layout:region-of notes) 'dedicated #f)))
 
+(test "views:set-buffer! refuses Files, of a dedicated region, another buffer and leaves it showing Files; Files again and notes.org, of the user's region, are accepted"
+  (start!)
+  (check-raises (test-runner:raised-with 'views:set-buffer! "the view's region is dedicated to its buffers")
+                (views:set-buffer! files (scratch)))
+  (check-equal? "Files" (name-of files))
+  (views:set-buffer! files files-buffer)
+  (check-equal? "Files" (name-of files))
+  (views:set-buffer! notes (scratch))
+  (check-equal? "*scratch*" (name-of notes)))
+
+(test "C-c <left> restores notes.org in a region dedicated since plan.org was shown there"
+  (start!)
+  (test-user:press! "C-c f")
+  (test-user:type! "plan.org")
+  (test-user:press! "RET")
+  (test-user:press! "C-x w d")
+  (test-user:press! "C-c <left>")
+  (check-equal? "notes.org" (name-of notes))
+  (check (layout:dedicated? (layout:region-of notes))))
+
 (test "the first prompt places the minibuffer's line, and C-c <left> after the command restores notes.org"
   (start!)
   (test-user:press! "C-c f")
