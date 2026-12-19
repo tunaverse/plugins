@@ -18,15 +18,21 @@ definePreview('erase-forward', ({ point, rows }) => {
 // blanks that end the line it ends and start the text after it: none
 // of that changes anything where the text before the cursor is a whole
 // line that starts and ends in other than a blank, and the text after
-// starts with none. The line is read back to the break before it, a
-// position at a time, which holds in a line cut into pieces too.
+// starts with none. The line is read back to the break before it, as
+// a line cut into pieces is read too: in pieces that double, and one
+// position at a time where a piece would take in what cannot be read.
 definePreview('newline', ({ point, data, rows }) => {
   const at = { from: point, to: point, text: '\n' }
   if (data.newline !== 'unindented') return data.newline === 'plain' ? at : null
-  let start = point
-  for (let c = rows.text(start - 1, start); c !== '\n'; c = rows.text(start - 1, start)) {
-    if (c === null) return null
-    start--
+  let [start, k] = [point, 1]
+  for (;;) {
+    const piece = rows.text(start - k, start)
+    if (piece?.includes('\n')) {
+      start -= codePoints(piece.slice(piece.lastIndexOf('\n') + 1))
+      break
+    }
+    if (piece === null && k === 1) return null
+    ;[start, k] = piece === null ? [start, 1] : [start - k, k * 2]
   }
   const before = rows.text(start, point)
   const blank = /^[ \t]|[ \t]$/
