@@ -126,10 +126,12 @@
 (define (%root-of which)
   (document:token (buffers:document (if (eq? which 'layout) layout:buffer layout:popups-buffer)) 0))
 
-(define (%datums rows)
-  (let ([screen (%root-of 'layout)] [popups (%root-of 'popups)])
-    (cons (let-values ([(icon label) (%describe screen)]) (%root-datum 'layout icon label screen rows))
-          (if (null? (layout:parts popups)) '() (list (%root-datum 'popups 'floats "Popups" popups rows))))))
+(define (%datums chooser rows)
+  (if chooser
+      (let ([root (chooser)]) (if root (list (%section-datum root '() rows)) '()))
+      (let ([screen (%root-of 'layout)] [popups (%root-of 'popups)])
+        (cons (let-values ([(icon label) (%describe screen)]) (%root-datum 'layout icon label screen rows))
+              (if (null? (layout:parts popups)) '() (list (%root-datum 'popups 'floats "Popups" popups rows)))))))
 
 (define (%row-view-id type value)
   (case type
@@ -147,41 +149,63 @@
     [(root) (%root-of value)]
     [else #f]))
 
-(define %buffer #f)
+(define-record-type %tree
+  (sealed #t)
+  (fields chooser name (mutable buffer) (mutable last-datums) (mutable rows)))
 
-(define %last-datums #f)
+(define %trees '())
 
-(define %rows (make-hashtable equal-hash equal?))
+(define (%tree-of chooser)
+  (or (find (lambda (t) (eq? (%tree-chooser t) chooser)) %trees)
+      (let ([t (make-%tree chooser
+                           (if chooser (format " *Layout*<~a>" (+ (length %trees) 1)) " *Layout*")
+                           #f #f (make-hashtable equal-hash equal?))])
+        (set! %trees (append %trees (list t)))
+        t)))
 
-(define (buffer)
-  (unless (and %buffer (buffers:live? %buffer))
-    (let ([b (or (buffers:find " *Layout*") (buffers:make " *Layout*" (%contents '())))])
-      (modes:set-major-mode mode b)
-      (set! %buffer b)
-      (set! %last-datums #f)))
-  %buffer)
+(define buffer
+  (case-lambda
+    [() (buffer #f)]
+    [(chooser)
+     (unless (or (not chooser) (procedure? chooser))
+       (assertion-violation 'layout-tree:buffer "not a procedure" chooser))
+     (let ([t (%tree-of chooser)])
+       (unless (and (%tree-buffer t) (buffers:live? (%tree-buffer t)))
+         (let ([b (or (buffers:find (%tree-name t)) (buffers:make (%tree-name t) (%contents '())))])
+           (modes:set-major-mode mode b)
+           (%tree-buffer-set! t b)
+           (%tree-last-datums-set! t #f)))
+       (%tree-buffer t))]))
 
-(define (buffer? v) (and %buffer (eq? v %buffer) (buffers:live? v)))
+(define (windows) (layout-split:user-region))
 
-(define (%tree-views) (filter (lambda (v) (eq? (views:buffer v) %buffer)) (layout:views)))
+(define (%live-trees) (filter (lambda (t) (and (%tree-buffer t) (buffers:live? (%tree-buffer t)))) %trees))
+
+(define (%tree-of-buffer b) (find (lambda (t) (eq? (%tree-buffer t) b)) (%live-trees)))
+
+(define (buffer? v) (and (%tree-of-buffer v) #t))
+
+(define (%tree-views t) (filter (lambda (v) (eq? (views:buffer v) (%tree-buffer t))) (layout:views)))
 
 (define (%row-key-at v)
   (let ([s (ui:section-at v)]) (and s (cons (ui:section-type s) (ui:section-value s)))))
 
 (define (%point-to-row! tree-view key)
-  (let* ([identity (hashtable-ref %rows key #f)] [section (and identity (ui:find-section %buffer identity))])
+  (let* ([t (%tree-of-buffer (views:buffer tree-view))]
+         [identity (and t (hashtable-ref (%tree-rows t) key #f))]
+         [section (and identity (ui:find-section (%tree-buffer t) identity))])
     (when section (views:set-point! tree-view (ui:section-heading-start section)))))
 
 ;; A container added above a row, as a prompt's region wraps the screen's
 ;; part, changes the keys on the row's path, so reconcile replaces its
 ;; section and point would land on another row.
-(define (%rebuild!)
-  (let* ([rows (make-hashtable equal-hash equal?)] [datums (%datums rows)])
-    (set! %rows rows)
-    (unless (equal? datums %last-datums)
-      (let ([before (map (lambda (v) (cons v (%row-key-at v))) (views:showing %buffer))])
-        (buffers:reconcile! %buffer (document:token (buffers:document %buffer) 0) datums)
-        (set! %last-datums datums)
+(define (%rebuild! t)
+  (let* ([rows (make-hashtable equal-hash equal?)] [datums (%datums (%tree-chooser t) rows)] [b (%tree-buffer t)])
+    (%tree-rows-set! t rows)
+    (unless (equal? datums (%tree-last-datums t))
+      (let ([before (map (lambda (v) (cons v (%row-key-at v))) (views:showing b))])
+        (buffers:reconcile! b (document:token (buffers:document b) 0) datums)
+        (%tree-last-datums-set! t datums)
         (for-each (lambda (vk)
                     (unless (or (not (cdr vk)) (equal? (cdr vk) (%row-key-at (car vk))))
                       (%point-to-row! (car vk) (cdr vk))))
@@ -208,15 +232,15 @@
   (let* ([selected (layout:selected-view)] [b (buffer)]
          [tree-view (or (layout:find-view b) (layout:display-buffer b layout:display-in-other-view))])
     (layout:select! tree-view)
-    (%rebuild!)
+    (%rebuild! (%tree-of #f))
     (%point-to-row! tree-view (cons 'view (views:id selected)))))
 
 (commands:define-command (refresh)
   "Makes the layout tree again from the layout."
-  (unless (buffer? (buffers:current))
-    (error 'layout-tree:refresh "Not the layout tree"))
-  (set! %last-datums #f)
-  (%rebuild!))
+  (let ([t (%tree-of-buffer (buffers:current))])
+    (unless t (error 'layout-tree:refresh "Not the layout tree"))
+    (%tree-last-datums-set! t #f)
+    (%rebuild! t)))
 
 (commands:define-command (go-to-part)
   "Selects the view of the row at point, or the view of its part used most recently, showing it if its container hides it."
@@ -301,14 +325,13 @@
 ;; A raise here would skip the advice inside, which draws every client.
 (define (%end-batch ended)
   (guard (c [(not (cancelled? c)) (report c)])
-    (when (and %buffer (buffers:live? %buffer) (pair? (%tree-views)))
-      (%rebuild!)))
+    (for-each (lambda (t) (when (pair? (%tree-views t)) (%rebuild! t))) (%live-trees)))
   (ended))
 
 (define (%follow selected previous)
-  (when (and (follow?) %buffer (buffers:live? %buffer) (not (eq? (views:buffer selected) %buffer))
-             (layout:view-node selected) (not (%locked-view? selected)))
-    (for-each (lambda (v) (%point-to-row! v (cons 'view (views:id selected)))) (%tree-views))))
+  (when (and (follow?) (not (buffer? (views:buffer selected))) (layout:view-node selected) (not (%locked-view? selected)))
+    (for-each (lambda (t) (for-each (lambda (v) (%point-to-row! v (cons 'view (views:id selected)))) (%tree-views t)))
+              (%live-trees))))
 
 (define (%set-up)
   (options:set-local! layout:view-title "Layout" buffers:revert-function refresh))

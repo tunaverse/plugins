@@ -6,7 +6,8 @@
 (module %internals
   (parts weight least-weight flex-text column? split-node? with-weight without node-datum replace-node!
    holding-split balanced evened transposed check-size check-rules place! axis-of placed-at
-   datum-attributes with-attribute fraction? counted? position-of positive-weight weighted? depth-of)
+   datum-attributes with-attribute fraction? counted? position-of positive-weight weighted? depth-of
+   users-region? leads-to-users? split?)
 
   (define (parts node)
     (let ([acc '()])
@@ -602,6 +603,13 @@
   (unless (enum-set-member? side (enum-set-universe (layout:directions)))
     (assertion-violation 'layout-split:parts-at-side "not a direction" side))
   (placed-at side))
+
+(define (user-region)
+  (let loop ([x (car (parts (document:token (buffers:document layout:buffer) 0)))])
+    (cond
+      [(users-region? x) x]
+      [(split? x) (let ([c (find leads-to-users? (parts x))]) (and c (loop c)))]
+      [else #f])))
 
 (define (minimum part axis)
   (unless (document:node? part)

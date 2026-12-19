@@ -73,7 +73,7 @@
 (use-plugin layout-tree)
 (use-plugin sidebar
   (config
-    (sidebar:add! layout-tree:buffer "Layout" 'layout)))
+    (sidebar:add! (lambda () (layout-tree:buffer layout-tree:windows)) "Windows" 'layout)))
 (use-plugin breadcrumb
   (config
     (tables:set! status-line:segments breadcrumb:path (status-line:left 40))))
