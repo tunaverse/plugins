@@ -38,7 +38,7 @@
 ;; session never rewrites a file, so it gives none.
 (define (%input s)
   (list (%session-grammar s) "python" (map (lambda (file) (cons file #f)) (%session-files s))
-        (%session-excluded s) (%session-drawn s)))
+        (%session-excluded s) (%session-drawn s) #f))
 
 (define (%paint! s answer)
   (let ([v (%session-faces s)])

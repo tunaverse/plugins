@@ -57,7 +57,7 @@
                   (let-values ([(layers data more)
                                 (highlight doc (list grammar "python"
                                                      (map (lambda (f) (cons f #f)) (treesit-test/session:shipped))
-                                                     excluded drawn)
+                                                     excluded drawn #f)
                                            '())])
                     (car layers)))])
     (check-equal? "x = 'a\xFFFC;é'\ny = 1\nz = 2\n" (document:text doc))

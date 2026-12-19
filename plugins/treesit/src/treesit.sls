@@ -1,6 +1,6 @@
 #!tuna
-(import (syntax-highlighting) (buffers) (document) (jobs) (languages) (modes) (views) (ask) (treesit highlight) (hooks) (options)
-        (tables))
+(import (syntax-highlighting) (syntax) (buffers) (document) (jobs) (languages) (modes) (views) (ask) (treesit highlight) (hooks)
+        (options) (tables))
 
 (define %self (current-owner))
 
@@ -170,10 +170,12 @@
                                        (list nvim-treesitter-queries))
                                (languages:grammar-name grammar) "highlights"))
              (excluded-captures)
-             (%drawn-ranges buffer))])))
+             (%drawn-ranges buffer)
+             (and (syntax:brackets-used? buffer)
+                  (let ([pairs (syntax:mode-bracket-pairs (modes:major-mode buffer))]) (and (pair? pairs) pairs))))])))
 
 (define highlighter
-  (syntax-highlighting:make-highlighter %highlighter (list syntax-highlighting:faces) %highlight-input))
+  (syntax-highlighting:make-highlighter %highlighter (list syntax-highlighting:faces syntax:brackets) %highlight-input))
 
 (define (%input-changed! buffer)
   (let ([language (languages:of (modes:major-mode buffer))])

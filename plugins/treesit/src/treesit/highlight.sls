@@ -550,16 +550,18 @@
           (let ([mid (fxsrl (fx+ lo hi 1) 1)])
             (if (fx<= (fxvector-ref starts mid) x) (loop mid hi) (loop lo (fx- mid 1)))))))
 
-  (define (chunk-raw-byte? s k)
-    (and (fx= (fx- (fxvector-ref (source-byte-starts s) (fx+ k 1)) (fxvector-ref (source-byte-starts s) k)) 1)
-         (fx= (fx- (fxvector-ref (source-char-starts s) (fx+ k 1)) (fxvector-ref (source-char-starts s) k)) 1)))
+  (define (chunk-byte-per-char? s k)
+    (let ([bytes (source-byte-starts s)] [chars (source-char-starts s)])
+      (and (fx< (fx+ k 1) (fxvector-length bytes))
+           (fx= (fx- (fxvector-ref bytes (fx+ k 1)) (fxvector-ref bytes k))
+                (fx- (fxvector-ref chars (fx+ k 1)) (fxvector-ref chars k))))))
 
   (define (byte->char s byte)
     (let* ([k (chunk-of (source-byte-starts s) byte)]
            [from (fxvector-ref (source-byte-starts s) k)]
            [c (fxvector-ref (source-char-starts s) k)])
-      (if (and (fx> byte from) (chunk-raw-byte? s k))
-          (fx+ c 1)
+      (if (chunk-byte-per-char? s k)
+          (fx+ c (fx- byte from))
           (let loop ([i from] [c c])
             (if (fx>= i byte) c (loop (fx+ i 1) (if (continuation? (bytevector-u8-ref (source-bytes s) i)) c (fx+ c 1))))))))
 
@@ -568,8 +570,8 @@
            [from (fxvector-ref (source-byte-starts s) k)]
            [c (fxvector-ref (source-char-starts s) k)]
            [bv (source-bytes s)] [n (bytevector-length bv)])
-      (if (and (fx> char c) (chunk-raw-byte? s k))
-          (fx+ from 1)
+      (if (chunk-byte-per-char? s k)
+          (fx+ from (fx- char c))
           (let loop ([i from] [c c])
             (cond
               [(fx>= i n) n]
@@ -1023,12 +1025,103 @@
     (let ([n (bytevector-length bv)])
       (let loop ([i i]) (if (and (fx< i n) (continuation? (bytevector-u8-ref bv i))) (loop (fx+ i 1)) i))))
 
+  ;; Brackets are the grammar's own tokens, so one in a string or a
+  ;; comment, which is no token of its own, is none. A token is brackets
+  ;; when its bracket characters are one run at its start or its end,
+  ;; each character one bracket: the $ of ${ belongs to its opening as #(
+  ;; belongs to Scheme's, as the / of </ to HTML's, and $(( closes with
+  ;; )), so its closing tokens match it.
+  (define-record-type bracket-search (sealed #t) (fields query parts))
+
+  (define (bracket-code c pairs)
+    (let loop ([ps pairs] [k 0])
+      (cond
+        [(null? ps) #f]
+        [(char=? c (caar ps)) (fx+ (fx* 2 k) 1)]
+        [(char=? c (cdar ps)) (fx* 2 k)]
+        [else (loop (cdr ps) (fx+ k 1))])))
+
+  (define (char-bytes c) (bytevector-length (string->utf8 (string c))))
+
+  (define (token-brackets name pairs)
+    (let* ([cs (string->list name)]
+           [n (length cs)]
+           [first (let loop ([cs cs] [i 0]) (cond [(null? cs) #f] [(bracket-code (car cs) pairs) i] [else (loop (cdr cs) (fx+ i 1))]))]
+           [run (and first (let loop ([cs (list-tail cs first)] [k 0])
+                             (if (and (pair? cs) (bracket-code (car cs) pairs)) (loop (cdr cs) (fx+ k 1)) k)))])
+      (and first
+           (or (fx= first 0) (fx= (fx+ first run) n))
+           (not (exists (lambda (c) (bracket-code c pairs)) (list-tail cs (fx+ first run))))
+           (let loop ([cs cs] [i 0] [offset 0] [acc '()])
+             (cond
+               [(fx= i (fx+ first run)) (reverse acc)]
+               [(fx< i first) (loop (cdr cs) (fx+ i 1) (fx+ offset (char-bytes (car cs))) acc)]
+               [else (loop (cdr cs) (fx+ i 1) (fx+ offset (char-bytes (car cs)))
+                           (cons (cons offset (bracket-code (car cs) pairs)) acc))])))))
+
+  (define (make-brackets language pairs)
+    (let ([parts (make-hashtable string-hash string=?)])
+      (do ([s 0 (fx+ s 1)]) ((fx= s (language-symbol-count language)))
+        (when (eq? (language-symbol-type language s) 'anonymous)
+          (let ([name (language-symbol-name language s)])
+            (let ([found (and name (token-brackets name pairs))])
+              (when found (hashtable-set! parts name found))))))
+      (let ([names (vector->list (hashtable-keys parts))])
+        (and (pair? names)
+             (make-bracket-search
+               (make-query language
+                 (string-append "[" (apply string-append (map (lambda (name) (string-append (query-string name) " "))
+                                                            (sort string<? names)))
+                                "] @bracket"))
+               parts)))))
+
+  ;; A token tree-sitter supplies for a missing one is empty and is not in
+  ;; the text.
+  (define (brackets-in search tree from to)
+    (let ([parts (bracket-search-parts search)])
+      (let loop ([cs (query-captures (bracket-search-query search) (tree-root-node tree) from to)] [acc '()])
+        (if (null? cs)
+            (reverse acc)
+            (let* ([node (query-capture-node (car cs))] [start (node-start-byte node)])
+              (loop (cdr cs)
+                (if (fx= start (node-end-byte node))
+                    acc
+                    (fold-left (lambda (acc part)
+                                 (let ([p (fx+ start (car part))])
+                                   (if (and (fx<= from p) (fx< p to)) (cons (cons p (cdr part)) acc) acc)))
+                      acc (hashtable-ref parts (node-type node) '())))))))))
+
+  ;; A depth counts the lists holding a bracket, its own included, as the
+  ;; syntax plugin's lexemes count it: 0 is a closing bracket with no
+  ;; opening, and -1 one of another shape than its opening, which it
+  ;; still closes.
+  (define (bracket-depths codes)
+    (let* ([n (fxvector-length codes)] [out (make-fxvector n)])
+      (let loop ([i 0] [open '()] [depth 0])
+        (if (fx= i n)
+            out
+            (let ([c (fxvector-ref codes i)])
+              (cond
+                [(fxodd? c)
+                 (fxvector-set! out i (fx+ depth 1))
+                 (loop (fx+ i 1) (cons c open) (fx+ depth 1))]
+                [(null? open) (fxvector-set! out i 0) (loop (fx+ i 1) open depth)]
+                [else
+                 (fxvector-set! out i (if (fx= (fx+ c 1) (car open)) depth -1))
+                 (loop (fx+ i 1) (cdr open) (fx- depth 1))]))))))
+
+  (define (bracket-value depth)
+    (list (cons 'bracket (case depth [(0) 'unmatched] [(-1) 'mismatched] [else depth]))))
+
   ;; A job sends its data whenever it changes and is not #f, and the main
   ;; thread answers each with a new input.
   (define (told problems) (and (pair? problems) problems))
 
+  (define (bracket-pairs? v)
+    (and (list? v) (for-all (lambda (p) (and (pair? p) (char? (car p)) (char? (cdr p)))) v)))
+
   (define (highlighter-input? given)
-    (and (list? given) (fx= (length given) 5)
+    (and (list? given) (fx= (length given) 6)
          (string? (list-ref given 0)) (string? (list-ref given 1))
          (list? (list-ref given 2))
          (for-all (lambda (f)
@@ -1037,16 +1130,100 @@
                   (list-ref given 2))
          (list? (list-ref given 3)) (for-all symbol? (list-ref given 3))
          (list? (list-ref given 4))
-         (for-all (lambda (r) (and (pair? r) (fixnum? (car r)) (fixnum? (cdr r)))) (list-ref given 4))))
+         (for-all (lambda (r) (and (pair? r) (fixnum? (car r)) (fixnum? (cdr r)))) (list-ref given 4))
+         (or (not (list-ref given 5)) (bracket-pairs? (list-ref given 5)))))
 
   (define (make-highlight)
     (let ([setup #f] [language #f] [highlights #f] [problems '()] [excluded #f]
           [parser #f] [tree #f] [source #f]
-          [pending '()] [done '()] [records '()] [drawn '()] [drawn-given #f])
+          [pending '()] [done '()] [records '()] [drawn '()] [drawn-given #f]
+          [pairs #f] [search #f] [positions (fxvector)] [codes (fxvector)] [depths (fxvector)]
+          [brackets-whole? #f] [bracket-edit #f])
       (define (reset!)
         (set! setup #f) (set! language #f) (set! highlights #f) (set! problems '()) (set! excluded #f)
         (set! parser #f) (set! tree #f) (set! source #f) (set! pending '()) (set! done '()) (set! records '())
-        (set! drawn '()) (set! drawn-given #f))
+        (set! drawn '()) (set! drawn-given #f)
+        (set! pairs #f) (set! search #f) (set-brackets! '()) (set! brackets-whole? #f) (set! bracket-edit #f))
+      (define (set-brackets! entries)
+        (set! positions (list->fxvector (map car entries)))
+        (set! codes (list->fxvector (map cdr entries)))
+        (set! depths (bracket-depths codes)))
+      (define (bracket-span i)
+        (let ([c (byte->char source (fxvector-ref positions i))])
+          (list c (fx+ c 1) (bracket-value (fxvector-ref depths i)))))
+      (define (all-brackets)
+        (set-brackets! (brackets-in search tree 0 (source-length source)))
+        (let ([v (make-vector (fxvector-length positions))])
+          (do ([i 0 (fx+ i 1)]) ((fx= i (vector-length v)) v)
+            (vector-set! v i (bracket-span i)))))
+      ;; An edit can change the depth of every bracket after it, so all
+      ;; are counted again, but spans are made only from the first
+      ;; bracket that changed to the last: a span per bracket at each
+      ;; keystroke would cost as much as the text is long.
+      (define (edited-brackets start old-end new-end changed)
+        (let* ([old-positions positions] [old-codes codes] [old-depths depths]
+               [n (fxvector-length old-positions)]
+               [cut (let loop ([i 0]) (if (and (fx< i n) (fx< (fxvector-ref old-positions i) start)) (loop (fx+ i 1)) i))]
+               [cut-end (let loop ([i cut]) (if (and (fx< i n) (fx< (fxvector-ref old-positions i) old-end)) (loop (fx+ i 1)) i))]
+               [kn (fx- n (fx- cut-end cut))]
+               [old-index (lambda (k) (if (fx< k cut) k (fx+ k (fx- cut-end cut))))]
+               [kept-position (lambda (k)
+                                (let ([p (fxvector-ref old-positions (old-index k))])
+                                  (if (fx< k cut) p (fx+ p (fx- new-end old-end)))))]
+               [fresh (map (lambda (r) (brackets-in search tree (car r) (cdr r))) changed)]
+               [walk (lambda (kept! fresh!)
+                       (let loop ([k 0] [rs changed] [fresh fresh])
+                         (cond
+                           [(and (pair? rs) (or (fx= k kn) (fx>= (kept-position k) (caar rs))))
+                            (for-each fresh! (car fresh))
+                            (let skip ([k k])
+                              (if (and (fx< k kn) (fx< (kept-position k) (cdar rs)))
+                                  (skip (fx+ k 1))
+                                  (loop k (cdr rs) (cdr fresh))))]
+                           [(fx< k kn) (kept! k) (loop (fx+ k 1) rs fresh)])))]
+               [nn (let ([count 0])
+                     (walk (lambda (k) (set! count (fx+ count 1))) (lambda (e) (set! count (fx+ count 1))))
+                     count)]
+               [new-positions (make-fxvector nn)] [new-codes (make-fxvector nn)])
+          (let ([j 0])
+            (walk (lambda (k)
+                    (fxvector-set! new-positions j (kept-position k))
+                    (fxvector-set! new-codes j (fxvector-ref old-codes (old-index k)))
+                    (set! j (fx+ j 1)))
+                  (lambda (e)
+                    (fxvector-set! new-positions j (car e))
+                    (fxvector-set! new-codes j (cdr e))
+                    (set! j (fx+ j 1)))))
+          (set! positions new-positions)
+          (set! codes new-codes)
+          (set! depths (bracket-depths new-codes))
+          (let* ([m (fxmin kn nn)]
+                 [same? (lambda (k j)
+                          (and (fx= (kept-position k) (fxvector-ref positions j))
+                               (fx= (fxvector-ref old-depths (old-index k)) (fxvector-ref depths j))))]
+                 [first (let loop ([f 0]) (if (and (fx< f m) (same? f f)) (loop (fx+ f 1)) f))]
+                 [last (let loop ([t 0])
+                         (if (and (fx< t (fx- m first)) (same? (fx- kn t 1) (fx- nn t 1))) (loop (fx+ t 1)) t))]
+                 [lo (fxmin start
+                            (if (fx< first kn) (kept-position first) start)
+                            (if (fx< first nn) (fxvector-ref positions first) start))]
+                 [hi (fxmax new-end
+                            (if (fx< first (fx- kn last)) (fx+ (kept-position (fx- kn last 1)) 1) new-end)
+                            (if (fx< first (fx- nn last)) (fx+ (fxvector-ref positions (fx- nn last 1)) 1) new-end))])
+            (list (byte->char source lo) (byte->char source hi)
+                  (let loop ([j (let back ([j first]) (if (and (fx> j 0) (fx>= (fxvector-ref positions (fx- j 1)) lo)) (back (fx- j 1)) j))]
+                             [acc '()])
+                    (if (or (fx= j nn) (fx>= (fxvector-ref positions j) hi))
+                        (list->vector (reverse acc))
+                        (loop (fx+ j 1) (if (fx>= (fxvector-ref positions j) lo) (cons (bracket-span j) acc) acc))))))))
+      (define (brackets-answer!)
+        (let ([edit bracket-edit])
+          (set! bracket-edit #f)
+          (cond
+            [(not search) '#()]
+            [brackets-whole? (set! brackets-whole? #f) (all-brackets)]
+            [edit (apply edited-brackets edit)]
+            [else (list 0 0 '#())])))
       (define (start! file name files)
         (reset!)
         (set! setup (list file name files))
@@ -1064,6 +1241,7 @@
         (set! source (document-source doc))
         (set! tree (parser-parse parser (source-bytes source)))
         (set! records '())
+        (set! brackets-whole? (and search #t))
         (whole!))
       (define (edit! doc since)
         (let*-values ([(old) source] [(new) (document-source doc)] [(start old-end new-end) (merged-edit since)])
@@ -1071,7 +1249,10 @@
                [edited (tree-edit tree (make-input-edit start old-end new-end
                                          (byte->point old start) (byte->point old old-end) (byte->point new new-end)))]
                [parsed (parser-parse parser (source-bytes new) edited)]
-               [n (source-length new)])
+               [n (source-length new)]
+               [changed (fold-left (lambda (acc r) (ranges-add acc (range-start-byte r) (range-end-byte r)))
+                          (ranges-add '() (fxmax 0 (fx- start 1)) (fxmin n (fx+ new-end 1)))
+                          (tree-changed-ranges edited parsed))])
           (set! source new)
           (set! tree parsed)
           ;; The drawn ranges given are positions from before the edit,
@@ -1082,10 +1263,8 @@
                                        (if (fx< a b) (cons (cons a b) acc) acc)))
                           '() records))
           (set! pending
-            (fold-left (lambda (acc r) (ranges-add acc (range-start-byte r) (range-end-byte r)))
-              (ranges-add (ranges-moved pending start old-end new-end)
-                (fxmax 0 (fx- start 1)) (fxmin n (fx+ new-end 1)))
-              (tree-changed-ranges edited parsed)))
+            (fold-left (lambda (acc r) (ranges-add acc (car r) (cdr r))) (ranges-moved pending start old-end new-end) changed))
+          (set! bracket-edit (list start old-end new-end changed))
           (set! done '()))))
       (define (drawn-bytes doc positions)
         (let ([n (document:length doc)] [chars (document:unit characters)])
@@ -1095,6 +1274,8 @@
                                            (char->byte source (document:offset doc (fxmax 0 (fxmin n p)) chars))))])
                      (cons (at (car r)) (at (cdr r)))))
                  positions))))
+      (define (drawn-piece-waits?)
+        (exists (lambda (d) (pair? (ranges-within pending (car d) (cdr d)))) drawn))
       (define (next-piece)
         (let ([bv (source-bytes source)])
           (or (exists (lambda (d)
@@ -1131,31 +1312,40 @@
                          (flat-spans winners from to excluded)))))))
       (lambda (doc given since)
         (unless (or (not given) (highlighter-input? given))
-          (assertion-violation 'make-highlight "not a grammar file, its name, query files with their times, excluded captures and drawn ranges" given))
+          (assertion-violation 'make-highlight "not a grammar file, its name, query files with their times, excluded captures, drawn ranges and bracket pairs" given))
         (cond
-          [(not given) (reset!) (values (list '#()) #f)]
+          [(not given) (reset!) (values (list '#() '#()) #f)]
           [else
            (let ([file (list-ref given 0)] [name (list-ref given 1)] [files (list-ref given 2)])
              (unless (equal? setup (list file name files)) (start! file name files))
              (cond
-               [(not highlights) (values (list '#()) (told problems))]
+               [(not highlights) (values (list '#() '#()) (told problems))]
                [else
                 (unless (equal? excluded (list-ref given 3))
                   (set! excluded (list-ref given 3))
                   (when source (whole!)))
+                (unless (equal? pairs (list-ref given 5))
+                  (set! pairs (list-ref given 5))
+                  (set! search (and pairs (make-brackets language pairs)))
+                  (set-brackets! '())
+                  (set! bracket-edit #f)
+                  (set! brackets-whole? (and search tree #t)))
                 (cond
                   ;; Ranges drawn while the query compiled and the text
                   ;; parsed are in the input the next call reads, so the
                   ;; first piece waits for it.
                   [(not tree)
                    (parse! doc)
-                   (values (list (list 0 0 '#())) (told problems) #t)]
+                   (values (list (list 0 0 '#()) (list 0 0 '#())) (told problems) #t)]
                   [else
                    (when (pair? since) (edit! doc since))
                    (unless (equal? drawn-given (list-ref given 4))
                      (set! drawn-given (list-ref given 4))
                      (set! drawn (drawn-bytes doc drawn-given)))
-                   (if (null? pending)
-                       (values (list (list 0 0 '#())) (told problems) #f)
-                       (let ([answer (answer-piece!)])
-                         (values (list answer) (told problems) (pair? pending))))])]))])))))
+                   ;; Reading every bracket of a large text takes as long
+                   ;; as several pieces, so it waits for the drawn ranges'.
+                   (let ([brackets (if (and brackets-whole? (drawn-piece-waits?)) (list 0 0 '#()) (brackets-answer!))])
+                     (if (null? pending)
+                         (values (list (list 0 0 '#()) brackets) (told problems) brackets-whole?)
+                         (let ([answer (answer-piece!)])
+                           (values (list answer brackets) (told problems) (or (pair? pending) brackets-whole?)))))])]))])))))
