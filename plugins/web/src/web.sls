@@ -1702,6 +1702,8 @@
           (:meta ([name "viewport"] [content "width=device-width, initial-scale=1"]))
           (:meta ([name "color-scheme"] [content "light dark"]))
           (title-element title-text)
+          (:link ([rel "icon"] [href "/web/favicon.ico"]))
+          (:link ([rel "apple-touch-icon"] [href "/web/apple-touch-icon.png"]))
           (:script ([type "importmap"]) (import-map modules))
           (:script ([type "module"] [src "/web/datastar-rocket.js"]))
           (:script ([type "module"] [src "/web/tuna.js"]))

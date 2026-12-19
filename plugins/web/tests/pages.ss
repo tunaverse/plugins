@@ -17,6 +17,15 @@
                     (named (web-test/http:page-markup (web-test/http:page)) 'meta))])
     (check-equal? "light dark" (web-test/http:element-attribute meta "content"))))
 
+(test "a page links Tuna's icon for its tab and for a phone's home screen, and both are served"
+  (let ([links (named (web-test/http:page-markup (web-test/http:page)) 'link)])
+    (for-each
+      (lambda (rel type)
+        (let* ([link (find (lambda (l) (equal? rel (web-test/http:element-attribute l "rel"))) links)]
+               [r (web-test/http:get (web-test/http:element-attribute link "href"))])
+          (check-equal? (list 200 type) (list (web-test/http:status r) (web-test/http:header r "content-type")))))
+      '("icon" "apple-touch-icon") '("image/x-icon" "image/png"))))
+
 (test "a page served before any screen carries an empty screen"
   (check-equal? '(main (\x40; (id "screen"))) (screen-of (web-test/http:page-markup (web-test/http:page)))))
 
