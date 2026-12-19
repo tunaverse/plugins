@@ -57,6 +57,14 @@
     (syntax:mode-bracket-pairs modes:fundamental))
   (tables:remove! syntax:bracket-pairs modes:fundamental))
 
+(test "a mode's brackets are interchangeable when it or an ancestor says so, as Chez Scheme's are"
+  (check-equal? #t (syntax:mode-interchangeable-brackets? chez-scheme:mode))
+  (check-equal? #f (syntax:mode-interchangeable-brackets? prog:mode))
+  (tables:set! syntax:interchangeable-brackets prog:mode "yes")
+  (check-raises (lambda (c) (and (who-condition? c) (eq? (condition-who c) 'syntax:mode-interchangeable-brackets?)))
+    (syntax:mode-interchangeable-brackets? prog:mode))
+  (tables:remove! syntax:interchangeable-brackets prog:mode))
+
 (define m (scheme-buffer "match.ss" "(a [b] #\\( \"c\")\n(d e]\nf)"))
 
 (test "lexeme-starting-at and lexeme-ending-at give the lexeme that starts or ends at a position, a one-character bracket included"

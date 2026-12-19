@@ -35,6 +35,23 @@
   (check-equal? '((strict-balance:self-insert "the mode's strings have no escape")) (editing-test/scene:press-reports! "'"))
   (check-equal? "('a |b')" (sexp-test/scene:shown)))
 
+(test "with strict-balance, a bracket typed on a later line of a template that spans lines goes in alone"
+  (check-equal? "(f ~'a ,x\nb (|')" (after "(f ~'a ,x\nb |')" "("))
+  (check-equal? "(f ~'a ,x\nb [|')" (after "(f ~'a ,x\nb |')" "[")))
+
+(test "with strict-balance, DEL in a word holding an apostrophe deletes one character"
+  (check-equal? "[don|t]" (after "[don'|t]" "DEL"))
+  (check-equal? "[do|'t]" (after "[don|'t]" "DEL")))
+
+(test "with strict-balance, a closing bracket of another shape than the list holding the cursor is refused, also where the list has no closer"
+  (show! "(f [a |b])")
+  (check-equal? '((strict-balance:self-insert "the list here closes with ]")) (editing-test/scene:press-reports! ")"))
+  (check-equal? "(f [a |b])" (sexp-test/scene:shown))
+  (show! "(f |")
+  (check-equal? '((strict-balance:self-insert "the list here closes with )")) (editing-test/scene:press-reports! "]"))
+  (check-equal? "(f |" (sexp-test/scene:shown))
+  (check-equal? "(f [a b]|)" (after "(f [a |b])" "]")))
+
 (test "with strict-balance, a mute prefix types alone"
   (check-equal? "(do \\|(f x))" (after "(do |(f x))" "\\")))
 

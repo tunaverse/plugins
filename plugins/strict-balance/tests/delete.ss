@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (options) (views) (editing) (strict-balance) (editing-test scene) (sexp-test scene))
+(import (tuna) (test) (test-user) (options) (views) (editing) (strict-balance) (javascript) (sh-script) (editing-test scene) (sexp-test scene))
 
 (define after sexp-test/scene:after)
 
@@ -25,7 +25,8 @@
 
 (test "DEL deletes an escape with its character, and a character literal whole"
   (check-equal? "\"a|b\"" (after "\"a\\\"|b\"" "DEL"))
-  (check-equal? "|" (after "#\\(|" "DEL")))
+  (check-equal? "|" (after "#\\(|" "DEL"))
+  (check-equal? "(a | b)" (after "(a #\\(| b)" "DEL")))
 
 (test "DEL deletes a bracket with no match and says so"
   (sexp-test/scene:show! "a)|")
@@ -90,3 +91,15 @@
   (sexp-test/scene:show! "(a |b c@) (|d)")
   (test-user:press! "DEL")
   (check-equal? "(a |) (|d)" (sexp-test/scene:shown)))
+
+(define (after-in mode marked keys)
+  (sexp-test/scene:show-in! mode marked)
+  (test-user:press! keys)
+  (sexp-test/scene:shown))
+
+(test "DEL of the character before a delimiter, with no letter before it, deletes the atom whole, since the delimiter would start a string or comment"
+  (check-equal? "| here, it's ok</p>;" (after-in javascript:mode "<p>I|'m here, it's ok</p>;" "DEL"))
+  (check-equal? "<p>I'm here, it|s ok</p>;" (after-in javascript:mode "<p>I'm here, it'|s ok</p>;" "DEL"))
+  (check-equal? "<p>I'm here, i|'s ok</p>;" (after-in javascript:mode "<p>I'm here, it|'s ok</p>;" "DEL"))
+  (check-equal? "echo | ls -l" (after-in sh-script:mode "echo a|#b; ls -l" "DEL"))
+  (check-equal? "echo a|b; ls -l" (after-in sh-script:mode "echo a#|b; ls -l" "DEL")))

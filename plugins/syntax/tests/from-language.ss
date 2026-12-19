@@ -8,6 +8,7 @@
 (modes:define-major-mode pyish (keymap keymap) (hook hook))
 (modes:define-major-mode plain (keymap keymap) (hook hook))
 (modes:define-major-mode counted (keymap keymap) (hook hook))
+(modes:define-major-mode cish (keymap keymap) (hook hook))
 
 (languages:define-language "shellish" (mode shell)
   (line-comments ("#" word-start))
@@ -25,6 +26,11 @@
   (line-comments ("#"))
   (strings ("\"\"\"" "\"\"\"" (escape #\\)) ("\"" "\"" (escape #\\) line-bound))
   (brackets ("(" ")")))
+(languages:define-language "cish" (mode cish)
+  (line-comments ("//"))
+  (block-comments ("/*" "*/"))
+  (strings ("\"" "\"" (escape #\\) line-bound))
+  (brackets ("(" ")") ("{" "}")))
 (languages:define-language "plain" (mode plain) (file-names "plain"))
 
 (define (lexemes-of mode text)
@@ -206,3 +212,32 @@
                   (syntax:lexer json))
     (call-as-owner configuration (lambda () (tables:remove! languages:strings "jsonish")))
     (check (procedure? (syntax:lexer json)))))
+
+(test "with a lexer that has a resumer, inserted-lexeme and balanced? read from the question's line: after an edit on line 5 of 30,000, they lex lines 5 to 20,000 once, and then only line 20,000"
+  (let* ([b (buffer-of counted (numbered-lines 30000))] [line-start (lambda (line) (document:line-start (buffers:document b) line))])
+    (syntax:lexeme-at b (line-start 25000))
+    (buffers:replace! b (line-start 5) (line-start 5) "y")
+    (let ([p (fx+ (line-start 20000) 4)])
+      (check (for-all (lambda (read) (and (memv (car read) '(5 20000)) (<= (cdr read) 20001)))
+                      (reads (lambda () (syntax:inserted-lexeme b p "(")))))
+      (check-equal? '(20000) (map car (reads (lambda () (syntax:inserted-lexeme b p "(")))))
+      (check-equal? '() (filter (lambda (read) (not (and (<= 20000 (car read)) (<= (cdr read) 20002))))
+                                (reads (lambda () (syntax:balanced? b p p "x"))))))))
+
+(test "inserted-lexeme and balanced? read a later line of a multi-line string or block comment within it"
+  (let* ([b (buffer-of pyish "a = 1\ns = \"\"\"one\ntwo\nthree\"\"\"\nb = (2)\n")] [at (syntax-test:after b "tw")])
+    (check-equal? (list 'string (syntax-test:before b "\"\"\"one"))
+                  (let ([l (syntax:inserted-lexeme b at "\"")]) (list (syntax:lexeme-class l) (syntax:lexeme-start l))))
+    (check-equal? #t (syntax:balanced? b at at "\""))
+    (check-equal? #t (syntax:balanced? b at at "("))
+    (check-equal? #f (syntax:balanced? b at at "\"\"\"")))
+  (let* ([b (buffer-of cish "int a;\n/* one\ntwo (\nthree */\nint b;\n")] [at (syntax-test:after b "tw")])
+    (check-equal? 'comment (syntax:lexeme-class (syntax:inserted-lexeme b at "(")))
+    (check-equal? #t (syntax:balanced? b at at ")"))
+    (check-equal? #f (syntax:balanced? b (syntax-test:before b "/* one") (syntax-test:after b "/") ""))
+    (check-equal? #f (syntax:balanced? b at at "*/"))))
+
+(test "a quote typed between the characters of a comment start is not balanced"
+  (let ([b (buffer-of cish "int a; // (x\nint b;\n")])
+    (check-equal? #f (syntax:balanced? b (syntax-test:after b "; /") (syntax-test:after b "; /") "\""))
+    (check-equal? 'string (syntax:lexeme-class (syntax:inserted-lexeme b (syntax-test:after b "; /") "\"")))))

@@ -579,6 +579,7 @@
 
 (tables:set! syntax:lexers mode lexer)
 (tables:set! syntax:escapes mode #\\)
+(tables:set! syntax:interchangeable-brackets mode #t)
 ;; Emacs's Scheme mode puts a comment after code, and a line holding
 ;; only a one-semicolon comment, at column 40.
 (hooks:add! mode-hook

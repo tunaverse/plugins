@@ -30,17 +30,37 @@
     (and (fx>= p 0) (fx< p (document:length doc))
          (let ([t (document:token doc p)]) (and (char? t) t)))))
 
-;; An atom holding a delimiter, such as the character literal #\(, is
-;; deleted whole, since a part of it would read as a bracket or quote.
+;; An atom holding a delimiter that an escape makes text, such as the
+;; character literal #\(, is deleted whole, since a part of it would read
+;; as a bracket or quote, or its escape would take the character after
+;; it. A delimiter that is text where it stands, as an apostrophe inside
+;; a word or a prose value, leaves the atom to lose the one character
+;; when the text stays balanced without it, so a typo next to it is
+;; mended without deleting the word. Deleting the character before such a
+;; delimiter, where no letter or symbol character comes before that one,
+;; would leave the delimiter at a word's start, where it starts a string
+;; or comment that may be balanced alone, as <p>I'm or a#b would, so that
+;; deletion takes the atom whole.
 (define (%delimiter-atom b position)
-  (let ([ls (syntax:lexemes b position (fx+ position 1))])
+  (let ([ls (syntax:lexemes b position (fx+ position 1))]
+        [escape (syntax:mode-escape (modes:major-mode b))])
     (and (pair? ls)
-         (let ([l (car ls)])
-           (and (%class? l (syntax:class atom)) (fx<= (syntax:lexeme-start l) position) (fx< position (syntax:lexeme-end l))
-                (let loop ([q (syntax:lexeme-start l)])
-                  (and (fx< q (syntax:lexeme-end l))
-                       (or (let ([c (%char-at b q)]) (and c (%delimiter-char? b c)))
-                           (loop (fx+ q 1)))))
+         (let* ([l (car ls)] [start (syntax:lexeme-start l)] [end (syntax:lexeme-end l)])
+           (and (%class? l (syntax:class atom)) (fx<= start position) (fx< position end)
+                (or (and (fx< (fx+ position 1) end)
+                         (let ([c (%char-at b (fx+ position 1))]) (and c (%delimiter-char? b c)))
+                         (not (and (fx> position start)
+                                   (let ([before (%char-at b (fx- position 1))])
+                                     (and before (symbol-char? before (syntax:buffer-word-characters b)
+                                                               (syntax:buffer-symbol-characters b)))))))
+                    (let loop ([q start] [held? #f])
+                      (if (fx= q end)
+                          (and held? (not (syntax:balanced? b position (fx+ position 1) "")))
+                          (let ([c (%char-at b q)])
+                            (cond
+                              [(not (and c (%delimiter-char? b c))) (loop (fx+ q 1) held?)]
+                              [(and escape (fx> q start) (eqv? (%char-at b (fx- q 1)) escape)) #t]
+                              [else (loop (fx+ q 1) #t)])))))
                 l)))))
 
 (define (%refusing who view act)
@@ -87,35 +107,43 @@
         (let ([openings (syntax:openings b p)])
           (if (null? openings)
               "not inside a list"
-              (let* ([open (car (last-pair openings))] [close (syntax:match b open)])
-                (if close
-                    (let* ([s (syntax:lexeme-start close)]
-                           [blanks (let loop ([q s]) (if (memv (%char-at b (fx- q 1)) '(#\space #\tab #\newline)) (loop (fx- q 1)) q))])
-                      (if (syntax:balanced? b blanks s "")
-                          (begin
-                            (buffers:replace! b blanks s "")
-                            (editing:place-cursor! view c (fx+ blanks (fx- (syntax:lexeme-end close) s)) #f))
-                          (begin
-                            (indentation:line! b s)
-                            (editing:place-cursor! view c (syntax:lexeme-end (syntax:match b open)) #f)))
-                      #f)
-                    (let* ([text (buffers:text-between (buffers:document b) (syntax:lexeme-start open) (syntax:lexeme-end open))]
-                           [pair (find (lambda (pr) (char=? (car pr) (string-ref text (fx- (string-length text) 1))))
-                                       (syntax:mode-bracket-pairs (modes:major-mode b)))]
-                           [closer (string (if pair (cdr pair) char))]
-                           ;; The closer goes back over blanks only where it
-                           ;; would read as a closer, not into a comment or a
-                           ;; character literal such as #\ .
-                           [blanks (let loop ([q p])
-                                     (if (and (fx> q (syntax:lexeme-end open)) (memv (%char-at b (fx- q 1)) '(#\space #\tab #\newline))
-                                              (let ([l (syntax:inserted-lexeme b (fx- q 1) closer)])
-                                                (and l (%class? l (syntax:class close)))))
-                                         (loop (fx- q 1))
-                                         q))])
-                      (buffers:replace! b blanks p closer)
-                      (editing:place-cursor! view c (fx+ blanks 1) #f)
-                      (ask:message "inserted a missing bracket")
-                      #f)))))))))
+              (let* ([open (car (last-pair openings))] [close (syntax:match b open)]
+                     [text (buffers:text-between (buffers:document b) (syntax:lexeme-start open) (syntax:lexeme-end open))]
+                     [pair (find (lambda (pr) (char=? (car pr) (string-ref text (fx- (string-length text) 1))))
+                                 (syntax:mode-bracket-pairs (modes:major-mode b)))])
+                (cond
+                  ;; Where brackets of different shapes make different
+                  ;; things, as a map and a list do, a closer of another
+                  ;; shape names a list that is not there.
+                  [(and pair (not (char=? (cdr pair) char))
+                        (not (syntax:mode-interchangeable-brackets? (modes:major-mode b))))
+                   (format "the list here closes with ~a" (cdr pair))]
+                  [close
+                   (let* ([s (syntax:lexeme-start close)]
+                          [blanks (let loop ([q s]) (if (memv (%char-at b (fx- q 1)) '(#\space #\tab #\newline)) (loop (fx- q 1)) q))])
+                     (if (syntax:balanced? b blanks s "")
+                         (begin
+                           (buffers:replace! b blanks s "")
+                           (editing:place-cursor! view c (fx+ blanks (fx- (syntax:lexeme-end close) s)) #f))
+                         (begin
+                           (indentation:line! b s)
+                           (editing:place-cursor! view c (syntax:lexeme-end (syntax:match b open)) #f)))
+                     #f)]
+                  [else
+                   (let* ([closer (string (if pair (cdr pair) char))]
+                          ;; The closer goes back over blanks only where it
+                          ;; would read as a closer, not into a comment or a
+                          ;; character literal such as #\ .
+                          [blanks (let loop ([q p])
+                                    (if (and (fx> q (syntax:lexeme-end open)) (memv (%char-at b (fx- q 1)) '(#\space #\tab #\newline))
+                                             (let ([l (syntax:inserted-lexeme b (fx- q 1) closer)])
+                                               (and l (%class? l (syntax:class close)))))
+                                        (loop (fx- q 1))
+                                        q))])
+                     (buffers:replace! b blanks p closer)
+                     (editing:place-cursor! view c (fx+ blanks 1) #f)
+                     (ask:message "inserted a missing bracket")
+                     #f)]))))))))
 
 ;; A fenced string holds a run of quotes shorter than its fence as text, so
 ;; a quote after which the string still goes on needs no escape.

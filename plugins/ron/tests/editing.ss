@@ -17,6 +17,35 @@
   (check-equal? "items [|]" (after "items |" "["))
   (check-equal? "m {|}" (after "m |" "{")))
 
+(test "with strict-balance, an apostrophe or opening bracket typed at a later word of a line value is text, as the value reads it"
+  (check-equal? "title Ada '|" (after "title Ada |" "'"))
+  (check-equal? "note see [|" (after "note see |" "["))
+  (check-equal? "m {\n  note see {|\n}" (after "m {\n  note see |\n}" "{")))
+
+(test "with strict-balance, DEL and C-d in a line value holding an apostrophe or bracket delete one character"
+  (check-equal? "title Ada 's wo|k" (after "title Ada 's wor|k" "DEL"))
+  (check-equal? "note it's fi|e" (after "note it's fin|e" "DEL"))
+  (check-equal? "note it's |ine" (after "note it's |fine" "C-d"))
+  (check-equal? "note see [1 a|d" (after "note see [1 an|d" "DEL"))
+  (check-equal? "note it|s" (after "note it'|s" "DEL"))
+  (check-equal? "title Ada |" (after "title Ada [|" "DEL"))
+  (check-equal? "m {\n  note see |1\n}" (after "m {\n  note see |[1\n}" "C-d")))
+
+(test "with strict-balance, a closing bracket of another shape than the list holding the cursor is refused, naming the list's, and one outside every list is refused"
+  (sexp-test/scene:show-in! ron:mode "m {\n  note see [|\n}")
+  (check-equal? '((strict-balance:self-insert "the list here closes with }")) (editing-test/scene:press-reports! "]"))
+  (check-equal? "m {\n  note see [|\n}" (sexp-test/scene:shown))
+  (sexp-test/scene:show-in! ron:mode "note see [|")
+  (check-equal? '((strict-balance:self-insert "not inside a list")) (editing-test/scene:press-reports! "]"))
+  (check-equal? "note see [|" (sexp-test/scene:shown))
+  (check-equal? "m {a [1]|}" (after "m {a [1|]}" "]"))
+  (check-equal? "m {a 1}|" (after "m {a 1|}" "}")))
+
+(test "with strict-balance, C-w refuses a region holding a map's opening brace whose partner is lines below"
+  (sexp-test/scene:show-in! ron:mode "m @{|\n  a 1\n}\n")
+  (check-equal? '((strict-balance:kill-region "the region is not balanced")) (editing-test/scene:press-reports! "C-w"))
+  (check-equal? "m {|\n  a 1\n}\n" (sexp-test/scene:shown)))
+
 (test "with strict-balance, an apostrophe typed in a fenced or multiline string is text"
   (check-equal? "note ''don'|t''" (after "note ''don|t''" "'"))
   (check-equal? "note '''\n  it'|s\n'''" (after "note '''\n  it|s\n'''" "'")))

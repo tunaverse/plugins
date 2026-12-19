@@ -156,7 +156,8 @@
         ;; its first character are part of it, but a } that no { in the
         ;; key opened closes the map, so a map being typed, as {a}, keeps
         ;; its brackets paired. A key holds no apostrophe, but a value read
-        ;; alone from its start, as an edit's text is, reads as a key, so an
+        ;; alone from its start reads as a key, as an edit's text is read
+        ;; when the question names another mode than the buffer's, so an
         ;; apostrophe in its first word stays text.
         (define (key-end i)
           (let loop ([j (fx+ i 1)] [inner 0])

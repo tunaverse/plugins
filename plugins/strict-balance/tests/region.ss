@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (options) (views) (kill-ring) (editing) (comment) (electric-pair) (strict-balance)
+(import (tuna) (test) (test-user) (options) (views) (kill-ring) (editing) (comment) (electric-pair) (strict-balance) (c)
         (editing-test scene) (sexp-test scene))
 
 (define after sexp-test/scene:after)
@@ -10,6 +10,14 @@
   (check-equal? '((strict-balance:kill-region "the region is not balanced")) (editing-test/scene:press-reports! "C-w"))
   (check-equal? "(a |b) c" (sexp-test/scene:shown))
   (check-equal? 8 (sexp-test/scene:mark)))
+
+(test "C-w refuses a region holding an opening bracket whose partner is lines below, and C-d moves into such a list, in a language whose lexer the plugin resumes"
+  (sexp-test/scene:show-in! c:mode "void f() {\n  @g(a,|\n    b);\n}\n")
+  (check-equal? '((strict-balance:kill-region "the region is not balanced")) (editing-test/scene:press-reports! "C-w"))
+  (check-equal? "void f() {\n  g(a,|\n    b);\n}\n" (sexp-test/scene:shown))
+  (sexp-test/scene:show-in! c:mode "void f() |{\n  g();\n}\n")
+  (test-user:press! "C-d")
+  (check-equal? "void f() {|\n  g();\n}\n" (sexp-test/scene:shown)))
 
 (test "C-w kills a balanced region"
   (check-equal? "(a (b) |)" (after "(a (b) |c@)" "C-w")))

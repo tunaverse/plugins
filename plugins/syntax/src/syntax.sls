@@ -21,6 +21,9 @@
 (tables:define-table escapes
   "Maps a major mode to the character that escapes the next character, in its code and inside its strings.")
 
+(tables:define-table interchangeable-brackets
+  "Maps a major mode to #t when its brackets of every shape make the same kind of list, as Scheme's ( and [ do, so a closing bracket of any shape may end one. An entry is #t only: a mode's lookup passes over a false entry to its ancestors', as for escapes, so a mode derived from one with an entry cannot turn it off.")
+
 (define-enumeration class (open close prefix atom string comment) %classes)
 
 (define-enumeration character-class
@@ -39,7 +42,8 @@
    lexeme-record-end lexeme-record-depth lexeme-record-open-ended? lexeme-record-mismatched?
    check-lexeme all-marks lexer-of buffer-mode lexed-of local-lexed-of local-lex-of follow-edit! lexed-lexeme-at lexed-lexemes-between lexed-openings
    lexed-sexp-before lexed-sexp-after lexed-top-level-form lexed-top-level-forms comment-sexp-before
-   partners-touched? seam-balanced? check-question lex-range entry-of lexed-inserted-lexeme lexed-lexeme-starting lexed-lexeme-ending lexed-match)
+   partners-touched? seam-balanced? check-question lex-range entry-of lexed-inserted-lexeme lexed-lexeme-starting lexed-lexeme-ending lexed-match
+   resumed-line resumed-inserted-lexeme lexed-until unmatched-opener-touched?)
 
   (define main-thread (get-thread-id))
 
@@ -827,17 +831,16 @@
 
   (define (own-lexer? buffer lexer) (eq? lexer (lexer-of (modes:major-mode buffer))))
 
-  (define (run-resumed who mode lexer doc ls need)
+  (define (resume who mode lexer doc start state need after)
     (let-values ([(v stop states)
                   (guard (c [(not (cancelled? c))
                              (assertion-violation who
                                (format "the lexer of ~s raised: ~a" mode (if (condition? c) (condition-text c) c))
                                lexer)])
-                    ((resumer-of lexer) doc (lines-end ls) (vector-ref (lines-states ls) (lines-line ls)) need))])
-      (let ([size (document:length doc)] [old (lines-lexemes ls)])
-        (unless (and (vector? v) (vector? states) (fixnum? stop) (fx<= (lines-end ls) stop size)
-                     (let loop ([i 0] [after (let ([n (lines-count ls)])
-                                               (if (fx= n 0) 0 (lexeme-record-end (vector-ref old (fx- n 1)))))])
+                    ((resumer-of lexer) doc start state need))])
+      (let ([size (document:length doc)])
+        (unless (and (vector? v) (vector? states) (fixnum? stop) (fx<= start stop size)
+                     (let loop ([i 0] [after after])
                        (or (fx= i (vector-length v))
                            (let ([l (vector-ref v i)])
                              (and (lexeme-record? l)
@@ -846,6 +849,11 @@
                                   (loop (fx+ i 1) (lexeme-record-end l)))))))
           (assertion-violation who "the lexer did not return lexemes in order within the document" mode lexer))
         (values v stop states))))
+
+  (define (run-resumed who mode lexer doc ls need)
+    (resume who mode lexer doc (lines-end ls) (vector-ref (lines-states ls) (lines-line ls)) need
+      (let ([n (lines-count ls)])
+        (if (fx= n 0) 0 (lexeme-record-end (vector-ref (lines-lexemes ls) (fx- n 1)))))))
 
   ;; The questions about one text read one lex of it, kept from the start
   ;; of the text up to as far as any question needed, so typing on a line
@@ -889,6 +897,44 @@
       (if (and (own-lexer? buffer lexer) (resumer-of lexer))
           (lexed-from-lines who buffer doc mode lexer (document:length doc))
           (lexed-of-start who buffer doc lexer position mode))))
+
+  ;; A lexer whose reading depends on what comes before, as a value read
+  ;; alone reads as a key, reads an edit's text as the whole text does
+  ;; only from a line start whose state it is given, so the questions about
+  ;; an edit start from the state the plugin holds at its line.
+  (define (resumed-line who buffer mode position)
+    (let ([doc (buffers:document buffer)] [lexer (lexer-of mode)])
+      (and (own-lexer? buffer lexer) (resumer-of lexer)
+           (let* ([line (document:line doc position)]
+                  [held (lambda ()
+                          (let ([ls (known-lines (known-of buffer doc))])
+                            (and ls (eq? (lines-lexer ls) lexer) (fx<= line (lines-line ls)) ls)))]
+                  [ls (or (held) (begin (lexed-from-lines who buffer doc mode lexer position) (held)))])
+             (cons (document:line-start doc line) (vector-ref (lines-states ls) line))))))
+
+  (define (resumed-lexemes who mode lexer doc line to)
+    (let-values ([(v stop states) (resume who mode lexer doc (car line) (cdr line) to 0)])
+      (let loop ([n (vector-length v)])
+        (if (and (fx> n 0) (fx>= (lexeme-record-start (vector-ref v (fx- n 1))) to))
+            (loop (fx- n 1))
+            (vector-copy v 0 n)))))
+
+  ;; A resumed lex holds the lines as far as a question needed, so a
+  ;; bracket whose partner is below them reads as having none. Reading on,
+  ;; in steps that double, until `found?` holds of the lex or the text
+  ;; ends costs about the text between the bracket and its partner, paid
+  ;; only when such a bracket is asked about.
+  (define (lexed-until who buffer mode lexed found?)
+    (let* ([doc (buffers:document buffer)] [size (document:length doc)] [lexer (lexer-of mode)])
+      (if (not (and (own-lexer? buffer lexer) (resumer-of lexer)))
+          lexed
+          (let loop ([lexed lexed] [step 256])
+            (let ([ls (known-lines (known-of buffer doc))])
+              (if (or (found? lexed) (not ls) (not (eq? (lines-lexer ls) lexer)) (fx>= (lines-end ls) size))
+                  lexed
+                  (let* ([need (fxmin size (fx+ (lines-end ls) step))]
+                         [lexed (lexed-from-lines who buffer doc mode lexer need)])
+                    (if (fx= need size) lexed (loop lexed (fx* step 2))))))))))
 
   (define (lexed-of-start who buffer doc lexer position mode)
     (let-values ([(lexed start end) (lex-of-start who buffer doc lexer position mode)])
@@ -1176,6 +1222,14 @@
                     (fx+ (lexeme-record-end l) from) (fx+ (lexeme-record-depth l) (length (openings-of lexed from)))
                     (lexeme-record-open-ended? l) (lexeme-record-mismatched? l)))))))
 
+  (define (resumed-inserted-lexeme who mode line doc position text)
+    (let* ([doc (document:replace doc position position (document:from-datum text))]
+           [v (resumed-lexemes who mode (lexer-of mode) doc line (fx+ position 1))]
+           [i (last-before v (vector-length v) (fx+ position 1))])
+      (and (fx>= i 0)
+           (let ([l (vector-ref v i)])
+             (and (fx< position (lexeme-record-end l)) l)))))
+
   (define (lexed-top-level-forms lexed start end)
     (map (lambda (f) (cons (car f) (cdr f)))
          (filter (lambda (f)
@@ -1198,6 +1252,15 @@
                            (let ([m (if (open? l) (fxvector-ref (lexed-matches lexed) i) (fxvector-ref (lexed-openers lexed) i))])
                              (or (fx< m 0) (touched? (vector-ref v m)))))
                        (loop (fx+ i 1)))))))))
+
+  (define (unmatched-opener-touched? lexed from to)
+    (let ([v (lexed-lexemes lexed)] [n (lexed-count lexed)])
+      (let loop ([i (fxmax 0 (last-before v n from))])
+        (and (fx< i n)
+             (let ([l (vector-ref v i)])
+               (and (fx< (lexeme-record-start l) to)
+                    (or (and (open? l) (fx> (lexeme-record-end l) from) (fx< (fxvector-ref (lexed-matches lexed) i) 0))
+                        (loop (fx+ i 1)))))))))
 
   ;; Brackets the inserted text makes or touches are its own, so each must
   ;; have its partner in it too; a stray one would close or open a list
@@ -1229,7 +1292,7 @@
               [(close? l) (and (fx> depth 0) (not (lexeme-record-mismatched? l)) (loop (fx+ i 1) (fx- depth 1)))]
               [(and (lexeme-record-open-ended? l)
                     (or (not (eq? (lexeme-record-class l) 'comment))
-                        (let ([text (document:text doc (lexeme-record-start l) (lexeme-record-end l))])
+                        (let ([text (document:text doc (lexeme-record-start l) (fxmin (lexeme-record-end l) (document:length doc)))])
                           (exists (lambda (c) (char=? c #\newline)) (string->list text)))))
                #f]
               [else (loop (fx+ i 1) depth)])))))
@@ -1251,26 +1314,46 @@
   ;; it touches, as when it moves a comment's edge or starts a lexeme that
   ;; runs on, so the lines around the seam are enough; text read on to
   ;; their end could run to the end of the buffer, so it is refused.
-  ;; Paredit checks the same at a line comment's edge.
-  (define (seam-balanced? who mode lexer lexed doc start end text)
+  ;; Paredit checks the same at a line comment's edge. A lexer with a
+  ;; resumer may read a run alone otherwise than within the text, so given
+  ;; `line`, the state at the edit's line, the old and new text are read
+  ;; from there and a run that changed is judged by its lexemes as read
+  ;; there.
+  (define (seam-balanced? who mode lexer lexed doc start end text line)
     (let* ([last (fx- (document:length doc) 1)]
            [line-start (document:line-start doc (document:line doc start))]
            [near (lexed-lexemes-between lexed line-start (fxmin last (fx+ end 1)))]
-           [from (fold-left (lambda (q l) (fxmin q (lexeme-record-start l))) line-start near)]
            [reach (fold-left (lambda (q l) (fxmax q (lexeme-record-end l))) end near)]
            [to (let ([line (document:line doc (fxmin reach last))])
                  (if (fx< line (document:line doc last))
                      (fxmin last (line-end doc (fx+ line 1) (document:line doc last)))
                      last))]
+           [gone (fx- end start)] [added (string-length text)]
+           [old-read (and line (resumed-lexemes who mode lexer doc line to))]
+           [new-read (and line (resumed-lexemes who mode lexer (document:replace doc start end (document:from-datum text))
+                                 line (fx+ to (fx- added gone))))]
+           [from (fold-left (lambda (q l) (fxmin q (lexeme-record-start l))) line-start
+                   (if line
+                       (append (if (fx> (vector-length old-read) 0) (list (vector-ref old-read 0)) '())
+                               (if (fx> (vector-length new-read) 0) (list (vector-ref new-read 0)) '()))
+                       near))]
            [old (document:slice doc from to)]
-           [at (fx- start from)] [gone (fx- end start)] [added (string-length text)]
+           [at (fx- start from)]
            [new (document:replace old at (fx+ at gone) (document:from-datum text))]
            [n (document:length new)]
            [moved (lambda (q) (fx+ q (fx- added gone)))]
            [new-start (lambda (q) (cond [(fx< q at) q] [(fx>= q (fx+ at gone)) (moved q)] [else (fx+ at added)]))]
            [new-end (lambda (q) (cond [(fx<= q at) q] [(fx> q (fx+ at gone)) (moved q)] [else at]))]
-           [old-places (lexeme-places (run-lexer who mode lexer old) (document:length old) new-start new-end)]
-           [new-lexed (make-lexed new (run-lexer who mode lexer new))]
+           [old-v (if line (moved-lexemes old-read (fx- from) 0) (run-lexer who mode lexer old))]
+           [old-places (lexeme-places old-v (document:length old) new-start new-end)]
+           [new-lexed (make-lexed new (if line (moved-lexemes new-read (fx- from) 0) (run-lexer who mode lexer new)))]
+           [run-balanced? (lambda (window v q r)
+                            (if line
+                                (alone-balanced? window
+                                  (list->vector
+                                    (filter (lambda (l) (and (fx< (lexeme-record-start l) r) (fx> (lexeme-record-end l) q)))
+                                            (vector->list v))))
+                                (let ([run (document:slice window q r)]) (alone-balanced? run (run-lexer who mode lexer run)))))]
            [new-places (lexeme-places (lexed-lexemes new-lexed) n values values)]
            [old-position (lambda (q) (if (fx< q at) q (fx+ q (fx- gone added))))]
            [old-end (lambda (q) (if (fx<= q at) q (fx+ q (fx- gone added))))]
@@ -1283,8 +1366,8 @@
           [(crossing? q)
            (let ([run-end (let run ([k q]) (if (and (fx< k n) (crossing? k)) (run (fx+ k 1)) k))])
              (and (or (fx< run-end n) (fx= to last))
-                  (let ([run (document:slice new q run-end)]) (alone-balanced? run (run-lexer who mode lexer run)))
-                  (let ([run (document:slice old (old-position q) (old-end run-end))]) (alone-balanced? run (run-lexer who mode lexer run)))
+                  (run-balanced? new (lexed-lexemes new-lexed) q run-end)
+                  (run-balanced? old old-v (old-position q) (old-end run-end))
                   (loop run-end)))]
           [else (loop (fx+ q 1))]))))
 
@@ -1397,8 +1480,12 @@
     [(buffer position text mode)
      (unless (and (string? text) (fx> (string-length text) 0))
        (assertion-violation 'syntax:inserted-lexeme "not a non-empty string" text))
-     (lexed-inserted-lexeme 'syntax:inserted-lexeme mode
-       (local-lexed-of 'syntax:inserted-lexeme buffer position position mode) position text)]))
+     (let-values ([(doc lexer) (check-question 'syntax:inserted-lexeme buffer position mode)])
+       (let ([line (resumed-line 'syntax:inserted-lexeme buffer mode position)])
+         (if line
+             (resumed-inserted-lexeme 'syntax:inserted-lexeme mode line doc position text)
+             (lexed-inserted-lexeme 'syntax:inserted-lexeme mode
+               (local-lexed-of 'syntax:inserted-lexeme buffer position position mode) position text))))]))
 
 (define match
   (case-lambda
@@ -1409,9 +1496,12 @@
        (assertion-violation 'syntax:match "not a buffer" buffer))
      ;; The forms around the bracket, as the questions that return brackets
      ;; read them, so a bracket they return is always found here.
-     (let ([start (lexeme-record-start lexeme)])
+     (let* ([start (lexeme-record-start lexeme)]
+            [lexed (local-lexed-of 'syntax:match buffer start (fxmin (fx+ start 1) (document:length (buffers:document buffer))) mode)])
        (lexed-match 'syntax:match
-         (local-lexed-of 'syntax:match buffer start (fxmin (fx+ start 1) (document:length (buffers:document buffer))) mode)
+         (if (eq? (lexeme-record-class lexeme) 'open)
+             (lexed-until 'syntax:match buffer mode lexed (lambda (lexed) (lexed-match 'syntax:match lexed lexeme)))
+             lexed)
          lexeme))]))
 
 (define string-or-comment-at
@@ -1477,9 +1567,11 @@
        (assertion-violation 'syntax:balanced? "not a string" text))
      (let-values ([(doc lexer) (check-question 'syntax:balanced? buffer end mode)])
        (or (and (fx= start end) (string=? text ""))
-           (let ([lexed (local-lexed-of 'syntax:balanced? buffer start end mode)])
+           (let ([lexed (lexed-until 'syntax:balanced? buffer mode (local-lexed-of 'syntax:balanced? buffer start end mode)
+                          (lambda (lexed) (not (unmatched-opener-touched? lexed start end))))])
              (and (partners-touched? lexed start end)
-                  (seam-balanced? 'syntax:balanced? mode lexer lexed doc start end text)))))]))
+                  (seam-balanced? 'syntax:balanced? mode lexer lexed doc start end text
+                    (resumed-line 'syntax:balanced? buffer mode start))))))]))
 
 (define (mode-escape mode)
   (unless (symbol? mode)
@@ -1488,6 +1580,14 @@
     (unless (or (not escape) (char? escape))
       (assertion-violation 'syntax:mode-escape "the mode's entry is not a character" mode escape))
     escape))
+
+(define (mode-interchangeable-brackets? mode)
+  (unless (symbol? mode)
+    (assertion-violation 'syntax:mode-interchangeable-brackets? "not a mode" mode))
+  (let ([entry (entry-of interchangeable-brackets mode #f)])
+    (unless (boolean? entry)
+      (assertion-violation 'syntax:mode-interchangeable-brackets? "the mode's entry is not a boolean" mode entry))
+    entry))
 
 (define (%language-entry read mode)
   (let ([language (languages:of mode)])

@@ -46,11 +46,15 @@
   (check-equal? "don'|t" (after-in-words "don|t" "'"))
   (check-equal? "a;|b" (after-in-words "a|b" ";")))
 
+(test "in a mode without an escape, DEL and C-d in a word holding a quote delete one character"
+  (check-equal? "don|t" (after-in-words "don'|t" "DEL"))
+  (check-equal? "do|'t" (after-in-words "do|n't" "C-d")))
+
 (test "an opening bracket joining the lexeme before it gets no space"
   (check-equal? "#(|)" (after "#|" "("))
   (check-equal? "#vu8(|)" (after "#vu8|" "(")))
 
-(test "a closing bracket of either shape moves past the end of the list holding the cursor"
+(test "in a mode whose brackets are interchangeable, a closing bracket of either shape moves past the end of the list holding the cursor"
   (check-equal? "(a b)|" (after "(a |b)" ")"))
   (check-equal? "(a b)|" (after "(a |b)" "]")))
 
