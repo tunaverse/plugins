@@ -14,3 +14,6 @@
 
 (test "an item's tab the user closed comes back at the next start, after the others"
   (passes "restart/closed-first.ss" "restart/closed-second.ss"))
+
+(test "an item whose buffer the user's own view shows at start gets its tab, and the user's view stays"
+  (passes "restart/elsewhere-first.ss" "restart/elsewhere-second.ss"))

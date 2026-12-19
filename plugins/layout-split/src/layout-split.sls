@@ -6,7 +6,7 @@
 (module %internals
   (parts weight least-weight flex-text column? split-node? with-weight without node-datum replace-node!
    holding-split balanced evened transposed check-size check-rules place! axis-of placed-at
-   datum-attributes with-attribute fraction? counted? position-of positive-weight weighted?)
+   datum-attributes with-attribute fraction? counted? position-of positive-weight weighted? depth-of)
 
   (define (parts node)
     (let ([acc '()])
@@ -583,7 +583,18 @@
        (lambda (b)
          (unless (buffers:buffer? b)
            (assertion-violation 'layout-split:display-at-side "not a buffer" b))
-         (or (layout:find-view b) (place! b side depth size rules))))]))
+         (or (%placed-view b side depth) (place! b side depth size rules))))]))
+
+;; As Emacs's display-buffer-in-side-window reuses only a side window, a
+;; view of the buffer elsewhere is left alone and the side gets its own.
+(define (%placed-view b side depth)
+  (exists (lambda (p) (let ([d (depth-of p)]) (and d (= d depth) (%view-inside p b))))
+          (placed-at side)))
+
+(define (%view-inside node b)
+  (if (document:atom? node)
+      (let ([v (layout:part-view node)]) (and (eq? (views:buffer v) b) v))
+      (exists (lambda (c) (%view-inside c b)) (parts node))))
 
 (define (counted-size? v) (or (counted? v 'columns) (counted? v 'lines)))
 

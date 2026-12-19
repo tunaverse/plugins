@@ -116,7 +116,7 @@
 
 (define (explorer? b) (string=? (buffers:name b) "*explorer*"))
 
-(test "a display rule sends a part elsewhere; find-view finds a view shown or hidden, which the action reuses, where reuse-view sees only those shown"
+(test "a display rule sends a part elsewhere; find-view finds a view shown or hidden, which the action at that side and depth reuses, where reuse-view sees only those shown"
   (start!)
   (tables:set! layout:display-rules explorer? (layout-split:display-at-side (layout:direction right) 50 '(columns 30)))
   (let ([x (layout:display-buffer (named "*explorer*") (layout-split:display-at-side (layout:direction left) 50 '(columns 30)))])
@@ -125,10 +125,24 @@
     (check-equal? '("notes.org") (map layout-split-test/parts:name-of (layout:views)))
     (check (eq? x (layout:find-view (views:buffer x))))
     (check-equal? #f (layout:reuse-view (views:buffer x)))
-    (check (eq? x ((layout-split:display-at-side (layout:direction left) 50 '(columns 30)) (views:buffer x))))
+    (check (eq? x ((layout-split:display-at-side (layout:direction right) 50 '(columns 30)) (views:buffer x))))
     (test-user:press! "C-x 1")
     (check-equal? #f (layout:find-view (named "nowhere"))))
   (tables:remove! layout:display-rules explorer?))
+
+(test "the action reuses only a view in a part placed at its side and depth; a buffer shown elsewhere gets a part there too, and its other view stays"
+  (start!)
+  (let* ([notes (layout:find-view (named "notes.org"))]
+         [x ((layout-split:display-at-side (layout:direction left) 50 '(columns 30)) (named "notes.org"))])
+    (check (not (eq? x notes)))
+    (check-equal? '(layout:region (layout-split:container (layout:region "notes.org") (layout:region (layout-split:container "notes.org" "*pi*")))) (shape))
+    (check-equal? (list (named "notes.org") #f) (list (views:buffer notes) (document:node-attribute (layout:region-of notes) 'depth #f)))
+    (check (eq? x ((layout-split:display-at-side (layout:direction left) 50 '(columns 30)) (named "notes.org"))))
+    (let* ([y ((layout-split:display-at-side (layout:direction left) 60 '(columns 30)) (named "notes.org"))]
+           [z ((layout-split:display-at-side (layout:direction right) 50 '(columns 30)) (named "notes.org"))])
+      (check (not (memq y (list x notes))))
+      (check (not (memq z (list x y notes)))))
+    (check-equal? '("notes.org" "notes.org" "notes.org" "*pi*" "notes.org") (map layout-split-test/parts:name-of (layout:views)))))
 
 (test "display-at-side checks its arguments"
   (check-raises (test-runner:raised-with 'layout-split:display-at-side "not a direction") (layout-split:display-at-side 'north 50 'content))
@@ -146,7 +160,7 @@
       (fork-task
         (lambda (restore)
           (set! result (guard (c [(who-condition? c) (list (condition-who c) (condition-message c))]) ((cdar placements) (named "*echo*")))))))
-    (check-equal? '(layout:find-view "not on the main thread") result)))
+    (check-equal? '(buffers:document "not on the main thread") result)))
 
 (test "with no rules, display-at-side makes a region that refuses splits, which C-x 0 in its last view deletes; it takes the rules display-in-region takes"
   (start!)

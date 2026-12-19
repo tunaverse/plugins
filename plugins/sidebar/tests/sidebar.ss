@@ -80,15 +80,22 @@
   (check-equal? "Notes" (layout:part-title (layout:view-node (layout:find-view (notes)))))
   (check (label "Notes")))
 
-(test "an item whose buffer the layout already shows outside the sidebar is left there, untitled"
+(test "an item whose buffer a view outside the sidebar shows gets a tab all the same, titled and pictured, and that view stays as it was"
   (let ([todo (buffers:make " *Todo*" "todo\n")] [scratch (layout:find-view (buffers:find "*scratch*"))])
     (layout:select! scratch)
-    (layout:display-buffer todo)
-    (sidebar:add! (lambda () todo) "Todo" 'file)
-    (timers:sleep 0)
-    (check-equal? '(" *Layout*" " *Notes*") (tab-names))
-    (check-equal? '(#f #f) (attributes-of (layout:view-node (layout:find-view todo)) '(title icon)))
-    (layout:delete-part! (layout:view-node (layout:find-view todo)))
+    (let ([elsewhere (layout:display-buffer todo)])
+      (sidebar:add! (lambda () todo) "Todo" 'file)
+      (timers:sleep 0)
+      (check-equal? '(" *Layout*" " *Notes*" " *Todo*") (tab-names))
+      (let ([tab (car (reverse (layout-tabs:tabs (sidebar))))])
+        (check-equal? '("Todo" file) (attributes-of tab '(title icon)))
+        (check (not (eq? elsewhere (layout:part-view tab))))
+        (layout:delete-part! tab))
+      (check-equal? (list todo #f #f #t)
+                    (cons (views:buffer elsewhere)
+                          (append (attributes-of (layout:view-node elsewhere) '(title icon))
+                                  (list (views:with-view elsewhere (status-line:visible))))))
+      (layout:delete-part! (layout:view-node elsewhere)))
     (layout:select! scratch)))
 
 (test "layout-tree:show lands in the tree's tab, expanding the sidebar"
@@ -117,11 +124,25 @@
   (test-user:press! "C-c s f")
   (check-equal? "*scratch*" (selected)))
 
-(test "toggle and focus follow sidebar:side, and say when no sidebar is there"
+(define (right-bar) (layout-tabs:side-tabs (layout:direction right) 50))
+
+(define (right-bar-names) (map (lambda (c) (buffers:name (views:buffer (layout:part-view c)))) (layout-tabs:tabs (right-bar))))
+
+(test "toggle and focus follow sidebar:side, and with no sidebar there make it first, with every item in the order registered"
   (options:set! sidebar:side (layout:direction right))
-  (check-equal? '((layout-tabs:toggle-side! "no tabs at that side") (layout-tabs:focus-side! "no tabs at that side"))
-                (test-runner:shown-reports-during (lambda () (test-user:press! "C-x w s") (test-user:press! "C-c s f"))))
-  (options:set! sidebar:side left))
+  (test-user:press! "C-x w s")
+  (check-equal? '(" *Layout*" " *Notes*" " *Todo*") (right-bar-names))
+  (check-equal? '(#f "*scratch*") (list (document:node-attribute (right-bar) 'collapsed #f) (selected)))
+  (check-equal? '(("Layout" layout) ("Notes" notebook) ("Todo" file))
+                (map (lambda (c) (attributes-of c '(title icon))) (layout-tabs:tabs (right-bar))))
+  (layout:delete-part! (layout:region-of (right-bar)))
+  (test-user:press! "C-c s f")
+  (check-equal? '(" *Layout*" " *Notes*" " *Todo*") (right-bar-names))
+  (check-equal? '(#f " *Layout*") (list (document:node-attribute (right-bar) 'collapsed #f) (selected)))
+  (layout:delete-part! (layout:region-of (right-bar)))
+  (options:set! sidebar:side left)
+  (check-equal? '(" *Notes*" " *Layout*") (tab-names))
+  (layout:select! (layout:find-view (buffers:find "*scratch*"))))
 
 (test "a second add! of one buffer raises, and add! and the options check their arguments"
   (check-raises (test-runner:raised-with 'sidebar:add! "already in the sidebar") (sidebar:add! layout-tree:buffer "Tree" 'layout))

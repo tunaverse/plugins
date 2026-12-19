@@ -10,20 +10,34 @@
 
 (define %depth 50)
 
-;; views saves only its own options with a view, so the status line is
-;; hidden again at every show, a restart's included.
-(define (%show b title name)
-  (let* ([made? (not (layout:find-view b))]
+(define-record-type (%item %make-item %item?)
+  (sealed #t)
+  (fields buffer title icon))
+
+(define %items '())
+
+(define (%tab-count)
+  (let ([bar (layout-tabs:side-tabs (side) %depth)])
+    (if bar (length (layout-tabs:tabs bar)) 0)))
+
+;; The action makes a tab or reuses the one the sidebar holds, whose
+;; title and icon the layout saved. views saves only its own options with
+;; a view, so the status line is hidden again at every show, a restart's
+;; included.
+(define (%show item b)
+  (let* ([before (%tab-count)]
          [view ((layout-tabs:display-in-side-tabs (side) %depth (size) '((unsplittable . #t) (dedicated . #t))
                   `((strip . ,(side)) (labels . ,(layout-tabs:labels icon)) (collapsible . #t) (collapsed . #t)))
                 b)])
-    (when made?
-      (layout:set-part-attribute! (layout:view-node view) 'title title)
-      (layout:set-part-attribute! (layout:view-node view) 'icon name))
+    (when (> (%tab-count) before)
+      (layout:set-part-attribute! (layout:view-node view) 'title (%item-title item))
+      (layout:set-part-attribute! (layout:view-node view) 'icon (%item-icon item)))
     (views:set-option! view status-line:visible #f)
     view))
 
-(define %buffers '())
+(define (%make-missing-sidebar!)
+  (unless (layout-tabs:side-tabs (side) %depth)
+    (for-each (lambda (item) (%show item ((%item-buffer item)))) %items)))
 
 (define (add! buffer title name)
   (unless (procedure? buffer)
@@ -35,20 +49,23 @@
   (let ([b (buffer)])
     (unless (buffers:buffer? b)
       (assertion-violation 'sidebar:add! "not a procedure that returns a buffer" buffer))
-    (when (exists (lambda (registered) (eq? b (registered))) %buffers)
+    (when (exists (lambda (registered) (eq? b ((%item-buffer registered)))) %items)
       (error 'sidebar:add! "already in the sidebar" (buffers:name b)))
-    (tables:set! layout:display-rules (lambda (v) (eq? v (buffer))) (lambda (v) (%show v title name)))
-    ;; The configuration's options reach a module after its body has run,
-    ;; so the tab is placed in a task, which runs after them.
-    (spawn-task (lambda (restore) (%show (buffer) title name)))
-    (set! %buffers (append %buffers (list buffer)))))
+    (let ([item (%make-item buffer title name)])
+      (tables:set! layout:display-rules (lambda (v) (eq? v (buffer))) (lambda (v) (%show item v)))
+      ;; The configuration's options reach a module after its body has run,
+      ;; so the tab is placed in a task, which runs after them.
+      (spawn-task (lambda (restore) (%show item (buffer))))
+      (set! %items (append %items (list item))))))
 
 (commands:define-command (toggle)
-  "Collapses the sidebar to its strip, or expands it."
+  "Collapses the sidebar to its strip, or expands it, making it first with every item when it is not there."
+  (%make-missing-sidebar!)
   (layout-tabs:toggle-side! (side) %depth))
 
 (commands:define-command (focus)
-  "Selects the sidebar's open panel, expanding the sidebar, or, from inside it, the view selected before."
+  "Selects the sidebar's open panel, expanding the sidebar, or, from inside it, the view selected before; makes the sidebar first with every item when it is not there."
+  (%make-missing-sidebar!)
   (layout-tabs:focus-side! (side) %depth))
 
 (keys:bind! keys:global "C-x w s" toggle)

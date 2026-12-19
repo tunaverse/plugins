@@ -423,6 +423,11 @@
                                                                   (document:node-start atom) (document:node-end atom))))))
     view))
 
+(define (%view-inside node b)
+  (if (document:atom? node)
+      (let ([v (layout:part-view node)]) (and (eq? (views:buffer v) b) v))
+      (exists (lambda (c) (%view-inside c b)) (layout:parts node))))
+
 (define (side-size? v)
   (or (layout-split:counted-size? v) (and (real? v) (exact? v) (< 0 v) (<= v 1))))
 
@@ -438,9 +443,17 @@
        (lambda (b)
          (unless (buffers:buffer? b)
            (assertion-violation 'layout-tabs:display-in-side-tabs "not a buffer" b))
-         (or (layout:find-view b)
-             (let ([tabs (%side-tabs side depth)])
-               (if tabs (%append-tab! tabs b) (%wrap-placed! (place b) attributes))))))]))
+         (let ([tabs (%side-tabs side depth)])
+           (cond
+             ;; A view the side shows inside tabs that are no sidebar, as
+             ;; after the user wrapped them, is not wrapped again, or each
+             ;; start would nest it one level deeper.
+             [(not tabs)
+              (let ([v (place b)])
+                (let-values ([(around tab) (%view-tabs v)])
+                  (if around v (%wrap-placed! v attributes))))]
+             [(%view-inside tabs b)]
+             [else (%append-tab! tabs b)]))))]))
 
 (commands:define-command (wrap-in-tabs)
   "Wraps the selected part in tabs."

@@ -16,13 +16,13 @@
   (check (layout:locked? (layout:view-node (echo-area-test:echo-view))))
   (check (buffers:silent? layout:buffer)))
 
-(test "parts placed at the bottom are ordered by depth, then in the order placed, and placing the echo area again finds its view"
+(test "parts placed at the bottom are ordered by depth, then in the order placed, and placing the echo area again at its depth finds its view"
   (let ([prompt (buffers:make " *Minibuf*" "")] [notice (buffers:make "*notice*" "")] [late (buffers:make "*late*" "")])
     (place prompt 100)
     (place notice 95)
     (place late 90)
     (check-equal? '(" *Echo Area*" "*late*" "*notice*" " *Minibuf*") (bottom-names))
-    (check (eq? (echo-area-test:echo-view) (place (echo-area-test:echo-buffer) 10)))
+    (check (eq? (echo-area-test:echo-view) (place (echo-area-test:echo-buffer) 90)))
     (for-each (lambda (b) (layout:delete-part! (layout:view-node (layout:find-view b)))) (list prompt notice late))
     (check-equal? '(" *Echo Area*") (bottom-names))))
 

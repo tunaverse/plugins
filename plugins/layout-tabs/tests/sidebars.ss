@@ -87,7 +87,7 @@
     (check-equal? '((view buffer)) (map (lambda (c) (map car (vector-ref (datum-of c) 1))) (children-of (sidebar))))
     (check-equal? "*scratch*" (selected))))
 
-(test "a second buffer goes in a tab after the last, the container as it was; a buffer shown already is shown again where it is"
+(test "a second buffer goes in a tab after the last, the container as it was; a buffer the sidebar shows already is shown again where it is"
   (panels!)
   (check-equal? '(" *Tabs panel*" " *Counter*") (tab-names))
   (check-equal? (list 50 '(columns 30) 'left 'icon #t) (append (map region-attribute '(depth size)) (map attribute '(strip labels collapsible))))
@@ -95,6 +95,28 @@
     (check (eq? v (layout:display-buffer tabs-panel placement)))
     (check-equal? '(" *Tabs panel*" " *Counter*") (tab-names)))
   (check-equal? "*scratch*" (selected)))
+
+(test "a buffer shown outside the sidebar gets a tab, or the sidebar when there is none, and its other view stays as it is"
+  (start!)
+  (views:set-buffer! scratch counter)
+  (let ([v (layout:display-buffer counter placement)])
+    (check (not (eq? v scratch)))
+    (check-equal? '(layout:region (layout-split:container (layout:region (layout-tabs:container " *Counter*")) (layout:region " *Counter*"))) (outline)))
+  (views:set-buffer! scratch tabs-panel)
+  (let ([v (layout:display-buffer tabs-panel placement)])
+    (check (not (eq? v scratch)))
+    (check-equal? '(" *Counter*" " *Tabs panel*") (tab-names))
+    (check-equal? '(" *Tabs panel*" #t) (list (name-of scratch) (eq? scratch (layout:selected-view))))))
+
+(test "tabs at the side that the user wrapped in another part are no sidebar, and a display there returns their view rather than wrapping it again"
+  (start!)
+  (let* ([v (layout:display-buffer tabs-panel placement)] [tabs (sidebar)])
+    (buffers:replace! layout:buffer (document:node-start tabs) (document:node-end tabs)
+      (layout-split:container '((direction . column)) (datum-of tabs)))
+    (check-equal? #f (sidebar))
+    (let ([before (outline)])
+      (check (eq? v (layout:display-buffer tabs-panel placement)))
+      (check-equal? before (outline)))))
 
 (define (tab-icons)
   (map (lambda (e) (list (test-user:element-text e) (test-user:element-attribute e "aria-hidden")
