@@ -806,7 +806,11 @@ function start(host, root) {
     setStyle(scroller, 'flex', 'none')
     setStyle(content, 'box-sizing', 'border-box')
     setStyle(content, 'block-size', `${inner.height}px`)
-    setStyle(content, 'inline-size', `${Math.max(inner.width, scroller.scrollWidth)}px`)
+    // scrollWidth is rounded up to a whole pixel, so with nothing to scroll
+    // sideways it can exceed the room by a fraction, which macOS shows as
+    // a sideways bar for as long as the hand scrolls.
+    const across = scroller.scrollWidth > scroller.clientWidth ? scroller.scrollWidth : inner.width
+    setStyle(content, 'inline-size', `${Math.max(inner.width, across)}px`)
     setStyle(content, 'overflow', 'clip')
     setStyle(text, 'box-sizing', 'border-box')
     setStyle(text, 'inline-size', `${wrapped.width}px`)
