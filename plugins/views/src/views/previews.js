@@ -48,3 +48,37 @@ const erased = (a, b) => (b === null || a === b ? null : { from: Math.min(a, b),
 
 definePreview('erase-word-forward', ({ point, data, rows }) => erased(point, rows.word(point, 1, data.words)))
 definePreview('erase-word-back', ({ point, data, rows }) => erased(point, rows.word(point, -1, data.words)))
+
+definePreview('char-forward', ({ point, rows }) => to(rows.adjacent(point, 1)))
+definePreview('char-back', ({ point, rows }) => to(rows.adjacent(point, -1)))
+definePreview('line-start', ({ point, rows }) => to(rows.line(point)?.[0] ?? null))
+definePreview('line-end', ({ point, rows }) => to(rows.line(point)?.[1] ?? null))
+definePreview('line-down', ({ point, side, goal, rows }) => rows.landing(point, side, goal, 1))
+definePreview('line-up', ({ point, side, goal, rows }) => rows.landing(point, side, goal, -1))
+
+// A move by the buffer's lines keeps the column the run began at, a
+// column a character, as far as the line beside reaches; a tab is as
+// wide as its tab stops make it, which the page does not count.
+function byColumn(point, kept, rows, way) {
+  const lines = rows.beside(point, way)
+  if (lines === null || lines.here[2].includes('\t') || lines.there[2].includes('\t')) return null
+  const column = kept ?? point - lines.here[0]
+  return { point: Math.min(lines.there[0] + column, lines.there[1]), side: 1, goal: null, kept: column }
+}
+definePreview('column-down', ({ point, kept, rows }) => byColumn(point, kept, rows, 1))
+definePreview('column-up', ({ point, kept, rows }) => byColumn(point, kept, rows, -1))
+
+// A row a command moves to by its own rule draws the place it lands on
+// as data-landing, one in each row; the row the cursor is in is the one
+// whose landing is in it or holds it.
+function landingFrom(point, rows, way) {
+  const row = rows.element(point)?.closest('[data-tuna-row]')
+  const landings = row == null ? [] : [...row.closest('.view-lines').querySelectorAll('[data-landing]')]
+  const k = landings.findIndex((l) => l.contains(row) || l.closest('[data-tuna-row]') === row)
+  return k < 0 || landings[k + way] === undefined ? null : to(rows.start(landings[k + way]))
+}
+definePreview('landing-down', ({ point, rows }) => landingFrom(point, rows, 1))
+definePreview('landing-up', ({ point, rows }) => landingFrom(point, rows, -1))
+
+// A press means one place, so it moves no cursor but the primary.
+definePreview('press', ({ hit, index }) => (hit === null || index > 0 ? null : { point: hit, side: 1, goal: null, mark: null }))

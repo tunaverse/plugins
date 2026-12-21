@@ -582,3 +582,127 @@
       (quiet!)
       (check-equal? shown (read-at 1 (string-length s)))))
   (electric-newlines!))
+
+(define (click! l k)
+  (let ([at (left-of l k)])
+    (mouse! "mousePressed" (vector-ref at 0) (vector-ref at 1))
+    (mouse! "mouseReleased" (vector-ref at 0) (vector-ref at 1))))
+
+(test "a press in text a pending key wrote shows the caret there at once, named as an edit that starts there is"
+  (set-text! "hello\n" 1)
+  (hold!)
+  (press! "a" "b" "c")
+  (posted!)
+  (click! 0 2)
+  (check-equal? '#(0 2) (caret-line))
+  (dispatch! "insertText" "Z" #f)
+  (check-equal? "abZchello" (line 0))
+  (let ([posted (posted!)])
+    (check-equal? '(pointer pointer edit) (map car posted))
+    (check-equal? 3 (vector-length (caddr (car posted))))
+    (check-equal? (caddr (car posted)) (vector-ref (caddr (caddr posted)) 0)))
+  (release!)
+  (wait-for-text "abZchello\n")
+  (quiet!)
+  (check-equal? 4 (views:point v)))
+
+(test "a press after a Return and a Backspace shows at once, and moves with the text another writer puts in before it, to where Tuna puts it"
+  (plain-newlines!)
+  (set-text! "hello world\nnext\n" 6)
+  (hold!)
+  (press! "Enter" "Backspace")
+  (check-equal? '("hello world" "next" "") (lines))
+  (click! 0 8)
+  (check-equal? '#(0 8) (caret-line))
+  (buffers:replace! b 1 1 "XY")
+  (test-runner:wait-until (lambda () (equal? "XYhello world" (line 0))) (lambda () (line 0)))
+  (check-equal? '#(0 10) (caret-line))
+  (release!)
+  (wait-for-text "XYhello world\nnext\n")
+  (quiet!)
+  (check-equal? '(11 #(0 10)) (list (views:point v) (caret-line)))
+  (electric-newlines!))
+
+;; Every caret painted in the view: where each stands from the rows'
+;; corner.
+(define (carets-painted)
+  (vector->list
+    (evaluate (format "(() => { const v = ~a; const h = v.children[1].getBoundingClientRect(); return [...v.shadowRoot.querySelectorAll('#carets > [part~~=\"caret\"]:not([hidden])')].map((c) => { const r = c.getBoundingClientRect(); return [Math.round(r.left - h.left), Math.round(r.top - h.top)]; }); })()"
+                      view-js))))
+
+;; The cursors the page shows, each its point, side and mark; and the
+;; cursors and buffer version the screen drew.
+(define (shown-cursors)
+  (evaluate (format "import('views-layer').then((m) => m.displayed(~a).cursors.map((c) => [c.point, c.side, c.mark]))" view-js)))
+
+(define (drawn-cursors)
+  (evaluate (format "JSON.parse(~a.getAttribute('preview')).cursors.map((c) => [c.point, c.side, c.mark])" view-js)))
+
+(define (drawn-version) (evaluate (format "Number(~a.getAttribute('data-version'))" view-js)))
+
+(define (one-cursor!)
+  (for-each (lambda (c) (views:remove-cursor! v c)) (cdr (views:cursors v)))
+  (settle!))
+
+;; KEYS show at both cursors at once, with a caret painted at each; the
+;; screen that runs them draws the cursors and the version the page
+;; predicted, EDITS more, so nothing is run again; and the page then
+;; shows what it showed.
+(define (at-both name keys edits)
+  (let ([before (carets-painted)] [version (drawn-version)])
+    (check-equal? (list name 2) (list name (length before)))
+    (hold!)
+    (apply press! keys)
+    (let ([shown (shown-text)] [carets (carets-painted)] [predicted (shown-cursors)])
+      (check-equal? (list name 2 #f) (list name (length carets) (equal? before carets)))
+      (release!)
+      (quiet!)
+      (check-equal? (list name predicted (+ version edits)) (list name (drawn-cursors) (drawn-version)))
+      (check-equal? (list name shown carets) (list name (shown-text) (carets-painted))))))
+
+(define (every-cursor next view) (views:cursors view))
+
+(test "with every cursor previewed, a typed character, an erase, a Down and a Return show at both at once, as Tuna then draws them"
+  (advice-add! views:preview-cursors every-cursor)
+  (plain-newlines!)
+  (set-text! "first line\nsecond line\nthird line\nfourth line\n" 4)
+  (views:add-cursor! v 16)
+  (settle!)
+  (at-both "a typed character" '("x") 2)
+  (at-both "an erase" '("Backspace") 2)
+  (at-both "a Down" '("ArrowDown") 0)
+  (at-both "a Return and a character" '("Enter" "q") 4)
+  (one-cursor!)
+  ((highlighted 20))
+  (views:add-cursor! v 4)
+  (settle!)
+  (at-both "in highlighted lines" '("Enter" "q") 4)
+  (at-both "a join in highlighted lines" '("Backspace" "Backspace") 4)
+  (one-cursor!)
+  (advice-remove! views:preview-cursors every-cursor)
+  (electric-newlines!))
+
+(tables:define-table changed-mark-keys "Keys on a line's change mark.")
+(buffers:define-kind previews-changed-mark (content atom)
+  (draw (lambda (node view) (haml (:span ([data-tuna-at (views:keymap-mark changed-mark-keys)]))))))
+
+;; A change mark in the gutter of each empty line, as a diff's gutter
+;; marks a line it changed.
+(define (changed view c start end)
+  (and (eq? (views:buffer view) b)
+       (let ([doc (buffers:document b)] [s (text)])
+         (let loop ([line (document:line doc start)] [acc '()])
+           (if (or (> line (document:line doc end)) (> line (document:line doc (document:length doc))))
+               (reverse acc)
+               (let ([at (document:line-start doc line)])
+                 (loop (+ line 1)
+                       (if (and (<= 1 at (string-length s)) (char=? #\newline (string-ref s (- at 1))))
+                           (cons (list at (previews-changed-mark '())) acc)
+                           acc))))))))
+
+(test "End, Down, Home and Up beside an empty line whose gutter holds a change mark show at once where Tuna puts them"
+  (tables:set! views:gutter-sources changed (views:gutter-column 10 "changed" 0.5))
+  (set-text! "abc\n\ndef\n" 1)
+  (check-equal? 1 (evaluate (format "~a.querySelectorAll('.view-gutter-cell [data-tuna-at]').length" view-js)))
+  (held-keys "beside a changed empty line" '("End" "ArrowDown" "ArrowDown" "Home" "End" "ArrowUp" "ArrowUp"))
+  (tables:remove! views:gutter-sources changed))

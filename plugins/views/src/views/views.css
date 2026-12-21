@@ -234,22 +234,6 @@
     background-color: var(--tuna-region, Highlight);
   }
 
-  /* A line the region holds through its newline is filled to its edges,
-     so lines join whatever their fonts, as Emacs extends the region
-     face to the window's edge. */
-  .view .line.region-line {
-    background-color: var(--tuna-region, Highlight);
-  }
-
-  /* In a view that does not wrap, text runs past its line's box, so the
-     fill goes on past the view's edge as paint: an outset border image
-     is ink overflow, which widens no box and adds no scrolling, so
-     nothing a kind aligns to the line's end moves and no line resizes
-     as the longest grows. */
-  .view.nowrap .line.region-line {
-    border-image: linear-gradient(var(--tuna-region, Highlight)) 0 fill / 0 / 0 calc(infinity * 1px) 0 0;
-  }
-
   /* An atom has no characters, so one the region holds whole is filled;
      a picture shows the fill around it. */
   .view .node[data-region] > * {
@@ -321,7 +305,6 @@
       outline-offset: calc(-1 * var(--tuna-border-width-2, 2px));
     }
 
-    .view .line.region-line,
     .view .node[data-region] > * {
       forced-color-adjust: none;
       background-color: Highlight;
@@ -330,11 +313,6 @@
     ::highlight(views-region),
     ::highlight(views-region-above) {
       background-color: Highlight;
-      color: HighlightText;
-    }
-
-    .view .line.region-line,
-    .view .line.region-line :not(.view-gutter, .view-gutter *) {
       color: HighlightText;
     }
 

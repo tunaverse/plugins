@@ -2663,16 +2663,24 @@
 ;; A page shows what a command does to text only where it can tell: in a
 ;; buffer that takes it, not where an active region would be replaced
 ;; instead, DEL where it does not dedent, and a word killed back where
-;; it does not stop at blanks.
+;; it does not stop at blanks. A move by rows is by the rows the page
+;; lays out where lines wrap under line-move-visual, and elsewhere by
+;; the buffer's lines, as next-line then moves; a move by characters is
+;; shown where a cursor stops only between grapheme clusters, as the
+;; page divides text.
 (define (%preview-kind next view key command)
   (let ([kind (next view key command)] [b (views:buffer view)] [c (car (views:cursors view))])
-    (if (and (member kind '("insert" "erase-back" "erase-forward" "newline" "erase-word-back" "erase-word-forward"))
-             (or (not b) (buffers:read-only? b)
-                 (and (delete-selection) (nonempty-region? (views:cursor-point c) (views:cursor-mark c)))
-                 (and (equal? kind "erase-back") (buffers:with-buffer b (delete-backward-dedents?)))
-                 (and (equal? kind "erase-word-back") (backward-kill-word-stops-at-whitespace?))))
-        #f
-        kind)))
+    (cond
+      [(and (member kind '("insert" "erase-back" "erase-forward" "newline" "erase-word-back" "erase-word-forward"))
+            (or (not b) (buffers:read-only? b)
+                (and (delete-selection) (nonempty-region? (views:cursor-point c) (views:cursor-mark c)))
+                (and (equal? kind "erase-back") (buffers:with-buffer b (delete-backward-dedents?)))
+                (and (equal? kind "erase-word-back") (backward-kill-word-stops-at-whitespace?))))
+       #f]
+      [(and (member kind '("line-down" "line-up")) (not (and (line-move-visual) (views:wrap-lines))))
+       (if (string=? kind "line-down") "column-down" "column-up")]
+      [(member kind '("char-forward" "char-back")) (and b (not (buffers:with-buffer b (buffers:stop-inside-clusters))) kind)]
+      [else kind])))
 
 ;; Where newline inserts a line break alone: with no electric
 ;; indentation, or with it but no indenter, where it indents as the
@@ -2709,6 +2717,13 @@
 (tables:set! views:previews backward-word "word-back")
 (tables:set! views:previews backward-kill-word "erase-word-back")
 (tables:set! views:previews kill-word "erase-word-forward")
+(tables:set! views:previews forward-char "char-forward")
+(tables:set! views:previews backward-char "char-back")
+(tables:set! views:previews move-beginning-of-line "line-start")
+(tables:set! views:previews move-end-of-line "line-end")
+(tables:set! views:previews next-line "line-down")
+(tables:set! views:previews previous-line "line-up")
+(tables:set! views:previews mouse-drag-region "press")
 (tables:set! web:input-handlers "edit" %edit-input)
 (tables:set! web:input-handlers "select" %select-input-item)
 

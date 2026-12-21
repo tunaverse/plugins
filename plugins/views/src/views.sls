@@ -147,7 +147,7 @@
             (mutable saved?) (mutable host) (mutable dropped?) (mutable shown-count)
             (mutable items) (mutable items-key) (mutable drawn) (mutable next-item) (mutable leader)
             (mutable previous) (mutable next) (mutable preview) (mutable unclaimed?)
-            (mutable place-number) (mutable place-by) (mutable version) (mutable log) (mutable rows) (mutable wrap)
+            (mutable place-number) (mutable place-by) (mutable place-input) (mutable version) (mutable log) (mutable rows) (mutable wrap)
             (mutable drawn-version) (mutable follow-number) (mutable far-checked?) (mutable ended?) (mutable tail?))
     (protocol
       (lambda (new)
@@ -155,7 +155,7 @@
           (new id name buffer '() place #f (make-eq-hashtable)
                folds narrowing '() '() saved? #f #f 0 (make-eqv-hashtable) #f 0 1 #f
                '() '() #f #f
-               (next-number!) #f 0 '() #f 'unknown #f 0 #t #f #f)))))
+               (next-number!) #f #f 0 '() #f 'unknown #f 0 #t #f #f)))))
 
   ;; A place is what every page shows of a view, as anchors that edits
   ;; move: SPOT, the start of the row at the top edge, and SHARE of that
@@ -658,7 +658,15 @@
         (view-record-place-set! v place)
         (view-record-place-number-set! v (next-number!))
         (view-record-place-by-set! v by)
+        (view-record-place-input-set! v (let ([n (web:input-number)]) (and n (cons (web:current-client) n))))
         (set! dirty? #t))))
+
+  ;; A page runs its inputs before a report it made after them, so a
+  ;; hand's rest told after the input that laid the place is taken over
+  ;; it: the hand moved last.
+  (define (laid-before? v c after)
+    (let ([by (view-record-place-input v)])
+      (and by after (eq? (car by) c) (fx<= (cdr by) after))))
 
   (define (place-all! v place) (put-place! v place #f))
 
@@ -3222,26 +3230,28 @@
                       acc ((span-group-spans g)))))))))
 
   ;; What a page is told of the region in the text drawn: the stretches
-  ;; of text it colours, and the line ends it goes on past in lines it
-  ;; does not hold whole, where the newline shows. The page colours the
+  ;; of text it colours, and every line end it goes on past, where the
+  ;; newline shows, an empty line's too. The page colours the
   ;; text with no element in it: an element between two characters
   ;; changes how the text around it is shaped and where its rows break.
   (define (region-marks ctx)
     (let ([doc (context-doc ctx)] [ws (context-ws ctx)] [we (context-we ctx)] [regions (context-regions ctx)])
-      (define (line-end s e)
-        (let ([line (document:line doc s)])
-          (and (fx< line (document:line doc (document:length doc)))
-               (fx> s (document:line-start doc line))
-               (let ([newline (fx- (document:line-start doc (fx+ line 1)) 1)])
-                 (and (fx< newline e) (fx<= ws newline) (fx< newline we) newline)))))
+      (define last-line (document:line doc (document:length doc)))
+      (define (newlines from to ends)
+        (let loop ([line (document:line doc (fx- to 1))] [ends ends])
+          (let ([newline (and (fx< line last-line) (fx- (document:line-start doc (fx+ line 1)) 1))])
+            (cond
+              [(or (not newline) (fx>= newline to)) (if (fx> line 0) (loop (fx- line 1) ends) ends)]
+              [(fx< newline from) ends]
+              [else (loop (fx- line 1) (cons newline ends))]))))
       (let loop ([i (fx- (vector-length regions) 1)] [text '()] [ends '()])
         (if (fx< i 0)
             (and (or (pair? text) (pair? ends))
                  (list (cons "text" (list->vector text)) (cons "ends" (list->vector ends))))
-            (let* ([r (vector-ref regions i)] [from (fxmax (car r) ws)] [to (fxmin (cdr r) we)] [end (line-end (car r) (cdr r))])
+            (let* ([r (vector-ref regions i)] [from (fxmax (car r) ws)] [to (fxmin (cdr r) we)])
               (loop (fx- i 1)
                     (if (fx< from to) (cons (vector from to) text) text)
-                    (if end (cons end ends) ends)))))))
+                    (if (fx< from to) (newlines from to ends) ends)))))))
 
   ;; Ranges of several cursors that overlap or meet are joined, so a line
   ;; two of them hold between them is held, and they draw one span.
@@ -3690,7 +3700,7 @@
              (lambda ()
                (let ([cursors (drawn-preview-cursors v)])
                  (and (pair? cursors) (not (keys:secret?))
-                      (list (cons "keys" (preview-keys v (keys:one-key-bindings c)))
+                      (list (cons "keys" (append (preview-keys v (remp mouse-key? (keys:one-key-bindings c))) (press-keys v c)))
                             (cons "cursors" (list->vector (map (lambda (cur) (preview-cursor-prop v cur)) cursors)))
                             (cons "data" (drawn-entries 'views:preview-data (lambda () (preview-data v))))
                             (cons "show" (show-previews?))))))))))
@@ -3705,6 +3715,25 @@
                             (keys:page-key-name key))])
             (if name (cons (cons name (or kind 'null)) acc) acc)))
         '() bindings)))
+
+  ;; The keys a press with the first button is: what they run at the
+  ;; cursor is no press's, and a press runs what is bound where it lands.
+  (define press-key-names '("<down-mouse-1>" "S-<down-mouse-1>"))
+
+  (define (mouse-key? binding) (member (car binding) press-key-names))
+
+  ;; A keymap that claims a place in a view's text draws its mark there,
+  ;; or a click mark, as views:keymap-mark gives: so where the page sees
+  ;; neither, a press runs what it runs at a place in the view that no
+  ;; keymap claims. Shift goes with the press unless a binding takes it.
+  (define (press-keys v c)
+    (let* ([keymaps (keys:active-keymaps c (make-posn-record (view-record-id v) #f #f '() #f #f #f))]
+           [press (keys:lookup-in keymaps (car press-key-names))]
+           [shifted (keys:lookup-in keymaps (cadr press-key-names))])
+      (define (entry key command)
+        (cons key (or (and (commands:command? command) (drawn-preview-kind v key command)) 'null)))
+      (append (if press (list (entry (car press-key-names) press)) '())
+              (if (and shifted (not (eq? shifted press))) (list (entry (cadr press-key-names) shifted)) '()))))
 
   (define (shifted-key? key)
     (let loop ([i 0])
@@ -4239,7 +4268,7 @@
         (lambda (at)
           (when (and (fx= at ce) (or (pair? (cursors-in ctx at at)) (pair? (anchors-in ctx at at))))
             (let ([line (document:line (context-doc ctx) at)])
-              (set! acc (cons (wrapped at (line-html ctx at #f (line-content ctx '() at at (line-gutter-html ctx line at #f)) #f #f))
+              (set! acc (cons (wrapped at (line-html ctx at (line-content ctx '() at at (line-gutter-html ctx line at #f)) #f #f))
                               acc))))))
       (reverse acc)))
 
@@ -4251,7 +4280,6 @@
   ;; after it.
   (define (row-html ctx items rs re line newline?)
     (let* ([v (context-view ctx)] [doc (context-doc ctx)]
-           [class (and newline? (held-line-class ctx rs (fx+ re 1)))]
            ;; A line the rows drawn end inside runs on to its own end.
            [cut (cut-line-of ctx (if (first-row? ctx) (context-first-start ctx) rs)
                              (cond [newline? (fx+ re 1)] [(fx= re (context-we ctx)) (context-hi ctx)] [else re]))]
@@ -4259,7 +4287,7 @@
       (define (whole)
         (let ([start (if (pair? items) (item-start (car items)) rs)] [row (take-rows! ctx 1)])
           (when (context-marks? ctx) (note-point-row! ctx (item-id ctx start) start re))
-          (line-html ctx start class
+          (line-html ctx start
                      (line-content ctx items rs re (line-gutter-html ctx line rs #f)) text? row)))
       (cond
         [(not cut) (whole)]
@@ -4270,7 +4298,7 @@
            (when (context-marks? ctx) (note-point-row! ctx (item-id ctx s) s re))
            (let loop ([i from] [run items] [at rs] [gutter (line-gutter-html ctx line rs (cons s from))] [pieces '()])
              (cond
-               [(fx>= i upto) (line-html ctx s class (reverse pieces) text? (and row (fx- row (fx- from first))))]
+               [(fx>= i upto) (line-html ctx s (reverse pieces) text? (and row (fx- row (fx- from first))))]
                [(fx= (fx+ i 1) upto)
                 (loop upto '() re #f (cons (piece-html ctx s i (fx- i first) at re (line-content ctx run at re gutter)) pieces))]
                [else
@@ -4287,7 +4315,7 @@
          => (lambda (pieces)
               (let ([row (take-rows! ctx 1)])
                 (when (context-marks? ctx) (note-point-row! ctx (item-id ctx rs) rs re))
-                (line-html ctx rs class
+                (line-html ctx rs
                            (sideways-content ctx items re cut pieces (line-gutter-html ctx line rs #f)) text? row)))]
         [else (whole)])))
 
@@ -4397,19 +4425,12 @@
                                             (line-content ctx before a end gutter))
                                 acc)))))))))
 
-  ;; A line the region holds through its newline, or a folded block it
-  ;; holds whole, is marked, so the stylesheet fills the line to its
-  ;; edges, as Emacs extends the region face: a line's edges are the
-  ;; browser's to know.
-  (define (held-line-class ctx start end)
-    (and (region-holds? (context-regions ctx) start end) "region-line"))
-
-  (define (line-html ctx rs class content text? row)
+  (define (line-html ctx rs content text? row)
     (if (context-marks? ctx)
-        (haml (:div.line ([id (item-id ctx rs)] [class class] [data-tuna-row row] [data-tuna-at "t" rs])
+        (haml (:div.line ([id (item-id ctx rs)] [data-tuna-row row] [data-tuna-at "t" rs])
                 content
                 (unless text? (:br))))
-        (haml (:div.line ([class class] [data-tuna-row row])
+        (haml (:div.line ([data-tuna-row row])
                 content
                 (unless text? (:br))))))
 
@@ -4441,8 +4462,7 @@
                              [(row) (take-rows! ctx 1)])
                   (loop (cdr items) cursors anchors
                         (cons (wrapped (fold-mark-at item)
-                                       (line-html ctx (fold-mark-at item) (held-line-class ctx (fold-mark-at item) (fold-mark-to item))
-                                                  (fold-html ctx item) #t row))
+                                       (line-html ctx (fold-mark-at item) (fold-html ctx item) #t row))
                               acc)))
                 (let*-values ([(start) (document:node-start item)]
                               [(acc anchors) (before start acc anchors)]
@@ -5420,6 +5440,7 @@
            (row-share? top) (row-share? bottom) (real? x) (finite? x) (>= x 0)
            (vector? left) (for-all piece-share? (vector->list left))
            (or (not cells) (counts? cells 2 count?)) (or (not placed) (fixnum? placed))
+           (or (not (field-or-false item "after")) (fixnum? (field-or-false item "after")))
            (or (not ask) (asked? ask)) (or (not pin) (told-pin? pin)) (boolean? (field-or-false item "rest")))))
 
   ;; A page names rows by their numbers at the version it had, so they are
@@ -5515,7 +5536,7 @@
                         ;; in view until a command moves it. A page the hand
                         ;; left at the end of a view that tails is kept there
                         ;; from then on.
-                        (when (and rest now?)
+                        (when (and rest (or now? (and (not step) (laid-before? v c (field-or-false item "after")))))
                           (let ([pl (facts-place 'position f)] [ended? (facts-at-end? f)])
                             (view-record-leader-set! v c)
                             (unless (same-place? pl (view-record-place v))

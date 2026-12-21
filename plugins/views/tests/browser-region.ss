@@ -70,6 +70,14 @@
 
 (define (coloured v) (highlit v "views-region"))
 
+;; The background of each box the view paints where the region goes on
+;; past a line's end.
+(define (end-colours v)
+  (vector->list
+    (evaluate
+      (format "[...document.getElementById('view-~a').shadowRoot.querySelectorAll('#ends > i:not([hidden])')].map((el) => getComputedStyle(el).backgroundColor)"
+              (views:id v)))))
+
 ;; Each box the view paints where the region goes on past a line's end.
 (define (ends v)
   (vector->list
@@ -110,7 +118,7 @@
     (resize! 1321 900)
     (settle! v)))
 
-(test "the region colours the text between point and mark and no other, a line at a time, and shows the end of the line it starts inside as a box after that line's last character"
+(test "the region colours the text between point and mark and no other, a line at a time, and shows the end of each line it goes on past as a box after that line's last character, an empty line's too"
   (let* ([v (show! prose)] [from (+ (line-start prose 2) 10)] [to (+ (line-start prose 6) 4)])
     (select! v from to)
     (check-equal? (list (text-between prose from (- (line-start prose 3) 1))
@@ -120,7 +128,7 @@
                   (coloured v))
     (let ([end (ends v)]
           [last (evaluate (views-test/reader:call "caret" (views:id v) (views-test/reader:plain prose) (- (line-start prose 3) 1) 1))])
-      (check-equal? 1 (length end))
+      (check-equal? 4 (length end))
       (let ([box (car end)])
         (check (< (abs (- (vector-ref box 0) (field last "x"))) 1))
         (check (< (field last "top") (+ (vector-ref box 1) (/ (vector-ref box 3) 2)) (field last "bottom")))
@@ -128,20 +136,18 @@
     (deselect! v)
     (check-equal? '(() ()) (list (coloured v) (ends v)))))
 
-(test "an empty line inside the region and each line it holds whole are filled to their edges in the colour the highlight has, which is the theme's"
+(test "no line is filled to its edges: each newline inside the region, an empty line's too, shows in the colour the highlight has, which is the theme's"
   (let* ([v (show! prose)] [from (+ (line-start prose 2) 10)] [to (+ (line-start prose 6) 4)])
     (select! v from to)
-    (let ([held (vector->list
-                  (evaluate (format "[...document.querySelectorAll('#view-~a .line.region-line')].map((el) => [el.textContent.length, getComputedStyle(el).backgroundColor])"
-                                    (views:id v))))]
+    (let ([filled (evaluate (format "[...document.querySelectorAll('#view-~a .line')].filter((el) => getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)').length"
+                                    (views:id v)))]
           [highlight (style-of v ".line" "::highlight(views-region)" "backgroundColor")])
-      (check-equal? 3 (length held))
-      (check-equal? 0 (vector-ref (car held) 0))
-      (check-equal? (list highlight highlight highlight) (map (lambda (h) (vector-ref h 1)) held))
+      (check-equal? 0 filled)
+      (check-equal? (list highlight highlight highlight highlight) (end-colours v))
       (check (not (member highlight '("rgba(0, 0, 0, 0)" "")))))
     (deselect! v)))
 
-(test "under forced colours the highlight takes the system's highlight colours, as a line held whole does"
+(test "under forced colours the highlight takes the system's highlight colours, as a newline's box does"
   (let* ([v (show! prose)] [media! (lambda (value)
                                      (test-browser:call
                                        (lambda ()
@@ -150,7 +156,8 @@
     (select! v (+ (line-start prose 2) 10) (+ (line-start prose 6) 4))
     (media! "active")
     (check (evaluate "matchMedia('(forced-colors: active)').matches"))
-    (check-equal? (list (style-of v ".line.region-line" #f "backgroundColor") (style-of v ".line.region-line" #f "color"))
+    (check-equal? (list (car (end-colours v))
+                        (evaluate "(() => { const s = document.createElement('span'); s.style.color = 'HighlightText'; document.body.append(s); const c = getComputedStyle(s).color; s.remove(); return c; })()"))
                   (list (style-of v ".line" "::highlight(views-region)" "backgroundColor")
                         (style-of v ".line" "::highlight(views-region)" "color")))
     (media! "none")

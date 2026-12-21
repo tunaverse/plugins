@@ -685,7 +685,7 @@
         (list p (evaluate "(() => { const s = document.getSelection(); const out = (n) => (n.nodeType === Node.TEXT_NODE ? n.parentElement : n).closest('[contenteditable=\"false\"]') === null; return s.rangeCount === 1 && out(s.anchorNode) && out(s.focusNode); })()"))))
     '(16 17)))
 
-(test "after a composition, a key and a click before any screen, the key shows where the composed text ends and the click lands where the user saw it"
+(test "after a composition, a key and a click before any screen, the key shows where the composed text ends and the click shows at once and lands where the user saw it"
   (set-text! "the end\n" 5)
   (hold!)
   (compose! "App" "Apple")
@@ -697,6 +697,7 @@
     (mouse! "mouseReleased" (vector-ref at 0) (vector-ref at 1)))
   (test-runner:wait-until (lambda () (>= (posted-count) 4)))
   (check-equal? '((edit "Apple" #(#("t5" 0) #("t5" 0))) (key "x") (pointer "down" #(2 1 "x")) (pointer "up" #(2 1 "x"))) (posted!))
+  (check-equal? '#(0 10) (caret-line))
   (release!)
   (wait-for-text "the Applexend\n")
   (quiet!)

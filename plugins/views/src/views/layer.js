@@ -1,5 +1,5 @@
 import { caretOf, codePoints } from 'views-marks'
-import { placeOf, read } from 'views-rows'
+import { landing, placeOf, read } from 'views-rows'
 
 // The selected view's rows, which the page edits, and the screen they
 // were last drawn by: the primary cursor's point, side and mark, the
@@ -34,6 +34,8 @@ let reverted = false
 let count = null
 let browserWrite = null
 let preview = null
+let drag = null
+let lastPosted = 0
 const kinds = new Map()
 // Keys are shown only while fewer inputs than this are pending, which
 // bounds what a screen replays.
@@ -50,6 +52,7 @@ const scratch = document.createRange()
 const highlightName = 'views-provisional'
 
 const viewMark = () => host?.parentElement.getAttribute('data-tuna-at') ?? null
+const foreign = (el) => el.localName === 'tuna-scroller'
 const same = (a, b) => a.node === b.node && a.offset === b.offset
 const markOf = (node) => (node.nodeType === Node.TEXT_NODE ? node.parentElement : node)?.closest('[data-tuna-at]') ?? null
 
@@ -391,9 +394,8 @@ export function confirmed(fn) {
 }
 
 export function displayed(element) {
-  const c = cursor()
-  if (reverted || c === null || element !== host?.parentElement) return null
-  return { point: c.point, side: c.side, mark: c.mark, shift: written.length === 0 ? undefined : shownAt }
+  if (reverted || cursor() === null || element !== host?.parentElement) return null
+  return { cursors: steps[steps.length - 1].cursors, shift: written.length === 0 ? undefined : shownAt }
 }
 
 export const selectionShown = (ends) => ends !== null && shown !== null && same(ends[0], shown[0]) && same(ends[1], shown[1])
@@ -555,25 +557,26 @@ export function definePreview(name, fn) {
 
 // As keys:page-key-name names the keys of the screen's map.
 function keyName(item, without) {
-  const mods = item.modifiers ?? []
-  if (mods.includes('alt-graph')) return item.key
+  const mods = item.modifiers ?? item.mods ?? []
+  const key = item.type === 'pointer' ? `<down-mouse-${item.button}>` : item.key
+  if (mods.includes('alt-graph')) return key
   return (mods.includes('control') ? 'C-' : '')
     + (mods.some((m) => m === 'alt' || m === 'left-option' || m === 'right-option') ? 'M-' : '')
-    + (mods.includes('shift') && codePoints(item.key) !== 1 && !without ? 'S-' : '')
+    + (mods.includes('shift') && codePoints(key) !== 1 && !without ? 'S-' : '')
     + (mods.includes('super') ? 's-' : '')
-    + item.key
+    + key
 }
 
 // A character the map does not list types, as <printing-char> binds
 // it. As in Emacs, a key bound to nothing with Shift is the key without
 // it, and moves the region's end.
-function callOf(item) {
+function callOf(name, without) {
   const keys = preview.keys ?? {}
-  const kindOf = (name) => (Object.hasOwn(keys, name) ? keys[name]
-    : codePoints(name) === 1 && name !== ' ' && !/\p{Cc}/u.test(name) ? keys['<printing-char>'] ?? null : undefined)
-  const kind = kindOf(keyName(item))
-  if (kind !== undefined || !keyName(item).includes('S-')) return kind == null ? null : { kind, extend: false }
-  const other = kindOf(keyName(item, true))
+  const kindOf = (k) => (Object.hasOwn(keys, k) ? keys[k]
+    : codePoints(k) === 1 && k !== ' ' && !/\p{Cc}/u.test(k) ? keys['<printing-char>'] ?? null : undefined)
+  const kind = kindOf(name)
+  if (kind !== undefined || !name.includes('S-')) return kind == null ? null : { kind, extend: false }
+  const other = kindOf(without)
   return other == null ? null : { kind: other, extend: true }
 }
 
@@ -607,7 +610,7 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 // A kind reads the rows the page holds, as shown, and nothing past them.
 function rowsAsShown() {
   let reader = null
-  const r = () => (reader ??= read([host], host.getBoundingClientRect().left, (el) => el.localName === 'tuna-scroller', written.length === 0 ? undefined : shownAt))
+  const r = () => (reader ??= read([host], host.getBoundingClientRect().left, foreign, written.length === 0 ? undefined : shownAt))
   const position = (pos) => Number.isInteger(pos)
   return {
     text: (from, to) => (position(from) && position(to) && from <= to ? textAsShown(from, to) : null),
@@ -622,6 +625,18 @@ function rowsAsShown() {
       return (way < 0 ? parts[parts.length - 1] : parts[0])?.segment ?? textAsShown(way < 0 ? pos - 1 : pos, way < 0 ? pos : pos + 1)
     },
     word: (pos, way, words) => (position(pos) && (way === 1 || way === -1) ? r().word(pos, way, typeof words === 'string' ? words : '') : null),
+    landing(pos, side, goal, count) {
+      const leftOut = (el) => Number(el?.getAttribute('data-tuna-count')) > 0
+      const part = { el: host, reader: r(), before: leftOut(host.previousElementSibling), after: leftOut(host.nextElementSibling) }
+      const found = position(pos) && position(count) && count !== 0 ? landing([part], [pos, side, goal], count, foreign) : null
+      return found?.state !== 'ok' ? null : { point: found.pos, side: found.side, goal: Math.round(found.x * 64) / 64, ambiguous: found.span !== null }
+    },
+    adjacent: (pos, way) => (position(pos) ? r().adjacent(pos, way) : null),
+    line: (pos) => (position(pos) ? r().line(pos) : null),
+    beside: (pos, way) => (position(pos) ? r().beside(pos, way) : null),
+    element: (pos) => (position(pos) ? r().caret(pos, 1)?.el ?? null : null),
+    start: (el) => (el instanceof Element && host.contains(el) ? r().start(el) : null),
+    end: (el) => (el instanceof Element && host.contains(el) ? r().end(el) : null),
     laid: (pos, side) => position(pos) && r().caret(pos, side) !== null,
   }
 }
@@ -629,24 +644,54 @@ function rowsAsShown() {
 const isEdit = (r) => Number.isInteger(r?.from) && Number.isInteger(r.to) && r.from <= r.to && typeof r.text === 'string'
 const isMove = (r) => Number.isInteger(r?.point) && (r.side === 1 || r.side === -1) && (r.goal == null || Number.isFinite(r.goal)) && (r.mark ?? null) === null
 
+const isCurrent = (r) => r?.current instanceof Element && r.current.parentElement?.closest('[role="list"], ul, ol') != null
+
+// Where a press or a drag hit, as shown: on text of the selected view
+// that no keymap or click claims, where a press runs what the screen's
+// map says a press in the view runs.
+function hitOf(entry) {
+  const at = Array.isArray(entry.item.at) ? entry.item.at.flatMap((m) => String(m).split(' ')) : []
+  const view = (mark) => mark?.replace(/\d+$/, '')
+  if (entry.names?.[0] == null || view(at.find((w) => /^v\d/.test(w))) !== view(viewMark()) || at.some((w) => /^k\d/.test(w))) return null
+  const hit = shownEnd(entry.names[0], false)
+  const claim = host.querySelector(`[data-tuna-at="${CSS.escape(String(entry.item.at[0]))}"]`)?.closest('[data-click]')
+  return hit === null || pointAt(hit) === null || host.contains(claim) ? null : hit
+}
+
+// A move or the release of a press shown selects from where the press
+// anchored, as editing's mouse commands do.
+function dragStep(entry, from) {
+  const [item, anchor] = [entry.item, drag]
+  if (item.action === 'up') drag = null
+  if (anchor === null || (item.action !== 'move' && item.action !== 'up')) return null
+  if (item.action === 'up' && item.drag !== true) return { n: entry.n, edits: [], cursors: from }
+  const hit = hitOf(entry)
+  const selecting = hit !== anchor || (item.action === 'move' && from[0].mark !== null)
+  return hit === null || !rowsAsShown().laid(hit, 1) ? null
+    : { n: entry.n, edits: [], cursors: [{ ...typed(hit), mark: selecting ? anchor : null, temporary: selecting }] }
+}
+
 // An edit where a region is set shows nothing: what typing does to a
 // region is Tuna's options' to say.
-function keyStep(entry) {
-  const item = entry.item
-  if (host === null || composing !== null || preview?.show !== true || item.type !== 'key' || typeof item.key !== 'string') return null
-  const call = callOf(item)
+function kindStep(entry) {
+  const [item, from] = [entry.item, cursorsNow()]
+  if (host === null || composing !== null || preview?.show !== true || from.length === 0 || from.some((c) => c.ambiguous)) return null
+  const pointer = item.type === 'pointer'
+  if (pointer && item.action !== 'down') return dragStep(entry, from)
+  if (pointer) drag = null
+  const call = (pointer && item.clicks === 1) || (item.type === 'key' && typeof item.key === 'string') ? callOf(keyName(item), keyName(item, true)) : null
   const fn = call === null ? undefined : kinds.get(call.kind)
-  const from = cursorsNow()
-  if (fn === undefined || from.length === 0) return null
-  const rows = rowsAsShown()
+  if (fn === undefined) return null
+  const [rows, hit] = [rowsAsShown(), pointer ? hitOf(entry) : null]
   const results = from.map((c, index) => {
     try {
-      return fn({ ...c, index, view: host.parentElement, key: keyName(item), text: item.key, hit: null, data: preview.data ?? {}, rows })
+      return fn({ ...c, index, view: host.parentElement, key: pointer ? null : keyName(item), text: pointer ? null : item.key, hit, data: preview.data ?? {}, rows })
     } catch (e) {
       reportError(e)
       return null
     }
   })
+  if (results.length === 1 && isCurrent(results[0])) return call.extend ? null : { n: entry.n, edits: [], cursors: from, current: results[0].current }
   if (results.every(isEdit)) {
     if (call.extend || from.some((c) => c.mark !== null)) return null
     const order = results.map((e, i) => ({ ...e, i })).sort((a, b) => a.from - b.from)
@@ -662,12 +707,28 @@ function keyStep(entry) {
   // A move with Shift sets the mark where the cursor was, or keeps the
   // one set; one without takes a mark Shift set away, and keeps any
   // other; a kind that says the mark goes takes it away.
-  return { n: entry.n, edits: [], cursors: results.map((r, i) => {
+  const step = { n: entry.n, edits: [], cursors: results.map((r, i) => {
     const c = from[i]
     const [mark, temporary] = call.extend ? [c.mark ?? c.point, c.mark === null || c.temporary]
       : r.mark === null || c.temporary ? [null, false] : [c.mark, false]
-    return { point: r.point, side: r.side, mark, goal: r.goal ?? null, temporary, kept: r.kept ?? null }
+    return { point: r.point, side: r.side, mark, goal: r.goal ?? null, temporary, kept: r.kept ?? null, ambiguous: r.ambiguous === true }
   }) }
+  if (pointer) drag = step.cursors[0].mark ?? step.cursors[0].point
+  return step
+}
+
+// The rows a kind made current, each with what it was: a screen's
+// morph finds them as the screen drew them.
+let marked = []
+const current = (el, was) => (was === null ? el.removeAttribute('aria-current') : el.setAttribute('aria-current', was))
+const unmark = () => marked.splice(0).reverse().forEach(([el, was]) => current(el, was))
+
+function markCurrent(row) {
+  for (const el of [...row.parentElement.closest('[role="list"], ul, ol').querySelectorAll('[aria-current="true"]'), row]) {
+    marked.push([el, el.getAttribute('aria-current')])
+    current(el, null)
+  }
+  current(row, 'true')
 }
 
 function show(entry, step) {
@@ -675,6 +736,7 @@ function show(entry, step) {
   let ok
   quietly(() => { ok = apply(step) })
   if (!ok) return false
+  if (step.current !== undefined) markCurrent(step.current)
   steps.push(step)
   entry.step = step
   return true
@@ -698,9 +760,11 @@ function note(detail) {
   const seen = viewMark()
   if (seen !== null) item.seen = seen
   if (detail.event === undefined || typeof item.n !== 'number') return
+  if (item.type !== 'pointer' || item.action !== 'wheel') lastPosted = item.n
   const entry = { n: item.n, item }
-  if ((item.type === 'edit' && item.range !== undefined) || item.type === 'select') {
-    const ends = item.type === 'edit' ? item.range : [item.anchor, item.head]
+  const ends = item.type === 'edit' ? item.range : item.type === 'select' ? [item.anchor, item.head]
+    : item.type === 'pointer' && item.caret !== undefined ? [item.caret, item.caret] : undefined
+  if (ends !== undefined) {
     entry.names = Array.isArray(ends) && confirmedState !== null ? ends.map(heldName) : undefined
     entry.one = Array.isArray(ends) && JSON.stringify(ends[0]) === JSON.stringify(ends[1])
   } else if (item.type === 'edit') {
@@ -713,8 +777,8 @@ function note(detail) {
     return
   }
   if (reverted) return
-  const step = entry.names !== undefined ? stepOf(entry)
-    : pending.length <= mostPending && pending.every((e) => e === entry || e.step !== undefined) ? keyStep(entry) : null
+  const step = native(item) ? stepOf(entry)
+    : pending.length <= mostPending && pending.every((e) => e === entry || e.step !== undefined) ? kindStep(entry) : null
   if (show(entry, step)) {
     shownSteps()
     host.parentElement.reveal()
@@ -729,6 +793,13 @@ function outcomes() {
     return null
   }
 }
+
+const native = (item) => item.type === 'edit' || item.type === 'select'
+
+// The inputs posted, but for a wheel's turn, which is the hand's own,
+// and those ended, by number.
+export const postedInput = () => lastPosted
+export const endedInput = () => outcomes()?.[0] ?? 0
 
 const ended = (told, n) => n <= told[0] || told[1].some(([first, last]) => first <= n && n <= last)
 
@@ -774,11 +845,12 @@ function replay() {
   const since = Array.isArray(moved) ? moved.filter((e) => e[0] > (was?.version ?? version)) : null
   moveNames(was !== null && was.view === view && since !== null && since.length === version - was.version ? since : null, told, version)
   let showing = true
+  if (corrected) drag = null
   pending.forEach((entry, i) => {
     const kept = entry.step
     entry.step = undefined
-    if (entry.names !== undefined) showing = show(entry, stepOf(entry)) && showing
-    else showing = showing && i < mostPending && show(entry, corrected ? keyStep(entry) : kept ?? null)
+    if (native(entry.item)) showing = show(entry, stepOf(entry)) && showing
+    else showing = showing && i < mostPending && show(entry, corrected || kept?.current !== undefined ? kindStep(entry) : kept ?? null)
   })
   if (steps.length > 0) shownSteps()
 }
@@ -838,6 +910,7 @@ function screen() {
 // screen meets what the last one drew; a patch that brings no screen
 // gets it back.
 export function patching() {
+  unmark()
   if (composing !== null) return
   if (steps.length > 0) quietly(undo)
   steps = []

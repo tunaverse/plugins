@@ -212,9 +212,7 @@
   (views:set-mark! v (line-start v 1))
   (views:set-point! v (line-start v 3))
   (settle!)
-  (let ([region (style (format "~a.region-line" (line-selector 2)) "background-color")])
-    (check (not (equal? region (style (format "~a .view-gutter-cells" (line-selector 2)) "background-color"))))
-    (check (not (equal? region (style (cell-selector 2 "margin") "background-color")))))
+  (check-equal? "rgba(0, 0, 0, 0)" (style (line-selector 2) "background-color"))
   (check-equal? '(2 1 0) (region-stretches 2))
   (for-each
     (lambda (heading)

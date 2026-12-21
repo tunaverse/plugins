@@ -71,6 +71,15 @@
   (check-equal? 'absent (drawn "S-ArrowUp"))
   (tables:remove! test-keymap "S-<down>"))
 
+(test "a press is drawn by what it runs on text no keymap claims, not by what the cursor's keymaps bind"
+  (keys:bind! test-keymap "<down-mouse-1>" test-other)
+  (redraw!)
+  (check-equal? 'null (drawn "<down-mouse-1>"))
+  (tables:remove! test-keymap "<down-mouse-1>")
+  (redraw!)
+  (check-equal? "press" (drawn "<down-mouse-1>"))
+  (check-equal? 'absent (drawn "S-<down-mouse-1>")))
+
 (test "no preview is drawn while a prefix key or a prefix argument waits"
   (keys:bind! test-keymap "C-f" test-move)
   (test-user:press! "C-x")

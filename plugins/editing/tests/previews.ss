@@ -71,3 +71,40 @@
     (check-equal? #t (cdr (assoc "temporary" (cursor))))
     (test-user:press! "<right>")
     (check-equal? #f (cdr (assoc "temporary" (cursor))))))
+
+(define (view) (layout:selected-view))
+
+(test "motions preview as motion kinds, and a press as a press"
+  (editing-test/scene:show! "abc\ndef\n" 2)
+  (check-equal? '("char-forward" "char-back" "line-start" "line-end" "line-down" "line-up" "press")
+                (map kind '("C-f" "C-b" "C-a" "C-e" "C-n" "C-p" "<down-mouse-1>")
+                     (list editing:forward-char editing:backward-char editing:move-beginning-of-line editing:move-end-of-line
+                           editing:next-line editing:previous-line editing:mouse-drag-region))))
+
+(test "a move by rows previews by the rows the page lays out where lines wrap under line-move-visual, and by the buffer's lines elsewhere"
+  (editing-test/scene:show! "abc\ndef\n" 2)
+  (check-equal? '("line-down" "line-up") (list (kind "C-n" editing:next-line) (kind "C-p" editing:previous-line)))
+  (options:set! editing:line-move-visual #f)
+  (check-equal? '("column-down" "column-up") (list (kind "C-n" editing:next-line) (kind "C-p" editing:previous-line)))
+  (options:set! editing:line-move-visual #t)
+  (views:set-option! (view) views:wrap-lines #f)
+  (check-equal? "column-down" (kind "C-n" editing:next-line))
+  (views:remove-option! (view) views:wrap-lines))
+
+(test "a move by characters previews only where a cursor stops between grapheme clusters alone"
+  (let ([b (editing-test/scene:show! "abc\n" 2)])
+    (buffers:with-buffer b (options:set-local! buffers:stop-inside-clusters #t))
+    (check-equal? #f (kind "C-f" editing:forward-char))
+    (check-equal? "line-end" (kind "C-e" editing:move-end-of-line))
+    (buffers:with-buffer b (options:set-local! buffers:stop-inside-clusters #f))))
+
+(test "the goal a move by rows set is told for the next move by rows only"
+  (editing-test/scene:show! "abc\ndef\nghi\n" 2)
+  (let ([goal (lambda () (cdr (assoc "goal" (views:call-with-view (view) (lambda () (views:preview-cursor (view) (car (views:cursors (view)))))))))])
+    (views:set-cursor-goal-x! (car (views:cursors (view))) 12.5)
+    (check-equal? 'null (goal))
+    (test-user:press! "C-n")
+    (views:set-cursor-goal-x! (car (views:cursors (view))) 12.5)
+    (check-equal? 12.5 (goal))
+    (test-user:press! "C-f")
+    (check-equal? 'null (goal))))

@@ -35,7 +35,33 @@ const mostJoined = 64
 // Boxes are laid in 64ths of a pixel, so edges nearer than this are one.
 const near = 1
 
-export class Unreadable extends Error {}
+class Unreadable extends Error {}
+
+// Where a cursor at POS on SIDE lands ROWS rows on, toward GOAL where
+// one is kept, read in PARTS: each an element that holds rows, and
+// whether rows lie BEFORE and AFTER it that it does not hold. The part
+// that holds the most of the walk answers: 'ok' where it went all its
+// rows, 'end' where it met the content's end, 'short' where more must
+// be drawn to tell; 'absent' where no part lays out the cursor, and
+// 'unsupported' where the layout cannot be followed. Positions are
+// read as SHIFT gives them, as the read below.
+export function landing(parts, [pos, side, goal], rows, foreign, shift) {
+  let best = null
+  try {
+    for (const part of parts) {
+      part.reader ??= read([part.el], part.el.getBoundingClientRect().left, foreign, shift)
+      const here = part.reader.move(pos, side, goal, rows)
+      if (here === null || (best !== null && here.found <= best.found)) continue
+      const more = rows > 0 ? part.after : part.before
+      best = { ...here, state: here.found === Math.abs(rows) ? 'ok' : more ? 'short' : 'end' }
+      if (best.state === 'ok') break
+    }
+  } catch (e) {
+    if (e instanceof Unreadable) return { state: 'unsupported' }
+    throw e
+  }
+  return best ?? { state: 'absent' }
+}
 
 export function placeOf(el) {
   const marks = el.getAttribute('data-tuna-at')
@@ -742,6 +768,74 @@ export function read(roots, left, foreign, shift) {
         b = next
         pos = way > 0 ? firstOf(b) : lastOf(b)
       }
+    },
+    // The first and last positions of the line of text POS is in, where
+    // the line is plain text held whole: the lines beside it start right
+    // after its end and end right before its start, as only a newline
+    // parts them. Null elsewhere.
+    line(pos) {
+      const b = blockWith(pos)
+      if (!plainLine(b)) return null
+      const after = besideLine(b, 1) !== null || (b.index === blocks.length - 1 && b.gaps === allGaps)
+      const before = besideLine(b, -1) !== null || (b.index === 0 && b.gaps === 0)
+      return after && before ? [firstOf(b), lastOf(b)] : null
+    },
+    // The first and last positions of the line of plain text POS is in,
+    // and of the line beside it the WAY given, where nothing left out
+    // lies between, with the text of each. Null elsewhere.
+    beside(pos, way) {
+      const b = blockWith(pos)
+      const other = b === null ? undefined : blocks[b.index + way]
+      if (!plainLine(b) || other === undefined || other.gaps !== b.gaps || !plainLine(other)) return null
+      const text = (block) => block.runs.map((r) => r.node.data).join('')
+      return { here: [firstOf(b), lastOf(b), text(b)], there: [firstOf(other), lastOf(other), text(other)] }
+    },
+    // The place one grapheme cluster from POS the WAY given, in plain
+    // text, across a line's end to the line beside it. Null where that
+    // is not plain text held, or past what is read.
+    adjacent(pos, way) {
+      const b = blockWith(pos)
+      if (!plainLine(b)) return null
+      const units = unitsOf(b)
+      const u = units.find((u) => (way > 0 ? u.start : u.end) === pos)
+      if (u !== undefined) return way > 0 ? u.end : u.start
+      if (pos !== (way > 0 ? lastOf(b) : firstOf(b))) return null
+      const other = besideLine(b, way)
+      return plainLine(other) ? pos + way : null
+    },
+    // The positions of the line ends from FROM up to TO, each where one
+    // line read ends and the next begins after it.
+    breaks(from, to) {
+      const found = []
+      for (const b of blocks) {
+        const end = lastOf(b)
+        if (end === null || end < from || end >= to || !b.el.matches('.line[data-tuna-at]')) continue
+        if (besideLine(b, 1) !== null) found.push(end)
+      }
+      return found
+    },
+    // The first position read in EL: in the text of the line EL is
+    // laid in, or in the first text marked inside EL.
+    start(el) {
+      const b = byElement.get(blockElement(el))
+      const u = b === undefined ? undefined : unitsOf(b).find((u) => el.contains(u.node ?? u.el))
+      if (u !== undefined) return u.start
+      for (const m of [el, ...el.querySelectorAll('[data-tuna-at]')]) {
+        const place = placed(m)
+        if (place !== null && !place.token) return place.at
+      }
+      return null
+    },
+    // The last position read in EL, where it holds any.
+    end(el) {
+      let found = null
+      for (const b of blocks) {
+        if (!el.contains(b.el) && !b.el.contains(el)) continue
+        const units = unitsOf(b)
+        for (const u of units) if (el.contains(u.node ?? u.el)) found = u.end
+        if (units.length === 0 && b.emptyAt !== null && el.contains(b.el)) found = b.emptyAt
+      }
+      return found
     },
     // The text from FROM up to TO, for each block that holds any of
     // it: the text node and offset where it starts there and where it

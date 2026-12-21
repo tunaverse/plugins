@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (editing) (views-test settled) (views-test box))
+(import (tuna) (test) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (editing) (options) (views-test settled) (views-test box))
 
 (define page (test-browser:open (page-options [width 1000] [height 700])))
 
@@ -55,7 +55,11 @@
 
 (define (scroll-top) (evaluate (format "scrollBox(document.getElementById('view-~a')).scrollTop" id)))
 
+;; A page that shows a move before Tuna runs it keeps that cursor in view
+;; a frame after the key, before any screen: this holds the page that
+;; follows screens alone.
 (test "the page tells where a move by rows lands, and its facts once it kept the cursor in view, each in the task that brought its screen"
+  (options:set! views:show-previews? #f)
   (test-browser:press! page "M-<")
   (settle!)
   (let loop ([k 0])

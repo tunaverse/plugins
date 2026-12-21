@@ -1,6 +1,6 @@
 import { marksFrom, namesOf, countAt, lineNear } from 'views-marks'
-import { read, placeOf, Unreadable } from 'views-rows'
-import { confirmed, displayed, isMade } from 'views-layer'
+import { read, placeOf, landing } from 'views-rows'
+import { confirmed, displayed, isMade, postedInput, endedInput } from 'views-layer'
 
 // Firefox lays out nothing taller than 17.9M px; past 2^24 Chromium shifts
 // a held row a pixel at each correction.
@@ -1184,12 +1184,13 @@ function start(host, root) {
       const [left, top] = [o.left, o.top]
       const own = ownMarks()
       const shown = displayed(host)
-      for (const [pos, side, primary] of props.carets) {
-        const c = primary && shown !== null ? caretAt(own, shown.point, shown.side, shown.shift) : caretAt(own, pos, side)
+      const region = shown === null ? null : shownRegion(shown)
+      for (const [pos, side, primary] of shown === null ? props.carets : shown.cursors.map((c, i) => [c.point, c.side, i === 0])) {
+        const c = caretAt(own, pos, side, shown?.shift)
         if (c !== null) carets.push({ part: primary ? 'caret primary' : 'caret', x: Math.min(c.x - left, caretBox.clientWidth - 2), y: c.top - top, size: c.bottom - c.top })
       }
-      for (const pos of props.regions.ends) {
-        const c = caretAt(own, pos, 1)
+      for (const pos of region === null ? props.regions.ends : region.ends) {
+        const c = caretAt(own, pos, 1, shown?.shift)
         if (c !== null) ends.push({ part: 'region-end', x: c.x - left, y: c.top - top, size: c.bottom - c.top })
       }
     }
@@ -1250,8 +1251,15 @@ function start(host, root) {
     close()
   }
 
+  function shownRegion(shown) {
+    const held = shown.cursors.filter((c) => c.mark !== null && c.mark !== c.point).map((c) => [Math.min(c.mark, c.point), Math.max(c.mark, c.point)])
+    const reader = held.length === 0 ? null : read([doc()], 0, foreign, shown.shift)
+    return { text: held, ends: held.flatMap(([from, to]) => reader.breaks(from, to)) }
+  }
+
   function colourRegion() {
-    const text = live() ? props.regions.text : []
+    const shown = live() ? displayed(host) : null
+    const text = shown !== null ? shownRegion(shown).text : live() ? props.regions.text : []
     if (globalThis.CSS?.highlights === undefined) {
       // Told once: the view goes on showing its text, with no region.
       if (text.length > 0 && !uncoloured) reportError(new Error('tuna-scroller: this browser has no CSS highlights, so no region shows'))
@@ -1260,7 +1268,7 @@ function start(host, root) {
     }
     uncolour()
     if (text.length === 0) return
-    const reader = read([doc()], 0, foreign)
+    const reader = read([doc()], 0, foreign, shown?.shift)
     // Of the spans above the region, the outermost: what one holds is
     // above the region with it.
     const above = [...doc().querySelectorAll(aboveSelector)].filter((el) => el.parentElement.closest(aboveSelector) === null)
@@ -1296,7 +1304,7 @@ function start(host, root) {
     if (to === true) {
       const primary = props.carets.find((c) => c[2])
       const shown = displayed(host)
-      const c = shown !== null ? caretAt(ownMarks(), shown.point, shown.side, shown.shift)
+      const c = shown !== null ? caretAt(ownMarks(), shown.cursors[0].point, shown.cursors[0].side, shown.shift)
         : primary === undefined ? null : caretAt(ownMarks(), primary[0], primary[1])
       if (c === null) return null
       const o = corner()
@@ -1377,7 +1385,16 @@ function start(host, root) {
   function arm() {
     if (props.keep.n === kept) return
     kept = props.keep.n
-    armed = !hand
+    armed = !hand && !before()
+  }
+  // The last input posted before a hand took the view, until an input
+  // after it has ended: what those inputs move or lay comes after the
+  // hand's place, which wins, so their keeps and places are passed over
+  // as a hand's are, and Tuna takes the hand's rest after them.
+  let grabbed = null
+  function before() {
+    if (grabbed !== null && endedInput() > grabbed) grabbed = null
+    return grabbed !== null
   }
   const tailing = () => armed && props.keep.to === 'end'
   // The caret followed is the one the reader sees: where the page shows
@@ -1414,7 +1431,7 @@ function start(host, root) {
   function place(s) {
     const p = props.place
     if (p.n === placed) return true
-    if (hand || (p.mine && placed !== null)) {
+    if (hand || (p.mine && placed !== null) || before()) {
       placed = p.n
       stepped = null
       owed ||= hand
@@ -1692,6 +1709,7 @@ function start(host, root) {
       }
     }
     if (rest) facts.rest = true
+    if (rest && grabbed !== null) facts.after = grabbed
     if (reply !== null) Object.assign(facts, reply)
     const wire = JSON.stringify(facts)
     // The listener the server drew on the host cancels the event it
@@ -1821,41 +1839,26 @@ function start(host, root) {
       if (el.slot !== 'measure') continue
       const [lo, hi] = [el.getAttribute('data-tuna-from'), el.getAttribute('data-tuna-to')]
       if (lo === null || hi === null) return { state: 'unsupported' }
-      parts.push({ el, lo: +lo, hi: +hi })
+      parts.push({ el, before: +lo !== 0, after: +hi !== s.total })
     }
-    parts.push({ el: doc(), lo: s.lo ?? 0, hi: s.hi })
+    parts.push({ el: doc(), before: (s.lo ?? 0) !== 0, after: s.hi !== s.total })
     const to = []
     const short = []
     const ended = []
     const absent = []
-    try {
-      for (let i = 0; i < cursors.length; i++) {
-        const [pos, side, goal] = cursors[i]
-        let found = null
-        let part = null
-        for (const p of parts) {
-          p.reader ??= read([p.el], p.el.getBoundingClientRect().left, foreign)
-          const here = p.reader.move(pos, side, goal, rows)
-          if (here === null || (found !== null && here.found <= found.found)) continue
-          found = here
-          part = p
-          if (found.found === Math.abs(rows)) break
-        }
-        // No row of the cursor is here to read: the server says which
-        // cursors it drew none for.
-        if (found === null) {
-          absent.push(i)
-          continue
-        }
-        const landing = [found.pos, found.side, Math.round(found.x / unit) * unit]
-        to.push(found.span === null ? landing : found.others < 0 ? [...landing, found.span, -1] : [...landing, found.span])
-        if (found.found === Math.abs(rows)) continue
-        if (rows > 0 ? part.hi === s.total : part.lo === 0) ended.push(i)
-        else short.push([i, found.found])
+    for (let i = 0; i < cursors.length; i++) {
+      const found = landing(parts, cursors[i], rows, foreign)
+      if (found.state === 'unsupported') return { state: 'unsupported' }
+      // No row of the cursor is here to read: the server says which
+      // cursors it drew none for.
+      if (found.state === 'absent') {
+        absent.push(i)
+        continue
       }
-    } catch (e) {
-      if (e instanceof Unreadable) return { state: 'unsupported' }
-      throw e
+      const landed = [found.pos, found.side, Math.round(found.x / unit) * unit]
+      to.push(found.span === null ? landed : found.others < 0 ? [...landed, found.span, -1] : [...landed, found.span])
+      if (found.state === 'end') ended.push(i)
+      else if (found.state === 'short') short.push([i, found.found])
     }
     const at = host.getAttribute('data-tuna-at')
     if (absent.length > 0) return { state: 'unsupported', result: { at, absent } }
@@ -2015,6 +2018,7 @@ function start(host, root) {
     if (!hand) tellAround(true)
     hand = true
     armed = false
+    if (postedInput() > endedInput()) grabbed = postedInput()
     pin()
   }
 
@@ -2205,6 +2209,7 @@ function start(host, root) {
     },
     paint() {
       paintCarets()
+      colourRegion()
     },
     // The page showed the cursor moved by an input of its own: it is kept
     // in view, as a key's move is, unless a hand holds the view.

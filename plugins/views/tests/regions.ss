@@ -27,9 +27,6 @@
 
 (define (line-of v e) (document:line (buffers:document (views:buffer v)) (views-test/page:mark-position e)))
 
-(define (held-lines v)
-  (map (lambda (l) (line-of v l)) (test-user:elements (drawn v) "region-line")))
-
 (define (faced e)
   (map (lambda (f) (list (attribute f "data-face") (test-user:element-text f)))
        (test-user:elements-with e "data-face")))
@@ -44,12 +41,12 @@
     (views:set-mark! v (at doc from-line from-column))
     (told v)))
 
-(test "the region is told as one stretch of text over its lines, and the end of a line it starts inside and goes on past is told, its newline shown"
-  (check-equal? '(("56789\n0123\n\n01234567\n0123456789ab\n01") (11))
+(test "the region is told as one stretch of text over its lines, and the end of every line it goes on past is told, its newline shown, an empty line's too"
+  (check-equal? '(("56789\n0123\n\n01234567\n0123456789ab\n01") (11 16 17 26 39))
     (region-of "0123456789\n0123\n\n01234567\n0123456789ab\n0123\n" 1 5 6 2)))
 
-(test "a region that ends where a line starts holds nothing of it, and one that starts at a line's end shows only its newline"
-  (check-equal? '(("ab\n") ()) (region-of "ab\ncd\n" 1 0 2 0))
+(test "a region that ends where a line starts holds nothing of it but the newline before it, and one that starts at a line's end shows only its newline"
+  (check-equal? '(("ab\n") (3)) (region-of "ab\ncd\n" 1 0 2 0))
   (check-equal? '(("\nc") (3)) (region-of "ab\ncd\n" 1 2 2 1))
   (check-equal? '(("bcd") ()) (region-of "abcdef\n" 1 1 1 4)))
 
@@ -79,16 +76,17 @@
           (check-equal? (list plain 1) (list (test-user:element-text (second-line v)) (length (test-user:elements (second-line v) "md-link"))))))
       '(3 3 27 26) '(40 27 40 28))))
 
-(test "a line the region holds from its start through its newline is a region-line; regions of two cursors that meet are one"
+(test "a line the region holds from its start through its newline shows its newline as any other; regions of two cursors that meet are one"
   (let* ([lines (buffers:make (buffers:free-name "lines") "one\ntwo\nthree\nfour\nfive\n")]
          [lv (views:make lines)]
          [doc (buffers:document lines)])
     (views:set-mark! lv (at doc 1 1))
     (views:set-point! lv (at doc 4 2))
-    (check-equal? '(2 3) (held-lines lv))
+    (check-equal? '(4 8 14) (cadr (told lv)))
+    (check-equal? '() (test-user:elements (drawn lv) "region-line"))
     (views:set-cursor! (car (views:cursors lv)) (at doc 2 2) (at doc 1 0))
     (views:set-cursor! (views:add-cursor! lv (at doc 3 0)) (at doc 3 0) (at doc 2 2))
-    (check-equal? '(1 2) (held-lines lv))))
+    (check-equal? '(("one\ntwo\n") (4 8)) (told lv))))
 
 (test "an atom the region holds whole is marked data-region"
   (let ([pv (views:make (buffers:make (buffers:free-name "pic")
@@ -158,10 +156,9 @@
     (views:set-point! ov 14)
     (advice-add! views:region-ranges rectangle)
     (check-equal? '(("2345" "2345") ()) (told bv))
-    (check-equal? '() (held-lines bv))
     (check-equal? '(("cdef" "ijkl") ()) (told ov))
     (advice-remove! views:region-ranges rectangle)
-    (check-equal? '(("23456789\n01\n012345") (11)) (told bv))))
+    (check-equal? '(("23456789\n01\n012345") (11 14)) (told bv))))
 
 (test "ranges outside the buffer are reported, and the cursor draws no region"
   (let* ([bv (views:make (buffers:make (buffers:free-name "box") "0123456789\n01\n"))]
@@ -176,8 +173,8 @@
       (check-equal? 'views:region-ranges (condition-who (car reported)))
       (check-equal? "not a list of ranges in the buffer" (condition-message (car reported))))))
 
-(test "a line held whole in a view that does not wrap is a region-line however long it is"
+(test "a line held whole in a view that does not wrap is coloured however long it is"
   (let ([wv (views:make (buffers:make (buffers:free-name "wide") (string-append (make-string 20000 #\x) "\nnext\n")))])
     (views:set-mark! wv 1)
     (views:set-point! wv 20003)
-    (check-equal? '(1) (held-lines wv))))
+    (check (exists (lambda (t) (> (string-length t) 1000)) (car (told wv))))))
