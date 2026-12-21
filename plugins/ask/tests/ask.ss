@@ -142,3 +142,16 @@
     (check-equal? '("Apply patch: " "/src/" "fix.patch") (ask:file-name "Apply patch: " "/src/" "fix.patch"))
     (check-equal? '("Apply patch: " "/src/" #f) (ask:file-name "Apply patch: " "/src/" #f))
     (check-raises (raised? 'ask:file-name "neither a string nor #f") (ask:file-name "Apply patch: " "/src/" 'fix))))
+
+(test "a line with candidates given the text it starts as and a history gets its reader all five; anything else raises"
+  (options:with ([ask:line-with-candidates-reader
+                  (case-lambda
+                    [(question candidates default) (list question candidates default)]
+                    [(question candidates default initial history) (list question candidates default initial (eq? history %answers))])])
+    (check-equal? '("URL: " ("[r]" "https://x.example") #f "https://x.example" #t)
+      (ask:line-with-candidates "URL: " (list "[r]" "https://x.example") #f "https://x.example" %answers))
+    (check-equal? '("URL: " ("[r]") #f #f #t) (ask:line-with-candidates "URL: " (list "[r]") #f #f %answers))
+    (check-equal? '("URL: " ("[r]") #f) (ask:line-with-candidates "URL: " (list "[r]")))
+    (check-raises (raised? 'ask:line-with-candidates "neither a string nor #f") (ask:line-with-candidates "URL: " '() #f 'u %answers))
+    (check-raises (raised? 'ask:line-with-candidates "not saved data") (ask:line-with-candidates "URL: " '() #f "u" '("a")))
+    (check-raises (raised? 'ask:line-with-candidates "neither a string nor #f") (ask:line-with-candidates "URL: " '() 'd "u" %answers))))

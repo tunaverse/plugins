@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (buffers) (document) (views) (layout) (files)
+(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (buffers) (document) (views) (layout) (files) (indentation)
         (lsp) (lsp-test servers))
 
 (options:set! lsp:send-changes-delay 0.05)
@@ -140,3 +140,25 @@
     (check-equal? '(9 #t)
                   (list (- (views:point (lsp-test/servers:view)) 1 (line-start new point-line))
                         (= (views:mark (lsp-test/servers:view)) (+ 1 (line-start new mark-line) (line-length new mark-line)))))))
+
+(define (sent-options method)
+  (lsp-test/servers:ref (lsp-test/servers:last-of "shaper" method) "params" "options"))
+
+(test "formatting sends the buffer's own options, as Eglot does: its tab width, spaces unless indentation uses tabs, and what saving it trims and adds"
+  (format-answer!)
+  (fresh! "xyz\n" "xyz")
+  (format!)
+  (check-equal? '(("tabSize" . 8) ("insertSpaces" . #t) ("trimTrailingWhitespace" . #f) ("insertFinalNewline" . #f) ("trimFinalNewlines" . #f))
+    (sent-options "textDocument/formatting"))
+  (buffers:with-buffer c
+    (options:set-local! views:tab-width 4 indentation:use-tabs? #t files:require-final-newline #t files:trim-trailing-whitespace? #t))
+  (format!)
+  (check-equal? '(("tabSize" . 4) ("insertSpaces" . #f) ("trimTrailingWhitespace" . #t) ("insertFinalNewline" . #t) ("trimFinalNewlines" . #t))
+    (sent-options "textDocument/formatting"))
+  (views:set-mark! (lsp-test/servers:view) 1)
+  (views:call-with-view (lsp-test/servers:view) lsp:format)
+  (check-equal? '(("tabSize" . 4) ("insertSpaces" . #f) ("trimTrailingWhitespace" . #t) ("insertFinalNewline" . #t) ("trimFinalNewlines" . #t))
+    (sent-options "textDocument/rangeFormatting"))
+  (views:set-mark! (lsp-test/servers:view) #f)
+  (buffers:with-buffer c
+    (options:unset-local! views:tab-width indentation:use-tabs? files:require-final-newline files:trim-trailing-whitespace?)))

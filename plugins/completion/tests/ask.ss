@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (timers) (faces) (ask) (minibuffer) (completion) (completion-list) (editing) (completion-test sessions) (minibuffer-test reading))
+(import (tuna) (test) (test-user) (timers) (faces) (ask) (minibuffer) (completion) (completion-list) (editing) (completion-test sessions) (minibuffer-test reading) (saved) (options))
 
 (define (quit! r)
   (test-user:press! "C-g")
@@ -90,3 +90,42 @@
     (check-equal? '("my-x" "zz-x" "x") (completion-test/sessions:texts (completion-test/sessions:session)))
     (test-user:press! "RET")
     (check-equal? "my-x" (minibuffer-test/reading:result r))))
+
+(saved:define-saved %addresses '() (lambda (v) (and (list? v) (for-all string? v))))
+
+(define (read-address initial)
+  (minibuffer-test/reading:start!
+    (lambda () (ask:line-with-candidates "URL: " (list "[r]" "https://x.example/long" "https://x.example") #f initial %addresses))))
+
+(test "a line with candidates given text to start from starts with it, and RET answers it though another candidate matches, as Emacs's completing-read"
+  (let ([r (read-address "https://x.ex")])
+    (check-equal? "https://x.ex" (minibuffer-test/reading:input))
+    (check-equal? '("https://x.example" "https://x.example/long") (completion-test/sessions:texts (completion-test/sessions:session)))
+    (test-user:press! "RET")
+    (check-equal? "https://x.ex" (minibuffer-test/reading:result r))))
+
+(test "an empty input given no text to start from answers the empty text on RET while candidates show"
+  (let ([r (read-address #f)])
+    (check-equal? "" (minibuffer-test/reading:input))
+    (check-equal? 3 (length (completion-test/sessions:texts (completion-test/sessions:session))))
+    (test-user:press! "RET")
+    (check-equal? "" (minibuffer-test/reading:result r))))
+
+(test "a candidate moved to answers, and the answer joins the history, which M-p recalls"
+  (saved:set! %addresses '())
+  (let ([r (read-address "[")])
+    (test-user:press! "C-n RET")
+    (check-equal? "[r]" (minibuffer-test/reading:result r)))
+  (check-equal? '("[r]") (%addresses))
+  (let ([r (read-address #f)])
+    (test-user:press! "M-p")
+    (check-equal? "[r]" (minibuffer-test/reading:input))
+    (test-user:press! "RET")
+    (check-equal? "[r]" (minibuffer-test/reading:result r))))
+
+(test "with completion:initial-input-preselect first, RET answers the first match"
+  (options:set! completion:initial-input-preselect 'first)
+  (let ([r (read-address "https://x.ex")])
+    (test-user:press! "RET")
+    (check-equal? "https://x.example" (minibuffer-test/reading:result r)))
+  (options:unset! completion:initial-input-preselect))

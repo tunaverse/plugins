@@ -105,6 +105,8 @@
 (use-plugin rainbow-delimiters)
 
 ;;; Languages
+;; Before the languages, so a language's config clause can start it in its mode hook.
+(use-plugin lsp)
 (use-plugin treesit-install)
 (use-plugin c)
 (use-plugin clojure)
@@ -125,7 +127,9 @@
 (use-plugin kdl)
 (use-plugin lua)
 (use-plugin makefile)
-(use-plugin markdown)
+(use-plugin markdown
+  (config
+    (hooks:add! markdown:mode-hook lsp:ensure)))
 (use-plugin nix)
 (use-plugin python)
 (use-plugin ron)
@@ -161,7 +165,6 @@
 (use-plugin diagnostic-picker)
 (use-plugin xref)
 (use-plugin xref-picker)
-(use-plugin lsp)
 (use-plugin stardust
   (config
     ;; (options:set! stardust:program '("/opt/stardust/bin/stardust"))

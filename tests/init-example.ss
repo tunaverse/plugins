@@ -63,3 +63,15 @@
     (filter (lambda (plugin)
               (not (or (memq plugin imported) (memq plugin example-plugins) (memq plugin not-in-example))))
             plugins)))
+
+(define (example-line plugin)
+  (let loop ([forms (file-data example)] [k 0])
+    (cond
+      [(null? forms) #f]
+      [(and (pair? (car forms)) (eq? (caar forms) 'use-plugin) (eq? (cadar forms) plugin)) (cons k (car forms))]
+      [else (loop (cdr forms) (+ k 1))])))
+
+(test "the example starts lsp in Markdown buffers from markdown's line, which comes after lsp's, as a config clause sees only plugins loaded before it"
+  (let ([markdown (example-line 'markdown)] [lsp (example-line 'lsp)])
+    (check-equal? '((config (hooks:add! markdown:mode-hook lsp:ensure))) (cddr (cdr markdown)))
+    (check (< (car lsp) (car markdown)))))

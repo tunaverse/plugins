@@ -1,5 +1,6 @@
 #!tuna
-(import (buffers) (document) (views) (layout) (keys) (commands) (modes) (mode-icons) (ui) (web) (haml) (options) (tables))
+(import (buffers) (document) (views) (layout) (keys) (commands) (modes) (mode-icons) (ui) (web) (haml) (editing) (syntax)
+        (options) (tables))
 
 (options:define-option visible #t boolean? "Whether a view has a status line.")
 
@@ -116,57 +117,42 @@
                ;; and 100% never show: those places are Top and Bot.
                [else (format "~a%" (min 99 (ceiling (/ (* 100 (- at start)) (- end start)))))]))))))
 
+(define (%counted n one many) (format "~a ~a" n (if (= n 1) one many)))
+
 (define (show-region-size view)
   (check-view 'status-line:show-region-size view)
   (let ([b (views:buffer view)])
     (and b
-         (let* ([doc (buffers:document b)] [chars (document:unit characters)] [cursors (views:cursors view)]
-                [regions (views:region-bounds view)])
-           (define (offset p) (document:offset doc p chars))
-           ;; Counted as Emacs's count-lines: a region ending at a line's
-           ;; start does not take in that line.
-           (define (last-line e)
-             (let ([line (document:line doc e)])
-               (if (= (offset e) (offset (document:line-start doc line))) (- line 1) line)))
-           (define (counted n one many) (format "~a ~a" n (if (= n 1) one many)))
-           ;; As count-lines takes in no line after a final line break, a
-           ;; region whose text ends with an atom's line break takes in none.
-           (define (atom-counts s e)
-             (let ([texts (buffers:atom-texts doc s e)])
-               (let loop ([ts texts] [char-count 0] [line-count 0])
-                 (if (null? ts)
-                     (values char-count (- line-count (if (%ends-with-newline? (reverse texts) (offset e) offset) 1 0)))
-                     (let ([t (cdar ts)])
-                       (loop (cdr ts) (+ char-count (- (string-length t) 1))
-                             (+ line-count (%newlines t))))))))
-           ;; The ranges can share a line; each line counts once.
-           (let loop ([rs regions] [line-reach 0] [char-count 0] [line-count 0])
-             (if (null? rs)
-                 (and (pair? regions)
-                      (let ([parts (append (list (counted char-count "character" "characters"))
-                                           (if (> line-count 1) (list (counted line-count "line" "lines")) '())
-                                           (if (pair? (cdr cursors)) (list (counted (length cursors) "cursor" "cursors")) '()))])
-                        (fold-left (lambda (acc s) (string-append acc ", " s)) (car parts) (cdr parts))))
-                 (let ([s (caar rs)] [e (cdar rs)])
-                   (let ([from (document:line doc s)] [to (last-line e)])
-                     (let-values ([(atom-chars atom-lines) (atom-counts s e)])
-                       (loop (cdr rs) (max line-reach to)
-                             (+ char-count (- (offset e) (offset s)) atom-chars)
-                             (+ line-count (max 0 (+ (- to (max from (+ line-reach 1))) 1)) atom-lines)))))))))))
+         (let ([regions (views:region-bounds view)] [cursors (views:cursors view)])
+           (and (pair? regions)
+                (let-values ([(lines chars) (editing:text-size b regions)])
+                  (let ([parts (append (list (%counted chars "character" "characters"))
+                                       (if (> lines 1) (list (%counted lines "line" "lines")) '())
+                                       (if (pair? (cdr cursors)) (list (%counted (length cursors) "cursor" "cursors")) '()))])
+                    (fold-left (lambda (acc s) (string-append acc ", " s)) (car parts) (cdr parts)))))))))
 
-(define (%newlines s)
-  (let loop ([i 0] [n 0])
-    (if (= i (string-length s)) n (loop (+ i 1) (if (char=? (string-ref s i) #\newline) (+ n 1) n)))))
+;; A draw follows every edit, so a buffer's count is kept until its text
+;; or the characters its mode reads as words change.
+(define %buffer-words (make-weak-eq-hashtable))
 
-;; An atom with no text adds nothing, so the text ends with the atom
-;; before it.
-(define (%ends-with-newline? texts end offset)
-  (and (pair? texts)
-       (= (+ (offset (caar texts)) 1) end)
-       (let ([t (cdar texts)])
-         (if (string=? t "")
-             (%ends-with-newline? (cdr texts) (- end 1) offset)
-             (char=? (string-ref t (- (string-length t) 1)) #\newline)))))
+(define (%buffer-word-count b)
+  (let ([version (buffers:version b)] [characters (syntax:buffer-word-characters b)]
+        [kept (eq-hashtable-ref %buffer-words b #f)])
+    (if (and kept (eqv? (vector-ref kept 0) version) (string=? (vector-ref kept 1) characters))
+        (vector-ref kept 2)
+        (let ([words (editing:word-count b (list (cons 1 (fx- (document:length (buffers:document b)) 1))))])
+          (eq-hashtable-set! %buffer-words b (vector version characters words))
+          words))))
+
+(define (show-word-count view)
+  (check-view 'status-line:show-word-count view)
+  (let ([b (views:buffer view)])
+    (and b
+         (let ([regions (views:region-bounds view)])
+           (%counted (if (null? regions)
+                         (%buffer-word-count b)
+                         (editing:word-count b regions))
+                     "word" "words")))))
 
 (define (show-major-mode view)
   (check-view 'status-line:show-major-mode view)
@@ -184,6 +170,7 @@
 (ui:define-segment position (show show-position))
 (ui:define-segment percent-position (show show-percent-position))
 (ui:define-segment region-size (show show-region-size))
+(ui:define-segment word-count (show show-word-count))
 (ui:define-segment major-mode (show show-major-mode))
 (ui:define-segment minor-modes (show show-minor-modes))
 

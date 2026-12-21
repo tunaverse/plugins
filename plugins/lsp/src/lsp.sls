@@ -1,5 +1,5 @@
 #!tuna
-(import (ui) (jsonrpc) (projects) (files) (buffers) (document) (views) (layout) (languages) (modes) (commands) (keys) (ask) (faces)
+(import (ui) (jsonrpc) (projects) (files) (indentation) (buffers) (document) (views) (layout) (languages) (modes) (commands) (keys) (ask) (faces)
         (completion) (xref) (diagnostics) (docs-at-point) (status-line) (syntax) (outline) (jobs) (processes) (haml)
         (json-rpc) (rename (only (chezscheme) format) (format %fmt)) (hooks) (options) (tables) (timers)
         (only (net) socket? socket-receive socket-send socket-shutdown! socket-close! make-socket-cancellation socket-cancel!)
@@ -2839,7 +2839,13 @@
            [edit (request (%conn-rpc conn) "textDocument/rename" (append (%point-params conn b (views:point view)) `(("newName" . ,name))))])
       (%apply-workspace-edit! conn edit versions))))
 
-(define (%formatting-options) '(("tabSize" . 8) ("insertSpaces" . #t)))
+;; files:trim-trailing-whitespace? deletes the empty lines ending the
+;; text as well as each line's trailing blanks, so it answers both.
+(define (%formatting-options b)
+  (buffers:with-buffer b
+    `(("tabSize" . ,(views:tab-width)) ("insertSpaces" . ,(not (indentation:use-tabs?)))
+      ("trimTrailingWhitespace" . ,(files:trim-trailing-whitespace?)) ("insertFinalNewline" . ,(files:require-final-newline))
+      ("trimFinalNewlines" . ,(files:trim-trailing-whitespace?)))))
 
 (define (%format! b start end who)
   (let* ([ranged? (and start (fx< start end))]
@@ -2850,9 +2856,9 @@
                       (jsonrpc:request (%conn-rpc conn) "textDocument/rangeFormatting"
                         `(("textDocument" . ,(%doc-identifier conn b))
                           ("range" . ,(%range-at (buffers:document b) start end (%conn-encoding conn)))
-                          ("options" . ,(%formatting-options))))
+                          ("options" . ,(%formatting-options b))))
                       (jsonrpc:request (%conn-rpc conn) "textDocument/formatting"
-                        `(("textDocument" . ,(%doc-identifier conn b)) ("options" . ,(%formatting-options)))))])
+                        `(("textDocument" . ,(%doc-identifier conn b)) ("options" . ,(%formatting-options b)))))])
       (%apply-text-edits! conn b (%list edits) version))))
 
 (commands:define-command (format)
@@ -2886,7 +2892,7 @@
                           ;; request would name, and any answer would be dropped.
                           (when (eqv? version (buffers:version b))
                             (let ([edits (jsonrpc:request (%conn-rpc conn) "textDocument/onTypeFormatting"
-                                           (append (%point-params conn b p) `(("ch" . ,(string c)) ("options" . ,(%formatting-options)))))])
+                                           (append (%point-params conn b p) `(("ch" . ,(string c)) ("options" . ,(%formatting-options b)))))])
                               (%apply-text-edits! conn b (%list edits) version))))))))))))
         (let ([first (%give (%ordered-conns b) 'on-type-formatting b)]) (if (pair? first) (list (car first)) '()))))))
 
@@ -3005,7 +3011,6 @@
 (define-server purescript-language-server '("purescript-language-server" "--stdio"))
 (define-server perl-language-server '("perl" "-MPerl::LanguageServer" "-e" "Perl::LanguageServer::run"))
 (define-server marksman '("marksman" "server"))
-(define-server vscode-markdown-language-server '("vscode-markdown-language-server" "--stdio"))
 (define-server dot-language-server '("dot-language-server" "--stdio"))
 (define-server terraform-ls '("terraform-ls" "serve"))
 (define-server uiua '("uiua" "lsp"))
@@ -3080,7 +3085,7 @@
     ("csharp" (,omnisharp ,omnisharp-mixed-case ,csharp-ls))
     ("purescript" ,purescript-language-server)
     ("perl" ,perl-language-server)
-    ("markdown" (,marksman ,vscode-markdown-language-server))
+    ("markdown" ,marksman)
     ("dot" ,dot-language-server)
     ("terraform" ,terraform-ls)
     ;; Eglot sends a variable file as terraform; Helix and nvim-lspconfig

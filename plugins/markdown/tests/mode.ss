@@ -51,6 +51,6 @@
   (show-markdown! "|x")
   (check-equal? 4 (buffers:with-buffer (views:buffer (layout:selected-view)) (views:tab-width))))
 
-(test "the language's servers are lsp's, marksman first"
-  (check-equal? (list (list lsp:marksman lsp:vscode-markdown-language-server))
+(test "the language's server is lsp's marksman"
+  (check-equal? (list lsp:marksman)
                 (tables:ref lsp:language-servers (languages:of markdown:mode) #f)))

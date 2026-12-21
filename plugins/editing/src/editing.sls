@@ -2352,6 +2352,106 @@
               (let ([ranges (kill-ring:insert! (views:buffer view) p primary)])
                 (views:set-cursor! c (if (null? ranges) p (cdar (last-pair ranges))) #f)))))))))
 
+(define (%range-size doc ranges)
+  (define (offset p) (document:offset doc p (document:unit characters)))
+  ;; Counted as Emacs's count-lines: a range ending at a line's start does
+  ;; not take in that line.
+  (define (last-line e)
+    (let ([line (document:line doc e)])
+      (if (= (offset e) (offset (document:line-start doc line))) (- line 1) line)))
+  ;; An atom is one character of the document, standing for its text; as
+  ;; count-lines takes in no line after a final line break, a range whose
+  ;; text ends with an atom's line break takes in none.
+  (define (atom-counts s e)
+    (let ([texts (buffers:atom-texts doc s e)])
+      (let loop ([ts texts] [char-count 0] [line-count 0])
+        (if (null? ts)
+            (values char-count (- line-count (if (%ends-with-newline? (reverse texts) (offset e) offset) 1 0)))
+            (let ([t (cdar ts)])
+              (loop (cdr ts) (+ char-count (- (string-length t) 1)) (+ line-count (%newlines t))))))))
+  ;; The ranges can share a line; each line counts once.
+  (let loop ([rs ranges] [line-reach 0] [lines 0] [chars 0])
+    (cond
+      [(null? rs) (values lines chars)]
+      [(fx= (caar rs) (cdar rs)) (loop (cdr rs) line-reach lines chars)]
+      [else
+       (let* ([s (caar rs)] [e (cdar rs)] [from (document:line doc s)] [to (last-line e)])
+         (let-values ([(atom-chars atom-lines) (atom-counts s e)])
+           (loop (cdr rs) (max line-reach to)
+                 (+ lines (max 0 (+ (- to (max from (+ line-reach 1))) 1)) atom-lines)
+                 (+ chars (- (offset e) (offset s)) atom-chars))))])))
+
+(define (%newlines s)
+  (let loop ([i 0] [n 0])
+    (if (= i (string-length s)) n (loop (+ i 1) (if (char=? (string-ref s i) #\newline) (+ n 1) n)))))
+
+;; An atom with no text adds nothing, so the text ends with the atom
+;; before it.
+(define (%ends-with-newline? texts end offset)
+  (and (pair? texts)
+       (= (+ (offset (caar texts)) 1) end)
+       (let ([t (cdar texts)])
+         (if (string=? t "")
+             (%ends-with-newline? (cdr texts) (- end 1) offset)
+             (char=? (string-ref t (- (string-length t) 1)) #\newline)))))
+
+(define (%words text word-char?)
+  (let ([n (string-length text)])
+    (let loop ([i 0] [in? #f] [count 0])
+      (if (fx= i n)
+          count
+          (let ([w? (word-char? (string-ref text i))])
+            (loop (fx+ i 1) w? (if (and w? (not in?)) (fx+ count 1) count)))))))
+
+(define (%check-ranges who buffer ranges)
+  (unless (buffers:buffer? buffer)
+    (assertion-violation who "not a buffer" buffer))
+  (check-main-thread who)
+  (let ([n (document:length (buffers:document buffer))])
+    (unless (and (list? ranges)
+                 (let loop ([rs ranges] [reach 0])
+                   (or (null? rs)
+                       (let ([r (car rs)])
+                         (and (pair? r) (fixnum? (car r)) (fixnum? (cdr r)) (fx<= reach (car r) (cdr r) n)
+                              (loop (cdr rs) (cdr r)))))))
+      (assertion-violation who "not a list of ranges in the buffer, in order" ranges))))
+
+(define (text-size buffer ranges)
+  (%check-ranges 'editing:text-size buffer ranges)
+  (%range-size (buffers:document buffer) ranges))
+
+(define (word-count buffer ranges)
+  (%check-ranges 'editing:word-count buffer ranges)
+  (let ([doc (buffers:document buffer)] [word-char? (word-char-predicate (syntax:buffer-word-characters buffer))])
+    (fold-left (lambda (n r) (+ n (%words (buffers:text-between doc (car r) (cdr r)) word-char?))) 0 ranges)))
+
+(define (%counted n one many) (format "~a ~a" n (if (= n 1) one many)))
+
+(define (%counts-text who b ranges)
+  (let-values ([(lines chars) (text-size b ranges)])
+    (format "~a has ~a, ~a, and ~a" who (%counted lines "line" "lines") (%counted (word-count b ranges) "word" "words")
+            (%counted chars "character" "characters"))))
+
+(define (%buffer-range b) (let ([n (document:length (buffers:document b))]) (list (cons 1 (fx- n 1)))))
+
+(commands:define-command (count-words [totals? (and (commands:prefix-argument) #t)])
+  "Says how many lines, words and characters the region holds, or the buffer when no cursor has a region; with a prefix argument and a region, the buffer's totals too."
+  (let* ([view (views:command-view 'editing:count-words)] [b (views:buffer view)] [regions (views:region-bounds view)])
+    (ask:message
+      (if (null? regions)
+          (%counts-text "Buffer" b (%buffer-range b))
+          (string-append (%counts-text "Region" b regions)
+                         (if totals? (string-append "; " (%counts-text "buffer in total" b (%buffer-range b))) ""))))))
+
+(commands:define-command (count-words-region [whole? (and (commands:prefix-argument) #t)])
+  "Says how many lines, words and characters the region holds; with a prefix argument, the buffer."
+  (let* ([view (views:command-view 'editing:count-words-region)] [b (views:buffer view)])
+    (if whole?
+        (ask:message (%counts-text "Buffer" b (%buffer-range b)))
+        (begin
+          (check-regions 'editing:count-words-region view)
+          (ask:message (%counts-text "Region" b (views:region-bounds view)))))))
+
 (define (%quit-clears-marks quit)
   (let ([v (views:current)])
     (when (and v (views:buffer v)) (clear-view-marks! v)))
@@ -2401,6 +2501,7 @@
 (keys:bind! keys:global "M-<home>" beginning-of-buffer-other-view)
 (keys:bind! keys:global "M-<end>" end-of-buffer-other-view)
 (keys:bind! keys:global "M-f" forward-word)
+(keys:bind! keys:global "M-=" count-words-region)
 (keys:bind! keys:global "C-<right>" forward-word)
 (keys:bind! keys:global "M-<right>" forward-word)
 (keys:bind! keys:global "M-b" backward-word)

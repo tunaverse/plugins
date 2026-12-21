@@ -1451,6 +1451,58 @@
          (char-alphabetic? (string-ref text 0))
          (not (exists char-whitespace? (string->list text))))))
 
+;; The parse gives the references and addresses markdown-mode searches
+;; the text for, so none comes from code, and a footnote is no reference.
+(define (%link-candidates s doc)
+  (let ([references
+         (let loop ([ds (vector->list (%structure-definitions s))] [keys `()] [acc `()])
+           (cond
+             [(null? ds) (reverse acc)]
+             [(member (%label-key (%definition-label (car ds))) keys) (loop (cdr ds) keys acc)]
+             [else (loop (cdr ds) (cons (%label-key (%definition-label (car ds))) keys)
+                         (cons (%label (%definition-label (car ds))) acc))]))]
+        [placed
+         (append
+           (fold-right
+             (lambda (d acc)
+               (let ([address (%definition-address (%string doc (%definition-url-start d) (%definition-url-end d)))])
+                 (if address (cons (cons (%definition-url-start d) address) acc) acc)))
+             `() (vector->list (%structure-definitions s)))
+           (fold-right
+             (lambda (x acc)
+               (case (%link-kind x)
+                 [(inline autolink bare)
+                  (cons (cons (%link-destination-start x) (%string doc (%link-destination-start x) (%link-destination-end x))) acc)]
+                 [(email) (cons (cons (%link-text-start x) (%string doc (%link-text-start x) (%link-text-end x))) acc)]
+                 [else acc]))
+             `() (vector->list (%structure-links s))))])
+    (values references
+            (let loop ([ps (list-sort (lambda (a b) (fx< (car a) (car b))) placed)] [acc `()])
+              (cond
+                [(null? ps) (reverse acc)]
+                [(or (string=? (cdar ps) "") (member (cdar ps) acc)) (loop (cdr ps) acc)]
+                [else (loop (cdr ps) (cons (cdar ps) acc))])))))
+
+;; A definition's range is markdown-mode's colouring pattern's, which
+;; keeps a title in ' or () and reaches across a line break to the next
+;; line when the address is missing; the address is CommonMark's
+;; destination at its start: up to the > of one in <>, else up to white
+;; space. A missing one, whose range starts the next line's [, gives none.
+(define (%definition-address text)
+  (let ([n (string-length text)])
+    (cond
+      [(or (fx= n 0) (char=? (string-ref text 0) #\[)) #f]
+      [(char=? (string-ref text 0) #\<)
+       (let loop ([i 1])
+         (cond
+           [(or (fx>= i n) (memv (string-ref text i) `(#\newline #\<))) #f]
+           [(char=? (string-ref text i) #\\) (loop (fx+ i 2))]
+           [(char=? (string-ref text i) #\>) (substring text 0 (fx+ i 1))]
+           [else (loop (fx+ i 1))]))]
+      [else
+       (let loop ([i 0])
+         (if (or (fx= i n) (char-whitespace? (string-ref text i))) (substring text 0 i) (loop (fx+ i 1))))])))
+
 ;; The address is offered as written, where markdown-mode decodes it, so
 ;; keeping it keeps a link whose address has spaces or escapes.
 (define (%link-answers doc x)
@@ -1470,7 +1522,8 @@
       (error who "Point is in a wiki link"))
     (when (and (not region) (not link) (%marker-at s p))
       (error who "Point is in a footnote marker"))
-    (let*-values ([(link-uri link-text link-title) (if link (%link-answers doc link) (values #f #f #f))])
+    (let*-values ([(link-uri link-text link-title) (if link (%link-answers doc link) (values #f #f #f))]
+                  [(references addresses) (%link-candidates s doc)])
       (let* ([target (%target view)] [region-text (and region (%string doc (car region) (cdr region)))]
              [replaced (cond [region region] [link (cons (%link-start link) (%link-end link))] [else #f])]
              [replaced-text (and replaced (%string doc (car replaced) (cdr replaced)))]
@@ -1478,7 +1531,8 @@
              [anchor-end (and replaced (buffers:anchor-after b (cdr replaced)))]
              [uri (or link-uri (and region-text (%url? region-text) region-text))]
              [text (or link-text (and region-text (not (%url? region-text)) region-text))]
-             [answer (ask:line-with-history "URL or [reference]: " uri link-history)]
+             [answer (ask:line-with-candidates "URL or [reference]: "
+                       (append (map (lambda (r) (string-append "[" r "]")) references) addresses) #f uri link-history)]
              [ref (cond
                     [(and (fx>= (string-length answer) 2) (char=? (string-ref answer 0) #\[)
                           (char=? (string-ref answer (fx- (string-length answer) 1)) #\]))
@@ -1488,14 +1542,14 @@
              [uri (and (not ref) answer)]
              [maker (buffers:with-buffer b (link-make-text-function))]
              [text (or text (and maker uri (maker uri)))]
-             [text (ask:line-with-history (cond [image? "Alt text: "] [ref "Link text: "] [else "Link text (blank for plain URL): "])
-                     text link-history)]
+             [text (ask:line-with-candidates (cond [image? "Alt text: "] [ref "Link text: "] [else "Link text (blank for plain URL): "])
+                     references #f text link-history)]
              [text (and (not (string=? text "")) text)]
              [plain? (and uri (not text))]
              [implicit? (equal? ref "")]
              [ref (if implicit? text ref)]
              [defined? (and ref (%defined? s ref))]
-             [ref-url (and (not uri) (not defined?) (ask:line-with-history "Reference URL: " #f link-history))]
+             [ref-url (and (not uri) (not defined?) (ask:line-with-candidates "Reference URL: " addresses #f #f link-history))]
              [title (and (not (or plain? defined? (buffers:with-buffer b (disable-tooltip-prompt))))
                          (ask:line-with-history "Title (tooltip text, optional): " link-title link-history))]
              [title (and title (not (string=? title "")) title)])

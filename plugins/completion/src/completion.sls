@@ -441,6 +441,9 @@
 (options:define-option read-preselect 'first (lambda (v) (memq v '(first none)))
   "What a read selects when its matches change: first or none.")
 
+(options:define-option initial-input-preselect 'none (lambda (v) (memq v '(first none)))
+  "What a read of ask:line-with-candidates given the text it starts from and a history selects when its matches change: none, so RET answers the input as Emacs's completing-read does, or first.")
+
 (options:define-option point-preselect 'none (lambda (v) (memq v '(first none)))
   "What a session at point selects when its matches change: none or first.")
 
@@ -1756,7 +1759,7 @@
 
 (define (%read-default r) (session-record-default (%read-state-session r)))
 
-(define (%read who question sources h default kind)
+(define (%read who question sources h default kind preselect)
   (unless (string? question)
     (assertion-violation who "not a string" question))
   (%check-sources who sources)
@@ -1771,7 +1774,7 @@
         (minibuffer:add-keymap! prompt keymap)
         (let ([s (open-session! (minibuffer:prompt-view prompt) sources
                    (lambda () (values (minibuffer:input-start prompt) (minibuffer:input-end prompt)))
-                   %answer! (read-preselect) h default prompt)])
+                   %answer! preselect h default prompt)])
           (when (pair? (narrow-chars s))
             (minibuffer:add-keymap! prompt narrowing-keymap))
           (set! %reads (cons (make-%read-state s prompt task kind) %reads))))
@@ -1787,19 +1790,19 @@
   (case-lambda
     [(question sources) (read question sources minibuffer:history #f)]
     [(question sources h) (read question sources h #f)]
-    [(question sources h default) (%read 'completion:read question sources h default (%read-kind choice))]))
+    [(question sources h default) (%read 'completion:read question sources h default (%read-kind choice) (read-preselect))]))
 
 (define read-with-input-history
   (case-lambda
     [(question sources) (read-with-input-history question sources minibuffer:history #f)]
     [(question sources h) (read-with-input-history question sources h #f)]
-    [(question sources h default) (%read 'completion:read-with-input-history question sources h default (%read-kind typed-input))]))
+    [(question sources h default) (%read 'completion:read-with-input-history question sources h default (%read-kind typed-input) (read-preselect))]))
 
 (define read-or-input
   (case-lambda
     [(question sources) (read-or-input question sources minibuffer:history #f)]
     [(question sources h) (read-or-input question sources h #f)]
-    [(question sources h default) (%read 'completion:read-or-input question sources h default (%read-kind any-input))]))
+    [(question sources h default) (%read 'completion:read-or-input question sources h default (%read-kind any-input) (read-preselect))]))
 
 ;; A read's session starts in its setup, the innermost, so its first
 ;; match waits for the input the outer setups give: the first change of
@@ -2319,12 +2322,23 @@
 (define (%offered-candidate c)
   (if (vector? c) (vector (vector-ref c 0) (vector-ref c 0) (vector-ref c 1)) c))
 
-(define (%read-line-with-candidates question offered default)
-  (read-or-input question
-    (list (if (procedure? offered)
-              (source (stream (%asked-candidates offered)) (own-matching) (in-order))
-              (source (candidates (list->vector (map %offered-candidate offered))) (category choice-category))))
-    minibuffer:history default))
+;; Text the read starts from is itself an answer, as is the empty text,
+;; so by default nothing is selected over it.
+(define %read-line-with-candidates
+  (case-lambda
+    [(question offered default)
+     (read-or-input question (list (%offered-source offered)) minibuffer:history default)]
+    [(question offered default initial h)
+     (minibuffer:call-with-setup
+       (lambda (p) (when initial (minibuffer:set-input! p initial)))
+       (lambda ()
+         (%read 'completion:read-or-input question (list (%offered-source offered)) h default (%read-kind any-input)
+                (initial-input-preselect))))]))
+
+(define (%offered-source offered)
+  (if (procedure? offered)
+      (source (stream (%asked-candidates offered)) (own-matching) (in-order))
+      (source (candidates (list->vector (map %offered-candidate offered))) (category choice-category))))
 
 (define (%text-target category buffer start end)
   (let ([text (document:text (buffers:document buffer) start end)])

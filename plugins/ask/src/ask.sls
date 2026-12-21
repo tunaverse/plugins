@@ -17,7 +17,7 @@
   "A procedure of a question and a list of choices, each a pair of a label and a value or a vector of a label, a value and an annotation, that returns the value of the choice picked, as Emacs's completing-read with a required match.")
 
 (options:define-option line-with-candidates-reader (%no-reader 'ask:line-with-candidates-reader) procedure?
-  "A procedure of a question, the candidates, each a string or a vector of a label and an annotation, and a default or #f that reads a line of text, offering the candidates, and returns it, as Emacs's completing-read without a required match.")
+  "A procedure of a question, the candidates, each a string or a vector of a label and an annotation, a default or #f, and optionally the text the answer starts as or #f and saved data holding earlier answers, newest first, that reads a line of text, offering the candidates and those answers, adds it to the answers when given them, and returns it, as Emacs's completing-read without a required match.")
 
 (options:define-option number-reader (%no-reader 'ask:number-reader) procedure?
   "A procedure of a question that reads a number and returns it, as Emacs's read-number.")
@@ -96,16 +96,27 @@
   (or (string? c)
       (and (vector? c) (fx= (vector-length c) 2) (string? (vector-ref c 0)) (string? (vector-ref c 1)))))
 
+(define (%check-candidates question candidates default)
+  (%check-question 'ask:line-with-candidates question)
+  (unless (or (procedure? candidates) (and (list? candidates) (for-all %candidate? candidates)))
+    (assertion-violation 'ask:line-with-candidates
+      "neither a list of candidates, strings or vectors of a label and an annotation, nor a procedure" candidates))
+  (%check-default 'ask:line-with-candidates default))
+
+;; A reader of three arguments serves every caller of the shorter forms,
+;; so the initial text and the history are passed only when given.
 (define line-with-candidates
   (case-lambda
     [(question candidates) (line-with-candidates question candidates #f)]
     [(question candidates default)
-     (%check-question 'ask:line-with-candidates question)
-     (unless (or (procedure? candidates) (and (list? candidates) (for-all %candidate? candidates)))
-       (assertion-violation 'ask:line-with-candidates
-         "neither a list of candidates, strings or vectors of a label and an annotation, nor a procedure" candidates))
-     (%check-default 'ask:line-with-candidates default)
-     ((line-with-candidates-reader) question candidates default)]))
+     (%check-candidates question candidates default)
+     ((line-with-candidates-reader) question candidates default)]
+    [(question candidates default initial history)
+     (%check-candidates question candidates default)
+     (%check-default 'ask:line-with-candidates initial)
+     (unless (saved:saved? history)
+       (assertion-violation 'ask:line-with-candidates "not saved data" history))
+     ((line-with-candidates-reader) question candidates default initial history)]))
 
 (define (number question)
   (%check-question 'ask:number question)
