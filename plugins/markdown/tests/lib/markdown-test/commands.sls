@@ -53,6 +53,16 @@
     [(text keys answers options) (run-unmarked text keys answers options #\|)]
     [(text keys answers options point-mark) (%run text keys answers options point-mark #f)]))
 
+;; A list command waits for the parse of the text it left before it
+;; renumbers, so a key is done once the parse holds and a batch more
+;; changes nothing.
+(define (quiet b)
+  (let loop ()
+    (markdown-test/source:settled b)
+    (let ([version (buffers:version b)])
+      (test-user:settle)
+      (unless (eqv? version (buffers:version b)) (loop)))))
+
 ;; A case starts after a command that killed nothing, so its first kill
 ;; joins no kill of the case before, as markdown-mode's start from an empty
 ;; kill ring.
@@ -80,8 +90,18 @@
                   (when (pair? reports) (set! report (car (last-pair reports))))))
               (test-runner:wait-until (lambda () (not (eq? p (minibuffer:current-prompt)))))
               (answer))))
-        (markdown-test/source:settled b))
+        (quiet b))
       (keys:sequence-keys keys))
     (list (marked-text point-mark) (reverse initials)
           (if (eq? kill (kill-ring:current)) 'none (kill-ring:text (kill-ring:current)))
           (and report (condition-message report)))))
+
+(define (run-command text command args options point-mark)
+  (commands:run keys:ignore)
+  (let* ([b (%show! text point-mark #t options)]
+         [reports (test-runner:reports-during
+                    (lambda ()
+                      (views:with-view (layout:selected-view) (apply keys:run-as-input (test-user:client) command args))
+                      (test-user:settle)))])
+    (quiet b)
+    (list (marked-text point-mark) (and (pair? reports) (condition-message (car (last-pair reports)))))))

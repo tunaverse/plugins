@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (options) (modes) (buffers) (document) (views) (layout) (files)
-        (jump-history) (auto-mode) (commands) (echo-area) (undo) (buffers-test) (markdown) (markdown anchors) (markdown-test source))
+        (jump-history) (auto-mode) (commands) (echo-area) (undo) (projects) (buffers-test) (markdown) (markdown anchors) (markdown-test source))
 
 (define settled markdown-test/source:settled)
 
@@ -27,7 +27,7 @@
     (mkdir folder)))
 
 (define (follow address)
-  (views:call-with-view (view) (lambda () (markdown:follow-link-at-point address))))
+  (views:call-with-view (view) (lambda () (markdown:follow-link-at-point address #f))))
 
 (define (place)
   (let* ([b (views:buffer (view))] [doc (buffers:document b)] [p (views:point (view))])
@@ -224,7 +224,107 @@
                 (map (lambda (c) (list (condition-who c) (condition-message c)))
                      (test-runner:reports-during (lambda () (test-user:click! (view) (position-of "Page")))))))
 
-(test "a wiki page's address names its file whole, whatever characters the page holds"
-  (check-equal? '(file "a%b_#c_é?.md" #f)
-                (call-with-values (lambda () (address-parts (wiki-page-address "a%b #c é?" "_" "md"))) list))
+(test "a wiki page's address names its file whole, whatever characters the page holds, and a # in it a heading, as Obsidian reads it"
+  (check-equal? '(file "a%b_?_.md" "c é?")
+                (call-with-values (lambda () (address-parts (wiki-page-address "a%b ? #c é?" "_" "md"))) list))
   (check-equal? "Page" (wiki-page-address "Page" "_" "")))
+
+(test "#L2 goes to line 2, in the buffer or in a file of any kind, and #L2-L3 to line 2, as on GitHub"
+  (shown-markdown! "|# Intro\ntwo\nthree\n")
+  (follow "#L2")
+  (check-equal? 2 (cadr (place)))
+  (write-file! "links/code.ss" "(a)\n(b)\n(c)\n")
+  (let ([a (files:visit (home-file "links/a.md"))])
+    (layout:switch-to-buffer a)
+    (follow "code.ss#L3")
+    (check-equal? '("code.ss" 3 0) (place))
+    (layout:switch-to-buffer a)
+    (follow "code.ss#L2-L3")
+    (check-equal? '("code.ss" 2 0) (place))))
+
+(test "a path with no extension that names no file is tried with .md, as VS Code tries it; with markdown:guess-link-extension #f it is not"
+  (write-file! "links/setup.md" "# Setup\n")
+  (let ([a (files:visit (home-file "links/a.md"))])
+    (layout:switch-to-buffer a)
+    (follow "setup")
+    (check-equal? "setup.md" (buffers:name (views:buffer (view))))
+    (layout:switch-to-buffer a)
+    (buffers:with-buffer a (options:set-local! markdown:guess-link-extension #f))
+    (follow "setup")
+    (check-equal? "setup" (buffers:name (views:buffer (view))))))
+
+(test "a path starting with / starts at the project's root, as on GitHub; with markdown:project-root-links #f at the file system's"
+  (write-file! "proj/.project" "")
+  (write-file! "proj/top.md" "# Top\n")
+  (write-file! "proj/docs/a.md" "[t](/top.md)\n")
+  (options:with ([projects:extra-root-markers (list ".project")])
+    (let ([a (files:visit (home-file "proj/docs/a.md"))])
+      (layout:switch-to-buffer a)
+      (follow "/top.md")
+      (check-equal? (home-file "proj/top.md") (files:path (views:buffer (view))))
+      (layout:switch-to-buffer a)
+      (buffers:with-buffer a (options:set-local! markdown:project-root-links #f))
+      (follow "/top.md")
+      (check-equal? "/top.md" (files:path (views:buffer (view)))))))
+
+(test "a file: address naming this machine is visited, as VS Code opens it"
+  (let ([a (files:visit (home-file "links/a.md"))])
+    (layout:switch-to-buffer a)
+    (follow (string-append "file://" (home-file "links/notes.md") "#the-b-part"))
+    (check-equal? '("notes.md" 3 0) (place))
+    (layout:switch-to-buffer a)
+    (follow (string-append "file:" (home-file "links/setup.md")))
+    (check-equal? "setup.md" (buffers:name (views:buffer (view))))))
+
+(test "a wiki link to Page#Heading visits the page at that heading"
+  (write-file! "wiki/Notes.md" "# Notes\ntext\n## The Plan\n")
+  (wiki-buffer! "plan.md" "[[Notes#The Plan]]\n")
+  (test-user:click! (view) (position-of "Notes"))
+  (test-runner:wait-until (lambda () (equal? "Notes.md" (buffers:name (views:buffer (view))))))
+  (check-equal? '("Notes.md" 3 0) (place)))
+
+(test "C-u C-c C-d follows a link in the selected view, as markdown-mode's markdown-do passes no prefix on"
+  (let ([a (files:visit (home-file "links/a.md"))])
+    (layout:switch-to-buffer a)
+    (settled a)
+    (views:set-point! (view) (position-of "notes.md"))
+    (test-user:press! "C-u C-c C-d")
+    (check-equal? "notes.md" (buffers:name (views:buffer (view))))
+    (check-equal? #f (layout:find-view a))))
+
+(test "C-u C-c C-o opens a file link in another view, as markdown-mode's C-u opens a wiki link"
+  (let ([a (files:visit (home-file "links/a.md"))])
+    (layout:switch-to-buffer a)
+    (settled a)
+    (views:set-point! (view) (position-of "notes.md"))
+    (test-user:press! "C-u C-c C-o")
+    (check-equal? "notes.md" (buffers:name (views:buffer (view))))
+    (check (layout:find-view a))))
+
+(test "a file: address is the path it names, though the buffer's file is in a project"
+  (write-file! "proj/.project" "")
+  (write-file! "outside/real.md" "# Real\n")
+  (write-file! "proj/docs/a.md" "x\n")
+  (options:with ([projects:extra-root-markers (list ".project")])
+    (let ([a (files:visit (home-file "proj/docs/a.md"))])
+      (layout:switch-to-buffer a)
+      (follow (string-append "file://" (home-file "outside/real.md")))
+      (check-equal? (home-file "outside/real.md") (files:path (views:buffer (view)))))))
+
+(test "a wiki link [[#Heading]] goes to that heading in its own buffer, as Obsidian reads it"
+  (wiki-buffer! "same.md" "# Top\n\n## The Plan\n\n[[#The Plan]]\n")
+  (test-user:click! (view) (position-of "The Plan]]"))
+  (test-runner:wait-until (lambda () (equal? 3 (cadr (place)))))
+  (check-equal? '("same.md" 3 0) (place)))
+
+(test "C-u C-c C-o on #name shows the buffer in another view at the heading, leaving the first view where it was"
+  (write-file! "links/self.md" "# Self\ntext\n## The b part\nmore\n[go](#the-b-part)\n")
+  (let ([a (files:visit (home-file "links/self.md"))])
+    (layout:switch-to-buffer a)
+    (settled a)
+    (let ([first (view)] [at (position-of "go]")])
+      (views:set-point! first at)
+      (test-user:press! "C-u C-c C-o")
+      (check (not (eq? first (view))))
+      (check-equal? '("self.md" 3 0) (place))
+      (check-equal? at (views:point first)))))

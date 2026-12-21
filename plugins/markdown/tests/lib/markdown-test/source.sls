@@ -18,12 +18,13 @@
        (spans b syntax-highlighting:faces)))
 
 (define roles
-  '(markup heading-1 heading-2 heading-3 heading-4 heading-5 heading-6 italic strong strikethrough raw raw-block link url
+  '(markup markup-heading markup-list markup-quote markup-rule markup-table markup-reference markup-footnote markup-tag entity
+    heading-1 heading-2 heading-3 heading-4 heading-5 heading-6 italic strong strikethrough raw raw-block link url
     title blockquote box underline constant language info key value comment tag attribute attribute-value math highlight))
 
 ;; Each face role is its own name, so a run names the roles it holds.
 (define (highlight text flags)
-  ((make-highlight) (document:from-datum text) (list (map (lambda (r) (cons r r)) roles) #f flags #t) '()))
+  ((make-highlight) (document:from-datum text) (list (map (lambda (r) (cons r r)) roles) #f flags #t (markdown:uri-types)) '()))
 
 ;; Where the job reads markdown-mode's patterns in text md4c read: the
 ;; definitions, reference links md4c gives no link, footnote labels and

@@ -18,11 +18,14 @@
         '())))
 
 ;; A delimiter keeps its element's face beneath markdown.markup, whose
-;; upright normal weight hides it, as markdown-markup-face does.
+;; upright normal weight hides it, as markdown-markup-face does; a
+;; heading's markers keep its face beneath for its size.
 (define (compared faces)
-  (if (memq 'markdown.markup faces)
-      (filter (lambda (f) (not (memq f '(markup.italic markup.strong markup.strikethrough markup.raw markup.link)))) faces)
-      faces))
+  (cond
+    [(memq 'markdown.markup faces)
+     (filter (lambda (f) (not (memq f '(markup.italic markup.strong markup.strikethrough markup.raw markup.link)))) faces)]
+    [(memq 'markdown.markup.heading faces) '(markdown.markup.heading)]
+    [else faces]))
 
 (define (expected-faces text runs)
   (let loop ([i 0] [acc '()])
@@ -42,15 +45,18 @@
   "A <b class=\"x\" id=y>bold</b> and <br/> here, <!-- inline --> after.\nx <!DOCTYPE html> <?php y ?> z\n\n<!-- block\ncomment -->\n\nH~2~O x^2^ ~one~ ~~two~~\n\nNote[^1] and more.\n\n[^1]: The *note*.\n")
 
 ;; markdown-mode's faces on the sample, from font-lock-ensure in Emacs,
-;; each mapped to Tuna's face, but for the footnote's text, which the
+;; each mapped to Tuna's face, its marker faces of each kind to
+;; markdown.markup.KIND, but for the footnote's text, which the
 ;; next test asserts.
 (define markdown-mode-faces
-  '((2 3 (markdown.markup)) (3 4 (type)) (5 10 (variable)) (10 11 (markdown.markup)) (11 14 (string)) (15 17 (variable))
-    (17 18 (markdown.markup)) (18 19 (string)) (19 20 (markdown.markup)) (24 26 (markdown.markup)) (26 27 (type))
-    (27 28 (markdown.markup)) (33 34 (markdown.markup)) (34 36 (type)) (36 38 (markdown.markup)) (45 60 (comment))
+  '((2 3 (markdown.markup.tag)) (3 4 (type)) (5 10 (variable)) (10 11 (markdown.markup.tag)) (11 14 (string)) (15 17 (variable))
+    (17 18 (markdown.markup.tag)) (18 19 (string)) (19 20 (markdown.markup.tag)) (24 26 (markdown.markup.tag)) (26 27 (type))
+    (27 28 (markdown.markup.tag)) (33 34 (markdown.markup.tag)) (34 36 (type)) (36 38 (markdown.markup.tag)) (45 60 (comment))
     (100 122 (comment)) (125 126 (markdown.markup)) (127 128 (markdown.markup)) (131 132 (markdown.markup))
     (133 134 (markdown.markup)) (135 136 (markdown.markup)) (139 140 (markdown.markup)) (141 143 (markdown.markup))
-    (143 146 (markup.strikethrough)) (146 148 (markdown.markup)) (154 158 (markdown.markup)) (170 175 (markdown.markup))))
+    (143 146 (markup.strikethrough)) (146 148 (markdown.markup)) (154 156 (markdown.markup))
+    (156 157 (markdown.markup.footnote)) (157 158 (markdown.markup)) (170 172 (markdown.markup)) (172 173 (markdown.markup.footnote))
+    (173 175 (markdown.markup))))
 
 (define (in-range from to faces) (filter (lambda (e) (and (<= from (car e)) (< (car e) to))) faces))
 
@@ -81,12 +87,17 @@
 (test "markers, definitions and reference links md4c reads as text or drops take markdown-mode's faces, over md4c's superscript"
   (let* ([text "See [^1] now.\n[^1]: The note.\n\nAn [x][y] and\n\n[r]: https://r.example\n"]
          [b (settled (markdown-buffer "patterns.md" text))])
-    (check-equal? (expected-faces text '((4 8 (markdown.markup)) (14 19 (markdown.markup)) (34 35 (markdown.markup)) (35 36 (markup.link))
-                                         (36 40 (markdown.markup)) (46 50 (markdown.markup)) (51 68 (markup.link.url))))
+    (check-equal? (expected-faces text '((4 6 (markdown.markup)) (6 7 (markdown.markup.footnote)) (7 8 (markdown.markup))
+                                         (14 16 (markdown.markup)) (16 17 (markdown.markup.footnote)) (17 19 (markdown.markup))
+                                         (34 35 (markdown.markup)) (35 36 (markup.link)) (36 38 (markdown.markup))
+                                         (38 39 (markdown.markup.reference)) (39 40 (markdown.markup)) (46 47 (markdown.markup))
+                                         (47 48 (markdown.markup.reference)) (48 50 (markdown.markup)) (51 68 (markup.link.url))))
                   (actual-faces b text)))
   (let* ([text "See.\n\n[^2]: Has [^1] in it.\n\n[^1]: The note.\n"]
          [b (settled (markdown-buffer "dropped.md" text))])
-    (check-equal? (expected-faces text '((6 11 (markdown.markup)) (16 20 (markdown.markup)) (29 34 (markdown.markup))))
+    (check-equal? (expected-faces text '((6 8 (markdown.markup)) (8 9 (markdown.markup.footnote)) (9 11 (markdown.markup))
+                                         (16 18 (markdown.markup)) (18 19 (markdown.markup.footnote)) (19 20 (markdown.markup))
+                                         (29 31 (markdown.markup)) (31 32 (markdown.markup.footnote)) (32 34 (markdown.markup))))
                   (actual-faces b text))))
 
 (test "with latex-math and wiki-links added, math and wiki links take markdown-mode's faces with both enabled"
@@ -129,8 +140,8 @@
     (with-dialect b '(admonitions)
       (lambda ()
         (test-runner:wait-until (lambda () (equal? '(markdown.markup markup.quote) (faces-at b 2))))
-        (check-equal? '((0 (markdown.markup markup.quote)) (2 (markdown.markup markup.quote)) (8 (markdown.markup markup.quote))
-                        (10 (markdown.markup markup.quote)) (12 (markup.quote)))
+        (check-equal? '((0 (markdown.markup.quote markup.quote)) (2 (markdown.markup markup.quote)) (8 (markdown.markup markup.quote))
+                        (10 (markdown.markup.quote markup.quote)) (12 (markup.quote)))
                       (filter (lambda (e) (memv (car e) '(0 2 8 10 12))) (map (lambda (e) (list (car e) (faces-at b (car e)))) (expected-faces "> [!NOTE]\n> body\n" '()))))))))
 
 ;; markdown-mode has none of these but highlighting, whose yellow
@@ -151,25 +162,25 @@
   (let ([b (settled (markdown-buffer "check.md" text))])
     (check-equal? (expected-faces text runs) (actual-faces b text))))
 
-(test "each comment in an HTML block takes the comment face, as markdown-mode's syntactic comments do"
+(test "each comment in an HTML block takes the comment face, as markdown-mode's syntactic comments do, and its tags their faces, as its tag pattern does"
   (check-markdown-mode "<!-- a --> <!-- b -->\n" '((0 10 (comment)) (11 21 (comment))))
-  ;; markdown-mode also colours the block's tags, which wait for HTML's own
-  ;; colouring of the block.
-  (check-markdown-mode "<div>\n<!-- c -->\n</div>\n" '((6 16 (comment)))))
+  (check-markdown-mode "<div>\n<!-- c -->\n</div>\n"
+                       '((0 1 (markdown.markup.tag)) (1 4 (type)) (4 5 (markdown.markup.tag)) (6 16 (comment))
+                         (17 19 (markdown.markup.tag)) (19 22 (type)) (22 23 (markdown.markup.tag)))))
 
 ;; markdown-mode's heading face is laid over the line, and its tag,
 ;; comment and footnote patterns do not override a face already there.
 (test "a heading's HTML tags, comments and footnote references take its face alone"
   (let* ([text "# A <em>b</em> <!-- c --> d[^1]\n\n[^1]: n\n"] [b (settled (markdown-buffer "heading.md" text))])
-    (check-equal? (filter (lambda (e) (< (car e) 32)) (expected-faces text '((0 1 (markdown.markup)) (2 31 (markup.heading.1)))))
+    (check-equal? (filter (lambda (e) (< (car e) 32)) (expected-faces text '((0 1 (markdown.markup.heading)) (2 31 (markup.heading.1)))))
                   (filter (lambda (e) (< (car e) 32)) (actual-faces b text)))))
 
 (test "a tag splits as markdown-mode's pattern splits it: an unquoted value takes the slash before >"
   (check-markdown-mode "<a href=x/> <br/> <img src=\"y\"/>\n"
-                       '((0 1 (markdown.markup)) (1 2 (type)) (3 7 (variable)) (7 8 (markdown.markup)) (8 10 (string))
-                         (10 11 (markdown.markup)) (12 13 (markdown.markup)) (13 15 (type)) (15 17 (markdown.markup))
-                         (18 19 (markdown.markup)) (19 22 (type)) (23 26 (variable)) (26 27 (markdown.markup)) (27 30 (string))
-                         (30 32 (markdown.markup)))))
+                       '((0 1 (markdown.markup.tag)) (1 2 (type)) (3 7 (variable)) (7 8 (markdown.markup.tag)) (8 10 (string))
+                         (10 11 (markdown.markup.tag)) (12 13 (markdown.markup.tag)) (13 15 (type)) (15 17 (markdown.markup.tag))
+                         (18 19 (markdown.markup.tag)) (19 22 (type)) (23 26 (variable)) (26 27 (markdown.markup.tag)) (27 30 (string))
+                         (30 32 (markdown.markup.tag)))))
 
 (test "markdown:dialect is markdown-mode's: footnotes, HTML, GitHub's tables, strikethrough, task lists and URL autolinks, sub- and superscripts"
   (check-equal? '(permissive-url-autolinks tables strikethrough tasklists superscripts subscripts footnotes) (markdown:dialect)))
@@ -183,7 +194,7 @@
 
 (test "setting markdown:dialect reads an open buffer again"
   (let ([b (settled (markdown-buffer "again.md" "a <b>c</b>\n"))])
-    (check-equal? '(markdown.markup) (faces-at b 2))
+    (check-equal? '(markdown.markup.tag) (faces-at b 2))
     (with-dialect b '(no-html-spans)
       (lambda ()
         (test-runner:wait-until (lambda () (equal? '() (faces-at b 2))))))))
@@ -207,7 +218,7 @@
   (let ([b (settled (markdown-buffer "tags.md" "# A <em>b</em>\n\ntext\n"))])
     (check-equal? '("A b") (map outline:entry-name (outline:roots (outline:get b))))
     (layout:switch-to-buffer b)
-    (views:call-with-view (layout:selected-view) (lambda () (markdown:follow-link-at-point "#a-b")))
+    (views:call-with-view (layout:selected-view) (lambda () (markdown:follow-link-at-point "#a-b" #f)))
     (check-equal? (position b 0) (views:point (layout:selected-view)))))
 
 ;; md4c's own test files, as the manifest fetches them with chez-md4c.
@@ -308,3 +319,51 @@
               (for-each (lambda (flags) (check-highlight file k (car examples) flags)) dialects)
               (loop (cdr examples) (+ k 1)))))
         files))))
+
+(test "an entity takes the variable face, as markdown-mode's markdown-html-entity-face, but in code; an unknown name too"
+  (check-markdown-mode "a &amp; &foo; &#169; `&amp;`\n"
+                       '((2 7 (variable)) (8 13 (variable)) (14 20 (variable)) (21 22 (markdown.markup)) (22 27 (markup.raw))
+                         (27 28 (markdown.markup)))))
+
+(test "an HTML block's entities take the variable face and its tags their faces, as markdown-mode's patterns give them"
+  (check-markdown-mode "<div>&copy; <b>x</b></div>\n"
+                       '((0 1 (markdown.markup.tag)) (1 4 (type)) (4 5 (markdown.markup.tag)) (5 11 (variable))
+                         (12 13 (markdown.markup.tag)) (13 14 (type)) (14 15 (markdown.markup.tag)) (16 18 (markdown.markup.tag))
+                         (18 19 (type)) (19 22 (markdown.markup.tag)) (22 25 (type)) (25 26 (markdown.markup.tag)))))
+
+(define bare-addresses "Text.\n\ncall tel:+1-555 or file:///a/b; done <tel:x> `tel:y`\n")
+
+(test "a bare address of one of markdown:uri-types is a link, as markdown-mode's markdown-regex-uri reads it; not in code"
+  (check-markdown-mode bare-addresses
+                       '((12 22 (markup.link)) (26 37 (markup.link)) (44 45 (markdown.markup)) (45 50 (markup.link))
+                         (50 51 (markdown.markup)) (52 53 (markdown.markup)) (53 58 (markup.raw)) (58 59 (markdown.markup))))
+  (let ([b (settled (markdown-buffer "uri.md" bare-addresses))])
+    (check-equal? '("tel:+1-555" "file:///a/b" "tel:x")
+                  (map (lambda (s) (cdr (assq 'address (caddr s)))) (spans b markdown:source-links)))))
+
+(test "with markdown:uri-types empty, a bare address is text"
+  (let ([b (settled (markdown-buffer "uri-off.md" bare-addresses))])
+    (buffers:with-buffer b (options:set-local! markdown:uri-types '()))
+    (test-runner:wait-until (lambda () (equal? '() (faces-at b 12))))
+    (check-equal? '("tel:x") (map (lambda (s) (cdr (assq 'address (caddr s)))) (spans b markdown:source-links)))))
+
+;; A face drawn around another's element decorates it, so a strike or a
+;; link's underline would run through the markers inside them.
+(test "strikethrough's markers are not struck, as markdown-mode strikes the text alone"
+  (let ([b (settled (markdown-buffer "strike.md" "a ~~b~~ c\n"))])
+    (check-equal? '((markdown.markup) (markdown.markup) (markup.strikethrough) (markdown.markup) (markdown.markup))
+                  (map (lambda (i) (faces-at b i)) '(2 3 4 5 6)))))
+
+(test "the markers and address of an image inside a link, and the markers of its text, take no link face"
+  (let ([b (settled (markdown-buffer "badge.md" "[![B](https://i.example/b.png)](https://ci.example) [*a*](https://e.example)\n"))])
+    (check-equal? '((markdown.markup) (markdown.markup) (markup.link) (markdown.markup) (markup.link.url) (markdown.markup)
+                    (markup.link.url))
+                  (map (lambda (i) (faces-at b i)) '(0 1 3 4 6 29 32)))
+    (check-equal? '((markdown.markup markup.italic) (markup.italic markup.link) (markdown.markup markup.italic))
+                  (map (lambda (i) (faces-at b i)) '(53 54 55)))))
+
+(test "a tag left open in an HTML block does not keep the tags after it from their faces, as markdown-mode's pattern gives them"
+  (check-markdown-mode "<div>\n<a x\n<b>y</b>\n</div>\n"
+                       '((0 1 (markdown.markup.tag)) (1 4 (type)) (4 5 (markdown.markup.tag)) (11 12 (markdown.markup.tag)) (12 13 (type))
+                         (13 14 (markdown.markup.tag)) (15 17 (markdown.markup.tag)) (17 18 (type)) (18 19 (markdown.markup.tag))
+                         (20 22 (markdown.markup.tag)) (22 25 (type)) (25 26 (markdown.markup.tag)))))

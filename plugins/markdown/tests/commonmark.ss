@@ -157,7 +157,8 @@
         [else (loop (+ i 1) depth heading text acc)]))))
 
 ;; The levels of the headings drawn: runs that touch and share a heading
-;; face are one heading.
+;; face are one heading. A heading's own markers carry its face for its
+;; size alone, so they are passed over.
 (define (drawn-heading-levels b)
   (let loop ([runs (spans b syntax-highlighting:faces)] [last-end #f] [acc '()])
     (if (null? runs)
@@ -167,10 +168,17 @@
                                                  (and (= (string-length s) 16) (string=? (substring s 0 15) "markup.heading.")
                                                       (- (char->integer (string-ref s 15)) 48))))
                               faces)])
-          (loop (cdr runs) (and level (cadr r))
-                (if (and level (not (and last-end (= last-end (car r)) (pair? acc) (= (car acc) level))))
-                    (cons level acc)
-                    acc))))))
+          (if (eq? (car faces) 'markdown.markup.heading)
+              (loop (cdr runs) last-end acc)
+              (loop (cdr runs) (and level (cadr r))
+                    (if (and level (not (and last-end (= last-end (car r)) (pair? acc) (= (car acc) level))))
+                        (cons level acc)
+                        acc)))))))
+
+(define (marker-face? f)
+  (let ([name (symbol->string f)])
+    (or (string=? name "markdown.markup")
+        (and (> (string-length name) 16) (string=? "markdown.markup." (substring name 0 16))))))
 
 (define (outline-names b)
   (let ([o (outline:get b)] [found '()])
@@ -207,7 +215,7 @@
                 (do ([i (car record) (+ i 1)]) ((= i (cadr record)))
                   (let ([faces (faces-at b (position b i))])
                     (unless (or (markdown-test/source:within-patterns? patterns i (+ i 1))
-                                (and (not (memq 'markdown.markup faces)) (for-all (lambda (f) (memq f faces)) (caddr record))))
+                                (and (not (exists marker-face? faces)) (for-all (lambda (f) (memq f faces)) (caddr record))))
                       (check-equal? (list k i (caddr record)) (list k i faces))))))
               (text-records (markdown-parse markdown ((enum-set-constructor markdown-default-flags) (markdown:dialect)))))))
         (unless (raw-html? markdown)

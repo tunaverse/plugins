@@ -133,13 +133,17 @@
           xs))
       (text)))
 
-  (define (read-text text n faces front-matter? flags alias-first? start-of end-of)
+  (define marker-roles
+    '(markup markup-heading markup-list markup-quote markup-rule markup-table markup-reference markup-footnote markup-tag))
+
+  (define (read-text text n faces front-matter? flags alias-first? uri-types start-of end-of)
     (define (face role) (cdr (assq role faces)))
     ;; One list per role, shared by its intervals: a large document has
     ;; hundreds of thousands of them.
     (define role-faces (map (lambda (entry) (cons (car entry) (list (cdr entry)))) faces))
     (define (faces-of-role role) (cdr (assq role role-faces)))
     (define markup (faces-of-role 'markup))
+    (define marker-faces (map face marker-roles))
     (define hard-break-faces (list (face 'underline) (face 'constant)))
     (define tree '())
     (define scanned '())
@@ -163,12 +167,15 @@
     (define markers '())
     (define html-ranges '())
     (define heading-ranges '())
+    (define tables '())
 
     (define (emit! s e faces depth)
       (when (fx< s e)
         (set! tree (cons (make-interval s e faces depth) tree))))
 
     (define (mark! s e) (emit! s e markup marker-depth))
+
+    (define (mark-as! role s e) (emit! s e (faces-of-role role) marker-depth))
 
     ;; markdown-mode lays a heading's face over its line, and its patterns
     ;; for tags, comments and footnote references do not override a face
@@ -223,7 +230,7 @@
                    ;; markdown-footnote-chars, though its colours take any.
                    (when (let label ([i (fx+ s 2)]) (or (fx>= i (fx- e 1)) (and (label-char? (string-ref text i)) (label (fx+ i 1)))))
                      (set! markers (cons (vector s e) markers)))
-                   (unless in-heading? (mark! s e))))
+                   (unless in-heading? (labelled! 'markup-footnote s (fx+ s 2) (fx- e 1) e))))
                (loop (cdr xs) (or (markdown-inline-end x) previous))]
               [else (loop (cdr xs) previous)])))))
 
@@ -256,7 +263,11 @@
                                (values opener
                                        (let back ([i e]) (if (and (fx> i opener) (char-at? (fx- i 1) #\`)) (back (fx- i 1)) i))
                                        'raw))])])
-              (emit! s e (faces-of-role role) depth)
+              ;; A struck line would run through its markers too, since a
+              ;; face drawn around another's element decorates it.
+              (if (eq? role 'strikethrough)
+                  (emit! opener closer (faces-of-role role) depth)
+                  (emit! s e (faces-of-role role) depth))
               (set! spans (cons (vector (markdown-span-kind x) s e opener closer) spans))
               (mark! s opener)
               (walk-inlines inlines (fx+ depth 1))
@@ -297,7 +308,7 @@
               (let loop ([j (fx+ i 1)]) (cond [(fx>= j last) last] [(char=? (string-ref text j) c) (fx+ j 1)] [else (loop (fx+ j 1))]))
               (run-of (lambda (c) (not (or (blank? c) (line-break? c) (memv c '(#\" #\' #\>))))) i last))))
       (let* ([name (if (char-at? (fx+ s 1) #\/) (fx+ s 2) (fx+ s 1))] [name-end (run-of name-char? name last)])
-        (mark! s name)
+        (mark-as! 'markup-tag s name)
         (emit! name name-end (faces-of-role 'tag) depth)
         (let ([close (let loop ([i name-end])
                        (let ([i (space-end i)])
@@ -312,14 +323,14 @@
                                     (emit! i a-end (faces-of-role 'attribute) depth)
                                     (if (char-at? j #\=)
                                         (let ([v (space-end (fx+ j 1))])
-                                          (mark! j (fx+ j 1))
+                                          (mark-as! 'markup-tag j (fx+ j 1))
                                           (if (fx< v last)
                                               (let ([v-end (value-end v)])
                                                 (emit! v v-end (faces-of-role 'attribute-value) depth)
                                                 (loop v-end))
                                               (loop v)))
                                         (loop a-end)))))])))])
-          (mark! close e))))
+          (mark-as! 'markup-tag close e))))
 
     ;; md4c reads [[target|label]]; markdown-mode, by default, reads the
     ;; part after the bar as the page, markdown-wiki-link-alias-first.
@@ -422,13 +433,23 @@
                (values 'inline d d-end (fx+ t 1) (fx- t-end 1) #f #f)
                (values 'inline d d-end #f #f #f #f)))]
         [(char-at? l #\])
-         (mark! l e)
+         (reference-tail! l e)
          (cond
            [(and (char-at? (fx+ l 1) #\[) (char-at? (fx- e 1) #\]) (fx>= (fx- e l) 3))
             (values (if (fx= (fx- e l) 3) 'collapsed 'full) #f #f #f #f (fx+ l 2) (fx- e 1))]
            [(fx= e (fx+ l 1)) (values 'shortcut #f #f #f #f #f #f)]
            [else (values #f #f #f #f #f #f #f)])]
         [else (values #f #f #f #f #f #f #f)]))
+
+    ;; As markdown-mode's markdown-reference-face, a full reference's label
+    ;; is apart from the brackets around it.
+    (define (reference-tail! l e)
+      (if (and (char-at? (fx+ l 1) #\[) (char-at? (fx- e 1) #\]) (fx> (fx- e l) 3))
+          (begin
+            (mark! l (fx+ l 2))
+            (mark-as! 'markup-reference (fx+ l 2) (fx- e 1))
+            (mark! (fx- e 1) e))
+          (mark! l e)))
 
     (define (atx-hashes s first)
       (let* ([text-start (escape-start first)]
@@ -461,12 +482,16 @@
             (cons (vector level (heading-text inlines) (start-of s) (start-of point) top? (end-of (line-end text (or underline s) n))
                           (and underline #t) (start-of (if underline (line-start text (fx- underline 1)) s)))
                   headings)))
+        ;; A heading's markers lie on its face, so they take its size.
+        (define (heading-marker! a z)
+          (emit! a z heading-face depth)
+          (mark-as! 'markup-heading a z))
         (cond
           [(not first)
            (let loop ([i s] [point #f])
              (if (fx< i first-end)
                  (if (char-at? i #\#)
-                     (let ([r (run-end text i first-end #\#)]) (mark! i r) (loop r (or point i)))
+                     (let ([r (run-end text i first-end #\#)]) (heading-marker! i r) (loop r (or point i)))
                      (loop (fx+ i 1) point))
                  (record! (or point s))))]
           [(and underline current-item (empty-item-line underline))
@@ -481,17 +506,17 @@
              (let ([r (let skip ([i underline]) (if (and (fx< i ue) (or (blank? (string-ref text i)) (char=? (string-ref text i) #\>))) (skip (fx+ i 1)) i))])
                (when (and (fx< r ue) (memv (string-ref text r) '(#\= #\-))
                           (fx= (run-end text r ue (string-ref text r)) (trim-end text r ue)))
-                 (mark! r (trim-end text r ue)))))]
+                 (heading-marker! r (trim-end text r ue)))))]
           [else
            (let-values ([(hashes hashes-end) (atx-hashes s first)])
              (record! hashes)
-             (mark! hashes hashes-end)
+             (heading-marker! hashes hashes-end)
              (emit! (escape-start first) last heading-face depth)
              (walk-inlines inlines (fx+ depth 1))
              (let loop ([i last])
                (when (fx< i first-end)
                  (cond
-                   [(char-at? i #\#) (let ([r (run-end text i first-end #\#)]) (mark! i r) (loop r))]
+                   [(char-at? i #\#) (let ([r (run-end text i first-end #\#)]) (heading-marker! i r) (loop r))]
                    [(blank? (string-ref text i)) (loop (fx+ i 1))]))))])))
 
     (define (nth-line l k) (if (fx= k 0) l (nth-line (next-line text l n) (fx- k 1))))
@@ -553,7 +578,39 @@
             (when open
               (let ([close (let find ([i (fx+ open 4)]) (cond [(fx> (fx+ i 3) end) end] [(string-at? i "-->") (fx+ i 3)] [else (find (fx+ i 1))]))])
                 (emit! open close (faces-of-role 'comment) depth)
-                (next close)))))))
+                (next close)))))
+        (html-markup! (markdown-block-start b) end depth)))
+
+    ;; markdown-mode's tag and entity patterns run over the whole buffer,
+    ;; so an HTML block's tags and entities outside its comments are
+    ;; coloured as in text. A quoted value ends at its line, and no tag holds
+    ;; a < outside quotes, so a tag left open cannot make each later < read
+    ;; to the block's end.
+    (define (html-markup! from to depth)
+      (let loop ([i from])
+        (when (fx< i to)
+          (cond
+            [(string-at? i "<!--")
+             (loop (let find ([j (fx+ i 4)]) (cond [(fx> (fx+ j 3) to) to] [(string-at? j "-->") (fx+ j 3)] [else (find (fx+ j 1))])))]
+            [(and (char-at? i #\<)
+                  (let ([c (if (char-at? (fx+ i 1) #\/) (fx+ i 2) (fx+ i 1))]) (and (fx< c to) (char-alphabetic? (string-ref text c)))))
+             (let find ([j (fx+ i 1)] [open #f])
+               (cond
+                 [(fx>= j to) (loop (fx+ i 1))]
+                 [(and open (line-break? (string-ref text j))) (loop (fx+ i 1))]
+                 [open (find (fx+ j 1) (if (char=? (string-ref text j) open) #f open))]
+                 [(memv (string-ref text j) '(#\" #\')) (find (fx+ j 1) (string-ref text j))]
+                 [(char=? (string-ref text j) #\>) (tag! i (fx+ j 1) depth) (loop (fx+ j 1))]
+                 [(char=? (string-ref text j) #\<) (loop j)]
+                 [else (find (fx+ j 1) #f)]))]
+            [(entity-end i to) => (lambda (e) (emit! i e (faces-of-role 'entity) depth) (loop e))]
+            [else (loop (fx+ i 1))]))))
+
+    (define (entity-end i to)
+      (and (char-at? i #\&)
+           (let* ([a (if (char-at? (fx+ i 1) #\#) (fx+ i 2) (fx+ i 1))]
+                  [z (let run ([j a]) (if (and (fx< j to) (let ([c (string-ref text j)]) (or (char-alphabetic? c) (char-numeric? c)))) (run (fx+ j 1)) j))])
+             (and (fx> z a) (fx< z to) (char=? (string-ref text z) #\;) (fx+ z 1)))))
 
     (define (prefix-quotes l)
       (let loop ([i l] [k 0])
@@ -595,7 +652,7 @@
         (when (fx> end s)
           (let* ([c (string-ref text (fx- end 1))]
                  [x (let back ([i end]) (if (and (fx> i s) (or (char-at? (fx- i 1) c) (blank? (string-ref text (fx- i 1))))) (back (fx- i 1)) i))])
-            (mark! (skip-blanks text x end) end)))))
+            (mark-as! 'markup-rule (skip-blanks text x end) end)))))
 
     ;; md4c starts a quote at its first line's start, before any list
     ;; marker there; its own > is the one after those of the quotes around
@@ -613,7 +670,8 @@
     ;; it, not a setext underline as md4c reads it, so the text does not
     ;; turn into a heading while the user is about to type the item.
     (define (empty-item-line u)
-      (let* ([ue (line-end text u n)] [r (skip-blanks text u ue)])
+      (let* ([ue (line-end text u n)]
+             [r (let skip ([i u]) (if (and (fx< i ue) (or (blank? (string-ref text i)) (char=? (string-ref text i) #\>))) (skip (fx+ i 1)) i))])
         (and (fx< (fx+ r 1) ue) (char=? (string-ref text r) #\-) (blank? (string-ref text (fx+ r 1)))
              (fx= (trim-end text r ue) (fx+ r 1))
              u)))
@@ -656,7 +714,7 @@
           (let find ([i (fx+ s 2)])
             (when (fx< i e)
               (if (char=? (string-ref text i) #\])
-                  (mark! s (if (char-at? (fx+ i 1) #\:) (fx+ i 2) (fx+ i 1)))
+                  (labelled! 'markup-footnote s (fx+ s 2) i (if (char-at? (fx+ i 1) #\:) (fx+ i 2) (fx+ i 1)))
                   (find (fx+ i 1))))))
         (walk-inlines (markdown-footnote-definition-inlines d) 0)))
 
@@ -689,6 +747,7 @@
            (fluid-let ([current-list l])
              (for-each (lambda (c) (walk-block c depth #f enclosing)) (block-children b))))]
         [(markdown-table? b)
+         (set! tables (cons (cons (markdown-block-start b) (fx+ 2 (length (markdown-table-rows b)))) tables))
          (for-each (lambda (cell) (walk-inlines cell depth)) (markdown-table-header b))
          (for-each (lambda (row) (for-each (lambda (cell) (walk-inlines cell depth)) row)) (markdown-table-rows b))]
         [(markdown-rule? b) (rule! b)]))
@@ -707,7 +766,64 @@
 
     (define (text-outside-code? i) (and (in-text? i) (not (within? code-span-starts code-span-ends i))))
 
-    (define (scan! s e) (set! scanned (cons (make-interval s e markup marker-depth) scanned)))
+    (define (scan! role s e) (set! scanned (cons (make-interval s e (faces-of-role role) marker-depth) scanned)))
+
+    (define (labelled! role s label close e)
+      (mark! s label)
+      (mark-as! role label close)
+      (mark! close e))
+
+    ;; md4c gives a table's pipes and delimiter row no record; they are
+    ;; what of its lines is not text.
+    (define (table-markers!)
+      (for-each
+        (lambda (table)
+          (let loop ([l (line-start text (car table))] [k 0])
+            (when (and (fx< k (cdr table)) (fx< l n))
+              (let* ([e (line-end text l n)]
+                     [first (let skip ([i l]) (if (and (fx< i e) (or (blank? (string-ref text i)) (char=? (string-ref text i) #\>))) (skip (fx+ i 1)) i))])
+                (if (fx= k 1)
+                    (mark-as! 'markup-table first (trim-end text first e))
+                    (do ([i first (fx+ i 1)]) ((fx= i e))
+                      (when (and (char=? (string-ref text i) #\|) (not (in-text? i)))
+                        (mark-as! 'markup-table i (fx+ i 1)))))
+                (loop (next-line text l n) (fx+ k 1))))))
+        tables))
+
+    ;; markdown-mode colours an entity and a bare address of one of its
+    ;; schemes in any text; md4c's own autolinks and links are left as
+    ;; md4c read them, and an entity in a heading takes no face, as
+    ;; markdown-mode's entity pattern does not override the heading's.
+    (define (text-markup!)
+      (let*-values ([(link-starts link-ends) (disjoint (map (lambda (l) (cons (car l) (cadr l))) links))]
+                    [(heading-starts heading-ends) (disjoint heading-ranges)])
+        (define (plain? i) (and (text-outside-code? i) (not (within? link-starts link-ends i))))
+        (define (scheme-char? c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\+ #\- #\.))))
+        (define (address-end colon)
+          (let run ([j (fx+ colon 1)])
+            (if (and (fx< j n) (plain? j) (not (memv (string-ref text j) '(#\] #\tab #\newline #\return #\< #\> #\; #\space))))
+                (run (fx+ j 1))
+                j)))
+        ;; Positions are tested against the indexes only where the text
+        ;; could start an entity or an address, so a large buffer is read
+        ;; once by character.
+        (let loop ([i 0])
+          (when (fx< i n)
+            (let ([c (string-ref text i)])
+              (cond
+                [(and (char=? c #\&) (entity-end i n) (plain? i) (not (within? heading-starts heading-ends i)))
+                 (let ([e (entity-end i n)]) (emit! i e (faces-of-role 'entity) (fx- marker-depth 1)) (loop e))]
+                [(and (char-alphabetic? c) (not (and (fx> i 0) (scheme-char? (string-ref text (fx- i 1))))))
+                 (let* ([colon (let run ([j i]) (if (and (fx< j n) (scheme-char? (string-ref text j))) (run (fx+ j 1)) j))]
+                        [e (and (char-at? colon #\:) (member (substring text i colon) uri-types) (plain? i) (address-end colon))])
+                   (if (and e (fx> e (fx+ colon 1)))
+                       (let ([address (substring text i e)])
+                         (set! links (cons (list i e (list (cons 'title address) (cons 'address address))) links))
+                         (part! 'bare i e i e i e #f #f #f #f)
+                         (emit! i e (faces-of-role 'link) 1)
+                         (loop e))
+                       (loop colon)))]
+                [else (loop (fx+ i 1))]))))))
 
     ;; md4c reads a reference link whose label has no definition as text,
     ;; where markdown-mode's markdown-regex-link-reference reads a link,
@@ -742,7 +858,7 @@
                           (fx+ open 1) close #f #f #f #f (fx+ close 2) ref-close)
                    (mark! start (fx+ open 1))
                    (emit! (fx+ open 1) close (faces-of-role 'link) 1)
-                   (mark! close end)
+                   (reference-tail! close end)
                    (loop end))]
                 [close (loop (fx+ close 1))]
                 [else (loop (fx+ i 1))]))))))
@@ -751,7 +867,7 @@
     ;; markup, a link's address and title; so the job gives them on lines
     ;; that start with blanks and |, whether or not the faces are shown.
     (define (hidden-in-tables face-runs)
-      (let ([hidden (map face '(markup url title comment))] [count (vector-length face-runs)])
+      (let ([hidden (append marker-faces (map face '(url title comment)))] [count (vector-length face-runs)])
         (define (hidden? run)
           (let ([f (cdr (car (caddr run)))]) (exists (lambda (h) (if (pair? f) (memq h f) (eq? h f))) hidden)))
         (let loop ([lines (reverse table-lines)] [i 0] [acc '()])
@@ -791,7 +907,7 @@
               (if (and close (not (char-at? (fx+ close 1) #\:)))
                   (begin
                     (set! markers (cons (vector i (fx+ close 1)) markers))
-                    (unless (within? heading-starts heading-ends i) (mark! i (fx+ close 1)))
+                    (unless (within? heading-starts heading-ends i) (labelled! 'markup-footnote i (fx+ i 2) close (fx+ close 1)))
                     (loop (fx+ close 1)))
                   (loop (fx+ i 1))))))))
 
@@ -825,7 +941,7 @@
               (cond
                 [(not close) (loop (next-line text l n) references footnotes reach seed)]
                 [(footnote-label? label (fx+ close 2) e)
-                 (mark! i (fx+ close 2))
+                 (labelled! 'markup-footnote i (fx+ i 2) close (fx+ close 2))
                  (loop (next-line text l n) references
                        (cons (vector label l (skip-blanks text (fx+ close 2) e)) footnotes) reach seed)]
                 [(fx< i reach) (loop (next-line text l n) references footnotes reach seed)]
@@ -837,7 +953,7 @@
                                                   (skip (fx+ j 1))
                                                   j))]
                                [(url-end end title) (definition-url url-start (line-end text url-start n))])
-                   (mark! i (fx+ close 2))
+                   (labelled! 'markup-reference i (fx+ i 1) close (fx+ close 2))
                    (emit! url-start url-end (faces-of-role 'url) 1)
                    (when title (emit! title (line-end text url-start n) (faces-of-role 'title) 1))
                    (loop (next-line text l n) (cons (vector label l end url-start url-end) references) footnotes (fxmax end url-end) seed))])))))
@@ -894,12 +1010,12 @@
           (when (and (fx< i n) (not (line-break? (string-ref text i))) (not (in-text? i)))
             (cond
               [(and (fx> quotes-in 0) (char=? (string-ref text i) #\>))
-               (scan! i (fx+ i 1))
+               (scan! 'markup-quote i (fx+ i 1))
                (loop (fx+ i 1) (fx- quotes-in 1) items-here)]
               [(and (pair? items-here) (list-marker-end text i n))
                => (lambda (m)
                     (when (or (fx= m n) (blank? (string-ref text m)) (line-break? (string-ref text m)))
-                      (scan! i m)
+                      (scan! 'markup-list i m)
                       (vector-set! (cdar items-here) 3 i)
                       (vector-set! (cdar items-here) 4 m)
                       (loop m quotes-in (cdr items-here))))])))))
@@ -977,9 +1093,12 @@
       (join-empties!)
       (undefined-references!)
       (pattern-markers!)
+      (table-markers!)
+      (text-markup!)
       (let*-values ([(links) (list-sort (lambda (a b) (fx< (car a) (car b))) (reverse links))]
                     [(references footnotes seed) (definitions (if (null? matter) 0 (next-line text (interval-end (car (last-pair matter))) n)))]
-                    [(face-runs) (runs matter tree scanned)])
+                    [(face-runs) (runs matter tree scanned
+                                   (append marker-faces (map face '(url title))) (map face '(link strikethrough)))])
         (values (list face-runs
                       (list->vector links)
                       (list->vector (reverse boxes)))
@@ -1027,7 +1146,7 @@
                         (list->vector
                           (map (lambda (r) (cons (start-of (car r)) (end-of (cdr r))))
                                (hidden-in-tables face-runs)))
-                        (list front-matter? flags alias-first?))))))
+                        (list front-matter? flags alias-first? uri-types))))))
 
   (define (part<? a b) (fx< (vector-ref a 1) (vector-ref b 1)))
 
@@ -1088,16 +1207,22 @@
         (fxvector-set! starts k (start (vector-ref v k)))
         (fxvector-set! ends k (end (vector-ref v k))))))
 
-  (define (faces-of active)
-    (let loop ([active active] [acc '()])
-      (if (null? active)
-          (reverse acc)
-          (loop (cdr active)
-                (fold-left (lambda (acc f) (if (memq f acc) acc (cons f acc))) acc (interval-faces (car active)))))))
+  ;; A face drawn around another's element decorates it, so a run whose
+  ;; innermost face is PLAIN, such as a marker or an address inside a
+  ;; link's text, drops the DECORATIONS, a link's underline or a strike.
+  (define (faces-of active plain decorations)
+    (let ([all (let loop ([active active] [acc '()])
+                 (if (null? active)
+                     (reverse acc)
+                     (loop (cdr active)
+                           (fold-left (lambda (acc f) (if (memq f acc) acc (cons f acc))) acc (interval-faces (car active))))))])
+      (if (and (pair? active) (memq (car (interval-faces (car active))) plain))
+          (remp (lambda (f) (memq f decorations)) all)
+          all)))
 
   ;; active is ordered deepest first and, among intervals of one depth,
   ;; newest first, the order faces-of reads faces in.
-  (define (runs matter tree scanned)
+  (define (runs matter tree scanned plain decorations)
     ;; A quote's face starts at its marker, after the start of a code block
     ;; md4c gives inside it on the same line; the sort is stable, so the
     ;; walk's order holds among intervals that start together.
@@ -1115,7 +1240,7 @@
         (let loop ([node found] [is active])
           (if (null? is)
               (or (car node)
-                  (let ([v (value-of (faces-of active))])
+                  (let ([v (value-of (faces-of active plain decorations))])
                     (set-car! node v)
                     v))
               (let ([key (interval-faces (car is))] [children (cdr node)])
@@ -1185,4 +1310,4 @@
     (lambda (doc input edits)
       (let* ([text (document:text doc)] [n (string-length text)])
         (let-values ([(start-of end-of) (position-mapping doc n)])
-          (read-text text n (car input) (cadr input) (caddr input) (cadddr input) start-of end-of))))))
+          (apply read-text text n (append input (list start-of end-of))))))))

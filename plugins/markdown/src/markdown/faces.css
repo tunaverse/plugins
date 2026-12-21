@@ -10,4 +10,84 @@
     font-size: var(--markdown-markup-font-size, revert-layer);
     text-decoration: var(--markdown-markup-text-decoration, revert-layer);
   }
+
+  [data-face="markdown.markup.heading"] {
+    color: var(--markdown-markup-heading-color, var(--markdown-markup-color, var(--tuna-text-faint)));
+    background-color: var(--markdown-markup-heading-background, var(--markdown-markup-background, revert-layer));
+    font-weight: var(--markdown-markup-heading-font-weight, var(--markdown-markup-font-weight, var(--tuna-font-weight-regular)));
+    font-style: var(--markdown-markup-heading-font-style, var(--markdown-markup-font-style, normal));
+    font-family: var(--markdown-markup-heading-font-family, var(--markdown-markup-font-family, revert-layer));
+    font-size: var(--markdown-markup-heading-font-size, var(--markdown-markup-font-size, revert-layer));
+    text-decoration: var(--markdown-markup-heading-text-decoration, var(--markdown-markup-text-decoration, revert-layer));
+  }
+
+  [data-face="markdown.markup.list"] {
+    color: var(--markdown-markup-list-color, var(--markdown-markup-color, var(--tuna-text-faint)));
+    background-color: var(--markdown-markup-list-background, var(--markdown-markup-background, revert-layer));
+    font-weight: var(--markdown-markup-list-font-weight, var(--markdown-markup-font-weight, var(--tuna-font-weight-regular)));
+    font-style: var(--markdown-markup-list-font-style, var(--markdown-markup-font-style, normal));
+    font-family: var(--markdown-markup-list-font-family, var(--markdown-markup-font-family, revert-layer));
+    font-size: var(--markdown-markup-list-font-size, var(--markdown-markup-font-size, revert-layer));
+    text-decoration: var(--markdown-markup-list-text-decoration, var(--markdown-markup-text-decoration, revert-layer));
+  }
+
+  [data-face="markdown.markup.quote"] {
+    color: var(--markdown-markup-quote-color, var(--markdown-markup-color, var(--tuna-text-faint)));
+    background-color: var(--markdown-markup-quote-background, var(--markdown-markup-background, revert-layer));
+    font-weight: var(--markdown-markup-quote-font-weight, var(--markdown-markup-font-weight, var(--tuna-font-weight-regular)));
+    font-style: var(--markdown-markup-quote-font-style, var(--markdown-markup-font-style, normal));
+    font-family: var(--markdown-markup-quote-font-family, var(--markdown-markup-font-family, revert-layer));
+    font-size: var(--markdown-markup-quote-font-size, var(--markdown-markup-font-size, revert-layer));
+    text-decoration: var(--markdown-markup-quote-text-decoration, var(--markdown-markup-text-decoration, revert-layer));
+  }
+
+  [data-face="markdown.markup.rule"] {
+    color: var(--markdown-markup-rule-color, var(--markdown-markup-color, var(--tuna-text-faint)));
+    background-color: var(--markdown-markup-rule-background, var(--markdown-markup-background, revert-layer));
+    font-weight: var(--markdown-markup-rule-font-weight, var(--markdown-markup-font-weight, var(--tuna-font-weight-regular)));
+    font-style: var(--markdown-markup-rule-font-style, var(--markdown-markup-font-style, normal));
+    font-family: var(--markdown-markup-rule-font-family, var(--markdown-markup-font-family, revert-layer));
+    font-size: var(--markdown-markup-rule-font-size, var(--markdown-markup-font-size, revert-layer));
+    text-decoration: var(--markdown-markup-rule-text-decoration, var(--markdown-markup-text-decoration, revert-layer));
+  }
+
+  [data-face="markdown.markup.table"] {
+    color: var(--markdown-markup-table-color, var(--markdown-markup-color, var(--tuna-text-faint)));
+    background-color: var(--markdown-markup-table-background, var(--markdown-markup-background, revert-layer));
+    font-weight: var(--markdown-markup-table-font-weight, var(--markdown-markup-font-weight, var(--tuna-font-weight-regular)));
+    font-style: var(--markdown-markup-table-font-style, var(--markdown-markup-font-style, normal));
+    font-family: var(--markdown-markup-table-font-family, var(--markdown-markup-font-family, revert-layer));
+    font-size: var(--markdown-markup-table-font-size, var(--markdown-markup-font-size, revert-layer));
+    text-decoration: var(--markdown-markup-table-text-decoration, var(--markdown-markup-text-decoration, revert-layer));
+  }
+
+  [data-face="markdown.markup.reference"] {
+    color: var(--markdown-markup-reference-color, var(--markdown-markup-color, var(--tuna-text-faint)));
+    background-color: var(--markdown-markup-reference-background, var(--markdown-markup-background, revert-layer));
+    font-weight: var(--markdown-markup-reference-font-weight, var(--markdown-markup-font-weight, var(--tuna-font-weight-regular)));
+    font-style: var(--markdown-markup-reference-font-style, var(--markdown-markup-font-style, normal));
+    font-family: var(--markdown-markup-reference-font-family, var(--markdown-markup-font-family, revert-layer));
+    font-size: var(--markdown-markup-reference-font-size, var(--markdown-markup-font-size, revert-layer));
+    text-decoration: var(--markdown-markup-reference-text-decoration, var(--markdown-markup-text-decoration, revert-layer));
+  }
+
+  [data-face="markdown.markup.footnote"] {
+    color: var(--markdown-markup-footnote-color, var(--markdown-markup-color, var(--tuna-text-faint)));
+    background-color: var(--markdown-markup-footnote-background, var(--markdown-markup-background, revert-layer));
+    font-weight: var(--markdown-markup-footnote-font-weight, var(--markdown-markup-font-weight, var(--tuna-font-weight-regular)));
+    font-style: var(--markdown-markup-footnote-font-style, var(--markdown-markup-font-style, normal));
+    font-family: var(--markdown-markup-footnote-font-family, var(--markdown-markup-font-family, revert-layer));
+    font-size: var(--markdown-markup-footnote-font-size, var(--markdown-markup-font-size, revert-layer));
+    text-decoration: var(--markdown-markup-footnote-text-decoration, var(--markdown-markup-text-decoration, revert-layer));
+  }
+
+  [data-face="markdown.markup.tag"] {
+    color: var(--markdown-markup-tag-color, var(--markdown-markup-color, var(--tuna-text-faint)));
+    background-color: var(--markdown-markup-tag-background, var(--markdown-markup-background, revert-layer));
+    font-weight: var(--markdown-markup-tag-font-weight, var(--markdown-markup-font-weight, var(--tuna-font-weight-regular)));
+    font-style: var(--markdown-markup-tag-font-style, var(--markdown-markup-font-style, normal));
+    font-family: var(--markdown-markup-tag-font-family, var(--markdown-markup-font-family, revert-layer));
+    font-size: var(--markdown-markup-tag-font-size, var(--markdown-markup-font-size, revert-layer));
+    text-decoration: var(--markdown-markup-tag-text-decoration, var(--markdown-markup-text-decoration, revert-layer));
+  }
 }

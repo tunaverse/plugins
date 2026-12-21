@@ -1,5 +1,5 @@
 (library (markdown anchors)
-  (export github-slugs address-parts wiki-page-address)
+  (export github-slugs address-parts line-fragment wiki-page-address)
   (import (chezscheme))
 
   ;; GitHub's anchors follow github-slugger, whose pattern keeps letters,
@@ -89,29 +89,68 @@
       (cond
         [(and (fx> n 0) (char=? (string-ref address 0) #\#))
          (values 'anchor #f (percent-decoded (substring address 1 n)))]
+        [(local-file-start address)
+         => (lambda (start) (let-values ([(kind path fragment) (file-parts address start n)]) (values 'file-url path fragment)))]
         [(scheme? address) (values 'web address #f)]
-        [else
-         (let* ([path-end (let loop ([i 0]) (if (or (fx= i n) (memv (string-ref address i) '(#\? #\#))) i (loop (fx+ i 1))))]
-                [hash (let loop ([i path-end]) (cond [(fx= i n) #f] [(char=? (string-ref address i) #\#) i] [else (loop (fx+ i 1))]))])
-           (values 'file (percent-decoded (substring address 0 path-end))
-                   (and hash (percent-decoded (substring address (fx+ hash 1) n)))))])))
+        [else (file-parts address 0 n)])))
+
+  (define (file-parts address start n)
+    (let* ([path-end (let loop ([i start]) (if (or (fx= i n) (memv (string-ref address i) '(#\? #\#))) i (loop (fx+ i 1))))]
+           [hash (let loop ([i path-end]) (cond [(fx= i n) #f] [(char=? (string-ref address i) #\#) i] [else (loop (fx+ i 1))]))])
+      (values 'file (percent-decoded (substring address start path-end))
+              (and hash (percent-decoded (substring address (fx+ hash 1) n))))))
+
+  ;; A file: address naming no host or this one, file:/p, file:///p or
+  ;; file://localhost/p, is a path on this machine (RFC 8089).
+  (define (local-file-start address)
+    (let ([n (string-length address)])
+      (define (prefix? p) (and (fx<= (string-length p) n) (string-ci=? p (substring address 0 (string-length p)))))
+      (cond
+        [(prefix? "file:///") 7]
+        [(prefix? "file://localhost/") 16]
+        [(and (prefix? "file:/") (not (prefix? "file://"))) 5]
+        [else #f])))
+
+  ;; A GitHub anchor is lower case, so L10 and L10-L20 can name only a
+  ;; line, as GitHub's and VS Code's line fragments do.
+  (define (line-fragment fragment)
+    (unless (string? fragment)
+      (assertion-violation 'line-fragment "not a string" fragment))
+    (let* ([n (string-length fragment)]
+           [digits-end (lambda (i) (let loop ([j i]) (if (and (fx< j n) (char<=? #\0 (string-ref fragment j) #\9)) (loop (fx+ j 1)) j)))])
+      (and (fx> n 1) (char=? (string-ref fragment 0) #\L)
+           (let ([e (digits-end 1)])
+             (and (fx> e 1)
+                  (or (fx= e n)
+                      (and (fx< (fx+ e 2) n) (char=? (string-ref fragment e) #\-) (char=? (string-ref fragment (fx+ e 1)) #\L)
+                           (let ([e2 (digits-end (fx+ e 2))]) (and (fx> e2 (fx+ e 2)) (fx= e2 n)))))
+                  (let ([line (string->number (substring fragment 1 e))]) (and (> line 0) line)))))))
 
   ;; As markdown-mode's markdown-convert-wiki-link-to-filename names the
-  ;; file, escaped so that address-parts reads the name back whole.
+  ;; file, escaped so that address-parts reads the name back whole; a page
+  ;; such as Page#Heading names the heading, as Obsidian reads it.
   (define (wiki-page-address page space extension)
     (unless (and (string? page) (string? space) (string? extension))
       (assertion-violation 'wiki-page-address "not a string" page space extension))
-    (let ([name (string-append
-                  (apply string-append (map (lambda (c) (if (char-whitespace? c) space (string c))) (string->list page)))
-                  (if (string=? extension "") "" (string-append "." extension)))])
-      (let ([bytes (string->utf8 name)] [digits "0123456789ABCDEF"])
-        (call-with-string-output-port
-          (lambda (out)
-            (do ([i 0 (fx+ i 1)]) ((fx= i (bytevector-length bytes)))
-              (let* ([u8 (bytevector-u8-ref bytes i)] [c (integer->char u8)])
-                (if (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char<=? #\0 c #\9) (memv c '(#\- #\. #\_ #\~ #\/)))
-                    (put-char out c)
-                    (begin
-                      (put-char out #\%)
-                      (put-char out (string-ref digits (fxsrl u8 4)))
-                      (put-char out (string-ref digits (fxand u8 15)))))))))))))
+    (let* ([n (string-length page)]
+           [hash (let loop ([i 0]) (cond [(fx= i n) #f] [(char=? (string-ref page i) #\#) i] [else (loop (fx+ i 1))]))]
+           [name (string-append
+                   (apply string-append (map (lambda (c) (if (char-whitespace? c) space (string c))) (string->list (substring page 0 (or hash n)))))
+                   (if (string=? extension "") "" (string-append "." extension)))])
+      (cond
+        [(not hash) (escaped name)]
+        [(fx= hash 0) (string-append "#" (escaped (substring page 1 n)))]
+        [else (string-append (escaped name) "#" (escaped (substring page (fx+ hash 1) n)))])))
+
+  (define (escaped text)
+    (let ([bytes (string->utf8 text)] [digits "0123456789ABCDEF"])
+      (call-with-string-output-port
+        (lambda (out)
+          (do ([i 0 (fx+ i 1)]) ((fx= i (bytevector-length bytes)))
+            (let* ([u8 (bytevector-u8-ref bytes i)] [c (integer->char u8)])
+              (if (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char<=? #\0 c #\9) (memv c '(#\- #\. #\_ #\~ #\/)))
+                  (put-char out c)
+                  (begin
+                    (put-char out #\%)
+                    (put-char out (string-ref digits (fxsrl u8 4)))
+                    (put-char out (string-ref digits (fxand u8 15))))))))))))

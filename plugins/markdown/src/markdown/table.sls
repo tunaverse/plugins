@@ -1,6 +1,7 @@
 (library (markdown table)
   (export table-line? separator-line? row-edge? column-at aligned-table cell-after cell-before row-after with-blank-row
-          with-blank-column without-column with-column-moved transposed-table sorted-table converted-lines blank-table)
+          with-blank-column without-column with-column-moved with-column-alignment transposed-table sorted-table converted-lines
+          blank-table)
   (import (chezscheme))
 
   (define (blank? c) (or (char=? c #\space) (char=? c #\tab)))
@@ -116,8 +117,17 @@
 
   (define (nth-or xs i default) (if (fx< i (length xs)) (list-ref xs i) default))
 
+  (define (header-count lines)
+    (let loop ([lines lines] [previous #f])
+      (cond
+        [(null? lines) #f]
+        [(delimiter-row? (car lines)) (and previous (length (row-cells previous)))]
+        [else (loop (cdr lines) (car lines))])))
+
   ;; Widths count code points: Tuna has no display width, which
-  ;; markdown-mode's markdown-table-align counts.
+  ;; markdown-mode's markdown-table-align counts. The delimiter row takes
+  ;; the header's cell count, where markdown-mode's takes the widest row's,
+  ;; since GitHub stops reading a table whose counts differ.
   (define (aligned lines)
     (let* ([indent (substring (car lines) 0 (skip-blanks (car lines) 0))]
            [spec (find delimiter-row? lines)]
@@ -126,6 +136,7 @@
           (values lines "Empty table")
           (let* ([count (apply max (map length rows))]
                  [widths (map (lambda (i) (apply max 1 (map (lambda (r) (string-length (nth-or r i ""))) rows))) (iota count))]
+                 [rule-count (let ([h (header-count lines)]) (if (and h (fx> h 0)) h count))]
                  [fmts (alignments spec)]
                  [rule (string-append indent "|"
                          (apply string-append
@@ -136,7 +147,7 @@
                                       [(right) (string-append "-" dashes ":|")]
                                       [(center) (string-append ":" dashes ":|")]
                                       [else (string-append "-" dashes "-|")])))
-                                widths (iota count))))])
+                                (list-head widths rule-count) (iota rule-count))))])
             (values
               (map (lambda (l)
                      (if (delimiter-row? l)
@@ -298,6 +309,30 @@
       (finish new line (goto-column (list-ref new line) raw #f) align?)))
 
   (define (pipes-after s at) (filter (lambda (q) (fx> q at)) (pipes s)))
+
+  ;; As markdown-ts-mode's markdown-ts-table-align-column, the column's
+  ;; delimiter cell is written at least five characters wide, and a column
+  ;; the delimiter row lacks is left as it is.
+  (define (with-column-alignment lines line offset align align?)
+    (let ([column (column-at (list-ref lines line) offset)] [k (find-index delimiter-row? lines)])
+      (if (not (and k (fx>= column 1)))
+          (values (in-place lines) line offset #f)
+          (let* ([s (list-ref lines k)] [ps (pipes s)])
+            (if (fx< (length ps) (fx+ column 1))
+                (values (in-place lines) line offset #f)
+                (let* ([a (fx+ (list-ref ps (fx- column 1)) 1)] [z (list-ref ps column)]
+                       [width (fxmax 5 (fx- (trim-end s a z) (skip-blanks s a)))]
+                       [dashes (lambda (n) (make-string n #\-))]
+                       [cell (case align
+                               [(left) (string-append ":" (dashes (fx- width 1)))]
+                               [(right) (string-append (dashes (fx- width 1)) ":")]
+                               [(center) (string-append ":" (dashes (fx- width 2)) ":")]
+                               [else (dashes width)])]
+                       [new (string-append (substring s 0 a) cell (substring s z (string-length s)))])
+                  (finish (append (list-head lines k) (cons new (list-tail lines (fx+ k 1)))) line offset align?)))))))
+
+  (define (find-index ok? xs)
+    (let loop ([xs xs] [i 0]) (cond [(null? xs) #f] [(ok? (car xs)) i] [else (loop (cdr xs) (fx+ i 1))])))
 
   (define (without-column lines line offset align?)
     (let* ([column (column-at (list-ref lines line) offset)]

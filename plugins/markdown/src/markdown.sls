@@ -2,7 +2,7 @@
 (import (buffers) (document) (views) (ui) (commands) (keys) (editing) (faces) (web) (haml) (browse-url) (modes)
         (languages) (text) (syntax) (comment-syntax) (indentation) (jobs) (syntax-highlighting) (outline) (files)
         (layout) (jump-history) (hooks) (options) (md4c) (markdown unfinished) (markdown anchors) (markdown table) (tables)
-        (ask) (saved) (kill-ring) (search))
+        (ask) (saved) (kill-ring) (search) (undo) (projects))
 
 (define %self (current-owner))
 
@@ -306,6 +306,25 @@
   "#t: RET indents the new line to the line it ends; indent-and-new-item: also, in a list item, starts an item like it, or ends the list on an empty one; #f: RET only breaks the line.")
 
 (define markup `markdown.markup)
+(define markup.heading `markdown.markup.heading)
+(define markup.list `markdown.markup.list)
+(define markup.quote `markdown.markup.quote)
+(define markup.rule `markdown.markup.rule)
+(define markup.table `markdown.markup.table)
+(define markup.reference `markdown.markup.reference)
+(define markup.footnote `markdown.markup.footnote)
+(define markup.tag `markdown.markup.tag)
+
+;; Renumbering edits after a wait for the parse, in a later batch than the
+;; command's own edits, so one group holds both and one undo takes both.
+(define-syntax %list-command
+  (syntax-rules ()
+    [(_ who view s body ...)
+     (let ([view (views:command-view who)])
+       (undo:with-edit-group (views:buffer view)
+         (let* ([s (%command-structure who view)] [marks (%cursor-marks s view)])
+           body ...
+           (%renumber-after! view marks))))]))
 
 (define (%mode-settings)
   (options:set-local! views:tab-width 4)
@@ -316,7 +335,8 @@
   (let* ([view (views:command-view `markdown:enter-key)] [b (views:buffer view)])
     (cond
       [(%table-at-point? `markdown:enter-key view #f) (table-next-row)]
-      [(eq? (buffers:with-buffer b (indent-on-enter)) `indent-and-new-item) (%edit-at-cursors `markdown:enter-key %enter-plan)]
+      [(eq? (buffers:with-buffer b (indent-on-enter)) `indent-and-new-item)
+       (%list-command `markdown:enter-key view s (%edit-at-cursors `markdown:enter-key %enter-plan))]
       [else (%enter-key view b)])))
 
 (define (%enter-key view b)
@@ -330,14 +350,24 @@
             (indentation:column b (indentation:blanks-end doc above (document:length doc))))))
       (views:cursors view))))
 
+(define (%empty-item? doc bounds p)
+  (let ([after (%skip-blanks doc (if (%bounds-checkbox bounds)
+                                     (fx+ (%item-box (%bounds-item bounds)) 3)
+                                     (%item-marker-end (%bounds-item bounds))))])
+    (and (fx= after (%eol doc after)) (fx= (%eol doc (%bounds-begin bounds)) (%eol doc p)))))
+
+(define (%outdent-empty-plan s b p)
+  (let* ([doc (buffers:document b)] [bounds (and (not (%code-at s p)) (%bounds-at s b p))])
+    (and bounds (buffers:with-buffer b (outdent-empty-item)) (%parent-bounds s b bounds) (%empty-item? doc bounds p)
+         (let* ([a (%bol doc (%item-marker-start (%bounds-item bounds)))] [z (%eol doc p)]
+                [text (%new-item-text s b bounds 4 a "\n")])
+           (cons (cons (%edit a z text) `()) (fx+ a (string-length text)))))))
+
 (define (%enter-plan s b p mark)
   (let* ([doc (buffers:document b)] [bounds (and (not (%code-at s p)) (%bounds-at s b p))])
     (cond
-      [(and bounds
-            (let ([after (%skip-blanks doc (if (%bounds-checkbox bounds)
-                                               (fx+ (%item-box (%bounds-item bounds)) 3)
-                                               (%item-marker-end (%bounds-item bounds))))])
-              (and (fx= after (%eol doc after)) (fx= (%eol doc (%bounds-begin bounds)) (%eol doc p)))))
+      [(%outdent-empty-plan s b p) => (lambda (plan) (values (car plan) (cdr plan) #f))]
+      [(and bounds (%empty-item? doc bounds p))
        (let ([a (%bounds-begin bounds)] [z (%eol doc p)])
          (values (cons (%edit a z "\n") `()) (fx+ a 1) #f))]
       [bounds ((%list-item-plan (commands:prefix-number)) s b p mark)]
@@ -363,6 +393,13 @@
   "When true, a wiki link [[text|page]] links to the part after the bar; otherwise [[page|text]] links to the part before it."
   (lambda (v) (syntax-highlighting:update!)))
 
+(options:define-option uri-types
+  `("acap" "cid" "data" "dav" "fax" "file" "ftp" "geo" "gopher" "http" "https" "imap" "ldap" "mailto" "mid" "message"
+    "modem" "news" "nfs" "nntp" "pop" "prospero" "rtsp" "service" "sip" "tel" "telnet" "tip" "urn" "vemmi" "wais")
+  (lambda (v) (and (list? v) (for-all string? v)))
+  "The schemes of the bare addresses in a Markdown buffer's text that are links, such as tel:+1-555-0100, besides those md4c reads as autolinks."
+  (lambda (v) (syntax-highlighting:update!)))
+
 (options:define-option link-space-sub-char "_" string?
   "The text that stands for each space of a wiki link's page in the name of the file it links to.")
 
@@ -379,7 +416,9 @@
   (serve input emit receive (make-highlight)))
 
 (define %face-roles
-  `((markup . ,markup) (heading-1 . ,faces:markup.heading.1) (heading-2 . ,faces:markup.heading.2)
+  `((markup . ,markup) (markup-heading . ,markup.heading) (markup-list . ,markup.list) (markup-quote . ,markup.quote)
+    (markup-rule . ,markup.rule) (markup-table . ,markup.table) (markup-reference . ,markup.reference)
+    (markup-footnote . ,markup.footnote) (markup-tag . ,markup.tag) (entity . ,faces:variable) (heading-1 . ,faces:markup.heading.1) (heading-2 . ,faces:markup.heading.2)
     (heading-3 . ,faces:markup.heading.3) (heading-4 . ,faces:markup.heading.4) (heading-5 . ,faces:markup.heading.5)
     (heading-6 . ,faces:markup.heading.6) (italic . ,faces:markup.italic) (strong . ,faces:markup.strong)
     (strikethrough . ,faces:markup.strikethrough) (raw . ,faces:markup.raw) (raw-block . ,faces:markup.raw.block)
@@ -396,7 +435,7 @@
 
 (define (%highlight-input buffer data)
   (when data (eq-hashtable-set! %data buffer data))
-  `(,%face-roles ,(front-matter) ,(dialect) ,(wiki-link-alias-first)))
+  `(,%face-roles ,(front-matter) ,(dialect) ,(wiki-link-alias-first) ,(uri-types)))
 
 (define-record-type (%structure-record %make-structure %structure?)
   (sealed #t)
@@ -475,7 +514,7 @@
 (define (%span-opener-end x) (vector-ref x 3))
 (define (%span-closer-start x) (vector-ref x 4))
 
-(define (%reading b) (buffers:with-buffer b `(,(front-matter) ,(dialect) ,(wiki-link-alias-first))))
+(define (%reading b) (buffers:with-buffer b `(,(front-matter) ,(dialect) ,(wiki-link-alias-first) ,(uri-types))))
 
 ;; A change of an option the parse reads sends the job new input without
 ;; a new version, so data read with other options is not current.
@@ -560,10 +599,10 @@
 (define (%span-address b span)
   (let ([wiki (assq `wiki (caddr span))])
     (if wiki
-        (let ([file (files:path b)])
-          (unless file
+        (let ([file (files:path b)] [page (cdr wiki)])
+          (unless (or file (and (fx> (string-length page) 0) (char=? (string-ref page 0) #\#)))
             (error `markdown:follow-link-at-point "Must be visiting a file"))
-          (wiki-page-address (cdr wiki) (buffers:with-buffer b (link-space-sub-char)) (path-extension file)))
+          (wiki-page-address page (buffers:with-buffer b (link-space-sub-char)) (if file (path-extension file) "")))
         (cdr (assq `address (caddr span))))))
 
 ;; The layer is read after any wait for the parse, so a link whose
@@ -577,36 +616,74 @@
       (error `markdown:follow-link-at-point "Point is not at a Markdown link"))
     (%span-address b span)))
 
-(define (%go-to-anchor! b fragment)
-  (let ([s (%structure b)])
-    (if s
-        (let* ([headings (vector->list (%structure-headings s))]
-               [found (find (lambda (pair) (string=? (car pair) fragment))
-                            (map cons (github-slugs (map %heading-text headings)) headings))])
-          (if found
-              (jump-history:jump-to b (%heading-start (cdr found)))
-              (begin
-                (layout:switch-to-buffer b)
-                (error `markdown:follow-link-at-point "No heading has this anchor" fragment))))
-        (layout:switch-to-buffer b))))
+;; A fragment that names no heading's anchor is read as a heading's text,
+;; as an Obsidian wiki link's #Heading is. The target is #f in a buffer
+;; with no Markdown parse, where only a line can be named.
+(define (%fragment-target b fragment)
+  (let ([line (line-fragment fragment)])
+    (if line
+        (editing:line-position b line)
+        (let ([s (%structure b)])
+          (and s
+               (let* ([headings (vector->list (%structure-headings s))]
+                      [slugs (map cons (github-slugs (map %heading-text headings)) headings)]
+                      [found (or (find (lambda (pair) (string=? (car pair) fragment)) slugs)
+                                 (let ([slug (car (github-slugs (cons fragment `())))])
+                                   (find (lambda (pair) (string=? (car pair) slug)) slugs)))])
+                 (unless found
+                   (layout:switch-to-buffer b)
+                   (error `markdown:follow-link-at-point "No heading has this anchor" fragment))
+                 (%heading-start (cdr found))))))))
 
-(commands:define-command (follow-link-at-point [address (%link-address)])
-  "Follows ADDRESS, by default the address of the link at point: a web address in the browser, a file in Tuna, and #NAME, alone or after a file, to the heading whose GitHub anchor is NAME. A wiki link's address is its page's file beside the buffer's, with the buffer's extension."
+(define (%go-to-fragment! b fragment)
+  (let ([target (%fragment-target b fragment)])
+    (if target (jump-history:jump-to b target) (layout:switch-to-buffer b))))
+
+(options:define-option project-root-links #t boolean?
+  "When true, a link's path that starts with / starts at the root of the project of the buffer's file, as on GitHub; otherwise at the file system's root, as markdown-mode reads it.")
+
+(options:define-option guess-link-extension "md" (lambda (v) (or (not v) (string? v)))
+  "The extension a link's path without one is tried with when no file has that path, as VS Code tries .md, or #f.")
+
+(define (%link-path b path rooted?)
+  (let* ([file (files:path b)]
+         [project (and rooted? file (fx> (string-length path) 0) (char=? (string-ref path 0) #\/)
+                       (buffers:with-buffer b (project-root-links)) (projects:find (files:directory b)))]
+         [full (if project
+                   (string-append (projects:root project) (substring path 1 (string-length path)))
+                   (files:expanded-path path (files:directory b)))]
+         [extension (buffers:with-buffer b (guess-link-extension))])
+    (if (and extension (not (file-exists? full)) (string=? (path-extension full) ""))
+        (let ([guess (string-append full "." extension)]) (if (file-exists? guess) guess full))
+        full)))
+
+(commands:define-command (follow-link-at-point [address (%link-address)] [other-view? (commands:prefix-argument)])
+  "Follows ADDRESS, by default the address of the link at point: a web address in the browser, a file in Tuna, in another view when OTHER-VIEW? is true, as a prefix makes it; #NAME, alone or after a file, goes to the heading whose GitHub anchor is NAME, and #L10 or #L10-L20 to that line. A wiki link's address is its page's file beside the buffer's, with the buffer's extension."
   (unless (string? address)
     (assertion-violation `markdown:follow-link-at-point "not a string" address))
   (let-values ([(kind path fragment) (address-parts address)])
     (case kind
       [(web) (browse-url:open address (web:current-client))]
       [(anchor)
-       (let ([view (views:command-view `markdown:follow-link-at-point)])
-         (%go-to-anchor! (views:buffer view) fragment))]
+       (let* ([view (views:command-view `markdown:follow-link-at-point)] [b (views:buffer view)])
+         (if other-view?
+             (let ([target (%fragment-target b fragment)] [left (views:point view)])
+               (layout:call-with-overriding-action layout:display-in-other-view (lambda () (layout:switch-to-buffer b)))
+               (when target
+                 (jump-history:push! b left view)
+                 (views:set-point! (layout:selected-view) target)))
+             (%go-to-fragment! b fragment)))]
       [else
        (unless (string=? path "")
          (let* ([view (views:command-view `markdown:follow-link-at-point)]
-                [target (files:visit (files:expanded-path path (files:directory (views:buffer view))))])
-           (if (and fragment (not (string=? fragment "")))
-               (%go-to-anchor! target fragment)
-               (layout:switch-to-buffer target))))])))
+                [go (lambda ()
+                      (let ([target (files:visit (%link-path (views:buffer view) path (eq? kind `file)))])
+                        (if (and fragment (not (string=? fragment "")))
+                            (%go-to-fragment! target fragment)
+                            (layout:switch-to-buffer target))))])
+           (if other-view?
+               (layout:call-with-overriding-action layout:display-in-other-view go)
+               (go))))])))
 
 (commands:define-command (toggle-gfm-checkbox-button [position (views:point (views:command-view `markdown:toggle-gfm-checkbox-button))])
   "Checks or clears the task box at POSITION, by default point's, as clicking a box does."
@@ -664,6 +741,24 @@
 (options:define-option unordered-list-item-prefix "  * " string?
   "What starts a new list where there was none.")
 
+(options:define-option renumber-lists #t boolean?
+  "When true, the list commands renumber each ordered list they change, from its first item's number, while markdown:ordered-list-enumeration is on.")
+
+(options:define-option outdent-empty-item #t boolean?
+  "When true, RET while markdown:indent-on-enter is indent-and-new-item, or M-RET, on an empty nested list item moves it one level out; otherwise RET ends the list and M-RET adds an item.")
+
+(define %list-markers `("-" "+" "*" "1." "1)"))
+
+(options:define-option list-marker-cycle `("-" "+" "*" "1." "1)")
+  (lambda (v) (and (list? v) (pair? v) (for-all (lambda (m) (member m %list-markers)) v)))
+  "The list markers markdown:cycle-list-marker steps through, each \"-\", \"+\", \"*\", \"1.\" or \"1)\"; the first is the one markdown:toggle-item writes.")
+
+(options:define-option gfm-use-electric-backquote #t boolean?
+  "When true, a third backquote typed at a line's start runs markdown:insert-gfm-code-block in its place.")
+
+(options:define-option delete-markup-backward #f boolean?
+  "When true, DEL right after a bare list marker or task box removes that markup: the box, else a nested item's level, else the marker, which becomes blanks.")
+
 (options:define-option ordered-list-enumeration #t boolean?
   "When true, a new ordered item and renumbering count up from the first; when false, every number is 1.")
 
@@ -694,8 +789,8 @@
 (options:define-option make-gfm-checkboxes-buttons #t boolean?
   "When true, a click on a task box checks or clears it; when false, it only moves point.")
 
-(options:define-option paste-url-as-link #f boolean?
-  "When true, pasting a URL while text is selected makes the text a link to it.")
+(options:define-option paste-url-as-link #t boolean?
+  "When true, pasting an http, https, mailto or file URL while text on one line is selected makes the text a link to it, unless the text is code, a link, a definition or itself a URL, as VS Code's smartWithSelection does.")
 
 (saved:define-saved link-history `() (lambda (v) (and (list? v) (for-all string? v))))
 
@@ -1080,7 +1175,10 @@
 ;; A closing run of # is one only after a blank, as CommonMark reads it,
 ;; so the # of "C#" stays in the heading's text.
 (define (%atx-text doc h)
-  (let* ([l (%heading-line h)] [e (%eol doc l)] [hashes (let loop ([q (%skip-blanks doc l)]) (if (eqv? (%char doc q) #\#) (loop (fx+ q 1)) q))]
+  (let ([l (%heading-line h)]) (%atx-text-at doc (%skip-blanks doc l) (%eol doc l))))
+
+(define (%atx-text-at doc start e)
+  (let* ([hashes (let loop ([q start]) (if (eqv? (%char doc q) #\#) (loop (fx+ q 1)) q))]
          [a (%skip-blanks doc hashes)]
          [end (%skip-blanks-back doc e a)]
          [run (let loop ([q end]) (if (and (fx> q a) (eqv? (%char doc (fx- q 1)) #\#)) (loop (fx- q 1)) q))]
@@ -1297,23 +1395,42 @@
 
 (define %used-languages (make-weak-eq-hashtable))
 
-(commands:define-command (insert-gfm-code-block)
-  "Inserts a fenced code block at point, or fences the region, asking for its language."
-  (let* ([view (views:command-view `markdown:insert-gfm-code-block)] [b (views:buffer view)] [target (%target view)]
+(define (%code-block-info who view)
+  (let* ([b (views:buffer view)] [target (%target view)]
          [used (eq-hashtable-ref %used-languages b `())]
          [candidates (fold-right (lambda (l acc) (if (member l acc) acc (cons l acc))) `()
                        (append used (buffers:with-buffer b (gfm-additional-languages)) (map car (tables:entries languages:mode))))]
          [language (%clean-language (ask:line-with-candidates "Programming language: " candidates (and (pair? used) (car used))))])
-    (%resume! `markdown:insert-gfm-code-block target)
+    (%resume! who target)
     (unless (string=? language "")
       (eq-hashtable-set! %used-languages b (cons language (remove language used))))
-    (let* ([braces? (buffers:with-buffer b (code-block-braces))]
-           [info (cond
-                   [(string=? language "") ""]
-                   [braces? (string-append "{" language "}")]
-                   [else (string-append (make-string (buffers:with-buffer b (spaces-after-code-fence)) #\space) language)])])
-      (%edit-at-point `markdown:insert-gfm-code-block
-        (lambda (s b p mark) (%fenced-plan s b p mark (string-append "```" info) "```" "\n" #t))))))
+    (cond
+      [(string=? language "") ""]
+      [(buffers:with-buffer b (code-block-braces)) (string-append "{" language "}")]
+      [else (string-append (make-string (buffers:with-buffer b (spaces-after-code-fence)) #\space) language)])))
+
+(define (%code-block-plan info)
+  (lambda (s b p mark) (%fenced-plan s b p mark (string-append "```" info) "```" "\n" #t)))
+
+(commands:define-command (insert-gfm-code-block)
+  "Inserts a fenced code block at point, or fences the region, asking for its language."
+  (let* ([who `markdown:insert-gfm-code-block] [view (views:command-view who)])
+    (%edit-at-point who (%code-block-plan (%code-block-info who view)))))
+
+(commands:define-command (electric-backquote [n (commands:prefix-number)])
+  "Inserts N backquotes as editing:self-insert does; while markdown:gfm-use-electric-backquote is on, the third at a line's start is replaced, with the two before it, at each cursor where it is, by the fenced block markdown:insert-gfm-code-block inserts, asking for the language once."
+  (editing:self-insert n #\`)
+  (let* ([who `markdown:electric-backquote] [view (views:command-view who)] [b (views:buffer view)] [doc (buffers:document b)]
+         [fences (filter (lambda (p) (let ([l (%bol doc p)]) (and (fx= (fx- p l) 3) (string=? (%string doc l p) "```"))))
+                         (map views:cursor-point (views:cursors view)))])
+    (when (and (buffers:with-buffer b (gfm-use-electric-backquote)) (pair? fences))
+      (for-each (lambda (p) (buffers:replace! b (fx- p 3) p "")) (list-sort fx> fences))
+      ;; Every cursor typed the backquote, so only one whose fence was
+      ;; taken away stands at its line's start.
+      (let ([plan (%code-block-plan (%code-block-info who view))])
+        (%edit-at-cursors who
+          (lambda (s b p mark)
+            (if (fx= p (%bol (buffers:document b) p)) (plan s b p mark) (values #f p mark))))))))
 
 (define (%clean-language text)
   (let* ([text (list->string (filter (lambda (c) (not (memv c `(#\{ #\})))) (string->list text)))]
@@ -1361,19 +1478,28 @@
   "Adds a task box to the list item at each cursor, or makes its line a task item."
   (%edit-at-cursors `markdown:insert-gfm-checkbox (lambda (s b p mark) (%checkbox-plan s b p))))
 
-(define (%toggle-plan s b p)
-  (let* ([bounds (%bounds-at s b p)] [box (and bounds (%item-box (%bounds-item bounds)))])
-    (if box
-        (let* ([doc (buffers:document b)] [mark (%char doc (fx+ box 1))])
-          (values (cons (%edit (fx+ box 1) (fx+ box 2)
-                          (if (eqv? mark #\space) (if (buffers:with-buffer b (gfm-uppercase-checkbox)) "X" "x") " "))
-                        `())
-                  p #f))
-        (values #f p #f))))
+(define (%region-boxes s b region)
+  (let ([from (%bol (buffers:document b) (car region))])
+    (filter (lambda (q) (and (fx<= from q) (fx< q (cdr region)))) (filter values (map %item-box (%items-list s))))))
+
+;; As Markdown All in One's checkTaskList, a region's boxes take the
+;; opposite of the first one's state, so they end alike.
+(define (%toggle-plan s b p mark)
+  (let* ([doc (buffers:document b)] [checked (if (buffers:with-buffer b (gfm-uppercase-checkbox)) "X" "x")]
+         [region (%region-of p mark)] [boxes (if region (%region-boxes s b region) `())])
+    (if (pair? boxes)
+        (let ([new (if (eqv? (%char doc (fx+ (car boxes) 1)) #\space) checked " ")])
+          (values (map (lambda (q) (%edit (fx+ q 1) (fx+ q 2) new))
+                       (filter (lambda (q) (not (string=? (%string doc (fx+ q 1) (fx+ q 2)) new))) boxes))
+                  p mark))
+        (let* ([bounds (%bounds-at s b p)] [box (and bounds (%item-box (%bounds-item bounds)))])
+          (if box
+              (values (cons (%edit (fx+ box 1) (fx+ box 2) (if (eqv? (%char doc (fx+ box 1)) #\space) checked " ")) `()) p #f)
+              (values #f p #f))))))
 
 (commands:define-command (toggle-gfm-checkbox)
-  "Checks or clears the task box of the list item at each cursor."
-  (%edit-at-cursors `markdown:toggle-gfm-checkbox (lambda (s b p mark) (%toggle-plan s b p))))
+  "Checks or clears the task box of the list item at each cursor; with a region, gives every task item whose line starts in it the opposite of the first one's state."
+  (%edit-at-cursors `markdown:toggle-gfm-checkbox %toggle-plan))
 
 (define (%point-at! view p) (views:set-cursor! (car (views:cursors view)) p #f))
 
@@ -1433,15 +1559,16 @@
       [(and link (%reference-link? link)) (%reference-goto-definition `markdown:do view s link)]
       [(%definition-at s doc p) => (lambda (d) (%reference-goto-link `markdown:do view s d))]
       [(and link (or (%span-at b source-links p) (and (fx> p 0) (%span-at b source-links (fx- p 1)))))
-       => (lambda (span) (follow-link-at-point (%span-address b span)))]
+       => (lambda (span) (follow-link-at-point (%span-address b span) #f))]
       [(and (%in-table? s doc p) (not (let ([bounds (%bounds-at s b p)]) (and bounds (%item-box (%bounds-item bounds))))))
        (table-align)]
       [else
        (%edit-at-cursors `markdown:do
          (lambda (s b p mark)
            (let ([bounds (%bounds-at s b p)])
-             (if (and bounds (%item-box (%bounds-item bounds)))
-                 (%toggle-plan s b p)
+             (if (or (let ([region (%region-of p mark)]) (and region (pair? (%region-boxes s b region))))
+                     (and bounds (%item-box (%bounds-item bounds))))
+                 (%toggle-plan s b p mark)
                  (%checkbox-plan s b p)))))])))
 
 (define (%url? text)
@@ -1636,6 +1763,9 @@
 
 (commands:define-command (kill-thing-at-point)
   "Deletes the code span, heading, rule, link, image, autolink, wiki link, bold, italic, strikethrough, footnote, reference definition or list item at point and puts its text, without markup, on the kill ring."
+  (%list-command `markdown:kill-thing-at-point view s (%kill-thing-at-point)))
+
+(define (%kill-thing-at-point)
   (%edit-at-point `markdown:kill-thing-at-point
     (lambda (s b p mark)
       (let* ([doc (buffers:document b)]
@@ -1897,6 +2027,189 @@
          (%resume! who target)
          (jump-history:jump-to b (buffers:anchor-position chosen)))])))
 
+;; A heading or rule in a quote or a list item keeps what stands before it
+;; on its line, the quote's marks or the item's indentation, which
+;; markdown-mode's line-start patterns never reach; a setext heading there
+;; is left, as its underline is a line of its own.
+(define (%completion s b h-or-rule)
+  (let ([doc (buffers:document b)])
+    (cond
+      [(and (vector? h-or-rule) (not (%heading-setext? h-or-rule)))
+       (let* ([h h-or-rule] [a (%heading-point h)] [e (%eol doc a)] [hashes (make-string (%heading-level h) #\#)]
+              [text (%compressed (%atx-text-at doc a e))]
+              [new (if (string=? text "") (string-append hashes " " hashes) (string-append hashes " " text " " hashes))])
+         (and (not (string=? new (%string doc a e)))
+              (cons (%edit a e new) (fx+ a (string-length hashes) 1 (string-length text)))))]
+      [(vector? h-or-rule)
+       (let* ([h h-or-rule] [a (%heading-line h)] [z (%eol doc (%heading-end h))] [raw (%line doc a)] [text (%compressed raw)]
+              [u (%bol doc (%heading-end h))]
+              [trimmed (%string doc (%skip-blanks doc u) (%skip-blanks-back doc z u))])
+         (and (not (memv (%char doc u) `(#\space #\tab #\>)))
+              (not (eqv? (%char doc a) #\>))
+              (or (not (fx= (string-length trimmed) (string-length text))) (not (string=? raw text)))
+              (let ([before (%blank-before doc a)] [after (%blank-after doc z)])
+                (cons (%edit a z (string-append before text "\n"
+                                   (make-string (string-length text) (if (fx= (%heading-level h) 1) #\= #\-)) after))
+                      (fx+ a (string-length before) (string-length text))))))]
+      [else
+       (let* ([l (car h-or-rule)] [e (%eol doc l)] [strings (buffers:with-buffer b (hr-strings))]
+              [a (let loop ([q l]) (if (memv (%char doc q) `(#\space #\tab #\>)) (loop (fx+ q 1)) q))])
+         (and (not (member (%string doc a e) strings))
+              (cons (%edit a e (car strings)) (fx+ a (string-length (car strings))))))])))
+
+(define (%markup-on-line s doc l)
+  (or (%atx-at s doc l) (%setext-at s doc l) (and (%rule-at s doc l) (cons (%bol doc l) #f))))
+
+(define (%complete-plan who region-of)
+  (lambda (s b p mark)
+    (let* ([doc (buffers:document b)] [region (region-of b p mark)])
+      (if region
+          (let* ([things (let loop ([l (%bol doc (car region))] [acc `()])
+                           (if (and l (fx< l (cdr region)))
+                               (loop (%next-bol doc l)
+                                     (let ([thing (%markup-on-line s doc l)])
+                                       (if (and thing (not (member thing acc))) (cons thing acc) acc)))
+                               acc))]
+                 [edits (filter values (map (lambda (thing) (let ([c (%completion s b thing)]) (and c (car c)))) things))])
+            (values edits (%post edits p) #f))
+          (let ([thing (%markup-on-line s doc p)])
+            (unless thing (error who "Nothing to complete at point"))
+            (let ([c (%completion s b thing)])
+              (unless c (error who "Markup at point is complete"))
+              (values (cons (car c) `()) (cdr c) #f)))))))
+
+(commands:define-command (complete)
+  "Completes the markup of the heading or rule at point, or of those in the region: an ATX heading's closing hashes and single spaces, a setext heading's underline to its text's length, a rule as the first of markdown:hr-strings, as markdown-mode's markdown-complete does."
+  (%edit-at-point `markdown:complete (%complete-plan `markdown:complete (lambda (b p mark) (%region-of p mark)))))
+
+(commands:define-command (complete-buffer)
+  "Completes the markup of every heading and rule of the buffer as markdown:complete does."
+  (%edit-at-point `markdown:complete-buffer
+    (%complete-plan `markdown:complete-buffer
+      (lambda (b p mark) (let ([doc (buffers:document b)]) (cons (%text-start doc) (%text-end doc)))))))
+
+(commands:define-command (toggle-math [prefix (commands:prefix-argument)])
+  "Adds latex-math to the buffer's markdown:dialect, so $…$ and $$…$$ are math, or takes it away; a prefix adds it when its number is positive and takes it away otherwise, as markdown-mode's markdown-toggle-math does."
+  (unless (commands:prefix-argument? prefix)
+    (assertion-violation `markdown:toggle-math "not a prefix argument" prefix))
+  (let* ([b (views:buffer (views:command-view `markdown:toggle-math))]
+         [flags (buffers:with-buffer b (dialect))]
+         [on? (cond [(not prefix) (not (memq `latex-math flags))] [(eq? prefix `-) #f] [(pair? prefix) (> (car prefix) 0)] [else (> prefix 0)])])
+    (buffers:with-buffer b (options:set-local! dialect (if on? (if (memq `latex-math flags) flags (append flags `(latex-math))) (remq `latex-math flags))))
+    (ask:message (if on? "Markdown math support enabled" "Markdown math support disabled"))))
+
+(define (%draw-reference-page node view) (haml (:div.markdown (views:draw-children view node))))
+
+(buffers:define-kind %reference-page (content nodes) (draw %draw-reference-page))
+
+;; The list is written with splice!, which asks no layer, and nothing else
+;; may edit it.
+(buffers:define-layer %reference-read-only (read-only) (sticky both))
+
+(commands:define-command (push-reference-button [button (ui:pushed-button)])
+  "Does what a button of markdown:check-refs or markdown:unused-refs says: goes to its line, adds its reference's definition, or kills its definition."
+  (unless (and (document:node? button) (eq? (document:node-kind button) `markdown:reference-button))
+    (assertion-violation `markdown:push-reference-button "not a reference button" button))
+  (let* ([who `markdown:push-reference-button] [attribute (lambda (name) (document:node-attribute button name))]
+         [b (buffers:find (attribute `buffer))])
+    (unless (and b (buffers:live? b) (%markdown-buffer? b))
+      (error who "The Markdown buffer the list was made from is gone"))
+    (layout:call-with-overriding-action layout:display-in-other-view (lambda () (layout:switch-to-buffer b)))
+    (let* ([view (layout:selected-view)] [line (attribute `line)] [p (editing:line-position b line)])
+      (views:set-point! view p)
+      (case (attribute `action)
+        [(define)
+         (let ([s (%structure b)])
+           (unless s (error who "The buffer's Markdown parse is not available"))
+           (%index-lines! s b)
+           (views:set-point! view
+             (%insert-definition! b (%new-text-location s b p (buffers:with-buffer b (reference-location))) (attribute `label) #f #f))
+           (%show-references! b `undefined #t))]
+        [(kill)
+         (let ([doc (buffers:document b)])
+           (buffers:replace! b (%bol doc p) (or (%next-bol doc p) (%eol doc p)) "")
+           (%show-references! b `unused #t))]))))
+
+(ui:define-link reference-button push-reference-button)
+
+(define (%reference-key doc x) (%label-key (%link-reference doc x)))
+
+;; A shortcut reference, [r], uses its definition too, which markdown-mode's
+;; pattern does not find.
+(define (%references s doc kind)
+  (let ([links (filter %reference-link? (vector->list (%structure-links s)))])
+    (case kind
+      [(undefined)
+       (let ([entries (fold-left
+                        (lambda (acc x)
+                          (let ([key (%reference-key doc x)] [line (document:line doc (%link-start x))])
+                            (cond
+                              [(%defined? s (%link-reference doc x)) acc]
+                              [(find (lambda (e) (string=? (vector-ref e 0) key)) acc)
+                               => (lambda (e) (vector-set! e 2 (cons line (vector-ref e 2))) acc)]
+                              [else (cons (vector key (%label (%link-reference doc x)) (cons line `())) acc)])))
+                        `() links)])
+         (reverse (map (lambda (e) (vector (vector-ref e 0) (vector-ref e 1) (reverse (vector-ref e 2)))) entries)))]
+      [else
+       (fold-right
+         (lambda (d acc)
+           (if (exists (lambda (x) (string=? (%reference-key doc x) (%label-key (%definition-label d)))) links)
+               acc
+               (cons (vector #f (%definition-label d) (cons (document:line doc (%definition-start d)) `())) acc)))
+         `() (vector->list (%structure-definitions s)))])))
+
+(define (%show-references! b kind silent?)
+  (let ([s (%structure b)] [name (string-append (if (eq? kind `undefined) "*Undefined references for " "*Unused references for ")
+                                                (buffers:name b) "*")])
+    (unless s (error `markdown:check-refs "The buffer's Markdown parse is not available"))
+    (%index-lines! s b)
+    (let ([found (%references s (buffers:document b) kind)] [shown (buffers:find name)])
+      (if (null? found)
+          (begin
+            (when shown (buffers:kill! shown))
+            (unless silent?
+              (ask:message (if (eq? kind `undefined) "No undefined references found" "No unused references found"))))
+          (let* ([button (lambda (action line label text)
+                           (reference-button `((action . ,action) (buffer . ,(buffers:name b)) (line . ,line) (label . ,label)) text))]
+                 [rows (map (lambda (e)
+                              (let ([label (vector-ref e 1)] [lines (vector-ref e 2)])
+                                (apply paragraph `()
+                                  (if (eq? kind `undefined)
+                                      `(,(button `define (car lines) label label) " ("
+                                        ,@(let loop ([lines lines])
+                                            (if (null? (cdr lines))
+                                                `(,(button `go (car lines) label (number->string (car lines))))
+                                                `(,(button `go (car lines) label (number->string (car lines))) " " ,@(loop (cdr lines)))))
+                                        ")\n")
+                                      `(,(button `go (car lines) label label) ,(string-append " (" (number->string (car lines)) ") [")
+                                        ,(button `kill (car lines) label "X") "]\n")))))
+                            found)]
+                 [page (apply %reference-page `()
+                         (paragraph `() (if (eq? kind `undefined) "The following references are undefined:\n" "The following references are unused:\n"))
+                         (paragraph `() "\n")
+                         rows)]
+                 [list-buffer (or shown (let ([new (buffers:make name (%reference-page `()))])
+                                          (buffers:set-silent! new #t)
+                                          (modes:set-major-mode modes:special new)
+                                          new))])
+            (buffers:splice! list-buffer 0 (document:length (buffers:document list-buffer)) (document:from-datum page))
+            (let ([n (document:length (buffers:document list-buffer))])
+              (buffers:set-spans! (buffers:layer list-buffer %reference-read-only) 0 n `((0 ,n ()))))
+            (unless (layout:find-view list-buffer)
+              (layout:call-with-overriding-action layout:display-in-other-view (lambda () (layout:switch-to-buffer list-buffer)))))))))
+
+(commands:define-command (check-refs)
+  "Lists the references of the buffer's links that no definition has, in a buffer of buttons, as markdown-mode's markdown-check-refs does."
+  (let ([view (views:command-view `markdown:check-refs)])
+    (%command-structure `markdown:check-refs view)
+    (%show-references! (views:buffer view) `undefined #f)))
+
+(commands:define-command (unused-refs)
+  "Lists the reference definitions no link of the buffer uses, in a buffer of buttons, as markdown-mode's markdown-unused-refs does."
+  (let ([view (views:command-view `markdown:unused-refs)])
+    (%command-structure `markdown:unused-refs view)
+    (%show-references! (views:buffer view) `unused #f)))
+
 (commands:define-command (reference-goto-link)
   "Moves point to the link using the reference defined at point, asking which when several do."
   (let* ([view (views:command-view `markdown:reference-goto-link)] [b (views:buffer view)]
@@ -1951,7 +2264,7 @@
            (if (and (fx>= n k) (string=? (substring line 0 k) indent)
                     (fx< k n) (char-numeric? (string-ref line k)))
                (let* ([digits-end (let d ([i k]) (if (and (fx< i n) (char-numeric? (string-ref line i))) (d (fx+ i 1)) i))])
-                 (if (and (fx< digits-end n) (char=? (string-ref line digits-end) #\.))
+                 (if (and (fx< digits-end n) (memv (string-ref line digits-end) `(#\. #\))))
                      (cons (substring line k digits-end)
                            (substring line digits-end
                              (let sp ([i (fx+ digits-end 1)]) (if (and (fx< i n) (memv (string-ref line i) `(#\space #\tab))) (sp (fx+ i 1)) i))))
@@ -1963,6 +2276,13 @@
     (and parent (%item-marker-start parent) (%bounds-of b parent))))
 
 (define (%list-item-plan arg)
+  (lambda (s b p mark)
+    (let ([plan (and (eqv? arg 1) (%outdent-empty-plan s b p))])
+      (if plan
+          (values (car plan) (cdr plan) #f)
+          ((%new-item-plan arg) s b p mark)))))
+
+(define (%new-item-plan arg)
   (lambda (s b p mark)
     (let* ([doc (buffers:document b)]
            [found-above (let loop ([l (%bol doc p)])
@@ -1999,9 +2319,22 @@
                           (fx+ insert-at (string-length text)))])
           (values (cons (%edit insert-at insert-at text) `()) point #f))))))
 
+;; A list item in a quote is written after the quote's > marks: a line
+;; without them would end the quote, as CommonMark reads it.
+(define (%quote-part doc i)
+  (let* ([m (%item-marker-start i)] [l (%bol doc m)]
+         [last (let loop ([q l] [found #f]) (if (fx< q m) (loop (fx+ q 1) (if (eqv? (%char doc q) #\>) q found)) found))])
+    (if last
+        (let ([e (if (%blank-char? (%char doc (fx+ last 1))) (fx+ last 2) (fx+ last 1))])
+          (list->string (map (lambda (c) (if (char=? c #\>) c #\space)) (string->list (%string doc l e)))))
+        "")))
+
+(define (%delimiter marker) (if (memv #\) (string->list marker)) ")" "."))
+
 (define (%new-item-text s b bounds arg at break)
   (let* ([doc (buffers:document b)] [width (buffers:with-buffer b (list-indent-width))]
-         [cur-indent (%bounds-indent bounds)]
+         [quote-part (%quote-part doc (%bounds-item bounds))]
+         [cur-indent (fx- (%bounds-indent bounds) (string-length quote-part))]
          [marker (string-append (%bounds-marker bounds)
                    (let ([box (%bounds-checkbox bounds)])
                      (if box (list->string (map (lambda (c) (if (memv c `(#\x #\X)) #\space c)) (string->list box))) "")))]
@@ -2009,10 +2342,10 @@
          [marker (if (eqv? arg 4)
                      (let ([parent (%parent-bounds s b bounds)]) (if parent (%bounds-marker parent) marker))
                      marker)]
-         [new-indent (make-string indent #\space)])
+         [new-indent (string-append quote-part (make-string indent #\space))])
     (if (%ordered-marker? marker)
         (if (eqv? arg 16)
-            (string-append new-indent "1. ")
+            (string-append new-indent "1" (%delimiter marker) " ")
             (let* ([previous (%previous-number doc (if (eq? break `above) (or (%previous-bol doc at) at) at) new-indent)]
                    [old (and previous (car previous))] [old-spacing (and previous (cdr previous))]
                    [new (if (and old (buffers:with-buffer b (ordered-list-enumeration)))
@@ -2022,7 +2355,7 @@
                    [spacing (if (and old (not (memv #\tab (string->list old-spacing))) (fx< adjust 0)
                                      (fx> adjust (fx- 1 (string-length old-spacing))))
                                 (substring old-spacing 0 (fx+ (string-length old-spacing) adjust))
-                                (or old-spacing ". "))])
+                                (or old-spacing (string-append (%delimiter marker) " ")))])
               (string-append new-indent new
                 (if (exists (lambda (c) (memv c `(#\space #\tab))) (string->list spacing)) spacing (string-append spacing " ")))))
         (string-append new-indent marker))))
@@ -2031,7 +2364,7 @@
   "Inserts a list item after the one at each cursor, like it; with N of 4, as C-u gives, one level out, and of 16, as C-u C-u gives, one level in; outside a list, starts one."
   (unless (and (integer? n) (exact? n))
     (assertion-violation `markdown:insert-list-item "not an exact integer" n))
-  (%edit-at-cursors `markdown:insert-list-item (%list-item-plan n)))
+  (%list-command `markdown:insert-list-item view s (%edit-at-cursors `markdown:insert-list-item (%list-item-plan n))))
 
 ;; markdown-mode renumbers every list of the buffer, and in a list every
 ;; line shaped as an item, code and HTML included; only the list at point
@@ -2061,7 +2394,7 @@
         (let* ([n (string-length line)]
                [pfx-end (let loop ([i 0]) (if (and (fx< i n) (memv (string-ref line i) `(#\space #\-))) (loop (fx+ i 1)) i))]
                [digits-end (let loop ([i pfx-end]) (if (and (fx< i n) (char-numeric? (string-ref line i))) (loop (fx+ i 1)) i))])
-          (and (fx> digits-end pfx-end) (fx< (fx+ digits-end 1) n) (char=? (string-ref line digits-end) #\.)
+          (and (fx> digits-end pfx-end) (fx< (fx+ digits-end 1) n) (memv (string-ref line digits-end) `(#\. #\)))
                (char=? (string-ref line (fx+ digits-end 1)) #\space)
                (or (not (memv #\- (string->list (substring line 0 pfx-end)))) (hashtable-contains? markers (fx+ l pfx-end)))
                (cons (substring line 0 pfx-end) digits-end))))
@@ -2077,7 +2410,8 @@
                        [(or (fx= (string-length cpfx) (string-length pfx)) (fx= (string-length cur) (string-length prev-item)))
                         (let ([idx (fx+ idx 1)])
                           (set! edits (cons (%edit l (fx+ l (cdr item) 2)
-                                              (string-append pfx (if (buffers:with-buffer b (ordered-list-enumeration)) (number->string idx) "1") ". "))
+                                              (string-append pfx (if (buffers:with-buffer b (ordered-list-enumeration)) (number->string idx) "1")
+                                                             (string (string-ref line (cdr item))) " "))
                                             edits))
                           (loop (%next-bol doc l) idx #f))]
                        [(fx< (string-length pfx) (string-length cpfx))
@@ -2098,6 +2432,147 @@
 (commands:define-command (cleanup-list-numbers)
   "Renumbers the ordered list at point, every level of it, touching no other text."
   (%edit-at-point `markdown:cleanup-list-numbers (lambda (s b p mark) (%renumber-plan s b p))))
+
+(define (%digits-end doc m) (let loop ([q m]) (if (and (%char doc q) (char-numeric? (%char doc q))) (loop (fx+ q 1)) q)))
+
+(define (%ordered-item? doc i) (let ([c (%char doc (%item-marker-start i))]) (and c (char-numeric? c))))
+
+(define %list-items (make-weak-eq-hashtable))
+
+;; Built once per parse, since a list command asks for the items of many
+;; lists and a filter of all items for each would be quadratic.
+(define (%items-of-list s l)
+  (let ([table (let ([data (%structure-data s)])
+                 (or (eq-hashtable-ref %list-items data #f)
+                     (let ([table (make-eqv-hashtable)])
+                       (for-each (lambda (i) (hashtable-update! table (%item-list i) (lambda (acc) (cons i acc)) `()))
+                                 (reverse (%items-list s)))
+                       (eq-hashtable-set! %list-items data table)
+                       table)))])
+    (hashtable-ref table l `())))
+
+(define (%top-item s i) (let up ([i i]) (let ([parent (%item-by-index s (%item-parent i))]) (if parent (up parent) i))))
+
+;; A marker that widens or narrows would leave its item's lines outside
+;; the item's content column, so they move with it, as Org's
+;; org-list-struct-fix-ind moves them.
+(define (%follow-marker-plan b i delta)
+  (let* ([doc (buffers:document b)] [m (%item-marker-start i)] [me (%item-marker-end i)]
+         [after (%skip-blanks doc me)]
+         [content (indentation:column b (if (or (fx= after (%eol doc after)) (fx> (fx- after me) 4)) (fx+ me 1) after))]
+         [quotes (fold-left (lambda (k c) (if (char=? c #\>) (fx+ k 1) k)) 0 (string->list (%string doc (%bol doc m) m)))])
+    (if (fx= delta 0)
+        `()
+        (let loop ([l (%next-bol doc m)] [edits `()])
+          (if (and l (fx< l (%item-end i)))
+              (loop (%next-bol doc l)
+                    (let* ([base (let skip ([q l] [k quotes])
+                                   (cond
+                                     [(fx= k 0) q]
+                                     [(%blank-char? (%char doc q)) (skip (fx+ q 1) k)]
+                                     [(eqv? (%char doc q) #\>) (skip (fx+ q 1) (fx- k 1))]
+                                     [else q]))]
+                           [text (%skip-spaces doc base)])
+                      (cond
+                        [(or (%blank-line? doc l) (fx< (indentation:column b text) content)) edits]
+                        [(fx> delta 0) (cons (%edit base base (make-string delta #\space)) edits)]
+                        [else (cons (%edit base (fx+ base (fxmin (fx- delta) (fx- text base))) "") edits)])))
+              edits)))))
+
+;; Org renumbers a list from its first item's counter; the first number
+;; is the one the list had before the command, as markdown-ts-mode's
+;; markdown-ts-renumber-list keeps it, since CommonMark draws a list from
+;; it. A list the command made, such as a demoted item's, starts at 1, as
+;; Org starts it. A first number written with leading zeros keeps its
+;; width, so 007. is not rewritten.
+(define (%renumber-list-plan s b l first)
+  (let ([doc (buffers:document b)] [items (%items-of-list s l)])
+    (if (or (null? items) (not (%ordered-item? doc (car items))))
+        `()
+        (let* ([m0 (%item-marker-start (car items))] [digits0 (%string doc m0 (%digits-end doc m0))]
+               [width (if (and (fx> (string-length digits0) 1) (char=? (string-ref digits0 0) #\0)) (string-length digits0) 0)])
+          (let loop ([items items] [n first] [edits `()])
+            (if (null? items)
+                edits
+                (let* ([i (car items)] [m (%item-marker-start i)] [e (%digits-end doc m)] [old (%string doc m e)]
+                       [new (let ([digits (number->string n)])
+                              (if (fx< (string-length digits) width)
+                                  (string-append (make-string (fx- width (string-length digits)) #\0) digits)
+                                  digits))])
+                  (loop (cdr items) (+ n 1)
+                        (if (or (string=? old new) (fx= m e))
+                            edits
+                            (append (cons (%edit m e new) (%follow-marker-plan b i (fx- (string-length new) (string-length old))))
+                                    edits))))))))))
+
+(define (%list-first-number doc s l)
+  (let ([first (car (%items-of-list s l))])
+    (and (%ordered-item? doc first)
+         (let ([m (%item-marker-start first)]) (string->number (%string doc m (%digits-end doc m)))))))
+
+;; The parse after a command no longer shows the list an item left or the
+;; number a list started at, so both are marked from the parse before it,
+;; at the items whose lists the command changes and at every list's first
+;; item, which a kill or a move may take away.
+(define (%list-marks s b p)
+  (let ([i (%item-at s b p)] [doc (buffers:document b)])
+    (if (and i (%item-marker-start i)
+             (let* ([top (%top-item s i)] [l (vector-ref (%structure-lists s) (%item-list top))])
+               (exists (lambda (j) (and (fx<= (%list-start l) (%item-start j)) (fx<= (%item-start j) (%list-end l)) (%ordered-item? doc j)))
+                       (%items-list s))))
+        (let* ([top (%top-item s i)] [l (vector-ref (%structure-lists s) (%item-list top))]
+               [mark (lambda (j place?) (vector (buffers:anchor b (%item-start j)) (%list-first-number doc s (%item-list j)) place?))]
+               [beside (filter values `(,(%sibling-item s b p #f) ,(%sibling-item s b p #t)))])
+          (append
+            (map (lambda (j) (mark j #t)) (cons i (map (lambda (q) (%item-at s b q)) beside)))
+            (fold-left (lambda (acc j)
+                         (if (and (fx<= (%list-start l) (%item-start j)) (fx<= (%item-start j) (%list-end l))
+                                  (eq? j (car (%items-of-list s (%item-list j)))))
+                             (cons (mark j #f) acc)
+                             acc))
+                       `() (%items-list s))))
+        `())))
+
+(define (%cursor-marks s view)
+  (let ([b (views:buffer view)])
+    (if (buffers:with-buffer b (and (renumber-lists) (ordered-list-enumeration)))
+        (apply append (map (lambda (c) (%list-marks s b (views:cursor-point c))) (views:cursors view)))
+        `())))
+
+;; Renumbering reads the parse of the text the command left, so it waits
+;; for it once; a buffer whose parse does not come is left as the command
+;; left it, since a raise here would take back the command's own edits.
+(define (%renumber-after! view marks)
+  (let ([b (views:buffer view)])
+    (when (and (pair? marks) (buffers:with-buffer b (and (renumber-lists) (ordered-list-enumeration))))
+      (let ([marks (append marks (map (lambda (c) (vector (buffers:anchor b (views:cursor-point c)) #f #t)) (views:cursors view)))]
+            [s (%structure b)])
+        (when s
+          (let* ([list-at (lambda (mark)
+                            (let ([i (%item-at s b (buffers:anchor-position (vector-ref mark 0)))])
+                              (and i (%item-marker-start i) (%item-list i))))]
+                 [lists (fold-left (lambda (acc mark)
+                                     (let ([l (and (vector-ref mark 2) (not (buffers:anchor-deleted? (vector-ref mark 0))) (list-at mark))])
+                                       (if (and l (not (memv l acc))) (cons l acc) acc)))
+                                   `() marks)]
+                 [firsts (let ([table (make-eqv-hashtable)])
+                           (for-each (lambda (mark)
+                                       (when (vector-ref mark 1)
+                                         (hashtable-set! table (buffers:anchor-position (vector-ref mark 0)) (vector-ref mark 1))))
+                                     marks)
+                           table)]
+                 [first-of (lambda (l)
+                             (or (exists (lambda (item) (hashtable-ref firsts (%item-start item) #f)) (%items-of-list s l))
+                                 1))]
+                 [edits (apply append (map (lambda (l) (%renumber-list-plan s b l (first-of l))) lists))])
+            (unless (null? edits)
+              (let ([places (map (lambda (c) (vector c (views:cursor-point c) (views:cursor-mark c))) (views:cursors view))])
+                (%apply! b edits)
+                (for-each (lambda (place)
+                            (let ([m (vector-ref place 2)])
+                              (views:set-cursor! (vector-ref place 0) (%post edits (vector-ref place 1)) (and m (%post edits m)))))
+                          places)))))))))
+
 
 (define (%indent-positions s b p)
   (let ([above (%previous-bol (buffers:document b) p)])
@@ -2159,26 +2634,70 @@
   (let ([doc (buffers:document b)] [p (views:cursor-point c)])
     (and (not (%region-of p (views:cursor-mark c))) (fx> (indentation:column b p) 0) (fx= p (%indentation-end doc p)))))
 
-;; Only a cursor at the end of a line's indentation needs the parse, so a
-;; backspace elsewhere never waits for the job.
+;; Read from the text alone, so a backspace elsewhere never waits for the
+;; parse.
+(define (%after-bare-markup? doc p)
+  (let* ([line (%string doc (%bol doc p) p)] [n (string-length line)]
+         [blanks (lambda (i) (let loop ([i i]) (if (and (fx< i n) (memv (string-ref line i) `(#\space #\tab))) (loop (fx+ i 1)) i)))]
+         [m (blanks 0)]
+         [me (cond
+               [(and (fx< m n) (memv (string-ref line m) `(#\- #\+ #\*))) (fx+ m 1)]
+               [else (let ([d (let loop ([i m]) (if (and (fx< i n) (char-numeric? (string-ref line i))) (loop (fx+ i 1)) i))])
+                       (and (fx> d m) (fx< d n) (memv (string-ref line d) `(#\. #\))) (fx+ d 1)))])]
+         [after (and me (blanks me))])
+    (and after (fx> after me)
+         (or (fx= after n)
+             (and (fx<= (fx+ after 3) n) (char=? (string-ref line after) #\[) (memv (string-ref line (fx+ after 1)) `(#\space #\x #\X))
+                  (char=? (string-ref line (fx+ after 2)) #\]) (fx> (blanks (fx+ after 3)) (fx+ after 3)) (fx= (blanks (fx+ after 3)) n))))))
+
+;; CodeMirror's deleteMarkupBackward and Markdown All in One's backspace:
+;; a box goes first, then a nested item's level, then the marker, which
+;; becomes blanks so that the line stays in the item before it.
+(define (%delete-markup-plan s b p)
+  (let* ([doc (buffers:document b)] [bounds (%bounds-at s b p)] [i (and bounds (%bounds-item bounds))])
+    (and i (%item-marker-start i) (fx= (%bol doc (%item-marker-start i)) (%bol doc p)) (fx<= (%item-marker-end i) p)
+         (cond
+           [(and (%item-box i) (fx<= (fx+ (%item-box i) 3) p))
+            (cons (cons (%edit (%item-box i) p "") `()) (%item-box i))]
+           [(%parent-bounds s b bounds)
+            (let ([edits (%shift-item-edits b bounds -1)]) (cons edits (%post edits p)))]
+           [else
+            (let ([m (%item-marker-start i)])
+              (cons (cons (%edit m p (make-string (fx- p m) #\space)) `()) p))]))))
+
+(define (%outdent-or-delete-plan n markup?)
+  (lambda (s b p mark)
+    (let ([doc (buffers:document b)])
+      (cond
+        [(and markup? (%after-bare-markup? doc p) (%delete-markup-plan s b p))
+         => (lambda (plan) (values (car plan) (cdr plan) #f))]
+        [(and (fx> (indentation:column b p) 0) (fx= p (%indentation-end doc p)))
+         (let* ([current (indentation:column b p)]
+                [column (fold-left (lambda (m x) (if (fx< x current) (fxmax m x) m)) 0 (%indent-positions s b p))]
+                [edits (%line-to-plan b p column)])
+           (values edits (fx+ (%post edits (%bol doc p)) column) #f))]
+        [else
+         (let ([from (fxmax (%text-start doc) (fxmin p (fx- p n)))]
+               [to (fxmin (%text-end doc) (fxmax p (fx- p n)))])
+           (values (cons (%edit from to "") `()) from #f))]))))
+
+;; Only a cursor at the end of a line's indentation, or after bare list
+;; markup while markdown:delete-markup-backward is on, needs the parse, so
+;; a backspace elsewhere never waits for the job.
 (commands:define-command (outdent-or-delete [n (commands:prefix-number)])
-  "At each cursor at the end of a line's non-empty indentation, moves the line to the largest column markdown-mode offers below it; elsewhere deletes N code points backward, or -N forward for a negative N, without editing:delete-backward-char's other rules; with no cursor at such a place or with a region, does what editing:delete-backward-char does."
+  "At each cursor at the end of a line's non-empty indentation, moves the line to the largest column markdown-mode offers below it; while markdown:delete-markup-backward is on, removes bare list markup before a cursor as it says; elsewhere deletes N code points backward, or -N forward for a negative N, without editing:delete-backward-char's other rules; with no cursor at such a place or with a region, does what editing:delete-backward-char does."
   (unless (and (integer? n) (exact? n))
     (assertion-violation `markdown:outdent-or-delete "not an exact integer" n))
-  (let* ([view (views:command-view `markdown:outdent-or-delete)] [b (views:buffer view)] [cs (views:cursors view)])
-    (if (and (exists (lambda (c) (%outdents? b c)) cs)
+  (let* ([view (views:command-view `markdown:outdent-or-delete)] [b (views:buffer view)] [cs (views:cursors view)]
+         [markup? (buffers:with-buffer b (delete-markup-backward))])
+    (if (and (exists (lambda (c)
+                       (or (%outdents? b c)
+                           (and markup? (not (%region-of (views:cursor-point c) (views:cursor-mark c)))
+                                (%after-bare-markup? (buffers:document b) (views:cursor-point c)))))
+                     cs)
              (not (exists (lambda (c) (%region-of (views:cursor-point c) (views:cursor-mark c))) cs)))
-        (%edit-at-cursors `markdown:outdent-or-delete
-          (lambda (s b p mark)
-            (let ([doc (buffers:document b)])
-              (if (and (fx> (indentation:column b p) 0) (fx= p (%indentation-end doc p)))
-                  (let* ([current (indentation:column b p)]
-                         [column (fold-left (lambda (m x) (if (fx< x current) (fxmax m x) m)) 0 (%indent-positions s b p))]
-                         [edits (%line-to-plan b p column)])
-                    (values edits (fx+ (%post edits (%bol doc p)) column) #f))
-                  (let ([from (fxmax (%text-start doc) (fxmin p (fx- p n)))]
-                        [to (fxmin (%text-end doc) (fxmax p (fx- p n)))])
-                    (values (cons (%edit from to "") `()) from #f))))))
+        (%list-command `markdown:outdent-or-delete view s
+          (%edit-at-cursors `markdown:outdent-or-delete (%outdent-or-delete-plan n markup?)))
         (editing:delete-backward-char n))))
 
 (define (%shift-region-plan forward?)
@@ -2414,25 +2933,7 @@
               [new (if (and tail (pair? (cdr tail))) (cadr tail) (car strings))])
          (buffers:replace! b a z new)
          (views:set-cursor! c (fx+ a (string-length new)) #f))]
-      [(%bounds-at s b p)
-       => (lambda (bounds)
-            (let* ([width (buffers:with-buffer b (list-indent-width))]
-                   [lines (let loop ([l (%bounds-begin bounds)] [acc `()])
-                            (if (and l (fx< l (%bounds-end bounds))) (loop (%next-bol doc l) (cons l acc)) acc))]
-                   [first (fx- (%skip-spaces doc (%bounds-begin bounds)) (%bounds-begin bounds))]
-                   [edits (cond
-                            [(fx> delta 0)
-                             (fold-left (lambda (acc l) (if (%blank-line? doc l) acc (cons (%edit l l (make-string width #\space)) acc)))
-                                        `() lines)]
-                            [(fx= first 0) `()]
-                            [else
-                             (let ([num (fxmin first width)])
-                               (fold-left (lambda (acc l)
-                                            (let ([k (fxmin num (fx- (%skip-spaces doc l) l))])
-                                              (if (fx> k 0) (cons (%edit l (fx+ l k) "") acc) acc)))
-                                          `() lines))])])
-              (%apply! b edits)
-              (views:set-cursor! c (%post edits p) #f)))]
+      [(%bounds-at s b p) => (lambda (bounds) (%shift-item! b c bounds delta))]
       [(%in-table? s doc p) (if (fx< delta 0) (table-move-column-left) (table-move-column-right))]
       [(or (%inline-at s `strong p) (%inline-at s `emphasis p))
        => (lambda (x)
@@ -2445,17 +2946,40 @@
 
 (define (%skip-spaces doc p) (let loop ([p p]) (if (eqv? (%char doc p) #\space) (loop (fx+ p 1)) p)))
 
+(define (%shift-item! b c bounds delta)
+  (let ([edits (%shift-item-edits b bounds delta)] [p (views:cursor-point c)])
+    (%apply! b edits)
+    (views:set-cursor! c (%post edits p) #f)))
+
+(define (%shift-item-edits b bounds delta)
+  (let* ([doc (buffers:document b)] [width (buffers:with-buffer b (list-indent-width))]
+         [lines (let loop ([l (%bounds-begin bounds)] [acc `()])
+                  (if (and l (fx< l (%bounds-end bounds))) (loop (%next-bol doc l) (cons l acc)) acc))]
+         [first (fx- (%skip-spaces doc (%bounds-begin bounds)) (%bounds-begin bounds))]
+         [edits (cond
+                  [(fx> delta 0)
+                   (fold-left (lambda (acc l) (if (%blank-line? doc l) acc (cons (%edit l l (make-string width #\space)) acc)))
+                              `() lines)]
+                  [(fx= first 0) `()]
+                  [else
+                   (let ([num (fxmin first width)])
+                     (fold-left (lambda (acc l)
+                                  (let ([k (fxmin num (fx- (%skip-spaces doc l) l))])
+                                    (if (fx> k 0) (cons (%edit l (fx+ l k) "") acc) acc)))
+                                `() lines))])])
+    edits))
+
 (define (%atx-line doc h level b)
   (string-append (make-string level #\#) " " (%atx-text doc h)
     (if (buffers:with-buffer b (asymmetric-header)) "" (string-append " " (make-string level #\#)))))
 
 (commands:define-command (promote)
   "Promotes what is at point: a heading with its subtree, a setext heading, a rule through markdown:hr-strings, a list item; or moves a Markdown table's column left; or swaps bold and italic markup."
-  (%promote `markdown:promote -1))
+  (%list-command `markdown:promote view s (%promote `markdown:promote -1)))
 
 (commands:define-command (demote)
   "Demotes what is at point: a heading with its subtree, a setext heading, a rule through markdown:hr-strings, a list item; or moves a Markdown table's column right; or swaps bold and italic markup."
-  (%promote `markdown:demote 1))
+  (%list-command `markdown:demote view s (%promote `markdown:demote 1)))
 
 (define (%move who up?)
   (let* ([view (views:command-view who)] [b (views:buffer view)] [s (%command-structure who view)]
@@ -2503,19 +3027,109 @@
                    (%apply! b (cons (%edit sibling-end sibling-end (string-append pad text)) (cons (%edit start end "") `())))
                    (views:set-cursor! c (fx+ sibling-end (string-length pad) (fx- start end)) #f))))))])))
 
+(commands:define-command (shifttab)
+  "In a Markdown table in the text, moves to the previous cell as markdown:table-backward-cell does; on a list item, moves it and its items one level out as markdown:promote does; elsewhere raises as markdown:table-backward-cell does."
+  (let ([who `markdown:shifttab])
+    (if (%table-at-point? who (views:command-view who) #f)
+        (table-backward-cell)
+        (%list-command who view s
+          (let ([bounds (%bounds-at s (views:buffer view) (views:point view))])
+            (if bounds
+                (%shift-item! (views:buffer view) (car (views:cursors view)) bounds -1)
+                (table-backward-cell)))))))
+
+(define (%marker-kind text)
+  (if (char-numeric? (string-ref text 0)) (string-append "1" (%delimiter text)) (string (string-ref text 0))))
+
+(define (%cycle-marker-plan s b p mark)
+  (let* ([doc (buffers:document b)] [bounds (%bounds-at s b p)])
+    (unless bounds (error `markdown:cycle-list-marker "Not at a list item"))
+    (let* ([items (%items-of-list s (%item-list (%bounds-item bounds)))]
+           [marker-of (lambda (i) (%string doc (%item-marker-start i) (%item-marker-end i)))]
+           [current (%marker-kind (marker-of (car items)))]
+           [cycle (buffers:with-buffer b (list-marker-cycle))]
+           [next (let ([tail (member current cycle)]) (if (and tail (pair? (cdr tail))) (cadr tail) (car cycle)))]
+           [edits (let loop ([items items] [k 1] [edits `()])
+                    (if (null? items)
+                        edits
+                        (let* ([i (car items)] [old (marker-of i)]
+                               [new (cond
+                                      [(not (char-numeric? (string-ref next 0))) next]
+                                      [(char-numeric? (string-ref old 0))
+                                       (string-append (substring old 0 (fx- (string-length old) 1)) (%delimiter next))]
+                                      [else (string-append (number->string k) (%delimiter next))])])
+                          (loop (cdr items) (fx+ k 1)
+                                (if (string=? old new)
+                                    edits
+                                    (append (cons (%edit (%item-marker-start i) (%item-marker-end i) new)
+                                                  (%follow-marker-plan b i (fx- (string-length new) (string-length old))))
+                                            edits))))))])
+      (values edits (%post edits p) #f))))
+
+(commands:define-command (cycle-list-marker)
+  "Gives every item of the list at point the next of markdown:list-marker-cycle's markers, numbering them from 1 when they become ordered, and moves each item's lines with its marker, as Org's org-cycle-list-bullet does."
+  (%list-command `markdown:cycle-list-marker view s (%edit-at-point `markdown:cycle-list-marker %cycle-marker-plan)))
+
+(define (%toggle-item-plan s b p mark)
+  (let* ([doc (buffers:document b)] [region (%region-of p mark)]
+         [z (if region (cdr region) (%eol doc p))]
+         [lines (let loop ([l (%bol doc (if region (car region) p))] [acc `()])
+                  (if (and l (or (fx< l z) (and (not region) (fx= l z)))) (loop (%next-bol doc l) (cons l acc)) (reverse acc)))]
+         [item-on (lambda (l) (let ([i (%item-at s b l)]) (and i (%item-marker-start i) (fx= (%bol doc (%item-marker-start i)) l) i)))]
+         [content-start (lambda (l) (let loop ([q l]) (if (memv (%char doc q) `(#\space #\tab #\>)) (loop (fx+ q 1)) q)))]
+         [empty? (lambda (l) (fx= (content-start l) (%eol doc l)))]
+         [first (find (lambda (l) (not (empty? l))) lines)]
+         [edits (cond
+                  [(not first) `()]
+                  [(item-on first)
+                   (fold-left (lambda (acc l)
+                                (let ([i (item-on l)])
+                                  (if i
+                                      (cons (%edit (%item-marker-start i) (%skip-blanks doc (%item-marker-end i)) "") acc)
+                                      acc)))
+                              `() lines)]
+                  [else
+                   (let ([marker (car (buffers:with-buffer b (list-marker-cycle)))])
+                     (let loop ([lines lines] [k 1] [acc `()])
+                       (cond
+                         [(null? lines) acc]
+                         [(empty? (car lines)) (loop (cdr lines) k acc)]
+                         [else
+                          (let ([at (content-start (car lines))])
+                            (loop (cdr lines) (fx+ k 1)
+                                  (cons (%edit at at (string-append (if (char-numeric? (string-ref marker 0))
+                                                                         (string-append (number->string k) (%delimiter marker))
+                                                                         marker)
+                                                                     " "))
+                                        acc)))])))])])
+    (values edits (%post edits p) #f)))
+
+(commands:define-command (toggle-item)
+  "Makes the lines that start in the region, or point's line, list items with the first marker of markdown:list-marker-cycle at their indentation; when the first of them is an item, makes their items plain lines instead, as Org's org-toggle-item does."
+  (%list-command `markdown:toggle-item view s (%edit-at-point `markdown:toggle-item %toggle-item-plan)))
+
+(commands:define-command (item-dwim)
+  "With a region, does what markdown:toggle-item does; on a list item, what markdown:cycle-list-marker does; elsewhere makes point's line an item, as Org's C-c - does."
+  (%list-command `markdown:item-dwim view s
+    (let ([c (car (views:cursors view))])
+      (%edit-at-point `markdown:item-dwim
+        (if (and (not (%region-of (views:cursor-point c) (views:cursor-mark c))) (%bounds-at s (views:buffer view) (views:cursor-point c)))
+            %cycle-marker-plan
+            %toggle-item-plan)))))
+
 (commands:define-command (move-up)
   "Moves the list item at point above the item before it, a Markdown table's row above the row before it, or the heading at or before point with its subtree above the heading before it."
-  (%move `markdown:move-up #t))
+  (%list-command `markdown:move-up view s (%move `markdown:move-up #t)))
 
 (commands:define-command (move-down)
   "Moves the list item at point below the item after it, a Markdown table's row below the row after it, or the heading at or before point with its subtree below the heading after it."
-  (%move `markdown:move-down #f))
+  (%list-command `markdown:move-down view s (%move `markdown:move-down #f)))
 
 (commands:define-command (follow-link-at-mouse)
   "Follows the link the press put point on while markdown:mouse-follow-link is on; otherwise leaves point there."
   (let ([view (views:command-view `markdown:follow-link-at-mouse)])
     (when (buffers:with-buffer (views:buffer view) (mouse-follow-link))
-      (follow-link-at-point (%link-address)))))
+      (follow-link-at-point (%link-address) #f))))
 
 (commands:define-command (toggle-gfm-checkbox-at-mouse)
   "Checks or clears the task box the press put point on while markdown:make-gfm-checkboxes-buttons is on; otherwise leaves point there."
@@ -2523,20 +3137,83 @@
     (when (buffers:with-buffer (views:buffer view) (make-gfm-checkboxes-buttons))
       (toggle-gfm-checkbox-button (views:point view)))))
 
+(define (%trimmed text)
+  (let* ([n (string-length text)]
+         [a (let loop ([i 0]) (if (and (fx< i n) (char-whitespace? (string-ref text i))) (loop (fx+ i 1)) i))]
+         [z (let loop ([i n]) (if (and (fx> i a) (char-whitespace? (string-ref text (fx- i 1)))) (loop (fx- i 1)) i))])
+    (substring text a z)))
+
+;; VS Code's smartWithSelection links only these schemes.
+(define (%pasted-url text)
+  (let ([url (%trimmed text)])
+    (and (%url? url)
+         (exists (lambda (scheme) (let ([k (string-length scheme)])
+                                    (and (fx> (string-length url) k) (string-ci=? scheme (substring url 0 k)))))
+                 `("http:" "https:" "mailto:" "file:"))
+         url)))
+
+;; A destination with unbalanced parentheses goes in <>, where < and >
+;; are escaped, as CommonMark's link destination needs.
+(define (%destination url)
+  (let ([balanced? (let loop ([cs (string->list url)] [depth 0])
+                     (cond
+                       [(null? cs) (fx= depth 0)]
+                       [(char=? (car cs) #\() (loop (cdr cs) (fx+ depth 1))]
+                       [(char=? (car cs) #\)) (and (fx> depth 0) (loop (cdr cs) (fx- depth 1)))]
+                       [else (loop (cdr cs) depth)]))])
+    (if (and balanced? (not (exists (lambda (c) (memv c `(#\< #\>))) (string->list url))))
+        url
+        (string-append "<" (apply string-append (map (lambda (c) (if (memv c `(#\< #\>)) (string #\\ c) (string c))) (string->list url))) ">"))))
+
+;; Brackets that do not pair would end the link's text early or open
+;; another, so they are escaped.
+(define (%link-label text)
+  (let* ([cs (list->vector (string->list text))] [n (vector-length cs)] [escape (make-vector n #f)])
+    (let loop ([i 0] [open `()])
+      (if (fx= i n)
+          (for-each (lambda (k) (vector-set! escape k #t)) open)
+          (let ([c (vector-ref cs i)])
+            (cond
+              [(char=? c #\\) (loop (fx+ i 2) open)]
+              [(char=? c #\[) (loop (fx+ i 1) (cons i open))]
+              [(char=? c #\]) (if (pair? open) (loop (fx+ i 1) (cdr open)) (begin (vector-set! escape i #t) (loop (fx+ i 1) open)))]
+              [else (loop (fx+ i 1) open)]))))
+    (apply string-append
+      (let loop ([i 0])
+        (if (fx>= i n) `() (cons (if (vector-ref escape i) (string #\\ (vector-ref cs i)) (string (vector-ref cs i))) (loop (fx+ i 1))))))))
+
+(define (%linkable-region? s b region)
+  (let* ([doc (buffers:document b)] [a (car region)] [z (cdr region)] [text (%string doc a z)])
+    (and (not (memv #\newline (string->list text)))
+         (not (%url? (%trimmed text)))
+         (not (%code-at s a))
+         (not (exists (lambda (x) (and (eq? (%span-kind x) `code) (fx< (%span-start x) z) (fx< a (%span-end x))))
+                      (vector->list (%structure-spans s))))
+         (not (exists (lambda (x) (and (fx< (%link-start x) z) (fx< a (%link-end x)))) (vector->list (%structure-links s))))
+         (not (%definition-at s doc a)))))
+
 (commands:define-command (paste text)
-  "Pastes TEXT as editing:paste does; while markdown:paste-url-as-link is on, TEXT is a URL and a cursor has a region, makes each cursor's region a link to it and pastes it at each cursor without one."
+  "Pastes TEXT as editing:paste does; while markdown:paste-url-as-link is on, TEXT is a URL and a cursor has a region on one line that is not code, a link, a definition or a URL, makes each cursor's region a link to it and pastes it at each cursor without one."
   (unless (string? text)
     (assertion-violation `markdown:paste "not a string" text))
   (let* ([view (views:command-view `markdown:paste)] [b (views:buffer view)]
-         [regions? (exists (lambda (c) (%region-of (views:cursor-point c) (views:cursor-mark c))) (views:cursors view))])
-    (if (and regions? (buffers:with-buffer b (paste-url-as-link)) (browse-url:openable? text))
+         [regions (filter values (map (lambda (c) (%region-of (views:cursor-point c) (views:cursor-mark c))) (views:cursors view)))]
+         [url (and (pair? regions) (buffers:with-buffer b (paste-url-as-link)) (%pasted-url text))])
+    (if (and url
+             (let ([s (%command-structure `markdown:paste view)])
+               (for-all (lambda (c)
+                          (let ([region (%region-of (views:cursor-point c) (views:cursor-mark c))])
+                            (or (not region) (%linkable-region? s b region))))
+                        (views:cursors view))))
         (begin
           (kill-ring:push! (cons text `()))
           (for-each
             (lambda (c)
               (let* ([p (views:cursor-point c)] [region (%region-of p (views:cursor-mark c))] [doc (buffers:document b)]
                      [a (if region (car region) p)]
-                     [inserted (if region (string-append "[" (%string doc (car region) (cdr region)) "](" text ")") text)])
+                     [inserted (if region
+                                   (string-append "[" (%link-label (%string doc (car region) (cdr region))) "](" (%destination url) ")")
+                                   text)])
                 (buffers:replace! b a (if region (cdr region) p) inserted)
                 (views:set-cursor! c (fx+ a (string-length inserted)) #f)))
             (list-sort (lambda (x y) (fx> (views:cursor-point x) (views:cursor-point y))) (views:cursors view))))
@@ -2741,6 +3418,32 @@
   "Turns the rows of the Markdown table in the text at point into its columns, dropping its delimiter rows, then aligns it while markdown:table-align? is on."
   (%table-command `markdown:table-transpose transposed-table))
 
+(define %column-alignments `(left center right none))
+
+(define (%align-column who align)
+  (unless (memq align %column-alignments)
+    (assertion-violation who "not left, center, right or none" align))
+  (%table-command who (lambda (lines line offset align?) (with-column-alignment lines line offset align align?))))
+
+(commands:define-command (table-align-column
+                           [align (ask:multiple-choice "Align column: "
+                                    (map (lambda (key label value) (ask:option key label value))
+                                         `("l" "c" "r" "u") `("left" "center" "right" "unspecified") %column-alignments))])
+  "Sets the alignment of the Markdown table column at point to ALIGN, left, center, right or none, in the delimiter row's colons, then aligns the table while markdown:table-align? is on."
+  (%align-column `markdown:table-align-column align))
+
+(commands:define-command (table-align-column-left)
+  "Aligns the Markdown table column at point to the left, as markdown:table-align-column does."
+  (%align-column `markdown:table-align-column-left `left))
+
+(commands:define-command (table-align-column-center)
+  "Centers the Markdown table column at point, as markdown:table-align-column does."
+  (%align-column `markdown:table-align-column-center `center))
+
+(commands:define-command (table-align-column-right)
+  "Aligns the Markdown table column at point to the right, as markdown:table-align-column does."
+  (%align-column `markdown:table-align-column-right `right))
+
 ;; markdown-mode sorts alphabetically by a cell's text less what it hides
 ;; with markdown-hide-markup: the markup, a link's address and title, and
 ;; <kbd> tags. The job colours an HTML tag's delimiters and an HTML
@@ -2936,7 +3639,15 @@
     ("s" . ,insert-strike-through) ("t" . ,insert-table) ("Q" . ,blockquote-region) ("-" . ,insert-hr)
     ("[" . ,insert-gfm-checkbox) ("f" . ,insert-footnote) ("w" . ,insert-wiki-link)))
 (keys:bind! keymap "C-c C-c" command-keymap)
+(keys:bind! keymap "C-c C-t a" table-align-column)
+(keys:bind! keymap "C-c -" item-dwim)
+(keys:bind! keymap "C-c C-]" complete)
+(keys:bind! keymap "C-c C-x C-e" toggle-math)
+(keys:bind! keymap "`" electric-backquote)
 (keys:bind! command-keymap "n" cleanup-list-numbers)
+(keys:bind! command-keymap "c" check-refs)
+(keys:bind! command-keymap "u" unused-refs)
+(keys:bind! command-keymap "]" complete-buffer)
 (for-each (lambda (binding) (keys:bind! command-keymap (car binding) (cdr binding)))
   `(("^" . ,table-sort-lines) ("|" . ,table-convert-region) ("t" . ,table-transpose)))
 (for-each (lambda (binding) (keys:bind! keymap (car binding) (cdr binding)))
@@ -2947,7 +3658,7 @@
     ("C-c C-u" . ,outline-up) ("C-c <up>" . ,move-up) ("C-c <down>" . ,move-down) ("C-c <left>" . ,promote)
     ("C-c <right>" . ,demote) ("C-c C-M-h" . ,mark-subtree) ("M-RET" . ,insert-list-item) ("C-c C-j" . ,insert-list-item)
     ("C-c C-x u" . ,move-up) ("C-c C-x d" . ,move-down) ("C-c C-x l" . ,promote) ("C-c C-x r" . ,demote)
-    ("M-n" . ,next-link) ("M-p" . ,previous-link) ("S-TAB" . ,table-backward-cell) ("C-c S-<up>" . ,table-delete-row)
+    ("M-n" . ,next-link) ("M-p" . ,previous-link) ("S-TAB" . ,shifttab) ("C-c S-<up>" . ,table-delete-row)
     ("C-c S-<down>" . ,table-insert-row) ("C-c S-<left>" . ,table-delete-column) ("C-c S-<right>" . ,table-insert-column)))
 (keys:remap! keymap editing:indent-region indent-lines)
 (keys:remap! keymap editing:paste paste)

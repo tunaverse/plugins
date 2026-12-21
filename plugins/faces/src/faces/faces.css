@@ -575,13 +575,13 @@
   }
 
   [data-face="markup.link.url"], :where([data-face^="markup.link.url."]) {
-    color: var(--faces-markup-link-url-color, var(--faces-markup-link-color, var(--tuna-link)));
-    background-color: var(--faces-markup-link-url-background, var(--faces-markup-link-background, revert-layer));
-    font-weight: var(--faces-markup-link-url-font-weight, var(--faces-markup-link-font-weight, revert-layer));
-    font-style: var(--faces-markup-link-url-font-style, var(--faces-markup-link-font-style, revert-layer));
-    font-family: var(--faces-markup-link-url-font-family, var(--faces-markup-link-font-family, revert-layer));
-    font-size: var(--faces-markup-link-url-font-size, var(--faces-markup-link-font-size, revert-layer));
-    text-decoration: var(--faces-markup-link-url-text-decoration, var(--faces-markup-link-text-decoration, underline));
+    color: var(--faces-markup-link-url-color, var(--faces-string-color, var(--tuna-green-11)));
+    background-color: var(--faces-markup-link-url-background, var(--faces-string-background, revert-layer));
+    font-weight: var(--faces-markup-link-url-font-weight, var(--faces-string-font-weight, revert-layer));
+    font-style: var(--faces-markup-link-url-font-style, var(--faces-string-font-style, revert-layer));
+    font-family: var(--faces-markup-link-url-font-family, var(--faces-string-font-family, revert-layer));
+    font-size: var(--faces-markup-link-url-font-size, var(--faces-string-font-size, revert-layer));
+    text-decoration: var(--faces-markup-link-url-text-decoration, var(--faces-string-text-decoration, revert-layer));
   }
 
   [data-face="markup.quote"], :where([data-face^="markup.quote."]) {

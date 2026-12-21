@@ -28,7 +28,7 @@
   (for-each
     (lambda (binding)
       (check-equal? binding (cons (car binding) (tables:ref markdown:keymap (car binding) #f))))
-    (list (cons "S-TAB" markdown:table-backward-cell) (cons "C-c S-<up>" markdown:table-delete-row)
+    (list (cons "S-TAB" markdown:shifttab) (cons "C-c S-<up>" markdown:table-delete-row)
           (cons "C-c S-<down>" markdown:table-insert-row) (cons "C-c S-<left>" markdown:table-delete-column)
           (cons "C-c S-<right>" markdown:table-insert-column)))
   (for-each

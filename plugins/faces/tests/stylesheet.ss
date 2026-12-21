@@ -62,7 +62,7 @@
       (string-append "--" (hyphens face) "-" suffix)))
 
 (test "each face rule declares the seven properties, each reading the face's own token first and ending in a default or revert-layer"
-  (check-equal? 204
+  (check-equal? 212
     (length (filter (lambda (r) (string=? "defaults.faces" (design-tokens-test/css:rule-layer r)))
                     (apply append (map design-tokens-test/css:file-rules face-stylesheets)))))
   (check-equal? '()
@@ -129,6 +129,11 @@
   (check-equal? '(("--faces-markup-heading-1-color" "--faces-markup-heading-color" "--tuna-blue-11")
                   ("--faces-markup-heading-6-color" "--faces-markup-heading-color" "--tuna-blue-11"))
     (map (lambda (n) (rule-chain "faces/faces.css" (format "markup.heading.~a" n) "color")) '(1 6))))
+
+(test "a link's address follows the string face and is not underlined, as Emacs's markdown-url-face and markdown-ts-mode's destination face"
+  (check-equal? '(("--faces-markup-link-url-color" "--faces-string-color" "--tuna-green-11")
+                  ("--faces-markup-link-url-text-decoration" "--faces-string-text-decoration" "revert-layer"))
+    (list (rule-chain "faces/faces.css" "markup.link.url" "color") (rule-chain "faces/faces.css" "markup.link.url" "text-decoration"))))
 
 (test "a background is background-color, never the shorthand, so views' hover overlay survives"
   (check-equal? '() (filter (lambda (r) (assoc "background" (design-tokens-test/css:rule-declarations r))) (apply append (map design-tokens-test/css:file-rules face-stylesheets)))))

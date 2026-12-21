@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (options) (buffers) (document) (views) (layout) (keys) (tables)
+(import (tuna) (test) (test-runner) (test-user) (options) (buffers) (document) (views) (layout) (keys) (tables) (minibuffer)
         (editing) (commands) (faces) (syntax-highlighting) (markdown) (markdown-test commands) (markdown-test source))
 
 (define (view) (layout:selected-view))
@@ -24,7 +24,8 @@
           (cons "M-RET" markdown:insert-list-item) (cons "C-c C-j" markdown:insert-list-item)
           (cons "C-c C-x u" markdown:move-up) (cons "C-c C-x d" markdown:move-down) (cons "C-c C-x l" markdown:promote)
           (cons "C-c C-x r" markdown:demote) (cons "C-c C-s" markdown:style-keymap) (cons "C-c C-c" markdown:command-keymap)
-          (cons "M-n" markdown:next-link) (cons "M-p" markdown:previous-link)))
+          (cons "M-n" markdown:next-link) (cons "M-p" markdown:previous-link) (cons "S-TAB" markdown:shifttab)
+          (cons "C-c -" markdown:item-dwim) (cons "`" markdown:electric-backquote) (cons "C-c C-t a" markdown:table-align-column)))
   (check (eq? markdown:insert-footnote (tables:ref markdown:style-keymap "f" #f)))
   (check (eq? markdown:insert-wiki-link (tables:ref markdown:style-keymap "w" #f)))
   (check (eq? markdown:cleanup-list-numbers (tables:ref markdown:command-keymap "n" #f)))
@@ -87,6 +88,7 @@
 
 (test "pasting a URL over a region makes a link while markdown:paste-url-as-link is on; otherwise, or for other text, it pastes"
   (let ([b (markdown-test/commands:show! "See ^the site| now.\n")])
+    (buffers:with-buffer b (options:set-local! markdown:paste-url-as-link #f))
     (views:with-view (view) (keys:run-as-input (test-user:client) editing:paste "https://x.example"))
     (test-user:settle)
     (check-equal? "See the sitehttps://x.example| now.\n" (test-user:text)))
@@ -132,7 +134,7 @@
 (test "M-RET continues the list md4c reads, where markdown-mode's line rule starts a new one: after a continuation paragraph, after indented text, in a quoted list; in a fenced block it starts a list"
   (check-equal? '("* a\n\n  b\n* |\n" () none #f) (markdown-test/commands:run "* a\n\n  b|\n" "M-RET" '() '()))
   (check-equal? '("- a\n\n    code\n- |\n" () none #f) (markdown-test/commands:run "- a\n\n    code|\n" "M-RET" '() '()))
-  (check-equal? '("> - a\n  - |\n" () none #f) (markdown-test/commands:run "> - a|\n" "M-RET" '() '()))
+  (check-equal? '("> - a\n> - |\n" () none #f) (markdown-test/commands:run "> - a|\n" "M-RET" '() '()))
   (check-equal? '("```\n- x\n  * |\n```\n" () none #f) (markdown-test/commands:run "```\n- x|\n```\n" "M-RET" '() '())))
 
 (test "C-c <up> swaps the last item with the one before when the text has no final line break, where markdown-mode does nothing"
@@ -231,3 +233,121 @@
         (set! opened (append opened (filter (lambda (call) (equal? (car call) "tunaOpen")) (test-user:take-page-calls!))))
         (pair? opened)))
     (check-equal? '(("tunaOpen" . "https://a.exampley")) opened)))
+
+(test "a third backquote at a line's start asks for a language and inserts a fenced block, as markdown-mode's markdown-electric-backquote in gfm-mode"
+  (check-equal? '("Before.\n\n``` python\n|\n```\n\nAfter.\n" ("") none #f)
+    (markdown-test/commands:run "Before.\n\n|\n\nAfter.\n" "` ` `" '("python") '()))
+  (check-equal? '("Before ```|\n" () none #f) (markdown-test/commands:run "Before |\n" "` ` `" '() '()))
+  (check-equal? '("``|\n" () none #f) (markdown-test/commands:run "|\n" "` `" '() '()))
+  (check-equal? '("```|\n" () none #f)
+    (markdown-test/commands:run "|\n" "` ` `" '() (list (cons markdown:gfm-use-electric-backquote #f)))))
+
+(define (pasted text url)
+  (let ([b (markdown-test/commands:show! text)])
+    (views:with-view (view) (keys:run-as-input (test-user:client) editing:paste url))
+    (markdown-test/source:settled b)
+    (test-user:settle)
+    (test-user:text)))
+
+;; VS Code's markdown.editor.pasteUrlAsFormattedLink.enabled defaults to
+;; smartWithSelection; markdown-mode has no such paste.
+(test "markdown:paste-url-as-link is on: a pasted URL, trimmed, links the selected text"
+  (check-equal? "See [the site](https://x.example)| now.\n" (pasted "See ^the site| now.\n" "https://x.example"))
+  (check-equal? "See [the site](https://x.example)| now.\n" (pasted "See ^the site| now.\n" " https://x.example\n")))
+
+(test "a destination with unbalanced parentheses goes in <>, and unbalanced brackets in the text are escaped, as CommonMark needs"
+  (check-equal? "See [the site](<https://x.example/a)b>)| now.\n" (pasted "See ^the site| now.\n" "https://x.example/a)b"))
+  (check-equal? "See [a\\]b](https://x.example)| now.\n" (pasted "See ^a]b| now.\n" "https://x.example"))
+  (check-equal? "See [w(1)](https://x.example/w_(1))| now.\n" (pasted "See ^w(1)| now.\n" "https://x.example/w_(1)")))
+
+(test "a URL pastes as editing:paste pastes over more than one line, code, a link, a definition or a URL, and so does text that is no http, https, mailto or file URL, as VS Code's checks give"
+  (check-equal? "a\nbhttps://x.example| c\n" (pasted "^a\nb| c\n" "https://x.example"))
+  (check-equal? "`cmdhttps://x.example|` c\n" (pasted "`^cmd|` c\n" "https://x.example"))
+  (check-equal? "[thehttps://x.example| site](https://y.example)\n" (pasted "[^the| site](https://y.example)\n" "https://x.example"))
+  (check-equal? "[r]: https://r.examplehttps://x.example|\n" (pasted "[r]: ^https://r.example|\n" "https://x.example"))
+  (check-equal? "See https://a.examplehttps://x.example| now.\n" (pasted "See ^https://a.example| now.\n" "https://x.example"))
+  (check-equal? "See the siteftp://x.example| now.\n" (pasted "See ^the site| now.\n" "ftp://x.example"))
+  (check-equal? "See the sitehttps://x.example/a b| now.\n" (pasted "See ^the site| now.\n" "https://x.example/a b")))
+
+(test "C-c C-] completes a heading's or a rule's markup, as markdown-mode's markdown-complete does"
+  (check-equal? '("# Title| #\n" () none #f) (markdown-test/commands:run "#   Title|\n" "C-c C-]" '() '()))
+  (check-equal? '("## Title| ##\n" () none #f) (markdown-test/commands:run "## Title   ###|\n" "C-c C-]" '() '()))
+  (check-equal? '("# Title #|\n" () none "Markup at point is complete") (markdown-test/commands:run "# Title #|\n" "C-c C-]" '() '()))
+  (check-equal? '("Title text|\n==========\n\n" () none #f) (markdown-test/commands:run "Title  text|\n===\n" "C-c C-]" '() '()))
+  (check-equal? (list (string-append (make-string 79 #\-) "|\n") '() 'none #f) (markdown-test/commands:run "* * *|\n" "C-c C-]" '() '()))
+  (check-equal? '("plain|\n" () none "Nothing to complete at point") (markdown-test/commands:run "plain|\n" "C-c C-]" '() '())))
+
+;; markdown-mode's markdown-complete-buffer leaves point at the buffer's
+;; end; here a rewritten line takes point to its start.
+(test "C-c C-c ] completes every heading and rule of the buffer, as markdown-mode's markdown-complete-buffer does"
+  (check-equal? (list (string-append "|# A #\n\nB\n=\n\n" (make-string 79 #\-) "\n\n## C ##\n") '() 'none #f)
+    (markdown-test/commands:run "# A|\n\nB\n=\n\n- - -\n\n## C ##\n" "C-c C-c ]" '() '())))
+
+(test "C-c C-x C-e turns math on and off in the buffer's markdown:dialect, as markdown-mode's markdown-toggle-math does"
+  (let ([b (markdown-test/commands:show! "a $x$ b|\n")])
+    (test-user:press! "C-c C-x C-e")
+    (check (memq 'latex-math (buffers:with-buffer b (markdown:dialect))))
+    (test-user:press! "C-c C-x C-e")
+    (check (not (memq 'latex-math (buffers:with-buffer b (markdown:dialect)))))))
+
+(define (buffer-text name)
+  (let ([b (buffers:find name)]) (and b (let ([doc (buffers:document b)]) (buffers:text-between doc 0 (document:length doc))))))
+
+(test "C-c C-c c lists undefined references and C-c C-c u unused definitions, as markdown-mode does, a shortcut reference counting as a use"
+  (let ([b (markdown-test/commands:show! "See [a][x] and [b][y], [c][x].|\n\n[y]: https://y.example\n[z]: https://z.example\n")])
+    (test-user:press! "C-c C-c c")
+    (check-equal? "The following references are undefined:\n\nx (1 1)\n" (buffer-text (string-append "*Undefined references for " (buffers:name b) "*"))))
+  (let ([b (markdown-test/commands:show! "See [a][x] and [b][y], [r].|\n\n[y]: https://y.example\n[z]: https://z.example\n[r]: https://r.example\n")])
+    (test-user:press! "C-c C-c u")
+    (check-equal? "The following references are unused:\n\nz (4) [X]\n" (buffer-text (string-append "*Unused references for " (buffers:name b) "*"))))
+  (let ([b (markdown-test/commands:show! "See [a][y].|\n\n[y]: https://y.example\n")])
+    (test-user:press! "C-c C-c c")
+    (check-equal? #f (buffer-text (string-append "*Undefined references for " (buffers:name b) "*")))))
+
+(define (button-place list-buffer action)
+  (let* ([doc (buffers:document list-buffer)] [n (document:length doc)])
+    (let loop ([i 0])
+      (let ([t (document:token doc i)])
+        (if (and (document:node? t) (eq? (document:node-kind t) 'markdown:reference-button)
+                 (eq? (document:node-attribute t 'action) action))
+            (+ i 1)
+            (loop (+ i 1)))))))
+
+(test "an undefined reference's button adds its definition and the list is made again; X kills an unused definition"
+  (let* ([b (markdown-test/commands:show! "See [a][x].|\n")] [name (string-append "*Undefined references for " (buffers:name b) "*")])
+    (test-user:press! "C-c C-c c")
+    (let ([list-buffer (buffers:find name)])
+      (layout:switch-to-buffer list-buffer)
+      (views:set-point! (view) (button-place list-buffer 'define))
+      (test-user:press! "RET")
+      (markdown-test/source:settled b)
+      (check-equal? "See [a][x].\n\n[x]: \n" (buffer-text (buffers:name b)))
+      (check-equal? #f (buffers:find name))))
+  (let* ([b (markdown-test/commands:show! "See [a][y].|\n\n[y]: https://y.example\n[z]: https://z.example\n")]
+         [name (string-append "*Unused references for " (buffers:name b) "*")])
+    (test-user:press! "C-c C-c u")
+    (layout:switch-to-buffer (buffers:find name))
+    (views:set-point! (view) (button-place (buffers:find name) 'kill))
+    (test-user:press! "RET")
+    (markdown-test/source:settled b)
+    (check-equal? "See [a][y].\n\n[y]: https://y.example\n" (buffer-text (buffers:name b)))))
+
+(test "with several cursors, each that types a third backquote at a line's start gets a fenced block, the language asked once"
+  (let ([b (markdown-test/commands:show! "a\n|\n\nb\n\n\nc\n")])
+    (views:add-cursor! (view) (position-of "\n\nc"))
+    (test-user:press! "`")
+    (test-user:press! "`")
+    (test-user:press! "`")
+    (let ([p (minibuffer:current-prompt)])
+      (minibuffer:set-input! p "sh")
+      (test-user:press! "RET"))
+    (markdown-test/commands:quiet b)
+    (check-equal? "a\n\n``` sh\n\n```\n\nb\n\n``` sh\n\n```\n\nc\n" (buffer-text (buffers:name b)))))
+
+(test "C-c C-] and C-c C-c ] keep a quote's marks and an item's indentation before a heading or rule, where markdown-mode's line-start patterns leave them"
+  (check-equal? (list (string-append "> quote\n>\n> " (make-string 79 #\-) "|\n") '() 'none #f)
+    (markdown-test/commands:run "> quote\n>\n> * * *|\n" "C-c C-]" '() '()))
+  (check-equal? (list (string-append "- a\n\n  " (make-string 79 #\-) "|\n") '() 'none #f)
+    (markdown-test/commands:run "- a\n\n  * * *|\n" "C-c C-]" '() '()))
+  (check-equal? (list (string-append "|> quote\n>\n> " (make-string 79 #\-) "\n") '() 'none #f)
+    (markdown-test/commands:run "|> quote\n>\n> * * *\n" "C-c C-c ]" '() '())))

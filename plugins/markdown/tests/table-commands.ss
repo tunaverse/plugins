@@ -454,3 +454,23 @@
 (test "transposing keeps a row of dashes and digits, which is data, where markdown-mode drops it as a separator"
   (check-equal? '("| @a | -1 |\n| b | 2  |\n" () none #f)
     (markdown-test/commands:run "| a@ | b |\n|---|---|\n|-1|2|\n" "C-c C-c t" '() '() #\@)))
+
+(test "aligning writes the delimiter row with the header row's cell count, which GitHub requires; markdown-mode writes the widest row's"
+  (check-equal? '("| a  |\n|----|\n| bb | @c |\n" () none #f)
+    (markdown-test/commands:run "| a |\n|-|\n| bb | c@ |\n" "C-c C-d" '() '() #\@)))
+
+(test "aligning completes a delimiter row shorter than its header"
+  (check-equal? '("| a | b |\n|---|---|\n| @c |\n" () none #f)
+    (markdown-test/commands:run "| a | b |\n|---|\n| c@ |\n" "C-c C-d" '() '() #\@)))
+
+(test "C-c C-t a sets the column's alignment in the delimiter row, as markdown-ts-mode, and aligns the table while markdown:table-align? is on"
+  (check-equal? '("| a | b |\n|:-:|---|\n| @c | d |\n" ("") none #f)
+    (markdown-test/commands:run "| a | b |\n|---|---|\n| c@ | d |\n" "C-c C-t a" '(#\c) '() #\@))
+  (check-equal? '("| a | b |\n|---|--:|\n| c | @d |\n" #f)
+    (markdown-test/commands:run-command "| a | b |\n|---|---|\n| c | d@ |\n" markdown:table-align-column-right '() '() #\@)))
+
+(test "C-c C-t a on a column the delimiter row lacks leaves it, as markdown-ts-mode; outside a table it raises"
+  (check-equal? '("| a |\n|---|\n| b | c@ |\n" ("") none #f)
+    (markdown-test/commands:run "| a |\n|---|\n| b | c@ |\n" "C-c C-t a" '(#\l) '() #\@))
+  (check-equal? '("text@\n" "Not at a table")
+    (markdown-test/commands:run-command "text@\n" markdown:table-align-column-left '() '() #\@)))
