@@ -1133,7 +1133,7 @@
         (client-in-flight-set! c #f)
         (let ([waiting (client-waiting c)])
           (when waiting
-            (dispatch-screen! c waiting (real-time))))
+            (dispatch-screen! c (car waiting) (cdr waiting) (real-time))))
         (wake-applied! c))))
 
   ;; A page cannot have applied a screen Tuna has not sent it, and a post
@@ -1298,21 +1298,22 @@
                               (when (eq? (client-waiting-timer c) timer)
                                 (client-waiting-timer-set! c #f)
                                 (let ([waiting (client-waiting c)])
-                                  (when (fx<= (fx+ (unconfirmed-bytes c) (event-size waiting)) stream-limit)
-                                    (dispatch-screen! c waiting (real-time))))))))])
+                                  (when (fx<= (fx+ (unconfirmed-bytes c) (event-size (car waiting))) stream-limit)
+                                    (dispatch-screen! c (car waiting) (cdr waiting) (real-time))))))))])
           (client-waiting-timer-set! c timer)))))
 
   ;; A screen the stream library cannot hold whole would fail the stream,
   ;; and the page's next stream would be sent the same screen, so it is
   ;; not sent at all. Caller holds the lock.
-  ;; What became of the page's inputs is told as of when the screen goes.
-  (define (dispatch-screen! c content now)
+  ;; INPUTS is what became of the page's inputs when the screen was drawn:
+  ;; one that ended since is not in it, and the page would take it back.
+  (define (dispatch-screen! c content inputs now)
     (let ([size (event-size content)])
       (drop-waiting! c)
       (start-limit! c)
       (if (fx> size stream-limit)
           (begin (too-large c size) (wake-applied! c))
-          (let ([n (fx+ (client-count c) 1)] [stream (client-stream c)] [inputs (inputs-text c)])
+          (let ([n (fx+ (client-count c) 1)] [stream (client-stream c)])
             (client-count-set! c n)
             (client-inputs-shown-set! c inputs)
             (client-in-flight-set! c n)
@@ -1406,7 +1407,7 @@
         (set! files-checked now)
         (check-files!))
       (with-lock
-        (let ([content (content-and-calls! c content)] [last (client-last c)] [stream (client-stream c)] [w (client-wait c)])
+        (let ([content (content-and-calls! c content)] [inputs (inputs-text c)] [last (client-last c)] [stream (client-stream c)] [w (client-wait c)])
           (when w (page-wait-drawn?-set! w #t))
           (when (memq c opening)
             (client-first-set! c content)
@@ -1419,7 +1420,7 @@
           ;; sent a screen its later input can name.
           (when (and stream
                      (or (eq? (client-fence c) 'reported)
-                         (not (equal? (inputs-text c) (client-inputs-shown c)))
+                         (not (equal? inputs (client-inputs-shown c)))
                          (not (and last (bytevector=? content last)))))
             (when (eq? (client-fence c) 'reported)
               (client-fence-set! c (fx+ (client-count c) 1)))
@@ -1428,9 +1429,9 @@
                      (or (fx< (fx- now (client-sent-at c)) confirmation-wait)
                          (fx> (fx+ (unconfirmed-bytes c) (event-size content)) stream-limit)))
                 (begin
-                  (client-waiting-set! c content)
+                  (client-waiting-set! c (cons content inputs))
                   (time-waiting! c now))
-                (dispatch-screen! c content now)))
+                (dispatch-screen! c content inputs now)))
           (unless (client-waiting c)
             (start-limit! c))))))
 

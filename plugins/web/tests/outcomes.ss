@@ -178,3 +178,15 @@
   (check-equal? '(answered (note 80)) (taken!))
   (check-equal? 80 (web:input-field c "n"))
   (check-equal? #t (guard (e [(assertion-violation? e) #t]) (web:input-field 'nobody "n") #f)))
+
+(test "a screen that waited behind another tells what had become of the inputs when it was drawn, not of one that ended as it waited, whose effect it does not show"
+  (web:send-screen! c (haml (:p "sent at once")) "Tuna")
+  (let* ([sent (cadr (web-test/http:next p 1))] [before (web-test/http:outcomes p)])
+    (web:send-screen! c (haml (:p "waits")) "Tuna")
+    (check-equal? 204 (post! "note"))
+    (test-runner:wait-for-batch)
+    (web-test/http:confirm! p sent)
+    (set! applied (cadr (web-test/http:next p 1)))
+    (check-equal? before (web-test/http:outcomes p))
+    (web-test/http:confirm! p applied)
+    (check-equal? (+ (car before) 1) (car (screen)))))
