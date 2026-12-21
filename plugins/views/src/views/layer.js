@@ -708,6 +708,8 @@ function kindStep(entry) {
     return { point: r.point, side: r.side, mark, goal: r.goal ?? null, temporary, kept: r.kept ?? null, ambiguous: r.ambiguous === true }
   }) }
   if (pointer) drag = step.cursors[0].mark ?? step.cursors[0].point
+  // Rows that hold text Tuna has not confirmed may break elsewhere in
+  // the end, so a move over them is left for Tuna to ask about.
   const count = results[0].count
   if (count !== undefined && results.every((r) => r.count === count) && written.length === 0) {
     const place = (c) => [c.point, c.side, c.goal]
