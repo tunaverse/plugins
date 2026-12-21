@@ -623,6 +623,27 @@
   (check-equal? '(11 #(0 10)) (list (views:point v) (caret-line)))
   (electric-newlines!))
 
+(define (landings-posted)
+  (vector->list (evaluate "window.__relay.log.map((b) => JSON.parse(b).event).filter((e) => e?.type === 'key').map((e) => e.landing !== undefined)")))
+
+(test "with previews off a Down says where it landed, from where a press before it did, and neither shows; an edit shows, with the caret after it, through a Down behind it"
+  (options:set! views:show-previews? #f)
+  (set-text! "hello world\nnext line\nlast line\n" 3)
+  (relay "log.splice(0)")
+  (hold!)
+  (press! "ArrowDown")
+  (click! 0 6)
+  (press! "ArrowDown")
+  (check-equal? '(#(0 2) (#t #t)) (list (caret-line) (landings-posted)))
+  (dispatch! "insertText" "word" #f)
+  (press! "ArrowDown")
+  (check-equal? '("heword" #(0 6) (#t #t #f)) (list (substring (line 0) 0 6) (caret-line) (landings-posted)))
+  (release!)
+  (quiet!)
+  (check-equal? '("heword" 1) (list (substring (line 0) 0 6) (vector-ref (caret-line) 0)))
+  (options:set! views:show-previews? #t)
+  (settle!))
+
 ;; Every caret painted in the view: where each stands from the rows'
 ;; corner.
 (define (carets-painted)
