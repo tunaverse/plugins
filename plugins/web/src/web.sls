@@ -63,7 +63,7 @@
             (mutable waiting) (mutable waiting-timer) (mutable calls) (mutable call-count)
             (mutable links) (mutable scripts-version) (mutable title) (mutable first)
             (mutable held) (mutable own-waits) (mutable deferred) (mutable item-tasks) (mutable quit-cancelled)
-            (mutable quit-tests) (mutable question) (mutable wait) (mutable resumed) (mutable fence) (mutable fenced)
+            (mutable quit-tests) (mutable quits) (mutable question) (mutable wait) (mutable resumed) (mutable fence) (mutable fenced)
             (mutable inputs-shown) (mutable input-readers) (mutable applied-waiters))
     (protocol
       (lambda (new)
@@ -72,7 +72,7 @@
                (make-eqv-hashtable) 1 0 #f 0 '()
                (make-eqv-hashtable) 1 0 #f '()
                #f #f 0 #f #f 0 #f 0 '() #f #f '() 0
-               links scripts-version "Tuna" #f 0 '() '() '() #f '() 0 #f #f #f 0 #f '() '())))))
+               links scripts-version "Tuna" #f 0 '() '() '() #f '() '() 0 #f #f #f 0 #f '() '())))))
 
   (define-record-type own-wait
     (sealed #t)
@@ -480,7 +480,8 @@
       [(hashtable-contains? (client-inputs c) n) #f]
       [else
        (when (quit? c item)
-         (quit-item-task! c n))
+         (quit-item-task! c n)
+         (client-quits-set! c (cons n (unrun-quits c))))
        (hashtable-set! (client-inputs c) n (make-parked item after applied))
        (client-seen-input-set! c (fxmax n (client-seen-input c)))
        (client-seen-report-set! c (fxmax after (client-seen-report c)))
@@ -692,6 +693,8 @@
     (client-deferred-set! c '())
     (end-inputs! c (fx+ (client-through c) 1) (fx- (client-next-input c) 1) 'discarded))
 
+  (define (unrun-quits c) (remp (lambda (n) (ended? c n)) (client-quits c)))
+
   ;; Caller holds the lock. W is the wait of the task the quit numbered N cancels.
   ;; Its wait ends here and not when the task next runs, so a second quit
   ;; finds no wait to end again. What came from the page before the quit
@@ -700,6 +703,7 @@
   ;; first, and no fence is raised, which would discard the quit itself:
   ;; the user knows of a quit without being shown it. An input sent
   ;; before the quit that comes after it is late, and is not counted.
+  ;; Nor is an earlier quit, typed to end the command and not for it.
   ;; A quit that comes once the answer has finds no wait, though its
   ;; command may not have run again: what is held behind the command then
   ;; runs after it, as it would had the quit come a moment later.
@@ -715,7 +719,8 @@
   (define (discard-before! c n)
     (let* ([inputs (client-inputs c)]
            [before (filter (lambda (k) (fx< k n)) (vector->list (hashtable-keys inputs)))]
-           [count (fx+ (discard-held! c) (length before))])
+           [quits (length (filter (lambda (q) (fx< q n)) (unrun-quits c)))]
+           [count (fx- (fx+ (discard-held! c) (length before)) quits)])
       (end-inputs! c (client-next-input c) (fx- n 1) 'discarded)
       (for-each (lambda (k) (hashtable-delete! inputs k)) before)
       (client-next-input-set! c (fxmax (client-next-input c) n))
@@ -1305,8 +1310,7 @@
   ;; A screen the stream library cannot hold whole would fail the stream,
   ;; and the page's next stream would be sent the same screen, so it is
   ;; not sent at all. Caller holds the lock.
-  ;; INPUTS is what became of the page's inputs when the screen was drawn:
-  ;; one that ended since is not in it, and the page would take it back.
+  ;; INPUTS is told as of the draw: the screen shows nothing of one that ended since.
   (define (dispatch-screen! c content inputs now)
     (let ([size (event-size content)])
       (drop-waiting! c)

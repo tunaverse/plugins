@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (web) (tables) (web-test http)
+(import (tuna) (test) (test-runner) (web) (haml) (tables) (web-test http)
         (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 
 (web-test/http:use-url! (lambda () (web:url)))
@@ -140,3 +140,36 @@
           1)))
     (settle!)
     (check-equal? '((cancelled quit) quit) (taken!))))
+
+;; Posted in the main thread's own time, the command has not started when
+;; the inputs after it arrive, so a quit among them finds nothing to
+;; cancel and is queued behind it.
+(define (step-with-queued! n . types)
+  (taken!)
+  (for-each
+    (lambda (type k)
+      (check-equal? 204
+        (web-test/http:status
+          (web-test/http:post-in-batch "/input" '(("content-type" . "application/json"))
+            (format "{\"client\": ~s, \"applied\": 0, \"event\": {\"type\": ~s, \"n\": ~a}, \"after\": 2}" (web-test/http:id p) type (+ n k))))))
+    (cons "step" types) (iota (+ 1 (length types))))
+  (test-runner:wait-for-batch))
+
+(define (quit-reports! n)
+  (shown
+    (test-runner:reports-during
+      (lambda ()
+        (web-test/http:send-posts! p (list (list 'input n 2 '(("type" . "quit")))))
+        (settle!)))))
+
+(test "a quit does not count or report an earlier one still queued behind the command, but does an input typed between them; none of them runs"
+  (step-with-queued! 21 "quit")
+  (check-equal? '() (quit-reports! 23))
+  (check-equal? '((cancelled quit) quit) (taken!))
+  (step-with-queued! 24 "quit" "note")
+  (check-equal? '((test-step "a quit ended it, so 1 input typed after it was not run")) (quit-reports! 27))
+  (check-equal? '((cancelled quit) quit) (taken!))
+  (web:send-screen! c (haml (:p "after")) "Tuna")
+  (let ([told (begin (web-test/http:next p 1) (web-test/http:outcomes p))])
+    (check-equal? 27 (car told))
+    (check-equal? '((22 22 discarded) (25 26 discarded)) (filter (lambda (run) (>= (car run) 22)) (cadr told)))))
