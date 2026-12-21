@@ -2496,3 +2496,7 @@
 (hooks:add! target-finders %identifier-target 20)
 (hooks:add! target-finders %expression-target 30)
 (hooks:add! target-finders %top-level-form-target 60)
+;; The selected match moves in the list that shows the matches, which
+;; completion-list and completion-popup mark for ui's kinds.
+(tables:set! views:previews next "row-down")
+(tables:set! views:previews previous "row-up")

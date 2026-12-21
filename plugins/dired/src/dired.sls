@@ -1015,7 +1015,7 @@
             (:div.dired-mark ([data-face "dired.mark"]) (if mark (string mark) " "))
             (map (lambda (c) (haml (:div ([class "dired-" (symbol->string c)]) (%column-text c a))))
                  (%shown-columns))
-            (:div.dired-name ([data-tuna-at (views:keymap-mark name-keymap)])
+            (:div.dired-name ([data-tuna-at (views:keymap-mark name-keymap)] [data-landing])
               (when (icons?) (%draw-icon node))
               (:div ([data-face (%name-face node a)]) (views:draw-children view node)))
             (when (and (not (hide-details?)) (file-attributes-target a))
@@ -1124,6 +1124,10 @@
 (keys:bind! keymap "S-SPC" previous-line)
 (keys:remap! keymap editing:next-line next-line)
 (keys:remap! keymap editing:previous-line previous-line)
+;; A line motion lands on the start of a name, which the page finds by
+;; the names drawn as landings.
+(tables:set! views:previews next-line "landing-down")
+(tables:set! views:previews previous-line "landing-up")
 (keys:bind! keymap "m" mark)
 (keys:bind! keymap "* m" mark)
 (keys:bind! keymap "u" unmark)

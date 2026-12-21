@@ -2898,4 +2898,5 @@
 (hooks:add! keys:find-keymaps %choosing-keymaps -5)
 (tables:set! views:position-describers list describe-list)
 (tables:set! web:stylesheets 'ui "ui/ui.css")
+(tables:set! web:scripts 'ui-previews "ui/previews.js")
 (hooks:add! buffers:killed forget-buffer!)

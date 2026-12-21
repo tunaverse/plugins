@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp page) (proced) (proced-test) (system-processes) (views-test text)
+(import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp page) (json) (proced) (proced-test) (system-processes) (views-test text)
         (processes) (buffers) (document) (views) (layout) (options) (echo-area) (minibuffer) (completion)
         (command-picker) (header-line) (design-tokens))
 
@@ -93,8 +93,7 @@
   (test-browser:press! page "C-SPC")
   (test-browser:press! page "C-n C-n")
   (test-browser:wait-for-applied page)
-  (let ([order (proced-test:pids)] [region (lambda () (map (lambda (e) (test-browser:call (lambda () (element-text e))))
-                                                           (query (format "#view-~a .region-line" (view-id)))))])
+  (let ([order (proced-test:pids)] [region (lambda () (vector->list (cdr (assoc "ends" (string->json (attribute (car (query (format "#view-~a" (view-id)))) "regions"))))))])
     (let ([covered (region)])
       (proced-test:set-local! proced:descending? #f)
       (proced-test:wait-for-rewrite)

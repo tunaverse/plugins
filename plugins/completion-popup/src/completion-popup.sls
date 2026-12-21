@@ -29,8 +29,13 @@
 ;; A width from the rows would need every row drawn to know it, and would
 ;; change as the popup scrolls to rows not drawn before.
 (define (%draw-root node view)
-  (haml (:div.completion-popup ([style (string-append "--completion-popup-width:" (number->string (width)) "ch")])
+  (haml (:div.completion-popup ([style (string-append "--completion-popup-width:" (number->string (width)) "ch")]
+                                [data-ui-rows-for (%completed-view-id view)])
           (views:draw-children view node))))
+
+(define (%completed-view-id popup)
+  (let ([l (find (lambda (l) (eqv? (%shown-popup-id l) (views:id popup))) %popups)])
+    (and l (number->string (views:id (completion:session-view (completion/rows:session (%shown-rows l))))))))
 
 (buffers:define-kind %root (content nodes) (draw %draw-root))
 
