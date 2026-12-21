@@ -1,6 +1,7 @@
 #!tuna
 (import (buffers) (document) (views) (keys) (commands) (modes) (editing) (kill-ring) (layout) (ui)
-        (files) (jobs) (ask) (web) (haml) (completion) (files attributes) (dired reading) (hooks) (options) (tables) (saved)
+        (files) (file-icons) (icons) (mode-icons) (jobs) (ask) (web) (haml) (completion) (files attributes) (dired reading)
+        (hooks) (options) (tables) (saved)
         (only (datetime) format-date-time instant->zoned-date-time make-instant local-time-zone))
 
 (define %self (current-owner))
@@ -35,6 +36,9 @@
 (options:define-option columns (list (column mode) (column links) (column owner) (column group) (column size) (column time))
   %columns?
   "The columns drawn before each name, in order, each given with dired:column.")
+
+(options:define-option icons? #t boolean?
+  "When true, each entry's icon is drawn before its name.")
 
 (options:define-option free-space? #t boolean?
   "When true, the header gives the space available on the folder's file system.")
@@ -1224,14 +1228,24 @@
             [else #f])]
     [else "dired.marked"]))
 
+;; An empty box, where no loaded set draws the icon, keeps the names in
+;; one column.
+(define (%draw-icon node a)
+  (let ([path (document:node-attribute node 'path)])
+    (haml (:span.dired-icon ([aria-hidden "true"])
+            (icons:icon (if (eq? (file-attributes-type a) (file-type folder))
+                            (file-icons:for-folder path #f)
+                            (file-icons:for-file path)))))))
+
 (define (%draw-entry node view)
   (let ([a (document:node-attribute node 'attributes)] [mark (document:node-attribute node 'mark)])
     (haml (:div.dired-entry ([data-mark (and mark (string mark))])
             (:div.dired-mark ([data-face "dired.mark"]) (if mark (string mark) " "))
             (map (lambda (c) (haml (:div ([class "dired-" (symbol->string c)]) (%column-text c a))))
                  (%shown-columns))
-            (:div.dired-name ([data-tuna-at (views:keymap-mark name-keymap)] [data-face (%name-face node a)])
-              (views:draw-children view node))
+            (:div.dired-name ([data-tuna-at (views:keymap-mark name-keymap)])
+              (when (icons?) (%draw-icon node a))
+              (:div ([data-face (%name-face node a)]) (views:draw-children view node)))
             (when (and (not (hide-details?)) (file-attributes-target a))
               (:div.dired-target "-> " (file-attributes-target a)))))))
 
@@ -1319,6 +1333,7 @@
 (hooks:add! files:after-rename %follow-rename)
 (hooks:add! buffers:killed %forget-killed)
 (hooks:add! omitted default-omitted?)
+(tables:set! mode-icons:icons mode 'folder)
 (tables:set! web:stylesheets 'dired "dired/dired.css")
 (keys:bind! keys:global "C-x d" open)
 (keys:bind! keys:global "C-x C-j" jump)

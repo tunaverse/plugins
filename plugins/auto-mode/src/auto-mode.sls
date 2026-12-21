@@ -1,5 +1,6 @@
 #!tuna
-(import (buffers) (document) (files) (languages) (modes) (commands) (hooks) (options) (tables))
+(import (buffers) (document) (files) (languages) (modes) (commands) (hooks) (options) (tables)
+        (auto-mode globs))
 
 (hooks:define-hook choosers
   "Called with a buffer and a name; each entry returns a major mode or #f, and auto-mode:choose takes the first mode returned.")
@@ -13,8 +14,7 @@
 (options:define-option default-mode modes:fundamental symbol?
   "The major mode auto-mode:choose returns when no chooser gives one.")
 
-(module %internals (check-buffer interpreter without-version without-backup-version without-ignored-suffix file-name-keys glob?
-                    glob-match-length)
+(module %internals (check-buffer interpreter without-version without-backup-version without-ignored-suffix file-name-keys)
 
   (define (check-buffer who b)
     (unless (buffers:buffer? b)
@@ -138,36 +138,7 @@
     (let* ([base (after-last #\/ name)] [lower (string-downcase base)])
       (if (string=? lower base)
           (suffixes base)
-          (append (suffixes base) (suffixes lower)))))
-
-  (define (glob? pattern)
-    (exists (lambda (c) (memv c '(#\* #\? #\/))) (string->list pattern)))
-
-  (define (part-matches? glob text)
-    (let ([g (string-length glob)] [n (string-length text)])
-      (let loop ([i 0] [j 0] [star #f] [star-j 0])
-        (cond
-          [(fx= i g)
-           (or (fx= j n)
-               (and star (fx< star-j n) (loop (fx+ star 1) (fx+ star-j 1) star (fx+ star-j 1))))]
-          [(char=? (string-ref glob i) #\*) (loop (fx+ i 1) j i j)]
-          [(and (fx< j n) (or (char=? (string-ref glob i) #\?) (char=? (string-ref glob i) (string-ref text j))))
-           (loop (fx+ i 1) (fx+ j 1) star star-j)]
-          [(and star (fx< star-j n)) (loop (fx+ star 1) (fx+ star-j 1) star (fx+ star-j 1))]
-          [else #f]))))
-
-  (define (split-parts s)
-    (let loop ([i (fx- (string-length s) 1)] [end (string-length s)] [acc '()])
-      (cond
-        [(fx< i 0) (cons (substring s 0 end) acc)]
-        [(char=? (string-ref s i) #\/) (loop (fx- i 1) i (cons (substring s (fx+ i 1) end) acc))]
-        [else (loop (fx- i 1) end acc)])))
-
-  (define (glob-match-length glob name)
-    (let* ([globs (split-parts glob)] [names (split-parts name)] [k (length globs)] [n (length names)])
-      (and (fx<= k n)
-           (for-all part-matches? globs (list-tail names (fx- n k)))
-           (fold-left (lambda (count c) (if (memv c '(#\* #\?)) count (fx+ count 1))) 0 (string->list glob))))))
+          (append (suffixes base) (suffixes lower))))))
 
 (import %internals)
 
@@ -193,40 +164,41 @@
                (let ([entries (%language-entries languages:interpreters languages:interpreters-of)])
                  (%language-mode (exists (lambda (p) (%language-with entries p)) programs))))))))
 
-(define (%best-glob patterns name)
-  (let loop ([patterns patterns] [best #f] [best-length -1])
-    (if (null? patterns)
-        best
-        (let ([count (and (string? (caar patterns)) (glob? (caar patterns)) (glob-match-length (caar patterns) name))])
-          (if (and count (fx> count best-length))
-              (loop (cdr patterns) (car patterns) count)
-              (loop (cdr patterns) best best-length))))))
-
-(define (%user-entry name)
-  (or (exists (lambda (key) (tables:ref file-names key #f)) (file-name-keys name))
-      (let ([glob (%best-glob (tables:entries file-names) name)]) (and glob (cdr glob)))))
+(define (%user-entry name counts?)
+  (or (exists (lambda (key) (let ([found (tables:ref file-names key #f)]) (and found (counts? found) found))) (file-name-keys name))
+      (let ([glob (best-glob (filter (lambda (entry) (counts? (cdr entry))) (tables:entries file-names)) name)])
+        (and glob (cdr glob)))))
 
 (define (%language-file-name name)
   (let ([entries (%language-entries languages:file-names languages:file-names-of)])
     (%language-mode
       (or (exists (lambda (key) (%language-with entries key)) (file-name-keys name))
-          (let ([glob (%best-glob (apply append (map (lambda (entry) (map (lambda (p) (cons p (car entry))) (cdr entry)))
-                                                     entries))
-                                  name)])
+          (let ([glob (best-glob (apply append (map (lambda (entry) (map (lambda (p) (cons p (car entry))) (cdr entry)))
+                                                    entries))
+                                 name)])
             (and glob (cdr glob)))))))
+
+;; A procedure in the user's table is called with the name it was found
+;; by, which may be without a version or a suffix such as .bak.
+(define (%entry-and-name name counts?)
+  (let loop ([name (without-backup-version name)])
+    (cond
+      [(or (%user-entry name counts?) (%language-file-name name)) => (lambda (found) (values found name))]
+      [(without-ignored-suffix name) => loop]
+      [else (values #f name)])))
 
 (define (by-file-name buffer name)
   (check-buffer 'auto-mode:by-file-name buffer)
   (unless (string? name)
     (assertion-violation 'auto-mode:by-file-name "not a string" name))
-  (let loop ([name (without-backup-version name)])
-    (let ([found (%user-entry name)])
-      (cond
-        [(procedure? found) (found buffer name)]
-        [found]
-        [(%language-file-name name)]
-        [(without-ignored-suffix name) => loop]
-        [else #f]))))
+  (let-values ([(found name) (%entry-and-name name (lambda (entry) #t))])
+    (if (procedure? found) (found buffer name) found)))
+
+(define (mode-for-name name)
+  (unless (string? name)
+    (assertion-violation 'auto-mode:mode-for-name "not a string" name))
+  (let-values ([(found name) (%entry-and-name name (lambda (entry) (not (procedure? entry))))])
+    (or found (options:setting default-mode))))
 
 (define choose
   (case-lambda

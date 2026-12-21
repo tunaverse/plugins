@@ -1,0 +1,5 @@
+# file-icons
+
+Which icon stands for a file or folder, by its name alone. A file takes its entry in `file-icons:names`, a table of file names and globs where the user's entry wins over a plugin's, then the icon of the mode the name opens in, from `mode-icons`, then `file`. A folder takes its entry in `file-icons:folder-names`, which works the same way, then `folder-NAME` when a loaded set of `icons` draws it, else `folder`; an open one takes `folder-NAME-open` first, and `folder-open` before `folder`. `dired` draws them.
+
+The table ships names whose icon is other than their mode's, each with the picture Material Icon Theme 5.41.0 gives it in `src/core/icons/fileIcons.ts`: a project's documents, the package, build and version-control files of languages Tuna has a mode for, test files, and common kinds of file with no mode, such as images and archives. The folder entries come from `folderIcons.ts` beside it: common folders whose picture has another name, such as `.git`, `tests` and `node_modules`.

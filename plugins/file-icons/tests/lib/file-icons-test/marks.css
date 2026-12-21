@@ -1,0 +1,7 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  [data-icon-set]::before {
+    content: "*";
+  }
+}

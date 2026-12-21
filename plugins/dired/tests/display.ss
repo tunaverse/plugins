@@ -125,7 +125,8 @@
 
 (define (name-face name)
   (let ([entry (find (lambda (e) (dired-test:holding? e "dired-name" name)) (dired-test:drawn "dired-entry"))])
-    (test-user:element-attribute (car (test-user:elements entry "dired-name")) "data-face")))
+    (let ([faced (test-user:elements-with (car (test-user:elements entry "dired-name")) "data-face")])
+      (and (pair? faced) (test-user:element-attribute (car faced) "data-face")))))
 
 (test "a name is drawn in the face of its mark, else of its kind: marked, flagged, folder, link and broken link"
   (dired-test:symlink! "new.txt" "d/link")

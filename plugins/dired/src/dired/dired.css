@@ -28,7 +28,19 @@
   }
 
   .dired-name {
-    min-inline-size: 0;
+    display: flex;
+    align-items: baseline;
+    column-gap: var(--dired-icon-gap, 0.75ch);
+  }
+
+  .dired-icon {
+    flex: none;
+    display: grid;
+    align-content: center;
+    align-self: start;
+    inline-size: 1rem;
+    block-size: 1lh;
+    color: var(--dired-icon-color, var(--tuna-text-muted));
   }
 
   .dired-summary {
