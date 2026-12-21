@@ -1408,7 +1408,9 @@ function start(host, root) {
     move(s, least(at.along[0], at.along[1], box.along[0], box.along[1]))
     showAcross(at.across, box.across)
     if (moved) {
-      owed = true
+      // The caret the page shows ahead of Tuna is the layer's, which owes
+      // no facts: a held key would post them every frame.
+      owed ||= displayed(host) === null
       // The page moved the view itself: where the reader had the text
       // is where the view was.
       forgetPins()
@@ -2023,7 +2025,7 @@ function start(host, root) {
   }
 
   const onScroll = () => {
-    due = true
+    due ||= offset() !== known.top || offsetAcross() !== known.left
     if (!hand && byHand()) grab()
     scrolling = hand
     known = look()

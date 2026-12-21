@@ -161,6 +161,21 @@
     (delay! 0)
     (check-equal? left (scroll-top))))
 
+;; Each post waits for a free connection, six at most to one server, so
+;; facts told for every frame of a held key queue the answers Tuna waits
+;; on behind them.
+(test "Down held before Tuna has run any keeps the view on the caret shown and posts no facts for it"
+  (show! prose 1)
+  (delay! 800)
+  (evaluate "(window.__relay.log.splice(0), window.__relay.holdStream())")
+  (press-every (downs 40) 2)
+  (let ([reports (evaluate "window.__relay.log.filter((b) => b.startsWith('{\"report\"')).length")] [top (scroll-top)])
+    (evaluate "(window.__relay.sendStream(), true)")
+    (wait-for-inputs!)
+    (delay! 0)
+    (check (> top 0))
+    (check-equal? 0 reports)))
+
 (define (region) (list (evaluate "window.__region()") (evaluate (format "window.__ends(~a)" (views:id (view))))))
 
 (define (keydown! key shift)
