@@ -29,9 +29,13 @@
 
 (define-record-type %list
   (sealed #t)
-  (fields listed (mutable outline) (mutable entries) (mutable identities)))
+  (fields (mutable listed) (mutable outline) (mutable entries) (mutable identities)))
 
 (define %lists (make-weak-eq-hashtable))
+
+(define %follower #f)
+
+(define (%listed-buffer l) (let ([b (%list-listed l)]) (and b (buffers:live? b) b)))
 
 (define (%name-datum e)
   (let* ([kind (outline:entry-kind e)] [k (tables:ref outline:kinds kind #f)])
@@ -63,7 +67,7 @@
 ;; list that read only at a change would stop following its buffer after
 ;; a remake that changes nothing.
 (define (%read! l)
-  (let ([o (outline:cached (%list-listed l))])
+  (let* ([b (%listed-buffer l)] [o (and b (outline:cached b))])
     (unless (or (not o) (eq? o (%list-outline l))) (%take! l o))
     (%list-outline l)))
 
@@ -92,17 +96,79 @@
               selected)))
 
 (define (%list-directory lb)
-  (let ([l (eq-hashtable-ref %lists lb #f)])
-    (and l (files:directory (%list-listed l)))))
+  (let* ([l (eq-hashtable-ref %lists lb #f)] [b (and l (%listed-buffer l))])
+    (and b (files:directory b))))
+
+(define (%make-list! lb listed)
+  (buffers:set-silent! lb #t)
+  (eq-hashtable-set! %lists lb (make-%list listed #f (make-hashtable string-hash string=?) (make-eq-hashtable)))
+  (modes:set-major-mode mode lb)
+  lb)
 
 (define (%list-buffer b)
-  (or (exists (lambda (lb) (and (buffers:live? lb) (eq? (%list-listed (eq-hashtable-ref %lists lb #f)) b) lb))
+  (or (exists (lambda (lb) (and (buffers:live? lb) (not (eq? lb %follower)) (eq? (%list-listed (eq-hashtable-ref %lists lb #f)) b) lb))
               (vector->list (hashtable-keys %lists)))
-      (let ([lb (buffers:make (buffers:free-name (string-append "*Outline " (buffers:name b) "*")) (%contents '()))])
-        (buffers:set-silent! lb #t)
-        (eq-hashtable-set! %lists lb (make-%list b #f (make-hashtable string-hash string=?) (make-eq-hashtable)))
-        (modes:set-major-mode mode lb)
-        lb)))
+      (%make-list! (buffers:make (buffers:free-name (string-append "*Outline " (buffers:name b) "*")) (%contents '())) b)))
+
+(define %self (current-owner))
+
+(define %follower-drawn? #f)
+
+(define (buffer)
+  (unless (and %follower (buffers:live? %follower))
+    (set! %follower (%make-list! (or (buffers:find " *Outline*") (buffers:make " *Outline*" (%contents '()))) #f))
+    (set! %follower-drawn? #f)
+    (buffers:with-buffer %follower (options:set-local! layout:view-title "Outline")))
+  %follower)
+
+(define (%users-view)
+  (find (lambda (v)
+          (let ([atom (layout:view-node v)])
+            (and atom (not (layout:locked? atom)) (not (layout:dedicated? (layout:region-of atom))))))
+        (layout:selection-order)))
+
+(define (%may-follow? b)
+  (and b (not (buffers:internal-name? (buffers:name b))) (not (eq-hashtable-contains? %lists b))))
+
+(define (%list! b)
+  (let* ([l (eq-hashtable-ref %lists %follower #f)] [was (and (%list-outline l) (%list-listed l))] [v (%users-view)])
+    (%list-listed-set! l b)
+    (cond
+      [(and b (outline:cached b))
+       (%fill! %follower)
+       (when (and v (eq? (views:buffer v) b) (not (eq? b was)))
+         (for-each (lambda (list-view) (%select-entry-at! %follower list-view (views:point v))) (%views-of %follower)))]
+      [else
+       (%list-outline-set! l #f)
+       (hashtable-clear! (%list-entries l))
+       (buffers:reconcile! %follower (document:token (buffers:document %follower) 0) '())
+       (when b (%ask-outline! b))])))
+
+;; outline makes the first outline of a buffer only read once Tuna is
+;; idle; asked for, it comes at once and is listed by outline:updated.
+(define (%ask-outline! b)
+  (call-as-owner %self
+    (lambda () (spawn-task (lambda (restore) (when (buffers:live? b) (outline:get b)))))))
+
+(define (%listing-stands? l b)
+  (and (eq? b (%list-listed l)) (eq? (not (%list-outline l)) (not (and b (outline:cached b))))))
+
+;; Reading an outline has it made and kept current, so a list that no
+;; view draws reads none and is brought up to date when one does.
+(define (%follow!)
+  (when (and %follower (buffers:live? %follower))
+    (let ([drawn? (pair? (%views-of %follower))])
+      (when drawn?
+        (let* ([l (eq-hashtable-ref %lists %follower #f)] [v (%users-view)] [shown (and v (views:buffer v))]
+               [b (if (%may-follow? shown) shown (%listed-buffer l))])
+          (unless (and %follower-drawn? (%listing-stands? l b))
+            (%list! b))))
+      (set! %follower-drawn? drawn?))))
+
+;; A raise here would skip the advice inside, which draws every client.
+(define (%end-batch ended)
+  (guard (c [(not (cancelled? c)) (report c)]) (%follow!))
+  (ended))
 
 (commands:define-command (show)
   "Shows the current buffer's outline in a list in another view and selects it, with the row of the entry holding point selected."
@@ -121,6 +187,10 @@
     (unless e (error who "Nothing at point"))
     (values l view e)))
 
+(define (%view-of-listed list-view b)
+  (let ([v (and (eq? (views:buffer list-view) %follower) (%users-view))])
+    (if (and v (eq? (views:buffer v) b)) v (layout:display-buffer b layout:display-in-other-view))))
+
 ;; jump-history:push! records in the selected view's history, so the
 ;; place is recorded once the view it was left in is selected, and
 ;; selected again when the list stays.
@@ -128,7 +198,7 @@
   (let-values ([(l list-view e) (%selected who)])
     (let* ([b (%list-listed l)] [at (and (buffers:live? b) (outline:map (%list-outline l) (outline:entry-point e)))])
       (unless at (error who "The listed buffer changed too much since its outline was made; press g"))
-      (let* ([view (layout:display-buffer b layout:display-in-other-view)] [left (views:point view)])
+      (let* ([view (%view-of-listed list-view b)] [left (views:point view)])
         (views:set-point! view at)
         (cond
           [record?
@@ -179,7 +249,8 @@
   "Forgets the listed buffer's outline and makes the list again from a new one."
   (let* ([lb (views:buffer (views:current))] [l (eq-hashtable-ref %lists lb #f)])
     (unless l (error 'outline-list:refresh "Not an outline list"))
-    (let ([b (%list-listed l)])
+    (let ([b (%listed-buffer l)])
+      (unless b (error 'outline-list:refresh "No buffer is listed"))
       (outline:forget! b)
       (unless (outline:get b) (error 'outline-list:refresh "This buffer has no outline"))
       (%fill! lb))))
@@ -188,7 +259,9 @@
   (vector-for-each
     (lambda (lb)
       (when (and (buffers:live? lb) (eq? (%list-listed (eq-hashtable-ref %lists lb #f)) b))
-        (%fill! lb)))
+        (cond
+          [(not (eq? lb %follower)) (%fill! lb)]
+          [(pair? (%views-of lb)) (%list! b)])))
     (hashtable-keys %lists)))
 
 (define (%after-command command)
@@ -196,7 +269,7 @@
     (vector-for-each
       (lambda (lb)
         (let ([l (eq-hashtable-ref %lists lb #f)] [shown (%views-of lb)])
-          (when (and (buffers:live? lb) (pair? shown) (buffers:live? (%list-listed l)))
+          (when (and (buffers:live? lb) (pair? shown) (%listed-buffer l))
             (%read! l)
             (when (and (follow?) (eq? (%list-listed l) b))
               (for-each (lambda (v) (%select-entry-at! lb v (views:point view))) shown)))))
@@ -215,3 +288,4 @@
 (hooks:add! outline:updated %updated)
 (hooks:add! commands:after-command %after-command)
 (hooks:add! files:directory-finders %list-directory)
+(advice-add! batch-ended %end-batch)

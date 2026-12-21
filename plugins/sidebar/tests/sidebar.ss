@@ -28,7 +28,7 @@
   (test-user:click-element! (label title))
   (test-user:settle))
 
-(sidebar:add! layout-tree:buffer "Layout" 'layout)
+(sidebar:add! "Layout" 'layout layout-tree:buffer)
 
 (keys:bind! keys:global "C-c s f" sidebar:focus)
 
@@ -67,7 +67,7 @@
   (click! "Layout"))
 
 (test "an item added later goes after the others, titled and pictured as registered, and its tab is collapsed with them"
-  (check-equal? (void) (sidebar:add! notes "Notes" 'notebook))
+  (check-equal? (void) (sidebar:add! "Notes" 'notebook notes))
   (timers:sleep 0)
   (check-equal? '(" *Layout*" " *Notes*") (tab-names))
   (check-equal? '("Notes" notebook) (attributes-of (layout:view-node (layout:find-view (notes))) '(title icon)))
@@ -84,7 +84,7 @@
   (let ([todo (buffers:make " *Todo*" "todo\n")] [scratch (layout:find-view (buffers:find "*scratch*"))])
     (layout:select! scratch)
     (let ([elsewhere (layout:display-buffer todo)])
-      (sidebar:add! (lambda () todo) "Todo" 'file)
+      (sidebar:add! "Todo" 'file (lambda () todo))
       (timers:sleep 0)
       (check-equal? '(" *Layout*" " *Notes*" " *Todo*") (tab-names))
       (let ([tab (car (reverse (layout-tabs:tabs (sidebar))))])
@@ -145,12 +145,12 @@
   (layout:select! (layout:find-view (buffers:find "*scratch*"))))
 
 (test "a second add! of one buffer raises, and add! and the options check their arguments"
-  (check-raises (test-runner:raised-with 'sidebar:add! "already in the sidebar") (sidebar:add! layout-tree:buffer "Tree" 'layout))
-  (check-raises (test-runner:raised-with 'sidebar:add! "already in the sidebar") (sidebar:add! (lambda () (notes)) "Notes" 'notebook))
-  (check-raises (test-runner:raised-with 'sidebar:add! "not a procedure") (sidebar:add! (notes) "Notes" 'notebook))
-  (check-raises (test-runner:raised-with 'sidebar:add! "not a string") (sidebar:add! notes 'notes 'notebook))
-  (check-raises (test-runner:raised-with 'sidebar:add! "not a symbol") (sidebar:add! notes "Notes" "notebook"))
-  (check-raises (test-runner:raised-with 'sidebar:add! "not a procedure that returns a buffer") (sidebar:add! (lambda () #f) "None" 'file))
+  (check-raises (test-runner:raised-with 'sidebar:add! "already in the sidebar") (sidebar:add! "Tree" 'layout layout-tree:buffer))
+  (check-raises (test-runner:raised-with 'sidebar:add! "already in the sidebar") (sidebar:add! "Notes" 'notebook (lambda () (notes))))
+  (check-raises (test-runner:raised-with 'sidebar:add! "not a procedure") (sidebar:add! "Notes" 'notebook (notes)))
+  (check-raises (test-runner:raised-with 'sidebar:add! "not a string") (sidebar:add! 'notes 'notebook notes))
+  (check-raises (test-runner:raised-with 'sidebar:add! "not a symbol") (sidebar:add! "Notes" "notebook" notes))
+  (check-raises (test-runner:raised-with 'sidebar:add! "not a procedure that returns a buffer") (sidebar:add! "None" 'file (lambda () #f)))
   (check-raises assertion-violation? (options:set! sidebar:side 'west))
   (check-raises assertion-violation? (options:set! sidebar:size 'content))
   (check-equal? '(" *Notes*" " *Layout*") (tab-names)))

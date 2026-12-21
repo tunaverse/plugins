@@ -36,6 +36,42 @@
     --views-scroll-bar-gutter: auto;
   }
 
+  .split.headers > .split-child {
+    flex-direction: column;
+  }
+
+  .split-header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--tuna-space-2);
+    min-block-size: var(--layout-split-header-size, var(--tuna-bar-size));
+    margin: 0;
+    padding-block: 0;
+    padding-inline: var(--layout-split-header-padding, var(--tuna-space-3));
+    border: 0;
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui-small);
+    font-weight: var(--tuna-font-weight-semibold, bold);
+    text-align: start;
+    color: var(--layout-split-header-text, var(--tuna-text-muted));
+    background-color: var(--layout-split-header-background, var(--tuna-bar));
+  }
+
+  .split-header-chevron {
+    flex: none;
+    display: inline-flex;
+    justify-content: center;
+    inline-size: 1rem;
+  }
+
+  .split-header-title {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   /* Out of the flow, so it changes no part's length, and centred on the
      rule or the gap, with more room for a press than the rule has; it
      lies over the next part's edge. Its press starts a drag, so the
@@ -56,6 +92,12 @@
     inset-inline: 0;
     inset-block-end: calc(-1 * (var(--layout-split-divider-size, var(--tuna-space-2)) + var(--layout-split-rule)) / 2);
     block-size: var(--layout-split-divider-size, var(--tuna-space-2));
+  }
+
+  /* A divider that cannot move would only take clicks from the headers it
+     lies over. */
+  .split.headers > .split-child > .split-divider[data-tuna-at~="inert"] {
+    pointer-events: none;
   }
 
   .split.row > .split-child > .split-divider[data-tuna-at~="clickable"] {

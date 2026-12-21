@@ -9,6 +9,6 @@
 (use-plugin sidebar
   (config
     (options:set! sidebar:side (layout:direction right) sidebar:size '(columns 25))
-    (sidebar:add! layout-tree:buffer "Layout" 'layout)
-    (sidebar:add! notes "Notes" 'notebook)
-    (sidebar:add! todo "Todo" 'file)))
+    (sidebar:add! "Layout" 'layout layout-tree:buffer)
+    (sidebar:add! "Notes" 'notebook notes)
+    (sidebar:add! "Todo" 'file todo)))

@@ -1,5 +1,5 @@
 #!tuna
-(import (layout) (buffers) (document) (views) (keys) (commands) (web) (haml) (options) (tables))
+(import (layout) (buffers) (document) (views) (keys) (commands) (icons) (web) (haml) (options) (tables))
 
 (define-enumeration direction (row column) directions)
 
@@ -7,7 +7,7 @@
   (parts weight least-weight flex-text column? split-node? with-weight without node-datum replace-node!
    holding-split balanced evened transposed check-size check-rules place! axis-of placed-at
    datum-attributes with-attribute fraction? counted? position-of positive-weight weighted? depth-of
-   users-region? leads-to-users? split?)
+   users-region? leads-to-users? split? headers? marked-collapsed? holds?)
 
   (define (parts node)
     (let ([acc '()])
@@ -20,6 +20,14 @@
   (define (weight node) (positive-weight (document:node-attribute node 'weight 1)))
 
   (define (column? node) (eq? (document:node-attribute node 'direction 'row) 'column))
+
+  (define (headers? node) (and (document:node-attribute node 'headers #f) #t))
+
+  (define (marked-collapsed? child) (and (document:node-attribute child 'collapsed #f) #t))
+
+  (define (holds? part node)
+    (and (fx<= (document:node-start part) (document:node-start node))
+         (fx<= (document:node-end node) (document:node-end part))))
 
   (define (fraction? s) (and (real? s) (exact? s) (< 0 s) (<= s 1)))
 
@@ -38,8 +46,9 @@
   (define (least-weight node)
     (fold-left (lambda (least c) (if (weighted? node c) (min least (weight c)) least)) +inf.0 (parts node)))
 
-  ;; A collapsed sidebar keeps its size for when it expands, so a child
-  ;; that shows no view is drawn at its content's length instead.
+  ;; A collapsed part or sidebar keeps its size for when it expands, so a
+  ;; child that shows neither a view nor headers is drawn at its content's
+  ;; length instead.
   (define (flex-text node child least shown?)
     (let ([s (document:node-attribute child 'size #f)])
       (cond
@@ -254,8 +263,8 @@
 
 (define (%draw-split node children focused draw-child client)
   (let ([direction (if (column? node) "column" "row")] [part (layout:part-class node)]
-        [least (least-weight node)])
-    (haml (:tuna-split.split ([class (if part (string-append direction " " part) direction)]
+        [least (least-weight node)] [headers? (headers? node)])
+    (haml (:tuna-split.split ([class (string-append direction (if headers? " headers" "") (if part (string-append " " part) ""))]
                               ["drag" (let ([question (layout:take-drag-question! client node)])
                                         (and question (web:attribute-json question)))]
                               ["data-on:tuna-drag" "@tunaReport({type: 'drag', ...evt.detail})"])
@@ -264,11 +273,20 @@
                   '()
                   (let ([c (car cs)])
                     (cons (haml (:div.split-child ([class (and (column? node) (eq? (document:node-attribute c 'size #f) 'content) "split-content-block-size")]
-                                                   [style "--layout-split-flex:" (flex-text node c least (%shows-a-view? c))])
-                                  (draw-child c)
+                                                   [style "--layout-split-flex:" (flex-text node c least (%shows-content? c))])
+                                  (when headers? (%draw-header c))
+                                  (unless (and headers? (marked-collapsed? c)) (draw-child c))
                                   (when (pair? (cdr cs))
                                     (%draw-divider node (cadr cs) (if (%movable? node (cons c before) (cdr cs)) divider-keymap fixed-divider-keymap)))))
                           (loop (cdr cs) (cons c before))))))))))
+
+(define (%draw-header part)
+  (haml (:button.split-header ([type "button"] [tabindex "-1"] [aria-expanded (if (marked-collapsed? part) "false" "true")]
+                               [data-at (document:node-start part)] [data-to (document:node-end part)]
+                               [data-tuna-at (views:position-mark (document:node-start part) header-keymap)])
+          (:span.split-header-chevron ([aria-hidden "true"])
+            (if (marked-collapsed? part) (icons:icon 'chevron-right "▸") (icons:icon 'chevron-down "▾")))
+          (:span.split-header-title (layout:part-title part)))))
 
 ;; A divider carries the marks of the part after it, as a tab carries its
 ;; child's, so a press on it names that part.
@@ -277,11 +295,14 @@
                              [data-at (document:node-start next)] [data-to (document:node-end next)]
                              [data-tuna-at (views:position-mark (document:node-start next) keymap)]))))
 
-(define (%shows-a-view? part)
-  (let ([s (document:node-start part)] [e (document:node-end part)])
-    (exists (lambda (v) (let ([a (layout:view-node v)])
-                          (and a (fx<= s (document:node-start a)) (fx<= (document:node-end a) e))))
-            (layout:views))))
+(define (%shows-content? part)
+  (or (exists (lambda (v) (let ([a (layout:view-node v)]) (and a (holds? part a)))) (layout:views))
+      (%shows-headers? part)))
+
+(define (%shows-headers? part)
+  (and (not (document:atom? part))
+       (or (and (split? part) (headers? part) (layout:shown? part))
+           (exists %shows-headers? (parts part)))))
 
 (define (%movable? split before after)
   (and (not (layout:locked? split)) (pair? (drag-chain split before)) (pair? (drag-chain split after))))
@@ -308,12 +329,43 @@
              (list (with-weight d w) (with-weight part w))
              (list (with-weight part w) (with-weight d w))))))
 
+(define (%shown node children focused)
+  (if (headers? node) (remp marked-collapsed? children) children))
+
+(define (%reveal node child) (layout:set-part-attribute! child 'collapsed #f))
+
 (layout:define-container container
   (draw %draw-split)
+  (shown %shown)
+  (reveal %reveal)
   (neighbour %split-neighbour)
   (beside %split-beside)
-  (child-attributes weight size)
+  (child-attributes weight size collapsed)
   (collapse))
+
+(define (collapsed? part)
+  (unless (document:node? part)
+    (assertion-violation 'layout-split:collapsed? "not a part" part))
+  (let ([split (layout:parent part)])
+    (and split (split? split) (headers? split) (marked-collapsed? part))))
+
+(define (%collapsed-around view)
+  (let climb ([n (layout:view-node view)] [outermost #f])
+    (cond
+      [(not n) outermost]
+      [(collapsed? n) (climb (layout:parent n) n)]
+      [else (climb (layout:parent n) outermost)])))
+
+;; Each edit replaces the parts on the view's path, so the next one is
+;; found again.
+(define (expand! view)
+  (unless (views:view? view)
+    (assertion-violation 'layout-split:expand! "not a view" view))
+  (let loop ()
+    (let ([part (%collapsed-around view)])
+      (when part
+        (layout:set-part-attribute! part 'collapsed #f)
+        (loop)))))
 
 (define split-view!
   (case-lambda
@@ -365,7 +417,7 @@
 ;; As Emacs's enlarge-window-horizontally adds columns, a part counted
 ;; in cells changes by cells; when no sibling shares by weight, as beside
 ;; a sidebar, the cells come from the nearest counted sibling, as Emacs
-;; takes columns from a side window. A sibling that shows no view is
+;; takes columns from a side window. A sibling that shows nothing is
 ;; drawn at its content's length, so it gives nothing.
 (define (%resized split cs part k unit)
   (let* ([nodes (list->vector cs)] [ds (list->vector (map node-datum cs))]
@@ -405,7 +457,7 @@
 (define (%size-kind split c unit)
   (let ([s (document:node-attribute c 'size #f)])
     (cond
-      [(not (%shows-a-view? c)) 'fixed]
+      [(not (%shows-content? c)) 'fixed]
       [(counted? s unit) 'count]
       [(fraction? s) 'fraction]
       [(weighted? split c) 'weight]
@@ -414,8 +466,19 @@
 (define (%display-may-split? region)
   (and region (layout:allows-splitting? region) (not (layout:dedicated? region))))
 
-(define (%display-in b direction)
+;; Expanding a part shows the view its containers lead to, so a view
+;; behind another tab inside it is no view to reuse.
+(define (%reuse-view b)
   (or (layout:reuse-view b)
+      (let ([v (find (lambda (v)
+                       (let ([part (%collapsed-around v)])
+                         (and part (eq? v (layout:part-view part)) (layout:shown? (layout:parent part)))))
+                     (views:showing b))])
+        (when v (expand! v))
+        v)))
+
+(define (%display-in b direction)
+  (or (%reuse-view b)
       (let* ([selected (layout:selected-view)] [atom (layout:view-node selected)])
         (and atom (not (layout:locked? atom)) (%display-may-split? (layout:region-of selected))
              (split-view! selected direction b)))))
@@ -471,7 +534,7 @@
 (define (display-pop-up b)
   (unless (buffers:buffer? b)
     (assertion-violation 'layout-split:display-pop-up "not a buffer" b))
-  (or (layout:reuse-view b)
+  (or (%reuse-view b)
       (let* ([chosen (layout:other-view-for b)]
              [theirs (and chosen (layout:region-of chosen))]
              [own (layout:region-of (layout:selected-view))]
@@ -626,7 +689,7 @@
   (unless (and (document:node? split) (list? parts) (pair? parts))
     (assertion-violation 'layout-split:drag-chain "not a split and the parts on one side of a divider" split parts))
   (let ([nearest (car parts)])
-    (if (or (layout:locked? nearest) (eq? (document:node-attribute nearest 'size #f) 'content) (not (%shows-a-view? nearest)))
+    (if (or (layout:locked? nearest) (eq? (document:node-attribute nearest 'size #f) 'content) (not (%shows-content? nearest)))
         '()
         (list nearest))))
 
@@ -659,7 +722,7 @@
   (map (lambda (p)
          (unless (memp (lambda (c) (fx= (document:node-start c) (document:node-start p))) side)
            (assertion-violation 'layout-split:drag-chain "not a part on the divider's side" p))
-         (when (or (eq? (document:node-attribute p 'size #f) 'content) (not (%shows-a-view? p)))
+         (when (or (eq? (document:node-attribute p 'size #f) 'content) (not (%shows-content? p)))
            (assertion-violation 'layout-split:drag-chain "a part that fits its content" p))
          (list (cons "index" (position-of p cs)) (cons "minimum" (minimum p (%axis split)))
                (cons "counted" (counted? (document:node-attribute p 'size #f) (%unit (%axis split))))))
@@ -718,9 +781,36 @@
         (unless (equal? d even)
           (replace-node! split even))))))
 
+;; Keys go to the selected view, so one view stays on screen for them. A
+;; zoomed view hides others of its region, which come back when it goes.
+(define (%toggle-collapsed! who part)
+  (when (layout:locked? part)
+    (error who "a locked part"))
+  (unless (or (marked-collapsed? part) (layout:zoomed-view)
+              (exists (lambda (v) (let ([a (layout:view-node v)]) (not (or (holds? part a) (layout:locked? a))))) (layout:views)))
+    (error who "the last view that is not locked"))
+  (layout:set-part-attribute! part 'collapsed (not (marked-collapsed? part))))
+
+(commands:define-command (toggle-collapsed)
+  "Collapses the part holding the selected view to its header, in the innermost split with headers around it."
+  (let climb ([n (layout:view-node (layout:selected-view))])
+    (let ([p (and n (layout:parent n))])
+      (cond
+        [(not p) (error 'layout-split:toggle-collapsed "the selected view is under no header")]
+        [(and (split? p) (headers? p)) (%toggle-collapsed! 'layout-split:toggle-collapsed n)]
+        [else (climb p)]))))
+
+(commands:define-command (mouse-toggle-collapsed [event (keys:command-event)])
+  "Collapses the part whose header was clicked to that header, or expands it."
+  (let-values ([(split part) (layout:pressed-part event container)])
+    (when part
+      (%toggle-collapsed! 'layout-split:mouse-toggle-collapsed part))))
+
+(tables:define-table header-keymap "The keymap of a part's header in a split with headers.")
+
 (tables:define-table divider-keymap "The keymap of a divider the mouse can drag.")
 
-(tables:define-table fixed-divider-keymap "The keymap of a divider that cannot move, beside a locked part, one that fits its content, or one that shows no view.")
+(tables:define-table fixed-divider-keymap "The keymap of a divider that cannot move, beside a locked part, one that fits its content, or a collapsed one.")
 
 (tables:define-table resize-keymap "Keys that go on resizing after C-x {, C-x } or C-x ^.")
 
@@ -740,6 +830,9 @@
 (keys:bind! resize-keymap "v" shrink-vertically)
 (tables:set! keys:repeat-keymaps resize-keymap)
 (options:set! layout:display-action display-pop-up)
+(keys:bind! header-keymap "<down-mouse-1>" keys:ignore)
+(keys:bind! header-keymap "<mouse-1>" mouse-toggle-collapsed)
+(keys:bind! header-keymap "<drag-mouse-1>" keys:ignore)
 (keys:bind! divider-keymap "<down-mouse-1>" mouse-drag-divider)
 (keys:bind! divider-keymap "<mouse-1>" keys:ignore)
 (keys:bind! divider-keymap "<drag-mouse-1>" keys:ignore)

@@ -55,4 +55,24 @@
   [data-icon-set="codicons:codicons"][data-icon="layout"]::before {
     content: "\ebeb";
   }
+
+  [data-icon-set="codicons:codicons"][data-icon="files"]::before {
+    content: "\eaf0";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="source-control"]::before {
+    content: "\ea68";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="add"]::before {
+    content: "\ea60";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="remove"]::before {
+    content: "\eb3b";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="discard"]::before {
+    content: "\eae2";
+  }
 }

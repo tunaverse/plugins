@@ -417,6 +417,34 @@
       (click-close! (start-of (cadr (tabs-children))))
       (check-equal? '(layout:region (layout:region (layout-tabs:container "r7"))) (outline)))))
 
+(test "a tab leads to the view used last of those not collapsed under a header, and to a collapsed one when it has no other"
+  (let ([a (fresh "one")] [b (fresh "two")] [c (fresh "three")])
+    (define (collapse! . views)
+      (for-each (lambda (v) (layout:set-part-attribute! (layout:view-node v) 'collapsed (and (memq v views) #t))) (list b c)))
+    (define (from-one! . views)
+      (layout:select! a)
+      (apply collapse! views))
+    (set-parts! (layout-tabs:container '() (atom a) (layout-split:container '((direction . column) (headers . #t)) (atom b) (atom c))))
+    (layout:select! c)
+    (layout:select! b)
+    (for-each
+      (lambda (enter!)
+        (from-one!)
+        (enter!)
+        (check-equal? "two" (selected))
+        (from-one! b)
+        (enter!)
+        (check-equal? "three" (selected))
+        (check-equal? #t (layout-split:collapsed? (layout:view-node b)))
+        (layout:select! b))
+      (list (lambda () (click-tab! (start-of (cadr (tabs-children)))))
+            (lambda () (test-user:press! "C-x t o"))
+            (lambda () (layout-tabs:recent-tab 1))))
+    (from-one! b c)
+    (click-tab! (start-of (cadr (tabs-children))))
+    (check-equal? "two" (selected))
+    (check-equal? '(#f #t) (map (lambda (v) (layout-split:collapsed? (layout:view-node v))) (list b c)))))
+
 (test "the kind's stylesheet is in web's table of stylesheets"
   (check-equal? "layout-tabs/layout-tabs.css" (tables:ref web:stylesheets 'layout-tabs #f)))
 

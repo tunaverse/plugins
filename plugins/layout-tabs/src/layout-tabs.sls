@@ -163,6 +163,19 @@
               (wrapped container atom (list new-datum)))))
       new)))
 
+(define (%expanded-views part)
+  (cond
+    [(or (layout-split:collapsed? part) (layout:locked? part)) '()]
+    [(document:atom? part) (list (layout:part-view part))]
+    [else (apply append (map %expanded-views (layout:parts part)))]))
+
+;; Selecting a view expands the part it is in, so a tab leads to a
+;; collapsed part only when it shows nothing else.
+(define (%tab-view tab)
+  (let ([expanded (%expanded-views tab)])
+    (or (find (lambda (v) (memq v expanded)) (layout:selection-order))
+        (if (pair? expanded) (car expanded) (layout:part-view tab)))))
+
 (define (%selected-tabs who)
   (let-values ([(tabs tab) (%view-tabs (layout:selected-view))])
     (unless tabs
@@ -175,7 +188,7 @@
   (let-values ([(tabs tab) (%selected-tabs who)])
     (let* ([stops (filter (lambda (c) (or (same-part? c tab) (not (leads-to-locked? c)))) (layout:parts tabs))]
            [k (let loop ([cs stops] [k 0]) (if (same-part? (car cs) tab) k (loop (cdr cs) (fx+ k 1))))])
-      (layout:select! (layout:part-view (list-ref stops (mod (+ k (* sign n)) (length stops))))))))
+      (layout:select! (%tab-view (list-ref stops (mod (+ k (* sign n)) (length stops))))))))
 
 ;; Unlike other display actions this one selects: a tabs container shows
 ;; the tab holding the view selected last, so an unselected new tab would
@@ -233,19 +246,17 @@
           (loop))))))
 
 (commands:define-command (next-tab [n (commands:prefix-number)])
-  "Selects the view the focused children lead to in the tab n after the selected view's tab, cyclically."
+  "Selects the view used last, of those not collapsed, in the tab n after the selected view's tab, cyclically."
   (%switch-tab! 'layout-tabs:next-tab n 1))
 
 (commands:define-command (previous-tab [n (commands:prefix-number)])
-  "Selects the view the focused children lead to in the tab n before the selected view's tab, cyclically."
+  "Selects the view used last, of those not collapsed, in the tab n before the selected view's tab, cyclically."
   (%switch-tab! 'layout-tabs:previous-tab n -1))
 
 (tables:define-table switch-keymap "Keys that go on selecting tabs after C-x t o or C-x t O.")
 
-;; The view selected last in a tab is the one its focused children lead
-;; to, so selecting the tab's part-view returns the user to where they were.
 (commands:define-command (recent-tab [n (commands:prefix-number)])
-  "Selects the view the focused children lead to in the tab used n-th most recently before the selected view's tab."
+  "Selects the view used last, of those not collapsed, in the tab used n-th most recently before the selected view's tab."
   (unless (and (integer? n) (exact? n) (> n 0))
     (assertion-violation 'layout-tabs:recent-tab "not a positive exact integer" n))
   (let-values ([(tabs tab) (%selected-tabs 'layout-tabs:recent-tab)])
@@ -259,7 +270,7 @@
            [stops (remp leads-to-locked? (reverse used))])
       (when (> n (length stops))
         (error 'layout-tabs:recent-tab "no more recent tabs"))
-      (layout:select! (layout:part-view (list-ref stops (- n 1)))))))
+      (layout:select! (%tab-view (list-ref stops (- n 1)))))))
 
 (define (%shown-tab tabs) (find layout:shown? (layout:parts tabs)))
 
@@ -278,10 +289,10 @@
   (layout:set-part-attribute! node 'collapsed collapsed?))
 
 (commands:define-command (mouse-select-tab [event (keys:command-event)])
-  "Selects the view the focused children lead to in the tab clicked, unless it is locked; a click on the tab a collapsible container shows collapses it, by layout-tabs:shown-tab-click."
+  "Selects the view used last, of those not collapsed, in the tab clicked, unless it is locked; a click on the tab a collapsible container shows collapses it, by layout-tabs:shown-tab-click."
   (let-values ([(tabs tab) (layout:pressed-part event container)])
     (when tab
-      (let ([target (layout:part-view tab)])
+      (let ([target (%tab-view tab)])
         (cond
           [(and (%collapsible? tabs) (not (%collapsed? tabs)) (eq? (shown-tab-click) (click-action toggle))
                 (same-part? tab (%shown-tab tabs)))
@@ -361,7 +372,8 @@
   (let ([atom (layout:view-node (layout:selected-view))])
     (if (and atom (holds? tabs atom))
         (layout:deselect! (layout:selected-view))
-        (layout:select! (layout:part-view tabs)))))
+        (let ([recent (layout:view-node (layout:part-view tabs))])
+          (layout:select! (%tab-view (find (lambda (tab) (holds? tab recent)) (layout:parts tabs))))))))
 
 (define (%placed-tabs)
   (apply append (map (lambda (side) (filter values (map %region-tabs (layout-split:parts-at-side side))))
