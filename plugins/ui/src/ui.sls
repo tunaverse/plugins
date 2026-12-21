@@ -1,5 +1,6 @@
 #!tuna
-(import (buffers) (document) (views) (keys) (commands) (modes) (icons) (web) (haml) (hooks) (options) (tables))
+(import (buffers) (document) (views) (keys) (commands) (modes) (icons) (web) (haml) (hooks) (options) (tables) (plain-data)
+        (buffers key-hash) (prefix (ui tree) tree:))
 
 ;; This module defines list as a kind constructor, so its own code builds
 ;; lists with cons and quasiquote.
@@ -1251,6 +1252,779 @@
             (section-moved v (current-section-of v))))
         (hashtable-keys %section-buffers)))))
 
+(tables:define-table tree-keymap "Keys in trees, whose major modes are ui:tree-mode or derived from it.")
+
+(tables:define-table tree-row-keys "Clicks on a row of a tree, looked up after the row's own keymap.")
+
+(tables:define-table %tree-chevron-keys)
+
+(hooks:define-hook tree-mode-hook "Called in each buffer that turns on ui:tree-mode.")
+
+(hooks:define-hook tree-rows-changed
+  "Called with a tree, current, after the rows it shows, or which of them are open, change. An entry may pause, and the command that changed them waits for it.")
+
+(modes:define-major-mode tree-mode
+  (parent modes:special)
+  (lighter "Tree")
+  (keymap tree-keymap)
+  (hook tree-mode-hook)
+  (plugin-only #t))
+
+(define (%make-tree-row who key label keymap value branch? open?)
+  (unless (and key (plain-data:plain-data? key))
+    (assertion-violation who "a row's key is #f or not plain data" key))
+  (unless (string? label)
+    (assertion-violation who "a row's label is not a string" label))
+  (when (exists (lambda (c) (char=? c #\newline)) (string->list label))
+    (assertion-violation who "a row's label holds a line break" label))
+  (unless (or (not keymap) (tables:table? keymap))
+    (assertion-violation who "a row's keymap is neither a keymap nor #f" keymap))
+  (tree:make-row key label keymap value branch? open?))
+
+(define tree-leaf
+  (case-lambda
+    [(key label keymap) (tree-leaf key label keymap #f)]
+    [(key label keymap value) (%make-tree-row 'ui:tree-leaf key label keymap value #f #f)]))
+
+(define tree-branch
+  (case-lambda
+    [(key label keymap) (tree-branch key label keymap #f)]
+    [(key label keymap value) (%make-tree-row 'ui:tree-branch key label keymap value #t #f)]))
+
+(define tree-open-branch
+  (case-lambda
+    [(key label keymap) (tree-open-branch key label keymap #f)]
+    [(key label keymap value) (%make-tree-row 'ui:tree-open-branch key label keymap value #t #t)]))
+
+(define (%check-tree-row who row)
+  (unless (tree:row? row)
+    (assertion-violation who "not a row of a tree" row)))
+
+(define (tree-row-key row)
+  (%check-tree-row 'ui:tree-row-key row)
+  (tree:row-key row))
+
+(define (tree-row-value row)
+  (%check-tree-row 'ui:tree-row-value row)
+  (tree:row-value row))
+
+(module %trees
+  (state-of open-tree! close-tree! tree-state-buffer tree-state-model tree-state-parent tree-state-owner tree-state-draw-row
+   tree-state-draw-failed? tree-state-draw-failed?-set!
+   refresh-all! refresh-below! run-asked! expand! collapse! collapse-all! reveal! rename-rows!
+   row-index-at label-start)
+
+  ;; Reads are kept by key, not by node, so a branch that goes and comes
+  ;; back while it is read is not read twice at once. asked are the reads
+  ;; put off until a view draws the tree, each with whether it is deep.
+  (define-record-type tree-state
+    (sealed #t)
+    (fields buffer model children draw-row parent owner reads asked
+            (mutable landed) (mutable settling?) (mutable draw-failed?) (mutable changed?))
+    (protocol
+      (lambda (new)
+        (lambda (buffer children draw-row parent)
+          (new buffer (tree:make-tree) children draw-row parent (current-owner)
+               (make-hashtable key-hash equal?) (make-hashtable key-hash equal?) '() #f #f #f)))))
+
+  ;; A deep reading is followed by one of each open branch it finds. The
+  ;; rows of an outdated one, which began before keys changed or found its
+  ;; branch closed, would bring the old keys back.
+  (define-record-type reading
+    (sealed #t)
+    (fields key (mutable deep?) (mutable waiters) (mutable next) (mutable outdated?) (mutable result))
+    (protocol (lambda (new) (lambda (key deep? waiters) (new key deep? waiters #f #f #f)))))
+
+  (define-record-type failure (sealed #t) (fields condition))
+
+  (define-record-type waiter (sealed #t) (fields task resume))
+
+  ;; An ephemeron table, since a state holds its buffer.
+  (define states (make-ephemeron-eq-hashtable))
+
+  (define (state-of b) (eq-hashtable-ref states b #f))
+
+  (define (node-of s key) (tree:tree-node (tree-state-model s) key))
+
+  (define (key-of n) (let ([r (tree:node-row n)]) (and r (tree:row-key r))))
+
+  (define (open? s n) (tree:node-open? (tree-state-model s) n))
+
+  (define (alive? s) (eq? (state-of (tree-state-buffer s)) s))
+
+  (define (out-of-date? s n)
+    (let ([key (key-of n)])
+      (or (not (tree:node-children n))
+          (hashtable-contains? (tree-state-reads s) key)
+          (hashtable-contains? (tree-state-asked s) key))))
+
+  (define (open-tree! b children draw-row parent)
+    (let ([s (make-tree-state b children draw-row parent)])
+      (eq-hashtable-set! states b s)
+      (refresh-all! s)))
+
+  (define (close-tree! b)
+    (let ([s (state-of b)])
+      (when s
+        (eq-hashtable-delete! states b)
+        (vector-for-each
+          (lambda (r)
+            (resume-all! (reading-waiters r) void)
+            (when (reading-next r) (resume-all! (reading-waiters (reading-next r)) void)))
+          (hashtable-values (tree-state-reads s))))))
+
+  (define (resume-all! waiters thunk)
+    (for-each (lambda (w) ((waiter-resume w) thunk)) waiters))
+
+  ;; Each read is a task of its own, so a cancel of the command that waits
+  ;; for it ends the command and not the read. A task spawned under a mask
+  ;; starts masked, and the mask is not the read's.
+  (define (start-reading! s r)
+    (hashtable-set! (tree-state-reads s) (reading-key r) r)
+    (call-as-owner (tree-state-owner s)
+      (lambda ()
+        (spawn-task (lambda (restore) (restore (lambda () (read-rows! s r))))))))
+
+  (define (read-rows! s r)
+    (let ([n (and (alive? s) (node-of s (reading-key r)))])
+      (if (and n (open? s n))
+          (reading-result-set! r
+            (guard (c [(not (warning-only? c)) (make-failure c)])
+              (buffers:with-buffer (tree-state-buffer s) ((tree-state-children s) (tree:node-row n)))))
+          (reading-outdated?-set! r #t))
+      (land! s r)))
+
+  (define (land! s r)
+    (tree-state-landed-set! s (cons r (tree-state-landed s)))
+    (unless (tree-state-settling? s)
+      (tree-state-settling?-set! s #t)
+      (spawn-task (lambda (restore) (settle! s)))))
+
+  (define (read-after! r deep? waiters)
+    (let ([next (reading-next r)])
+      (if next
+          (begin
+            (reading-deep?-set! next (or deep? (reading-deep? next)))
+            (reading-waiters-set! next (append waiters (reading-waiters next))))
+          (reading-next-set! r (make-reading (reading-key r) deep? waiters)))))
+
+  ;; Masked, since a cancel that landed once the read was recorded and
+  ;; before its task was spawned would leave its branch being read for
+  ;; good.
+  (define (read-now! s key deep? waiters)
+    (call-with-cancellation-masked
+      (lambda (restore)
+        (let* ([asked (tree-state-asked s)] [deep? (or deep? (hashtable-ref asked key #f))]
+               [r (hashtable-ref (tree-state-reads s) key #f)])
+          (hashtable-delete! asked key)
+          (if r
+              (read-after! r deep? waiters)
+              (start-reading! s (make-reading key deep? waiters)))))))
+
+  ;; A deep read of the top reaches every branch, so with one put off no
+  ;; other is needed.
+  (define (read-when-drawn! s key deep?)
+    (let ([asked (tree-state-asked s)])
+      (cond
+        [(views:drawn? (tree-state-buffer s)) (read-now! s key deep? '())]
+        [(not (hashtable-ref asked #f #f)) (hashtable-set! asked key (or deep? (hashtable-ref asked key #f)))])))
+
+  (define (run-asked! b)
+    (let ([s (state-of b)])
+      (when (and s (views:drawn? b))
+        (let-values ([(keys deep) (hashtable-entries (tree-state-asked s))])
+          (vector-for-each (lambda (key deep?) (read-now! s key deep? '())) keys deep)))))
+
+  (define (refresh-all! s)
+    (call-with-cancellation-masked
+      (lambda (restore)
+        (hashtable-clear! (tree-state-asked s))
+        (read-when-drawn! s #f #t))))
+
+  (define (refresh-below! s key)
+    (let ([n (node-of s key)])
+      (when (and n (open? s n) (tree:node-in-sight? (tree-state-model s) n))
+        (read-when-drawn! s key #f))))
+
+  ;; It runs after the reads that ended with the one that spawned it, so
+  ;; two thousand folders read at once are one edit, not two thousand.
+  (define (settle! s)
+    (let ([landed (reverse (tree-state-landed s))])
+      (tree-state-landed-set! s '())
+      (tree-state-settling?-set! s #f)
+      (when (alive? s)
+        (let ([failures (change-rows! s (lambda () (map (lambda (r) (take-rows! s r)) landed)))])
+          (for-each
+            (lambda (r c)
+              (tell-waiters! s r c)
+              (read-on! s r))
+            landed failures)))))
+
+  (define (take-rows! s r)
+    (let* ([t (tree-state-model s)] [n (node-of s (reading-key r))] [result (reading-result r)])
+      (define (leave-to-next!)
+        (read-after! r (reading-deep? r) (reading-waiters r))
+        (reading-waiters-set! r '())
+        #f)
+      (define (fail c)
+        (cond
+          [(reading-next r) (leave-to-next!)]
+          [else
+           (when (reading-key r) (tree:set-open! t n #f))
+           c]))
+      (hashtable-delete! (tree-state-reads s) (reading-key r))
+      (cond
+        [(not (and n (open? s n))) #f]
+        [(reading-outdated? r) (leave-to-next!)]
+        [(failure? result) (fail (failure-condition result))]
+        [else
+         (tree-state-draw-failed?-set! s #f)
+         (guard (c [(assertion-violation? c) (fail c)])
+           (tree:set-children! t n result (lambda (p) (out-of-date? s p)))
+           #f)])))
+
+  ;; A cancelled command no longer waits, and its read's failure is still
+  ;; told to someone.
+  (define (tell-waiters! s r c)
+    (let ([waiting (filter (lambda (w) (eq? (task-state (waiter-task w)) 'paused)) (reading-waiters r))])
+      (cond
+        [(not c) (resume-all! waiting void)]
+        [(pair? waiting) (resume-all! waiting (lambda () (raise c)))]
+        [(not (cancelled? c)) (call-as-owner (tree-state-owner s) (lambda () (report c)))])))
+
+  (define (read-on! s r)
+    (let ([n (node-of s (reading-key r))] [next (reading-next r)])
+      (cond
+        [(not (and n (open? s n))) (when next (resume-all! (reading-waiters next) void))]
+        [(and next (null? (reading-waiters next))) (read-when-drawn! s (reading-key r) (or (reading-deep? r) (reading-deep? next)))]
+        [next (read-now! s (reading-key r) (or (reading-deep? r) (reading-deep? next)) (reading-waiters next))]
+        [else
+         (for-each
+           (lambda (c)
+             (when (and (open? s c) (or (reading-deep? r) (not (tree:node-children c))))
+               (read-when-drawn! s (key-of c) #t)))
+           (or (tree:node-children n) '()))])))
+
+  (define (row-node doc p)
+    (define (row? n) (and (document:node? n) (eq? (document:node-kind n) %tree-row-kind)))
+    (and (fx< p (document:length doc))
+         (let ([at (document:token doc p)] [around (document:enclosing doc p)])
+           (cond [(row? at) at] [(row? around) around] [else #f]))))
+
+  (define (row-index-at b p)
+    (let* ([doc (buffers:document b)] [n (row-node doc p)])
+      (and n (fx- (document:line doc (fx+ (document:node-start n) 1)) 1))))
+
+  (define (label-start b index)
+    (if (fx= index 0) 2 (fx+ (document:line-start (buffers:document b) (fx+ index 1)) 2)))
+
+  (define (row-datum n)
+    (let ([r (tree:node-row n)])
+      (%tree-row `((key . ,(tree:row-key r))) (string-append (tree:row-label r) "\n"))))
+
+  (define (label-length n) (string-length (tree:row-label (tree:node-row n))))
+
+  (define (write-rows! s)
+    (let* ([b (tree-state-buffer s)] [t (tree-state-model s)] [version (buffers:version b)] [before (tree:tree-shown t)]
+           [points (map (lambda (view) (let ([p (views:point view)]) (cons* view (row-index-at b p) p))) (views:showing b))]
+           [offsets (map (lambda (point) (if (cadr point) (fx- (cddr point) (label-start b (cadr point))) 0)) points)]
+           [changed? (tree:arrange! t)] [shown (tree:tree-shown t)])
+      (buffers:reconcile! b (document:token (buffers:document b) 0) (map row-datum (vector->list shown)))
+      (for-each
+        (lambda (point offset)
+          (let* ([view (car point)] [index (if (cadr point) (tree:place-for t before (cadr point)) (and (fx> (vector-length shown) 0) 0))])
+            (unless (or (not index) (eqv? index (row-index-at b (views:point view))))
+              (views:set-point! view (fx+ (label-start b index) (fxmin offset (label-length (vector-ref shown index))))))))
+        points offsets)
+      (when (or changed? (not (eqv? version (buffers:version b))))
+        (tree-state-changed?-set! s #t))))
+
+  ;; A cancel lands as the mask ends, when the rows are written and every
+  ;; read they need is asked for. The hook is called outside it, since the
+  ;; tasks its entries spawn would start masked; when a cancel skips the
+  ;; call, the next change makes it.
+  (define (change-rows! s change!)
+    (let ([result (call-with-cancellation-masked
+                    (lambda (restore)
+                      (let ([result (change!)])
+                        (write-rows! s)
+                        result)))])
+      (when (tree-state-changed? s)
+        (tree-state-changed?-set! s #f)
+        (buffers:with-buffer (tree-state-buffer s) (tree-rows-changed (tree-state-buffer s))))
+      result))
+
+  (define (wait-for start!)
+    (suspend (lambda (resume) (start! (cons (make-waiter (current-task) resume) '())))))
+
+  ;; Waits for the read asked for last, which began after every change its
+  ;; caller knows of. An entry of ui:tree-rows-changed that paused may have
+  ;; outlasted it.
+  (define (wait-for-reading s key)
+    (wait-for
+      (lambda (waiters)
+        (let ([r (hashtable-ref (tree-state-reads s) key #f)])
+          (cond
+            [(not (and r (alive? s))) (resume-all! waiters void)]
+            [(reading-next r) (read-after! r #f waiters)]
+            [else (reading-waiters-set! r (append waiters (reading-waiters r)))])))))
+
+  (define (deep-read-above? s n)
+    (let loop ([n (tree:node-parent n)])
+      (and n
+           (let* ([key (key-of n)] [r (hashtable-ref (tree-state-reads s) key #f)])
+             (or (hashtable-ref (tree-state-asked s) key #f)
+                 (and r (or (reading-deep? r) (and (reading-next r) (reading-deep? (reading-next r)))))
+                 (loop (tree:node-parent n)))))))
+
+  (define (expand! s n)
+    (let ([key (key-of n)] [t (tree-state-model s)])
+      (cond
+        [(not (open? s n))
+         (change-rows! s
+           (lambda ()
+             (tree:set-open! t n #t)
+             (read-now! s key #t '())))
+         (wait-for-reading s key)]
+        [(or (out-of-date? s n) (deep-read-above? s n))
+         (unless (hashtable-contains? (tree-state-reads s) key)
+           (read-now! s key #t '()))
+         (wait-for-reading s key)])))
+
+  (define (collapse! s n)
+    (when (open? s n)
+      (change-rows! s (lambda () (tree:set-open! (tree-state-model s) n #f)))))
+
+  (define (collapse-all! s)
+    (change-rows! s (lambda () (tree:close-all! (tree-state-model s)))))
+
+  ;; A key met again ends the walk: the root folder is its own parent.
+  (define (path-from-top s key)
+    (let ([top (node-of s #f)])
+      (let loop ([key key] [path '()])
+        (cond
+          [(or (not key) (member key path)) #f]
+          [(child-of s top key) (cons key path)]
+          [else
+           (loop (call-as-owner (tree-state-owner s)
+                   (lambda () (buffers:with-buffer (tree-state-buffer s) ((tree-state-parent s) key))))
+                 (cons key path))]))))
+
+  (define (child-of s n key)
+    (let ([c (node-of s key)]) (and c (eq? (tree:node-parent c) n) c)))
+
+  ;; The rows below an open branch are read again when they lack KEY, which
+  ;; may name something made since they were read.
+  (define (find-below! s n key)
+    (let ([stale? (or (not (open? s n)) (out-of-date? s n))])
+      (when stale? (expand! s n))
+      (or (child-of s n key)
+          (and (not stale?)
+               (begin
+                 (wait-for (lambda (waiters) (read-now! s (key-of n) #f waiters)))
+                 (child-of s n key))))))
+
+  (define (reveal! s view key)
+    (let ([top (node-of s #f)] [b (tree-state-buffer s)])
+      (when (out-of-date? s top) (expand! s top))
+      (let ([path (path-from-top s key)])
+        (and path
+             (let loop ([n (node-of s (car path))] [keys (cdr path)])
+               (cond
+                 [(not (and n (alive? s))) #f]
+                 [(null? keys)
+                  (and (tree:node-index n) (memq view (views:showing b))
+                       (begin (views:set-point! view (label-start b (tree:node-index n))) #t))]
+                 [(tree:row-branch? (tree:node-row n)) (loop (find-below! s n (car keys)) (cdr keys))]
+                 [else #f]))))))
+
+  ;; A read under way will give rows their old keys, so it is made again,
+  ;; under the branch's new key when it has one.
+  (define (rename-rows! s new-key)
+    (change-rows! s
+      (lambda ()
+        (tree:rename! (tree-state-model s) new-key)
+        (vector-for-each
+          (lambda (r)
+            (let ([key (and (reading-key r) (new-key (reading-key r)))] [next (reading-next r)])
+              (reading-outdated?-set! r #t)
+              (when key
+                (read-now! s key #t (append (reading-waiters r) (if next (reading-waiters next) '())))
+                (reading-waiters-set! r '())
+                (reading-next-set! r #f))))
+          (hashtable-values (tree-state-reads s)))
+        (when (fx> (hashtable-size (tree-state-asked s)) 0)
+          (refresh-all! s))))
+    (void)))
+
+(import %trees)
+
+(define (%check-tree who tree)
+  (or (and (buffers:buffer? tree) (state-of tree))
+      (assertion-violation who "not a tree" tree)))
+
+(define make-tree
+  (case-lambda
+    [(name children) (make-tree name children %draw-label-alone)]
+    [(name children draw-row) (%make-tree name children draw-row #f)]
+    [(name children draw-row parent)
+     (unless (procedure? parent)
+       (assertion-violation 'ui:make-tree "not a procedure" parent))
+     (%make-tree name children draw-row parent)]))
+
+(define (%draw-label-alone row view text open?) (cons text '()))
+
+(define (%make-tree name children draw-row parent)
+  (unless (procedure? children)
+    (assertion-violation 'ui:make-tree "not a procedure" children))
+  (unless (procedure? draw-row)
+    (assertion-violation 'ui:make-tree "not a procedure" draw-row))
+  (let ([b (buffers:make name (%tree '()))])
+    (buffers:set-silent! b #t)
+    (buffers:add-span! (buffers:layer b %tree-text) 0 (document:length (buffers:document b)) '())
+    (open-tree! b children draw-row parent)
+    (modes:set-major-mode tree-mode b)
+    b))
+
+(define refresh-tree!
+  (case-lambda
+    [(tree) (refresh-all! (%check-tree 'ui:refresh-tree! tree))]
+    [(tree key) (refresh-below! (%check-tree 'ui:refresh-tree! tree) key)]))
+
+(define (%check-branch who s key)
+  (let ([n (and key (tree:tree-node (tree-state-model s) key))])
+    (unless (and n (tree:row-branch? (tree:node-row n)))
+      (assertion-violation who "no branch of the tree has the key" key))
+    n))
+
+(define (expand-tree-row! tree key)
+  (let ([s (%check-tree 'ui:expand-tree-row! tree)])
+    (expand! s (%check-branch 'ui:expand-tree-row! s key))))
+
+(define (collapse-tree-row! tree key)
+  (let ([s (%check-tree 'ui:collapse-tree-row! tree)])
+    (collapse! s (%check-branch 'ui:collapse-tree-row! s key))))
+
+(define (reveal-tree-row! view key)
+  (let ([s (%check-tree 'ui:reveal-tree-row! (%check-view 'ui:reveal-tree-row! view))])
+    (unless (tree-state-parent s)
+      (assertion-violation 'ui:reveal-tree-row! "the tree was made without a parent procedure" (buffers:name (tree-state-buffer s))))
+    (reveal! s view key)))
+
+(define (rekey-tree! tree new-key)
+  (let ([s (%check-tree 'ui:rekey-tree! tree)])
+    (unless (procedure? new-key)
+      (assertion-violation 'ui:rekey-tree! "not a procedure" new-key))
+    (rename-rows! s
+      (lambda (key)
+        (let ([new (new-key key)])
+          (unless (plain-data:plain-data? new)
+            (assertion-violation 'ui:rekey-tree! "a row's key is not plain data" new))
+          new)))))
+
+(define (%shown s) (tree:tree-shown (tree-state-model s)))
+
+(define (%shown-row s index) (tree:node-row (vector-ref (%shown s) index)))
+
+(define (%index-at view p)
+  (let ([b (views:buffer view)]) (and b (state-of b) (row-index-at b p))))
+
+(define tree-row-at
+  (case-lambda
+    [(view)
+     (%check-view 'ui:tree-row-at view)
+     (tree-row-at view (views:point view))]
+    [(view position)
+     (let ([b (%check-view 'ui:tree-row-at view)])
+       (unless (and (fixnum? position) (fx<= 0 position (document:length (buffers:document b))))
+         (assertion-violation 'ui:tree-row-at "not a position of the buffer" position))
+       (let ([index (%index-at view position)])
+         (and index (%shown-row (state-of b) index))))]))
+
+(define (chosen-tree-row)
+  (let-values ([(view p) (posn-or-point)])
+    (or (and view p (tree-row-at view p))
+        (assertion-violation 'ui:chosen-tree-row "no row of a tree is at the click or at point"))))
+
+(define (tree-rows tree)
+  (map tree:node-row (vector->list (%shown (%check-tree 'ui:tree-rows tree)))))
+
+(define (tree-expanded-rows tree)
+  (map tree:node-row (filter tree:node-expanded? (vector->list (%shown (%check-tree 'ui:tree-expanded-rows tree))))))
+
+(define (%check-mark who mark)
+  (unless (char? mark)
+    (assertion-violation who "not a mark character" mark)))
+
+(define (tree-marked-rows tree mark)
+  (let ([s (%check-tree 'ui:tree-marked-rows tree)])
+    (%check-mark 'ui:tree-marked-rows mark)
+    (map tree:node-row (tree:shown-marked (tree-state-model s) mark))))
+
+(define (set-tree-mark! tree key mark)
+  (let* ([s (%check-tree 'ui:set-tree-mark! tree)] [n (and key (tree:tree-node (tree-state-model s) key))])
+    (when mark (%check-mark 'ui:set-tree-mark! mark))
+    (unless n
+      (assertion-violation 'ui:set-tree-mark! "no row of the tree has the key" key))
+    (tree:set-mark! (tree-state-model s) n mark)))
+
+;; A negative count leaves the row at point out, as Dired's repeated
+;; commands do, so DEL unmarks the row above and not the one at point.
+(define (%rows-from s index n)
+  (if index
+      (let ([shown (%shown s)] [lo (if (fx> n 0) index (fxmax 0 (fx+ index n)))])
+        (let loop ([i (fx- (if (fx> n 0) (fxmin (vector-length shown) (fx+ index n)) index) 1)] [nodes '()])
+          (if (fx< i lo) nodes (loop (fx- i 1) (cons (vector-ref shown i) nodes)))))
+      '()))
+
+(define tree-operation-rows
+  (case-lambda
+    [(view) (tree-operation-rows view (commands:prefix-argument))]
+    [(view prefix)
+     (let* ([s (%check-tree 'ui:tree-operation-rows (%check-view 'ui:tree-operation-rows view))] [index (%index-at view (views:point view))]
+            [nodes (cond
+                     [(and (fixnum? prefix) (not (fx= prefix 0))) (%rows-from s index prefix)]
+                     [(or (pair? prefix) (eq? prefix '-)) (%rows-from s index 1)]
+                     [else
+                      (let ([marked (tree:shown-marked (tree-state-model s) #\*)])
+                        (if (null? marked) (%rows-from s index 1) marked))])])
+       (when (null? nodes)
+         (error 'ui:tree-operation-rows "no row at point"))
+       (map tree:node-row nodes))]))
+
+(define (%tree-row-keymaps client posn)
+  (let* ([view (and (not posn) (views:current))] [index (and view (%index-at view (views:point view)))]
+         [keymap (and index (tree:row-keymap (%shown-row (state-of (views:buffer view)) index)))])
+    (if keymap (cons keymap '()) '())))
+
+(define (%tree-here who)
+  (let ([view (views:current)])
+    (unless (and view (views:buffer view) (state-of (views:buffer view)))
+      (error who "not in a tree"))
+    (values view (state-of (views:buffer view)))))
+
+(define (%go-to-row! view index)
+  (views:set-point! view (label-start (views:buffer view) index)))
+
+(define (%move-tree-rows who n)
+  (unless (fixnum? n)
+    (assertion-violation who "not a count" n))
+  (let*-values ([(view s) (%tree-here who)] [(index) (values (%index-at view (views:point view)))])
+    (when index
+      (%go-to-row! view (fxmax 0 (fxmin (fx+ index n) (fx- (vector-length (%shown s)) 1)))))))
+
+(commands:define-command (tree-next-row [n (commands:prefix-number)])
+  "Moves point N rows down, to the start of the row's label, stopping at the last."
+  (%move-tree-rows 'ui:tree-next-row n))
+
+(commands:define-command (tree-previous-row [n (commands:prefix-number)])
+  "Moves point N rows up, to the start of the row's label, stopping at the first."
+  (%move-tree-rows 'ui:tree-previous-row (fx- 0 n)))
+
+(define (%node-here who)
+  (let*-values ([(view s) (%tree-here who)] [(index) (values (%index-at view (views:point view)))])
+    (values view (and index (vector-ref (%shown s) index)))))
+
+(define (%move-siblings who n)
+  (unless (fixnum? n)
+    (assertion-violation who "not a count" n))
+  (let-values ([(view here) (%node-here who)])
+    (when here
+      (let ([place (fxmax 0 (fxmin (fx+ (tree:node-place here) n) (fx- (tree:node-siblings here) 1)))])
+        (%go-to-row! view (tree:node-index (tree:sibling here place)))))))
+
+(commands:define-command (tree-next-sibling [n (commands:prefix-number)])
+  "Moves point to the Nth row after its own among those below the same branch, stopping at the last."
+  (%move-siblings 'ui:tree-next-sibling n))
+
+(commands:define-command (tree-previous-sibling [n (commands:prefix-number)])
+  "Moves point to the Nth row before its own among those below the same branch, stopping at the first."
+  (%move-siblings 'ui:tree-previous-sibling (fx- 0 n)))
+
+(commands:define-command (tree-up)
+  "Moves point to the branch above its row."
+  (let-values ([(view here) (%node-here 'ui:tree-up)])
+    (let ([above (and here (tree:node-index (tree:node-parent here)))])
+      (unless above
+        (error 'ui:tree-up "No row above"))
+      (%go-to-row! view above))))
+
+(define (%row-place who row)
+  (%check-tree-row who row)
+  (let*-values ([(view s) (%tree-here who)] [(n) (values (tree:tree-node (tree-state-model s) (tree:row-key row)))])
+    (unless n
+      (assertion-violation who "the row is gone" (tree:row-key row)))
+    (values view s n)))
+
+(commands:define-command (tree-toggle [row (chosen-tree-row)])
+  "Opens the branch at point or clicked, or closes it when it is open; does nothing on another row."
+  (let-values ([(view s n) (%row-place 'ui:tree-toggle row)])
+    (when (tree:row-branch? row)
+      (if (tree:node-expanded? n) (collapse! s n) (expand! s n)))))
+
+(commands:define-command (tree-expand [row (chosen-tree-row)])
+  "Opens the branch at point; when it is open, moves point to the first row below it."
+  (let-values ([(view s n) (%row-place 'ui:tree-expand row)])
+    (cond
+      [(not (tree:row-branch? row)) (void)]
+      [(not (tree:node-expanded? n)) (expand! s n)]
+      [(tree:first-child n) => (lambda (c) (%go-to-row! view (tree:node-index c)))])))
+
+(commands:define-command (tree-collapse [row (chosen-tree-row)])
+  "Closes the branch at point when it is open; on another row, moves point to the branch above."
+  (let-values ([(view s n) (%row-place 'ui:tree-collapse row)])
+    (cond
+      [(tree:node-expanded? n) (collapse! s n)]
+      [(tree:node-index (tree:node-parent n)) => (lambda (above) (%go-to-row! view above))])))
+
+(commands:define-command (tree-collapse-all [tree (buffers:current)])
+  "Closes every branch of TREE, those below closed branches too."
+  (collapse-all! (%check-tree 'ui:tree-collapse-all tree)))
+
+(commands:define-command (tree-refresh [tree (buffers:current)])
+  "Reads the rows of TREE again, below every open branch, keeping open branches, marks and points."
+  (refresh-tree! tree))
+
+(define (%set-marks! s nodes mark-of)
+  (let ([t (tree-state-model s)])
+    (for-each (lambda (n) (tree:set-mark! t n (mark-of (tree:node-mark t n)))) nodes)))
+
+(define (%clicked-in? view)
+  (let ([posn (clicked-posn)]) (and posn (eq? (views:posn-view posn) view))))
+
+;; A row the region ends at the start of is left out, as in Dired. A click
+;; that ends the region is on its row wherever it falls, a row's icon
+;; being at its label's start, so the row clicked is always in.
+(define (%region-rows view s clicked?)
+  (let ([ranges (views:region-bounds view)] [b (views:buffer view)])
+    (cond
+      [(pair? ranges)
+       (let* ([start (caar ranges)] [end (cdr (car (reverse ranges)))]
+              [first (row-index-at b start)] [last (row-index-at b end)])
+         (%rows-from s first (fx- (if (and (fx= end (label-start b last)) (not clicked?)) last (fx+ last 1)) first)))]
+      [clicked? (%rows-from s (%index-at view (views:point view)) 1)]
+      [else #f])))
+
+(define (%mark-rows! who n mark-of)
+  (unless (fixnum? n)
+    (assertion-violation who "not a count" n))
+  (let*-values ([(view s) (%tree-here who)] [(region) (values (%region-rows view s (%clicked-in? view)))])
+    (if region
+        (begin
+          (%set-marks! s region mark-of)
+          (views:set-mark! view #f))
+        (begin
+          (%set-marks! s (%rows-from s (%index-at view (views:point view)) n) mark-of)
+          (%move-tree-rows who n)))))
+
+(commands:define-command (tree-mark [n (commands:prefix-number)])
+  "Marks the row at point with * and moves to the next, N times, or every row in the region."
+  (%mark-rows! 'ui:tree-mark n (lambda (mark) #\*)))
+
+(commands:define-command (tree-unmark [n (commands:prefix-number)])
+  "Removes the mark of the row at point and moves to the next, N times, or of every row in the region."
+  (%mark-rows! 'ui:tree-unmark n (lambda (mark) #f)))
+
+(commands:define-command (tree-unmark-backward [n (commands:prefix-number)])
+  "Moves to the row above and removes its mark, N times."
+  (%mark-rows! 'ui:tree-unmark-backward (fx- 0 n) (lambda (mark) #f)))
+
+(commands:define-command (tree-unmark-all [tree (buffers:current)])
+  "Removes every mark in TREE, those of rows below closed branches too."
+  (tree:clear-marks! (tree-state-model (%check-tree 'ui:tree-unmark-all tree))))
+
+(define (%toggled mark)
+  (case mark [(#f) #\*] [(#\*) #f] [else mark]))
+
+(commands:define-command (tree-toggle-marks [tree (buffers:current)])
+  "Marks with * the unmarked rows TREE shows and unmarks those marked *, or only the rows in the region."
+  (let* ([s (%check-tree 'ui:tree-toggle-marks tree)] [view (views:current)]
+         [region (and view (eq? (views:buffer view) tree) (%region-rows view s #f))])
+    (%set-marks! s (or region (vector->list (%shown s))) %toggled)
+    (when region (views:set-mark! view #f))))
+
+(commands:define-command (tree-toggle-mark [row (chosen-tree-row)])
+  "Marks the row at point or clicked with *, or removes its *, and leaves point on it."
+  (let-values ([(view s n) (%row-place 'ui:tree-toggle-mark row)])
+    (%set-marks! s (cons n '()) %toggled)
+    (when (tree:node-index n) (%go-to-row! view (tree:node-index n)))))
+
+;; The rows of one draw share the marks of their keymaps, since finding a
+;; mark runs every entry of keys:find-keymaps.
+(define-record-type %tree-drawing
+  (sealed #t)
+  (fields state point-index keymap-marks))
+
+(define %current-tree-drawing (make-thread-parameter #f))
+
+(define (%keymap-mark-once d keymap)
+  (let ([marks (%tree-drawing-keymap-marks d)])
+    (or (eq-hashtable-ref marks keymap #f)
+        (let ([mark (views:keymap-mark keymap)])
+          (eq-hashtable-set! marks keymap mark)
+          mark))))
+
+(define (%draw-tree node view)
+  (let ([s (state-of (views:buffer view))])
+    (haml (:div.ui-tree ([role "tree"] [aria-multiselectable "true"])
+            (parameterize ([%current-tree-drawing
+                            (and s (make-%tree-drawing s (%index-at view (views:point view)) (make-eq-hashtable)))])
+              (views:draw-children view node))))))
+
+(define (%draw-tree-row node view)
+  (let* ([d (%current-tree-drawing)] [index (and d (row-index-at (views:buffer view) (document:node-start node)))]
+         [text (haml (:div.ui-tree-label (views:draw-children view node)))])
+    (if index
+        (%draw-shown-row d index view text)
+        text)))
+
+(define (%draw-shown-row d index view text)
+  (let* ([s (%tree-drawing-state d)] [n (vector-ref (%shown s) index)] [row (tree:node-row n)]
+         [branch? (tree:row-branch? row)] [open? (tree:node-expanded? n)] [mark (tree:node-mark (tree-state-model s) n)])
+    (haml
+      (:div.ui-tree-row ([role "treeitem"]
+                         [aria-level (fx+ (tree:node-depth n) 1)]
+                         [aria-setsize (tree:node-siblings n)]
+                         [aria-posinset (fx+ (tree:node-place n) 1)]
+                         [aria-expanded (and branch? (if open? "true" "false"))]
+                         [aria-selected (if (eqv? mark #\*) "true" "false")]
+                         [aria-current (and (eqv? index (%tree-drawing-point-index d)) "true")]
+                         [aria-busy (and open? (not (tree:node-children n)) "true")]
+                         [style "--ui-tree-depth:" (tree:node-depth n)]
+                         [data-tuna-at (%keymap-mark-once d tree-row-keys)])
+        (:div.ui-tree-row-content ([data-tuna-at (and (tree:row-keymap row) (%keymap-mark-once d (tree:row-keymap row)))])
+          (:span.ui-tree-chevron ([aria-hidden "true"] [data-tuna-at (and branch? (%keymap-mark-once d %tree-chevron-keys))])
+            (when branch? (if open? (icons:icon 'chevron-down "▾") (icons:icon 'chevron-right "▸"))))
+          (when (and mark (not (eqv? mark #\*)))
+            (:span.ui-tree-mark (string mark)))
+          (%draw-row-parts s row view text open?))))))
+
+;; The element is made inside the guard, since haml refuses what is not
+;; HTML only then.
+(define (%draw-row-parts s row view text open?)
+  (guard (c [(failure? c)
+             (unless (tree-state-draw-failed? s)
+               (tree-state-draw-failed?-set! s #t)
+               (call-as-owner (tree-state-owner s) (lambda () (report c))))
+             (haml (:div.ui-tree-row-parts text))])
+    (let ([parts (call-as-owner (tree-state-owner s) (lambda () ((tree-state-draw-row s) row view text open?)))])
+      (unless (list? parts)
+        (assertion-violation 'ui:make-tree "draw-row returned what is not a list of HTML" parts))
+      (haml (:div.ui-tree-row-parts parts)))))
+
+(buffers:define-kind %tree (content nodes) (draw %draw-tree))
+
+(buffers:define-kind %tree-row (draw %draw-tree-row))
+
+(buffers:define-layer %tree-text (read-only) (sticky both))
+
+(define %tree-row-kind (buffers:kind-name (buffers:constructor-kind %tree-row)))
+
+(define (%set-up-tree)
+  (options:set-local! buffers:revert-function tree-refresh views:wrap-lines #f))
+
+(define (%read-when-tree-drawn view buffer) (run-asked! buffer))
+
 (define (%draw-showcase node view)
   (haml (:article (views:draw-children view node))))
 
@@ -1299,6 +2073,40 @@
       (document:from-datum `(,(document:node-kind button) ((n . ,n) (verb . ,verb)) ,(%times verb n))))))
 
 (define-button %sample-button %count-push)
+
+(define %sample-tree
+  '(("Fruit" ("Apple") ("Citrus" ("Lemon") ("Lime") ("Orange" ("Blood orange") ("Navel"))) ("Pear"))
+    ("Vegetables" ("Carrot") ("Leek") ("Squash" ("Courgette") ("Pumpkin")))
+    ("Slow to read" ("Parsnip") ("Turnip"))
+    ("Fails to read" ("Nothing"))
+    ("Water")))
+
+(define (%pause seconds)
+  (suspend
+    (lambda (resume)
+      (fork-task (lambda (restore) (sleep (make-time 'time-duration 0 seconds)) (resume void))))))
+
+(define (%sample-tree-rows row)
+  (when (and row (string=? (tree-row-key row) "Slow to read"))
+    (%pause 2))
+  (when (and row (string=? (tree-row-key row) "Fails to read"))
+    (error 'ui:showcase "This branch cannot be read"))
+  (map (lambda (item)
+         ((cond [(null? (cdr item)) tree-leaf] [(member (car item) '("Fruit" "Vegetables")) tree-open-branch] [else tree-branch])
+          (car item) (car item) #f (cdr item)))
+       (if row (tree-row-value row) %sample-tree)))
+
+(define (%draw-sample-tree-row row view text open?)
+  (let ([count (length (tree-row-value row))])
+    (cons* text (if (fx= count 0) '() (cons (label (number->string count) "ui-showcase-muted") '())))))
+
+(commands:define-command (%show-sample-tree)
+  "Shows a sample tree in the current view."
+  (let ([view (views:current)])
+    (views:set-buffer! view
+      (or (buffers:find "*Showcase Tree*") (make-tree "*Showcase Tree*" %sample-tree-rows %draw-sample-tree-row)))))
+
+(define-button %tree-button %show-sample-tree)
 
 (define-link %sample-link %count-push)
 
@@ -1384,6 +2192,11 @@
     (%showcase-text '()
       "Buttons drawn in a datum, each marked with a keymap; a click counts:\n"
       (%helper-sample '((of . button-row) (n . 0))) "\n")
+    (%showcase-heading '() "\nTrees: ui:make-tree\n")
+    (%showcase-text '()
+      "TAB, RET or a click opens and closes a branch, m marks a row, g reads\n"
+      "again. One branch takes two seconds to read, and one fails.\n"
+      (%tree-button '() "Show a tree") "\n\n")
     (%showcase-heading '() "Lists: ui:list\n")
     (%showcase-text '()
       "C-n and C-p move, RET or a click chooses. Eight rows under two\n"
@@ -1571,6 +2384,36 @@
 (hooks:add! views:drawn-ranges-changed %settle-when-drawn)
 (hooks:add! views:fold-opened %note-opened)
 (hooks:add! commands:after-command %note-section-change)
+(for-each (lambda (binding) (keys:bind! tree-keymap (car binding) (cdr binding)))
+  `(("n" . ,tree-next-row) ("C-n" . ,tree-next-row) ("<down>" . ,tree-next-row)
+    ("p" . ,tree-previous-row) ("C-p" . ,tree-previous-row) ("<up>" . ,tree-previous-row)
+    ("M-n" . ,tree-next-sibling) ("M-p" . ,tree-previous-sibling) ("^" . ,tree-up)
+    ("TAB" . ,tree-toggle) ("RET" . ,tree-toggle) ("<right>" . ,tree-expand) ("<left>" . ,tree-collapse)
+    ("S-TAB" . ,tree-collapse-all)
+    ("m" . ,tree-mark) ("* m" . ,tree-mark) ("u" . ,tree-unmark) ("* u" . ,tree-unmark)
+    ("DEL" . ,tree-unmark-backward) ("* DEL" . ,tree-unmark-backward) ("U" . ,tree-unmark-all) ("* !" . ,tree-unmark-all)
+    ("t" . ,tree-toggle-marks) ("* t" . ,tree-toggle-marks)))
+(keys:bind! tree-row-keys "<mouse-1>" tree-toggle)
+;; A second press would select a word, and a second click toggle again.
+(for-each (lambda (keymap)
+            (keys:bind! keymap "<double-mouse-1>" keys:ignore)
+            (keys:bind! keymap "<double-down-mouse-1>" keys:ignore))
+  (cons* tree-row-keys %tree-chevron-keys '()))
+(keys:bind! tree-row-keys "C-<mouse-1>" tree-toggle-mark)
+(keys:bind! tree-row-keys "s-<mouse-1>" tree-toggle-mark)
+(keys:bind! tree-row-keys "S-<mouse-1>" tree-mark)
+(keys:bind! %tree-chevron-keys "<mouse-1>" tree-toggle)
+(for-each (lambda (command) (tables:set! commands:command-modes command (cons tree-mode '())))
+  (cons* tree-next-row tree-previous-row tree-next-sibling tree-previous-sibling tree-up tree-toggle tree-expand tree-collapse
+         tree-collapse-all tree-mark tree-unmark tree-unmark-backward tree-unmark-all tree-toggle-marks tree-toggle-mark
+         tree-refresh '()))
+(for-each (lambda (command) (tables:set! commands:region-commands command #t))
+  (cons* tree-mark tree-unmark tree-toggle-marks '()))
+(hooks:add! tree-mode-hook %set-up-tree)
+(hooks:add! views:drawn-ranges-changed %read-when-tree-drawn)
+(hooks:add! buffers:killed close-tree!)
+;; Ahead of the cursor's keymaps and the modes'.
+(hooks:add! keys:find-keymaps %tree-row-keymaps -5)
 (keys:bind! showcase-keymap "g" keys:undefined)
 (keys:bind! %sample-row-keys "<mouse-1>" %count-row-push)
 (keys:bind! %sample-row-keys "<mouse-2>" %count-row-push)

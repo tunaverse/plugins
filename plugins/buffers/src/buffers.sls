@@ -1,5 +1,5 @@
 #!tuna
-(import (document) (jobs) (commands) (buffers spans) (hooks) (options) (tables) (timers) (scopes) (saved))
+(import (document) (jobs) (commands) (buffers spans) (buffers key-hash) (hooks) (options) (tables) (timers) (scopes) (saved))
 
 (module %records
   (make-buffer-record buffer-record? buffer-name buffer-name-set! buffer-doc buffer-doc-set!
@@ -1490,7 +1490,7 @@
         (and a (cdr a)))))
 
   (define (matches old new)
-    (let ([by-key (make-hashtable equal-hash equal?)])
+    (let ([by-key (make-hashtable key-hash equal?)])
       (do ([i (fx- (vector-length old) 1) (fx- i 1)]) ((fx< i 0))
         (let ([key (datum-key (vector-ref old i))])
           (when key (hashtable-update! by-key key (lambda (is) (cons i is)) '()))))
@@ -1549,6 +1549,11 @@
         (document:slice (apply document:from-datum new-gap) start (fx- new-length end)) #f)))
 
   (define (reconcile-children! who b at old new)
+    (if (and (pair? old) (pair? new) (equal? (car old) (car new)))
+        (reconcile-children! who b (fx+ at (datum-length (car new))) (cdr old) (cdr new))
+        (reconcile-rest! who b at old new)))
+
+  (define (reconcile-rest! who b at old new)
     (let* ([old (list->vector old)] [new (list->vector new)])
       (let loop ([pairs (matches old new)] [i 0] [j 0] [at at])
         (let* ([oi (if (null? pairs) (vector-length old) (caar pairs))]

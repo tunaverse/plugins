@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (test-runner) (web) (layout) (views) (buffers) (document) (keys) (commands) (editing) (undo)
+(import (tuna) (test) (test-user) (test-runner) (web) (layout) (views) (buffers) (document) (keys) (commands) (editing) (undo) (files)
         (ui) (ui-test))
 
 (define view ui-test:view)
@@ -69,3 +69,32 @@
     (views:set-point! (view) 2)
     (test-user:click-element! (car (ui-test:elements (view) "ui-list-heading")))
     (check-equal? (list '() 2 keys:ignore) (list chosen (views:point (view)) (commands:last-command)))))
+
+(import (ui-test bookmarks))
+
+(call-with-output-file (string-append (getenv "HOME") "/list.txt")
+  (lambda (p) (for-each (lambda (i) (display (format "line ~a\n" i) p)) (iota 20))) 'replace)
+
+(test "bookmarks are a tree of rows below their files; RET or a click goes to one, and D deletes the marked ones"
+  (define (rows) (map ui:tree-row-key (ui:tree-rows (ui-test/bookmarks:buffer))))
+  (define (shown? name) (lambda () (equal? name (buffers:name (views:buffer (view))))))
+  (define (bookmark! line name)
+    (layout:switch-to-buffer (files:visit (string-append (getenv "HOME") "/list.txt")))
+    (views:set-point! (view) (document:line-start (buffers:document (views:buffer (view))) line))
+    (views:with-view (view) (commands:run ui-test/bookmarks:add name)))
+  (bookmark! 3 "three")
+  (bookmark! 9 "nine")
+  (let ([file (files:path (views:buffer (view)))])
+    (commands:run ui-test/bookmarks:show)
+    (test-runner:wait-for-value (list file (list file 3 "three") (list file 9 "nine")) rows)
+    (check-equal? "list.txt\nthree\nnine\n" (ui-test:text (ui-test/bookmarks:buffer)))
+    (test-user:press! "n n RET")
+    (test-runner:wait-until (shown? "list.txt"))
+    (check-equal? 9 (document:line (buffers:document (views:buffer (view))) (views:point (view))))
+    (commands:run ui-test/bookmarks:show)
+    (test-user:click-element! (cadr (ui-test:elements (view) "ui-tree-label")))
+    (test-runner:wait-until (shown? "list.txt"))
+    (check-equal? 3 (document:line (buffers:document (views:buffer (view))) (views:point (view))))
+    (commands:run ui-test/bookmarks:show)
+    (test-user:press! "p p n m D")
+    (test-runner:wait-for-value (list file (list file 9 "nine")) rows)))

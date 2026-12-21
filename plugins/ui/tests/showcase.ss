@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (layout) (views) (buffers) (document) (keys) (commands) (modes) (hooks) (editing) (ui) (ui-test))
+(import (tuna) (test) (test-runner) (test-user) (isearch) (layout) (views) (buffers) (document) (keys) (commands) (modes) (hooks) (editing) (ui) (ui-test))
 
 (define view ui-test:view)
 
@@ -33,7 +33,8 @@
 (test "every component is drawn: a live button and link, each disabled, held hovered and pressed, labels and a row"
   (let ([drawn (ui-test:drawn (view))])
     (check-equal? '((("ui-button") #f #f "Push me") (("ui-button") "hover" #f "Push me") (("ui-button") "pressed" #f "Push me")
-                    (("ui-button") #f "true" "Push me") (("ui-button") #f #f "Run") (("ui-button") #f #f "Debug"))
+                    (("ui-button") #f "true" "Push me") (("ui-button") #f #f "Run") (("ui-button") #f #f "Debug")
+                    (("ui-button") #f #f "Show a tree"))
       (map described (test-user:elements drawn "ui-button")))
     (let ([links (map described (test-user:elements drawn "ui-link"))])
       (check-equal? 3 (length links))
@@ -108,6 +109,21 @@
   (check-equal? '(1 "notes.org") (list (ui:selected-row (short) (view)) (document:node-attribute (live 'ui:%chosen) 'name)))
   (test-user:press! "q")
   (check (not (eq? (views:buffer (view)) (showcase)))))
+
+;; The slow branch is not opened: its sample wait is two seconds.
+(test "the showcase's button shows a sample tree, whose branches open, whose rows are marked, and whose failing branch says so"
+  (define (labels) (map test-user:element-text (ui-test:elements (view) "ui-tree-label")))
+  (ui-test:show! (buffers:make "elsewhere once more" ""))
+  (run-showcase)
+  (test-user:click-element! (find (lambda (e) (equal? "Show a tree" (test-user:element-text e))) (ui-test:elements (view) "ui-button")))
+  (test-runner:wait-for-value '("Fruit" "Apple" "Citrus" "Pear" "Vegetables" "Carrot" "Leek" "Squash" "Slow to read" "Fails to read" "Water") labels)
+  (test-user:press! "n n RET")
+  (test-runner:wait-until (lambda () (member "Lemon" (labels))))
+  (test-user:press! "m m")
+  (check-equal? '("Citrus" "Lemon") (map ui:tree-row-key (ui:tree-marked-rows (views:buffer (view)) #\*)))
+  (test-user:press! "C-s F a i l RET")
+  (check-equal? "Fails to read" (ui:tree-row-key (ui:tree-row-at (view))))
+  (check-equal? '("This branch cannot be read") (map condition-message (test-runner:reports-during (lambda () (test-user:press! "TAB")) 1))))
 
 (test "ui:showcase-mode-hook runs when a buffer turns on ui:showcase-mode"
   (let ([runs 0])

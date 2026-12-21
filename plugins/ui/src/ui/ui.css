@@ -264,6 +264,114 @@
   .ui-section.current {
     background: var(--ui-section-current-background, var(--tuna-surface-subtle));
   }
+
+  .ui-tree-row {
+    border-radius: var(--ui-tree-row-radius, var(--tuna-control-radius));
+  }
+
+  .ui-tree-row[aria-current="true"] {
+    background-color: var(--ui-tree-current-background, color-mix(in oklab, var(--tuna-text) 10%, transparent));
+  }
+
+  /* Keys go to the selected view, so only there is the row at point
+     outlined. */
+  .layout-view.selected .ui-tree-row[aria-current="true"] {
+    outline: var(--tuna-border-width) solid var(--ui-tree-current-outline, var(--tuna-focus));
+    outline-offset: calc(-1 * var(--tuna-border-width));
+  }
+
+  /* Muted and faint text would fall under 4.5:1 on the selection, as in
+     a list's selected row. The weight tells a marked row from the row at
+     point where both are grey, as in a view that is not selected. */
+  .ui-tree-row[aria-selected="true"] {
+    --tuna-text-faint: var(--tuna-text);
+    --tuna-text-muted: var(--tuna-text);
+    background-color: var(--ui-tree-marked-background, var(--tuna-selected, Highlight));
+    color: var(--ui-tree-marked-text, var(--tuna-on-selected, HighlightText));
+    font-weight: var(--ui-tree-marked-font-weight, var(--tuna-font-weight-semibold));
+  }
+
+  .ui-tree-row[aria-selected="true"][aria-current="true"] {
+    background-color: color-mix(in oklab, var(--tuna-text) 10%, var(--ui-tree-marked-background, var(--tuna-selected, Highlight)));
+  }
+
+  /* The row's own keymap is marked here, over the whole row, and its
+     overlay would double the row's. */
+  .ui-tree-row-content {
+    --ui-tree-step: var(--ui-tree-level-padding, var(--tuna-space-6));
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--ui-tree-row-gap, var(--tuna-space-2));
+    box-sizing: border-box;
+    min-block-size: var(--ui-tree-row-height, var(--views-line-height, 1lh));
+    padding-inline-start: calc(var(--tuna-space-1) + var(--ui-tree-depth) * var(--ui-tree-step));
+    padding-inline-end: var(--tuna-space-2);
+    background-image: none;
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    white-space: nowrap;
+  }
+
+  .ui-tree-row-content::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: calc(var(--tuna-space-1) + var(--ui-tree-chevron-size, 1rem) / 2);
+    inline-size: calc(var(--ui-tree-depth) * var(--ui-tree-step));
+    background-image: repeating-linear-gradient(to right,
+                        var(--ui-tree-guide-color, var(--tuna-border)) 0 var(--tuna-border-width),
+                        transparent var(--tuna-border-width) var(--ui-tree-step));
+    pointer-events: none;
+  }
+
+  .ui-tree-chevron {
+    flex: none;
+    inline-size: var(--ui-tree-chevron-size, 1rem);
+    text-align: center;
+    background-image: none;
+    color: var(--ui-tree-chevron-color, var(--tuna-text-muted));
+  }
+
+  /* A folder that answers at once never shows the mark: it stays hidden
+     for the animation's length. */
+  .ui-tree-row[aria-busy="true"] .ui-tree-row-parts::after {
+    content: "…";
+    color: var(--tuna-text-muted);
+    animation: ui-tree-busy 200ms step-end;
+  }
+
+  .ui-tree-mark {
+    flex: none;
+    color: var(--ui-tree-mark-color, var(--tuna-warning));
+    font-family: var(--tuna-font-code);
+    font-weight: var(--tuna-font-weight-bold);
+  }
+
+  .ui-tree-row-parts {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: inherit;
+    min-inline-size: 0;
+  }
+
+  .ui-tree-label {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+  }
+
+  /* The ellipsis is drawn only by the box whose own text overflows. */
+  .ui-tree-label > .line {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@keyframes ui-tree-busy {
+  from {
+    visibility: hidden;
+  }
 }
 
 @layer preferences {
@@ -279,6 +387,24 @@
     .ui-list-row[aria-current="true"] {
       outline: 1px solid Highlight;
       outline-offset: -1px;
+    }
+
+    /* The fill of the row at point goes with the other backgrounds. */
+    .ui-tree-row[aria-current="true"] {
+      outline: 1px dashed CanvasText;
+      outline-offset: -1px;
+    }
+
+    .layout-view.selected .ui-tree-row[aria-current="true"] {
+      outline: 2px solid CanvasText;
+      outline-offset: -2px;
+    }
+
+    .ui-tree-row[aria-selected="true"] {
+      --tuna-text: HighlightText;
+      forced-color-adjust: none;
+      background-color: Highlight;
+      color: HighlightText;
     }
 
     /* A button in a row draws no border, so forced colours would leave

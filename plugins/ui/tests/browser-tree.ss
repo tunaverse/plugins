@@ -1,0 +1,55 @@
+(import (tuna) (test) (test-runner) (test-browser) (cdp page) (layout) (layout-split) (views) (tables) (keys) (design-tokens) (editing) (ui) (ui-test forest))
+
+(define page (test-browser:open (page-options [width 1200] [height 800] [color-scheme (color-scheme light)])))
+
+(define (query selector) (test-browser:call (lambda () (page-query page selector))))
+(define (background e) (test-browser:call (lambda () (element-style e "background-image"))))
+(define (left e) (rectangle-x (test-browser:call (lambda () (element-box e)))))
+
+(define f (ui-test/forest:grow '(#f "a" (closed . "b") (closed . "c")) '("b" "b1") '("c" "c1")))
+(define b (ui-test/forest:plant! f "*page*"))
+
+(define (click! e)
+  (test-browser:click! page e)
+  (ui-test/forest:quiet!)
+  (test-browser:wait-for-applied page))
+
+(test "a click past the end of a branch's label opens it, and the row under the pointer alone lights up"
+  (test-browser:wait-for-applied page)
+  (click! (cadr (query ".ui-tree-row")))
+  (check-equal? '("a" "b" "b1" "c") (ui-test/forest:keys b))
+  (check-equal? '(#f #t #f #f) (map (lambda (e) (not (equal? "none" (background e)))) (query ".ui-tree-row")))
+  (check-equal? '("none") (map background (query ".ui-tree")))
+  (check-equal? '(#t #t) (let ([lefts (map left (query ".ui-tree-label"))]) (list (= (car lefts) (cadr lefts) (cadddr lefts)) (< (cadr lefts) (caddr lefts))))))
+
+(test "a click below the last row opens nothing"
+  (test-browser:press-button! page (car (query (format "#view-~a" (views:id (layout:selected-view))))))
+  (test-browser:release-button! page)
+  (ui-test/forest:quiet!)
+  (check-equal? '(("a" "b" "b1" "c") "c") (list (ui-test/forest:keys b) (ui-test/forest:at))))
+
+(tables:define-table leaf-keys)
+
+(test "a row whose own keymap takes the click lights once, over the whole row"
+  (keys:bind! leaf-keys "<mouse-1>" keys:keyboard-quit)
+  (ui-test/forest:set-keymap! f "a" leaf-keys)
+  (ui-test/forest:refresh! b)
+  (test-browser:wait-for-applied page)
+  (click! (car (query ".ui-tree-row")))
+  (check-equal? '(#t #t) (list (not (equal? "none" (background (car (query ".ui-tree-row")))))
+                               (equal? "none" (background (car (query ".ui-tree-row-content")))))))
+
+(test "the row at point is filled, and outlined only in the selected view; a marked row differs by its weight too"
+  (define (styles key)
+    (test-browser:wait-for-applied page)
+    (let ([e (cadr (query (format "#view-~a .ui-tree-row" (views:id v))))])
+      (test-browser:call (lambda () (map (lambda (property) (element-style e property)) (list "outline-style" key))))))
+  (define v (layout:selected-view))
+  (ui-test/forest:go! "b")
+  (let ([plain (cadr (styles "font-weight"))] [filled (styles "background-color")])
+    (test-browser:press! page "C-x 2 C-x o")
+    (check-equal? '("solid" "none") (list (car filled) (car (styles "background-color"))))
+    (check-equal? (cadr filled) (cadr (styles "background-color")))
+    (check (not (equal? "rgba(0, 0, 0, 0)" (cadr filled))))
+    (ui:set-tree-mark! b "b" #\*)
+    (check (not (equal? plain (cadr (styles "font-weight")))))))
