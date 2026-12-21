@@ -1141,6 +1141,8 @@ function start(host, root) {
       return row !== null && row !== doc() && doc().contains(row) ? row : mark
     }
     if (lo === 0) return []
+    // A mark that names no position, as a keymap's, holds no row of POS.
+    while (lo > 1 && placeOf(marks[lo - 1]) === null) lo--
     const row = rowOf(marks[lo - 1])
     let next = lo
     while (next < marks.length && row.contains(marks[next])) next++
