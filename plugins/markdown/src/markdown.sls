@@ -2,7 +2,7 @@
 (import (buffers) (document) (views) (ui) (commands) (keys) (editing) (faces) (web) (haml) (browse-url) (modes)
         (languages) (text) (syntax) (comment-syntax) (indentation) (jobs) (syntax-highlighting) (outline) (files)
         (layout) (jump-history) (hooks) (options) (md4c) (markdown unfinished) (markdown anchors) (markdown table) (tables)
-        (ask) (saved) (kill-ring) (search) (undo) (projects))
+        (ask) (saved) (kill-ring) (search) (undo) (projects) (folding))
 
 (define %self (current-owner))
 
@@ -579,6 +579,17 @@
                   (cons (outline:make-entry (if (%blank? (%heading-text h)) "-" (%heading-text h)) `heading start end
                           (%heading-point h))
                         acc)))))))
+
+(define (foldable-blocks buffer)
+  (unless (buffers:buffer? buffer)
+    (assertion-violation `markdown:foldable-blocks "not a buffer" buffer))
+  (let ([s (%structure buffer)])
+    (and s (buffers:live? buffer)
+         (let ([matter-end (%structure-front-matter-end s)])
+           (append
+             (if matter-end (cons (cons (%text-start (buffers:document buffer)) matter-end) `()) `())
+             (map (lambda (i) (cons (%item-start i) (%item-end i))) (%items-list s))
+             (vector->list (%structure-codes s)))))))
 
 (define (outline-source buffer)
   (unless (buffers:buffer? buffer)
@@ -2607,17 +2618,84 @@
   (let* ([positions (%sorted-positions (%indent-positions s b p))] [tail (memv (%indentation b p) positions)])
     (if (and tail (pair? (cdr tail))) (cadr tail) 0)))
 
+(define (%repeated?) (eq? (commands:last-command) (commands:this-command)))
+
+;; markdown-mode keeps one status of each cycle for the session; a view's
+;; folds are its own, so each view keeps its own.
+(define %buffer-cycle-statuses (make-weak-eq-hashtable))
+
+(define %subtree-cycle-statuses (make-weak-eq-hashtable))
+
+(define (%cycle-buffer view)
+  (case (if (%repeated?) (eq-hashtable-ref %buffer-cycle-statuses view `show-all) `show-all)
+    [(overview)
+     (folding:hide-sublevels 1)
+     (eq-hashtable-set! %buffer-cycle-statuses view `contents)
+     (ask:message "CONTENTS")]
+    [(contents)
+     (folding:show-all)
+     (eq-hashtable-set! %buffer-cycle-statuses view `show-all)
+     (ask:message "SHOW ALL")]
+    [else
+     (folding:hide-body)
+     (eq-hashtable-set! %buffer-cycle-statuses view `overview)
+     (ask:message "OVERVIEW")]))
+
+;; One empty line alone after a heading leaves nothing to show or hide,
+;; where markdown-mode's test finds it hidden and says CHILDREN at every
+;; press; a longer gap, or blanks on the line, it folds as any text.
+(define (%one-empty-line? doc from to)
+  (and (fx= to (fx+ from 2)) (eqv? (%char doc from) #\newline) (eqv? (%char doc (fx+ from 1)) #\newline)))
+
+;; The outline may come from another source than this plugin's, such as
+;; a language server's, which need not list the heading; then the key
+;; only moves to the heading. Each folding command waits for the outline
+;; and keeps point where it found it, so point is put back on the heading
+;; before each.
+(define (%cycle-subtree view s b h)
+  (let* ([doc (buffers:document b)] [kept (buffers:anchor b (%heading-line h))])
+    (define (at-heading!) (views:set-point! view (buffers:anchor-position kept)))
+    (at-heading!)
+    (let ([visibility (if (%one-empty-line? doc (%eol doc (%heading-start h)) (%subtree-end s doc h))
+                          `empty
+                          (folding:subtree-visibility view (views:point view)))])
+      (at-heading!)
+      (cond
+        [(not visibility) (eq-hashtable-delete! %subtree-cycle-statuses view)]
+        [(eq? visibility `empty)
+         (eq-hashtable-delete! %subtree-cycle-statuses view)
+         (ask:message "EMPTY ENTRY")]
+        [(eq? visibility `hidden)
+         (folding:show-entry)
+         (at-heading!)
+         (folding:show-children 1)
+         (eq-hashtable-set! %subtree-cycle-statuses view `children)
+         (ask:message "CHILDREN")]
+        [(and (%repeated?) (eq? (eq-hashtable-ref %subtree-cycle-statuses view #f) `children))
+         (folding:show-subtree)
+         (eq-hashtable-set! %subtree-cycle-statuses view `subtree)
+         (ask:message "SUBTREE")]
+        [else
+         (folding:hide-subtree)
+         (eq-hashtable-set! %subtree-cycle-statuses view `folded)
+         (ask:message "FOLDED")]))))
+
 (commands:define-command (cycle [prefix (commands:prefix-argument)])
-  "In a Markdown table in the text, moves to the next cell as markdown:table-forward-cell does; elsewhere indents the line at each cursor to the next of the columns markdown-mode offers there, wrapping to 0, and on a heading moves to its start; with a region, indents its lines as markdown:indent-lines does; with a prefix, or where editing:tab-always-indent is not #t, does what editing:indent-for-tab-command does."
+  "With a prefix, cycles the buffer's headings as markdown:shifttab does; with one cursor on a heading, moves it to the heading's start and cycles the subtree: folded, its children's headings, everything. In a Markdown table in the text, moves to the next cell as markdown:table-forward-cell does; elsewhere indents the line at each cursor to the next of the columns markdown-mode offers there, wrapping to 0, a cursor on a heading moving to its start; with a region, indents its lines as markdown:indent-lines does; where editing:tab-always-indent is not #t, does what editing:indent-for-tab-command does."
   (unless (commands:prefix-argument? prefix)
     (assertion-violation `markdown:cycle "not a prefix argument" prefix))
   (let* ([view (views:command-view `markdown:cycle)] [b (views:buffer view)])
     (cond
-      [(and (not prefix) (%table-at-point? `markdown:cycle view #t)) (table-forward-cell)]
+      [prefix (%cycle-buffer view)]
+      [(and (null? (cdr (views:cursors view)))
+            (let ([s (%command-structure `markdown:cycle view)])
+              (let ([h (%heading-at s (buffers:document b) (views:point view))]) (and h (cons s h)))))
+       => (lambda (found) (%cycle-subtree view (car found) b (cdr found)))]
+      [(%table-at-point? `markdown:cycle view #t) (table-forward-cell)]
       [(exists (lambda (c) (%region-of (views:cursor-point c) (views:cursor-mark c))) (views:cursors view))
        (%indent-lines `markdown:cycle #t)]
-      [(or prefix (not (eq? (buffers:with-buffer b (editing:tab-always-indent)) #t)))
-       (editing:indent-for-tab-command prefix)]
+      [(not (eq? (buffers:with-buffer b (editing:tab-always-indent)) #t))
+       (editing:indent-for-tab-command #f)]
       [else
        (%edit-at-cursors `markdown:cycle
          (lambda (s b p mark)
@@ -3028,15 +3106,15 @@
                    (views:set-cursor! c (fx+ sibling-end (string-length pad) (fx- start end)) #f))))))])))
 
 (commands:define-command (shifttab)
-  "In a Markdown table in the text, moves to the previous cell as markdown:table-backward-cell does; on a list item, moves it and its items one level out as markdown:promote does; elsewhere raises as markdown:table-backward-cell does."
-  (let ([who `markdown:shifttab])
-    (if (%table-at-point? who (views:command-view who) #f)
-        (table-backward-cell)
-        (%list-command who view s
-          (let ([bounds (%bounds-at s (views:buffer view) (views:point view))])
-            (if bounds
-                (%shift-item! (views:buffer view) (car (views:cursors view)) bounds -1)
-                (table-backward-cell)))))))
+  "In a Markdown table in the text, moves to the previous cell as markdown:table-backward-cell does; on a list item, moves it and its items one level out as markdown:promote does; elsewhere cycles the buffer's headings: every body hidden, then the top level only, then everything."
+  (let* ([who `markdown:shifttab] [view (views:command-view who)])
+    (cond
+      [(%table-at-point? who view #f) (table-backward-cell)]
+      [(%bounds-at (%command-structure who view) (views:buffer view) (views:point view))
+       (%list-command who view s
+         (let ([bounds (%bounds-at s (views:buffer view) (views:point view))])
+           (when bounds (%shift-item! (views:buffer view) (car (views:cursors view)) bounds -1))))]
+      [else (%cycle-buffer view)])))
 
 (define (%marker-kind text)
   (if (char-numeric? (string-ref text 0)) (string-append "1" (%delimiter text)) (string (string-ref text 0))))
@@ -3626,6 +3704,7 @@
   (syntax-highlighting:make-highlighter %highlighter `(,syntax-highlighting:faces ,source-links ,task-boxes)
     %highlight-input))
 (hooks:add! outline:sources outline-source)
+(hooks:add! folding:block-sources foldable-blocks)
 (keys:bind! source-link-keymap "<mouse-1>" follow-link-at-mouse)
 (keys:bind! task-box-keymap "<mouse-1>" toggle-gfm-checkbox-at-mouse)
 (tables:set! indentation:indenters mode %indenter)

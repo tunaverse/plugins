@@ -103,7 +103,7 @@
     (test-user:settle)
     (check-equal? "See the sitea word| now.\n" (test-user:text))))
 
-(test "TAB with a prefix, or where editing:tab-always-indent is not #t, is editing:indent-for-tab-command"
+(test "C-u TAB with no heading leaves the text, and TAB where editing:tab-always-indent is not #t is editing:indent-for-tab-command"
   (check-equal? '("  - a\n  b|\n" () none #f) (markdown-test/commands:run "  - a\n  b|\n" "C-u TAB" '() '()))
   (check-equal? '("  - a\n    b|\n" () none #f) (markdown-test/commands:run "  - a\n  b|\n" "TAB" '() '()))
   (let ([b (markdown-test/commands:show! "- a\nb|\n")])

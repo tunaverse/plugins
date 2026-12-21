@@ -187,10 +187,10 @@
   (check-equal? '("- a\n\n|\n" () none #f)
     (markdown-test/commands:run "- a\n- |\n" "RET" '() (list (cons markdown:indent-on-enter 'indent-and-new-item)))))
 
-(test "S-TAB on a list item moves it and its items one level out; elsewhere it raises as before"
+(test "S-TAB on a list item moves it and its items one level out; elsewhere it cycles the buffer's headings and leaves the text"
   (check-equal? '("- a\n- b|\n  - c\n" () none #f) (markdown-test/commands:run "- a\n    - b|\n      - c\n" "S-TAB" '() '()))
   (check-equal? '("1. a\n2. b|\n" () none #f) (markdown-test/commands:run "1. a\n    1. b|\n" "S-TAB" '() '()))
-  (check-equal? '("text|\n" () none "Not at a table") (markdown-test/commands:run "text|\n" "S-TAB" '() '())))
+  (check-equal? '("text|\n" () none #f) (markdown-test/commands:run "text|\n" "S-TAB" '() '())))
 
 ;; Org's C-c - on the same text gives the same, but for * after +, which
 ;; Org skips at a line's start, where it starts a heading.

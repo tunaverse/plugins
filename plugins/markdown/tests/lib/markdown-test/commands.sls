@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test-user) (test-runner) (buffers) (document) (views) (layout) (modes) (options) (minibuffer) (kill-ring) (keys)
+(import (tuna) (test-user) (test-runner) (buffers) (document) (views) (layout) (modes) (options) (minibuffer) (kill-ring) (keys) (hooks)
         (commands) (completion) (markdown) (markdown-test source))
 
 (define (%index text c)
@@ -36,6 +36,13 @@
       [(< m p) (string-append (between 0 m) "^" (between m p) (string point-mark) (between p n))]
       [else (string-append (between 0 p) (string point-mark) (between p m) "^" (between m n))])))
 
+(define %began 0)
+(define %ended 0)
+
+;; A command that waits for the outline may end batches after its key, and
+;; one that asks waits for the answer the case gives next.
+(define (%quiet?) (or (fx= %began %ended) (minibuffer:current-prompt)))
+
 ;; Each key waits for the parse of the text the last left, so a command
 ;; meets the parse as a user who types slower than the job does. RET at a
 ;; prompt with candidates takes the first, so exit-input submits the empty
@@ -71,7 +78,7 @@
   (let ([b (%show! text point-mark marked? options)] [kill (kill-ring:current)] [initials '()] [remaining answers] [report #f])
     (for-each
       (lambda (key)
-        (let ([reports (test-runner:reports-during (lambda () (test-user:press! key)))])
+        (let ([reports (test-runner:reports-during (lambda () (test-user:press! key) (test-runner:wait-until %quiet?)))])
           (when (pair? reports) (set! report (car (last-pair reports)))))
         (let answer ()
           (let ([p (minibuffer:current-prompt)])
@@ -86,7 +93,8 @@
                                      [(exit-input) (minibuffer:set-input! p "") (test-user:press! "M-RET")]
                                      [else (if (char? answer)
                                                (test-user:press! (string answer))
-                                               (begin (minibuffer:set-input! p answer) (test-user:press! "RET")))])))])
+                                               (begin (minibuffer:set-input! p answer) (test-user:press! "RET")))])
+                                   (test-runner:wait-until %quiet?)))])
                   (when (pair? reports) (set! report (car (last-pair reports))))))
               (test-runner:wait-until (lambda () (not (eq? p (minibuffer:current-prompt)))))
               (answer))))
@@ -105,3 +113,6 @@
                       (test-user:settle)))])
     (quiet b)
     (list (marked-text point-mark) (and (pair? reports) (condition-message (car (last-pair reports)))))))
+
+(hooks:add! commands:before-command (lambda (command) (set! %began (fx+ %began 1))))
+(hooks:add! commands:after-command (lambda (command) (set! %ended (fx+ %ended 1))))
