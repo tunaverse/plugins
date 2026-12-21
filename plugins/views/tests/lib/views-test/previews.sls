@@ -6,7 +6,9 @@
 ;; insertion. Inputs reach Tuna late and in order, as over a slow connection, while
 ;; the page's __delay is above 0; the page's answers to Tuna's questions
 ;; go at once, so a run of moves ends within a test's time. Each caret
-;; is read against the text it is drawn in, so a scroll moves none, and
+;; is read against the box the carets are laid in, which moves with the
+;; text: a scroll moves none, nor does a screen that draws the rows from
+;; another first row, which moves the rows' own element. It is read
 ;; after the frame is drawn: a screen that came in before the reading is
 ;; not what the page drew.
 (define script
@@ -24,7 +26,7 @@
     " const drawn = () => new Promise((done) => { const c = new MessageChannel(); c.port1.onmessage = done; c.port2.postMessage(0); });"
     " window.__caret = (id) => { const v = document.getElementById('view-' + id);"
     "   const c = v.shadowRoot.querySelector('#carets > [part~=\"primary\"]:not([hidden])'); if (c === null) return null;"
-    "   const r = c.getBoundingClientRect(); const h = v.children[1].getBoundingClientRect();"
+    "   const r = c.getBoundingClientRect(); const h = c.parentElement.getBoundingClientRect();"
     "   const s = v.shadowRoot.getElementById('scroller').getBoundingClientRect();"
     "   return [Math.round(r.left - h.left), Math.round(r.top - h.top), r.top >= s.top - 1 && r.bottom <= s.bottom + 1]; };"
     " window.__keys = async (id, keys, frames) => { const seen = [];"
