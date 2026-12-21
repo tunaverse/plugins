@@ -224,6 +224,10 @@
     user-select: none;
   }
 
+  ::highlight(views-provisional) {
+    color: var(--tuna-text-faint);
+  }
+
   /* The region colours its text where the text lies, as a highlight the
      view's script names the text to: an element around the text would
      change where its rows break. Text of a span above the region that
