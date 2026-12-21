@@ -3721,6 +3721,12 @@
 (tables:set! web:scripts `markdown-preview "markdown/preview.js")
 (tables:set! views:previews next-row "table-row-down")
 (tables:set! views:previews previous-row "table-row-up")
+;; Away from an indentation's end DEL runs delete-backward-char, withheld as it is.
+(advice-add! views:preview-kind
+  (lambda (next view key command)
+    (if (eq? command outdent-or-delete)
+        (and (views:preview-kind view key editing:delete-backward-char) "erase-back-outside-indentation")
+        (next view key command))))
 (tables:set! web:stylesheets `markdown-faces "markdown/faces.css")
 
 (hooks:add! mode-hook %mode-settings)
