@@ -127,4 +127,74 @@
     font-size: var(--git-mode-ref-other-font-size, revert-layer);
     text-decoration: var(--git-mode-ref-other-text-decoration, revert-layer);
   }
+
+  [data-face="git-mode.modified"] {
+    color: var(--git-mode-modified-color, var(--tuna-warning));
+    background-color: var(--git-mode-modified-background, revert-layer);
+    font-weight: var(--git-mode-modified-font-weight, revert-layer);
+    font-style: var(--git-mode-modified-font-style, revert-layer);
+    font-family: var(--git-mode-modified-font-family, revert-layer);
+    font-size: var(--git-mode-modified-font-size, revert-layer);
+    text-decoration: var(--git-mode-modified-text-decoration, revert-layer);
+  }
+
+  [data-face="git-mode.added"] {
+    color: var(--git-mode-added-color, var(--tuna-added));
+    background-color: var(--git-mode-added-background, revert-layer);
+    font-weight: var(--git-mode-added-font-weight, revert-layer);
+    font-style: var(--git-mode-added-font-style, revert-layer);
+    font-family: var(--git-mode-added-font-family, revert-layer);
+    font-size: var(--git-mode-added-font-size, revert-layer);
+    text-decoration: var(--git-mode-added-text-decoration, revert-layer);
+  }
+
+  [data-face="git-mode.renamed"] {
+    color: var(--git-mode-renamed-color, var(--tuna-added));
+    background-color: var(--git-mode-renamed-background, revert-layer);
+    font-weight: var(--git-mode-renamed-font-weight, revert-layer);
+    font-style: var(--git-mode-renamed-font-style, revert-layer);
+    font-family: var(--git-mode-renamed-font-family, revert-layer);
+    font-size: var(--git-mode-renamed-font-size, revert-layer);
+    text-decoration: var(--git-mode-renamed-text-decoration, revert-layer);
+  }
+
+  [data-face="git-mode.type-changed"] {
+    color: var(--git-mode-type-changed-color, var(--tuna-warning));
+    background-color: var(--git-mode-type-changed-background, revert-layer);
+    font-weight: var(--git-mode-type-changed-font-weight, revert-layer);
+    font-style: var(--git-mode-type-changed-font-style, revert-layer);
+    font-family: var(--git-mode-type-changed-font-family, revert-layer);
+    font-size: var(--git-mode-type-changed-font-size, revert-layer);
+    text-decoration: var(--git-mode-type-changed-text-decoration, revert-layer);
+  }
+
+  [data-face="git-mode.untracked"] {
+    color: var(--git-mode-untracked-color, var(--tuna-added));
+    background-color: var(--git-mode-untracked-background, revert-layer);
+    font-weight: var(--git-mode-untracked-font-weight, revert-layer);
+    font-style: var(--git-mode-untracked-font-style, revert-layer);
+    font-family: var(--git-mode-untracked-font-family, revert-layer);
+    font-size: var(--git-mode-untracked-font-size, revert-layer);
+    text-decoration: var(--git-mode-untracked-text-decoration, revert-layer);
+  }
+
+  [data-face="git-mode.conflict"] {
+    color: var(--git-mode-conflict-color, var(--tuna-removed));
+    background-color: var(--git-mode-conflict-background, revert-layer);
+    font-weight: var(--git-mode-conflict-font-weight, revert-layer);
+    font-style: var(--git-mode-conflict-font-style, revert-layer);
+    font-family: var(--git-mode-conflict-font-family, revert-layer);
+    font-size: var(--git-mode-conflict-font-size, revert-layer);
+    text-decoration: var(--git-mode-conflict-text-decoration, revert-layer);
+  }
+
+  [data-face="git-mode.ignored"] {
+    color: var(--git-mode-ignored-color, var(--tuna-text-muted));
+    background-color: var(--git-mode-ignored-background, revert-layer);
+    font-weight: var(--git-mode-ignored-font-weight, revert-layer);
+    font-style: var(--git-mode-ignored-font-style, revert-layer);
+    font-family: var(--git-mode-ignored-font-family, revert-layer);
+    font-size: var(--git-mode-ignored-font-size, revert-layer);
+    text-decoration: var(--git-mode-ignored-text-decoration, revert-layer);
+  }
 }

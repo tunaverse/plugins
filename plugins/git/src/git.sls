@@ -1807,6 +1807,68 @@
             [(#\!) (loop (cdr tokens) (cons (cons (text (%sub-bytes token 2 (bytevector-length token))) 'ignored) acc))]
             [else (loop (cdr tokens) acc)])))))
 
+(define-record-type (%path-states %make-path-states path-states?)
+  (sealed #t)
+  (fields folder files folders contents))
+
+;; As VS Code's explorer: the states a folder takes from what it holds,
+;; the most urgent first; an ignored file colours no folder.
+(define %urgency '(conflict modified added renamed type-changed untracked ignored))
+
+(define (%more-urgent a b)
+  (cond [(not a) b] [(not b) a] [(fx< (length (memq a %urgency)) (length (memq b %urgency))) b] [else a]))
+
+(define (%without-final-slash path)
+  (let ([last (fx- (string-length path) 1)])
+    (if (and (fx>= last 0) (char=? (string-ref path last) #\/)) (substring path 0 last) path)))
+
+(define (%folders-above path)
+  (let loop ([i 0] [above '("")])
+    (cond
+      [(fx= i (string-length path)) above]
+      [(char=? (string-ref path i) #\/) (loop (fx+ i 1) (cons (substring path 0 i) above))]
+      [else (loop (fx+ i 1) above)])))
+
+;; Git reports a repository inside this one as an untracked or ignored
+;; folder, though the states of what it holds are its own. A .git left by
+;; a clone that was cut short makes no repository, so git is asked.
+(define (%own-folder? root folder)
+  (or (not (file-exists? (string-append folder ".git")))
+      (let ([repository (find-repository folder)])
+        (and repository (string=? (repository-root repository) root)))))
+
+(define (path-states repository folder)
+  (check-repository 'git:path-states repository)
+  (%check-string 'git:path-states folder)
+  (let ([files (make-hashtable string-hash string=?)] [folders (make-hashtable string-hash string=?)]
+        [contents (make-hashtable string-hash string=?)] [root (repository-root repository)])
+    (define (add! states path state)
+      (hashtable-update! states path (lambda (found) (%more-urgent found state)) #f))
+    (for-each
+      (lambda (reported)
+        (let* ([path (car reported)] [state (cdr reported)] [name (%without-final-slash path)])
+          (cond
+            [(string=? name path) (add! files path state)]
+            [else
+             (add! folders name state)
+             (when (%own-folder? root (string-append root path))
+               (add! contents name state))])
+          (unless (eq? state 'ignored)
+            (for-each (lambda (above) (add! folders above state)) (%folders-above name)))))
+      (file-states-under repository folder))
+    (%make-path-states (%without-final-slash folder) files folders contents)))
+
+(define (path-state states path folder?)
+  (unless (path-states? states)
+    (assertion-violation 'git:path-state "not a git:path-states" states))
+  (%check-string 'git:path-state path)
+  (let ([path (if folder? (%without-final-slash path) path)] [root (%path-states-folder states)])
+    (and (or (string=? root "") (string=? path root) (starts-with? path (string-append root "/")))
+         (fold-left (lambda (state above) (%more-urgent state (hashtable-ref (%path-states-contents states) above #f)))
+                    (%more-urgent (hashtable-ref (%path-states-files states) path #f)
+                                  (and folder? (hashtable-ref (%path-states-folders states) path #f)))
+                    (%folders-above path)))))
+
 (define (tracked-files repository revision)
   (check-repository 'git:tracked-files repository)
   (%check-string 'git:tracked-files revision)

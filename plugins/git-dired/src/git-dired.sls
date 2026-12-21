@@ -9,39 +9,7 @@
   (default #t)
   (on-change (lambda (on?) (for-each %mark-soon! (filter dired:folder (buffers:all))))))
 
-;; As VS Code's explorer: a state's letter, and the states a folder takes
-;; from what it holds, the most urgent first; an ignored file colours no
-;; folder.
-(define %urgency '(conflict modified added renamed type-changed untracked ignored))
-
-(define (%letter state)
-  (case state
-    [(conflict) "!"] [(modified) "M"] [(added) "A"] [(renamed) "R"] [(type-changed) "T"] [(untracked) "U"] [(ignored) "I"]
-    [else ""]))
-
-(define (%face state)
-  (case state
-    [(conflict) 'git-dired.conflict] [(modified) 'git-dired.modified] [(added) 'git-dired.added] [(renamed) 'git-dired.renamed]
-    [(type-changed) 'git-dired.type-changed] [(untracked) 'git-dired.untracked] [else 'git-dired.ignored]))
-
-(define (%more-urgent a b)
-  (cond [(not a) b] [(not b) a] [(< (length (memq a %urgency)) (length (memq b %urgency))) b] [else a]))
-
 (define (%starts? s prefix) (and (fx>= (string-length s) (string-length prefix)) (string=? prefix (substring s 0 (string-length prefix)))))
-
-(define (%state-of relative folder? states)
-  (fold-left
-    (lambda (found entry)
-      (let ([path (car entry)] [state (cdr entry)])
-        (cond
-          [(string=? path relative) (%more-urgent found state)]
-          [(and folder? (string=? path (string-append relative "/"))) (%more-urgent found state)]
-          [(and folder? (%starts? path (string-append relative "/")) (not (eq? state 'ignored))) (%more-urgent found state)]
-          [(and (fx> (string-length path) 0) (char=? (string-ref path (fx- (string-length path) 1)) #\/) (%starts? relative path)
-                (memq state '(untracked ignored)))
-           (%more-urgent found state)]
-          [else found])))
-    #f states))
 
 (buffers:define-layer %marks)
 
@@ -50,10 +18,10 @@
     (fold-right
       (lambda (entry acc)
         (let* ([path (dired:entry-path entry)] [relative (if (%starts? path root) (substring path (string-length root) (string-length path)) path)]
-               [state (%state-of relative (file-directory? path) states)])
+               [state (git:path-state states relative (file-directory? path))])
           (if state
               (cons (list (fx+ (document:node-start entry) 1) (fx- (document:node-end entry) 1)
-                          (list (cons 'face (%face state)) (cons 'git-dired-letter (%letter state))))
+                          (list (cons 'face (git-mode:state-face state)) (cons 'git-dired-letter (git-mode:state-letter state))))
                     acc)
               acc)))
       '() (dired:entries b))))
@@ -89,7 +57,7 @@
       [else
        (let* ([root (git:repository-root repository)]
               [relative (if (%starts? folder root) (substring folder (string-length root) (string-length folder)) "")]
-              [states (git:file-states-under repository relative)])
+              [states (git:path-states repository relative)])
          (when (buffers:live? b)
            (buffers:set-spans! (buffers:layer b %marks) 0 (document:length (buffers:document b)) (%spans b repository states))))])))
 

@@ -1421,6 +1421,19 @@
     (assertion-violation 'git-mode:face-span "not a face's name" face))
   (apply %face-span `((face . ,(if (symbol? face) (symbol->string face) face))) content))
 
+(define (state-letter state)
+  (case state
+    [(conflict) "!"] [(modified) "M"] [(added) "A"] [(renamed) "R"] [(type-changed) "T"] [(untracked) "U"] [(ignored) "I"]
+    [(#f up-to-date removed missing) ""]
+    [else (assertion-violation 'git-mode:state-letter "not a git:file-state or #f" state)]))
+
+(define (state-face state)
+  (case state
+    [(conflict) 'git-mode.conflict] [(modified) 'git-mode.modified] [(added) 'git-mode.added] [(renamed) 'git-mode.renamed]
+    [(type-changed) 'git-mode.type-changed] [(untracked) 'git-mode.untracked] [(ignored) 'git-mode.ignored]
+    [(#f up-to-date removed missing) #f]
+    [else (assertion-violation 'git-mode:state-face "not a git:file-state or #f" state)]))
+
 ;;; Ref labels
 
 ;; One read of the refs serves a buffer's whole refresh: the tasks that

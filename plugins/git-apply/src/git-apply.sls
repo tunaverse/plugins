@@ -293,44 +293,104 @@
 ;; the file's unstaged changes. A row the table does not name is left
 ;; alone, as Magit leaves it.
 (define (%kind-of-file side entry)
-  (cond
-    [(eq? side 'untracked) 'delete]
-    [(not entry) #f]
-    [else
-     (let ([x (git:entry-index entry)] [y (git:entry-worktree entry)])
-       (cond
-         [(or (eq? x 'unmerged) (eq? y 'unmerged) (and (eq? x y) (memq x '(added deleted)))) 'resolve]
-         [(eq? side 'unstaged) (case y [(modified) 'discard] [(deleted) 'resurrect] [else #f])]
-         [else
-          (case x
-            [(modified) (and (memq y '(unmodified modified deleted)) 'discard)]
-            [(added copied) (case y [(modified) 'discard-new] [(unmodified deleted) 'delete] [else #f])]
-            [(deleted) (and (memq y '(unmodified modified)) 'resurrect)]
-            [(renamed) (and (memq y '(unmodified modified deleted)) 'rename)]
-            [else #f])]))]))
+  (if (eq? side 'untracked)
+      'delete
+      (let ([x (git:entry-index entry)] [y (git:entry-worktree entry)])
+        (cond
+          [(or (eq? x 'unmerged) (eq? y 'unmerged) (and (eq? x y) (memq x '(added deleted)))) 'resolve]
+          [(eq? side 'unstaged) (case y [(modified) 'discard] [(deleted) 'resurrect] [else #f])]
+          [else
+           (case x
+             [(modified) (and (memq y '(unmodified modified deleted)) 'discard)]
+             [(added copied) (case y [(modified) 'discard-new] [(unmodified deleted) 'delete] [else #f])]
+             [(deleted) (and (memq y '(unmodified modified)) 'resurrect)]
+             [(renamed) (and (memq y '(unmodified modified deleted)) 'rename)]
+             [else #f])]))))
 
-(define (%delete-question n first)
-  (let ([verb (if (files:delete-by-moving-to-trash?) "Trash" "Delete")])
-    (if (= n 1)
-        (string-append verb " " (%quoted first) "? ")
-        (string-append verb " " (number->string n) " files? "))))
+(define-record-type %file-change
+  (sealed #t)
+  (fields path-bytes kind entry))
 
-(define (%undo-renames! repository b renames)
-  (let ([root (git:repository-root repository)])
-    (git-mode:confirm (git-mode:confirmation rename)
-      (if (= (length renames) 1)
-          (let ([f (diff-sections:file (car renames) b)])
-            (string-append "Undo rename " (diff:file-old-path f) " -> " (diff:file-new-path f) "? "))
-          (format "Undo ~a renames? " (length renames))))
+(define (%change-path change) (utf8->string (%file-change-path-bytes change)))
+
+(define (%change-original change)
+  (let ([entry (%file-change-entry change)]) (and entry (git:entry-original-path-bytes entry))))
+
+(define (%path-table) (make-hashtable equal-hash equal?))
+
+(define (%first-and-more paths)
+  (string-append (%quoted (car paths)) (if (null? (cdr paths)) "" (format " and ~a more" (length (cdr paths))))))
+
+(define (%unchanged-sentence side paths)
+  (let ([one? (null? (cdr paths))])
+    (string-append (%first-and-more paths)
+      (if (eq? side 'untracked)
+          (if one? " is not an untracked file" " are not untracked files")
+          (format " ~a no ~a change" (if one? "has" "have") side)))))
+
+(define (%renamed-sentence paths new-path-of)
+  (let ([more (length (cdr paths))])
+    (string-append (%quoted (utf8->string (car paths))) " was renamed to " (%quoted (utf8->string (new-path-of (car paths))))
+      (if (= more 0) "" (format ", and ~a more ~a renamed too" more (if (= more 1) "was" "were"))))))
+
+(define (%refresh-and-refuse! repository sentence)
+  (git-mode:refresh-repository repository)
+  (error 'git-apply:discard-files sentence))
+
+;; Git gives a folder with nothing tracked in it whole, or each of its
+;; files, as the user's settings say, so a file not listed one way is
+;; looked for the other way.
+(define (%untracked-paths repository paths)
+  (let ([listed (%path-table)])
+    (define (list! listing)
+      (for-each (lambda (path) (hashtable-set! listed path #f)) (git:untracked repository listing)))
+    (list! (git:untracked-listing normal))
+    (unless (for-all (lambda (path) (hashtable-contains? listed path)) paths)
+      (list! (git:untracked-listing all)))
+    listed))
+
+(define (%changed-paths repository side)
+  (let ([changed (%path-table)] [renamed (%path-table)] [change-of (if (eq? side 'staged) git:entry-index git:entry-worktree)])
     (for-each
-      (lambda (s)
-        (let* ([f (diff-sections:file s b)] [old (diff:file-old-path f)] [new (diff:file-new-path f)])
-          (if (file-exists? (string-append root new) #f)
-              (let ([folder (path-parent (string-append root old))])
-                (unless (file-directory? folder) (files:make-folder folder))
-                (git:run repository (list "mv" "--" new old)))
-              (git:unstage repository (list (%path-bytes b s) (diff:file-old-path-bytes f))))))
-      renames)))
+      (lambda (entry)
+        (unless (eq? (change-of entry) 'unmodified)
+          (hashtable-set! changed (git:entry-path-bytes entry) entry))
+        (when (eq? (change-of entry) 'renamed)
+          (hashtable-set! renamed (git:entry-original-path-bytes entry) (git:entry-path-bytes entry))))
+      (git:status-entries (git:status repository)))
+    (values changed renamed)))
+
+;; Git's status lists a rename under its new path alone, though a diff
+;; made without rename detection shows the old path as a deletion.
+(define (%file-changes repository side paths)
+  (let*-values ([(changed renamed) (if (eq? side 'untracked)
+                                       (values (%untracked-paths repository paths) (%path-table))
+                                       (%changed-paths repository side))]
+                [(old-paths unchanged) (partition (lambda (path) (hashtable-contains? renamed path))
+                                                  (remp (lambda (path) (hashtable-contains? changed path)) paths))])
+    (unless (null? unchanged)
+      (%refresh-and-refuse! repository (%unchanged-sentence side (map utf8->string unchanged))))
+    (unless (null? old-paths)
+      (%refresh-and-refuse! repository (%renamed-sentence old-paths (lambda (path) (hashtable-ref renamed path #f)))))
+    (map (lambda (path)
+           (let ([entry (hashtable-ref changed path #f)])
+             (make-%file-change path (%kind-of-file side entry) entry)))
+         paths)))
+
+;; A question can stay open while a file changes, so each answer is
+;; followed by a fresh read, and an answer about another change than the
+;; one on disk is not acted on.
+(define (%current-changes repository side changes)
+  (let* ([current (%file-changes repository side (map %file-change-path-bytes changes))]
+         [other (filter values
+                        (map (lambda (asked now)
+                               (and (not (and (eq? (%file-change-kind asked) (%file-change-kind now))
+                                              (equal? (%change-original asked) (%change-original now))))
+                                    (%change-path asked)))
+                             changes current))])
+    (unless (null? other)
+      (%refresh-and-refuse! repository (string-append (%first-and-more other) " changed while the question was open")))
+    current))
 
 (define (%stage-options)
   (list (ask:option "o" "our stage" (git:conflict-stage ours)) (ask:option "t" "their stage" (git:conflict-stage theirs))
@@ -340,13 +400,83 @@
 
 ;; As Magit's magit-discard-files--resolve: one question for several
 ;; files, or one each.
-(define (%resolve-files! repository files)
-  (let ([stage (and (pair? (cdr files))
-                    (ask:multiple-choice
-                      (format "For these ~a files\n~acheckout:\n" (length files)
-                              (fold-right (lambda (f acc) (string-append "  " f "\n" acc)) "" files))
-                      (append (%stage-options) (list (ask:option "i" "decide individually" #f)))))])
-    (for-each (lambda (f) (git:checkout-stage repository f (or stage (%read-stage f)))) files)))
+(define (%resolve-files! repository side changes current)
+  (let* ([files (map %change-path changes)]
+         [stage (and (pair? (cdr files))
+                     (ask:multiple-choice
+                       (format "For these ~a files\n~acheckout:\n" (length files)
+                               (fold-right (lambda (f acc) (string-append "  " f "\n" acc)) "" files))
+                       (append (%stage-options) (list (ask:option "i" "decide individually" #f)))))])
+    (if stage
+        (begin
+          (current changes)
+          (for-each (lambda (f) (git:checkout-stage repository f stage)) files))
+        (let loop ([changes changes])
+          (unless (null? changes)
+            (let* ([file (%change-path (car changes))] [stage (%read-stage file)])
+              (current changes)
+              (git:checkout-stage repository file stage)
+              (loop (cdr changes))))))))
+
+(define (%resurrect-files! repository side changes current)
+  (git-mode:confirm (git-mode:confirmation resurrect)
+    (if (= (length changes) 1)
+        (string-append "Resurrect " (%quoted (%change-path (car changes))) "? ")
+        (format "Resurrect ~a files? " (length changes))))
+  (let ([paths (map %file-change-path-bytes (current changes))])
+    (if (eq? side 'staged)
+        (git:unstage repository paths)
+        (git:restore-from-index repository paths))))
+
+(define (%delete-question files)
+  (let ([verb (if (files:delete-by-moving-to-trash?) "Trash" "Delete")])
+    (if (null? (cdr files))
+        (string-append verb " " (%quoted (car files)) "? ")
+        (string-append (fold-right (lambda (file listed) (string-append file "\n" listed)) "" files)
+                       verb " " (number->string (length files)) " files? "))))
+
+(define (%delete-files! repository side changes current)
+  (let ([files (map %change-path changes)] [root (git:repository-root repository)])
+    (git-mode:confirm (if (files:delete-by-moving-to-trash?) (git-mode:confirmation trash) (git-mode:confirmation delete))
+      (%delete-question files))
+    (current changes)
+    (when (eq? side 'staged)
+      (git:run repository (append '("rm" "--cached" "--force" "-q" "--") files)))
+    (for-each (lambda (file)
+                (let ([path (string-append root file)])
+                  (when (or (file-exists? path #f) (file-directory? path))
+                    (if (files:delete-by-moving-to-trash?) (files:move-to-trash path) (files:delete-file path)))))
+              files)
+    ;; Deleting an untracked file runs no git command, so nothing else
+    ;; refreshes the repository's buffers.
+    (unless (eq? side 'staged)
+      (git-mode:refresh-repository repository))))
+
+(define (%undo-renames! repository side changes current)
+  (let ([root (git:repository-root repository)])
+    (git-mode:confirm (git-mode:confirmation rename)
+      (if (= (length changes) 1)
+          (string-append "Undo rename " (git:entry-original-path (%file-change-entry (car changes))) " -> " (%change-path (car changes)) "? ")
+          (format "Undo ~a renames? " (length changes))))
+    (for-each
+      (lambda (change)
+        (let ([old (git:entry-original-path (%file-change-entry change))] [new (%change-path change)])
+          (if (file-exists? (string-append root new) #f)
+              (let ([folder (path-parent (string-append root old))])
+                (unless (file-directory? folder) (files:make-folder folder))
+                (git:run repository (list "mv" "--" new old)))
+              (git:unstage repository (list (%file-change-path-bytes change) (%change-original change))))))
+      (current changes))))
+
+(define (%discard-changes! repository side changes current staged-files)
+  (git-mode:confirm (git-mode:confirmation discard)
+    (if (= (length changes) 1)
+        (format "Discard ~a changes in ~a? " side (%quoted (%change-path (car changes))))
+        (format "Discard ~a changes in ~a files? " side (length changes))))
+  (let ([changes (current changes)])
+    (if (eq? side 'unstaged)
+        (git:restore-from-index repository (map %file-change-path-bytes changes))
+        (%discard-staged-files! repository changes staged-files))))
 
 ;; As Magit's magit-call-smerge: the keep acts in the file at the place
 ;; the diff line maps to, or at the first conflict after it; the file is
@@ -419,57 +549,58 @@
       (conflicts:mark! b)
       (commands:run conflicts:merge-view))))
 
-(define (%discard-files! repository b side sections)
-  (let* ([entries (if (eq? side 'untracked) '() (git:status-entries (git:status repository)))]
-         [kind-of (lambda (s)
-                    (%kind-of-file side (let ([path (%path-bytes b s)])
-                                          (find (lambda (e) (equal? (git:entry-path-bytes e) path)) entries))))]
-         [kinds (map (lambda (s) (cons s (kind-of s))) sections)]
-         [by-kind (lambda (kind) (map car (filter (lambda (k) (eq? (cdr k) kind)) kinds)))]
-         [root (git:repository-root repository)]
-         [paths (lambda (ss) (map (lambda (s) (%path-bytes b s)) ss))])
-    (let ([resolve (by-kind 'resolve)] [resurrect (by-kind 'resurrect)] [delete (by-kind 'delete)]
-          [rename (by-kind 'rename)] [discard (by-kind 'discard)] [discard-new (by-kind 'discard-new)])
-      (unless (null? resolve)
-        (%resolve-files! repository (map ui:section-value resolve)))
-      (unless (null? resurrect)
-        (git-mode:confirm (git-mode:confirmation resurrect)
-          (if (= (length resurrect) 1)
-              (string-append "Resurrect " (%quoted (ui:section-value (car resurrect))) "? ")
-              (format "Resurrect ~a files? " (length resurrect))))
-        (if (eq? side 'staged)
-            (git:unstage repository (paths resurrect))
-            (git:restore-from-index repository (paths resurrect))))
-      (unless (null? delete)
-        (for-each (lambda (s) (%refuse-tilde! (ui:section-value s))) delete)
-        (git-mode:confirm (if (files:delete-by-moving-to-trash?) (git-mode:confirmation trash) (git-mode:confirmation delete))
-          (string-append
-            (if (> (length delete) 1)
-                (fold-right (lambda (s listed) (string-append (ui:section-value s) "\n" listed)) "" delete)
-                "")
-            (%delete-question (length delete) (ui:section-value (car delete)))))
-        (when (eq? side 'staged)
-          (git:run repository (append '("rm" "--cached" "--force" "-q" "--") (map (lambda (s) (ui:section-value s)) delete))))
-        (for-each (lambda (s)
-                    (let ([path (string-append root (ui:section-value s))])
-                      (when (or (file-exists? path #f) (file-directory? path))
-                        (if (files:delete-by-moving-to-trash?) (files:move-to-trash path) (files:delete-file path)))))
-                  delete)
-        ;; Deleting an untracked file runs no git command, so nothing
-        ;; else refreshes the repository's buffers.
-        (unless (eq? side 'staged)
-          (git-mode:refresh-repository repository)))
-      (unless (null? rename)
-        (%undo-renames! repository b rename))
-      (let ([all (append discard discard-new)])
-        (unless (null? all)
-          (git-mode:confirm (git-mode:confirmation discard)
-            (if (= (length all) 1)
-                (string-append "Discard " (if (eq? side 'staged) "staged" "unstaged") " changes in " (%quoted (ui:section-value (car all))) "? ")
-                (format "Discard ~a changes in ~a files? " (if (eq? side 'staged) "staged" "unstaged") (length all))))
-          (if (eq? side 'unstaged)
-              (git:restore-from-index repository (paths discard))
-              (%discard-staged-files! repository b discard (paths discard-new))))))))
+(define (%utf8? path) (equal? path (string->utf8 (utf8->string path))))
+
+;; These discards name the file to the file system or to git as a string,
+;; which a name that is not UTF-8 does not survive.
+(define (%refuse-names! changes)
+  (let ([others (remp %utf8?
+                  (fold-right
+                    (lambda (change paths)
+                      (case (%file-change-kind change)
+                        [(delete resolve) (cons (%file-change-path-bytes change) paths)]
+                        [(rename) (cons* (%file-change-path-bytes change) (%change-original change) paths)]
+                        [else paths]))
+                    '() changes))])
+    (unless (null? others)
+      (error 'git-apply:discard-files
+             (format "Cannot discard ~a: ~a not UTF-8" (%first-and-more (map utf8->string others))
+                     (if (null? (cdr others)) "its name is" "their names are")))))
+  (for-each (lambda (change) (when (eq? (%file-change-kind change) 'delete) (%refuse-tilde! (%change-path change)))) changes))
+
+(define (%discard-files! repository side paths staged-files)
+  (let ([changes (%file-changes repository side paths)])
+    (%refuse-names! changes)
+    (let loop ([changes changes]
+               [steps (list (cons '(resolve) %resolve-files!) (cons '(resurrect) %resurrect-files!) (cons '(delete) %delete-files!)
+                            (cons '(rename) %undo-renames!)
+                            (cons '(discard discard-new)
+                                  (lambda (repository side changes current)
+                                    (%discard-changes! repository side changes current staged-files))))])
+      (unless (null? steps)
+        (let-values ([(asked rest) (partition (lambda (change) (memq (%file-change-kind change) (caar steps))) changes)])
+          (unless (null? asked)
+            ((cdar steps) repository side asked
+              (lambda (left)
+                (list-head (%current-changes repository side (append left rest)) (length left)))))
+          (loop rest (cdr steps)))))))
+
+(define (discard-files repository side paths)
+  (unless (git:repository? repository)
+    (assertion-violation 'git-apply:discard-files "not a repository" repository))
+  (unless (memq side '(staged unstaged untracked))
+    (assertion-violation 'git-apply:discard-files "not staged, unstaged or untracked" side))
+  (unless (and (list? paths) (for-all (lambda (path) (or (string? path) (bytevector? path))) paths))
+    (assertion-violation 'git-apply:discard-files "not a list of paths, strings or bytevectors" paths))
+  (%discard-files! repository side (map (lambda (path) (if (string? path) (string->utf8 path) path)) paths)
+    (lambda () (git:diff repository '("--cached")))))
+
+;; A buffer's diff may hide part of a staged change, as one made with -w
+;; does, or start from another revision than HEAD, so the patch reversed
+;; is the one the user sees.
+(define (%discard-sections! repository b side sections)
+  (let ([files (if (eq? side 'staged) (map (lambda (s) (diff-sections:file s b)) sections) '())])
+    (%discard-files! repository side (map (lambda (s) (%path-bytes b s)) sections) (lambda () files))))
 
 ;; As magit-discard-files--discard: a new file changed since it was
 ;; staged leaves the index and keeps its content; a binary file has no
@@ -478,39 +609,37 @@
 ;; Files with unstaged changes need their own patch, since --index
 ;; refuses a file whose worktree differs from its index; Magit checks
 ;; only the first file, so its one patch fails when a later one has some.
-(define (%discard-staged-files! repository b discard new-paths)
-  (unless (null? new-paths)
-    (git:stage repository new-paths)
-    (git:unstage repository new-paths))
-  (unless (null? discard)
-    (let* ([unstaged (%unstaged-paths repository)]
-           [unstaged? (lambda (f) (hashtable-contains? unstaged (diff:file-path-bytes f)))])
-      (let*-values ([(binaries patched) (partition diff:file-binary? (map (lambda (s) (diff-sections:file s b)) discard))]
-                    [(mixed clean) (partition unstaged? patched)])
-        (unless (null? clean)
-          (git:apply repository (%joined-patch clean) '("--reverse" "--index")))
-        (unless (null? mixed)
-          (let ([patch (%joined-patch mixed)])
-            (git:apply repository patch '("--reverse" "--cached"))
-            (git:apply repository patch '("--reverse" "--reject"))))
-        (let-values ([(kept unstage) (partition unstaged? binaries)])
-          (unless (null? unstage)
-            (git:unstage repository (map diff:file-path-bytes unstage)))
-          (unless (null? kept)
-            (error 'git-apply:discard
-                   "Cannot discard staged changes to binary files, which also have unstaged changes.  Unstage instead")))))))
+(define (%discard-staged-files! repository changes staged-files)
+  (let-values ([(new changed) (partition (lambda (c) (eq? (%file-change-kind c) 'discard-new)) changes)])
+    (unless (null? new)
+      (let ([paths (map %file-change-path-bytes new)])
+        (git:stage repository paths)
+        (git:unstage repository paths)))
+    (unless (null? changed)
+      (let* ([entries (%path-table)] [entry-of (lambda (file) (hashtable-ref entries (diff:file-path-bytes file) #f))]
+             [unstaged? (lambda (file) (not (eq? (git:entry-worktree (entry-of file)) 'unmodified)))])
+        (for-each (lambda (c) (hashtable-set! entries (%file-change-path-bytes c) (%file-change-entry c))) changed)
+        (let*-values ([(binaries patched) (partition diff:file-binary? (filter entry-of (staged-files)))]
+                      [(mixed clean) (partition unstaged? patched)])
+          (unless (null? clean)
+            (git:apply repository (%joined-patch clean) '("--reverse" "--index")))
+          (unless (null? mixed)
+            (let ([patch (%joined-patch mixed)])
+              (git:apply repository patch '("--reverse" "--cached"))
+              (git:apply repository patch '("--reverse" "--reject"))))
+          (let-values ([(kept unstage) (partition unstaged? binaries)])
+            (unless (null? unstage)
+              (git:unstage repository (map diff:file-path-bytes unstage)))
+            (unless (null? kept)
+              (error 'git-apply:discard
+                     "Cannot discard staged changes to binary files, which also have unstaged changes.  Unstage instead"))))))))
 
 (define (%joined-patch files)
   (call-with-bytevector-output-port
     (lambda (p) (for-each (lambda (f) (put-bytevector p (diff:file-patch f))) files))))
 
-(define (%unstaged-paths repository)
-  (let ([paths (make-hashtable equal-hash equal?)])
-    (for-each (lambda (f) (hashtable-set! paths (diff:file-path-bytes f) #t)) (git:diff repository '()))
-    paths))
-
 (define (%has-unstaged? repository file)
-  (hashtable-contains? (%unstaged-paths repository) (diff:file-path-bytes file)))
+  (exists (lambda (f) (equal? (diff:file-path-bytes f) (diff:file-path-bytes file))) (git:diff repository '())))
 
 (define (%apply-discard! repository side file patch)
   (cond
@@ -539,7 +668,7 @@
           (cond
             [(eq? side 'committed) (error 'git-apply:discard "Cannot discard committed changes")]
             [(or (eq? kind 'none) (not side)) (error 'git-apply:discard "Cannot apply this, it's not a change")]
-            [(memq kind '(list files)) (%discard-files! repository b side (%selection-sections selection))]
+            [(memq kind '(list files)) (%discard-sections! repository b side (%selection-sections selection))]
             [(and (eq? kind 'hunks) (null? (cdr (%selection-sections selection)))
                   (diff:file-combined? (diff-sections:file (car (%selection-sections selection)) b))
                   (%holds-conflicts? view))

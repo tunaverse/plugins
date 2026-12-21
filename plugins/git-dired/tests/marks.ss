@@ -21,7 +21,7 @@
   (test-user:settle)
   (let ([e (git-status-test:drawn)])
     (map (lambda (name) (test-user:element-attribute name "data-face"))
-         (filter (lambda (f) (let ([face (test-user:element-attribute f "data-face")]) (and face (string=? "git-dired." (substring face 0 (min 10 (string-length face)))))))
+         (filter (lambda (f) (let ([face (test-user:element-attribute f "data-face")]) (and face (string=? "git-mode." (substring face 0 (min 9 (string-length face)))))))
                  (test-user:elements-with e "data-face")))))
 
 (define (letters)
@@ -34,7 +34,7 @@
   (drawn-marks))
 
 (test "a listing of the repository's root colours each entry by its state and letters it as VS Code does; a folder holding a change takes its colour; an ignored folder is dimmed"
-  (check-equal? '("git-dired.untracked" "git-dired.ignored" "git-dired.modified" "git-dired.untracked" "git-dired.modified") (marked))
+  (check-equal? '("git-mode.untracked" "git-mode.ignored" "git-mode.modified" "git-mode.untracked" "git-mode.modified") (marked))
   (check-equal? '("U" "I" "M" "U" "M") (letters)))
 
 (test "a git command marks the listing again: an added file is A"
