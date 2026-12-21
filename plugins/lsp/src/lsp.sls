@@ -15,7 +15,7 @@
 (define-enumeration %capability
   (completion hover signature-help definition declaration type-definition implementation references
    document-highlight document-symbol workspace-symbol code-action formatting range-formatting on-type-formatting rename
-   diagnostics code-lens inlay-hint)
+   diagnostics code-lens inlay-hint semantic-tokens)
   %capability-set)
 
 (define-syntax capabilities
@@ -27,7 +27,8 @@
                        (memq (syntax->datum n)
                              '(completion hover signature-help definition declaration type-definition implementation
                                references document-highlight document-symbol workspace-symbol code-action formatting
-                               range-formatting on-type-formatting rename diagnostics code-lens inlay-hint))))
+                               range-formatting on-type-formatting rename diagnostics code-lens inlay-hint
+                               semantic-tokens))))
                 #'(name ...))
        #'(%capability-set name ...)]
       [_ (syntax-violation 'lsp:capabilities "not a capability" x)])))
@@ -260,12 +261,16 @@
     [(equal? encoding "utf-32") (document:unit characters)]
     [else (document:unit utf-16)]))
 
-(define (%char-width c encoding)
-  (let ([n (char->integer c)])
-    (cond
-      [(equal? encoding "utf-32") 1]
-      [(equal? encoding "utf-8") (cond [(fx< n #x80) 1] [(fx< n #x800) 2] [(fx< n #x10000) 3] [else 4])]
-      [else (if (fx< n #x10000) 1 2)])))
+(define (%utf-8-width c) (let ([n (char->integer c)]) (cond [(fx< n #x80) 1] [(fx< n #x800) 2] [(fx< n #x10000) 3] [else 4])))
+
+(define (%utf-16-width c) (if (fx< (char->integer c) #x10000) 1 2))
+
+(define (%utf-32-width c) 1)
+
+(define (%width-in encoding)
+  (cond [(equal? encoding "utf-32") %utf-32-width] [(equal? encoding "utf-8") %utf-8-width] [else %utf-16-width]))
+
+(define (%char-width c encoding) ((%width-in encoding) c))
 
 (define (%measure s encoding)
   (let loop ([i 0] [n 0])
@@ -372,7 +377,7 @@
   (sealed #t)
   (fields buffer (mutable path) (mutable language) (mutable mode) (mutable opened?) (mutable sent)
           (mutable changes) (mutable full?) (mutable attached?) (mutable lenses) (mutable lenses-asked)
-          (mutable hints) (mutable hints-asked)))
+          (mutable hints) (mutable hints-asked) (mutable tokens-asked) (mutable tokens?)))
 
 (define %connections '())
 
@@ -476,6 +481,7 @@
            [(rename) (on? "renameProvider")]
            [(code-lens) (on? "codeLensProvider")]
            [(inlay-hint) (on? "inlayHintProvider")]
+           [(semantic-tokens) (on? "semanticTokensProvider")]
            [(diagnostics) #t]
            [else #f]))))
 
@@ -531,7 +537,8 @@
          ("didChangeConfiguration" ("dynamicRegistration" . #f))
          ("diagnostics" ("refreshSupport" . #f))
          ("codeLens" ("refreshSupport" . #t))
-         ("inlayHint" ("refreshSupport" . #t)))
+         ("inlayHint" ("refreshSupport" . #t))
+         ("semanticTokens" ("refreshSupport" . #t)))
         ("textDocument"
          ("synchronization" ("dynamicRegistration" . #f) ("willSave" . #t) ("willSaveWaitUntil" . #t) ("didSave" . #t))
          ("completion" ("dynamicRegistration" . #f)
@@ -563,7 +570,12 @@
           ("tagSupport" ("valueSet" . #(1 2))))
          ("diagnostic" ("dynamicRegistration" . #f) ("relatedDocumentSupport" . #f))
          ("codeLens" ("dynamicRegistration" . #f))
-         ("inlayHint" ("dynamicRegistration" . #f)))
+         ("inlayHint" ("dynamicRegistration" . #f))
+         ("semanticTokens" ("dynamicRegistration" . #f) ("requests" ("range" . #t) ("full" . #t))
+          ("tokenTypes" . ,(list->vector (map car (tables:entries semantic-token-types))))
+          ("tokenModifiers" . ,(list->vector (map car (tables:entries semantic-token-modifiers))))
+          ("formats" . #("relative")) ("overlappingTokenSupport" . #f) ("multilineTokenSupport" . #f)
+          ("augmentsSyntaxTokens" . #t)))
         ("window" ("showDocument" ("support" . #t)) ("workDoneProgress" . #t)
          ("showMessage" ("messageActionItem" ("additionalPropertiesSupport" . #f)))))
       (if (procedure? extra) '() extra))))
@@ -842,7 +854,7 @@
                         ("version" . ,(buffers:version b)) ("text" . ,(%text b)))))
     (%pull-diagnostics! conn d (buffers:version b))
     (%ask-lenses! conn d)
-    (%ask-hints! conn d)))
+    (%ask-all-drawn! conn d)))
 
 (define (%close! conn d)
   (when (and (%doc-opened? d) (jsonrpc:running? (%conn-rpc conn)) (%conn-ready? conn))
@@ -851,7 +863,7 @@
   (%doc-opened?-set! d #f))
 
 (define (%manage! conn b path)
-  (let ([d (make-%doc b path (%language-id b) (modes:major-mode b) #f (buffers:version b) '() #f #f #f #f #f #f)]
+  (let ([d (make-%doc b path (%language-id b) (modes:major-mode b) #f (buffers:version b) '() #f #f #f #f #f #f #f #f)]
         [first? (null? (%conns-of b))])
     (%conn-docs-set! conn (append (%conn-docs conn) (list d)))
     (%set-up-buffer! b first?)
@@ -869,6 +881,7 @@
       (diagnostics:clear! (%conn-source conn) b)
       (%draw-lenses! b)
       (%draw-hints! b)
+      (%tokens-released! d b)
       (when (null? (%conns-of b)) (%tear-down-buffer! b))
       (when (buffers:live? b) (buffers:with-buffer b (managed b))))))
 
@@ -1105,7 +1118,7 @@
                       ("contentChanges" . ,(list->vector changes))))
                   (%pull-diagnostics! conn d version)
                   (%ask-lenses! conn d)
-                  (%ask-hints! conn d)
+                  (%ask-all-drawn! conn d)
                   #t))))))
 
 ;; A server may refuse anything before it answers initialize, and a
@@ -1346,6 +1359,7 @@
               (when (buffers:live? b)
                 (%draw-lenses! b)
                 (%draw-hints! b)
+                (%tokens-released! d b)
                 (when (null? (%conns-of b))
                   (%tear-down-buffer! b)
                   (buffers:with-buffer b (managed b))))))
@@ -2490,13 +2504,6 @@
         (%draw-lenses! b)
         (%resolve-drawn-lenses! conn d)))))
 
-(define (%refresh-lenses rpc params)
-  (let ([conn (eq-hashtable-ref %by-rpc rpc #f)])
-    (when conn
-      (let ([asked (%flush! conn)])
-        (for-each (lambda (d) (unless (memq d asked) (%ask-lenses! conn d))) (%conn-docs conn)))))
-  'null)
-
 (define (%run-lens! conn d lens)
   (execute-command (%conn-rpc conn) (%ref lens "command"))
   (when (and (%live? conn) (memq d (%conn-docs conn)) (not (memq d (%flush! conn))))
@@ -2621,37 +2628,93 @@
   (let ([ranges (apply append (map views:drawn-ranges (views:showing b)))])
     (and (pair? ranges) (cons (apply min (map car ranges)) (apply max (map cdr ranges))))))
 
-;; Hints asked for exactly what is drawn would be asked again at every
-;; line scrolled, and the line would show none until the answer came, so
-;; a view's height more is asked on each side, as jit-lock's chunks give
-;; Eglot a margin.
-(define (%hint-range doc hull)
+;; Asked for exactly what is drawn, hints and tokens would be asked again
+;; at every line scrolled, and the line would show none until the answer
+;; came, so a view's height more is asked on each side, as jit-lock's
+;; chunks give Eglot a margin.
+(define (%drawn-range doc hull)
   (let* ([first (document:line doc (car hull))] [last (document:line doc (cdr hull))] [more (fx+ (fx- last first) 1)])
     (cons (%clamp doc (document:line-start doc (fxmax 1 (fx- first more))))
           (%line-end doc (fxmin (%last-line doc) (fx+ last more))))))
 
-(define (%ask-hints! conn d)
-  (let ([b (%doc-buffer d)])
+(define-record-type %drawn-feature
+  (sealed #t)
+  (fields gives? asked set-asked! request answered clear!))
+
+(define (%ask-drawn! feature conn d)
+  (let ([b (%doc-buffer d)] [asked-of (%drawn-feature-asked feature)] [set-asked! (%drawn-feature-set-asked! feature)])
     (when (and (%doc-opened? d) (buffers:live? b) (jsonrpc:running? (%conn-rpc conn)))
-      (if (%offers? conn 'inlay-hint b)
+      (if ((%drawn-feature-gives? feature) conn b)
           (let ([hull (%drawn-hull b)])
             (when hull
-              (%cancel-asked! (%doc-hints-asked d))
-              (let ([asking (%hint-range (buffers:document b) hull)])
-                (%doc-hints-asked-set! d
-                  (%ask! conn d "textDocument/inlayHint"
-                    `(("textDocument" . ,(%doc-identifier conn b))
-                      ("range" . ,(%range-at (buffers:document b) (car asking) (cdr asking) (%conn-encoding conn))))
-                    (car asking) (cdr asking)
-                    (lambda (asked result)
-                      (when (eq? asked (%doc-hints-asked d))
-                        (%hints-answered! conn d (%asked-request-version asked) result))))))))
+              (%cancel-asked! (asked-of d))
+              (let ([lines (%drawn-range (buffers:document b) hull)])
+                (let-values ([(method params start end) ((%drawn-feature-request feature) conn b (car lines) (cdr lines))])
+                  (set-asked! d
+                    (%ask! conn d method params start end
+                      (lambda (asked result)
+                        (when (eq? asked (asked-of d))
+                          ((%drawn-feature-answered feature) conn d asked result)))))))))
           (begin
-            (%cancel-asked! (%doc-hints-asked d))
-            (%doc-hints-asked-set! d #f)
-            (when (%doc-hints d)
-              (%doc-hints-set! d #f)
-              (%draw-hints! b)))))))
+            (%cancel-asked! (asked-of d))
+            (set-asked! d #f)
+            ((%drawn-feature-clear! feature) conn d))))))
+
+(define (%ask-all-drawn! conn d)
+  (for-each (lambda (feature) (%ask-drawn! feature conn d)) %drawn-features))
+
+(define (%hull-asked? b asked hull)
+  (and asked
+       (let ([start (buffers:map-position b (%asked-request-start asked) (%asked-request-version asked))]
+             [end (buffers:map-position-after b (%asked-request-end asked) (%asked-request-version asked))])
+         (and start end (<= start (car hull)) (<= (cdr hull) end)))))
+
+(define (%wants-drawn? feature conn d hull)
+  (and ((%drawn-feature-gives? feature) conn (%doc-buffer d))
+       (not (%hull-asked? (%doc-buffer d) ((%drawn-feature-asked feature) d) hull))))
+
+;; Typing moves what a view draws, and the edit itself asks again once it
+;; is sent, so only a view that draws past what was asked asks now.
+(define (%ask-when-drawn view b)
+  (for-each
+    (lambda (conn)
+      (let ([d (%doc-of conn b)] [hull (%drawn-hull b)])
+        (when (and d hull (%doc-opened? d))
+          (%resolve-drawn-lenses! conn d)
+          (let ([wanting (filter (lambda (feature) (%wants-drawn? feature conn d hull)) %drawn-features)])
+            (unless (null? wanting)
+              (%flush! conn)
+              (for-each
+                (lambda (feature)
+                  (when (%wants-drawn? feature conn d (or (%drawn-hull b) hull))
+                    (%ask-drawn! feature conn d)))
+                wanting))))))
+    (%conns-of b)))
+
+;; A server's refresh asks again for every document of the connection;
+;; those with changes to send are asked once those are sent.
+(define (%asking-again ask!)
+  (lambda (rpc params)
+    (let ([conn (eq-hashtable-ref %by-rpc rpc #f)])
+      (when conn
+        (let ([asked (%flush! conn)])
+          (for-each (lambda (d) (unless (memq d asked) (ask! conn d))) (%conn-docs conn)))))
+    'null))
+
+(define %hints
+  (make-%drawn-feature
+    (lambda (conn b) (%offers? conn 'inlay-hint b))
+    %doc-hints-asked %doc-hints-asked-set!
+    (lambda (conn b start end)
+      (values "textDocument/inlayHint"
+              `(("textDocument" . ,(%doc-identifier conn b))
+                ("range" . ,(%range-at (buffers:document b) start end (%conn-encoding conn))))
+              start end))
+    (lambda (conn d asked result) (%hints-answered! conn d (%asked-request-version asked) result))
+    (lambda (conn d)
+      (when (%doc-hints d)
+        (%doc-hints-set! d #f)
+        (%draw-hints! (%doc-buffer d))))))
 
 (define (%hints-answered! conn d version result)
   (let* ([b (%doc-buffer d)] [doc (buffers:document-at b version)])
@@ -2666,33 +2729,166 @@
                  (%list result)))))
       (%draw-hints! b))))
 
-(define (%hull-asked? b d hull)
-  (let ([asked (%doc-hints-asked d)])
-    (and asked
-         (let ([start (buffers:map-position b (%asked-request-start asked) (%asked-request-version asked))]
-               [end (buffers:map-position-after b (%asked-request-end asked) (%asked-request-version asked))])
-           (and start end (<= start (car hull)) (<= (cdr hull) end))))))
 
-;; Typing moves what a view draws, and the edit itself asks again once it
-;; is sent, so only a view that draws past what was asked asks now.
-(define (%ask-when-drawn view b)
-  (for-each
-    (lambda (conn)
-      (let ([d (%doc-of conn b)] [hull (%drawn-hull b)])
-        (when (and d hull (%doc-opened? d))
-          (%resolve-drawn-lenses! conn d)
-          (when (and (%offers? conn 'inlay-hint b) (not (%hull-asked? b d hull)))
-            (%flush! conn)
-            (unless (%hull-asked? b d (or (%drawn-hull b) hull))
-              (%ask-hints! conn d))))))
-    (%conns-of b)))
+;; Above syntax-highlighting's faces, so a server's colours win where it
+;; gives one and the grammar's show elsewhere, as VS Code draws them;
+;; below syntax's brackets, which colour by depth.
+(buffers:define-layer %semantic-tokens (priority -8) (sticky after) (evaporate))
 
-(define (%refresh-hints rpc params)
-  (let ([conn (eq-hashtable-ref %by-rpc rpc #f)])
-    (when conn
-      (let ([asked (%flush! conn)])
-        (for-each (lambda (d) (unless (memq d asked) (%ask-hints! conn d))) (%conn-docs conn)))))
-  'null)
+(tables:define-table semantic-token-types
+  "Maps the name of a semantic token's type, as a server's legend names it, to the face its tokens are drawn in; a token whose type has no entry is drawn in no face.")
+
+(tables:define-table semantic-token-modifiers
+  "Maps the name of a semantic token's modifier to a face drawn over its type's face.")
+
+;; Two servers' colours would fight, so only the first that gives tokens
+;; colours a buffer, as VS Code takes one provider's.
+(define (%tokens-conn b)
+  (let ([conns (%give (%ordered-conns b) 'semantic-tokens b)]) (and (pair? conns) (car conns))))
+
+(define (%request-tokens conn b start end)
+  (let ([doc (buffers:document b)] [id (%doc-identifier conn b)])
+    (if (%ref (%conn-caps conn) "semanticTokensProvider" "range")
+        (values "textDocument/semanticTokens/range"
+                `(("textDocument" . ,id) ("range" . ,(%range-at doc start end (%conn-encoding conn))))
+                start end)
+        (values "textDocument/semanticTokens/full" `(("textDocument" . ,id)) (%content-start doc) (%content-end doc)))))
+
+(define (%tokens-answered! conn d asked result)
+  (let* ([b (%doc-buffer d)] [version (%asked-request-version asked)] [doc (buffers:document-at b version)]
+         [data (%ref result "data")])
+    (when (and doc data)
+      (let-values ([(spans trouble) (%token-spans conn doc data (%asked-request-start asked) (%asked-request-end asked))])
+        (if trouble
+            (%report-once! b (list 'semantic-tokens (%conn-name conn))
+              (%fmt "lsp: ~a sent semantic tokens that cannot be read: ~a" (%conn-speaker conn) trouble))
+            (begin
+              (%set-token-spans! b (%asked-request-start asked) (%asked-request-end asked) spans version)
+              (%doc-tokens?-set! d #t)))))))
+
+(define (%drop-tokens! conn d)
+  (when (%doc-tokens? d)
+    (%doc-tokens?-set! d #f)
+    (let ([b (%doc-buffer d)])
+      (buffers:set-spans! (buffers:layer b %semantic-tokens) 0 (document:length (buffers:document b)) '()))))
+
+;; Each token's line counts from the one before it and its start from the
+;; one before on its line, so the data is read in order, along the text
+;; of the range asked for, read once. A token past its line's end ends
+;; there, since no multi-line token was offered.
+(define (%token-spans conn doc data start end)
+  (let* ([encoding (%conn-encoding conn)]
+         [legend (%ref (%conn-caps conn) "semanticTokensProvider" "legend")]
+         [faces-of (lambda (key table)
+                     (let ([names (%ref legend key)])
+                       (vector-map (lambda (name) (and (string? name) (tables:ref table name #f)))
+                                   (if (vector? names) names '#()))))]
+         [types (faces-of "tokenTypes" semantic-token-types)]
+         [modifiers (faces-of "tokenModifiers" semantic-token-modifiers)]
+         [values-of (make-eqv-hashtable)]
+         [width (%width-in encoding)]
+         [n (if (vector? data) (vector-length data) -1)]
+         [last (%last-line doc)]
+         [first (fx- (document:line doc start) 1)]
+         [text (buffers:text-between doc start end)]
+         [size (string-length text)]
+         [plain? (fx= (fx- end start) size)]
+         [line-start (and (fx= first 0) 0)]
+         [index 0]
+         [units 0])
+    (define (value type mods)
+      (let ([key (+ type (* mods (vector-length types)))])
+        (or (hashtable-ref values-of key #f)
+            (let* ([face (vector-ref types type)]
+                   [faces (let loop ([j 0] [acc '()])
+                            (if (fx= j (vector-length modifiers))
+                                acc
+                                (loop (fx+ j 1)
+                                      (let ([f (vector-ref modifiers j)])
+                                        (if (and f (bitwise-bit-set? mods j)) (cons f acc) acc)))))]
+                   [v (and face (list (cons 'face (if (null? faces) face (append faces (list face))))))])
+              (hashtable-set! values-of key v)
+              v))))
+    (define (line-end? j) (or (fx= j size) (char=? (string-ref text j) #\newline)))
+    (define (move-to-line! from to)
+      (if (fx< to first)
+          (set! line-start #f)
+          (let skip ([j (or line-start 0)] [l (if line-start from first)])
+            (cond
+              [(or (fx= l to) (fx= j size)) (set! line-start j)]
+              [(char=? (string-ref text j) #\newline) (skip (fx+ j 1) (fx+ l 1))]
+              [else (skip (fx+ j 1) l)])))
+      (set! index (or line-start 0))
+      (set! units 0))
+    (define (place line column len)
+      (cond
+        [(not plain?)
+         (values (%position-of doc line column encoding)
+                 (fxmin (%position-of doc line (fx+ column len) encoding) (%line-end doc (fx+ line 1))))]
+        [(not line-start) (values #f #f)]
+        [(and (fx= line-start size) (fx> line first)) (values 'past #f)]
+        [else
+         (let walk ()
+           (when (and (not (line-end? index)) (fx< units column))
+             (set! units (fx+ units (width (string-ref text index))))
+             (set! index (fx+ index 1))
+             (walk)))
+         (let reach ([j index] [u units])
+           (if (or (line-end? j) (fx>= u (fx+ column len)))
+               (values (fx+ start index) (fx+ start j))
+               (reach (fx+ j 1) (fx+ u (width (string-ref text j))))))]))
+    (cond
+      [(fx< n 0) (values '() "data is not a list")]
+      [(not (fx= (fxmod n 5) 0)) (values '() (%fmt "~a numbers, not five for each token" n))]
+      [else
+       (let loop ([i 0] [line 0] [column 0] [spans '()])
+         (if (fx= i n)
+             (values (reverse spans) #f)
+             (let ([dl (vector-ref data i)] [ds (vector-ref data (fx+ i 1))] [len (vector-ref data (fx+ i 2))]
+                   [type (vector-ref data (fx+ i 3))] [mods (vector-ref data (fx+ i 4))])
+               (cond
+                 [(not (and (fixnum? dl) (fixnum? ds) (fixnum? len) (fixnum? type) (exact? mods) (integer? mods)
+                            (fx>= dl 0) (fx>= ds 0) (fx>= len 0) (fx>= type 0) (>= mods 0)))
+                  (values '() (%fmt "token ~a is not five whole numbers" (fxquotient i 5)))]
+                 [(fx>= type (vector-length types)) (values '() (%fmt "type ~a is not in the legend" type))]
+                 [(fx> (fx+ line dl 1) last) (values '() (%fmt "line ~a is past the last line" (fx+ line dl)))]
+                 [else
+                  (let ([column (fx+ (if (fx> dl 0) 0 column) ds)] [to (fx+ line dl)])
+                    (when (and plain? (fx> dl 0)) (move-to-line! line to))
+                    (let-values ([(s e) (place to column len)])
+                      (cond
+                        [(eq? s 'past) (values (reverse spans) #f)]
+                        [(and s (fx< s e) (value type mods)) => (lambda (v) (loop (fx+ i 5) to column (cons (list s e v) spans)))]
+                        [else (loop (fx+ i 5) to column spans)])))]))))])))
+
+;; Setting spans redraws the lines they cover, and most of an answer is
+;; what the layer holds already, so an answer about the text as it is
+;; sets only the run from its first difference to its last.
+(define (%set-token-spans! b start end spans version)
+  (let ([layer (buffers:layer b %semantic-tokens)])
+    (if (fx= version (buffers:version b))
+        (let prefix ([old (buffers:spans layer start end)] [new spans] [from start])
+          (if (and (pair? old) (pair? new) (equal? (car old) (car new)))
+              (prefix (cdr old) (cdr new) (cadar new))
+              (unless (and (null? old) (null? new))
+                (let suffix ([old (reverse old)] [new (reverse new)] [to end])
+                  (if (and (pair? old) (pair? new) (equal? (car old) (car new)))
+                      (suffix (cdr old) (cdr new) (caar new))
+                      (buffers:set-spans! layer from (fxmax from to) (reverse new)))))))
+        (buffers:set-spans! layer start end spans version))))
+
+(define %tokens
+  (make-%drawn-feature (lambda (conn b) (eq? conn (%tokens-conn b))) %doc-tokens-asked %doc-tokens-asked-set!
+                       %request-tokens %tokens-answered! %drop-tokens!))
+
+(define %drawn-features (list %hints %tokens))
+
+;; Another connection may give tokens once this one's are gone.
+(define (%tokens-released! d b)
+  (when (and (%doc-tokens? d) (buffers:live? b))
+    (%drop-tokens! #f d)
+    (let ([conn (%tokens-conn b)])
+      (when conn (%ask-drawn! %tokens conn (%doc-of conn b))))))
 
 
 (define (%diagnostic-data b start end source)
@@ -3099,6 +3295,22 @@
     ("templ" ,templ)))
 
 
+(for-each (lambda (entry) (tables:set! semantic-token-types (car entry) (cdr entry)))
+  `(("namespace" . ,faces:module) ("type" . ,faces:type) ("class" . ,faces:type) ("enum" . ,faces:type)
+    ("interface" . ,faces:type) ("struct" . ,faces:type) ("typeParameter" . ,faces:type)
+    ("parameter" . ,faces:variable.parameter) ("variable" . ,faces:variable) ("property" . ,faces:property)
+    ("enumMember" . ,faces:constant) ("event" . ,faces:variable) ("function" . ,faces:function)
+    ("method" . ,faces:function.method) ("macro" . ,faces:keyword.directive) ("keyword" . ,faces:keyword)
+    ("modifier" . ,faces:keyword) ("comment" . ,faces:comment) ("string" . ,faces:string) ("number" . ,faces:number)
+    ("regexp" . ,faces:string.regexp) ("operator" . ,faces:operator) ("decorator" . ,faces:attribute)))
+
+;; Eglot's other modifiers, such as declaration and static, take a
+;; keyword's or a function's face, which would recolour every token they
+;; mark; VS Code's default rules colour only these.
+(for-each (lambda (entry) (tables:set! semantic-token-modifiers (car entry) (cdr entry)))
+  `(("readonly" . ,faces:constant) ("deprecated" . ,faces:diagnostic.deprecated)
+    ("documentation" . ,faces:comment.documentation) ("defaultLibrary" . ,faces:function.builtin)))
+
 (tables:set! request-handlers "workspace/configuration" %configuration-request)
 (tables:set! request-handlers "workspace/applyEdit" %apply-edit-request)
 (tables:set! request-handlers "workspace/workspaceFolders"
@@ -3109,10 +3321,11 @@
 (tables:set! request-handlers "client/registerCapability" %nothing)
 (tables:set! request-handlers "client/unregisterCapability" %nothing)
 (for-each (lambda (method) (tables:set! request-handlers method %nothing))
-          '("workspace/diagnostic/refresh" "workspace/semanticTokens/refresh" "workspace/inlineValue/refresh"
+          '("workspace/diagnostic/refresh" "workspace/inlineValue/refresh"
             "workspace/foldingRange/refresh"))
-(tables:set! request-handlers "workspace/codeLens/refresh" %refresh-lenses)
-(tables:set! request-handlers "workspace/inlayHint/refresh" %refresh-hints)
+(tables:set! request-handlers "workspace/codeLens/refresh" (%asking-again %ask-lenses!))
+(tables:set! request-handlers "workspace/inlayHint/refresh" (%asking-again (lambda (conn d) (%ask-drawn! %hints conn d))))
+(tables:set! request-handlers "workspace/semanticTokens/refresh" (%asking-again (lambda (conn d) (%ask-drawn! %tokens conn d))))
 
 (tables:set! notification-handlers "textDocument/publishDiagnostics"
   (lambda (rpc params) (%on-publish (eq-hashtable-ref %by-rpc rpc #f) params)))

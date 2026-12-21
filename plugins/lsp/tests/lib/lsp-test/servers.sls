@@ -126,6 +126,28 @@
 
 (languages:define-language "fakelang" (mode fake-mode))
 
+;; The text the screen draws inside each face, joined where one run of
+;; faces goes on, with its faces innermost first, as a span lists them;
+;; only runs whose innermost face is among faces.
+(define (face-runs faces)
+  (define (walk node chain)
+    (cond
+      [(string? node) (list (list node chain))]
+      [(and (pair? node) (symbol? (car node)) (not (memq (car node) '(@ *PI*))))
+       (let* ([attributes (if (and (pair? (cdr node)) (pair? (cadr node)) (eq? (caadr node) '@)) (cdadr node) #f)]
+              [face (and attributes (assq 'data-face attributes))])
+         (if face
+             (apply append (map (lambda (child) (walk child (cons (string->symbol (cadr face)) chain))) (cddr node)))
+             (cons (list "" '()) (apply append (map (lambda (child) (walk child chain)) (if attributes (cddr node) (cdr node)))))))]
+      [else '()]))
+  (test-user:settle)
+  (filter (lambda (r) (and (pair? (cadr r)) (memq (car (cadr r)) faces)))
+    (let join ([rs (walk (test-user:screen) '())])
+      (cond
+        [(or (null? rs) (null? (cdr rs))) rs]
+        [(equal? (cadar rs) (cadadr rs)) (join (cons (list (string-append (caar rs) (caadr rs)) (cadar rs)) (cddr rs)))]
+        [else (cons (car rs) (join (cdr rs)))]))))
+
 (define (reports-during thunk)
   (map (lambda (c) (list (condition-who c) (condition-message c))) (test-runner:reports-during thunk)))
 
