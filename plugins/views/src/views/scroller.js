@@ -1408,8 +1408,7 @@ function start(host, root) {
     move(s, least(at.along[0], at.along[1], box.along[0], box.along[1]))
     showAcross(at.across, box.across)
     if (moved) {
-      // The caret the page shows ahead of Tuna is the layer's, which owes
-      // no facts: a held key would post them every frame.
+      // The layer's caret owes no facts: a held key would post them a frame.
       owed ||= displayed(host) === null
       // The page moved the view itself: where the reader had the text
       // is where the view was.
