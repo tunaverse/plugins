@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (views) (buffers) (options) (layout) (editing) (web) (timers) (keys) (commands)
+(import (tuna) (test) (test-runner) (views) (buffers) (document) (options) (layout) (editing) (web) (timers) (keys) (commands)
         (test-user) (views-test page) (views-test text))
 
 (options:set! views:scroll-margin 0)
@@ -90,6 +90,63 @@
           (list (cons "moves" (vector (move (vector (line-start 12) 1 'null) (vector 99999999 1 0)))))
           (list (cons "moves" (vector (move (vector (line-start 12) 1 'null) (vector there 0 0)))))
           (list (cons "moves" (vector (move (vector (line-start 12) 1 'null) "there")))))))
+
+(define (landing-with . fields) (apply landing (from-12-to there 1 0) fields))
+
+(define (outcomes-after thunk) (test-runner:reports-during (lambda () (thunk) (test-user:settle))))
+
+;; The mark of the view on another screen of it: MORE showings and
+;; versions on.
+(define (mark-on showings versions)
+  (format "v~a.~a.~a" (views:id v) (+ (string->number (cadr (mark-parts))) showings) (+ (string->number (caddr (mark-parts))) versions)))
+
+(define (mark-parts)
+  (let loop ([cs (cdr (string->list (views:view-mark v)))] [word '()] [acc '()])
+    (cond
+      [(null? cs) (reverse (cons (list->string (reverse word)) acc))]
+      [(char=? (car cs) #\.) (loop (cdr cs) '() (cons (list->string (reverse word)) acc))]
+      [else (loop (cdr cs) (cons (car cs) word) acc)])))
+
+(test "a landing of an older version or another showing, or one that is no landing, is a miss: the page is asked with no report, and the key and one typed behind it both run once it answers"
+  (buffers:insert! b (line-start 5000) "an edit ")
+  (test-user:settle)
+  (for-each
+    (lambda (told)
+      (start! 12)
+      (let ([length (document:length (buffers:document b))])
+        (check-equal? '() (outcomes-after (lambda () (press! told) (test-user:press-together! c "x"))))
+        (check-equal? (list told "move" (list (line-start 12))) (list told (field (question) "kind") (map car (cursors))))
+        (check-equal? '()
+          (outcomes-after
+            (lambda ()
+              (web:post-report! c
+                (append (views-test/page:report-item desktop v 10 0 #f)
+                        (list (cons "q" (field (question) "q")) (cons "state" "ok")
+                              (cons "result" (list (cons "at" (views:view-mark v)) (cons "to" (vector (vector (line-start 13) 1 0)))))))))))
+        (check-equal? (list told #f (list (+ (line-start 13) 1)) (+ length 1))
+          (list told (question) (map car (cursors)) (document:length (buffers:document b))))
+        (buffers:replace! b (line-start 13) (+ (line-start 13) 1) "")
+        (test-user:settle)))
+    (list (landing-with (cons "view" (mark-on 0 -1))) (landing-with (cons "view" (mark-on 1 0))) (landing-with (cons "view" (mark-on -1 0)))
+          (landing-with '("moves" . 7)) 7 "landed" '#() '#(1 2) '(("view" . null)))))
+
+(test "a landing from a kept goal does not answer a move that starts a run, nor one from no goal a move that goes on with one"
+  (start! 12)
+  (press! (landing (vector (move (vector (line-start 12) 1 31.5) (vector there 1 31.5)))))
+  (check-equal? "move" (field (question) "kind"))
+  (start! 12)
+  (press! (landing (from-12-to there 1 31.5)))
+  (press! (landing (vector (move (vector there 1 'null) (vector (line-start 14) 1 0)))))
+  (check-equal? (list "move" (list there)) (list (field (question) "kind") (map car (cursors)))))
+
+(test "a landing still answers once the page has told another width"
+  (start! 12)
+  (let ([told (landing-with)])
+    (views-test/page:report! desktop v 10 0 #f '("cells" . #(33 20)))
+    (test-user:settle)
+    (check-equal? 33 (call-with-values (lambda () (views:body-size v c)) (lambda (columns rows) columns)))
+    (press! told)
+    (check-equal? (list #f (list there)) (list (question) (map car (cursors))))))
 
 (define (with-advice! advice thunk)
   (start! 12)
