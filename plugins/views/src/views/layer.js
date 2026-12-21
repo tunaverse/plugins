@@ -1,5 +1,5 @@
 import { caretOf, codePoints } from 'views-marks'
-import { landing, placeOf, read } from 'views-rows'
+import { landing, placeOf, read, unitsBefore } from 'views-rows'
 
 // The selected view's rows, which the page edits, and the screen they
 // were last drawn by: the primary cursor's point, side and mark, the
@@ -213,15 +213,6 @@ function lineAt(pos) {
   return pos <= found.end ? found : null
 }
 
-function unitsBefore(text, k) {
-  let i = 0
-  for (const c of text) {
-    if (k-- <= 0) break
-    i += c.length
-  }
-  return i
-}
-
 // The point in the rows at a position as shown: in text, at the end of
 // the text before it where there is any; else just after the closed
 // element before it, or at the start of its line. None inside a closed
@@ -357,12 +348,14 @@ function highlight() {
   else CSS.highlights.delete(highlightName)
 }
 
-const cursor = () => (steps.length === 0 ? null : steps[steps.length - 1].cursors[0])
+// The cursors the page draws: with previews off, what keys and presses
+// move is followed for what later ones tell, and not drawn.
+const drawnCursors = () => steps.findLast((step) => step.unseen !== true)?.cursors ?? null
 
 function selectCursor() {
   const s = document.getSelection()
-  const c = cursor()
-  if (s === null || document.activeElement !== host || c === null) return
+  const c = drawnCursors()?.[0]
+  if (s === null || document.activeElement !== host || c === undefined) return
   const at = pointAt(c.point)
   if (at === null) return
   const tail = c.mark === null ? at : pointAt(c.mark) ?? at
@@ -394,8 +387,9 @@ export function confirmed(fn) {
 }
 
 export function displayed(element) {
-  if (reverted || cursor() === null || element !== host?.parentElement) return null
-  return { cursors: steps[steps.length - 1].cursors, shift: written.length === 0 ? undefined : shownAt }
+  const cursors = drawnCursors()
+  if (reverted || cursors === null || element !== host?.parentElement) return null
+  return { cursors, shift: written.length === 0 ? undefined : shownAt }
 }
 
 export const selectionShown = (ends) => ends !== null && shown !== null && same(ends[0], shown[0]) && same(ends[1], shown[1])
@@ -629,7 +623,7 @@ function rowsAsShown() {
       const leftOut = (el) => Number(el?.getAttribute('data-tuna-count')) > 0
       const part = { el: host, reader: r(), before: leftOut(host.previousElementSibling), after: leftOut(host.nextElementSibling) }
       const found = position(pos) && position(count) && count !== 0 ? landing([part], [pos, side, goal], count, foreign) : null
-      return found?.state !== 'ok' ? null : { point: found.pos, side: found.side, goal: Math.round(found.x * 64) / 64, ambiguous: found.span !== null }
+      return found?.state !== 'ok' ? null : { point: found.pos, side: found.side, goal: Math.round(found.x * 64) / 64, ambiguous: found.span !== null, count }
     },
     adjacent: (pos, way) => (position(pos) ? r().adjacent(pos, way) : null),
     line: (pos) => (position(pos) ? r().line(pos) : null),
@@ -675,7 +669,7 @@ function dragStep(entry, from) {
 // region is Tuna's options' to say.
 function kindStep(entry) {
   const [item, from] = [entry.item, cursorsNow()]
-  if (host === null || composing !== null || preview?.show !== true || from.length === 0 || from.some((c) => c.ambiguous)) return null
+  if (host === null || composing !== null || preview === null || from.length === 0 || from.some((c) => c.ambiguous)) return null
   const pointer = item.type === 'pointer'
   if (pointer && item.action !== 'down') return dragStep(entry, from)
   if (pointer) drag = null
@@ -693,7 +687,7 @@ function kindStep(entry) {
   })
   if (results.length === 1 && isCurrent(results[0])) return call.extend ? null : { n: entry.n, edits: [], cursors: from, current: results[0].current }
   if (results.every(isEdit)) {
-    if (call.extend || from.some((c) => c.mark !== null)) return null
+    if (preview.show !== true || call.extend || from.some((c) => c.mark !== null)) return null
     const order = results.map((e, i) => ({ ...e, i })).sort((a, b) => a.from - b.from)
     if (order.some((e, k) => k > 0 && (e.from < order[k - 1].to || e.from === order[k - 1].from))) return null
     const cursors = []
@@ -714,6 +708,11 @@ function kindStep(entry) {
     return { point: r.point, side: r.side, mark, goal: r.goal ?? null, temporary, kept: r.kept ?? null, ambiguous: r.ambiguous === true }
   }) }
   if (pointer) drag = step.cursors[0].mark ?? step.cursors[0].point
+  const count = results[0].count
+  if (count !== undefined && results.every((r) => r.count === count) && written.length === 0) {
+    const place = (c) => [c.point, c.side, c.goal]
+    step.landing = { view: viewMark(), rows: prop('edits').version, count, moves: from.map((c, i) => [place(c), place(step.cursors[i])]) }
+  }
   return step
 }
 
@@ -736,7 +735,8 @@ function show(entry, step) {
   let ok
   quietly(() => { ok = apply(step) })
   if (!ok) return false
-  if (step.current !== undefined) markCurrent(step.current)
+  step.unseen = preview?.show !== true && !native(entry.item) && step.edits.length === 0
+  if (step.current !== undefined && !step.unseen) markCurrent(step.current)
   steps.push(step)
   entry.step = step
   return true
@@ -779,10 +779,11 @@ function note(detail) {
   if (reverted) return
   const step = native(item) ? stepOf(entry)
     : pending.length <= mostPending && pending.every((e) => e === entry || e.step !== undefined) ? kindStep(entry) : null
-  if (show(entry, step)) {
-    shownSteps()
-    host.parentElement.reveal()
-  }
+  if (!show(entry, step)) return
+  if (step.landing !== undefined) item.landing = step.landing
+  if (step.unseen) return
+  shownSteps()
+  host.parentElement.reveal()
 }
 
 function outcomes() {

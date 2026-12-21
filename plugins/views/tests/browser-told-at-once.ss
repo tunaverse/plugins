@@ -57,7 +57,8 @@
 
 ;; A page that shows a move before Tuna runs it keeps that cursor in view
 ;; a frame after the key, before any screen: this holds the page that
-;; follows screens alone.
+;; follows screens alone. A key alone says where its move lands, so the
+;; page is asked of one with a count.
 (test "the page tells where a move by rows lands, and its facts once it kept the cursor in view, each in the task that brought its screen"
   (options:set! views:show-previews? #f)
   (test-browser:press! page "M-<")
@@ -66,4 +67,5 @@
     (test-browser:press! page "C-n")
     (settle!)
     (when (and (< k 100) (zero? (scroll-top))) (loop (+ k 1))))
-  (check-equal? '(0 0) (frames-before-facts "C-n")))
+  (check-equal? '(0 0) (frames-before-facts "M-1 C-n"))
+  (check-equal? '(0) (frames-before-facts "C-n")))

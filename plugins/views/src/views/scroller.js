@@ -515,8 +515,8 @@ function start(host, root) {
   let kept = 0
   let armed = false
   let owed = false
-  // Facts are owed after a screen, a scroll, a resize, a font, an ask
-  // due again, or while a question is unanswered; the page's own text,
+  // Facts are owed after a screen, a scroll, a resize, a font, where an
+  // ask is due, or while a question is unanswered; the page's own text,
   // written quietly, owes none, and what is told is measured on the rows
   // Tuna drew.
   let due = true
@@ -1410,8 +1410,7 @@ function start(host, root) {
     move(s, least(at.along[0], at.along[1], box.along[0], box.along[1]))
     showAcross(at.across, box.across)
     if (moved) {
-      // The layer's caret owes no facts: a held key would post them a frame.
-      owed ||= displayed(host) === null
+      owed = true
       // The page moved the view itself: where the reader had the text
       // is where the view was.
       forgetPins()
@@ -1938,8 +1937,11 @@ function start(host, root) {
     moving = 0
     if (unseen && placed === props.place.n && covered(s)) unseen = false
     setStyle(content, 'opacity', unseen ? '0' : null)
+    due ||= !asked && wanted(s, rows, length()).short
     // Facts kept while nothing posts them stay owed, a rest among them.
-    if (silent || !(due || owed || resting || (props.question !== null && props.question.q !== answered))) return
+    // What following the layer's caret owes waits for a screen: a held
+    // key would post it a frame.
+    if (silent || !(due || (owed && displayed(host) === null) || resting || (props.question !== null && props.question.q !== answered))) return
     if (confirmed(tellAsDrawn)) {
       due = false
       resting = false

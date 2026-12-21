@@ -115,7 +115,7 @@
    posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state token-mark view-mark-text
    view-client page-view! raise-scroll-limit page-to-end! recenter! follows-point? leader-of region-ranges-of
    edges-in view-edges? view-edges-start view-edges-end view-edges-first view-edges-last view-edges-across
-   watch-in move-to-row! bare-answer? skip-undrawn-questions! move-rows
+   watch-in move-to-row! bare-answer? skip-undrawn-questions! landings-carried move-rows
    face-attributes title-attributes range-attributes text-spans-html
    anchor-record? anchor-record-id anchor-record-view anchor-record-spot anchor-record-gone?
    new-anchor! forget-anchor! anchor-of-id anchor-drawn-for? drawn-ranges-of drawn-gutter-size)
@@ -207,18 +207,20 @@
   ;; move by rows walks, each a pair of the first and the one past the
   ;; last, drawn beside the view's own rows for this page to read while
   ;; the move waits. WALK is the rows such a move walks that the view's
-  ;; own rows are drawn on to hold meanwhile, or #f.
+  ;; own rows are drawn on to hold meanwhile, or #f. LANDED is a pair: the
+  ;; number of the page's last input whose landing answered a move, and
+  ;; where that put the primary cursor, until the page tells facts again.
   (define-record-type client-view
     (sealed #t)
     (fields (mutable facts) (mutable told) (mutable ask) (mutable asks)
             (mutable from) (mutable to) (mutable drawn-batch) (mutable sized)
             (mutable range-buffer) (mutable gutter-size) (mutable screen-version) (mutable edits)
             (mutable step) (mutable tail) (mutable cursor-rows?) (mutable question) (mutable routes)
-            (mutable walk) (mutable seen))
+            (mutable walk) (mutable seen) (mutable landed))
     (protocol
       (lambda (new)
         (lambda ()
-          (new #f 0 #f 0 #f #f -1 #f #f 0 #f #f #f #f #f #f '() #f #f)))))
+          (new #f 0 #f 0 #f #f -1 #f #f 0 #f #f #f #f #f #f '() #f #f '(#f . #f))))))
 
   ;; A step moves the view by BY, a pair of across and down, in lengths
   ;; of the view less OFF of its cells, or in its cells where CELLS? is
@@ -700,11 +702,15 @@
       (lambda (c cs)
         (let ([f (client-view-facts cs)])
           (when (and f (facts-columns f)) (client-view-sized-set! cs (cons (facts-columns f) (facts-rows f)))))
-        (client-view-facts-set! cs #f)
+        (take-facts! cs #f)
         (client-view-ask-set! cs #f)
         (client-view-from-set! cs #f)
         (client-view-to-set! cs #f))
       v))
+
+  (define (take-facts! cs f)
+    (client-view-facts-set! cs f)
+    (client-view-landed-set! cs (cons (car (client-view-landed cs)) #f)))
 
   (define (forget-items! v)
     (view-record-items-set! v (make-eqv-hashtable))
@@ -2679,6 +2685,30 @@
          (loop (cdr rs) (cons (cons (caar acc) (fxmax (cdar acc) (cdar rs))) (cdr acc)))]
         [else (loop (cdr rs) (cons (car rs) acc))])))
 
+  (define (move-start cursor keep-goals?)
+    (vector (point-of cursor) (cursor-record-side cursor) (and keep-goals? (cursor-record-goal-x cursor))))
+
+  ;; What a page says of a key's move by rows answers one move, made by
+  ;; that key from the places and over the rows the page read: of any
+  ;; other the page is asked.
+  (define (landings-carried v b c count keep-goals?)
+    (let* ([n (web:input-number)] [x (and n (web:input-field c "landing"))]
+           [cs (view-client v c)] [starts (map (lambda (cursor) (move-start cursor keep-goals?)) (view-record-cursors v))]
+           [moves (and (list? x) (for-all pair? x) (field-or-false x "moves"))])
+      (define (same? x y) (if y (and (number? x) (= x y)) (eq? x 'null)))
+      (define (from? move start)
+        (and (vector? move) (fx= (vector-length move) 2)
+             (let ([told (vector-ref move 0)])
+               (and (vector? told) (fx= (vector-length told) 3) (for-all same? (vector->list told) (vector->list start))))))
+      (and (vector? moves) (fx= (vector-length moves) (length starts)) (for-all from? (vector->list moves) starts)
+           (not (eqv? n (car (client-view-landed cs))))
+           (eqv? (field-or-false x "count") count) (eqv? (field-or-false x "rows") (view-record-version v))
+           (let* ([q (make-page-question #f 'move (cons* count (buffers:version b) starts) #f #f #f)]
+                  [told (list (cons "at" (field-or-false x "view")) (cons "to" (vector-map (lambda (move) (vector-ref move 1)) moves)))]
+                  [a (call/cc (lambda (miss) (moved-cursors v b q 'ok told (lambda (why) (miss '(refused))))))])
+             (and (eq? (car a) 'ok)
+                  (begin (client-view-landed-set! cs (cons n (make-spot b (row-landing-position (caddr a)) #f))) (cddr a)))))))
+
   ;; Where each of the view's cursors lands COUNT rows on, as the page of
   ;; the commanding client lays the view out: a landing for each cursor,
   ;; which is where its way met the content's end if it did. #f where
@@ -2769,10 +2799,7 @@
                          (client-view-routes-set! cs apart)
                          (client-view-walk-set! cs walk)
                          (set! dirty? #t)))
-                     (let* ([starts (map (lambda (cursor)
-                                           (vector (point-of cursor) (cursor-record-side cursor)
-                                                   (and keep-goals? (cursor-record-goal-x cursor))))
-                                         cursors)]
+                     (let* ([starts (map (lambda (cursor) (move-start cursor keep-goals?)) cursors)]
                             [a (car (ask-views who c (list (cons* v 'move count (buffers:version b) starts))))]
                             [again (lambda (extents why)
                                      (if (fx< asks most-move-asks)
@@ -4828,6 +4855,14 @@
           (buffers:call-with-buffer b (lambda () (call-with-view-options v thunk)))
           (call-with-view-options v thunk))))
 
+  ;; A page follows the caret it shows ahead of Tuna and posts no facts
+  ;; for it, so it shows where the last landing taken from it put the
+  ;; cursor, whatever its facts say, until it tells them again.
+  (define (by-landing? v doc)
+    (let* ([c (leader-of v)] [f (client-facts v c)] [landed (and f (show-previews?) (cdr (client-view-landed (view-client v c))))]
+           [row (lambda (spot) (row-of v doc (spot-position spot)))])
+      (and landed (fx<= (abs (fx- (cursor-row v doc) (row landed))) (fxmax 1 (fx- (row (facts-bottom f)) (row (facts-top f))))))))
+
   ;; A command that took the cursor further from what its page shows
   ;; than that page shows lays it at the centre for every page, where a
   ;; least move would scroll through everything between. Of a page that
@@ -4848,7 +4883,7 @@
                               (values (fx- top span) (fx+ bottom span)))
                             (let ([guess (first-guess v doc (place-row v doc pl) (place-kind pl))])
                               (values (car guess) (fx- (cdr guess) 1)))))])
-          (unless (fx<= lo (cursor-row v doc) hi)
+          (unless (or (fx<= lo (cursor-row v doc) hi) (by-landing? v doc))
             (place-at! v (point-of (car (view-record-cursors v))) 'center #f))))))
 
   ;; Turning tail on keeps at the end every page a hand left there.
@@ -5509,7 +5544,7 @@
                                             placed pin (view-record-version v) top-row (row (vector-ref bottom 0)))]
                              [step (client-view-step cs)]
                              [now? (eqv? placed (if step (page-step-number step) (view-record-place-number v)))])
-                        (client-view-facts-set! cs f)
+                        (take-facts! cs f)
                         (set! taken f)
                         ;; The leading page's facts are where a following view
                         ;; is, which is saved.
@@ -6468,7 +6503,8 @@
   (let ([b (shown-buffer 'views:row-motion view)] [c (web:current-client)])
     (and c
          (with-view-bound view b wrap-lines)
-         (move-rows who view b c count (eq? goals 'kept-goals)))))
+         (let ([keep? (eq? goals 'kept-goals)])
+           (or (landings-carried view b c count keep?) (move-rows who view b c count keep?))))))
 
 (define (%check-landing who landing)
   (unless (row-landing? landing)

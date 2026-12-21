@@ -662,7 +662,7 @@
 
 (define (every-cursor next view) (views:cursors view))
 
-(test "with every cursor previewed, a typed character, an erase, a Down and a Return show at both at once, as Tuna then draws them"
+(test "with every cursor previewed, a typed character, an erase, a Down and a Return show at both at once, as Tuna then draws them; the Down carries one landing that moves both"
   (advice-add! views:preview-cursors every-cursor)
   (plain-newlines!)
   (set-text! "first line\nsecond line\nthird line\nfourth line\n" 4)
@@ -670,7 +670,10 @@
   (settle!)
   (at-both "a typed character" '("x") 2)
   (at-both "an erase" '("Backspace") 2)
+  (relay "log.splice(0)")
   (at-both "a Down" '("ArrowDown") 0)
+  (check-equal? '#(#(2 0))
+    (evaluate "(() => { const posts = window.__relay.log.map((b) => JSON.parse(b)); return posts.filter((p) => p.event?.type === 'key').map((p) => [p.event.landing?.moves.length, posts.filter((q) => q.report?.q !== undefined).length]); })()"))
   (at-both "a Return and a character" '("Enter" "q") 4)
   (one-cursor!)
   ((highlighted 20))
