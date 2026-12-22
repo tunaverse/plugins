@@ -122,6 +122,10 @@
 (use-plugin hcl)
 (use-plugin html)
 (use-plugin ini)
+(use-plugin ion
+  (config
+    ;; (options:set! ion:program '("/opt/ion/bin/ion"))
+    (hooks:add! ion:mode-hook lsp:ensure)))
 (use-plugin javascript)
 (use-plugin json-language)
 (use-plugin kdl)
