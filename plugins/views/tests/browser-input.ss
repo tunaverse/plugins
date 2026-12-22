@@ -138,6 +138,16 @@
   (check-equal? '(5 2) (list (point) (views:mark v)))
   (check-equal? '((select #("t2" 0) #("t5" 0))) (inputs-of '(key edit select))))
 
+(test "a key pressed before the page has heard that the selection moved is told after the selection, and acts where it went"
+  (set-text! "hello world\n")
+  (evaluate
+    (string-append
+      "(() => { const t = document.querySelector('.view-lines[contenteditable=\"true\"] .line').firstChild;"
+      " document.getSelection().setBaseAndExtent(t, 4, t, 4);"
+      " t.parentElement.closest('.view-lines').dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', bubbles: true, cancelable: true })); return true; })()"))
+  (wait-for-text "helo world\n")
+  (check-equal? '((select #("t5" 0) #("t5" 0)) (key "Backspace" "Backspace")) (inputs-of '(key edit select))))
+
 (test "a dictated word that replaces the selection the input method made replaces it, once"
   (set-text! "say App\n")
   (evaluate

@@ -1,6 +1,7 @@
+import { action } from 'datastar'
 import { event } from 'tuna'
 import { codePoints } from 'views-marks'
-import { editable, rangeNames, pointName, selectionShown, selectionTold, quiet, compose, startWrite, readWrite, undoWrite, wrote, patching } from 'views-layer'
+import { editable, rangeNames, pointName, selectionShown, selectionTold, quiet, compose, startWrite, readWrite, undoWrite, wrote, patching, note } from 'views-layer'
 
 let composing = null
 // A dictated word or space, a swipe and an autocorrection come as the
@@ -154,27 +155,41 @@ function markRange() {
   document.documentElement.toggleAttribute('data-views-range', ends !== null && !same(...ends))
 }
 
-document.addEventListener('selectionchange', () => {
-  markRange()
-  told()
+action({
+  name: 'tunaInput',
+  apply(ctx, e) {
+    switch (e.type) {
+      case 'selectionchange':
+        markRange()
+        return told()
+      case 'keydown':
+        if (e.target !== editable()) return
+        told()
+        if (!e.isComposing && !e.ctrlKey && !e.altKey && !e.metaKey && [...e.key].length === 1) {
+          press = { code: e.code, item: { type: 'key', key: e.key, code: e.code, modifiers: e.shiftKey ? ['shift'] : [] } }
+        }
+        return
+      case 'keyup':
+        if (press?.code === e.code) press = null
+        return
+      case 'beforeinput':
+        return beforeInput(e)
+      case 'input':
+        return input()
+      case 'compositionstart':
+        return compositionStart(e)
+      case 'compositionend':
+        return compositionEnd(e)
+      // Datastar's documentation does not name this type: it comes just
+      // before Datastar applies a patch. A selection that moved is told
+      // before the screen moves it back, and the page's own text has to
+      // be out of the rows before the screen's morph meets them.
+      case 'datastar-fetch':
+        if (e.detail.type !== 'datastar-patch-elements') return
+        told()
+        return patching()
+      case 'tuna-post':
+        return note(e.detail)
+    }
+  },
 })
-// A selection moved just before a screen is told before the screen
-// moves it back: a screen comes as Datastar's event to the document, so
-// the window hears it first.
-window.addEventListener('datastar-fetch', (e) => {
-  if (e.detail?.type !== 'datastar-patch-elements') return
-  told()
-  patching()
-}, { capture: true })
-document.addEventListener('keydown', (e) => {
-  if (e.target !== editable()) return
-  told()
-  if (!e.isComposing && !e.ctrlKey && !e.altKey && !e.metaKey && [...e.key].length === 1) {
-    press = { code: e.code, item: { type: 'key', key: e.key, code: e.code, modifiers: e.shiftKey ? ['shift'] : [] } }
-  }
-}, { capture: true })
-document.addEventListener('keyup', (e) => { if (press?.code === e.code) press = null }, { capture: true })
-document.addEventListener('beforeinput', beforeInput)
-document.addEventListener('input', input)
-document.addEventListener('compositionstart', compositionStart)
-document.addEventListener('compositionend', compositionEnd)

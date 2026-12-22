@@ -1,6 +1,9 @@
 import { marksFrom, namesOf, countAt, lineNear } from 'views-marks'
 import { read, placeOf, landing } from 'views-rows'
 import { confirmed, displayed, isMade, postedInput, endedInput } from 'views-layer'
+// A view tells its facts as soon as it is defined, through an action this
+// module defines.
+import 'views-input'
 
 // Firefox lays out nothing taller than 17.9M px; past 2^24 Chromium shifts
 // a held row a pixel at each correction.

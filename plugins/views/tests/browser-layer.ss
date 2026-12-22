@@ -178,7 +178,7 @@
   (select! '(0 . 5))
   (dispatch! "insertText" "abc" #f)
   (let ([shown (lines)] [caret (caret-line)] [drawn (confirmed-html)])
-    (evaluate "(() => { window.__morphed = null; window.addEventListener('datastar-fetch', (e) => { if (e.detail?.type === 'datastar-patch-elements' && window.__morphed === null) window.__morphed = window.__host().innerHTML; }, { capture: true }); return true; })()")
+    (evaluate "(() => { window.__morphed = null; document.addEventListener('datastar-fetch', (e) => { if (e.detail?.type === 'datastar-patch-elements' && window.__morphed === null) window.__morphed = window.__host().innerHTML; }, { capture: true }); return true; })()")
     (another-screen!)
     (check-equal? drawn (evaluate "window.__morphed"))
     (check-equal? shown (lines))
@@ -186,6 +186,25 @@
     (check-equal? "abc" (dimmed)))
   (release!)
   (wait-for-text "helloabc world\n"))
+
+(test "Datastar tells of each patch, as datastar-patch-elements, before it applies it, and by then the page's own text is out of the rows"
+  (set-text! "hello world\n")
+  (hold!)
+  (dispatch! "insertText" "abc" '(0 . 0))
+  (evaluate
+    (string-append
+      "(() => { window.__told = []; window.__gone = [];"
+      " document.addEventListener('datastar-fetch', (e) => { if (e.detail?.type === 'datastar-patch-elements') window.__told.push([window.__count(), window.__text(0)]); }, { capture: true });"
+      " new MutationObserver((records) => { for (const r of records) window.__gone.push(r.oldValue); })"
+      "   .observe(document.querySelector('main#screen'), { attributes: true, attributeFilter: ['data-count'], attributeOldValue: true });"
+      " return true; })()"))
+  (another-screen!)
+  (check-equal? "abchello world" (line 0))
+  (let ([gone (vector->list (evaluate "window.__gone"))] [told (vector->list (evaluate "window.__told"))])
+    (check (pair? gone))
+    (check-equal? '() (remp (lambda (count) (member (vector count "hello world") told)) gone)))
+  (release!)
+  (wait-for-text "abchello world\n"))
 
 (buffers:define-layer faces-here (priority 0))
 

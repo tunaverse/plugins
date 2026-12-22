@@ -665,7 +665,7 @@ function adopt(entry, w) {
 
 // An edit or a select is shown at once, whatever is pending before it:
 // the platform's next event names its range in the rows as they now are.
-function note(detail) {
+export function note(detail) {
   const item = detail?.event ?? detail?.report
   if (item === undefined) return
   const seen = viewMark()
@@ -820,6 +820,5 @@ export function patching() {
   queueMicrotask(screen)
 }
 
-document.addEventListener('tuna-post', (e) => note(e.detail), { capture: true })
 new MutationObserver(screen).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-count'] })
 screen()

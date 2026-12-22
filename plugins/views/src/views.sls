@@ -43,7 +43,7 @@
   "Whether the page shows what keys and clicks do before Tuna confirms them.")
 
 (tables:define-table previews
-  "Commands whose effect the page shows before Tuna runs them, as keys; each value names a preview kind, which advice of views:preview-kind may replace or withhold.")
+  "Commands whose effect the page shows before Tuna runs them, as keys; each value names one of the page's preview kinds, which advice of views:preview-kind may replace or withhold.")
 
 (tables:define-table span-properties
   "Maps a key of a span's value to a procedure that returns attributes for the span's element.")
@@ -7156,6 +7156,13 @@
 (tables:set! web:scripts 'views-previews "views/previews.js")
 (for-each (lambda (event) (tables:set! web:page-attributes (string-append "data-on:" event) "@tunaPointer(evt)"))
           '("mousedown__window" "mouseup__window" "mousemove__window__throttle.32ms.trailing"))
+;; Captured are a key, which keys posts at the window, an item, which the
+;; body posts, and a patch, which Datastar applies at the document: each
+;; has to be seen before that.
+(for-each (lambda (event) (tables:set! web:page-attributes (string-append "data-on:" event) "@tunaInput(evt)"))
+          '("selectionchange__document" "keydown__document__capture" "keyup__document__capture" "beforeinput" "input"
+            "compositionstart" "compositionend"
+            "tuna-post__document__capture" "datastar-fetch__document__capture"))
 ;; A press is Tuna's, so the browser's menu for it is not shown.
 (tables:set! web:page-attributes "data-on:contextmenu__window" "evt.preventDefault()")
 (tables:set! web:stylesheets 'views "views/views.css")
