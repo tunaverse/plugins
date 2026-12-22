@@ -33,6 +33,13 @@
     (wait-for-told '(("Improve the claude prompt" "Claude" working "Working: Read a.txt")))
     (say! t "\\033]2;Fix the parser\\a")
     (wait-for-told '(("Fix the parser" "Claude" working "Working: Read a.txt")))
+    (for-each
+      (lambda (shown)
+        (say! t (string-append "\\033]2;" shown "\\a"))
+        (test-runner:wait-until (lambda () (string=? shown (terminal:title t))))
+        (test-runner:wait-for-batch)
+        (check-equal? '("Fix the parser") (map agents:title (agents:all))))
+      (list "~" (string-append "~/C/" (path-last (terminal:directory t))) (terminal:directory t)))
     (let ([a (terminal-agents-test:only-agent)])
       (check-equal? (list t (string-append (terminal:directory t) "/")) (list (agents:buffer a) (agents:folder a))))
     (say! t (state "blocked" '(app . "claude-code") '(kind . "permission") '(msg . "approve Bash: ls")))

@@ -78,16 +78,18 @@
 (define (%claude-title title folder)
   (let ([title (%without-mark title)]) (and (not (string=? title "Claude Code")) title)))
 
+(define (%folder-name folder)
+  (path-last (if (%suffix? "/" folder) (substring folder 0 (fx- (string-length folder) 1)) folder)))
+
 (define (pi-title title folder)
   (unless (string? title)
     (assertion-violation 'terminal-agents:pi-title "not a string" title))
   (unless (string? folder)
     (assertion-violation 'terminal-agents:pi-title "not a string" folder))
   (let* ([title (if (%prefix? "π - " title) (%from title 4) title)]
-         [folder (if (%suffix? "/" folder) (substring folder 0 (fx- (string-length folder) 1)) folder)]
-         [end (string-append " - " (path-last folder))])
+         [name (%folder-name folder)] [end (string-append " - " name)])
     (cond
-      [(string=? title (path-last folder)) #f]
+      [(string=? title name) #f]
       [(%suffix? end title) (substring title 0 (fx- (string-length title) (string-length end)))]
       [else title])))
 
@@ -95,9 +97,16 @@
 ;; over ssh, the command's first 20 characters and the folder.
 (define %shown-by-fish 20)
 
-(define (%of-the-shell? title lines)
+;; At times fish shows the folder alone, its parents shortened, while a
+;; job it brought back already runs.
+(define (%shows-folder? title folder)
+  (or (string=? title "~")
+      (and (or (%prefix? "~/" title) (%prefix? "/" title)) (string=? (path-last title) (%folder-name folder)))))
+
+(define (%of-the-shell? title folder lines)
   (let ([title (if (%prefix? "[" title) (%after-a-space title) title)])
     (or (terminal-agents/shell-line:starts-with-setting? title)
+        (%shows-folder? title folder)
         (exists (lambda (line)
                   (let* ([n (string-length line)] [shown (if (fx> n %shown-by-fish) (substring line 0 %shown-by-fish) line)])
                     (and (fx> n 0) (or (string=? title shown) (%prefix? (string-append shown " ") title)))))
@@ -302,7 +311,7 @@
   (let* ([time (terminal:title-time b)] [at (and time (%nanoseconds time))])
     (when (and time (not (eqv? at (%job-title-time j))) (%said-by? b j time))
       (%job-title-time-set! j at)
-      (unless (%of-the-shell? (terminal:title b)
+      (unless (%of-the-shell? (terminal:title b) (terminal:directory b)
                 (filter values (cons* (terminal:command b) (%job-line j) (if (%placeholder? j) (map %job-line (%shell-stopped s)) '()))))
         (let ([title (%read-title b p)]) (when title (%job-title-set! j title)))))))
 
