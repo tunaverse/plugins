@@ -5286,7 +5286,15 @@
                              [then (fold-left (lambda (n st) (fx- n (fx- (row-step-put st) (row-step-out st)))) total steps)]
                              [row (lambda (n) (fxmax 0 (fxmin (moved-row steps (fxmin n then)) total)))]
                              [spot (lambda (n) (make-spot b (row-position v doc n) #f))]
-                             [f (make-facts (spot (row (vector-ref top 0))) (inexact (vector-ref top 1))
+                             ;; A page at its very top stays there whatever
+                             ;; comes in above, and tells nothing of it. So
+                             ;; the top is the start of the text and not of
+                             ;; the first row, which moves down with its
+                             ;; node, and which the steps since moved.
+                             [at-top? (and (fx<= (vector-ref top 0) 0) (= (vector-ref top 1) 0))]
+                             [top-row (if at-top? 0 (row (vector-ref top 0)))]
+                             [top-spot (if at-top? (let-values ([(lo hi) (item-bounds v doc)]) (make-spot b lo #f)) (spot top-row))]
+                             [f (make-facts top-spot (inexact (vector-ref top 1))
                                             (spot (row (vector-ref bottom 0))) (inexact (vector-ref bottom 1))
                                             x
                                             (map (lambda (e)
@@ -5303,7 +5311,7 @@
                                             (if cells (vector-ref cells 0) (and old (facts-columns old)))
                                             (if cells (vector-ref cells 1) (and old (facts-rows old)))
                                             (and (fx>= (vector-ref bottom 0) (fx- then 1)) (>= (vector-ref bottom 1) 1))
-                                            placed pin (view-record-version v) (row (vector-ref top 0)) (row (vector-ref bottom 0)))]
+                                            placed pin (view-record-version v) top-row (row (vector-ref bottom 0)))]
                              [step (client-view-step cs)]
                              [now? (eqv? placed (if step (page-step-number step) (view-record-place-number v)))])
                         (client-view-facts-set! cs f)

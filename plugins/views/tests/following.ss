@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (views) (buffers) (document) (options) (commands) (keys) (layout) (web) (tables) (editing) (test-user)
-        (views-test page) (views-test text))
+        (views-test page) (views-test text) (views-test md))
 
 (options:set! views:scroll-margin 2 views:wrap-lines #f)
 
@@ -399,3 +399,53 @@
     (list (field (prop desktop "place") "at") (field (prop desktop "place") "home")
           (field (prop phone "place") "at") (field (prop phone "place") "home")))
   (check-equal? 12 (views:edges-across (views:edges v #f))))
+
+(define (starts-at) (field (views-test/page:prop (views-test/page:view-element (views-test/page:open 400) v) "place") "to"))
+
+(define (starts-after-late-report b row line)
+  (views:set-buffer! v b)
+  (report! desktop v 50 0 #t)
+  (let ([late (views-test/page:report-item desktop v line 0 #t)])
+    (for-each (lambda (name) (buffers:insert! b 1 (row name))) '("new 2\n" "new 1\n"))
+    (web:post-report! (client desktop) late)
+    (test-user:settle)
+    (starts-at)))
+
+(define (paragraph text) (views-test/md:para '() text))
+
+(define (paragraphs word n) (map (lambda (i) (paragraph (format "~a ~a\n" word (+ i 1)))) (iota n)))
+
+(define (paragraphs-buffer) (buffers:make (buffers:free-name "paragraphs") (apply views-test/md:doc '() (paragraphs "row" 300))))
+
+(test "a report made at the view's top before rows came in above, and told after, leaves the view at its top; one made further down holds its row"
+  (for-each
+    (lambda (make row)
+      (check-equal? '#(0 0.0) (starts-after-late-report (make) row 1))
+      (check-equal? '#(11 0.0) (starts-after-late-report (make) row 10)))
+    (list (lambda () (buffers:make (buffers:free-name "lines") (views-test/text:lines 300))) paragraphs-buffer)
+    (list (lambda (name) name) paragraph)))
+
+(define (rest-at-top!)
+  (report! desktop v 50 0 #t)
+  (report! desktop v 1 0 #t (cons "top" (vector 0 0.0))))
+
+(test "a view at the top of folded or narrowed text, or of rows rewritten whole, starts a page opened later at its top when rows come in there"
+  (let ([b (paragraphs-buffer)])
+    (define (put! at) (buffers:insert! b at (paragraph "new\n")))
+    (views:set-buffer! v b)
+    (views:fold! v (+ (line-start v 1) 5) (- (line-start v 5) 1))
+    (rest-at-top!)
+    (put! 1)
+    (check-equal? '#(0 0.0) (starts-at))
+    (views:unfold! v (+ (line-start v 1) 5))
+    (rest-at-top!)
+    (buffers:reconcile! b (document:token (buffers:document b) 0) (paragraphs "other" 200))
+    (check-equal? '#(0 0.0) (starts-at))
+    (put! 1)
+    (check-equal? '#(0 0.0) (starts-at))
+    (let ([row (document:enclosing (buffers:document b) (+ (line-start v 20) 3))])
+      (views:narrow! v (document:node-start row) (- (document:length (buffers:document b)) 1))
+      (rest-at-top!)
+      (put! (document:node-start row))
+      (check-equal? '#(0 0.0) (starts-at)))
+    (views:widen! v)))
