@@ -1,4 +1,4 @@
-(import (tuna) (test-runner) (processes) (pi) (test-pi) (pi-test))
+(import (tuna) (test-runner) (processes) (pi) (test-pi) (pi-test) (processes-test holding))
 
 (define chat (pi-test:started (getenv "HOME") "kept-session"))
 (define f (pi-test:fake chat))
@@ -20,3 +20,5 @@
 (test-runner:wait-until
   (lambda () (and (shows-reply? "Hel") (equal? '("q2") (map pi:dialog-id (pi:chat-dialogs chat))))))
 (call-with-output-file "pi-pid" (lambda (p) (write (processes:pid (pi:chat-process chat)) p)))
+(processes-test/holding:keep! "held-id" (processes:id (pi:chat-process chat)))
+(processes-test/holding:keep! "holder-pid" (processes-test/holding:parent (processes:pid (pi:chat-process chat))))

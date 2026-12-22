@@ -28,7 +28,8 @@
 
 (define (%file-text path)
   (if (file-exists? path)
-      (call-with-port (open-file-input-port path (file-options) (buffer-mode block) (native-transcoder)) get-string-all)
+      (let ([text (call-with-port (open-file-input-port path (file-options) (buffer-mode block) (native-transcoder)) get-string-all)])
+        (if (eof-object? text) "" text))
       ""))
 
 (define (%lines text)
@@ -123,12 +124,14 @@
 
 ;; A held fake outlives the Tuna that started it, so a later Tuna of the
 ;; same home takes it over: the earlier Tuna answered what was already in
-;; its file in.
+;; its file in. Those lines are counted here, before this Tuna can send it
+;; any, since a tail that starts at the end could start after some.
 (define %earlier
   (let ([file (string-append %fakes-folder "/started")])
     (if (file-exists? file)
-        (filter (lambda (pid) (and pid (pid-alive? pid)))
-                (map string->number (%lines (%file-text file))))
+        (map (lambda (pid) (cons pid (length (%lines (%file-text (format "~a/~a/in" %fakes-folder pid))))))
+             (filter (lambda (pid) (and pid (pid-alive? pid)))
+                     (map string->number (%lines (%file-text file)))))
         '())))
 
 ;; A fake announces itself only once its files exist, so the tail of its
@@ -141,7 +144,7 @@
       (%fake-leaf-set! f (cdr saved)))
     (hashtable-set! %fakes pid f)
     (fake-started f)
-    (processes:start "tail" (list "-n" (if (memv pid %earlier) "0" "+1") "-f" (string-append (%fake-folder f) "/in"))
+    (processes:start "tail" (list "-n" (format "+~a" (+ 1 (cond [(assv pid %earlier) => cdr] [else 0]))) "-f" (string-append (%fake-folder f) "/in"))
       (processes:line-receiver
         (lambda (line end) (unless (eof-object? line) (%handle! f (string->json line)))))
       (lambda (status) (void))
@@ -261,7 +264,7 @@
 (putenv "PI_CODING_AGENT_DIR" (%home-file "agent"))
 (unless (file-exists? %fakes-folder) (mkdir %fakes-folder))
 (call-with-output-file (string-append %fakes-folder "/started")
-  (lambda (p) (for-each (lambda (pid) (put-string p (format "~a\n" pid))) %earlier))
+  (lambda (p) (for-each (lambda (earlier) (put-string p (format "~a\n" (car earlier)))) %earlier))
   'replace)
 
 (processes:start "tail" (list "-n" "+1" "-f" (string-append %fakes-folder "/started"))

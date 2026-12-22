@@ -13,18 +13,18 @@
    start! start-run! send! close-input! resize! stop! signal! deliver!
    all-processes set-log-limit! set-poster! set-reporter!
    watched-groups spawn-wait wait-for-spawns! flush-held!
-   new-id make-place start-held! connect-held reattach! close-connection! stop-connection!
+   new-id make-place start-held! connect-held connect-started spec-deadline reattach! close-connection! stop-connection!
    holder-info? holder-info-id holder-info-version holder-info-pid holder-info-command-line holder-info-directory
-   holder-info-starter holder-info-started holder-info-status
+   holder-info-starter holder-info-source holder-info-started holder-info-status holder-info-refused?
    protocol-version holder-script safe-folder? path-limit hold!)
   (import (rnrs)
           (only (chezscheme) add-duration bytevector chmod clear-output-port condition-broadcast condition-signal
                 condition-wait console-error-port current-directory current-time default-library-search-handler
-                delete-directory display-condition file-regular? foreign-procedure fork-thread format fprintf
+                delete-directory display-condition file-modification-time file-regular? foreign-procedure fork-thread format fprintf
                 fx< fx= fx> fxlogand get-bytevector-some! get-thread-id getenv library-directories
                 library-extensions make-condition make-mutex make-time mutex-acquire
                 mutex-release path-parent record-writer rename-file set-car! set-cdr! sleep time-difference time-nanosecond
-                time-second time>=? void
+                time-second time<? time>=? void
                 with-interrupts-disabled with-mutex)
           (prefix (process) native-) (net) (net unix) (only (host) host-path-owner-and-mode host-path-missing? host-user-home))
 
@@ -969,30 +969,72 @@
            (fx= (car found) (user-id))
            (fx= (fxlogand (cdr found) #o170777) #o40700))))
 
+  ;; A holder that is ending closes what it accepted, so a connection that
+  ;; closes unanswered is tried again until the socket has gone too. One
+  ;; that is stopped, or belongs to another Tuna, has a program that still
+  ;; runs, so it is told apart from one that has gone.
+  (define (connect-held path)
+    (let retry ([tries 100])
+      (let ([found (ask-holder path)])
+        (cond
+          [(not (eq? found 'closed)) found]
+          [(fx= tries 0) (refusal path '())]
+          [else (sleep (make-time 'time-duration 10000000 0)) (retry (fx- tries 1))]))))
+
+  ;; A holder runs its program only once it has deleted its spec itself, so
+  ;; a program whose spec is deleted here never runs. Without that, the
+  ;; spec of a Tuna that died before its holder started would keep a scan
+  ;; waiting, or a plugin from starting its program again, for good.
+  (define (connect-started path deadline)
+    (let ([spec (string-append path ".spec")])
+      (let wait ()
+        (cond
+          [(or (file-exists? path) (not (file-exists? spec))) (connect-held path)]
+          [(and (time>=? (current-time 'time-utc) deadline) (deleted? spec)) #f]
+          [else (sleep (make-time 'time-duration 10000000 0)) (wait)]))))
+
+  (define (deleted? path)
+    (guard (c [(i/o-error? c) #f])
+      (delete-file path)
+      #t))
+
+  ;; A clock set back leaves a spec of the future, so the wait is bounded
+  ;; from this moment too.
+  (define (spec-deadline path)
+    (let ([now (current-time 'time-utc)]
+          [written (guard (c [(i/o-error? c) #f]) (file-modification-time (string-append path ".spec")))])
+      (add-duration (if (and written (time<? written now)) written now) start-limit)))
+
+  (define (refusal path fields) (make-holder-info (string-last-part path) #t fields))
+
   ;; A holder listens before its socket takes its name, so a socket that
   ;; refuses was left by a holder that died, and nothing else would delete
   ;; it.
-  (define (connect-held path)
+  (define (ask-holder path)
     (guard (c [(and (socket-error? c) (eq? (socket-error-errno c) 'econnrefused))
                (guard (e [(i/o-error? e) (void)]) (delete-file path))
                #f]
-              [(i/o-error? c) #f])
+              [(and (socket-error? c) (eq? (socket-error-errno c) 'enoent)) #f]
+              [(i/o-error? c) (refusal path '())])
       (let ([s (unix-connect path)])
         (cond
-          [(send-frame! s (frame frame-hello (datum->bytes (list 'tuna-held protocol-version))))
-           (let ([reply (read-reply s 10)])
+          [(not (send-frame! s (frame frame-hello (datum->bytes (list 'tuna-held protocol-version)))))
+           (close-socket! s)
+           'closed]
+          [(not (guard (c [(i/o-error? c) #t]) (socket-wait-input s 10)))
+           (close-socket! s)
+           (refusal path '())]
+          [else
+           (let* ([reply (read-frame s)] [info (if (pair? reply) (bytes->datum (cdr reply)) '())])
              (cond
-               [(and (pair? reply) (fx= (car reply) frame-hello))
-                (let ([info (bytes->datum (cdr reply))])
-                  (cond
-                    [(and (list? info) (pair? info) (eq? (car info) 'tuna-held))
-                     (cons s (make-holder-info (string-last-part path) (cdr info)))]
-                    [else (close-socket! s) #f]))]
-               [(and (pair? reply) (fx= (car reply) frame-refused))
+               [(and (pair? reply) (fx= (car reply) frame-hello) (list? info) (pair? info) (eq? (car info) 'tuna-held))
+                (cons s (make-holder-info (string-last-part path) #f (cdr info)))]
+               [else
                 (close-socket! s)
-                'busy]
-               [else (close-socket! s) #f]))]
-          [else (close-socket! s) #f]))))
+                (cond
+                  [(eof-object? reply) 'closed]
+                  [(and (fx= (car reply) frame-refused) (list? info) (pair? info)) (refusal path (cdr info))]
+                  [else (refusal path '())])]))]))))
 
   (define (string-last-part path)
     (let loop ([i (fx- (string-length path) 1)])
@@ -1003,8 +1045,13 @@
 
   (define-record-type holder-info
     (sealed #t)
-    (fields id version fields)
-    (protocol (lambda (new) (lambda (id fields) (new id (and (pair? fields) (car fields)) (cdr fields))))))
+    (fields id refused? version fields)
+    (protocol
+      (lambda (new)
+        (lambda (id refused? fields)
+          (if (pair? fields)
+              (new id refused? (car fields) (cdr fields))
+              (new id refused? #f '()))))))
 
   (define (info-field info name)
     (let loop ([fields (holder-info-fields info)])
@@ -1017,6 +1064,7 @@
   (define (holder-info-command-line info) (info-field info 'command))
   (define (holder-info-directory info) (info-field info 'directory))
   (define (holder-info-starter info) (info-field info 'starter))
+  (define (holder-info-source info) (info-field info 'source))
   (define (holder-info-started info) (info-field info 'started))
   (define (holder-info-status info) (decode-status (info-field info 'status)))
   (define (holder-info-kept info) (info-field info 'kept))
@@ -1189,7 +1237,7 @@
 
   ;; A held program starts as its holder starts, so a start that fails is
   ;; reported as the process's start.
-  (define (start-held! program arguments options call-back starter mode place on-output on-exit on-errors)
+  (define (start-held! program arguments options call-back starter source mode place on-output on-exit on-errors)
     (let* ([id (new-id)]
            [link (make-link starter mode)]
            [p (make-process id (next-number!) (cons program arguments) #f call-back
@@ -1200,21 +1248,23 @@
       (fork-thread
         (lambda ()
           (guard (c [#t (link-failed! p (if (message-condition? c) (condition-message c) "its holder did not start"))])
-            (launch-holder! p program arguments options environment starter mode place))))
+            (launch-holder! p program arguments options environment starter source mode place))))
       p))
 
   (define-record-type place
     (sealed #t)
     (fields socket-folder instance-key data-folder log-folder tuna script directories systemd-run))
 
-  (define (launch-holder! p program arguments options environment starter mode place)
+  (define start-limit (make-time 'time-duration 0 10))
+
+  (define (launch-holder! p program arguments options environment starter source mode place)
     (let* ([id (process-id p)]
            [folder (place-socket-folder place)]
            [socket (string-append folder "/" id)]
            [spec (string-append folder "/" id ".spec")]
            [log (string-append (place-log-folder place) "/" id ".log")])
       (write-spec! spec
-        `((id . ,id) (starter . ,starter) (program . ,program) (arguments . ,arguments)
+        `((id . ,id) (starter . ,starter) (source . ,source) (program . ,program) (arguments . ,arguments)
           (directory . ,(or (expand-home (options-directory options)) (current-directory))) (environment . ,environment)
           (terminal . ,(with-mutex (process-mutex p) (process-size p)))
           (separate-stderr . ,(and (process-errors p) #t)) (mode . ,mode) (log-size . ,limit)
@@ -1224,17 +1274,16 @@
       ;; and only a holder that starts deletes it.
       (guard (c [#t (guard (e [#t (void)]) (delete-file spec)) (raise c)])
         (spawn-holder! place id spec log))
-      (let ([connection (let retry ([tries 1000])
-                          (let ([c (and (file-exists? socket) (connect-held socket))])
-                            (cond
-                              [(pair? c) c]
-                              [(fx= tries 0) #f]
-                              [else (sleep (make-time 'time-duration 10000000 0)) (retry (fx- tries 1))])))])
-        (cond
-          [connection (connected! p connection 0 0)]
-          [else
-           (guard (c [#t (void)]) (delete-file spec))
-           (link-failed! p (holder-failure log))]))))
+      (let* ([deadline (add-duration (current-time 'time-utc) start-limit)]
+             [connection (let retry ()
+                           (let ([c (connect-started socket deadline)])
+                             (cond
+                               [(or (not c) (pair? c)) c]
+                               [(time>=? (current-time 'time-utc) deadline) #f]
+                               [else (sleep (make-time 'time-duration 10000000 0)) (retry)])))])
+        (if connection
+            (connected! p connection 0 0)
+            (link-failed! p (holder-failure log))))))
 
   (define (holder-failure log)
     (let ([line (guard (c [#t #f]) (call-with-input-file log get-line))])
@@ -1298,17 +1347,21 @@
       p))
 
   ;; Queued input is written before exit closes the connections, a
-  ;; second at most.
+  ;; second at most. A stop of a program whose holder is still starting
+  ;; waits for the holder, which would otherwise run on with nobody to end
+  ;; it, for the ten seconds a start waits.
   (define (flush-held!)
-    (let wait ([tries 100])
-      (when (and (fx> tries 0)
-                 (exists (lambda (p)
-                           (let ([link (process-link p)])
-                             (and link (with-process-mutex p (and (link-ready? link) (not (link-closed? link))
-                                                                  (pair? (link-frames link)))))))
-                         registry))
+    (let wait ([waited 0])
+      (when (exists (lambda (p)
+                      (let ([link (process-link p)])
+                        (and link
+                             (with-process-mutex p
+                               (and (not (link-closed? link))
+                                    (pair? (link-frames link))
+                                    (fx< waited (if (and (process-stopped? p) (not (link-ready? link))) 1000 100)))))))
+                    registry)
         (sleep (make-time 'time-duration 10000000 0))
-        (wait (fx- tries 1)))))
+        (wait (fx+ waited 1)))))
 
   ;;; The holder
 
@@ -1332,30 +1385,34 @@
           (display-condition c (console-error-port))
           (newline (console-error-port))))
       (set! poster (lambda (q) (with-mutex (process-mutex q) (condition-broadcast wake))))
-      (let* ([p (start-with-environment! (spec-ref spec 'program) (spec-ref spec 'arguments)
-                  (make-options (spec-ref spec 'directory) #f (spec-ref spec 'terminal) (spec-ref spec 'separate-stderr) #t #f)
-                  (spec-ref spec 'environment)
-                  (lambda (thunk) (thunk)) void void (and (spec-ref spec 'separate-stderr) void))]
-             ;; A Tuna learns the program's process id from the first hello,
-             ;; so the socket is made once the program has one. It takes its
-             ;; name once it listens, so a socket that refuses a connection
-             ;; is always a dead holder's.
-             [listener (let wait ()
-                         (cond
-                           [(with-mutex (process-mutex p) (or (process-pid p) (process-status p)))
-                            (let* ([new (string-append socket-path ".new")]
-                                   [listener (begin (when (file-exists? new) (delete-file new)) (unix-listen new))])
-                              (chmod new #o600)
-                              (rename-file new socket-path)
-                              (delete-file spec-path)
-                              listener)]
-                           [else (sleep one-millisecond) (wait)]))])
+      ;; The socket takes its name once it listens, so one that refuses a
+      ;; connection is always a dead holder's, and before the spec goes, so
+      ;; a program that may run always has one of the two.
+      (let ([listener (let ([new (string-append socket-path ".new")])
+                        (when (file-exists? new) (delete-file new))
+                        (let ([listener (unix-listen new)])
+                          (chmod new #o600)
+                          (rename-file new socket-path)
+                          listener))])
+        (define (close-listener!)
+          (socket-close! listener)
+          (guard (c [#t (void)]) (delete-file socket-path))
+          (guard (c [#t (void)]) (delete-file (spec-ref spec 'log))))
+        (define p
+          (cond
+            [(deleted? spec-path)
+             (start-with-environment! (spec-ref spec 'program) (spec-ref spec 'arguments)
+               (make-options (spec-ref spec 'directory) #f (spec-ref spec 'terminal) (spec-ref spec 'separate-stderr) #t #f)
+               (spec-ref spec 'environment)
+               (lambda (thunk) (thunk)) void void (and (spec-ref spec 'separate-stderr) void))]
+            [else (close-listener!) (exit 0)]))
         (define (hello)
           (with-mutex (process-mutex p)
             (let ([output (process-output p)] [errors (process-errors p)])
               (list 'tuna-held protocol-version
                 'pid (process-pid p) 'command (process-command-line p) 'directory (spec-ref spec 'directory)
-                'starter (spec-ref spec 'starter) 'instance (spec-ref spec 'instance) 'started (spec-ref spec 'started)
+                'starter (spec-ref spec 'starter) 'source (spec-ref spec 'source) 'instance (spec-ref spec 'instance)
+                'started (spec-ref spec 'started)
                 'size (process-size p) 'separate-stderr (and errors #t) 'mode mode
                 'kept (cons (byte-log-start output) (byte-log-end output))
                 'seen (cons (process-seen p) (if errors (max errors-seen (byte-log-start errors)) 0))
@@ -1459,7 +1516,7 @@
             (cond
               [(not (and (pair? first) (fx= (car first) frame-hello))) (close-socket! s)]
               [(busy?)
-               (send-frame! s (frame frame-refused (datum->bytes '(busy))))
+               (send-frame! s (frame frame-refused (datum->bytes (cons 'busy (cdr (hello))))))
                (close-socket! s)]
               [(not (send-frame! s (frame frame-hello (datum->bytes (hello))))) (close-socket! s)]
               [else
@@ -1494,13 +1551,16 @@
           (process-dropping?-set! p (eq? mode 'drop)))
         (fork-thread sender)
         (fork-thread watch-instance)
+        ;; The hello tells the program's process id.
+        (let wait ()
+          (unless (with-mutex (process-mutex p) (or (process-pid p) (process-status p)))
+            (sleep one-millisecond)
+            (wait)))
         (let accept ()
           (let ([s (guard (c [(i/o-error? c) #f]) (socket-accept listener))])
             (cond
               [(not s)
-               (socket-close! listener)
-               (guard (c [#t (void)]) (delete-file socket-path))
-               (guard (c [#t (void)]) (delete-file (spec-ref spec 'log)))
+               (close-listener!)
                ;; No Tuna can come back to an instance whose data folder is
                ;; gone, so its folder goes with its last holder.
                (when ending? (guard (c [#t (void)]) (delete-directory (path-parent socket-path))))

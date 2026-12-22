@@ -230,8 +230,9 @@
         (let ([options (if on-error-output (running:options-with-separate-stderr options) options)]
               [place (and (running:options-held options) (hold?) (%place))])
           (if place
-              (running:start-held! program arguments options (call-back) (current-owner) (running:options-held options)
-                place (reporting on-output) (reporting on-exit) (and on-error-output (reporting on-error-output)))
+              (running:start-held! program arguments options (call-back) (current-owner)
+                (plugins:module-source (current-owner)) (running:options-held options) place
+                (reporting on-output) (reporting on-exit) (and on-error-output (reporting on-error-output)))
               (running:start! program arguments options (call-back)
                 (reporting on-output) (reporting on-exit) (and on-error-output (reporting on-error-output))))))))
 
@@ -587,8 +588,11 @@
 
 (define (%held-paths)
   (if (file-directory? %held-folder)
-      (map (lambda (name) (string-append %held-folder "/" name))
-           (filter (lambda (name) (not (memv #\. (string->list name)))) (directory-list %held-folder)))
+      (let loop ([names (directory-list %held-folder)] [ids '()])
+        (if (null? names)
+            (map (lambda (id) (string-append %held-folder "/" id)) ids)
+            (let ([id (if (string=? (path-extension (car names)) "spec") (path-root (car names)) (car names))])
+              (loop (cdr names) (if (or (memv #\. (string->list id)) (member id ids)) ids (cons id ids))))))
       '()))
 
 (define (%on-thread thunk)
@@ -600,20 +604,23 @@
 
 ;; A holder attached to this Tuna would keep a scan waiting, as for a
 ;; Tuna that has just died, so a reattach waits for a scan under way and
-;; a scan passes over what is attached. Callers at once share one scan.
+;; a scan passes over what is attached. The folder is listed here, not on
+;; the scan's thread, where it could hold the spec of a program this Tuna
+;; has started since. Callers at once share one scan.
 (define %scan-waiters #f)
 
 (define (%scan!)
-  (let ([attached (map running:process-id (filter running:process-held? (running:all-processes)))])
+  (let* ([attached (map running:process-id (filter running:process-held? (running:all-processes)))]
+         [paths (remp (lambda (path) (member (path-last path) attached)) (%held-paths))])
     (%on-thread
       (lambda ()
         (filter values
           (map (lambda (path)
-                 (and (not (member (path-last path) attached))
-                      (let ([c (running:connect-held path)])
-                        (and (pair? c)
-                             (begin (running:close-connection! c) (cdr c))))))
-               (%held-paths)))))))
+                 (let ([c (running:connect-started path (running:spec-deadline path))])
+                   (cond
+                     [(pair? c) (running:close-connection! c) (cdr c)]
+                     [else c])))
+               paths))))))
 
 (define (%await-scan)
   (when %scan-waiters
@@ -636,12 +643,67 @@
 
 (define (%current? info) (eqv? (running:holder-info-version info) running:protocol-version))
 
+;; A plugin takes its programs back in the task that asks for them, so
+;; its restoring is over once that task has ended. One that did not
+;; return may have left a program it would take back at the next start.
+(define %asking '())
+(define %restored '())
+(define %unrestored '())
+
+(define (%note-asking!)
+  (let ([task (current-task)])
+    (%settle-asking!)
+    (unless (assq task %asking)
+      (set! %asking (cons (cons task (current-owner)) %asking)))))
+
+(define (%settle-asking!)
+  (let-values ([(ended going) (partition (lambda (asking) (eq? (task-state (car asking)) 'done)) %asking)])
+    (set! %asking going)
+    (for-each
+      (lambda (asking)
+        (let-values ([(how detail) (join-task (car asking))])
+          (if (eq? how 'returned)
+              (set! %restored (%including (cdr asking) %restored))
+              (set! %unrestored (%including (cdr asking) %unrestored)))))
+      ended)))
+
+(define (%including v items) (if (member v items) items (cons v items)))
+
+(define (%other-asking)
+  (%settle-asking!)
+  (find (lambda (asking) (not (eq? (car asking) (current-task)))) %asking))
+
+;; What a plugin took back, or could not reach as it asked, was not left
+;; by it, though the holder of a program that has ended answers for a
+;; moment more, and another Tuna may let go of a program at any time.
+(define %accounted '())
+
+(define (%account! id) (set! %accounted (%including id %accounted)))
+
+(define (%held-by-caller)
+  (%note-asking!)
+  (let* ([owner (current-owner)]
+         [infos (filter (lambda (info)
+                          (and (not (%attached? info))
+                               (let ([starter (running:holder-info-starter info)]) (or (not starter) (equal? starter owner)))))
+                        (%holders))])
+    (for-each %account! (map running:holder-info-id (filter running:holder-info-refused? infos)))
+    infos))
+
 (define (held)
   (check-main-thread 'processes:held)
-  (let ([owner (current-owner)])
-    (filter (lambda (info)
-              (and (%current? info) (equal? (running:holder-info-starter info) owner) (not (%attached? info))))
-            (%holders))))
+  (remp held-elsewhere? (%held-by-caller)))
+
+;; A program that another Tuna of this data folder has, or whose holder
+;; does not answer, may still run, so a plugin that must not start a second
+;; asks for these too. A holder that does not answer names no starter.
+(define (held-anywhere)
+  (check-main-thread 'processes:held-anywhere)
+  (%held-by-caller))
+
+(define (held-elsewhere? held)
+  (%check-held 'processes:held-elsewhere? held)
+  (or (running:holder-info-refused? held) (not (%current? held))))
 
 (define (held-program? v) (running:holder-info? v))
 
@@ -698,25 +760,9 @@
                 [else
                  (without-cancels
                    (lambda ()
+                     (%account! id)
                      (running:reattach! c from (call-back) (reporting on-output) (reporting on-exit)
                        (and on-error-output (reporting on-error-output)))))]))))]))
-
-;; A holder answers one Tuna at a time, so one that refuses is attached to
-;; another Tuna of this data folder, which has its program; a plugin then
-;; starts no second program in its place.
-(define (held-elsewhere? id)
-  (check-main-thread 'processes:held-elsewhere?)
-  (unless (%id? id) (assertion-violation 'processes:held-elsewhere? "not a held program's id" id))
-  (%await-scan)
-  (let ([path (string-append %held-folder "/" id)])
-    (and (not (exists (lambda (p) (string=? (running:process-id p) id)) (running:all-processes)))
-         (file-exists? path)
-         (eq? 'busy
-              (%on-thread
-                (lambda ()
-                  (let ([c (running:connect-held path)])
-                    (when (pair? c) (running:close-connection! c))
-                    c)))))))
 
 (define (held? process)
   (check-process 'processes:held? process)
@@ -726,11 +772,17 @@
   (check-process 'processes:seen process)
   (running:process-held-seen process))
 
-(define (%unclaimed infos)
-  (filter (lambda (info)
-            (and (not (%attached? info))
-                 (not (and (%current? info) (member (running:holder-info-starter info) (loaded-modules))))))
-          infos))
+;; A plugin may ask while the holders are asked here.
+(define (%unclaimed)
+  (cond
+    [(%other-asking) => (lambda (asking) (join-task (car asking)) (%unclaimed))]
+    [else
+     (let ([infos (%holders)])
+       (if (%other-asking)
+           (%unclaimed)
+           (remp (lambda (info)
+                   (or (%attached? info) (running:holder-info-refused? info) (member (running:holder-info-id info) %accounted)))
+                 infos)))]))
 
 (define (%described info)
   (let ([command (running:holder-info-command-line info)])
@@ -738,7 +790,10 @@
       (if (and (list? command) (for-all string? command))
           (apply string-append (car command) (map (lambda (a) (string-append " " a)) (cdr command)))
           "an unknown program")
-      (if (%current? info) "" " (of another Tuna version)"))))
+      (cond
+        [(not (%current? info)) " (of another Tuna version)"]
+        [(running:holder-info-status info) => (lambda (status) (string-append " (" (status-text status) ")"))]
+        [else ""]))))
 
 (define (%stop-unattached! infos)
   (%on-thread
@@ -752,7 +807,7 @@
 (commands:define-command (stop-held)
   "Ends every held program of this Tuna's data folder, after asking, as tmux's kill-server ends every pane."
   (let* ([attached (filter (lambda (p) (and (running:process-held? p) (not (running:process-status p)))) (all))]
-         [unattached (filter (lambda (info) (not (%attached? info))) (%holders))]
+         [unattached (filter (lambda (info) (not (or (%attached? info) (running:holder-info-refused? info)))) (%holders))]
          [names (append (map (lambda (p) (apply string-append (car (command-line p))
                                            (map (lambda (a) (string-append " " a)) (cdr (command-line p)))))
                              attached)
@@ -764,24 +819,39 @@
        (%stop-unattached! unattached)])))
 
 (commands:define-command (stop-unclaimed)
-  "Ends the held programs that no loaded plugin started, which Tuna reports at its start."
-  (let ([unclaimed (%unclaimed (%holders))])
+  "Ends the held programs that no plugin took back, which Tuna reports at its start."
+  (let ([unclaimed (%unclaimed)])
     (if (null? unclaimed)
         (ask:message "No unclaimed held programs")
         (%stop-unattached! unclaimed))))
 
-;; A mistaken edit of the configuration must end no work, so a held
-;; program whose plugin is not loaded keeps running, and is told once.
+;; A plugin that asked takes back every program its saved data names, so an
+;; ended one it left would be shown by no later Tuna either. Saved data is
+;; filed by its plugin's source, so a plugin of the same name from another
+;; source has none of what the program's own plugin may yet show.
+(define (%forgotten? info)
+  (let ([starter (running:holder-info-starter info)])
+    (and (%current? info)
+         (running:holder-info-status info)
+         (member starter %restored)
+         (not (member starter %unrestored))
+         (equal? (running:holder-info-source info) (plugins:module-source starter)))))
+
+;; A mistaken edit of the configuration must end no work, so a program
+;; nobody took back keeps running.
 (define (%report-unclaimed next)
   (next)
   (when (file-directory? %held-folder)
     (spawn-task
       (lambda (restore)
-        (let ([unclaimed (%unclaimed (%holders))])
-          (unless (null? unclaimed)
+        (let-values ([(forgotten kept) (partition %forgotten? (%unclaimed))])
+          (unless (null? forgotten)
+            (report-warning 'processes "held programs that no plugin took back had ended: ~{~a~^, ~}" (map %described forgotten))
+            (%stop-unattached! forgotten))
+          (unless (null? kept)
             (report-warning 'processes
-              "held programs no loaded plugin started keep running: ~{~a~^, ~}; processes:stop-unclaimed ends them"
-              (map %described unclaimed))))))))
+              "held programs that no plugin took back are kept: ~{~a~^, ~}; processes:stop-unclaimed ends them"
+              (map %described kept))))))))
 
 (define (%stop-buffer-processes killed)
   (for-each

@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (hooks) (options) (processes) (pi) (test-pi) (pi-test))
+(import (tuna) (test) (test-runner) (hooks) (options) (processes) (pi) (test-pi) (pi-test) (pi-test reopening) (processes-test holding))
 
 (define chat (pi-test:started (getenv "HOME")))
 
@@ -65,6 +65,50 @@
     (hooks:remove! test-pi:fake-started end-first)
     (check (eq? before (pi:chat-process chat)))
     (check-equal? 'idle (pi:chat-activity chat))))
+
+(test "a restart whose task is stopped or quit before the new Pi answers ends the new Pi, and the old one stays the chat's, saved too"
+  (for-each
+    (lambda (end-task!)
+      (let ([before (pi:chat-process chat)])
+        (let-values ([(task new) (pi-test/reopening:unanswered-restart chat)])
+          (check-equal? '(refused "Pi is being restarted") (pi-test:refusal (lambda () (pi:restart! chat))))
+          (end-task! task)
+          (check (processes-test/holding:ended-within? (list (car (last-pair (pi-test/reopening:started-pids (getenv "HOME"))))) 5)))
+        (check (eq? before (pi:chat-process chat)))
+        (check-equal? 'idle (pi:chat-activity chat))
+        (check-equal? #f (processes:status before))
+        (check-equal? (processes:id before) (pi-test/reopening:saved-held-id (pi:chat-session-id chat)))))
+    (list stop-task cancel-task)))
+
+(test "a Pi that answers nothing as it starts can be restarted, and ends before another starts"
+  (let ([ask-only (lambda (f)
+                    (test-pi:hold! f "get_state")
+                    (test-pi:say! f (test-pi:ui-request "q1" "confirm" '("title" . "Trust?"))))])
+    (hooks:add! test-pi:fake-started ask-only)
+    (let* ([silent (pi:start (getenv "HOME"))] [old (pi:chat-process silent)] [ended-first? #f]
+           [look (lambda (f) (set! ended-first? (and (processes:status old) #t)))])
+      (test-runner:wait-until (lambda () (pair? (pi:chat-dialogs silent))))
+      (hooks:remove! test-pi:fake-started ask-only)
+      (check-equal? 'starting (pi:chat-activity silent))
+      (hooks:add! test-pi:fake-started look)
+      (pi:restart! silent)
+      (pi-test:idle silent)
+      (hooks:remove! test-pi:fake-started look)
+      (check ended-first?)
+      (check-equal? '() (pi:chat-dialogs silent))
+      (check-equal? 4 (length (test-pi:arguments (pi-test:fake silent))))
+      (pi:stop! silent))))
+
+(test "a chat started on a stopped chat's session waits until its Pi has ended"
+  (let ([session (pi:chat-session-id chat)] [old (pi:chat-process chat)])
+    ;; On Linux a stopped program does not end at the hangup, only at the
+    ;; kill a second later, so a start that did not wait would find it alive.
+    (processes-test/holding:stop-until-continued! (processes:pid old))
+    (pi:stop! chat)
+    (set! chat (pi:start (getenv "HOME") session))
+    (check (processes:status old))
+    (check (not (eq? old (pi:chat-process chat))))
+    (pi-test:idle chat)))
 
 (test "stopping ends Pi and the chat, and stopping an ended chat does nothing"
   (let ([process (pi:chat-process chat)])

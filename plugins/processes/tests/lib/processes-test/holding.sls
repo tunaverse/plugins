@@ -1,5 +1,6 @@
 #!tuna
-(import (processes) (timers) (test-runner) (only (plugins files) runtime-folder))
+(import (processes) (timers) (test-runner) (only (plugins files) runtime-folder)
+        (only (chezscheme) command-line))
 
 ;; A held program belongs to the module that started it, so the files of
 ;; one test, each a Tuna of its own, start and find it through this one.
@@ -31,6 +32,8 @@
         (processes:options [held mode])))))
 
 (define (held) (call-as-owner %self processes:held))
+
+(define (held-anywhere) (call-as-owner %self processes:held-anywhere))
 
 (define reattach
   (case-lambda
@@ -65,6 +68,11 @@
   (let ([state (%ps-field pid "stat")])
     (and state (not (char=? (string-ref state 0) #\Z)))))
 
+;; A signal sent before a SIGSTOP has taken hold may be acted on first.
+(define (stop-until-continued! pid)
+  (processes:run "kill" (list "-STOP" (number->string pid)))
+  (test-runner:wait-until (lambda () (char=? (string-ref (%ps-field pid "stat") 0) #\T))))
+
 (define (parent pid) (string->number (%ps-field pid "ppid")))
 
 (define (ended-within? pids seconds)
@@ -80,12 +88,27 @@
 
 (define (kill-self!) (%kill ((foreign-procedure "getpid" () int)) 9))
 
-(define (socket-of id)
+(define (%held-file name)
   (let ([root (string-append (runtime-folder) "/held")])
     (exists (lambda (key)
-              (let ([path (string-append root "/" key "/" id)])
+              (let ([path (string-append root "/" key "/" name)])
                 (and (file-exists? path) path)))
             (if (file-directory? root) (directory-list root) '()))))
+
+(define (socket-of id) (%held-file id))
+
+(define (spec-of id) (%held-file (string-append id ".spec")))
+
+(define (starting? id) (and (spec-of id) (not (socket-of id))))
+
+;; A holder is started by the program Tuna's own command line names.
+(define (slow-holders! seconds)
+  (let ([slow (string-append (getenv "HOME") "/slow-tuna")] [tuna (car (command-line))])
+    (call-with-output-file slow
+      (lambda (p) (put-string p (format "#!/bin/sh\nsleep ~a\nexec '~a' \"$@\"\n" seconds tuna)))
+      'replace)
+    (chmod slow #o755)
+    (command-line (cons slow (cdr (command-line))))))
 
 (define (wait-until-output r)
   (test-runner:wait-until (lambda () (> (string-length (%recorder-text r)) 0))))

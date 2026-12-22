@@ -205,10 +205,11 @@
    %chat-usage %chat-usage-set! %chat-commands %chat-commands-set! %chat-dialogs %chat-dialogs-set! %chat-statuses %chat-statuses-set!
    %chat-widgets %chat-widgets-set! %chat-steering %chat-steering-set! %chat-follow-ups %chat-follow-ups-set!
    %chat-transcript-cache %chat-transcript-cache-set!
-   make-link link-process link-process-set! link-job link-job-set! link-pending
+   make-link link-launched? link-process link-process-set! link-job link-job-set! link-pending
    link-ended? link-ended?-set! link-status link-status-set! link-parsed-end? link-parsed-end?-set!
    link-end-sent? link-end-sent?-set! link-held link-held-set! link-record-end link-record-end-set!
-   link-open link-open-set! %chat-answered %chat-answered-set! %chat-elsewhere %chat-elsewhere-set!
+   link-open link-open-set! link-waiters link-waiters-set! %chat-answered %chat-answered-set!
+   %chat-kept %chat-kept-set! %chat-opening %chat-opening-set!
    %chat-entries %chat-entries-set! %chat-leaf %chat-leaf-set! %chat-cursor %chat-cursor-set! %chat-items %chat-items-set!
    %chat-results %chat-results-set! %chat-live %chat-live-set! %chat-tools %chat-notices %chat-notices-set!
    %chat-running? %chat-running?-set!
@@ -251,19 +252,21 @@
             (mutable refreshing %chat-refreshing %chat-refreshing-set!)
             (mutable timers %chat-timers %chat-timers-set!)
             (mutable answered %chat-answered %chat-answered-set!)
-            (mutable elsewhere %chat-elsewhere %chat-elsewhere-set!))
+            (mutable kept %chat-kept %chat-kept-set!)
+            (mutable opening %chat-opening %chat-opening-set!))
     (protocol
       (lambda (new)
         (lambda (directory session-id)
           (new directory #f (activity starting) session-id #f #f #f #f #f #f '() '() '() '() '() '() #f
                (make-hashtable string-hash string=?) #f #f '#() (make-hashtable string-hash string=?) '()
-               (make-hashtable string-hash string=?) '() #f '() '() '() #f)))))
+               (make-hashtable string-hash string=?) '() #f '() '() '() #f #f)))))
 
   ;; Apart from the chat, since a restart follows a second process until
   ;; its Pi answers.
   (define-record-type (link make-link link?)
     (sealed #t)
-    (fields (mutable process link-process link-process-set!)
+    (fields (immutable launched? link-launched?)
+            (mutable process link-process link-process-set!)
             (mutable job link-job link-job-set!)
             (immutable pending link-pending)
             (mutable ended? link-ended? link-ended?-set!)
@@ -272,11 +275,12 @@
             (mutable end-sent? link-end-sent? link-end-sent?-set!)
             (mutable held link-held link-held-set!)
             (mutable record-end link-record-end link-record-end-set!)
-            (mutable open link-open link-open-set!))
+            (mutable open link-open link-open-set!)
+            (mutable waiters link-waiters link-waiters-set!))
     (protocol
       (lambda (new)
-        (lambda (from)
-          (new #f #f (make-hashtable string-hash string=?) #f #f #f #f '() from '())))))
+        (lambda (launched? from)
+          (new launched? #f #f (make-hashtable string-hash string=?) #f #f #f #f '() from '() '())))))
 
   ;; Pi announces no entry id, so a message is live until the entries
   ;; read after it hold it.
@@ -434,11 +438,9 @@
 
 (define (%saved->widget v) (apply %make-widget (vector->list v)))
 
-;; A chat whose Pi another Tuna of this data folder holds keeps what it
-;; was saved as, so that Tuna's Pi is found again at the next start.
-(define (%chat->saved chat)
-  (or (and (not (%chat-link chat)) (%chat-elsewhere chat))
-      (%chat->saved-now chat)))
+;; A chat that has not reopened knows less than its saved entry, whose
+;; held id is all that leads the next Tuna to its Pi.
+(define (%chat->saved chat) (or (%chat-kept chat) (%chat->saved-now chat)))
 
 (define (%chat->saved-now chat)
   (let* ([link (%chat-link chat)]
@@ -1051,7 +1053,28 @@
 
 (define (%exited! chat link status)
   (link-status-set! link status)
+  (set! %ending (remp (lambda (ending) (eq? (cdr ending) link)) %ending))
+  (let ([waiters (link-waiters link)])
+    (link-waiters-set! link '())
+    (for-each (lambda (resume) (resume void)) waiters))
   (%maybe-ended! chat link))
+
+;; A Pi told to end may write its session until it has, so another on the
+;; session waits for it.
+(define %ending '())
+
+(define (%end-link! link session-id message)
+  (link-ended?-set! link #t)
+  (%fail-pending! link message)
+  (jobs:stop! (link-job link))
+  (unless (link-status link) (set! %ending (cons (cons session-id link) %ending)))
+  (processes:stop! (link-process link)))
+
+(define (%await-ending session-id)
+  (let ([ending (assoc session-id %ending)])
+    (when ending
+      (suspend (lambda (resume) (link-waiters-set! (cdr ending) (cons resume (link-waiters (cdr ending))))))
+      (%await-ending session-id))))
 
 ;; Pi's exit is handled once its job has passed on every line before it.
 (define (%maybe-ended! chat link)
@@ -1102,7 +1125,7 @@
 (define (%launch chat)
   (call-as-owner %self
     (lambda ()
-      (let ([link (make-link 0)] [cmd (command)]
+      (let ([link (make-link #t 0)] [cmd (command)]
             [options (processes:options [directory (%chat-directory chat)] [separate-stderr #t] [query-on-exit #f]
                        [held (processes:held-mode drop)])])
         (link-job-set! link
@@ -1118,7 +1141,7 @@
 (define (%reattach chat id from)
   (call-as-owner %self
     (lambda ()
-      (let ([link (make-link from)])
+      (let ([link (make-link #f from)])
         (link-job-set! link
           (jobs:start %parser from (lambda (value) (%parsed! chat link value))))
         (let-values ([(on-output on-exit) (%receivers chat link)])
@@ -1137,39 +1160,90 @@
 (define (%start-process! chat)
   (let ([link (%launch chat)])
     (%chat-link-set! chat link)
+    (%chat-kept-set! chat #f)
     (%set-activity! chat (activity starting))
     (%save!)
     (%refresh-all! chat)))
 
+(define (%new-entry session-id directory) (vector session-id directory #f 0 '() '() '() '()))
+
+;; An entry can lack its Pi's id, as when Tuna was killed before it was
+;; written, so a Pi is also known by the session on its command line. A
+;; program that does not say its command line may be this session's Pi. Held
+;; programs are listed for the module that asks, and a restart is asked for
+;; by any.
+(define (%held-pi chat session-id id)
+  (let* ([others (filter values (map (lambda (c) (and (not (eq? c chat)) (%chat-kept c) (%saved-held-id (%chat-kept c)))) %live-chats))]
+         [programs (remp (lambda (p) (member (processes:held-id p) others)) (call-as-owner %self processes:held-anywhere))]
+         [own (and id (find (lambda (p) (string=? (processes:held-id p) id)) programs))]
+         [running (remp processes:held-status programs)])
+    (define (on-session? p)
+      (let ([tail (member "--session-id" (or (processes:held-command-line p) '()))])
+        (and tail (pair? (cdr tail)) (equal? (cadr tail) session-id))))
+    (or (and own (not (processes:held-status own)) own)
+        (find on-session? running)
+        own
+        (find (lambda (p) (not (processes:held-command-line p))) running))))
+
+(define (%unreachable program)
+  (if (processes:held-command-line program)
+      "Pi may still run on this session where this Tuna cannot take it back, as in another Tuna of this data folder; no second Pi is started here."
+      (format "Pi may still run on this session: held program ~a does not answer, so what it runs is not known; no second Pi is started here."
+        (processes:held-id program))))
+
+(define (%take-back-or-start! chat)
+  (let* ([kept (%chat-kept chat)] [session-id (%saved-session-id kept)])
+    (%await-ending session-id)
+    (let* ([program (%held-pi chat session-id (%saved-held-id kept))]
+           [own? (and program (equal? (processes:held-id program) (%saved-held-id kept)))]
+           [link (and program (not (processes:held-elsewhere? program))
+                      (%reattach chat (processes:held-id program) (if own? (%saved-resume-offset kept) 0)))])
+      (unless own?
+        (%chat-answered-set! chat '())
+        (%chat-statuses-set! chat '())
+        (%chat-widgets-set! chat '()))
+      (cond
+        [(not (memq chat %live-chats))
+         (when link (%end-link! link session-id "the chat was stopped"))]
+        [link
+         (%chat-link-set! chat link)
+         (when own? (for-each (lambda (d) (%add-dialog! chat (%saved->dialog d))) (%saved-dialogs kept)))
+         (%chat-kept-set! chat #f)
+         (%set-activity! chat (activity starting))
+         (%save!)
+         (%refresh-all! chat)]
+        [program
+         (%set-activity! chat (activity exited))
+         (%notice! chat 'error (%unreachable program))]
+        [else (%start-process! chat)])
+      (%changed! chat))))
+
+;; In a task of its own, which a quit of the command that asks does not
+;; leave half done.
+(define (%open! chat)
+  (unless (%opening? chat)
+    (hashtable-clear! (%chat-tools chat))
+    (%chat-live-set! chat '())
+    (%chat-notices-set! chat '())
+    (%chat-dialogs-set! chat '())
+    (%set-activity! chat (activity starting))
+    (%chat-opening-set! chat
+      (call-as-owner %self (lambda () (spawn-task (lambda (restore) (%take-back-or-start! chat)))))))
+  (%chat-opening chat))
+
+(define (%opening? chat)
+  (let ([task (%chat-opening chat)]) (and task (not (eq? (task-state task) 'done)))))
+
 ;; The configuration's setting of pi:command arrives after this body
-;; runs, and so before the task starts. A chat whose Pi is still held
-;; takes it back, with the questions, statuses and widgets it had; one
-;; whose holder is gone starts Pi again on its session.
+;; runs, and so before the task starts.
 (define (%reopen! saved)
-  (let ([chat (make-chat (%saved-directory saved) (%saved-session-id saved))] [id (%saved-held-id saved)])
+  (let ([chat (make-chat (%saved-directory saved) (%saved-session-id saved))])
+    (%chat-kept-set! chat saved)
     (%chat-answered-set! chat (%saved-answered saved))
     (%chat-statuses-set! chat (%saved-statuses saved))
     (%chat-widgets-set! chat (map %saved->widget (%saved-widgets saved)))
     (set! %live-chats (append %live-chats (list chat)))
-    (spawn-task
-      (lambda (restore)
-        (when (and (memq chat %live-chats) (not (%chat-link chat)))
-          (let ([link (and id (member id (map processes:held-id (processes:held))) (%reattach chat id (%saved-resume-offset saved)))])
-            (cond
-              [link
-               (%chat-link-set! chat link)
-               (for-each (lambda (d) (%add-dialog! chat (%saved->dialog d))) (%saved-dialogs saved))
-               (%set-activity! chat (activity starting))
-               (%refresh-all! chat)]
-              [(and id (processes:held-elsewhere? id))
-               (%chat-elsewhere-set! chat saved)
-               (%set-activity! chat (activity exited))
-               (%notice! chat 'error "Pi runs in another Tuna of this data folder, which has this chat; no second Pi is started here.")]
-              [else
-               (%chat-statuses-set! chat '())
-               (%chat-widgets-set! chat '())
-               (%start-process! chat)]))
-          (%changed! chat))))))
+    (%open! chat)))
 
 (define start
   (case-lambda
@@ -1184,7 +1258,11 @@
               (find (lambda (c) (equal? (%chat-session-id c) session-id)) %live-chats))
          (let ([chat (make-chat directory (or session-id (make-session-id)))])
            (set! %live-chats (append %live-chats (list chat)))
-           (%start-process! chat)
+           (cond
+             [session-id
+              (%chat-kept-set! chat (%new-entry session-id directory))
+              (join-task (%open! chat))]
+             [else (%start-process! chat)])
            (%changed! chat)
            chat))]))
 
@@ -1206,42 +1284,89 @@
 
 (define (restart! chat)
   (%check-chat 'pi:restart! chat)
+  (%check-live chat)
   (when (chat-working? chat)
     (%refuse 'pi:restart! "Pi is working; two Pis on one session would each write their own tree"))
-  (let ([old (%chat-link chat)])
-    (let ([new (%launch chat)])
-      (suspend
-        (lambda (resume)
-          (call-as-owner %self
-            (lambda ()
-              (%request! new '(("type" . "get_state"))
-                (lambda (data)
-                  (resume
-                    (lambda ()
-                      (when (and old (not (link-ended? old)))
-                        (link-ended?-set! old #t)
-                        (%fail-pending! old "Pi was restarted")
-                        (jobs:stop! (link-job old))
-                        (processes:stop! (link-process old)))
-                      (%chat-link-set! chat new)
-                      (%chat-dialogs-set! chat '())
-                      (%chat-statuses-set! chat '())
-                      (%chat-widgets-set! chat '())
-                      (hashtable-clear! (%chat-tools chat))
-                      (%chat-live-set! chat '())
-                      (%chat-notices-set! chat '())
-                      (%set-activity! chat (activity idle))
-                      (let ([held (reverse (link-held new))])
-                        (link-held-set! new '())
-                        (for-each (lambda (record) (%record! chat new record)) held))
-                      (%save!)
-                      (%refresh-all! chat)
-                      (%changed! chat))))
-                (lambda (message)
-                  (resume
-                    (lambda ()
-                      (processes:stop! (link-process new))
-                      (%refuse 'pi:restart! message))))))))))))
+  (let ([link (%chat-link chat)] [session-id (%chat-session-id chat)])
+    (cond
+      [(%chat-kept chat) (%open-again! chat)]
+      ;; A Pi this Tuna started that has yet to answer has done no work a
+      ;; restart could lose, but it may still write the session, so it ends
+      ;; before another starts.
+      [(and (eq? (%chat-activity chat) (activity starting)) (link-launched? link) (not (link-ended? link)))
+       (%check-unchanged chat link)
+       (%end-link! link session-id "Pi was restarted")
+       (%reopen-anew! chat)]
+      [(and (not (link-ended? link)) (not (eq? (%chat-activity chat) (activity idle))))
+       (%refuse 'pi:restart! "Pi has yet to say whether it works; two Pis on one session would each write their own tree")]
+      [(and (link-ended? link) (%held-pi chat session-id #f))
+       (%check-unchanged chat link)
+       (%reopen-anew! chat)]
+      [else
+       (%check-unchanged chat link)
+       (%swap-in-new! chat)])))
+
+(define (%check-live chat)
+  (unless (memq chat %live-chats) (%refuse 'pi:restart! "the chat was stopped")))
+
+(define (%check-unchanged chat link)
+  (%check-live chat)
+  (when (or (%opening? chat) (not (eq? (%chat-link chat) link)))
+    (%refuse 'pi:restart! "Pi is being restarted")))
+
+(define (%reopen-anew! chat)
+  (%chat-kept-set! chat (%new-entry (%chat-session-id chat) (%chat-directory chat)))
+  (%open-again! chat))
+
+(define (%open-again! chat)
+  (join-task (%open! chat))
+  (when (%chat-kept chat) (%refuse 'pi:restart! "no Pi was started, as the chat says")))
+
+;; A stop unwinds a task through its winders alone, and a pause leaves
+;; them too, so the new Pi is ended in a winder once the task no longer
+;; pauses. An idle Pi writes nothing, so it stays until the new one
+;; answers, and stays the chat's when that one fails.
+(define (%swap-in-new! chat)
+  (call-with-cancellation-masked
+    (lambda (restore)
+      (let ([old (%chat-link chat)] [new (%launch chat)] [session-id (%chat-session-id chat)] [task (current-task)] [swapped? #f])
+        (define (swap!)
+          (%check-live chat)
+          (when (link-ended? new) (%refuse 'pi:restart! "Pi has ended"))
+          (set! swapped? #t)
+          (unless (link-ended? old) (%end-link! old session-id "Pi was restarted"))
+          (%chat-link-set! chat new)
+          (%chat-dialogs-set! chat '())
+          (%chat-statuses-set! chat '())
+          (%chat-widgets-set! chat '())
+          (hashtable-clear! (%chat-tools chat))
+          (%chat-live-set! chat '())
+          (%chat-notices-set! chat '())
+          (%set-activity! chat (activity idle))
+          (let ([held (reverse (link-held new))])
+            (link-held-set! new '())
+            (for-each (lambda (record) (%record! chat new record)) held))
+          (%save!)
+          (%refresh-all! chat)
+          (%changed! chat))
+        (%chat-opening-set! chat task)
+        (dynamic-wind
+          void
+          (lambda ()
+            (restore
+              (lambda ()
+                (suspend
+                  (lambda (resume)
+                    (call-as-owner %self
+                      (lambda ()
+                        (%request! new '(("type" . "get_state"))
+                          (lambda (data) (resume (lambda () #t)))
+                          (lambda (message) (resume (lambda () (%refuse 'pi:restart! message)))))))))))
+            (swap!))
+          (lambda ()
+            (unless (memq (task-state task) '(paused woken))
+              (%chat-opening-set! chat #f)
+              (unless swapped? (%end-link! new session-id "the restart was given up")))))))))
 
 (define (stop! chat)
   (%check-chat 'pi:stop! chat)
@@ -1249,11 +1374,7 @@
     (set! %live-chats (remq chat %live-chats))
     (for-each timers:cancel! (%chat-timers chat))
     (let ([link (%chat-link chat)])
-      (when link
-        (link-ended?-set! link #t)
-        (%fail-pending! link "the chat was stopped")
-        (when (link-job link) (jobs:stop! (link-job link)))
-        (processes:stop! (link-process link))))
+      (when link (%end-link! link (%chat-session-id chat) "the chat was stopped")))
     (%save!)
     (chat-changed chat)))
 

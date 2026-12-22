@@ -5,7 +5,7 @@
   (let ([chat (car (pi:chats))])
     (test-runner:wait-until (lambda () (eq? (pi:chat-activity chat) 'exited)))
     (check-equal? #f (pi:chat-process chat))
-    (check-equal? '((notice error "Pi runs in another Tuna of this data folder, which has this chat; no second Pi is started here."))
+    (check-equal? '((notice error "Pi may still run on this session where this Tuna cannot take it back, as in another Tuna of this data folder; no second Pi is started here."))
                   (pi-test:transcript chat))
     (check-equal? 1 (length (let ([text (call-with-input-file "pi-fakes/started" get-string-all)])
                               (filter (lambda (c) (char=? c #\newline)) (string->list text)))))))

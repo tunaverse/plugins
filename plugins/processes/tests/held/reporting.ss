@@ -1,3 +1,3 @@
-(import (tuna) (timers))
+(import (tuna) (test-runner))
 
-(timers:sleep 2)
+(test-runner:wait-until (lambda () (getprop 'processes-test 'reported #f)))

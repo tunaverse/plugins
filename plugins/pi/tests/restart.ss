@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (processes) (processes-test holding))
+(import (tuna) (test) (test-runner) (processes) (pi-test reopening) (processes-test holding))
 
 (define (passes file home)
   (let-values ([(status errors) (test-runner:run-file file home)])
@@ -35,5 +35,7 @@
                    (processes:options [directory home] [environment (test-runner:home-environment home)]))])
       (test-runner:wait-until (lambda () (file-exists? (string-append home "/attached"))))
       (passes "restart/elsewhere.ss" home)
+      (delete-file (pi-test/reopening:saved-file home))
+      (passes "restart/unnamed-elsewhere.ss" home)
       (processes:signal! first (processes:signal term))
       (test-runner:wait-until (lambda () ended)))))

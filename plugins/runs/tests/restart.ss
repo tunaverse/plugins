@@ -23,6 +23,17 @@
     (passes "restart/ending.ss" home)
     (passes "restart/ended.ss" home)))
 
+(test "a run that ended while Tuna is away outlasts a Tuna that loads runs from another source"
+  (let ([home (made-home "visited" "restart/init.ss")])
+    (passes "restart/ending.ss" home)
+    (timers:sleep 2)
+    (test-runner:make-home! home "restart/other-source-init.ss")
+    (let-values ([(status errors) (test-runner:run-file "restart/visiting.ss" home)])
+      (check-equal? 0 status)
+      (check (processes-test/holding:contains? errors "(exited with code 3); processes:stop-unclaimed ends them")))
+    (test-runner:make-home! home "restart/init.ss")
+    (passes "restart/ended.ss" home)))
+
 (test "a run never waits for Tuna, losing its oldest output instead"
   (let ([home (made-home "flood" "restart/flood-init.ss")])
     (passes "restart/flooding.ss" home)

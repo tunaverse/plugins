@@ -27,7 +27,7 @@
          [fake (processes-test/fake-holder:start (string-append (path-parent socket) "/0123456789abcdef"))])
     (let-values ([(status errors) (test-runner:run-file "held/reporting.ss" (getenv "HOME"))])
       (check-equal? 0 status)
-      (check (processes-test/holding:contains? errors "held programs no loaded plugin started keep running: "))
+      (check (processes-test/holding:contains? errors "held programs that no plugin took back are kept: "))
       (check (processes-test/holding:contains? errors "sleep 600"))
       (check (processes-test/holding:contains? errors "fake-holder (of another Tuna version)"))
       (check (processes-test/holding:contains? errors "; processes:stop-unclaimed ends them")))
