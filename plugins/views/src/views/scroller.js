@@ -1858,8 +1858,7 @@ function start(host, root) {
         absent.push(i)
         continue
       }
-      const landed = [found.pos, found.side, Math.round(found.x / unit) * unit]
-      to.push(found.span === null ? landed : found.others < 0 ? [...landed, found.span, -1] : [...landed, found.span])
+      to.push([found.pos, found.side, Math.round(found.x / unit) * unit])
       if (found.state === 'end') ended.push(i)
       else if (found.state === 'short') short.push([i, found.found])
     }

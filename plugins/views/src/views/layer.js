@@ -607,9 +607,7 @@ function rowsAsShown() {
       const leftOut = (el) => Number(el?.getAttribute('data-tuna-count')) > 0
       const part = { el: host, reader: r(), before: leftOut(host.previousElementSibling), after: leftOut(host.nextElementSibling) }
       const found = position(pos) && position(count) && count !== 0 ? landing([part], [pos, side, goal], count, foreign) : null
-      if (found?.state !== 'ok') return null
-      const point = r().stop(found.pos)
-      return { point, side: point === found.pos ? found.side : found.others, goal: Math.round(found.x * 64) / 64, count }
+      return found?.state === 'ok' ? { point: found.pos, side: found.side, goal: Math.round(found.x * 64) / 64, count } : null
     },
     adjacent: (pos, way) => (position(pos) ? r().adjacent(pos, way) : null),
     line: (pos) => (position(pos) ? r().line(pos) : null),

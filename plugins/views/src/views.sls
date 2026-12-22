@@ -2528,17 +2528,10 @@
          (let-values ([(lo hi) (bounds-of v)])
            (let* ([within? (lambda (p) (and (fixnum? p) (fx<= lo p hi)))]
                   [to (listed "to" (lambda (x)
-                                     (and (vector? x) (fx<= 3 (vector-length x) 5)
+                                     (and (vector? x) (fx= (vector-length x) 3)
                                           (within? (vector-ref x 0))
                                           (memv (vector-ref x 1) '(1 -1))
-                                          (let ([x (vector-ref x 2)]) (and (real? x) (finite? x)))
-                                          (or (fx= (vector-length x) 3)
-                                              (let ([span (vector-ref x 3)])
-                                                (and (vector? span) (fx= (vector-length span) 2)
-                                                     (within? (vector-ref span 0)) (within? (vector-ref span 1))
-                                                     (fx< (vector-ref span 0) (vector-ref span 1))
-                                                     (fx<= (vector-ref span 0) (vector-ref x 0) (vector-ref span 1)))))
-                                          (or (fx< (vector-length x) 5) (memv (vector-ref x 4) '(1 -1))))))]
+                                          (let ([x (vector-ref x 2)]) (and (real? x) (finite? x))))))]
                   [landings (and to (map (lambda (x) (landing-at b x)) to))]
                   [ended (if (eq? state 'end) (listed "ended" index?) '())])
              (unless (and landings (for-all values landings) (fx= (length landings) count) ended (eq? (pair? ended) (eq? state 'end)))
@@ -2562,24 +2555,12 @@
       (or (outdated-move v b q sm) (cons 'unsupported indices))))
 
   ;; The landing a page names by X: its position, side and place
-  ;; across, and where other positions are laid at the same point, the
-  ;; least and the greatest of them all. #f where no cursor can stand
-  ;; there. Where one node ends and the next starts, positions with only
-  ;; the nodes' openings and closings between them are laid at one
-  ;; point, and the page cannot tell which of them is the stop: the stop
-  ;; of the place it named is taken if it lies among those. A stop
-  ;; outside them may be drawn elsewhere, as past the end of a block, so
-  ;; it is not taken. The side the page gives is the named position's:
-  ;; the others lie on their downstream side unless the page says, last,
-  ;; that the point is their upstream side, as where a row breaks
-  ;; between two of them.
+  ;; across. The page names the stop of the place where it can tell it:
+  ;; of a node drawn without its text it knows only the node. #f where
+  ;; no cursor stands.
   (define (landing-at b x)
-    (let* ([p (vector-ref x 0)] [goal (inexact (vector-ref x 2))] [s (buffers:stop b p)] [n (vector-length x)])
-      (cond
-        [(eqv? s p) (make-row-landing p (vector-ref x 1) goal)]
-        [(and s (fx>= n 4) (fx<= (vector-ref (vector-ref x 3) 0) s (vector-ref (vector-ref x 3) 1)))
-         (make-row-landing s (if (fx= n 5) (vector-ref x 4) 1) goal)]
-        [else #f])))
+    (let ([s (buffers:stop b (vector-ref x 0))])
+      (and s (make-row-landing s (vector-ref x 1) (inexact (vector-ref x 2))))))
 
   ;; The position a row's answer names, by the marks of the row's text
   ;; and the caret in it, as a pointer's spot does.

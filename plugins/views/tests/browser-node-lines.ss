@@ -131,8 +131,16 @@
     (list (at nodes "Head: " 5) (at nodes "origin/main" 10) (at nodes " other words" 1))
     '("ArrowRight" "ArrowRight" "ArrowLeft")))
 
-(test "the page puts a cursor where Tuna does at every place in the lines of nodes that start, end and meet in a line"
-  (for-each (lambda (b) (show! b 4) (views-test/stops:check-stops! page)) (list nodes cards tabs folded)))
+(buffers:define-kind lines-barred (inline) (stops none))
+
+;; A control character and a node no cursor may stand in, in lines drawn
+;; whole and in one cut into pieces.
+(define others
+  (let ([text (lambda (n) (list (string-append "ab\x1;cd" (make-string n #\x)) (lines-barred '() "barred") (lines-label '() "in") (lines-label '() "side") " end\n"))])
+    (make "others" (apply lines-text '() (text 3)) (apply lines-text '() (text 5000)) (lines-text '() (lines-barred '() "all") "\n"))))
+
+(test "the page puts a cursor where Tuna does at every place it offers one, in lines where nodes start, end and meet, with cards, folds, control characters and cuts"
+  (for-each (lambda (b) (show! b 4) (views-test/stops:check-stops! page)) (list nodes cards tabs folded others)))
 
 (test "nothing the page showed raised"
   (check-equal? '#() (views-test/previews:errors page)))

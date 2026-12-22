@@ -207,16 +207,18 @@ export function read(roots, left, foreign, shift) {
             // A node in a line's text opens at its position and closes
             // one before its end: the position before each of the two
             // and the one after are one place. Its edges are places
-            // where the text around it offers any and its own does not.
+            // where the text around it offers any and its own does not,
+            // and then its inside counts as shallower than what is around.
             const line = owner !== null && to > place.at + 1 ? blockOf(child.parentElement) : null
             const edges = line !== null && bar === open && inside !== open
-            if (line !== null) line.joins.set(place.at, 1)
+            const deeper = inside === open ? 1 : -1
+            if (line !== null) line.joins.set(place.at, deeper)
             if (edges) line.runs.push({ el: child, start: place.at, end: place.at, gaps, offers: 2, edge: 'start' })
             const outer = close
             if (owner === null) close = to - 1
             walk(child, null, inside)
             close = outer
-            if (line !== null) line.joins.set(to - 1, -1)
+            if (line !== null) line.joins.set(to - 1, -deeper)
             if (edges) line.runs.push({ el: child, start: to, end: to, gaps, offers: 2, edge: 'end' })
             // A token that ends where it starts holds no position, so a
             // line that holds nothing else, as an empty line under a
@@ -685,7 +687,7 @@ export function read(roots, left, foreign, shift) {
   // at and the one it ends at.
   function nearest(row, x) {
     const b = row.b
-    if (row.hi <= row.lo) return b.emptyOffers ? { pos: b.emptyAt, lead: true, x: row.x, top: row.top, span: null, others: 1 } : null
+    if (row.hi <= row.lo) return b.emptyOffers ? { pos: b.emptyAt, lead: true, x: row.x, top: row.top, bottom: row.bottom } : null
     const units = unitsOf(b)
     const offers = []
     const offer = (j, lead) => {
@@ -727,40 +729,31 @@ export function read(roots, left, foreign, shift) {
     let best = null
     for (const o of offers) if (best === null || Math.abs(o.x - x) < Math.abs(best.x - x)) best = o
     if (best === null) return null
-    // Where one thing ends and the next starts at one point, with only
-    // what draws nothing between them, every position from the one to
-    // the other is that point, and only the server knows which of them
-    // a cursor stands at. An offer is at the point where it is at the
-    // same place across on the same row: a unit laid over two rows
-    // ends on the row below. So is every position that is one place
-    // with one of those. Where what follows the place starts on
-    // another row, this point is the upstream side of them all.
-    let [least, greatest] = [best.pos, best.pos]
-    for (const o of offers) {
-      if (Math.abs(o.x - best.x) > near || apart(o, best)) continue
-      least = Math.min(least, o.pos)
-      greatest = Math.max(greatest, o.pos)
-    }
-    least = joined(b, least)[0]
-    greatest = joined(b, greatest)[1]
-    // A token stands whole for its positions, so a stop among them is
-    // at its edges: its start is every position before its end too,
-    // and its end every position after its start.
-    const u = units[best.j]
-    if (u.el !== undefined && u.edge === undefined && u.end > u.start + 1) {
-      if (best.lead) greatest = Math.max(greatest, u.end - 1)
-      else least = Math.min(least, u.start + 1)
-    }
-    const after = best.lead || least === greatest ? null : edgesAt(b, greatest).lead
-    return { ...best, span: least < greatest ? [least, greatest] : null, others: after !== null && apart(after, best) ? -1 : 1 }
+    return best
   }
 
-  // A place that ends a unit is on the upstream side only where the
-  // position is laid again elsewhere.
-  function sideOf(place) {
-    if (place.lead) return 1
-    const again = caret(place.pos, 1)
-    return again !== null && again.lead && (Math.abs(again.top - place.top) > near || Math.abs(again.x - place.x) > near) ? -1 : 1
+  // Where a cursor at POS stands: of the positions that are one place,
+  // the last of the deepest, as buffers:stop chooses, since Tuna puts
+  // it there. Null where no text or node laid out offers POS as a place.
+  function stop(pos) {
+    const b = blockWith(pos)
+    if (b === null) return null
+    const [lo, hi] = joined(b, pos)
+    const offers = (u) => lo <= (u.offers === 2 ? u.end : u.start) && u.start <= hi && u.offers > 0 && boxOf(u) !== null
+    if (!(b.runs.length === 0 ? b.emptyOffers : unitsOf(b).some(offers))) return null
+    let [found, depth, most] = [lo, 0, 0]
+    for (let p = lo; p < hi; p++) {
+      depth += b.joins.get(p)
+      if (depth >= most) [found, most] = [p + 1, depth]
+    }
+    return found
+  }
+
+  // A cursor at POS is on the upstream side of the place at EDGE where
+  // the downstream one draws it elsewhere.
+  function sideAt(pos, edge) {
+    const down = caret(pos, 1)
+    return down !== null && (apart(down, edge) || Math.abs(down.x - edge.x) > near) ? -1 : 1
   }
 
   return {
@@ -825,22 +818,7 @@ export function read(roots, left, foreign, shift) {
       const other = besideLine(b, way)
       return plainLine(other) ? (way > 0 ? firstOf(other) : lastOf(other)) : null
     },
-    // Where a cursor at POS stands: of the positions that are one place,
-    // the last of the deepest, as buffers:stop chooses, since Tuna puts
-    // it there. Null where no text or node read offers POS as a place.
-    stop(pos) {
-      const b = blockWith(pos)
-      if (b === null) return null
-      const [lo, hi] = joined(b, pos)
-      const offers = (u) => lo <= (u.offers === 2 ? u.end : u.start) && u.start <= hi && u.offers > 0
-      if (!(b.runs.length === 0 ? b.emptyOffers : unitsOf(b).some(offers))) return null
-      let [found, depth, most] = [lo, 0, 0]
-      for (let p = lo; p < hi; p++) {
-        depth += b.joins.get(p)
-        if (depth >= most) [found, most] = [p + 1, depth]
-      }
-      return found
-    },
+    stop,
     // The positions of the line ends from FROM up to TO.
     breaks(from, to) {
       const found = []
@@ -936,10 +914,8 @@ export function read(roots, left, foreign, shift) {
       return c === null ? null : { x: c.x - left, top: c.top, bottom: c.bottom, el: c.i < 0 ? c.b.el : unitsOf(c.b)[c.i].el ?? unitsOf(c.b)[c.i].node.parentElement }
     },
     // ROWS rows from the cursor, toward GOAL where one is kept: where
-    // the walk ends, the least and the greatest position laid at that
-    // point where they differ, the side of the point the others of
-    // them lie on, and how many rows it went, fewer where what is read
-    // ends first. A row that offers no place is passed and not
+    // a cursor stands where the walk ends, and how many rows it went,
+    // fewer where what is read ends first. A row that offers no place is passed and not
     // counted. A walk that went no row lands in the cursor's own, or
     // where that offers no place, at the cursor. Null where the cursor
     // is not laid out.
@@ -966,8 +942,9 @@ export function read(roots, left, foreign, shift) {
         }
       }
       if (found === 0) place = nearest(rowOf(c.b, c.i), x)
-      if (place === null) return { pos, side, x: x - left, found, span: null, others: 1 }
-      return { pos: place.pos, side: sideOf(place), x: x - left, found, span: place.span, others: place.others }
+      if (place === null) return { pos, side, x: x - left, found }
+      const at = stop(place.pos) ?? place.pos
+      return { pos: at, side: sideAt(at, place), x: x - left, found }
     },
   }
 }
