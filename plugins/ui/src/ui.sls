@@ -1320,12 +1320,12 @@
   (define-record-type tree-state
     (sealed #t)
     (fields buffer model children draw-row parent owner reads asked
-            (mutable landed) (mutable settling?) (mutable draw-failed?) (mutable changed?))
+            (mutable landed) (mutable settling?) (mutable moved-points) (mutable draw-failed?) (mutable changed?))
     (protocol
       (lambda (new)
         (lambda (buffer children draw-row parent)
           (new buffer (tree:make-tree) children draw-row parent (current-owner)
-               (make-hashtable key-hash equal?) (make-hashtable key-hash equal?) '() #f #f #f)))))
+               (make-hashtable key-hash equal?) (make-hashtable key-hash equal?) '() #f '() #f #f)))))
 
   ;; A deep reading is followed by one of each open branch it finds. The
   ;; rows of an outdated one, which began before keys changed or found its
@@ -1354,7 +1354,7 @@
 
   (define (out-of-date? s n)
     (let ([key (key-of n)])
-      (or (not (tree:node-children n))
+      (or (tree:node-out-of-date? n)
           (hashtable-contains? (tree-state-reads s) key)
           (hashtable-contains? (tree-state-asked s) key))))
 
@@ -1458,7 +1458,14 @@
             (lambda (r c)
               (tell-waiters! s r c)
               (read-on! s r))
-            landed failures)))))
+            landed failures)
+          (when (up-to-date? s)
+            (tree-state-moved-points-set! s '())
+            (tree:forget-dropped! (tree-state-model s)))))))
+
+  (define (up-to-date? s)
+    (and (fx= (hashtable-size (tree-state-reads s)) 0) (fx= (hashtable-size (tree-state-asked s)) 0)
+         (null? (tree-state-landed s))))
 
   (define (take-rows! s r)
     (let* ([t (tree-state-model s)] [n (node-of s (reading-key r))] [result (reading-result r)])
@@ -1501,7 +1508,7 @@
         [else
          (for-each
            (lambda (c)
-             (when (and (open? s c) (or (reading-deep? r) (not (tree:node-children c))))
+             (when (and (open? s c) (or (reading-deep? r) (tree:node-out-of-date? c)))
                (read-when-drawn! s (key-of c) #t)))
            (or (tree:node-children n) '()))])))
 
@@ -1524,6 +1531,23 @@
 
   (define (label-length n) (string-length (tree:row-label (tree:node-row n))))
 
+  ;; A row that goes may come back with a read still to be done, as the
+  ;; rows of a folder do when the folder above it takes its place. Until
+  ;; then the views whose points it held are kept with its key and the
+  ;; row they were put on.
+  (define (place-of-point! s view before index)
+    (let* ([t (tree-state-model s)] [n (vector-ref before index)] [key (key-of n)] [place (tree:place-for t before index)])
+      (when (and place (not (eq? (node-of s key) n)))
+        (tree-state-moved-points-set! s
+          (cons (vector view key (key-of (vector-ref (tree:tree-shown t) place)))
+                (remp (lambda (m) (eq? (vector-ref m 0) view)) (tree-state-moved-points s)))))
+      place))
+
+  (define (index-of-moved-point s view n)
+    (let ([m (find (lambda (m) (eq? (vector-ref m 0) view)) (tree-state-moved-points s))])
+      (and m (equal? (vector-ref m 2) (key-of n))
+           (let ([back (node-of s (vector-ref m 1))]) (and back (tree:node-index back))))))
+
   (define (write-rows! s)
     (let* ([b (tree-state-buffer s)] [t (tree-state-model s)] [version (buffers:version b)] [before (tree:tree-shown t)]
            [points (map (lambda (view) (let ([p (views:point view)]) (cons* view (row-index-at b p) p))) (views:showing b))]
@@ -1532,7 +1556,11 @@
       (buffers:reconcile! b (document:token (buffers:document b) 0) (map row-datum (vector->list shown)))
       (for-each
         (lambda (point offset)
-          (let* ([view (car point)] [index (if (cadr point) (tree:place-for t before (cadr point)) (and (fx> (vector-length shown) 0) 0))])
+          (let* ([view (car point)]
+                 [index (cond
+                          [(not (cadr point)) (and (fx> (vector-length shown) 0) 0)]
+                          [(index-of-moved-point s view (vector-ref before (cadr point)))]
+                          [else (place-of-point! s view before (cadr point))])])
             (unless (or (not index) (eqv? index (row-index-at b (views:point view))))
               (views:set-point! view (fx+ (label-start b index) (fxmin offset (label-length (vector-ref shown index))))))))
         points offsets)

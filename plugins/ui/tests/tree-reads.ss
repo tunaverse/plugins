@@ -285,6 +285,53 @@
     (check-equal? '() (messages (lambda () (refresh! b))))
     (check-equal? '(("x" "same" "y") 1 "same") (list (shown b) (length (ui:tree-marked-rows b #\*)) (at)))))
 
+(test "a row whose branch goes with the read of the rows above has moved: down one level, down two and back, with its open branches, its mark and the point"
+  (let* ([f (grow '(#f (open . "home")) '("home" (open . "code")) '("code" (closed . "app") "notes") '("app" (closed . "src") "a.txt") '("src" "s.txt"))]
+         [b (plant! f "*root*")])
+    (define (state) (list (shown b) (at) (map ui:tree-row-key (ui:tree-marked-rows b #\*))))
+    (define (root! key) (set-below! f #f (list (cons 'open key))) (messages (lambda () (refresh! b #f))))
+    (ui:expand-tree-row! b "app")
+    (ui:expand-tree-row! b "src")
+    (ui:set-tree-mark! b "app" #\*)
+    (ui:set-tree-mark! b "s.txt" #\*)
+    (go! "app")
+    (check-equal? '() (root! "code"))
+    (check-equal? '(("code" "app" "src" "s.txt" "a.txt" "notes") "app" ("app" "s.txt")) (state))
+    (check-equal? '() (root! "home"))
+    (check-equal? '(("home" "code" "app" "src" "s.txt" "a.txt" "notes") "app" ("app" "s.txt")) (state))
+    (check-equal? '() (root! "app"))
+    (check-equal? '(("app" "src" "s.txt" "a.txt") "app" ("app" "s.txt")) (state))
+    (check-equal? '() (root! "home"))
+    (check-equal? '("home" "code" "app" "src" "s.txt" "a.txt" "notes") (shown b))))
+
+(test "a branch that goes and comes back while another is still being read is read again"
+  (let* ([f (grow '(#f (open . "x") (open . "slow")) '("x" (open . "x1")) '("x1" "old") '("slow" "s1"))] [b (plant! f "*back*")])
+    (hold! f "slow")
+    (refresh! b "slow")
+    (wait-held f "slow")
+    (set-below! f #f '((open . "slow")))
+    (refresh! b #f)
+    (set-below! f #f '((open . "x") (open . "slow")))
+    (set-below! f "x1" '("new"))
+    (refresh! b #f)
+    (check-equal? '("x" "x1" "new" "slow" "s1") (shown b))
+    (release! f "slow")
+    (check-equal? '("x" "x1" "new" "slow" "s1") (shown b))))
+
+(test "two rows of one key are refused at the top and below while the branch that holds the other stays"
+  (let* ([f (grow '(#f (open . "x") (open . "y")) '("x" (open . "x1")) '("x1" "deep") '("y" "y1"))] [b (plant! f "*stay*")] [before (shown b)])
+    (define (reading key items)
+      (let ([was (if key '("y1") '((open . "x") (open . "y")))])
+        (set-below! f key items)
+        (let ([said (messages (lambda () (refresh! b key)))])
+          (set-below! f key was)
+          said)))
+    (check-equal? '(("two rows of one key") ("two rows of one key"))
+      (list (reading #f '((open . "x") (open . "y") "deep")) (reading #f '((open . "x") (open . "y") (open . "x1")))))
+    (check-equal? before (shown b))
+    (check-equal? '("two rows of one key") (reading "y" '("deep")))
+    (check-equal? '("x" "x1" "deep" "y") (shown b))))
+
 (test "a draw-row that raises, or returns what is no HTML, is reported once until the next read, and the labels show"
   (let* ([draw (lambda (row view label open?) (list label))]
          [b (ui-test/forest:show! (ui:make-tree "*raises*" (lambda (row) (if row '() (list (ui:tree-leaf 1 "one" #f) (ui:tree-leaf 2 "two" #f))))
