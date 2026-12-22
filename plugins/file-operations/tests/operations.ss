@@ -79,7 +79,7 @@
     (list (files-test:exists? "~/ops/keep") (files-test/trash:holds? "keep") (file-operations-test:take-operations!)))
   (options:unset! files:delete-by-moving-to-trash?))
 
-(test "the question names how several files were chosen: the count typed, else *, or what the caller gives, which is a mark or a count"
+(test "the question names how several files were chosen: the count typed, else *, or what the caller gives, which is a mark or a count; it counts the files, though the count took more rows"
   (file-operations-test:write! "~/ops/d.txt")
   (file-operations-test:choose! "~/ops/c.txt" "~/ops/d.txt")
   (options:set! file-operations:deletion-confirmer (files-test:answer #f))
@@ -87,9 +87,11 @@
   (let ([paths (map files-test:expand '("~/ops/c.txt" "~/ops/d.txt"))])
     (file-operations:delete paths #\D)
     (file-operations:delete paths 2)
+    (file-operations:delete paths 5)
+    (file-operations:delete paths -5)
     (for-each (lambda (chosen-by) (check-raises assertion-violation? (file-operations:delete paths chosen-by))) '("D" 0 #f)))
   (check-equal? '("Trash * [2 files]? " "Trash [next 2 files]? " "Trash [next -2 files]? " "Trash * [2 files]? "
-                  "Trash D [2 files]? " "Trash [next 2 files]? ")
+                  "Trash D [2 files]? " "Trash [next 2 files]? " "Trash [next 2 files]? " "Trash [next -2 files]? ")
     (files-test:questions))
   (options:unset! file-operations:deletion-confirmer))
 

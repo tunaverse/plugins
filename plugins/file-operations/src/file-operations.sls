@@ -101,10 +101,12 @@
   (unless (or (char? chosen-by) (and (fixnum? chosen-by) (not (fx= chosen-by 0))))
     (assertion-violation who "neither a mark character nor a count" chosen-by)))
 
+;; A view may leave out some of the rows a count took, as a tree does its
+;; top folders, so the question counts the paths.
 (define (%files-text paths chosen-by)
   (cond
     [(null? (cdr paths)) (%name (car paths))]
-    [(fixnum? chosen-by) (format "[next ~a files]" chosen-by)]
+    [(fixnum? chosen-by) (format "[next ~a files]" (if (fx< chosen-by 0) (fx- (length paths)) (length paths)))]
     [else (format "~a [~a]" chosen-by (%count-text (length paths)))]))
 
 (define (%path-from folder path)
