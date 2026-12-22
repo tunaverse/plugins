@@ -39,6 +39,10 @@
   (test-user:settle)
   (find (lambda (h) (equal? name (test-user:element-text (car (test-user:elements h "split-header-title"))))) (test-user:elements (test-user:screen) "split-header")))
 (define (click-header! name) (test-user:click-element! (car (test-user:elements (header name) "split-header-button"))) (settle!))
+(define (click-list-header!)
+  (test-user:settle)
+  (test-user:click-element! (car (test-user:elements (car (test-user:elements (test-user:screen) "split-header")) "split-header-button")))
+  (settle!))
 (define (buttons) (test-user:elements (header "Graph") "ui-action"))
 (define (click-button! label)
   (test-user:click-element! (find (lambda (b) (equal? label (test-user:element-attribute b "aria-label"))) (buttons)))
@@ -70,11 +74,22 @@
   (check-equal? "two" (git-changes-test:repository-name)))
 
 (test "with the list of changes closed the graph alone follows him, and the list has done so when it opens"
-  (click-header! "Source Control")
+  (click-list-header!)
   (git-changes-test:visit! "one/a.txt")
   (wait-summaries "one 3" "one 2" "one 1" "base")
-  (click-header! "Source Control")
+  (click-list-header!)
   (check-equal? '(("Staged" "b.txt")) (git-changes-test:groups)))
+
+(test "it does so with no count to show"
+  (options:set! git-changes:show-count? #f)
+  (click-list-header!)
+  (git-changes-test:visit! "two/a.txt")
+  (wait-summaries "two 3" "two 2" "two 1" "base")
+  (git-changes-test:visit! "one/a.txt")
+  (wait-summaries "one 3" "one 2" "one 1" "base")
+  (click-list-header!)
+  (options:unset! git-changes:show-count?)
+  (settle!))
 
 (test "with the list closed the graph ends at the repository the user is in, though git answers last for the one he passed through"
   (define held #f)
@@ -83,7 +98,7 @@
       (suspend (lambda (resume) (set! held resume))))
     (next folder))
   (define (repository-of b) (git:repository-name (buffers:with-buffer b (git-mode:repository))))
-  (click-header! "Source Control")
+  (click-list-header!)
   (advice-add! git:find-repository hold-two)
   (layout:select! user)
   (layout:switch-to-buffer (files:visit (path "two/a.txt")))
@@ -95,7 +110,7 @@
   (advice-remove! git:find-repository hold-two)
   (check-equal? '("one" "one") (map repository-of (list (git-changes:buffer) graph)))
   (wait-summaries "one 3" "one 2" "one 1" "base")
-  (click-header! "Source Control"))
+  (click-list-header!))
 
 (test "it follows a commit and a fetch made in Tuna, and a branch made by another program"
   (git-mode:run (git-changes-test:repository) '("commit" "-qm" "In Tuna"))

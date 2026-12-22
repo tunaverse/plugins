@@ -399,7 +399,7 @@
 
 ;; As Magit's magit-discard-files--resolve: one question for several
 ;; files, or one each.
-(define (%resolve-files! repository side changes current)
+(define (%resolve-files! repository side changes current confirm!)
   (let* ([files (map %change-path changes)]
          [stage (and (pair? (cdr files))
                      (ask:multiple-choice
@@ -417,8 +417,8 @@
               (git:checkout-stage repository file stage)
               (loop (cdr changes))))))))
 
-(define (%resurrect-files! repository side changes current)
-  (git-mode:confirm (git-mode:confirmation resurrect)
+(define (%resurrect-files! repository side changes current confirm!)
+  (confirm! (git-mode:confirmation resurrect)
     (if (= (length changes) 1)
         (string-append "Resurrect " (%quoted (%change-path (car changes))) "? ")
         (format "Resurrect ~a files? " (length changes))))
@@ -443,9 +443,9 @@
                            (map (lambda (failure) (format "Cannot ~a ~a: ~a" verb (%quoted (car failure)) (condition-message (cdr failure))))
                                 failures)))))))
 
-(define (%delete-files! repository side changes current)
+(define (%delete-files! repository side changes current confirm!)
   (let ([files (map %change-path changes)] [root (git:repository-root repository)])
-    (git-mode:confirm (if (files:delete-by-moving-to-trash?) (git-mode:confirmation trash) (git-mode:confirmation delete))
+    (confirm! (if (files:delete-by-moving-to-trash?) (git-mode:confirmation trash) (git-mode:confirmation delete))
       (%delete-question files))
     (current changes)
     (when (eq? side 'staged)
@@ -464,9 +464,9 @@
       (unless (null? failures)
         (%raise-undeleted (length files) failures)))))
 
-(define (%undo-renames! repository side changes current)
+(define (%undo-renames! repository side changes current confirm!)
   (let ([root (git:repository-root repository)])
-    (git-mode:confirm (git-mode:confirmation rename)
+    (confirm! (git-mode:confirmation rename)
       (if (= (length changes) 1)
           (string-append "Undo rename " (git:entry-original-path (%file-change-entry (car changes))) " -> " (%change-path (car changes)) "? ")
           (format "Undo ~a renames? " (length changes))))
@@ -480,8 +480,8 @@
               (git:unstage repository (list (%file-change-path-bytes change) (%change-original change))))))
       (current changes))))
 
-(define (%discard-changes! repository side changes current staged-files)
-  (git-mode:confirm (git-mode:confirmation discard)
+(define (%discard-changes! repository side changes current confirm! staged-files)
+  (confirm! (git-mode:confirmation discard)
     (if (= (length changes) 1)
         (format "Discard ~a changes in ~a? " side (%quoted (%change-path (car changes))))
         (format "Discard ~a changes in ~a files? " side (length changes))))
@@ -606,7 +606,7 @@
                   (if (hashtable-contains? seen path) kept (begin (hashtable-set! seen path #t) (cons path kept))))
                 '() paths)))
 
-(define (%discard-files! repository side paths staged-files)
+(define (%discard-files! repository side paths confirm! staged-files)
   (let ([changes (%file-changes repository side (%each-once paths))])
     (%refuse-changes! changes)
     (%refuse-names! changes)
@@ -614,32 +614,39 @@
                [steps (list (cons '(resolve) %resolve-files!) (cons '(resurrect) %resurrect-files!) (cons '(delete) %delete-files!)
                             (cons '(rename) %undo-renames!)
                             (cons '(discard discard-new)
-                                  (lambda (repository side changes current)
-                                    (%discard-changes! repository side changes current staged-files))))])
+                                  (lambda (repository side changes current confirm!)
+                                    (%discard-changes! repository side changes current confirm! staged-files))))])
       (unless (null? steps)
         (let-values ([(asked rest) (partition (lambda (change) (memq (%file-change-kind change) (caar steps))) changes)])
           (unless (null? asked)
             ((cdar steps) repository side asked
               (lambda (left)
-                (list-head (%current-changes repository side (append left rest)) (length left)))))
+                (list-head (%current-changes repository side (append left rest)) (length left)))
+              confirm!))
           (loop rest (cdr steps)))))))
 
-(define (discard-files repository side paths)
-  (unless (git:repository? repository)
-    (assertion-violation 'git-apply:discard-files "not a repository" repository))
-  (unless (memq side '(staged unstaged untracked))
-    (assertion-violation 'git-apply:discard-files "not staged, unstaged or untracked" side))
-  (unless (and (list? paths) (for-all (lambda (path) (or (string? path) (bytevector? path))) paths))
-    (assertion-violation 'git-apply:discard-files "not a list of paths, strings or bytevectors" paths))
-  (%discard-files! repository side (map (lambda (path) (if (string? path) (string->utf8 path) path)) paths)
-    (lambda () (git:diff repository '("--cached")))))
+(define discard-files
+  (case-lambda
+    [(repository side paths) (discard-files repository side paths #t)]
+    [(repository side paths ask?)
+     (unless (git:repository? repository)
+       (assertion-violation 'git-apply:discard-files "not a repository" repository))
+     (unless (memq side '(staged unstaged untracked))
+       (assertion-violation 'git-apply:discard-files "not staged, unstaged or untracked" side))
+     (unless (and (list? paths) (for-all (lambda (path) (or (string? path) (bytevector? path))) paths))
+       (assertion-violation 'git-apply:discard-files "not a list of paths, strings or bytevectors" paths))
+     (unless (boolean? ask?)
+       (assertion-violation 'git-apply:discard-files "not a boolean" ask?))
+     (%discard-files! repository side (map (lambda (path) (if (string? path) (string->utf8 path) path)) paths)
+       (if ask? git-mode:confirm (lambda (action question) (void)))
+       (lambda () (git:diff repository '("--cached"))))]))
 
 ;; A buffer's diff may hide part of a staged change, as one made with -w
 ;; does, or start from another revision than HEAD, so the patch reversed
 ;; is the one the user sees.
 (define (%discard-sections! repository b side sections)
   (let ([files (if (eq? side 'staged) (map (lambda (s) (diff-sections:file s b)) sections) '())])
-    (%discard-files! repository side (map (lambda (s) (%path-bytes b s)) sections) (lambda () files))))
+    (%discard-files! repository side (map (lambda (s) (%path-bytes b s)) sections) git-mode:confirm (lambda () files))))
 
 ;; As magit-discard-files--discard: a new file changed since it was
 ;; staged leaves the index and keeps its content; a binary file has no

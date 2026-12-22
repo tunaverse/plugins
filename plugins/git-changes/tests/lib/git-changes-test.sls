@@ -10,6 +10,15 @@
 
 (define (repository) (buffers:with-buffer (panel) (git-mode:repository)))
 
+;; Only the panel names a listing of untracked files.
+(define %reads 0)
+
+(define (reads) %reads)
+
+(define (%reading-status next repository . listing)
+  (when (pair? listing) (set! %reads (+ %reads 1)))
+  (apply %counting next repository listing))
+
 (define (repository-name) (let ([r (repository)]) (and r (git:repository-name r))))
 
 ;; Git answers a read of the panel in a process, whose end wakes a
@@ -18,10 +27,10 @@
 
 (define (reading) %reading)
 
-(define (%counting next argument)
+(define (%counting next . arguments)
   (set! %reading (+ %reading 1))
   (guard (c [#t (set! %reading (- %reading 1)) (raise c)])
-    (let ([result (next argument)])
+    (let ([result (apply next arguments)])
       (set! %reading (- %reading 1))
       result)))
 
@@ -71,6 +80,10 @@
 
 (define (%key group file) (list group (git:repository-root (repository)) file))
 
+(define (title) (map test-user:element-text (apply append (map (lambda (class) (test-user:elements (test-user:screen) class)) %title-classes))))
+
+(define %title-classes '("git-changes-repository" "git-changes-branch" "git-changes-distance" "git-changes-operation"))
+
 (define (%line key)
   (let loop ([rows (ui:tree-rows (panel))] [line 1])
     (cond
@@ -109,16 +122,26 @@
 
 (define (%row-element key) (list-ref (row-elements) (- (%line key) 1)))
 
+(define (outline)
+  (map (lambda (e)
+         (string-append (make-string (* 2 (- (string->number (test-user:element-attribute e "aria-level")) 1)) #\space)
+                        (test-user:element-text (part e "ui-tree-label"))))
+       (row-elements)))
+
 (define (part element class) (let ([found (test-user:elements element class)]) (and (pair? found) (car found))))
 
 (define (click! group file)
   (test-user:click-element! (part (row-element group file) "ui-tree-label"))
   (settle!))
 
-(define (click-button! group file title)
+(define (click-button! group file title) (%click-button-in! (row-element group file) title))
+
+(define (%click-button-in! row title)
   (test-user:click-element!
-    (find (lambda (e) (equal? title (test-user:element-attribute e "title"))) (test-user:elements (row-element group file) "git-changes-button")))
+    (find (lambda (e) (equal? title (test-user:element-attribute e "aria-label"))) (test-user:elements row "ui-action")))
   (settle!))
+
+(define (click-group-button! group title) (%click-button-in! (row-element group) title))
 
 (define (short name . paths) (apply git-status-test:short name paths))
 
@@ -130,7 +153,17 @@
   (git! name "add" ".")
   (git! name "commit" "-qm" "base" "--allow-empty"))
 
+(define (init-with-remote! name . files)
+  (apply init! name files)
+  (git! "" "init" "-q" "--bare" "-b" "main" (string-append name ".git"))
+  (git! name "remote" "add" "origin" (path (string-append name ".git")))
+  (git! name "push" "-qu" "origin" "main"))
+
+(define (commit! name file)
+  (edit! (string-append name "/" file))
+  (git! name "commit" "-qm" file "--" file))
+
 (define (edit! file) (write! file (string-append (git-status-test:read-file file) "edited\n")))
 
-(advice-add! git:status %counting)
+(advice-add! git:status %reading-status)
 (advice-add! git:find-repository %counting)

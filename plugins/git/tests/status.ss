@@ -50,6 +50,9 @@
     (check-equal? '("folder/" "new.txt") (names (git:untracked repo (git:untracked-listing normal))))
     (check-equal? '("folder/one.txt" "folder/two.txt" "new.txt") (names (git:untracked repo (git:untracked-listing all))))
     (check-equal? '() (git:untracked repo (git:untracked-listing no)))
+    (check-equal? '(("folder/one.txt" "folder/two.txt" "new.txt") ())
+                  (map (lambda (listing) (names (git:status-untracked (git:status repo listing))))
+                       (list (git:untracked-listing all) (git:untracked-listing no))))
     (git-test/repositories:git! "listing" "config" "status.showUntrackedFiles" "all")
     (check-equal? '("folder/one.txt" "folder/two.txt" "new.txt") (names (git:untracked repo #f)))
     (check-equal? "universe of untracked-listing does not include specified symbol"

@@ -400,6 +400,28 @@
     (check-raises assertion-violation? (discard! repo 'unstaged 'a.txt))
     (check-raises assertion-violation? (git-apply:discard-files "alone" 'unstaged '()))))
 
+(test "without asking it discards every kind of change, refuses what it refuses otherwise, and asks which side of a conflict to take"
+  (let ([repo (repository! "unasked")])
+    (write! "unasked/a.txt" edited)
+    (delete-file (git-status-test:path "unasked/gone.txt"))
+    (write! "unasked/new.txt" "x\n")
+    (git-apply:discard-files repo 'unstaged '("a.txt" "gone.txt") #f)
+    (git-apply:discard-files repo 'untracked '("new.txt") #f)
+    (check-equal? '(() "" #f) (list (asked) (git-status-test:short "unasked") (present? "unasked/new.txt")))
+    (git! "unasked" "mv" "old/moves.txt" "moved.txt")
+    (write! "unasked/b.txt" edited)
+    (write! "unasked/added.txt" "x\n")
+    (git! "unasked" "add" ".")
+    (git-apply:discard-files repo 'staged '("moved.txt" "b.txt" "added.txt") #f)
+    (check-equal? '(() "") (list (asked) (git-status-test:short "unasked")))
+    (check-raises (test-runner:raised-with 'git-apply:discard-files "\"a.txt\" has no unstaged change")
+      (git-apply:discard-files repo 'unstaged '("a.txt") #f))
+    (check-raises assertion-violation? (git-apply:discard-files repo 'unstaged '() 'no)))
+  (let ([repo (conflicts! "unasked-conflict")])
+    (git-status-test:answer! "t")
+    (git-apply:discard-files repo 'unstaged '("f.txt") #f)
+    (check-equal? '("For f.txt checkout: ") (asked))))
+
 (define shown (git-status-test:fresh! "shown"))
 
 (define (refresh!) (git-mode:refresh-repository shown))

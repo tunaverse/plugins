@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (buffers) (document) (files) (dired) (modes) (views) (layout) (layout-split) (sidebar) (ui) (hooks) (completion)
+(import (tuna) (test) (test-runner) (test-user) (options) (buffers) (document) (files) (dired) (modes) (views) (layout) (layout-split) (sidebar) (ui) (hooks) (completion)
         (git) (git-mode) (git-diff) (git-changes) (git-status-test) (git-test repositories) (transient-test) (git-changes-test))
 
 (define write! git-changes-test:write!)
@@ -12,12 +12,13 @@
 
 (define panel (git-changes-test:panel))
 
-(git-changes-test:init! "repo" "half.txt" "old.txt" "gone.txt" "other.txt")
+(git-changes-test:init! "repo" "half.txt" "old.txt" "gone.txt" "other.txt" "deep/in.txt")
 (write! "repo/half.txt" "staged\n")
 (git! "repo" "add" "half.txt")
 (write! "repo/half.txt" "staged\nworktree\n")
 (git! "repo" "mv" "old.txt" "new.txt")
 (delete-file (path "repo/gone.txt"))
+(edit! "repo/deep/in.txt")
 (edit! "repo/other.txt")
 (write! "repo/loose.txt" "x\n")
 (write! "repo/folder/a.txt" "x\n")
@@ -56,10 +57,10 @@
     (lambda (class)
       (go! 'staged "half.txt")
       (press! "RET")
-      (test-user:click-element! (git-changes-test:part (git-changes-test:row-element 'changes "other.txt") class))
+      (test-user:click-element! (git-changes-test:part (git-changes-test:row-element 'changes "deep/in.txt") class))
       (git-changes-test:settle!)
-      (check (shown? "+edited" "other.txt"))
-      (check-equal? '(#t (changes "other.txt")) (list (panel-selected?) (git-changes-test:at))))
+      (check (shown? "+edited" "deep/in.txt"))
+      (check-equal? '(#t (changes "deep/in.txt")) (list (panel-selected?) (git-changes-test:at))))
     '("ui-tree-label" "git-changes-folder" "git-changes-letter" "ui-tree-row-content")))
 
 (test "a renamed file's diff is of both its names, and a deleted file's shows what went"
@@ -72,7 +73,10 @@
 (test "an untracked file opens, an untracked folder as a listing, and the panel stays selected"
   (click! 'untracked "loose.txt")
   (check-equal? (list (path "repo/loose.txt") #t) (list (opened) (panel-selected?)))
+  (options:set! git-changes:untracked (git:untracked-listing normal))
+  (git-changes-test:settle!)
   (click! 'untracked "folder/")
+  (options:unset! git-changes:untracked)
   (check-equal? dired:mode (modes:major-mode (views:buffer (git-changes-test:users-view)))))
 
 (test "o opens the file of any row and selects it; a deleted one is refused by name"
@@ -82,20 +86,55 @@
   (go! 'changes "gone.txt")
   (check-equal? '((git-changes:find-file "\"gone.txt\" is not in the working tree")) (reports-of "o")))
 
-(test "RET and a click on a group close and open it"
-  (define (closed?) (null? (filter (lambda (row) (and (pair? (ui:tree-row-key row)) (eq? 'staged (car (ui:tree-row-key row))))) (ui:tree-rows panel))))
+(define (closed? group)
+  (null? (filter (lambda (row) (and (pair? (ui:tree-row-key row)) (eq? group (car (ui:tree-row-key row))))) (ui:tree-rows panel))))
+
+(define (described) (git-diff:description (git-diff:buffer-spec (views:buffer (git-changes-test:users-view)))))
+
+(test "RET on a group and its button show its changes in one diff, and the group stays open"
   (go! 'staged)
   (press! "RET")
-  (check (closed?))
-  (test-user:click-element! (git-changes-test:row-element 'staged))
-  (git-changes-test:settle!)
-  (check (not (closed?))))
+  (check-equal? '("Staged changes" #f #t) (list (described) (closed? 'staged) (panel-selected?)))
+  (check (shown? "+staged" "new.txt"))
+  (git-changes-test:click-group-button! 'changes "Show changes")
+  (check-equal? '("Unstaged changes" #f) (list (described) (closed? 'changes)))
+  (check (shown? "+worktree" "-gone.txt" "other.txt"))
+  (check (not (shown? "new.txt"))))
+
+(test "TAB and a click on a group close and open it, and so does RET on the group of untracked files, which have no diff"
+  (for-each
+    (lambda (group act!)
+      (go! group)
+      (act!)
+      (check (closed? group))
+      (act!)
+      (check (not (closed? group))))
+    '(staged staged untracked)
+    (list (lambda () (press! "TAB"))
+          (lambda ()
+            (test-user:click-element! (git-changes-test:row-element 'staged))
+            (git-changes-test:settle!))
+          (lambda () (press! "RET")))))
 
 (test "a conflicted file opens"
   (git-test/repositories:conflict! "conflict")
   (git-changes-test:visit! "conflict/g.txt")
   (click! 'merge "f.txt")
   (check-equal? (path "conflict/f.txt") (opened)))
+
+(test "beside conflicts, the diff of Changes leaves them out, and the diff of Merge has them alone"
+  (write! "conflict/g.txt" "x\n")
+  (git! "conflict" "add" "g.txt")
+  (edit! "conflict/g.txt")
+  (press! "g")
+  (go! 'changes)
+  (press! "RET")
+  (check (shown? "g.txt"))
+  (check (not (shown? "f.txt")))
+  (go! 'merge)
+  (press! "RET")
+  (check (shown? "f.txt"))
+  (check (not (shown? "g.txt"))))
 
 (test "c shows the commit menu, and commits in the panel's repository, whatever repository the last view is in"
   (git-changes-test:visit! "repo/other.txt")

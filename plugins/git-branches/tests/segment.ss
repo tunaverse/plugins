@@ -102,3 +102,23 @@
   (status-line-test:click! (layout:selected-view) 1 git-branches:segment-keys)
   (test-runner:wait-until (lambda () (let ([m (transient-test:menu)]) (and m (equal? "Branch" (car m))))))
   (test-user:press! "C-g"))
+
+(test "a repository deleted while git reads it leaves the field empty, with no report"
+  (let ([gone (git-branches-test:refs! "gone")] [held #f])
+    (define (hold next repository . listing)
+      (when (equal? repository gone)
+        (suspend (lambda (resume) (set! held resume))))
+      (apply next repository listing))
+    (visit! "gone/a.py")
+    (test-runner:wait-until (lambda () (not (nothing?))))
+    (git-status-test:settle!)
+    (check-equal? '()
+      (git-status-test:reports-during
+        (lambda ()
+          (advice-add! git:status hold)
+          (git-mode:run gone '("tag" "last"))
+          (test-runner:wait-until (lambda () held))
+          (advice-remove! git:status hold)
+          (git-test/repositories:run! "" "rm" "-rf" "gone")
+          (held void)
+          (test-runner:wait-until nothing?))))))

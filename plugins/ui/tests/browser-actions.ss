@@ -38,6 +38,16 @@
     (check-equal? '((2 0 0 0) (0 2 0 0)) (list (shown-actions v) (shown-actions other)))
     (layout:delete-part! (layout:view-node other))))
 
+(define (tops) (test-browser:wait-for-applied page) (map (lambda (e) (rectangle-y (box e))) (row-elements v "")))
+
+(test "a row's actions make it no higher where its text is small"
+  (options:set! views:text-scale -2)
+  (let ([at-rest (tops)])
+    (check (< (- (cadr at-rest) (car at-rest)) 20))
+    (hover! (cadr (row-elements v "")))
+    (check-equal? at-rest (tops)))
+  (options:unset! views:text-scale))
+
 (test "a click on an action runs it on its row, and leaves point and the selection of text alone"
   (hover! (cadr (row-elements v "")))
   (test-browser:click! page (cadr (actions v 2)))

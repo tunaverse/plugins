@@ -26,7 +26,12 @@
 
 (define (forget-calls!) (write! "calls" "calls:\n"))
 (define (call-lines) (git-status-test:read-file "calls"))
-(define (calls) (length (filter (lambda (c) (char=? c #\newline)) (string->list (call-lines)))))
+
+(define (reads-during thunk)
+  (let ([before (git-changes-test:reads)])
+    (thunk)
+    (settle!)
+    (- (git-changes-test:reads) before)))
 
 (define (hold! arguments)
   (forget-calls!)
@@ -45,9 +50,10 @@
 (write! "outside/note.txt" "x\n")
 
 ;; git-branches reads the repository of each file visited for the status
-;; line, which these tests do not count.
-(advice-add! git:find-repository
-  (lambda (next folder) (and (not (equal? '(git-branches) (task-owner (current-task)))) (next folder))))
+;; line, and reports a repository it cannot read, as these tests make.
+(let ([status (git:status (git:find-repository (path "two")))])
+  (advice-add! git:status (lambda (next repository . listing) (if (null? listing) status (apply next repository listing)))))
+(advice-add! git:file-states (lambda (next repository paths) (map (lambda (path) (cons path (git:file-state up-to-date))) paths)))
 
 (define (listing) (dired:visit (path "two")))
 
@@ -65,21 +71,38 @@
 
 (define changed '(("Changes" "a.txt")))
 
-(define (heading)
-  (test-user:settle)
-  (map test-user:element-text (test-user:elements (test-user:screen) "header-line-segment")))
+(define (rows) (map git-changes-test:label (ui:tree-rows panel)))
 
-(test "undrawn, the panel runs no git command; drawn outside any repository, it says so in one line, and acts on nothing"
+(define no-repository '("Not in a Git repository" "Initialize"))
+
+(test "undrawn and with no count to show, the panel reads nothing; drawn outside any repository, it says so in one line, and acts on nothing"
+  (options:set! git-changes:show-count? #f)
   (visit! "outside/note.txt")
-  (forget-calls!)
-  (visit! "one/a.txt")
-  (check-equal? 1 (calls))
+  (check-equal? 0 (reads-during (lambda () (visit! "one/a.txt"))))
   (visit! "outside/note.txt")
   (git-changes-test:show!)
-  (check-equal? '(("Not in a Git repository")) (list (map git-changes-test:label (ui:tree-rows panel))))
-  (check-equal? '() (heading))
+  (check-equal? no-repository (rows))
+  (check-equal? '() (git-changes-test:title))
   (check-equal? '((git-changes:stage "No change at point")) (reports-of "s"))
   (check-equal? '((git-changes:stage-all "Not in a Git repository")) (reports-of "S")))
+
+(test "with no repository, RET and the button make one in the user's folder"
+  (for-each
+    (lambda (make!)
+      (git-changes-test:show!)
+      (make!)
+      (settle!)
+      (check-equal? '("outside" (("Untracked" "note.txt"))) (list (name) (groups)))
+      (buffers:kill! (git-status-test:status-buffer))
+      (visit! "outside/note.txt")
+      (git-test/repositories:run! "outside" "rm" "-rf" ".git")
+      (git-changes-test:show!)
+      (press! "g")
+      (check-equal? no-repository (rows)))
+    (list (lambda () (test-user:press! "RET"))
+          (lambda ()
+            (test-user:settle)
+            (test-user:click-element! (car (test-user:elements (test-user:screen) "git-changes-initialize")))))))
 
 (test "with no repository, it shows the first one made around the current file"
   (git:init (path "outside"))
@@ -106,18 +129,18 @@
   (check-equal? "one" (name))
   (check-equal? (path "one/") (files:directory panel)))
 
-(test "the line above the panel names its repository and its branch, or the commit of a detached HEAD"
+(test "the header names the repository and its branch, or the commit of a detached HEAD"
   (visit! "one/a.txt")
-  (check-equal? '("one main") (heading))
+  (check-equal? '("one" "main" "") (git-changes-test:title))
   (git-mode:run (git-changes-test:repository) '("checkout" "-q" "-b" "topic"))
   (settle!)
-  (check-equal? '("one topic") (heading))
+  (check-equal? '("one" "topic" "") (git-changes-test:title))
   (git-mode:run (git-changes-test:repository) '("checkout" "-q" "--detach"))
   (settle!)
-  (check-equal? (list (string-append "one " (substring (git-status-test:git-out "one" "rev-parse" "HEAD") 0 7))) (heading))
+  (check-equal? (list "one" (substring (git-status-test:git-out "one" "rev-parse" "HEAD") 0 7) "") (git-changes-test:title))
   (git-mode:run (git-changes-test:repository) '("checkout" "-q" "main"))
   (visit! "two/a.txt")
-  (check-equal? '("two main") (heading)))
+  (check-equal? '("two" "main" "") (git-changes-test:title)))
 
 (test "it follows neither a prompt nor another panel nor itself"
   (visit! "one/a.txt")
@@ -186,18 +209,17 @@
   (check-equal? '(("Staged" "b.txt") ("Changes" "a.txt") ("Untracked")) (groups))
   (check-equal? '((changes "a.txt")) (git-changes-test:marked)))
 
-(test "undrawn again, it runs no git command after a save, a command or a change of file, and drawn again it is current"
+(test "undrawn again, it reads nothing after a save, a command or a change of file, and drawn again it reads once and is current"
   (toggle-panel!)
-  (forget-calls!)
-  (test-user:type! "more")
-  (press! "C-x C-s")
-  (visit! "outside/note.txt")
-  (visit! "one/a.txt")
-  (check-equal? 1 (calls))
-  (git-mode:run (git:find-repository (path "one")) '("add" "a.txt"))
-  (settle!)
-  (check-equal? 3 (calls))
-  (toggle-panel!)
+  (check-equal? 0
+    (reads-during
+      (lambda ()
+        (test-user:type! "more")
+        (press! "C-x C-s")
+        (visit! "outside/note.txt")
+        (visit! "one/a.txt")
+        (git-mode:run (git:find-repository (path "one")) '("add" "a.txt")))))
+  (check-equal? 1 (reads-during toggle-panel!))
   (check-equal? '(("Staged" "a.txt" "b.txt") ("Changes" "b.txt") ("Untracked")) (groups)))
 
 (test "C-g while git reads the status leaves the panel as it was, and the read goes on"
@@ -267,8 +289,8 @@
         (release!)
         (settle!)
         (press! "g"))))
-  (check-equal? '("Not in a Git repository") (map git-changes-test:label (ui:tree-rows panel)))
-  (check-equal? '() (heading))
+  (check-equal? no-repository (rows))
+  (check-equal? '() (git-changes-test:title))
   (visit! "two/b.txt")
   (check-equal? (list "two" changed) (list (name) (groups))))
 
@@ -277,4 +299,4 @@
   (go! 'changes "a.txt")
   (git-test/repositories:run! "" "rm" "-rf" "two")
   (check-equal? (list (list 'git-changes:stage (string-append (path "two/") " is no longer a repository"))) (reports-of "s"))
-  (check-equal? '("Not in a Git repository") (map git-changes-test:label (ui:tree-rows panel))))
+  (check-equal? no-repository (rows)))

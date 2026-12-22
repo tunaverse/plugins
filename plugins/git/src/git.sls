@@ -779,10 +779,17 @@
     (assertion-violation 'git:stop! "not a command" command))
   (stop-command! command))
 
-(define (status repository)
+(define (%status-of repository listing)
   (check-repository 'git:status repository)
+  (%check-listing 'git:status listing)
   (let ([output (query repository '("status" "--porcelain=v2" "--branch" "-z" "--untracked-files=no"))])
-    (status-of output (untracked repository #f))))
+    (status-of output (untracked repository listing))))
+
+;; Neither clause calls the other, so advice sees each call once.
+(define status
+  (case-lambda
+    [(repository) (%status-of repository #f)]
+    [(repository listing) (%status-of repository listing)]))
 
 (define (%checked who check message accessor)
   (lambda (v)
@@ -830,10 +837,13 @@
 (define (entry-worktree entry)
   ((%checked 'git:entry-worktree entry? "not a status entry" %entry-worktree) entry))
 
+(define (%check-listing who listing)
+  (unless (or (not listing) (memq listing (enum-set->list (enum-set-universe (%untracked-listings)))))
+    (assertion-violation who "not a git:untracked-listing or #f" listing)))
+
 (define (untracked repository listing)
   (check-repository 'git:untracked repository)
-  (unless (or (not listing) (memq listing (enum-set->list (enum-set-universe (%untracked-listings)))))
-    (assertion-violation 'git:untracked "not a git:untracked-listing or #f" listing))
+  (%check-listing 'git:untracked listing)
   (let ([how (or listing
                  (let ([setting (config repository "status.showUntrackedFiles")])
                    (cond

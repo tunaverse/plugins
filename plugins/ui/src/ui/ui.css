@@ -377,8 +377,12 @@
     min-inline-size: 0;
   }
 
-  /* The ellipsis is drawn only by the box whose own text overflows. */
+  /* The ellipsis is drawn only by the box whose own text overflows. As
+     high as the row, since a view opens with point's line at its top
+     edge, and one that opened below the row's top would not be at its
+     own top, where rows that come in above show. */
   .ui-tree-label > .line {
+    line-height: var(--ui-tree-row-height, var(--views-line-height, 1lh));
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -419,6 +423,7 @@
 
   .ui-tree-row .ui-action {
     display: none;
+    block-size: min(1.25rem, var(--ui-tree-row-height, var(--views-line-height, 1lh)));
   }
 
   .layout-view.selected .ui-tree-row[aria-current="true"] .ui-action {

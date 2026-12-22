@@ -70,3 +70,18 @@
     (check (not (equal? (style content "outline-color") (style row "background-color")))))
   (media! "none")
   (ui:set-tree-drop-row! b #f))
+
+(define (tops selector) (map (lambda (e) (rectangle-y (test-browser:call (lambda () (element-box e))))) (query selector)))
+
+(test "a tree that has its rows when it is first drawn opens at its top, and a row that comes in above shows"
+  (define (rows from) (map (lambda (i) (ui:tree-leaf i (format "row ~a" i) #f)) (list-tail (iota 101) from)))
+  (let ([given (ui:make-tree "*given*" (lambda (row) (rows 1)))])
+    (define (top-gap)
+      (test-browser:wait-for-applied page)
+      (let ([view (format "#view-~a" (views:id (layout:selected-view)))])
+        (exact (- (car (tops (string-append view " .ui-tree-row"))) (car (tops view))))))
+    (ui:set-tree-rows! given #f (rows 1))
+    (layout:switch-to-buffer given)
+    (check-equal? 0 (top-gap))
+    (ui:set-tree-rows! given #f (rows 0))
+    (check-equal? '(0 0) (list (top-gap) (ui:tree-row-key (car (ui:tree-rows given)))))))

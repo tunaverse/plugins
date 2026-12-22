@@ -992,10 +992,13 @@
                           (let* ([repository (%watched-repository w)] [buffers (%buffers-of root)])
                             (if (null? buffers)
                                 (begin (git:unwatch! (%watched-watch w)) (hashtable-delete! %watches root))
-                                (let* ([status (git:status repository)]
-                                       [where (or (git:status-branch status) (let ([h (git:status-head status)]) (and h (short-hash h))) "")]
-                                       [states (git:file-states repository (map (lambda (b) (cdr (eq-hashtable-ref %file-of b #f))) buffers))])
-                                  (for-each (lambda (b state) (eq-hashtable-set! %shown b (cons where (cdr state)))) buffers states))))
+                                ;; A repository deleted while git reads it is no failure to report.
+                                (guard (c [(and (not (cancelled? c)) (not (file-directory? (git:repository-git-folder repository))))
+                                           (for-each (lambda (b) (eq-hashtable-delete! %shown b)) buffers)])
+                                  (let* ([status (git:status repository)]
+                                         [where (or (git:status-branch status) (let ([h (git:status-head status)]) (and h (short-hash h))) "")]
+                                         [states (git:file-states repository (map (lambda (b) (cdr (eq-hashtable-ref %file-of b #f))) buffers))])
+                                    (for-each (lambda (b state) (eq-hashtable-set! %shown b (cons where (cdr state)))) buffers states)))))
                           (when (%watched-again? w) (loop))))
                       (lambda () (%watched-running?-set! w #f))))))))))))
 

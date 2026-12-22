@@ -111,7 +111,7 @@
   (press! "m")
   (git-status-test:answer! #t)
   (press! "k")
-  (check-equal? '("x.txt\nz.txt\nTrash 2 files? ") (git-status-test:take-asked!))
+  (check-equal? '("Trash 2 files? ") (git-status-test:take-asked!))
   (check-equal? '(("Staged" "b.txt" "y.txt") ("Changes" "a.txt" "c.txt" "d.txt")) (groups)))
 
 (test "with nothing to act on, each refuses in a sentence"
@@ -122,8 +122,8 @@
   (check-equal? '((git-changes:unstage "Already unstaged")) (pressing "u"))
   (go! 'untracked)
   (check-equal? '((git-changes:unstage "Cannot unstage untracked changes")) (pressing "u"))
-  (check-raises (test-runner:raised-with 'git-changes:show-diff "No file at point")
-    (git-changes:show-diff (car (ui:tree-rows (git-changes-test:panel)))))
+  (check-raises (test-runner:raised-with 'git-changes:find-file "No file at point")
+    (git-changes:find-file (car (ui:tree-rows (git-changes-test:panel)))))
   (check-equal? '() (git-status-test:take-asked!)))
 
 (define (elsewhere) (list (at) (marked)))
@@ -138,8 +138,8 @@
   (click-button! 'staged "d.txt" "Unstage")
   (check-equal? '(("Staged" "c.txt") ("Changes" "a.txt" "b.txt" "d.txt") ("Untracked" "x.txt" "y.txt" "z.txt")) (groups))
   (git-status-test:answer! #t #t)
-  (click-button! 'changes "b.txt" "Discard")
-  (click-button! 'untracked "y.txt" "Discard")
+  (click-button! 'changes "b.txt" "Discard changes")
+  (click-button! 'untracked "y.txt" "Discard changes")
   (check-equal? '("Discard unstaged changes in \"b.txt\"? " "Trash \"y.txt\"? ") (git-status-test:take-asked!))
   (check-equal? '(("Staged" "c.txt") ("Changes" "a.txt" "d.txt") ("Untracked" "x.txt" "z.txt")) (groups))
   (check-equal? '((untracked "x.txt") ((changes "a.txt"))) (elsewhere)))
