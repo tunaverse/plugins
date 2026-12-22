@@ -77,3 +77,13 @@
       (call-with-port (open-file-output-port file (file-options no-fail no-truncate))
         (lambda (p) (truncate-port p (- size 3)))))
     (check-equal? '() (start-with home "restart/torn-second.ss"))))
+
+(test "text typed while a save writes the file, and after it, comes back at the next start after a crash"
+  (let ([home (home-named "typed")])
+    (test-runner:make-home! home "restart/typed-first.ss")
+    (let-values ([(status output errors)
+                  (processes:run (car (command-line)) '() ""
+                    (processes:options [directory home] [environment (test-runner:home-environment home)] [separate-stderr #t]))])
+      (check (not (eqv? status 0)))
+      (check-equal? "" (utf8->string errors)))
+    (check-equal? '("said: restored unsaved edits to e.txt") (start-with home "restart/typed-second.ss"))))

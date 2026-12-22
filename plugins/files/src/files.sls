@@ -19,6 +19,9 @@
 (hooks:define-hook before-save
   "Called with a buffer before it is written; an entry may edit it.")
 
+(hooks:define-hook write-begins
+  "Called with a buffer as a save takes the text it writes. An entry may neither edit the buffer nor wait, since the text is taken once every entry has returned.")
+
 (hooks:define-hook after-save
   "Called with a buffer after its file has been written.")
 
@@ -628,8 +631,11 @@
             (entry-hash-set! e (cadr result))
             (entry-left-alone-set! e #f)
             (entry-missing-set! e #f)
-            (when (= version (buffers:version b))
-              (buffers:set-modified! b #f))
+            ;; Set again when an edit came during the write, so the mark of
+            ;; the save before goes: its text is no longer the file's.
+            (buffers:set-modified! b #f)
+            (unless (= version (buffers:version b))
+              (buffers:set-modified! b #t))
             (save-visits!)))
         (ask:message (string-append "Wrote " (abbreviated-path (entry-path e))))
         (buffers:with-buffer b (after-save b)))))
@@ -830,6 +836,7 @@
       (when (and (entry-live? e) (not (literal-entry? e)) (buffers:with-buffer b (require-final-newline)))
         (add-final-newline! b))
       (when (entry-live? e)
+        (buffers:with-buffer b (write-begins b))
         (let ([version (buffers:version b)])
           (run-job who %writer (list (entry-path e) (buffers:document b) (entry-format e))
             (lambda (result) (record-save! e version result))

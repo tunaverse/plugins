@@ -34,7 +34,7 @@
 (saved:define-saved %log-folder "" string? files:portable-path files:expanded-path)
 
 (module %internals
-  (read-with-log note-visit! note-saved! note-killed! note-silent-edit! note-rename! flush-logs! logged?
+  (read-with-log note-visit! note-write! note-saved! note-reverted! note-killed! note-silent-edit! note-rename! flush-logs! logged?
    attach-open-buffers start-writer! stop! ensure-log-folder!)
 
   (define (without-cancels thunk)
@@ -71,7 +71,7 @@
 
   (define (note-silent-edit! b e)
     (when (and (buffers:edit-silent? e) (buffers:edit-moves? e) (eq-hashtable-contains? logs b))
-      (eq-hashtable-set! silenced b #t)))
+      (eq-hashtable-set! silenced b (list #t))))
 
   ;; A log rebuilds unsaved edits from a saved state, so a history with
   ;; none, as after undo:forget! or a group larger than the limit, or
@@ -257,8 +257,22 @@
                               (values shown length hash))]
                         [else (loop (cdr ids))])))))))))
 
-  (define (note-pending-save! entry b)
-    (unless (buffers:modified? b)
+  ;; A key typed while the file is written leaves the buffer modified when
+  ;; the save ends, so the state that was written is marked as it is taken.
+  (define writes (make-weak-eq-hashtable)) ; buffer -> (state's mark or #f . its entry in silenced or #f)
+
+  (define (note-write! b)
+    (eq-hashtable-set! writes b (cons (undo:mark-state! b) (eq-hashtable-ref silenced b #f))))
+
+  ;; It serves its own save only: that of a save that failed would pair
+  ;; the state with the fingerprint of an older file.
+  (define (take-write! b)
+    (let ([write (eq-hashtable-ref writes b '(#f . #f))])
+      (eq-hashtable-delete! writes b)
+      write))
+
+  (define (note-pending-save! entry b written)
+    (when (or (not (buffers:modified? b)) (and written (undo:set-saved-state! b written)))
       (let-values ([(length hash) (files:fingerprint b)])
         (entry-save-set! entry (list length hash)))))
 
@@ -273,7 +287,7 @@
           (begin
             (when (or (not h) (undo:attach! b))
               (undo:install! b #f version))
-            (note-pending-save! (add-entry! b path '() #f #f) b)
+            (note-pending-save! (add-entry! b path '() #f #f) b #f)
             #f))))
 
   (define-record-type snapshot
@@ -328,7 +342,7 @@
              (entry-whole?-set! entry #f)
              (if (and begun (eqv? (car begun) (cadr (undo:history b))))
                  (entry-save-set! entry (cdr begun))
-                 (note-pending-save! entry b)))
+                 (note-pending-save! entry b #f)))
            (entry-ready?-set! entry #t)]))))
 
   (define (end-attach! b)
@@ -395,18 +409,27 @@
     (for-each (lambda (a) (undo:install! (car a) #f (snapshot-version (cdr a)))) attaching)
     (set! attaching '()))
 
-  (define (note-saved! b)
+  (define (note-reverted! b)
+    (take-write! b)
     (eq-hashtable-delete! silenced b)
-    (let ([entry (eq-hashtable-ref logs b #f)] [path (logged-path b)])
+    (note-saved! b))
+
+  (define (note-saved! b)
+    (let* ([write (take-write! b)] [written (car write)]
+           [entry (eq-hashtable-ref logs b #f)] [path (logged-path b)])
+      ;; A silent edit made during the write is in neither the file nor
+      ;; the log.
+      (when (eq? (eq-hashtable-ref silenced b #f) (cdr write))
+        (eq-hashtable-delete! silenced b))
       (cond
-        [(and entry (equal? path (entry-path entry))) (note-pending-save! entry b)]
+        [(and entry (equal? path (entry-path entry))) (note-pending-save! entry b written)]
         [(and entry (not (entry-ready? entry))) (void)]
         [else
          (when entry
            (flush-log! entry)
            (eq-hashtable-delete! logs b))
          (when (and path (not (equal? path (eq-hashtable-ref unreadable-logs b #f))))
-           (note-pending-save! (add-entry! b path (if entry (entry-saves entry) '()) #f #t) b))])))
+           (note-pending-save! (add-entry! b path (if entry (entry-saves entry) '()) #f #t) b written))])))
 
   ;; The discarded edits stay a redo away and do not come back at the
   ;; next visit.
@@ -497,8 +520,9 @@
 ;; Ahead of other entries, whose edits would otherwise start a history of
 ;; their own in place of the log's.
 (hooks:add! files:after-visit note-visit! -100)
+(hooks:add! files:write-begins note-write!)
 (hooks:add! files:after-save note-saved!)
-(hooks:add! files:after-revert note-saved!)
+(hooks:add! files:after-revert note-reverted!)
 (hooks:add! files:unsaved-kept logged?)
 (hooks:add! files:after-rename note-rename!)
 (hooks:add! buffers:after-edit note-silent-edit!)

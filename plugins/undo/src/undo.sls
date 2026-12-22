@@ -11,7 +11,7 @@
 (module %internals
   (check-main-thread check-buffer check-count current-buffer without-cancels history-of buffer-history
    state-id state-parent state-time undo-points redo-points state-of states-by-id history? history-buffer
-   history-current history-holds saved-state close-group! take-hold! release-hold! leave-hold!
+   history-current history-holds saved-state mark-history-state! set-history-saved-state! close-group! take-hold! release-hold! leave-hold!
    forget-escape! cancel-group! move! redo-child restore-cursors! path-moves
    no-further amalgamate-history! record-edit! forget-history! note-command-start! note-command-end!
    end-batch! take-buffer-records! replay current-text attach-buffer! install-history! note-seen!)
@@ -528,10 +528,34 @@
     (history-stamped-set! h (history-current h))
     (history-stamp-set! h (buffers:save-stamp b)))
 
+  (define most-joins 20)
+
   (define (joins? h s command)
     (and command (state-parent s) (eq? (state-command s) command)
-         (eqv? (state-run s) (fx- run 1)) (fx< (state-joins s) 20)
+         (eqv? (state-run s) (fx- run 1)) (fx< (state-joins s) most-joins)
          (not (eq? s (saved-state h)))))
+
+  ;; Keys that joined the state later would leave it without the text it
+  ;; was marked for.
+  (define (mark-history-state! h)
+    (without-cancels
+      (lambda ()
+        (close-group! h)
+        (and (not (history-open h))
+             (let ([s (history-current h)])
+               (state-joins-set! s most-joins)
+               (cons h s))))))
+
+  ;; A history that started again numbers its states from 0 too, so the
+  ;; mark holds the state and not its number.
+  (define (set-history-saved-state! h mark)
+    (let ([s (cdr mark)])
+      (and (eq? (car mark) h) (live? h s)
+           (without-cancels
+             (lambda ()
+               (history-stamped-set! h s)
+               (history-stamp-set! h (buffers:save-stamp (history-buffer h)))
+               #t)))))
 
   ;; A group still open when the buffer was marked unmodified goes on to
   ;; hold text the mark never saw, so it is not stamped.
@@ -1232,6 +1256,18 @@
     (buffers:check-writable buffer)
     (close-group! h)
     (move! h buffer (path-moves (history-current h) target) 'undo:go-to!)))
+
+(define (mark-state! buffer)
+  (check-main-thread 'undo:mark-state!)
+  (check-buffer 'undo:mark-state! buffer)
+  (let ([h (buffer-history buffer)])
+    (and h (mark-history-state! h))))
+
+(define (set-saved-state! buffer mark)
+  (check-main-thread 'undo:set-saved-state!)
+  (check-buffer 'undo:set-saved-state! buffer)
+  (let ([h (buffer-history buffer)])
+    (and h (set-history-saved-state! h mark))))
 
 (define (take-records! buffer)
   (check-buffer 'undo:take-records! buffer)
