@@ -1349,7 +1349,8 @@ function start(host, root) {
     // it, over what is scrolled under.
     const edge = parseFloat(getComputedStyle(scroller).paddingLeft) || 0
     const back = by < 0 && at >= placedAcross && a + at - placedAcross >= edge && b + at - placedAcross <= hi
-    const to = back ? placedAcross : near
+    // The start is as near as a margin past the box's own edge comes.
+    const to = back ? placedAcross : Math.max(0, near)
     if (to === at) return
     reach(to + lengthAcross())
     write(undefined, to)

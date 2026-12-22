@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (haml) (design-tokens) (views) (layout) (buffers) (document)
-        (options) (tables) (keys) (commands) (editing) (views-test text) (views-test box))
+        (options) (tables) (keys) (commands) (editing) (views-test text) (views-test box) (views-test settled))
 
 (define page (test-browser:open (page-options [width 800] [height 600] [color-scheme (color-scheme light)])))
 
@@ -173,6 +173,21 @@
       (check (near? (- before top) (rectangle-y (box (cell-selector 4 "marks")))))
       (check (near? (rectangle-y (box (line-selector 4))) (rectangle-y (box (cell-selector 4 "marks"))))))
     (wheel! 0 -2000)))
+
+(test "a cursor back at a line's start, in a view at its start, neither moves the view nor has the page tell of it"
+  (views-test/settled:evaluate page views-test/settled:install-js)
+  (let ([reports (lambda ()
+                   (views-test/settled:settle! page (views:id v))
+                   (views-test/settled:evaluate page (format "window.__reportsSent(~a)" (views:id v))))]
+        [column! (lambda (n) (views:set-point! v (+ (line-start v 2) n)))])
+    (check (not (integer? (view-js "parseFloat(getComputedStyle(scrollBox(view)).paddingLeft)"))))
+    (column! 1)
+    (let ([before (reports)])
+      (column! 0)
+      (check-equal? before (reports))
+      (column! 1)
+      (column! 0)
+      (check-equal? before (reports)))))
 
 (test "the column a sideways scroll names is the text's, counted on a short line, with no gutter in it"
   (let ([char (view-js "(() => { const c = document.createElement('canvas').getContext('2d'); c.font = getComputedStyle(view).font; return c.measureText('0000000000').width / 10; })()")])
