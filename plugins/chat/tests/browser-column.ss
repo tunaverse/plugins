@@ -17,3 +17,11 @@
          [left (- (rectangle-x column) (rectangle-x lines))] [right (- (right-edge lines) (right-edge column))])
     (check (> left 0))
     (check-compare (lambda (a b) (< (abs (- a b)) 1)) left right)))
+
+(test "a question's title of several lines stands line below line"
+  (chat-test/fake-talks:ask! e "d1" "echo ok\nrm -rf /" 'buttons)
+  (test-browser:wait-for-applied page)
+  (let ([boxes (test-browser:call (lambda () (map element-box (page-query page ".chat-question .chat-header .line"))))])
+    (check-equal? 2 (length boxes))
+    (check-equal? (rectangle-x (car boxes)) (rectangle-x (cadr boxes)))
+    (check (>= (rectangle-y (cadr boxes)) (+ (rectangle-y (car boxes)) (rectangle-height (car boxes)))))))

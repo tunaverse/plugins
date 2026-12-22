@@ -1,5 +1,6 @@
 #!tuna
-(import (processes) (jobs) (json) (hooks) (options) (timers) (saved))
+(import (processes) (jobs) (json) (hooks) (options) (timers) (saved)
+        (only (datetime) rfc3339->instant instant->time-utc))
 
 (define %self (current-owner))
 
@@ -44,6 +45,21 @@
 (define (%saved-answered e) (vector-ref e 5))
 (define (%saved-statuses e) (vector-ref e 6))
 (define (%saved-widgets e) (vector-ref e 7))
+
+;; A Pi may end while no Tuna runs, as at a reboot, so the next Tuna has to
+;; know which chats had a turn: each its session's id, when the turn began,
+;; and when it was found cut off or #f.
+(saved:define-saved %turns '()
+  (lambda (v)
+    (and (list? v)
+         (for-all (lambda (t)
+                    (and (vector? t) (fx= (vector-length t) 3) (string? (vector-ref t 0)) (integer? (vector-ref t 1)) (exact? (vector-ref t 1))
+                         (or (not (vector-ref t 2)) (and (integer? (vector-ref t 2)) (exact? (vector-ref t 2))))))
+                  v))))
+
+(define (%turn-session-id t) (vector-ref t 0))
+(define (%turn-began t) (vector-ref t 1))
+(define (%turn-cut-off t) (vector-ref t 2))
 
 (define-record-type (%item %make-item %item?)
   (fields (immutable key item-key) (immutable entry-id item-entry-id)))
@@ -91,7 +107,8 @@
 
 (define-record-type (%widget %make-widget widget?)
   (sealed #t)
-  (fields (immutable key widget-key) (immutable placement widget-placement) (immutable lines widget-lines)))
+  (fields (immutable key widget-key) (immutable placement widget-placement) (immutable lines widget-lines)
+          (immutable data %widget-data)))
 
 (define-record-type (%model %make-model model?)
   (sealed #t)
@@ -427,16 +444,16 @@
 (define (%resume-offset link)
   (fold-left (lambda (low open) (min low (cdr open))) (link-record-end link) (link-open link)))
 
-;; A question and a widget are kept as their constructor's arguments.
 (define (%dialog->saved d)
   (vector (dialog-id d) (dialog-method d) (dialog-title d) (dialog-message d) (dialog-options d) (dialog-text d)
           (%dialog-arrived d) (%dialog-timeout d)))
 
 (define (%saved->dialog v) (apply %make-dialog (vector->list v)))
 
-(define (%widget->saved w) (vector (widget-key w) (widget-placement w) (widget-lines w)))
+(define (%widget->saved w)
+  (vector (widget-key w) (widget-placement w) (append (widget-lines w) (map %datum-line (%widget-data w)))))
 
-(define (%saved->widget v) (apply %make-widget (vector->list v)))
+(define (%saved->widget v) (apply %widget-of (vector->list v)))
 
 ;; A chat that has not reopened knows less than its saved entry, whose
 ;; held id is all that leads the next Tuna to its Pi.
@@ -457,6 +474,61 @@
   (%chat-transcript-cache-set! chat #f)
   (chat-changed chat))
 
+(define (%turn-of chat)
+  (find (lambda (t) (string=? (%turn-session-id t) (%chat-session-id chat))) (%turns)))
+
+(define (%set-turns! chat own)
+  (let ([others (remp (lambda (c) (eq? c chat)) %live-chats)])
+    (saved:set! %turns
+      (append (filter (lambda (t) (exists (lambda (c) (string=? (%turn-session-id t) (%chat-session-id c))) others)) (%turns)) own))))
+
+(define (%forget-turn! chat) (when (%turn-of chat) (%set-turns! chat '())))
+
+(define (%cut-off-turn! chat)
+  (let ([t (%turn-of chat)])
+    (when (and t (not (%turn-cut-off t)))
+      (%set-turns! chat (list (vector (%turn-session-id t) (%turn-began t) (now-ms)))))))
+
+;; Chats whose Pi was gone when Tuna started, until their session tells
+;; whether the turn it had was over.
+(define %turns-in-doubt (make-weak-eq-hashtable))
+
+(define (%doubt-turn! chat)
+  (let ([t (%turn-of chat)])
+    (when (and t (not (%turn-cut-off t)))
+      (hashtable-set! %turns-in-doubt chat #t))))
+
+(define (%settle-doubt! chat)
+  (when (hashtable-contains? %turns-in-doubt chat)
+    (hashtable-delete! %turns-in-doubt chat)
+    (if (%ended-since? chat (%turn-began (%turn-of chat)))
+        (%forget-turn! chat)
+        (%cut-off-turn! chat))))
+
+(define (%ended-since? chat began)
+  (let ([items (%chat-items chat)])
+    (let loop ([i (fx- (vector-length items) 1)])
+      (and (fx>= i 0)
+           (let ([item (vector-ref items i)])
+             (cond
+               [(reply? item)
+                (let ([time (item-time chat item)])
+                  (and time (time>=? time (ms->time began))
+                       (memq (reply-stop item) (list (stop stop) (stop length) (stop error) (stop aborted)))
+                       #t))]
+               [(user-message? item) #f]
+               [else (loop (fx- i 1))]))))))
+
+(define (%note-turn! chat new)
+  (let ([t (%turn-of chat)])
+    (cond
+      [(%working-activity? new)
+       (hashtable-delete! %turns-in-doubt chat)
+       (unless (and t (not (%turn-cut-off t)))
+         (%set-turns! chat (list (vector (%chat-session-id chat) (now-ms) #f))))]
+      [(and (eq? new (activity idle)) t (not (%turn-cut-off t)) (not (hashtable-contains? %turns-in-doubt chat)))
+       (%forget-turn! chat)])))
+
 (define (%working-activity? a)
   (not (memq a (list (activity idle) (activity exited) (activity starting)))))
 
@@ -468,6 +540,7 @@
       (%chat-activity-set! chat new)
       (let ([link (%chat-link chat)])
         (when link (processes:set-query-on-exit! (link-process link) (%working-activity? new))))
+      (%note-turn! chat new)
       (activity-changed chat old new))))
 
 (define (%send-json! link obj)
@@ -753,6 +826,7 @@
             [(null? ls) (reverse acc)]
             [(live-ended? (car ls)) (loop (cdr ls) k acc)]
             [else (live-key-set! (car ls) k) (loop (cdr ls) (fx+ k 1) (cons (car ls) acc))]))))
+    (%settle-doubt! chat)
     (%changed! chat)))
 
 (define (%item-count chat)
@@ -870,6 +944,7 @@
 (define (%drop-dialog! chat d)
   (when (memq d (%chat-dialogs chat))
     (%chat-dialogs-set! chat (remq d (%chat-dialogs chat)))
+    (%save!)
     (%changed! chat)))
 
 ;; Pi's protocol carries a widget only as lines of text, so an extension
@@ -877,7 +952,11 @@
 ;; line such as PI_SUBAGENT_ASYNC_JSON:{...}, which is not for people.
 ;; The rest must parse as an object or array, or prose such as
 ;; "NOTE: {x}" would vanish.
-(define (%machine-line? line)
+(define-record-type (%datum %make-datum %datum?)
+  (sealed #t)
+  (fields name value line))
+
+(define (%datum-of line)
   (let ([n (string-length line)])
     (and (fx> n 0) (char<=? #\A (string-ref line 0) #\Z)
          (let loop ([i 1])
@@ -886,9 +965,15 @@
                   (cond
                     [(char=? c #\:)
                      (let ([v (guard (e [(json-error? e) #f]) (string->json (substring line (fx+ i 1) n)))])
-                       (or (list? v) (vector? v)))]
+                       (and (or (list? v) (vector? v)) (%make-datum (substring line 0 i) v line)))]
                     [(or (char<=? #\A c #\Z) (char<=? #\0 c #\9) (char=? c #\_)) (loop (fx+ i 1))]
                     [else #f])))))))
+
+(define (%widget-of key placement lines)
+  (let-values ([(data drawn) (partition %datum? (map (lambda (line) (or (%datum-of line) line)) lines))])
+    (%make-widget key placement drawn data)))
+
+(define (%drawn? w) (or (pair? (widget-lines w)) (null? (%widget-data w))))
 
 (define (%ui-request! chat link request)
   (let ([kind (ref request "method")])
@@ -909,16 +994,13 @@
            (%changed! chat)))]
       [(equal? kind "setWidget")
        (let* ([key (ref request "widgetKey")]
-              [lines (let ([v (ref request "widgetLines")]) (and (vector? v) (filter string? (vector->list v))))]
-              [drawn (and lines (remp %machine-line? lines))])
+              [lines (let ([v (ref request "widgetLines")]) (and (vector? v) (filter string? (vector->list v))))])
          (when (string? key)
            (%chat-widgets-set! chat
              (let ([others (remp (lambda (w) (equal? (widget-key w) key)) (%chat-widgets chat))])
-               (if (and lines (or (null? lines) (pair? drawn)))
+               (if lines
                    (append others
-                     (list (%make-widget key
-                             (if (equal? (ref request "widgetPlacement") "belowEditor") 'below 'above)
-                             drawn)))
+                     (list (%widget-of key (if (equal? (ref request "widgetPlacement") "belowEditor") 'below 'above) lines)))
                    others)))
            (%changed! chat)))]
       [(equal? kind "set_editor_text")
@@ -1100,6 +1182,7 @@
       (%chat-steering-set! chat '())
       (%chat-follow-ups-set! chat '())
       (%chat-live-set! chat (filter live-ended? (%chat-live chat)))
+      (%cut-off-turn! chat)
       (%set-activity! chat (activity exited))
       (%changed! chat))))
 
@@ -1215,7 +1298,9 @@
         [program
          (%set-activity! chat (activity exited))
          (%notice! chat 'error (%unreachable program))]
-        [else (%start-process! chat)])
+        [else
+         (%doubt-turn! chat)
+         (%start-process! chat)])
       (%changed! chat))))
 
 ;; In a task of its own, which a quit of the command that asks does not
@@ -1372,6 +1457,7 @@
   (%check-chat 'pi:stop! chat)
   (when (memq chat %live-chats)
     (set! %live-chats (remq chat %live-chats))
+    (%forget-turn! chat)
     (for-each timers:cancel! (%chat-timers chat))
     (let ([link (%chat-link chat)])
       (when link (%end-link! link (%chat-session-id chat) "the chat was stopped")))
@@ -1386,6 +1472,11 @@
   (%check-chat 'pi:chat-activity chat)
   (%chat-activity chat))
 
+(define (chat-interrupted-at chat)
+  (%check-chat 'pi:chat-interrupted-at chat)
+  (let* ([t (%turn-of chat)] [ms (and t (%turn-cut-off t))])
+    (and ms (ms->time ms))))
+
 (define (chat-queue chat)
   (%check-chat 'pi:chat-queue chat)
   (values (%chat-steering chat) (%chat-follow-ups chat)))
@@ -1396,7 +1487,25 @@
 
 (define (chat-widgets chat)
   (%check-chat 'pi:chat-widgets chat)
-  (%chat-widgets chat))
+  (filter %drawn? (%chat-widgets chat)))
+
+(define (chat-data chat name)
+  (%check-chat 'pi:chat-data chat)
+  (unless (string? name)
+    (assertion-violation 'pi:chat-data "not a string" name))
+  (let ([d (find (lambda (d) (string=? (%datum-name d) name))
+                 (apply append (map %widget-data (reverse (%chat-widgets chat)))))])
+    (and d (%datum-value d))))
+
+;; A message Pi has not saved yet has no entry.
+(define (item-time chat item)
+  (%check-chat 'pi:item-time chat)
+  (unless (%item? item)
+    (assertion-violation 'pi:item-time "not an item of a transcript" item))
+  (let* ([entry (and (item-entry-id item) (hashtable-ref (%chat-entries chat) (item-entry-id item) #f))]
+         [text (and entry (ref entry "timestamp"))]
+         [at (and (string? text) (rfc3339->instant text))])
+    (and at (instant->time-utc at))))
 
 (define (chat-model chat)
   (%check-chat 'pi:chat-model chat)
@@ -1447,6 +1556,7 @@
     (let ([link (%chat-link chat)])
       (when (and link (not (link-ended? link)))
         (%send-json! link (append (list '("type" . "extension_ui_response") (cons "id" (dialog-id d))) obj))))
+    (%save!)
     (%changed! chat)))
 
 (define (answer! chat d value)

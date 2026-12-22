@@ -37,6 +37,11 @@
     (pi-test/reopening:with-stopped-holder home (lambda () (killed "restart/leaving-killed.ss" home)))
     (passes "restart/second.ss" home)))
 
+(test "a question answered before Tuna was killed is not asked again"
+  (let ([home (new-home "answered")])
+    (killed "restart/answered-killed.ss" home)
+    (passes "restart/answered.ss" home)))
+
 (test "a chat stopped while it reopens leaves no Pi behind"
   (let ([home (home-with-held-pi "closed")])
     (pi-test/reopening:with-stopped-holder home (lambda () (passes "restart/closing.ss" home)))))

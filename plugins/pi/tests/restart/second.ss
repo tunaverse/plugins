@@ -19,6 +19,7 @@
   (let* ([chat (car (pi:chats))] [f (pi-test:fake chat)])
     (check-equal? (call-with-input-file "pi-pid" read) (processes:pid (pi:chat-process chat)))
     (check-equal? '("q2") (map pi:dialog-id (pi:chat-dialogs chat)))
+    (check-equal? '((("One run")) #(1)) (list (map pi:widget-lines (pi:chat-widgets chat)) (pi:chat-data chat "RUNS")))
     (test-runner:wait-until (lambda () (member '(reply #f pending ((text "Hel"))) (shown chat))) (lambda () (shown chat)))
     (test-pi:append-entry! f (test-pi:entry "u1" #f (test-pi:user-message "hi")))
     (test-pi:append-entry! f (test-pi:entry "a1" "u1" (test-pi:assistant-message "stop" (test-pi:text-block "Hello"))))

@@ -1,5 +1,5 @@
 #!tuna
-(import (pi) (chat) (processes) (ask) (buffers) (document) (views) (keys) (commands) (modes) (kill-ring) (files)
+(import (agents) (pi) (chat) (processes) (ask) (buffers) (document) (views) (keys) (commands) (modes) (kill-ring) (files)
         (web) (haml) (hooks) (tables) (saved))
 
 (define %self (current-owner))
@@ -332,6 +332,119 @@
   (when (%ask-while-working chat "Pi is working; stop it and clone the session? ")
     (pi:clone! chat)))
 
+(define (%last-reply-item chat)
+  (let loop ([items (pi:chat-transcript chat)] [last #f])
+    (if (null? items) last (loop (cdr items) (if (pi:reply? (car items)) (car items) last)))))
+
+;; Pi says that it rests before its session is read for the reply it has
+;; saved, which tells when the turn ended.
+(define (%state chat)
+  (let ([activity (pi:chat-activity chat)])
+    (cond
+      [(eq? activity (pi:activity starting)) (agents:activity starting)]
+      [(eq? activity (pi:activity exited)) (agents:activity stopped)]
+      [(and (eq? activity (pi:activity idle))
+            (let ([reply (%last-reply-item chat)]) (or (not reply) (pi:item-entry-id reply))))
+       (agents:activity idle)]
+      [else (agents:activity working)])))
+
+;; Pi runs the tools its last reply calls.
+(define (%running-call chat)
+  (let ([reply (%last-reply-item chat)])
+    (and reply
+         (find (lambda (p) (and (pi:tool-call? p) (eq? (pi:tool-call-state p) (pi:tool-state running)))) (pi:reply-parts reply)))))
+
+(define (%doing chat)
+  (let ([activity (pi:chat-activity chat)])
+    (cond
+      [(eq? activity (pi:activity running))
+       (let ([call (%running-call chat)])
+         (and call
+              (let ([argument (%main-argument call)])
+                (if (string=? argument "") (pi:tool-call-name call) (string-append (pi:tool-call-name call) ": " argument)))))]
+      [(eq? activity (pi:activity compacting)) "Compacting its context"]
+      [(eq? activity (pi:activity retrying)) "Trying again after an error"]
+      [else #f])))
+
+(define (%reply-text reply)
+  (let ([text (find pi:text? (pi:reply-parts reply))]) (and text (pi:text-string text))))
+
+;; Pi's last reply tells how the turn ended only once Pi rests: it may
+;; try again after an error.
+(define (%last-turn chat)
+  (let ([interrupted (pi:chat-interrupted-at chat)])
+    (cond
+      [(pi:chat-working? chat) #f]
+      [interrupted (agents:turn (agents:outcome failed) interrupted "Pi ended in the middle of its turn")]
+      [else (%turn-of-reply chat (%last-reply-item chat))])))
+
+;; A turn whose last tool says that it is done stops with that call.
+(define (%turn-of-reply chat reply)
+  (let* ([ended (and reply (pi:item-time chat reply))] [stop (and ended (pi:reply-stop reply))])
+    (cond
+      [(not ended) #f]
+      [(memq stop (list (pi:stop stop) (pi:stop tool-use))) (agents:turn (agents:outcome finished) ended (%reply-text reply))]
+      [(eq? stop (pi:stop aborted)) (agents:turn (agents:outcome cancelled) ended)]
+      [(eq? stop (pi:stop error))
+       (agents:turn (agents:outcome failed) ended (or (pi:reply-error reply) "The model answered with an error"))]
+      [(eq? stop (pi:stop length)) (agents:turn (agents:outcome failed) ended "The reply reached its greatest length")]
+      [else #f])))
+
+(define (%ref object key) (cond [(and (list? object) (assoc key object)) => cdr] [else #f]))
+
+(define (%string object key) (let ([v (%ref object key)]) (and (string? v) v)))
+
+(define (%time object key)
+  (let ([ms (%ref object key)])
+    (and (integer? ms) (exact? ms) (>= ms 0)
+         (make-time 'time-utc (* 1000000 (mod ms 1000)) (div ms 1000)))))
+
+(define (%run-turn run state)
+  (let ([ended (or (%time run "endedAt") (%time run "updatedAt"))])
+    (and ended
+         (cond
+           [(string=? state "complete") (agents:turn (agents:outcome finished) ended)]
+           [(member state '("failed" "partial" "rejected")) (agents:turn (agents:outcome failed) ended)]
+           [(member state '("paused" "stopped")) (agents:turn (agents:outcome cancelled) ended)]
+           [else #f]))))
+
+(define (%run-activity state)
+  (cond
+    [(member state '("queued" "running")) (agents:activity working)]
+    [(member state '("complete" "failed" "partial" "rejected" "paused" "stopped")) (agents:activity idle)]
+    [else (agents:activity unknown)]))
+
+(define (%run-facts run folder)
+  (let ([state (or (%string run "state") "")])
+    (agents:facts
+      [title (%string run "label")]
+      [program (or (%string run "agent") "Subagent")]
+      [folder folder]
+      [activity (%run-activity state)]
+      [doing (if (string=? state "queued") "Queued" (%string (%ref run "activity") "currentTool"))]
+      [turn (%run-turn run state)]
+      [started (%time run "startedAt")]
+      [subagents (%runs->subagents (%ref run "children") folder)])))
+
+;; Two steps of a workflow may share an id.
+(define (%runs->subagents runs folder)
+  (let loop ([runs (if (vector? runs) (vector->list runs) '())] [subagents '()])
+    (cond
+      [(null? runs) (reverse subagents)]
+      [(%string (car runs) "id")
+       => (lambda (id)
+            (let ([key (let next ([n 1]) (let ([key (if (fx= n 1) id (list id n))]) (if (assoc key subagents) (next (fx+ n 1)) key)))])
+              (loop (cdr runs) (cons (cons key (%run-facts (car runs) folder)) subagents))))]
+      [else (loop (cdr runs) subagents)])))
+
+;; pi-subagents writes the state of its background runs for programs, about
+;; once a second while one runs.
+(define (%subagents chat)
+  (let ([snapshot (pi:chat-data chat "PI_SUBAGENT_ASYNC_JSON")])
+    (if (and (equal? (%ref snapshot "kind") "pi-subagents.async-status-snapshot") (eqv? (%ref snapshot "version") 1))
+        (%runs->subagents (%ref snapshot "runs") (pi:chat-directory chat))
+        '())))
+
 (chat:define-source source
   (conversation? pi:chat?)
   (conversations pi:chats)
@@ -344,7 +457,7 @@
   (item-key pi:item-key)
   (draw-item %item-datum)
   (activity %activity-word)
-  (working? pi:chat-working?)
+  (state %state)
   (history prompt-history)
   (drafts drafts)
   (send %send)
@@ -368,7 +481,11 @@
   (fork %fork)
   (last-reply pi:last-reply)
   (restart pi:restart!)
-  (restartable? (lambda (chat) (eq? (pi:chat-activity chat) (pi:activity exited)))))
+  (restartable? (lambda (chat) (eq? (pi:chat-activity chat) (pi:activity exited))))
+  (name pi:chat-session-name)
+  (doing %doing)
+  (last-turn %last-turn)
+  (subagents %subagents))
 
 (commands:define-command (open [new? (and (commands:prefix-argument) #t)])
   "Shows the Pi chat used last in the current buffer's project, point in its prompt, starting one when there is none; with C-u, always a new one."

@@ -41,6 +41,8 @@
   (run! "src/app" "git" "-c" "protocol.file.allow=always" "submodule" "update" "-q" "--init" "--recursive")
   (run! "src/app" "git" "commit" "-qm" "lib")
   (run! "src/app" "git" "worktree" "add" "-q" "--detach" (path "src/app-wt"))
+  (run! "src/app/libs/lib" "git" "worktree" "add" "-q" "--detach" (path "src/lib-wt"))
+  (run! "src/app/libs/lib" "git" "worktree" "add" "-q" "--detach" (path "src/app/build/lib-wt"))
   (write-file! "src/app/notes.txt" "untracked\n")
   (write-file! "src/app/x.log" "ignored\n")
   (write-file! "src/app/build/out" "ignored\n")

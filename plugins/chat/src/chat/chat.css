@@ -150,6 +150,7 @@
   }
 
   .chat-question > .node:first-child > .chat-header {
+    display: block;
     font-size: inherit;
     font-weight: var(--tuna-font-weight-bold);
     color: var(--chat-question-title-color, var(--tuna-info));

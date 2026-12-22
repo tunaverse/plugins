@@ -5,7 +5,12 @@
 
 (define-record-type talk
   (fields kind directory (mutable session) (mutable items) (mutable questions) (mutable working?) (mutable sent)
-          (mutable answered) (mutable queue) (mutable above) (mutable below) (mutable exited?) (mutable restarts)))
+          (mutable answered) (mutable queue) (mutable above) (mutable below) (mutable exited?) (mutable restarts)
+          (mutable name) (mutable doing) (mutable turn) (mutable subagents))
+  (protocol
+    (lambda (new)
+      (lambda (kind directory session)
+        (new kind directory session '() '() #f '() '() '(() . ()) '() '() #f 0 #f #f #f '())))))
 
 (define %talks '())
 
@@ -13,8 +18,7 @@
 
 (define (start kind directory)
   (set! %started (+ %started 1))
-  (let ([t (make-talk kind directory (string-append (symbol->string kind) "-" (number->string %started)) '() '() #f '() '()
-                      '(() . ()) '() '() #f 0)])
+  (let ([t (make-talk kind directory (string-append (symbol->string kind) "-" (number->string %started)))])
     (set! %talks (append %talks (list t)))
     (changed t)
     t))
@@ -27,6 +31,10 @@
   (talk-items-set! t (append (talk-items t) (list (vector (length (talk-items t)) kind text))))
   (changed t))
 
+(define (forget-items! t n)
+  (talk-items-set! t (list-head (talk-items t) n))
+  (changed t))
+
 (define (reply! t text) (add! t 'reply text))
 
 (define (ask! t id title answers)
@@ -35,6 +43,22 @@
 
 (define (working! t working?)
   (talk-working?-set! t working?)
+  (changed t))
+
+(define (works-on! t doing)
+  (talk-doing-set! t doing)
+  (working! t #t))
+
+(define (turn-ends! t turn)
+  (talk-turn-set! t turn)
+  (working! t #f))
+
+(define (name! t name)
+  (talk-name-set! t name)
+  (changed t))
+
+(define (subagents! t subagents)
+  (talk-subagents-set! t subagents)
   (changed t))
 
 (define (queue! t steering follow-ups)

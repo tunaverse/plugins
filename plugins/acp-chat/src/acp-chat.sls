@@ -1,5 +1,5 @@
 #!tuna
-(import (acp) (chat) (ask) (buffers) (document) (views) (layout) (keys) (commands) (modes) (jsonrpc) (web) (haml)
+(import (agents) (acp) (chat) (ask) (buffers) (document) (views) (layout) (keys) (commands) (modes) (jsonrpc) (web) (haml)
         (hooks) (tables) (options) (saved) (json))
 
 (options:define-option agent acp:claude symbol? "The agent a new chat starts, a name in acp:agents.")
@@ -35,7 +35,7 @@
 (define (%current-session who)
   (or (current-session) (error who "not in an agent chat")))
 
-(define (%title s) (acp:agent-title (acp:session-agent s)))
+(define (%title s) (acp:agent-title (if s (acp:session-agent s) (agent))))
 
 (define (%line s) (if (and (fx> (string-length s) 0) (char=? (string-ref s (fx- (string-length s) 1)) #\newline)) s (string-append s "\n")))
 
@@ -197,22 +197,35 @@
       [(eq? kind (acp:permission-kind reject-once)) "n"]
       [else #f])))
 
+;; A title may name the tool alone, as Claude's for an MCP tool does, so
+;; what the tool is given is said unless the title or the content is it.
+;; A diff shows what an edit is given.
+(define (%unsaid-input call)
+  (let ([input (acp:tool-call-input call)] [said (cons (acp:tool-call-title call) (acp:tool-call-content call))]
+        [text (lambda (v) (if (string? v) v (json->string v)))])
+    (cond
+      [(or (pair? (%diffs call)) (eq? input 'null)) '()]
+      [(list? input)
+       (map (lambda (field) (string-append (car field) ": " (text (cdr field))))
+            (remp (lambda (field) (member (cdr field) said)) input))]
+      [else (list (text input))])))
+
+;; What is allowed is shown whole, since a command's second line may do
+;; what its first does not say.
 (define (%permission-datum s p)
-  (let ([call (acp:permission-tool-call p)])
+  (let* ([call (acp:permission-tool-call p)] [texts (append (filter string? (acp:tool-call-content call)) (%unsaid-input call))])
     (apply chat:question '()
-      (chat:header '() (%first-line (acp:tool-call-title call)) "\n")
+      (chat:header '() (%line (acp:tool-call-title call)))
       (append
+        (if (null? texts) '() (list (chat:message '() (%line (apply string-append (%join texts "\n"))))))
         (%diff-datums (%diffs call))
         (list (chat:answers
                 (list (cons 'key 'answers)
                       (cons 'answers
                             (map (lambda (o j)
-                                   (let ([key (%answer-key o)])
-                                     (list (cons 'label (if key
-                                                            (string-append (acp:permission-option-name o) " (" key ")")
-                                                            (acp:permission-option-name o)))
-                                           (cons 'key key)
-                                           (cons 'value j))))
+                                   (list (cons 'label (acp:permission-option-name o))
+                                         (cons 'key (%answer-key o))
+                                         (cons 'value j)))
                                  (acp:permission-options p) (iota (length (acp:permission-options p)))))))
               (chat:actions '() (chat:cancel-button '() "Cancel") "\n"))))))
 
@@ -303,6 +316,40 @@
 
 (define (%activity s) (symbol->string (acp:session-activity s)))
 
+(define (%state s)
+  (let ([activity (acp:session-activity s)])
+    (cond
+      [(eq? activity (acp:activity starting)) (agents:activity starting)]
+      [(eq? activity (acp:activity exited)) (agents:activity stopped)]
+      [(eq? activity (acp:activity idle)) (agents:activity idle)]
+      [else (agents:activity working)])))
+
+(define (%last-item s of-kind?)
+  (let loop ([items (acp:session-transcript s)] [last #f])
+    (if (null? items) last (loop (cdr items) (if (of-kind? (car items)) (car items) last)))))
+
+(define (%unfinished? item)
+  (and (acp:tool-call? item) (memq (acp:tool-call-status item) (list (acp:tool-status pending) (acp:tool-status running)))))
+
+(define (%doing s)
+  (let ([call (%last-item s %unfinished?)])
+    (and call (acp:tool-call-title call))))
+
+(define (%last-turn s)
+  (let ([stop (acp:session-last-stop s)] [ended (acp:session-stopped-at s)])
+    (define (failed message) (agents:turn (agents:outcome failed) ended message))
+    (cond
+      [(not ended) #f]
+      [(eq? stop (acp:stop end-turn))
+       (let ([reply (%last-item s acp:reply?)])
+         (agents:turn (agents:outcome finished) ended (and reply (acp:reply-text reply))))]
+      [(eq? stop (acp:stop cancelled)) (agents:turn (agents:outcome cancelled) ended)]
+      [(eq? stop (acp:stop refusal)) (failed "The model refused")]
+      [(eq? stop (acp:stop error))
+       (let ([notice (%last-item s acp:notice?)]) (failed (and notice (acp:notice-text notice))))]
+      [(eq? stop (acp:stop interrupted)) (failed "Tuna ended in the middle of its turn")]
+      [else (failed "The turn was cut short")])))
+
 (chat:define-source source
   (conversation? acp:session?)
   (conversations acp:sessions)
@@ -315,7 +362,7 @@
   (item-key %item-key)
   (draw-item %item-datum)
   (activity %activity)
-  (working? acp:session-working?)
+  (state %state)
   (history prompt-history)
   (drafts drafts)
   (send %send)
@@ -338,7 +385,10 @@
   (kill acp:close!)
   (fork %fork)
   (restart acp:restart!)
-  (restartable? %restartable?))
+  (restartable? %restartable?)
+  (name acp:session-title)
+  (doing %doing)
+  (last-turn %last-turn))
 
 (define (%ask-while-working s question)
   (or (not (acp:session-working? s)) (ask:y-or-n? question)))

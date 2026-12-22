@@ -20,6 +20,32 @@
   (projects-test/trees:run! "src/app-wt" "git" "-c" "protocol.file.allow=always" "submodule" "update" "-q" "--init")
   (check-equal? (projects-test/trees:path "src/app-wt/") (projects-test/trees:root-of "src/app-wt/libs/lib")))
 
+(test "a worktree of a submodule is a project of its own, outside the repository that holds the submodule and inside it"
+  (check-equal? (map projects-test/trees:path '("src/lib-wt/" "src/app/build/lib-wt/"))
+    (map projects-test/trees:root-of '("src/lib-wt/vendor" "src/app/build/lib-wt"))))
+
+(test "projects:linked-worktree gives a worktree's folder and the folder its repository was first checked out in, a submodule's too"
+  (let ([linked (lambda (folder)
+                  (let-values ([(worktree main) (projects:linked-worktree (projects-test/trees:path folder))]) (list worktree main)))])
+    (check-equal? (map (lambda (names) (map projects-test/trees:path names))
+                       '(("src/app-wt/" "src/app/") ("src/lib-wt/" "src/app/libs/lib/") ("src/app/build/lib-wt/" "src/app/libs/lib/")))
+      (map linked '("src/app-wt/lib" "src/lib-wt" "src/app/build/lib-wt/")))
+    (check-equal? '((#f #f) (#f #f) (#f #f) (#f #f))
+      (map linked '("src/app/lib" "src/app/libs/lib" "notes/proj" "no/such/folder")))))
+
+(test "a worktree of a bare repository, which has no main folder, and one whose repository is gone are no linked worktrees, and still projects"
+  (projects-test/trees:run! "src" "git" "clone" "-q" "--bare" "app" "bare.git")
+  (projects-test/trees:run! "src/bare.git" "git" "worktree" "add" "-q" "--detach" (projects-test/trees:path "src/bare-wt"))
+  (projects-test/trees:run! "src" "git" "clone" "-q" "app" "short")
+  (projects-test/trees:run! "src/short" "git" "worktree" "add" "-q" "--detach" (projects-test/trees:path "src/short-wt"))
+  (projects-test/trees:run! "src" "rm" "-r" "short")
+  (for-each
+    (lambda (folder)
+      (let-values ([(worktree main) (projects:linked-worktree (projects-test/trees:path folder))])
+        (check-equal? '(#f #f) (list worktree main)))
+      (check-equal? (projects-test/trees:path (string-append folder "/")) (projects-test/trees:root-of folder)))
+    '("src/bare-wt" "src/short-wt")))
+
 (test "with projects:merge-submodules? off, a submodule is a project of its own"
   (options:with ([projects:merge-submodules? #f])
     (check-equal? (map projects-test/trees:path '("src/app/libs/lib/" "src/app/libs/lib/vendor/inner/"))
@@ -60,6 +86,7 @@
       (violation (lambda () (projects:find (projects-test/trees:path "src")))))
     (hooks:remove! projects:finders yes))
   (check-equal? '(projects:find "not an absolute path") (violation (lambda () (projects:find "src/app"))))
+  (check-equal? '(projects:linked-worktree "not an absolute path") (violation (lambda () (projects:linked-worktree "src/app"))))
   (check-equal? '(projects:try-vc "not an absolute path") (violation (lambda () (projects:try-vc 'app))))
   (check-equal? '(projects:make-project "not an absolute path")
     (violation (lambda () (projects:make-project "~/app" projects:list-with-git))))

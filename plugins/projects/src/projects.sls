@@ -63,7 +63,7 @@
   (fields root lister name))
 
 (module %internals (absolute? with-slash folder-name starts-with? version-control-markers search backend merged check-lister
-                    git-listing find-listing last-slash)
+                    git-listing find-listing last-slash linked-worktree-of)
 
   (define (absolute? v) (and (string? v) (fx> (string-length v) 0) (char=? (string-ref v 0) #\/)))
 
@@ -129,23 +129,41 @@
   (define (backend root)
     (exists (lambda (marker) (and (holds? root marker) marker)) version-control-markers))
 
-  ;; A worktree's .git file points into .git/worktrees/ alone, so a
-  ;; worktree stays a project of its own.
-  (define (gitdir-into-modules? line)
-    (and (starts-with? line "gitdir: " 0)
-         (let loop ([i 9])
-           (and (fx<= (fx+ i 6) (string-length line))
-                (or (and (starts-with? line "/.git/" i)
-                         (or (starts-with? line "modules/" (fx+ i 6))
-                             (and (starts-with? line "worktrees/" (fx+ i 6))
-                                  (index-of line "modules/" (fx+ i 16)))))
-                    (loop (fx+ i 1)))))))
+  (define (first-line file)
+    (guard (c [(i/o-error? c) #f])
+      (let ([line (call-with-input-file file get-line)]) (and (string? line) line))))
 
-  (define (submodule? root)
+  ;; The parts are joined and not worked out, since a link among them would
+  ;; make .. name another folder.
+  (define (folder-named-in line from)
+    (with-slash (if (absolute? line) line (string-append from line))))
+
+  (define (git-folder root)
     (let ([git (string-append root ".git")])
       (and (not (file-directory? git))
-           (let ([line (guard (c [(i/o-error? c) #f]) (call-with-input-file git get-line))])
-             (and (string? line) (gitdir-into-modules? line))))))
+           (let ([line (first-line git)])
+             (and line (starts-with? line "gitdir: " 0)
+                  (folder-named-in (substring line 8 (string-length line)) root))))))
+
+  ;; Git keeps this file only for a worktree that git worktree added. The
+  ;; path does not tell one of a submodule from a submodule whose name
+  ;; holds worktrees.
+  (define (common-folder git)
+    (let ([line (first-line (string-append git "commondir"))]) (and line (folder-named-in line git))))
+
+  ;; A submodule of a worktree has its own folder in the worktree's.
+  (define (in-modules? git)
+    (let loop ([i 0])
+      (and (fx<= (fx+ i 6) (string-length git))
+           (or (and (starts-with? git "/.git/" i)
+                    (or (starts-with? git "modules/" (fx+ i 6))
+                        (and (starts-with? git "worktrees/" (fx+ i 6))
+                             (index-of git "modules/" (fx+ i 16)))))
+               (loop (fx+ i 1))))))
+
+  (define (submodule? root)
+    (let ([git (git-folder root)])
+      (and git (in-modules? git) (not (common-folder git)))))
 
   (define (merged root merge?)
     (let loop ([root root])
@@ -168,10 +186,10 @@
   (define (skip-spaces line i)
     (if (and (fx< i (string-length line)) (char=? (string-ref line i) #\space)) (skip-spaces line (fx+ i 1)) i))
 
-  (define (gitmodule-path line)
+  (define (setting line name)
     (let ([i (skip-blanks line 0)])
-      (and (starts-with? line "path" i)
-           (let ([i (skip-spaces line (fx+ i 4))])
+      (and (starts-with? line name i)
+           (let ([i (skip-spaces line (fx+ i (string-length name)))])
              (and (fx< i (string-length line))
                   (char=? (string-ref line i) #\=)
                   (let ([i (skip-spaces line (fx+ i 1))])
@@ -189,7 +207,7 @@
                           (let ([line (get-line p)])
                             (cond
                               [(eof-object? line) (reverse acc)]
-                              [(gitmodule-path line) => (lambda (path) (loop (cons path acc)))]
+                              [(setting line "path") => (lambda (path) (loop (cons path acc)))]
                               [else (loop acc)]))))))])
       (fold-right
         (lambda (path acc)
@@ -197,6 +215,45 @@
               (cons (substring path (string-length under) (string-length path)) acc)
               acc))
         '() paths)))
+
+  (define (without-dots folder)
+    (let loop ([parts (folder-parts folder)] [dir "/"])
+      (cond
+        [(null? parts) dir]
+        [(member (car parts) '("" ".")) (loop (cdr parts) dir)]
+        [(string=? (car parts) "..") (loop (cdr parts) (parent dir))]
+        [else (loop (cdr parts) (string-append dir (car parts) "/"))])))
+
+  (define (folder-parts folder)
+    (let loop ([i 0] [from 0] [parts '()])
+      (cond
+        [(fx= i (string-length folder)) (reverse parts)]
+        [(char=? (string-ref folder i) #\/) (loop (fx+ i 1) (fx+ i 1) (cons (substring folder from i) parts))]
+        [else (loop (fx+ i 1) from parts)])))
+
+  ;; A submodule keeps its repository in that of its parent, and names
+  ;; there the folder it is checked out in.
+  (define (submodule-folder common)
+    (let ([named (guard (c [(i/o-error? c) #f])
+                   (call-with-input-file (string-append common "config")
+                     (lambda (p)
+                       (let loop ()
+                         (let ([line (get-line p)])
+                           (and (string? line) (or (setting line "worktree") (loop))))))))])
+      (and named
+           (let ([folder (without-dots (folder-named-in named common))])
+             (and (file-directory? folder) folder)))))
+
+  (define (main-folder common)
+    (let ([common (without-dots common)])
+      (if (string=? (folder-name common) ".git") (parent common) (submodule-folder common))))
+
+  (define (linked-worktree-of folder)
+    (let* ([top (walk folder (lambda (dir) (holds? dir ".git")))]
+           [git (and top (git-folder top))]
+           [common (and git (common-folder git))]
+           [main (and common (main-folder common))])
+      (if main (values top main) (values #f #f))))
 
   (define-record-type run (fields program arguments directory path-of))
 
@@ -520,6 +577,11 @@
                   (assertion-violation 'projects:find "a finder answered neither a project nor #f" answer))
                 answer))
             (hooks:entries finders))))
+
+(define (linked-worktree folder)
+  (unless (absolute? folder)
+    (assertion-violation 'projects:linked-worktree "not an absolute path" folder))
+  (linked-worktree-of (with-slash folder)))
 
 (define (find-marked folder names)
   (unless (absolute? folder)

@@ -8,7 +8,7 @@
 
 (define-enumeration activity (starting idle working waiting exited) %activities)
 
-(define-enumeration stop (end-turn max-tokens max-turn-requests refusal cancelled error) %stops)
+(define-enumeration stop (end-turn max-tokens max-turn-requests refusal cancelled error interrupted) %stops)
 
 (define-enumeration plan-status (pending in-progress completed) %plan-statuses)
 
@@ -193,7 +193,7 @@
    link-waiters link-waiters-set! link-holds link-holds-set! link-stopped? link-stopped?-set! link-ran link-ran-set!
    make-session session-record? %session-agent %session-directory %session-id %session-id-set!
    %session-title %session-title-set! %session-activity %session-activity-set!
-   %session-last-stop %session-last-stop-set! %session-link %session-link-set!
+   %session-last-stop %session-stopped-at %session-stop! %session-link %session-link-set!
    %session-set-up? %session-set-up?-set! %session-exited? %session-exited?-set!
    %session-modes %session-modes-set! %session-mode %session-mode-set!
    %session-options %session-options-set! %session-commands %session-commands-set! %session-plan %session-plan-set!
@@ -221,7 +221,7 @@
   (define-record-type (%session make-session session-record?)
     (sealed #t)
     (fields agent directory
-            (mutable id) (mutable title) (mutable activity) (mutable last-stop) (mutable link)
+            (mutable id) (mutable title) (mutable activity) (mutable last-stop) (mutable stopped-at) (mutable link)
             (mutable set-up?) (mutable exited?)
             (mutable modes) (mutable mode) (mutable options) (mutable commands) (mutable plan) (mutable usage)
             (mutable user-config) (mutable prompts) (mutable follow-ups) (mutable permissions)
@@ -230,9 +230,13 @@
     (protocol
       (lambda (new)
         (lambda (agent directory id)
-          (new agent directory id #f (activity starting) #f #f #f #f '() #f '() '() '() #f '() '() '() '()
+          (new agent directory id #f (activity starting) #f #f #f #f #f '() #f '() '() '() #f '() '() '() '()
                '() (make-hashtable equal-hash equal?) (make-pass) #f #f '() #f (make-hashtable equal-hash equal?) '()
                (make-hashtable equal-hash equal?))))))
+
+  (define (%session-stop! s stop)
+    (%session-last-stop-set! s stop)
+    (%session-stopped-at-set! s (and stop (current-time 'time-utc))))
 
   ;; An answer finds its prompt by eq?, since two prompts may hold one
   ;; text.
@@ -265,6 +269,11 @@
 (define %agent-logins (make-eq-hashtable))
 
 (saved:define-saved %saved-sessions '() (lambda (v) (and (list? v) (for-all vector? v))))
+
+;; A turn ends with Tuna, so the next Tuna has to know which sessions had
+;; one: pairs of an agent's name and a session's id.
+(saved:define-saved %interrupted-sessions '()
+  (lambda (v) (and (list? v) (for-all (lambda (e) (and (pair? e) (symbol? (car e)) (string? (cdr e)))) v))))
 
 ;; Kept apart from the open sessions, since a session loaded again after
 ;; it closed must start with the options set in it.
@@ -317,10 +326,16 @@
   (let ([e (find (lambda (e) (and (eq? (vector-ref e 0) agent-name) (equal? (vector-ref e 1) id))) (%chosen-options))])
     (if e (vector-ref e 2) '())))
 
+(define (%save-interrupted!)
+  (let ([busy (map (lambda (s) (cons (%session-agent s) (%session-id s))) (filter %busy? (filter %session-id %sessions)))])
+    (unless (equal? busy (%interrupted-sessions))
+      (saved:set! %interrupted-sessions busy))))
+
 (define (%save!)
   (let ([open (filter %session-id %sessions)])
     (saved:set! %saved-sessions
       (map (lambda (s) (vector (%session-agent s) (%session-directory s) (%session-id s))) open))
+    (%save-interrupted!)
     (saved:set! %chosen-options
       (append
         (map (lambda (s) (vector (%session-agent s) (%session-id s) (%session-user-config s)))
@@ -640,6 +655,7 @@
     (unless (eq? old new)
       (%session-activity-set! s new)
       (when (%session-link s) (%refresh-query! (%session-link s)))
+      (%save-interrupted!)
       (activity-changed s old new))))
 
 (define (%changed! s)
@@ -1012,6 +1028,10 @@
   (%check-session 'acp:session-last-stop s)
   (%session-last-stop s))
 
+(define (session-stopped-at s)
+  (%check-session 'acp:session-stopped-at s)
+  (%session-stopped-at s))
+
 (define (session-modes s)
   (%check-session 'acp:session-modes s)
   (%session-modes s))
@@ -1156,7 +1176,7 @@
   (%clear-transcript! s)
   (%session-exited?-set! s #f)
   (%session-set-up?-set! s #f)
-  (%session-last-stop-set! s #f)
+  (%session-stop! s #f)
   (%open! s)
   (%changed! s))
 
@@ -1239,10 +1259,10 @@
       (%session-prompts-set! s (remq p (%session-prompts s)))
       (cond
         [error
-         (%session-last-stop-set! s (stop error))
+         (%session-stop! s (stop error))
          (%notice! s 'error (%message-of error))
          (prompt-refused s (prompt-text p))]
-        [else (%session-last-stop-set! s (%stop-of (ref result "stopReason")))])
+        [else (%session-stop! s (%stop-of (ref result "stopReason")))])
       (when (and head? (pair? (%session-prompts s)) (not (%session-cancelling? s)))
         (%user-message! s (prompt-text (car (%session-prompts s))) #f))
       (when (null? (%session-prompts s))
@@ -1351,7 +1371,7 @@
 
 ;; The configuration's agents are set after this body runs, and so before
 ;; the task starts.
-(let ([saved (%saved-sessions)])
+(let ([saved (%saved-sessions)] [interrupted (%interrupted-sessions)])
   (unless (null? saved)
     (spawn-task
       (lambda (restore)
@@ -1359,6 +1379,8 @@
           (lambda (v)
             (let ([s (make-session (vector-ref v 0) (vector-ref v 1) (vector-ref v 2))])
               (%session-user-config-set! s (%chosen-options-of (vector-ref v 0) (vector-ref v 2)))
+              (when (member (cons (vector-ref v 0) (vector-ref v 2)) interrupted)
+                (%session-stop! s (stop interrupted)))
               (set! %sessions (append %sessions (list s)))
               (cond
                 [(tables:ref agents (%session-agent s) #f) (%open! s)]

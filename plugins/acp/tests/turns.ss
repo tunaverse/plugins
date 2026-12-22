@@ -50,9 +50,12 @@
   (acp-test:idle s)
   (check-equal? '((idle working) (working waiting) (waiting working) (working idle)) (activities!)))
 
-(test "a turn that ends normally leaves acp:session-last-stop end-turn"
-  (acp-test:turn! s "(say \"m3\" \"Fine\")")
-  (check-equal? (acp:stop end-turn) (acp:session-last-stop s)))
+(test "a turn that ends normally leaves acp:session-last-stop end-turn, and when it ended"
+  (let ([before (current-time 'time-utc)])
+    (acp-test:turn! s "(say \"m3\" \"Fine\")")
+    (check-equal? (acp:stop end-turn) (acp:session-last-stop s))
+    (check (time<=? before (acp:session-stopped-at s)))
+    (check (time<=? (acp:session-stopped-at s) (current-time 'time-utc)))))
 
 (test "a turn ended by acp:cancel! leaves cancelled, a notice, and the texts waiting for the turn's end back"
   (acp:send! s "(say \"m4\" \"Wait\") (gate \"never\")")

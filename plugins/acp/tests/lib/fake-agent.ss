@@ -220,14 +220,21 @@
 
 (define (stopped? t) (with-mutex lock (or (turn-cancelled? t) (pair? (turn-steers t)))))
 
-(define (ask! s t id)
+(define notes-edit
+  '(("title" . "Edit notes.txt") ("kind" . "edit") ("status" . "pending")
+    ("content" . #((("type" . "diff") ("path" . "/tmp/notes.txt") ("oldText" . "apple") ("newText" . "pear"))))))
+
+;; As Claude's adapter asks to run a command or a tool: texts are the
+;; call's content, and input what the tool is given.
+(define (execution title texts input)
+  (list (cons "title" title) '("kind" . "execute") '("status" . "pending") (cons "rawInput" input)
+        (cons "content" (list->vector (map (lambda (text) (list '("type" . "content") (cons "content" (list '("type" . "text") (cons "text" text))))) texts)))))
+
+(define (ask! s t id call)
   (let ([request-id (format "permission-~a" (next!))])
     (send! (make-json-rpc-request request-id "session/request_permission"
              (list (cons "sessionId" (session-id s))
-                   (cons "toolCall" (list (cons "toolCallId" id) '("title" . "Edit notes.txt") '("kind" . "edit")
-                                          '("status" . "pending")
-                                          (cons "content" (vector '(("type" . "diff") ("path" . "/tmp/notes.txt")
-                                                                    ("oldText" . "apple") ("newText" . "pear"))))))
+                   (cons "toolCall" (cons (cons "toolCallId" id) call))
                    (cons "options" '#((("optionId" . "allow-once") ("name" . "Yes") ("kind" . "allow_once"))
                                       (("optionId" . "allow-always") ("name" . "Always") ("kind" . "allow_always"))
                                       (("optionId" . "reject") ("name" . "No") ("kind" . "reject_once")))))))
@@ -286,7 +293,8 @@
             (tool-update! s t (list '("sessionUpdate" . "tool_call_update") (cons "toolCallId" (cadr step))
                                     (cons "status" (case (car step) [(running) "in_progress"] [(done) "completed"] [else "failed"]))))
             (loop (cdr steps))]
-           [(ask) (ask! s t (cadr step)) (loop (cdr steps))]
+           [(ask) (ask! s t (cadr step) notes-edit) (loop (cdr steps))]
+           [(ask-to-run) (ask! s t (cadr step) (apply execution (cddr step))) (loop (cdr steps))]
            [(gate) (wait-for-gate! t (cadr step)) (loop (cdr steps))]
            [(pause) (pause! (cadr step)) (loop (cdr steps))]
            [(plan)

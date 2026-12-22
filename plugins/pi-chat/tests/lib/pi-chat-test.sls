@@ -70,8 +70,6 @@
 
 (define (ref object key) (let ([pair (and (pair? object) (assoc key object))]) (and pair (cdr pair))))
 
-(keys:bind! keys:global "C-c a d" chat:next-question)
-
 (keys:bind! keys:global "C-c a p" pi-chat:open)
 
 (keys:bind! keys:global "C-c a t" chat:toggle)

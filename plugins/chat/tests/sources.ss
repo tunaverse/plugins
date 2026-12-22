@@ -91,20 +91,20 @@
   (test-user:settle)
   (check-equal? '("Agents ask 2 questions" "Agents wait for an answer; click to go to the question") (chat-test:waiting)))
 
-(test "chat:next-question goes to the oldest question; on its answers a key answers with the answer that has it"
-  (test-user:press! "C-c a d")
+(test "agents:next goes to the chat that has waited longest; on its answers a key answers with the answer that has it"
+  (test-user:press! "C-x a TAB")
   (check (eq? p (chat-test:current)))
   (check-equal? '("no answer on y") (chat-test:press! "y"))
   (test-user:press! "RET")
   (check-equal? '(("p1" . go)) (chat-test/fake-talks:talk-answered p))
   (check-equal? '("Echo asks" "Echo waits for an answer; click to go to the question") (chat-test:waiting))
-  (test-user:press! "C-c a d")
+  (test-user:press! "C-x a TAB")
   (check (eq? e (chat-test:current)))
   (check-equal? '("no answer on x") (chat-test:press! "x"))
   (test-user:press! "n")
   (check-equal? '(("e1" . no)) (chat-test/fake-talks:talk-answered e))
   (check-equal? #f (chat-test:waiting))
-  (check-equal? '("no question waits") (chat-test:press! "C-c a d")))
+  (check-equal? '("No agent needs you") (chat-test:press! "C-x a")))
 
 (test "without a fork clause f raises; without last-reply the last reply drawn is copied, as its item text"
   (chat:show! p)

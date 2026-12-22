@@ -47,13 +47,18 @@
   (let ([reply (cadr (pi:chat-transcript chat))])
     (check-equal? '(idle "fake-model" #f) (list (pi:chat-activity chat) (pi:reply-model reply) (pi:reply-error reply)))))
 
-(test "a message of yours counts the images it carries"
+(test "pi:item-time is when Pi saved the item"
+  (let ([time (pi:item-time chat (cadr (pi:chat-transcript chat)))])
+    (check-equal? '(time-utc 1794916800 0) (list (time-type time) (time-second time) (time-nanosecond time))))
+  (check-equal? '(pi:item-time "not an item of a transcript") (pi-test:violation (lambda () (pi:item-time chat "a1")))))
+
+(test "a message of yours counts the images it carries, and has no time while Pi has not saved it"
   (let ([with-image '(("role" . "user") ("timestamp" . 1)
                       ("content" . #((("type" . "text") ("text" . "Look")) (("type" . "image") ("data" . "") ("mimeType" . "image/png")))))])
     (test-pi:say! f (test-pi:event "message_start" (cons "message" with-image)) (test-pi:event "message_end" (cons "message" with-image)))
     (wait-for-items 3)
     (let ([m (list-ref (pi:chat-transcript chat) 2)])
-      (check-equal? '("Look" 1) (list (pi:user-message-text m) (pi:user-message-images m))))))
+      (check-equal? '("Look" 1 #f) (list (pi:user-message-text m) (pi:user-message-images m) (pi:item-time chat m))))))
 
 (test "after a settle pi reads only the entries since the last it saw"
   (pi-test:activities!)

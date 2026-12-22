@@ -52,4 +52,3 @@
 
 (keys:bind! keys:global "C-c a t" chat:toggle)
 (keys:bind! keys:global "C-c a r" chat:add-region)
-(keys:bind! keys:global "C-c a d" chat:next-question)

@@ -23,15 +23,18 @@
   (test-user:type! "!")
   (check-equal? "draft!" (chat-test:prompt-text e)))
 
-(test "chat:next-question puts point on the first answer, and RET answers with the answer at point"
-  (layout:switch-to-buffer (buffers:make "other" ""))
-  (test-user:press! "C-c a d")
+(define (to-answer!)
+  (layout:switch-to-buffer (or (buffers:find "other") (buffers:make "other" "")))
+  (test-user:press! "C-x a TAB"))
+
+(test "C-x a shows a chat that asks with point on its question; TAB goes to its first answer, and RET answers with the answer at point"
+  (to-answer!)
   (check (eq? b (views:buffer (chat-test:view))))
   (test-user:press! "C-n RET")
   (check-equal? '(("d1" . block)) (answered))
   (check-equal? '() (questions)))
 
-(test "a question with buttons answers with the button at point; next-question puts point on its first button"
+(test "a question with buttons answers with the button at point; TAB puts point on its first button"
   (chat-test/fake-talks:ask! e "d2" "Clear?" 'buttons)
   (test-user:settle)
   (chat-test:at! b "No")
@@ -39,14 +42,15 @@
   (check-equal? '("d2" . #f) (car (answered)))
   (chat-test/fake-talks:ask! e "d3" "Again?" 'buttons)
   (test-user:settle)
-  (test-user:press! "C-c a d RET")
+  (to-answer!)
+  (test-user:press! "RET")
   (check-equal? '("d3" . #t) (car (answered))))
 
-(test "off a button, a question with buttons and no answers says which to push"
+(test "off its buttons, a question answers nothing and says which key goes to them"
   (chat-test/fake-talks:ask! e "d4" "Sure?" 'buttons)
   (test-user:settle)
   (chat-test:at! b "Sure?")
-  (check-equal? '("push Yes or No") (chat-test:press! "RET"))
+  (check-equal? '("TAB goes to the answers") (chat-test:press! "RET"))
   (test-user:press! "C-c C-k")
   (check-equal? '() (questions))
   (check-equal? #f (assoc "d4" (answered))))
@@ -54,7 +58,7 @@
 (test "a field without lines refuses a line break, RET answers with what is typed, and a rewrite of the chat keeps it"
   (chat-test/fake-talks:ask! e "d5" "Name" 'field)
   (test-user:settle)
-  (test-user:press! "C-c a d")
+  (to-answer!)
   (test-user:type! "Zep")
   (chat-test/fake-talks:queue! e '("x") '())
   (test-user:settle)
@@ -63,13 +67,12 @@
   (test-user:press! "RET")
   (check-equal? '("d5" . "Zeppo") (car (answered))))
 
-(test "a field of many lines takes S-RET, and next-question puts point after the text it holds"
+(test "a field of many lines takes S-RET, and TAB from the question puts point after the text it holds"
   (chat-test/fake-talks:ask! e "d6" "Edit" 'lines)
   (test-user:settle)
-  (test-user:press! "C-c a d")
+  (to-answer!)
   (test-user:type! "One")
-  (layout:switch-to-buffer (buffers:make "elsewhere" ""))
-  (test-user:press! "C-c a d")
+  (to-answer!)
   (test-user:press! "S-RET")
   (test-user:type! "Two")
   (test-user:press! "RET")
@@ -93,4 +96,64 @@
   (chat-test/fake-talks:reply! e "Said")
   (test-user:settle)
   (check-equal? '("no question is at point") (chat-test:reports-during (lambda () (chat-test:at! b "Said") (chat-test:run! chat:answer))))
-  (check-equal? '("no question waits") (chat-test:press! "C-c a d")))
+  (check-equal? '("no question is at point") (chat-test:reports-during (lambda () (chat-test:run! chat:go-to-answer)))))
+
+;; Each with the message a RET off the answers gives, and what TAB, then
+;; typing or nothing, then RET answers.
+(define kinds
+  (list
+    (list "buttons" 'buttons "TAB goes to the answers" "" #t)
+    (list "a list" '(((label . "Allow") (key . #f) (value . allow)) ((label . "Block") (key . #f) (value . block))) "TAB goes to the answers" "" 'allow)
+    (list "a field" 'field "TAB goes to the field" "Zep" "Zep")
+    (list "several lines" 'lines "TAB goes to the field" "Zep" "Zep")))
+
+(for-each
+  (lambda (kind)
+    (let-values ([(name answers message typed value) (apply values kind)])
+      (test (string-append "RET twice after C-x a answers nothing for a question with " name "; TAB, then RET, answers it")
+        (chat-test/fake-talks:ask! e name "Drop the table?" answers)
+        (test-user:settle)
+        (let ([before (answered)])
+          (layout:switch-to-buffer (buffers:find "other"))
+          (check-equal? (list message message) (chat-test:press! "C-x a RET RET"))
+          (check-equal? before (answered))
+          (test-user:press! "TAB")
+          (test-user:type! typed)
+          (test-user:press! "RET")
+          (check-equal? (cons (cons name value) before) (answered))))))
+  kinds)
+
+(define (element-of class text)
+  (find (lambda (el) (equal? text (test-user:element-text el))) (test-user:elements (test-user:screen) class)))
+
+(for-each
+  (lambda (kind)
+    (let-values ([(name answers message typed value) (apply values kind)])
+      (test (string-append "a click on the text that says an agent asks answers nothing, for a question with " name "; a click on the answer does")
+        (chat-test/fake-talks:ask! e name "Drop the table?" answers)
+        (layout:switch-to-buffer (buffers:find "other"))
+        (test-user:settle)
+        (let ([before (answered)])
+          (test-user:click-element! (chat-test:element "chat-waiting"))
+          (check (eq? b (views:buffer (chat-test:view))))
+          (chat-test:press! "RET RET")
+          (check-equal? before (answered))
+          (case answers
+            [(buttons) (test-user:click-element! (element-of "ui-button" "Yes"))]
+            [(field lines)
+             (test-user:press! "TAB")
+             (test-user:type! typed)
+             (test-user:click-element! (element-of "ui-button" "Answer"))]
+            [else (test-user:click-element! (element-of "ui-label" "Allow"))])
+          (check-equal? (cons (cons name value) before) (answered))))))
+  kinds)
+
+(test "TAB in a field indents as in any text, and stays in the field"
+  (chat-test/fake-talks:ask! e "tab" "Edit" 'lines)
+  (test-user:settle)
+  (to-answer!)
+  (test-user:type! "a")
+  (test-user:press! "S-RET TAB")
+  (test-user:type! "b")
+  (test-user:press! "RET")
+  (check-equal? "tab" (car (car (answered)))))

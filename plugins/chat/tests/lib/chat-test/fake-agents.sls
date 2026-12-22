@@ -1,5 +1,5 @@
 #!tuna
-(import (chat-test fake-talks) (chat) (buffers) (document) (views) (modes) (hooks) (tables) (saved) (haml))
+(import (chat-test fake-talks) (agents) (chat) (buffers) (document) (views) (modes) (hooks) (tables) (saved) (haml))
 
 (saved:define-saved echo-history '() list?)
 
@@ -22,6 +22,7 @@
     (case (vector-ref item 1)
       [(reply) (apply chat:reply (list (cons 'key key)) (chat:markdown-blocks text (chat:text-state live) 0))]
       [(history) (apply chat:reply (list (cons 'key key)) (chat:markdown-blocks text (chat:text-state history) 0))]
+      [(notice) (chat:notice (list (cons 'key key) '(level . error)) text "\n")]
       [(thinking)
        (let ([unfolded? (open? 0 (chat:thinking-shown?))])
          (chat:reply (list (cons 'key key))
@@ -61,6 +62,15 @@
   (chat:changed! t))
 
 (define (%activity t) (if (chat-test/fake-talks:talk-working? t) "running" "idle"))
+
+(define (%state t)
+  (cond
+    [(chat-test/fake-talks:talk-exited? t) (agents:activity stopped)]
+    [(chat-test/fake-talks:talk-working? t) (agents:activity working)]
+    [else (agents:activity idle)]))
+
+;; A test gives a procedure for a clause that raises.
+(define (%doing t) (let ([doing (chat-test/fake-talks:talk-doing t)]) (if (procedure? doing) (doing) doing)))
 
 (define (%take-queue t)
   (let ([q (chat-test/fake-talks:talk-queue t)])
@@ -105,7 +115,7 @@
   (item-key (lambda (item) (vector-ref item 0)))
   (draw-item %draw-item)
   (activity %activity)
-  (working? chat-test/fake-talks:talk-working?)
+  (state %state)
   (history echo-history)
   (drafts echo-drafts)
   (send (%sender 'send))
@@ -127,7 +137,11 @@
   (restartable? chat-test/fake-talks:talk-exited?)
   (commands (lambda (t) '(("echo" . "Says it again") ("plain" . #f))))
   (kill chat-test/fake-talks:end!)
-  (fork %fork))
+  (fork %fork)
+  (name chat-test/fake-talks:talk-name)
+  (doing %doing)
+  (last-turn chat-test/fake-talks:talk-turn)
+  (subagents chat-test/fake-talks:talk-subagents))
 
 (chat:define-source parrot
   (conversation? (chat-test/fake-talks:of-kind 'parrot))
@@ -141,7 +155,7 @@
   (item-key (lambda (item) (vector-ref item 0)))
   (draw-item %draw-item)
   (activity %activity)
-  (working? chat-test/fake-talks:talk-working?)
+  (state %state)
   (history parrot-history)
   (drafts parrot-drafts)
   (send (%sender 'send))

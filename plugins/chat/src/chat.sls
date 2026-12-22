@@ -1,7 +1,7 @@
 #!tuna
 (import (projects) (markdown) (ask) (buffers) (document) (views) (layout) (keys) (commands) (modes)
-        (status-line) (ui) (kill-ring) (files) (editing) (jump-history) (faces) (web) (haml) (hooks) (options) (tables)
-        (saved))
+        (agents) (agents looking) (status-line) (ui) (kill-ring) (files) (editing) (jump-history) (faces) (web) (haml)
+        (hooks) (options) (tables) (saved))
 
 (define %self (current-owner))
 
@@ -28,6 +28,8 @@
 
 (tables:define-table answers-keymap "Keys on a question's list of answers.")
 
+(tables:define-table %field-keymap)
+
 (tables:define-table status-keymap "Clicks on a chat's status segment.")
 
 (hooks:define-hook %mode-hook)
@@ -52,9 +54,9 @@
 (define-record-type (%source %make-source %source?)
   (sealed #t)
   (fields conversation? conversations title mode directory session start items item-key draw-item activity
-          working? history drafts send cancel item-text location questions question-id draw-question answer
+          state history drafts send cancel item-text location questions question-id draw-question answer
           cancel-question queue follow-up send-now take-queue refused? status commands above below kill fork
-          last-reply restart restartable?))
+          last-reply restart restartable? name doing last-turn subagents))
 
 (define (%checked-source s)
   (unless (symbol? (%source-mode s))
@@ -79,13 +81,13 @@
   (lambda (x)
     (define fields
       '(conversation? conversations title mode directory session start items item-key draw-item activity
-        working? history drafts send cancel item-text location questions question-id draw-question answer
+        state history drafts send cancel item-text location questions question-id draw-question answer
         cancel-question queue follow-up send-now take-queue refused? status commands above below kill fork
-        last-reply restart restartable?))
+        last-reply restart restartable? name doing last-turn subagents))
     (define plain-values '(mode history drafts))
     (define required
       '(conversation? conversations title mode directory session start items item-key draw-item activity
-        working? history drafts send cancel))
+        state history drafts send cancel))
     (define question-clauses '(questions question-id draw-question answer cancel-question))
     (define restart-clauses '(restart restartable?))
     (define (invalid c) (syntax-violation 'chat:source "invalid clause" x c))
@@ -260,7 +262,7 @@
 (buffers:define-kind question (content nodes) (consent %refuse-edits) (keymap question-keymap) (draw %draw-question))
 (buffers:define-kind message (consent %refuse-edits) (draw %draw-message))
 (buffers:define-kind answers (content nodes) (consent %refuse-edits) (keymap answers-keymap) (draw %draw-answers))
-(buffers:define-kind field (isolating) (consent %field-edit?) (draw %draw-field))
+(buffers:define-kind field (isolating) (consent %field-edit?) (keymap %field-keymap) (draw %draw-field))
 (buffers:define-kind actions (stops children) (consent %refuse-edits) (draw %draw-actions))
 (buffers:define-kind queue (content nodes) (consent %refuse-edits) (draw %draw-queue))
 (buffers:define-kind %queued (consent %refuse-edits) (draw %draw-queued))
@@ -284,13 +286,6 @@
 (define %draft-sessions (make-weak-eq-hashtable))
 
 (define %folds (make-hashtable equal-hash equal?))
-
-;; Questions are numbered in the order they are first drawn: two drawn
-;; in one millisecond would tie on the clock, and the older must still
-;; come first.
-(define %question-seen (make-hashtable equal-hash equal?))
-
-(define %questions-drawn 0)
 
 (define %own-notices (make-eq-hashtable))
 
@@ -337,7 +332,16 @@
 
 (define (%title entry c) ((%source-title (cdr entry)) c))
 
+;; The first turn of a conversation may be over before the batch that
+;; began it ends, when it is first told of.
+(define %first-changed (make-weak-eq-hashtable))
+
+(define (%now) (current-time 'time-utc))
+
 (define (%mark-dirty! c)
+  (unless (hashtable-contains? %first-changed c)
+    (hashtable-set! %first-changed c (%now)))
+  (%note-activity! c)
   (unless (memq c %dirty)
     (set! %dirty (cons c %dirty))))
 
@@ -690,6 +694,10 @@
 
 (define (%answer-field answer name) (cond [(assq name answer) => cdr] [else #f]))
 
+(define (%answer-text answer)
+  (let ([label (%answer-field answer 'label)] [key (%answer-field answer 'key)])
+    (if key (string-append label " (" key ")") label)))
+
 (define (%question-datum entry c q)
   (let ([d ((%source-draw-question (cdr entry)) c q)])
     (unless (and (pair? d) (eq? (car d) 'chat:question))
@@ -707,7 +715,7 @@
     (when list-node
       (let ([answers (list->vector (%attribute answers-node 'answers))])
         (ui:set-rows! b list-node (vector-length answers)
-          (lambda (i) (ui:label (%answer-field (vector-ref answers i) 'label)))
+          (lambda (i) (ui:label (%answer-text (vector-ref answers i))))
           (lambda (i) ((%source-answer (cdr entry)) c q (%answer-field (vector-ref answers i) 'value))))))))
 
 ;; A question's node is written once and removed once, never rewritten,
@@ -717,14 +725,10 @@
     (let remove ()
       (let ([gone (find (lambda (n) (not (member (%attribute n 'key) ids))) (%children (%part b 'chat:%questions)))])
         (when gone
-          (hashtable-delete! %question-seen (cons (car entry) (%attribute gone 'key)))
           (buffers:splice! b (document:node-start gone) (document:node-end gone) (document:from-datum))
           (remove))))
     (for-each
       (lambda (q id)
-        (unless (hashtable-contains? %question-seen (cons (car entry) id))
-          (set! %questions-drawn (fx+ %questions-drawn 1))
-          (hashtable-set! %question-seen (cons (car entry) id) %questions-drawn))
         (unless (%question-node-of b id)
           (let ([at (fx- (document:node-end (%part b 'chat:%questions)) 1)])
             (buffers:splice! b at at (document:from-datum (%question-datum entry c q)))
@@ -836,6 +840,7 @@
         (list (list (document:node-start t) (document:node-end t) '()))))))
 
 (define (%end! c)
+  (%forget-agent! c)
   (let ([b (hashtable-ref %buffers c #f)])
     (hashtable-delete! %buffers c)
     (set! %used (remq c %used))
@@ -843,6 +848,210 @@
       (hashtable-delete! %claims b)
       (when (buffers:live? b)
         (spawn-task (lambda (restore) (when (buffers:live? b) (buffers:kill! b))))))))
+
+;;; The chats as agents
+
+(define (%reporting thunk)
+  (guard (c [(not (or (cancelled? c) (warning-only? c))) (report c)])
+    (thunk)))
+
+(define (%working? entry c) (eq? ((%source-state (cdr entry)) c) (agents:activity working)))
+
+(define (%questions-of entry c)
+  (let ([questions (%source-questions (cdr entry))])
+    (if questions (questions c) '())))
+
+(define %agent-keys (make-weak-eq-hashtable))
+
+(define (%chat-of-key key)
+  (exists (lambda (p) (and (equal? (hashtable-ref %agent-keys (cdr p) #f) key) p)) (%live-entries)))
+
+(define (%asking-chat key)
+  (or (%chat-of-key key) (error 'chat "the chat has ended")))
+
+(define (%end-conversation! key)
+  (let* ([p (%asking-chat key)] [kill (%source-kill (cdr (car p)))])
+    (unless kill
+      (error 'chat (string-append (%title (car p) (cdr p)) " has no way to end a chat")))
+    (kill (cdr p))))
+
+(agents:define-source %agents
+  (open (lambda (key) (let ([p (%chat-of-key key)]) (and p (begin (%show-question! (car p) (cdr p)) #t)))))
+  (stop (lambda (key) (cancel! (cdr (%asking-chat key)))))
+  (end %end-conversation!)
+  (answer (lambda (key id value) (answer-question! (cdr (%asking-chat key)) id value))))
+
+;; A key made before the agent has named its session must not be that of a
+;; chat an earlier Tuna left starting.
+(define %this-run (let ([t (%now)]) (list (time-second t) (time-nanosecond t))))
+
+(define %keys-made 0)
+
+(define (%starting-key entry)
+  (set! %keys-made (fx+ %keys-made 1))
+  (list (car entry) 'starting %this-run %keys-made))
+
+(define (%starting-key? key) (eq? (cadr key) 'starting))
+
+;; An agent is a session: a chat that goes on in another is another agent,
+;; whose turns so far are none of its news.
+(define (%agent-key! entry c)
+  (let* ([old (hashtable-ref %agent-keys c #f)] [session (%session entry c)]
+         [key (cond [session (list (car entry) session)] [old] [else (%starting-key entry)])])
+    (unless (equal? key old)
+      (cond
+        [(and old (%starting-key? old)) (agents:rekey! %agents old key)]
+        [old
+         (%forget-agent! c)
+         (hashtable-set! %first-changed c (%now))])
+      (hashtable-set! %agent-keys c key))
+    key))
+
+;; A session opened again while its ended conversation closes has two for
+;; a moment.
+(define (%forget-agent! c)
+  (let ([key (hashtable-ref %agent-keys c #f)])
+    (hashtable-delete! %agent-keys c)
+    (when (and key (not (%chat-of-key key)))
+      (agents:gone! %agents key))))
+
+(define (%datum-text d)
+  (cond
+    [(string? d) d]
+    [(pair? d) (apply string-append (map %datum-text (cddr d)))]
+    [else ""]))
+
+(define (%parts-of-kind parts kind) (filter (lambda (part) (and (pair? part) (eq? (car part) kind))) parts))
+
+(define (%options-of choices)
+  (let loop ([choices choices] [n 1] [options '()])
+    (if (null? choices)
+        (reverse options)
+        (let* ([key (car (car choices))] [taken (map ask:option-key options)]
+               [key (if (and key (fx= (string-length key) 1) (not (member key taken))) key (number->string n))])
+          (if (or (fx> n 9) (member key taken))
+              '()
+              (loop (cdr choices) (fx+ n 1) (cons (ask:option key (cadr (car choices)) (caddr (car choices))) options)))))))
+
+(define (%button-choice button)
+  (let ([label (%datum-text button)])
+    (list (and (fx> (string-length label) 0) (string (char-downcase (string-ref label 0))))
+          label (%answer-field (cadr button) 'value))))
+
+;; A question that shows more than words, such as a diff, or that takes
+;; text, is answered only where all of it is seen.
+(define (%agent-question entry c q)
+  (let* ([parts (cddr ((%source-draw-question (cdr entry)) c q))]
+         [words (%join (map (lambda (part) (%trimmed (%datum-text part)))
+                            (append (%parts-of-kind parts 'chat:header) (%parts-of-kind parts 'chat:message)))
+                       " ")]
+         [in-words? (for-all (lambda (part) (and (pair? part) (memq (car part) '(chat:header chat:message chat:answers chat:actions)))) parts)]
+         [lists (%parts-of-kind parts 'chat:answers)]
+         [buttons (apply append (map (lambda (part) (%parts-of-kind (cddr part) 'chat:answer-button)) (%parts-of-kind parts 'chat:actions)))])
+    (agents:question (%question-id entry q) (apply string-append words)
+      (cond
+        [(not in-words?) '()]
+        [(pair? lists)
+         (%options-of (map (lambda (a) (list (%answer-field a 'key) (%answer-field a 'label) (%answer-field a 'value)))
+                           (%answer-field (cadr (car lists)) 'answers)))]
+        [else (%options-of (map %button-choice buttons))]))))
+
+;; A question is written once, and drawing one may take the whole of a
+;; diff, so what is told of it is made once too.
+(define %agent-questions (make-weak-eq-hashtable))
+
+(define (%agent-questions! entry c)
+  (let* ([before (hashtable-ref %agent-questions c '())]
+         [now (map (lambda (q)
+                     (let ([id (%question-id entry q)])
+                       (or (find (lambda (told) (equal? (agents:question-id told) id)) before)
+                           (%agent-question entry c q))))
+                   (%questions-of entry c))])
+    (hashtable-set! %agent-questions c now)
+    now))
+
+(define %first-messages (make-weak-eq-hashtable))
+
+(define (%drawn-as? entry c item kind)
+  (let ([d (%cached-item-datum entry c item)]) (and (pair? d) (eq? (car d) kind))))
+
+;; Your first message names a session nobody has named. An agent may tell
+;; a session's name once and not again after a restart, so a title known
+;; is not given up for the message.
+(define (%agent-title entry c key)
+  (let ([name (%source-name (cdr entry))] [a (agents:agent %agents key)])
+    (or (and name (name c))
+        (and (not (and a (agents:program-title a))) (%first-message entry c)))))
+
+(define (%first-message entry c)
+  (let ([found (hashtable-ref %first-messages c #f)] [session (%session entry c)] [item-text (%source-item-text (cdr entry))])
+    (if (and found (equal? (car found) session))
+        (cdr found)
+        (let* ([item (and item-text (find (lambda (i) (%drawn-as? entry c i 'chat:user-message)) ((%source-items (cdr entry)) c)))]
+               [text (and item (item-text item))])
+          (when text
+            (hashtable-set! %first-messages c (cons session text)))
+          text))))
+
+(define (%last-notice entry c)
+  (let ([items ((%source-items (cdr entry)) c)])
+    (and (pair? items)
+         (let ([last (car (last-pair items))])
+           (and (%drawn-as? entry c last 'chat:notice) (%datum-text (%cached-item-datum entry c last)))))))
+
+;; What each chat's program did before it stopped, noted at every change,
+;; since a program may start a turn and end within one batch.
+(define %last-activity (make-weak-eq-hashtable))
+
+(define %cut-off-turns (make-weak-eq-hashtable))
+
+(define (%note-activity! c)
+  (%reporting
+    (lambda ()
+      (let* ([entry (%entry-of c)] [activity (and entry ((%source-state (cdr entry)) c))])
+        (unless (or (not activity) (eq? activity (agents:activity stopped)))
+          (hashtable-delete! %cut-off-turns c)
+          (hashtable-set! %last-activity c activity))))))
+
+;; A program that ends in the middle of a turn, or before it was ready,
+;; has no end of its own to tell.
+(define (%cut-off-turn entry c)
+  (or (hashtable-ref %cut-off-turns c #f)
+      (and (memq (hashtable-ref %last-activity c #f) (list (agents:activity working) (agents:activity starting)))
+           (let ([turn (agents:turn (agents:outcome failed) (%now)
+                         (or (%last-notice entry c) (string-append (%title entry c) " ended in the middle of its turn")))])
+             (hashtable-set! %cut-off-turns c turn)
+             turn))))
+
+(define (%turn-of entry c activity)
+  (or (and (eq? activity (agents:activity stopped)) (%cut-off-turn entry c))
+      (let ([last-turn (%source-last-turn (cdr entry))]) (and last-turn (last-turn c)))))
+
+(define (%tell-agent! entry c)
+  (let* ([s (cdr entry)] [key (%agent-key! entry c)] [activity ((%source-state s) c)]
+         [optional (lambda (clause) (and clause (clause c)))])
+    (agents:tell! %agents key
+      (agents:facts
+        [title (%agent-title entry c key)]
+        [program (%title entry c)]
+        [folder (%directory entry c)]
+        [activity activity]
+        [doing (optional (%source-doing s))]
+        [questions (%agent-questions! entry c)]
+        [turn (%turn-of entry c activity)]
+        [started (hashtable-ref %first-changed c #f)]
+        [subagents (or (optional (%source-subagents s)) '())]
+        [buffer (%buffer-of entry c)]))))
+
+(define (%start-choices folder)
+  (fold-right
+    (lambda (entry choices)
+      (let ([title #f])
+        (%reporting (lambda () (set! title (%title entry #f))))
+        (if title
+            (cons (cons (string-append title " chat") (lambda () (show! ((%source-start (cdr entry)) folder)))) choices)
+            choices)))
+    '() (%source-entries)))
 
 (define (%redraw-dirty!)
   (let ([dirty %dirty])
@@ -852,7 +1061,9 @@
         (let ([entry (%entry-of c)])
           (cond
             [(not entry)]
-            [(%live? entry c) (%rewrite! entry c (%buffer-of entry c))]
+            [(%live? entry c)
+             (%reporting (lambda () (%rewrite! entry c (%buffer-of entry c))))
+             (%reporting (lambda () (%tell-agent! entry c)))]
             [else (%end! c)])))
       dirty)
     (%convert-waiting!)
@@ -1096,28 +1307,51 @@
              (if questions (map (lambda (q) (list (car p) (cdr p) q)) (questions (cdr p))) '())))
          (%live-entries))))
 
-(define (%seen w)
-  (hashtable-ref %question-seen (cons (car (car w)) (%question-id (car w) (caddr w))) +inf.0))
+(define (%nodes-of-kind node kind)
+  (apply append
+    (map (lambda (n)
+           (cond [(eq? (document:node-kind n) kind) (list n)] [(document:atom? n) '()] [else (%nodes-of-kind n kind)]))
+         (%children node))))
 
-(commands:define-command (next-question)
-  "Shows the chat whose question has waited longest, point where it is answered: at the end of its field's text, on its first answer or on its first button."
-  (let ([waiting (%waiting-questions)])
-    (when (null? waiting)
-      (error 'chat:next-question "no question waits"))
-    (let* ([oldest (fold-left (lambda (best w) (if (< (%seen w) (%seen best)) w best)) (car waiting) (cdr waiting))]
-           [entry (car oldest)] [c (cadr oldest)] [b (%buffer-of entry c)])
-      (%rewrite! entry c b)
-      (show! c)
-      (let* ([n (%question-node-of b (%question-id entry (caddr oldest)))]
-             [answer (and n (%child-of n '(chat:field chat:answers chat:actions)))])
-        (when answer
-          (views:set-point! (layout:selected-view)
-            (case (document:node-kind answer)
-              [(chat:field) (fx- (document:node-end answer) 2)]
-              [(chat:answers)
-               (let ([rows (%child-of answer '(ui:list))])
-                 (fx+ (document:node-start (or rows answer)) 1))]
-              [else (fx+ (document:node-start answer) 1)])))))))
+(define (%answer-position node)
+  (let ([field (%child-of node '(chat:field))] [answers (%child-of node '(chat:answers))]
+        [buttons (%nodes-of-kind node 'chat:answer-button)])
+    (cond
+      [field (fx- (document:node-end field) 2)]
+      [answers (fx+ (document:node-start (or (%child-of answers '(ui:list)) answers)) 1)]
+      [(pair? buttons) (document:node-start (car buttons))]
+      [else #f])))
+
+(define (%question-to-show entry c)
+  (let ([questions (%questions-of entry c)] [a (agents:agent %agents (hashtable-ref %agent-keys c #f))])
+    (let-values ([(q asker) (if a (agents:first-question a) (values #f #f))])
+      (or (and q (eq? asker a) (find (lambda (own) (equal? (%question-id entry own) (agents:question-id q))) questions))
+          (and (pair? questions) (car questions))))))
+
+;; Point goes on the question and on none of its answers, where a RET
+;; meant for the window left would give one nobody has read.
+(define (%show-question! entry c)
+  (show! c)
+  (let ([q (%question-to-show entry c)] [b (%buffer-of entry c)])
+    (when q
+      (let ([id (%question-id entry q)])
+        (unless (%question-node-of b id)
+          (%rewrite! entry c b))
+        (views:set-point! (layout:selected-view) (fx+ (document:node-start (%question-node-of b id)) 1))))))
+
+(commands:define-command (go-to-answer)
+  "Moves point to where the question at point is answered: the end of its field's text, its first answer or its first button."
+  (let*-values ([(entry c b v position node q) (%question-at 'chat:go-to-answer)] [(answer) (%answer-position node)])
+    (unless answer
+      (error 'chat:go-to-answer "this question has no answers"))
+    (views:set-point! v answer)))
+
+(define (answer-question! c id value)
+  (let* ([entry (%check-conversation 'chat:answer-question! c)]
+         [q (find (lambda (q) (equal? (%question-id entry q) id)) (%questions-of entry c))])
+    (unless q
+      (error 'chat:answer-question! "the question has been answered"))
+    ((%source-answer (cdr entry)) c q value)))
 
 (define (%remember! entry text)
   (let ([history (%source-history (cdr entry))])
@@ -1161,21 +1395,24 @@
 (commands:define-command (send-now)
   "Moves the prompt's text into the prompt history and sends it to the agent; while the agent works, into its running turn at once."
   (let* ([c (%current-conversation 'chat:send-now)] [entry (%entry-of c)] [s (cdr entry)])
-    (when (and ((%source-working? s) c) (not (%source-send-now s))
+    (when (and (%working? entry c) (not (%source-send-now s))
                (not (string=? (%trimmed (%prompt-text (%buffer-of entry c))) "")))
       (error 'chat:send-now (string-append (%title entry c) " takes no text into a running turn")))
     (%submit! 'chat:send-now
       (lambda (s c text)
-        ((if ((%source-working? s) c) (%source-send-now s) (%source-send s)) c text)))))
+        ((if (%working? entry c) (%source-send-now s) (%source-send s)) c text)))))
 
 (define (%put-back-all! entry c texts)
   (unless (null? texts)
     (%put-back! (%buffer-of entry c) (apply string-append (%join texts "\n")))))
 
+(define (cancel! c)
+  (let ([entry (%check-conversation 'chat:cancel! c)])
+    (%put-back-all! entry c ((%source-cancel (cdr entry)) c))))
+
 (commands:define-command (cancel)
   "Stops the agent's turn and its questions; what was queued comes back to the prompt."
-  (let* ([c (%current-conversation 'chat:cancel)] [entry (%entry-of c)])
-    (%put-back-all! entry c ((%source-cancel (cdr entry)) c))))
+  (cancel! (%current-conversation 'chat:cancel)))
 
 (commands:define-command (take-queue)
   "Brings what the agent has queued back to the prompt."
@@ -1427,40 +1664,21 @@
 (define (%field-text b field)
   (document:text (buffers:document b) (fx+ (document:node-start field) 1) (fx- (document:node-end field) 2)))
 
-(define (%button-labels b node)
-  (let ([doc (buffers:document b)])
-    (let walk ([nodes (%children node)])
-      (apply append
-        (map (lambda (n)
-               (cond
-                 [(eq? (document:node-kind n) 'chat:answer-button)
-                  (list (document:text doc (fx+ (document:node-start n) 1) (fx- (document:node-end n) 1)))]
-                 [(document:atom? n) '()]
-                 [else (walk (%children n))]))
-             nodes)))))
-
-(define (%or-list words)
-  (cond
-    [(null? words) ""]
-    [(null? (cdr words)) (car words)]
-    [else (string-append (apply string-append (%join (list-head words (fx- (length words) 1)) ", "))
-                         " or " (car (last-pair words)))]))
-
 (commands:define-command (answer)
   "Answers the question at point: with its field's text, the answer at point, or the button pushed."
   (let-values ([(entry c b v position node q) (%question-at 'chat:answer)])
     (let ([field (%child-of node '(chat:field))]
           [button (%enclosing-of b position '(chat:answer-button))]
-          [answers (%child-of node '(chat:answers))])
+          [answers (%enclosing-of b position '(chat:answers))])
       ((%source-answer (cdr entry)) c q
         (cond
-          [field (%field-text b field)]
+          [(and field (or button (%enclosing-of b position '(chat:field)))) (%field-text b field)]
           [button (%attribute button 'value)]
           [answers
            (let* ([rows (%child-of answers '(ui:list))] [row (and rows (ui:selected-row rows v))])
              (unless row (error 'chat:answer "no answer is at point"))
              (%answer-field (list-ref (%attribute answers 'answers) row) 'value))]
-          [else (error 'chat:answer (string-append "push " (%or-list (%button-labels b node))))])))))
+          [else (error 'chat:answer (if field "TAB goes to the field" "TAB goes to the answers"))])))))
 
 (commands:define-command (answer-by-key)
   "Answers the question at point with its answer whose key is the key typed."
@@ -1560,8 +1778,14 @@
 
 (define (%confirm-kill b)
   (let* ([c (conversation-of b)] [entry (and c (%entry-of c))])
-    (or (not entry) (not ((%source-working? (cdr entry)) c))
+    (or (not entry) (not (%working? entry c))
         (ask:y-or-n? (string-append (%title entry c) " is working; stop it and kill the chat? ")))))
+
+;; What it finished is no news to one who kills the chat.
+(define (%forget-seen-agent! c)
+  (let* ([key (hashtable-ref %agent-keys c #f)] [a (and key (agents:agent %agents key))])
+    (when a (agents:mark-seen! a))
+    (%forget-agent! c)))
 
 (define (%chat-buffer-killed b)
   (let ([c (conversation-of b)])
@@ -1571,6 +1795,7 @@
           (%drafts-updated entry (%drafts entry) c (if d (%joined (cdr d) text) text)))
         (hashtable-delete! %buffers c)
         (hashtable-delete! %claims b)
+        (%forget-seen-agent! c)
         (let ([kill (%source-kill (cdr entry))])
           (when kill (kill c)))))))
 
@@ -1578,7 +1803,7 @@
   (when (eq? option thinking-shown?)
     (for-each (lambda (p) (%mark-dirty! (cdr p))) (%live-entries))))
 
-(keys:bind! %waiting-keymap "<mouse-1>" next-question)
+(keys:bind! %waiting-keymap "<mouse-1>" agents:next)
 (keys:bind! %waiting-keymap "<down-mouse-1>" keys:ignore)
 (keys:bind! %waiting-keymap "<drag-mouse-1>" keys:ignore)
 (keys:bind! status-keymap "<mouse-1>" status-menu)
@@ -1601,7 +1826,9 @@
 (keys:bind! transcript-keymap "f" fork)
 (keys:bind! transcript-keymap "w" copy-message)
 (keys:bind! question-keymap "RET" answer)
+(keys:bind! question-keymap "TAB" go-to-answer)
 (keys:bind! question-keymap "S-RET" editing:newline)
+(keys:bind! %field-keymap "TAB" editing:indent-for-tab-command)
 (keys:bind! question-keymap "C-c C-k" cancel-question)
 (keys:bind! answers-keymap "<printing-char>" answer-by-key)
 (keys:bind! keymap "C-c C-k" cancel)
@@ -1611,7 +1838,7 @@
 
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
   (list send follow-up send-now cancel take-queue previous-prompt next-prompt toggle-block toggle-all-blocks restart
-        toggle-thinking visit next-message previous-message fork copy-message copy-last-reply answer
+        toggle-thinking visit next-message previous-message fork copy-message copy-last-reply go-to-answer answer
         answer-by-key cancel-question))
 
 (tables:set! block-kinds thinking)
@@ -1629,6 +1856,7 @@
 (hooks:add! files:directory-finders %chat-buffer-directory)
 (hooks:add! files:unsaved-kept %draft-kept?)
 (hooks:add! options:changed %option-changed)
+(hooks:add! agents:starters %start-choices)
 
 (advice-add! batch-ended
   (lambda (ended)

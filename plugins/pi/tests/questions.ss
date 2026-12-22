@@ -62,7 +62,7 @@
   (check-equal? '((#t "plan" above ("Step 1" "Step 2")) (#t "foot" below ("below")))
     (map (lambda (w) (list (pi:widget? w) (pi:widget-key w) (pi:widget-placement w) (pi:widget-lines w))) (pi:chat-widgets chat))))
 
-(test "a widget keeps no machine data, a name in capitals, a colon and a JSON object or array; one of only that goes"
+(test "a widget's lines hold no machine data, a name in capitals, a colon and a JSON object or array; one of only that is no widget to draw"
   (test-pi:say! f (test-pi:ui-request "w5" "setWidget" '("widgetKey" . "subagent-async")
                     '("widgetLines" . #("PI_SUBAGENT_ASYNC_JSON:{\"kind\":\"pi-subagents.async-status-snapshot\",\"version\":1,\"runs\":[{\"id\":\"a1b2c3\",\"children\":[{\"id\":\"step:0\"}]}]}")))
                 (test-pi:ui-request "w6" "setWidget" '("widgetKey" . "mixed") '("widgetLines" . #("Running 1 run" "RUN_2:[1, 2]" "done")))
@@ -77,6 +77,15 @@
   (test-pi:say! f (test-pi:ui-request "w9" "setWidget" '("widgetKey" . "mixed") '("widgetLines" . #("RUN_2:[3]"))))
   (pi-test:barrier f)
   (check-equal? '("plan" "foot" "named" "bare") (map pi:widget-key (pi:chat-widgets chat))))
+
+(test "pi:chat-data gives what an extension last wrote under a name, and #f once its widget goes"
+  (check-equal? '("a1b2c3" #(3) #f #f)
+    (list (cdr (assoc "id" (vector-ref (cdr (assoc "runs" (pi:chat-data chat "PI_SUBAGENT_ASYNC_JSON"))) 0)))
+          (pi:chat-data chat "RUN_2") (pi:chat-data chat "COUNT") (pi:chat-data chat "NOTE")))
+  (test-pi:say! f (test-pi:ui-request "w10" "setWidget" '("widgetKey" . "mixed")))
+  (pi-test:barrier f)
+  (check-equal? #f (pi:chat-data chat "RUN_2"))
+  (check-equal? '(pi:chat-data "not a string") (pi-test:violation (lambda () (pi:chat-data chat 'x)))))
 
 (test "an extension that sets the editor's text calls pi:editor-text-requested"
   (test-pi:say! f (test-pi:ui-request "e1" "set_editor_text" '("text" . "/review")))
