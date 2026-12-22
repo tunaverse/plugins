@@ -1,3 +1,3 @@
 # actions
 
-Acts on the candidate selected in a read, or on its input when none is: `C-.` reads a key in the actions of the target's category, such as `k` to kill a buffer, and runs that command on it; `C-;` runs the default action.
+Acts on the candidate selected in a read, or on its input when none is: `C-.` reads a key in the actions of the target's category, such as `k` to kill a buffer, and runs that command on it; `C-;` runs the default action. A right click on a row of a `ui` tree acts on that row.

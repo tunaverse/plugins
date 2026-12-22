@@ -83,3 +83,19 @@
   (click! "a" "ui-tree-label" "S-<mouse-1>")
   (check-equal? '(("a") "a") (list (marked) (at)))
   (ui:tree-unmark-all b))
+
+(test "ui:set-tree-drop-row! draws one row as a drop's target, in every view, until #f, and keeps it by its key"
+  (define (targets)
+    (map (lambda (e) (test-user:element-text (car (test-user:elements e "ui-tree-label"))))
+         (filter (lambda (e) (test-user:element-attribute e "data-ui-drop")) (ui-test:elements (view) "ui-tree-row"))))
+  (check-equal? '() (targets))
+  (ui:set-tree-drop-row! b "d")
+  (check-equal? '("d") (targets))
+  (ui:set-tree-drop-row! b "a")
+  (ui-test/forest:set-below! f #f '("z" (closed . "a") "b"))
+  (ui-test/forest:refresh! b)
+  (check-equal? '("a") (targets))
+  (ui:set-tree-drop-row! b #f)
+  (check-equal? '() (targets))
+  (check-equal? "no row of the tree has the key"
+    (guard (c [(assertion-violation? c) (condition-message c)]) (ui:set-tree-drop-row! b "gone"))))

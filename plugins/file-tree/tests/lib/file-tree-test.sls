@@ -91,6 +91,19 @@
 
 (define (press! keys) (test-user:press! keys) (quiet!))
 
+(define (said-after keys)
+  (files-test:take-said!)
+  (press! keys)
+  (let ([said '()])
+    (test-runner:wait-until (lambda () (set! said (append said (files-test:take-said!))) (pair? said)))
+    (quiet!)
+    (append said (files-test:take-said!))))
+
+(define (faded)
+  (test-user:settle)
+  (map test-user:element-text
+       (filter (lambda (e) (pair? (test-user:elements e "ui-tree-label"))) (test-user:elements (test-user:screen) "file-tree-cut"))))
+
 (define (messages thunk)
   (map (lambda (c) (if (message-condition? c) (condition-message c) c)) (eval-test/caught-reports:during thunk)))
 

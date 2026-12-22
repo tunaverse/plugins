@@ -1,0 +1,88 @@
+(import (tuna) (test) (test-runner) (test-browser) (cdp page) (design-tokens) (options) (ask) (buffers) (views) (layout) (sidebar) (files) (files-test) (ui) (file-tree)
+        (file-tree-test))
+
+(define names (map (lambda (n) (format "~~/app/f~a.txt" n)) (iota 40)))
+(apply file-tree-test:make! "~/app/to/" names)
+
+(define user (layout:selected-view))
+(views:set-buffer! user (buffers:make "text" "some words to select\nand more\n"))
+(options:set! file-tree:roots '("~/app"))
+(sidebar:add! "Explorer" 'files file-tree:buffer)
+(options:set! ask:y-or-n-reader (files-test:answer #t))
+
+(define page (test-browser:open (page-options [width 1200] [height 700] [color-scheme (color-scheme light)])))
+(file-tree:show)
+(define tree (file-tree:buffer))
+(define panel (layout:selected-view))
+(file-tree-test:wait-shown tree (cons* "~/app" "~/app/to" names))
+(test-browser:wait-for-applied page)
+
+(define (query selector) (test-browser:call (lambda () (page-query page selector))))
+(define (row n) (list-ref (query ".ui-tree-row") n))
+(define (centre e)
+  (let ([r (test-browser:call (lambda () (element-box e)))])
+    (make-point (+ (rectangle-x r) (/ (rectangle-width r) 2)) (+ (rectangle-y r) (/ (rectangle-height r) 2)))))
+
+(define (targets) (length (query ".ui-tree-row[data-ui-drop='true']")))
+
+(define (over! at expected)
+  (test-browser:move-pointer! page at)
+  (test-runner:wait-for-value expected targets))
+
+(define (released!) (test-browser:release-button! page) (file-tree-test:quiet!) (test-browser:wait-for-applied page))
+
+(test "a slow drag over many rows marks the folder only while it would take the file, and drops the file pressed on it"
+  (let ([rows (map (lambda (n) (centre (row n))) (iota 16))])
+    (test-browser:press-button! page (row 15))
+    (do ([n 14 (- n 1)]) ((= n 1)) (over! (list-ref rows n) 0))
+    (over! (list-ref rows 1) 1)
+    (over! (list-ref rows 5) 0)
+    (over! (list-ref rows 1) 1)
+    (released!)
+    (check-equal? '("Move f13.txt to ~/app/to/? ") (files-test:questions))
+    (check-equal? 0 (targets))
+    (test-runner:wait-until (lambda () (files-test:exists? "~/app/to/f13.txt")))))
+
+(test "the mark goes as the pointer leaves for another view, or for outside the page, where a release does nothing"
+  (let ([folder (centre (row 1))] [text (centre (car (query (format "#view-~a" (views:id user)))))])
+    (test-browser:press-button! page (row 5))
+    (over! folder 1)
+    (over! text 0)
+    (released!)
+    (test-browser:press-button! page (row 5))
+    (over! folder 1)
+    (over! text 0)
+    (over! folder 1)
+    (test-browser:release-outside! page (make-point 1199 699))
+    (file-tree-test:quiet!)
+    (test-browser:wait-for-applied page)
+    (check-equal? '(() 0 #f #f) (list (files-test:questions) (targets) (views:mark user) (views:mark panel)))))
+
+(test "a press that moves 3 pixels before its release is a click"
+  (let ([at (centre (row 5))])
+    (test-browser:press-button! page (row 5))
+    (test-browser:move-pointer! page (make-point (point-x at) (+ (point-y at) 3)))
+    (released!)
+    (test-runner:wait-for-value "~/app/f2.txt" (lambda () (let ([p (files:path (views:buffer user))]) (and p (files:abbreviated-path p)))))
+    (check-equal? '() (files-test:questions))))
+
+(test "below the last row, and in another view of the same tree, no folder is marked and a release does nothing"
+  (define (row-of view n) (list-ref (query (format "#view-~a .ui-tree-row" (views:id view))) n))
+  (options:set! file-tree:roots '("~/app/to"))
+  (views:set-buffer! user tree)
+  (file-tree-test:wait-shown tree '("~/app/to" "~/app/to/f13.txt"))
+  (file-tree-test:make! "~/app/to/in/deep.txt")
+  (file-tree-test:wait-shown tree '("~/app/to" "~/app/to/in" "~/app/to/f13.txt"))
+  (test-browser:wait-for-applied page)
+  (let* ([folder (centre (row-of panel 1))] [last (centre (row-of panel 2))]
+         [below (make-point (point-x last) (+ (point-y last) (* 4 (- (point-y last) (point-y folder)))))])
+    (ui:expand-tree-row! tree (files-test:expand "~/app/to/in"))
+    (file-tree-test:wait-shown tree '("~/app/to" "~/app/to/in" "~/app/to/in/deep.txt" "~/app/to/f13.txt"))
+    (test-browser:wait-for-applied page)
+    (test-browser:press-button! page (row-of panel 2))
+    (over! (centre (row-of panel 0)) 2)
+    (over! (centre (row-of user 0)) 0)
+    (over! (centre (row-of panel 0)) 2)
+    (over! below 0)
+    (released!)
+    (check-equal? '() (files-test:questions))))

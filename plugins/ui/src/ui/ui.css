@@ -295,6 +295,15 @@
     background-color: color-mix(in oklab, var(--tuna-text) 10%, var(--ui-tree-marked-background, var(--tuna-selected, Highlight)));
   }
 
+  /* Drawn inside the row, whose own outline and fill are those of the
+     row at point and of a marked row. */
+  .ui-tree-row[data-ui-drop="true"] > .ui-tree-row-content {
+    border-radius: inherit;
+    outline: var(--tuna-focus-width) dashed var(--ui-tree-drop-outline, var(--tuna-accent));
+    outline-offset: calc(-1 * var(--tuna-focus-width));
+    background-color: var(--ui-tree-drop-background, color-mix(in oklab, var(--tuna-accent) 20%, transparent));
+  }
+
   /* The row's own keymap is marked here, over the whole row, and its
      overlay would double the row's. */
   .ui-tree-row-content {
@@ -398,6 +407,15 @@
     .layout-view.selected .ui-tree-row[aria-current="true"] {
       outline: 2px solid CanvasText;
       outline-offset: -2px;
+    }
+
+    .ui-tree-row[data-ui-drop="true"] > .ui-tree-row-content {
+      outline: 3px double Highlight;
+      outline-offset: -3px;
+    }
+
+    .ui-tree-row[aria-selected="true"][data-ui-drop="true"] > .ui-tree-row-content {
+      outline-color: HighlightText;
     }
 
     .ui-tree-row[aria-selected="true"] {

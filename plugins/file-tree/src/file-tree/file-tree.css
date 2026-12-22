@@ -18,6 +18,10 @@
     font-weight: var(--file-tree-root-font-weight, var(--tuna-font-weight-semibold));
   }
 
+  .file-tree-cut {
+    opacity: var(--file-tree-cut-opacity, 0.5);
+  }
+
   .file-tree-letter {
     flex: none;
     min-inline-size: 2ch;

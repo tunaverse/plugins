@@ -1,6 +1,6 @@
 #!tuna
 (import (completion) (minibuffer) (keys) (commands) (views) (layout) (editing) (sexp) (comment) (kill-ring) (web) (ask)
-        (buffers) (browse-url) (faces) (hooks) (options) (tables))
+        (buffers) (ui) (browse-url) (faces) (hooks) (options) (tables))
 
 (options:define-option quit-after-action? #t boolean?
   "Whether an action quits the read whose candidate it acts on; C-u before C-. or C-; reverses it once.")
@@ -276,6 +276,19 @@
           (let ([t (%nth targets (if (commands:prefix-argument) (commands:prefix-number) 0))])
             (%act-default-at-point! 'actions:act-default t (and row-session (eq? t (car targets))) row-session #f))))))
 
+(commands:define-command (mouse-act [event (keys:command-event)])
+  "Selects the view clicked, unless it is locked, puts point at the click, and reads an action on the target there, as actions:act does."
+  (unless (keys:event? event)
+    (assertion-violation 'actions:mouse-act "not an event" event))
+  (let* ([posn (keys:event-start event)] [view (views:posn-view posn)] [p (views:posn-point posn)])
+    (when (and view p)
+      (let ([node (layout:view-node view)])
+        (when (and node (not (layout:locked? node)))
+          (layout:select! view)))
+      (views:set-point! view p)
+      (views:set-mark! view #f)
+      (views:call-with-view view act))))
+
 (commands:define-command (insert [text (ask:line "Insert: ")])
   "Inserts TEXT at each cursor of the current view, as editing:insert! does."
   (editing:insert! (views:current) text))
@@ -288,6 +301,7 @@
 (tables:set! views:span-sources %target-spans 1001)
 (keys:bind! keys:global "C-." act)
 (keys:bind! keys:global "C-;" act-default)
+(keys:bind! ui:tree-row-keys "<mouse-3>" mouse-act)
 (keys:bind! general-keymap "C-." act)
 (keys:bind! general-keymap "i" insert)
 (keys:bind! general-keymap "w" copy)

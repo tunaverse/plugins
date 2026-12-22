@@ -13,6 +13,8 @@
 
 (tables:define-table root-keymap "Keys and clicks on a top folder's row, looked up before file-tree:keymap.")
 
+(tables:define-table %drag-keymap)
+
 (hooks:define-hook mode-hook "Called in each file tree when its mode is set.")
 
 (modes:define-major-mode mode
@@ -506,6 +508,8 @@
 (define (%before-command command)
   (let* ([b (buffers:current)] [s (and b (%state-of b))])
     (when s
+      (when (and (eq? command keys:keyboard-quit) (%pending-cut?))
+        (set! %pending #f))
       (%state-keep-in-sight?-set! s #f)
       (%cancel-reveal! s))))
 
@@ -525,6 +529,7 @@
       (for-each (lambda (r) (hashtable-set! table (car r) (cddr r))) renamed))))
 
 (define (%follow-rename from to)
+  (%rename-pending! from to)
   (for-each
     (lambda (s)
       (when (or (exists (lambda (root) (%above? root from)) (%state-root-paths s)) (pair? (%keys-of s from)))
@@ -599,11 +604,11 @@
 
 (define (%draw-row row view label open?)
   (let* ([s (%state-of (views:buffer view))] [path (ui:tree-row-key row)] [entry (ui:tree-row-value row)] [folder? (%folder-row? row)]
-         [decorations (%decorations s path folder?)])
+         [decorations (%decorations s path folder?)] [cut (if (%cut? s path) " file-tree-cut" "")])
     (cons*
-      (haml (:span.file-tree-icon ([aria-hidden "true"])
+      (haml (:span ([class "file-tree-icon" cut] [aria-hidden "true"])
               (icons:icon (if folder? (file-icons:for-folder path open?) (file-icons:for-file path)))))
-      (haml (:div ([class (if entry "file-tree-name" "file-tree-name file-tree-root")]
+      (haml (:div ([class (if entry "file-tree-name" "file-tree-name file-tree-root") cut]
                    [title (%title path entry decorations)]
                    [data-face (%face entry decorations)])
               label))
@@ -622,14 +627,18 @@
       (error 'file-tree "Cannot operate on a root folder"))
     rows))
 
+(define (%path-set paths)
+  (let ([set (%path-table)])
+    (for-each (lambda (path) (hashtable-set! set path #t)) paths)
+    set))
+
+(define (%folder-above-in? set path)
+  (let up ([folder (path-parent path)])
+    (or (hashtable-contains? set folder)
+        (let ([above (path-parent folder)]) (and (not (string=? above folder)) (up above))))))
+
 (define (%outermost paths)
-  (let ([chosen (%path-table)])
-    (for-each (lambda (path) (hashtable-set! chosen path #t)) paths)
-    (remp (lambda (path)
-            (let up ([folder (path-parent path)])
-              (or (hashtable-contains? chosen folder)
-                  (let ([above (path-parent folder)]) (and (not (string=? above folder)) (up above))))))
-          paths)))
+  (let ([chosen (%path-set paths)]) (remp (lambda (path) (%folder-above-in? chosen path)) paths)))
 
 (define (%row-paths rows) (%outermost (map ui:tree-row-key rows)))
 
@@ -639,12 +648,15 @@
   (let ([view (views:current)])
     (if (and view (eq? (views:buffer view) tree)) view (find values (views:showing tree)))))
 
+(define (%row-folder row)
+  (if (%folder-row? row) (ui:tree-row-key row) (path-parent (ui:tree-row-key row))))
+
 (define (%folder-at tree)
   (let ([s (%state-of tree)])
     (and s
          (let* ([view (%view-of tree)] [row (and view (ui:tree-row-at view))] [tops (%state-root-paths s)])
            (cond
-             [row (%with-slash (if (%folder-row? row) (ui:tree-row-key row) (path-parent (ui:tree-row-key row))))]
+             [row (%with-slash (%row-folder row))]
              [(pair? tops) (%with-slash (car tops))]
              [else #f])))))
 
@@ -743,6 +755,197 @@
     (saved:set! pinned-folders kept)
     (%ask-every-tree!)))
 
+;;; Moving and copying by key and by mouse
+
+;; The paths C-w or M-w took, with the links above them resolved, as
+;; files:after-rename names files.
+(define-record-type %pending-files
+  (sealed #t)
+  (fields cut? (mutable paths) set)
+  (protocol (lambda (new) (lambda (cut? paths) (new cut? paths (%path-set paths))))))
+
+(define %pending #f)
+
+(define (%pending-cut?) (and %pending (%pending-files-cut? %pending)))
+
+(define (%resolved s path)
+  (let ([folder (hashtable-ref (%state-links s) (path-parent path) #f)])
+    (if folder (string-append (%with-slash folder) (path-last path)) path)))
+
+(define (%resolved-folder s folder)
+  (hashtable-ref (%state-links s) folder (%resolved s folder)))
+
+(define (%cut? s path)
+  (and (%pending-cut?)
+       (let ([path (%resolved s path)] [set (%pending-files-set %pending)])
+         (or (hashtable-contains? set path) (%folder-above-in? set path)))))
+
+(define (%rename-pending! from to)
+  (when %pending
+    (let* ([set (%pending-files-set %pending)]
+           [moves (map (lambda (path) (cons path (files:renamed-path path from to))) (%pending-files-paths %pending))]
+           [moved (filter cdr moves)])
+      (unless (null? moved)
+        (for-each (lambda (m) (hashtable-delete! set (car m))) moved)
+        (for-each (lambda (m) (hashtable-set! set (cdr m) #t)) moved)
+        (%pending-files-paths-set! %pending (map (lambda (m) (or (cdr m) (car m))) moves))))))
+
+(define (%files-text paths)
+  (if (null? (cdr paths)) (path-last (car paths)) (format "~a files" (length paths))))
+
+(define (%check-paths who paths)
+  (unless (and (list? paths) (pair? paths) (for-all string? paths))
+    (assertion-violation who "not a list of paths" paths)))
+
+(define (%take! who cut? paths)
+  (%check-paths who paths)
+  (let ([s (%check-tree who (buffers:current))])
+    (set! %pending (make-%pending-files cut? (map (lambda (path) (%resolved s path)) paths)))
+    (ask:message (format "Paste to ~a ~a" (if cut? "move" "copy") (%files-text paths)))))
+
+(commands:define-command (cut-files [paths (file-operations:chosen-paths)])
+  "Takes PATHS, by default the marked files or the one at point, for file-tree:paste-files to move; their rows are faded until then, or until C-g."
+  (%take! 'file-tree:cut-files #t paths))
+
+(commands:define-command (copy-files [paths (file-operations:chosen-paths)])
+  "Takes PATHS, by default the marked files or the one at point, for file-tree:paste-files to copy."
+  (%take! 'file-tree:copy-files #f paths))
+
+;; The disk lets a link go into the folder it leads to, where its row would
+;; be inside itself, so the rows above FOLDER's are looked at too.
+(define (%holds? s path folder)
+  (let ([to (%resolved-folder s folder)])
+    (or (string=? path to) (%above? path to)
+        (let up ([folder folder])
+          (or (string=? path (%resolved s folder))
+              (let ([above (path-parent folder)]) (and (not (string=? above folder)) (up above))))))))
+
+(define (%in? folder) (lambda (path) (string=? (path-parent path) folder)))
+
+;; A quit part way leaves some files moved, and the next paste would move
+;; those again were they still cut.
+(define (%paste-cut! pending paths folder)
+  (define (keep-moved!)
+    (let ([moved (let ([before (%path-set paths)])
+                   (remp (lambda (path) (hashtable-contains? before path)) (%pending-files-paths pending)))])
+      (when (and (eq? %pending pending) (pair? moved))
+        (set! %pending (make-%pending-files #f moved)))))
+  (let ([elsewhere (remp (%in? folder) paths)])
+    (unless (null? elsewhere)
+      (guard (c [(not (warning-only? c)) (keep-moved!) (raise c)])
+        (file-operations:rename elsewhere folder))
+      (keep-moved!))))
+
+(define (%paste-copies! paths folder)
+  (let-values ([(here elsewhere) (partition (%in? folder) paths)])
+    (unless (null? elsewhere)
+      (file-operations:copy elsewhere folder))
+    (for-each
+      (lambda (path)
+        (let ([name (path-last path)])
+          (file-operations:copy (list path) (ask:file-name (format "Copy ~a to: " name) (%with-slash folder) name))))
+      here)))
+
+(commands:define-command (paste-files [folder (files:directory)])
+  "Moves the files file-tree:cut-files took into FOLDER, by default the one at point or holding the file at point, or copies those of file-tree:copy-files or of an earlier paste; asks for a name for a copy beside its original."
+  (%check-string 'file-tree:paste-files folder)
+  (let* ([s (%check-tree 'file-tree:paste-files (buffers:current))] [shown (%without-slash folder)]
+         [folder (%resolved-folder s shown)] [pending %pending])
+    (unless pending
+      (error 'file-tree:paste-files "No files have been cut or copied"))
+    (let ([paths (%pending-files-paths pending)])
+      (cond
+        [(find (lambda (path) (%holds? s path shown)) paths)
+         => (lambda (path) (error 'file-tree:paste-files (format "Cannot paste ~a into itself" (path-last path))))])
+      (if (%pending-files-cut? pending)
+          (%paste-cut! pending paths folder)
+          (%paste-copies! paths folder)))))
+
+(options:define-option confirm-drags? #t boolean?
+  "Whether a drag asks before it moves or copies files.")
+
+(define-record-type %drag (sealed #t) (fields view tree paths end))
+
+(define %drags (make-eq-hashtable))
+
+(define (%current-drag) (eq-hashtable-ref %drags (web:current-client) #f))
+
+(define (%check-event who event)
+  (unless (keys:event? event)
+    (assertion-violation who "not an event" event)))
+
+(define (%draggable-paths tree row)
+  (let ([marked (ui:tree-marked-rows tree #\*)])
+    (map (lambda (path) (%resolved (%state-of tree) path))
+         (%row-paths (filter ui:tree-row-value (if (memq row marked) marked (list row)))))))
+
+(define (%start-drag! view row)
+  (let ([client (web:current-client)] [tree (views:buffer view)])
+    (when client
+      (let* ([paths (%draggable-paths tree row)]
+             [end (keys:push-keymap! client %drag-keymap
+                    (lambda (found command) (memq command (list %drag-over mouse-move mouse-copy)))
+                    (lambda ()
+                      (eq-hashtable-delete! %drags client)
+                      (when (%state-of tree) (ui:set-tree-drop-row! tree #f))))])
+        (eq-hashtable-set! %drags client (make-%drag view tree paths end))))))
+
+(commands:define-command (mouse-press [event (keys:command-event)])
+  "Selects the tree pressed in, unless it is locked, and puts point on the row pressed, which file-tree:mouse-move and file-tree:mouse-copy can then drop; shift-translated, extends the region to the row."
+  (%check-event 'file-tree:mouse-press event)
+  (let* ([posn (keys:event-start event)] [view (views:posn-view posn)] [p (views:posn-point posn)] [row (and view p (ui:tree-row-at view p))])
+    (when row
+      (let ([node (layout:view-node view)] [mark (and (keys:shift-translated?) (or (views:mark view) (views:point view)))])
+        (when (and node (not (layout:locked? node)))
+          (layout:select! view))
+        (views:set-point! view p)
+        (views:set-mark! view mark)
+        (unless mark (%start-drag! view row))))))
+
+;; Below the last row the position is still in it, but no row's keys are
+;; there.
+(define (%row-under posn)
+  (let ([view (views:posn-view posn)] [p (views:posn-point posn)])
+    (and view p (memq ui:tree-row-keys (keys:active-keymaps (web:current-client) posn))
+         (ui:tree-row-at view p))))
+
+(define (%drop-at drag posn)
+  (let* ([view (%drag-view drag)] [tree (%drag-tree drag)] [s (%state-of tree)] [paths (%drag-paths drag)]
+         [row (and (eq? (views:posn-view posn) view) (eq? (views:buffer view) tree) (%row-under posn))]
+         [folder (and row (%row-folder row))]
+         [paths (if (or (not folder) (exists (lambda (path) (%holds? s path folder)) paths))
+                    '()
+                    (remp (%in? (%resolved-folder s folder)) paths))])
+    (values paths (and (pair? paths) folder))))
+
+(commands:define-command (%drag-over [event (keys:command-event)])
+  "Marks the folder that would take the files dragged, were they dropped where the pointer is."
+  (let ([drag (%current-drag)])
+    (when drag
+      (let-values ([(paths folder) (%drop-at drag (keys:event-end event))])
+        (ui:set-tree-drop-row! (%drag-tree drag) folder)))))
+
+;; The button is still to come up after a C-g has ended the drag, so there
+;; may be none here.
+(define (%drop! who event verb operate!)
+  (%check-event who event)
+  (let ([drag (%current-drag)])
+    (when drag
+      (let-values ([(paths folder) (%drop-at drag (keys:event-end event))])
+        ((%drag-end drag))
+        (when (and folder
+                   (or (not (buffers:with-buffer (%drag-tree drag) (confirm-drags?)))
+                       (ask:y-or-n? (format "~a ~a to ~a? " verb (%files-text paths) (%with-slash (files:abbreviated-path folder))))))
+          (operate! paths folder))))))
+
+(commands:define-command (mouse-move [event (keys:command-event)])
+  "Moves the file dragged, or the marked files when it is marked, into the folder it is dropped on, or the one holding the file it is dropped on, asking first when file-tree:confirm-drags? is true."
+  (%drop! 'file-tree:mouse-move event "Move" file-operations:rename))
+
+(commands:define-command (mouse-copy [event (keys:command-event)])
+  "Copies the file dragged, or the marked files, as file-tree:mouse-move moves them."
+  (%drop! 'file-tree:mouse-copy event "Copy" file-operations:copy))
+
 (define (%read-sorting)
   (if (pair? (commands:prefix-argument))
       (string->symbol (ask:line "Sort by (name, time, size or extension): "))
@@ -818,7 +1021,17 @@
 (keys:bind! file-keymap "<double-mouse-1>" find-file)
 (keys:bind! file-keymap "<mouse-2>" find-file)
 (keys:bind! root-keymap "C-c C-p d" unpin-folder)
+(keys:bind! keymap "C-w" cut-files)
+(keys:bind! keymap "M-w" copy-files)
+(keys:bind! keymap "C-y" paste-files)
+(for-each
+  (lambda (row-keymap)
+    (for-each (lambda (binding) (keys:bind! row-keymap (car binding) (cdr binding)))
+      `(("<down-mouse-1>" . ,mouse-press) ("C-<down-mouse-1>" . ,mouse-press) ("M-<down-mouse-1>" . ,mouse-press)
+        ("<drag-mouse-1>" . ,mouse-move) ("C-<drag-mouse-1>" . ,mouse-copy) ("M-<drag-mouse-1>" . ,mouse-copy))))
+  (list file-keymap folder-keymap root-keymap))
+(for-each (lambda (key) (keys:bind! %drag-keymap key %drag-over)) '("<mouse-movement>" "C-<mouse-movement>" "M-<mouse-movement>"))
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
   (list refresh find-file find-file-other-view display-file unpin-folder sort-by toggle-omit flag-deletion delete-flagged mark-folders
-        mark-links mark-executables))
+        mark-links mark-executables cut-files copy-files paste-files mouse-press mouse-move mouse-copy))
 (tables:set! commands:region-commands flag-deletion #t)

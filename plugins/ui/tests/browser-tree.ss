@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-browser) (cdp page) (layout) (layout-split) (views) (tables) (keys) (design-tokens) (editing) (ui) (ui-test forest))
+(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (layout) (layout-split) (views) (tables) (keys) (design-tokens) (editing) (ui) (ui-test forest))
 
 (define page (test-browser:open (page-options [width 1200] [height 800] [color-scheme (color-scheme light)])))
 
@@ -53,3 +53,20 @@
     (check (not (equal? "rgba(0, 0, 0, 0)" (cadr filled))))
     (ui:set-tree-mark! b "b" #\*)
     (check (not (equal? plain (cadr (styles "font-weight")))))))
+
+(test "under forced colours a drop's outline stands out from a marked row's fill"
+  (define (media! value)
+    (test-browser:call
+      (lambda ()
+        (cdp-call (page-session page) "Emulation.setEmulatedMedia"
+          (list (cons "features" (vector (list (cons "name" "forced-colors") (cons "value" value)))))))))
+  (define (style e property) (test-browser:call (lambda () (element-style e property))))
+  (ui:set-tree-mark! b "b" #\*)
+  (ui:set-tree-drop-row! b "b")
+  (test-browser:wait-for-applied page)
+  (media! "active")
+  (let ([row (car (query ".ui-tree-row[data-ui-drop]"))] [content (car (query ".ui-tree-row[data-ui-drop] > .ui-tree-row-content"))])
+    (check-equal? "double" (style content "outline-style"))
+    (check (not (equal? (style content "outline-color") (style row "background-color")))))
+  (media! "none")
+  (ui:set-tree-drop-row! b #f))

@@ -1316,7 +1316,7 @@
 
 (module %trees
   (state-of open-tree! close-tree! tree-state-buffer tree-state-model tree-state-parent tree-state-owner tree-state-draw-row
-   tree-state-draw-failed? tree-state-draw-failed?-set!
+   tree-state-draw-failed? tree-state-draw-failed?-set! tree-state-drop-key tree-state-drop-key-set!
    refresh-all! refresh-below! give-rows! run-asked! expand! collapse! collapse-all! reveal! rename-rows!
    row-index-at label-start)
 
@@ -1326,12 +1326,12 @@
   (define-record-type tree-state
     (sealed #t)
     (fields buffer model children draw-row parent owner reads asked
-            (mutable landed) (mutable settling?) (mutable moved-points) (mutable draw-failed?) (mutable changed?))
+            (mutable landed) (mutable settling?) (mutable moved-points) (mutable draw-failed?) (mutable changed?) (mutable drop-key))
     (protocol
       (lambda (new)
         (lambda (buffer children draw-row parent)
           (new buffer (tree:make-tree) children draw-row parent (current-owner)
-               (make-hashtable key-hash equal?) (make-hashtable key-hash equal?) '() #f '() #f #f)))))
+               (make-hashtable key-hash equal?) (make-hashtable key-hash equal?) '() #f '() #f #f #f)))))
 
   ;; A deep reading is followed by one of each open branch it finds. The
   ;; rows of an outdated one, which found its branch closed, or began
@@ -1884,6 +1884,12 @@
       (assertion-violation 'ui:set-tree-mark! "no row of the tree has the key" key))
     (tree:set-mark! (tree-state-model s) n mark)))
 
+(define (set-tree-drop-row! tree key)
+  (let ([s (%check-tree 'ui:set-tree-drop-row! tree)])
+    (unless (or (not key) (tree:tree-node (tree-state-model s) key))
+      (assertion-violation 'ui:set-tree-drop-row! "no row of the tree has the key" key))
+    (tree-state-drop-key-set! s key)))
+
 ;; A negative count leaves the row at point out, as Dired's repeated
 ;; commands do, so DEL unmarks the row above and not the one at point.
 (define (%rows-from s index n)
@@ -2115,6 +2121,7 @@
                          [aria-selected (if (eqv? mark #\*) "true" "false")]
                          [aria-current (and (eqv? index (%tree-drawing-point-index d)) "true")]
                          [aria-busy (and open? (not (tree:node-children n)) "true")]
+                         [data-ui-drop (and (tree-state-drop-key s) (equal? (tree-state-drop-key s) (tree:row-key row)) "true")]
                          [style "--ui-tree-depth:" (tree:node-depth n)]
                          [data-tuna-at (%keymap-mark-once d tree-row-keys)])
         (:div.ui-tree-row-content ([data-tuna-at (and (tree:row-keymap row) (%keymap-mark-once d (tree:row-keymap row)))])
