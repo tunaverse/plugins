@@ -1,5 +1,5 @@
-(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (json) (tables) (web) (keys) (views) (layout)
-        (layout-split) (buffers) (document) (web-test relay) (views-test settled) (views-test box))
+(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (json) (tables) (web) (keys) (haml) (views) (layout)
+        (layout-split) (buffers) (document) (web-test relay) (views-test md) (views-test settled) (views-test box))
 
 ;; A view drawn in another's lines is as tall as its content, and so
 ;; scrolls nothing, unless what draws it gives it a height.
@@ -167,6 +167,17 @@
         (let ([sampled (evaluate "window.__stopSampling()")])
           (check-equal? #t (vector-ref sampled 0))
           (check-equal? 1 (vector-length (vector-ref sampled 1))))))))
+
+(define (draw-unclipped node view)
+  (haml (:span ([style "overflow: hidden"]) (views:draw-children view node))))
+
+(buffers:define-kind unclipped (inline) (draw draw-unclipped))
+
+(test "text in an inline element shows, whatever overflow the element has"
+  (let ([b (buffers:make (buffers:free-name "unclipped") (views-test/md:doc '() (views-test/md:para '() "a " (unclipped '() "word") "\n")))])
+    (layout:switch-to-buffer b)
+    (settle! (layout:selected-view))
+    (check-equal? '((ok (5 . 7))) (views:watch (test-browser:client page) (list (list (layout:selected-view) '(5 . 7)))))))
 
 ;; Rows cut from the end in the screen that draws a question shrink what
 ;; the stand-in below stands for, and the page must size that stand-in

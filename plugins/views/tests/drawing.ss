@@ -105,6 +105,16 @@
     (check-equal? 'car (condition-who (car reported)))
     (check-equal? '("oops") (texts (test-user:elements e "undefined-kind")))))
 
+(test "a face over a line marks its text once, inside each node with characters, and goes around an atom and an empty node"
+  (let* ([b (make-buffer "faced" (views-test/md:doc '() (views-test/md:para '() "Alpha " (views-test/md:link '((href . "x")) "beta") " gamma"
+                                                          (views-test/md:image '((src . "a.png"))) "." (views-test/md:link '((href . "y"))) "\n")))]
+         [v (views:make b)])
+    (buffers:add-span! (buffers:layer b marks) 2 (- (document:length (buffers:document b)) 3) '((face . match)))
+    (let ([e (drawn v)])
+      (check-equal? '(("match" "Alpha ") ("match" "beta") ("match" " gamma.")) (faces e))
+      (check-equal? '(0 0 1) (map (lambda (f) (length (test-user:elements f "md-image"))) (test-user:elements-with e "data-face")))
+      (check-equal? '(0 0 1) (map (lambda (f) (length (test-user:elements f "md-link"))) (test-user:elements-with e "data-face"))))))
+
 (test "two text nodes on one line get distinct ids"
   (let* ([v (views:make (make-buffer "chat" (views-test/md:doc '() (views-test/md:para '() "Hello.")
                                                                   (views-test/md:para '() "How can I help?"))))]

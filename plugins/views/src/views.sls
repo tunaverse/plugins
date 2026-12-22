@@ -4467,7 +4467,11 @@
                      (let ([ns (document:node-start item)] [ne (node-end ctx item)])
                        (emit-insertions! ns)
                        (set! insertions (remp (lambda (i) (fx< ns (insertion-at i) ne)) insertions))
-                       (add! (covering ns ne) ns ne (draw-node ctx item #t) 'marked))]
+                       ;; A node with characters draws the spans that cover it on them.
+                       ;; Around it too, a face would apply twice, and the node would no
+                       ;; longer be the item its line lays out.
+                       (add! (if (or (document:atom? item) (fx= (document:node-end item) (fx+ ns 2))) (covering ns ne) '())
+                             ns ne (draw-node ctx item #t) 'marked))]
                     [(text-piece? item)
                      (let* ([at (text-piece-at item)] [str (text-piece-string item)] [z (fx+ at (string-length str))])
                        (let loop ([a at] [cuts (filter (lambda (c) (fx< at c z)) cuts)])

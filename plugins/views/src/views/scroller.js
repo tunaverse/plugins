@@ -421,7 +421,8 @@ const around = (el) => el.assignedSlot ?? el.parentElement ?? (el.getRootNode() 
 
 // The part of the window in which what EL holds can show: the window,
 // cut by every box around EL that clips what leaves it. KNOWN keeps each
-// element's part while one question is answered.
+// element's part while one question is answered. An inline box clips
+// nothing, whatever its overflow, and has a client width of 0.
 function opening(el, known) {
   if (el === null || el === document.documentElement || el === document.body) {
     return { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
@@ -431,10 +432,11 @@ function opening(el, known) {
   box = opening(around(el), known)
   const c = getComputedStyle(el)
   const r = el.getBoundingClientRect()
-  if (c.overflowX !== 'visible') {
+  const clips = (overflow) => c.display !== 'inline' && overflow !== 'visible'
+  if (clips(c.overflowX)) {
     box = { ...box, left: Math.max(box.left, r.left + el.clientLeft), right: Math.min(box.right, r.left + el.clientLeft + el.clientWidth) }
   }
-  if (c.overflowY !== 'visible') {
+  if (clips(c.overflowY)) {
     box = { ...box, top: Math.max(box.top, r.top + el.clientTop), bottom: Math.min(box.bottom, r.top + el.clientTop + el.clientHeight) }
   }
   known.set(el, box)
