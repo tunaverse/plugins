@@ -83,6 +83,7 @@
   (wait-lettered '("a.txt"))
   (forget-runs!)
   (file-tree-test:press! "g")
+  (test-runner:wait-until (lambda () (pair? (runs))))
   (wait-lettered '("a.txt"))
   (check-equal? '("~/one/") (runs)))
 
