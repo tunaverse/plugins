@@ -177,12 +177,17 @@
   (haml (:button.ui-button ([type "button"] [tabindex "-1"] [aria-disabled (aria-disabled node)])
           (views:draw-children view node))))
 
+;; An override would show the title, often an address, with its letters in
+;; another order.
+(define (%without-overrides s)
+  (list->string (remp (lambda (c) (memv c '(#\x202D #\x202E))) (string->list s))))
+
 ;; Not a button, which a browser never breaks across lines, so a long
 ;; link would take a line of its own. An href would have the browser
 ;; follow the link beside the command.
 (define (%draw-link node view)
   (let ([title (document:node-attribute node 'title #f)])
-    (haml (:a.ui-link ([role "link"] [aria-disabled (aria-disabled node)] [title (and (string? title) title)])
+    (haml (:a.ui-link ([role "link"] [aria-disabled (aria-disabled node)] [title (and (string? title) (%without-overrides title))])
             (views:draw-children view node)))))
 
 (define (%bind-button! who keymap kind command)

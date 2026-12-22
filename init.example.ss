@@ -139,6 +139,7 @@
 (use-plugin kdl)
 (use-plugin lua)
 (use-plugin makefile)
+(use-plugin rich-text)
 (use-plugin markdown
   (config
     (hooks:add! markdown:mode-hook lsp:ensure)))

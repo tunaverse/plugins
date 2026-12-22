@@ -38,6 +38,13 @@
            (views:make (buffers:make "*titles*" (buffers:text '() (more '((title . "Goes to more")) "a") (more '() "b") (more '((title . 5)) "c") "\n")))
            "ui-link"))))
 
+(test "a link's tooltip leaves out the characters that would show its letters in another order"
+  (check-equal? '("https://a.example/gpj.exe")
+    (map (lambda (e) (test-user:element-attribute e "title"))
+         (ui-test:elements
+           (views:make (buffers:make "*turned*" (buffers:text '() (more '((title . "https://a.example/\x202e;gpj\x202d;.exe")) "a") "\n")))
+           "ui-link"))))
+
 (test "a click on a button or link runs its command and leaves point and the selected view"
   (views:set-point! (view) 3)
   (ui-test:click-at! (view) 7)

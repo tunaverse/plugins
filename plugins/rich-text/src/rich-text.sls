@@ -1,0 +1,305 @@
+#!tuna
+(import (buffers) (document) (views) (ui) (commands) (keys) (editing) (faces) (web) (haml) (browse-url) (ask) (tables)
+        (prefix (only (url) string->url url-username url-password) url:))
+
+;; This module defines quote and list as kind constructors, so its own
+;; code writes symbols with quasiquote and builds lists with cons.
+
+(tables:define-table table-keymap "Keys in a table of formatted text.")
+
+;; The attributes may be a stranger's, as a message's are, and haml raises
+;; on a value it cannot write, so each is checked where it is drawn.
+
+(define (%true? v) (eq? v #t))
+
+(define (%whole v most) (and (fixnum? v) (fx<= 1 v most) v))
+
+(define (%label v)
+  (and (string? v)
+       (not (string=? v ""))
+       (if (fx> (string-length v) 500) (string-append (substring v 0 500) "…") v)))
+
+;; What a browser takes for an HTML cell's colspan. Each column costs the
+;; browser a track of the grid.
+(define (%columns v) (or (%whole v 1000) 1))
+
+(define (%align v)
+  (case v
+    [(left) "left"]
+    [(center) "center"]
+    [(right) "right"]
+    [else #f]))
+
+(define (%draw node view)
+  (let ([a (lambda (name) (document:node-attribute node name #f))]
+        [children (if (document:atom? node) `() (views:draw-children view node))])
+    (case (document:node-kind node)
+      [(rich-text:paragraph)
+       (haml (:div.rich-text-paragraph ([data-tight (%true? (a `tight))] [data-align (%align (a `align))]) children))]
+      [(rich-text:heading)
+       (haml (:div.rich-text-heading ([role "heading"] [aria-level (or (%whole (a `level) 6) 6)] [data-align (%align (a `align))])
+               children))]
+      [(rich-text:code-block)
+       (haml (:div.rich-text-code-block ([data-language (%label (a `language))] [data-face (symbol->string faces:markup.raw)])
+               children))]
+      [(rich-text:quote) (haml (:blockquote.rich-text-quote children))]
+      [(rich-text:list) (haml (:div.rich-text-list ([role "list"] [data-tight (%true? (a `tight))]) children))]
+      [(rich-text:item) (haml (:div.rich-text-item ([role "listitem"]) (%item-marker (a `task) (a `marker)) children))]
+      [(rich-text:table)
+       (haml (:div.rich-text-table ([role "table"] [style "--rich-text-table-columns:" (%columns (a `columns))]) children))]
+      [(rich-text:table-row) (haml (:div.rich-text-table-row ([role "row"]) children))]
+      [(rich-text:table-cell)
+       (let ([columns (%columns (a `colspan))])
+         (haml (:div.rich-text-table-cell ([role (if (%true? (a `header)) "columnheader" "cell")]
+                                           [aria-colspan (and (fx> columns 1) columns)]
+                                           [data-align (%align (a `align))]
+                                           [style (and (fx> columns 1) (format "--rich-text-table-cell-columns:~a" columns))])
+                 children)))]
+      [(rich-text:rule) (haml (:hr.rich-text-rule))]
+      [(rich-text:strong) (haml (:strong.rich-text-strong children))]
+      [(rich-text:emphasis) (haml (:em.rich-text-emphasis children))]
+      [(rich-text:underline) (haml (:u.rich-text-underline children))]
+      [(rich-text:strikethrough) (haml (:del.rich-text-strikethrough children))]
+      [(rich-text:code) (haml (:code.rich-text-code ([data-face (symbol->string faces:markup.raw)]) children))]
+      [(rich-text:image) (%image (a `src) (%label (a `alt)) (%whole (a `width) 10000) (%whole (a `height) 10000))])))
+
+(define (%item-marker task marker)
+  (if (memq task `(checked unchecked))
+      (haml (:input.rich-text-item-box ([type "checkbox"] [tabindex "-1"] [disabled] [checked (eq? task `checked)])))
+      (haml (:span.rich-text-item-marker (or (%label marker) "•")))))
+
+;; Without no-referrer, the request tells the picture's server the address
+;; of the user's Tuna.
+(define (%image src alt width height)
+  (if (string? src)
+      (haml (:img.rich-text-image ([src src] [alt (or alt "")] [width width] [height height] [loading "lazy"]
+                                   [referrerpolicy "no-referrer"] [draggable "false"])))
+      (haml (:span.rich-text-image-label (or alt "picture")))))
+
+(define (%image-text node)
+  (let ([alt (document:node-attribute node `alt #f)])
+    (if (string? alt) alt "")))
+
+;; The site is the end of a host's name, and what a stranger puts before
+;; it can be of any length.
+(define (%shown-host host)
+  (let* ([n (string-length host)] [end (if (char=? (string-ref host (fx- n 1)) #\.) (fx- n 1) n)])
+    (if (fx> end 100) (string-append "…" (substring host (fx- end 100) end)) (substring host 0 end))))
+
+(define (%shown-name name)
+  (if (fx> (string-length name) 100) (string-append (substring name 0 100) "…") name))
+
+(define (%labels host)
+  (let loop ([i 0] [start 0] [acc `()])
+    (cond
+      [(fx= i (string-length host)) (if (fx= start i) acc (cons (substring host start i) acc))]
+      [(char=? (string-ref host i) #\.) (loop (fx+ i 1) (fx+ i 1) (cons (substring host start i) acc))]
+      [else (loop (fx+ i 1) start acc)])))
+
+;; The labels of a number say nothing of a site.
+(define (%number-address? host)
+  (or (char=? (string-ref host 0) #\[)
+      (for-all char-numeric? (string->list (car (%labels host))))))
+
+(define (%prefix? a b)
+  (or (null? a) (and (pair? b) (string=? (car a) (car b)) (%prefix? (cdr a) (cdr b)))))
+
+;; A registry of two short labels, such as co.uk, is no site of its own.
+(define (%site-length labels)
+  (if (and (pair? (cdr labels)) (fx<= (string-length (car labels)) 2) (fx<= (string-length (cadr labels)) 3)) 3 2))
+
+;; Two hosts are of one site when one is within the other, as dhl.de and
+;; www.dhl.de are, though both labels of dhl.de are as short as a
+;; registry's.
+(define (%same-site? a b)
+  (if (or (%number-address? a) (%number-address? b))
+      (string=? a b)
+      (let* ([a (%labels a)] [b (%labels b)] [n (%site-length a)])
+        (or (%prefix? a b)
+            (%prefix? b a)
+            (and (fx>= (length a) n) (fx>= (length b) n) (equal? (list-head a n) (list-head b n)))))))
+
+;; A character nobody sees could split a host's name.
+(define (%bare-text text)
+  (let* ([seen (remp (lambda (c) (eq? (char-general-category c) `Cf)) (string->list text))]
+         [drop (lambda (chars)
+                 (let loop ([chars chars])
+                   (if (or (null? chars) (char-alphabetic? (car chars)) (char-numeric? (car chars))) chars (loop (cdr chars)))))])
+    (reverse (drop (reverse (drop seen))))))
+
+;; Most words with a dot in them are file names, versions and code, and a
+;; question asked for each would teach its reader to answer y.
+(define (%site-name? host)
+  (let ([labels (%labels host)] [endings `("com" "net" "org" "edu" "gov")])
+    (and (pair? labels)
+         (pair? (cdr labels))
+         (or (string=? (car (last-pair labels)) "www")
+             (member (car labels) endings)
+             (and (pair? (cddr labels)) (fx= (string-length (car labels)) 2) (member (cadr labels) (cons "co" endings))))
+         #t)))
+
+(define (%host-named text)
+  (let ([chars (%bare-text text)])
+    (and (not (exists char-whitespace? chars))
+         (let ([s (list->string chars)])
+           (or (browse-url:url-host s)
+               (let ([host (browse-url:url-host (string-append "http://" s))])
+                 (and host (%site-name? host) host)))))))
+
+;; What an address holds before the @ of its host, which reads as if it
+;; were the host.
+(define (%name-before-host href)
+  (let ([url (url:string->url href)])
+    (exists (lambda (name) (and (not (string=? name "")) name)) `(,(url:url-username url) ,(url:url-password url)))))
+
+;; They put letters on the screen in another order than the one read here,
+;; and one before a link holds in it too, to the end of the line.
+(define (%reorders? c) (memv c `(#\x202D #\x202E)))
+
+(define (%question before text href)
+  (let ([host (browse-url:url-host href)])
+    (and host
+         (let ([says (%host-named text)] [goes (%shown-host host)])
+           (cond
+             [(exists %reorders? (string->list (string-append before text)))
+              (format "The link's text hides its real order and goes to ~a. Open ~a? " goes goes)]
+             [(and says (not (%same-site? says host)))
+              (format "The link says ~a but goes to ~a. Open ~a? " (%shown-host says) goes goes)]
+             [(%name-before-host href)
+              => (lambda (name) (format "The address starts with ~a but goes to ~a. Open ~a? " (%shown-name name) goes goes))]
+             [else #f])))))
+
+(commands:define-command (follow-link [link (ui:pushed-button)])
+  "Opens the address of the link pushed in a new tab of the browser whose click or key ran the command, asking first when the link or its address reads as another site."
+  (unless (and (document:node? link) (eq? (document:node-kind link) `rich-text:link))
+    (assertion-violation `rich-text:follow-link "not a link" link))
+  (let* ([client (web:current-client)] [href (document:node-attribute link `href #f)]
+         [doc (document:node-document link)] [start (document:node-start link)]
+         [question (%question (buffers:text-between doc (document:line-start doc (document:line doc start)) start)
+                     (buffers:text-between doc start (document:node-end link))
+                     href)])
+    (when (or (not question) (ask:y-or-n? question))
+      (browse-url:open href client))))
+
+(buffers:define-kind paragraph (draw %draw))
+(buffers:define-kind heading (draw %draw))
+(buffers:define-kind code-block (draw %draw))
+(buffers:define-kind quote (content nodes) (draw %draw))
+(buffers:define-kind list (content nodes) (draw %draw))
+(buffers:define-kind item (content nodes) (draw %draw))
+(buffers:define-kind table (content nodes) (whole) (keymap table-keymap) (draw %draw))
+(buffers:define-kind table-row (content nodes) (draw %draw))
+(buffers:define-kind table-cell (isolating) (draw %draw))
+(buffers:define-kind rule (content atom) (draw %draw))
+(buffers:define-kind strong (inline) (draw %draw))
+(buffers:define-kind emphasis (inline) (draw %draw))
+(buffers:define-kind underline (inline) (draw %draw))
+(buffers:define-kind strikethrough (inline) (draw %draw))
+(buffers:define-kind code (inline) (draw %draw))
+(buffers:define-kind image (content atom) (text %image-text) (draw %draw))
+(ui:define-link link follow-link)
+
+(define (%kind? node kind) (and node (eq? (document:node-kind node) kind)))
+
+(define (%same-node? a b) (fx= (document:node-start a) (document:node-start b)))
+
+(define (%children node)
+  (let ([acc `()])
+    (unless (document:atom? node)
+      (document:for-each-child node (document:node-start node) (document:node-end node)
+        (lambda (child at) (when (document:node? child) (set! acc (cons child acc))))))
+    (reverse acc)))
+
+(define (%holder doc node) (document:enclosing doc (document:node-start node)))
+
+;; The row and table CELL stands in, or #f and #f: a datum can put a cell
+;; anywhere.
+(define (%row-and-table doc cell)
+  (let* ([row (%holder doc cell)] [table (and row (%holder doc row))])
+    (if (and (%kind? row `rich-text:table-row) (%kind? table `rich-text:table))
+        (values row table)
+        (values #f #f))))
+
+(define (%cell-columns cell) (%columns (document:node-attribute cell `colspan #f)))
+
+(define (%columns-before cell cells)
+  (let loop ([cells cells] [n 0])
+    (if (%same-node? (car cells) cell) n (loop (cdr cells) (fx+ n (%cell-columns (car cells)))))))
+
+(define (%cell-at-column column cells)
+  (let loop ([cells cells] [n 0])
+    (let ([n (fx+ n (%cell-columns (car cells)))])
+      (if (or (fx< column n) (null? (cdr cells))) (car cells) (loop (cdr cells) n)))))
+
+(define (%header-row? row)
+  (let ([cells (%children row)])
+    (and (pair? cells) (for-all (lambda (cell) (%true? (document:node-attribute cell `header #f))) cells))))
+
+(define (%rows-before row rows)
+  (let loop ([rows rows] [acc `()])
+    (if (%same-node? (car rows) row) (reverse acc) (loop (cdr rows) (cons (car rows) acc)))))
+
+(define (describe-cell cell view)
+  (unless (and (document:node? cell) (eq? (document:node-kind cell) `rich-text:table-cell))
+    (assertion-violation `rich-text:describe-cell "not a table cell" cell))
+  (unless (and (views:view? view) (views:buffer view))
+    (assertion-violation `rich-text:describe-cell "not a view showing a buffer" view))
+  (let ([doc (buffers:document (views:buffer view))])
+    (let-values ([(row table) (%row-and-table doc cell)])
+      (if (not row)
+          (views:describe-line cell view)
+          (let ([column (fx+ (%columns-before cell (%children row)) 1)])
+            (if (%header-row? row)
+                (format "header, column ~a" column)
+                (format "row ~a, column ~a" (fx+ (length (remp %header-row? (%rows-before row (%children table)))) 1) column)))))))
+
+(define (%cell-at doc p)
+  (let loop ([n (document:enclosing doc p)])
+    (cond
+      [(not n) #f]
+      [(and (%kind? n `rich-text:table-cell) (let-values ([(row table) (%row-and-table doc n)]) row)) n]
+      [else (loop (%holder doc n))])))
+
+(define (%row-line doc cell n)
+  (let*-values ([(row table) (%row-and-table doc cell)]
+                [(rows) (%children table)]
+                [(r) (+ (length (%rows-before row rows)) n)])
+    (cond
+      [(< r 0) (+ (document:line doc (document:node-start table)) r)]
+      [(>= r (length rows)) (+ (document:line doc (fx- (document:node-end table) 1)) (- r (length rows)))]
+      [else
+       (let* ([target (list-ref rows r)] [cells (%children target)])
+         (document:line doc
+           (document:node-start
+             (if (null? cells)
+                 target
+                 (%cell-at-column (%columns-before cell (%children row)) cells)))))])))
+
+(define (%check-count who n)
+  (unless (and (integer? n) (exact? n))
+    (assertion-violation who "not an exact integer" n)))
+
+(define (%move-rows who n)
+  (let ([view (views:current)])
+    (unless (and view (views:buffer view))
+      (assertion-violation who "no view showing a buffer is current"))
+    (editing:move-cursors! who view n
+      (lambda (c doc lo hi)
+        (let* ([p (views:cursor-point c)] [cell (%cell-at doc p)])
+          ((editing:line-motion-target view (if cell (- (%row-line doc cell n) (document:line doc p)) n)) c doc lo hi))))))
+
+(commands:define-command (next-row [n (commands:prefix-number)])
+  "Moves each cursor in a table cell to the cell in its column N rows down, or past the last row to the lines after the table, and each other cursor N lines down, as next-line does."
+  (%check-count `rich-text:next-row n)
+  (%move-rows `rich-text:next-row n))
+
+(commands:define-command (previous-row [n (commands:prefix-number)])
+  "Moves each cursor in a table cell to the cell in its column N rows up, or past the header to the lines before the table, and each other cursor N lines up, as previous-line does."
+  (%check-count `rich-text:previous-row n)
+  (%move-rows `rich-text:previous-row (- n)))
+
+(keys:remap! table-keymap editing:next-line next-row)
+(keys:remap! table-keymap editing:previous-line previous-row)
+(tables:set! views:position-describers code-block views:describe-line)
+(tables:set! views:position-describers table-cell describe-cell)
+(tables:set! web:stylesheets `rich-text "rich-text/rich-text.css")
