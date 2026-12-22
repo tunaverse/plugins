@@ -86,7 +86,9 @@ export function spotUnder(target, x, y) {
     spot.strip = true
     return { mark, spot }
   }
-  const found = caretUnder(target, x, y)
+  // An event's place is told in whole pixels and its target is found in
+  // finer ones, so the place may lie just before the target's box.
+  const found = caretUnder(target, Math.min(Math.max(x, r.left), x + 1), Math.min(Math.max(y, r.top), y + 1))
   const caret = found !== null && mark.contains(found.node) ? inText(found, mark) ?? found : null
   const at = caret === null ? null : caretName(caret.node, caret.offset)
   if (at !== null) spot.caret = at

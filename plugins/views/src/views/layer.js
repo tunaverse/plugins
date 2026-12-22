@@ -422,6 +422,7 @@ function heldName(name) {
     const { at } = placeOf(node)
     return { pos: +node.getAttribute('data-to') > at + 1 ? at + 1 : at, version: confirmedState.version }
   }
+  if (typeof name[0] === 'string' && /^n\d+$/.test(name[0])) return { pos: Number(name[0].slice(1)), version: confirmedState.version }
   if (Number.isInteger(name[0])) return { n: name[0], off: name[1], text: name[2] }
   return null
 }
@@ -564,24 +565,37 @@ const isMove = (r) => Number.isInteger(r?.point) && (r.side === 1 || r.side === 
 
 const isCurrent = (r) => r?.current instanceof Element && r.current.parentElement?.closest('[role="list"], ul, ol') != null
 
+const marksOf = (item) => (Array.isArray(item.at) ? item.at.flatMap((m) => String(m).split(' ')) : [])
+
+function inView(item) {
+  const view = (mark) => mark?.replace(/\d+$/, '')
+  return view(marksOf(item).find((w) => /^v\d/.test(w))) === view(viewMark())
+}
+
 // A press on what a keymap or a click claims runs their binding, not what
 // the screen's map says a press runs.
 function hitOf(entry) {
-  const at = Array.isArray(entry.item.at) ? entry.item.at.flatMap((m) => String(m).split(' ')) : []
-  const view = (mark) => mark?.replace(/\d+$/, '')
-  if (entry.names?.[0] == null || view(at.find((w) => /^v\d/.test(w))) !== view(viewMark()) || at.some((w) => /^k\d/.test(w))) return null
+  if (entry.names?.[0] == null || !inView(entry.item) || marksOf(entry.item).some((w) => /^k\d/.test(w))) return null
   const hit = shownEnd(entry.names[0], false)
   const claim = host.querySelector(`[data-tuna-at="${CSS.escape(String(entry.item.at[0]))}"]`)?.closest('[data-click]')
   return hit === null || pointAt(hit) === null || host.contains(claim) ? null : hit
 }
 
+// With no caret, as over a gutter's cell, Tuna takes the place the marks
+// name.
+function markedPlace(item) {
+  const marks = marksOf(item)
+  const word = marks.slice(0, Math.max(0, marks.findIndex((w) => /^v\d/.test(w)))).find((w) => /^[tn]\d/.test(w))
+  return word === undefined ? undefined : [word, 0]
+}
+
 function dragStep(entry, from) {
   const [item, anchor] = [entry.item, drag]
-  if (item.action === 'up') drag = null
   if (anchor === null || (item.action !== 'move' && item.action !== 'up')) return null
-  if (item.action === 'up' && item.drag !== true) return { n: entry.n, edit: null, cursor: from }
+  // Tuna leaves the region as it is for a place in no text of the view.
+  if ((item.action === 'up' && item.drag !== true) || entry.names === undefined || !inView(item)) return { n: entry.n, edit: null, cursor: from }
   const rows = rowsAsShown()
-  const hit = rows.stop(hitOf(entry))
+  const hit = rows.stop(shownEnd(entry.names[0], false))
   const selecting = hit !== anchor || (item.action === 'move' && from.mark !== null)
   return hit === null || !rows.laid(hit, 1) ? null
     : { n: entry.n, edit: null, cursor: { ...typed(hit), mark: selecting ? anchor : null, temporary: selecting } }
@@ -665,8 +679,10 @@ export function note(detail) {
   if (detail.event === undefined || typeof item.n !== 'number') return
   if (item.type !== 'pointer' || item.action !== 'wheel') lastPosted = item.n
   const entry = { n: item.n, item }
+  if (item.type === 'pointer' && item.action === 'down') drag = null
+  const caret = item.type !== 'pointer' ? undefined : item.caret ?? (item.action === 'down' ? undefined : markedPlace(item))
   const ends = item.type === 'edit' ? item.range : item.type === 'select' ? [item.anchor, item.head]
-    : item.type === 'pointer' && item.caret !== undefined ? [item.caret, item.caret] : undefined
+    : caret !== undefined ? [caret, caret] : undefined
   if (ends !== undefined) {
     entry.names = Array.isArray(ends) && confirmedState !== null ? ends.map(heldName) : undefined
     entry.span = item.type === 'edit' && JSON.stringify(ends?.[0]) !== JSON.stringify(ends?.[1])
@@ -724,6 +740,14 @@ function correction(was, gone) {
     || now === null || differs(gone[gone.length - 1].step.cursor, now)
 }
 
+// A drag goes on in Tuna while the mark is the one it set, or while point
+// has not left the press.
+function keptAnchor() {
+  const c = screenCursor()
+  if (drag === null || c === null) return null
+  return c.mark === null ? (c.point === drag ? drag : null) : c.temporary ? c.mark : null
+}
+
 function replay() {
   const told = outcomes()
   if (host === null || told === null) return
@@ -742,7 +766,7 @@ function replay() {
   const since = Array.isArray(moved) ? moved.filter((e) => e[0] > (was?.version ?? version)) : null
   moveNames(was !== null && was.view === view && since !== null && since.length === version - was.version ? since : null, told, version)
   let showing = true
-  if (corrected) drag = null
+  if (corrected) drag = keptAnchor()
   pending.forEach((entry, i) => {
     const kept = entry.step
     entry.step = undefined
