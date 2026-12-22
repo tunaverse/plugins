@@ -43,7 +43,7 @@
   "Whether the page shows what keys and clicks do before Tuna confirms them.")
 
 (tables:define-table previews
-  "Commands whose effect the page shows before Tuna runs them, as keys; each value names a preview kind.")
+  "Commands whose effect the page shows before Tuna runs them, as keys; each value names a preview kind, which advice of views:preview-kind may replace or withhold.")
 
 (tables:define-table span-properties
   "Maps a key of a span's value to a procedure that returns attributes for the span's element.")
@@ -3733,13 +3733,13 @@
                             (cons "show" (show-previews?))))))))))
 
   (define (preview-keys v bindings)
-    (let ([typing (cdr (or (assoc "<printing-char>" bindings) '(#f . #f)))])
+    (let ([typing (cadr (or (assoc "<printing-char>" bindings) '(#f #f)))])
       (fold-right
         (lambda (binding acc)
-          (let* ([key (car binding)] [command (cdr binding)]
-                 [kind (and (commands:command? command) (drawn-preview-kind v key command))]
+          (let* ([key (car binding)] [command (cadr binding)]
+                 [kind (drawn-preview-kind v key command)]
                  [name (and (or kind (and (fx= (string-length key) 1) (not (eq? command typing))) (shifted-key? key))
-                            (keys:page-key-name key))])
+                            (caddr binding))])
             (if name (cons (cons name (or kind 'null)) acc) acc)))
         '() bindings)))
 
@@ -3758,7 +3758,7 @@
            [press (keys:lookup-in keymaps (car press-key-names))]
            [shifted (keys:lookup-in keymaps (cadr press-key-names))])
       (define (entry key command)
-        (cons key (or (and (commands:command? command) (drawn-preview-kind v key command)) 'null)))
+        (cons key (or (drawn-preview-kind v key command) 'null)))
       (append (if press (list (entry (car press-key-names) press)) '())
               (if (and shifted (not (eq? shifted press))) (list (entry (cadr press-key-names) shifted)) '()))))
 
@@ -3797,8 +3797,11 @@
     (and (string? v) (fx<= 1 (string-length v) 64)
          (for-all (lambda (c) (or (char<=? #\a c #\z) (char<=? #\0 c #\9) (char=? c #\-))) (string->list v))))
 
+  ;; Every key bound is looked at in each draw and few have a kind, so
+  ;; only of the commands in the table are the plugins' advices asked.
   (define (drawn-preview-kind v key command)
-    (let ([kind (guard (e [(not (cancelled? e)) (report e) #f]) (preview-kind v key command))])
+    (let ([kind (and (tables:ref previews command #f)
+                     (guard (e [(not (cancelled? e)) (report e) #f]) (preview-kind v key command)))])
       (if (or (not kind) (preview-kind-name? kind))
           kind
           (begin
@@ -7062,7 +7065,8 @@
         p)))
 
 ;; A plugin whose command's preview depends on more than the command
-;; advises this, as one whose command previews only under an option.
+;; advises this, as one whose command previews only under an option. It
+;; is asked of the commands in the previews table alone.
 (define (preview-kind view key command)
   (check-view 'views:preview-kind view)
   (unless (string? key)

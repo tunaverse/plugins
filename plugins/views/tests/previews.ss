@@ -114,6 +114,17 @@
     (redraw!)
     (check-equal? "test-move" (drawn "C-f"))))
 
+(test "a draw asks the kinds of only the commands that have one"
+  (keys:bind! test-keymap "C-o" test-other)
+  (let* ([asked '()] [advice (lambda (next view key command) (set! asked (cons command asked)) (next view key command))])
+    (advice-add! views:preview-kind advice)
+    (redraw!)
+    (test-user:settle)
+    (advice-remove! views:preview-kind advice)
+    (check-equal? #t (and (memq test-move asked) #t))
+    (check-equal? '() (filter (lambda (command) (not (tables:ref views:previews command #f))) asked)))
+  (tables:remove! test-keymap "C-o"))
+
 (test "a kind that is not a name is reported and not drawn"
   (tables:set! views:previews test-other "Not a name")
   (keys:bind! test-keymap "C-o" test-other)

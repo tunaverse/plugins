@@ -27,7 +27,7 @@
    temporary-prompt-of prompt?
    keymaps-of resolve-key resolve-sequence prefix-binding? lone-escape? remapped
    keymap-bindings bindings-found found-binding-keymap found-binding-sequence found-binding-command command-sequences
-   one-key-bindings-of page-key valid-key?
+   one-key-bindings-of valid-key?
    last-key key-count key-digit browser-key pointer-item-key screen-key valid-event? key-or-event? check-event event-key-clicks
    event-basic-type-of event-modifiers-of dropped-mouse-key? drag-as-click pending-typed pending-seq pending-posn make-pending
    current-press make-press current-keys current-shifted current-session current-event make-quit
@@ -516,9 +516,8 @@
   (define (command-sequences keymaps)
     (where-is-walk-sequences (walk-of keymaps)))
 
-  ;; Every key that starts an entry of KEYMAPS, resolved as a key typed
-  ;; alone: a prefix's bindings may all be shadowed, and it still waits
-  ;; for the next key.
+  ;; A prefix's bindings may all be shadowed, and it still waits for the
+  ;; next key.
   (define (one-key-bindings-in keymaps)
     (let ([seen (make-hashtable string-hash string=?)])
       (fold-right
@@ -535,8 +534,8 @@
                             (hashtable-set! seen key #t)
                             (let-values ([(v found shifted?) (resolve-sequence keymaps key)])
                               (cond
-                                [(prefix-binding? v) (cons (cons key #t) acc)]
-                                [(commands:command? (remapped keymaps v)) (cons (cons key (remapped keymaps v)) acc)]
+                                [(prefix-binding? v) (cons (list key #t (page-key key)) acc)]
+                                [(commands:command? (remapped keymaps v)) (cons (list key (remapped keymaps v) (page-key key)) acc)]
                                 [else acc]))))))))
             acc (tables:entries keymap)))
         '() keymaps)))
@@ -1081,14 +1080,11 @@
     (assertion-violation 'keys:where-is "not a command" command))
   (list-copy (eq-hashtable-ref (command-sequences (keymaps-of client #f)) command '())))
 
+;; Each a list of a key, the command it runs or #t for a prefix, and the
+;; name a page gives the key, or #f where the page cannot name it.
 (define (one-key-bindings client)
   (check-main-thread 'keys:one-key-bindings)
   (one-key-bindings-of (keymaps-of client #f)))
-
-(define (page-key-name key)
-  (unless (and (string? key) (fx> (string-length key) 0) (valid-key? key 0 (string-length key)))
-    (assertion-violation 'keys:page-key-name "not one key" key))
-  (page-key key))
 
 (define (press! client key)
   (check-main-thread 'keys:press!)

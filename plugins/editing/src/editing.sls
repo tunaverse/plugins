@@ -2571,9 +2571,9 @@
 ;; character would type it; a character no keymap names is typed by
 ;; <printing-char>'s binding.
 (define (%keys-type? bindings)
-  (define (types? key) (eq? (cdr (or (assoc key bindings) '(#f . #f))) self-insert))
+  (define (types? key) (eq? (cadr (or (assoc key bindings) '(#f #f))) self-insert))
   (and (types? "<printing-char>") (types? "SPC")
-       (for-all (lambda (b) (or (not (fx= (string-length (car b)) 1)) (eq? (cdr b) self-insert))) bindings)))
+       (for-all (lambda (b) (or (not (fx= (string-length (car b)) 1)) (eq? (cadr b) self-insert))) bindings)))
 
 ;; Why a page may not edit VIEW natively for CLIENT, or #f. A key read
 ;; or typed after a prefix means what the binding makes of it, and the

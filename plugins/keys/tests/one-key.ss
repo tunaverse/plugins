@@ -59,7 +59,7 @@
           [(4) (tables:set! keymap keys (any commands))]
           [(5) (tables:remove! keymap keys)]
           [(6) (options:set! keys:quit-keys (if (fx= (random 2) 0) '("C-g") '("C-g" "ESC")))]))
-      (check-equal? (fresh) (sorted (keys:one-key-bindings client))))))
+      (check-equal? (fresh) (map (lambda (b) (cons (car b) (cadr b))) (sorted (keys:one-key-bindings client)))))))
 
 (test "a prefix key is bound as #t, and a key whose entries another keymap shadows takes that keymap's binding"
   (for-each (lambda (keymap) (for-each (lambda (keys) (tables:remove! keymap keys)) (map car (tables:entries keymap))))
@@ -68,8 +68,8 @@
   (keys:bind! outer-keymap "q" first-command)
   (keys:bind! inner-keymap "q" second-command)
   (let ([found (keys:one-key-bindings client)])
-    (check-equal? #t (cdr (assoc "C-c" found)))
-    (check-equal? second-command (cdr (assoc "q" found)))))
+    (check-equal? #t (cadr (assoc "C-c" found)))
+    (check-equal? second-command (cadr (assoc "q" found)))))
 
 (test "the bindings come from one walk until a keymap changes, and each call has a list of its own"
   (let ([a (keys:one-key-bindings client)] [b (keys:one-key-bindings client)])
@@ -87,16 +87,19 @@
               (cons (cdr (assv (string-ref s 0) '((#\C . "control") (#\M . "alt") (#\S . "shift") (#\s . "super")))) mods))
         `(("type" . "key") ("key" . ,s) ("code" . "") ("modifiers" . ,(list->vector (reverse mods)))))))
 
+(define (page-name key)
+  (keys:bind! inner-keymap key first-command)
+  (caddr (assoc key (keys:one-key-bindings client))))
+
 (test "a key's page name is the browser's name after Tuna's modifiers, which the key's item names again"
   (for-each
     (lambda (key name)
-      (check-equal? name (keys:page-key-name key))
+      (check-equal? name (page-name key))
       (check-equal? key (keys:item-key (page-item name))))
     '("a" "A" "C-f" "M-<left>" "C-M-a" "<down>" "S-<down>" "DEL" "<delete>" "SPC" "RET" "TAB" "<home>" "<next>")
     '("a" "A" "C-f" "M-ArrowLeft" "C-M-a" "ArrowDown" "S-ArrowDown" "Backspace" "Delete" " " "Enter" "Tab" "Home" "PageDown")))
 
 (test "a mouse key and the printing-character key keep their own names, and a key the browser names otherwise has none"
-  (check-equal? "<down-mouse-1>" (keys:page-key-name "<down-mouse-1>"))
-  (check-equal? "<printing-char>" (keys:page-key-name "<printing-char>"))
-  (check-equal? #f (keys:page-key-name "<f5>"))
-  (check-equal? #t (guard (e [(assertion-violation? e) #t]) (keys:page-key-name "C-x C-f") #f)))
+  (check-equal? "<down-mouse-1>" (page-name "<down-mouse-1>"))
+  (check-equal? "<printing-char>" (page-name "<printing-char>"))
+  (check-equal? #f (page-name "<f5>")))

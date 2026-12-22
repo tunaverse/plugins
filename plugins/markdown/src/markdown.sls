@@ -3721,6 +3721,7 @@
 (tables:set! web:scripts `markdown-preview "markdown/preview.js")
 (tables:set! views:previews next-row "table-row-down")
 (tables:set! views:previews previous-row "table-row-up")
+(tables:set! views:previews outdent-or-delete "erase-back")
 ;; Away from an indentation's end DEL runs delete-backward-char, withheld as it is.
 (advice-add! views:preview-kind
   (lambda (next view key command)
