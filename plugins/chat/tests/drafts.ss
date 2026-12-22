@@ -29,6 +29,33 @@
     (check-equal? "unsent" (cdr (assoc e-session (drafts))))
     (options:unset! ask:y-or-n-reader)))
 
+(test "killing a chat whose agent works asks first, and keeps the chat on no"
+  (let* ([t (chat-test/fake-talks:start 'echo home)] [asked '()] [answer #f] [b (chat:buffer t)])
+    (options:set! ask:y-or-n-reader (lambda (question) (set! asked (cons question asked)) answer))
+    (chat:show! t)
+    (chat-test/fake-talks:working! t #t)
+    (test-user:press! "C-c k")
+    (check-equal? '("Echo is working; stop it and kill the chat? ") asked)
+    (check-equal? #t (buffers:live? b))
+    (check-equal? #t (and (memq t ((chat-test/fake-talks:live 'echo))) #t))
+    (set! answer #t)
+    (test-user:press! "C-c k")
+    (check-equal? 2 (length asked))
+    (check-equal? #f (buffers:live? b))
+    (check-equal? #f (memq t ((chat-test/fake-talks:live 'echo))))
+    (options:unset! ask:y-or-n-reader)))
+
+(test "a chat its source ends while the agent works goes without a question"
+  (let* ([t (chat-test/fake-talks:start 'echo home)] [asked '()] [b (chat:buffer t)])
+    (options:set! ask:y-or-n-reader (lambda (question) (set! asked (cons question asked)) #f))
+    (chat-test/fake-talks:working! t #t)
+    (test-user:settle)
+    (chat-test/fake-talks:end! t)
+    (test-user:settle)
+    (check-equal? '() asked)
+    (check-equal? #f (buffers:live? b))
+    (options:unset! ask:y-or-n-reader)))
+
 (define other (chat-test/fake-talks:start 'echo home))
 
 (test "a draft is its session's, so it outlives its chat: another chat's prompt edits leave it"

@@ -1558,6 +1558,11 @@
 
 (define (%draft-kept? b) (and (conversation-of b) #t))
 
+(define (%confirm-kill b)
+  (let* ([c (conversation-of b)] [entry (and c (%entry-of c))])
+    (or (not entry) (not ((%source-working? (cdr entry)) c))
+        (ask:y-or-n? (string-append (%title entry c) " is working; stop it and kill the chat? ")))))
+
 (define (%chat-buffer-killed b)
   (let ([c (conversation-of b)])
     (when c
@@ -1619,6 +1624,7 @@
 
 (hooks:add! %mode-hook %set-local-options)
 (hooks:add! buffers:after-edit %chat-edited)
+(hooks:add! buffers:kill-queries %confirm-kill)
 (hooks:add! buffers:killed %chat-buffer-killed)
 (hooks:add! files:directory-finders %chat-buffer-directory)
 (hooks:add! files:unsaved-kept %draft-kept?)
