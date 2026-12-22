@@ -82,7 +82,7 @@ export function spotUnder(target, x, y) {
   const spot = { at: marksFrom(mark), in: [share((x - r.left) / r.width), share((y - r.top) / r.height)] }
   if (target.shadowRoot?.elementFromPoint(x, y)?.id === 'strip') {
     const row = rowBeside(target, y)
-    if (row !== null) spot.caret = [row.getAttribute('data-tuna-at'), 0]
+    if (row !== null) spot.caret = caretName(row, 0) ?? [row.getAttribute('data-tuna-at'), 0]
     spot.strip = true
     return { mark, spot }
   }

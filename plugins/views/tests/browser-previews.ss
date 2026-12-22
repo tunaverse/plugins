@@ -621,6 +621,29 @@
   (check-equal? '(11 #(0 10)) (list (views:point v) (caret-line)))
   (electric-newlines!))
 
+(define (click-strip! l)
+  (let ([at (evaluate (format "(() => { const r = window.__lines()[~a].getBoundingClientRect(); return [window.__host().parentElement.getBoundingClientRect().left + 2, r.bottom - r.height / 2]; })()" l))])
+    (mouse! "mousePressed" (vector-ref at 0) (vector-ref at 1))
+    (mouse! "mouseReleased" (vector-ref at 0) (vector-ref at 1))))
+
+(test "a press on the strip beside a line pending keys wrote at the start of, or broke off, goes to that line's start at once"
+  (plain-newlines!)
+  (buffers:with-buffer b (options:set-local! views:wrap-lines #f))
+  (for-each
+    (lambda (point keys text to)
+      (set-text! "hello world\nnext\n" point)
+      (hold!)
+      (apply press! keys)
+      (click-strip! 1)
+      (check-equal? '#(1 0) (caret-line))
+      (release!)
+      (wait-for-text text)
+      (quiet!)
+      (check-equal? (list to '#(1 0)) (list (views:point v) (caret-line))))
+    '(13 6) '(("a" "b") ("Enter")) '("hello world\nabnext\n" "hello\n world\nnext\n") '(13 7))
+  (buffers:with-buffer b (options:unset-local! views:wrap-lines))
+  (electric-newlines!))
+
 (define (landings-posted)
   (vector->list (evaluate "window.__relay.log.map((b) => JSON.parse(b).event).filter((e) => e?.type === 'key').map((e) => e.landing !== undefined)")))
 
