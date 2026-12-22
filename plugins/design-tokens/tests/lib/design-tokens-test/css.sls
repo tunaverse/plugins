@@ -135,3 +135,32 @@
           (let ([end (let find ([k (+ i 4)]) (if (memv (string-ref value k) '(#\, #\))) k (find (+ k 1))))])
             (loop end (cons (cons (substring value (+ i 4) end) (char=? (string-ref value end) #\,)) acc)))
           (reverse acc)))))
+
+(define (argument-at s open)
+  (let loop ([i (+ open 1)] [depth 1])
+    (let ([depth (case (string-ref s i) [(#\() (+ depth 1)] [(#\)) (- depth 1)] [else depth])])
+      (if (= depth 0) (substring s (+ open 1) i) (loop (+ i 1) depth)))))
+
+(define (pseudo-arguments s pseudo)
+  (let loop ([from 0] [acc '()])
+    (let ([i (search s pseudo from)])
+      (if i
+          (let ([open (+ i (string-length pseudo) -1)]) (loop (+ open 1) (cons (argument-at s open) acc)))
+          (reverse acc)))))
+
+(define (without-spaces-around-commas s)
+  (let ([parts (map trim (split s #\,))])
+    (fold-left (lambda (joined part) (string-append joined "," part)) (car parts) (cdr parts))))
+
+(define (combinator? selectors)
+  (let loop ([cs (string->list (without-spaces-around-commas selectors))] [depth 0])
+    (and (pair? cs)
+         (case (car cs)
+           [(#\( #\[) (loop (cdr cs) (+ depth 1))]
+           [(#\) #\]) (loop (cdr cs) (- depth 1))]
+           [(#\space #\newline #\tab #\> #\+ #\~) (or (= depth 0) (loop (cdr cs) depth))]
+           [else (loop (cdr cs) depth)]))))
+
+(define (nested-combinators css)
+  (filter (lambda (has) (exists (lambda (pseudo) (exists combinator? (pseudo-arguments has pseudo))) '(":not(" ":is(" ":where(")))
+          (pseudo-arguments (without-comments css) ":has(")))

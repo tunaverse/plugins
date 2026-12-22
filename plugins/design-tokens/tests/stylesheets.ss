@@ -14,6 +14,26 @@
                       (design-tokens-test/css:file-rules file)))
             stylesheets)))
 
+(test "the check for combinators nested in :has() finds each form, and passes those WebKit is quick with"
+  (define (found? selector) (pair? (design-tokens-test/css:nested-combinators (string-append selector " { color: red; }"))))
+  (check-equal? '(#t #t #t #t #t)
+    (map found? '(".a:has(.b:not(.c *))" ".a:has(:is(.b > .c):hover)" ".a:not(:has(.d, .b:not(.x, [data-c~=\"d\"] *)))"
+                  ".a:has(:where(.b ~ .c))" ".a:has(.b:not(:is(.c\n .d)))")))
+  (check-equal? '(#f #f #f #f #f #f)
+    (map found? '(".a:has(> .b .c)" ".a:has(:is([data-b~=\"c d\"], .e):hover)" ".a:has(.b:not(.c, .d))" ".a:has(.b:not(.c, :is(.d, .e)))"
+                  ".a:not(.b *):has(.c)"
+                  "/* .a:has(.b:not(.c *)) */ .d"))))
+
+;; WebKit takes up to a millisecond over each change of an element while
+;; the page has such a rule, whatever the element: a screen that changes
+;; thousands froze Safari for seconds, where Chromium took milliseconds.
+;; A combinator outside them, as in :has(.a > .b), costs nothing.
+(test "no :has() holds a :not(), :is() or :where() with a combinator in it"
+  (check-equal? '()
+    (apply append
+      (map (lambda (file) (map (lambda (has) (list file has)) (design-tokens-test/css:nested-combinators (design-tokens-test/css:file-text file))))
+           stylesheets))))
+
 ;; A plugin's draw writes a computed value as its own custom property in
 ;; a style attribute, so its Scheme names the property.
 (define (set-by-scheme? file name)
