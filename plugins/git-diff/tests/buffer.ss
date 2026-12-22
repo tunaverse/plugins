@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (options) (hooks) (buffers) (views) (layout) (layout-split) (editing) (ui) (git) (git-mode)
+(import (tuna) (test) (test-runner) (test-user) (options) (hooks) (buffers) (views) (layout) (layout-split) (editing) (ui) (git) (git-mode)
         (git-status) (git-apply) (git-diff) (git-status-test) (git-test repositories))
 
 (define hooked '())
@@ -90,3 +90,11 @@
     (git-status-test:settle!)
     (hooks:remove! git-diff:sections entry)
     (check-equal? "Staged changes" (list-ref (visible) (- (length (visible)) 2)))))
+
+(define (description-shown spec) (git-diff:description (git-diff:buffer-spec (git-diff:show repo spec '()))))
+
+(test "a spec of the unstaged or the staged changes takes the files it is limited to"
+  (check-equal? "Unstaged changes in file a.py" (description-shown (git-diff:unstaged-spec '("a.py"))))
+  (check-equal? "Staged changes in files b.txt, a.py" (description-shown (git-diff:staged-spec #f '("b.txt" "a.py"))))
+  (check-raises (test-runner:raised-with 'git-diff:unstaged-spec "not a list of strings") (git-diff:unstaged-spec "a.py"))
+  (check-raises (test-runner:raised-with 'git-diff:staged-spec "not a list of strings") (git-diff:staged-spec #f '(a.py))))

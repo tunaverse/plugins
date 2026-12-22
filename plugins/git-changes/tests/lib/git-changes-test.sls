@@ -1,0 +1,136 @@
+#!tuna
+(import (buffers) (document) (files) (views) (layout) (ui) (git) (git-mode) (test-runner) (test-user) (git-changes) (git-status-test)
+        (git-test repositories) (files-test trash))
+
+(define path git-test/repositories:path)
+(define git! git-test/repositories:git!)
+(define write! git-test/repositories:write-file!)
+
+(define (panel) (git-changes:buffer))
+
+(define (repository) (buffers:with-buffer (panel) (git-mode:repository)))
+
+(define (repository-name) (let ([r (repository)]) (and r (git:repository-name r))))
+
+;; Git answers a read of the panel in a process, whose end wakes a
+;; paused task that nothing else tells from the rest.
+(define %reading 0)
+
+(define (reading) %reading)
+
+(define (%counting next argument)
+  (set! %reading (+ %reading 1))
+  (guard (c [#t (set! %reading (- %reading 1)) (raise c)])
+    (let ([result (next argument)])
+      (set! %reading (- %reading 1))
+      result)))
+
+(define (%running?) (exists (lambda (t) (memq (task-state t) '(queued woken))) (live-tasks)))
+
+(define (settle!)
+  (git-status-test:settle!)
+  (git-mode:wait-until-current (panel))
+  (test-user:settle)
+  (when (or (%running?) (> %reading 0))
+    (test-runner:wait-until (lambda () (= %reading 0)))
+    (settle!)))
+
+(define (press! keys) (test-user:press! keys) (settle!))
+
+(define (show!) (git-changes:show) (settle!))
+
+(define (view) (find (lambda (v) (eq? (views:buffer v) (panel))) (layout:views)))
+
+(define (users-view) (find (lambda (v) (not (eq? (views:buffer v) (panel)))) (layout:selection-order)))
+
+(define (visit! name)
+  (layout:select! (users-view))
+  (layout:switch-to-buffer (files:visit (path name)))
+  (settle!))
+
+(define (opened)
+  (let ([b (views:buffer (users-view))]) (or (files:path b) (buffers:name b))))
+
+(define (%lines s)
+  (let loop ([start 0] [i 0])
+    (cond
+      [(= i (string-length s)) '()]
+      [(char=? (string-ref s i) #\newline) (cons (substring s start i) (loop (+ i 1) (+ i 1)))]
+      [else (loop start (+ i 1))])))
+
+(define (label row) (cdr (assq row (map cons (ui:tree-rows (panel)) (%lines (document:text (buffers:document (panel))))))))
+
+(define (group? row) (symbol? (ui:tree-row-key row)))
+
+(define (groups)
+  (let loop ([rows (ui:tree-rows (panel))] [lines (%lines (document:text (buffers:document (panel))))] [groups '()])
+    (cond
+      [(null? rows) (reverse (map reverse groups))]
+      [(group? (car rows)) (loop (cdr rows) (cdr lines) (cons (list (car lines)) groups))]
+      [else (loop (cdr rows) (cdr lines) (cons (cons (car lines) (car groups)) (cdr groups)))])))
+
+(define (%key group file) (list group (git:repository-root (repository)) file))
+
+(define (%line key)
+  (let loop ([rows (ui:tree-rows (panel))] [line 1])
+    (cond
+      [(null? rows) (error 'git-changes-test:go! "no such row" key)]
+      [(equal? key (ui:tree-row-key (car rows))) line]
+      [else (loop (cdr rows) (+ line 1))])))
+
+(define go!
+  (case-lambda
+    [(group) (%go! group)]
+    [(group file) (%go! (%key group file))]))
+
+(define (%go! key)
+  (layout:select! (view))
+  (views:set-point! (view) (+ (document:line-start (buffers:document (panel)) (%line key)) 1)))
+
+(define (mark! group file) (ui:set-tree-mark! (panel) (%key group file) #\*))
+
+(define (marked) (map %place (ui:tree-marked-rows (panel) #\*)))
+
+(define (%place row) (let ([key (ui:tree-row-key row)]) (if (symbol? key) key (list (car key) (caddr key)))))
+
+(define (at) (let ([row (ui:tree-row-at (view))]) (and row (%place row))))
+
+(define (row-elements)
+  (test-user:settle)
+  (let ([id (number->string (views:id (view)))])
+    (test-user:elements (find (lambda (e) (equal? id (test-user:element-attribute e "data-view")))
+                              (test-user:elements-with (test-user:screen) "data-view"))
+                        "ui-tree-row")))
+
+(define row-element
+  (case-lambda
+    [(group) (%row-element group)]
+    [(group file) (%row-element (%key group file))]))
+
+(define (%row-element key) (list-ref (row-elements) (- (%line key) 1)))
+
+(define (part element class) (let ([found (test-user:elements element class)]) (and (pair? found) (car found))))
+
+(define (click! group file)
+  (test-user:click-element! (part (row-element group file) "ui-tree-label"))
+  (settle!))
+
+(define (click-button! group file title)
+  (test-user:click-element!
+    (find (lambda (e) (equal? title (test-user:element-attribute e "title"))) (test-user:elements (row-element group file) "git-changes-button")))
+  (settle!))
+
+(define (short name . paths) (apply git-status-test:short name paths))
+
+(define (init! name . files)
+  (git! "" "init" "-q" "-b" "main" name)
+  (git! name "config" "user.name" "Tuna")
+  (git! name "config" "user.email" "tuna@example.org")
+  (for-each (lambda (f) (write! (string-append name "/" f) (string-append f "\n" (git-status-test:numbers 1 9)))) files)
+  (git! name "add" ".")
+  (git! name "commit" "-qm" "base" "--allow-empty"))
+
+(define (edit! file) (write! file (string-append (git-status-test:read-file file) "edited\n")))
+
+(advice-add! git:status %counting)
+(advice-add! git:find-repository %counting)

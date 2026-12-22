@@ -290,8 +290,7 @@
 
 ;; Both of git status's columns decide, as in Magit's table: a staged
 ;; change judged by the diff alone would be restored from HEAD, losing
-;; the file's unstaged changes. A row the table does not name is left
-;; alone, as Magit leaves it.
+;; the file's unstaged changes. #f is a change %refuse-changes! names.
 (define (%kind-of-file side entry)
   (if (eq? side 'untracked)
       'delete
@@ -581,8 +580,35 @@
                      (if (null? (cdr others)) "its name is" "their names are")))))
   (for-each (lambda (change) (when (eq? (%file-change-kind change) 'delete) (%refuse-tilde! (%change-path change)))) changes))
 
+(define (%type-changed? change)
+  (let ([entry (%file-change-entry change)])
+    (or (eq? (git:entry-index entry) 'type-changed) (eq? (git:entry-worktree entry) 'type-changed))))
+
+;; Leaving out a file no discard fits without a word, as Magit does,
+;; looks like a key that did nothing.
+(define (%refuse-changes! changes)
+  (let ([others (remp %file-change-kind changes)])
+    (unless (null? others)
+      (let*-values ([(type?) (values (%type-changed? (car others)))]
+                    [(alike) (values (filter (lambda (change) (eq? (%type-changed? change) type?)) others))]
+                    [(one?) (values (null? (cdr alike)))])
+        (error 'git-apply:discard-files
+               (format "Cannot discard ~a: ~a" (%first-and-more (map %change-path alike))
+                       (if type?
+                           (if one? "its type changed" "their types changed")
+                           (if one? "it is added with intent to add" "they are added with intent to add"))))))))
+
+;; A diff shows a change of type as two files of one path, the old one
+;; removed and the new one added.
+(define (%each-once paths)
+  (let ([seen (%path-table)])
+    (fold-right (lambda (path kept)
+                  (if (hashtable-contains? seen path) kept (begin (hashtable-set! seen path #t) (cons path kept))))
+                '() paths)))
+
 (define (%discard-files! repository side paths staged-files)
-  (let ([changes (%file-changes repository side paths)])
+  (let ([changes (%file-changes repository side (%each-once paths))])
+    (%refuse-changes! changes)
     (%refuse-names! changes)
     (let loop ([changes changes]
                [steps (list (cons '(resolve) %resolve-files!) (cons '(resurrect) %resurrect-files!) (cons '(delete) %delete-files!)

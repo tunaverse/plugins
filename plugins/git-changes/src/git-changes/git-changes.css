@@ -1,0 +1,79 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  /* The line's content is as wide as what it holds, so a width of the
+     view's own is what cuts a long branch name with an ellipsis. */
+  .git-changes-heading {
+    display: block;
+    max-inline-size: calc(100cqi - 2 * var(--views-padding-inline, 0px));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+  }
+
+  .git-changes-repository {
+    color: var(--git-changes-repository-color, var(--tuna-text));
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .git-changes-name {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+  }
+
+  /* A row short of room gives up the folder before the name. */
+  .git-changes-folder {
+    flex: 0 1000 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--git-changes-folder-color, var(--tuna-text-muted));
+    font-size: var(--tuna-font-size-ui-small);
+  }
+
+  .git-changes-buttons {
+    display: flex;
+    flex: none;
+    margin-inline-start: auto;
+  }
+
+  .git-changes-button {
+    --ui-button-background: transparent;
+    --ui-button-border: transparent;
+    --ui-button-padding: var(--git-changes-button-padding, var(--tuna-space-1));
+    --ui-button-text: var(--git-changes-button-text, var(--tuna-text-muted));
+  }
+
+  .git-changes-letter {
+    flex: none;
+    inline-size: 2ch;
+    text-align: center;
+    font-weight: var(--tuna-font-weight-bold);
+  }
+
+  /* On a mark's fill a state's colour can fall under 4.5:1, and forced
+     colours, which repaint the fill, leave it unreadable. */
+  .ui-tree-row[aria-selected="true"] :is(.git-changes-name, .git-changes-letter) {
+    color: inherit;
+  }
+
+  .git-changes-count {
+    flex: none;
+    margin-inline-start: auto;
+    color: var(--git-changes-count-color, var(--tuna-text-muted));
+    font-size: var(--tuna-font-size-ui-small);
+  }
+}
+
+@layer defaults.faces {
+  [data-face="git-changes.deleted"] {
+    color: var(--git-changes-deleted-color, var(--tuna-removed));
+    background-color: var(--git-changes-deleted-background, revert-layer);
+    font-weight: var(--git-changes-deleted-font-weight, revert-layer);
+    font-style: var(--git-changes-deleted-font-style, revert-layer);
+    font-family: var(--git-changes-deleted-font-family, revert-layer);
+    font-size: var(--git-changes-deleted-font-size, revert-layer);
+    text-decoration: var(--git-changes-deleted-text-decoration, revert-layer);
+  }
+}

@@ -8,15 +8,26 @@
   (sealed #t)
   (fields kind range files tag))
 
-(define (unstaged-spec) (%make-spec 'unstaged #f '() #f))
+(define (%check-files who files)
+  (unless (and (list? files) (for-all string? files))
+    (assertion-violation who "not a list of strings" files)))
+
+(define unstaged-spec
+  (case-lambda
+    [() (unstaged-spec '())]
+    [(files)
+     (%check-files 'git-diff:unstaged-spec files)
+     (%make-spec 'unstaged #f files #f)]))
 
 (define staged-spec
   (case-lambda
     [() (staged-spec #f)]
-    [(revision)
+    [(revision) (staged-spec revision '())]
+    [(revision files)
      (unless (or (not revision) (string? revision))
        (assertion-violation 'git-diff:staged-spec "not a string or #f" revision))
-     (%make-spec 'staged revision '() #f)]))
+     (%check-files 'git-diff:staged-spec files)
+     (%make-spec 'staged revision files #f)]))
 
 (define range-spec
   (case-lambda
@@ -24,8 +35,7 @@
     [(range files)
      (unless (string? range)
        (assertion-violation 'git-diff:range-spec "not a string" range))
-     (unless (and (list? files) (for-all string? files))
-       (assertion-violation 'git-diff:range-spec "not a list of strings" files))
+     (%check-files 'git-diff:range-spec files)
      (%make-spec 'committed range files #f)]))
 
 (define (%commit-spec name files tag) (%make-spec 'commit name files tag))
