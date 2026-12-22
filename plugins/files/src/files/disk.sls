@@ -509,8 +509,10 @@
       (mkdir folder))
     #t)
 
+  ;; The path may have become a link since the file was visited, and a
+  ;; rename onto a link would replace the link itself.
   (define (save-file path doc format)
-    (let ([folder (path-parent path)])
+    (let* ([path (true-path path)] [folder (path-parent path)])
       (unless (file-directory? folder)
         (raise (condition (make-i/o-file-does-not-exist-error folder) (make-message-condition "no such folder")
                           (make-irritants-condition (list folder)))))
