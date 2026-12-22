@@ -17,3 +17,6 @@
 
 (test "an item whose buffer the user's own view shows at start gets its tab, and the user's view stays"
   (passes "restart/elsewhere-first.ss" "restart/elsewhere-second.ss"))
+
+(test "a sidebar saved collapsed starts collapsed, with the panel in front that was, though the configuration gained an item"
+  (passes "restart/collapsed-first.ss" "restart/collapsed-second.ss"))

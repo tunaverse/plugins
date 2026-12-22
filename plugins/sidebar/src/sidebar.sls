@@ -176,7 +176,7 @@
 (define (%show item b)
   (%place! item (if (%home item) (list b) (%buffers item)))
   (let ([view (%item-view b)])
-    (layout-split:expand! view)
+    (layout:bring-forward! view)
     view))
 
 (define (%show-all item)
