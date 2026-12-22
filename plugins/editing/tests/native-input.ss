@@ -25,11 +25,11 @@
   (test-user:press! "C-/")
   (check-equal? "recieve it" (editing-test/scene:text)))
 
-(test "an edit with no range inserts at point"
+(test "an edit that names no range is no input of its type, and changes nothing"
   (editing-test/scene:show! "say " 5)
-  (post! '(("type" . "edit") ("text" . "Apple")))
-  (test-user:settle)
-  (check-equal? '("say Apple" ((10 #f))) (editing-test/scene:state)))
+  (check-equal? '((editing:edit-input "not an input of this type"))
+    (messages (lambda () (post! '(("type" . "edit") ("text" . "Apple"))) (test-user:settle))))
+  (check-equal? "say " (editing-test/scene:text)))
 
 (test "a select moves point to its head and the mark to its anchor, and ends that meet set no mark"
   (editing-test/scene:show! "hello world" 1)

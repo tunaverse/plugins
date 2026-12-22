@@ -487,7 +487,7 @@ function heldName(name) {
 function moveNames(moved, told, version) {
   const follows = (from, end, after) => follow(from, moved.filter((e) => e[0] > after).map((e) => [e[1], e[2], e[3]]), end)
   for (const entry of pending) {
-    if (entry.names === undefined || entry.names === null || entry.hidden) continue
+    if (entry.names === undefined || entry.hidden) continue
     if (moved === null) {
       entry.hidden = true
       continue
@@ -510,20 +510,12 @@ function moveNames(moved, told, version) {
 
 // The step an edit or a select of ENTRY makes, from where its names now
 // stand among the positions as shown; null where they do not resolve or
-// cross. An edit with no range goes at the cursor, where no mark is set.
+// cross.
 function stepOf(entry) {
   const item = entry.item
   if (entry.hidden || entry.names === undefined) return null
-  let from
-  let to
-  if (entry.names === null) {
-    const c = cursorsNow()[0]
-    if (c === undefined || c.mark !== null) return null
-    from = to = c.point
-  } else {
-    from = shownEnd(entry.names[0], false)
-    to = shownEnd(entry.names[1], entry.span)
-  }
+  const from = shownEnd(entry.names[0], false)
+  const to = shownEnd(entry.names[1], entry.span)
   if (from === null || to === null) return null
   if (item.type === 'select') {
     return { n: entry.n, edits: [], cursors: [{ ...typed(to), mark: from === to ? null : from, temporary: from !== to }] }
@@ -782,8 +774,6 @@ function note(detail) {
   if (ends !== undefined) {
     entry.names = Array.isArray(ends) && confirmedState !== null ? ends.map(heldName) : undefined
     entry.span = item.type === 'edit' && JSON.stringify(ends?.[0]) !== JSON.stringify(ends?.[1])
-  } else if (item.type === 'edit') {
-    entry.names = null
   }
   pending.push(entry)
   if (browserWrite !== null) {

@@ -2625,23 +2625,17 @@
 
 (define (%edit-input client item)
   (let* ([text (%input-field 'editing:edit-input item "text" %most-input-text?)]
-         [range (cdr (or (assoc "range" item) '(#f . #f)))]
-         [view (%edit-view 'editing:edit-input client)])
-    (unless (or (not range) (%range? range))
-      (assertion-violation 'editing:edit-input "not an input of this type" item))
-    (let-values ([(from to)
-                  (if range
-                      ;; One name at both ends is one place, which a start
-                      ;; names: an end would keep before text put in there
-                      ;; since, and the range would replace it.
-                      (let* ([one? (equal? (vector-ref range 0) (vector-ref range 1))]
-                             [a (views:input-position view item (vector-ref range 0) #f)]
-                             [z (if one? a (views:input-position view item (vector-ref range 1) #t))])
-                        (when (fx> a z)
-                          (web:refuse-input 'editing:edit-input "the text it names has changed: its ends crossed"))
-                        (values a z))
-                      (let ([p (views:point view)]) (values p p)))])
-      (views:call-with-view view (lambda () (keys:run-as-input client input-replace view from to text))))))
+         [range (%input-field 'editing:edit-input item "range" %range?)]
+         [view (%edit-view 'editing:edit-input client)]
+         [from (views:input-position view item (vector-ref range 0) #f)]
+         ;; One name at both ends is one place, which a start names: an
+         ;; end would keep before text put in there since, and the range
+         ;; would replace it.
+         [span? (not (equal? (vector-ref range 0) (vector-ref range 1)))]
+         [to (views:input-position view item (vector-ref range 1) span?)])
+    (when (fx> from to)
+      (web:refuse-input 'editing:edit-input "the text it names has changed: its ends crossed"))
+    (views:call-with-view view (lambda () (keys:run-as-input client input-replace view from to text)))))
 
 (commands:define-command (%select-input view anchor head)
   "Moves point to HEAD, with the mark at ANCHOR where the two differ, as the page's selection was moved."
