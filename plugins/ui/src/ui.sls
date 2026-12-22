@@ -2898,7 +2898,6 @@
 (hooks:add! keys:find-keymaps %choosing-keymaps -5)
 (tables:set! views:position-describers list describe-list)
 (tables:set! web:stylesheets 'ui "ui/ui.css")
-(tables:set! web:scripts 'ui-previews "ui/previews.js")
 ;; The other section motions wait for Tuna: p goes first to the start of
 ;; the section point is in, and M-n and M-p pass over what it holds.
 (tables:set! views:previews section-forward "landing-down")

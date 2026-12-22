@@ -22,7 +22,7 @@
 
 (define (selected) (completion-test/sessions:selected-text (completion-test/sessions:session)))
 
-(define (current) (evaluate "document.querySelector('[data-ui-rows-for] .ui-list-row[aria-current=\"true\"]')?.textContent ?? null"))
+(define (current) (evaluate "document.querySelector('[data-rows-for] .ui-list-row[aria-current=\"true\"]')?.textContent ?? null"))
 
 (define (key! name) (evaluate (format "(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: ~s, code: ~s, bubbles: true, cancelable: true })), true)" name name)))
 
@@ -31,7 +31,7 @@
     (views:set-point! v at)
     (test-browser:wait-for-applied page)
     (test-browser:press! page "C-M-i")
-    (test-runner:wait-until (lambda () (string? (evaluate "document.querySelector('[data-ui-rows-for] .ui-list-row')?.textContent ?? null"))))
+    (test-runner:wait-until (lambda () (string? (evaluate "document.querySelector('[data-rows-for] .ui-list-row')?.textContent ?? null"))))
     (views-test/previews:delay! page 800)
     (let ([shown (let loop ([keys '("ArrowDown" "ArrowDown" "ArrowDown" "ArrowUp")] [acc '()])
                    (if (null? keys) (reverse acc) (begin (key! (car keys)) (loop (cdr keys) (cons (current) acc)))))])

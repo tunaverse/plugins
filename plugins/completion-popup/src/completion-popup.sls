@@ -30,7 +30,7 @@
 ;; change as the popup scrolls to rows not drawn before.
 (define (%draw-root node view)
   (haml (:div.completion-popup ([style (string-append "--completion-popup-width:" (number->string (width)) "ch")]
-                                [data-ui-rows-for (%completed-view-id view)])
+                                [data-rows-for (%completed-view-id view)])
           (views:draw-children view node))))
 
 (define (%completed-view-id popup)

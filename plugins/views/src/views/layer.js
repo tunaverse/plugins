@@ -1,5 +1,6 @@
 import { caretOf, codePoints } from 'views-marks'
 import { landing, placeOf, read, unitsBefore } from 'views-rows'
+import { previews } from 'views-previews'
 
 let host = null
 let confirmedState = null
@@ -28,7 +29,6 @@ let browserWrite = null
 let preview = null
 let drag = null
 let lastPosted = 0
-const kinds = new Map()
 // Each pending key is shown again at each screen.
 const mostPending = 64
 // A change the browser makes is told to the observer before the event
@@ -476,12 +476,6 @@ function screenCursor() {
            goal: Number.isFinite(c.goal) ? c.goal : null, temporary: c.temporary === true, kept: Number.isInteger(c.kept) ? c.kept : null }
 }
 
-export function definePreview(name, fn) {
-  if (typeof name !== 'string' || !/^[a-z0-9-]{1,64}$/.test(name)) throw new TypeError(`not a preview kind's name: ${name}`)
-  if (typeof fn !== 'function') throw new TypeError(`not a function: ${fn}`)
-  kinds.set(name, fn)
-}
-
 function keyName(item, without) {
   const mods = item.modifiers ?? item.mods ?? []
   const key = item.type === 'pointer' ? `<down-mouse-${item.button}>` : item.key
@@ -560,7 +554,6 @@ function rowsAsShown() {
     beside: (pos, way) => (position(pos) ? r().beside(pos, way) : null),
     element: (pos) => (position(pos) ? r().caret(pos, 1)?.el ?? null : null),
     start: (el) => (el instanceof Element && host.contains(el) ? r().start(el) : null),
-    end: (el) => (el instanceof Element && host.contains(el) ? r().end(el) : null),
     stop: (pos) => (position(pos) ? r().stop(pos) : null),
     laid: (pos, side) => position(pos) && r().caret(pos, side) !== null,
   }
@@ -603,12 +596,11 @@ function kindStep(entry) {
   if (pointer && item.action !== 'down') return dragStep(entry, from)
   if (pointer) drag = null
   const call = (pointer && item.clicks === 1) || (item.type === 'key' && typeof item.key === 'string') ? callOf(keyName(item), keyName(item, true)) : null
-  const fn = call === null ? undefined : kinds.get(call.kind)
-  if (fn === undefined) return null
+  if (call === null || !Object.hasOwn(previews, call.kind)) return null
   const [rows, hit] = [rowsAsShown(), pointer ? hitOf(entry) : null]
   let r
   try {
-    r = fn({ ...from, view: host.parentElement, key: pointer ? null : keyName(item), text: pointer ? null : item.key, hit, data: preview.data ?? {}, rows })
+    r = previews[call.kind]({ ...from, view: host.parentElement, text: pointer ? null : item.key, hit, data: preview.data ?? {}, rows })
   } catch (e) {
     reportError(e)
     return null

@@ -809,16 +809,6 @@ export function read(roots, left, foreign, shift) {
       }
       return null
     },
-    end(el) {
-      let found = null
-      for (const b of blocks) {
-        if (!el.contains(b.el) && !b.el.contains(el)) continue
-        const units = unitsOf(b)
-        for (const u of units) if (el.contains(u.node ?? u.el)) found = u.end
-        if (units.length === 0 && b.emptyAt !== null && el.contains(b.el)) found = b.emptyAt
-      }
-      return found
-    },
     // The text from FROM up to TO, for each block that holds any of
     // it: the text node and offset where it starts there and where it
     // ends. What a block holds between the two goes with them, as a
