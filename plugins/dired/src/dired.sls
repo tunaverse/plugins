@@ -1,7 +1,7 @@
 #!tuna
 (import (buffers) (document) (views) (keys) (commands) (modes) (editing) (layout) (ui)
         (files) (file-operations) (file-icons) (icons) (mode-icons) (jobs) (ask) (web) (haml) (completion) (files attributes)
-        (files reading)
+        (files reading) (files order)
         (hooks) (options) (tables) (saved)
         (only (datetime) format-date-time instant->zoned-date-time make-instant local-time-zone))
 
@@ -91,15 +91,6 @@
     (if (and (fx> n 1) (char=? (string-ref path (fx- n 1)) #\/))
         (%with-slash (path-parent (substring path 0 (fx- n 1))))
         (%with-slash (path-parent path)))))
-
-;; A name's leading dot starts no extension, as Emacs's
-;; file-name-extension reads one.
-(define (%extension name)
-  (let loop ([i (fx- (string-length name) 1)])
-    (cond
-      [(fx<= i 0) ""]
-      [(char=? (string-ref name i) #\.) (substring name (fx+ i 1) (string-length name))]
-      [else (loop (fx- i 1))])))
 
 (jobs:define-worker (%resolver path emit)
   (import (files reading))
@@ -282,32 +273,11 @@
           (let ([at (string-append at (car parts) "/")])
             (loop (cdr parts) at (cons* "/" (%folder-link (list (cons 'path at)) (car parts)) acc)))))))
 
-(define (%name<? a b)
-  (or (string-ci<? a b) (and (string-ci=? a b) (string<? a b))))
+(define (%folder? e) (eq? (file-attributes-type (listed-attributes e)) (file-type folder)))
 
 (define (%sorted buffer entries)
-  (let-values ([(order reverse? folders-first?)
-                (buffers:with-buffer buffer (values (sort) (reverse-sort?) (folders-first?)))])
-    (define name listed-name)
-    (define attributes listed-attributes)
-    (define (by key greater?)
-      (lambda (a b)
-        (let ([ka (key a)] [kb (key b)])
-          (cond
-            [(greater? ka kb) #t]
-            [(greater? kb ka) #f]
-            [else (%name<? (name a) (name b))]))))
-    (define (folder? e) (eq? (file-attributes-type (attributes e)) (file-type folder)))
-    (let* ([before (case order
-                     [(time) (by (lambda (e) (file-attributes-modified (attributes e))) >)]
-                     [(size) (by (lambda (e) (file-attributes-size (attributes e))) >)]
-                     [(extension) (by (lambda (e) (%extension (name e))) (lambda (x y) (%name<? x y)))]
-                     [else (lambda (a b) (%name<? (name a) (name b)))])]
-           [sorted (list-sort before entries)]
-           [sorted (if reverse? (reverse sorted) sorted)])
-      (if folders-first?
-          (append (filter folder? sorted) (remp folder? sorted))
-          sorted))))
+  (buffers:with-buffer buffer
+    (ordered entries (sort) (reverse-sort?) (and (folders-first?) %folder?) name<?)))
 
 (define (%widths entries)
   (map (lambda (c)

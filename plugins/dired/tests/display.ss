@@ -111,6 +111,11 @@
   (check-equal? "by name, folders first" (sort-shown))
   (options:unset! dired:folders-first?))
 
+(test "numbers in names are in the order of their digits, as in ls"
+  (dired-test:touch! "numbered/file2" "x")
+  (dired-test:touch! "numbered/file10" "x")
+  (check-equal? '("  ." "  .." "  file10" "  file2") (dired-test:lines (dired:visit "~/numbered"))))
+
 (define (contains? s part)
   (let ([n (string-length part)])
     (let loop ([i 0])
