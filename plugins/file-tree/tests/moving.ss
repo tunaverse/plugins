@@ -22,6 +22,16 @@
   (buffers:with-buffer tree (options:set-local! file-tree:roots (list root)))
   (wait-shown tree expected))
 
+;; The question comes once the disk has been looked at, after the keys
+;; have settled.
+(define (quit-at-question! keys)
+  (let ([asked? #f])
+    (options:set! ask:y-or-n-reader (lambda (question) (set! asked? #t) (raise (make-cancelled #f))))
+    (press! keys)
+    (test-runner:wait-until (lambda () asked?))
+    (file-tree-test:quiet!)
+    (options:set! ask:y-or-n-reader (files-test:answer #t))))
+
 (test "C-y with nothing cut or copied says so"
   (check-equal? '("No files have been cut or copied") (messages (lambda () (press! "C-y")))))
 
@@ -143,14 +153,11 @@
   (show! "~/q" '("~/q" "~/q/to" "~/q/a.txt"))
   (go! "~/q/a.txt")
   (press! "C-w")
-  (options:set! ask:y-or-n-reader (lambda (question) (raise (make-cancelled #f))))
   (go! "~/q/to")
-  (press! "C-y")
-  (options:set! ask:y-or-n-reader (files-test:answer #t))
+  (quit-at-question! "C-y")
   (check-equal? '("a.txt") (faded))
   (files:rename-file (expand "~/q/a.txt") (expand "~/q/b.txt"))
-  (file-tree-test:quiet!)
-  (check-equal? '("b.txt") (faded))
+  (test-runner:wait-for-value '("b.txt") faded)
   (go! "~/q/to")
   (check-equal? '("Moved 1 file") (said-after "C-y"))
   (test-runner:wait-until (lambda () (files-test:exists? "~/q/to/b.txt"))))
@@ -160,10 +167,8 @@
   (show! "~/p" '("~/p" "~/p/to" "~/p/a.txt" "~/p/b.txt"))
   (go! "~/p/a.txt")
   (press! "m m C-w U")
-  (options:set! ask:y-or-n-reader (lambda (question) (raise (make-cancelled #f))))
   (go! "~/p/to")
-  (press! "C-y")
-  (options:set! ask:y-or-n-reader (files-test:answer #t))
+  (quit-at-question! "C-y")
   (wait-shown tree '("~/p" "~/p/to" "~/p/to/a.txt" "~/p/to/b.txt" "~/p/b.txt"))
   (check-equal? '() (faded))
   (go! "~/p")
