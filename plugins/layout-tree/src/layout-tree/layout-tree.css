@@ -1,34 +1,12 @@
 @layer defaults, themes, preferences;
 
 @layer defaults {
-  .ui-section-heading > .line:has(.layout-tree-row) {
-    flex: 1 1 auto;
-    min-inline-size: 0;
-  }
-
-  /* A span covering the row, as flash's backdrop or a preview's highlight,
-     wraps the row's node in an inline element, so the row is an inline box
-     as wide as its line rather than a flex item of the line. */
   .layout-tree-row {
-    display: inline-flex;
-    inline-size: 100%;
-    box-sizing: border-box;
-    vertical-align: top;
+    display: flex;
+    flex: 1 1 auto;
     align-items: center;
     gap: var(--layout-tree-row-gap, var(--tuna-space-2));
     min-inline-size: 0;
-    padding-inline-end: var(--tuna-space-2);
-    font-family: var(--tuna-font-ui);
-    font-size: var(--tuna-font-size-ui);
-    white-space: nowrap;
-  }
-
-  /* The step is wider than half the gutter, so a child's chevron clears
-     the guide under its parent's. */
-  .ui-section:has(> .node > .ui-section-heading .layout-tree-row) > .node > .ui-section {
-    margin-inline-start: calc(var(--ui-section-gutter, 1.25rem) / -2);
-    padding-inline-start: calc(var(--ui-section-gutter, 1.25rem) / 2 + var(--layout-tree-level-padding, var(--tuna-space-5)));
-    border-inline-start: var(--tuna-border-width) solid var(--layout-tree-guide-color, var(--tuna-border));
   }
 
   .layout-tree-icon {
@@ -40,12 +18,17 @@
   .layout-tree-title {
     flex: 0 1 auto;
     min-inline-size: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  }
+
+  /* Flex shrinks a row's items in proportion, so only a factor this large
+     keeps a title from losing part of a pixel, and a letter to its
+     ellipsis, while the badges and columns can still give way. */
+  .layout-tree-badge,
+  .layout-tree-columns {
+    flex: 0 1000000 auto;
   }
 
   .layout-tree-badge {
-    flex: 0 1000 auto;
     min-inline-size: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -59,7 +42,6 @@
 
   .layout-tree-columns {
     display: flex;
-    flex: 0 1000 auto;
     min-inline-size: 0;
     overflow: hidden;
     gap: var(--layout-tree-columns-gap, var(--tuna-space-4));
@@ -80,6 +62,11 @@
   .layout-tree-row[aria-current="true"] > .layout-tree-title {
     color: var(--layout-tree-current-color, var(--tuna-link));
     font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  /* On a mark's fill these colours can fall under 4.5:1. */
+  .ui-tree-row[aria-selected="true"] :is(.layout-tree-hidden, .layout-tree-title) {
+    color: inherit;
   }
 
   /* The part mode's own colour, so the row's outline matches the one the

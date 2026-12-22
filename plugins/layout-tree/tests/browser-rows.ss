@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-browser) (test-runner) (cdp) (cdp page) (layout) (layout-tree) (buffers) (document) (faces))
+(import (tuna) (test) (test-browser) (test-runner) (cdp) (cdp page) (layout) (layout-split) (views) (layout-tabs-test parts) (layout-tree) (buffers) (document) (faces))
 
 (buffers:make "*scratch*" "")
 
@@ -12,14 +12,14 @@
 
 (define (rows) (test-browser:call (lambda () (page-query page ".layout-tree-row"))))
 
-(define (lines) (test-browser:call (lambda () (page-query page ".line:has(.layout-tree-row)"))))
+(define (lines) (test-browser:call (lambda () (page-query page ".ui-tree-row"))))
 
 (define (box element) (test-browser:call (lambda () (element-box element))))
 
 (define (geometry)
   (map (lambda (line row)
          (let ([l (box line)] [r (box row)])
-           (list (rectangle-height l)
+           (list (exact (rectangle-height l))
                  (- (+ (rectangle-x l) (rectangle-width l)) (+ (rectangle-x r) (rectangle-width r))))))
        (lines) (rows)))
 
@@ -34,3 +34,19 @@
     (buffers:remove-span! layer value)
     (applied)
     (check-equal? before (geometry))))
+
+(define (widths class) (test-browser:call (lambda () (map (lambda (e) (rectangle-width (element-box e))) (page-query page class)))))
+
+(define (in-columns n)
+  (layout-tabs-test/parts:set-screen!
+    (layout-split:container '()
+      (layout:region `((depth . 50) (size columns ,n) (unsplittable . #t) (dedicated . #t)) (layout-tabs-test/parts:atom (views:make tree)))
+      (layout-tabs-test/parts:yours (layout-tabs-test/parts:atom (views:make (buffers:find "*scratch*"))))))
+  (applied)
+  (map widths '(".layout-tree-title" ".layout-tree-badge" ".layout-tree-columns")))
+
+(test "in a view too narrow for a row, its badges and columns are cut and its title is whole"
+  (let* ([wide (in-columns 80)] [narrow (in-columns 24)])
+    (check-equal? (car wide) (car narrow))
+    (check (exists < (cadr narrow) (cadr wide)))
+    (check (exists < (caddr narrow) (caddr wide)))))

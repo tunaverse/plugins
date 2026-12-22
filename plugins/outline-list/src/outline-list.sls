@@ -1,15 +1,15 @@
 #!tuna
-(import (outline) (ui) (jump-history) (pulse) (files) (buffers) (document) (views) (layout) (modes) (commands) (keys) (hooks)
-        (options) (tables) (haml))
+(import (outline) (ui) (icons) (jump-history) (pulse) (files) (buffers) (views) (layout) (modes) (commands) (keys) (hooks)
+        (options) (tables) (web) (haml))
 
 (tables:define-table keymap "Keys in outline lists.")
 
-(tables:define-table name-keymap "Keys on an entry's name, for clicks.")
+(tables:define-table name-keymap "Clicks on an entry's row, looked up before outline-list:keymap.")
 
 (hooks:define-hook mode-hook "Called in each outline list as its mode is set.")
 
 (modes:define-major-mode mode
-  (parent ui:section-mode)
+  (parent ui:tree-mode)
   (lighter "Outline")
   (keymap keymap)
   (hook mode-hook)
@@ -18,106 +18,100 @@
 (options:define-option follow? #f boolean?
   "Whether the selected row of an outline list follows point in the buffer it lists.")
 
-(buffers:define-kind %contents (content nodes))
-
-(define (%draw-name node view)
-  (haml (:span ([data-kind (document:node-attribute node 'kind)] [data-face (document:node-attribute node 'face #f)]
-                [data-tuna-at (views:keymap-mark name-keymap)])
-          (views:draw-children view node))))
-
-(buffers:define-kind %name (inline) (draw %draw-name))
-
+;; places is by path, a row's key, since a remade outline has new entries
+;; under the old rows: each entry in a pair with the path of the one
+;; around it, or #f.
 (define-record-type %list
   (sealed #t)
-  (fields (mutable listed) (mutable outline) (mutable entries) (mutable identities)))
+  (fields (mutable listed) (mutable outline) (mutable paths) (mutable places) (mutable changed?))
+  (protocol (lambda (new) (lambda (listed) (new listed #f #f (make-hashtable string-hash string=?) #f)))))
 
 (define %lists (make-weak-eq-hashtable))
 
 (define %follower #f)
 
+(define (%list-of b) (eq-hashtable-ref %lists b #f))
+
 (define (%listed-buffer l) (let ([b (%list-listed l)]) (and b (buffers:live? b) b)))
 
-(define (%name-datum e)
-  (let* ([kind (outline:entry-kind e)] [k (tables:ref outline:kinds kind #f)])
-    (%name (append (list (cons 'kind (symbol->string kind)))
-                   (if k (list (cons 'face (symbol->string (outline:kind-face k)))) '()))
-           (outline:entry-name e))))
+(define (%one-line name)
+  (list->string (map (lambda (c) (if (char=? c #\newline) #\space c)) (string->list name))))
 
-(define (%datums o)
-  (let ([paths (outline:paths o)])
-    (define (section e)
-      (apply ui:section `((type . entry) (value . ,(eq-hashtable-ref paths e #f))) (list (%name-datum e))
-             (map section (outline:entry-children e))))
-    (map section (outline:roots o))))
+(define (%rows-for l entries)
+  (map (lambda (e)
+         (let ([path (eq-hashtable-ref (%list-paths l) e #f)] [name (%one-line (outline:entry-name e))] [children (outline:entry-children e)])
+           (if (null? children)
+               (ui:tree-leaf path name name-keymap e)
+               (ui:tree-open-branch path name name-keymap e (%rows-for l children)))))
+       entries))
+
+(define (%rows row)
+  (let* ([l (%list-of (buffers:current))] [o (and l (%list-outline l))])
+    (cond
+      [(not o) '()]
+      [row
+       (let ([place (hashtable-ref (%list-places l) (ui:tree-row-key row) #f)])
+         (if place (%rows-for l (outline:entry-children (car place))) '()))]
+      [else (%rows-for l (outline:roots o))])))
+
+(define (%path-above path)
+  (let ([place (hashtable-ref (%list-places (%list-of (buffers:current))) path #f)]) (and place (cdr place))))
+
+(define (%draw-row row view label open?)
+  (let* ([kind (outline:entry-kind (ui:tree-row-value row))] [k (tables:ref outline:kinds kind #f)]
+         [face (and k (symbol->string (outline:kind-face k)))] [icon (and k (outline:kind-icon k))]
+         [name (haml (:div.outline-list-name ([data-kind (symbol->string kind)] [data-face face]) label))])
+    (if (and icon (icons:has? icon))
+        (list (haml (:span.outline-list-icon ([data-face face]) (icons:icon icon))) name)
+        (list name))))
 
 (define (%take! l o)
-  (let ([paths (outline:paths o)] [entries (make-hashtable string-hash string=?)] [identities (make-eq-hashtable)])
-    (let loop ([es (outline:roots o)] [identity '()])
-      (for-each (lambda (e)
-                  (let* ([value (eq-hashtable-ref paths e #f)] [identity (cons (cons 'entry value) identity)])
-                    (hashtable-set! entries value e)
-                    (eq-hashtable-set! identities e identity)
-                    (loop (outline:entry-children e) identity)))
-                es))
-    (%list-outline-set! l o)
-    (%list-entries-set! l entries)
-    (%list-identities-set! l identities)))
-
-;; outline makes again only an outline read since it was last made, so a
-;; list that read only at a change would stop following its buffer after
-;; a remake that changes nothing.
-(define (%read! l)
-  (let* ([b (%listed-buffer l)] [o (and b (outline:cached b))])
-    (unless (or (not o) (eq? o (%list-outline l))) (%take! l o))
-    (%list-outline l)))
-
-(define (%views-of lb) (filter (lambda (v) (eq? (views:buffer v) lb)) (layout:views)))
-
-(define (%select-entry! lb view e)
-  (let* ([l (eq-hashtable-ref %lists lb #f)] [identity (eq-hashtable-ref (%list-identities l) e #f)]
-         [section (and identity (ui:find-section lb identity))])
-    (when section (views:set-point! view (ui:section-heading-start section)))))
-
-(define (%select-entry-at! lb view position)
-  (let* ([l (eq-hashtable-ref %lists lb #f)] [o (%list-outline l)] [path (and o (outline:path o position))])
-    (when (and path (pair? path))
-      (%select-entry! lb view (car (last-pair path))))))
-
-(define (%fill! lb)
-  (let* ([l (eq-hashtable-ref %lists lb #f)] [o (outline:cached (%list-listed l))]
-         [selected (map (lambda (v) (let ([s (ui:section-at v)]) (cons v (and s (ui:section-identity s lb)))))
-                        (%views-of lb))])
+  (let ([paths (and o (outline:paths o))] [places (%list-places l)])
+    (hashtable-clear! places)
     (when o
-      (%take! l o)
-      (buffers:reconcile! lb (document:token (buffers:document lb) 0) (%datums o)))
-    (for-each (lambda (vs)
-                (let ([section (and (cdr vs) (ui:find-section lb (cdr vs)))])
-                  (when section (views:set-point! (car vs) (ui:section-heading-start section)))))
-              selected)))
+      (let loop ([entries (outline:roots o)] [above #f])
+        (for-each (lambda (e)
+                    (let ([path (eq-hashtable-ref paths e #f)])
+                      (hashtable-set! places path (cons e above))
+                      (loop (outline:entry-children e) path)))
+                  entries)))
+    (%list-outline-set! l o)
+    (%list-paths-set! l paths)))
 
-(define (%list-directory lb)
-  (let* ([l (eq-hashtable-ref %lists lb #f)] [b (and l (%listed-buffer l))])
-    (and b (files:directory b))))
+(define (%show! tree o)
+  (let ([l (%list-of tree)])
+    (%take! l o)
+    (%list-changed?-set! l #f)
+    (ui:set-tree-rows! tree #f (if o (%rows-for l (outline:roots o)) '()))))
 
-(define (%make-list! lb listed)
-  (buffers:set-silent! lb #t)
-  (eq-hashtable-set! %lists lb (make-%list listed #f (make-hashtable string-hash string=?) (make-eq-hashtable)))
-  (modes:set-major-mode mode lb)
-  lb)
+(define (%views-of tree) (filter (lambda (v) (eq? (views:buffer v) tree)) (layout:views)))
+
+(define (%select-entry-at! tree list-view position)
+  (let* ([l (%list-of tree)] [o (%list-outline l)] [entries (and o (outline:path o position))])
+    (when (and entries (pair? entries))
+      (ui:reveal-tree-row! list-view (eq-hashtable-ref (%list-paths l) (car (last-pair entries)) #f)))))
+
+(define (%list-directory b)
+  (let* ([l (%list-of b)] [listed (and l (%listed-buffer l))])
+    (and listed (files:directory listed))))
+
+(define (%make-list! name listed)
+  (let ([tree (ui:make-tree name %rows %draw-row %path-above)])
+    (eq-hashtable-set! %lists tree (make-%list listed))
+    (modes:set-major-mode mode tree)
+    tree))
+
+(define (%live-lists) (filter buffers:live? (vector->list (hashtable-keys %lists))))
 
 (define (%list-buffer b)
-  (or (exists (lambda (lb) (and (buffers:live? lb) (not (eq? lb %follower)) (eq? (%list-listed (eq-hashtable-ref %lists lb #f)) b) lb))
-              (vector->list (hashtable-keys %lists)))
-      (%make-list! (buffers:make (buffers:free-name (string-append "*Outline " (buffers:name b) "*")) (%contents '())) b)))
+  (or (find (lambda (tree) (and (not (eq? tree %follower)) (eq? (%list-listed (%list-of tree)) b))) (%live-lists))
+      (%make-list! (buffers:free-name (string-append "*Outline " (buffers:name b) "*")) b)))
 
 (define %self (current-owner))
 
-(define %follower-drawn? #f)
-
 (define (buffer)
   (unless (and %follower (buffers:live? %follower))
-    (set! %follower (%make-list! (or (buffers:find " *Outline*") (buffers:make " *Outline*" (%contents '()))) #f))
-    (set! %follower-drawn? #f)
+    (set! %follower (%make-list! " *Outline*" #f))
     (buffers:with-buffer %follower (options:set-local! layout:view-title "Outline")))
   %follower)
 
@@ -128,21 +122,11 @@
         (layout:selection-order)))
 
 (define (%may-follow? b)
-  (and b (not (buffers:internal-name? (buffers:name b))) (not (eq-hashtable-contains? %lists b))))
+  (and b (not (buffers:internal-name? (buffers:name b))) (not (%list-of b))))
 
-(define (%list! b)
-  (let* ([l (eq-hashtable-ref %lists %follower #f)] [was (and (%list-outline l) (%list-listed l))] [v (%users-view)])
-    (%list-listed-set! l b)
-    (cond
-      [(and b (outline:cached b))
-       (%fill! %follower)
-       (when (and v (eq? (views:buffer v) b) (not (eq? b was)))
-         (for-each (lambda (list-view) (%select-entry-at! %follower list-view (views:point v))) (%views-of %follower)))]
-      [else
-       (%list-outline-set! l #f)
-       (hashtable-clear! (%list-entries l))
-       (buffers:reconcile! %follower (document:token (buffers:document %follower) 0) '())
-       (when b (%ask-outline! b))])))
+(define (%buffer-to-list tree)
+  (let* ([v (and (eq? tree %follower) (%users-view))] [shown (and v (views:buffer v))])
+    (if (%may-follow? shown) shown (%listed-buffer (%list-of tree)))))
 
 ;; outline makes the first outline of a buffer only read once Tuna is
 ;; idle; asked for, it comes at once and is listed by outline:updated.
@@ -150,42 +134,46 @@
   (call-as-owner %self
     (lambda () (spawn-task (lambda (restore) (when (buffers:live? b) (outline:get b)))))))
 
-(define (%listing-stands? l b)
-  (and (eq? b (%list-listed l)) (eq? (not (%list-outline l)) (not (and b (outline:cached b))))))
+(define (%follows-point? tree) (buffers:with-buffer tree (follow?)))
 
-;; Reading an outline has it made and kept current, so a list that no
-;; view draws reads none and is brought up to date when one does.
-(define (%follow!)
-  (when (and %follower (buffers:live? %follower))
-    (let ([drawn? (pair? (%views-of %follower))])
-      (when drawn?
-        (let* ([l (eq-hashtable-ref %lists %follower #f)] [v (%users-view)] [shown (and v (views:buffer v))]
-               [b (if (%may-follow? shown) shown (%listed-buffer l))])
-          (unless (and %follower-drawn? (%listing-stands? l b))
-            (%list! b))))
-      (set! %follower-drawn? drawn?))))
+;; outline makes again only an outline read since it was last made, so a
+;; list reads its buffer's in every batch, and takes the new one also
+;; where its rows are the same: a jump maps a place through the edits
+;; since the outline was made, which go back only so far.
+(define (%keep-up! tree list-views)
+  (let* ([l (%list-of tree)] [b (%buffer-to-list tree)] [o (and b (outline:cached b))] [turned? (not (eq? b (%list-listed l)))]
+         [first? (or turned? (not (%list-outline l)))])
+    (cond
+      [(or turned? (%list-changed? l) (if o first? (%list-outline l)))
+       (%list-listed-set! l b)
+       (%show! tree o)
+       (let ([v (%users-view)])
+         (when (and o v (eq? (views:buffer v) b) (or first? (%follows-point? tree)))
+           (for-each (lambda (list-view) (%select-entry-at! tree list-view (views:point v))) list-views)))
+       (when (and b (not o)) (%ask-outline! b))]
+      [(not (eq? o (%list-outline l))) (%take! l o)])))
 
 ;; A raise here would skip the advice inside, which draws every client.
 (define (%end-batch ended)
-  (guard (c [(not (cancelled? c)) (report c)]) (%follow!))
+  (guard (c [(not (cancelled? c)) (report c)])
+    (for-each (lambda (tree) (let ([list-views (%views-of tree)]) (when (pair? list-views) (%keep-up! tree list-views)))) (%live-lists)))
   (ended))
 
 (commands:define-command (show)
   "Shows the current buffer's outline in a list in another view and selects it, with the row of the entry holding point selected."
-  (let ([view (layout:selected-view)])
-    (unless (outline:get (views:buffer view)) (error 'outline-list:show "This buffer has no outline"))
-    (let ([lb (%list-buffer (views:buffer view))])
-      (%fill! lb)
-      (let ([list-view (layout:display-buffer lb layout:display-in-other-view)])
+  (let* ([view (layout:selected-view)] [b (views:buffer view)])
+    (unless (outline:get b) (error 'outline-list:show "This buffer has no outline"))
+    (let ([tree (%list-buffer b)])
+      (%show! tree (outline:cached b))
+      (let ([list-view (layout:display-buffer tree layout:display-in-other-view)])
         (layout:select! list-view)
-        (%select-entry-at! lb list-view (views:point view))))))
+        (%select-entry-at! tree list-view (views:point view))))))
 
 (define (%selected who)
-  (let* ([view (views:current)] [lb (views:buffer view)] [l (eq-hashtable-ref %lists lb #f)]
-         [section (and l (%read! l) (ui:section-at view))]
-         [e (and section (hashtable-ref (%list-entries l) (ui:section-value section) #f))])
-    (unless e (error who "Nothing at point"))
-    (values l view e)))
+  (let* ([view (views:current)] [l (%list-of (views:buffer view))] [row (and l (ui:tree-row-at view))]
+         [place (and row (hashtable-ref (%list-places l) (ui:tree-row-key row) #f))])
+    (unless place (error who "Nothing at point"))
+    (values l view (car place))))
 
 (define (%view-of-listed list-view b)
   (let ([v (and (eq? (views:buffer list-view) %follower) (%users-view))])
@@ -218,7 +206,7 @@
   (unless (keys:event? event)
     (assertion-violation 'outline-list:mouse-go-to-entry "not a mouse event" event))
   (let* ([posn (keys:event-end event)] [view (views:posn-view posn)] [p (views:posn-point posn)])
-    (unless (and view p (eq-hashtable-ref %lists (views:buffer view) #f))
+    (unless (and view p (%list-of (views:buffer view)))
       (error 'outline-list:mouse-go-to-entry "Nothing at point"))
     (layout:select! view)
     (views:set-point! view p)
@@ -230,12 +218,12 @@
 
 (commands:define-command (next-entry [n (commands:prefix-number)])
   "Selects the row N after the selected one and shows its entry in the view of the listed buffer."
-  (ui:section-forward n)
+  (ui:tree-next-row n)
   (%go! 'outline-list:next-entry #t #f))
 
 (commands:define-command (previous-entry [n (commands:prefix-number)])
   "Selects the row N before the selected one and shows its entry in the view of the listed buffer."
-  (ui:section-backward n)
+  (ui:tree-previous-row n)
   (%go! 'outline-list:previous-entry #t #f))
 
 (commands:define-command (visit-and-quit)
@@ -247,33 +235,24 @@
 
 (commands:define-command (refresh)
   "Forgets the listed buffer's outline and makes the list again from a new one."
-  (let* ([lb (views:buffer (views:current))] [l (eq-hashtable-ref %lists lb #f)])
+  (let* ([tree (views:buffer (views:current))] [l (%list-of tree)])
     (unless l (error 'outline-list:refresh "Not an outline list"))
     (let ([b (%listed-buffer l)])
       (unless b (error 'outline-list:refresh "No buffer is listed"))
       (outline:forget! b)
       (unless (outline:get b) (error 'outline-list:refresh "This buffer has no outline"))
-      (%fill! lb))))
+      (%show! tree (outline:cached b)))))
 
 (define (%updated b o)
-  (vector-for-each
-    (lambda (lb)
-      (when (and (buffers:live? lb) (eq? (%list-listed (eq-hashtable-ref %lists lb #f)) b))
-        (cond
-          [(not (eq? lb %follower)) (%fill! lb)]
-          [(pair? (%views-of lb)) (%list! b)])))
-    (hashtable-keys %lists)))
+  (for-each (lambda (tree) (let ([l (%list-of tree)]) (when (eq? (%list-listed l) b) (%list-changed?-set! l #t)))) (%live-lists)))
 
 (define (%after-command command)
   (let* ([view (layout:selected-view)] [b (and view (views:buffer view))])
-    (vector-for-each
-      (lambda (lb)
-        (let ([l (eq-hashtable-ref %lists lb #f)] [shown (%views-of lb)])
-          (when (and (buffers:live? lb) (pair? shown) (%listed-buffer l))
-            (%read! l)
-            (when (and (follow?) (eq? (%list-listed l) b))
-              (for-each (lambda (v) (%select-entry-at! lb v (views:point view))) shown)))))
-      (hashtable-keys %lists))))
+    (for-each
+      (lambda (tree)
+        (when (and (eq? (%list-listed (%list-of tree)) b) (%follows-point? tree))
+          (for-each (lambda (v) (%select-entry-at! tree v (views:point view))) (%views-of tree))))
+      (%live-lists))))
 
 (keys:bind! keymap "RET" go-to-entry)
 (keys:bind! keymap "SPC" show-entry)
@@ -283,9 +262,10 @@
 (keys:bind! keymap "g" refresh)
 (keys:bind! name-keymap "<mouse-1>" mouse-go-to-entry)
 (keys:bind! name-keymap "<mouse-2>" mouse-go-to-entry)
-(keys:bind! name-keymap "<down-mouse-1>" keys:ignore)
-(keys:bind! name-keymap "<drag-mouse-1>" keys:ignore)
+(for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
+  (list go-to-entry mouse-go-to-entry show-entry next-entry previous-entry visit-and-quit refresh))
 (hooks:add! outline:updated %updated)
 (hooks:add! commands:after-command %after-command)
 (hooks:add! files:directory-finders %list-directory)
+(tables:set! web:stylesheets 'outline-list "outline-list/outline-list.css")
 (advice-add! batch-ended %end-batch)

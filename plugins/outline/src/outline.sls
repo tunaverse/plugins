@@ -68,15 +68,19 @@
 
 (define-record-type (%kind %make-kind kind?)
   (sealed #t)
-  (fields (immutable title kind-title) (immutable face kind-face)))
+  (fields (immutable title kind-title) (immutable face kind-face) (immutable icon kind-icon)))
 
-(define (make-kind title face)
-  (unless (string? title) (assertion-violation 'outline:make-kind "not a title" title))
-  (unless (symbol? face) (assertion-violation 'outline:make-kind "not a face" face))
-  (%make-kind title face))
+(define make-kind
+  (case-lambda
+    [(title face) (make-kind title face #f)]
+    [(title face icon)
+     (unless (string? title) (assertion-violation 'outline:make-kind "not a title" title))
+     (unless (symbol? face) (assertion-violation 'outline:make-kind "not a face" face))
+     (unless (or (not icon) (symbol? icon)) (assertion-violation 'outline:make-kind "neither an icon's name nor #f" icon))
+     (%make-kind title face icon)]))
 
 (tables:define-table kinds
-  "Maps a kind of entry, a symbol, to an outline:make-kind that says how a viewer shows it: its group's title and its names' face.")
+  "Maps a kind of entry, a symbol, to an outline:make-kind that says how a viewer shows it: its group's title, its names' face and its icon.")
 
 (define-record-type (%outline %make-outline outline?)
   (sealed #t)
@@ -112,9 +116,17 @@
   (let ([found (make-eq-hashtable)] [seen (make-hashtable string-hash string=?)])
     (let loop ([entries (%outline-roots o)] [prefix ""])
       (for-each (lambda (e)
-                  (let* ([path (string-append prefix (entry-name e))] [n (hashtable-ref seen path 0)])
-                    (hashtable-set! seen path (fx+ n 1))
-                    (eq-hashtable-set! found e (if (fx= n 0) path (format "~a (~a)" path n)))
+                  (let ([path (string-append prefix (entry-name e))])
+                    ;; An entry may be named as another's path was made
+                    ;; one of a kind, as a heading "Notes (1)" is.
+                    (let number ([n (hashtable-ref seen path 0)])
+                      (let ([numbered (if (fx= n 0) path (format "~a (~a)" path n))])
+                        (cond
+                          [(and (fx> n 0) (hashtable-contains? seen numbered)) (number (fx+ n 1))]
+                          [else
+                           (hashtable-set! seen path (fx+ n 1))
+                           (unless (fx= n 0) (hashtable-set! seen numbered 1))
+                           (eq-hashtable-set! found e numbered)])))
                     (loop (entry-children e) (string-append path "/"))))
                 entries))
     found))
@@ -379,14 +391,16 @@
 (record-writer (record-type-descriptor %outline)
   (lambda (o p wr) (format p "#<outline ~a>" (buffers:name (%outline-buffer o)))))
 
-(for-each (lambda (k) (tables:set! kinds (car k) (make-kind (cadr k) (caddr k))))
-  (list (list 'class "Classes" faces:type) (list 'struct "Structs" faces:type) (list 'interface "Interfaces" faces:type)
-        (list 'enum "Enums" faces:type) (list 'module "Modules" faces:type) (list 'namespace "Namespaces" faces:type)
-        (list 'package "Packages" faces:type) (list 'function "Functions" faces:function)
-        (list 'constructor "Constructors" faces:function) (list 'macro "Macros" faces:function)
-        (list 'event "Events" faces:function) (list 'method "Methods" faces:function.method)
-        (list 'property "Properties" faces:variable.member) (list 'field "Fields" faces:variable.member)
-        (list 'variable "Variables" faces:variable) (list 'constant "Constants" faces:constant)
-        (list 'heading "Headings" faces:markup.heading)))
+(for-each (lambda (k) (tables:set! kinds (car k) (apply make-kind (cdr k))))
+  (list (list 'class "Classes" faces:type 'symbol-class) (list 'struct "Structs" faces:type 'symbol-struct)
+        (list 'interface "Interfaces" faces:type 'symbol-interface) (list 'enum "Enums" faces:type 'symbol-enum)
+        (list 'module "Modules" faces:type 'symbol-module) (list 'namespace "Namespaces" faces:type 'symbol-namespace)
+        (list 'package "Packages" faces:type 'symbol-package) (list 'function "Functions" faces:function 'symbol-function)
+        (list 'constructor "Constructors" faces:function 'symbol-constructor) (list 'macro "Macros" faces:function 'symbol-macro)
+        (list 'event "Events" faces:function 'symbol-event) (list 'method "Methods" faces:function.method 'symbol-method)
+        (list 'property "Properties" faces:variable.member 'symbol-property)
+        (list 'field "Fields" faces:variable.member 'symbol-field) (list 'variable "Variables" faces:variable 'symbol-variable)
+        (list 'constant "Constants" faces:constant 'symbol-constant)
+        (list 'heading "Headings" faces:markup.heading 'symbol-heading)))
 (%restart-idle-timer!)
 (hooks:add! buffers:killed %killed)

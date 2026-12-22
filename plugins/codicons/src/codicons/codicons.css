@@ -79,4 +79,72 @@
   [data-icon-set="codicons:codicons"][data-icon="list-tree"]::before {
     content: "\eb86";
   }
+
+  [data-icon-set="codicons:codicons"][data-icon="symbol-class"]::before {
+    content: "\eb5b";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="symbol-struct"]::before {
+    content: "\ea91";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="symbol-interface"]::before {
+    content: "\eb61";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="symbol-enum"]::before {
+    content: "\ea95";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="symbol-module"]::before {
+    content: "\ea8b";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="symbol-namespace"]::before {
+    content: "\ea8b";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="symbol-package"]::before {
+    content: "\ea8b";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="symbol-function"]::before {
+    content: "\ea8c";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="symbol-constructor"]::before {
+    content: "\ea8c";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="symbol-macro"]::before {
+    content: "\eb62";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="symbol-event"]::before {
+    content: "\ea86";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="symbol-method"]::before {
+    content: "\ea8c";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="symbol-property"]::before {
+    content: "\eb65";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="symbol-field"]::before {
+    content: "\eb5f";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="symbol-variable"]::before {
+    content: "\ea88";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="symbol-constant"]::before {
+    content: "\eb5d";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="symbol-heading"]::before {
+    content: "\eb8d";
+  }
 }

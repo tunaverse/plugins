@@ -110,7 +110,7 @@
     (set! %states (append %states (list s)))
     (modes:set-major-mode mode tree)
     (buffers:with-buffer tree
-      (options:set-local! layout:view-title name buffers:revert-function refresh)
+      (options:set-local! layout:view-title name buffers:revert-function refresh ui:tree-level-opens? %leads-on?)
       (hooks:add-local! completion:target-finders %row-target -20))
     (let* ([view (%users-view)] [path (and view (files:path (views:buffer view)))])
       (%ask-roots! s view)
@@ -599,6 +599,19 @@
     [(find %decoration-face decorations) => (lambda (d) (symbol->string (%decoration-face d)))]
     [(and entry (listed-broken? entry)) "file-tree.broken-link"]
     [else #f]))
+
+;; A link that leads back to a folder above it would open the same folders
+;; again inside themselves.
+(define (%leads-on? row)
+  (let ([entry (ui:tree-row-value row)] [s (%state-of (buffers:current))])
+    (or (not (and entry (eq? (file-attributes-type (listed-attributes entry)) (file-type link))))
+        (let* ([path (ui:tree-row-key row)] [target (car (jobs:call %resolver (list path)))])
+          (let loop ([above (path-parent path)])
+            (let ([shown (%resolved-folder s above)])
+              (cond
+                [(or (string=? shown target) (%above? target shown)) #f]
+                [(or (%root? s above) (string=? above (path-parent above))) #t]
+                [else (loop (path-parent above))])))))))
 
 (define (%folder-row? row) (let ([entry (ui:tree-row-value row)]) (or (not entry) (listed-folder? entry))))
 

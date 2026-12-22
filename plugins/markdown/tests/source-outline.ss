@@ -74,10 +74,11 @@
   (test-user:press! "C-l")
   (test-runner:wait-until (lambda () (equal? "A > A1 > A11" (status-line-test:segment-text (layout:selected-view) breadcrumb:path)))))
 
-(test "outline-list lists the headings as nested sections"
+(test "outline-list lists the headings as nested rows"
   (outline-picker-test/reading:go! b 1 0)
   (test-user:press! "C-c o s")
   (test-runner:wait-until (lambda () (buffers:find "*Outline outline.md*")))
   (let ([list-buffer (buffers:find "*Outline outline.md*")])
-    (test-runner:wait-until (lambda () (ui:find-section list-buffer '((entry . "A/A1/A11") (entry . "A/A1") (entry . "A")))))
-    (check (ui:find-section list-buffer '((entry . "B/deep") (entry . "B"))))))
+    (define (row? path) (exists (lambda (row) (equal? path (ui:tree-row-key row))) (ui:tree-rows list-buffer)))
+    (test-runner:wait-until (lambda () (row? "A/A1/A11")))
+    (check (row? "B/deep"))))

@@ -92,6 +92,31 @@
     (ui:set-tree-rows! b #f (rows '()))
     (check-equal? '(("x" "y" "y1" "e") ()) (list (shown b) (marked b)))))
 
+(test "a branch the user never opened or closed follows its row's latest flag, open or closed; one he did keeps his choice"
+  (let* ([f (grow '(#f "a"))] [b (plant! f "*flags*")]
+         [rows (lambda (make-row) (map (lambda (key) (make-row key (list (leaf (string-append key "1"))))) '("x" "y")))])
+    (ui:set-tree-rows! b #f (rows branch))
+    (check-equal? '("x" "y") (shown b))
+    (ui:set-tree-rows! b #f (rows open))
+    (check-equal? '("x" "x1" "y" "y1") (shown b))
+    (go! "x")
+    (press! "TAB")
+    (ui:set-tree-rows! b #f (rows branch))
+    (check-equal? '("x" "y") (shown b))
+    (ui:set-tree-rows! b #f (rows open))
+    (check-equal? '("x" "y" "y1") (shown b))
+    (go! "x")
+    (press! "TAB")
+    (ui:set-tree-rows! b #f (rows branch))
+    (check-equal? '("x" "x1" "y") (shown b))
+    (set-below! f #f '((closed . "z")))
+    (set-below! f "z" '("z1"))
+    (refresh! b)
+    (check-equal? '("z") (shown b))
+    (set-below! f #f '((open . "z")))
+    (refresh! b)
+    (check-equal? '("z" "z1") (shown b))))
+
 (test "a row may move between branches that carry rows, with its mark, its point and what is below it"
   (let* ([f (grow '(#f "a") '("m" "m1"))] [b (plant! f "*move*")])
     (ui:set-tree-rows! b #f (list (open "x" (list (open "m" #f))) (open "y" '())))

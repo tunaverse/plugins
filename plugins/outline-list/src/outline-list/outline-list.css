@@ -1,0 +1,18 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .outline-list-icon {
+    flex: none;
+    inline-size: 1rem;
+  }
+
+  .outline-list-name {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+  }
+
+  /* On a mark's fill a face's colour can fall under 4.5:1. */
+  .ui-tree-row[aria-selected="true"] :is(.outline-list-icon, .outline-list-name) {
+    color: inherit;
+  }
+}

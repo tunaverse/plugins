@@ -2,21 +2,24 @@
 (import (layout) (layout-split) (layout-tabs) (layout-float) (status-line) (icons) (ui) (views) (buffers) (document) (modes)
         (commands) (keys) (hooks) (options) (web) (haml) (tables))
 
-(tables:define-table keymap "Keys in the layout tree.")
+(tables:define-table keymap "Keys in layout trees.")
 
-(tables:define-table row-keymap "Keys on a row of the layout tree, for clicks.")
+(tables:define-table row-keymap "Clicks on a row of a layout tree, looked up before layout-tree:keymap.")
 
-(hooks:define-hook mode-hook "Called in the layout tree's buffer as its mode is set.")
+(hooks:define-hook mode-hook "Called in each layout tree as its mode is set.")
 
 (modes:define-major-mode mode
-  (parent ui:section-mode)
+  (parent ui:tree-mode)
   (lighter "Tree")
   (keymap keymap)
   (hook mode-hook)
   (plugin-only #t))
 
 (options:define-option follow? #t boolean?
-  "Whether point in the layout tree moves to the row of the view selected, when a view other than the tree's is selected.")
+  "Whether point in a layout tree moves to the row of the view selected, when a view that shows no layout tree is selected.")
+
+(options:define-option root #f (lambda (v) (or (not v) (procedure? v)))
+  "What a layout tree shows: #f, the screen and the popups, or a procedure of no arguments that returns a part of the layout, or #f for an empty tree.")
 
 (tables:define-table view-segments
   "The columns of a view's row in the layout tree: each segment's order, a real number, smaller first.")
@@ -100,166 +103,196 @@
       [(%view-atom? n) (values (document:node-attribute n 'view) height)]
       [else (let ([parts (layout:parts n)]) (if (null? parts) (values #f height) (loop (car parts) (fx+ height 1))))])))
 
-(define (%row-datum type value icon text)
-  (%row `((type . ,type) (value . ,value) (icon . ,icon)) text))
-
-(define (%section-datum n identity rows)
-  (if (%view-atom? n)
-      (let* ([id (document:node-attribute n 'view)] [identity (cons (cons 'view id) identity)])
-        (hashtable-set! rows (car identity) identity)
-        (ui:section `((type . view) (value . ,id)) (list (%row-datum 'view id (%view-icon n) (layout:part-title n)))))
-      (let-values ([(id height) (%first-view n)])
-        (let-values ([(icon label) (%describe n)])
-          (let ([identity (cons (cons 'part (cons id height)) identity)])
-            (hashtable-set! rows (car identity) identity)
-            (apply ui:section `((type . part) (value . ,(cons id height)))
-                   (list (%row-datum 'part (cons id height) icon label))
-                   (map (lambda (c) (%section-datum c identity rows)) (layout:parts n))))))))
-
-(define (%root-datum which icon label root rows)
-  (let ([identity (list (cons 'root which))])
-    (hashtable-set! rows (car identity) identity)
-    (apply ui:section `((type . root) (value . ,which))
-           (list (%row-datum 'root which icon label))
-           (map (lambda (c) (%section-datum c identity rows)) (layout:parts root)))))
-
 (define (%root-of which)
   (document:token (buffers:document (if (eq? which 'layout) layout:buffer layout:popups-buffer)) 0))
 
-(define (%datums chooser rows)
-  (if chooser
-      (let ([root (chooser)]) (if root (list (%section-datum root '() rows)) '()))
-      (let ([screen (%root-of 'layout)] [popups (%root-of 'popups)])
-        (cons (let-values ([(icon label) (%describe screen)]) (%root-datum 'layout icon label screen rows))
-              (if (null? (layout:parts popups)) '() (list (%root-datum 'popups 'floats "Popups" popups rows)))))))
+(define (%popups-root? part) (eq? (document:node-kind part) (document:node-kind (%root-of 'popups))))
 
-(define (%row-view-id type value)
-  (case type
-    [(view) value]
-    [(part) (car value)]
-    [else #f]))
+(define (%key part)
+  (cond
+    [(%view-atom? part) (cons 'view (document:node-attribute part 'view))]
+    [(layout:parent part) (let-values ([(id height) (%first-view part)]) (cons* 'part id height))]
+    [else (cons 'root (if (%popups-root? part) 'popups 'layout))]))
 
-(define (%part type value)
+(define (%part key)
   (define (above id height)
     (let* ([v (views:find id)] [atom (and v (or (layout:view-node v) (layout:popup-node v)))])
       (let climb ([n atom] [k height])
         (if (or (not n) (fx= k 0)) n (climb (layout:parent n) (fx- k 1))))))
-  (case type
-    [(view part) (let ([id (%row-view-id type value)]) (and id (above id (if (eq? type 'part) (cdr value) 0))))]
-    [(root) (%root-of value)]
-    [else #f]))
+  (case (car key)
+    [(view) (above (cdr key) 0)]
+    [(part) (and (cadr key) (above (cadr key) (cddr key)))]
+    [else (%root-of (cdr key))]))
 
-(define-record-type %tree
+(define (%key-above key)
+  (let* ([part (%part key)] [above (and part (layout:parent part))]) (and above (%key above))))
+
+(define (%one-line title)
+  (list->string (map (lambda (c) (if (char=? c #\newline) #\space c)) (string->list title))))
+
+;; A row cannot be compared with another, so the rows are made only when
+;; what they are made of has changed: a key, an icon, a label and the same
+;; of each part inside.
+(define (%datum part)
+  (let-values ([(icon label)
+                (cond
+                  [(%view-atom? part) (values (%view-icon part) (layout:part-title part))]
+                  [(%popups-root? part) (values 'floats "Popups")]
+                  [else (%describe part)])])
+    (cons* (%key part) icon (%one-line label) (map %datum (layout:parts part)))))
+
+(define (%chosen-part choose)
+  (guard (c [(not (cancelled? c)) (%report-once! choose c) #f])
+    (let ([part (choose)])
+      (when part (%check-node 'layout-tree:root part))
+      part)))
+
+(define (%tops)
+  (let ([choose (root)] [popups (%root-of 'popups)])
+    (cond
+      [choose (let ([part (%chosen-part choose)]) (if part (list part) '()))]
+      [(null? (layout:parts popups)) (list (%root-of 'layout))]
+      [else (list (%root-of 'layout) popups)])))
+
+(define (%row datum)
+  (let ([key (car datum)] [icon (cadr datum)] [label (caddr datum)])
+    (if (eq? (car key) 'view)
+        (ui:tree-leaf key label row-keymap icon)
+        (ui:tree-open-branch key label row-keymap icon (map %row (cdddr datum))))))
+
+(define (%rows row)
+  (map %row (map %datum (if row (let ([part (%part (ui:tree-row-key row))]) (if part (layout:parts part) '())) (%tops)))))
+
+(define-record-type %state
   (sealed #t)
-  (fields chooser name (mutable buffer) (mutable last-datums) (mutable rows)))
+  (fields (mutable datums) (mutable containers))
+  (protocol (lambda (new) (lambda () (new #f '())))))
 
-(define %trees '())
+(define %states (make-weak-eq-hashtable))
 
-(define (%tree-of chooser)
-  (or (find (lambda (t) (eq? (%tree-chooser t) chooser)) %trees)
-      (let ([t (make-%tree chooser
-                           (if chooser (format " *Layout*<~a>" (+ (length %trees) 1)) " *Layout*")
-                           #f #f (make-hashtable equal-hash equal?))])
-        (set! %trees (append %trees (list t)))
-        t)))
+(define (buffer? v) (and (eq-hashtable-contains? %states v) (buffers:live? v)))
 
 (define buffer
   (case-lambda
-    [() (buffer #f)]
-    [(chooser)
-     (unless (or (not chooser) (procedure? chooser))
-       (assertion-violation 'layout-tree:buffer "not a procedure" chooser))
-     (let ([t (%tree-of chooser)])
-       (unless (and (%tree-buffer t) (buffers:live? (%tree-buffer t)))
-         (let ([b (or (buffers:find (%tree-name t)) (buffers:make (%tree-name t) (%contents '())))])
-           (modes:set-major-mode mode b)
-           (%tree-buffer-set! t b)
-           (%tree-last-datums-set! t #f)))
-       (%tree-buffer t))]))
+    [() (buffer "Layout")]
+    [(name)
+     (unless (string? name)
+       (assertion-violation 'layout-tree:buffer "not a string" name))
+     (let* ([buffer-name (if (string=? name "Layout") " *Layout*" (string-append " *Layout: " name "*"))] [found (buffers:find buffer-name)])
+       (if (buffer? found)
+           found
+           (let ([tree (ui:make-tree buffer-name %rows %draw-row %key-above)])
+             (eq-hashtable-set! %states tree (make-%state))
+             (modes:set-major-mode mode tree)
+             (buffers:with-buffer tree (options:set-local! layout:view-title name buffers:revert-function refresh))
+             tree)))]))
 
 (define (windows) (layout-split:user-region))
 
-(define (%live-trees) (filter (lambda (t) (and (%tree-buffer t) (buffers:live? (%tree-buffer t)))) %trees))
+(define (%live-trees) (filter buffers:live? (vector->list (hashtable-keys %states))))
 
-(define (%tree-of-buffer b) (find (lambda (t) (eq? (%tree-buffer t) b)) (%live-trees)))
+(define (%views-of tree) (filter (lambda (v) (eq? (views:buffer v) tree)) (layout:views)))
 
-(define (buffer? v) (and (%tree-of-buffer v) #t))
+;; An edit may change the first view of a container, or how deep that is,
+;; and so its key, and may put it back whole, which leaves no anchor in
+;; it. So a container is known again as the one of its kind that holds
+;; most nearly the same views, and its row stays open or closed.
+(define-record-type %container (sealed #t) (fields key kind views))
 
-(define (%tree-views t) (filter (lambda (v) (eq? (views:buffer v) (%tree-buffer t))) (layout:views)))
+(define-record-type %match (sealed #t) (fields before after likeness))
 
-(define (%row-key-at v)
-  (let ([s (ui:section-at v)]) (and s (cons (ui:section-type s) (ui:section-value s)))))
+(define (%view-ids part)
+  (if (%view-atom? part) (list (document:node-attribute part 'view)) (apply append (map %view-ids (layout:parts part)))))
 
-(define (%point-to-row! tree-view key)
-  (let* ([t (%tree-of-buffer (views:buffer tree-view))]
-         [identity (and t (hashtable-ref (%tree-rows t) key #f))]
-         [section (and identity (ui:find-section (%tree-buffer t) identity))])
-    (when section (views:set-point! tree-view (ui:section-heading-start section)))))
+(define (%containers part)
+  (if (%view-atom? part)
+      '()
+      (let ([inside (apply append (map %containers (layout:parts part)))])
+        (if (layout:parent part)
+            (cons (make-%container (%key part) (document:node-kind part) (%view-ids part)) inside)
+            inside))))
 
-;; A container added above a row, as a prompt's region wraps the screen's
-;; part, changes the keys on the row's path, so reconcile replaces its
-;; section and point would land on another row.
-(define (%rebuild! t)
-  (let* ([rows (make-hashtable equal-hash equal?)] [datums (%datums (%tree-chooser t) rows)] [b (%tree-buffer t)])
-    (%tree-rows-set! t rows)
-    (unless (equal? datums (%tree-last-datums t))
-      (let ([before (map (lambda (v) (cons v (%row-key-at v))) (views:showing b))])
-        (buffers:reconcile! b (document:token (buffers:document b) 0) datums)
-        (%tree-last-datums-set! t datums)
-        (for-each (lambda (vk)
-                    (unless (or (not (cdr vk)) (equal? (cdr vk) (%row-key-at (car vk))))
-                      (%point-to-row! (car vk) (cdr vk))))
-                  before)))))
+(define (%match-containers before after)
+  (let* ([views (%container-views after)] [shared (length (filter (lambda (id) (memv id views)) (%container-views before)))])
+    (make-%match before after (/ shared (- (+ (length (%container-views before)) (length views)) shared)))))
 
-(define (%row-part who)
-  (let* ([view (views:current)] [section (and (buffer? (views:buffer view)) (ui:section-at view))])
-    (unless section (error who "Nothing at point"))
-    (or (%part (ui:section-type section) (ui:section-value section)) (error who "The part is gone"))))
+(define (%same-key? m) (equal? (%container-key (%match-before m)) (%container-key (%match-after m))))
+
+(define (%closer? a b)
+  (or (> (%match-likeness a) (%match-likeness b))
+      (and (= (%match-likeness a) (%match-likeness b)) (%same-key? a) (not (%same-key? b)))))
+
+(define (%moved-keys before after)
+  (define (matches c)
+    (map (lambda (d) (%match-containers c d)) (filter (lambda (d) (eq? (%container-kind c) (%container-kind d))) after)))
+  (let ([moved (make-hashtable equal-hash equal?)])
+    (let take! ([ms (list-sort %closer? (remp (lambda (m) (= (%match-likeness m) 0)) (apply append (map matches before))))])
+      (unless (null? ms)
+        (let ([c (%match-before (car ms))] [d (%match-after (car ms))])
+          (unless (%same-key? (car ms)) (hashtable-set! moved (%container-key c) (%container-key d)))
+          (take! (remp (lambda (m) (or (eq? (%match-before m) c) (eq? (%match-after m) d))) (cdr ms))))))
+    moved))
+
+(define (%popup? part)
+  (let ([above (layout:parent part)]) (if above (%popup? above) (%popups-root? part))))
+
+(define (%update! tree)
+  (let* ([s (eq-hashtable-ref %states tree #f)] [tops (buffers:with-buffer tree (%tops))] [datums (map %datum tops)])
+    (unless (equal? datums (%state-datums s))
+      (let* ([containers (apply append (map %containers tops))] [moved (%moved-keys (%state-containers s) containers)])
+        (when (fx> (hashtable-size moved) 0)
+          (ui:rekey-tree! tree (lambda (key) (hashtable-ref moved key #f))))
+        (%state-containers-set! s containers))
+      (%state-datums-set! s datums)
+      (ui:set-tree-rows! tree #f (map %row datums)))))
+
+(define (%reveal! tree-view v) (ui:reveal-tree-row! tree-view (cons 'view (views:id v))))
 
 ;; A locked part is its plugin's, as a prompt or the echo area is, so the
 ;; user's selection never lands there.
 (define (%locked-view? v)
   (let ([atom (or (layout:view-node v) (layout:popup-node v))]) (and atom (layout:locked? atom))))
 
-(define (%go! who stay?)
-  (let* ([tree-view (views:current)] [target (layout:part-view (%row-part who))])
-    (when (%locked-view? target) (error who "a locked part"))
-    (layout:select! target)
-    (when stay? (layout:select! tree-view))))
+(define (%go! who tree-view stay?)
+  (let ([row (and (buffer? (views:buffer tree-view)) (ui:tree-row-at tree-view))])
+    (unless row (error who "Nothing at point"))
+    (let* ([part (or (%part (ui:tree-row-key row)) (error who "The part is gone"))] [target (layout:part-view part)])
+      (when (%locked-view? target) (error who "a locked part"))
+      (layout:select! target)
+      (when stay? (layout:select! tree-view)))))
 
 (commands:define-command (show)
   "Shows the layout tree in a view, the one already showing it if any, else as layout:display-buffer chooses, selects that view and moves point to the row of the view selected before."
-  (let* ([selected (layout:selected-view)] [b (buffer)]
-         [tree-view (or (layout:find-view b) (layout:display-buffer b layout:display-in-other-view))])
+  (let* ([selected (layout:selected-view)] [tree (buffer)]
+         [tree-view (or (layout:find-view tree) (layout:display-buffer tree layout:display-in-other-view))])
     (layout:select! tree-view)
-    (%rebuild! (%tree-of #f))
-    (%point-to-row! tree-view (cons 'view (views:id selected)))))
+    (%update! tree)
+    (%reveal! tree-view selected)))
 
-(commands:define-command (refresh)
-  "Makes the layout tree again from the layout."
-  (let ([t (%tree-of-buffer (buffers:current))])
-    (unless t (error 'layout-tree:refresh "Not the layout tree"))
-    (%tree-last-datums-set! t #f)
-    (%rebuild! t)))
+(commands:define-command (refresh [tree (buffers:current)])
+  "Makes the rows of TREE again from the layout."
+  (unless (buffer? tree) (error 'layout-tree:refresh "Not a layout tree"))
+  (%state-datums-set! (eq-hashtable-ref %states tree #f) #f)
+  (%update! tree))
 
 (commands:define-command (go-to-part)
   "Selects the view of the row at point, or the view of its part used most recently, showing it if its container hides it."
-  (%go! 'layout-tree:go-to-part #f))
+  (%go! 'layout-tree:go-to-part (views:current) #f))
 
 (commands:define-command (show-part)
   "Selects the row's view as layout-tree:go-to-part does, then selects the tree's view again."
-  (%go! 'layout-tree:show-part #t))
+  (%go! 'layout-tree:show-part (views:current) #t))
 
 (commands:define-command (mouse-go-to-part [event (keys:command-event)])
   "Moves point to the row clicked and selects its view, as layout-tree:go-to-part does."
   (unless (keys:event? event)
     (assertion-violation 'layout-tree:mouse-go-to-part "not a mouse event" event))
-  (let* ([posn (keys:event-end event)] [view (views:posn-view posn)] [p (views:posn-point posn)])
-    (unless (and view p (buffer? (views:buffer view)))
+  (let* ([posn (keys:event-end event)] [tree-view (views:posn-view posn)] [p (views:posn-point posn)])
+    (unless (and tree-view p (buffer? (views:buffer tree-view)))
       (error 'layout-tree:mouse-go-to-part "Nothing at point"))
-    (layout:select! view)
-    (views:set-point! view p)
-    (views:with-view view (%go! 'layout-tree:mouse-go-to-part #f))))
+    (layout:select! tree-view)
+    (views:set-point! tree-view p)
+    (%go! 'layout-tree:mouse-go-to-part tree-view #f)))
 
 (define (%row-segments view)
   (map (lambda (seg) (ui:segment-element seg "layout-tree-column" (ui:segment-content seg view)))
@@ -295,46 +328,47 @@
 
 ;; The part mode selects only in the layout, whose parts can share a range
 ;; with a popup's.
-(define (%in-layout? type value)
-  (if (eq? type 'root)
-      (eq? value 'layout)
-      (let ([v (views:find (%row-view-id type value))]) (and v (layout:view-node v) #t))))
+(define (%selected-in-part-mode? part)
+  (and (layout:part-mode?) (not (%popup? part)) (%same-part? part (layout:selected-part))))
 
-(define (%draw-row node view)
-  (let* ([type (document:node-attribute node 'type)] [value (document:node-attribute node 'value)]
-         [part (%part type value)] [icon (document:node-attribute node 'icon #f)]
-         [selected? (and (eq? type 'view) (eqv? value (views:id (layout:selected-view))))]
-         [part-selected? (and part (layout:part-mode?) (%in-layout? type value)
-                              (%same-part? part (layout:selected-part)))])
-    (haml (:span ([class (string-append "layout-tree-row" (if (and part (not (layout:shown? part))) " layout-tree-hidden" "")
-                                        (if part-selected? " layout-tree-part-selected" ""))]
-                  [data-row (symbol->string type)]
-                  [aria-current (and selected? "true")]
-                  [data-tuna-at (views:keymap-mark row-keymap)])
-            (:span.layout-tree-icon ([aria-hidden "true"]) (if icon (icons:icon icon) ""))
-            (:span.layout-tree-title (views:draw-children view node))
-            (if part (%badges type part) (list))
-            (if (and part (eq? type 'view))
-                (list (haml (:span.layout-tree-columns (%row-segments (views:find value)))))
-                (list))))))
-
-(buffers:define-kind %contents (content nodes))
-
-(buffers:define-kind %row (inline) (draw %draw-row))
+(define (%draw-row row view label open?)
+  (let* ([key (ui:tree-row-key row)] [type (car key)] [icon (ui:tree-row-value row)] [part (%part key)]
+         [selected? (and (eq? type 'view) (eqv? (cdr key) (views:id (layout:selected-view))))])
+    (list
+      (haml (:div ([class (string-append "layout-tree-row" (if (and part (not (layout:shown? part))) " layout-tree-hidden" "")
+                                         (if (and part (%selected-in-part-mode? part)) " layout-tree-part-selected" ""))]
+                   [data-row (symbol->string type)]
+                   [aria-current (and selected? "true")])
+              (:span.layout-tree-icon ([aria-hidden "true"]) (if icon (icons:icon icon) ""))
+              (:div.layout-tree-title label)
+              (if part (%badges type part) (list))
+              (if (and part (eq? type 'view))
+                  (list (haml (:span.layout-tree-columns (%row-segments (views:find (cdr key))))))
+                  (list)))))))
 
 ;; A raise here would skip the advice inside, which draws every client.
 (define (%end-batch ended)
   (guard (c [(not (cancelled? c)) (report c)])
-    (for-each (lambda (t) (when (pair? (%tree-views t)) (%rebuild! t))) (%live-trees)))
+    (for-each (lambda (tree) (when (pair? (%views-of tree)) (%update! tree))) (%live-trees)))
   (ended))
 
-(define (%follow selected previous)
-  (when (and (follow?) (not (buffer? (views:buffer selected))) (layout:view-node selected) (not (%locked-view? selected)))
-    (for-each (lambda (t) (for-each (lambda (v) (%point-to-row! v (cons 'view (views:id selected)))) (%tree-views t)))
-              (%live-trees))))
+;; A prompt selects its own view and gives the selection back; the user
+;; turned to nothing, and what they closed meanwhile stays closed.
+(define %left-for-locked #f)
 
-(define (%set-up)
-  (options:set-local! layout:view-title "Layout" buffers:revert-function refresh))
+(define (%follow selected previous)
+  (cond
+    [(%locked-view? selected)
+     (when (and previous (not (%locked-view? previous))) (set! %left-for-locked (views:id previous)))]
+    [else
+     (let ([back? (eqv? (views:id selected) %left-for-locked)])
+       (set! %left-for-locked #f)
+       (when (and (not back?) (layout:view-node selected) (not (buffer? (views:buffer selected))))
+         (for-each
+           (lambda (tree)
+             (when (buffers:with-buffer tree (follow?))
+               (for-each (lambda (tree-view) (%reveal! tree-view selected)) (%views-of tree))))
+           (%live-trees))))]))
 
 (tables:set! kinds layout:region describe-region)
 (tables:set! kinds layout-split:container describe-split)
@@ -345,9 +379,7 @@
 (keys:bind! keymap "RET" go-to-part)
 (keys:bind! keymap "SPC" show-part)
 (keys:bind! row-keymap "<mouse-1>" mouse-go-to-part)
-(keys:bind! row-keymap "<down-mouse-1>" keys:ignore)
-(keys:bind! row-keymap "<drag-mouse-1>" keys:ignore)
-(hooks:add! mode-hook %set-up)
+(for-each (lambda (command) (tables:set! commands:command-modes command (list mode))) (list refresh go-to-part show-part mouse-go-to-part))
 (hooks:add! layout:selection-changed %follow)
 (tables:set! web:stylesheets 'layout-tree "layout-tree/layout-tree.css")
 (advice-add! batch-ended %end-batch)

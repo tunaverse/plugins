@@ -1168,11 +1168,11 @@
   "Cycles every top-level section: their headings shown, everything shown, or all hidden, as Magit's rule picks."
   (%cycle-global! (%section-view 'ui:section-cycle-global)))
 
-(define (%typed-level)
+(define (%typed-level who)
   (let* ([key (keys:command-event)]
          [c (and (string? key) (fx> (string-length key) 0) (string-ref key (fx- (string-length key) 1)))])
     (or (and c (char<=? #\1 c #\9) (fx- (char->integer c) (char->integer #\0)))
-        (assertion-violation 'ui:section-show-level "no digit typed" key))))
+        (assertion-violation who "no digit typed" key))))
 
 (define (%level-of doc section) (length (identity-of doc section)))
 
@@ -1180,7 +1180,7 @@
   (unless (and (fixnum? level) (fx> level 0))
     (assertion-violation who "not a level" level)))
 
-(commands:define-command (section-show-level [level (%typed-level)])
+(commands:define-command (section-show-level [level (%typed-level 'ui:section-show-level)])
   "Shows the sections around point down to LEVEL and hides deeper ones; point moves to the enclosing section of that level."
   (%check-level 'ui:section-show-level level)
   (let-values ([(v s) (%section-here 'ui:section-show-level)])
@@ -1197,7 +1197,7 @@
           [(fx= i level) (hide! v s) (%goto! v s)]
           [else (loop (enclosing-section doc (document:node-start s)) (fx- i 1))])))))
 
-(commands:define-command (section-show-level-everywhere [level (%typed-level)])
+(commands:define-command (section-show-level-everywhere [level (%typed-level 'ui:section-show-level-everywhere)])
   "Shows every section of the buffer down to LEVEL and hides deeper ones; point moves to the enclosing section of that level."
   (%check-level 'ui:section-show-level-everywhere level)
   (let-values ([(v s) (%section-here 'ui:section-show-level-everywhere)])
@@ -1253,6 +1253,9 @@
         (hashtable-keys %section-buffers)))))
 
 (tables:define-table tree-keymap "Keys in trees, whose major modes are ui:tree-mode or derived from it.")
+
+(options:define-option tree-level-opens? (lambda (row) #t) procedure?
+  "A procedure of a row, a branch, that returns whether ui:tree-show-level may open it. It may pause.")
 
 (tables:define-table tree-row-keys "Clicks on a row of a tree, looked up after the row's own keymap.")
 
@@ -1317,7 +1320,7 @@
 (module %trees
   (state-of open-tree! close-tree! tree-state-buffer tree-state-model tree-state-parent tree-state-owner tree-state-draw-row
    tree-state-draw-failed? tree-state-draw-failed?-set! tree-state-drop-key tree-state-drop-key-set!
-   refresh-all! refresh-below! give-rows! run-asked! expand! collapse! collapse-all! reveal! rename-rows!
+   refresh-all! refresh-below! give-rows! run-asked! expand! collapse! collapse-all! cycle! cycle-all! show-level! reveal! rename-rows!
    row-index-at label-start)
 
   ;; Reads are kept by key, not by node, so a branch that goes and comes
@@ -1681,25 +1684,24 @@
                  (and r (or (reading-deep? r) (and (reading-next r) (reading-deep? (reading-next r)))))
                  (loop (tree:node-parent n)))))))
 
+  (define (open-branches! s nodes)
+    (define (node-open? n) (open? s n))
+    (define (read! n) (read-now! s (key-of n) #t '()))
+    (let-values ([(current stale)
+                  (partition (lambda (n) (and (not (out-of-date? s n)) (or (given-rows? n) (and (open? s n) (not (deep-read-above? s n))))))
+                             nodes)])
+      (let ([to-show (remp node-open? current)] [to-read (remp node-open? stale)] [keys (map key-of stale)])
+        (for-each (lambda (n) (unless (being-read? s (key-of n)) (read! n))) (filter node-open? stale))
+        (unless (and (null? to-show) (null? to-read))
+          (change-rows! s
+            (lambda ()
+              (for-each (lambda (n) (tree:set-open! (tree-state-model s) n #t)) (append to-show to-read))
+              (for-each (lambda (n) (read-below! s n)) to-show)
+              (for-each read! to-read))))
+        keys)))
+
   (define (expand! s n)
-    (let ([key (key-of n)] [t (tree-state-model s)])
-      (cond
-        [(and (given-rows? n) (not (out-of-date? s n)))
-         (unless (open? s n)
-           (change-rows! s
-             (lambda ()
-               (tree:set-open! t n #t)
-               (read-below! s n))))]
-        [(not (open? s n))
-         (change-rows! s
-           (lambda ()
-             (tree:set-open! t n #t)
-             (read-now! s key #t '())))
-         (wait-for-reading s key)]
-        [(or (out-of-date? s n) (deep-read-above? s n))
-         (unless (being-read? s key)
-           (read-now! s key #t '()))
-         (wait-for-reading s key)])))
+    (for-each (lambda (key) (wait-for-reading s key)) (open-branches! s (cons n '()))))
 
   (define (collapse! s n)
     (when (open? s n)
@@ -1707,6 +1709,55 @@
 
   (define (collapse-all! s)
     (change-rows! s (lambda () (tree:close-all! (tree-state-model s)))))
+
+  (define (branches-below n) (filter (lambda (c) (tree:row-branch? (tree:node-row c))) (tree:live-children n)))
+
+  (define (close-below! s n)
+    (for-each (lambda (c) (when (open? s c) (tree:set-open! (tree-state-model s) c #f))) (branches-below n)))
+
+  (define (given-branches-below n)
+    (fold-right (lambda (c found) (if (given-rows? c) (cons c (append (given-branches-below c) found)) found)) '() (branches-below n)))
+
+  (define (open-given-below! s n)
+    (open-branches! s (remp (lambda (c) (open? s c)) (given-branches-below n))))
+
+  (define (cycle-all! s)
+    (if (exists tree:node-expanded? (vector->list (tree:tree-shown (tree-state-model s))))
+        (collapse-all! s)
+        (open-given-below! s (node-of s #f))))
+
+  (define (cycle! s n)
+    (cond
+      [(not (open? s n))
+       (change-rows! s (lambda () (close-below! s n)))
+       (expand! s n)
+       (when (alive? s)
+         (change-rows! s (lambda () (close-below! s n))))]
+      [(for-all (lambda (c) (open? s c)) (given-branches-below n)) (collapse! s n)]
+      [else (open-given-below! s n)]))
+
+  ;; The branches of a level open together, so that their reads run side
+  ;; by side and show in few edits. One that cannot be read is told of
+  ;; and leaves the others to go on.
+  (define (show-level! s level opens?)
+    (define (wait! key)
+      (guard (c [(not (or (cancelled? c) (warning-only? c))) (call-as-owner (tree-state-owner s) (lambda () (report c)))])
+        (wait-for-reading s key)))
+    (define (may-open? n)
+      (and (alive? s)
+           (call-as-owner (tree-state-owner s) (lambda () (buffers:with-buffer (tree-state-buffer s) (opens? (tree:node-row n)))))))
+    (define (in-tree? n) (and (alive? s) (tree:above? (node-of s #f) n)))
+    (let ([top (node-of s #f)])
+      (when (out-of-date? s top) (expand! s top))
+      (let loop ([nodes (cons top '())] [depth 1])
+        (let ([above (filter in-tree? nodes)])
+          (cond
+            [(null? above) (void)]
+            [(fx= depth level) (change-rows! s (lambda () (for-each (lambda (n) (close-below! s n)) above)))]
+            [else
+             (let ([opening (filter may-open? (apply append (map branches-below above)))])
+               (for-each wait! (open-branches! s (filter in-tree? opening)))
+               (loop opening (fx+ depth 1)))])))))
 
   ;; A key met again ends the walk: the root folder is its own parent.
   (define (path-from-top s key)
@@ -2002,6 +2053,21 @@
 (commands:define-command (tree-collapse-all [tree (buffers:current)])
   "Closes every branch of TREE, those below closed branches too."
   (collapse-all! (%check-tree 'ui:tree-collapse-all tree)))
+
+(commands:define-command (tree-cycle-all [tree (buffers:current)])
+  "Closes every branch of TREE; when none is open, opens those whose rows are at hand, however deep."
+  (cycle-all! (%check-tree 'ui:tree-cycle-all tree)))
+
+(commands:define-command (tree-cycle [row (chosen-tree-row)])
+  "Cycles the branch at point: closed, then open with the branches below it closed, then those whose rows are at hand open too."
+  (let-values ([(view s n) (%row-place 'ui:tree-cycle row)])
+    (when (tree:row-branch? row) (cycle! s n))))
+
+(commands:define-command (tree-show-level [level (%typed-level 'ui:tree-show-level)] [tree (buffers:current)])
+  "Shows the rows of TREE down to LEVEL and closes the branches at that level, 1 being the top rows."
+  (let ([s (%check-tree 'ui:tree-show-level tree)])
+    (%check-level 'ui:tree-show-level level)
+    (show-level! s level (buffers:with-buffer tree (tree-level-opens?)))))
 
 (commands:define-command (tree-refresh [tree (buffers:current)])
   "Reads the rows of TREE again, below every open branch, keeping open branches, marks and points."
@@ -2521,7 +2587,8 @@
     ("p" . ,tree-previous-row) ("C-p" . ,tree-previous-row) ("<up>" . ,tree-previous-row)
     ("M-n" . ,tree-next-sibling) ("M-p" . ,tree-previous-sibling) ("^" . ,tree-up)
     ("TAB" . ,tree-toggle) ("RET" . ,tree-toggle) ("<right>" . ,tree-expand) ("<left>" . ,tree-collapse)
-    ("S-TAB" . ,tree-collapse-all)
+    ("S-TAB" . ,tree-cycle-all) ("C-TAB" . ,tree-cycle) ("C-c TAB" . ,tree-cycle) ("M-TAB" . ,tree-cycle)
+    ("1" . ,tree-show-level) ("2" . ,tree-show-level) ("3" . ,tree-show-level) ("4" . ,tree-show-level)
     ("m" . ,tree-mark) ("* m" . ,tree-mark) ("u" . ,tree-unmark) ("* u" . ,tree-unmark)
     ("DEL" . ,tree-unmark-backward) ("* DEL" . ,tree-unmark-backward) ("U" . ,tree-unmark-all) ("* !" . ,tree-unmark-all)
     ("t" . ,tree-toggle-marks) ("* t" . ,tree-toggle-marks)))
@@ -2537,7 +2604,7 @@
 (keys:bind! %tree-chevron-keys "<mouse-1>" tree-toggle)
 (for-each (lambda (command) (tables:set! commands:command-modes command (cons tree-mode '())))
   (cons* tree-next-row tree-previous-row tree-next-sibling tree-previous-sibling tree-up tree-toggle tree-expand tree-collapse
-         tree-collapse-all tree-mark tree-unmark tree-unmark-backward tree-unmark-all tree-toggle-marks tree-toggle-mark
+         tree-collapse-all tree-cycle-all tree-cycle tree-show-level tree-mark tree-unmark tree-unmark-backward tree-unmark-all tree-toggle-marks tree-toggle-mark
          tree-refresh '()))
 (for-each (lambda (command) (tables:set! commands:region-commands command #t))
   (cons* tree-mark tree-unmark tree-toggle-marks '()))

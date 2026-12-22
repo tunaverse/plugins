@@ -134,6 +134,25 @@
     (press! "D")
     (wait-shown b '("~/b" "~/b/dir\nline" "~/b/dir\nline/in.txt"))))
 
+(make! "~/v/real/x.txt" "~/v/other/deep/y.txt")
+(files-test:symlink! "~/v" "~/v/real/up")
+(files-test:symlink! "~/v/other" "~/v/real/side")
+(files-test:symlink! "~/v/real" "~/v/other/back")
+
+(test "1 to 4 show the tree down to a level, through a link to another folder and not one that leads back; S-TAB closes everything, and again does nothing"
+  (let ([b (plant! "Levels" '("~/v") '("~/v" "~/v/other" "~/v/real"))])
+    (press! "1")
+    (wait-shown b '("~/v"))
+    (press! "2")
+    (wait-shown b '("~/v" "~/v/other" "~/v/real"))
+    (press! "4")
+    (wait-shown b '("~/v" "~/v/other" "~/v/other/back" "~/v/other/back/side" "~/v/other/back/up" "~/v/other/back/x.txt" "~/v/other/deep"
+                    "~/v/other/deep/y.txt" "~/v/real" "~/v/real/side" "~/v/real/side/back" "~/v/real/side/deep" "~/v/real/up" "~/v/real/x.txt"))
+    (press! "S-TAB")
+    (wait-shown b '("~/v"))
+    (check-equal? '() (map condition-message (test-runner:reports-during (lambda () (press! "S-TAB")))))
+    (check-equal? 1 (length (shown b)))))
+
 (make! "~/k/dir/" "~/k/plain" "~/k/run")
 (files-test:set-mode! "~/k/run" #o755)
 (files-test:symlink! "~/k/dir" "~/k/link")

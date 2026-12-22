@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (modes) (tables) (buffers) (document)
-        (views) (layout) (editing) (outline))
+        (views) (layout) (editing) (faces) (outline))
 
 (options:set! outline:idle-delay 0.05)
 
@@ -223,6 +223,20 @@
          [paths (outline:paths o)] [found '()])
     (outline:walk o (lambda (e ancestors) (set! found (cons (eq-hashtable-ref paths e #f) found))))
     (check-equal? '("Cart" "Cart/total" "Cart/total (1)" "Cart (1)" "Cart (2)") (reverse found))))
+
+(test "outline:paths gives no two entries one path, though one is named as another's was numbered"
+  (let* ([b (fresh (make-string 500 #\x))] [entry (lambda (name k) (outline:make-entry name 'heading (at b (* 10 k)) (at b (+ (* 10 k) 5)) (at b (* 10 k))))]
+         [os (map (lambda (names) (outline:make-outline b (buffers:version b) (map entry names (iota (length names)))))
+                  '(("Notes" "Notes" "Notes (1)") ("Notes (1)" "Notes" "Notes" "Notes")))])
+    (check-equal? '(("Notes" "Notes (1)" "Notes (1) (1)") ("Notes (1)" "Notes" "Notes (2)" "Notes (3)"))
+      (map (lambda (o) (let ([paths (outline:paths o)]) (map (lambda (e) (eq-hashtable-ref paths e #f)) (outline:roots o)))) os))))
+
+(test "a kind has a title, a face and, when it is given one, an icon's name"
+  (check-equal? (list "Things" faces:type 'symbol-class)
+    (let ([k (outline:make-kind "Things" faces:type 'symbol-class)]) (list (outline:kind-title k) (outline:kind-face k) (outline:kind-icon k))))
+  (check-equal? #f (outline:kind-icon (outline:make-kind "Things" faces:type)))
+  (check-raises (lambda (c) (equal? "neither an icon's name nor #f" (condition-message c))) (outline:make-kind "Things" faces:type "class"))
+  (check-equal? 'symbol-method (outline:kind-icon (tables:ref outline:kinds 'method))))
 
 (test "outline:walk visits parents before children, in order, with their ancestors outermost first"
   (let ([b (fresh (make-string 500 #\x))] [seen '()])

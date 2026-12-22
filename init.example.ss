@@ -70,13 +70,16 @@
 (use-plugin flash)
 (use-plugin outline-picker)
 (use-plugin outline-list)
-(use-plugin layout-tree)
+(use-plugin layout-tree
+  (config
+    (buffers:with-buffer (layout-tree:buffer "Windows")
+      (options:set-local! layout-tree:root layout-tree:windows))))
 (use-plugin file-tree)
 (use-plugin syntax-tree-panel)
 (use-plugin sidebar
   (config
     (sidebar:add! "Explorer" 'files file-tree:buffer outline-list:buffer)
-    (sidebar:add! "Windows" 'layout (lambda () (layout-tree:buffer layout-tree:windows)))))
+    (sidebar:add! "Windows" 'layout (lambda () (layout-tree:buffer "Windows")))))
 (use-plugin breadcrumb
   (config
     (tables:set! status-line:segments breadcrumb:path (status-line:left 40))))

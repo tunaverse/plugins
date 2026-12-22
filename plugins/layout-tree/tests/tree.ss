@@ -1,6 +1,6 @@
 (import (tuna) (test) (test-runner) (test-user) (layout) (layout-split) (layout-tabs) (layout-float) (layout-tree)
         (views) (buffers) (document) (ui) (keys) (options) (tables) (web)
-        (layout-tabs-test parts) (layout-test focus))
+        (layout-tabs-test parts) (layout-test focus) (layout-tree-test))
 
 (define atom layout-tabs-test/parts:atom)
 (define yours layout-tabs-test/parts:yours)
@@ -13,32 +13,19 @@
 
 (define tree (layout-tree:buffer))
 
-(define (heading-title section)
-  (let* ([doc (buffers:document tree)] [heading (document:token doc (+ (document:node-start section) 1))]
-         [row (document:token doc (+ (document:node-start heading) 1))])
-    (document:text doc (+ (document:node-start row) 1) (- (document:node-end row) 1))))
+(define (outline) (layout-tree-test:outline tree))
 
-(define (outline-of section)
-  (cons (heading-title section) (map outline-of (ui:section-children section))))
+(define (yours-outline)
+  (cadr (let search ([rows (outline)])
+          (and (pair? rows) (if (equal? "Your windows" (caar rows)) (car rows) (or (search (cdar rows)) (search (cdr rows))))))))
 
-(define (outline) (map outline-of (ui:top-sections tree)))
-
-(define (yours-outline) (cadr (outline-of (find-row "Your windows"))))
-
-(define (find-row title)
-  (let search ([sections (ui:top-sections tree)])
-    (and (pair? sections)
-         (if (equal? title (heading-title (car sections)))
-             (car sections)
-             (or (search (ui:section-children (car sections))) (search (cdr sections)))))))
+(define (find-row title) (layout-tree-test:key tree title))
 
 (define (tree-view) (layout:find-view tree))
 
-(define (row-at)
-  (let ([s (ui:section-at (tree-view))]) (and s (heading-title s))))
+(define (row-at) (layout-tree-test:title-at (tree-view)))
 
-(define (point-to! title)
-  (views:set-point! (tree-view) (ui:section-heading-start (find-row title))))
+(define (point-to! title) (layout-tree-test:point-to! (tree-view) title))
 
 (define (row-elements title)
   (filter (lambda (e)
@@ -126,7 +113,7 @@
 
 (test "C-x 3, C-x 0 and a switch of buffer show at the end of their batch, and folds stay"
   (start!)
-  (ui:hide-section! (tree-view) (find-row "Layout"))
+  (layout-tree-test:close! tree "Layout")
   (layout:select! a)
   (test-user:press! "C-x 3")
   (check-equal? '("Side by side" ("a.txt") ("a.txt") ("Tabs" ("c.txt") ("d.txt"))) (yours-outline))
@@ -136,8 +123,8 @@
   (layout:switch-to-buffer (named "b.txt"))
   (test-user:settle)
   (check-equal? '("Side by side" ("b.txt") ("Tabs" ("c.txt") ("d.txt"))) (yours-outline))
-  (check (ui:section-hidden? (tree-view) (find-row "Layout")))
-  (ui:show-section! (tree-view) (find-row "Layout"))
+  (check (not (layout-tree-test:open? tree "Layout")))
+  (layout-tree-test:open! tree "Layout")
   (finish!))
 
 (test "RET selects the row's view, bringing a hidden tab forward; on a container it selects the view used there last"
@@ -264,7 +251,7 @@
                 (views:with-view (tree-view) (layout-tree:go-to-part)))
   (finish!))
 
-(test "a tree no view draws is not rebuilt, and is current on the screen that shows it again"
+(test "a tree no view draws is not rebuilt nor asks for its root, and is current on the screen that shows it again"
   (set! a (views:make (named "a.txt")))
   (set! t (views:make tree))
   (set! e (views:make (named "e.txt")))
@@ -278,9 +265,11 @@
   (layout:select! a)
   (test-user:settle)
   (check (not (shown? t)))
-  (let ([version (buffers:version tree)])
+  (let ([version (buffers:version tree)] [asked 0])
+    (buffers:with-buffer tree (options:set-local! layout-tree:root (lambda () (set! asked (+ asked 1)) (document:token (buffers:document layout:buffer) 0))))
     (test-user:press! "C-x 3")
-    (check-equal? version (buffers:version tree))
+    (check-equal? (list version 0) (list (buffers:version tree) asked))
+    (buffers:with-buffer tree (options:unset-local! layout-tree:root))
     (layout:select! t)
     (test-user:settle)
     (check-equal? '("Side by side" ("a.txt") ("a.txt")) (yours-outline))
@@ -323,9 +312,12 @@
   (check (find-row "Tabs"))
   (finish!))
 
-(test "g makes the tree again"
+(test "g makes the rows again from the layout, whether or not it changed"
   (start!)
-  (point-to! "c.txt")
+  (ui:set-tree-rows! tree #f (list (ui:tree-leaf (cons 'view (views:id c)) "stale" #f 'file)))
+  (test-user:settle)
+  (check-equal? '("stale") (layout-tree-test:titles tree))
+  (point-to! "stale")
   (test-user:press! "g")
   (check-equal? "c.txt" (row-at))
   (check (find-row "Tabs"))
@@ -406,22 +398,254 @@
     (test-runner:reports-during (lambda () (advice-remove! layout:part-title raise-title) (test-user:settle))))
   (finish!))
 
-(test "a fold is kept by its part's first view and height, so a split above a container's first view forgets the folds of the containers above"
+(define (closed) (remp (lambda (title) (layout-tree-test:open? tree title)) (filter find-row '("Screen" "Your windows" "Side by side" "Stacked" "Tabs"))))
+
+(define (two-beside!)
   (set! a (views:make (named "a.txt")))
   (set! c (views:make (named "c.txt")))
   (set! t (views:make tree))
   (set-screen!
-    (layout-split:container '()
-      (layout:region '((depth . 50) (size columns 30) (unsplittable . #t)) (atom t))
+    (layout-split:container '((direction . column))
+      (layout:region '((depth . 50) (size lines 10) (unsplittable . #t)) (atom t))
       (yours (layout-split:container '((direction . row)) (atom a) (atom c)))))
   (layout:select! a)
+  (test-user:settle))
+
+(test "a closed container stays closed, and no other closes, when a split or a close inside it changes its first view or how deep that is"
+  (options:set! layout-tree:follow? #f)
+  (two-beside!)
+  (layout-tree-test:close! tree "Your windows")
+  (for-each
+    (lambda (key)
+      (test-user:press! key)
+      (check-equal? '("Your windows") (closed)))
+    '("C-x 3" "C-x 0" "C-x 2" "C-x 0"))
+  (layout-tree-test:open! tree "Your windows")
+  (check-equal? '() (closed))
+  (layout-tree-test:close! tree "Side by side")
+  (layout:select! (layout:find-view (named "a.txt")))
   (test-user:settle)
-  (ui:hide-section! (tree-view) (find-row "Your windows"))
+  (layout-tree-test:close! tree "Side by side")
+  (for-each
+    (lambda (key)
+      (test-user:press! key)
+      (check-equal? '("Side by side") (closed)))
+    '("C-x 2" "C-x 3" "C-x 1" "C-x 1"))
+  (options:unset! layout-tree:follow?)
+  (finish!))
+
+(test "following a view in a closed container opens it, and coming back from a prompt to the view it left does not"
+  (two-beside!)
+  (layout-tree-test:close! tree "Your windows")
+  (layout-test/focus:prompt!)
+  (check-equal? '("Your windows") (closed))
+  (layout:select! c)
+  (test-user:settle)
+  (check-equal? '(() "c.txt") (list (closed) (row-at)))
+  (finish!))
+
+(test "a closed container stays closed when the view that names it goes for good"
+  (two-beside!)
+  (layout:select! c)
   (test-user:press! "C-x 3")
-  (check (ui:section-hidden? (tree-view) (find-row "Your windows")))
-  (test-user:press! "C-x 0")
-  (test-user:press! "C-x 2")
-  (check-equal? #f (ui:section-hidden? (tree-view) (find-row "Your windows")))
+  (layout:select! c)
+  (test-user:settle)
+  (layout-tree-test:close! tree "Your windows")
+  (layout:delete-part! (layout:view-node a))
+  (test-user:settle)
+  (check-equal? '("Your windows") (closed))
+  (finish!))
+
+(define (with-tabs!)
+  (set! a (views:make (named "a.txt")))
+  (set! c (views:make (named "c.txt")))
+  (set! d (views:make (named "d.txt")))
+  (set! e (views:make (named "e.txt")))
+  (set! t (views:make tree))
+  (set-screen!
+    (layout-split:container '((direction . column))
+      (layout:region '((depth . 50) (size lines 10) (unsplittable . #t)) (atom t))
+      (yours (layout-split:container '((direction . row)) (atom a) (atom c) (layout-tabs:container '() (atom d) (atom e))))))
+  (layout:select! a)
+  (test-user:settle))
+
+(test "a closed container stays closed, and no other closes, when a part moves into or out of its first place, or the window history puts it back"
+  (options:set! layout-tree:follow? #f)
+  (for-each
+    (lambda (title selected keys rows)
+      (with-tabs!)
+      (layout:select! (selected))
+      (test-user:settle)
+      (layout-tree-test:close! tree title)
+      (test-user:press! keys)
+      (check-equal? (list title) (closed))
+      (layout-tree-test:open! tree title)
+      (test-user:settle)
+      (check-equal? rows (yours-outline))
+      (finish!))
+    '("Tabs" "Tabs" "Side by side")
+    (list (lambda () a) (lambda () d) (lambda () a))
+    '("C-x w w K RET" "C-x w w I RET" "C-x 0 C-c <left>")
+    '(("Side by side" ("c.txt") ("Tabs" ("a.txt") ("d.txt") ("e.txt")))
+      ("Side by side" ("a.txt") ("c.txt") ("d.txt") ("Tabs" ("e.txt")))
+      ("Side by side" ("a.txt") ("c.txt") ("Tabs" ("d.txt") ("e.txt")))))
+  (options:unset! layout-tree:follow?))
+
+(define (closed-keys)
+  (let ([open (ui:tree-expanded-rows tree)])
+    (filter (lambda (key) (not (eq? (car key) 'view))) (map ui:tree-row-key (remp (lambda (row) (memq row open)) (ui:tree-rows tree))))))
+
+(test "a view that moves to a like container beside its own leaves each as it was, and one whose container goes with the move closes none"
+  (options:set! layout-tree:follow? #f)
+  (for-each
+    (lambda (left right closed)
+      (with-tabs!)
+      (let* ([place! (lambda (left right)
+                       (set-screen!
+                         (layout-split:container '()
+                           (layout:region '((depth . 50) (size columns 30) (unsplittable . #t)) (atom t))
+                           (yours (layout-split:container '() left right))))
+                       (test-user:settle))]
+             [tabs (lambda views (apply layout-tabs:container '() (map atom views)))])
+        (place! (tabs d e) (tabs a c))
+        (ui:collapse-tree-row! tree (cons* 'part (views:id d) 1))
+        (place! (left tabs) (right tabs))
+        (check-equal? (closed) (closed-keys))
+        (finish!)))
+    (list (lambda (tabs) (tabs e)) (lambda (tabs) (atom e)) (lambda (tabs) (atom d)))
+    (list (lambda (tabs) (tabs d a c)) (lambda (tabs) (tabs d a c)) (lambda (tabs) (tabs a c e)))
+    (list (lambda () (list (cons* 'part (views:id e) 1))) (lambda () '()) (lambda () '())))
+  (options:unset! layout-tree:follow?))
+
+(test "a closed region stays closed, and the region around it open, when the views beside it close and both hold the same"
+  (options:set! layout-tree:follow? #f)
+  (with-tabs!)
+  (set-screen!
+    (layout-split:container '()
+      (layout:region '((depth . 50) (size columns 30) (unsplittable . #t)) (atom t))
+      (yours (layout-split:container '() (atom a) (layout:region '((title . "Inner")) (atom d))))))
+  (test-user:settle)
+  (layout-tree-test:close! tree "Inner")
+  (layout:delete-part! (layout:view-node a))
+  (test-user:settle)
+  (check-equal? '("Your windows" ("Inner")) (car (memp (lambda (r) (equal? "Your windows" (car r))) (cdadar (outline)))))
+  (options:unset! layout-tree:follow?)
+  (finish!))
+
+(test "a closed container stays closed, and no other closes, while a prompt's region wraps the parts around it and when it goes"
+  (for-each
+    (lambda (title)
+      (two-beside!)
+      (layout-tree-test:close! tree title)
+      (layout-test/focus:ask!)
+      (check-equal? (list title) (closed))
+      (layout-test/focus:end-prompt!)
+      (check-equal? (list title) (closed))
+      (layout-tree-test:open! tree title)
+      (finish!))
+    '("Your windows" "Side by side" "Stacked" "Screen")))
+
+(test "a zoom, a lock and a modified mark show on their rows with no change of rows"
+  (start!)
+  (layout:select! a)
+  (test-user:settle)
+  (let ([changes 0] [version (buffers:version tree)])
+    (define (note b) (when (eq? b tree) (set! changes (+ changes 1))))
+    (define (marked?) (and (memp (lambda (e) (equal? "status-line:modified" (test-user:element-attribute e "data-segment")))
+                                 (test-user:elements (row-element "a.txt") "layout-tree-column")) #t))
+    (define (modified-text)
+      (test-user:element-text (find (lambda (e) (equal? "status-line:modified" (test-user:element-attribute e "data-segment")))
+                                    (test-user:elements (row-element "a.txt") "layout-tree-column"))))
+    (hooks:add! ui:tree-rows-changed note)
+    (test-user:press! "C-x 1")
+    (check-equal? '("zoomed") (badges "a.txt"))
+    (test-user:press! "C-x 1")
+    (layout:set-part-attribute! (layout:view-node c) 'locked #t)
+    (let ([before (modified-text)])
+      (test-user:type! "x")
+      (check-equal? '("locked") (badges "c.txt"))
+      (check (not (equal? before (modified-text)))))
+    (hooks:remove! ui:tree-rows-changed note)
+    (check-equal? (list 0 version) (list changes (buffers:version tree))))
+  (finish!))
+
+(test "a line break in a title is a space in its row, and leaves the other rows shown"
+  (start!)
+  (views:set-buffer! c (named "two\nlines"))
+  (test-user:settle)
+  (check (find-row "two lines"))
+  (check (find-row "a.txt"))
+  (finish!))
+
+(define (view-rows) (length (filter (lambda (r) (equal? "view" (test-user:element-attribute r "data-row"))) (test-user:elements (test-user:screen) "layout-tree-row"))))
+
+(define (views-in part) (if (document:atom? part) 1 (apply + (map views-in (layout:parts part)))))
+
+(test "every frame shows the layout it draws: no split, close, switch or prompt is one frame late in the tree"
+  (start!)
+  (let ([frames '()])
+    (define (note-frame ended)
+      (ended)
+      (set! frames (cons (list (views-in (document:token (buffers:document layout:buffer) 0)) (view-rows)) frames)))
+    (layout:select! a)
+    (test-user:settle)
+    (advice-add! batch-ended note-frame)
+    (test-user:press! "C-x 3 C-x 2 C-x 0 C-x 0")
+    (layout-test/focus:prompt!)
+    (advice-remove! batch-ended note-frame)
+    (check (exists (lambda (f) (= 6 (car f))) frames))
+    (check-equal? '() (remp (lambda (f) (apply = f)) frames)))
+  (finish!))
+
+(test "a tree in two views has one set of open rows and a point in each, and following moves both"
+  (start!)
+  (let ([other (views:make tree)])
+    (set-screen!
+      (layout-split:container '()
+        (layout:region '((depth . 50) (size columns 30) (unsplittable . #t)) (layout-split:container '((direction . column)) (atom t) (atom other)))
+        (yours (layout-split:container '() (atom a) (atom c)))))
+    (layout:select! a)
+    (test-user:settle)
+    (layout:select! t)
+    (point-to! "Screen")
+    (layout-tree-test:point-to! other "c.txt")
+    (test-user:press! "n")
+    (check-equal? '("Side by side" "c.txt") (map layout-tree-test:title-at (list t other)))
+    (layout-tree-test:close! tree "Your windows")
+    (check-equal? '("Side by side" "Your windows") (map layout-tree-test:title-at (list t other)))
+    (layout:select! c)
+    (test-user:settle)
+    (check-equal? '(() "c.txt" "c.txt") (cons (closed) (map layout-tree-test:title-at (list t other)))))
+  (finish!))
+
+(test "TAB, the arrows, S-TAB and the chevron open and close containers, ^ goes to the one around, and q quits, as in every tree"
+  (start!)
+  (point-to! "Tabs")
+  (for-each
+    (lambda (key open?)
+      (test-user:press! key)
+      (check-equal? (list key open?) (list key (layout-tree-test:open? tree "Tabs"))))
+    '("TAB" "TAB" "<left>" "<right>")
+    '(#f #t #f #t))
+  (test-user:press! "<right>")
+  (check-equal? "c.txt" (row-at))
+  (test-user:press! "M-n")
+  (check-equal? "d.txt" (row-at))
+  (test-user:press! "^ ^ p")
+  (check-equal? "Your windows" (row-at))
+  (test-user:press! "S-TAB")
+  (check-equal? '("Screen") (layout-tree-test:titles tree))
+  (test-user:press! "S-TAB")
+  (check-equal? '() (closed))
+  (test-user:press! "2")
+  (check-equal? '("Screen" "Side by side") (layout-tree-test:titles tree))
+  (test-user:press! "4 S-TAB S-TAB")
+  (let ([chevron (lambda ()
+                   (car (test-user:elements (find (lambda (e) (equal? "Tabs" (layout-tree-test:title e))) (layout-tree-test:row-elements tree)) "ui-tree-chevron")))])
+    (test-user:click-element! (chevron))
+    (check-equal? '(#f #t) (list (layout-tree-test:open? tree "Tabs") (eq? t (layout:selected-view))))
+    (test-user:click-element! (chevron))
+    (check (layout-tree-test:open? tree "Tabs")))
   (finish!))
 
 (test "a click on a hidden tab's row brings it forward and selects it"

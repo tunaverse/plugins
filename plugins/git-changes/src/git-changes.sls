@@ -96,7 +96,7 @@
   (fold-right
     (lambda (group rows)
       (let ([its (filter (lambda (f) (eq? (%file-group f) (car group))) files)])
-        (if (null? its) rows (cons (ui:tree-open-branch (car group) (cdr group) group-keymap its) rows))))
+        (if (null? its) rows (cons (ui:tree-open-branch (car group) (cdr group) group-keymap its (map %file-row its)) rows))))
     '() %groups))
 
 (define (%path f) (utf8->string (%file-path-bytes f)))

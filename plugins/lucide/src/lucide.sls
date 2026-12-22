@@ -4,4 +4,6 @@
 (icons:define-set lucide
   (stylesheet "lucide/lucide.css")
   (names close file chevron-right chevron-down git-branch region split-horizontal split-vertical tabs floats layout files source-control
-         add remove discard list-tree))
+         add remove discard list-tree symbol-class symbol-struct symbol-interface symbol-enum symbol-module symbol-namespace
+         symbol-package symbol-function symbol-constructor symbol-macro symbol-event symbol-method symbol-property symbol-field
+         symbol-variable symbol-constant symbol-heading))

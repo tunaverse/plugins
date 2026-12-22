@@ -59,6 +59,17 @@
                 (map (lambda (place) (test-user:element-attribute (git-changes-test:part (apply git-changes-test:row-element place) "git-changes-name") "title"))
                      '((staged "new/moved.txt") (changes "src/deep/modified.py")))))
 
+(test "S-TAB closes the groups and opens them again, 1 and 2 do each, and C-TAB closes the group at point"
+  (define all (git-changes-test:groups))
+  (define closed '(("Staged") ("Changes") ("Untracked")))
+  (for-each
+    (lambda (key expected)
+      (git-changes-test:go! 'staged)
+      (git-changes-test:press! key)
+      (check-equal? expected (git-changes-test:groups)))
+    '("S-TAB" "S-TAB" "1" "2" "C-TAB" "C-TAB")
+    (list closed all closed all (cons '("Staged") (cdr all)) all)))
+
 (test "a copy, where git's settings look for copies, is an added file that names its original"
   (git-changes-test:init! "copies" "a.txt")
   (git! "copies" "config" "status.renames" "copies")

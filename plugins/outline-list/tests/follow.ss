@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (options) (modes) (buffers) (document) (views) (layout) (layout-split)
-        (layout-tabs) (editing) (ui) (ask) (minibuffer) (timers) (outline) (outline-list) (outline-test toy))
+        (layout-tabs) (editing) (ui) (ask) (minibuffer) (timers) (outline) (outline-list) (outline-test toy) (ui-test forest))
 
 (options:set! outline:idle-delay 0.05)
 
@@ -29,7 +29,7 @@
 (define (shows? names)
   (lambda () (test-user:settle) (equal? names (rows))))
 
-(define (selected-row) (let ([s (ui:section-at panel)]) (and s (ui:section-value s))))
+(define (selected-row) (ui-test/forest:at panel))
 
 (define (line view) (document:line (buffers:document (views:buffer view)) (views:point view)))
 
@@ -122,7 +122,7 @@
 
 (test "an edit of the buffer remakes the list, the row the user selected kept"
   (start!)
-  (views:set-point! panel (ui:section-heading-start (ui:find-section (outline-list:buffer) '((entry . "Cart/add") (entry . "Cart")))))
+  (ui-test/forest:go! panel "Cart/add")
   (let ([total (editing:line-position cart 3 9)])
     (buffers:replace! cart total (+ total 5) "sum")
     (test-user:press! "C-l")
@@ -142,6 +142,21 @@
   (check-equal? "Cart/add" (selected-row))
   (options:unset! outline-list:follow?))
 
+(test "with outline-list:follow?, set in the list alone, an entry typed at point is selected once it is listed"
+  (buffers:with-buffer (outline-list:buffer) (options:set-local! outline-list:follow? #t))
+  (start!)
+  (let ([end (editing:line-position cart 6 0)])
+    (views:set-point! user end)
+    (test-user:press! "C-l")
+    (buffers:replace! cart end end "function typed")
+    (views:set-point! user (+ end 14))
+    (outline:get cart)
+    (test-user:settle)
+    (check-equal? "typed" (selected-row))
+    (buffers:replace! cart end (+ end 14) "")
+    (outline:get cart))
+  (buffers:with-buffer (outline-list:buffer) (options:unset-local! outline-list:follow?)))
+
 (test "RET goes to the entry in the window the user works in, though another shows the buffer too"
   (start!)
   (let ([first (layout-split:split-view! user (layout-split:direction row) cart)])
@@ -154,7 +169,7 @@
         (layout:select! work)
         (test-user:settle)
         (layout:select! panel)
-        (views:set-point! panel (ui:section-heading-start (ui:find-section (outline-list:buffer) '((entry . "Cart/add") (entry . "Cart")))))
+        (ui-test/forest:go! panel "Cart/add")
         (test-user:press! "RET")
         (check (eq? work (layout:selected-view)))
         (check-equal? 5 (line work))
