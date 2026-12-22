@@ -120,3 +120,26 @@
                             (check-equal? '(() #f) (list (lsp:connections) (lsp:managed? c)))
                             (test-runner:wait-for-batch))))
       (check-equal? (format "Asking ~a politely to terminate" title) (car (lsp-test/servers:said!))))))
+
+(lsp-test/servers:configure! "crashing" '(capabilities ("textDocumentSync" . 2)) '(name . "crashing"))
+
+(lsp:define-server crashing (lsp-test/servers:fake-command "crashing"))
+
+(define (crash!)
+  (lsp:notify (find (lambda (c) (eq? crashing (lsp:connection-server c))) (lsp:connections)) "fake/crash" '()))
+
+(test "a server that keeps ending is started again four times in three minutes, then left ended, saying so"
+  (options:set! lsp:autoreconnect 0)
+  (lsp:attach! (lsp-test/servers:visit! c-path) crashing)
+  (do ([i 1 (+ i 1)]) ((= i 5))
+    (lsp-test/servers:wait-for "crashing" "textDocument/didOpen" i)
+    (crash!))
+  (lsp-test/servers:wait-for "crashing" "textDocument/didOpen" 5)
+  (lsp-test/servers:said!)
+  (crash!)
+  (test-runner:wait-until (lambda () (not (memq crashing (map lsp:connection-server (lsp:connections))))))
+  (a-while)
+  (check-equal? '(5 ("crashing exited with status 3"
+                     "crashing ended 5 times in three minutes, so it is not started again; lsp:start starts it"))
+                (list (length (lsp-test/servers:of-method "crashing" "initialize")) (lsp-test/servers:said!)))
+  (options:unset! lsp:autoreconnect))

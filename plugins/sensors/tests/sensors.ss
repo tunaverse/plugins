@@ -3,6 +3,15 @@
 (define (fixture name)
   (string-append (test-runner:plugins-folder) "/sensors/tests/lib/sensors-test/fixtures/" name))
 
+(define sys
+  (sampler-test:linked-tree! "sys" (fixture "sys")
+    '(("devices/virtual/thermal/thermal_zone0/hwmon0/device" . "../../thermal_zone0")
+      ("devices/virtual/thermal/thermal_zone1/hwmon4/device" . "../../thermal_zone1")
+      ("devices/pci0000:00/0000:00:18.3/hwmon/hwmon3/device" . "../../../0000:00:18.3")
+      ("devices/pci0000:00/0000:00:02.4/0000:04:00.0/nvme/nvme1/hwmon2/device" . "../../nvme1")
+      ("devices/pci0000:00/0000:00:01.2/0000:01:00.0/nvme/nvme0/hwmon1/device" . "../../nvme0")
+      ("devices/pci0000:00/0000:00:08.1/0000:c5:00.0/hwmon/hwmon5/device" . "../../../0000:c5:00.0"))))
+
 ;; A virtual machine has no temperature sensors; there the fixture tree
 ;; stands in for the machine.
 (define temperature-root
@@ -11,7 +20,7 @@
                         (directory-list (string-append "/sys/class/hwmon/" chip))))
               (if (file-directory? "/sys/class/hwmon") (directory-list "/sys/class/hwmon") '()))
       "/sys"
-      (fixture "sys")))
+      sys))
 
 (define (chip-names root)
   (map (lambda (chip)
@@ -41,7 +50,7 @@
       (check-equal? #f (sampler:failure sensors:batteries))
       (check-equal? '() (metrics:label-sets sensors:battery-charge)))))
 
-(options:set! sensors:sys-root (fixture "sys"))
+(options:set! sensors:sys-root sys)
 
 (test "limits and alarms are recorded with the reading, each limit a metric of its own"
   (sampler-test:wanting sensors:hwmon 3600
@@ -60,7 +69,7 @@
 ;; limits, which this machine's chip has not.
 (define altered
   (let ([to (sampler-test:scratch "sys-altered")])
-    (sampler-test:copy-tree! (fixture "sys") to)
+    (sampler-test:copy-tree! sys to)
     (sampler-test:point! (string-append to "/class/hwmon/hwmon1/temp2_input") "missing")
     (sampler-test:write-text! (string-append to "/class/hwmon/hwmon5/power1_min") "5000000\n")
     (sampler-test:write-text! (string-append to "/class/hwmon/hwmon5/power1_lcrit") "1000000\n")

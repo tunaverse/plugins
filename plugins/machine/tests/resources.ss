@@ -76,7 +76,9 @@
         (options:set! machine:proc-root "/proc")
         (test-runner:wait-until (lambda () (not (eqv? (exact (metrics-test/latest:latest-value machine:memory-free '())) fixture-free))))))))
 
-(options:set! machine:sys-root (machine-test:fixture "sys"))
+(options:set! machine:sys-root
+  (sampler-test:linked-tree! "sys" (machine-test:fixture "sys")
+    '(("devices/pci0000:00/0000:00:08.1/0000:c5:00.0/drm/card0/device" . "../../../0000:c5:00.0"))))
 
 (metrics:define-metric gtt-used (unit bytes) (labels card))
 

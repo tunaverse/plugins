@@ -56,6 +56,15 @@
           [else (write-text! target (read-text source))])))
     (directory-list from)))
 
+;; In /sys a device's folder holds links back to the device. A checkout
+;; holding such a link sends any program that follows links round for
+;; ever, so a tree gets them only in the test's home.
+(define (linked-tree! name from links)
+  (let ([to (scratch name)])
+    (copy-tree! from to)
+    (for-each (lambda (l) (point! (string-append to "/" (car l)) (cdr l))) links)
+    to))
+
 ;; A copy of a fixture tree in the test's home, with one file's text
 ;; changed, for a reading the machine cannot be made to give.
 (define (variant! name from file change)

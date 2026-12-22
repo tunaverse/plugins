@@ -134,7 +134,7 @@
 (options:define-option autoshutdown? #f boolean? "Whether a connection shuts down when its last buffer is killed.")
 
 (options:define-option autoreconnect 3 (lambda (v) (or (boolean? v) (and (real? v) (>= v 0))))
-  "Whether a connection whose server ends without being asked starts again: #t always, #f never, or a number: when it had run that many seconds.")
+  "Whether a connection whose server ends without being asked starts again: #t always, #f never, or a number: when it had run that many seconds, until it has ended so five times in three minutes.")
 
 (options:define-option connect-timeout 30 (lambda (v) (and (real? v) (> v 0)))
   "Seconds a server has to answer initialize before it is stopped, and, for a server reached by host and port, first to accept the connection.")
@@ -1397,11 +1397,27 @@
           (%doc-attached?-set! (%manage! conn b (%doc-path d)) (%doc-attached? d)))))
     docs))
 
+;; A server that needs longer than lsp:autoreconnect to fail would be
+;; started again for ever. The limits are VS Code's.
+(define %crash-limit 5)
+(define %crash-window-ms 180000)
+
+(define %crashes (make-hashtable equal-hash equal?))
+
+(define (%crashed-too-often? conn)
+  (let* ([key (cons (%conn-name conn) (%conn-root conn))] [now (real-time)]
+         [recent (cons now (filter (lambda (at) (< (- now at) %crash-window-ms)) (hashtable-ref %crashes key '())))])
+    (hashtable-set! %crashes key recent)
+    (>= (length recent) %crash-limit)))
+
 (define (%process-ended! conn status asked? ran docs)
   (ask:message (%fmt "~a exited with status ~a" (%conn-speaker conn) status))
   (unless asked?
-    (let ([again (autoreconnect)])
+    (let ([again (autoreconnect)] [too-often? (%crashed-too-often? conn)])
       (cond
+        [(and (real? again) too-often?)
+         (ask:message (%fmt "~a ended ~a times in three minutes, so it is not started again; lsp:start starts it"
+                            (%conn-speaker conn) %crash-limit))]
         [(or (eq? again #t) (and (real? again) (>= ran again)))
          (ask:message "Reconnecting after unexpected server exit.")
          (%manage-again! (%start! (%conn-name conn) (tables:ref servers (%conn-name conn) (%conn-description conn)) (%conn-root conn) (%conn-folder conn))
