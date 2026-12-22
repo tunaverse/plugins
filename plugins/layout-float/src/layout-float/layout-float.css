@@ -34,7 +34,8 @@
     font-family: var(--tuna-font-code);
     font-size: var(--tuna-font-size-code);
     line-height: var(--tuna-line-height-code);
-    background: var(--layout-float-background, var(--tuna-surface-raised, Canvas));
+    --views-background: var(--layout-float-background, var(--tuna-surface-raised, Canvas));
+    background: var(--views-background);
     --layout-float-frame: calc(2 * var(--tuna-border-width, 1px));
     border: var(--tuna-border-width, 1px) solid var(--layout-float-border, var(--tuna-border, CanvasText));
     border-radius: var(--layout-float-radius, var(--tuna-panel-radius));

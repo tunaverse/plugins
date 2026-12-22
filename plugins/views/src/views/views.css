@@ -6,6 +6,26 @@
   initial-value: 0px;
 }
 
+/* Registered, so a width in cells is the view's own wherever it is
+   read: a line may be drawn in a font of its own, and a cell too. */
+@property --views-gutter-size {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+@property --views-gutter-gap {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+@property --views-gutter-columns {
+  syntax: "<length>+";
+  inherits: true;
+  initial-value: 0px;
+}
+
 @layer defaults {
   /* The view's element holds its scrolling box in a shadow root, with the
      rules that box needs, and lays it out as its one item. What is set
@@ -16,10 +36,15 @@
     font-size: var(--tuna-font-size-code);
     line-height: var(--tuna-line-height-code);
     --views-line-height: 1lh;
+    /* A view drawn in another's lines has a gutter of its own. */
+    --views-gutter-size: 0px;
+    --views-gutter-gap: var(--views-padding-inline, 0px);
     display: flex;
     flex-direction: column;
     min-inline-size: 0;
     min-block-size: 0;
+    /* What is stacked in a view covers nothing drawn over it. */
+    isolation: isolate;
     /* The browser's own bars, whose thumb shows only under the pointer.
        The gutter is kept whether the bar shows or not, so a bar coming or
        going never changes the view's width. A part sized by its content
@@ -33,7 +58,7 @@
        and the gutter, which is drawn over text scrolled under it. The
        scrolling box takes these too. */
     scroll-padding-block: calc(var(--views-margin-block, 0) * 1lh);
-    scroll-padding-inline: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size, 0em) + var(--views-margin-inline, 0) * 1ch)
+    scroll-padding-inline: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size) + var(--views-margin-inline, 0) * 1ch)
                            calc(var(--views-padding-inline, 0px) + var(--views-margin-inline, 0) * 1ch);
     white-space: pre-wrap;
     /* Unlike break-word, anywhere lowers a box's min-content width, so a
@@ -85,29 +110,44 @@
     inset-inline-start: 0;
   }
 
-  /* A line's cells are placed against the view, at the start of the
-     line's first text row, which is their static place: below a datum
-     drawn above the line, and in the gutter however deep the line sits.
+  /* A line's cells are placed at the start of the line's first text row,
+     which is their static place: below a datum drawn above the line.
      Placed, they take no room in the row, so its text and wrapping are
      unchanged. The cells take the pointer; the box around them takes
-     none, so a click beside them is the text's. */
+     none, so a click beside them is the strip's or the text's. They
+     stand over the strip, which stands over whatever the text holds. */
   .view .view-gutter {
     position: absolute;
-    inset-inline-start: var(--views-padding-inline, 0px);
-    z-index: 1;
+    display: grid;
+    inset-inline-start: 0;
+    inline-size: 0;
+    z-index: 2;
     pointer-events: none;
   }
 
+  /* A sticky box is only ever pushed on from its own place, so its place
+     is left of the view, however deep its line sits, and it is pushed to
+     the gutter and kept there however far the view scrolls sideways. The
+     box around it ends where it starts, and a sticky box leaves with the
+     box around it: the margin after it lets it stay. A sticky box keeps
+     to the scroll box's content edge, past the padding the gutter stands
+     in, so its inset is minus its distance from there. */
+  .view .view-gutter > * {
+    position: sticky;
+    grid-area: 1 / 1;
+    margin-inline: -100vi calc(-infinity * 1px);
+  }
+
   .view .view-gutter-cells {
-    display: flex;
-    inline-size: var(--views-gutter-size, 0em);
+    display: grid;
+    grid-template-columns: var(--views-gutter-columns);
+    inline-size: max-content;
+    inset-inline-start: calc(-1 * var(--views-gutter-size));
   }
 
   /* A cell keeps to one row, as Emacs's margins cut what is wider than
      they are, so it never runs into the next line's cell. */
   .view .view-gutter-cell {
-    flex: none;
-    inline-size: var(--views-gutter-cell-size, 0em);
     block-size: var(--views-line-height);
     overflow: clip;
     white-space: nowrap;
@@ -115,21 +155,24 @@
     pointer-events: auto;
   }
 
-  /* Where lines do not wrap, the box spans the scroll range, so its
-     cells, sticky inside it, keep to the view's edge however far it
-     scrolls sideways, whatever their own line's length. Its containing
-     block, the content, is one view wide, so the range's width comes from
-     the floor the page writes. A sticky box keeps to the scroll box's
-     content edge, past the padding the gutter stands in, so its inset is
-     minus the gutter. It hides the text scrolled under it. */
-  .view.nowrap .view-gutter {
-    inline-size: calc(max(100%, var(--views-floor, 0px)) - var(--views-padding-inline, 0px));
+  /* What stands in the gap stands beside all of its line: every row of
+     text and what is drawn above them, so marks on lines that follow
+     each other meet. The line holds the cell itself: with the cell
+     anchored to the line instead, Chromium 146 crashes when a split
+     view fills the layout again. */
+  .view .line:has(.view-gutter-gap) {
+    position: relative;
   }
 
-  .view.nowrap .view-gutter-cells {
-    position: sticky;
-    inset-inline-start: calc(-1 * var(--views-gutter-size, 0em));
-    background-color: var(--views-gutter-background, var(--tuna-surface, Canvas));
+  .view .view-gutter-gap {
+    inset-block: 0;
+  }
+
+  .view .view-gutter-gap > .view-gutter-cell {
+    inline-size: var(--views-gutter-gap);
+    inset-inline-start: calc(-1 * var(--views-gutter-gap));
+    block-size: auto;
+    overflow: visible;
   }
 
   /* A node's element and a datum's only name the positions they stand for,

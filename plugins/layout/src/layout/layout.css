@@ -108,12 +108,21 @@
     --views-padding-inline: var(--tuna-panel-inset, 0.5rem);
   }
 
-  /* An inset shadow paints under the part's children, so a status line
-     covers it with its own mark, and it shows at the foot of a view that
-     has none. A locked part's plugin marks it, since its edge is the
-     chrome's. Without the design tokens a width with no fallback would
-     make the whole shadow invalid. */
-  .layout-view.selected:not(.locked) {
+  /* A status line has a mark of its own, so this one shows at the foot
+     of a view with nothing below it, over the view, which paints a strip
+     beside its text. A locked part's plugin marks it, since its edge is
+     the chrome's. Without the design tokens a width with no fallback
+     would make the whole shadow invalid. */
+  .layout-view.selected:not(.locked) > .view:last-child {
+    position: relative;
+  }
+
+  .layout-view.selected:not(.locked) > .view:last-child::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    pointer-events: none;
     box-shadow: var(--layout-view-selected-shadow, inset 0 calc(-1 * var(--tuna-focus-width, 2px)) var(--tuna-focus, Highlight));
   }
 
@@ -130,13 +139,26 @@
   }
 
   /* Drawn over the part's edge, not outside it, where a neighbour or the
-     page's edge would hide it. */
-  .part-selected {
+     page's edge would hide it, and over its views, each of which paints a
+     strip beside its text. */
+  :is(.part-selected, .part-region) {
+    position: relative;
+  }
+
+  :is(.part-selected, .part-region)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+  }
+
+  .part-selected::after {
     outline: var(--tuna-border-width-3, 3px) solid var(--layout-part-mode-color, var(--tuna-violet-10, Highlight));
     outline-offset: calc(-1 * var(--tuna-border-width-3, 3px));
   }
 
-  .part-region:not(.part-selected) {
+  .part-region:not(.part-selected)::after {
     outline: var(--tuna-focus-width, 2px) dashed var(--layout-part-mode-color, var(--tuna-violet-10, Highlight));
     outline-offset: calc(-1 * var(--tuna-focus-width, 2px));
   }
@@ -153,6 +175,15 @@
      view. */
   @media (forced-colors: active) {
     .layout-view.selected:not(.locked) {
+      position: relative;
+    }
+
+    .layout-view.selected:not(.locked)::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
       outline: var(--tuna-focus-width, 2px) solid Highlight;
       outline-offset: calc(-1 * var(--tuna-focus-width, 2px));
     }

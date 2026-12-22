@@ -88,8 +88,22 @@
     (check-equal? '((1 "added" #t #t) (2 "added" #t #t)) (diff-gutter-test:marks))
     (layout:switch-to-buffer b)))
 
+(define (deletions)
+  (test-user:settle)
+  (map (lambda (m) (and (test-user:element-attribute m "data-first") #t))
+       (filter (lambda (m) (equal? "deleted" (test-user:element-attribute m "data-kind")))
+               (test-user:elements (test-user:screen) "diff-gutter-mark"))))
+
+(test "a deletion's mark tells the first line a view shows, of the text or of a narrowing, from the others"
+  (let ([cut (diff-gutter-test:visit! "cut.py" "b\nd\n" "a\nb\nc\nd\ne\n" #f)] [v (layout:selected-view)])
+    (check-equal? '(#t #f #f) (deletions))
+    (views:narrow! v (document:line-start (buffers:document cut) 2) (document:length (buffers:document cut)))
+    (check-equal? '(#t #f) (deletions))
+    (views:widen! v)
+    (layout:switch-to-buffer b)))
+
 (test "a file with CR LF ends and a byte-order mark compares as its text"
   (let ([marked (diff-gutter-test:visit! "marked.txt" "\xFEFF;a\r\nb\r\n" "\xFEFF;a\r\nb\r\n" "\xFEFF;a\r\nb\r\n")])
     (check-equal? '() (diff-gutter-test:hunks marked))
-    (check (diff-gutter-test:gutter-drawn?))
+    (check-equal? 1 (diff-gutter-test:finds marked))
     (layout:switch-to-buffer b)))

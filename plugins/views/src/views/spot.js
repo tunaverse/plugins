@@ -41,6 +41,20 @@ function inText(caret, within) {
   return before && { node: before, offset: before.data.length }
 }
 
+// The row of the view beside Y, where a press on the strip beside the
+// text is: what is under the strip is hidden, so nothing of it is named.
+function rowBeside(view, y) {
+  let best = null
+  let least = Infinity
+  for (const row of view.querySelectorAll('[data-tuna-row]')) {
+    if (row.parentElement.closest(view.localName) !== view) continue
+    const r = boxOf(row)
+    const d = Math.max(r.top - y, y - r.bottom, 0)
+    if (d <= least) [best, least] = [row, d]
+  }
+  return best
+}
+
 // The spot under the pointer, and its innermost marked element. A spot
 // is two facts: the marks of what the pointer is over, from the innermost
 // out, with the point's share of the innermost; and where the caret
@@ -52,6 +66,12 @@ export function spotUnder(target, x, y) {
   if (mark === null) return null
   const r = boxOf(mark)
   const spot = { at: marksFrom(mark), in: [share((x - r.left) / r.width), share((y - r.top) / r.height)] }
+  if (target.shadowRoot?.elementFromPoint(x, y)?.id === 'strip') {
+    const row = rowBeside(target, y)
+    if (row !== null) spot.caret = [row.getAttribute('data-tuna-at'), 0]
+    spot.strip = true
+    return { mark, spot }
+  }
   const found = caretAt(x, y)
   const caret = found !== null && mark.contains(found.node) ? inText(found, mark) : null
   if (caret !== null) {

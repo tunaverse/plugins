@@ -152,7 +152,7 @@ sheet.replaceSync(`
     /* The gutter stands in the padding at the text's start, so every
        measure of the view's text, which reads the padding as holding
        none, starts after it. */
-    padding-inline-start: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size, 0em));
+    padding-inline-start: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size));
     padding-inline-end: var(--views-padding-inline, 0px);
   }
 
@@ -168,9 +168,9 @@ sheet.replaceSync(`
     position: relative;
     display: flow-root;
     --views-scroll-bar-gutter: initial;
-    margin-inline: calc(-1 * (var(--views-padding-inline, 0px) + var(--views-gutter-size, 0em)))
+    margin-inline: calc(-1 * (var(--views-padding-inline, 0px) + var(--views-gutter-size)))
                    calc(-1 * var(--views-padding-inline, 0px));
-    padding-inline: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size, 0em))
+    padding-inline: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size))
                     var(--views-padding-inline, 0px);
     min-block-size: 100%;
   }
@@ -226,6 +226,37 @@ sheet.replaceSync(`
     position: absolute;
     inline-size: var(--views-region-newline-size, 0.6ch);
     background: var(--tuna-region, Highlight);
+  }
+
+  /* Where lines do not wrap, text scrolled sideways is cut at one edge,
+     where it starts: the strip keeps to the view's edge over everything
+     the text holds, beside every row and below the last, in the colour
+     the view stands on. */
+  #edge {
+    display: none;
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    inline-size: max(100%, var(--views-floor, 0px));
+    z-index: 2;
+    pointer-events: none;
+  }
+
+  :host(.nowrap) #edge {
+    display: block;
+  }
+
+  #strip {
+    position: sticky;
+    inset-inline-start: calc(-1 * (var(--views-padding-inline, 0px) + var(--views-gutter-size)));
+    inline-size: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size));
+    block-size: 100%;
+    /* A sticky box stops at the end of the box around it, whose width the
+       page may write only after a scrolled frame is painted. */
+    margin-inline-end: calc(-infinity * 1px);
+    background-color: var(--views-background, var(--tuna-surface, Canvas));
+    cursor: default;
+    pointer-events: auto;
   }
 
   /* Forced colours drop backgrounds, which are all a caret shows. */
@@ -520,13 +551,16 @@ function start(host, root) {
 
   // How far from each edge a followed element is kept: the box's scroll
   // padding, at most a quarter of the box, so that two margins never
-  // meet.
+  // meet. The room at the text's start shows no text however little is
+  // left beside it, so it counts whole.
   function padding() {
     const c = getComputedStyle(scroller)
     const within = (px, size) => Math.min(parseFloat(px) || 0, size / 4)
+    const strip = parseFloat(c.paddingLeft) || 0
+    const room = Math.max(0, scroller.clientWidth - strip)
     return {
       top: within(c.scrollPaddingTop, scroller.clientHeight), bottom: within(c.scrollPaddingBottom, scroller.clientHeight),
-      left: within(c.scrollPaddingLeft, scroller.clientWidth), right: within(c.scrollPaddingRight, scroller.clientWidth),
+      left: strip + within(parseFloat(c.scrollPaddingLeft) - strip, room), right: within(c.scrollPaddingRight, room),
     }
   }
 
@@ -2163,7 +2197,7 @@ customElements.define('tuna-scroller', class extends HTMLElement {
       text.textContent = 'The quick brown fox jumps over the lazy dog 0123456789'
       const measured = document.createElement('slot')
       measured.name = 'measure'
-      root.append(box('scroller', box('content', box('text', document.createElement('slot')), box('measure', measured), box('ends'), box('carets'))),
+      root.append(box('scroller', box('content', box('edge', box('strip')), box('text', document.createElement('slot')), box('measure', measured), box('ends'), box('carets'))),
                   box('cell'), box('font', text))
     }
     this.#running = start(this, this.shadowRoot)

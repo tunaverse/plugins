@@ -24,12 +24,12 @@
   (keymap keymap)
   (on-change (lambda (on?) (%follow-buffers!))))
 
-(define-enumeration staged-look (hollow filled) %staged-looks)
+(define-enumeration staged-look (pale filled) %staged-looks)
 
 (define-enumeration change-kind (added changed deleted) %change-kinds)
 
-(options:define-option staged-style (staged-look hollow) (lambda (v) (and (memq v (enum-set->list (enum-set-universe (%staged-looks)))) #t))
-  "How a staged change's mark is drawn: hollow, an outline, as Zed draws it; or filled, as an unstaged one.")
+(options:define-option staged-style (staged-look pale) (lambda (v) (and (memq v (enum-set->list (enum-set-universe (%staged-looks)))) #t))
+  "How a staged change's mark is drawn: pale, in a paler colour than an unstaged one's; or filled, as an unstaged one's.")
 
 (hooks:define-hook base-finders
   "Procedures of a buffer that return its diff-gutter:base, or #f; called in a task, by depth, the first base returned being the buffer's.")
@@ -236,13 +236,20 @@
   (let ([staged? (document:node-attribute node 'staged #f)])
     (haml (:span.diff-gutter-mark ([data-kind (document:node-attribute node 'kind "changed")]
                                    [data-staged staged?]
-                                   [data-hollow (and staged? (eq? (document:node-attribute node 'look 'hollow) 'hollow))]
+                                   [data-pale (and staged? (eq? (document:node-attribute node 'look 'pale) 'pale))]
+                                   [data-first (document:node-attribute node 'first #f)]
                                    [data-tuna-at (views:keymap-mark mark-keymap)])))))
 
 (buffers:define-kind %mark (content atom) (draw %draw-mark))
 
-(define (%mark-datum h look)
-  (%mark (list (cons 'kind (symbol->string (hunk-kind h))) (cons 'staged (hunk-staged? h)) (cons 'look look))))
+;; Deleted lines leave no line of their own, so their mark stands where
+;; the lines around them meet. Above the first line a view shows there is
+;; nothing for half of it to stand on, so there it stands below.
+(define (%first-line? view doc line)
+  (let-values ([(lo hi) (views:bounds view)]) (fx= line (document:line doc lo))))
+
+(define (%mark-datum h look first?)
+  (%mark (list (cons 'kind (symbol->string (hunk-kind h))) (cons 'staged (hunk-staged? h)) (cons 'look look) (cons 'first first?))))
 
 (define (%marks view client start end)
   (let* ([b (views:buffer view)] [st (and b (%state-of b))])
@@ -254,7 +261,7 @@
                (let* ([s (hunk-start h)] [e (hunk-end h)]
                       [from (document:line doc s)]
                       [to (if (fx< s e) (document:line doc (fx- e 1)) from)]
-                      [datum (%mark-datum h look)])
+                      [datum (%mark-datum h look (%first-line? view doc from))])
                  (let loop ([line (fxmin to last)] [acc acc])
                    (if (fx< line (fxmax from first))
                        acc
@@ -473,7 +480,7 @@
 
 (tables:set! commands:region-commands stage-hunk #t)
 (tables:set! commands:region-commands unstage-hunk #t)
-(tables:set! views:gutter-sources %marks (views:gutter-column 10 "diff-gutter" 0.5))
+(tables:set! views:gutter-sources %marks (views:gutter-column 10 "diff-gutter" 0))
 (tables:set! web:stylesheets 'diff-gutter "diff-gutter/diff-gutter.css")
 (hooks:add! files:after-visit %follow!)
 (hooks:add! files:after-save %follow!)

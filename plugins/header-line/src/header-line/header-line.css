@@ -15,7 +15,7 @@
     /* The content is placed against the part, its containing block, so
        the line's own overflow does not clip it. */
     clip-path: inset(0);
-    padding-inline-start: calc(var(--views-padding-inline, 0px) + var(--header-line-gutter, 0em));
+    padding-inline-start: calc(var(--views-padding-inline, 0px) + var(--header-line-gutter, 0ch));
     padding-inline-end: var(--views-padding-inline, 0px);
     border-block-end: var(--tuna-border-width) solid var(--tuna-border);
     background-color: var(--header-line-background, var(--tuna-surface));

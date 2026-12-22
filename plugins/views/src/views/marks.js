@@ -36,8 +36,12 @@ export function codePoints(text) {
   return n
 }
 
+// What stands in the gutter's gap stands beside many rows of text, so
+// it says nothing of which one is near.
+const LEAVES = `:is(${MARKS}):not(.view-gutter-gap *)`
+
 // The marks in BOX that hold no other mark: the units a spot is counted in.
-const leavesIn = (box) => [...box.querySelectorAll(MARKS)].filter((el) => el.querySelector(MARKS) === null)
+const leavesIn = (box) => [...box.querySelectorAll(LEAVES)].filter((el) => el.querySelector(LEAVES) === null)
 
 const middle = (line) => (line.top + line.bottom) / 2
 

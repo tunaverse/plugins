@@ -91,14 +91,14 @@
                             (line-selector line)))])
     (<= (rectangle-y cell) middle (+ (rectangle-y cell) (rectangle-height cell)))))
 
-(test "the gutter widens the view's padding by its columns, the cells stand in it beside their line, and the text starts after it"
-  (let ([cell (box (cell-selector 2 "marks"))] [m (box (cell-selector 2 "margin"))] [em (view-js "parseFloat(getComputedStyle(view).fontSize)")])
-    (check (near? (- (padding-start) (* 4.5 em)) (padding-end)))
-    (check (near? (rectangle-width cell) (* 0.5 em)))
-    (check (near? (rectangle-width m) (* 4 em)))
+(test "the gutter widens the view's padding by its columns and a gap of two characters, the cells stand in it beside their line, and the text starts after it"
+  (let ([cell (box (cell-selector 2 "marks"))] [m (box (cell-selector 2 "margin"))] [ch (view-js "parseFloat(getComputedStyle(view.shadowRoot.getElementById('cell')).inlineSize)")])
+    (check (near? (- (padding-start) (* 6.5 ch)) (padding-end)))
+    (check (near? (rectangle-width cell) (* 0.5 ch)))
+    (check (near? (rectangle-width m) (* 4 ch)))
     (check (near? (rectangle-x m) (right cell)))
-    (check (near? (right m) (line-text-left 2)))
-    (check (near? (right m) (text-left)))
+    (check (near? (+ (right m) (* 2 ch)) (line-text-left 2)))
+    (check (near? (+ (right m) (* 2 ch)) (text-left)))
     (check (near? (rectangle-y cell) (rectangle-y (box (line-selector 2)))))
     (check (near? (rectangle-height cell) (view-js "parseFloat(getComputedStyle(view).lineHeight)")))))
 
@@ -150,7 +150,7 @@
     (test-runner:wait-until (lambda () (not (and (= left (view-js "scrollBox(view).scrollLeft")) (= top (view-js "scrollBox(view).scrollTop"))))))
     (settle!)))
 
-(test "where lines do not wrap, the cells stay at the view's edge however far it scrolls sideways, over a background, and move with their lines down"
+(test "where lines do not wrap, the cells stay at the view's edge however far it scrolls sideways, and move with their lines down"
   (buffers:with-buffer b (options:set-local! views:wrap-lines #f))
   (settle!)
   (let ([edge (+ (view-left) (padding-end))])
@@ -160,7 +160,6 @@
     (settle!)
     (check (near? edge (rectangle-x (box (cell-selector 3 "marks")))))
     (check (near? edge (rectangle-x (box (cell-selector 2 "marks")))))
-    (check (not (equal? "rgba(0, 0, 0, 0)" (style (format "~a .view-gutter-cells" (line-selector 2)) "background-color"))))
     (let ([cursor (test-browser:call (lambda () (views-test/box:caret page (views:id v))))])
       (check (>= (rectangle-x cursor) (- (text-left) 0.5)))))
   (test-browser:press! page "C-a C-p C-p")

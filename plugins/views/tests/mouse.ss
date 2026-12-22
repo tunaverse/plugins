@@ -294,6 +294,13 @@
           (press-at! (list (text 41) (token 40) (token 39)) (text 41) 5)
           (press-at! '() (text 41) 5))))
 
+(test "a press on the strip beside a line names the line's start and no node, and runs nothing of the text there, of an atom's or of the block's"
+  (check-equal? '(((block 20)) (("<mouse-1>" 20 #t)) (("<mouse-1>" 24 #t)))
+    (list (press-at! '() (text 20) 0)
+          (press-at! '() (text 20) 0 '("strip" . #t))
+          (press-at! '() (token 24) 0 '("strip" . #t))))
+  (check-equal? #f (views:posn-node last-posn)))
+
 (define entries
   (views:make (make-buffer "entries" (views-test/md:doc '() (views-test/md:para '() "x " (clicky-entry '()) "\n") (views-test/md:grid '() (clicky-entry '()))))))
 

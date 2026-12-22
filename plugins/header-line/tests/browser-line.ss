@@ -69,11 +69,16 @@
   (test-browser:wait-for-applied page)
   (check (< (abs (- (rectangle-x (box (name-element))) (first-row-x))) 0.5)))
 
-(test "with a gutter of 3 em the name still stands over the rows' first characters"
+(test "with a gutter of 3 characters the name still stands over the rows' first characters, at each text scale"
   (let ([numbers (lambda (view c start end) (and (eq? view v) (list (list 1 "1"))))])
     (tables:set! views:gutter-sources numbers (views:gutter-column 1 "numbers" 3))
     (test-browser:wait-for-applied page)
-    (check (< (abs (- (rectangle-x (box (name-element))) (first-row-x))) 0.5))
+    (for-each
+      (lambda (scale)
+        (views:set-text-scale! listing scale)
+        (test-browser:wait-for-applied page)
+        (check (< (abs (- (rectangle-x (box (name-element))) (first-row-x))) 0.5)))
+      '(0 3 -2 #f))
     (tables:remove! views:gutter-sources numbers)
     (test-browser:wait-for-applied page)))
 

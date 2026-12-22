@@ -654,7 +654,7 @@
 (keys:bind! git-file:blob-keymap "b" addition)
 (keys:bind! git-file:blob-keymap "r" removal)
 (keys:bind! git-file:blob-keymap "f" reverse)
-(tables:set! views:gutter-sources %margin (views:gutter-column 20 "git-blame" 25))
+(tables:set! views:gutter-sources %margin (views:gutter-column 20 "git-blame" 42))
 (tables:set! web:stylesheets 'git-blame "git-blame/git-blame.css")
 (hooks:add! commands:after-command %entered)
 (hooks:add! commands:after-command %moved)

@@ -61,7 +61,9 @@
 
 (define (lines-of e) (filter (lambda (l) (test-user:element-attribute l "data-tuna-at")) (test-user:elements e "line")))
 
-(define (gutter-size page view) (views-test/page:style-property (views-test/page:shown-element page view) "--views-gutter-size"))
+(define (style-property page view name) (views-test/page:style-property (views-test/page:shown-element page view) name))
+
+(define (gutter-size page view) (style-property page view "--views-gutter-size"))
 
 (test "each line starting in the drawn run holds one cell per drawn column, in column order, empty where its source has no entry"
   (tables:set! views:gutter-sources authors (views:gutter-column 20 "authors" 4))
@@ -70,28 +72,27 @@
     (check-equal? '((("changes" "+") ("authors" "Ada")) (("changes" "") ("authors" "Bob")) (("changes" "+") ("authors" ""))
                     (("changes" "") ("authors" "Ada")) (("changes" "") ("authors" "")))
                   (map cells-of (lines-of e)))
-    (check-equal? "4.5em" (gutter-size desktop v))))
+    (check-equal? "6.5ch" (gutter-size desktop v))))
 
-(test "a source returning #f for a client draws no column for it, and its padding is not added"
+(test "a source returning #f for a client draws no column for it, and its width is not added"
   (let ([e (drawn phone v)])
     (check-equal? '((("changes" "+")) (("changes" "")) (("changes" "+")) (("changes" "")) (("changes" "")))
                   (map cells-of (lines-of e)))
-    (check-equal? "0.5em" (gutter-size phone v))))
+    (check-equal? "2.5ch" (gutter-size phone v))))
 
-(test "views:gutter-size gives each client the width drawn for it, and raises for what is not a view or a client"
+(test "views:gutter-size gives each client the width drawn for it in ch, the gap before the text included, and raises for what is not a view or a client"
   (drawn desktop v)
   (drawn phone v)
-  (check-equal? '(4.5 0.5) (map (lambda (page) (views:gutter-size v (client page))) (list desktop phone)))
+  (check-equal? '(6.5 2.5) (map (lambda (page) (views:gutter-size v (client page))) (list desktop phone)))
   (check-equal? 0 (views:gutter-size (views:make b) (client desktop)))
   (check-raises assertion-violation? (views:gutter-size 'v (client desktop)))
   (check-raises assertion-violation? (views:gutter-size v 'desktop)))
 
-(test "a cell stands for where its line's first item starts: its mark names that place; each cell is its column's width"
+(test "a cell stands for where its line's first item starts: its mark names that place; the view gives the columns' widths"
   (let ([cells (test-user:elements (drawn desktop v) "view-gutter-cell")])
     (check-equal? (string-append "n" (number->string (line-start 2)))
                   (test-user:element-attribute (caddr cells) "data-tuna-at"))
-    (check-equal? '("--views-gutter-cell-size: 0.5em" "--views-gutter-cell-size: 4em")
-                  (map (lambda (c) (test-user:element-attribute c "style")) (list (car cells) (cadr cells))))))
+    (check-equal? "0.5ch 4ch" (style-property desktop v "--views-gutter-columns"))))
 
 (test "a click on a mark runs the keymap marked on it, at the line's start; a click on a cell's text is a click at the line's start"
   (set! clicked '())
@@ -170,8 +171,50 @@
                   (map condition-message (test-runner:reports-during (lambda () (set! e (drawn desktop v))))))
     (tables:remove! views:gutter-sources malformed)))
 
+(define (names-of e) (map (lambda (l) (map car (cells-of l))) (lines-of e)))
+
+(test "a column's width may be a procedure of the view and the client; one that fails, or returns what is no width, is reported and its column left out"
+  (let ([every (lambda (view c start end) (and (eq? view v) '()))] [asked '()])
+    (define (width view c)
+      (set! asked (cons (list view c) asked))
+      (if (eq? c (client desktop)) 3 1.5))
+    (tables:set! views:gutter-sources every (views:gutter-column 20 "every" width))
+    (drawn desktop v)
+    (drawn phone v)
+    (check-equal? (list (list v (client phone)) (list v (client desktop))) (list-head asked 2))
+    (check-equal? '("0.5ch 3ch" "0.5ch 1.5ch") (map (lambda (page) (style-property page v "--views-gutter-columns")) (list desktop phone)))
+    (check-equal? '(5.5 4.0) (map (lambda (page) (views:gutter-size v (client page))) (list desktop phone)))
+    (for-each
+      (lambda (width message)
+        (tables:set! views:gutter-sources every (views:gutter-column 20 "every" width))
+        (let ([e #f])
+          (check-equal? (list message) (map condition-message (test-runner:reports-during (lambda () (set! e (drawn desktop v))))))
+          (check-equal? '("changes") (car (names-of e)))
+          (check-equal? 2.5 (views:gutter-size v (client desktop)))))
+      (list (lambda (view c) (error 'width "no width here")) (lambda (view c) -1) (lambda (view c) "3"))
+      '("no width here" "a width procedure returned what is not a non-negative real number"
+        "a width procedure returned what is not a non-negative real number"))
+    (tables:remove! views:gutter-sources every)))
+
+(test "a column 0 wide draws its cells in the gap before the text, on the lines it has data for, and widens nothing"
+  (tables:set! views:gutter-sources changes (views:gutter-column 10 "changes" 0))
+  (let ([e (drawn desktop v)])
+    (check-equal? '((("changes" "+")) () (("changes" "+")) () ()) (map cells-of (lines-of e)))
+    (check-equal? 2 (length (test-user:elements e "view-gutter-gap")))
+    (check-equal? #f (gutter-size desktop v))
+    (check-equal? 0 (views:gutter-size v (client desktop))))
+  (tables:set! views:gutter-sources authors (views:gutter-column 20 "authors" 4))
+  (let ([e (drawn desktop v)])
+    (check-equal? '((("authors" "Ada") ("changes" "+")) (("authors" "Bob")) (("authors" "") ("changes" "+")) (("authors" "Ada")) (("authors" "")))
+                  (map cells-of (lines-of e)))
+    (check-equal? "4ch" (style-property desktop v "--views-gutter-columns"))
+    (check-equal? 6 (views:gutter-size v (client desktop))))
+  (tables:remove! views:gutter-sources authors))
+
 (test "views:gutter-column checks its order, its name and its width"
   (check-raises assertion-violation? (views:gutter-column 'first "a" 1))
   (check-raises assertion-violation? (views:gutter-column 1 "Not a name" 1))
-  (check-raises assertion-violation? (views:gutter-column 1 "a" 0))
+  (check-raises assertion-violation? (views:gutter-column 1 "a" -1))
+  (check-raises assertion-violation? (views:gutter-column 1 "a" "3"))
+  (check (views:gutter-column? (views:gutter-column 1 "a" 0)))
   (check (views:gutter-column? (views:gutter-column 1.5 "line-numbers" 3))))

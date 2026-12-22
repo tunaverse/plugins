@@ -172,7 +172,8 @@
   }
 
   .split.frame:not(.layout-region .layout-region *) > .split-child > :is(.layout-region, .placed):not(.locked) {
-    background: var(--layout-split-island-background, var(--tuna-surface));
+    --views-background: var(--layout-split-island-background, var(--tuna-surface));
+    background: var(--views-background);
     border: var(--tuna-border-width) solid var(--tuna-border);
     border-radius: var(--tuna-panel-radius);
     overflow: clip;

@@ -78,7 +78,7 @@
           (test-user:elements-with (test-user:screen) "data-view"))))
 
 ;; Each drawn line holding a mark, as its number and its mark's kind,
-;; whether staged and whether hollow.
+;; whether staged and whether pale.
 (define (marks)
   (test-user:settle)
   (fold-right
@@ -88,7 +88,7 @@
             (cons (list (%drawn-line line)
                         (test-user:element-attribute (car mark) "data-kind")
                         (and (test-user:element-attribute (car mark) "data-staged") #t)
-                        (and (test-user:element-attribute (car mark) "data-hollow") #t))
+                        (and (test-user:element-attribute (car mark) "data-pale") #t))
                   acc)
             acc)))
     '()
@@ -98,10 +98,6 @@
 (define (%drawn-line line)
   (let ([mark (test-user:element-attribute line "data-tuna-at")])
     (document:line (buffers:document (views:buffer (layout:selected-view))) (string->number (substring mark 1 (string-length mark))))))
-
-(define (gutter-drawn?)
-  (test-user:settle)
-  (pair? (test-user:elements (view-element) "view-gutter")))
 
 ;; A command that stages or reverts pauses for its diff and its job, so
 ;; this waits until every command has ended.

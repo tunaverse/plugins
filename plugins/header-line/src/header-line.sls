@@ -26,7 +26,7 @@
     (and (pair? shown)
          (let-values ([(scale step) (views:with-view view (values (views:text-scale) (views:text-scale-step)))])
            (let ([gutter (string-append "--header-line-gutter: "
-                                        (%number-text (if client (views:gutter-size view client) 0)) "em")])
+                                        (%number-text (if client (views:gutter-size view client) 0)) "ch")])
              (haml (:div.header-line ([data-text-scale (not (fx= scale 0))]
                                       [style (if (fx= scale 0)
                                                  gutter

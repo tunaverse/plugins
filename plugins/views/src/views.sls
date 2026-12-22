@@ -46,11 +46,13 @@
   "Maps a procedure of a view, a client and the start and end of the run drawn, which returns spans as buffers:spans does, to the priority of a layer they draw as.")
 
 (tables:define-table gutter-sources
-  "Maps a procedure of a view, a client and the start and end of the run drawn, which returns #f when its column is not drawn there or a list of (position datum) entries, each position a line's start, to the views:gutter-column it draws.")
+  "Maps a procedure of a view, a client and the start and end of the run drawn, which returns #f when its column is not drawn there or a list of (position datum) entries, each position a line's start, to the views:gutter-column it draws. A column's width is in ch, a number or a procedure of the view and client that returns one; one 0 wide draws in the gap before the text, beside the whole of its line.")
 
 (define-record-type (%gutter-column %make-gutter-column gutter-column?)
   (sealed #t)
   (fields order name width))
+
+(define (%gutter-width? width) (and (real? width) (>= width 0)))
 
 ;; A column's name is part of the attribute its cells carry and of a
 ;; selector a theme writes, so it is kept to what both take unquoted.
@@ -60,8 +62,8 @@
   (unless (and (string? name) (fx> (string-length name) 0)
                (for-all (lambda (c) (or (char<=? #\a c #\z) (char<=? #\0 c #\9) (char=? c #\-))) (string->list name)))
     (assertion-violation 'views:gutter-column "not a name of lower-case letters, digits and hyphens" name))
-  (unless (and (real? width) (> width 0))
-    (assertion-violation 'views:gutter-column "not a positive real number" width))
+  (unless (or (%gutter-width? width) (procedure? width))
+    (assertion-violation 'views:gutter-column "neither a non-negative real number nor a procedure" width))
   (%make-gutter-column order name width))
 
 (tables:define-table position-describers
@@ -3355,17 +3357,26 @@
     (and (list? entries)
          (for-all (lambda (e) (and (list? e) (fx= (length e) 2) (fixnum? (car e)))) entries)))
 
-  ;; A source that fails is reported and its column left out, as a span
-  ;; source's spans are.
+  (define (sized-column column v client)
+    (let ([width (%gutter-column-width column)])
+      (if (procedure? width)
+          (let ([n (width v client)])
+            (unless (%gutter-width? n)
+              (assertion-violation 'views:gutter-column "a width procedure returned what is not a non-negative real number" n))
+            (%make-gutter-column (%gutter-column-order column) (%gutter-column-name column) n))
+          column)))
+
+  ;; A source that fails, or its column's width, is reported and the
+  ;; column left out, as a span source's spans are.
   (define (gutter-of v doc client ws we)
     (let ([drawn (fold-left
                    (lambda (acc e)
-                     (let ([entries (guard (c [(not (cancelled? c)) (report c) #f])
-                                      (let ([entries ((car e) v client ws we)])
-                                        (unless (or (not entries) (gutter-entries? entries))
-                                          (assertion-violation 'views:gutter-sources "a source returned what is not a list of entries" entries))
-                                        entries))])
-                       (if entries (cons (cons (cdr e) entries) acc) acc)))
+                     (or (guard (c [(not (cancelled? c)) (report c) #f])
+                           (let ([entries ((car e) v client ws we)])
+                             (unless (or (not entries) (gutter-entries? entries))
+                               (assertion-violation 'views:gutter-sources "a source returned what is not a list of entries" entries))
+                             (and entries (cons (cons (sized-column (cdr e) v client) entries) acc))))
+                         acc))
                    '() (tables:entries gutter-sources))])
       (and (pair? drawn)
            (let* ([drawn (list-sort (lambda (a b) (< (%gutter-column-order (car a)) (%gutter-column-order (car b)))) drawn)]
@@ -3383,42 +3394,60 @@
                  (loop (cdr drawn) (fx+ i 1))))
              (make-gutter (map car drawn) cells (make-eqv-hashtable))))))
 
-  (define (gutter-size gutter)
+  ;; Text cut at the gutter's edge never touches a column.
+  (define gutter-gap 2)
+
+  (define (columns-size gutter)
     (fold-left (lambda (sum c) (+ sum (%gutter-column-width c))) 0 (gutter-columns gutter)))
 
-  (define (em-text x) (string-append (if (integer? x) (number->string (exact x)) (number-text (inexact x))) "em"))
+  ;; Columns with no width draw in the space the view keeps before its
+  ;; text anyway, so the text stays where it is.
+  (define (gutter-size gutter)
+    (let ([size (columns-size gutter)]) (if (> size 0) (+ size gutter-gap) 0)))
+
+  (define (ch-text x) (string-append (if (integer? x) (number->string (exact x)) (number-text (inexact x))) "ch"))
+
+  (define (in-gap? column) (= (%gutter-column-width column) 0))
+
+  ;; The columns' widths are lengths of the view's own, since a cell may
+  ;; have a font of its own.
+  (define (gutter-style gutter)
+    (string-append "; --views-gutter-size: " (ch-text (gutter-size gutter)) "; --views-gutter-gap: " (ch-text gutter-gap)
+                   "; --views-gutter-columns:"
+                   (apply string-append
+                     (map (lambda (c) (string-append " " (ch-text (%gutter-column-width c)))) (remp in-gap? (gutter-columns gutter))))))
 
   ;; The cells stand for where the line's first item starts, so a click
   ;; on one, or on text in it, names that place, and the line's text is
-  ;; counted past them.
-  (define (gutter-html ctx line start)
-    (let ([g (context-gutter ctx)])
-      (and g
-           (let ([row (hashtable-ref (gutter-cells g) line #f)] [marks? (context-marks? ctx)])
-             (haml (:span.view-gutter
-                     (:span.view-gutter-cells
-                       (let loop ([columns (gutter-columns g)] [i 0] [acc '()])
-                         (if (null? columns)
-                             (reverse acc)
-                             (let* ([c (car columns)] [d (and row (vector-ref row i))])
-                               (loop (cdr columns) (fx+ i 1)
-                                     (cons (haml (:span.view-gutter-cell ([data-gutter (%gutter-column-name c)]
-                                                                          [data-tuna-at (and marks? (token-mark start))]
-                                                                          [style "--views-gutter-cell-size: " (em-text (%gutter-column-width c))])
-                                                   (when d (datum-html ctx d))))
-                                           acc))))))))))))
+  ;; counted past them. A cell in the gap stands beside the whole line
+  ;; and the others beside its FIRST? row, so they are placed apart.
+  (define (gutter-html ctx line start first?)
+    (let* ([g (context-gutter ctx)] [row (hashtable-ref (gutter-cells g) line #f)] [marks? (context-marks? ctx)])
+      (define (cell column datum)
+        (haml (:span.view-gutter-cell ([data-gutter (%gutter-column-name column)]
+                                       [data-tuna-at (and marks? (token-mark start))])
+                (when datum (datum-html ctx datum)))))
+      (let loop ([columns (gutter-columns g)] [i 0] [cells '()] [gap '()])
+        (if (pair? columns)
+            (let ([c (car columns)] [d (and row (vector-ref row i))])
+              (cond
+                [(not (in-gap? c)) (loop (cdr columns) (fx+ i 1) (if first? (cons (cell c d) cells) cells) gap)]
+                [d (loop (cdr columns) (fx+ i 1) cells (cons (cell c d) gap))]
+                [else (loop (cdr columns) (fx+ i 1) cells gap)]))
+            (and (or (pair? cells) (pair? gap))
+                 (haml (when (pair? cells) (:span.view-gutter (:span.view-gutter-cells (reverse cells))))
+                       (when (pair? gap) (:span.view-gutter.view-gutter-gap (reverse gap)))))))))
 
   ;; Items are drawn in order, so a line's first item drawn takes its
   ;; cells; a segment past a long line's first, drawn where the run
-  ;; starts inside the line, stands below its first row and takes none.
+  ;; starts inside the line, stands below its first row.
   (define (line-gutter-html ctx line rs segment)
     (let ([g (context-gutter ctx)])
       (and g
-           (or (not segment) (fx= (cdr segment) 0))
            (not (hashtable-contains? (gutter-placed g) line))
            (begin
              (hashtable-set! (gutter-placed g) line #t)
-             (gutter-html ctx line rs)))))
+             (gutter-html ctx line rs (or (not segment) (fx= (cdr segment) 0)))))))
 
   (define (number-text x) (number->string (fl/ (flround (fl* x 10000.0)) 10000.0)))
 
@@ -3558,7 +3587,7 @@
            [point (or (context-point ctx) (and (pair? carets) (vector-ref (car carets) 2)) (context-point-row ctx))]
            [keep (keep-prop v cs point)]
            [scale (and (not (fx= (text-scale) 0)) (number-text (inexact (expt (text-scale-step) (text-scale)))))]
-           [gutter (let ([g (context-gutter ctx)]) (and g (em-text (gutter-size g))))]
+           [gutter (context-gutter ctx)]
            [prop (lambda (value) (web:attribute-json value))]
            [question (client-view-question cs)])
       (haml
@@ -3571,7 +3600,7 @@
                               [class (and (not (wrap-lines)) "nowrap")]
                               [style (format "tab-size: ~a; --views-margin-block: ~a~a~a~a" (tab-width) (scroll-margin)
                                              (if (wrap-lines) "" (format "; --views-margin-inline: ~a" (sideways-margin)))
-                                             (if gutter (string-append "; --views-gutter-size: " gutter) "")
+                                             (if (and gutter (> (columns-size gutter) 0)) (gutter-style gutter) "")
                                              (if scale (string-append "; --tuna-text-scale: " scale) ""))]
                               ["showing" (view-record-shown-count v)]
                               ["edits" (prop (edits-prop v cs))]
@@ -5668,11 +5697,14 @@
                 (loop (document:enclosing doc (document:node-start n)) (fx+ beside 1))
                 beside))))))
 
+  ;; A press on the strip is beside all of its line: what the line's text
+  ;; or its nodes do at a click may be hidden there, so it names none.
   (define (spot-posn v b sm p node item)
-    (let ([cell (and b (spot-cell b sm (let-values ([(p node) (spot-place b sm (spot-marks-position sm) (spot-marks-token? sm))]) p) item))])
-      (make-posn-record (view-record-id v) (and (fixnum? p) p) node (spot-marks-keymaps sm)
+    (let ([strip? (field-or-false item "strip")]
+          [cell (and b (spot-cell b sm (let-values ([(p node) (spot-place b sm (spot-marks-position sm) (spot-marks-token? sm))]) p) item))])
+      (make-posn-record (view-record-id v) (and (fixnum? p) p) (and (not strip?) node) (spot-marks-keymaps sm)
                         (and cell (car cell)) (and cell (cdr cell)) (spot-marks-part sm)
-                        (if (and b (fixnum? p)) (nodes-beside b sm p item) 0))))
+                        (cond [strip? #f] [(and b (fixnum? p)) (nodes-beside b sm p item)] [else 0]))))
 
   ;; A drag held past a view's edge moves point a row each tick, and the
   ;; view keeps it in view. A still pointer sends nothing, so a run goes
@@ -5885,7 +5917,7 @@
            [v (and ok? (find-view (posn-record-view posn)))]
            [b (and v (bound-buffer v))]
            [p (and ok? (posn-record-point posn))])
-      (if (and b (fixnum? p) (fx<= 0 p (buffer-length b)))
+      (if (and b (fixnum? p) (fx<= 0 p (buffer-length b)) (posn-record-beside posn))
           (keymaps-at v b p (posn-record-beside posn))
           '())))
 

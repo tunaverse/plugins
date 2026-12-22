@@ -115,7 +115,7 @@
     (check-equal? '("No hunk at point") (messages-during "C-x v n"))
     (check-equal? worktree (diff-gutter-test:text b))))
 
-(test "C-x v S writes the hunk at point into the staged text as the buffer has it, unsaved text included, the rest unchanged; its mark turns hollow"
+(test "C-x v S writes the hunk at point into the staged text as the buffer has it, unsaved text included, the rest unchanged; its mark turns pale"
   (let ([b (fresh! "stage.py")])
     (go! b 1)
     (test-user:type! "more ")
@@ -196,16 +196,15 @@
     (diff-gutter-test:press! "C-x v ] n")
     (check-equal? "L1 work\nL3 bob\nL4 staged\nL5 bob\nL6\nnew\nL7\nL8\n" (diff-gutter-test:text b))))
 
-(test "with diff-gutter:mode off in a buffer, no marks and no gutter, and its keys are not bound there"
+(test "with diff-gutter:mode off in a buffer, no marks, and its keys are not bound there"
   (let ([b (fresh! "off.py")])
     (buffers:with-buffer b (options:set-local! diff-gutter:mode #f))
-    (check (not (diff-gutter-test:gutter-drawn?)))
     (check-equal? '() (diff-gutter-test:marks))
     (check-equal? '("C-x v is undefined") (messages-during "C-x v ]"))
     (buffers:with-buffer b (options:unset-local! diff-gutter:mode))))
 
-(test "a buffer no finder answers for, as a buffer visiting no file, has no marks and no gutter"
+(test "a buffer no finder answers for, as a buffer visiting no file, has no marks and no changes"
   (let ([scratch (buffers:make (buffers:free-name "*scratch*") "text\n")])
     (layout:switch-to-buffer scratch)
-    (check (not (diff-gutter-test:gutter-drawn?)))
+    (check-equal? '() (diff-gutter-test:marks))
     (check-equal? '() (diff-gutter:hunks scratch))))

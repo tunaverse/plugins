@@ -73,13 +73,13 @@
 
 (test "the line carries the gutter views drew for the client, and the view's text scale as a factor"
   (let ([line (line-of (view))])
-    (check-equal? "--header-line-gutter: 0em" (test-user:element-attribute line "style"))
+    (check-equal? "--header-line-gutter: 0ch" (test-user:element-attribute line "style"))
     (check-equal? #f (test-user:element-attribute line "data-text-scale")))
   (let ([numbers (lambda (v c start end) (and (eq? (views:buffer v) notes) (list (list 1 "1"))))])
     (tables:set! views:gutter-sources numbers (views:gutter-column 1 "numbers" 3))
     (views:set-option! (view) views:text-scale 1)
     (let ([line (line-of (view))])
-      (check-equal? "--header-line-gutter: 3em; --header-line-text-scale: 1.2" (test-user:element-attribute line "style"))
+      (check-equal? "--header-line-gutter: 5ch; --header-line-text-scale: 1.2" (test-user:element-attribute line "style"))
       (check-equal? "" (test-user:element-attribute line "data-text-scale")))
     (views:set-option! (view) views:text-scale 0)
     (tables:remove! views:gutter-sources numbers)))
