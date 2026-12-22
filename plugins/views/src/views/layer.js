@@ -344,7 +344,8 @@ function highlight() {
     if (a === null || z === null || same(a, z)) return
     ranges.push(new StaticRange({ startContainer: a.node, startOffset: a.offset, endContainer: z.node, endOffset: z.offset }))
   })
-  if (ranges.length > 0) CSS.highlights.set(highlightName, new Highlight(...ranges))
+  // The region's highlight may take back the colour of one it ties with.
+  if (ranges.length > 0) CSS.highlights.set(highlightName, Object.assign(new Highlight(...ranges), { priority: 1 }))
   else CSS.highlights.delete(highlightName)
 }
 
@@ -381,8 +382,8 @@ export function confirmed(fn) {
   } finally {
     quietly(redo)
     reverted = false
-    highlight()
-    selectCursor()
+    // The region's ranges over the text taken out have collapsed.
+    shownSteps()
   }
 }
 

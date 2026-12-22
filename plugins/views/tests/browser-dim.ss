@@ -26,49 +26,69 @@
           (views:id v) line))
 
 ;; The colour painted in the third letter of LINE that is furthest from
-;; the colour behind it, read back from a picture of the page, less the
-;; letter's last part, where the caret stands.
-(define (letter-colour line)
+;; the colour behind it, and that one, read back from a picture of the
+;; page, less the letter's two edges, where a caret may stand.
+(define (letter-colours line)
   (let* ([box (evaluate (letter-js line))]
          [picture (cdp! "Page.captureScreenshot"
-                    (cons "clip" (list (cons "x" (vector-ref box 0)) (cons "y" (vector-ref box 1)) (cons "width" (* 0.7 (vector-ref box 2)))
+                    (cons "clip" (list (cons "x" (+ (vector-ref box 0) (* 0.3 (vector-ref box 2)))) (cons "y" (vector-ref box 1)) (cons "width" (* 0.4 (vector-ref box 2)))
                                        (cons "height" (vector-ref box 3)) (cons "scale" 4))))])
-    (vector->list
-      (evaluate
-        (format
+    (map vector->list
+      (vector->list
+        (evaluate
+         (format
           (string-append
             "(async () => { const i = new Image(); i.src = 'data:image/png;base64,~a'; await i.decode();"
             " const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0);"
             " const d = x.getImageData(0, 0, c.width, c.height).data; const back = [d[0], d[1], d[2]]; let found = back; let most = -1;"
             " for (let k = 0; k < d.length; k += 4) { const far = Math.abs(d[k] - back[0]) + Math.abs(d[k + 1] - back[1]) + Math.abs(d[k + 2] - back[2]);"
-            "   if (far > most) { most = far; found = [d[k], d[k + 1], d[k + 2]]; } } return found; })()")
-          (cdr (assoc "data" picture)))))))
+            "   if (far > most) { most = far; found = [d[k], d[k + 1], d[k + 2]]; } } return [found, back]; })()")
+          (cdr (assoc "data" picture))))))))
 
 (define (apart a b) (apply + (map (lambda (x y) (abs (- x y))) a b)))
 
-(define (colours scheme)
-  (cdp! "Emulation.setEmulatedMedia" (cons "features" (vector (list (cons "name" "prefers-color-scheme") (cons "value" scheme)))))
-  (map
-    (lambda (line)
-      (views:set-cursor! (car (views:cursors v)) (+ 3 (* 5 line)) #f)
+(define (scheme! scheme)
+  (cdp! "Emulation.setEmulatedMedia" (cons "features" (vector (list (cons "name" "prefers-color-scheme") (cons "value" scheme))))))
+
+;; The colours of a letter typed in LINE, before Tuna confirms it and
+;; after, with SELECT? once Shift and Left have put it in the region.
+(define (pending-and-confirmed line select?)
+  (let ([at (+ 3 (* 5 line))])
+    (views:set-cursor! (car (views:cursors v)) at #f)
+    (settle!)
+    (evaluate "window.__relay.hold('\"event\"')")
+    (test-browser:call
+      (lambda ()
+        (page-press! page "m")
+        (when select? (page-press! page "ArrowLeft" (modifiers shift)))))
+    ;; The page takes its text out and back whenever it tells what it shows.
+    (evaluate "import('views-layer').then((m) => m.confirmed(() => true))")
+    (evaluate "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+    (let ([pending (letter-colours line)])
+      (evaluate "(async () => { const r = window.__relay; r.hold(null); while (r.held.length > 0) await r.send(0); return true; })()")
+      (test-runner:wait-until (lambda () (evaluate "(CSS.highlights.get('views-provisional') ?? null) === null")))
       (settle!)
-      (evaluate "window.__relay.hold('\"event\"')")
-      (test-browser:call (lambda () (page-press! page "m")))
-      (let ([pending (begin (evaluate "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))") (letter-colour line))])
-        (evaluate "(async () => { const r = window.__relay; r.hold(null); while (r.held.length > 0) await r.send(0); return true; })()")
-        (test-runner:wait-until (lambda () (evaluate "(CSS.highlights.get('views-provisional') ?? null) === null")))
+      (let ([confirmed (letter-colours line)])
+        (views:set-mark! v #f)
+        (buffers:replace! b at (+ at 1) "")
         (settle!)
-        (let ([confirmed (letter-colour line)])
-          (buffers:replace! b (+ 3 (* 5 line)) (+ 4 (* 5 line)) "")
-          (settle!)
-          (list pending confirmed (apart pending confirmed)))))
-    '(0 1 2 3)))
+        (list pending confirmed)))))
 
 ;; A comment is the weakest: its own colour is a grey.
-(define (check-dimmed scheme)
-  (let ([found (colours scheme)])
-    (check-equal? (list scheme '()) (list scheme (filter (lambda (f) (< (caddr f) 40)) found)))))
+(define (check-dimmed scheme select?)
+  (scheme! scheme)
+  (for-each
+    (lambda (line)
+      (let* ([found (pending-and-confirmed line select?)] [pending (car found)] [confirmed (cadr found)])
+        (check-equal? (list scheme line #t (cadr confirmed))
+          (list scheme line (>= (apart (car pending) (car confirmed)) 40) (cadr pending)))))
+    '(0 1 2 3)))
 
 (test "a letter Tuna has not confirmed is painted in another colour than when it has, in plain text and in a keyword, a string and a comment, light and dark"
-  (check-dimmed "light")
-  (check-dimmed "dark"))
+  (check-dimmed "light" #f)
+  (check-dimmed "dark" #f))
+
+(test "a letter Tuna has not confirmed that the region holds shows both the region behind it and its own dimmer colour"
+  (check-dimmed "light" #t)
+  (check-dimmed "dark" #t)
+  (check (not (equal? (cadar (pending-and-confirmed 0 #t)) (cadar (pending-and-confirmed 0 #f))))))
