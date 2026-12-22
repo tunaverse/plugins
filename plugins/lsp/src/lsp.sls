@@ -1,6 +1,6 @@
 #!tuna
 (import (ui) (jsonrpc) (projects) (files) (indentation) (buffers) (document) (views) (layout) (languages) (modes) (commands) (keys) (ask) (faces)
-        (completion) (xref) (diagnostics) (docs-at-point) (status-line) (syntax) (outline) (jobs) (processes) (haml)
+        (completion) (xref) (diagnostics) (docs-at-point) (status-line) (web) (syntax) (outline) (jobs) (processes) (haml)
         (json-rpc) (rename (only (chezscheme) format) (format %fmt)) (hooks) (options) (tables) (timers)
         (only (net) socket? socket-receive socket-send socket-shutdown! socket-close! make-socket-cancellation socket-cancel!)
         (only (net tcp) tcp-connect))
@@ -369,7 +369,7 @@
 
 (define-record-type %conn
   (sealed #t)
-  (fields rpc name root folder contact transport (mutable title) (mutable reported) (mutable caps) (mutable ready?) (mutable docs)
+  (fields number rpc name root folder contact transport (mutable title) (mutable reported) (mutable caps) (mutable ready?) (mutable docs)
           (mutable encoding) source (mutable started-at) (mutable shutting-down?) (mutable progress)
           (mutable error) (mutable timer) description (mutable waiters)))
 
@@ -378,6 +378,12 @@
   (fields buffer (mutable path) (mutable language) (mutable mode) (mutable opened?) (mutable sent)
           (mutable changes) (mutable full?) (mutable attached?) (mutable lenses) (mutable lenses-asked)
           (mutable hints) (mutable hints-asked) (mutable tokens-asked) (mutable tokens?)))
+
+(define %conn-count 0)
+
+(define (%next-conn-number!)
+  (set! %conn-count (fx+ %conn-count 1))
+  %conn-count)
 
 (define %connections '())
 
@@ -769,7 +775,7 @@
                         (tcp-start! transport rpc)
                         rpc)
                       (jsonrpc:start (symbol->string name) contact handlers (processes:options [directory folder])))))]
-         [conn (make-%conn rpc name root folder contact transport (%title-of contact) #f '() #f '() "utf-16" source (real-time)
+         [conn (make-%conn (%next-conn-number!) rpc name root folder contact transport (%title-of contact) #f '() #f '() "utf-16" source (real-time)
                            #f #f #f #f description '())])
     (eq-hashtable-set! %by-rpc rpc conn)
     (set! %connections (append %connections (list conn)))
@@ -1466,7 +1472,7 @@
     (let ([b (buffers:current)])
       (if b
           (append (%ordered-conns b)
-                  (filter (lambda (conn) (%doc-of conn b)) %lost)
+                  (%lost-of b)
                   (filter %live? (eq-hashtable-ref %refused b '())))
           '()))))
 
@@ -1959,9 +1965,30 @@
     [(pair? result) (values (%list (%ref result "items")) (eq? (%ref result "isIncomplete") #t))]
     [else (values '() #f)]))
 
+(completion:define-category item-category "The completions a language server offers.")
+
+(define %item-kinds
+  '#("Text" "Method" "Function" "Constructor" "Field" "Variable" "Class" "Interface" "Module" "Property" "Unit" "Value"
+     "Enum" "Keyword" "Snippet" "Color" "File" "Reference" "Folder" "EnumMember" "Constant" "Struct" "Event" "Operator"
+     "TypeParameter"))
+
+(define (%first-line s)
+  (let loop ([i 0])
+    (cond [(fx= i (string-length s)) s] [(memv (string-ref s i) '(#\newline #\return)) (substring s 0 i)] [else (loop (fx+ i 1))])))
+
+(define (%item-annotator session)
+  (lambda (asked details)
+    (let* ([item (%asked-item asked)] [detail (%ref item "detail")] [kind (%ref item "kind")]
+           [text (cond
+                   [(and (string? detail) (not (string=? detail ""))) (%first-line detail)]
+                   [(and (fixnum? kind) (fx<= 1 kind (vector-length %item-kinds))) (vector-ref %item-kinds (fx- kind 1))]
+                   [else #f])])
+      (if text (list (cons faces:shadow text)) '()))))
+
 (define (%completion-source conn b view start)
   (completion:source
     (stream (%completion-stream conn b view start))
+    (category item-category)
     (split string-length)
     (title (%conn-speaker conn))
     (exit (lambda (asked status) (%completion-exit asked)))))
@@ -3093,36 +3120,51 @@
         (let ([first (%give (%ordered-conns b) 'on-type-formatting b)]) (if (pair? first) (list (car first)) '()))))))
 
 
+(define (%lost-of b) (filter (lambda (conn) (%doc-of conn b)) %lost))
+
+(tables:define-table %status-keymap "Clicks on a language server in the status line.")
+
+(define (%status-button conn text)
+  (haml (:button.lsp-status-server ([type "button"] [tabindex "-1"]
+                                    [data-tuna-at (views:keymap-mark %status-keymap (number->string (%conn-number conn)))])
+          text)))
+
+;; A lost connection is not made again unasked, so it stays in view until
+;; it is.
 (define (show-status view)
   (let ([b (views:buffer view)])
     (and b
-         (let ([conns (%ordered-conns b)])
-           (and (pair? conns)
+         (let ([conns (%ordered-conns b)] [lost (%lost-of b)])
+           (and (or (pair? conns) (pair? lost))
                 (haml (:span.lsp-status
+                        (map (lambda (conn) (list (%status-button conn (string-append (%conn-title conn) " lost")) " ")) lost)
                         (map (lambda (conn)
                                (let ([progress (and (report-progress?) (%conn-progress conn))])
-                                 (string-append
-                                   (%conn-title conn)
-                                   (if progress
-                                       (%fmt " ~a~a" (car progress) (if (number? (cadr progress)) (%fmt " ~a%" (cadr progress)) ""))
-                                       "")
-                                   (if (%conn-error conn) " !" "")
+                                 (list
+                                   (%status-button conn
+                                     (string-append
+                                       (%conn-title conn)
+                                       (if progress
+                                           (%fmt " ~a~a" (car progress) (if (number? (cadr progress)) (%fmt " ~a%" (cadr progress)) ""))
+                                           "")
+                                       (if (%conn-error conn) " !" "")))
                                    " ")))
                              conns))))))))
 
-(tables:define-table %status-keymap "Clicks on the language servers' status.")
+(commands:define-command (%status-clicked [event (keys:command-event)])
+  "Connects the connection clicked in a status line again when it was lost, else shows its last error and its events log."
+  (let* ([posn (keys:event-end event)] [b (views:buffer (layout:part-view (views:posn-node posn)))] [number (views:posn-part posn)]
+         [clicked (lambda (conns) (find (lambda (conn) (equal? number (number->string (%conn-number conn)))) conns))])
+    (cond
+      [(clicked (%lost-of b)) => (lambda (conn) (reconnect (%conn-rpc conn)))]
+      [(clicked (%ordered-conns b))
+       => (lambda (conn)
+            (when (%conn-error conn)
+              (ask:message (%conn-error conn))
+              (%conn-error-set! conn #f))
+            (layout:display-buffer (jsonrpc:events-buffer (%conn-rpc conn))))])))
 
-(commands:define-command (%show-clicked-events [event (keys:command-event)])
-  "Shows the events log of the first connection of the clicked window's buffer."
-  (let* ([view (layout:part-view (views:posn-node (keys:event-end event)))] [conns (%ordered-conns (views:buffer view))])
-    (when (pair? conns)
-      (let ([conn (car conns)])
-        (when (%conn-error conn)
-          (ask:message (%conn-error conn))
-          (%conn-error-set! conn #f))
-        (layout:display-buffer (jsonrpc:events-buffer (%conn-rpc conn)))))))
-
-(ui:define-segment status (show show-status) (keymap %status-keymap))
+(ui:define-segment status (show show-status))
 
 
 (define-server rust-analyzer '("rust-analyzer"))
@@ -3340,7 +3382,9 @@
 (keys:bind! code-lens-keymap "<down-mouse-1>" keys:ignore)
 (keys:bind! code-lens-keymap "<drag-mouse-1>" keys:ignore)
 (keys:bind! code-lens-keymap "<drag-mouse-2>" keys:ignore)
-(keys:bind! %status-keymap "<mouse-1>" %show-clicked-events)
+(keys:bind! %status-keymap "<mouse-1>" %status-clicked)
+(tables:set! web:stylesheets 'lsp "lsp/lsp.css")
+(tables:set! completion:annotators item-category %item-annotator)
 (tables:set! status-line:segments status (status-line:right 30))
 (hooks:add! buffers:killed %killed)
 (hooks:add! modes:major-mode-changed %mode-changed)

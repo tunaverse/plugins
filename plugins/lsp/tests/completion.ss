@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (timers) (buffers) (document) (views) (layout)
-        (files) (completion) (completion-list) (layout-float) (completion-popup) (lsp) (lsp-test servers))
+        (files) (completion) (completion-list) (layout-float) (completion-popup) (faces) (lsp) (lsp-test servers))
 
 (options:set! lsp:send-changes-delay 0.05)
 
@@ -54,6 +54,20 @@
   (test-user:type! "s")
   (check-equal? '("chestnut") (texts))
   (check-equal? 4 (length (lsp-test/servers:of-method "alpha" "textDocument/completion")))
+  (test-user:press! "C-g"))
+
+(test "an item shows its detail's first line beside it, else its kind, else nothing"
+  (configure-completion! '#((("label" . "date") ("kind" . 3) ("detail" . "calendar.day\nthe day"))
+                            (("label" . "dative") ("kind" . 3) ("detail" . ""))
+                            (("label" . "datum"))))
+  (test-user:press! "RET")
+  (test-user:type! "dat")
+  (complete!)
+  (texts)
+  (let* ([s (session)] [ms (completion:session-matches s)])
+    (check-equal? `(("date" ((,faces:shadow . "calendar.day"))) ("dative" ((,faces:shadow . "Function"))) ("datum" ()))
+      (map (lambda (k) (let ([m (completion:matches-ref ms k)]) (list (completion:text s m) (completion:annotation s m))))
+           (iota (completion:matches-count ms)))))
   (test-user:press! "C-g"))
 
 (define ran '())

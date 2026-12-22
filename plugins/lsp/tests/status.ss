@@ -42,9 +42,9 @@
   (let ([shown (test-user:elements (test-user:screen) "lsp-status")])
     (and (pair? shown) (test-user:element-text (car shown)))))
 
-(define (status-segment)
-  (find (lambda (e) (equal? "lsp:status" (test-user:element-attribute e "data-segment")))
-        (test-user:elements-with (test-user:screen) "data-segment")))
+(define (server-shown name)
+  (find (lambda (e) (let ([text (test-user:element-text e)]) (string=? name (substring text 0 (min (string-length name) (string-length text))))))
+        (test-user:elements (test-user:screen) "lsp-status-server")))
 
 (define (choices)
   (let ([s (views:call-with-view (lsp-test/servers:view) completion:current-session)])
@@ -111,13 +111,18 @@
   (test-runner:wait-until
     (lambda () (member "stderr: warming up" (lines (lsp-test/servers:text (jsonrpc-events (symbol->string types))))))))
 
-(test "a click on the status shows the first connection's events log"
-  (layout:switch-to-buffer a)
-  (for-each (lambda (v) (unless (eq? v (lsp-test/servers:view)) (when (eq? (views:buffer v) (jsonrpc-events (symbol->string style))) (views:set-buffer! v a))))
-            (layout:views))
-  (test-user:settle)
-  (test-user:click-element! (status-segment))
-  (check (pair? (views:showing (jsonrpc-events (symbol->string types))))))
+(test "a click on a server in the status line shows that server's events log"
+  (define (shows? server) (pair? (views:showing (jsonrpc-events (symbol->string server)))))
+  (define (hide-logs!)
+    (layout:switch-to-buffer a)
+    (for-each (lambda (v) (unless (or (eq? v (lsp-test/servers:view)) (layout:locked? (layout:view-node v))) (views:set-buffer! v a))) (layout:views))
+    (test-user:settle))
+  (check-equal? '((#t #f) (#f #t))
+    (map (lambda (name)
+           (hide-logs!)
+           (test-user:click-element! (server-shown name))
+           (list (shows? types) (shows? style)))
+         '("types" "style"))))
 
 (lsp:define-server mute '("sleep" "30"))
 

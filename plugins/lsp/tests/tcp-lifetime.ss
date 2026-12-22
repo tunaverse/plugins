@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (keys) (buffers) (files) (diagnostics) (jsonrpc)
+(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (keys) (buffers) (files) (diagnostics) (jsonrpc) (views)
         (lsp) (lsp-test servers) (net) (net tcp))
 
 (options:set! lsp:send-changes-delay 0.05)
@@ -201,3 +201,47 @@
       (check-equal? '(0 "") (list status errors)))
     (check-equal? '("initialize" "initialized" "workspace/didChangeConfiguration" "textDocument/didOpen")
                   (remove "fake/ended" (map (lambda (m) (lsp-test/servers:ref m "method")) (lsp-test/servers:received "tcp" home))))))
+
+(define (status)
+  (test-user:settle)
+  (let ([shown (test-user:elements (test-user:screen) "lsp-status")])
+    (and (pair? shown) (test-user:element-text (car shown)))))
+
+(define (click-server! text)
+  (test-user:click-element!
+    (find (lambda (e) (equal? text (test-user:element-text e))) (test-user:elements (test-user:screen) "lsp-status-server"))))
+
+(test "a lost connection shows in the status line as lost until a click on it connects it again"
+  (tables:set! lsp:language-servers "fakelang" (list listener))
+  (lsp-test/servers:configure! "tcp" '(capabilities ("textDocumentSync" . 2)) '(name . "listener") '(responses ("fake/hang-up" hang-up)))
+  (lsp-test/servers:write-file! (in-project "l.fk") "l\n")
+  (let ([opened (count "textDocument/didOpen")] [initialized (count "initialize")] [l (lsp-test/servers:visit! (in-project "l.fk"))])
+    (lsp-test/servers:wait-for "tcp" "textDocument/didOpen" (+ opened 1))
+    (check-equal? (format "listener ~a " endpoint) (status))
+    (guard (e [(jsonrpc:ended? e) 'ended]) (lsp:request (car (lsp:buffer-connections l)) "fake/hang-up" 'null))
+    (test-runner:wait-until (lambda () (null? (lsp:buffer-connections l))))
+    (check-equal? (format "listener ~a lost " endpoint) (status))
+    (click-server! (format "listener ~a lost" endpoint))
+    (lsp-test/servers:wait-for "tcp" "initialize" (+ initialized 1))
+    (test-runner:wait-until (lambda () (equal? (format "listener ~a " endpoint) (status))))
+    (lsp:disconnect (car (lsp:buffer-connections l)))
+    (check-equal? #f (status))))
+
+(lsp:define-server beside (lsp-test/servers:fake-command "beside"))
+
+(test "in a buffer with a lost connection and a live one, a click on each acts on it: the live one's log shows and the lost one stays lost"
+  (tables:set! lsp:language-servers "fakelang" (list listener beside))
+  (lsp-test/servers:configure! "beside" '(capabilities ("textDocumentSync" . 2)) '(name . "beside"))
+  (lsp-test/servers:write-file! (in-project "m.fk") "m\n")
+  (let ([m (lsp-test/servers:visit! (in-project "m.fk"))] [lost (format "listener ~a lost" endpoint)])
+    (test-runner:wait-until (lambda () (equal? (format "listener ~a beside " endpoint) (status))) status)
+    (guard (e [(jsonrpc:ended? e) 'ended]) (lsp:request (car (lsp:buffer-connections m)) "fake/hang-up" 'null))
+    (test-runner:wait-until (lambda () (equal? (string-append lost " beside ") (status))) status)
+    (let ([initialized (count "initialize")] [log (jsonrpc:events-buffer (car (lsp:buffer-connections m)))])
+      (click-server! "beside")
+      (check (pair? (views:showing log)))
+      (check-equal? (string-append lost " beside ") (status))
+      (check-equal? initialized (count "initialize"))
+      (click-server! lost)
+      (lsp-test/servers:wait-for "tcp" "initialize" (+ initialized 1))
+      (test-runner:wait-until (lambda () (= 2 (length (lsp:buffer-connections m))))))))

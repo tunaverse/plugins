@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (views) (sexp) (editing-test scene) (sexp-test scene))
+(import (tuna) (test) (test-user) (views) (buffers) (hooks) (sexp) (editing-test scene) (sexp-test scene))
 
 (define after sexp-test/scene:after)
 (define press-reports! editing-test/scene:press-reports!)
@@ -22,6 +22,15 @@
 (test "no space goes where the opening bracket joins a lexeme that starts before the cursor"
   (check-equal? "#(|)" (after "#|" "M-("))
   (check-equal? "#vu8(|)" (after "#vu8|" "M-(")))
+
+(test "an entry of space-before-pair?, local to a buffer, that returns #f leaves out the space before the opening bracket, and only there"
+  (let ([b (sexp-test/scene:show! "a b|")] [asked '()])
+    (buffers:with-buffer b
+      (hooks:add-local! sexp:space-before-pair? (lambda (buffer p open) (set! asked (list buffer p open)) #f)))
+    (test-user:press! "M-(")
+    (check-equal? "a b(|)" (sexp-test/scene:shown))
+    (check-equal? (list b 4 "(") asked)
+    (check-equal? "a b (|)" (after "a b|" "M-("))))
 
 (test "delete-pair deletes the brackets of the list after the cursor"
   (sexp-test/scene:show! "(a |(b c) d)")

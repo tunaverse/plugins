@@ -1,0 +1,15 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  /* A server's name is a button in a line of text, so it takes the line's
+     font and adds nothing around it. */
+  button.lsp-status-server {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--tuna-control-radius);
+    font: inherit;
+    color: inherit;
+    background-color: transparent;
+  }
+}

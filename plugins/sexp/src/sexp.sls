@@ -1,5 +1,5 @@
 #!tuna
-(import (syntax) (indentation) (editing) (buffers) (document) (views) (modes) (commands) (keys) (tables))
+(import (syntax) (indentation) (editing) (buffers) (document) (views) (modes) (commands) (keys) (tables) (hooks))
 
 (define (%check-count who n)
   (unless (and (integer? n) (exact? n))
@@ -334,10 +334,14 @@
   (let ([l (syntax:inserted-lexeme buffer p open)])
     (and l (%class? l (syntax:class open)) (fx< (syntax:lexeme-start l) p))))
 
+(hooks:define-hook space-before-pair?
+  "Predicates of a buffer, a position and the opening bracket sexp:insert-pair would insert there after an atom or a closing bracket; when an entry returns #f, no space goes before it.")
+
 (define (%space-before? buffer p open)
   (let ([l (syntax:lexeme-ending-at buffer p)])
     (and l (or (%class? l (syntax:class atom)) (%class? l (syntax:class close)))
-         (not (%joins-before? buffer p open)))))
+         (not (%joins-before? buffer p open))
+         (buffers:with-buffer buffer (for-all (lambda (entry) (entry buffer p open)) (hooks:entries space-before-pair?))))))
 
 (define (%space-after? buffer p)
   (let ([l (syntax:lexeme-starting-at buffer p)])
