@@ -137,12 +137,22 @@
                     `(("value" . ,(if (null? results) "" (ref (list-ref results (- (length results) 1)) "value")))
                       ("range" ("start" . ,(position from 0)) ("end" . ,(position to 1000)))
                       ("results" . ,(list->vector results)))]))))]
+        ;; The shape of the real server's answer for a reference in an
+        ;; argument, with text of its own.
         [(string=? method "ion/describe")
-         `(("token" ("text" . "sum") ("kind" . "Word"))
-           ("command" ("path" . "list sum") ("doc" . "The sum of an i64 list.") ("argument" . "")
-            ("signatures" . #((("active" . #t) ("result" . "i64") ("parts" . #((("text" . "items:$numbers")))))))))]
+         `(("token" ("text" . "$x") ("kind" . "Reference"))
+           ("binding" ("name" . "x") ("line" . 0) ("value" . "21") ("parameter" . #f) ("type" . "i64") ("argument" . "items")
+            ("accepts" . "[i64]") ("fits" . "i64") ("outside" . "") ("mismatch" . #f))
+           ("command" ("path" . "list sum") ("package" . "list") ("name" . "sum")
+            ("doc" . "The sum of an i64 list.\nitems: the numbers to add\nexample: list sum [1 2]\n  => 3") ("grant" . "")
+            ("signatures" . #((("active" . #t) ("result" . "i64") ("parts" . #((("text" . "items:$numbers") ("name" . "items") ("marker" . #f))))
+                               ("args" . #((("name" . "items") ("type" . "$numbers") ("fallback" . "") ("marker" . #f) ("many" . #f) ("optional" . #f)))))))
+            ("schemas" . #((("name" . "numbers") ("doc" . "") ("type" . "[i64]"))))
+            ("argument" . "items") ("reasons" . #((("code" . "list/empty") ("class" . "invalid")))))
+           ("ast" ("path" . #()) ("tree" ("kind" . "Statement") ("text" . "") ("line" . 0) ("character" . 0) ("cursor" . #f) ("path" . #t) ("children" . #())))
+           ("focus" . "binding"))]
         [(string=? method "ion/status")
-         (if live? '(("version" . 1) ("tier" . "native")) (make-json-rpc-error -32601 "Passive editor connection"))]
+         (if live? '(("version" . 1) ("tier" . "native") ("superseded" . 0) ("edit_ms" . 14.576882) ("builds" . #()) ("timer" . null)) (make-json-rpc-error -32601 "Passive editor connection"))]
         [else 'null])))
   (let loop ()
     (let ([body (read-frame in)])

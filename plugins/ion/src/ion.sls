@@ -1,7 +1,7 @@
 #!tuna
 (import (lsp) (languages) (modes) (prog) (projects) (files) (buffers) (document) (views) (commands) (keys) (ask) (faces)
-        (undo) (docs-at-point) (jsonrpc) (haml) (hooks) (options) (tables)
-        (only (json-rpc) json-rpc-error? json-rpc-error-code json-rpc-error-data) (only (json) json->string))
+        (undo) (docs-at-point) (sexp) (jsonrpc) (syntax) (syntax-tree) (haml) (hooks) (options) (tables)
+        (only (json-rpc) json-rpc-error? json-rpc-error-code json-rpc-error-data) (only (json) json->string) (ion describe))
 
 (tables:define-table keymap "Keys in Ion buffers.")
 
@@ -60,9 +60,6 @@
                        (format "ion live on 127.0.0.1:~a is not connected; C-c M-c connects again, C-c C-q returns to the local server" port)
                        "No Ion server serves this buffer")))))
 
-(define (%join strings separator)
-  (if (null? strings) "" (fold-left (lambda (acc s) (string-append acc separator s)) (car strings) (cdr strings))))
-
 (define (%lines s)
   (let loop ([i 0] [start 0] [acc '()])
     (cond
@@ -99,10 +96,10 @@
 ;; Several statements of one line give several values, and ; separates
 ;; statements.
 (define (%value-datum values)
-  (let* ([joined (%join (map (lambda (v) (car (%lines v))) values) "; ")]
+  (let* ([joined (join (map (lambda (v) (car (%lines v))) values) "; ")]
          [label (if (fx> (string-length joined) 60) (string-append (substring joined 0 59) "…") joined)])
     (%value (list (cons 'label (string-append " ⇒ " label))
-                  (cons 'tooltip (and (not (equal? (%join values "; ") label)) (%join values "\n")))))))
+                  (cons 'tooltip (and (not (equal? (join values "; ") label)) (join values "\n")))))))
 
 (define (%line-end doc p)
   (let ([line (document:line doc p)] [last (fx- (document:length doc) 1)])
@@ -159,7 +156,7 @@
                                       (or (%prefix? (string-append indent ";; => ") t) (and old? (%prefix? (string-append indent ";;    ") t)))))
                                (loop (fx+ l 1) #t)
                                l))]
-                   [comment (%join (map (lambda (v) (string-append indent ";; => " (%join (%lines v) (string-append "\n" indent ";;    "))))
+                   [comment (join (map (lambda (v) (string-append indent ";; => " (join (%lines v) (string-append "\n" indent ";;    "))))
                                         (cdr g))
                                    "\n")]
                    [new (string-append "\n" comment
@@ -232,33 +229,6 @@
     (unless b (error 'ion "The lens names no buffer"))
     (%evaluate! 'ion c b params)))
 
-(define (%describe-text result)
-  (let ([command (%ref result "command")] [package (%ref result "package")] [binding (%ref result "binding")] [type (%ref result "type")])
-    (define (list-of v) (if (vector? v) (vector->list v) '()))
-    (define (text v) (if (string? v) v ""))
-    (string-append
-      (if (list? binding)
-          (apply string-append "Binding\n\n"
-            (map (lambda (p) (format "- ~a: ~a\n" (car p) (cdr p)))
-                 (filter (lambda (p) (and (string? (cdr p)) (fx> (string-length (cdr p)) 0))) binding)))
-          "")
-      (if (list? type) (format "\nType `~a` in `~a`\n\n~a\n" (text (%ref type "name")) (text (%ref type "package")) (text (%ref type "doc"))) "")
-      (if (list? command)
-          (string-append
-            (format "\n`~a`\n\n" (text (%ref command "path")))
-            (apply string-append
-              (map (lambda (s)
-                     (format "- ~a`~a ~a -> ~a`\n" (if (eq? (%ref s "active") #t) "**active** " "") (text (%ref command "path"))
-                             (%join (map (lambda (part) (text (%ref part "text"))) (list-of (%ref s "parts"))) " ") (text (%ref s "result"))))
-                   (list-of (%ref command "signatures"))))
-            (let ([a (text (%ref command "argument"))]) (if (string=? a "") "" (format "\nArgument: ~a\n" a)))
-            (format "\n~a\n" (text (%ref command "doc"))))
-          "")
-      (if (list? package)
-          (apply string-append (format "\nPackage `~a`\n\n~a\n\n" (text (%ref package "path")) (text (%ref package "doc")))
-            (map (lambda (m) (format "- `~a` ~a\n" (text (%ref m "name")) (text (%ref m "summary")))) (list-of (%ref package "commands"))))
-          ""))))
-
 ;; Docs are asked for as point rests, so a server that cannot answer
 ;; gives none rather than a report each time.
 (define (%describe-source view)
@@ -267,7 +237,7 @@
          (guard (e [(not (cancelled? e)) #f])
            (let ([result (lsp:request c "ion/describe" (cons (cons "textDocument" (list (cons "uri" (lsp:path->uri (files:path b))))) (%position c b view)))])
              (and (list? (%ref result "token"))
-                  (docs-at-point:make-doc (%describe-text result)
+                  (docs-at-point:make-doc (describe-markdown result)
                     (docs-at-point:doc-options [markdown] [echo #f] [thing (format "~a ~a" (%ref result "token" "kind") (%ref result "token" "text"))]))))))))
 
 (commands:define-command (describe)
@@ -314,7 +284,19 @@
   "Says the status of the ion live session serving the current buffer."
   (let ([c (%connection 'ion:status (buffers:current))])
     (unless (lsp:tcp-contact? (lsp:connection-contact c)) (error 'ion:status "Not connected to ion live; C-c M-c connects"))
-    (ask:message (format "ion live ~a: ~a" (lsp:tcp-contact->string (lsp:connection-contact c)) (json->string (lsp:request c "ion/status" '()))))))
+    (ask:message (format "ion live ~a: ~a" (lsp:tcp-contact->string (lsp:connection-contact c)) (%status-words (lsp:request c "ion/status" '()))))))
+
+;; version counts the session's evaluations and edit_ms is how long the
+;; last took; the server's other fields are said by its own names.
+(define (%status-words status)
+  (join (map (lambda (field)
+                (let ([key (car field)] [value (cdr field)])
+                  (cond
+                    [(equal? key "version") (format "~a evaluation~a" value (if (eqv? value 1) "" "s"))]
+                    [(and (equal? key "edit_ms") (real? value)) (format "the last took ~,1f ms" value)]
+                    [else (format "~a ~a" key (cond [(string? value) value] [(memv value '(null #())) "none"] [else (json->string value)]))])))
+              (if (list? status) status '()))
+         ", "))
 
 ;; A save waits for its formatting, so a server that is slow to answer
 ;; is given a second and the text saved as it is.
@@ -325,19 +307,62 @@
                  (ask:message (string-append "Ion formatting failed: " (if (message-condition? e) (condition-message e) "error")))])
         (options:with ([jsonrpc:request-timeout 1]) (lsp:format-buffer b))))))
 
+;; The server gives each node's start and its text, cut at a line break or
+;; 48 characters and then ending in …. A cut node in brackets or quotes
+;; ends where they close, and any with its last child, as a statement
+;; that only starts with a bracket does.
+(define (%tree-node c b version ast)
+  (define doc (buffers:document-at b version))
+  (define (at line character)
+    (let-values ([(start end) (let ([p `(("line" . ,line) ("character" . ,character))])
+                                (lsp:range-bounds c b `(("start" . ,p) ("end" . ,p)) version))])
+      start))
+  (define (closing start text)
+    (let* ([opening (if (%prefix? "#" text) 1 0)] [c (and (fx< opening (string-length text)) (string-ref text opening))]
+           [l (and (memv c '(#\( #\[ #\{ #\" #\')) (fx= version (buffers:version b)) (syntax:lexeme-starting-at b (fx+ start opening)))]
+           [last (and l (if (memv c '(#\" #\')) (and (not (syntax:lexeme-open-ended? l)) l) (syntax:match b l)))])
+      (and last (syntax:lexeme-end last))))
+  (define (cut? start text)
+    (let ([last (fx- (string-length text) 1)])
+      (and (fx>= last 0) (char=? (string-ref text last) #\…)
+           (not (eqv? #\… (let ([p (fx+ start last)]) (and (fx< p (document:length doc)) (document:token doc p))))))))
+  (let node ([n ast])
+    (let* ([text (%ref n "text")] [start (at (%ref n "line") (%ref n "character"))] [children (map node (vector->list (%ref n "children")))]
+           [end (if (cut? start text)
+                    (let ([close (closing start text)] [last (and (pair? children) (syntax-tree:node-end (car (last-pair children))))])
+                      (if (or close last) (fxmax (or close 0) (or last 0)) (%line-end doc start)))
+                    (fx+ start (string-length text)))])
+      (syntax-tree:make-node (%ref n "kind") start (fxmax start end) children))))
+
+(define %server-trees
+  (syntax-tree:make-source "Ion's language server"
+    (lambda (b position)
+      (let* ([c (%connection 'ion b)] [version (buffers:version b)]
+             [result (lsp:request c "ion/describe" `(("textDocument" ("uri" . ,(lsp:path->uri (files:path b))))
+                                                     ("position" . ,(%ref (lsp:range c b position position) "start"))))]
+             [tree (%ref result "ast" "tree")])
+        (and (list? tree) (buffers:document-at b version) (%tree-node c b version tree))))))
+;; #( and #{ open Ion's parameter lists and maps, which a space would split.
+(define (%space-before-pair? b p open)
+  (not (and (member open '("(" "{")) (eqv? #\# (document:token (buffers:document b) (fx- p 1))))))
+
 ;; Ion's formatter indents a continued statement by the tab size it is
 ;; sent, and Ion's own editors send 4.
 (define (%set-up)
   (options:set-local! views:tab-width 4)
   (hooks:add-local! buffers:after-edit %after-edit)
   (hooks:add-local! files:before-save %format-before-save)
-  (hooks:add-local! docs-at-point:sources %describe-source))
+  (hooks:add-local! docs-at-point:sources %describe-source)
+  (hooks:add-local! sexp:space-before-pair? %space-before-pair?))
 
 (hooks:add! mode-hook %set-up)
+(hooks:add! syntax-tree:sources (lambda (b) (and (%connection-of b) %server-trees)) -10)
+(hooks:add! lsp:managed (lambda (b) (when (modes:derived? (modes:major-mode b) mode) (syntax-tree:changed b))))
 
 (tables:set! lsp:language-servers "ion" (list server))
 (tables:set! lsp:semantic-token-types "boolean" faces:constant)
 (tables:set! lsp:semantic-token-types "escapeSequence" faces:string.escape)
+(tables:set! lsp:semantic-token-types "punctuation" faces:punctuation)
 (tables:set! lsp:commands "ion.evaluateAll" %lens)
 (tables:set! lsp:commands "ion.evaluateForm" %lens)
 

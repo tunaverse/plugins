@@ -184,7 +184,7 @@
                         ("arguments" . ,(vector `(("textDocument" ("uri" . ,uri) ("version" . ,version)) ("position" . ,(position 1 0))))))))))
   (set-text! "set x 21\n+ $x 1\n"))
 
-(test "C-c C-d shows the docs of what is at point in *Docs*"
+(test "C-c C-d shows in *Docs* what the server says of the thing at point: the binding, how it fits its argument, the signature, the argument table, examples and errors"
   (go! 1 0)
   (ion-test/server:press-until-ended! "C-c C-d" ion:describe)
   (test-runner:wait-until (lambda () (buffers:find "*Docs*")))
@@ -192,7 +192,8 @@
   (test-runner:wait-until
     (lambda ()
       (for-all (lambda (part) (ion-test/server:contains? (ion-test/server:text (buffers:find "*Docs*")) part))
-               '("Word sum" "list sum items:$numbers -> i64" "The sum of an i64 list.")))))
+               '("Reference $x" "$x i64" "Set at line 1." "Fits items, which takes [i64]." "list sum items:$numbers → i64"
+                 "The sum of an i64 list." "items\n[i64]\nthe numbers to add" "list sum [1 2]\n=> 3" "list/empty\ninvalid")))))
 
 (define (save!) (ion-test/server:press-until-ended! "C-x C-s" files:save-buffer))
 

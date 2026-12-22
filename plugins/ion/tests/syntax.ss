@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-user) (ion) (comment) (languages) (modes) (prog) (auto-mode) (syntax) (buffers) (document) (tables) (lsp)
-        (sexp-test scene))
+        (sexp) (editing-test scene) (sexp-test scene))
 
 (define (lexemes text)
   (let ([doc (document:from-datum text)])
@@ -30,3 +30,14 @@
   (sexp-test/scene:show-in! ion:mode "set x 1\n|")
   (test-user:press! "M-;")
   (check-equal? "set x 1\n;; |" (sexp-test/scene:shown)))
+
+(test "a bracket inserted as a pair after # opens Ion's #( or #{ with no space between; after a word it gains one"
+  (sexp-test/scene:show-in! ion:mode "set f #|")
+  (test-user:press! "M-(")
+  (check-equal? "set f #(|)" (sexp-test/scene:shown))
+  (sexp-test/scene:show-in! ion:mode "set m #|")
+  (sexp:insert-pair (editing-test/scene:view) 0 "{" "}")
+  (check-equal? "set m #{|}" (sexp-test/scene:shown))
+  (sexp-test/scene:show-in! ion:mode "set m x|")
+  (test-user:press! "M-(")
+  (check-equal? "set m x (|)" (sexp-test/scene:shown)))

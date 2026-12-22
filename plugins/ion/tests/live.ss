@@ -57,7 +57,7 @@
   (check-equal? 'local (contact other))
   (ion-test/server:said!)
   (buffers:with-buffer b (ion:status))
-  (check-equal? (list (format "ion live 127.0.0.1:~a: {\"version\":1,\"tier\":\"native\"}" port)) (ion-test/server:said!))
+  (check-equal? (list (format "ion live 127.0.0.1:~a: 1 evaluation, tier native, superseded 0, the last took 14.6 ms, builds none, timer none" port)) (ion-test/server:said!))
   (in b (lambda () (ion-test/server:press-until-ended! "C-c C-k" ion:evaluate-buffer)))
   (check-equal? (ion-test/server:connection-of "ion/status") (ion-test/server:connection-of "ion/evaluate")))
 
