@@ -51,6 +51,17 @@
   (check-equal? '("no further undo information") (ui-test:report-messages (lambda () (press! "C-/"))))
   (check-equal? #f (buffers:modified? b)))
 
+(test "a tree draws no text cursor, and the match a search is at still shows"
+  (define (faced) (map test-user:element-text (filter (lambda (e) (equal? "match" (test-user:element-attribute e "data-face"))) (test-user:elements-with (test-user:screen) "data-face"))))
+  (check-equal? #f (buffers:with-buffer b (views:cursor-visible)))
+  (go! "fruit")
+  (press! "C-s e a")
+  (test-user:settle)
+  (check-equal? '("ea") (faced))
+  (press! "C-g")
+  (go! "apple")
+  (check-equal? "true" (attribute "apple" "aria-current")))
+
 (test "TAB and RET open and close the branch at point, and do nothing on another row"
   (go! "citrus")
   (press! "TAB")
@@ -249,6 +260,26 @@
     (check-equal? '("d") (marked b #\*)))
   (press! "U C-x h m")
   (check-equal? (shown (views:buffer (view))) (marked (views:buffer (view)) #\*))
+  (ui-test/forest:show! b))
+
+(test "ui:mark-tree-rows! marks a count of rows or the region's with any character, less the rows its choice leaves out"
+  (let* ([f (grow '(#f "a" "b" "c" "d"))] [b (plant! f "*any*")])
+    (define (mark! . arguments) (views:with-view (view) (apply ui:mark-tree-rows! arguments)))
+    (define (not-b rows) (remp (lambda (row) (equal? "b" (ui:tree-row-key row))) rows))
+    (mark! 3 #\D not-b)
+    (check-equal? '(("a" "c") "d") (list (marked b #\D) (at)))
+    (mark! -2 #f)
+    (check-equal? '(("a") "b") (list (marked b #\D) (at)))
+    (press! "C-SPC n n")
+    (mark! 1 #\X not-b)
+    (check-equal? '(("c") #f) (list (marked b #\X) (views:mark (view))))
+    (go! "a")
+    (check-raises (lambda (c) (equal? "none" (condition-message c))) (mark! 1 #\Z (lambda (rows) (error 'test "none"))))
+    (check-equal? '(("a") () "a") (list (marked b #\D) (marked b #\Z) (at)))
+    (mark! 0 #\Z (lambda (rows) (error 'test "none")))
+    (check-raises assertion-violation? (mark! 1 "D"))
+    (check-raises assertion-violation? (mark! 1 #\D 'all))
+    (check-raises assertion-violation? (mark! 1.5 #\D)))
   (ui-test/forest:show! b))
 
 (test "a mark goes with its row, and the row that comes back under the key has none"

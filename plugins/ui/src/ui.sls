@@ -2021,29 +2021,38 @@
       [clicked? (%rows-from s (%index-at view (views:point view)) 1)]
       [else #f])))
 
-(define (%mark-rows! who n mark-of)
+(define (%mark-rows! who n mark choose)
   (unless (fixnum? n)
     (assertion-violation who "not a count" n))
   (let*-values ([(view s) (%tree-here who)] [(region) (values (%region-rows view s (%clicked-in? view)))])
+    (let ([nodes (or region (%rows-from s (%index-at view (views:point view)) n))] [chosen (make-eq-hashtable)])
+      (unless (null? nodes)
+        (for-each (lambda (row) (eq-hashtable-set! chosen row #t)) (choose (map tree:node-row nodes))))
+      (%set-marks! s (filter (lambda (n) (eq-hashtable-contains? chosen (tree:node-row n))) nodes) (lambda (old) mark)))
     (if region
-        (begin
-          (%set-marks! s region mark-of)
-          (views:set-mark! view #f))
-        (begin
-          (%set-marks! s (%rows-from s (%index-at view (views:point view)) n) mark-of)
-          (%move-tree-rows who n)))))
+        (views:set-mark! view #f)
+        (%move-tree-rows who n))))
+
+(define mark-tree-rows!
+  (case-lambda
+    [(n mark) (mark-tree-rows! n mark values)]
+    [(n mark choose)
+     (when mark (%check-mark 'ui:mark-tree-rows! mark))
+     (unless (procedure? choose)
+       (assertion-violation 'ui:mark-tree-rows! "not a procedure" choose))
+     (%mark-rows! 'ui:mark-tree-rows! n mark choose)]))
 
 (commands:define-command (tree-mark [n (commands:prefix-number)])
   "Marks the row at point with * and moves to the next, N times, or every row in the region."
-  (%mark-rows! 'ui:tree-mark n (lambda (mark) #\*)))
+  (%mark-rows! 'ui:tree-mark n #\* values))
 
 (commands:define-command (tree-unmark [n (commands:prefix-number)])
   "Removes the mark of the row at point and moves to the next, N times, or of every row in the region."
-  (%mark-rows! 'ui:tree-unmark n (lambda (mark) #f)))
+  (%mark-rows! 'ui:tree-unmark n #f values))
 
 (commands:define-command (tree-unmark-backward [n (commands:prefix-number)])
   "Moves to the row above and removes its mark, N times."
-  (%mark-rows! 'ui:tree-unmark-backward (fx- 0 n) (lambda (mark) #f)))
+  (%mark-rows! 'ui:tree-unmark-backward (fx- 0 n) #f values))
 
 (commands:define-command (tree-unmark-all [tree (buffers:current)])
   "Removes every mark in TREE, those of rows below closed branches too."
@@ -2137,7 +2146,7 @@
 (define %tree-row-kind (buffers:kind-name (buffers:constructor-kind %tree-row)))
 
 (define (%set-up-tree)
-  (options:set-local! buffers:revert-function tree-refresh views:wrap-lines #f))
+  (options:set-local! buffers:revert-function tree-refresh views:wrap-lines #f views:cursor-visible #f))
 
 (define (%read-when-tree-drawn view buffer) (run-asked! buffer))
 
