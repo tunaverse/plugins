@@ -31,6 +31,32 @@
   (check-equal? '("| a |  b   |\n|---|:----:|\n| c | @dddd |\n" () none #f)
     (markdown-test/commands:run "| a | b |\n|---|:-:|\n| c | dddd@ |\n" "C-c C-d" '() '() #\@)))
 
+(test "a column is as wide as its widest cell's display width, wide characters two columns each, as markdown-mode"
+  (check-equal? '("| 日本 | b |\n|------|---|\n| @c    | d |\n" () none #f)
+    (markdown-test/commands:run "| 日本 | b |\n|---|---|\n| c@ | d |\n" "C-c C-d" '() '() #\@)))
+
+(test "centred and right-aligned cells pad by display width, as markdown-mode"
+  (check-equal? '("|   a    |  b |\n|:------:|---:|\n| 日本語 | 中 |\n| @  x    |  y |\n" () none #f)
+    (markdown-test/commands:run "| a | b |\n|:-:|--:|\n| 日本語 | 中 |\n| x@ | y |\n" "C-c C-d" '() '() #\@)))
+
+(test "a flag and an emoji are two columns each, as markdown-mode"
+  (check-equal? '("| \x1F1EF;\x1F1F5; | \x1F600; |\n|----|----|\n| @c  | d  |\n" () none #f)
+    (markdown-test/commands:run "| \x1F1EF;\x1F1F5; | \x1F600; |\n|---|---|\n| c@ | d |\n" "C-c C-d" '() '() #\@)))
+
+(test "a combining accent takes no column, as markdown-mode"
+  (check-equal? '("| cafe\x301; | b |\n|------|---|\n| @c    | d |\n" () none #f)
+    (markdown-test/commands:run "| cafe\x301; | b |\n|---|---|\n| c@ | d |\n" "C-c C-d" '() '() #\@)))
+
+(test "a column moved past a wide one aligns by display width, as markdown-mode"
+  (check-equal? '("| b | 日本 |\n|--:|------|\n| 2 | @1    |\n" () none #f)
+    (markdown-test/commands:run "| 日本 | b |\n|---|--:|\n| 1@ | 2 |\n" "C-c <right>" '() '() #\@))
+  (check-equal? '("| 日本 | a |\n|------|---|\n| @2    | 1 |\n" () none #f)
+    (markdown-test/commands:run "| a | 日本 |\n|---|---|\n| 1 | 2@ |\n" "C-c <left>" '() '() #\@)))
+
+(test "TAB aligns a wide column before moving, as markdown-mode"
+  (check-equal? '("| 日本 | b |\n|------|---|\n| c    | @d |\n" () none #f)
+    (markdown-test/commands:run "| 日本 | b |\n|---|---|\n| c@ | d |\n" "TAB" '() '() #\@)))
+
 (test "rows keep their own number of cells, as markdown-mode"
   (check-equal? '("| a | b | c |\n|---|---|---|\n| @d |\n" () none #f)
     (markdown-test/commands:run "| a | b | c |\n|---|---|\n| d@ |\n" "C-c C-d" '() '() #\@)))

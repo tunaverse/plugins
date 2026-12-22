@@ -2,7 +2,7 @@
 (import (buffers) (document) (views) (ui) (commands) (keys) (editing) (faces) (web) (haml) (browse-url) (modes)
         (languages) (text) (syntax) (comment-syntax) (indentation) (jobs) (syntax-highlighting) (outline) (files)
         (layout) (jump-history) (hooks) (options) (md4c) (markdown unfinished) (markdown anchors) (markdown table) (tables)
-        (ask) (saved) (kill-ring) (search) (undo) (projects) (folding))
+        (ask) (saved) (kill-ring) (search) (undo) (projects) (folding) (unicode-width))
 
 (define %self (current-owner))
 
@@ -1211,7 +1211,7 @@
         (let* ([text (%compressed (if (and setext? (%blank-string? text)) (text-of) text))]
                [before (%blank-before doc a)]
                [heading (if setext?
-                            (string-append text "\n" (make-string (string-length text) (if (fx= level 2) #\- #\=)))
+                            (string-append text "\n" (make-string (string-width text) (if (fx= level 2) #\- #\=)))
                             (string-append (make-string level #\#) " " text
                               (if (buffers:with-buffer b (asymmetric-header)) "" (string-append " " (make-string level #\#)))))]
                [after (%blank-after doc z)]
@@ -2057,10 +2057,12 @@
               [trimmed (%string doc (%skip-blanks doc u) (%skip-blanks-back doc z u))])
          (and (not (memv (%char doc u) `(#\space #\tab #\>)))
               (not (eqv? (%char doc a) #\>))
+              ;; Code points, as markdown-incomplete-setext-p counts them,
+              ;; though the underline written counts display width.
               (or (not (fx= (string-length trimmed) (string-length text))) (not (string=? raw text)))
               (let ([before (%blank-before doc a)] [after (%blank-after doc z)])
                 (cons (%edit a z (string-append before text "\n"
-                                   (make-string (string-length text) (if (fx= (%heading-level h) 1) #\= #\-)) after))
+                                   (make-string (string-width text) (if (fx= (%heading-level h) 1) #\= #\-)) after))
                       (fx+ a (string-length before) (string-length text))))))]
       [else
        (let* ([l (car h-or-rule)] [e (%eol doc l)] [strings (buffers:with-buffer b (hr-strings))]
@@ -3001,7 +3003,7 @@
               [a (%heading-line h)] [z (%eol doc (%heading-end h))]
               [before (%blank-before doc a)] [after (%blank-after doc z)]
               [heading (if (fx<= level 2)
-                           (string-append text "\n" (make-string (string-length text) (if (fx= level 2) #\- #\=)))
+                           (string-append text "\n" (make-string (string-width text) (if (fx= level 2) #\- #\=)))
                            (string-append (make-string level #\#) " " text))])
          (buffers:replace! b a z (string-append before heading after))
          (views:set-cursor! c (fx+ a (string-length before) (string-length (if (fx<= level 2) text heading))) #f))]

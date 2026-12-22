@@ -181,8 +181,21 @@
   (check-equal? '("|\n" () none #f) (markdown-test/commands:run "#|\n" "C-c C--" '() '()))
   (check-equal? '("> - b|\n> - a\n" () none #f) (markdown-test/commands:run "> - a\n> - b|\n" "C-c <up>" '() '())))
 
-(test "a setext underline is as long as its text in code points, where markdown-mode measures display width"
-  (check-equal? '("日本|\n==\n\n" () none #f) (markdown-test/commands:run "日本|\n" "C-c C-s !" '() '())))
+(test "a setext underline is as long as its text's display width, as markdown-mode"
+  (check-equal? '("日本|\n====\n\n" () none #f) (markdown-test/commands:run "日本|\n" "C-c C-s !" '() '()))
+  (check-equal? '("cafe\x301;|\n----\n\n" () none #f) (markdown-test/commands:run "cafe\x301;|\n" "C-c C-s @" '() '()))
+  (check-equal? '("\x1F1EF;\x1F1F5; x|\n====\n\n" () none #f) (markdown-test/commands:run "\x1F1EF;\x1F1F5; x|\n" "C-c C-s !" '() '()))
+  (check-equal? '("日本|\n====\n\n" () none #f) (markdown-test/commands:run "日本|\n---\n" "C-c C--" '() '()))
+  (check-equal? '("日本|\n----\n\n" () none #f) (markdown-test/commands:run "日本|\n===\n" "C-c C-=" '() '())))
+
+(test "C-c C-] writes a setext underline by display width but finds it complete by code points, as markdown-mode"
+  (check-equal? '("日本 語|\n=======\n\n" () none #f) (markdown-test/commands:run "日本  語|\n===\n" "C-c C-]" '() '()))
+  (check-equal? '("日本|\n====\n\n" () none #f) (markdown-test/commands:run "日本|\n====\n" "C-c C-]" '() '()))
+  (check-equal? '("日本|\n==\n" () none "Markup at point is complete") (markdown-test/commands:run "日本|\n==\n" "C-c C-]" '() '())))
+
+(test "an emoji ZWJ sequence underlines as one cluster of two columns, where markdown-mode under emacs --batch, which composes no emoji, counts two columns for each emoji in it"
+  (check-equal? '("\x1F468;\x200D;\x1F469;\x200D;\x1F467;|\n==\n\n" () none #f)
+    (markdown-test/commands:run "\x1F468;\x200D;\x1F469;\x200D;\x1F467;|\n" "C-c C-s !" '() '())))
 
 (test "C-c C-u from a section's text goes to its heading, without markdown-mode's message that it is at the top"
   (check-equal? '("|# A\n\npara\n" () none #f) (markdown-test/commands:run "# A\n\npa|ra\n" "C-c C-u" '() '()))

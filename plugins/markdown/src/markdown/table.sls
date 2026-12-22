@@ -2,7 +2,7 @@
   (export table-line? separator-line? row-edge? column-at aligned-table cell-after cell-before row-after with-blank-row
           with-blank-column without-column with-column-moved with-column-alignment transposed-table sorted-table converted-lines
           blank-table)
-  (import (chezscheme))
+  (import (chezscheme) (unicode-width))
 
   (define (blank? c) (or (char=? c #\space) (char=? c #\tab)))
 
@@ -107,7 +107,7 @@
                pieces))))
 
   (define (padded cell width right?)
-    (let ([pad (make-string (fxmax 0 (fx- width (string-length cell))) #\space)])
+    (let ([pad (make-string (fxmax 0 (fx- width (string-width cell))) #\space)])
       (string-append " " (if right? (string-append pad cell) (string-append cell pad)) " ")))
 
   (define (join strings between)
@@ -124,10 +124,9 @@
         [(delimiter-row? (car lines)) (and previous (length (row-cells previous)))]
         [else (loop (cdr lines) (car lines))])))
 
-  ;; Widths count code points: Tuna has no display width, which
-  ;; markdown-mode's markdown-table-align counts. The delimiter row takes
-  ;; the header's cell count, where markdown-mode's takes the widest row's,
-  ;; since GitHub stops reading a table whose counts differ.
+  ;; The delimiter row takes the header's cell count, where markdown-mode's
+  ;; takes the widest row's, since GitHub stops reading a table whose
+  ;; counts differ.
   (define (aligned lines)
     (let* ([indent (substring (car lines) 0 (skip-blanks (car lines) 0))]
            [spec (find delimiter-row? lines)]
@@ -135,7 +134,7 @@
       (if (null? rows)
           (values lines "Empty table")
           (let* ([count (apply max (map length rows))]
-                 [widths (map (lambda (i) (apply max 1 (map (lambda (r) (string-length (nth-or r i ""))) rows))) (iota count))]
+                 [widths (map (lambda (i) (apply max 1 (map (lambda (r) (string-width (nth-or r i ""))) rows))) (iota count))]
                  [rule-count (let ([h (header-count lines)]) (if (and h (fx> h 0)) h count))]
                  [fmts (alignments spec)]
                  [rule (string-append indent "|"
@@ -157,7 +156,7 @@
                              (join (map (lambda (cell i)
                                           (let ([w (list-ref widths i)] [fmt (nth-or fmts i #f)])
                                             (padded (if (eq? fmt 'center)
-                                                        (string-append (make-string (fxquotient (fx- w (string-length cell)) 2) #\space) cell)
+                                                        (string-append (make-string (fxquotient (fx- w (string-width cell)) 2) #\space) cell)
                                                         cell)
                                                     w (eq? fmt 'right))))
                                         cells (iota (length cells)))

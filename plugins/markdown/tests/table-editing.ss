@@ -37,9 +37,9 @@
     (list (cons "^" markdown:table-sort-lines) (cons "|" markdown:table-convert-region) (cons "t" markdown:table-transpose)))
   (check (eq? markdown:insert-table (tables:ref markdown:style-keymap "t" #f))))
 
-(test "a column is as wide as its widest cell in code points, where markdown-mode counts a wide character's display width"
-  (check-equal? '("| 日本 | b |\n|----|---|\n| @c  | d |\n" () none #f)
-    (run "| 日本 | b |\n|---|---|\n| c@ | d |\n" "C-c C-d")))
+(test "an emoji ZWJ sequence is one cluster of two columns, where markdown-mode under emacs --batch, which composes no emoji, counts two columns for each emoji in it"
+  (check-equal? '("| \x1F468;\x200D;\x1F469;\x200D;\x1F467; | b |\n|----|---|\n| @c  | d |\n" () none #f)
+    (run "| \x1F468;\x200D;\x1F469;\x200D;\x1F467; | b |\n|---|---|\n| c@ | d |\n" "C-c C-d")))
 
 (test "a last cell of one character with no closing pipe is kept, where markdown-mode's align drops it"
   (check-equal? '("| a | b |\n|---|---|\n| @c | d |\n" () none #f)
@@ -152,7 +152,7 @@
 (test "a changed last row keeps having no line break after it, where markdown-mode's align adds one"
   (check-equal? '("| aaa |\n| @b   |" () none #f) (run "| aaa |\n| b@ |" "C-c C-d")))
 
-(test "a tab in a cell counts as one code point, where markdown-mode counts its display width"
+(test "a tab in a cell counts as one column, where markdown-mode counts tab-width columns"
   (check-equal? '("| a\tb | c |\n|-----|---|\n| @d   | e |\n" () none #f)
     (run "| a\tb | c |\n|---|---|\n| d@ | e |\n" "C-c C-d")))
 
