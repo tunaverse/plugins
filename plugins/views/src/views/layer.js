@@ -7,9 +7,10 @@ import { landing, placeOf, read, unitsBefore } from 'views-rows'
 let host = null
 let confirmedState = null
 // The inputs posted and not yet ended, oldest first: each its number N,
-// its ITEM, and for an edit or a select its NAMES as Tuna will read
-// them, ONE where both ends are one name, HIDDEN once a screen no longer
-// says how its names moved, and the STEP it showed.
+// its ITEM, and for an edit, a select or a press its NAMES as Tuna will
+// read them, SPAN where the two are the ends of an edit's range, HIDDEN
+// once a screen no longer says how its names moved, and the STEP it
+// showed.
 let pending = []
 // The layer: what the page shows that no screen has confirmed, one step
 // per input shown, in order. A step's EDITS replace positions as shown
@@ -435,9 +436,10 @@ export function wrote(w, fn) {
 }
 
 // Where a place goes through edits made after it was named, as Tuna
-// follows it: a place that starts a range or stands alone keeps to the
-// text after it, one that ends a range to the text before it, and one
-// inside text taken out is gone. EDITS are [start, removed, inserted].
+// follows it: the END of an edit's range keeps to the text before it,
+// any other place, a selection's ends among them, to the text after it,
+// and one inside text taken out is gone. EDITS are [start, removed,
+// inserted].
 function follow(p, edits, end) {
   for (const [s, removed, inserted] of edits) {
     if (end ? p <= s : p < s) continue
@@ -502,8 +504,7 @@ function moveNames(moved, told, version) {
       const p = follows(tagged[0][1] + name.off, end, tagged[0][0])
       return p === null ? null : { pos: p, version }
     }
-    const a = one(entry.names[0], false)
-    entry.names = [a, entry.one ? a : one(entry.names[1], true)]
+    entry.names = [one(entry.names[0], false), one(entry.names[1], entry.span)]
   }
 }
 
@@ -521,7 +522,7 @@ function stepOf(entry) {
     from = to = c.point
   } else {
     from = shownEnd(entry.names[0], false)
-    to = entry.one ? from : shownEnd(entry.names[1], item.type === 'edit')
+    to = shownEnd(entry.names[1], entry.span)
   }
   if (from === null || to === null) return null
   if (item.type === 'select') {
@@ -780,7 +781,7 @@ function note(detail) {
     : item.type === 'pointer' && item.caret !== undefined ? [item.caret, item.caret] : undefined
   if (ends !== undefined) {
     entry.names = Array.isArray(ends) && confirmedState !== null ? ends.map(heldName) : undefined
-    entry.one = Array.isArray(ends) && JSON.stringify(ends[0]) === JSON.stringify(ends[1])
+    entry.span = item.type === 'edit' && JSON.stringify(ends?.[0]) !== JSON.stringify(ends?.[1])
   } else if (item.type === 'edit') {
     entry.names = null
   }

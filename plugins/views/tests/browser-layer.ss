@@ -466,6 +466,45 @@
   (quiet!)
   (check-equal? '(3 2) (list (views:point v) (views:mark v))))
 
+;; Where the page shows the text and the selected view's cursor: the
+;; line's text, point, and the mark where a region shows, or #f.
+(define (shown-state)
+  (let ([c (evaluate (string-append
+                       "import('views-layer').then((m) => { const s = window.__host().parentElement; const c = m.displayed(s)?.cursors[0];"
+                       " if (c !== undefined) return [c.point, c.mark]; const [mark, point] = JSON.parse(s.getAttribute('selection')); return [point, mark]; })"))])
+    (list (line 0) (vector-ref c 0) (let ([m (vector-ref c 1)]) (and (fixnum? m) (not (= m (vector-ref c 0))) m)))))
+
+(define (tuna-state)
+  (let ([s (text)] [p (views:point v)] [m (views:mark v)])
+    (list (substring s 0 (- (string-length s) 1)) p (and m (not (= m p)) m))))
+
+;; Edits another writer makes, each FROM, TO and its text, beside, in and
+;; over the range from 5 to 9.
+(define others-edits
+  '(((9 9 "+++")) ((5 5 "+++")) ((7 7 "+++")) ((2 2 "+++")) ((12 12 "+++"))
+    ((7 9 "")) ((3 5 "")) ((9 11 "")) ((5 7 "")) ((6 7 "")) ((8 10 "")) ((4 6 "")) ((3 12 "")) ((5 9 ""))
+    ((9 9 "+") (9 10 "")) ((5 5 "+") (4 5 "")) ((7 9 "") (7 7 "++"))))
+
+(test "a pending selection and a pending edit stand where Tuna puts them, whatever another writer does beside, in and over them"
+  (for-each
+    (lambda (pending)
+      (for-each
+        (lambda (edits)
+          (set-text! "hello brave world\n" 1)
+          (hold!)
+          (pending)
+          (test-runner:wait-until (lambda () (= 1 (posted-count))))
+          (for-each (lambda (e) (buffers:replace! b (car e) (cadr e) (caddr e))) edits)
+          (settle!)
+          (let ([shown (shown-state)])
+            (test-runner:reports-during (lambda () (release!) (quiet!)))
+            (check-equal? (cons edits (tuna-state)) (cons edits shown))))
+        others-edits))
+    (list (lambda () (select! '(0 . 4) '(0 . 8)))
+          (lambda () (select! '(0 . 8) '(0 . 4)))
+          (lambda () (dispatch! "insertReplacementText" "Z" '(0 . 4) '(0 . 8)))
+          (lambda () (dispatch! "insertText" "Z" '(0 . 4))))))
+
 (define (edits-twice buffer e)
   (when (equal? "twice" (buffers:piece-text (buffers:edit-inserted e)))
     (buffers:replace! buffer 1 1 "!")))
