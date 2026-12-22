@@ -1,11 +1,11 @@
 (library (ui tree)
-  (export make-row row? row-key row-label row-keymap row-value row-branch?
+  (export make-row row? row-key row-label row-keymap row-value row-branch? row-rows
 
-          make-tree tree-shown tree-root tree-node
+          for-each-row make-tree tree-shown tree-root tree-node above?
 
-          node-row node-parent node-children node-out-of-date? node-index node-depth node-place node-siblings node-expanded? sibling first-child
+          node-row node-parent node-children live-children node-out-of-date? node-index node-depth node-place node-siblings node-expanded? sibling first-child
 
-          node-open? node-in-sight?
+          node-open? node-in-sight? set-out-of-date! outdate-below!
           set-open! close-all!
           set-children! arrange! place-for forget-dropped!
           rename!
@@ -16,13 +16,15 @@
   (define-record-type row
     (nongenerative)
     (sealed #t)
-    (fields key label keymap value branch? open?))
+    (fields key label keymap value branch? open? rows))
 
   ;; children is #f until the rows below are first read. A child counts
   ;; only while its parent is this node: a row that moves is taken by its
   ;; new parent, and the old one's list is replaced at its next read. A
-  ;; node that went and came back has the children it had, out of date. index
-  ;; is #f for a node the last arrange! did not show.
+  ;; node that went and came back has the children it had, out of date, and
+  ;; so has one whose row carried them and now says to read them, and one a
+  ;; child was taken from. index is #f for a node the last arrange! did not
+  ;; show.
   (define-record-type node
     (sealed #t)
     (fields (mutable row) (mutable parent) (mutable children) (mutable out-of-date?) (mutable index) (mutable depth) (mutable place)
@@ -73,6 +75,13 @@
 
   (define (live-children n) (filter (lambda (c) (eq? (node-parent c) n)) (or (node-children n) '())))
 
+  (define (set-out-of-date! n) (node-out-of-date?-set! n #t))
+
+  ;; The rows a row carries came with it, so a refresh from above reaches
+  ;; the branches below them that carry none.
+  (define (outdate-below! n)
+    (for-each (lambda (c) (if (row-rows (node-row c)) (outdate-below! c) (set-out-of-date! c))) (live-children n)))
+
   (define (sibling n place) (list-ref (live-children (node-parent n)) place))
 
   (define (first-child n)
@@ -82,45 +91,62 @@
     (node-parent-set! n #f)
     (tree-dropped-set! t (cons n (tree-dropped t))))
 
+  (define (for-each-row proc rows)
+    (for-each (lambda (r) (proc r) (when (row-rows r) (for-each-row proc (row-rows r)))) rows))
+
   ;; A row found below another branch too has moved when that branch goes
-  ;; with this read, or when its rows are out of date: hidden, since they
-  ;; are read again as they come into sight, or themselves or a branch
-  ;; above them being read.
-  (define (check-rows t n rows out-of-date?)
-    (define (wrong message . irritants)
-      (apply assertion-violation 'ui:make-tree message irritants))
-    (unless (and (list? rows) (for-all row? rows))
-      (wrong "children returned what is not a list of rows" rows))
+  ;; with these rows, or when its rows are out of date: hidden, since
+  ;; place-rows! has them read as they come into sight, or themselves or a
+  ;; branch above them being read.
+  ;; A row among these keeps the rows it had below it only as a branch
+  ;; that carries none and stays below the branch it was below.
+  (define (check-keys who t n rows out-of-date?)
+    (define (wrong key) (assertion-violation who "two rows of one key" key))
     (let ([keys (make-hashtable key-hash equal?)])
+      (define (keeps? r parent)
+        (let ([old (known-node t (row-key r))])
+          (and old parent (row-branch? r) (not (row-rows r)) (eq? (node-parent old) parent))))
+      (define (replaced? p)
+        (or (eq? p n) (and (node-row p) (eq? (hashtable-ref keys (node-key p) #f) 'replaced))))
       (define (goes? c)
         (let ([p (node-parent c)])
-          (and p (if (eq? p n) (not (hashtable-contains? keys (node-key c))) (goes? p)))))
-      (for-each
-        (lambda (r)
-          (when (hashtable-contains? keys (row-key r))
-            (wrong "two rows of one key" (row-key r)))
-          (hashtable-set! keys (row-key r) #t))
-        rows)
-      (for-each
+          (and p (if (replaced? p) (not (hashtable-contains? keys (node-key c))) (goes? p)))))
+      (let note! ([rows rows] [parent n])
+        (for-each
+          (lambda (r)
+            (when (hashtable-contains? keys (row-key r))
+              (wrong (row-key r)))
+            (hashtable-set! keys (row-key r) (if (keeps? r parent) 'kept 'replaced))
+            (note! (or (row-rows r) '()) (known-node t (row-key r))))
+          rows))
+      (for-each-row
         (lambda (r)
           (let* ([other (known-node t (row-key r))] [parent (and other (node-parent other))])
-            (when (and parent (not (eq? parent n)) (not (goes? parent))
+            (when (and parent
                        (or (above? other n)
-                           (and (node-in-sight? t other)
+                           (and (not (replaced? parent)) (not (goes? parent)) (node-in-sight? t other)
                                 (let stale ([p parent]) (or (not p) (and (not (out-of-date? p)) (stale (node-parent p))))))))
-              (wrong "two rows of one key" (row-key r)))))
+              (wrong (row-key r)))))
         rows)))
 
-  (define (set-children! t n rows out-of-date?)
-    (check-rows t n rows out-of-date?)
+  (define (set-children! who t n rows out-of-date?)
+    (check-keys who t n rows out-of-date?)
+    (place-rows! t n rows))
+
+  (define (place-rows! t n rows)
     (let* ([before (live-children n)]
            [children
             (map (lambda (r)
                    (let ([kept (known-node t (row-key r))])
                      (cond
                        [kept
+                        (when (and (row-rows (node-row kept)) (not (row-rows r)))
+                          (node-out-of-date?-set! kept #t))
                         (node-row-set! kept r)
-                        (unless (node-parent kept) (node-out-of-date?-set! kept #t))
+                        (let ([parent (node-parent kept)])
+                          (cond
+                            [(not parent) (node-out-of-date?-set! kept #t)]
+                            [(not (eq? parent n)) (node-out-of-date?-set! parent #t)]))
                         (node-parent-set! kept n)
                         (unless (row-branch? r)
                           (for-each (lambda (c) (drop! t c)) (live-children kept))
@@ -136,7 +162,8 @@
       (for-each (lambda (c) (eq-hashtable-set! kept c #t)) children)
       (for-each (lambda (c) (unless (eq-hashtable-contains? kept c) (drop! t c))) before)
       (node-out-of-date?-set! n #f)
-      (node-children-set! n children)))
+      (node-children-set! n children)
+      (for-each (lambda (c r) (when (row-rows r) (place-rows! t c (row-rows r)))) children rows)))
 
   (define (forget! t n)
     (let ([key (node-key n)])
@@ -217,7 +244,7 @@
             (drop! t replaced)
             (hashtable-delete! (tree-opened t) key)
             (hashtable-delete! (tree-marks t) key))
-          (node-row-set! n (make-row key (row-label old) (row-keymap old) (row-value old) (row-branch? old) (row-open? old)))))
+          (node-row-set! n (make-row key (row-label old) (row-keymap old) (row-value old) (row-branch? old) (row-open? old) (row-rows old)))))
       (rename-keys! (tree-nodes t) new-key))
     (rename-keys! (tree-opened t) new-key)
     (rename-keys! (tree-marks t) new-key))

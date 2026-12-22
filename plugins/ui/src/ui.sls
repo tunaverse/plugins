@@ -1270,7 +1270,9 @@
   (hook tree-mode-hook)
   (plugin-only #t))
 
-(define (%make-tree-row who key label keymap value branch? open?)
+(define (%tree-rows? v) (and (list? v) (for-all tree:row? v)))
+
+(define (%make-tree-row who key label keymap value branch? open? rows)
   (unless (and key (plain-data:plain-data? key))
     (assertion-violation who "a row's key is #f or not plain data" key))
   (unless (string? label)
@@ -1279,22 +1281,26 @@
     (assertion-violation who "a row's label holds a line break" label))
   (unless (or (not keymap) (tables:table? keymap))
     (assertion-violation who "a row's keymap is neither a keymap nor #f" keymap))
-  (tree:make-row key label keymap value branch? open?))
+  (unless (or (not rows) (%tree-rows? rows))
+    (assertion-violation who "the rows below a row are neither a list of rows nor #f" rows))
+  (tree:make-row key label keymap value branch? open? rows))
 
 (define tree-leaf
   (case-lambda
     [(key label keymap) (tree-leaf key label keymap #f)]
-    [(key label keymap value) (%make-tree-row 'ui:tree-leaf key label keymap value #f #f)]))
+    [(key label keymap value) (%make-tree-row 'ui:tree-leaf key label keymap value #f #f #f)]))
 
 (define tree-branch
   (case-lambda
     [(key label keymap) (tree-branch key label keymap #f)]
-    [(key label keymap value) (%make-tree-row 'ui:tree-branch key label keymap value #t #f)]))
+    [(key label keymap value) (tree-branch key label keymap value #f)]
+    [(key label keymap value rows) (%make-tree-row 'ui:tree-branch key label keymap value #t #f rows)]))
 
 (define tree-open-branch
   (case-lambda
     [(key label keymap) (tree-open-branch key label keymap #f)]
-    [(key label keymap value) (%make-tree-row 'ui:tree-open-branch key label keymap value #t #t)]))
+    [(key label keymap value) (tree-open-branch key label keymap value #f)]
+    [(key label keymap value rows) (%make-tree-row 'ui:tree-open-branch key label keymap value #t #t rows)]))
 
 (define (%check-tree-row who row)
   (unless (tree:row? row)
@@ -1311,7 +1317,7 @@
 (module %trees
   (state-of open-tree! close-tree! tree-state-buffer tree-state-model tree-state-parent tree-state-owner tree-state-draw-row
    tree-state-draw-failed? tree-state-draw-failed?-set!
-   refresh-all! refresh-below! run-asked! expand! collapse! collapse-all! reveal! rename-rows!
+   refresh-all! refresh-below! give-rows! run-asked! expand! collapse! collapse-all! reveal! rename-rows!
    row-index-at label-start)
 
   ;; Reads are kept by key, not by node, so a branch that goes and comes
@@ -1328,12 +1334,14 @@
                (make-hashtable key-hash equal?) (make-hashtable key-hash equal?) '() #f '() #f #f)))))
 
   ;; A deep reading is followed by one of each open branch it finds. The
-  ;; rows of an outdated one, which began before keys changed or found its
-  ;; branch closed, would bring the old keys back.
+  ;; rows of an outdated one, which found its branch closed, or began
+  ;; before keys changed or rows were given, would bring old rows back. A
+  ;; dropped one, whose branch was given its rows meanwhile, runs on, since
+  ;; reads of one branch never overlap, and only holds up the next.
   (define-record-type reading
     (sealed #t)
-    (fields key (mutable deep?) (mutable waiters) (mutable next) (mutable outdated?) (mutable result))
-    (protocol (lambda (new) (lambda (key deep? waiters) (new key deep? waiters #f #f #f)))))
+    (fields key (mutable deep?) (mutable waiters) (mutable next) (mutable outdated?) (mutable dropped?) (mutable result))
+    (protocol (lambda (new) (lambda (key deep? waiters) (new key deep? waiters #f #f #f #f)))))
 
   (define-record-type failure (sealed #t) (fields condition))
 
@@ -1352,11 +1360,17 @@
 
   (define (alive? s) (eq? (state-of (tree-state-buffer s)) s))
 
+  (define (being-read? s key)
+    (let ([r (hashtable-ref (tree-state-reads s) key #f)])
+      (and r (or (not (reading-dropped? r)) (reading-next r)) #t)))
+
   (define (out-of-date? s n)
     (let ([key (key-of n)])
       (or (tree:node-out-of-date? n)
-          (hashtable-contains? (tree-state-reads s) key)
+          (being-read? s key)
           (hashtable-contains? (tree-state-asked s) key))))
+
+  (define (given-rows? n) (let ([r (tree:node-row n)]) (and r (tree:row-rows r) #t)))
 
   (define (open-tree! b children draw-row parent)
     (let ([s (make-tree-state b children draw-row parent)])
@@ -1387,11 +1401,11 @@
 
   (define (read-rows! s r)
     (let ([n (and (alive? s) (node-of s (reading-key r)))])
-      (if (and n (open? s n))
-          (reading-result-set! r
-            (guard (c [(not (warning-only? c)) (make-failure c)])
-              (buffers:with-buffer (tree-state-buffer s) ((tree-state-children s) (tree:node-row n)))))
-          (reading-outdated?-set! r #t))
+      (reading-outdated?-set! r (not (and n (open? s n))))
+      (unless (or (reading-outdated? r) (reading-dropped? r))
+        (reading-result-set! r
+          (guard (c [(not (warning-only? c)) (make-failure c)])
+            (buffers:with-buffer (tree-state-buffer s) ((tree-state-children s) (tree:node-row n))))))
       (land! s r)))
 
   (define (land! s r)
@@ -1443,8 +1457,10 @@
 
   (define (refresh-below! s key)
     (let ([n (node-of s key)])
-      (when (and n (open? s n) (tree:node-in-sight? (tree-state-model s) n))
-        (read-when-drawn! s key #f))))
+      (when n
+        (if (and (open? s n) (tree:node-in-sight? (tree-state-model s) n))
+            (read-when-drawn! s key #f)
+            (tree:set-out-of-date! n)))))
 
   ;; It runs after the reads that ended with the one that spawned it, so
   ;; two thousand folders read at once are one edit, not two thousand.
@@ -1459,9 +1475,12 @@
               (tell-waiters! s r c)
               (read-on! s r))
             landed failures)
-          (when (up-to-date? s)
-            (tree-state-moved-points-set! s '())
-            (tree:forget-dropped! (tree-state-model s)))))))
+          (forget-moved! s)))))
+
+  (define (forget-moved! s)
+    (when (up-to-date? s)
+      (tree-state-moved-points-set! s '())
+      (tree:forget-dropped! (tree-state-model s))))
 
   (define (up-to-date? s)
     (and (fx= (hashtable-size (tree-state-reads s)) 0) (fx= (hashtable-size (tree-state-asked s)) 0)
@@ -1477,18 +1496,33 @@
         (cond
           [(reading-next r) (leave-to-next!)]
           [else
-           (when (reading-key r) (tree:set-open! t n #f))
+           (when (reading-key r)
+             (tree:set-open! t n #f)
+             (tree:set-out-of-date! n))
            c]))
       (hashtable-delete! (tree-state-reads s) (reading-key r))
       (cond
-        [(not (and n (open? s n))) #f]
+        [(reading-dropped? r) #f]
+        [(not (and n (open? s n)))
+         (when n (tree:set-out-of-date! n))
+         #f]
         [(reading-outdated? r) (leave-to-next!)]
         [(failure? result) (fail (failure-condition result))]
         [else
          (tree-state-draw-failed?-set! s #f)
          (guard (c [(assertion-violation? c) (fail c)])
-           (tree:set-children! t n result (lambda (p) (out-of-date? s p)))
+           (unless (%tree-rows? result)
+             (assertion-violation 'ui:make-tree "children returned what is not a list of rows" result))
+           (tree:set-children! 'ui:make-tree t n result (lambda (p) (out-of-date? s p)))
+           (for-each-with-rows (lambda (key) (outdate-reading! s key)) result)
            #f)])))
+
+  (define (for-each-with-rows proc rows)
+    (tree:for-each-row (lambda (row) (when (tree:row-rows row) (proc (tree:row-key row)))) rows))
+
+  (define (outdate-reading! s key)
+    (let ([r (hashtable-ref (tree-state-reads s) key #f)])
+      (when r (reading-outdated?-set! r #t))))
 
   ;; A cancelled command no longer waits, and its read's failure is still
   ;; told to someone.
@@ -1505,12 +1539,51 @@
         [(not (and n (open? s n))) (when next (resume-all! (reading-waiters next) void))]
         [(and next (null? (reading-waiters next))) (read-when-drawn! s (reading-key r) (or (reading-deep? r) (reading-deep? next)))]
         [next (read-now! s (reading-key r) (or (reading-deep? r) (reading-deep? next)) (reading-waiters next))]
-        [else
-         (for-each
-           (lambda (c)
-             (when (and (open? s c) (or (reading-deep? r) (tree:node-out-of-date? c)))
-               (read-when-drawn! s (key-of c) #t)))
-           (or (tree:node-children n) '()))])))
+        [(not (reading-dropped? r))
+         (when (reading-deep? r) (tree:outdate-below! n))
+         (read-below! s n)])))
+
+  (define (read-below! s n)
+    (for-each
+      (lambda (c)
+        (when (open? s c)
+          (if (tree:node-out-of-date? c)
+              (read-when-drawn! s (key-of c) #t)
+              (read-below! s c))))
+      (tree:live-children n)))
+
+  (define (drop-reading! s n)
+    (let* ([key (key-of n)] [r (hashtable-ref (tree-state-reads s) key #f)] [next (and r (reading-next r))])
+      (when (or (hashtable-ref (tree-state-asked s) key #f) (and r (reading-deep? r)) (and next (reading-deep? next)))
+        (tree:outdate-below! n))
+      (hashtable-delete! (tree-state-asked s) key)
+      (when r
+        (resume-all! (reading-waiters r) void)
+        (when next (resume-all! (reading-waiters next) void))
+        (reading-waiters-set! r '())
+        (reading-next-set! r #f)
+        (reading-deep?-set! r #f)
+        (reading-dropped?-set! r #t))))
+
+  ;; Rows given are the newest word on every branch below N. A read under
+  ;; way of one that got rows is dropped, and one of another is made again,
+  ;; since it may claim a row that has moved.
+  (define (give-rows! s n rows)
+    (call-with-cancellation-masked
+      (lambda (restore)
+        (tree:set-children! 'ui:set-tree-rows! (tree-state-model s) n rows (lambda (p) (and (not (eq? p n)) (out-of-date? s p))))
+        (tree-state-draw-failed?-set! s #f)
+        (drop-reading! s n)
+        (for-each-with-rows (lambda (key) (drop-reading! s (node-of s key))) rows)
+        (vector-for-each
+          (lambda (key)
+            (let ([c (node-of s key)]) (when (and c (tree:above? n c)) (outdate-reading! s key))))
+          (hashtable-keys (tree-state-reads s)))
+        (when (and (open? s n) (tree:node-in-sight? (tree-state-model s) n))
+          (read-below! s n))
+        (write-rows! s)
+        (forget-moved! s)))
+    (tell-changed! s))
 
   (define (row-node doc p)
     (define (row? n) (and (document:node? n) (eq? (document:node-kind n) %tree-row-kind)))
@@ -1577,10 +1650,13 @@
                       (let ([result (change!)])
                         (write-rows! s)
                         result)))])
-      (when (tree-state-changed? s)
-        (tree-state-changed?-set! s #f)
-        (buffers:with-buffer (tree-state-buffer s) (tree-rows-changed (tree-state-buffer s))))
+      (tell-changed! s)
       result))
+
+  (define (tell-changed! s)
+    (when (tree-state-changed? s)
+      (tree-state-changed?-set! s #f)
+      (buffers:with-buffer (tree-state-buffer s) (tree-rows-changed (tree-state-buffer s)))))
 
   (define (wait-for start!)
     (suspend (lambda (resume) (start! (cons (make-waiter (current-task) resume) '())))))
@@ -1608,6 +1684,12 @@
   (define (expand! s n)
     (let ([key (key-of n)] [t (tree-state-model s)])
       (cond
+        [(and (given-rows? n) (not (out-of-date? s n)))
+         (unless (open? s n)
+           (change-rows! s
+             (lambda ()
+               (tree:set-open! t n #t)
+               (read-below! s n))))]
         [(not (open? s n))
          (change-rows! s
            (lambda ()
@@ -1615,7 +1697,7 @@
              (read-now! s key #t '())))
          (wait-for-reading s key)]
         [(or (out-of-date? s n) (deep-read-above? s n))
-         (unless (hashtable-contains? (tree-state-reads s) key)
+         (unless (being-read? s key)
            (read-now! s key #t '()))
          (wait-for-reading s key)])))
 
@@ -1641,13 +1723,13 @@
   (define (child-of s n key)
     (let ([c (node-of s key)]) (and c (eq? (tree:node-parent c) n) c)))
 
-  ;; The rows below an open branch are read again when they lack KEY, which
-  ;; may name something made since they were read.
+  ;; The rows a branch was known to have are read again when they lack KEY,
+  ;; which may name something made since they were read or given.
   (define (find-below! s n key)
-    (let ([stale? (or (not (open? s n)) (out-of-date? s n))])
-      (when stale? (expand! s n))
+    (let ([known? (and (or (open? s n) (given-rows? n)) (not (out-of-date? s n)))])
+      (unless (and known? (open? s n)) (expand! s n))
       (or (child-of s n key)
-          (and (not stale?)
+          (and known?
                (begin
                  (wait-for (lambda (waiters) (read-now! s (key-of n) #f waiters)))
                  (child-of s n key))))))
@@ -1676,7 +1758,7 @@
           (lambda (r)
             (let ([key (and (reading-key r) (new-key (reading-key r)))] [next (reading-next r)])
               (reading-outdated?-set! r #t)
-              (when key
+              (when (and key (or next (not (reading-dropped? r))))
                 (read-now! s key #t (append (reading-waiters r) (if next (reading-waiters next) '())))
                 (reading-waiters-set! r '())
                 (reading-next-set! r #f))))
@@ -1718,6 +1800,12 @@
   (case-lambda
     [(tree) (refresh-all! (%check-tree 'ui:refresh-tree! tree))]
     [(tree key) (refresh-below! (%check-tree 'ui:refresh-tree! tree) key)]))
+
+(define (set-tree-rows! tree key rows)
+  (let ([s (%check-tree 'ui:set-tree-rows! tree)])
+    (unless (%tree-rows? rows)
+      (assertion-violation 'ui:set-tree-rows! "not a list of rows" rows))
+    (give-rows! s (if key (%check-branch 'ui:set-tree-rows! s key) (tree:tree-root (tree-state-model s))) rows)))
 
 (define (%check-branch who s key)
   (let ([n (and key (tree:tree-node (tree-state-model s) key))])
