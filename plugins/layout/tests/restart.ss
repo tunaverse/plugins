@@ -32,6 +32,11 @@
       (check-equal? (list (cadr expected) (cons (caddr expected) 1)) (read-datum (saved-file h "saved-selection"))))
     (passes "restart/second.ss" h)))
 
+(test "a tab brought forward is still in front after a restart, and the selected view still selected"
+  (let ([h (home "forward")])
+    (passes "restart/forward-first.ss" h)
+    (passes "restart/forward-second.ss" h)))
+
 (test "a saved layout its check refuses is set aside, and the default used"
   (for-each
     (lambda (name datum)

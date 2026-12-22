@@ -23,7 +23,7 @@
 (module %internals
   (check-main-thread check-view check-direction register-container! check-parts check-popup-parts check-region
    open-layout! opened-popups current-index index-atom index-of-id atom-of part-of
-   view-of atom-id selected-id shown-views select-id! set-zoom! current-zoom current-order zoom-region zoom-hides? zoom-shows? restore-zoom! children root-node
+   view-of atom-id selected-id shown-views select-id! bring-forward-id! set-zoom! current-zoom current-order zoom-region zoom-hides? zoom-shows? restore-zoom! children root-node
    locked-node? locked-in? title-of shown-buffer-name draw-layout draw-popups neighbour-of remove-part! check-removable removed-part removal-refusal node-datum
    note-batch save-now! selected-keymaps enclosing-keymaps most-recent-atom atoms-in order-views
    enclosing-region reference-atom other-view-in? deselect-id! same-node? same-region? visible-atoms index-atoms
@@ -539,6 +539,16 @@
     (let* ([a (index-atom (current-index) id)] [b (and a (views:buffer (view-of a)))])
       (when (and b (not (buffers:internal-name? (buffers:name b))) (not (views:previewing? (view-of a))))
         (buffers:move-to-front! b))))
+
+  ;; Right behind the selected view the id leads every container around it
+  ;; but one that holds the selected view in another part: showing it
+  ;; there would hide the selection.
+  (define (bring-forward-id! id)
+    (current-index)
+    (let ([selected (car view-order)])
+      (unless (eqv? id selected)
+        (reveal! id)
+        (set-order! (cons* selected id (remv id (remv selected view-order)))))))
 
   (define (zoom-shows? id)
     (or (index-atom (popups-index) id) (exists (lambda (a) (eqv? (atom-id a) id)) (shown-atoms))))
@@ -1849,6 +1859,14 @@
       (assertion-violation 'layout:select! "not a view in the layout" view))
     (select-id! id)
     (void)))
+
+(define (bring-forward! view)
+  (check-view 'layout:bring-forward! view)
+  (check-main-thread 'layout:bring-forward!)
+  (let ([id (views:id view)])
+    (unless (atom-of id)
+      (assertion-violation 'layout:bring-forward! "not a view in the layout" view))
+    (bring-forward-id! id)))
 
 (define (deselect! view)
   (check-view 'layout:deselect! view)
