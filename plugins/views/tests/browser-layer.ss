@@ -22,12 +22,8 @@
 
 (define (settle!) (test-browser:wait-for-applied page))
 
-;; The page's helpers: the rows edited natively; a point in a line's text
-;; the page may edit, K code units in; a native event the platform sends
-;; over the range from A to B, each a line and K, or at the caret; and a
-;; capture that makes a beforeinput's text unreadable while __unreadable
-;; is set, as an iPhone's dictation sends some words, so the browser
-;; writes it.
+;; An iPhone's dictation sends some words with no text the page can read,
+;; which the browser then writes: __unreadable makes a beforeinput so.
 (define helpers-js
   (string-append
     "(() => { if (window.__layer) return true; window.__layer = true;"
@@ -67,8 +63,6 @@
 
 (define (js-end end) (if end (format "[~a, ~a]" (car end) (cdr end)) "null"))
 
-;; The platform's edit over the range from A to B, each a pair of a line
-;; and a code unit in its text, or at the caret where A is #f.
 (define (dispatch! type data a . b)
   (evaluate (format "window.__dispatch(~s, ~a, ~a, ~a)" type (if data (json->string data) "null") (js-end a)
                     (if (null? b) "undefined" (js-end (car b))))))
@@ -76,7 +70,6 @@
 (define (select! a . b)
   (evaluate (format "window.__select(~a, ~a)" (js-end a) (if (null? b) "undefined" (js-end (car b))))))
 
-;; Text the browser writes, as one whose text the page cannot read.
 (define (browser-writes! s)
   (evaluate "(window.__unreadable = true)")
   (cdp! "Input.insertText" (cons "text" s))
@@ -84,7 +77,6 @@
 
 (define (hold!) (relay "hold('\"event\"')"))
 
-;; A key pressed while posts are held: no post reaches the network.
 (define (press-held! name . control)
   (test-browser:call (lambda () (page-press! page name (if (null? control) (modifiers) (modifiers control))))))
 
@@ -99,10 +91,8 @@
 
 (define (posted-count) (evaluate "window.__relay.log.length"))
 
-;; What the page posted as inputs since the last call: each item's type,
-;; with a key's name, an edit's text and range, a select's ends and a
-;; press's caret. A receipt names an input by its number, counted here
-;; from the first input of those posted.
+;; A receipt names an input by its number, counted here from the first
+;; input of those posted.
 (define (posted!)
   (let* ([bodies (filter (lambda (body) (assoc "event" (string->json body))) (vector->list (relay "log.splice(0)")))]
          [base (if (null? bodies) 0 (- (cdr (assoc "n" (cdr (assoc "event" (string->json (car bodies)))))) 1))])
@@ -136,13 +126,12 @@
   (test-runner:wait-until (lambda () (equal? s (text))) text)
   (settle!))
 
-;; Every input posted has ended and the page shows no text of its own.
 (define (quiet!)
   (test-runner:wait-until
     (lambda () (evaluate "(() => { const told = JSON.parse(document.querySelector('main#screen').dataset.inputs); return told[0] >= window.__posted && window.__dimmed() === '' })()")))
   (settle!))
 
-;; A screen that changes no text of the view: its carets hidden.
+;; Hiding a view's carets brings a screen that changes no text.
 (define (another-screen!)
   (let ([was (evaluate "window.__count()")])
     (options:set! views:cursor-visible (not (views:cursor-visible)))
@@ -200,11 +189,6 @@
 
 (buffers:define-layer faces-here (priority 0))
 
-;; Text put in at one place twice: by the page, from a platform's edit,
-;; and by the browser, as text the page cannot read. Both post the same
-;; inputs and show the same text; the text is taken out for what the
-;; page tells and put back after a screen; both end the same. SETUP!
-;; puts the buffer's text and point; PRELUDE runs once inputs are held.
 (define (both-ways name setup! k s prelude)
   (define (run write!)
     (setup!)
@@ -267,11 +251,10 @@
   (buffers:remove-span! (buffers:layer b faces-here) '((face . keyword)))
   (buffers:remove-span! (buffers:layer b faces-here) '((face . string))))
 
-;; Each recorded session of an iPhone's dictation in an empty line, as
-;; it reached the page: each event's type (insert or delete), its text,
-;; and its target range in the line's text. A range the next event
-;; names again is where the text no longer is once the page wrote the
-;; first, so a browser names the selection then.
+;; Recorded from an iPhone's dictation: each event's type (insert or
+;; delete), its text, and its target range in the line's text. A range the
+;; next event names again is where the text no longer is once the page
+;; wrote the first, so a browser names the selection then.
 (define sessions "[[\"\",[[\"i\",\"thi\",0,0],[\"i\",\"this\",3,3],[\"i\",\" \",3,3],[\"i\",\"is\",3,3],[\"i\",\" \",3,3],[\"i\",\"a\",3,3],[\"i\",\" \",3,3],[\"i\",\"test\",3,3],[\"i\",\" \",3,3],[\"i\",\"to\",3,3],[\"i\",\" \",3,3],[\"i\",\"see\",3,3],[\"i\",\" \",3,3],[\"i\",\"if\",3,3],[\"i\",\" \",3,3],[\"i\",\"the\",3,3],[\"i\",\" \",3,3],[\"i\",\"dictation\",3,3],[\"i\",\" \",3,3],[\"i\",\"is\",3,3],[\"i\",\" \",3,3],[\"i\",\"working\",3,3],[\"i\",\" \",3,3],[\"i\",\"well\",3,3],[\"i\",\" \",3,3],[\"i\",\"on\",3,3],[\"i\",\" \",3,3],[\"i\",\"my\",3,3],[\"i\",\" \",3,3],[\"i\",\"iPhone\",3,3]]],[\"\",[[\"i\",\"Apple\",0,0]]],[\"\",[[\"i\",\"thi\",0,0],[\"i\",\"this\",0,3],[\"i\",\"this is\",0,4],[\"i\",\"this is a\",0,7],[\"i\",\"this is a test to\",0,9],[\"i\",\"this is a test to see\",0,17],[\"i\",\"this is a test to see if the\",0,21],[\"i\",\"this is a test test to see if the\",0,28],[\"i\",\"this is a test to see if the dictation\",0,33],[\"i\",\"this is a test to see if the dictation is working\",0,38],[\"i\",\"this is a test to see if the dictation is working well on\",0,49],[\"i\",\"this is a test to see if the dictation is working well on my\",0,57],[\"i\",\"this is a test to see if the dictation is working well on my iPhone\",0,60],[\"i\",\"this\",0,67],[\"i\",\" \",0,67],[\"i\",\"is\",0,67],[\"i\",\" \",0,67],[\"i\",\"a\",0,67],[\"i\",\" \",0,67],[\"i\",\"test\",0,67],[\"i\",\" \",0,67],[\"i\",\"to\",0,67],[\"i\",\" \",0,67],[\"i\",\"see\",0,67],[\"i\",\" \",0,67],[\"i\",\"if\",0,67],[\"i\",\" \",0,67],[\"i\",\"the\",0,67],[\"i\",\" \",0,67],[\"i\",\"dictation\",0,67],[\"i\",\" \",0,67],[\"i\",\"is\",0,67],[\"i\",\" \",0,67],[\"i\",\"working\",0,67],[\"i\",\" \",0,67],[\"i\",\"well\",0,67],[\"i\",\" \",0,67],[\"i\",\"on\",0,67],[\"i\",\" \",0,67],[\"i\",\"my\",0,67],[\"i\",\" \",0,67],[\"i\",\"iPhone\",0,67]]],[\"\",[[\"i\",\"T\",0,0],[\"i\",\"The\",0,1],[\"i\",\"The dictation\",0,3],[\"i\",\"The dictation seems\",0,13],[\"i\",\"The dictation seems not\",0,19],[\"i\",\"The dictation seems not to\",0,23],[\"i\",\"The dictation seems not to be\",0,26],[\"i\",\"The dictation seems not to be working\",0,29],[\"i\",\"The dictation seems not to be working quite\",0,37],[\"i\",\"The dictation seems not to be working quite right\",0,43],[\"i\",\"The\",0,49],[\"i\",\" \",0,49],[\"i\",\"dictation\",0,49],[\"i\",\" \",0,49],[\"i\",\"seems\",0,49],[\"i\",\" \",0,49],[\"i\",\"not\",0,49],[\"i\",\" \",0,49],[\"i\",\"to\",0,49],[\"i\",\" \",0,49],[\"i\",\"be\",0,49],[\"i\",\" \",0,49],[\"i\",\"working\",0,49],[\"i\",\" \",0,49],[\"i\",\"quite\",0,49],[\"i\",\" \",0,49],[\"i\",\"right\",0,49]]],[\"The \",[[\"i\",\"The\",4,4],[\"i\",\"The dictation\",4,7],[\"i\",\"The dictation is bug\",4,17],[\"i\",\"The\",4,24],[\"i\",\" \",4,24],[\"i\",\"dictation\",4,24],[\"i\",\" \",4,24],[\"i\",\"is\",4,24],[\"i\",\" \",4,24],[\"i\",\"buggy\",4,24]]],[\"\",[[\"i\",\"ma\",0,0],[\"i\",\"mayb\",0,2],[\"d\",null,3,4],[\"i\",\"maybe\",3,3],[\"i\",\" \",3,3],[\"i\",\"it'll\",3,3],[\"i\",\" \",3,3],[\"i\",\"work\",3,3],[\"i\",\" \",3,3],[\"i\",\"better\",3,3],[\"i\",\" \",3,3],[\"i\",\"if\",3,3],[\"i\",\" \",3,3],[\"i\",\"I\",3,3],[\"i\",\" \",3,3],[\"i\",\"only\",3,3],[\"i\",\" \",3,3],[\"i\",\"have\",3,3],[\"i\",\" \",3,3],[\"i\",\"one\",3,3],[\"i\",\" \",3,3],[\"i\",\"connected\",3,3],[\"i\",\" \",3,3],[\"i\",\"device\",3,3]]],[\"\",[[\"i\",\"Th\",0,0],[\"i\",\"The\",0,2],[\"i\",\"The dictation is\",0,3],[\"i\",\"The dictation is buggy\",0,16],[\"i\",\"The\",0,22],[\"i\",\" \",0,22],[\"i\",\"dictation\",0,22],[\"i\",\" \",0,22],[\"i\",\"is\",0,22],[\"i\",\" \",0,22],[\"i\",\"buggy\",0,22]]]]")
 
 (define replay-js
@@ -302,11 +285,10 @@
           (check-equal? expected (line 0)))))
     (vector->list (string->json sessions))))
 
-;; Dictations that end in a burst of words: each revision over the one
-;; before it, the selection of the whole, then a token at a time, the
-;; first over the selection and the rest at the caret, as a browser
-;; whose text follows the page's names them. A word the browser writes
-;; as text the page cannot read is a U.
+;; Dictations that end in a burst of words, the first over the selected
+;; whole and the rest at the caret, as a browser whose text follows the
+;; page's names them. A word the browser writes as text the page cannot
+;; read is a U.
 (define bursts
   '(("dictation test this is another dictation test"
      (i "d" 0 0) (i "dict" 0 1) (i "dictati" 0 4) (i "dictation" 0 7) (i "dictation test this" 0 9)
@@ -466,8 +448,6 @@
   (quiet!)
   (check-equal? '(3 2) (list (views:point v) (views:mark v))))
 
-;; Where the page shows the text and the selected view's cursor: the
-;; line's text, point, and the mark where a region shows, or #f.
 (define (shown-state)
   (let ([c (evaluate (string-append
                        "import('views-layer').then((m) => { const s = window.__host().parentElement; const c = m.displayed(s)?.cursor;"
@@ -478,8 +458,6 @@
   (let ([s (text)] [p (views:point v)] [m (views:mark v)])
     (list (substring s 0 (- (string-length s) 1)) p (and m (not (= m p)) m))))
 
-;; Edits another writer makes, each FROM, TO and its text, beside, in and
-;; over the range from 5 to 9.
 (define others-edits
   '(((9 9 "+++")) ((5 5 "+++")) ((7 7 "+++")) ((2 2 "+++")) ((12 12 "+++"))
     ((7 9 "")) ((3 5 "")) ((9 11 "")) ((5 7 "")) ((6 7 "")) ((8 10 "")) ((4 6 "")) ((3 12 "")) ((5 9 ""))
@@ -531,8 +509,6 @@
   (cdp! "Input.dispatchMouseEvent" (cons "type" type) (cons "x" x) (cons "y" y) (cons "button" "left")
         (cons "buttons" (if (equal? type "mousePressed") 1 0)) (cons "clickCount" 1)))
 
-;; Where the code unit K of line L stands, as shown: a point inside its
-;; left edge.
 (define (left-of l k)
   (evaluate (format "(() => { const [t, o] = window.__at([~a, ~a]); const r = document.createRange(); r.setStart(t, o); r.setEnd(t, o + 1); const b = r.getBoundingClientRect(); return [b.left + 1, b.top + b.height / 2]; })()" l k)))
 
@@ -598,7 +574,6 @@
 
 (define (numbered n) (apply string-append (map (lambda (i) (format "line ~a\n" (+ 1000 i))) (iota n))))
 
-;; The primary caret, painted inside the view's box.
 (define (caret-in-view?)
   (evaluate (format "(() => { const c = caretOf(~a); if (c === null) return false; const r = c.getBoundingClientRect(); const s = scrollBox(~a).getBoundingClientRect(); return r.top >= s.top - 1 && r.bottom <= s.bottom + 1; })()" view-js view-js)))
 
@@ -616,8 +591,6 @@
   (release!)
   (quiet!))
 
-;; The facts the page tells as a hand's scroll rests, with text the page
-;; shows of its own wrapping the row above the view's top, or with none.
 (define (facts-at-rest edit?)
   (set-text! (string-append (make-string 70 #\x) "\n" (numbered 100)) 71)
   (evaluate (format "(() => { scrollBox(~a).scrollTop = 0; return true; })()" view-js))

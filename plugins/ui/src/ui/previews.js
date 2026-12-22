@@ -1,8 +1,5 @@
 import { definePreview } from 'views-layer'
 
-// A list whose rows a command in a view moves through, as a read's list
-// of matches does, is marked with that view's number; its selected row
-// moves, and the cursor stays.
 function rowBeside(view, way) {
   const list = document.querySelector(`[data-ui-rows-for="${view.dataset.view}"] .ui-list`)
   if (list === null) return null

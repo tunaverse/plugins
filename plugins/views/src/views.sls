@@ -2554,10 +2554,9 @@
         (refuse "its page answered for another view"))
       (or (outdated-move v b q sm) (cons 'unsupported indices))))
 
-  ;; The landing a page names by X: its position, side and place
-  ;; across. The page names the stop of the place where it can tell it:
-  ;; of a node drawn without its text it knows only the node. #f where
-  ;; no cursor stands.
+  ;; The page names the stop of the place where it can tell it, but of a
+  ;; node drawn without its text it knows only the node. #f where no
+  ;; cursor stands.
   (define (landing-at b x)
     (let ([s (buffers:stop b (vector-ref x 0))])
       (and s (make-row-landing s (vector-ref x 1) (inexact (vector-ref x 2))))))
@@ -2669,9 +2668,6 @@
   (define (move-start cursor keep-goals?)
     (vector (point-of cursor) (cursor-record-side cursor) (and keep-goals? (cursor-record-goal-x cursor))))
 
-  ;; What a page says of a key's move by rows answers one move, made by
-  ;; that key from the place and over the rows the page read: of any
-  ;; other the page is asked.
   (define (landing-carried v b c count keep-goals?)
     (let* ([n (web:input-number)] [x (and n (web:input-field c "landing"))] [cs (view-client v c)]
            [starts (map (lambda (cursor) (move-start cursor keep-goals?)) (view-record-cursors v))]
@@ -3236,9 +3232,9 @@
 
   ;; What a page is told of the region in the text drawn: the stretches
   ;; of text it colours, and every line end it goes on past, where the
-  ;; newline shows, an empty line's too. The page colours the
-  ;; text with no element in it: an element between two characters
-  ;; changes how the text around it is shaped and where its rows break.
+  ;; newline shows, an empty line's too. The page colours the text with
+  ;; no element in it: an element between two characters changes how the
+  ;; text around it is shaped and where its rows break.
   (define (region-marks ctx)
     (let ([doc (context-doc ctx)] [ws (context-ws ctx)] [we (context-we ctx)] [regions (context-regions ctx)])
       (define last-line (document:line doc (document:length doc)))
@@ -3658,14 +3654,8 @@
           (stand-in (fxmax 0 (fx- total end)))
           routes-html))))
 
-  ;; A page names a place by the screen it was shown on, and moves the
-  ;; places its pending inputs name through every edit since, as Tuna
-  ;; will. SEEN is the showing and the newest version of the buffer the
-  ;; client named in an input or a report: the edits after it are those
-  ;; the page may not have applied, the newest most-moved of them, each
-  ;; with the version after it, its start, what it took out and put in,
-  ;; and the input and text of the client's receipt that made it. The
-  ;; symbol null where the buffer keeps no edits that far back.
+  ;; The page may not have applied the edits after the newest version it
+  ;; named. An idle page names none, so how many are told is bounded.
   (define most-moved 64)
 
   (define (note-seen! c seen)
@@ -3720,8 +3710,8 @@
             (if name (cons (cons name (or kind 'null)) acc) acc)))
         '() bindings)))
 
-  ;; The keys a press with the first button is: what they run at the
-  ;; cursor is no press's, and a press runs what is bound where it lands.
+  ;; What the keys at the cursor run for these is no press's: a press runs
+  ;; what is bound where it lands.
   (define press-key-names '("<down-mouse-1>" "S-<down-mouse-1>"))
 
   (define (mouse-key? binding) (member (car binding) press-key-names))
@@ -4827,8 +4817,8 @@
           (call-with-view-options v thunk))))
 
   ;; A page follows the caret it shows ahead of Tuna and posts no facts
-  ;; for it, so it shows where the last landing taken from it put the
-  ;; cursor, whatever its facts say, until it tells them again.
+  ;; for it, so until it tells them again it shows where the last landing
+  ;; taken from it put the cursor.
   (define (by-landing? v doc)
     (let* ([c (leader-of v)] [f (client-facts v c)] [landed (and f (show-previews?) (cdr (client-view-landed (view-client v c))))]
            [row (lambda (spot) (row-of v doc (spot-position spot)))])
@@ -6076,11 +6066,10 @@
                   (run! (list key (press-start press v) (if (eq? p 'stale) (spot-posn v b sm #f #f item) (posn))))]
                  [else (stale-click)]))])))))
 
-  ;; What each recent input of a client inserted, so a later input may
-  ;; name a place in that text, which its page showed before any screen
-  ;; held it. An input that edits one buffer twice names no place in it.
-  ;; The buffer is held weakly, and the view by its number, so a receipt
-  ;; keeps neither from being collected.
+  ;; A page names a place in text it showed before any screen held it. An
+  ;; input that edits one buffer twice names no place in it. The buffer is
+  ;; held weakly, and the view by its number, so a receipt keeps neither
+  ;; from being collected.
   (define-record-type receipt
     (sealed #t)
     (fields number view showing held start text version (mutable spoiled?)))
@@ -6116,8 +6105,6 @@
                                       (buffers:edit-version edit) #f)
                         (if (fx< (length kept) most-receipts) kept (list-head kept (fx- most-receipts 1)))))))))))
 
-  ;; The receipt of C's input whose one edit of V's buffer B made EDIT,
-  ;; with V showing the buffer as when the input ran, or #f.
   (define (receipt-of-edit v b c edit)
     (exists (lambda (r)
               (and (eq? (receipt-buffer r) b) (fx= (receipt-version r) (buffers:edit-version edit)) (not (receipt-spoiled? r))
@@ -6133,10 +6120,8 @@
     (and (vector? v) (fx= (vector-length v) 3) (fixnum? (vector-ref v 0)) (fx> (vector-ref v 0) 0)
          (fixnum? (vector-ref v 1)) (fx>= (vector-ref v 1) 0) (string? (vector-ref v 2))))
 
-  ;; The place that ends a range keeps to the text before it, and is
-  ;; gone with it, as a place that starts one keeps to the text after
-  ;; it: what is put in or taken out after a range's end is not taken
-  ;; into the range.
+  ;; What is put in or taken out after a range's end is not taken into the
+  ;; range.
   (define (follow-end p edits)
     (let loop ([p p] [es edits])
       (if (null? es)
@@ -6152,9 +6137,6 @@
          (let ([edits (buffers:edits-since b version)])
            (and edits (if end? (follow-end p edits) (follow p edits))))))
 
-  ;; A place in text input N inserted, as the page showed it: only where
-  ;; N's one edit of the buffer inserted that text, in the view and
-  ;; showing named, followed through the edits since.
   (define (inserted-position v b c endpoint end?)
     (let* ([n (vector-ref endpoint 0)] [offset (vector-ref endpoint 1)] [text (vector-ref endpoint 2)]
            [r (receipt-of (hashtable-ref receipts c '()) n b)])
@@ -6164,10 +6146,6 @@
           (or (followed b (receipt-version r) (fx+ (receipt-start r) offset) end?)
               "the text it names has changed"))))
 
-  ;; The position in V an input's endpoint names: a click's caret, a
-  ;; place in text the page showed of V, followed through the edits
-  ;; since; or a place in text an earlier input of client C inserted.
-  ;; Otherwise why it names none. END? is whether it ends a range.
   (define (input-endpoint v c at endpoint end?)
     (let ([sm (and (string? at) (read-marks (vector at)))] [b (bound-buffer v)])
       (define (placed p)
@@ -7017,10 +6995,8 @@
   (check-view 'views:view-mark view)
   (view-mark-text view))
 
-;; An input that names a place no cursor may stand, or one the page
-;; could not name, is refused, with those sent after it. The end of a
-;; range keeps to the text before it, so a range never takes in text
-;; taken out after it was named.
+;; The end of a range keeps to the text before it, so a range never takes
+;; in text taken out after it was named.
 (define (input-position view item endpoint end?)
   (check-view 'views:input-position view)
   (unless (and (list? item) (for-all pair? item))
@@ -7032,9 +7008,7 @@
         (web:refuse-input 'views:input-position p)
         p)))
 
-;; A plugin whose command's preview depends on more than the command
-;; advises this, as one whose command previews only under an option. It
-;; is asked of the commands in the previews table alone.
+;; Only commands in the previews table are asked about.
 (define (preview-kind view key command)
   (check-view 'views:preview-kind view)
   (unless (string? key)

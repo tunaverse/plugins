@@ -14,8 +14,6 @@
 
 (define (view) (layout:selected-view))
 
-;; The preview the last screen drew on the selected view, as an
-;; association list, or #f.
 (define (preview-drawn)
   (test-user:settle)
   (let* ([id (number->string (views:id (view)))]
@@ -24,7 +22,6 @@
          [p (test-user:element-attribute el "preview")])
     (and p (string->json p))))
 
-;; The page's key names drawn, each with its kind or null, or #f.
 (define (keys-drawn) (let ([p (preview-drawn)]) (and p (cdr (assoc "keys" p)))))
 
 (define (drawn key) (let ([found (assoc key (or (keys-drawn) '()))]) (if found (cdr found) 'absent)))

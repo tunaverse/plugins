@@ -3,10 +3,9 @@ import { codePoints } from 'views-marks'
 
 definePreview('insert', ({ point, text }) => (codePoints(text) === 1 && !/\p{Cc}/u.test(text) ? { from: point, to: point, text } : null))
 
-// The text before POINT in its line, and whether its line break was
-// met before text that cannot be read. A line cut into pieces is read
-// too: in pieces that double, and one position at a time where a piece
-// would take in what cannot be read.
+// A line cut into pieces has text that cannot be read, and reading a long
+// line one position at a time is slow: it is read back in pieces that
+// double, and by one where a piece takes in what cannot be read.
 function textBefore(point, rows) {
   let [start, k] = [point, 1]
   for (;;) {
@@ -17,14 +16,14 @@ function textBefore(point, rows) {
   }
 }
 
-// DEL takes one code point, a mark typed on a character alone, but for
-// where the text before it in its line is what DEL moves the line at.
+// DEL dedents rather than erase after some text, as Tuna's data for the
+// view tells.
 definePreview('erase-back', ({ point, data, rows }) =>
   (rows.text(point - 1, point) === null || (data.dedents !== undefined && new RegExp(data.dedents).test(textBefore(point, rows)[0])) ? null
     : { from: point - 1, to: point, text: '' }))
 
-// Delete takes a grapheme cluster as Tuna divides them, which the page
-// can tell only for a cluster of one code point.
+// Tuna's grapheme clusters are not the browser's, which agree only on one
+// code point.
 definePreview('erase-forward', ({ point, rows }) => {
   const cluster = rows.cluster(point, 1)
   return cluster === null || codePoints(cluster) !== 1 ? null : { from: point, to: point + 1, text: '' }
@@ -61,9 +60,6 @@ definePreview('line-end', ({ point, rows }) => to(rows.line(point)?.[1] ?? null)
 definePreview('line-down', ({ point, side, goal, rows }) => rows.landing(point, side, goal, 1))
 definePreview('line-up', ({ point, side, goal, rows }) => rows.landing(point, side, goal, -1))
 
-// A move by the buffer's lines keeps the column the run began at, a
-// column a character and a tab to its stop, as far as the line beside
-// reaches.
 function byColumn({ point, kept, data, rows }, way) {
   const lines = rows.beside(point, way)
   if (lines === null) return null
@@ -76,9 +72,6 @@ function byColumn({ point, kept, data, rows }, way) {
 definePreview('column-down', (c) => byColumn(c, 1))
 definePreview('column-up', (c) => byColumn(c, -1))
 
-// A row a command moves to by its own rule draws the place it lands on
-// as data-landing, one in each row; the row the cursor is in is the one
-// whose landing is in it or holds it.
 function landingFrom(point, rows, way) {
   const row = rows.element(point)?.closest('[data-tuna-row]')
   const landings = row == null ? [] : [...row.closest('.view-lines').querySelectorAll('[data-landing]')]

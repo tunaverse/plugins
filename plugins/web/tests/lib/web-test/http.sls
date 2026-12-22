@@ -542,9 +542,6 @@
         (page-seq-set! page seq)
         statuses)))
 
-  ;; What the last screen taken told of the page's inputs: the input up
-  ;; to which all have ended, and the runs it told of, each its first,
-  ;; its last and its outcome.
   (define (note-inputs! page e)
     (when (pair? e)
       (let ([text (let ([d (assoc "elements" (cdr e))]) (and d (cdr d)))])
@@ -700,13 +697,8 @@
 
 (define (send-posts! p posts) (send-posts p posts))
 
-;; What the last screen taken told of the page's inputs, as the input up
-;; to which all have ended and the runs after it and of the recent ones
-;; refused or discarded, each (first last outcome).
 (define (outcomes p) (page-inputs p))
 
-;; Whether the last screen taken left an input the page has sent
-;; unended, as one behind a command that waits.
 (define (held? p)
   (let ([told (page-inputs p)])
     (and told

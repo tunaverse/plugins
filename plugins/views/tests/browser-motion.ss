@@ -1,7 +1,6 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (json) (web) (views) (layout) (buffers) (document)
         (editing) (keys) (options) (ask) (modes) (text) (markdown) (chez-scheme) (views-test settled) (views-test box) (views-test prose) (views-test previews))
 
-;; The region the page paints and how many line ends it marks.
 (define early
   (string-append views-test/previews:script
     ";(() => { window.__region = () => [...(CSS.highlights.get('views-region') ?? [])].map((r) => r.toString()).join('|');"
@@ -46,15 +45,11 @@
            keys (iota (length keys))))
     "]"))
 
-;; The caret each key showed, read FRAMES frames after it: where it
-;; stood when the key went, and after each frame.
 (define (press-every keys frames)
   (vector->list (evaluate (format "window.__keys(~a, ~a, ~a)" (views:id (view)) (keys-js keys) frames))))
 
 (define (wait-for-inputs!) (views-test/previews:wait-for-inputs! page (view)))
 
-;; Where the caret stands after each key with no input pending: the
-;; confirmed carets the shown ones are held to.
 (define (tuna-key k)
   (let ([name (cdr (assoc (if (pair? k) (car k) k)
                           '(("ArrowDown" . "<down>") ("ArrowUp" . "<up>") ("ArrowRight" . "<right>") ("ArrowLeft" . "<left>")
@@ -79,8 +74,7 @@
 
 (define at views-test/previews:at)
 
-;; What was seen at the frames after the keys, not as each key went; a
-;; frame a screen came in before the reading is not what the page drew.
+;; A frame a screen came in before the reading is not what the page drew.
 (define (framed seen frames)
   (let loop ([seen seen] [k 0] [acc '()])
     (cond
@@ -92,12 +86,8 @@
 
 (define places views-test/previews:places)
 
-;; Every caret shown at a frame is inside the view, and stands where Tuna
-;; puts the cursor after some of the keys pressed so far, never going
-;; back: a key that cannot be shown yet waits for a screen, and never
-;; shows a wrong place. Once Tuna has run them all, the caret is where
-;; it stands after them with nothing pending. How many keys showed
-;; before Tuna had run the first.
+;; A key that cannot be shown yet waits for a screen, and never shows a
+;; wrong place.
 (define (check-motion! b start keys)
   (show! b start)
   (delay! 800)
@@ -182,8 +172,6 @@
   (evaluate (format "(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: ~s, code: ~s, shiftKey: ~a, bubbles: true, cancelable: true })), true)"
                     key key (if shift "true" "false"))))
 
-;; Each key held at 800 ms shows the region it leaves at once, where Tuna
-;; then draws it.
 (define (check-region! b start keys)
   (show! b start)
   (delay! 800)
@@ -215,7 +203,6 @@
 
 (define (line-start b n) (document:line-start (buffers:document b) n))
 
-;; Where the character K of the line that starts at START is laid.
 (define (char-point start k)
   (vector->list
     (evaluate (format (string-append "(() => { const v = document.getElementById('view-~a');"
@@ -247,9 +234,6 @@
         (check (views-test/previews:same? (car confirmed) clicked))
         (check-equal? (map (lambda (i) (+ i 1)) (iota 8)) (places (shown-after-each seen 2) confirmed))))))
 
-;; A press, a move right, a move back past the press and a release, each
-;; read as it goes: the caret and region at each, and where Tuna puts
-;; them with each run before the next.
 (define (drag! points settle)
   (let loop ([steps (list (cons "mousePressed" 1) (cons "mouseMoved" 1) (cons "mouseMoved" 1) (cons "mouseReleased" 0))]
              [points points] [acc '()])

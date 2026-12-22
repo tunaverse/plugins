@@ -151,8 +151,7 @@ function wheel(ctx, e) {
 
 // A touch on text the page edits natively is the browser's to place the
 // caret, show the handles and open the keyboard: the selection it makes
-// is told as an input of its own. A touch on what a keymap or a click
-// mark claims, or on what cannot be edited, stays a press.
+// is told as an input of its own.
 let touching = false
 window.addEventListener('pointerdown', (e) => { touching = e.pointerType === 'touch' }, { capture: true })
 

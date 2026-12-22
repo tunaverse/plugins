@@ -25,9 +25,8 @@
   (format "(() => { const t = document.createTreeWalker(document.querySelectorAll('#view-~a .line')[~a], NodeFilter.SHOW_TEXT); let k = 2; for (let n = t.nextNode(); n !== null; n = t.nextNode()) { if (k < n.data.length) { const r = document.createRange(); r.setStart(n, k); r.setEnd(n, k + 1); const b = r.getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; } k -= n.data.length; } })()"
           (views:id v) line))
 
-;; The colour painted in the third letter of LINE that is furthest from
-;; the colour behind it, and that one, read back from a picture of the
-;; page, less the letter's two edges, where a caret may stand.
+;; A caret may stand at a letter's two edges, so the letter is read
+;; without them.
 (define (letter-colours line)
   (let* ([box (evaluate (letter-js line))]
          [picture (cdp! "Page.captureScreenshot"
@@ -50,8 +49,6 @@
 (define (scheme! scheme)
   (cdp! "Emulation.setEmulatedMedia" (cons "features" (vector (list (cons "name" "prefers-color-scheme") (cons "value" scheme))))))
 
-;; The colours of a letter typed in LINE, before Tuna confirms it and
-;; after, with SELECT? once Shift and Left have put it in the region.
 (define (pending-and-confirmed line select?)
   (let ([at (+ 3 (* 5 line))])
     (views:set-cursor! (car (views:cursors v)) at #f)

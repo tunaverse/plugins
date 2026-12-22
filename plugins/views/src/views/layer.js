@@ -1,34 +1,25 @@
 import { caretOf, codePoints } from 'views-marks'
 import { landing, placeOf, read, unitsBefore } from 'views-rows'
 
-// The selected view's rows, which the page edits, and the screen they
-// were last drawn by: the primary cursor's point, side and mark, the
-// buffer's version, and the view and its showing.
 let host = null
 let confirmedState = null
 // The inputs posted and not yet ended, oldest first: each its number N,
-// its ITEM, and for an edit, a select or a press its NAMES as Tuna will
-// read them, SPAN where the two are the ends of an edit's range, HIDDEN
-// once a screen no longer says how its names moved, and the STEP it
-// showed.
+// its ITEM, its NAMES as Tuna will read them, SPAN where the two are the
+// ends of an edit's range, HIDDEN once a screen no longer says how its
+// names moved, and its STEP.
 let pending = []
-// The layer: what the page shows that no screen has confirmed, one step
-// per input shown, in order. A step's EDIT, or null, replaces the
-// positions as shown before it FROM and TO with TEXT, which may break
-// lines; CURSOR is the primary cursor shown after it, its POINT, SIDE,
-// MARK, GOAL, whether the mark is TEMPORARY, and what a kind KEPT
-// through a run; RECORDS are the changes its last apply made to the
-// rows, which undo inverts newest first.
+// What the page shows that no screen has confirmed, one step per input
+// shown: its EDIT, or null, in positions as shown before it, the CURSOR
+// shown after it, and the RECORDS of the changes to the rows that made
+// it.
 let steps = []
-// The edits now in the rows, in the order they were written: each one's
-// positions are those as shown before it.
 let written = []
-// The elements an edit's text broke off: the position as shown where
-// each starts once the edit at AFTER - 1 is written.
+// The elements an edit's text broke off keep the marks of what they were
+// copied from, so where each starts is kept here: as shown once the edit
+// at AFTER - 1 is written.
 let made = new WeakMap()
-// The selection the page last set or told Tuna of, as two points in the
-// page; an end a screen placed also keeps its position, which names it
-// where the page's text cannot, as at the edge of the rows held.
+// An end a screen placed also keeps its position, which names it where
+// the page's text cannot, as at the edge of the rows held.
 let shown = null
 let composing = null
 let reverted = false
@@ -38,8 +29,7 @@ let preview = null
 let drag = null
 let lastPosted = 0
 const kinds = new Map()
-// Keys are shown only while fewer inputs than this are pending, which
-// bounds what a screen replays.
+// Each pending key is shown again at each screen.
 const mostPending = 64
 // A change the browser makes is told to the observer before the event
 // that ends its write, so the observer keeps what it is told.
@@ -60,11 +50,8 @@ const markOf = (node) => (node.nodeType === Node.TEXT_NODE ? node.parentElement 
 export const editable = () => host
 export const isMade = (el) => made.has(el)
 
-// A position moved on through the edits written from K: by every edit
-// that ends before it. A line whose start an edit takes out is joined
-// to the line before, so no line starts within an edit. Text put in
-// where MARK starts goes at the end of the text before it, so the mark
-// starts after that text unless the text went inside it.
+// Text put in where MARK starts goes at the end of the text before it, so
+// the mark starts after that text unless the text went inside it.
 function forward(pos, k, mark) {
   for (let i = k; i < written.length; i++) {
     const e = written[i]
@@ -96,8 +83,6 @@ function shownPosition(point) {
   return counted === null ? null : shownStart(mark, place.at) + counted[1]
 }
 
-// A point between elements stands for the text beside it, or for the
-// start of the next line's.
 function inText(node, offset) {
   if (node.nodeType === Node.TEXT_NODE) return { node, offset }
   const after = node.childNodes[offset]
@@ -109,13 +94,10 @@ function inText(node, offset) {
   return first === null ? null : { node: first, offset: 0 }
 }
 
-// A place the page shows, named as Tuna can find it: in text the screen
-// drew, by its position there; in text the page wrote for a pending
-// input, by that input and where in its text. Where the page took text
-// out for a pending input are two places to Tuna, and the one named
-// leaves that text out of a range, were Tuna not to take it out after
-// all: the far one for a place that starts a range or stands alone,
-// the near one for the END of a range.
+// Where the page took text out for a pending input are two places to
+// Tuna, and the one named leaves that text out of a range, were Tuna not
+// to take it out after all: the far one for a place that starts a range
+// or stands alone, the near one for the END of a range.
 function named(pos, end) {
   for (let k = written.length - 1; k >= 0; k--) {
     const e = written[k]
@@ -137,8 +119,6 @@ function placedName(point) {
   return end === undefined ? undefined : [`t${end.pos}`, 0]
 }
 
-// A place the page cannot name is sent as null, and Tuna refuses the
-// input that names it.
 export function rangeNames(a, z) {
   const [from, to] = [shownPosition(a), shownPosition(z)]
   const [p, q] = [placedName(a), placedName(z)]
@@ -152,18 +132,14 @@ export function rangeNames(a, z) {
 
 export const pointName = (point) => rangeNames(point, point).names[0]
 
-// A press's caret, named as an edit's start is where the page shows
-// text Tuna has not confirmed.
 export function caretName(node, offset) {
   if (written.length === 0 || host === null || !host.contains(node)) return caretOf(node, offset)
   const pos = shownPosition({ node, offset })
   return pos === null ? null : named(pos, false)
 }
 
-// An element the page never writes in or counts into: one closed to
-// editing, or marked with other than a position a code point. A node
-// drawn in a line is not closed: the text marked inside it is text like
-// any, and what it holds unmarked has no positions to count.
+// A node drawn in a line is not closed: the text marked inside it is text
+// like any, and what it holds unmarked has no positions to count.
 function closed(el) {
   const place = placeOf(el)
   return el.getAttribute('contenteditable') === 'false' || (place !== null && !place.token && place.per !== 1)
@@ -179,12 +155,8 @@ function leavesOf(el, into = []) {
   return into
 }
 
-// The line a position as shown is in, with where it starts and ends and
-// its parts: each text and closed element, where it starts by its mark
-// and ends; a closed element is as wide as its marks say. Null in a line
-// with a stand-in, which leaves out what is drawn past it. A position
-// between two lines is the second's. A view drawn inside this one holds
-// lines of its own.
+// A stand-in in the line leaves out what is drawn past it, and a view
+// drawn inside this one holds lines of its own.
 function lineAt(pos) {
   let found = null
   for (const el of host.querySelectorAll('.line')) {
@@ -214,10 +186,8 @@ function lineAt(pos) {
   return pos <= found.end ? found : null
 }
 
-// The point in the rows at a position as shown: in text, at the end of
-// the text before it where there is any; else just after the closed
-// element before it, or at the start of its line. None inside a closed
-// element, where a browser would put typed text at the rows' start.
+// Inside an element closed to editing, a browser would put typed text at
+// the rows' start.
 function pointAt(pos) {
   const at = lineAt(pos)
   if (at === null) return null
@@ -319,7 +289,6 @@ function redo() {
   for (const step of steps) apply(step)
 }
 
-// The page's own edits are no screen to the views around the text.
 function quietly(fn) {
   const run = (el) => (el === null ? fn() : el.quietly(() => run(el.parentElement?.closest('tuna-scroller') ?? null)))
   return run(host?.parentElement ?? null)
@@ -340,8 +309,8 @@ function highlight() {
   else CSS.highlights.delete(highlightName)
 }
 
-// The cursor the page draws: with previews off, what keys and presses
-// move is followed for what later ones tell, and not drawn.
+// With previews off, what keys and presses move is followed for what
+// later ones tell, and not drawn.
 const drawnCursor = () => steps.findLast((step) => step.unseen !== true)?.cursor ?? null
 
 function selectCursor() {
@@ -361,9 +330,7 @@ function shownSteps() {
   host.parentElement.paint()
 }
 
-// Runs FN on the rows as the last screen drew them: what the page tells
-// Tuna is of what Tuna drew, never of text Tuna has not confirmed. Not
-// while an input method composes: undoing what it wrote would end it.
+// Not while an input method composes: undoing what it wrote would end it.
 export function confirmed(fn) {
   if (reverted || written.length === 0 || composing !== null) return fn()
   quietly(undo)
@@ -390,8 +357,6 @@ export const selectionTold = (ends) => {
 }
 export const quiet = () => reverted || count === null || composing !== null
 
-// An input method composes in the view's rows: until it ends no screen
-// changes them and the layer is neither taken out nor put back there.
 export function compose(scroller) {
   composing = scroller
 }
@@ -425,11 +390,9 @@ export function wrote(w, fn) {
   }
 }
 
-// Where a place goes through edits made after it was named, as Tuna
-// follows it: the END of an edit's range keeps to the text before it,
-// any other place, a selection's ends among them, to the text after it,
-// and one inside text taken out is gone. EDITS are [start, removed,
-// inserted].
+// As Tuna follows it: the END of an edit's range keeps to the text before
+// it, any other place, a selection's ends among them, to the text after
+// it. EDITS are [start, removed, inserted].
 function follow(p, edits, end) {
   for (const [s, removed, inserted] of edits) {
     if (end ? p <= s : p < s) continue
@@ -441,9 +404,6 @@ function follow(p, edits, end) {
 
 const writtenEdits = (k) => written.slice(k).map((e) => [e.from, e.to - e.from, e.length])
 
-// An end of a pending edit as a position as shown: a confirmed place
-// moved through what the page wrote before it, or a place in what a
-// pending input wrote, moved through what was written after that.
 function shownEnd(name, end) {
   if (name === null) return null
   if (name.pos !== undefined) return follow(name.pos, writtenEdits(0), end)
@@ -452,9 +412,6 @@ function shownEnd(name, end) {
   return follow(written[k].from + name.off, writtenEdits(k + 1), end)
 }
 
-// A name as posted, held as Tuna reads it: a confirmed place at the
-// version of the screen it was named on, or a place in what input N
-// inserted.
 function heldName(name) {
   if (!Array.isArray(name)) return null
   if (typeof name[0] === 'string' && /^t\d+$/.test(name[0])) return { pos: Number(name[0].slice(1)) + name[1], version: confirmedState.version }
@@ -469,11 +426,6 @@ function heldName(name) {
   return null
 }
 
-// After a screen, the names of every pending edit and select move as
-// Tuna will move them, through how the screen says positions moved
-// since the last: MOVED, each [version, start, removed, inserted, n,
-// text], or null where it does not reach back that far, which hides
-// them until they end.
 function moveNames(moved, told, version) {
   const follows = (from, end, after) => follow(from, moved.filter((e) => e[0] > after).map((e) => [e[1], e[2], e[3]]), end)
   for (const entry of pending) {
@@ -498,9 +450,6 @@ function moveNames(moved, told, version) {
   }
 }
 
-// The step an edit or a select of ENTRY makes, from where its names now
-// stand among the positions as shown; null where they do not resolve or
-// cross.
 function stepOf(entry) {
   const item = entry.item
   if (entry.hidden || entry.names === undefined) return null
@@ -533,7 +482,6 @@ export function definePreview(name, fn) {
   kinds.set(name, fn)
 }
 
-// As keys:page-key-name names the keys of the screen's map.
 function keyName(item, without) {
   const mods = item.modifiers ?? item.mods ?? []
   const key = item.type === 'pointer' ? `<down-mouse-${item.button}>` : item.key
@@ -545,9 +493,8 @@ function keyName(item, without) {
     + key
 }
 
-// A character the map does not list types, as <printing-char> binds
-// it. As in Emacs, a key bound to nothing with Shift is the key without
-// it, and moves the region's end.
+// As in Emacs, a key bound to nothing with Shift is the key without it,
+// and moves the region's end.
 function callOf(name, without) {
   const keys = preview.keys ?? {}
   const kindOf = (k) => (Object.hasOwn(keys, k) ? keys[k]
@@ -585,7 +532,6 @@ function textAsShown(from, to) {
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
-// A kind reads the rows the page holds, as shown, and nothing past them.
 function rowsAsShown() {
   let reader = null
   const r = () => (reader ??= read([host], host.getBoundingClientRect().left, foreign, written.length === 0 ? undefined : shownAt))
@@ -625,9 +571,8 @@ const isMove = (r) => Number.isInteger(r?.point) && (r.side === 1 || r.side === 
 
 const isCurrent = (r) => r?.current instanceof Element && r.current.parentElement?.closest('[role="list"], ul, ol') != null
 
-// Where a press or a drag hit, as shown: on text of the selected view
-// that no keymap or click claims, where a press runs what the screen's
-// map says a press in the view runs.
+// A press on what a keymap or a click claims runs their binding, not what
+// the screen's map says a press runs.
 function hitOf(entry) {
   const at = Array.isArray(entry.item.at) ? entry.item.at.flatMap((m) => String(m).split(' ')) : []
   const view = (mark) => mark?.replace(/\d+$/, '')
@@ -637,8 +582,6 @@ function hitOf(entry) {
   return hit === null || pointAt(hit) === null || host.contains(claim) ? null : hit
 }
 
-// A move or the release of a press shown selects from where the press
-// anchored, as editing's mouse commands do.
 function dragStep(entry, from) {
   const [item, anchor] = [entry.item, drag]
   if (item.action === 'up') drag = null
@@ -675,9 +618,6 @@ function kindStep(entry) {
   if (!isMove(r)) return null
   const point = rows.stop(r.point)
   if (!rows.laid(point, r.side)) return null
-  // A move with Shift sets the mark where the cursor was, or keeps the
-  // one set; one without takes a mark Shift set away, and keeps any
-  // other; a kind that says the mark goes takes it away.
   const [mark, temporary] = call.extend ? [from.mark ?? from.point, from.mark === null || from.temporary]
     : r.mark === null || from.temporary ? [null, false] : [from.mark, false]
   const cursor = { point, side: r.side, mark, goal: r.goal ?? null, temporary, kept: r.kept ?? null }
@@ -690,8 +630,8 @@ function kindStep(entry) {
   return { n: entry.n, edit: null, cursor, landing }
 }
 
-// The rows a kind made current, each with what it was: a screen's
-// morph finds them as the screen drew them.
+// A screen's morph must find the rows a kind made current as the last
+// screen drew them.
 let marked = []
 const current = (el, was) => (was === null ? el.removeAttribute('aria-current') : el.setAttribute('aria-current', was))
 const unmark = () => marked.splice(0).reverse().forEach(([el, was]) => current(el, was))
@@ -723,11 +663,8 @@ function adopt(entry, w) {
   entry.step = step
 }
 
-// Every item the page posts passes the document on its way to the
-// element that posts it, so each is told which screen of the selected
-// view the page has, and each input is kept until a screen ends it. An
-// edit or a select is shown at once, whatever is pending before it: the
-// platform's next event names its range in the rows as they now are.
+// An edit or a select is shown at once, whatever is pending before it:
+// the platform's next event names its range in the rows as they now are.
 function note(detail) {
   const item = detail?.event ?? detail?.report
   if (item === undefined) return
@@ -769,8 +706,8 @@ function outcomes() {
 
 const native = (item) => item.type === 'edit' || item.type === 'select'
 
-// The inputs posted, but for a wheel's turn, which is the hand's own,
-// and those ended, by number.
+// A wheel's turn is the hand's own, so it is no input posted before the
+// hand.
 export const postedInput = () => lastPosted
 export const endedInput = () => outcomes()?.[0] ?? 0
 
@@ -784,9 +721,8 @@ function prop(name) {
   }
 }
 
-// A screen bears the layer out where every input it ended showed, and
-// it drew what the layer showed after the newest of them, or, ending
-// none, what the screen before drew: the steps after them then hold.
+// A step after those ended holds only where the screen drew what the
+// layer predicted.
 function correction(was, gone) {
   if (was === null || was.view !== confirmedState.view || gone.some((e) => e.step === undefined)) return true
   const differs = (a, b) => a.point !== b.point || a.side !== b.side || (a.mark ?? null) !== (b.mark ?? null)
@@ -796,10 +732,6 @@ function correction(was, gone) {
     || now === null || differs(gone[gone.length - 1].step.cursor, now)
 }
 
-// After each screen the page shows its pending inputs again, from what
-// the screen drew: each edit and select where its names now stand, and
-// each key, while every key before it showed, as it showed before; or,
-// where the screen is not what the layer showed, as its kind now says.
 function replay() {
   const told = outcomes()
   if (host === null || told === null) return
@@ -828,19 +760,14 @@ function replay() {
   if (steps.length > 0) shownSteps()
 }
 
-// Focus goes to the rows unless the user is typing into some other
-// field of the page.
 function focusable() {
   const a = document.activeElement
   return a === null || a === document.body || a === host || a.closest('.view-lines') !== null
 }
 
-// The selection a screen draws: the primary cursor and its region, on
-// the rows the page holds. An end in rows not held stands at the edge
-// of those held. Where point is not held there is none, and the rows
-// lose focus: Chromium puts a caret back in focused rows at the next
-// key, which would be told as a move, and a key typed to the page goes
-// to point.
+// Where point is not held the rows lose focus: Chromium puts a caret back
+// in focused rows at the next key, which would be told as a move, and a
+// key typed to the page goes to point.
 function setSelection() {
   const selection = prop('selection')
   const s = document.getSelection()
@@ -879,9 +806,8 @@ function screen() {
   replay()
 }
 
-// The text the page wrote is taken out before a screen is laid, so the
-// screen meets what the last one drew; a patch that brings no screen
-// gets it back.
+// A screen meets what the last one drew; a patch that brings no screen
+// gets the page's text back.
 export function patching() {
   unmark()
   if (composing !== null) return

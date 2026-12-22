@@ -1124,8 +1124,6 @@
 (keys:bind! keymap "S-SPC" previous-line)
 (keys:remap! keymap editing:next-line next-line)
 (keys:remap! keymap editing:previous-line previous-line)
-;; A line motion lands on the start of a name, which the page finds by
-;; the names drawn as landings.
 (tables:set! views:previews next-line "landing-down")
 (tables:set! views:previews previous-line "landing-up")
 (keys:bind! keymap "m" mark)

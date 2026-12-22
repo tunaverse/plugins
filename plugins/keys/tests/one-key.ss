@@ -25,7 +25,6 @@
 
 (define (sorted alist) (list-sort (lambda (a b) (string<? (car a) (car b))) alist))
 
-;; Each key that starts an entry of an active keymap, looked up alone.
 (define (fresh)
   (let* ([active (keys:active-keymaps client)]
          [keys (fold-left (lambda (acc keymap)
@@ -78,8 +77,6 @@
     (keys:bind! inner-keymap "z" third-command)
     (check-equal? #f (eq? (assoc "q" a) (assoc "q" (keys:one-key-bindings client))))))
 
-;; The item a page posts for the key its name names: the modifiers before
-;; the browser's own name for the key.
 (define (page-item name)
   (let loop ([s name] [mods '()])
     (if (and (> (string-length s) 2) (char=? (string-ref s 1) #\-) (assv (string-ref s 0) '((#\C) (#\M) (#\S) (#\s))))

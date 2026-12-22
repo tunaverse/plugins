@@ -22,12 +22,8 @@
 
 (define (settle!) (test-browser:wait-for-applied page))
 
-;; The page's helpers: the rows edited natively; a point in a line's text
-;; the page may edit, K code units in; a native event the platform sends
-;; over the range from A to B, each a line and K, or at the caret; and a
-;; capture that makes a beforeinput's text unreadable while __unreadable
-;; is set, as an iPhone's dictation sends some words, so the browser
-;; writes it.
+;; An iPhone's dictation sends some words with no text the page can read,
+;; which the browser then writes: __unreadable makes a beforeinput so.
 (define helpers-js
   (string-append
     "(() => { if (window.__layer) return true; window.__layer = true;"
@@ -67,8 +63,6 @@
 
 (define (js-end end) (if end (format "[~a, ~a]" (car end) (cdr end)) "null"))
 
-;; The platform's edit over the range from A to B, each a pair of a line
-;; and a code unit in its text, or at the caret where A is #f.
 (define (dispatch! type data a . b)
   (evaluate (format "window.__dispatch(~s, ~a, ~a, ~a)" type (if data (json->string data) "null") (js-end a)
                     (if (null? b) "undefined" (js-end (car b))))))
@@ -76,7 +70,6 @@
 (define (select! a . b)
   (evaluate (format "window.__select(~a, ~a)" (js-end a) (if (null? b) "undefined" (js-end (car b))))))
 
-;; Text the browser writes, as one whose text the page cannot read.
 (define (browser-writes! s)
   (evaluate "(window.__unreadable = true)")
   (cdp! "Input.insertText" (cons "text" s))
@@ -84,7 +77,6 @@
 
 (define (hold!) (relay "hold('\"event\"')"))
 
-;; A key pressed while posts are held: no post reaches the network.
 (define (press-held! name . control)
   (test-browser:call (lambda () (page-press! page name (if (null? control) (modifiers) (modifiers control))))))
 
@@ -99,10 +91,8 @@
 
 (define (posted-count) (evaluate "window.__relay.log.length"))
 
-;; What the page posted as inputs since the last call: each item's type,
-;; with a key's name, an edit's text and range, a select's ends and a
-;; press's caret. A receipt names an input by its number, counted here
-;; from the first input of those posted.
+;; A receipt names an input by its number, counted here from the first
+;; input of those posted.
 (define (posted!)
   (let* ([bodies (filter (lambda (body) (assoc "event" (string->json body))) (vector->list (relay "log.splice(0)")))]
          [base (if (null? bodies) 0 (- (cdr (assoc "n" (cdr (assoc "event" (string->json (car bodies)))))) 1))])
@@ -136,13 +126,12 @@
   (test-runner:wait-until (lambda () (equal? s (text))) text)
   (settle!))
 
-;; Every input posted has ended and the page shows no text of its own.
 (define (quiet!)
   (test-runner:wait-until
     (lambda () (evaluate "(() => { const told = JSON.parse(document.querySelector('main#screen').dataset.inputs); return told[0] >= window.__posted && window.__dimmed() === '' })()")))
   (settle!))
 
-;; A screen that changes no text of the view: its carets hidden.
+;; Hiding a view's carets brings a screen that changes no text.
 (define (another-screen!)
   (let ([was (evaluate "window.__count()")])
     (options:set! views:cursor-visible (not (views:cursor-visible)))
@@ -162,14 +151,12 @@
 (define (press-with! name mods)
   (test-browser:call (lambda () (page-press! page name mods))))
 
-;; Each key a name, or a pair of a name and its modifiers.
 (define (press! . keys)
   (for-each (lambda (k) (if (pair? k) (press-with! (car k) (cdr k)) (press-held! k))) keys))
 
 (define (alt k) (cons k (modifiers alt)))
 (define (shift k) (cons k (modifiers shift)))
 
-;; The position of the line whose text starts with WORD, K code points in.
 (define (split-lines s)
   (let loop ([i 0] [start 0] [acc '()])
     (cond
@@ -194,8 +181,6 @@
 
 (define (posted-number) (evaluate "window.__posted"))
 
-;; The text shown, lines joined by line breaks, wherever a line break
-;; is drawn; and the caret's place in it.
 (define (shown-text)
   (let loop ([ls (lines)] [acc ""])
     (if (null? ls) acc (loop (cdr ls) (if (equal? acc "") (car ls) (string-append acc "\n" (car ls)))))))
@@ -204,11 +189,6 @@
   (let ([c (caret-line)])
     (and c (+ (vector-ref c 1) (apply + (map (lambda (l) (+ 1 (string-length l))) (list-head (lines) (vector-ref c 0))))))))
 
-;; Keys pressed while their posts are held show at once, the screen's
-;; rows under the page's text; a screen that ends the first shows the
-;; same text and caret; once all run, Tuna drew what the page showed,
-;; with the cursor where it showed it, and the page told no selection
-;; of its own. Gives what was shown, or #f where nothing was.
 (define (held-keys name keys . options)
   (let ([drawn (html)] [before (cons (caret-at) (shown-text))] [first (+ 1 (posted-number))] [same? (memq 'same options)])
     (hold!)
@@ -381,11 +361,6 @@
   (wait-for-text "one\n\n"))
 (buffers:define-layer faces-here (priority 0))
 
-;; Text put in at one place twice: by the page, from a platform's edit,
-;; and by the browser, as text the page cannot read. Both post the same
-;; inputs and show the same text; the text is taken out for what the
-;; page tells and put back after a screen; both end the same. SETUP!
-;; puts the buffer's text and point; PRELUDE runs once inputs are held.
 (define (both-ways name setup! k s prelude)
   (define (run write!)
     (setup!)
@@ -431,8 +406,6 @@
   (cdp! "Input.dispatchMouseEvent" (cons "type" type) (cons "x" x) (cons "y" y) (cons "button" "left")
         (cons "buttons" (if (equal? type "mousePressed") 1 0)) (cons "clickCount" 1)))
 
-;; Where the code unit K of line L stands, as shown: a point inside its
-;; left edge.
 (define (left-of l k)
   (evaluate (format "(() => { const [t, o] = window.__at([~a, ~a]); const r = document.createRange(); r.setStart(t, o); r.setEnd(t, o + 1); const b = r.getBoundingClientRect(); return [b.left + 1, b.top + b.height / 2]; })()" l k)))
 
@@ -456,7 +429,6 @@
 
 (define (numbered n) (apply string-append (map (lambda (i) (format "line ~a\n" (+ 1000 i))) (iota n))))
 
-;; The primary caret, painted inside the view's box.
 (define (caret-in-view?)
   (evaluate (format "(() => { const c = caretOf(~a); if (c === null) return false; const r = c.getBoundingClientRect(); const s = scrollBox(~a).getBoundingClientRect(); return r.top >= s.top - 1 && r.bottom <= s.bottom + 1; })()" view-js view-js)))
 
@@ -585,9 +557,6 @@
   (held-keys "below lines not held" '("Enter" "z"))
   (electric-newlines!))
 
-;; What the reader finds at each position from FROM to TO: the caret's
-;; row and left edge, and where a word ends each way. Read as the page
-;; shows positions, with its text in, where it has any.
 (define (read-at from to)
   (evaluate
     (format "Promise.all([import('views-layer'), import('views-rows')]).then(([L, R]) => { const h = window.__host(); const shown = L.displayed(h.parentElement); const r = R.read([h], h.getBoundingClientRect().left, (el) => el.localName === 'tuna-scroller', shown?.shift); const out = []; for (let p = ~a; p <= ~a; p++) { const c = r.caret(p, 1); out.push([p, c && Math.round(c.top - h.getBoundingClientRect().top), c && Math.round(c.x), r.word(p, 1, ''), r.word(p, -1, '')]); } return out; })"
@@ -673,8 +642,6 @@
   (options:set! views:show-previews? #t)
   (settle!))
 
-;; Every caret painted in the view: where each stands from the rows'
-;; corner.
 (define (carets-painted)
   (vector->list
     (evaluate (format "(() => { const v = ~a; const h = v.children[1].getBoundingClientRect(); return [...v.shadowRoot.querySelectorAll('#carets > [part~~=\"caret\"]:not([hidden])')].map((c) => { const r = c.getBoundingClientRect(); return [Math.round(r.left - h.left), Math.round(r.top - h.top)]; }); })()"
@@ -700,8 +667,6 @@
 (buffers:define-kind previews-changed-mark (content atom)
   (draw (lambda (node view) (haml (:span ([data-tuna-at (views:keymap-mark changed-mark-keys)]))))))
 
-;; A change mark in the gutter of each empty line, as a diff's gutter
-;; marks a line it changed.
 (define (changed view c start end)
   (and (eq? (views:buffer view) b)
        (let ([doc (buffers:document b)] [s (text)])

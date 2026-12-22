@@ -34,8 +34,6 @@
 
 (hooks:add! keys:find-keymaps record 1000)
 
-;; Each text the view draws with no keymap mark or click mark around it,
-;; pressed and released at its first character: where it is.
 (define presses-js
   (string-append
     "(() => { const view = document.getElementById('view-~a'); const lines = view.children[1]; const found = [];"
@@ -58,8 +56,6 @@
     "   found.push([+at[1], claimed]); }"
     " return found; })()"))
 
-;; The kind the page is told a press has, as the selected view's last
-;; screen drew it.
 (define (drawn-kind v)
   (let* ([prop (evaluate (format "document.getElementById('view-~a').getAttribute('preview')" (views:id v)))]
          [keys (and (string? prop) (cdr (assoc "keys" (string->json prop))))]
@@ -69,8 +65,6 @@
 (define (kind-of v command)
   (and (commands:command? command) (views:call-with-view v (lambda () (views:preview-kind v press command)))))
 
-;; The presses on unclaimed text whose binding's kind is not the one the
-;; page is told, and how many presses were looked up there.
 (define (check-presses! b)
   (layout:switch-to-buffer b)
   (let ([v (layout:selected-view)])

@@ -2567,17 +2567,14 @@
     (when (and v (views:buffer v)) (clear-view-marks! v)))
   (quit))
 
-;; A page edits a view natively only where each key that types a
-;; character would type it; a character no keymap names is typed by
-;; <printing-char>'s binding.
+;; A character no keymap names is typed by <printing-char>'s binding.
 (define (%keys-type? bindings)
   (define (types? key) (eq? (cadr (or (assoc key bindings) '(#f #f))) self-insert))
   (and (types? "<printing-char>") (types? "SPC")
        (for-all (lambda (b) (or (not (fx= (string-length (car b)) 1)) (eq? (cadr b) self-insert))) bindings)))
 
-;; Why a page may not edit VIEW natively for CLIENT, or #f. A key read
-;; or typed after a prefix means what the binding makes of it, and the
-;; text of a secret buffer goes to no input method.
+;; A key read or typed after a prefix means what the binding makes of it,
+;; and the text of a secret buffer goes to no input method.
 (define (%keys-only-reason view client)
   (let ([b (views:buffer view)])
     (cond
@@ -2602,8 +2599,6 @@
       (assertion-violation who "not an input of this type" item))
     v))
 
-;; An edit is made where the page names, which only text it edits
-;; natively may be; one the page sent as keys would have been the keys'.
 (define (%edit-view who client)
   (let ([view (layout:selected-view)])
     (unless (eq? (views:input-state view client) 'text)
@@ -2654,13 +2649,8 @@
           [head (views:input-position view item (cdr (or (assoc "head" item) '(#f . #f))) #f)])
       (views:call-with-view view (lambda () (keys:run-as-input client %select-input view anchor head))))))
 
-;; A page shows what a command does to text only where it can tell: in a
-;; buffer that takes it, and a word killed back where it does not stop
-;; at blanks. A move by rows is by the rows the page
-;; lays out where lines wrap under line-move-visual, and elsewhere by
-;; the buffer's lines, as next-line then moves; a move by characters is
-;; shown where a cursor stops only between grapheme clusters, as the
-;; page divides text.
+;; The page divides text into grapheme clusters, so it can move by
+;; characters only where a cursor stops between those alone.
 (define (%preview-kind next view key command)
   (let ([kind (next view key command)] [b (views:buffer view)])
     (cond
@@ -2673,11 +2663,8 @@
       [(member kind '("char-forward" "char-back")) (and b (not (buffers:with-buffer b (buffers:stop-inside-clusters))) kind)]
       [else kind])))
 
-;; Where newline inserts a line break alone: with no electric
-;; indentation, or with it but no indenter, where it indents as the
-;; nearest line above, which the page can tell in some lines. And the
-;; text before DEL in a line, as a regular expression, at which it moves
-;; the line.
+;; With electric indentation and no indenter, newline indents as the
+;; nearest line above, which the page can tell in some lines.
 (define (%preview-data next view)
   (let ([b (views:buffer view)])
     (append (list (cons "words" (word-characters-in b)) (cons "tab" (buffers:with-buffer b (views:tab-width))))

@@ -3,9 +3,7 @@
 
 ;; The page repeats the rule by which Tuna chooses, of the positions that
 ;; are one place, the one a cursor stands at, so the two are held to each
-;; other: how many positions of what the selected view shows in PAGE give
-;; a cursor a place, and those where the page's choice is not Tuna's,
-;; each with the two.
+;; other.
 (define (compared page)
   (let* ([view (layout:selected-view)] [b (views:buffer view)]
          [chosen (views-test/settled:evaluate page

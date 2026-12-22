@@ -37,14 +37,8 @@ const near = 1
 
 class Unreadable extends Error {}
 
-// Where a cursor at POS on SIDE lands ROWS rows on, toward GOAL where
-// one is kept, read in PARTS: each an element that holds rows, and
-// whether rows lie BEFORE and AFTER it that it does not hold. The part
-// that holds the most of the walk answers: 'ok' where it went all its
-// rows, 'end' where it met the content's end, 'short' where more must
-// be drawn to tell; 'absent' where no part lays out the cursor, and
-// 'unsupported' where the layout cannot be followed. Positions are
-// read as SHIFT gives them, as the read below.
+// The part that holds the most of the walk answers, since each may hold
+// only some of the rows.
 export function landing(parts, [pos, side, goal], rows, foreign, shift) {
   let best = null
   try {
@@ -130,8 +124,6 @@ export function read(roots, left, foreign, shift) {
   // passed: two things read with the same count have nothing left out
   // between them.
   let gaps = 0
-  // Where the node that holds the lines being walked closes: null in
-  // text that no node drawn holds.
   let close = null
 
   function blockElement(el) {
@@ -235,8 +227,8 @@ export function read(roots, left, foreign, shift) {
             if (owner !== null) {
               const line = blockOf(child.parentElement)
               line.runs.push({ el: child, start: place.at, end: to, gaps, offers: bar === all ? 0 : bar === own ? start : 2 })
-              // A node with nothing in it only opens and closes, so
-              // where it starts, holds nothing and ends are one place.
+              // A node with nothing in it only opens and closes, so where
+              // it starts, holds nothing and ends are one place.
               if (child.matches('.node') && to === place.at + 2) line.joins.set(place.at, 1).set(place.at + 1, -1)
               owner.held = true
             } else {
@@ -496,11 +488,9 @@ export function read(roots, left, foreign, shift) {
     return b !== undefined && lastOf(b) !== null && pos <= joined(b, lastOf(b))[1] ? b : null
   }
 
-  // A line of text held whole, every place in it one the page counts as
-  // Tuna does, and its grapheme clusters those of its text as one: a
-  // face may part a cluster between two nodes, and neither part alone
-  // tells where the cluster ends. A fold is a token like a node drawn
-  // with no text, and stands for more than it shows.
+  // A face may part a grapheme cluster between two nodes, and neither
+  // part alone tells where the cluster ends. A fold is a token like a
+  // node drawn with no text, and stands for more than it shows.
   function plainLine(b) {
     if (b === null || !b.el.matches('.line[data-tuna-at]') || b.el.querySelector('[data-tuna-piece], [data-tuna-count]') !== null) return false
     if (b.plain !== undefined) return b.plain
@@ -520,13 +510,11 @@ export function read(roots, left, foreign, shift) {
     return (b.plain = true)
   }
 
-  // Whether line B ends where its text does, at a newline or the end of
-  // all text. A line whose node closes with no newline goes on into what
-  // follows the node, as one that ends at a card does.
+  // A line whose node closes with no newline goes on into what follows
+  // the node, as one that ends at a card does.
   const ended = (b) => !b.alone && (b.close === null || joined(b, lastOf(b))[1] < b.close)
 
-  // The line before or after B, where nothing the page does not hold
-  // lies between. What a fold hides there is no gap: Tuna steps over it.
+  // What a fold hides is no gap: Tuna steps over it.
   function besideLine(b, way) {
     const next = blocks[b.index + way]
     if (next === undefined) return null
@@ -534,7 +522,6 @@ export function read(roots, left, foreign, shift) {
     return a.gaps === z.gaps && ended(a) && lastOf(a) < firstOf(z) ? next : null
   }
 
-  // Whether B is where a line starts, as far as the page can tell.
   const starts = (b) => besideLine(b, -1) !== null || (b.index === 0 && b.gaps === 0)
 
   // The first thing laid out from unit I of block K on, the WAY given:
@@ -732,9 +719,8 @@ export function read(roots, left, foreign, shift) {
     return best
   }
 
-  // Where a cursor at POS stands: of the positions that are one place,
-  // the last of the deepest, as buffers:stop chooses, since Tuna puts
-  // it there. Null where no text or node laid out offers POS as a place.
+  // The rule of buffers:stop, of the positions that are one place the
+  // last of the deepest, since Tuna puts a cursor there.
   function stop(pos) {
     const b = blockWith(pos)
     if (b === null) return null
@@ -749,20 +735,14 @@ export function read(roots, left, foreign, shift) {
     return found
   }
 
-  // A cursor at POS is on the upstream side of the place at EDGE where
-  // the downstream one draws it elsewhere.
   function sideAt(pos, edge) {
     const down = caret(pos, 1)
     return down !== null && (apart(down, edge) || Math.abs(down.x - edge.x) > near) ? -1 : 1
   }
 
   return {
-    // From POS past what is no word and then past a word, the WAY
-    // given, as Tuna's word motion goes: a letter, a digit or one of
-    // WORDS is of a word, a line's end is not. The walk stops at the
-    // first or last line of the text where nothing is left out beyond
-    // it. Null where it meets other than lines held whole, or a node's
-    // edge: some nodes stop a word there, which no mark tells.
+    // Null at a node's edge: some nodes stop a word there, which no mark
+    // tells.
     word(pos, way, words) {
       const inWord = (c) => /[\p{Alphabetic}\p{N}]/u.test(c) || words.includes(c)
       let b = blockWith(pos)
@@ -785,17 +765,11 @@ export function read(roots, left, foreign, shift) {
         pos = way > 0 ? firstOf(b) : lastOf(b)
       }
     },
-    // The first and last positions of the line of text POS is in, each
-    // null where the line may go on past it.
     line(pos) {
       const b = blockWith(pos)
       if (!plainLine(b)) return null
       return [starts(b) ? firstOf(b) : null, ended(b) ? lastOf(b) : null]
     },
-    // The line of text POS is in and the one beside it the WAY given,
-    // each its characters, a node drawn with no text as one, with where
-    // each starts, and its end. Null where either is no line of text held
-    // whole, or goes on from what stands before it.
     beside(pos, way) {
       const b = blockWith(pos)
       const other = plainLine(b) ? besideLine(b, way) : null
@@ -805,9 +779,6 @@ export function read(roots, left, foreign, shift) {
       const line = (block) => ({ chars: unitsOf(block).flatMap(chars), end: lastOf(block) })
       return { here: line(b), there: line(other) }
     },
-    // The place one grapheme cluster, or one node drawn with no text,
-    // from POS the WAY given, across a line's end to the line beside it.
-    // Null where that is no line of text held, or past what is read.
     adjacent(pos, way) {
       const b = blockWith(pos)
       if (!plainLine(b)) return null
@@ -819,7 +790,6 @@ export function read(roots, left, foreign, shift) {
       return plainLine(other) ? (way > 0 ? firstOf(other) : lastOf(other)) : null
     },
     stop,
-    // The positions of the line ends from FROM up to TO.
     breaks(from, to) {
       const found = []
       for (const b of blocks) {
@@ -829,8 +799,6 @@ export function read(roots, left, foreign, shift) {
       }
       return found
     },
-    // The first position read in EL: in the text of the line EL is
-    // laid in, or in the first text marked inside EL.
     start(el) {
       const b = byElement.get(blockElement(el))
       const u = b === undefined ? undefined : unitsOf(b).find((u) => el.contains(u.node ?? u.el))
@@ -841,7 +809,6 @@ export function read(roots, left, foreign, shift) {
       }
       return null
     },
-    // The last position read in EL, where it holds any.
     end(el) {
       let found = null
       for (const b of blocks) {
@@ -915,10 +882,10 @@ export function read(roots, left, foreign, shift) {
     },
     // ROWS rows from the cursor, toward GOAL where one is kept: where
     // a cursor stands where the walk ends, and how many rows it went,
-    // fewer where what is read ends first. A row that offers no place is passed and not
-    // counted. A walk that went no row lands in the cursor's own, or
-    // where that offers no place, at the cursor. Null where the cursor
-    // is not laid out.
+    // fewer where what is read ends first. A row that offers no place
+    // is passed and not counted. A walk that went no row lands in the
+    // cursor's own, or where that offers no place, at the cursor. Null
+    // where the cursor is not laid out.
     move(pos, side, goal, rows) {
       const c = caret(pos, side)
       if (c === null) return null

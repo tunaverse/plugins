@@ -89,14 +89,12 @@
     (sealed #t)
     (fields item after applied))
 
-  ;; OUTCOME is applied, refused or discarded.
   (define-record-type ended-run
     (sealed #t)
     (fields first last outcome))
 
-  ;; How many of the inputs up to the finished one a screen tells the
-  ;; refused and discarded of: a page has those it gave out recently
-  ;; still in mind, and a run it is told of may be a long one.
+  ;; A page has the inputs it gave out recently still in mind, and a run
+  ;; it is told of may be a long one.
   (define recent-inputs 64)
 
   ;; The input whose handler runs in the current task. A forked thread
@@ -120,9 +118,8 @@
   (define (started-input-field c name)
     (field (with-lock (hashtable-ref started-items c '())) name))
 
-  ;; Caller holds the lock. Each of the inputs FIRST to LAST that has not
-  ;; ended ends with OUTCOME, and is never told another; the value is how
-  ;; many ended.
+  ;; Caller holds the lock. An input that has ended is never told another
+  ;; outcome.
   (define (end-inputs! c first last outcome)
     (let loop ([runs (client-ended c)] [from (fxmax first (fx+ (client-finished c) 1))] [kept '()] [count 0])
       (define (done runs count)
@@ -167,7 +164,6 @@
     (or (fx<= n (client-finished c))
         (exists (lambda (r) (fx<= (ended-run-first r) n (ended-run-last r))) (client-ended c))))
 
-  ;; What a page served with its first screen knows of its inputs.
   (define none-ended (json->string (vector 0 (vector))))
 
   ;; Caller holds the lock.
@@ -1309,8 +1305,8 @@
 
   ;; A screen the stream library cannot hold whole would fail the stream,
   ;; and the page's next stream would be sent the same screen, so it is
-  ;; not sent at all. Caller holds the lock.
-  ;; INPUTS is told as of the draw: the screen shows nothing of one that ended since.
+  ;; not sent at all. INPUTS is as of the draw: the screen shows nothing
+  ;; of one that ended since. Caller holds the lock.
   (define (dispatch-screen! c content inputs now)
     (let ([size (event-size content)])
       (drop-waiting! c)

@@ -25,7 +25,6 @@
   (test-browser:wait-for-applied page)
   (views-test/settled:settle! page (views:id (view))))
 
-;; The place K characters after where TEXT stands in B.
 (define (at b text k)
   (let ([d (doc b)] [n (string-length text)])
     (let loop ([p 0])
@@ -133,8 +132,6 @@
 
 (buffers:define-kind lines-barred (inline) (stops none))
 
-;; A control character and a node no cursor may stand in, in lines drawn
-;; whole and in one cut into pieces.
 (define others
   (let ([text (lambda (n) (list (string-append "ab\x1;cd" (make-string n #\x)) (lines-barred '() "barred") (lines-label '() "in") (lines-label '() "side") " end\n"))])
     (make "others" (apply lines-text '() (text 3)) (apply lines-text '() (text 5000)) (lines-text '() (lines-barred '() "all") "\n"))))

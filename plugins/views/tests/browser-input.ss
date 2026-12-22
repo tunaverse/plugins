@@ -33,8 +33,6 @@
 
 (define (relay js) (evaluate (string-append "window.__relay." js)))
 
-;; What the page posted as inputs since the last call: each item's type,
-;; with a key's name and code and an edit's or a select's fields.
 (define (posted!)
   (let ([bodies (vector->list (relay "log.splice(0)"))])
     (filter values
@@ -53,7 +51,6 @@
 
 (define (inputs-of types) (filter (lambda (i) (memq (car i) types)) (posted!)))
 
-;; The inputs posted so far, kept for the next look.
 (define seen '())
 (define (inputs-of* types)
   (set! seen (append seen (posted!)))
@@ -62,8 +59,6 @@
 (define (settle!)
   (test-browser:wait-for-applied page))
 
-;; Waits for the page to have posted an input that ran, and for the
-;; screen after it.
 (define (wait-for-text s)
   (test-runner:wait-until (lambda () (equal? s (text))) text)
   (settle!))
@@ -109,8 +104,8 @@
   (check-equal? "llo " (evaluate "document.getSelection().toString()"))
   (check-equal? '() (inputs-of '(key edit select))))
 
-;; Whether the browser's caret, and with it a selection's handles on an
-;; iPhone, has a colour, once the page has heard of the selection.
+;; The page marks a range once it has heard of it, which a frame has let
+;; it.
 (define (caret-coloured?)
   (evaluate (string-append
               "(async () => { await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));"

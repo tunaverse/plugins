@@ -1,16 +1,13 @@
 #!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (views) (web-test relay) (views-test settled))
 
-;; A character goes as the browser sends one typed into text it edits:
-;; a key down that the page leaves to the browser, and the browser's
-;; insertion. Inputs reach Tuna late and in order, as over a slow connection, while
-;; the page's __delay is above 0; the page's answers to Tuna's questions
-;; go at once, so a run of moves ends within a test's time. Each caret
-;; is read against the box the carets are laid in, which moves with the
-;; text: a scroll moves none, nor does a screen that draws the rows from
-;; another first row, which moves the rows' own element. It is read
-;; after the frame is drawn: a screen that came in before the reading is
-;; not what the page drew.
+;; A character goes as the browser sends one typed into text it edits: a
+;; key down that the page leaves to the browser, and the browser's
+;; insertion. The page's answers to Tuna's questions go at once whatever
+;; __delay is, so a run of moves ends within a test's time. A caret is
+;; read against the box the carets are laid in, which moves with the text,
+;; and after the frame is drawn: a screen that came in before the reading
+;; is not what the page drew.
 (define script
   (string-append web-test/relay:script
     ";(() => { const plain = window.fetch; let last = Promise.resolve(); window.__delay = 0;"
@@ -68,9 +65,6 @@
 (define (same? a b)
   (and (vector? a) (vector? b) (<= (abs (- (vector-ref a 0) (vector-ref b 0))) 1) (<= (abs (- (vector-ref a 1) (vector-ref b 1))) 1)))
 
-;; Where each caret seen stands among the confirmed ones, in order: the
-;; first confirmed caret at the same place at or after where the one
-;; before stood; #f for a caret no confirmed caret from there on stands at.
 (define (places seen confirmed)
   (let next ([seen seen] [from 0] [acc '()])
     (if (null? seen)
@@ -81,11 +75,6 @@
             [(same? (car seen) (list-ref confirmed k)) (next (cdr seen) k (cons k acc))]
             [else (loop (+ k 1))])))))
 
-;; KEYS, each the browser's name of a key and Tuna's, pressed in VIEW of
-;; PAGE after RESET!, at 800 ms two frames apart and then one at a time
-;; with nothing pending: the caret each key showed at once is where Tuna
-;; put the cursor for it, and every caret seen at a frame is inside the
-;; view and stands where Tuna put it after some of the keys so far.
 (define (check-keys! page view reset! keys)
   (reset!)
   (delay! page 800)
@@ -114,11 +103,6 @@
       (check-equal? '() (filter not (places frames confirmed)))
       (check-equal? '() (filter (lambda (k) (not (same? (list-ref at-once k) (list-ref (cdr confirmed) k)))) (iota (length keys)))))))
 
-;; START!, such as a click, and then KEYS, by Tuna's names, in VIEW of
-;; PAGE after RESET!, with Tuna's screens 800 ms away and then one at a
-;; time with nothing pending: the point and mark of the cursor the page
-;; shows at once after each are those Tuna then gives it. A key that
-;; shows nothing until its screen has #f for them.
 (define browser-names
   '(("<down>" . "ArrowDown") ("<up>" . "ArrowUp") ("<left>" . "ArrowLeft") ("<right>" . "ArrowRight") ("<home>" . "Home") ("<end>" . "End")))
 

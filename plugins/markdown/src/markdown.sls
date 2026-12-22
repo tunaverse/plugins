@@ -2650,7 +2650,7 @@
             (let ([m (%item-marker-start i)])
               (cons (cons (%edit m p (make-string (fx- p m) #\space)) `()) p))]))))
 
-;; %after-bare-markup?, and an indentation, as a page's regular expression.
+;; What %after-bare-markup? tells here, a page tells by this.
 (define %indentation-or-markup "^[ \\t]*(?:[ \\t]|(?:[-+*]|\\d+[.)])[ \\t]+(?:\\[[ xX]\\][ \\t]+)?)$")
 
 (define (%outdent-or-delete-plan n markup?)

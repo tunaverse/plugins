@@ -48,8 +48,6 @@
   (views-test/previews:check-keys! page (view) (show-source! 31)
     '(("Backspace" . "DEL"))))
 
-;; DEL pressed at AT, its input late: the page shows the text as it was,
-;; and Tuna then makes it AFTER.
 (define (check-waits! at after)
   ((show-source! at))
   (views-test/previews:delay! page 800)

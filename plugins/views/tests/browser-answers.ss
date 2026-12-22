@@ -62,8 +62,6 @@
 
 (define (scroll-top) (evaluate (format "scrollBox(document.getElementById('view-~a')).scrollTop" id)))
 
-;; Whether the screen leaves an input the page has posted unended, as
-;; one held behind a waiting command.
 (evaluate
   (string-append
     "(() => { window.__lastInput = 0;"

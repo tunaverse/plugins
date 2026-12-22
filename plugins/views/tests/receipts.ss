@@ -9,7 +9,6 @@
 
 (define (text) (document:text (buffers:document b)))
 
-;; The number of the last input that replaced text.
 (define posted #f)
 (define (post! item)
   (web:post-input! client item)

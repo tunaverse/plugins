@@ -515,10 +515,8 @@ function start(host, root) {
   let kept = 0
   let armed = false
   let owed = false
-  // Facts are owed after a screen, a scroll, a resize, a font, where an
-  // ask is due, or while a question is unanswered; the page's own text,
-  // written quietly, owes none, and what is told is measured on the rows
-  // Tuna drew.
+  // Facts cost a measurement of the rows Tuna drew, so only a frame that
+  // owes them tells any; the page's own text owes none.
   let due = true
   let cellsTold = ''
   let unseen = true
@@ -1390,18 +1388,16 @@ function start(host, root) {
     kept = props.keep.n
     armed = !hand && !before()
   }
-  // The last input posted before a hand took the view, until an input
-  // after it has ended: what those inputs move or lay comes after the
-  // hand's place, which wins, so their keeps and places are passed over
-  // as a hand's are, and Tuna takes the hand's rest after them.
+  // What the inputs posted before a hand took the view move or lay comes
+  // after the hand's place, which wins, so until an input after them has
+  // ended their keeps and places are passed over, and Tuna takes the
+  // hand's rest after them.
   let grabbed = null
   function before() {
     if (grabbed !== null && endedInput() > grabbed) grabbed = null
     return grabbed !== null
   }
   const tailing = () => armed && props.keep.to === 'end'
-  // The caret followed is the one the reader sees: where the page shows
-  // the cursor moved ahead of Tuna, that one.
   function follow(s) {
     if (!armed || hand || tailing()) return false
     const at = displayed(host) !== null ? named(true) : names(props.keep.to) ? named(props.keep.to) : null
@@ -1956,8 +1952,7 @@ function start(host, root) {
     }
   }
 
-  // What is told is read on the rows Tuna drew, at the offset the
-  // reader left: the place held on the rows shown is put back after.
+  // The place held on the rows shown is put back after.
   function tellAsDrawn() {
     const shown = held
     const s = scan()
@@ -2200,8 +2195,8 @@ function start(host, root) {
   arrived()
   return {
     arrived,
-    // The page's own text is no screen, and the size it gives the rows
-    // no resize.
+    // The page's own text is no screen, and the size it gives the rows no
+    // resize.
     quietly(fn) {
       take(changes.takeRecords())
       if (touched) arrived()
@@ -2216,8 +2211,6 @@ function start(host, root) {
       paintCarets()
       colourRegion()
     },
-    // The page showed the cursor moved by an input of its own: it is kept
-    // in view, as a key's move is, unless a hand holds the view.
     reveal() {
       if (hand || !live()) return
       armed = true

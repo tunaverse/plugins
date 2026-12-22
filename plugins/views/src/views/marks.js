@@ -38,11 +38,6 @@ export function codePoints(text) {
 
 const own = (el) => el.closest('[data-tuna-at]')
 
-// Where a caret at NODE and OFFSET stands: the mark of the text it is
-// in, or of the element it is between the children of, and the code
-// points from that mark's start, counted as the server counts them: in
-// the text the mark holds and no other mark does. Null outside every
-// mark.
 export function caretOf(node, offset) {
   const el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node
   const mark = el === null ? null : own(el)

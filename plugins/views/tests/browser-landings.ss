@@ -48,8 +48,6 @@
 
 (define (questions) (evaluate "window.__relay.answers()"))
 
-;; The keys the page posted, each with the count and ends of the
-;; landing it carried, or #f: a landing's other fields name its screen.
 (define (keys-posted)
   (filter values
     (map (lambda (body)
@@ -71,9 +69,6 @@
 
 (define (state) (let ([c (car (views:cursors v))]) (list (text) (views:cursor-point c) (views:cursor-side c) (views:mark v))))
 
-;; KEYS typed at 400 ms, WHILE run before any reaches Tuna: where they
-;; leave the text and cursor, how many questions the page answered, and
-;; what it posted.
 (define (typed start keys while)
   (show! 120 start)
   (delay! 400)
@@ -83,7 +78,6 @@
   (delay! 0)
   (list (state) (questions) (keys-posted)))
 
-;; The same with previews on and off; the value is what each gave.
 (define (both-ways start keys while)
   (let ([on (typed start keys while)])
     (options:set! views:show-previews? #f)
@@ -97,8 +91,6 @@
 
 (define (carried run) (map (lambda (k) (and (cadr k) #t)) (caddr run)))
 
-;; Where KEYS, in Tuna's names, leave the text and cursor pressed one at
-;; a time, each Down after a count, of which the page is asked.
 (define (asked start keys)
   (show! 120 start)
   (for-each (lambda (k) (test-browser:press! page k) (settle!)) keys)

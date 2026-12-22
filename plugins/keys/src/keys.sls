@@ -559,10 +559,9 @@
         (vector-for-each (lambda (b n) (hashtable-set! t n b)) browser named))
       t))
 
-  ;; A page names a key by the browser's name for it after Tuna's
-  ;; modifiers; Shift is part of a character's own name, as the browser
-  ;; gives it. A key whose name Tuna lower-cased from the browser's
-  ;; cannot be named back.
+  ;; Shift is part of a character's own name, as the browser gives it, and
+  ;; a key whose name Tuna lower-cased from the browser's cannot be named
+  ;; back.
   (define (page-key key)
     (cond
       [(mouse-parts key) key]

@@ -379,8 +379,6 @@
 
 (buffers:define-layer %faces (priority -10))
 
-;; Where a row's move lands, drawn on each row, so the page shows the
-;; move at once.
 (buffers:define-layer %landings)
 
 ;; Marks, refinements, omissions and folds are kept here, not in the

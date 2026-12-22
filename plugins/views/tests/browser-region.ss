@@ -70,8 +70,6 @@
 
 (define (coloured v) (highlit v "views-region"))
 
-;; The background of each box the view paints where the region goes on
-;; past a line's end.
 (define (end-colours v)
   (vector->list
     (evaluate

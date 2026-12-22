@@ -34,8 +34,6 @@
   (for-each (lambda (line) (views:add-cursor! v (line-start line))) (cdr lines))
   (test-user:settle))
 
-;; What a page that shows C-n at once says of where it landed the
-;; cursor, FROM one place TO another, with FIELDS in place of its own.
 (define (landing from to . fields)
   (append fields
           (remp (lambda (own) (assoc (car own) fields))
@@ -89,8 +87,6 @@
 
 (define (outcomes-after thunk) (test-runner:reports-during (lambda () (thunk) (test-user:settle))))
 
-;; The mark of the view on another screen of it: MORE showings and
-;; versions on.
 (define (mark-on showings versions)
   (format "v~a.~a.~a" (views:id v) (+ (string->number (cadr (mark-parts))) showings) (+ (string->number (caddr (mark-parts))) versions)))
 
@@ -161,7 +157,6 @@
       (press! (from-12-to there 1 0))
       (check-equal? (list "move" (list (line-start 12))) (list (field (question) "kind") (map car (cursors)))))))
 
-;; Where the screen lays the view: the kind of place, by its number.
 (define (place) (let ([p (views-test/page:prop (element) "place")]) (list (field p "n") (field p "at"))))
 
 (define (run-of-landings! count)

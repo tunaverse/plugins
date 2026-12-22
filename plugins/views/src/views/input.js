@@ -2,15 +2,11 @@ import { event } from 'tuna'
 import { codePoints } from 'views-marks'
 import { editable, rangeNames, pointName, selectionShown, selectionTold, quiet, compose, startWrite, readWrite, undoWrite, wrote, patching } from 'views-layer'
 
-// While an input method composes, the element of the view composed in
-// and the range it started from, named before the browser wrote
-// anything.
 let composing = null
 // A dictated word or space, a swipe and an autocorrection come as the
 // same beforeinput as a typed character, but with no keydown: only the
 // character its own keydown typed is a key.
 let press = null
-// The range of a write left to the browser, named before it wrote.
 let writing = null
 
 const viewMark = () => editable().parentElement.getAttribute('data-tuna-at')
@@ -34,8 +30,8 @@ function post(item) {
   event({ ...item, view: viewMark() })
 }
 
-// The selection moved with no key: a tap, a handle, the space bar's
-// cursor. A key typed after it acts where it went, so it is told first.
+// A key typed after a selection moved with no key acts where it went, so
+// the selection is told first.
 function told() {
   const host = editable()
   if (host === null || composing !== null || quiet() || document.activeElement !== host) return
@@ -51,8 +47,7 @@ function key(name) {
   event({ type: 'key', key: name, code: '', modifiers: [] })
 }
 
-// The text an insertion puts in; null where the event does not carry it,
-// as an iPhone's dictation sends some words.
+// An iPhone's dictation sends some words with no text to read.
 function inserted(e, type) {
   if (type === 'insertParagraph' || type === 'insertLineBreak') return '\n'
   const text = e.data ?? e.dataTransfer?.getData('text/plain') ?? ''
@@ -60,8 +55,8 @@ function inserted(e, type) {
 }
 
 // The browser writes nothing in the rows but a composition's text and
-// text an event does not let the page read: the page names the range
-// before the write and reads what was written after it.
+// text an event does not let the page read: once it has written, the
+// place it wrote at has no name, so the page names the range before.
 function beforeInput(e) {
   const host = editable()
   if (host === null || !host.contains(e.target) || composing !== null || e.isComposing) return
@@ -96,9 +91,6 @@ function beforeInput(e) {
   }
 }
 
-// The text the browser wrote is taken in as the step of what it adds up
-// to; where the page cannot read it, it is taken out again, and nothing
-// is posted.
 function written(w) {
   const caret = nativeEnds()?.[1] ?? null
   const read = caret === null ? { records: startWrite(), text: null } : readWrite(w.from, caret)
@@ -128,10 +120,8 @@ function compositionStart(e) {
   startWrite()
 }
 
-// The browser owns the composing text until the composition ends; then
-// it goes as the key or the edit it adds up to. In a view that takes
-// keys, what a key does is its binding's, so the browser's text goes and
-// the keys are posted.
+// In a view that takes keys, what a key does is its binding's, so the
+// browser's text goes and the keys are posted.
 function compositionEnd(e) {
   const c = composing
   if (c === null) return
@@ -156,9 +146,9 @@ function compositionEnd(e) {
   else if (text !== '') post({ type: 'edit', text, range: range?.names ?? [null, null] })
 }
 
-// iOS draws a selection's handles in the caret's colour, so the caret
-// has one while the selection is a range, when no caret shows. The mark
-// is the page's root's, which no screen draws.
+// iOS draws a selection's handles in the caret's colour, so the caret has
+// one while the selection is a range, when no caret shows. The mark is
+// the root's, since a screen would take it off what it draws.
 function markRange() {
   const ends = nativeEnds()
   document.documentElement.toggleAttribute('data-views-range', ends !== null && !same(...ends))
