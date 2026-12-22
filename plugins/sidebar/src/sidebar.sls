@@ -119,9 +119,17 @@
         (layout:delete-part! home)
         (buffers:replace! layout:buffer (document:node-start home) (document:node-end home)
           (layout:region (cons* (cons 'title (%item-title item)) (cons 'icon (%item-icon item)) (cons 'buffers (%names item)) %fixed)
-            (if (null? (cdr parts))
-                (%without (car parts) '(weight size collapsed))
-                (apply layout-split:container (if split (cadr (%datum split)) '((direction . column) (headers . #t))) parts)))))))
+            (cond
+              [(null? (cdr parts)) (%without (car parts) '(weight size collapsed))]
+              [split (apply layout-split:container (cadr (%datum split)) parts)]
+              [else (apply layout-split:container '((direction . column) (headers . #t)) (%with-taller-first parts))]))))))
+
+(define (%with-taller-first parts)
+  (let ([first (%without (car parts) '(weight))])
+    (cons (if (vector? first)
+              (vector (vector-ref first 0) (cons '(weight . 2) (vector-ref first 1)))
+              (cons* (car first) (cons '(weight . 2) (cadr first)) (cddr first)))
+          (cdr parts))))
 
 (define (%display b)
   ((layout-tabs:display-in-side-tabs (side) %depth (size) %fixed
@@ -212,9 +220,22 @@
   (%make-missing-sidebar!)
   (layout-tabs:toggle-side! (side) %depth))
 
+(define (%item-shown-in? view)
+  (and (exists (lambda (tab) (memq view (%views-in tab))) (%tabs))
+       (exists (lambda (item) (memq (views:buffer view) (%buffers item))) %items)))
+
+;; A view quit in a dedicated region goes, and an item's would stay away
+;; until the next start.
+(define (%quit-by-collapsing quit)
+  (let ([view (layout:selected-view)])
+    (if (%item-shown-in? view)
+        (layout-tabs:toggle-side! (side) %depth)
+        (quit))))
+
 (commands:define-command (focus)
   "Selects the sidebar's open panel, expanding the sidebar, or, from inside it, the view selected before; makes the sidebar first with every item when it is not there."
   (%make-missing-sidebar!)
   (layout-tabs:focus-side! (side) %depth))
 
+(advice-add! layout:quit-view %quit-by-collapsing)
 (keys:bind! keys:global "C-x w s" toggle)

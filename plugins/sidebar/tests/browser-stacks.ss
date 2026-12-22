@@ -36,9 +36,9 @@
 
 (define (divider) (car (query ".split.headers > .split-child > .split-divider")))
 
-(test "two views share the panel; a drag of the divider between them moves the lower one's header with it, and a double click shares the panel again"
+(test "two views share the panel two to one; a drag of the divider between them moves the lower one's header with it, and a double click shares the panel equally"
   (click! (car (query ".layout-tabs-label")))
-  (check-compare near? (height (files)) (height (outline)))
+  (check-compare near? (/ (height (files)) 2) (height (outline)))
   (let ([was (height (files))] [top (rectangle-y (box (header "Symbols")))] [at (centre (divider))])
     (test-browser:drag! page (divider) (make-point (point-x at) (+ (point-y at) 100)))
     (test-browser:wait-for-applied page)
@@ -46,7 +46,7 @@
     (check-compare near? (+ top 100) (rectangle-y (box (header "Symbols"))))
     (test-browser:double-click! page (divider))
     (test-browser:wait-for-applied page)
-    (check-compare near? was (height (files)))))
+    (check-compare near? (height (files)) (height (outline)))))
 
 (test "a click on a header gives its view's room to the other; with both collapsed the headers stack at the top and the panel keeps its size"
   (let ([size (panel)] [header-height (rectangle-height (box (car (query ".split-header"))))])

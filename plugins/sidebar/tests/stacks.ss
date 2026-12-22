@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (sidebar) (layout) (layout-split) (layout-tabs) (buffers) (document) (views)
-        (status-line) (timers) (sidebar-test panels))
+        (status-line) (keys) (timers) (sidebar-test panels))
 
 (define files sidebar-test/panels:files)
 (define outline sidebar-test/panels:outline)
@@ -30,6 +30,7 @@
 
 (define (click! element) (test-user:click-element! element))
 
+(keys:bind! keys:global "C-c q" layout:quit-view)
 (sidebar:add! "Explorer" 'files files outline)
 (sidebar:add! "Notes" 'notebook notes)
 (timers:sleep 0)
@@ -49,6 +50,34 @@
   (check (and (header "Files") (header "Symbols")))
   (check-equal? 1 (length (elements "status-line")))
   (check-equal? '(#f #f) (map (lambda (b) (views:with-view (view b) (status-line:visible))) (list (files) (outline)))))
+
+(test "the first view of a stack is twice as tall as each other when it is made"
+  (check-equal? '(2 #f) (map (lambda (b) (sidebar-test/panels:attribute b 'weight)) (list (files) (outline)))))
+
+(test "q in any view of an item collapses the sidebar and selects the user's view, and the panel comes back whole"
+  (for-each
+    (lambda (label b)
+      (reset!)
+      (click! (icon label))
+      (layout:select! (view (b)))
+      (test-user:press! "C-c q")
+      (check-equal? '(#t "*scratch*") (list (collapsed?) (selected)))
+      (click! (icon label))
+      (check-equal? '(("Explorer" files ("Files" "Symbols")) ("Notes" notebook ("Notes"))) (panels)))
+    '("Explorer" "Explorer" "Notes") (list files outline notes))
+  (click! (icon "Explorer")))
+
+(test "q elsewhere quits as before: in a user's window that shows an item's buffer, and in a tab of the sidebar that is no item's"
+  (reset!)
+  (views:set-buffer! user (notes))
+  (test-user:press! "C-c q")
+  (check-equal? "*scratch*" (selected))
+  (let ([other ((layout-tabs:display-in-side-tabs (layout:direction left) 50 '(columns 40) '((unsplittable . #t) (dedicated . #t))) (buffers:make "*other*" "other\n"))])
+    (layout:select! other)
+    (test-user:press! "C-c q")
+    (check-equal? '(2 #f) (list (length (panels)) (layout:find-view (buffers:find "*other*")))))
+  (reset!)
+  (click! (icon "Explorer")))
 
 (test "an item of one buffer has no header, and its tab is its view"
   (click! (icon "Notes"))
