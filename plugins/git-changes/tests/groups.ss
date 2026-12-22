@@ -119,4 +119,4 @@
                     (git-status-test:reports-during (lambda () (git-changes-test:press! "RET"))))
       (git-changes-test:press! "s")
       (check-equal? '(("Staged" "caf�.txt") ("Untracked" "caf�.txt")) (git-changes-test:groups)))
-    (skip-test "names that are not UTF-8" "this file system refuses them"))
+    (test-runner:skip-test "names that are not UTF-8" "this file system refuses them"))
