@@ -1,5 +1,6 @@
 (library (treesit highlight)
-  (export query-files make-highlight piece-size)
+  (export query-files make-highlight piece-size
+          document-source source-bytes byte->char char->byte query-string)
   ;; tree-sitter finds a node's parent by descending from the root, so the
   ;; ancestor predicates read a walk of the queried range instead.
   (import (chezscheme) (document) (except (tree-sitter) node-parent))

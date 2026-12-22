@@ -1,0 +1,86 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .syntax-tree-panel-row {
+    display: flex;
+    align-items: baseline;
+    gap: var(--tuna-space-2);
+    min-inline-size: 0;
+    color: var(--syntax-tree-panel-row-text, var(--tuna-text-muted));
+  }
+
+  .syntax-tree-panel-row.on-path {
+    color: var(--syntax-tree-panel-path-text, var(--tuna-text));
+  }
+
+  .syntax-tree-panel-role {
+    flex: none;
+    font-style: italic;
+    color: var(--syntax-tree-panel-role-text, var(--tuna-text-faint));
+  }
+
+  /* In a narrow panel the code gives way first, and the kind only once
+     none of it is left. A share the kind took before that, however
+     small, would cost it letters to an ellipsis. */
+  .syntax-tree-panel-kind {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+  }
+
+  .syntax-tree-panel-problem {
+    flex: none;
+  }
+
+  .on-path > .syntax-tree-panel-kind {
+    font-weight: var(--tuna-font-weight-medium);
+  }
+
+  .syntax-tree-panel-text {
+    flex: 0 1000000 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-family: var(--tuna-font-code);
+    font-size: var(--tuna-font-size-ui-small);
+    color: var(--syntax-tree-panel-code-text, var(--tuna-text));
+  }
+
+  .syntax-tree-panel-count {
+    flex: none;
+    font-size: var(--tuna-font-size-ui-tiny);
+    color: var(--tuna-text-faint);
+  }
+
+  .syntax-tree-panel-row:is([data-problem="error"], [data-problem="missing"]) > :is(.syntax-tree-panel-kind, .syntax-tree-panel-problem) {
+    color: var(--syntax-tree-panel-problem-text, var(--tuna-error));
+  }
+
+  .syntax-tree-panel-row[data-problem="inside"] > .syntax-tree-panel-kind {
+    text-decoration: underline wavy var(--syntax-tree-panel-problem-text, var(--tuna-error));
+  }
+
+  .syntax-tree-panel-message {
+    color: var(--syntax-tree-panel-row-text, var(--tuna-text-muted));
+  }
+}
+
+@layer defaults.faces {
+  [data-face="syntax-tree-panel.node"] {
+    color: var(--syntax-tree-panel-node-color, revert-layer);
+    background-color: var(--syntax-tree-panel-node-background, var(--tuna-match-other));
+    font-weight: var(--syntax-tree-panel-node-font-weight, revert-layer);
+    font-style: var(--syntax-tree-panel-node-font-style, revert-layer);
+    font-family: var(--syntax-tree-panel-node-font-family, revert-layer);
+    font-size: var(--syntax-tree-panel-node-font-size, revert-layer);
+    text-decoration: var(--syntax-tree-panel-node-text-decoration, revert-layer);
+  }
+}
+
+@layer preferences {
+  /* Forced colours take the background away. */
+  @media (forced-colors: active) {
+    [data-face="syntax-tree-panel.node"] {
+      outline: var(--tuna-border-width) solid Highlight;
+    }
+  }
+}

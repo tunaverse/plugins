@@ -1,6 +1,6 @@
 #!tuna
 (import (syntax-highlighting) (syntax) (buffers) (document) (jobs) (languages) (modes) (views) (ask) (treesit highlight) (hooks)
-        (options) (tables))
+        (options) (tables) (timers) (syntax-tree))
 
 (define %self (current-owner))
 
@@ -15,6 +15,9 @@
   (lambda (v) (and (list? v) (for-all string? v)))
   "Folders searched first for a grammar's query files, before those of the loaded plugins and nvim-treesitter's."
   (lambda (v) (syntax-highlighting:update!)))
+
+(options:define-option max-tree-size (* 2 1024 1024) (lambda (v) (and (integer? v) (exact? v) (>= v 0)))
+  "The most bytes of text a buffer may have for its syntax tree to be shown. The whole text is parsed again after each run of edits, in a job that takes many times its size in memory. Read in each buffer; colours have no such limit.")
 
 (module %internals
   (grammars-folder nvim-treesitter-queries plugin-query-folders stamped expanded tell-once! tell-once-for! problem-text)
@@ -195,6 +198,91 @@
   (loaded name)
   (for-each %input-changed! (buffers:all)))
 
+(jobs:define-worker (%tree-job input emit receive)
+  (import (treesit tree))
+  (serve emit receive))
+
+;; asked holds, by its question's number, how to resume each task that
+;; waits for an answer.
+(define-record-type %tree-reader
+  (sealed #t)
+  (fields (mutable job) asked (mutable timer)))
+
+(define %current-reader #f)
+
+(define %questions 0)
+
+(define (%end-reader! r)
+  (when (eq? %current-reader r) (set! %current-reader #f))
+  (let-values ([(ids resumes) (hashtable-entries (%tree-reader-asked r))])
+    (hashtable-clear! (%tree-reader-asked r))
+    (vector-for-each
+      (lambda (resume) (resume (lambda () (error 'treesit "the job that reads syntax trees ended"))))
+      resumes)))
+
+(define %rest-seconds 60)
+
+;; A parse of a large text takes many times its size, so the job goes once
+;; nobody has asked it for a while.
+(define (%rest! r)
+  (%tree-reader-timer-set! r
+    (call-as-owner %self
+      (lambda ()
+        (timers:run-after %rest-seconds
+          (lambda ()
+            (when (eq? %current-reader r) (set! %current-reader #f))
+            (jobs:stop! (%tree-reader-job r))))))))
+
+(define (%wake-reader!)
+  (let ([r (or %current-reader
+               (let ([r (make-%tree-reader #f (make-eqv-hashtable) #f)])
+                 (define (take! answer)
+                   (let ([resume (hashtable-ref (%tree-reader-asked r) (car answer) #f)])
+                     (hashtable-delete! (%tree-reader-asked r) (car answer))
+                     (when (fx= (hashtable-size (%tree-reader-asked r)) 0) (%rest! r))
+                     (resume (lambda ()
+                               (if (and (pair? (cdr answer)) (eq? (cadr answer) 'failed))
+                                   (error 'treesit (cddr answer))
+                                   (cdr answer))))))
+                 (%tree-reader-job-set! r
+                   (call-as-owner %self (lambda () (jobs:start %tree-job #f take! (lambda (ended) (%end-reader! r))))))
+                 (set! %current-reader r)
+                 r))])
+    (when (%tree-reader-timer r) (timers:cancel! (%tree-reader-timer r)))
+    r))
+
+(define (%ask-tree file name doc question argument)
+  (let ([r (%wake-reader!)] [id %questions])
+    (set! %questions (+ id 1))
+    (suspend
+      (lambda (resume)
+        (hashtable-set! (%tree-reader-asked r) id resume)
+        (jobs:send! (%tree-reader-job r) (list id file name doc question argument))))))
+
+(define (%tree-node file name doc data)
+  (define (node data)
+    (let-values ([(kind start end role minor? problem count minor-count index children) (apply values data)])
+      (syntax-tree:make-node kind start end
+        (if children
+            (map node children)
+            (lambda () (map node (%ask-tree file name doc 'children index))))
+        (syntax-tree:node-options [role role] [minor minor?] [problem problem] [count count] [minor-count minor-count]))))
+  (node data))
+
+(define (%ask-form buffer position)
+  (let* ([grammar (%grammar-of (languages:of (modes:major-mode buffer)))] [doc (buffers:document buffer)]
+         [file (grammar-file grammar)] [name (languages:grammar-name grammar)]
+         [data (%ask-tree file name doc 'form position)])
+    (and data (%tree-node file name doc data))))
+
+(define %grammar-trees (syntax-tree:make-source "tree-sitter" %ask-form))
+
+(define (%tree-source buffer)
+  (let ([grammar (%grammar-of (languages:of (modes:major-mode buffer)))])
+    (and grammar (file-exists? (grammar-file grammar))
+         (if (<= (%text-bytes buffer) (min (max-tree-size) #xFFFFFFFF)) %grammar-trees "This file is too large for a syntax tree"))))
+
+(hooks:add! syntax-tree:sources %tree-source 10)
 (hooks:add! syntax-highlighting:choosers %choose-highlighter)
 (hooks:add! views:drawn-ranges-changed %drawn-ranges-changed)
 (advice-add! module-loaded %module-loaded)

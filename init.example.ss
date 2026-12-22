@@ -72,6 +72,7 @@
 (use-plugin outline-list)
 (use-plugin layout-tree)
 (use-plugin file-tree)
+(use-plugin syntax-tree-panel)
 (use-plugin sidebar
   (config
     (sidebar:add! "Explorer" 'files file-tree:buffer outline-list:buffer)

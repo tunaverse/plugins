@@ -75,4 +75,8 @@
   [data-icon-set="lucide:lucide"][data-icon="discard"]::before {
     content: "\e2a1";
   }
+
+  [data-icon-set="lucide:lucide"][data-icon="list-tree"]::before {
+    content: "\e408";
+  }
 }
