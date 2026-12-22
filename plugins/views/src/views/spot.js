@@ -1,7 +1,7 @@
 import { action } from 'datastar'
 import { event } from 'tuna'
 import { MARKS, namesOf, marksFrom, boxOf } from 'views-marks'
-import { caretName } from 'views-layer'
+import { caretName, editable } from 'views-layer'
 
 // The marked elements from EL outwards, each once for every mark it is
 // named by, so they stand in the order of the marks.
@@ -24,6 +24,19 @@ function caretAt(x, y) {
   }
   const range = document.caretRangeFromPoint(x, y)
   return range && within(range.startContainer, range.startOffset)
+}
+
+// A browser gives a point outside text it edits no place in that text, so
+// one in the view beside the rows is asked about at their edge, and one
+// past them is their end or start.
+function caretUnder(target, x, y) {
+  const host = editable()
+  if (host === null || target !== host.parentElement) return caretAt(x, y)
+  const r = host.getBoundingClientRect()
+  if (y < r.top) return { node: host.firstElementChild ?? host, offset: 0 }
+  const last = host.lastElementChild ?? host
+  if (y >= r.bottom) return { node: last, offset: last.childNodes.length }
+  return caretAt(Math.min(Math.max(x, r.left), r.right - 1), y)
 }
 
 // A caret is a boundary point: in text its offset counts characters, in
@@ -73,7 +86,7 @@ export function spotUnder(target, x, y) {
     spot.strip = true
     return { mark, spot }
   }
-  const found = caretAt(x, y)
+  const found = caretUnder(target, x, y)
   const caret = found !== null && mark.contains(found.node) ? inText(found, mark) ?? found : null
   const at = caret === null ? null : caretName(caret.node, caret.offset)
   if (at !== null) spot.caret = at

@@ -234,6 +234,28 @@
         (check (views-test/previews:same? (car confirmed) clicked))
         (check-equal? (map (lambda (i) (+ i 1)) (iota 8)) (places (shown-after-each seen 2) confirmed))))))
 
+(test "a click in the view below its text goes to the text's end, shown at once, and one beside a line to that line"
+  (let ([b (buffers:make (buffers:free-name "short") "one\ntwo\nthree")])
+    (define (in-view across down)
+      (vector->list
+        (evaluate (format "(() => { const r = document.getElementById('view-~a').getBoundingClientRect(); return [r.left + r.width * ~a, r.top + r.height * ~a]; })()"
+                          (views:id (view)) across down))))
+    (for-each
+      (lambda (across)
+        (show! b 2)
+        (delay! 800)
+        (click! (in-view across 0.9))
+        (let ([shown (caret)])
+          (wait-for-inputs!)
+          (delay! 0)
+          (check-equal? 14 (views:point (view)))
+          (check (views-test/previews:same? (caret) shown))))
+      '(0.001 0.01 0.5 0.95))
+    (show! b 2)
+    (click! (list (car (in-view 0.001 0)) (cadr (char-point 5 0))))
+    (settle!)
+    (check-equal? 5 (views:point (view)))))
+
 (define (drag! points settle)
   (let loop ([steps (list (cons "mousePressed" 1) (cons "mouseMoved" 1) (cons "mouseMoved" 1) (cons "mouseReleased" 0))]
              [points points] [acc '()])

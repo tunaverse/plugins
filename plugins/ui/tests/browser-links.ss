@@ -60,14 +60,19 @@
 
 ;; The command of the release says what the click ran; a press on a link
 ;; runs none.
-(define (ran press! at)
+(define (ran press! ended? at)
   (views:set-point! (layout:selected-view) 1)
   (test-browser:wait-for-applied page)
   (set! ended '())
   (press! at)
-  (test-runner:wait-until (lambda () (or (memq follow ended) (memq editing:mouse-set-point ended))))
+  (test-runner:wait-until (lambda () (or (memq follow ended) (ended?))))
   (test-browser:wait-for-applied page)
   (list (and (memq follow ended) #t) (> (views:point (layout:selected-view)) 1)))
+
+(define (clicked at) (ran click-at! (lambda () (memq editing:mouse-set-point ended)) at))
+
+;; A tap on plain text is the browser's, which places its own caret.
+(define (tapped at) (ran tap-at! (lambda () (> (views:point (layout:selected-view)) 1)) at))
 
 (define followed '(#t #f))
 (define point-set '(#f #t))
@@ -79,11 +84,13 @@
     (check (> (car (car rs)) (car (cadr rs))))))
 
 (test "a click on each row of a link follows it; one on the blank past a row of it, past a link that ends its line, or past one that is all of its line, sets point"
-  (check-equal? (list followed followed followed followed) (map (lambda (row) (ran click-at! (middle row))) (apply append (map rows '(0 1 2)))))
+  (check-equal? (list followed followed followed followed) (map (lambda (row) (clicked (middle row))) (apply append (map rows '(0 1 2)))))
   (check-equal? (list point-set point-set point-set point-set)
-    (map (lambda (row) (ran click-at! (right-of row))) (apply append (map rows '(0 1 2))))))
+    (map (lambda (row) (clicked (right-of row))) (apply append (map rows '(0 1 2))))))
 
 (test "a finger does as a click does"
   (test-browser:call (lambda () (cdp-call (page-session page) "Emulation.setTouchEmulationEnabled" '(("enabled" . #t)))))
-  (check-equal? (list followed followed followed) (map (lambda (row) (ran tap-at! (middle row))) (append (rows 0) (rows 1))))
-  (check-equal? (list point-set point-set point-set) (map (lambda (row) (ran tap-at! (right-of row))) (append (rows 0) (rows 1)))))
+  (check-equal? (list followed followed followed) (map (lambda (row) (tapped (middle row))) (append (rows 0) (rows 1))))
+  ;; Two taps as near each other as the rows of a link are one double tap.
+  (check-equal? (list point-set point-set point-set)
+    (map (lambda (row) (tapped (right-of row))) (list (car (rows 0)) (car (rows 1)) (cadr (rows 0))))))
