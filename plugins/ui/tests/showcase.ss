@@ -37,7 +37,7 @@
                     (("ui-button") #f #f "Show a tree"))
       (map described (test-user:elements drawn "ui-button")))
     (let ([links (map described (test-user:elements drawn "ui-link"))])
-      (check-equal? 3 (length links))
+      (check-equal? '(a a a) (map car (test-user:elements drawn "ui-link")))
       (check (for-all (lambda (l) (member l links))
                       '((("ui-link") #f #f "Follow me") (("ui-link") "hover" #f "Follow me") (("ui-link") #f "true" "Follow me")))))
     (check (member '("ui-label" "ui-showcase-muted") (map ui-test:classes (test-user:elements drawn "ui-label"))))

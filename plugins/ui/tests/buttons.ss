@@ -13,8 +13,9 @@
 (buffers:define-kind em (inline))
 
 (define (button-elements v)
-  (map (lambda (e) (list (car (ui-test:classes e)) (test-user:element-attribute e "type") (test-user:element-attribute e "tabindex")
-                         (test-user:element-attribute e "aria-disabled") (test-user:element-text e)))
+  (map (lambda (e) (cons* (car e) (car (ui-test:classes e))
+                          (append (map (lambda (name) (test-user:element-attribute e name)) '("type" "role" "href" "tabindex" "aria-disabled"))
+                                  (list (test-user:element-text e)))))
        (append (ui-test:elements v "ui-button") (ui-test:elements v "ui-link"))))
 
 (tables:define-table marked-keys)
@@ -26,9 +27,16 @@
                       (cons "<drag-mouse-1>" keys:ignore) (cons "<drag-mouse-2>" keys:ignore))
     (keys:bindings go-keys)))
 
-(test "a button draws as button.ui-button and a link as button.ui-link, of type button, out of the tab order"
+(test "a button draws as button.ui-button of type button, out of the tab order, and a link as a.ui-link of role link with no href"
   (ui-test:show! b)
-  (check-equal? '(("ui-button" "button" "-1" #f "Go") ("ui-link" "button" "-1" #f "more")) (button-elements (view))))
+  (check-equal? '((button "ui-button" "button" #f #f "-1" #f "Go") (a "ui-link" #f "link" #f #f #f "more")) (button-elements (view))))
+
+(test "a link's title attribute is its tooltip; a link with none, or with a title that is no string, has none"
+  (check-equal? '("Goes to more" #f #f)
+    (map (lambda (e) (test-user:element-attribute e "title"))
+         (ui-test:elements
+           (views:make (buffers:make "*titles*" (buffers:text '() (more '((title . "Goes to more")) "a") (more '() "b") (more '((title . 5)) "c") "\n")))
+           "ui-link"))))
 
 (test "a click on a button or link runs its command and leaves point and the selected view"
   (views:set-point! (view) 3)
@@ -68,7 +76,7 @@
 
 (test "a button or link whose disabled attribute is not #f draws aria-disabled and is inert, and a click or RET on it runs nothing"
   (ui-test:show! d)
-  (check-equal? '(("ui-button" "button" "-1" "true" "Go") ("ui-link" "button" "-1" "true" "more")) (button-elements (view)))
+  (check-equal? '((button "ui-button" "button" #f #f "-1" "true" "Go") (a "ui-link" #f "link" #f #f "true" "more")) (button-elements (view)))
   (let ([before pushed] [other (views:make d)])
     (views:set-point! (view) 2)
     (ui-test:click-at! (view) 7)

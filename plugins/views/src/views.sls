@@ -4887,7 +4887,11 @@
     (let ([entry (and (list? value) (assq 'keymap value))])
       (and entry (tables:table? (cdr entry)) (cdr entry))))
 
-  (define (keymaps-at v b p)
+  (define (node-at doc p)
+    (let ([t (document:token doc p)])
+      (if (and (document:node? t) (document:atom? t)) t (document:enclosing doc p))))
+
+  (define (keymaps-at v b p beside)
     (let ([doc (buffers:document b)])
       (append
         (fold-left
@@ -4900,14 +4904,11 @@
                    [keymap (buffers:layer-keymap l)])
               (append own (if (and keymap (pair? spans)) (list keymap) '()) acc)))
           '() (buffers:layers b v))
-        (let* ([t (document:token doc p)] [kind (and (document:node? t) (document:atom? t) (buffers:kind (document:node-kind t)))]
-               [keymap (and kind (buffers:kind-keymap kind))])
-          (if keymap (list keymap) '()))
-        (let loop ([n (document:enclosing doc p)] [acc '()])
+        (let loop ([n (node-at doc p)] [beside beside] [acc '()])
           (if n
-              (loop (document:enclosing doc (document:node-start n))
+              (loop (document:enclosing doc (document:node-start n)) (fx- beside 1)
                     (let* ([kind (buffers:kind (document:node-kind n))] [keymap (and kind (buffers:kind-keymap kind))])
-                      (if keymap (cons keymap acc) acc)))
+                      (if (and keymap (fx<= beside 0)) (cons keymap acc) acc)))
               (reverse acc))))))
 
   (define own-options
@@ -5393,7 +5394,12 @@
   (define-record-type posn-record
     (nongenerative)
     (sealed #t)
-    (fields view point node keymaps column row part))
+    (fields view point node keymaps column row part beside)
+    (protocol
+      (lambda (new)
+        (case-lambda
+          [(view point node keymaps column row part) (new view point node keymaps column row part 0)]
+          [(view point node keymaps column row part beside) (new view point node keymaps column row part beside)]))))
 
   ;; The page holds no Scheme value, so it names a marked keymap by a
   ;; number. Both tables hold the keymap weakly, so a keymap made for a
@@ -5505,6 +5511,8 @@
          (loop (fx+ i 1) (fx+ i 1) (if (fx< from i) (cons (substring m from i) acc) acc))]
         [else (loop (fx+ i 1) from acc)])))
 
+  (define (tokens-of at i) (let ([m (vector-ref at i)]) (if (string? m) (mark-tokens m) '())))
+
   (define (natural s) (let ([n (and (fx> (string-length s) 0) (string->number s 10))]) (and (fixnum? n) (fx>= n 0) n)))
 
   (define (after-prefix prefix s)
@@ -5546,7 +5554,7 @@
     (let loop ([i 0] [position #f] [token? #f] [keymaps '()] [part #f] [grid #f])
       (if (fx= i (vector-length at))
           #f
-          (let ([tokens (let ([m (vector-ref at i)]) (if (string? m) (mark-tokens m) '()))])
+          (let ([tokens (tokens-of at i)])
             (let words ([ws tokens] [position position] [token? token?] [keymaps keymaps])
               (if (null? ws)
                   (loop (fx+ i 1) position token? keymaps
@@ -5633,10 +5641,38 @@
                       (fxmax 0 (fx- line (document:line doc (fxmin (fx+ (grid-start g) 1) (document:length doc)))))))]
              [else #f]))))
 
+  ;; A page puts a press's caret in the text nearest the pointer, so on
+  ;; the blank past a line's text it is in a node the pointer is not over,
+  ;; whose element is not among the marks. An inline node that is all of
+  ;; its line is drawn around the line, so it is told by its kind. A node
+  ;; of lines, as the echo area's, takes a click on the room around its
+  ;; text too, but not inside a node drawn whole, whose parts may stand
+  ;; side by side.
+  (define (nodes-beside b sm p item)
+    (let ([doc (buffers:document b)] [at (field-or-false item "at")])
+      (define (over? n)
+        (let loop ([i 0])
+          (and (fx<= i (spot-marks-at sm))
+               (or (exists (lambda (w)
+                             (let ([place (word-place w #f)])
+                               (and place (cdr place)
+                                    (let-values ([(position marked) (spot-place b sm (car place) #t)])
+                                      (and marked (fx= (document:node-start marked) (document:node-start n)))))))
+                           (tokens-of at i))
+                   (loop (fx+ i 1))))))
+      (let-values ([(kind s e) (row-index-block-at (buffer-index b doc) doc p)])
+        (let ([from (case kind [(line) s] [(whole) (fx+ s 1)] [else e])])
+          (define (inline? n) (let ([k (buffers:kind (document:node-kind n))]) (and k (buffers:kind-inline? k))))
+          (let loop ([n (node-at doc p)] [beside 0])
+            (if (and n (or (fx>= (document:node-start n) from) (inline? n)) (not (over? n)))
+                (loop (document:enclosing doc (document:node-start n)) (fx+ beside 1))
+                beside))))))
+
   (define (spot-posn v b sm p node item)
     (let ([cell (and b (spot-cell b sm (let-values ([(p node) (spot-place b sm (spot-marks-position sm) (spot-marks-token? sm))]) p) item))])
       (make-posn-record (view-record-id v) (and (fixnum? p) p) node (spot-marks-keymaps sm)
-                        (and cell (car cell)) (and cell (cdr cell)) (spot-marks-part sm))))
+                        (and cell (car cell)) (and cell (cdr cell)) (spot-marks-part sm)
+                        (if (and b (fixnum? p)) (nodes-beside b sm p item) 0))))
 
   ;; A drag held past a view's edge moves point a row each tick, and the
   ;; view keeps it in view. A still pointer sends nothing, so a run goes
@@ -5841,7 +5877,8 @@
   (define (press-start press v)
     (let ([start (mouse-press-anchor press)] [from (mouse-press-posn press)])
       (make-posn-record (view-record-id v) (and start (buffers:anchor-position start)) (posn-record-node from)
-                        (posn-record-keymaps from) (posn-record-column from) (posn-record-row from) (posn-record-part from))))
+                        (posn-record-keymaps from) (posn-record-column from) (posn-record-row from) (posn-record-part from)
+                        (posn-record-beside from))))
 
   (define (posn-keymaps posn)
     (let* ([ok? (posn-record? posn)]
@@ -5849,7 +5886,7 @@
            [b (and v (bound-buffer v))]
            [p (and ok? (posn-record-point posn))])
       (if (and b (fixnum? p) (fx<= 0 p (buffer-length b)))
-          (keymaps-at v b p)
+          (keymaps-at v b p (posn-record-beside posn))
           '())))
 
   (define (face-attributes face)
@@ -6555,7 +6592,7 @@
 (define (keymaps view)
   (check-view 'views:keymaps view)
   (let ([b (bound-buffer view)])
-    (if b (keymaps-at view b (point-of (car (view-record-cursors view)))) '())))
+    (if b (keymaps-at view b (point-of (car (view-record-cursors view))) 0) '())))
 
 (define (describe-line node view)
   (check-view 'views:describe-line view)

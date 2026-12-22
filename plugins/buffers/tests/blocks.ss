@@ -15,6 +15,10 @@
 
 (define (plan) (buffers-test:fresh '(buffers-test/md:doc () (buffers-test/md:heading () "Plan\n") (buffers-test/md:para () "Buy milk.\n"))))
 
+(test "kind-inline? tells the kinds that said (inline)"
+  (check-equal? '(#t #f #f) (map (lambda (k) (buffers:kind-inline? (buffers:kind k))) '(buffers-test/md:link buffers-test/md:para buffers-test/sheets:cell)))
+  (check-raises (buffers-test:raised-with? 'buffers:kind-inline? "not a kind" '(link)) (buffers:kind-inline? 'link)))
+
 (test "kind-isolating? tells the kinds that said (isolating)"
   (check-equal? '(#t #t #f #f) (map (lambda (k) (buffers:kind-isolating? (buffers:kind k))) '(buffers-test/sheets:cell buffers-test/sheets:box buffers-test/sheets:row buffers-test/md:para)))
   (check-raises (buffers-test:raised-with? 'buffers:kind-isolating? "not a kind" '(cell)) (buffers:kind-isolating? 'cell)))

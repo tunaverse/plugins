@@ -79,9 +79,9 @@
     outline-offset: var(--tuna-focus-width, 2px);
   }
 
-  /* Buttons and links sit inside a buffer's lines, so they keep the
-     line's font and height; the margin takes back what the border adds,
-     or a line holding a button would be taller than the others. */
+  /* A button sits inside a buffer's line, so it keeps the line's font
+     and height; the margin takes back what the border adds, or a line
+     holding a button would be taller than the others. */
   .ui-button {
     font: inherit;
     line-height: inherit;
@@ -96,14 +96,15 @@
   }
 
   .ui-link {
-    font: inherit;
-    line-height: inherit;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    background-color: transparent;
     color: var(--ui-link-text, var(--tuna-link));
     text-decoration: underline;
+  }
+
+  /* A link that is all of its line holds the line's element, which would
+     make the whole row the link's. */
+  .ui-link:has(> .line) {
+    display: block;
+    inline-size: fit-content;
   }
 
   .ui-button[aria-disabled="true"] {

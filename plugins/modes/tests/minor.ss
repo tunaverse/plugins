@@ -206,7 +206,7 @@
     (test-user:settle)
     (keys:bind! click-keymap "<mouse-1>" on-kind)
     (keys:bind! modes-test/text:keymap "<mouse-1>" on-text)
-    (test-user:click! (view) 3)
+    (test-user:click-element! (car (test-user:elements (test-user:screen) "node")))
     (test-user:click! (view) 1)
     (check-equal? '(kind mode) (reverse clicked))
     (keys:unbind! modes-test/text:keymap "<mouse-1>")))

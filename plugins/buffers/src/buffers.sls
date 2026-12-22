@@ -2225,6 +2225,10 @@
   (check-kind 'buffers:kind-whole? kind)
   (kind-entry-whole? kind))
 
+(define (kind-inline? kind)
+  (check-kind 'buffers:kind-inline? kind)
+  (kind-entry-inline? kind))
+
 (define (kind-stops kind)
   (check-kind 'buffers:kind-stops kind)
   (kind-entry-stops kind))

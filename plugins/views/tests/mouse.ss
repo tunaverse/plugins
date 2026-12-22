@@ -220,7 +220,7 @@
     (map (lambda (n) (list (test-user:element-attribute n "data-tuna-at") (test-user:element-attribute n "data-to")))
          (test-user:elements (views-test/page:view-element desktop w) "node")))
   (mouse! w (list (token 6)) '("action" . "up"))
-  (mouse! w (list (text 7)) '("action" . "up") '("count" . 2))
+  (mouse! w (list (text 7) (token 6)) '("action" . "up") '("count" . 2))
   (mouse! w (list (token 17)) '("action" . "up"))
   (mouse! w (list (text 12)) '("action" . "up") '("count" . 2))
   (check-equal? '((link 7) (link 9) (image 17) ("<mouse-1>" 14 #t)) (take!)))
@@ -236,6 +236,86 @@
   (mouse! w (list (text 2)) '("action" . "up") '("count" . 3))
   (check-equal? '((own 3) (marked 5)) (take!)))
 
+(tables:define-table bold-keys)
+(tables:define-table block-keys)
+
+(commands:define-command (on-bold) "Records a click in bold text." ((noting 'bold)))
+(commands:define-command (on-block) "Records a click in a block." ((noting 'block)))
+
+(keys:bind! bold-keys "<mouse-1>" on-bold)
+(keys:bind! block-keys "<mouse-1>" on-block)
+(keys:bind! link-keys "<drag-mouse-1>" on-link)
+
+(buffers:define-kind clicky-bold (inline) (keymap bold-keys))
+(buffers:define-kind clicky-block (keymap block-keys))
+(buffers:define-kind clicky-entry (content atom) (keymap image-keys))
+
+(define lines
+  (views:make
+    (make-buffer "lines"
+      (views-test/md:doc '()
+        (views-test/md:para '() "See " (clicky-bold '() "it " (clicky-link '() "here")) "\n")
+        (clicky-block '() "all " (clicky-image '()) "\n")
+        (views-test/md:grid '() (views-test/md:para '() "In " (clicky-link '() "it") "\n"))
+        (views-test/md:para '() (clicky-link '() "alone"))))))
+
+;; A page puts the caret of a press past a line's text, or between two
+;; of its rows, in the text nearest, and names the elements under the
+;; pointer alone.
+(define (press-at! over at count . fields)
+  (web:post-input! c1 (cons (cons "caret" (vector at count)) (item lines over (cons* '("action" . "up") fields))))
+  (test-user:settle)
+  (take!))
+
+(test "a press beside a link drawn in a line, its caret at the link's end or inside it, on the line or off it, runs nothing of the link's or of the text around it"
+  (check-equal? '(("n1" "19") ("n6" "17") ("n10" "16") ("n19" "27") ("n24" "25") ("n27" "39") ("n28" "38") ("n32" "36")
+                  ("n39" "48") ("n40" "47"))
+    (map (lambda (n) (list (test-user:element-attribute n "data-tuna-at") (test-user:element-attribute n "data-to")))
+         (test-user:elements (views-test/page:view-element desktop lines) "node")))
+  (check-equal? '(((link 13)) (("<mouse-1>" 15 #t)) (("<mouse-1>" 13 #t)) (("<mouse-1>" 15 #t)))
+    (list (press-at! (list (text 11) (token 10) (text 7) (token 6) (text 2) (token 1)) (text 11) 2)
+          (press-at! (list (text 2) (token 1)) (text 11) 4)
+          (press-at! (list (text 2) (token 1)) (text 11) 2)
+          (press-at! '() (text 11) 4))))
+
+(test "a press beside a link and over the text that holds it finds that text's keymap"
+  (check-equal? '((bold 11)) (press-at! (list (text 7) (token 6) (text 2) (token 1)) (text 11) 0)))
+
+(test "a press beside an atom in a line runs nothing of the atom's; the block's keymap takes it, and takes one off the block's own element"
+  (check-equal? '(((image 24)) ((block 24)) ((block 24)))
+    (list (press-at! (list (token 24) (text 20) (token 19)) (token 24) 0)
+          (press-at! (list (text 20) (token 19)) (token 24) 0)
+          (press-at! '() (token 24) 0))))
+
+(test "a press beside a link inside a node drawn whole, or one that is all of its line, runs nothing of the link's"
+  (check-equal? '(((link 35)) (("<mouse-1>" 35 #t)) ((link 46)) (("<mouse-1>" 46 #t)))
+    (list (press-at! (list (text 33) (token 32) (text 29) (token 28) (token 27)) (text 33) 2)
+          (press-at! (list (text 29) (token 28) (token 27)) (text 33) 2)
+          (press-at! (list (text 41) (token 40) (token 39)) (text 41) 5)
+          (press-at! '() (text 41) 5))))
+
+(define entries
+  (views:make (make-buffer "entries" (views-test/md:doc '() (views-test/md:para '() "x " (clicky-entry '()) "\n") (views-test/md:grid '() (clicky-entry '()))))))
+
+(test "a press beside an atom of no inline kind, in a line's text or inside a node drawn whole, as a menu's entry, runs nothing of the atom's"
+  (define (press! over at)
+    (web:post-input! c1 (cons (cons "caret" (vector (token at) 0)) (item entries over '(("action" . "up")))))
+    (test-user:settle)
+    (take!))
+  (check-equal? '(((image 4)) (("<mouse-1>" 4 #t)) ((image 8)) (("<mouse-1>" 8 #t)))
+    (list (press! (list (token 4) (text 2) (token 1)) 4) (press! (list (text 2) (token 1)) 4)
+          (press! (list (token 8) (token 7)) 8) (press! (list (token 7)) 8))))
+
+(test "a drag that starts beside a link is not the link's"
+  (web:post-input! c1 (cons (cons "caret" (vector (text 11) 4)) (item lines (list (text 2) (token 1)) '(("action" . "down")))))
+  (check-equal? '(("<down-mouse-1>" 15 #t) ("<drag-mouse-1>" 15 3 #t)) (press-at! (list (text 2) (token 1)) (text 2) 1 '("drag" . #t))))
+
+(test "on an older screen a press is over a link by where the link is since the edits"
+  (buffers:insert! (views:buffer lines) 2 "Do ")
+  (check-equal? '(((link 16)) (("<mouse-1>" 18 #t)))
+    (list (press-at! (list (text 11) (token 10) (text 7) (token 6) (text 2) (token 1)) (text 11) 2 '("version" . 0))
+          (press-at! (list (text 2) (token 1)) (text 11) 4 '("version" . 0)))))
+
 (define (posn-of-click marks . fields)
   (apply mouse! w marks fields)
   (take!)
@@ -244,7 +324,7 @@
 (test "a posn is read through views' accessors; one off every grid has no cell"
   (keys:bind! link-keys "<mouse-1>" record)
   (keys:bind! image-keys "<mouse-1>" record)
-  (let ([posn (posn-of-click (list (text 7)) '("action" . "up") '("count" . 2))])
+  (let ([posn (posn-of-click (list (text 7) (token 6)) '("action" . "up") '("count" . 2))])
     (check-equal? (list w 9 #f '(#f #f))
       (list (views:posn-view posn) (views:posn-point posn) (views:posn-node posn)
             (call-with-values (lambda () (views:posn-cell posn)) list))))

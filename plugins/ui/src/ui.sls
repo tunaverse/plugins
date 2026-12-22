@@ -16,7 +16,7 @@
 (tables:define-table disabled-keys "Keys that do nothing on a disabled button or link.")
 
 (module %internals
-  (draw-labelled button-at disabled? list-node? row-atom? list-state set-list-state! rows-count rows-count-set! rows-draw
+  (aria-disabled button-at disabled? list-node? row-atom? list-state set-list-state! rows-count rows-count-set! rows-draw
    rows-choose rows-generation rows-failed? rows-failed?-set! failure? heading-of row-count selected-index view-selected-index index-position
    row-datum list-at chooses? drawing-rows drawing-selected drawing-start drawing-row-mark drawing-last drawing-last-set!
    drawing-last-heading drawing-last-heading-set! current-drawing with-drawing place clicked-posn posn-or-point
@@ -27,9 +27,7 @@
   ;; Not the disabled attribute, with which the browser drops the press
   ;; and release of the mouse on the button, so a drag that ends there
   ;; would end only at the next move.
-  (define (draw-labelled class node view)
-    (haml (:button ([class class] [type "button"] [tabindex "-1"] [aria-disabled (and (disabled? node) "true")])
-            (views:draw-children view node))))
+  (define (aria-disabled node) (and (disabled? node) "true"))
 
   (define (button-at v p)
     (let ([b (views:buffer v)])
@@ -175,9 +173,17 @@
 
 (import %internals)
 
-(define (%draw-button node view) (draw-labelled "ui-button" node view))
+(define (%draw-button node view)
+  (haml (:button.ui-button ([type "button"] [tabindex "-1"] [aria-disabled (aria-disabled node)])
+          (views:draw-children view node))))
 
-(define (%draw-link node view) (draw-labelled "ui-link" node view))
+;; Not a button, which a browser never breaks across lines, so a long
+;; link would take a line of its own. An href would have the browser
+;; follow the link beside the command.
+(define (%draw-link node view)
+  (let ([title (document:node-attribute node 'title #f)])
+    (haml (:a.ui-link ([role "link"] [aria-disabled (aria-disabled node)] [title (and (string? title) title)])
+            (views:draw-children view node)))))
 
 (define (%bind-button! who keymap kind command)
   (unless (commands:command? command)
@@ -2457,11 +2463,10 @@
 ;; Hover and pressed last only while the pointer is on a real button or
 ;; link, so a sample holds one.
 (define (%draw-state-sample node view)
-  (let ([state (document:node-attribute node 'state)])
-    (haml (:button ([class (if (eq? (document:node-attribute node 'of) 'link) "ui-link" "ui-button")]
-                    [type "button"] [tabindex "-1"]
-                    [data-ui-state (symbol->string state)])
-            (document:node-attribute node 'label)))))
+  (let ([state (symbol->string (document:node-attribute node 'state))] [label (document:node-attribute node 'label)])
+    (if (eq? (document:node-attribute node 'of) 'link)
+        (haml (:a.ui-link ([role "link"] [data-ui-state state]) label))
+        (haml (:button.ui-button ([type "button"] [tabindex "-1"] [data-ui-state state]) label)))))
 
 (define (%draw-helper-sample node view)
   (case (document:node-attribute node 'of)
