@@ -288,7 +288,7 @@
     " }"
     " return text; })"))
 
-(test "each recorded dictation of the first trial shows at once as a browser's own text field would, and ends so"
+(test "each recorded dictation shows at once as a browser's own text field would, and ends so"
   (for-each
     (lambda (session)
       (let ([init (vector-ref session 0)])
@@ -302,7 +302,7 @@
           (check-equal? expected (line 0)))))
     (vector->list (string->json sessions))))
 
-;; The three bursts of the second trial: each revision over the one
+;; Dictations that end in a burst of words: each revision over the one
 ;; before it, the selection of the whole, then a token at a time, the
 ;; first over the selection and the rest at the caret, as a browser
 ;; whose text follows the page's names them. A word the browser writes
@@ -332,7 +332,7 @@
           [(u) (when range (select! (car range) (cdr range))) (browser-writes! (cadr e))])))
     events))
 
-(test "each dictation burst of the second trial shows at once, a word the page cannot read included, and ends as the last revision"
+(test "each dictation that ends in a burst of words shows at once, a word the page cannot read included, and ends as the last revision"
   (for-each
     (lambda (burst)
       (set-text! "\nnext\n" 1)

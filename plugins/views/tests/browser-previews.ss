@@ -227,7 +227,7 @@
       (check-equal? (list name '()) (list name (filter (lambda (i) (eq? (car i) 'select)) (posted!))))
       shown)))
 
-(define spike-lines
+(define lines-of-each-length
   (string-append
     "At dawn the fleet turned north. A low swell carried the little boats past the old light and into the channel. The first mate opened the log and wrote down the time. Far across the water, a line of gulls marked the edge of a shoal. By midday the wind would change again.\n"
     "second line\nthird line here\nfourth line\nalpha\n\nsixth line\nseventh line\neighth line\nninth line here\n"
@@ -276,7 +276,7 @@
 
 (test "Return, joins, and Return then Backspace show at once as Tuna draws them, and a screen mid-run shows the same"
   (plain-newlines!)
-  (set-text! spike-lines)
+  (set-text! lines-of-each-length)
   (place! (at "At dawn" 152))
   (held-keys "return mid wrapped line then xy" '("Enter" "x" "y"))
   (place! (at "second" 11))
