@@ -147,4 +147,56 @@
   [data-icon-set="codicons:codicons"][data-icon="symbol-heading"]::before {
     content: "\eb8d";
   }
+
+  [data-icon-set="codicons:codicons"][data-icon="go-to-file"]::before {
+    content: "\ea94";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="refresh"]::before {
+    content: "\eb37";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="ellipsis"]::before {
+    content: "\ea7c";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="list-flat"]::before {
+    content: "\eb84";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="new-file"]::before {
+    content: "\ea7f";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="new-folder"]::before {
+    content: "\ea80";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="collapse-all"]::before {
+    content: "\eac5";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="check"]::before {
+    content: "\eab2";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="sync"]::before {
+    content: "\ea77";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="cloud-upload"]::before {
+    content: "\eac3";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="repo-push"]::before {
+    content: "\eb41";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="repo-pull"]::before {
+    content: "\eb40";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="diff-multiple"]::before {
+    content: "\ec23";
+  }
 }

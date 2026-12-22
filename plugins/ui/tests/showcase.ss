@@ -82,6 +82,13 @@
            (let ([row (car (ui-test:elements (view) "ui-button-row"))])
              (append (test-user:elements row "ui-button") (test-user:elements row "ui-label")))))))
 
+(test "an action counts its runs in the label beside it, and a field is drawn empty, with its placeholder and a note, and with text"
+  (let ([action (lambda () (car (ui-test:elements (view) "ui-action")))])
+    (test-user:click-element! (action))
+    (test-user:click-element! (action))
+    (check (member "Run 2 times" (map test-user:element-text (ui-test:elements (view) "ui-label"))))
+    (check-equal? '("Text" "A placeholderBelow the field") (map test-user:element-text (ui-test:elements (view) "ui-field-area")))))
+
 (test "C-n moves through the rows, and RET chooses and shows the row chosen"
   (ui:select-row! (short) (view) 0)
   (test-user:press! "C-n C-n C-n C-n C-n C-n")
@@ -119,7 +126,8 @@
   (test-runner:wait-for-value '("Fruit" "Apple" "Citrus" "Pear" "Vegetables" "Carrot" "Leek" "Squash" "Slow to read" "Fails to read" "Water") labels)
   (test-user:press! "n n RET")
   (test-runner:wait-until (lambda () (member "Lemon" (labels))))
-  (test-user:press! "m m")
+  (test-user:press! "m")
+  (test-user:click-element! (cadddr (filter (lambda (e) (equal? "Mark" (test-user:element-attribute e "aria-label"))) (ui-test:elements (view) "ui-action"))))
   (check-equal? '("Citrus" "Lemon") (map ui:tree-row-key (ui:tree-marked-rows (views:buffer (view)) #\*)))
   (test-user:press! "C-s F a i l RET")
   (check-equal? "Fails to read" (ui:tree-row-key (ui:tree-row-at (view))))

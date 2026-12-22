@@ -29,3 +29,14 @@
   (find (lambda (v) (eq? (views:buffer v) b)) (map layout:part-view (apply append (map %atoms (tabs))))))
 
 (define (attribute b key) (document:node-attribute (layout:view-node (view b)) key #f))
+
+(define (sections title)
+  (let ([tab (find (lambda (tab) (equal? title (document:node-attribute tab 'title #f))) (tabs))])
+    (let loop ([atoms (reverse (%atoms tab))] [under '()] [found '()])
+      (if (null? atoms)
+          found
+          (let ([names (cons (layout:part-title (car atoms)) under)])
+            (cond
+              [(and (pair? (cdr atoms)) (not (document:node-attribute (car atoms) 'header #t))) (loop (cdr atoms) names found)]
+              [(layout-split:collapsed? (car atoms)) (loop (cdr atoms) '() (cons (cons 'collapsed names) found))]
+              [else (loop (cdr atoms) '() (cons names found))]))))))

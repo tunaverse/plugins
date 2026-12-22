@@ -147,7 +147,8 @@
 (test "a second add! of one buffer raises, and add! and the options check their arguments"
   (check-raises (test-runner:raised-with 'sidebar:add! "already in the sidebar") (sidebar:add! "Tree" 'layout layout-tree:buffer))
   (check-raises (test-runner:raised-with 'sidebar:add! "already in the sidebar") (sidebar:add! "Notes" 'notebook (lambda () (notes))))
-  (check-raises (test-runner:raised-with 'sidebar:add! "not a procedure") (sidebar:add! "Notes" 'notebook (notes)))
+  (check-raises (test-runner:raised-with 'sidebar:add! "a section that is neither a procedure, a list of procedures nor sidebar:collapsed")
+    (sidebar:add! "Notes" 'notebook (notes)))
   (check-raises (test-runner:raised-with 'sidebar:add! "not a string") (sidebar:add! 'notes 'notebook notes))
   (check-raises (test-runner:raised-with 'sidebar:add! "not a symbol") (sidebar:add! "Notes" "notebook" notes))
   (check-raises (test-runner:raised-with 'sidebar:add! "not a procedure that returns a buffer") (sidebar:add! "None" 'file (lambda () #f)))

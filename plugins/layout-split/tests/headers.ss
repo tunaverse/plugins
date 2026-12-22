@@ -27,7 +27,7 @@
 
 (define (titles) (map title-of (elements "split-header")))
 
-(define (expanded) (map (lambda (e) (attribute e "aria-expanded")) (elements "split-header")))
+(define (expanded) (map (lambda (e) (attribute e "aria-expanded")) (elements "split-header-button")))
 
 (define (header title) (find (lambda (e) (equal? title (title-of e))) (elements "split-header")))
 
@@ -91,7 +91,7 @@
     (lambda (user a b c)
       (check-equal? '("a" "b" "c") (titles))
       (check-equal? '("true" "true" "true") (expanded))
-      (check-equal? '(button button button) (map car (elements "split-header")))
+      (check-equal? '(button button button) (map car (elements "split-header-button")))
       (check-equal? '("true" "true" "true")
                     (map (lambda (e) (attribute e "aria-hidden")) (elements "split-header-chevron")))
       (check-equal? (map (lambda (v) (number->string (document:node-start (layout:view-node v)))) (list a b c))

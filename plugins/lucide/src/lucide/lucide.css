@@ -147,4 +147,56 @@
   [data-icon-set="lucide:lucide"][data-icon="symbol-heading"]::before {
     content: "\e384";
   }
+
+  [data-icon-set="lucide:lucide"][data-icon="go-to-file"]::before {
+    content: "\e327";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="refresh"]::before {
+    content: "\e149";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="ellipsis"]::before {
+    content: "\e0b6";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="list-flat"]::before {
+    content: "\e106";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="new-file"]::before {
+    content: "\e0c9";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="new-folder"]::before {
+    content: "\e0d9";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="collapse-all"]::before {
+    content: "\e3fc";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="check"]::before {
+    content: "\e06c";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="sync"]::before {
+    content: "\e145";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="cloud-upload"]::before {
+    content: "\e091";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="repo-push"]::before {
+    content: "\e45a";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="repo-pull"]::before {
+    content: "\e455";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="diff-multiple"]::before {
+    content: "\e4a1";
+  }
 }

@@ -221,6 +221,154 @@
     (or (and v p (button-at v p))
         (assertion-violation 'ui:pushed-button "no button is at the click or at point"))))
 
+(define-record-type (%action %make-action action?)
+  (sealed #t)
+  (fields (immutable title action-title) (immutable icon %action-icon) (immutable text %action-text)
+          (immutable command action-command) (immutable keymap %action-keymap)))
+
+;; A double click runs the command twice, as a browser's button does: the
+;; tap that shows a row's actions and the tap on one of them come as a
+;; double click.
+(define (%bound-action title icon text command keymap)
+  (unless (string? title)
+    (assertion-violation 'ui:define-action "a title that is not a string" title))
+  (unless (symbol? icon)
+    (assertion-violation 'ui:define-action "not an icon's name" icon))
+  (unless (string? text)
+    (assertion-violation 'ui:define-action "an icon's text that is not a string" text))
+  (unless (commands:command? command)
+    (assertion-violation 'ui:define-action "not a command" command))
+  (for-each (lambda (key) (keys:bind! keymap key command))
+            '("<mouse-1>" "<double-mouse-1>" "<triple-mouse-1>"))
+  (for-each (lambda (key) (keys:bind! keymap key keys:ignore))
+            '("<down-mouse-1>" "<double-down-mouse-1>" "<triple-down-mouse-1>" "<drag-mouse-1>"))
+  (%make-action title icon text command keymap))
+
+(define-syntax define-action
+  (lambda (x)
+    (syntax-case x ()
+      [(_ id clause ...)
+       (identifier? #'id)
+       (let loop ([clauses #'(clause ...)] [found '()])
+         (if (null? clauses)
+             (let ([given (lambda (name)
+                            (cond
+                              [(assq name found) => cdr]
+                              [else (syntax-violation 'ui:define-action "a title, an icon and a command clause are required" x)]))])
+               (with-syntax ([id-keys (datum->syntax #'id (string->symbol (string-append (symbol->string (syntax->datum #'id)) "-keys")))]
+                             [title (given 'title)] [(icon text) (given 'icon)] [command (given 'command)])
+                 #'(begin
+                     (tables:define-table id-keys "The keys of an action's button.")
+                     (define-public id (%bound-action title icon text command id-keys)))))
+             (let* ([c (car clauses)]
+                    [entry (syntax-case c ()
+                             [(k e) (memq (syntax->datum #'k) '(title command)) (cons (syntax->datum #'k) #'e)]
+                             [(k name text) (eq? (syntax->datum #'k) 'icon) (cons 'icon #'(name text))]
+                             [_ (syntax-violation 'ui:define-action "invalid clause" x c)])])
+               (when (assq (car entry) found)
+                 (syntax-violation 'ui:define-action "clause given twice" x c))
+               (loop (cdr clauses) (cons entry found)))))]
+      [_ (syntax-violation 'ui:define-action "expected (ui:define-action id (title string) (icon name text) (command command))" x)])))
+
+(define (%mouse-key? key)
+  (let ([n (string-length key)])
+    (and (fx> n 3) (char=? (string-ref key (fx- n 1)) #\>) (char-numeric? (string-ref key (fx- n 2)))
+         (char=? (string-ref key (fx- n 3)) #\-))))
+
+;; The keymaps of the view itself, not those in force for the client,
+;; which are the selected view's and an open menu's or prompt's.
+(define (%keymaps-in view)
+  (append (views:with-view view (append (%tree-row-keymaps #f #f) (views:keymaps view) (modes:active-keymaps #f #f)))
+          (cons keys:global '())))
+
+(define (%with-prefix-keymaps keymaps)
+  (let walk ([keymaps keymaps] [found '()])
+    (fold-left
+      (lambda (found keymap)
+        (if (memq keymap found)
+            found
+            (walk (filter tables:table? (map cdr (keys:bindings keymap))) (cons keymap found))))
+      found keymaps)))
+
+(define (%key-of-each-command keymaps)
+  (let ([found (make-eq-hashtable)])
+    (for-each
+      (lambda (decided)
+        (for-each
+          (lambda (binding)
+            (let* ([keys (keys:sequence-keys (car binding))] [n (length keys)] [old (eq-hashtable-ref found (cdr binding) #f)])
+              (unless (or (exists %mouse-key? keys) (and old (fx<= (cdr old) n)))
+                (eq-hashtable-set! found (cdr binding) (cons (car binding) n)))))
+          (cdr decided)))
+      (keys:bindings-in keymaps))
+    found))
+
+(define-record-type %known-keys
+  (sealed #t)
+  (fields keymaps versions table))
+
+(define %known (make-weak-eq-hashtable))
+
+(define (%current? known keymaps)
+  (and (let same ([a (%known-keys-keymaps known)] [b keymaps])
+         (if (or (null? a) (null? b)) (and (null? a) (null? b)) (and (eq? (car a) (car b)) (same (cdr a) (cdr b)))))
+       (for-all (lambda (v) (fx= (tables:version (car v)) (cdr v))) (%known-keys-versions known))))
+
+;; Kept until a keymap changes: the walk through every binding of every
+;; keymap took half of each screen's draw with a panel open.
+(define (%typed-keys view)
+  (let ([keymaps (%keymaps-in view)] [known (eq-hashtable-ref %known view #f)])
+    (if (and known (%current? known keymaps))
+        (%known-keys-table known)
+        (let ([table (%key-of-each-command keymaps)])
+          (eq-hashtable-set! %known view
+            (make-%known-keys keymaps (map (lambda (k) (cons k (tables:version k))) (%with-prefix-keymaps keymaps)) table))
+          table))))
+
+(define (%draw-action action keys mark)
+  (let* ([title (action-title action)] [key (eq-hashtable-ref keys (action-command action) #f)])
+    (haml (:button.ui-action ([type "button"] [tabindex "-1"] [aria-label title]
+                              [title (if key (string-append title "  " (car key)) title)] [data-tuna-at mark])
+            (icons:icon (%action-icon action) (%action-text action))))))
+
+;; The part tells a click on an action from any other click on its row.
+(define %action-part "ui:action")
+
+(define draw-actions
+  (case-lambda
+    [(view actions) (draw-actions view actions #f)]
+    [(view actions mark)
+     (%check-view 'ui:draw-actions view)
+     (unless (and (list? actions) (for-all action? actions))
+       (assertion-violation 'ui:draw-actions "not a list of actions" actions))
+     (unless (or (not mark) (procedure? mark))
+       (assertion-violation 'ui:draw-actions "not a procedure or #f" mark))
+     (let* ([d (let ([d (%current-tree-drawing)]) (and d (eq? (%tree-drawing-view d) view) d))]
+            [keys (cond
+                    [(null? actions) #f]
+                    [(not d) (%typed-keys view)]
+                    [else
+                     (or (%tree-drawing-typed-keys d)
+                         (let ([keys (%typed-keys view)]) (%tree-drawing-typed-keys-set! d keys) keys))])]
+            [mark (cond
+                    [mark]
+                    [d (lambda (a) (%keymap-mark-once d (%action-keymap a) %action-part))]
+                    [else (lambda (a) (views:keymap-mark (%action-keymap a) %action-part))])])
+       (haml (:span.ui-actions (map (lambda (a) (%draw-action a keys (mark a))) actions))))]))
+
+(define (draw-field content placeholder below)
+  (unless (or (html? content) (and (list? content) (for-all html? content)))
+    (assertion-violation 'ui:draw-field "not HTML" content))
+  (unless (or (not placeholder) (string? placeholder))
+    (assertion-violation 'ui:draw-field "not a string or #f" placeholder))
+  (unless (and (list? below) (for-all html? below))
+    (assertion-violation 'ui:draw-field "not a list of HTML" below))
+  (haml (:div.ui-field-area
+          (:div.ui-field
+            content
+            (when placeholder (:span.ui-field-placeholder placeholder)))
+          below)))
+
 ;; A list whose click selects leaves every click to the keymaps around it,
 ;; so the global map's press selects the view and moves point to the row.
 (define (%choosing-keymaps client posn)
@@ -2017,17 +2165,24 @@
           (if (fx< i lo) nodes (loop (fx- i 1) (cons (vector-ref shown i) nodes)))))
       '()))
 
+(define (%acted-index view)
+  (let ([posn (clicked-posn)])
+    (and posn (eq? (views:posn-view posn) view) (equal? (views:posn-part posn) %action-part)
+         (views:posn-point posn) (%index-at view (views:posn-point posn)))))
+
 (define tree-operation-rows
   (case-lambda
     [(view) (tree-operation-rows view (commands:prefix-argument))]
     [(view prefix)
      (let* ([s (%check-tree 'ui:tree-operation-rows (%check-view 'ui:tree-operation-rows view))] [index (%index-at view (views:point view))]
+            [marked (tree:shown-marked (tree-state-model s) #\*)]
             [nodes (cond
+                     [(%acted-index view)
+                      => (lambda (index)
+                           (let ([rows (%rows-from s index 1)]) (if (memq (car rows) marked) marked rows)))]
                      [(and (fixnum? prefix) (not (fx= prefix 0))) (%rows-from s index prefix)]
-                     [(or (pair? prefix) (eq? prefix '-)) (%rows-from s index 1)]
-                     [else
-                      (let ([marked (tree:shown-marked (tree-state-model s) #\*)])
-                        (if (null? marked) (%rows-from s index 1) marked))])])
+                     [(or (pair? prefix) (eq? prefix '-) (null? marked)) (%rows-from s index 1)]
+                     [else marked])])
        (when (null? nodes)
          (error 'ui:tree-operation-rows "no row at point"))
        (map tree:node-row nodes))]))
@@ -2217,22 +2372,25 @@
 ;; mark runs every entry of keys:find-keymaps.
 (define-record-type %tree-drawing
   (sealed #t)
-  (fields state point-index keymap-marks))
+  (fields view state point-index keymap-marks (mutable typed-keys)))
 
 (define %current-tree-drawing (make-thread-parameter #f))
 
-(define (%keymap-mark-once d keymap)
-  (let ([marks (%tree-drawing-keymap-marks d)])
-    (or (eq-hashtable-ref marks keymap #f)
-        (let ([mark (views:keymap-mark keymap)])
-          (eq-hashtable-set! marks keymap mark)
-          mark))))
+(define %keymap-mark-once
+  (case-lambda
+    [(d keymap) (%keymap-mark-once d keymap #f)]
+    [(d keymap part)
+     (let ([marks (%tree-drawing-keymap-marks d)])
+       (or (eq-hashtable-ref marks keymap #f)
+           (let ([mark (if part (views:keymap-mark keymap part) (views:keymap-mark keymap))])
+             (eq-hashtable-set! marks keymap mark)
+             mark)))]))
 
 (define (%draw-tree node view)
   (let ([s (state-of (views:buffer view))])
     (haml (:div.ui-tree ([role "tree"] [aria-multiselectable "true"])
             (parameterize ([%current-tree-drawing
-                            (and s (make-%tree-drawing s (%index-at view (views:point view)) (make-eq-hashtable)))])
+                            (and s (make-%tree-drawing view s (%index-at view (views:point view)) (make-eq-hashtable) #f))])
               (views:draw-children view node))))))
 
 (define (%draw-tree-row node view)
@@ -2312,7 +2470,11 @@
     [(row) (row (label "notes.org") (label "~/notes" "ui-showcase-muted") (label "2 KB" "ui-showcase-faint"))]
     [(button-row)
      (button-row (marked-button %sample-row-keys "Run") (marked-button %sample-row-keys "Debug")
-                 (label (%times "Pushed" (document:node-attribute node 'n 0)) "ui-showcase-muted"))]))
+                 (label (%times "Pushed" (document:node-attribute node 'n 0)) "ui-showcase-muted"))]
+    [(actions)
+     (row (draw-actions view (cons %sample-action '())) (label (%times "Run" (document:node-attribute node 'n 0)) "ui-showcase-muted"))]
+    [(field) (draw-field (label "Text" "ui-showcase-field-text") #f '())]
+    [(empty-field) (draw-field (haml (:br)) "A placeholder" (cons (label "Below the field" "ui-showcase-muted") '()))]))
 
 (define (%draw-chosen node view)
   (label (document:node-attribute node 'name "nothing yet")))
@@ -2363,7 +2525,10 @@
 
 (define (%draw-sample-tree-row row view text open?)
   (let ([count (length (tree-row-value row))])
-    (cons* text (if (fx= count 0) '() (cons (label (number->string count) "ui-showcase-muted") '())))))
+    (cons* text (draw-actions view (cons %mark-action '()))
+      (if (fx= count 0) '() (cons (label (number->string count) "ui-showcase-muted") '())))))
+
+(define-action %mark-action (title "Mark") (icon 'check "*") (command tree-toggle-mark))
 
 (commands:define-command (%show-sample-tree)
   "Shows a sample tree in the current view."
@@ -2378,12 +2543,14 @@
 (tables:define-table %sample-row-keys)
 
 (commands:define-command (%count-row-push)
-  "Counts a push of a showcase marked button in its row's label."
+  "Counts a push of a showcase marked button or action in the label beside it."
   (let-values ([(v p) (posn-or-point)])
     (let* ([b (views:buffer v)] [sample (document:token (buffers:document b) p)]
            [n (+ (document:node-attribute sample 'n 0) 1)])
       (buffers:splice! b p (document:node-end sample)
-        (document:from-datum (%helper-sample `((of . button-row) (n . ,n))))))))
+        (document:from-datum (%helper-sample `((of . ,(document:node-attribute sample 'of)) (n . ,n))))))))
+
+(define-action %sample-action (title "Count a run") (icon 'add "+") (command %count-row-push))
 
 (define %short-rows
   '#(("init.ss" . "configuration") ("notes.org" . "outline") ("todo.txt" . "text") ("ui.sls" . "plugin")
@@ -2457,10 +2624,19 @@
     (%showcase-text '()
       "Buttons drawn in a datum, each marked with a keymap; a click counts:\n"
       (%helper-sample '((of . button-row) (n . 0))) "\n")
+    (%showcase-heading '() "\nActions: ui:define-action, ui:draw-actions\n")
+    (%showcase-text '()
+      "A click runs its command. In a tree's row they wait for the pointer:\n"
+      (%helper-sample '((of . actions) (n . 0))) "\n")
+    (%showcase-heading '() "\nFields: ui:draw-field\n")
+    (%showcase-text '()
+      (%helper-sample '((of . field))) "\n"
+      (%helper-sample '((of . empty-field))) "\n")
     (%showcase-heading '() "\nTrees: ui:make-tree\n")
     (%showcase-text '()
-      "TAB, RET or a click opens and closes a branch, m marks a row, g reads\n"
-      "again. One branch takes two seconds to read, and one fails.\n"
+      "TAB, RET or a click opens and closes a branch, m or a row's action\n"
+      "marks a row, g reads again. One branch takes two seconds to read, and\n"
+      "one fails.\n"
       (%tree-button '() "Show a tree") "\n\n")
     (%showcase-heading '() "Lists: ui:list\n")
     (%showcase-text '()

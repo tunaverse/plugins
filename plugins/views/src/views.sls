@@ -5974,12 +5974,16 @@
     (assertion-violation 'views:call-with-view "not a procedure" thunk))
   (with-view-bound view (bound-buffer view) thunk))
 
-(define (current) (current-view))
+;; A command that waits outlives the batch it began in, and with it a
+;; view that its own click closed.
+(define (current)
+  (let ([v (current-view)])
+    (and v (not (view-record-dropped? v)) v)))
 
 (define (command-view who)
   (unless (symbol? who)
     (assertion-violation 'views:command-view "not a symbol" who))
-  (let ([v (current-view)])
+  (let ([v (current)])
     (unless v
       (assertion-violation who "no view is current"))
     (shown-buffer who v)
@@ -6252,7 +6256,7 @@
   (or (web:current-client) (leader-of v) (error who "no page shows the view")))
 
 (define (%commanded who scroll)
-  (let ([v (current-view)])
+  (let ([v (current)])
     (unless v
       (assertion-violation who "no current view"))
     (let ([b (shown-buffer who v)] [c (%commanding-client who v)])
@@ -6271,7 +6275,7 @@
   (page-view! who v b (%commanding-client who v) direction count))
 
 (define (%scroll who amount direction)
-  (let ([v (current-view)])
+  (let ([v (current)])
     (unless v
       (assertion-violation who "no current view"))
     (let-values ([(direction count) (%way direction amount)])
@@ -6358,7 +6362,7 @@
   (%adjust-text-scale! 'views:text-scale-reset 0))
 
 (define (%wrap-lines-in-current-view buffer)
-  (let ([v (current-view)])
+  (let ([v (current)])
     (if (and v (eq? (bound-buffer v) buffer))
         (call-with-view v wrap-lines)
         (buffers:with-buffer buffer (wrap-lines)))))
@@ -6382,7 +6386,7 @@
   (or (view-record-moved? view) (follows-point? view)))
 
 (define (%current who)
-  (let ([v (current-view)])
+  (let ([v (current)])
     (unless v
       (assertion-violation who "no current view"))
     v))

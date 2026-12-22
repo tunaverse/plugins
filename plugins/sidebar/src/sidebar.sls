@@ -10,13 +10,32 @@
 
 (define %depth 50)
 
+(define-record-type (%section %make-section %section?)
+  (sealed #t)
+  (fields buffer-procedures collapsed?))
+
 (define-record-type (%item %make-item %item?)
   (sealed #t)
-  (fields title icon buffer-procedures))
+  (fields title icon sections))
 
 (define %items '())
 
-(define (%buffers item) (map (lambda (buffer) (buffer)) (%item-buffer-procedures item)))
+(define (%section-buffers section) (map (lambda (buffer) (buffer)) (%section-buffer-procedures section)))
+
+(define (%buffers item) (apply append (map %section-buffers (%item-sections item))))
+
+(define (%as-section who v)
+  (cond
+    [(%section? v) v]
+    [(procedure? v) (%make-section (list v) #f)]
+    [(and (pair? v) (list? v))
+     (for-each (lambda (buffer) (unless (procedure? buffer) (assertion-violation who "a section's list holds what is not a procedure" buffer))) v)
+     (%make-section v #f)]
+    [(null? v) (assertion-violation who "a section without a buffer" v)]
+    [else (assertion-violation who "a section that is neither a procedure, a list of procedures nor sidebar:collapsed" v)]))
+
+(define (collapsed section)
+  (%make-section (%section-buffer-procedures (%as-section 'sidebar:collapsed section)) #t))
 
 (define %fixed '((unsplittable . #t) (dedicated . #t)))
 
@@ -111,25 +130,78 @@
   (let ([names (%names item)])
     (remp (lambda (name) (member name names)) (%stacked-names tab))))
 
+(define (%attributes datum) (if (vector? datum) (vector-ref datum 1) (cadr datum)))
+
+(define (%attribute datum key default)
+  (let ([a (assq key (%attributes datum))]) (if a (cdr a) default)))
+
+(define (%with datum key value)
+  (if (equal? (assq key (%attributes datum)) (cons key value))
+      datum
+      (let* ([datum (%without datum (list key))] [attributes (append (%attributes datum) (list (cons key value)))])
+        (if (vector? datum) (vector (vector-ref datum 0) attributes) (cons* (car datum) attributes (cddr datum))))))
+
+(define (%under-header-before? datum) (not (%attribute datum 'header #t)))
+
+(define (%collapsed-names parts)
+  (let loop ([parts parts] [collapsed? #f] [names '()])
+    (if (null? parts)
+        names
+        (let ([collapsed? (if (%under-header-before? (car parts)) collapsed? (%attribute (car parts) 'collapsed #f))])
+          (loop (cdr parts) collapsed? (if collapsed? (cons (%part-name (car parts)) names) names))))))
+
+;; A section stays as the user left it, so it is collapsed from the start
+;; only when none of its views is among OLD, the parts he saw stacked. A
+;; view the user moved between two of a section parts them, and each then
+;; has a header, or one would stand under another section's.
+(define (%arranged item old parts)
+  (let* ([sections (map (lambda (section) (cons section (map buffers:name (%section-buffers section)))) (%item-sections item))]
+         [names-of (lambda (part) (let ([s (find (lambda (s) (member (%part-name part) (cdr s))) sections)]) (and s (cdr s))))]
+         [old-names (map %part-name old)] [collapsed-names (%collapsed-names old)]
+         [collapsed? (lambda (names)
+                       (let ([there (filter (lambda (name) (member name old-names)) names)])
+                         (if (null? there)
+                             (exists (lambda (s) (and (eq? (cdr s) names) (%section-collapsed? (car s)))) sections)
+                             (for-all (lambda (name) (member name collapsed-names)) there))))])
+    (let loop ([parts parts] [before #f] [arranged '()])
+      (if (null? parts)
+          (reverse arranged)
+          (let* ([part (car parts)] [names (names-of part)]
+                 [under? (and names (eq? names before))]
+                 [fitted? (and names (pair? (cdr parts)) (eq? names (names-of (cadr parts))))]
+                 [headed (cond
+                           [under? (%with (%without part '(collapsed)) 'header #f)]
+                           [(not names) part]
+                           [(collapsed? names) (%with (%without part '(header)) 'collapsed #t)]
+                           [else (%without part '(header collapsed))])])
+            (loop (cdr parts) names
+                  (cons (cond
+                          [fitted? (%with (%without headed '(weight)) 'size 'content)]
+                          [(and names (eq? (%attribute headed 'size #f) 'content)) (%without headed '(size))]
+                          [else headed])
+                        arranged)))))))
+
+(define (%rearranged? item home)
+  (and (%stack-split home)
+       (let ([parts (%stack-datums home)]) (not (equal? parts (%arranged item parts parts))))))
+
 (define (%stack! item home missing)
-  (let* ([bs (%buffers item)] [split (%stack-split home)] [gone (%gone-names item home)]
-         [kept (remp (lambda (d) (member (%part-name d) gone)) (%stack-datums home))]
-         [parts (%with-missing kept bs missing)])
+  (let* ([bs (%buffers item)] [split (%stack-split home)] [gone (%gone-names item home)] [had (%stack-datums home)]
+         [kept (remp (lambda (d) (member (%part-name d) gone)) had)]
+         [parts (%arranged item (if (pair? (%stacked-names home)) had '()) (%with-missing kept bs missing))])
     (if (null? parts)
         (layout:delete-part! home)
         (buffers:replace! layout:buffer (document:node-start home) (document:node-end home)
           (layout:region (cons* (cons 'title (%item-title item)) (cons 'icon (%item-icon item)) (cons 'buffers (%names item)) %fixed)
             (cond
-              [(null? (cdr parts)) (%without (car parts) '(weight size collapsed))]
+              [(null? (cdr parts)) (%without (car parts) '(weight size collapsed header))]
               [split (apply layout-split:container (cadr (%datum split)) parts)]
               [else (apply layout-split:container '((direction . column) (headers . #t)) (%with-taller-first parts))]))))))
 
 (define (%with-taller-first parts)
-  (let ([first (%without (car parts) '(weight))])
-    (cons (if (vector? first)
-              (vector (vector-ref first 0) (cons '(weight . 2) (vector-ref first 1)))
-              (cons* (car first) (cons '(weight . 2) (cadr first)) (cddr first)))
-          (cdr parts))))
+  (if (eq? (%attribute (car parts) 'size #f) 'content)
+      (cons (car parts) (%with-taller-first (cdr parts)))
+      (cons (%with (car parts) 'weight 2) (cdr parts))))
 
 (define (%display b)
   ((layout-tabs:display-in-side-tabs (side) %depth (size) %fixed
@@ -147,13 +219,13 @@
 (define (%missing bs) (remp (lambda (b) (%view-in (%tabs) b)) bs))
 
 (define (%place! item wanted)
-  (when (pair? (cdr (%item-buffer-procedures item)))
+  (when (pair? (cdr (%buffers item)))
     (%remove-old-tabs! item))
   (let ([missing (%missing wanted)])
     (unless (or (null? missing) (%home item))
       (%add-tab! item (car missing))))
   (let ([home (%home item)] [missing (%missing wanted)])
-    (when (and home (pair? missing))
+    (when (and home (or (pair? missing) (%rearranged? item home)))
       (%stack! item home missing))))
 
 ;; A view its item lost would count as there for the item that has its
@@ -187,19 +259,14 @@
   (unless (layout-tabs:side-tabs (side) %depth)
     (for-each %show-all %items)))
 
-(define (add! title icon . buffers)
+(define (add! title icon . sections)
   (unless (string? title)
     (assertion-violation 'sidebar:add! "not a string" title))
   (unless (symbol? icon)
     (assertion-violation 'sidebar:add! "not a symbol" icon))
-  (when (null? buffers)
+  (when (null? sections)
     (assertion-violation 'sidebar:add! "no procedure that returns a buffer" title))
-  (for-each
-    (lambda (buffer)
-      (unless (procedure? buffer)
-        (assertion-violation 'sidebar:add! "not a procedure" buffer)))
-    buffers)
-  (let ([item (%make-item title icon buffers)])
+  (let ([item (%make-item title icon (map (lambda (section) (%as-section 'sidebar:add! section)) sections))])
     (fold-left
       (lambda (registered buffer)
         (let ([b (buffer)])
@@ -208,7 +275,7 @@
           (when (memq b registered)
             (error 'sidebar:add! "already in the sidebar" (buffers:name b)))
           (cons b registered)))
-      (apply append (map %buffers %items)) buffers)
+      (apply append (map %buffers %items)) (apply append (map %section-buffer-procedures (%item-sections item))))
     (tables:set! layout:display-rules (lambda (v) (and (memq v (%buffers item)) #t)) (lambda (v) (%show item v)))
     ;; The configuration's options reach a module after its body has run,
     ;; so the tab is placed in a task, which runs after them.

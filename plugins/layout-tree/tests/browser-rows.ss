@@ -46,7 +46,7 @@
   (map widths '(".layout-tree-title" ".layout-tree-badge" ".layout-tree-columns")))
 
 (test "in a view too narrow for a row, its badges and columns are cut and its title is whole"
-  (let* ([wide (in-columns 80)] [narrow (in-columns 24)])
+  (let* ([wide (in-columns 80)] [narrow (in-columns 21)])
     (check-equal? (car wide) (car narrow))
     (check (exists < (cadr narrow) (cadr wide)))
     (check (exists < (caddr narrow) (caddr wide)))))

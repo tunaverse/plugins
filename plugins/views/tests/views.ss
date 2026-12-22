@@ -94,6 +94,15 @@
     (check (views:call-with-view v (lambda () (eq? (views:current) v))))
     (check-raises (test-runner:raised-with 'views:call-with-view "not a procedure") (views:call-with-view v 5))))
 
+(test "no view is current once the view that was has been dropped"
+  (let* ([notes (buffers:make (buffers:free-name "notes") "one\n")] [v (views:make notes)] [w (views:make notes)])
+    (views:with-view w
+      (views:with-view v
+        (views:drop! v)
+        (check-equal? (list #f #t) (list (views:current) (eq? (buffers:current) notes)))
+        (check-raises (test-runner:raised-with 'caller "no view is current") (views:command-view 'caller)))
+      (check (eq? (views:current) w)))))
+
 (test "a view keeps state per node, apart from other views, and it goes with its node"
   (let* ([m (buffers:make (buffers:free-name "m")
               (views-test/md:doc '() (views-test/md:para '() "a\n") (views-test/md:para '() "b\n")))]

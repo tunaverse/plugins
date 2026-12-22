@@ -231,6 +231,12 @@
   .ui-showcase-faint {
     color: var(--tuna-text-faint);
   }
+
+  /* A view in a field brings its own padding. */
+  .ui-showcase-field-text {
+    padding-inline: var(--ui-field-padding, var(--tuna-space-4));
+  }
+
   .ui-section-heading {
     display: flex;
     align-items: baseline;
@@ -375,6 +381,102 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+
+  /* Set on the part, as layout's own padding is, so that what is drawn
+     beside the view lines up with the rows. */
+  .layout-view:has(> .view .ui-tree) {
+    --views-padding-inline: var(--tuna-space-2);
+    --views-scroll-bar-gutter: auto;
+  }
+
+  .ui-actions {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .ui-action {
+    display: inline-grid;
+    place-items: center;
+    inline-size: var(--ui-action-size, 1.375rem);
+    block-size: 1.25rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--ui-action-radius, var(--tuna-control-radius));
+    font: inherit;
+    color: var(--ui-action-text, var(--tuna-text-muted));
+    background-color: transparent;
+  }
+
+  /* The box of the actions stays while they are hidden, so that what
+     follows them keeps to the row's end. Empty, it would leave the row's
+     gap on both its sides, so it takes one back. */
+  .ui-tree-row .ui-actions {
+    margin-inline: auto calc(-1 * var(--ui-tree-row-gap, var(--tuna-space-2)));
+  }
+
+  .ui-tree-row .ui-action {
+    display: none;
+  }
+
+  .layout-view.selected .ui-tree-row[aria-current="true"] .ui-action {
+    display: inline-grid;
+  }
+
+  /* On a touch screen hover stays on the last thing tapped, and iOS
+     Safari keeps back the click of a tap whose hover shows something. */
+  @media (hover: hover) {
+    .ui-tree-row:hover .ui-action {
+      display: inline-grid;
+    }
+  }
+
+  .ui-field-area {
+    flex: none;
+    padding-block: var(--tuna-space-1) var(--tuna-space-3);
+    padding-inline: var(--ui-field-margin, var(--tuna-space-4));
+  }
+
+  .ui-field {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    padding-block: var(--tuna-space-2);
+    border: var(--tuna-border-width) solid var(--ui-field-border, var(--tuna-border-strong));
+    border-radius: var(--ui-field-radius, var(--tuna-control-radius));
+    background-color: var(--ui-field-background, var(--tuna-surface-raised));
+    cursor: text;
+    --views-padding-inline: var(--ui-field-padding, var(--tuna-space-4));
+    --views-scroll-bar-gutter: auto;
+  }
+
+  .ui-field > .view {
+    max-block-size: calc(var(--ui-field-lines, 10) * 1lh);
+  }
+
+  .ui-field-placeholder {
+    position: absolute;
+    inset-block-start: var(--tuna-space-2);
+    inset-inline: var(--ui-field-padding, var(--tuna-space-4));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: none;
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    line-height: 1lh;
+    color: var(--ui-field-placeholder-text, var(--tuna-text-muted));
+  }
+
+  /* The field's own edge marks the selected view. */
+  .layout-view:has(> .ui-field-area) {
+    --layout-view-selected-shadow: none;
+  }
+
+  .layout-view.selected .ui-field {
+    border-color: var(--ui-field-focus, var(--tuna-focus));
+  }
 }
 
 @keyframes ui-tree-busy {
@@ -429,6 +531,22 @@
        it looking like the label beside it. */
     .ui-button-row > .ui-button {
       color: LinkText;
+    }
+
+    .ui-action {
+      color: LinkText;
+    }
+
+    .ui-tree-row[aria-selected="true"] .ui-action {
+      color: HighlightText;
+    }
+
+    .layout-view.selected .ui-field {
+      border-color: Highlight;
+    }
+
+    .ui-field-placeholder {
+      color: GrayText;
     }
 
     /* Forced colours grey a native disabled control, not one marked

@@ -14,6 +14,9 @@
 (options:define-option icon #f (lambda (v) (or (not v) (symbol? v)))
   "A view's icon, read in the view, for the tabs whose part names none; a set of icons draws each name.")
 
+(options:define-option badge #f (lambda (v) (or (not v) (string? v)))
+  "A view's badge, read in the view: a short string, such as a count, drawn on the icon of its tab, or #f for none.")
+
 (module %internals
   (tabs-node? holding-tabs holds-locked? same-part? holds? leads-to-locked? place-attribute? wrapped)
 
@@ -78,6 +81,11 @@
   (let ([i (document:node-attribute child 'icon #f)])
     (if (symbol? i) i (views:with-view (layout:part-view child) (icon)))))
 
+(define (%badge-of part)
+  (if (document:atom? part)
+      (views:with-view (layout:part-view part) (badge))
+      (exists %badge-of (layout:parts part))))
+
 (define (%initial title)
   (let ([c (find (lambda (c) (or (char-alphabetic? c) (char-numeric? c))) (string->list title))])
     (if c (string (char-upcase c)) "")))
@@ -90,14 +98,15 @@
 ;; draws no initial for an icon no set draws: it would only repeat the
 ;; title's first letter.
 (define (%draw-tab c selected? labels)
-  (let ([title (layout:part-title c)] [icon-name (or (%icon-of c) 'file)])
+  (let* ([title (layout:part-title c)] [icon-name (or (%icon-of c) 'file)] [badge (%badge-of c)]
+         [badge-html (if badge (haml (:span.layout-tabs-badge ([aria-hidden "true"]) badge)) (list))])
     (haml (:div.tab ([data-at (document:node-start c)] [data-to (document:node-end c)]
                      [data-tuna-at (views:position-mark (document:node-start c) keymap)])
             (:button.layout-tabs-label ([type "button"] [role "tab"] [tabindex "-1"] [aria-selected (if selected? "true" "false")]
-                                        [aria-label title] [title title])
+                                        [aria-label (if badge (string-append title ", " badge) title)] [title title])
               (if (or (not (eq? labels 'title)) (icons:has? icon-name))
-                  (list (haml (:span.layout-tabs-icon ([aria-hidden "true"]) (icons:icon icon-name (%initial title)))))
-                  (list))
+                  (haml (:span.layout-tabs-icon ([aria-hidden "true"]) (icons:icon icon-name (%initial title)) badge-html))
+                  badge-html)
               (if (eq? labels 'icon)
                   (list)
                   (list (haml (:span.layout-tabs-title ([data-label title]) title)))))

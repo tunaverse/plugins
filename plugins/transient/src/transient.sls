@@ -41,7 +41,13 @@
 
 (define-record-type (%showing %make-showing %showing?)
   (sealed #t)
-  (fields menu view-id (mutable scope) (mutable arguments) (mutable reported) (mutable warned) (mutable drawn)))
+  (fields menu view-id place (mutable scope) (mutable arguments) (mutable reported) (mutable warned) (mutable drawn)))
+
+(define-record-type (%place %make-place %place?)
+  (sealed #t)
+  (fields view-id buffer anchor client))
+
+(define %current-place (make-thread-parameter #f))
 
 (define %stack '())
 
@@ -581,22 +587,56 @@
       (buffers:splice! %buffer 0 (document:length doc) (document:from-datum datum)))))
 
 (define %popup-id #f)
+(define %popup-place #f)
+(define %popup-edges #f)
 
 (define (%popup-view) (and %popup-id (%live-view %popup-id)))
 
-(define (%display-action b) (layout-float:display-palette b 'content))
+(define (%drawn-position place)
+  (let ([view (%live-view (%place-view-id place))] [anchor (%place-anchor place)])
+    (and view (eq? (views:buffer view) (%place-buffer place)) (not (buffers:anchor-deleted? anchor))
+         (let ([p (buffers:anchor-position anchor)])
+           (and (exists (lambda (range) (fx<= (car range) p (cdr range))) (views:drawn-ranges view)) p)))))
 
-(define (%display!)
-  (unless (%popup-view)
-    (let ([v (call-as-owner %self (lambda () (layout:display-buffer %buffer %display-action)))])
-      (set! %popup-id (views:id v)))))
+(define (%edges-at place)
+  (let ([edges (views:edges (%live-view (%place-view-id place)) (%place-client place))])
+    (cons (views:edges-start edges) (views:edges-end edges))))
 
-(define (%hide!)
+;; The edges a page last told may be from before the text grew, so only
+;; edges that changed while the menu is open say that it was scrolled.
+(define (%scrolled-out? place position)
+  (let* ([edges (%edges-at place)] [start (car edges)] [end (cdr edges)] [doc (buffers:document (%place-buffer place))])
+    (and end (not (equal? edges %popup-edges))
+         (or (fx< position start) (fx> (document:line doc position) (document:line doc end))))))
+
+(define (%display-at place position)
+  (lambda (b)
+    (if position
+        (layout-float:show-at! (%live-view (%place-view-id place)) position b 'content 'content)
+        (layout-float:display-palette b 'content))))
+
+;; A menu takes every key while it is open, so one whose place leaves the
+;; screen goes to the middle. It stays there when the place comes back,
+;; rather than move under the user's hand.
+(define (%display! place)
+  (let* ([position (and place (%drawn-position place))] [open? (and (%popup-view) (eq? place %popup-place))])
+    (unless (and open? (or (not %popup-edges) (and position (not (%scrolled-out? place position)))))
+      (%remove-popup!)
+      (let* ([position (and (not open?) position)]
+             [v (call-as-owner %self (lambda () (layout:display-buffer %buffer (%display-at place position))))])
+        (set! %popup-id (views:id v))
+        (set! %popup-place place)
+        (set! %popup-edges (and position (%edges-at place)))))))
+
+(define (%remove-popup!)
   (let ([v (%popup-view)])
     (set! %popup-id #f)
     (when v
       (let ([node (or (layout:view-node v) (layout:popup-node v))])
-        (when node (layout:delete-part! node)))))
+        (when node (layout:delete-part! node))))))
+
+(define (%hide!)
+  (%remove-popup!)
   (%write! (%root '())))
 
 (define (%draw!)
@@ -605,7 +645,8 @@
       (if v
           (let-values ([(datum drawn) (views:call-with-view v (lambda () (%build s)))])
             (%showing-drawn-set! s drawn)
-            (%write! datum))
+            (%write! datum)
+            (%display! (%showing-place s)))
           (%close-all!)))))
 
 (define (%close-all!)
@@ -629,22 +670,38 @@
        (assertion-violation 'transient:show! "not a list of strings" arguments))
      (%show! menu scope arguments)]))
 
+(define (%say-view-gone) (ask:message "The view this menu was shown for is gone"))
+
 ;; Starting arguments, given or #f, replace the option's value for this
 ;; showing only, as Transient's transient-setup takes :value.
 (define (%show! menu scope arguments)
   (%check-main-thread 'transient:show!)
   (%check-menu 'transient:show! menu)
-  (if (and (pair? %stack) (eq? (%showing-menu (car %stack)) menu))
-      (unless (and (equal? scope (%showing-scope (car %stack))) (not arguments))
-        (%showing-scope-set! (car %stack) scope)
-        (when arguments (%showing-arguments-set! (car %stack) (list-copy arguments)))
-        (%draw!))
-      (let ([v (layout:selected-view)])
-        (set! %stack (cons (%make-showing menu (views:id v) scope (if arguments (list-copy arguments) (%initial-arguments menu v))
-                                          '() '() '())
-                           %stack))
-        (%draw!)
-        (%display!))))
+  (let* ([place (%current-place)] [v (if place (%live-view (%place-view-id place)) (layout:selected-view))])
+    (cond
+      [(and (pair? %stack) (eq? (%showing-menu (car %stack)) menu))
+       (unless (and (equal? scope (%showing-scope (car %stack))) (not arguments))
+         (%showing-scope-set! (car %stack) scope)
+         (when arguments (%showing-arguments-set! (car %stack) (list-copy arguments)))
+         (%draw!))]
+      [(not v) (%say-view-gone)]
+      [else
+       (set! %stack (cons (%make-showing menu (views:id v) place scope (if arguments (list-copy arguments) (%initial-arguments menu v))
+                                         '() '() '())
+                          %stack))
+       (%draw!)])))
+
+(define (call-at view position thunk)
+  (%check-main-thread 'transient:call-at)
+  (unless (views:view? view)
+    (assertion-violation 'transient:call-at "not a view" view))
+  (unless (procedure? thunk)
+    (assertion-violation 'transient:call-at "not a procedure" thunk))
+  (let ([b (or (views:buffer view) (assertion-violation 'transient:call-at "the view shows no buffer" view))])
+    (unless (and (fixnum? position) (fx<= 0 position (document:length (buffers:document b))))
+      (assertion-violation 'transient:call-at "not a position in the view's buffer" position))
+    (parameterize ([%current-place (%make-place (views:id view) b (buffers:anchor b position) (web:current-client))])
+      (thunk))))
 
 (define (scope)
   (and (pair? %stack) (%showing-scope (car %stack))))
@@ -751,19 +808,22 @@
     [else
      (let* ([s (car %stack)] [key (%pressed-key)] [drawn (and key (assoc key (%showing-drawn s)))]
             [v (%menu-view s)])
-       (cond
-         [(not v) (%close-all!)]
-         [(and drawn (entry? (cdr drawn)))
-          (let ([c (%make-choice (current-task) #f)])
-            (set! %choice-running c)
-            (views:call-with-view v (lambda () (%act! s (cdr drawn))))
-            (%choice-ended?-set! c #t)
-            (%draw!))]
-         [(and drawn (tables:table? (cdr drawn))) (show! (cdr drawn))]
-         [drawn
-          (%close-all!)
-          (views:call-with-view v (lambda () (commands:run (cdr drawn))))]
-         [else (%warn (format "~a is not in this menu" (or key "the key")))]))]))
+       (parameterize ([%current-place (%showing-place s)])
+         (cond
+           [(not v)
+            (%close-all!)
+            (%say-view-gone)]
+           [(and drawn (entry? (cdr drawn)))
+            (let ([c (%make-choice (current-task) #f)])
+              (set! %choice-running c)
+              (views:call-with-view v (lambda () (%act! s (cdr drawn))))
+              (%choice-ended?-set! c #t)
+              (%draw!))]
+           [(and drawn (tables:table? (cdr drawn))) (show! (cdr drawn))]
+           [drawn
+            (%close-all!)
+            (views:call-with-view v (lambda () (commands:run (cdr drawn))))]
+           [else (%warn (format "~a is not in this menu" (or key "the key")))])))]))
 
 (commands:define-command (%keep-prefix)
   "Keeps the prefix argument for the click that follows a press on an entry."

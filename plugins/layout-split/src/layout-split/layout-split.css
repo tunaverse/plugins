@@ -40,22 +40,58 @@
     flex-direction: column;
   }
 
+  /* The child is a column here, in which a part that shares the space
+     would shrink its text to nothing. */
+  .split.headers > .split-content-block-size > :not(.split-header, .split-divider) {
+    flex: none;
+  }
+
   .split-header {
     flex: none;
     display: flex;
     align-items: center;
     gap: var(--tuna-space-2);
     min-block-size: var(--layout-split-header-size, var(--tuna-bar-size));
-    margin: 0;
-    padding-block: 0;
     padding-inline: var(--layout-split-header-padding, var(--tuna-space-3));
-    border: 0;
     font-family: var(--tuna-font-ui);
     font-size: var(--tuna-font-size-ui-small);
     font-weight: var(--tuna-font-weight-semibold, bold);
-    text-align: start;
     color: var(--layout-split-header-text, var(--tuna-text-muted));
     background-color: var(--layout-split-header-background, var(--tuna-bar));
+  }
+
+  .split-header-button {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    gap: inherit;
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    font: inherit;
+    text-align: start;
+    color: inherit;
+    background-color: transparent;
+  }
+
+  .split-header .ui-action {
+    display: none;
+  }
+
+  .split-header.current .ui-action {
+    display: inline-grid;
+  }
+
+  /* The pointer is over a section while it is over the part under the
+     header or a later one of the section, which no header stands before.
+     On a touch screen hover stays on the last thing tapped, and iOS
+     Safari keeps back the click of a tap whose hover shows something. */
+  @media (hover: hover) {
+    .split-child:hover > .split-header .ui-action,
+    .split-child:has(~ .split-same-section:hover):not(:has(~ .split-child:not(.split-same-section) ~ .split-same-section:hover)) > .split-header .ui-action {
+      display: inline-grid;
+    }
   }
 
   .split-header-chevron {
@@ -115,13 +151,13 @@
   /* Only the frames outside every region but the screen's are drawn: a
      frame inside a region in the screen's would put an island inside an
      island. A frame there is bounded by rules, as any split is. */
-  .split.row:not(.frame) > .split-child + .split-child,
-  .layout-region .layout-region .split.row.frame > .split-child + .split-child {
+  .split.row:not(.frame) > .split-child + .split-child:not(.split-same-section),
+  .layout-region .layout-region .split.row.frame > .split-child + .split-child:not(.split-same-section) {
     border-inline-start: var(--tuna-border-width) solid var(--tuna-border);
   }
 
-  .split.column:not(.frame) > .split-child + .split-child,
-  .layout-region .layout-region .split.column.frame > .split-child + .split-child {
+  .split.column:not(.frame) > .split-child + .split-child:not(.split-same-section),
+  .layout-region .layout-region .split.column.frame > .split-child + .split-child:not(.split-same-section) {
     border-block-start: var(--tuna-border-width) solid var(--tuna-border);
   }
 

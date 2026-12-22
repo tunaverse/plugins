@@ -1,13 +1,13 @@
 #!tuna
-(import (layout) (buffers) (document) (views) (keys) (commands) (icons) (web) (haml) (options) (tables))
+(import (layout) (buffers) (document) (views) (keys) (commands) (hooks) (icons) (ui) (web) (haml) (options) (tables))
 
 (define-enumeration direction (row column) directions)
 
 (module %internals
   (parts weight least-weight flex-text column? split-node? with-weight without node-datum replace-node!
    holding-split balanced evened transposed check-size check-rules place! axis-of placed-at
-   datum-attributes with-attribute fraction? counted? position-of positive-weight weighted? depth-of
-   users-region? leads-to-users? split? headers? marked-collapsed? holds?)
+   datum-attributes with-attribute with-header-of fraction? counted? position-of positive-weight weighted? depth-of
+   users-region? leads-to-users? split? headers? under-header-before? sections section-of marked-collapsed? holds?)
 
   (define (parts node)
     (let ([acc '()])
@@ -24,6 +24,23 @@
   (define (headers? node) (and (document:node-attribute node 'headers #f) #t))
 
   (define (marked-collapsed? child) (and (document:node-attribute child 'collapsed #f) #t))
+
+  (define (under-header-before? child) (not (document:node-attribute child 'header #t)))
+
+  ;; The first part has a header whatever it says, so that none is out of
+  ;; reach.
+  (define (sections children)
+    (fold-right
+      (lambda (c acc)
+        (let ([after (if (pair? acc) (car acc) '())])
+          (if (and (pair? after) (under-header-before? (car after)))
+              (cons (cons c after) (cdr acc))
+              (cons (list c) acc))))
+      '() children))
+
+  (define (section-of part children)
+    (find (lambda (section) (exists (lambda (c) (fx= (document:node-start c) (document:node-start part))) section))
+          (sections children)))
 
   (define (holds? part node)
     (and (fx<= (document:node-start part) (document:node-start node))
@@ -90,6 +107,10 @@
                                (list (cons key v)))))
 
   (define (with-weight d w) (with-attribute d 'weight w))
+
+  (define (with-header-of removed d)
+    (let ([collapsed (assq 'collapsed (datum-attributes removed))] [d (without d '(header collapsed))])
+      (if collapsed (with-attribute d 'collapsed (cdr collapsed)) d)))
 
   (define (node-datum node)
     (car (document:datums (document:slice (buffers:document layout:buffer)
@@ -263,7 +284,8 @@
 
 (define (%draw-split node children focused draw-child client)
   (let ([direction (if (column? node) "column" "row")] [part (layout:part-class node)]
-        [least (least-weight node)] [headers? (headers? node)])
+        [least (least-weight node)] [headers? (headers? node)]
+        [sections (if (headers? node) (sections children) '())])
     (haml (:tuna-split.split ([class (string-append direction (if headers? " headers" "") (if part (string-append " " part) ""))]
                               ["drag" (let ([question (layout:take-drag-question! client node)])
                                         (and question (web:attribute-json question)))]
@@ -271,22 +293,88 @@
             (let loop ([cs children] [before '()])
               (if (null? cs)
                   '()
-                  (let ([c (car cs)])
+                  (let* ([c (car cs)] [section (find (lambda (s) (memq c s)) sections)] [headed? (and section (eq? c (car section)))])
                     (cons (haml (:div.split-child ([class (and (column? node) (eq? (document:node-attribute c 'size #f) 'content) "split-content-block-size")]
+                                                   [class (and section (not headed?) "split-same-section")]
                                                    [style "--layout-split-flex:" (flex-text node c least (%shows-content? c))])
-                                  (when headers? (%draw-header c))
-                                  (unless (and headers? (marked-collapsed? c)) (draw-child c))
+                                  (when headed? (%draw-header c section))
+                                  (unless (and section (marked-collapsed? (car section))) (draw-child c))
                                   (when (pair? (cdr cs))
                                     (%draw-divider node (cadr cs) (if (%movable? node (cons c before) (cdr cs)) divider-keymap fixed-divider-keymap)))))
                           (loop (cdr cs) (cons c before))))))))))
 
-(define (%draw-header part)
-  (haml (:button.split-header ([type "button"] [tabindex "-1"] [aria-expanded (if (marked-collapsed? part) "false" "true")]
-                               [data-at (document:node-start part)] [data-to (document:node-end part)]
-                               [data-tuna-at (views:position-mark (document:node-start part) header-keymap)])
-          (:span.split-header-chevron ([aria-hidden "true"])
-            (if (marked-collapsed? part) (icons:icon 'chevron-right "▸") (icons:icon 'chevron-down "▾")))
-          (:span.split-header-title (layout:part-title part)))))
+(options:define-option header-actions (lambda (view) '()) procedure?
+  "A procedure of a view that returns the actions its header shows, read in that view.")
+
+(options:define-option header-title (lambda (view) #f) procedure?
+  "A procedure of a view that returns its header's title as HTML, or #f for its part's title, read in that view.")
+
+;; An option's procedure that raises is reported once for its view, until
+;; it answers again, rather than at every draw.
+(define %failing (make-weak-eq-hashtable))
+
+(define (%header-value view option who valid? otherwise)
+  (let ([failing (eq-hashtable-ref %failing view '())])
+    (guard (c [(not (cancelled? c))
+               (unless (memq who failing)
+                 (eq-hashtable-set! %failing view (cons who failing))
+                 (report c))
+               otherwise])
+      (let ([value (views:with-view view ((option) view))])
+        (unless (valid? value)
+          (assertion-violation who "the option's procedure returned the wrong kind of value" value))
+        (when (memq who failing)
+          (eq-hashtable-set! %failing view (remq who failing)))
+        value))))
+
+(define (%actions-of view)
+  (if (views:buffer view)
+      (%header-value view header-actions 'layout-split:header-actions (lambda (v) (and (list? v) (for-all ui:action? v))) '())
+      '()))
+
+(define (%draw-header part section)
+  (let* ([view (layout:part-view part)] [actions (%actions-of view)] [collapsed? (marked-collapsed? part)])
+    (haml (:div.split-header ([class (and (%holds-selected? section) "current")]
+                              [data-at (document:node-start part)] [data-to (document:node-end part)]
+                              [data-tuna-at (views:position-mark (document:node-start part) header-keymap)])
+            (:button.split-header-button ([type "button"] [tabindex "-1"] [aria-expanded (if collapsed? "false" "true")])
+              (:span.split-header-chevron ([aria-hidden "true"])
+                (if collapsed? (icons:icon 'chevron-right "▸") (icons:icon 'chevron-down "▾")))
+              (:span.split-header-title
+                (or (%header-value view header-title 'layout-split:header-title (lambda (v) (or (not v) (html? v))) #f)
+                    (layout:part-title part))))
+            (when (pair? actions)
+              (ui:draw-actions view actions (lambda (a) (views:keymap-mark %header-action-keys (%action-name a)))))))))
+
+(define (%holds-selected? section)
+  (let ([selected (layout:view-node (layout:selected-view))])
+    (and selected (exists (lambda (part) (holds? part selected)) section))))
+
+;; A click names the action by its command and not by its place, since
+;; the header's actions may change before the click comes. A mark takes
+;; few characters, so the others of a command's name are numbers in it.
+(define (%action-name action)
+  (call-with-string-output-port
+    (lambda (p)
+      (string-for-each
+        (lambda (c)
+          (if (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\. #\: #\/)))
+              (put-char p c)
+              (fprintf p "_~x" (char->integer c))))
+        (symbol->string (commands:command-name (ui:action-command action)))))))
+
+;; A section whose first part goes keeps its header, on the next part, or
+;; the header before would take that part, and hide it while collapsed.
+(define (%keep-header buffer edit)
+  (when (fx= (buffers:piece-length (buffers:edit-inserted edit)) 0)
+    (let* ([doc (buffers:document buffer)] [at (buffers:edit-start edit)] [next (document:token doc at)]
+           [split (and (document:node? next) (document:enclosing doc at))])
+      (when (and split (split? split) (headers? split) (under-header-before? next))
+        (let ([removed (car (reverse (document:datums (buffers:piece-document (buffers:edit-removed edit)))))])
+          (unless (equal? (assq 'header (datum-attributes removed)) '(header . #f))
+            (replace-node! next (with-header-of removed (node-datum next)))))))))
+
+(define (%section part) (section-of part (parts (layout:parent part))))
 
 ;; A divider carries the marks of the part after it, as a tab carries its
 ;; child's, so a press on it names that part.
@@ -330,9 +418,11 @@
              (list (with-weight part w) (with-weight d w))))))
 
 (define (%shown node children focused)
-  (if (headers? node) (remp marked-collapsed? children) children))
+  (if (headers? node)
+      (apply append (remp (lambda (section) (marked-collapsed? (car section))) (sections children)))
+      children))
 
-(define (%reveal node child) (layout:set-part-attribute! child 'collapsed #f))
+(define (%reveal node child) (layout:set-part-attribute! (car (%section child)) 'collapsed #f))
 
 (layout:define-container container
   (draw %draw-split)
@@ -340,14 +430,14 @@
   (reveal %reveal)
   (neighbour %split-neighbour)
   (beside %split-beside)
-  (child-attributes weight size collapsed)
+  (child-attributes weight size collapsed header)
   (collapse))
 
 (define (collapsed? part)
   (unless (document:node? part)
     (assertion-violation 'layout-split:collapsed? "not a part" part))
   (let ([split (layout:parent part)])
-    (and split (split? split) (headers? split) (marked-collapsed? part))))
+    (and split (split? split) (headers? split) (marked-collapsed? (car (%section part))))))
 
 (define (%collapsed-around view)
   (let climb ([n (layout:view-node view)] [outermost #f])
@@ -364,7 +454,7 @@
   (let loop ()
     (let ([part (%collapsed-around view)])
       (when part
-        (layout:set-part-attribute! part 'collapsed #f)
+        (layout:set-part-attribute! (car (%section part)) 'collapsed #f)
         (loop)))))
 
 (define split-view!
@@ -784,15 +874,19 @@
 ;; Keys go to the selected view, so one view stays on screen for them. A
 ;; zoomed view hides others of its region, which come back when it goes.
 (define (%toggle-collapsed! who part)
-  (when (layout:locked? part)
-    (error who "a locked part"))
-  (unless (or (marked-collapsed? part) (layout:zoomed-view)
-              (exists (lambda (v) (let ([a (layout:view-node v)]) (not (or (holds? part a) (layout:locked? a))))) (layout:views)))
-    (error who "the last view that is not locked"))
-  (layout:set-part-attribute! part 'collapsed (not (marked-collapsed? part))))
+  (let* ([section (%section part)] [collapsed? (marked-collapsed? (car section))])
+    (when (exists layout:locked? section)
+      (error who "a locked part"))
+    (unless (or collapsed? (layout:zoomed-view)
+                (exists (lambda (v)
+                          (let ([a (layout:view-node v)])
+                            (not (or (exists (lambda (p) (holds? p a)) section) (layout:locked? a)))))
+                        (layout:views)))
+      (error who "the last view that is not locked"))
+    (layout:set-part-attribute! (car section) 'collapsed (not collapsed?))))
 
 (commands:define-command (toggle-collapsed)
-  "Collapses the part holding the selected view to its header, in the innermost split with headers around it."
+  "Collapses the section holding the selected view to its header, in the innermost split with headers around it."
   (let climb ([n (layout:view-node (layout:selected-view))])
     (let ([p (and n (layout:parent n))])
       (cond
@@ -801,12 +895,24 @@
         [else (climb p)]))))
 
 (commands:define-command (mouse-toggle-collapsed [event (keys:command-event)])
-  "Collapses the part whose header was clicked to that header, or expands it."
+  "Collapses the section whose header was clicked to that header, or expands it."
   (let-values ([(split part) (layout:pressed-part event container)])
     (when part
       (%toggle-collapsed! 'layout-split:mouse-toggle-collapsed part))))
 
+(commands:define-command (mouse-run-action [event (keys:command-event)])
+  "Runs the action clicked on a header, in the header's view."
+  (let-values ([(split part) (layout:pressed-part event container)])
+    (when part
+      (let* ([view (layout:part-view part)] [name (views:posn-part (keys:event-start event))]
+             [action (find (lambda (a) (equal? (%action-name a) name)) (%actions-of view))])
+        (unless action
+          (error 'layout-split:mouse-run-action "the header has that action no more"))
+        (views:call-with-view view (lambda () (commands:run (ui:action-command action))))))))
+
 (tables:define-table header-keymap "The keymap of a part's header in a split with headers.")
+
+(tables:define-table %header-action-keys)
 
 (tables:define-table divider-keymap "The keymap of a divider the mouse can drag.")
 
@@ -833,6 +939,10 @@
 (keys:bind! header-keymap "<down-mouse-1>" keys:ignore)
 (keys:bind! header-keymap "<mouse-1>" mouse-toggle-collapsed)
 (keys:bind! header-keymap "<drag-mouse-1>" keys:ignore)
+(for-each (lambda (key) (keys:bind! %header-action-keys key mouse-run-action))
+          '("<mouse-1>" "<double-mouse-1>" "<triple-mouse-1>"))
+(for-each (lambda (key) (keys:bind! %header-action-keys key keys:ignore))
+          '("<down-mouse-1>" "<double-down-mouse-1>" "<triple-down-mouse-1>" "<drag-mouse-1>"))
 (keys:bind! divider-keymap "<down-mouse-1>" mouse-drag-divider)
 (keys:bind! divider-keymap "<mouse-1>" keys:ignore)
 (keys:bind! divider-keymap "<drag-mouse-1>" keys:ignore)
@@ -841,5 +951,8 @@
 (keys:bind! fixed-divider-keymap "<down-mouse-1>" keys:ignore)
 (keys:bind! fixed-divider-keymap "<mouse-1>" keys:ignore)
 (keys:bind! fixed-divider-keymap "<drag-mouse-1>" keys:ignore)
+;; After every other entry, which would else be told of the edit made here
+;; before the one it follows.
+(buffers:with-buffer layout:buffer (hooks:add-local! buffers:after-edit %keep-header 100))
 (tables:set! web:stylesheets 'layout-split "layout-split/layout-split.css")
 (tables:set! web:scripts 'layout-split "layout-split/layout-split.js")

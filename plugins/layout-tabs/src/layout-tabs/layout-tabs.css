@@ -180,6 +180,7 @@
   }
 
   .layout-tabs-icon {
+    position: relative;
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -187,6 +188,29 @@
     inline-size: 1.5em;
     block-size: 1.5em;
     color: var(--layout-tabs-icon-color, var(--tuna-text-muted));
+  }
+
+  .layout-tabs-badge {
+    flex: none;
+    box-sizing: border-box;
+    min-inline-size: 0.875rem;
+    padding-inline: 0.1875rem;
+    border-radius: var(--tuna-radius-full);
+    font-size: 0.5625rem;
+    line-height: 0.875rem;
+    font-weight: var(--tuna-font-weight-semibold);
+    text-align: center;
+    color: var(--layout-tabs-badge-text, var(--tuna-on-accent));
+    background-color: var(--layout-tabs-badge-background, var(--tuna-accent));
+  }
+
+  /* Placed by its end, so a longer one grows over the icon: a strip of
+     icons is no wider than its tabs, and would cut it. */
+  .layout-tabs-icon > .layout-tabs-badge {
+    position: absolute;
+    inset-block-start: 55%;
+    inset-inline-end: calc(-1 * var(--tuna-space-2));
+    white-space: nowrap;
   }
 
   .layout-tabs-label[aria-selected="true"] > .layout-tabs-icon {
@@ -235,6 +259,10 @@
     .tabs[data-labels="icon"] > .tabs-strip > .tab:has(> .layout-tabs-label[aria-selected="true"]) {
       outline: var(--tuna-focus-width, 2px) solid CanvasText;
       outline-offset: calc(-1 * var(--tuna-focus-width, 2px));
+    }
+
+    .layout-tabs-badge {
+      outline: var(--tuna-border-width) solid CanvasText;
     }
 
     .tabs.focus-path > .tabs-strip > .tab:has(> .layout-tabs-label[aria-selected="true"]) {
