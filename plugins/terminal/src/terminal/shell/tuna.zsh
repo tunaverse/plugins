@@ -6,6 +6,10 @@
 
 builtin typeset -g _tuna_executing= _tuna_marked_ps1= _tuna_saved_ps1= _tuna_saved_ps2=
 
+# libghostty drops a mark of more than 2048 bytes whole, so a long command
+# is cut, between two characters.
+builtin typeset -g _tuna_mark_limit=2000
+
 _tuna_urlencode() {
     builtin emulate -L zsh
     builtin local LC_ALL=C text="$1" out= c
@@ -13,9 +17,11 @@ _tuna_urlencode() {
     for (( i = 1; i <= ${#text}; i++ )); do
         c=${text[i]}
         case $c in
-            ([a-zA-Z0-9.~_/-]) out+=$c ;;
-            (*) builtin printf -v c '%%%02X' "'$c"; out+=$c ;;
+            ([a-zA-Z0-9.~_/-]) ;;
+            (*) builtin printf -v c '%%%02X' "'$c" ;;
         esac
+        [[ -n $2 && ${#out} -ge $2 && $c != %[89AB]? ]] && break
+        out+=$c
     done
     REPLY=$out
 }
@@ -51,7 +57,7 @@ _tuna_precmd() {
 
 _tuna_preexec() {
     _tuna_restore_prompt
-    _tuna_urlencode "$1"
+    _tuna_urlencode "$1" $_tuna_mark_limit
     builtin printf '\e]133;C;cmdline_url=%s\a' "$REPLY"
     _tuna_executing=1
 }

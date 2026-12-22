@@ -110,3 +110,47 @@
   (let ([home (made-home "open" "restart/init.ss")])
     (passes "restart/open-first.ss" home)
     (passes "restart/open-second.ss" home)))
+
+(define (killed file home)
+  (let-values ([(status errors) (test-runner:run-file file home)])
+    (check-equal? 137 status)
+    (check (said-killed? errors))))
+
+(define (let-program-go-on! home)
+  (call-with-output-file (string-append home "/go") (lambda (p) (put-string p "")))
+  (test-runner:wait-until (lambda () (file-exists? (string-append home "/gone")))))
+
+(test "what each terminal's program told outlasts a restart, and what it tells meanwhile comes on top"
+  (let ([home (made-home "told" "restart/reports-init.ss")])
+    (passes "restart/reports-exit.ss" home)
+    (let-program-go-on! home)
+    (passes "restart/reports-after-exit.ss" home)))
+
+(test "what each terminal's program told outlasts a SIGKILL of Tuna"
+  (let ([home (made-home "told-killed" "restart/reports-init.ss")])
+    (killed "restart/reports-kill.ss" home)
+    (let-program-go-on! home)
+    (passes "restart/reports-after-kill.ss" home)))
+
+(define (files-under folder)
+  (map (lambda (name) (string-append folder "/" name)) (directory-list folder)))
+
+;; screen-only.screen was written, for a program that wrote as many bytes,
+;; by the version of this plugin that saved an offset and a screen only.
+(test "a terminal whose file holds only its screen, as an earlier version wrote it, comes back with its program"
+  (let ([home (made-home "screen-only" "restart/screen-only-init.ss")])
+    (passes "restart/screen-only-first.ss" home)
+    (let ([files (apply append (map files-under (files-under (string-append home "/.local/share/tuna/terminal"))))])
+      (check-equal? 2 (length files))
+      (for-each (lambda (file) (run "cp" (string-append (test-runner:plugins-folder) "/terminal/tests/restart/screen-only.screen") file)) files))
+    (passes "restart/screen-only-second.ss" home)))
+
+(test "reports are dropped where output was lost"
+  (let ([home (made-home "lost" "restart/lost-init.ss")])
+    (killed "restart/lost-first.ss" home)
+    (passes "restart/lost-second.ss" home)))
+
+(test "a terminal whose entry a crash lost comes back by what its holder says of its program"
+  (let ([home (made-home "unlisted" "restart/killed-init.ss")])
+    (killed "restart/unlisted-first.ss" home)
+    (passes "restart/unlisted-second.ss" home)))

@@ -12,14 +12,20 @@ else
     __tuna_host=$HOSTNAME
 fi
 
+# libghostty drops a mark of more than 2048 bytes whole, so a long command
+# is cut, between two characters.
+__tuna_mark_limit=2000
+
 __tuna_urlencode() {
     builtin local LC_ALL=C text="$1" out= c i
     for ((i = 0; i < ${#text}; i++)); do
         c=${text:i:1}
         case $c in
-            [a-zA-Z0-9.~_/-]) out+=$c ;;
-            *) builtin printf -v c '%%%02X' "'$c"; out+=$c ;;
+            [a-zA-Z0-9.~_/-]) ;;
+            *) builtin printf -v c '%%%02X' "'$c" ;;
         esac
+        [[ -n "$2" && ${#out} -ge $2 && $c != %[89AB]? ]] && break
+        out+=$c
     done
     REPLY=$out
 }
@@ -40,6 +46,18 @@ __tuna_keep_status() {
     builtin return $__tuna_status
 }
 
+__tuna_last_history_line() {
+    LC_ALL=C HISTTIMEFORMAT='' builtin history 1
+}
+
+# Whether a line that adds nothing to the history is one bash hid. Under
+# ignoreboth it can also be the line before it, run again, which nothing
+# tells apart.
+__tuna_unrecorded_is_hidden() {
+    [[ ! -o history || -n "$HISTIGNORE" ]] && builtin return 0
+    [[ "$HISTCONTROL" == *ignorespace* && "$HISTCONTROL" != *@(ignoreboth|dups)* ]]
+}
+
 __tuna_prompt_command() {
     builtin local status=${__tuna_status:-0}
     __tuna_restore_prompt
@@ -58,15 +76,21 @@ __tuna_prompt_command() {
     PS2="${secondary}${PS2}${input}"
     __tuna_marked_ps1=$PS1
     builtin printf '\e]133;A;cl=line\a'
+    __tuna_history_before=
+    __tuna_unrecorded_is_hidden && __tuna_history_before=$(__tuna_last_history_line)
     builtin return $status
 }
 
 __tuna_preexec() {
     __tuna_restore_prompt
     builtin local command
-    command=$(LC_ALL=C HISTTIMEFORMAT='' builtin history 1)
+    command=$(__tuna_last_history_line)
+    if [[ -n "$__tuna_history_before" && "$command" == "$__tuna_history_before" ]]; then
+        builtin printf '\e]133;C\a'
+        builtin return
+    fi
     command=${command#*[[:digit:]][* ] }
-    __tuna_urlencode "$command"
+    __tuna_urlencode "$command" "$__tuna_mark_limit"
     builtin printf '\e]133;C;cmdline_url=%s\a' "$REPLY"
 }
 

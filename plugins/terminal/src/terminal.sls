@@ -7,7 +7,8 @@
 
 ;; The writer is a thread of Chez's own, which no task runs, so the main
 ;; thread waits for it at exit only as long as it chooses.
-(module %screens (write-screen! delete-screen! wait-for-writes take-write-failures read-screen)
+(module %screens (write-screen! delete-screen! wait-for-writes take-write-failures read-screen
+                  screen-snapshot screen-offset screen-told)
   (import (only (chezscheme) fork-thread with-mutex condition-wait with-interrupts-disabled sleep))
 
   ;; Writes are queued for one thread, so the main thread never waits on
@@ -42,9 +43,15 @@
       (set! queue (append queue (list job)))
       (condition-signal queue-ready)))
 
-  (define (write-screen! path snapshot offset) (queue! (vector path snapshot offset)))
+  ;; What the terminal was told goes in the file of the screen whose output
+  ;; told it, so a crash never leaves one without the other.
+  (define-record-type screen
+    (sealed #t)
+    (fields snapshot offset told))
 
-  (define (delete-screen! path) (queue! (vector path #f #f)))
+  (define (write-screen! path snapshot offset told) (queue! (cons path (make-screen snapshot offset told))))
+
+  (define (delete-screen! path) (queue! (cons path #f)))
 
   ;; The writer cannot report, as it acts for no module; the plugin
   ;; reports what failed when it next waits for the writes.
@@ -82,9 +89,9 @@
                         (condition-wait queue-ready queue-mutex)
                         (wait)])))])
         (guard (c [#t (with-mutex queue-mutex (set! failures (cons c failures)))])
-          (if (vector-ref job 1)
-              (write-file! (vector-ref job 0) (vector-ref job 1) (vector-ref job 2))
-              (when (file-exists? (vector-ref job 0)) (delete-file (vector-ref job 0)))))
+          (if (cdr job)
+              (write-file! (car job) (cdr job))
+              (when (file-exists? (car job)) (delete-file (car job)))))
         (loop))))
 
   (define (make-folders! folder)
@@ -94,28 +101,58 @@
 
   ;; The scrollback can hold secrets, so the file is the user's alone,
   ;; and it is renamed into place so a crash never leaves half of one.
-  (define (write-file! path snapshot offset)
+  (define (write-file! path screen)
     (make-folders! (path-parent path))
-    (let ([temporary (string-append path ".new")])
+    (let ([temporary (string-append path ".new")] [told (datum->bytes (screen-told screen))])
       (when (file-exists? temporary) (delete-file temporary))
       (call-with-port (open-file-output-port temporary (file-options no-fail))
         (lambda (p)
           (chmod temporary #o600)
-          (let ([header (make-bytevector 8)])
-            (bytevector-u64-set! header 0 offset (endianness little))
+          (let ([header (make-bytevector 16)])
+            (bytevector-u64-set! header 0 (screen-offset screen) (endianness little))
+            (bytevector-u64-set! header 8 (bytevector-length told) (endianness little))
             (put-bytevector p header))
-          (put-bytevector p snapshot)))
+          (put-bytevector p told)
+          (put-bytevector p (screen-snapshot screen))))
       (rename-file temporary path)))
+
+  ;; The printer's parameters are whatever the thread that loaded the
+  ;; plugin had set.
+  (define (datum->bytes v)
+    (parameterize ([print-graph #f] [print-level #f] [print-length #f] [print-radix 10])
+      (string->utf8 (call-with-string-output-port (lambda (p) (write v p))))))
+
+  (define (bytes->datum bytes)
+    (guard (c [(lexical-violation? c) #f])
+      (get-datum (open-string-input-port (utf8->string bytes)))))
+
+  (define (part bytes start end)
+    (let ([bv (make-bytevector (fx- end start))])
+      (bytevector-copy! bytes start bv 0 (fx- end start))
+      bv))
+
+  (define snapshot-magic (string->utf8 "GHOSTSNP"))
+
+  (define (snapshot-at? bytes at)
+    (and (fx>= (bytevector-length bytes) (fx+ at 8)) (bytevector=? (part bytes at (fx+ at 8)) snapshot-magic)))
+
+  ;; A file with its snapshot right after the offset is from a Tuna that
+  ;; kept nothing its terminals were told, and its program still runs.
+  (define (bytes->screen bytes)
+    (define (u64 at) (bytevector-u64-ref bytes at (endianness little)))
+    (let ([size (bytevector-length bytes)])
+      (cond
+        [(snapshot-at? bytes 8) (make-screen (part bytes 8 size) (u64 0) #f)]
+        [(and (fx> size 16) (snapshot-at? bytes (+ 16 (min (u64 8) size))))
+         (let ([start (+ 16 (u64 8))])
+           (make-screen (part bytes start size) (u64 0) (bytes->datum (part bytes 16 start))))]
+        [else #f])))
 
   (define (read-screen path)
     (and (file-exists? path)
          (guard (c [(i/o-error? c) #f])
            (let ([bytes (call-with-port (open-file-input-port path) get-bytevector-all)])
-             (and (bytevector? bytes)
-                  (fx> (bytevector-length bytes) 8)
-                  (let ([snapshot (make-bytevector (fx- (bytevector-length bytes) 8))])
-                    (bytevector-copy! bytes 8 snapshot 0 (bytevector-length snapshot))
-                    (cons snapshot (bytevector-u64-ref bytes 0 (endianness little)))))))))
+             (and (bytevector? bytes) (bytes->screen bytes))))))
 
   (fork-thread write-queued!))
 
@@ -148,9 +185,10 @@
 (hooks:define-hook bell "Called with a terminal whose program rang the bell.")
 (hooks:define-hook notification "Called with a terminal, a title and a body when its program asks for a desktop notification.")
 (hooks:define-hook progress "Called with a terminal, a state and a percentage or #f when its program reports progress.")
-(hooks:define-hook program-status "Called with a terminal and an association list of the status its program reported.")
+(hooks:define-hook reports-changed "Called once per batch with each terminal whose terminal:reports changed, before the batch is drawn.")
 (hooks:define-hook semantic-prompt "Called with a terminal, a mark, an exit code or #f and a command line or #f.")
 (hooks:define-hook screen-changed "Called once per batch with each terminal whose screen changed.")
+(hooks:define-hook started "Called with a terminal once its program is started, or taken back from an earlier Tuna.")
 (hooks:define-hook exited "Called with a terminal and its program's exit status, after the last of its output.")
 
 (hooks:define-hook mode-hook "Called in each buffer that turns on terminal mode.")
@@ -180,6 +218,12 @@
 (define (%entry-directory e) (vector-ref e 3))
 (define (%entry-input-mode e) (vector-ref e 4))
 
+(define-record-type (%report %make-report report?)
+  (sealed #t)
+  (fields (immutable id report-id) (immutable state report-state) (immutable kind report-kind)
+          (immutable progress report-progress) (immutable app %report-app) (immutable title report-title)
+          (immutable message report-message) (immutable since report-since)))
+
 (define-record-type (%terminal %make-terminal %terminal?)
   (sealed #t)
   (fields buffer (mutable process) (mutable emulator) (mutable render) (mutable key-encoder)
@@ -189,7 +233,8 @@
           (mutable input-mode) (mutable mode-before-copy) (mutable client) (mutable title)
           (mutable directory) (mutable status) (mutable held?) (mutable events) (mutable changed?)
           (mutable focused?) (mutable sizes) (mutable alternate?) (mutable pressed) (mutable seen-views)
-          (mutable size) (mutable replayed-to) (mutable quiet?) (mutable unsaved?))
+          (mutable size) (mutable replayed-to) (mutable quiet?) (mutable unsaved?)
+          (mutable reports) (mutable reports-changed?) (mutable running) (mutable marked?) (mutable title-time))
   (protocol
     (lambda (new)
       (lambda (buffer process emulator command directory input-mode client)
@@ -200,7 +245,8 @@
              input-mode 'semi-char client "" directory #f #f '() #f
              #f #f #f #f (make-weak-eq-hashtable)
              (cons (ghostty:terminal-columns emulator) (ghostty:terminal-rows emulator))
-             0 #f #f)))))
+             0 #f #f
+             '() #f #f #f #f)))))
 
 (define %by-buffer (make-weak-eq-hashtable))
 
@@ -810,6 +856,9 @@
 ;; The screen saved no longer follows from what the holder kept, so the
 ;; program is made to draw it again.
 (define (%lost-output! t)
+  (%keep-reports! t (lambda (r) #f))
+  (unless (%terminal-command t) (%terminal-running-set! t #f))
+  (%terminal-marked?-set! t #f)
   (ghostty:terminal-reset! (%terminal-emulator t))
   ;; The reset erases libghostty's history, which the buffer's scrollback
   ;; already holds; the newest row copied is tracked afresh.
@@ -846,6 +895,8 @@
     (%terminal-status-set! t status)
     (%forget-entry! t)
     (when (buffers:live? (%terminal-buffer t))
+      (%terminal-running-set! t #f)
+      (%keep-reports! t %outlives-program?)
       (exited (%terminal-buffer t) status)
       (when (buffers:live? (%terminal-buffer t))
         (if (kill-buffer-on-exit?)
@@ -892,6 +943,7 @@
     (ghostty:terminal-set-title-changed-handler! emu
       (lambda (title)
         (%terminal-title-set! t title)
+        (%terminal-title-time-set! t (current-time 'time-utc))
         (%event! t (lambda () (title-changed b)))))
     (ghostty:terminal-set-pwd-changed-handler! emu
       (lambda (url)
@@ -932,23 +984,142 @@
               [code (ghostty:semantic-prompt-exit-code e)]
               [command (let ([c (ghostty:semantic-prompt-command e)]) (and (string? c) (not (string=? c "")) c))])
           (when mark
+            (%take-mark! t mark command)
             (%event! t (lambda () (semantic-prompt b mark code command)))))))
     (ghostty:terminal-set-program-status-handler! emu
       (lambda (s)
-        (let ([report (append
-                        (list (cons 'state (ghostty:program-status-state s)))
-                        (filter cdr
-                          (list (cons 'id (%non-empty (ghostty:program-status-id s)))
-                                (cons 'kind (ghostty:program-status-kind s))
-                                (cons 'progress (ghostty:program-status-progress s))
-                                (cons 'app (%non-empty (ghostty:program-status-app s)))
-                                (cons 'title (%non-empty (ghostty:program-status-title s)))
-                                (cons 'message (%non-empty (ghostty:program-status-message s))))))])
-          (%event! t (lambda () (program-status b report))))))
+        (let ([id (%non-empty (ghostty:program-status-id s))] [state (ghostty:program-status-state s)])
+          (if (eq? state 'clear)
+              (%clear-reports! t id)
+              (%take-report! t
+                (%make-report id state (ghostty:program-status-kind s) (ghostty:program-status-progress s)
+                  (%non-empty (ghostty:program-status-app s)) (%plain-line (ghostty:program-status-title s))
+                  (%plain-line (ghostty:program-status-message s)) (current-time 'time-utc)))))))
     (ghostty:terminal-set-render-hold-handler! emu
       (lambda (held?) (%terminal-held?-set! t held?)))))
 
+;; What a terminal is told changes as libghostty reads the output, not
+;; with the hooks' events, so what is saved with a screen is what the
+;; output up to its offset told, and output an earlier Tuna processed
+;; tells it again after a crash.
+
 (define (%non-empty s) (and (string? s) (not (string=? s "")) s))
+
+;; libghostty refuses a report whose text holds a control character, and
+;; passes on those that break a line, reorder the text beside them or
+;; hide. The marks and joiners that a right-to-left text or an emoji needs
+;; stay.
+(define (%disguising? c)
+  (let ([n (char->integer c)])
+    (or (fx= n #x200B) (fx<= #x2028 n #x202E) (fx<= #x2060 n #x206F) (fx= n #xFEFF))))
+
+(define (%plain-line s) (%non-empty (list->string (remp %disguising? (string->list s)))))
+
+;; The protocol's cap.
+(define %most-reports 256)
+
+(define (%same-report? a b)
+  (and (eq? (report-state a) (report-state b)) (eq? (report-kind a) (report-kind b))
+       (eqv? (report-progress a) (report-progress b)) (equal? (report-message a) (report-message b))
+       (equal? (report-title a) (report-title b)) (equal? (%report-app a) (%report-app b))))
+
+(define (%report-of reports id) (find (lambda (r) (equal? (report-id r) id)) reports))
+
+;; What an earlier command left is no word of the one that runs, which may
+;; end in the same words.
+(define (%said-again? t old r)
+  (let ([running (%terminal-running t)])
+    (and (%same-report? old r)
+         (not (and running (time<? (report-since old) (cdr running)))))))
+
+(define (%take-report! t r)
+  (let* ([reports (%terminal-reports t)] [old (%report-of reports (report-id r))]
+         [others (cond
+                   [old (remq old reports)]
+                   [(fx< (length reports) %most-reports) reports]
+                   [else (list-head reports (fx- %most-reports 1))])])
+    (cond
+      ;; A report said again is no news, but it is an update, and the
+      ;; record updated longest ago is the one to drop.
+      [(and old (%said-again? t old r)) (%terminal-reports-set! t (cons old others))]
+      [else
+       (%terminal-reports-set! t (cons r others))
+       (%terminal-reports-changed?-set! t #t)])))
+
+(define (%keep-reports! t keep?)
+  (let* ([reports (%terminal-reports t)] [kept (filter keep? reports)])
+    (unless (fx= (length kept) (length reports))
+      (%terminal-reports-set! t kept)
+      (%terminal-reports-changed?-set! t #t))))
+
+(define (%clear-reports! t id)
+  (%keep-reports! t
+    (lambda (r)
+      (and id (not (equal? (report-id r) id))
+           (not (and (report-id r) (%prefix-at? (report-id r) 0 (string-append id "/"))))))))
+
+(define (%outlives-program? r) (memq (report-state r) '(done error)))
+
+(define (%take-mark! t mark command)
+  (define (set-running! running) (unless (%terminal-command t) (%terminal-running-set! t running)))
+  (%terminal-marked?-set! t #t)
+  (case mark
+    [(command-start) (set-running! (cons (or command "") (current-time 'time-utc)))]
+    [(command-end prompt)
+     (set-running! #f)
+     (%keep-reports! t %outlives-program?)]))
+
+(define (%note-program! t time)
+  (let ([command (%terminal-command t)])
+    (when command (%terminal-running-set! t (cons (%shell-line command) time)))))
+
+(define (%shell-line command)
+  (fold-left (lambda (line word) (string-append line " " (%shell-word word))) (%shell-word (car command)) (cdr command)))
+
+(define (%shell-word s)
+  (let ([chars (string->list s)])
+    (define (plain? c) (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char<=? #\0 c #\9) (memv c (string->list "_-./:=@%+,"))))
+    (if (and (pair? chars) (for-all plain? chars))
+        s
+        (apply string-append
+          (append '("'") (map (lambda (c) (if (char=? c #\') "'\\''" (string c))) chars) '("'"))))))
+
+(define (%time->nanoseconds time) (+ (* 1000000000 (time-second time)) (time-nanosecond time)))
+
+(define (%nanoseconds->time n) (make-time 'time-utc (mod n 1000000000) (div n 1000000000)))
+
+(define (%told t)
+  (let ([running (%terminal-running t)] [title-time (%terminal-title-time t)])
+    (list (and running (cons (car running) (%time->nanoseconds (cdr running))))
+          (%terminal-marked? t)
+          (and title-time (%time->nanoseconds title-time))
+          (map (lambda (r)
+                 (list (report-id r) (report-state r) (report-kind r) (report-progress r) (%report-app r) (report-title r)
+                       (report-message r) (%time->nanoseconds (report-since r))))
+               (%terminal-reports t)))))
+
+(define (%told? v)
+  (define (or-false? valid?) (lambda (x) (or (not x) (valid? x))))
+  (define (nanoseconds? x) (and (integer? x) (exact? x)))
+  (define (valid-by? checks) (lambda (x) (and (list? x) (fx= (length x) (length checks)) (for-all (lambda (c? y) (c? y)) checks x))))
+  (define (running? x) (and (pair? x) (string? (car x)) (nanoseconds? (cdr x))))
+  (define report-datum?
+    (valid-by? (list (or-false? string?) symbol? (or-false? symbol?) (or-false? fixnum?) (or-false? string?) (or-false? string?)
+                     (or-false? string?) nanoseconds?)))
+  ((valid-by? (list (or-false? running?) boolean? (or-false? nanoseconds?)
+                    (lambda (x) (and (list? x) (for-all report-datum? x)))))
+   v))
+
+(define (%recall! t told)
+  (let-values ([(running marked? title-time reports) (apply values told)])
+    (%terminal-running-set! t (and running (cons (car running) (%nanoseconds->time (cdr running)))))
+    (%terminal-marked?-set! t marked?)
+    (%terminal-title-time-set! t (and title-time (%nanoseconds->time title-time)))
+    (%terminal-reports-set! t
+      (map (lambda (r)
+             (let-values ([(id state kind progress app title message since) (apply values r)])
+               (%make-report id state kind progress app title message (%nanoseconds->time since))))
+           reports))))
 
 (define (%configure! t)
   (let ([emu (%terminal-emulator t)])
@@ -958,6 +1129,7 @@
     (ghostty:terminal-set-scrollback-max-bytes! emu #f)
     (ghostty:terminal-set-scrollback-max-lines! emu (scrollback-lines))
     (ghostty:terminal-set-resize-pull-scrollback! emu #f)
+    (ghostty:terminal-set-continuation-max-bytes! emu %longest-unfinished)
     (ghostty:terminal-set-terminfo-name! emu "xterm-ghostty")
     (%install-effects! t)
     (%apply-colors! t)))
@@ -1137,6 +1309,11 @@
                       [query-on-exit query?]
                       [held (processes:held-mode wait)]))))])
       (%terminal-process-set! t p)
+      (%note-program! t (current-time 'time-utc))
+      ;; A program that writes nothing would otherwise have no file, and
+      ;; its start another time after a crash.
+      (%terminal-unsaved?-set! t #t)
+      (%arm-saving!)
       (processes:set-buffer! p (%terminal-buffer t)))))
 
 (define (%begin! command directory environment-changes query? name client)
@@ -1146,7 +1323,8 @@
         (%register! t)
         (%start-program! t command environment-changes query?)
         (%refresh! t (%following-views t))
-        (%save-entries!)))
+        (%save-entries!)
+        (started b)))
     b))
 
 (define start
@@ -1183,10 +1361,12 @@
            [new (%make-terminal b #f (ghostty:make-terminal (car size) (cdr size)) #f (%terminal-directory t)
                   'semi-char client)])
       (%terminal-scrollback-count-set! new (%terminal-scrollback-count t))
+      (%terminal-reports-changed?-set! new (pair? (%terminal-reports t)))
       (%register! new)
       (%start-program! new #f '() #t)
       (%refresh! new (%following-views new))
-      (%save-entries!))))
+      (%save-entries!)
+      (started b))))
 
 (define (%shell-to-show listed base directory prefix)
   (define (start-shell name) (start #f (processes:options [directory directory]) name))
@@ -1227,6 +1407,40 @@
 (define (process terminal) (%terminal-process (%check-terminal 'terminal:process terminal)))
 
 (define (title terminal) (%terminal-title (%check-terminal 'terminal:title terminal)))
+
+;; A program that was killed leaves its title to the next one.
+(define (title-time terminal) (%terminal-title-time (%check-terminal 'terminal:title-time terminal)))
+
+(define (reports terminal) (%terminal-reports (%check-terminal 'terminal:reports terminal)))
+
+(define (report-app terminal r)
+  (let ([reports (reports terminal)])
+    (unless (report? r)
+      (assertion-violation 'terminal:report-app "not a report" r))
+    (let loop ([r r] [id (report-id r)])
+      (or (and r (%report-app r))
+          (and id
+               (let ([above (%id-above id)])
+                 (loop (%report-of reports above) above)))))))
+
+(define (%id-above id)
+  (let loop ([i (fx- (string-length id) 1)])
+    (cond
+      [(fx< i 0) #f]
+      [(char=? (string-ref id i) #\/) (substring id 0 i)]
+      [else (loop (fx- i 1))])))
+
+(define (command terminal)
+  (let ([running (%terminal-running (%check-terminal 'terminal:command terminal))])
+    (and running (car running))))
+
+(define (command-time terminal)
+  (let ([running (%terminal-running (%check-terminal 'terminal:command-time terminal))])
+    (and running (cdr running))))
+
+(define (tells-commands? terminal)
+  (let ([t (%check-terminal 'terminal:tells-commands? terminal)])
+    (or (%terminal-marked? t) (and (%terminal-command t) #t))))
 
 (define (directory terminal) (%terminal-directory (%check-terminal 'terminal:directory terminal)))
 
@@ -1703,13 +1917,18 @@
           (%follow! t (list v))))
       (views:showing (%terminal-buffer t)))))
 
+;; An entry of either hook may kill this terminal or a later one.
 (define (%after-batch)
   (for-each
     (lambda (t)
-      (%meet-new-views! t)
-      (%resize-to-fit! t)
-      (%report-focus! t)
-      (when (%terminal-changed? t)
+      (when (buffers:live? (%terminal-buffer t))
+        (%meet-new-views! t)
+        (%resize-to-fit! t)
+        (%report-focus! t)
+        (when (%terminal-reports-changed? t)
+          (%terminal-reports-changed?-set! t #f)
+          (reports-changed (%terminal-buffer t))))
+      (when (and (%terminal-changed? t) (buffers:live? (%terminal-buffer t)))
         (%terminal-changed?-set! t #f)
         (screen-changed (%terminal-buffer t))))
     (%all)))
@@ -1723,14 +1942,27 @@
 
 (define (%screen-file id) (string-append (%screens-folder) "/" id ".screen"))
 
+;; Output can end within an escape sequence, whose bytes so far go in the
+;; snapshot, up to this many.
+(define %longest-unfinished 65536)
+
+;; libghostty takes no snapshot within a longer sequence. The file before
+;; it then stays, from whose offset the holder's output is replayed.
+(define (%save-screen! t)
+  (let* ([emu (%terminal-emulator t)]
+         [snapshot (guard (c [(and (ghostty:ghostty-error? c) (not (ghostty:terminal-vt-ground? emu))) #f])
+                     (ghostty:terminal->snapshot emu))])
+    (if snapshot
+        (screens:write-screen! (%screen-file (processes:id (%terminal-process t))) snapshot (%terminal-applied t) (%told t))
+        (%terminal-unsaved?-set! t #t))))
+
 (define (%keep-screens!)
   (when %saving (timers:cancel! %saving))
   (for-each
     (lambda (t)
       (when (and (%terminal-process t) (not (%terminal-status t)))
         (%write-screen! t (%following-views t))
-        (screens:write-screen! (%screen-file (processes:id (%terminal-process t)))
-          (ghostty:terminal->snapshot (%terminal-emulator t)) (%terminal-applied t))))
+        (%save-screen! t)))
     (%all))
   (%save-entries!)
   (for-each %close-natives! (%all))
@@ -1757,11 +1989,13 @@
       (%write-rows! t rows)
       (%terminal-cursor-set! t cursor))))
 
-(define (%restored-emulator id)
-  (let ([kept (screens:read-screen (%screen-file id))])
-    (and kept
-         (guard (c [(ghostty:ghostty-error? c) (report c) #f])
-           (cons (ghostty:snapshot->terminal (car kept)) (cdr kept))))))
+(define (%kept-screen id) (screens:read-screen (%screen-file id)))
+
+(define (%restored-emulator screen)
+  (and screen
+       (guard (c [(ghostty:ghostty-error? c) (report c) #f])
+         (ghostty:snapshot->terminal (screens:screen-snapshot screen) %longest-unfinished
+           (ghostty:snapshot-decoder-options retain-continuation)))))
 
 (define (%screen-to-scrollback! t)
   (let ([b (%terminal-buffer t)]
@@ -1772,10 +2006,9 @@
     (%append-scrollback! t rows)))
 
 (define (%revive-shell! entry)
-  (let ([restored (%restored-emulator (%entry-id entry))])
+  (let ([old (%restored-emulator (%kept-screen (%entry-id entry)))])
     (let ([b (%make-buffer (buffers:free-name (%entry-name entry)))])
-      (let* ([directory (let ([d (%entry-directory entry)]) (if (file-directory? d) d (files:directory)))]
-             [old (and restored (car restored))])
+      (let ([directory (let ([d (%entry-directory entry)]) (if (file-directory? d) d (files:directory)))])
         (when old
           (let ([ghost (%make-terminal b #f old #f directory 'semi-char #f)])
             (%fill-from-emulator! ghost)
@@ -1790,7 +2023,8 @@
               (if (fx= start end) 0 (fx- (document:line doc end) (document:line doc start)))))
           (%register! t)
           (%start-program! t #f '() #t)
-          (%refresh! t (%following-views t)))))))
+          (%refresh! t (%following-views t))
+          (started b))))))
 
 ;; The terminal exists before the reattach, as before a start, so the
 ;; program's output has somewhere to go.
@@ -1809,25 +2043,33 @@
        (%terminal-replayed-to-set! t (or (processes:seen p) 0))
        (processes:set-buffer! p (%terminal-buffer t))
        (%refresh! t (%following-views t))
+       (started (%terminal-buffer t))
        #t])))
 
 (define (%give-up! t)
   (%terminal-status-set! t -1)
   (buffers:kill! (%terminal-buffer t)))
 
-(define (%reattach! entry)
+(define (%note-held-program! t held)
+  (%note-program! t (make-time 'time-utc 0 (processes:held-started held))))
+
+(define (%reattach! entry held)
   (let* ([id (%entry-id entry)]
-         [restored (%restored-emulator id)]
+         [screen (%kept-screen id)]
+         [emulator (%restored-emulator screen)]
          [b (%make-buffer (buffers:free-name (%entry-name entry)))]
          [directory (let ([d (%entry-directory entry)]) (if (file-directory? d) d (files:directory)))]
          [mode (if (eq? (%entry-input-mode entry) 'copy) 'semi-char (%entry-input-mode entry))]
-         [t (%make-terminal b #f (if restored (car restored) (ghostty:make-terminal 80 24)) (%entry-command entry)
+         [t (%make-terminal b #f (or emulator (ghostty:make-terminal 80 24)) (%entry-command entry)
               directory mode #f)])
     (%register! t)
-    (when restored
-      (%terminal-applied-set! t (cdr restored))
+    (%note-held-program! t held)
+    (when emulator
+      (%terminal-applied-set! t (screens:screen-offset screen))
+      (%terminal-title-set! t (ghostty:terminal-title emulator))
+      (when (%told? (screens:screen-told screen)) (%recall! t (screens:screen-told screen)))
       (%fill-from-emulator! t))
-    (unless (%attach! t id (if restored (cdr restored) 0))
+    (unless (%attach! t id (%terminal-applied t))
       (%give-up! t)
       (if (%entry-command entry)
           (screens:delete-screen! (%screen-file id))
@@ -1837,10 +2079,12 @@
 ;; it, is shown from the oldest output its holder kept.
 (define (%adopt! held)
   (let* ([command (processes:held-command-line held)]
+         [shell? (let-values ([(shell extra) (%integrated (%shell-command))]) (equal? command shell))]
          [b (%make-buffer (buffers:free-name (string-append "*" (%program-name command) "*")))]
          [directory (let ([d (processes:held-directory held)]) (if (and (string? d) (file-directory? d)) d (files:directory)))]
-         [t (%make-terminal b #f (ghostty:make-terminal 80 24) command directory 'semi-char #f)])
+         [t (%make-terminal b #f (ghostty:make-terminal 80 24) (and (not shell?) command) directory 'semi-char #f)])
     (%register! t)
+    (%note-held-program! t held)
     (unless (%attach! t (processes:held-id held) 0)
       (%give-up! t))))
 
@@ -1851,12 +2095,12 @@
     (spawn-task
       (lambda (restore)
         (let ([held (guard (c [(not (cancelled? c)) (report c) '()]) (processes:held))])
-          (define (held? id) (exists (lambda (h) (string=? id (processes:held-id h))) held))
+          (define (held-by-id id) (find (lambda (h) (string=? id (processes:held-id h))) held))
           (for-each
             (lambda (entry)
               (guard (c [(not (cancelled? c)) (report c)])
                 (cond
-                  [(held? (%entry-id entry)) (%reattach! entry)]
+                  [(held-by-id (%entry-id entry)) => (lambda (h) (%reattach! entry h))]
                   [(%entry-command entry) (screens:delete-screen! (%screen-file (%entry-id entry)))]
                   [else (%revive-shell! entry)])))
             entries)
@@ -1874,8 +2118,7 @@
       (for-each
         (lambda (t)
           (%terminal-unsaved?-set! t #f)
-          (screens:write-screen! (%screen-file (processes:id (%terminal-process t)))
-            (ghostty:terminal->snapshot (%terminal-emulator t)) (%terminal-applied t)))
+          (%save-screen! t))
         changed)
       (%save-entries!))))
 

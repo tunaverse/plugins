@@ -121,12 +121,16 @@
      #f]))
 
 (module %internals
-  (check-main-thread check-process check-procedure input-bytes environment-changes? command-line-strings? make-checked-options no-options
+  (check-main-thread check-process check-signal check-procedure input-bytes environment-changes? command-line-strings? make-checked-options no-options
    ignore-exit without-cancels start-program run-program first-line call-back reporting)
 
   (define (check-main-thread who)
     (unless (running:on-main-thread?)
       (assertion-violation who "not on the main thread")))
+
+  (define (check-signal who v)
+    (unless (and (symbol? v) (memq v (enum-set->list (enum-set-universe (%signals)))))
+      (assertion-violation who "not a processes:signal name" v)))
 
   (define (check-process who v)
     (unless (running:process? v)
@@ -499,10 +503,26 @@
 (define (signal! process name)
   (check-main-thread 'processes:signal!)
   (check-process 'processes:signal! process)
-  (unless (and (symbol? name) (memq name (enum-set->list (enum-set-universe (%signals)))))
-    (assertion-violation 'processes:signal! "not a processes:signal name" name))
+  (check-signal 'processes:signal! name)
   (running:signal! process name)
   (void))
+
+;; (process) signals a group only through the process that leads it, which
+;; a shell's job is not; sh knows the signals' numbers on each system.
+(define (signal-foreground! process name)
+  (check-main-thread 'processes:signal-foreground!)
+  (check-process 'processes:signal-foreground! process)
+  (check-signal 'processes:signal-foreground! name)
+  (unless (running:process-terminal process)
+    (assertion-violation 'processes:signal-foreground! "not a process with a terminal" process))
+  (let ([group (foreground-group process)])
+    ;; kill takes -1 for every process of the user's.
+    (and group
+         (> group 1)
+         (let-values ([(status output errors)
+                       (run "/bin/sh"
+                         (list "-c" "kill -s \"$1\" -- \"-$2\"" "sh" (string-upcase (symbol->string name)) (number->string group)))])
+           (eqv? status 0)))))
 
 (define (all) (running:all-processes))
 

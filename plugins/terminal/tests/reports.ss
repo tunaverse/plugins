@@ -75,17 +75,15 @@
     (hooks:add! terminal:bell (lambda (t) (note! 'bell)))
     (hooks:add! terminal:notification (lambda (t title body) (note! 'notification title body)))
     (hooks:add! terminal:progress (lambda (t state percent) (note! 'progress state percent)))
-    (hooks:add! terminal:program-status (lambda (t report) (note! 'status report)))
     (hooks:add! terminal:screen-changed (lambda (t) (note! 'screen-changed (buffers:name t))))
     (let ([t (terminal-test:shell!)])
       (test-user:settle)
       (set! reports '())
-      (terminal:send! t "printf '\\a\\e]9;Done\\a\\e]777;notify;Build;It passed\\a\\e]9;4;1;40\\a\\e]7501;state=blocked:kind=permission:app=claude\\a'\r")
+      (terminal:send! t "printf '\\a\\e]9;Done\\a\\e]777;notify;Build;It passed\\a\\e]9;4;1;40\\a'\r")
       ;; The shell's echo of the command may reach the screen in the same
       ;; batch as the command's output or in one before it.
       (test-runner:wait-for-value
-        '((bell) (notification "" "Done") (notification "Build" "It passed") (progress set 40)
-          (status ((state . blocked) (kind . permission) (app . "claude"))))
+        '((bell) (notification "" "Done") (notification "Build" "It passed") (progress set 40))
         (lambda () (remp (lambda (r) (eq? (car r) 'screen-changed)) (reverse reports))))
       (test-runner:wait-for-value '(screen-changed "*terminal*") (lambda () (car reports)))
       (set! killed t))))
