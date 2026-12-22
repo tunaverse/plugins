@@ -1329,12 +1329,23 @@
   (define-record-type tree-state
     (sealed #t)
     (fields buffer model children draw-row parent owner reads asked
-            (mutable landed) (mutable settling?) (mutable moved-points) (mutable draw-failed?) (mutable changed?) (mutable drop-key))
+            (mutable landed) (mutable settling?) (mutable moved-points) (mutable draw-failed?) (mutable changed?) (mutable drop-key)
+            (mutable reveals))
     (protocol
       (lambda (new)
         (lambda (buffer children draw-row parent)
           (new buffer (tree:make-tree) children draw-row parent (current-owner)
-               (make-hashtable key-hash equal?) (make-hashtable key-hash equal?) '() #f '() #f #f #f)))))
+               (make-hashtable key-hash equal?) (make-hashtable key-hash equal?) '() #f '() #f #f #f '())))))
+
+  ;; keys are the closed branches being read on the way to a row. They are
+  ;; opened together once it is found, since each opened as it is read
+  ;; would push the rows about before the user's eyes. One that waits for
+  ;; the top rows holds back every change of the rows shown, since new top
+  ;; rows come with nothing below them yet.
+  (define-record-type reveal
+    (sealed #t)
+    (fields (mutable keys) (mutable holds?))
+    (protocol (lambda (new) (lambda (holds?) (new '() holds?)))))
 
   ;; A deep reading is followed by one of each open branch it finds. The
   ;; rows of an outdated one, which found its branch closed, or began
@@ -1360,6 +1371,9 @@
   (define (key-of n) (let ([r (tree:node-row n)]) (and r (tree:row-key r))))
 
   (define (open? s n) (tree:node-open? (tree-state-model s) n))
+
+  (define (to-read? s n)
+    (or (open? s n) (exists (lambda (r) (member (key-of n) (reveal-keys r))) (tree-state-reveals s))))
 
   (define (alive? s) (eq? (state-of (tree-state-buffer s)) s))
 
@@ -1404,7 +1418,7 @@
 
   (define (read-rows! s r)
     (let ([n (and (alive? s) (node-of s (reading-key r)))])
-      (reading-outdated?-set! r (not (and n (open? s n))))
+      (reading-outdated?-set! r (not (and n (to-read? s n))))
       (unless (or (reading-outdated? r) (reading-dropped? r))
         (reading-result-set! r
           (guard (c [(not (warning-only? c)) (make-failure c)])
@@ -1506,7 +1520,7 @@
       (hashtable-delete! (tree-state-reads s) (reading-key r))
       (cond
         [(reading-dropped? r) #f]
-        [(not (and n (open? s n)))
+        [(not (and n (to-read? s n)))
          (when n (tree:set-out-of-date! n))
          #f]
         [(reading-outdated? r) (leave-to-next!)]
@@ -1539,7 +1553,7 @@
   (define (read-on! s r)
     (let ([n (node-of s (reading-key r))] [next (reading-next r)])
       (cond
-        [(not (and n (open? s n))) (when next (resume-all! (reading-waiters next) void))]
+        [(not (and n (to-read? s n))) (when next (resume-all! (reading-waiters next) void))]
         [(and next (null? (reading-waiters next))) (read-when-drawn! s (reading-key r) (or (reading-deep? r) (reading-deep? next)))]
         [next (read-now! s (reading-key r) (or (reading-deep? r) (reading-deep? next)) (reading-waiters next))]
         [(not (reading-dropped? r))
@@ -1625,6 +1639,10 @@
            (let ([back (node-of s (vector-ref m 1))]) (and back (tree:node-index back))))))
 
   (define (write-rows! s)
+    (unless (exists reveal-holds? (tree-state-reveals s))
+      (write-held-rows! s)))
+
+  (define (write-held-rows! s)
     (let* ([b (tree-state-buffer s)] [t (tree-state-model s)] [version (buffers:version b)] [before (tree:tree-shown t)]
            [points (map (lambda (view) (let ([p (views:point view)]) (cons* view (row-index-at b p) p))) (views:showing b))]
            [offsets (map (lambda (point) (if (cadr point) (fx- (cddr point) (label-start b (cadr point))) 0)) points)]
@@ -1774,30 +1792,79 @@
   (define (child-of s n key)
     (let ([c (node-of s key)]) (and c (eq? (tree:node-parent c) n) c)))
 
+  (define (read-closed! s r n)
+    (let ([key (key-of n)])
+      (reveal-keys-set! r (cons key (reveal-keys r)))
+      (unless (being-read? s key) (read-now! s key #t '()))
+      (wait-for-reading s key)))
+
   ;; The rows a branch was known to have are read again when they lack KEY,
   ;; which may name something made since they were read or given.
-  (define (find-below! s n key)
+  (define (find-below! s r n key)
     (let ([known? (and (or (open? s n) (given-rows? n)) (not (out-of-date? s n)))])
-      (unless (and known? (open? s n)) (expand! s n))
+      (cond
+        [known? (void)]
+        [(open? s n) (expand! s n)]
+        [else (read-closed! s r n)])
       (or (child-of s n key)
           (and known?
                (begin
+                 (reveal-keys-set! r (cons (key-of n) (reveal-keys r)))
                  (wait-for (lambda (waiters) (read-now! s (key-of n) #f waiters)))
                  (child-of s n key))))))
 
+  ;; What changed below a closed branch while it was closed was only noted.
+  (define (read-stale-below! s n)
+    (cond
+      [(being-read? s (key-of n)) (void)]
+      [(tree:node-out-of-date? n) (read-when-drawn! s (key-of n) #t)]
+      [else (for-each (lambda (c) (when (open? s c) (read-stale-below! s c))) (tree:live-children n))]))
+
+  (define (branches-above s n)
+    (let loop ([p (tree:node-parent n)] [above '()])
+      (if (eq? p (node-of s #f)) above (loop (tree:node-parent p) (cons p above)))))
+
+  ;; Point moves before anything can pause, so that the rows and the
+  ;; scroll to the row found are one draw.
+  (define (show-row! s view n)
+    (let ([b (tree-state-buffer s)])
+      (and (memq view (views:showing b))
+           (begin
+             (call-with-cancellation-masked
+               (lambda (restore)
+                 (let ([closed (remp (lambda (p) (open? s p)) (branches-above s n))])
+                   (for-each (lambda (p) (tree:set-open! (tree-state-model s) p #t)) closed)
+                   (when (pair? closed) (read-stale-below! s (car closed)))
+                   (for-each (lambda (r) (reveal-holds?-set! r #f)) (tree-state-reveals s))
+                   (write-rows! s)
+                   (views:set-point! view (label-start b (tree:node-index n))))))
+             (tell-changed! s)
+             #t))))
+
+  ;; The rows held back are told of in a task, as a cancelled one must not
+  ;; pause.
+  (define (end-reveal! s r)
+    (tree-state-reveals-set! s (remq r (tree-state-reveals s)))
+    (when (and (reveal-holds? r) (alive? s))
+      (call-with-cancellation-masked (lambda (restore) (write-rows! s)))
+      (when (tree-state-changed? s)
+        (call-as-owner (tree-state-owner s) (lambda () (spawn-task (lambda (restore) (when (alive? s) (tell-changed! s)))))))))
+
   (define (reveal! s view key)
-    (let ([top (node-of s #f)] [b (tree-state-buffer s)])
-      (when (out-of-date? s top) (expand! s top))
-      (let ([path (path-from-top s key)])
-        (and path
-             (let loop ([n (node-of s (car path))] [keys (cdr path)])
-               (cond
-                 [(not (and n (alive? s))) #f]
-                 [(null? keys)
-                  (and (tree:node-index n) (memq view (views:showing b))
-                       (begin (views:set-point! view (label-start b (tree:node-index n))) #t))]
-                 [(tree:row-branch? (tree:node-row n)) (loop (find-below! s n (car keys)) (cdr keys))]
-                 [else #f]))))))
+    (let* ([top (node-of s #f)] [unread? (out-of-date? s top)] [r (make-reveal unread?)])
+      (tree-state-reveals-set! s (cons r (tree-state-reveals s)))
+      (guard (c [#t (end-reveal! s r) (raise c)])
+        (when unread? (expand! s top))
+        (let* ([path (path-from-top s key)]
+               [found? (and path
+                            (let loop ([n (node-of s (car path))] [keys (cdr path)])
+                              (cond
+                                [(not (and n (alive? s) (tree:above? top n))) #f]
+                                [(null? keys) (show-row! s view n)]
+                                [(tree:row-branch? (tree:node-row n)) (loop (find-below! s r n (car keys)) (cdr keys))]
+                                [else #f])))])
+          (end-reveal! s r)
+          found?))))
 
   ;; A read under way will give rows their old keys, so it is made again,
   ;; under the branch's new key when it has one.

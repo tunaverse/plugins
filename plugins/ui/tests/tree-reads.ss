@@ -360,6 +360,85 @@
     (check-equal? '(#t "c" ()) (list (ui:reveal-tree-row! (view) "c") (at) (reads f)))
     (views:drop! other)))
 
+(define (revealing key)
+  (let ([t (spawn-task (lambda (restore)
+                         (guard (c [(message-condition? c) (condition-message c)]) (ui:reveal-tree-row! (view) key))))])
+    (quiet!)
+    t))
+
+(define (nested) (grow '(#f (closed . "a") "z") '("a" (closed . "b") "y") '("b" "c" "d")))
+
+(test "a reveal shows nothing of the branches it reads until the row is found, then opens them all"
+  (let* ([f (nested)] [b (plant! f "*at once*")] [seen '()] [note (lambda (tree) (when (eq? tree b) (set! seen (cons (shown b) seen))))])
+    (go! "z")
+    (hold! f "b")
+    (hooks:add! ui:tree-rows-changed note)
+    (let ([t (revealing "d")])
+      (wait-held f "b")
+      (check-equal? '(("a" "z") "z" waiting) (list (shown b) (at) (outcome t)))
+      (release! f "b")
+      (check-equal? '(#t "d" (("a" "b" "c" "d" "y" "z"))) (list (outcome t) (at) seen)))
+    (hooks:remove! ui:tree-rows-changed note)))
+
+(test "a reveal cancelled on its way opens nothing, and a branch it was reading opens as any other"
+  (let* ([f (nested)] [b (plant! f "*reveal cancelled*")])
+    (go! "z")
+    (hold! f "b")
+    (let ([t (revealing "d")])
+      (wait-held f "b")
+      (cancel-task t 'superseded)
+      (quiet!)
+      (release! f "b"))
+    (check-equal? '(("a" "z") "z") (list (shown b) (at)))
+    (set-below! f "b" '("e"))
+    (ui:expand-tree-row! b "a")
+    (ui:expand-tree-row! b "b")
+    (check-equal? '("a" "b" "e" "y" "z") (shown b))))
+
+(test "a reveal that meets a branch it cannot read raises, and opens nothing"
+  (let* ([f (nested)] [b (plant! f "*shut*")])
+    (go! "z")
+    (set-failing! f "b" broken)
+    (check-equal? "unreadable" (outcome (revealing "d")))
+    (check-equal? '(("a" "z") "z") (list (shown b) (at)))))
+
+(test "rows that change in a branch already read for a reveal are read again before they show"
+  (let* ([f (nested)] [b (plant! f "*changed meanwhile*")])
+    (hold! f "b")
+    (let ([t (revealing "d")])
+      (wait-held f "b")
+      (set-below! f "a" '((closed . "b") "x" "y"))
+      (refresh! b "a")
+      (release! f "b")
+      (check-equal? '(#t "d" ("a" "b" "c" "d" "x" "y" "z")) (list (outcome t) (at) (shown b))))))
+
+(test "a reveal that waits for the top rows leaves the old ones until it ends, also when it is cancelled or finds nothing"
+  (let* ([f (nested)] [b (plant! f "*other top*")])
+    (define (turn! top held)
+      (set-below! f #f top)
+      (hold! f held)
+      (ui:refresh-tree! b #f))
+    (go! "z")
+    (turn! '((open . "p") "q") "p")
+    (set-below! f "p" '("p1" "p2"))
+    (let ([t (revealing "p2")])
+      (wait-held f "p")
+      (check-equal? '("a" "z") (shown b))
+      (release! f "p")
+      (check-equal? '(#t "p2" ("p" "p1" "p2" "q")) (list (outcome t) (at) (shown b))))
+    (turn! '((open . "a") "z") "a")
+    (let ([t (revealing "y")])
+      (wait-held f "a")
+      (check-equal? '("p" "p1" "p2" "q") (shown b))
+      (cancel-task t 'superseded)
+      (quiet!)
+      (check-equal? '("a" "z") (shown b))
+      (release! f "a")
+      (check-equal? '("a" "b" "y" "z") (shown b)))
+    (set-below! f #f '("only"))
+    (refresh! b #f)
+    (check-equal? '(#f ("only")) (list (outcome (revealing "nowhere")) (shown b)))))
+
 (test "revealing returns #f and moves nothing for a key under no top row or one its branch lacks, and ends for a key that is its own parent"
   (let* ([above '(("lost" . "b") ("b" . "a") ("self" . "self") ("ping" . "pong") ("pong" . "ping"))]
          [b (ui-test/forest:show!

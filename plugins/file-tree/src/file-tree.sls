@@ -79,13 +79,13 @@
 (define-record-type %state
   (sealed #t)
   (fields tree name watches links told initial-folds (mutable roots) (mutable root-paths) (mutable new-roots) (mutable missed) (mutable reveal)
-          (mutable keep-in-sight?) (mutable reads) (mutable roots-failed?) (mutable decorator-failed?))
+          (mutable keep-in-sight?) (mutable reads) (mutable reveals) (mutable roots-failed?) (mutable decorator-failed?))
   (protocol
     (lambda (new)
       (lambda (tree name folds)
         (let ([initial (%path-table)])
           (for-each (lambda (f) (hashtable-set! initial (car f) (cdr f))) folds)
-          (new tree name (%path-table) (%path-table) (%path-table) initial '() '() '() #f #f #f 0 #f #f))))))
+          (new tree name (%path-table) (%path-table) (%path-table) initial '() '() '() #f #f #f 0 0 #f #f))))))
 
 (define %states '())
 
@@ -379,13 +379,19 @@
     (%unwatch-all! s)
     (ui:refresh-tree! (%state-tree s))))
 
+;; A folder read on the way to a file is watched though still closed, as
+;; it opens with the rows it had then.
+(define (%unwatch-closed! s open?)
+  (when (fx= (%state-reveals s) 0)
+    (for-each (lambda (path) (unless (open? path) (%unwatch! s path))) (%watched s))))
+
 (define (%follow-rows tree)
   (let ([s (%state-of tree)])
     (when s
       (let ([open (%path-table)] [paths (map ui:tree-row-key (ui:tree-expanded-rows tree))])
         (for-each (lambda (path) (hashtable-set! open path #t)) paths)
         (%save-folds! s paths (lambda (path) (hashtable-contains? open path)))
-        (for-each (lambda (path) (unless (hashtable-contains? open path) (%unwatch! s path))) (%watched s))
+        (%unwatch-closed! s (lambda (path) (hashtable-contains? open path)))
         (%open-new-roots! s (lambda (path) (hashtable-contains? open path)))
         (when (%state-keep-in-sight? s)
           (for-each (lambda (view) (views:set-point! view (views:point view))) (%views-of tree)))))))
@@ -494,8 +500,18 @@
       '() (vector->list keys) (vector->list folders))))
 
 (define (%reveal! s view path)
-  (or (ui:reveal-tree-row! view path)
-      (exists (lambda (key) (ui:reveal-tree-row! view key)) (%keys-of s path))))
+  (define (count! n) (%state-reveals-set! s (fx+ (%state-reveals s) n)))
+  (define (end!)
+    (count! -1)
+    (when (%state-of (%state-tree s))
+      (let ([open (map ui:tree-row-key (ui:tree-expanded-rows (%state-tree s)))])
+        (%unwatch-closed! s (lambda (path) (member path open))))))
+  (count! 1)
+  (let ([found? (guard (c [#t (end!) (raise c)])
+                  (or (ui:reveal-tree-row! view path)
+                      (exists (lambda (key) (ui:reveal-tree-row! view key)) (%keys-of s path))))])
+    (end!)
+    found?))
 
 (define (%reveal-unasked! s view path)
   (guard (c [(%unreadable-folder? c)
