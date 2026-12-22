@@ -1,11 +1,16 @@
 (import (tuna) (test) (test-browser) (cdp page) (views) (layout) (buffers) (git) (git-mode) (git-status) (git-status-test)
-        (views-test settled) (views-test previews))
+        (git-test repositories) (views-test settled) (views-test previews))
 
 (define page (test-browser:open (page-options [width 1000] [height 700]) views-test/previews:script))
 
 (views-test/settled:evaluate page views-test/settled:install-js)
 
 (define repo (git-status-test:sample! "repo"))
+
+(git-test/repositories:write-file! "repo/tabs" "all:\n\tcc -o x\n\t\tdeep  tab\nx\ty\tz\n")
+(git-test/repositories:git! "repo" "add" "tabs")
+(git-test/repositories:git! "repo" "commit" "-qm" "Tabs" "--" "tabs")
+(git-test/repositories:write-file! "repo/tabs" "all:\n\tcc -o y\n\t\tdeep  tab\nx\ty\tq\n\n\tmore\n")
 
 (git-status:show repo)
 
@@ -33,6 +38,30 @@
   (views-test/previews:check-keys! page (view) (reset-to! "modified   a.py")
     '(("ArrowDown" . "<down>") ("ArrowDown" . "<down>") ("ArrowDown" . "<down>") ("ArrowDown" . "<down>")
       ("ArrowRight" . "<right>") ("ArrowRight" . "<right>") ("ArrowDown" . "<down>") ("ArrowUp" . "<up>"))))
+
+(define moves '("<end>" "<right>" "<right>" "<home>" "<left>" "<left>" "<home>" "S-<right>" "S-<right>" "S-<end>" "S-<down>" "S-<left>" "S-<home>" "S-<up>" "<right>"))
+
+(define (check-moves! text)
+  (views-test/previews:check-cursors! page (view) (reset-to! text) moves))
+
+(test "Home, End, Left, Right and Shift with the arrows show at once where Tuna puts point and mark, in a header"
+  (check-moves! "Head:"))
+
+(test "on a folded heading"
+  (check-moves! "Untracked files"))
+
+(test "on a commit's row"
+  (check-moves! "Tabs"))
+
+(test "Up and Down through a diff with tabs show the column Tuna keeps"
+  (git-status-test:go-to! "modified   tabs")
+  (git-status-test:press! "TAB")
+  (settle!)
+  (for-each
+    (lambda (text)
+      (views-test/previews:check-cursors! page (view) (reset-to! text)
+        '("<right>" "<right>" "<down>" "<down>" "<down>" "<down>" "<down>" "<up>" "<up>" "<up>" "<up>" "<up>" "<up>")))
+    '("cc -o x" "y\tz" "all:")))
 
 (test "nothing the page showed raised"
   (check-equal? '#() (views-test/previews:errors page)))

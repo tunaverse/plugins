@@ -37,6 +37,13 @@
     "     seen.push(window.__caret(id));"
     "     for (let i = 0; i < frames; i++) { await frame(); const was = screen(); await drawn(); seen.push(screen() === was ? window.__caret(id) : 'unseen'); } }"
     "   return seen; };"
+    " window.__cursor = (m, id) => { const cs = m.displayed(document.getElementById('view-' + id))?.cursors;"
+    "   if (cs === undefined || cs === window.__cursorsSeen) return null; window.__cursorsSeen = cs;"
+    "   return [cs[0].point, cs[0].mark === null || cs[0].mark === cs[0].point ? false : cs[0].mark]; };"
+    " window.__cursorsAfter = async (id, keys) => { const m = await import('views-layer'); const seen = [window.__cursor(m, id)];"
+    "   for (const [key, shiftKey] of keys) {"
+    "     document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, shiftKey, bubbles: true, cancelable: true })); seen.push(window.__cursor(m, id)); }"
+    "   return seen; };"
     " })();"))
 
 (define (delay! page ms) (views-test/settled:evaluate page (format "(window.__delay = ~a, true)" ms)))
@@ -103,5 +110,49 @@
       (check-equal? '() (filter (lambda (c) (not (and (vector? c) (vector-ref c 2)))) frames))
       (check-equal? '() (filter not (places frames confirmed)))
       (check-equal? '() (filter (lambda (k) (not (same? (list-ref at-once k) (list-ref (cdr confirmed) k)))) (iota (length keys)))))))
+
+;; START!, such as a click, and then KEYS, by Tuna's names, in VIEW of
+;; PAGE after RESET!, with Tuna's screens 800 ms away and then one at a
+;; time with nothing pending: the point and mark of the cursor the page
+;; shows at once after each are those Tuna then gives it. A key that
+;; shows nothing until its screen has #f for them.
+(define browser-names
+  '(("<down>" . "ArrowDown") ("<up>" . "ArrowUp") ("<left>" . "ArrowLeft") ("<right>" . "ArrowRight") ("<home>" . "Home") ("<end>" . "End")))
+
+(define (key-js key)
+  (let ([shift? (char=? (string-ref key 0) #\S)])
+    (format "[~s,~a]" (cdr (assoc (if shift? (substring key 2 (string-length key)) key) browser-names)) (if shift? "true" "false"))))
+
+(define (cursors-shown page view keys)
+  (vector->list
+    (views-test/settled:evaluate page
+      (format "window.__cursorsAfter(~a, [~a])" (views:id view)
+              (apply string-append (map (lambda (k i) (string-append (if (= i 0) "" ",") (key-js k))) keys (iota (length keys))))))))
+
+(define (cursor view)
+  (let ([p (views:point view)] [m (views:mark view)])
+    (vector p (and m (not (= m p)) m))))
+
+(define check-cursors!
+  (case-lambda
+    [(page view reset! keys) (check-cursors! page view reset! #f keys)]
+    [(page view reset! start! keys)
+     (reset!)
+     (delay! page 800)
+     (when start! (start!))
+     (let* ([all (cursors-shown page view keys)] [shown (map (lambda (c) (and (vector? c) c)) (if start! all (cdr all)))])
+       (wait-for-inputs! page view)
+       (delay! page 0)
+       (reset!)
+       (when start! (start!) (views-test/settled:settle! page (views:id view)))
+       (check-equal?
+         (let loop ([keys keys] [acc (if start! (list (cursor view)) '())])
+           (if (null? keys)
+               (reverse acc)
+               (begin
+                 (test-browser:press! page (car keys))
+                 (views-test/settled:settle! page (views:id view))
+                 (loop (cdr keys) (cons (cursor view) acc)))))
+         shown))]))
 
 (define (errors page) (views-test/settled:evaluate page "window.__errors"))

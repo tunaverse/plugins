@@ -466,6 +466,13 @@ function shownEnd(name, end) {
 function heldName(name) {
   if (!Array.isArray(name)) return null
   if (typeof name[0] === 'string' && /^t\d+$/.test(name[0])) return { pos: Number(name[0].slice(1)) + name[1], version: confirmedState.version }
+  // Tuna reads a place on what a node draws beside its text as the start
+  // of that text, and one on a node with no text as before the node.
+  const node = typeof name[0] === 'string' && /^n\d+$/.test(name[0]) ? host.querySelector(`[data-tuna-at="${name[0]}"][data-to]`) : null
+  if (node !== null) {
+    const { at } = placeOf(node)
+    return { pos: +node.getAttribute('data-to') > at + 1 ? at + 1 : at, version: confirmedState.version }
+  }
   if (Number.isInteger(name[0])) return { n: name[0], off: name[1], text: name[2] }
   return null
 }
@@ -541,7 +548,7 @@ function screenCursors() {
   const given = Array.isArray(preview?.cursors) && preview.cursors.length > 0 ? preview.cursors
     : [{ point: confirmedState.point, side: confirmedState.side, mark: confirmedState.mark === confirmedState.point ? null : confirmedState.mark }]
   return given.map((c) => ({ point: c.point, side: c.side === -1 ? -1 : 1, mark: Number.isInteger(c.mark) ? c.mark : null,
-                             goal: Number.isFinite(c.goal) ? c.goal : null, temporary: c.temporary === true, kept: null }))
+                             goal: Number.isFinite(c.goal) ? c.goal : null, temporary: c.temporary === true, kept: Number.isInteger(c.kept) ? c.kept : null }))
 }
 
 export function definePreview(name, fn) {
@@ -632,6 +639,7 @@ function rowsAsShown() {
     element: (pos) => (position(pos) ? r().caret(pos, 1)?.el ?? null : null),
     start: (el) => (el instanceof Element && host.contains(el) ? r().start(el) : null),
     end: (el) => (el instanceof Element && host.contains(el) ? r().end(el) : null),
+    shared: (pos) => position(pos) && r().shared(pos),
     laid: (pos, side) => position(pos) && r().caret(pos, side) !== null,
   }
 }
@@ -670,7 +678,7 @@ function dragStep(entry, from) {
 // region is Tuna's options' to say.
 function kindStep(entry) {
   const [item, from] = [entry.item, cursorsNow()]
-  if (host === null || composing !== null || preview === null || from.length === 0 || from.some((c) => c.ambiguous)) return null
+  if (host === null || composing !== null || preview === null || from.length === 0) return null
   const pointer = item.type === 'pointer'
   if (pointer && item.action !== 'down') return dragStep(entry, from)
   if (pointer) drag = null
@@ -688,7 +696,7 @@ function kindStep(entry) {
   })
   if (results.length === 1 && isCurrent(results[0])) return call.extend ? null : { n: entry.n, edits: [], cursors: from, current: results[0].current }
   if (results.every(isEdit)) {
-    if (preview.show !== true || call.extend || from.some((c) => c.mark !== null)) return null
+    if (preview.show !== true || call.extend || from.some((c) => c.mark !== null || c.ambiguous)) return null
     const order = results.map((e, i) => ({ ...e, i })).sort((a, b) => a.from - b.from)
     if (order.some((e, k) => k > 0 && (e.from < order[k - 1].to || e.from === order[k - 1].from))) return null
     const cursors = []
@@ -706,7 +714,7 @@ function kindStep(entry) {
     const c = from[i]
     const [mark, temporary] = call.extend ? [c.mark ?? c.point, c.mark === null || c.temporary]
       : r.mark === null || c.temporary ? [null, false] : [c.mark, false]
-    return { point: r.point, side: r.side, mark, goal: r.goal ?? null, temporary, kept: r.kept ?? null, ambiguous: r.ambiguous === true }
+    return { point: r.point, side: r.side, mark, goal: r.goal ?? null, temporary, kept: r.kept ?? null, ambiguous: r.ambiguous === true || rows.shared(r.point) }
   }) }
   if (pointer) drag = step.cursors[0].mark ?? step.cursors[0].point
   // Rows that hold text Tuna has not confirmed may break elsewhere in

@@ -57,16 +57,19 @@ definePreview('line-down', ({ point, side, goal, rows }) => rows.landing(point, 
 definePreview('line-up', ({ point, side, goal, rows }) => rows.landing(point, side, goal, -1))
 
 // A move by the buffer's lines keeps the column the run began at, a
-// column a character, as far as the line beside reaches; a tab is as
-// wide as its tab stops make it, which the page does not count.
-function byColumn(point, kept, rows, way) {
+// column a character and a tab to its stop, as far as the line beside
+// reaches.
+function byColumn({ point, kept, data, rows }, way) {
   const lines = rows.beside(point, way)
-  if (lines === null || lines.here[2].includes('\t') || lines.there[2].includes('\t')) return null
-  const column = kept ?? point - lines.here[0]
-  return { point: Math.min(lines.there[0] + column, lines.there[1]), side: 1, goal: null, kept: column }
+  if (lines === null) return null
+  const past = (c, at) => (c === '\t' ? at + data.tab - (at % data.tab) : at + 1)
+  const goal = kept ?? lines.here.chars.reduce((at, [p, c]) => (p < point ? past(c, at) : at), 0)
+  let at = 0
+  const there = lines.there.chars.find(([, c]) => (at = past(c, at)) > goal)
+  return { point: there?.[0] ?? lines.there.end, side: 1, goal: null, kept: goal }
 }
-definePreview('column-down', ({ point, kept, rows }) => byColumn(point, kept, rows, 1))
-definePreview('column-up', ({ point, kept, rows }) => byColumn(point, kept, rows, -1))
+definePreview('column-down', (c) => byColumn(c, 1))
+definePreview('column-up', (c) => byColumn(c, -1))
 
 // A row a command moves to by its own rule draws the place it lands on
 // as data-landing, one in each row; the row the cursor is in is the one

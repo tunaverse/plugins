@@ -130,6 +130,9 @@ export function read(roots, left, foreign, shift) {
   // passed: two things read with the same count have nothing left out
   // between them.
   let gaps = 0
+  // Where the node that holds the lines being walked closes: null in
+  // text that no node drawn holds.
+  let close = null
 
   function blockElement(el) {
     let found = blockElements.get(el)
@@ -144,7 +147,7 @@ export function read(roots, left, foreign, shift) {
     const at = blockElement(el)
     let b = byElement.get(at)
     if (b === undefined) {
-      b = { el: at, runs: [], units: null, emptyAt: null, emptyOffers: false, joins: new Set(), alone: false, index: blocks.length, gaps }
+      b = { el: at, runs: [], units: null, emptyAt: null, emptyOffers: false, joins: new Set(), alone: false, index: blocks.length, gaps, close }
       byElement.set(at, b)
       blocks.push(b)
     }
@@ -155,7 +158,7 @@ export function read(roots, left, foreign, shift) {
   // may lay out no box itself, so the block is sized by what the token
   // shows, never by an ancestor that holds other rows too.
   function aloneBlock(el) {
-    const b = { el, runs: [], units: null, emptyAt: null, emptyOffers: false, joins: new Set(), alone: true, index: blocks.length, gaps }
+    const b = { el, runs: [], units: null, emptyAt: null, emptyOffers: false, joins: new Set(), alone: true, index: blocks.length, gaps, close }
     blocks.push(b)
     return b
   }
@@ -209,7 +212,10 @@ export function read(roots, left, foreign, shift) {
             const edges = line !== null && bar === open && inside !== open
             if (line !== null) line.joins.add(place.at)
             if (edges) line.runs.push({ el: child, start: place.at, end: place.at, gaps, offers: 2, edge: 'start' })
+            const outer = close
+            if (owner === null) close = to - 1
             walk(child, null, inside)
+            close = outer
             if (line !== null) line.joins.add(to - 1)
             if (edges) line.runs.push({ el: child, start: to, end: to, gaps, offers: 2, edge: 'end' })
             // A token that ends where it starts holds no position, so a
@@ -225,7 +231,11 @@ export function read(roots, left, foreign, shift) {
             // places.
             const start = place.bars === null ? 1 : 0
             if (owner !== null) {
-              blockOf(child.parentElement).runs.push({ el: child, start: place.at, end: to, gaps, offers: bar === all ? 0 : bar === own ? start : 2 })
+              const line = blockOf(child.parentElement)
+              line.runs.push({ el: child, start: place.at, end: to, gaps, offers: bar === all ? 0 : bar === own ? start : 2 })
+              // A node with nothing in it only opens and closes, so
+              // where it starts, holds nothing and ends are one place.
+              if (child.matches('.node') && to === place.at + 2) line.joins.add(place.at).add(place.at + 1)
               owner.held = true
             } else {
               aloneBlock(child).runs.push({ el: child, start: place.at, end: to, gaps, offers: bar === all ? 0 : start })
@@ -477,41 +487,49 @@ export function read(roots, left, foreign, shift) {
     while (lo < hi) {
       const mid = (lo + hi) >> 1
       const first = firstOf(blocks[mid])
-      if (first !== null && first <= pos) lo = mid + 1
+      if (first !== null && joined(blocks[mid], first)[0] <= pos) lo = mid + 1
       else hi = mid
     }
     const b = blocks[lo - 1]
-    return b !== undefined && lastOf(b) !== null && pos <= lastOf(b) ? b : null
+    return b !== undefined && lastOf(b) !== null && pos <= joined(b, lastOf(b))[1] ? b : null
   }
 
-  // A line of text held whole, every position of it a place in text
-  // the page edits as characters, and its grapheme clusters those of
-  // its text as one: a face may part a cluster between two nodes, and
-  // neither part alone tells where the cluster ends.
+  // A line of text held whole, every place in it one the page counts as
+  // Tuna does, and its grapheme clusters those of its text as one: a
+  // face may part a cluster between two nodes, and neither part alone
+  // tells where the cluster ends. A fold is a token like a node drawn
+  // with no text, and stands for more than it shows.
   function plainLine(b) {
     if (b === null || !b.el.matches('.line[data-tuna-at]') || b.el.querySelector('[data-tuna-piece], [data-tuna-count]') !== null) return false
     if (b.plain !== undefined) return b.plain
     b.plain = false
     if (b.runs.length === 0) return (b.plain = b.emptyOffers)
-    if (!b.runs.every((r) => r.node !== undefined && r.per === 1 && r.offers === 2) || b.joins.size > 0) return false
+    const counted = (r) => (r.node !== undefined ? r.per === 1 : r.el.matches('.node') && (r.end - r.start <= 1 || b.joins.has(r.start)))
+    if (!b.runs.every((r) => r.offers === 2 && counted(r))) return false
     const units = unitsOf(b)
     if (b.runs.length > 1) {
       let i = 0
-      for (const { segment } of graphemes.segment(b.runs.map((r) => r.node.data).join(''))) {
+      for (const { segment } of graphemes.segment(b.runs.map((r) => r.node?.data ?? '\ufffc').join(''))) {
         const u = units[i++]
-        if (u === undefined || segment.length !== u.b - u.a) return false
+        if (u === undefined || segment.length !== (u.node === undefined ? 1 : u.b - u.a)) return false
       }
       if (i !== units.length) return false
     }
     return (b.plain = true)
   }
 
-  // The line before or after B, where nothing left out lies between.
+  // Whether line B ends where its text does, at a newline or the end of
+  // all text. A line whose node closes with no newline goes on into what
+  // follows the node, as one that ends at a card does.
+  const ended = (b) => !b.alone && (b.close === null || joined(b, lastOf(b))[1] < b.close)
+
+  // The line before or after B, where nothing the page does not hold
+  // lies between. What a fold hides there is no gap: Tuna steps over it.
   function besideLine(b, way) {
     const next = blocks[b.index + way]
     if (next === undefined) return null
     const [a, z] = way > 0 ? [b, next] : [next, b]
-    return a.gaps === z.gaps && lastOf(a) !== null && firstOf(z) === lastOf(a) + 1 ? next : null
+    return a.gaps === z.gaps && ended(a) && lastOf(a) < firstOf(z) ? next : null
   }
 
   // The first thing laid out from unit I of block K on, the WAY given:
@@ -753,7 +771,7 @@ export function read(roots, left, foreign, shift) {
       let b = blockWith(pos)
       let found = false
       for (;;) {
-        if (!plainLine(b)) return null
+        if (!plainLine(b) || b.joins.size > 0 || b.runs.some((r) => r.node === undefined)) return null
         const text = [...b.runs.map((r) => r.node.data).join('')]
         const first = firstOf(b)
         for (let i = pos - first; way > 0 ? i < text.length : i > 0; i += way) {
@@ -765,43 +783,52 @@ export function read(roots, left, foreign, shift) {
           const edge = way > 0 ? b.index === blocks.length - 1 && b.gaps === allGaps : b.index === 0 && b.gaps === 0
           return found || edge ? (way > 0 ? lastOf(b) : first) : null
         }
+        // A word stops at the edge of a node that isolates its text, which
+        // no mark tells.
+        if (next.close !== b.close) return null
         b = next
         pos = way > 0 ? firstOf(b) : lastOf(b)
       }
     },
-    // The first and last positions of the line of text POS is in, where
-    // the line is plain text held whole: the lines beside it start right
-    // after its end and end right before its start, as only a newline
-    // parts them. Null elsewhere.
+    // The first and last positions of the line of text POS is in, each
+    // null where the line may go on past it.
     line(pos) {
       const b = blockWith(pos)
       if (!plainLine(b)) return null
-      const after = besideLine(b, 1) !== null || (b.index === blocks.length - 1 && b.gaps === allGaps)
-      const before = besideLine(b, -1) !== null || (b.index === 0 && b.gaps === 0)
-      return after && before ? [firstOf(b), lastOf(b)] : null
+      return [besideLine(b, -1) !== null || (b.index === 0 && b.gaps === 0) ? firstOf(b) : null, ended(b) ? lastOf(b) : null]
     },
-    // The first and last positions of the line of plain text POS is in,
-    // and of the line beside it the WAY given, where nothing left out
-    // lies between, with the text of each. Null elsewhere.
+    // The line of text POS is in and the one beside it the WAY given,
+    // each its characters, a node drawn with no text as one, with where
+    // each starts, and its end. Null where either is no line of text held
+    // whole, or goes on from what stands before it.
     beside(pos, way) {
       const b = blockWith(pos)
-      const other = b === null ? undefined : blocks[b.index + way]
-      if (!plainLine(b) || other === undefined || other.gaps !== b.gaps || !plainLine(other)) return null
-      const text = (block) => block.runs.map((r) => r.node.data).join('')
-      return { here: [firstOf(b), lastOf(b), text(b)], there: [firstOf(other), lastOf(other), text(other)] }
+      const other = plainLine(b) ? besideLine(b, way) : null
+      const starts = (line) => blocks[line.index - 1]?.gaps !== line.gaps || ended(blocks[line.index - 1])
+      if (!plainLine(other) || !starts(b) || !starts(other)) return null
+      const chars = (u) => (u.node !== undefined ? [...u.node.data.slice(u.a, u.b)].map((c, i) => [u.start + i, c])
+        : u.end === u.start + 1 ? [[u.start, '\ufffc']] : [])
+      const line = (block) => ({ chars: unitsOf(block).flatMap(chars), end: lastOf(block) })
+      return { here: line(b), there: line(other) }
     },
-    // The place one grapheme cluster from POS the WAY given, in plain
-    // text, across a line's end to the line beside it. Null where that
-    // is not plain text held, or past what is read.
+    // The place one grapheme cluster, or one node drawn with no text,
+    // from POS the WAY given, across a line's end to the line beside it.
+    // Null where that is no line of text held, or past what is read.
     adjacent(pos, way) {
       const b = blockWith(pos)
       if (!plainLine(b)) return null
-      const units = unitsOf(b)
-      const u = units.find((u) => (way > 0 ? u.start : u.end) === pos)
+      const [lo, hi] = joined(b, pos)
+      const u = unitsOf(b).find((u) => u.start < u.end && (way > 0 ? u.start === hi : u.end === lo))
       if (u !== undefined) return way > 0 ? u.end : u.start
-      if (pos !== (way > 0 ? lastOf(b) : firstOf(b))) return null
+      if (way > 0 ? hi < lastOf(b) : lo > firstOf(b)) return null
       const other = besideLine(b, way)
-      return plainLine(other) ? pos + way : null
+      return plainLine(other) ? (way > 0 ? firstOf(other) : lastOf(other)) : null
+    },
+    // Whether POS is one place with other positions, of which only the
+    // server knows where a cursor stands.
+    shared(pos) {
+      const b = blockWith(pos)
+      return b !== null && joined(b, pos)[0] < joined(b, pos)[1]
     },
     // The positions of the line ends from FROM up to TO, each where one
     // line read ends and the next begins after it.
@@ -810,7 +837,7 @@ export function read(roots, left, foreign, shift) {
       for (const b of blocks) {
         const end = lastOf(b)
         if (end === null || end < from || end >= to || !b.el.matches('.line[data-tuna-at]')) continue
-        if (besideLine(b, 1) !== null) found.push(end)
+        if (b.close === null ? besideLine(b, 1) !== null : ended(b)) found.push(end)
       }
       return found
     },

@@ -108,3 +108,13 @@
     (check-equal? 12.5 (goal))
     (test-user:press! "C-f")
     (check-equal? 'null (goal))))
+
+(test "the column a move by lines keeps is told for the next one only, and the buffer's tab width always"
+  (let ([b (editing-test/scene:show! "a\tb\ndef\nghi\n" 4)] [kept (lambda () (cdr (assoc "kept" (views:call-with-view (view) (lambda () (views:preview-cursor (view) (car (views:cursors (view)))))))))])
+    (buffers:with-buffer b (options:set-local! views:tab-width 4))
+    (check-equal? 4 (cdr (assoc "tab" (data))))
+    (check-equal? 'null (kept))
+    (test-user:press! "C-n")
+    (check-equal? 5 (kept))
+    (test-user:press! "C-f")
+    (check-equal? 'null (kept))))

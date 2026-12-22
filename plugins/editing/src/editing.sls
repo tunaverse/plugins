@@ -2687,7 +2687,7 @@
 ;; nearest line above, which the page can tell in some lines.
 (define (%preview-data next view)
   (let ([b (views:buffer view)])
-    (append (list (cons "words" (word-characters-in b)))
+    (append (list (cons "words" (word-characters-in b)) (cons "tab" (buffers:with-buffer b (views:tab-width))))
             (cond
               [(not (buffers:with-buffer b (electric-indent))) (list (cons "newline" "plain"))]
               [(not (indentation:indenter (modes:major-mode b))) (list (cons "newline" "unindented"))]
@@ -2696,6 +2696,7 @@
 
 (define (%preview-cursor next view c)
   (append (list (cons "goal" (or (and (line-motion-continues?) (views:cursor-goal-x c)) 'null))
+                (cons "kept" (or (and (line-motion-continues?) (views:cursor-goal c)) 'null))
                 (cons "temporary" (and (memq c (shift-selected view)) #t)))
           (next view c)))
 
