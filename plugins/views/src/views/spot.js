@@ -74,7 +74,7 @@ export function spotUnder(target, x, y) {
     return { mark, spot }
   }
   const found = caretAt(x, y)
-  const caret = found !== null && mark.contains(found.node) ? inText(found, mark) : null
+  const caret = found !== null && mark.contains(found.node) ? inText(found, mark) ?? found : null
   const at = caret === null ? null : caretName(caret.node, caret.offset)
   if (at !== null) spot.caret = at
   return { mark, spot }
@@ -152,8 +152,7 @@ function wheel(ctx, e) {
 // A touch on text the page edits natively is the browser's to place the
 // caret, show the handles and open the keyboard: the selection it makes
 // is told as an input of its own. A touch on what a keymap or a click
-// mark claims, or on what cannot be edited, stays a press, as every
-// mouse press does.
+// mark claims, or on what cannot be edited, stays a press.
 let touching = false
 window.addEventListener('pointerdown', (e) => { touching = e.pointerType === 'touch' }, { capture: true })
 

@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (json) (web) (views) (layout) (buffers) (document)
-        (editing) (keys) (options) (ask) (views-test settled) (views-test box) (views-test prose) (views-test previews))
+        (editing) (keys) (options) (ask) (modes) (text) (markdown) (chez-scheme) (views-test settled) (views-test box) (views-test prose) (views-test previews))
 
 ;; The region the page paints and how many line ends it marks.
 (define early
@@ -271,6 +271,34 @@
       (delay! 0)
       (show! prose 1)
       (check-equal? (drag! points settle!) shown))))
+
+;; An empty line has one place, and no text for the pointer to be in.
+(for-each
+  (lambda (name mode text)
+    (let ([b (buffers:make (buffers:free-name name) text)])
+      (define (point-in line)
+        (vector->list
+          (evaluate (format (string-append "(() => { const r = document.querySelectorAll('#view-~a .line')[~a].getBoundingClientRect();"
+                                           " return [r.left + 20, (r.top + r.bottom) / 2]; })()")
+                            (views:id (view)) line))))
+      (define (check-drag! path)
+        (show! b 0)
+        (let ([points (map point-in path)])
+          (delay! 800)
+          (let ([shown (drag! points (lambda () (evaluate "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")))])
+            (wait-for-inputs!)
+            (delay! 0)
+            (show! b 0)
+            (check-equal? (drag! points settle!) shown))))
+      (test (string-append "a press on an empty line, and a drag from, across and onto one, show at once in " name)
+        (modes:set-major-mode mode b)
+        (check-drag! '(1 1 1 1))
+        (check-drag! '(0 1 2 2))
+        (check-drag! '(1 2 1 1))
+        (check-drag! '(2 0 1 1)))))
+  '("plain text" "Markdown" "Scheme")
+  (list text:mode markdown:mode chez-scheme:mode)
+  '("one\n\nthree words here\n" "# Title\n\nSome **bold** text.\n" "(define x 1)\n\n(define s \"a string\")\n"))
 
 (test "nothing the page showed raised"
   (check-equal? '#() (views-test/previews:errors page)))
