@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-browser) (test-runner) (cdp page) (views) (layout) (buffers) (document) (modes) (markdown) (markdown-test page)
+(import (tuna) (test) (test-browser) (test-runner) (cdp page) (views) (layout) (buffers) (document) (options) (modes) (markdown) (markdown-test page)
         (views-test settled) (views-test previews) (views-test stops))
 
 (define page (test-browser:open (page-options [width 800] [height 600]) views-test/previews:script))
@@ -27,7 +27,8 @@
     '(("ArrowUp" . "<up>") ("ArrowUp" . "<up>") ("ArrowDown" . "<down>"))))
 
 ;; The text starts at 1, "indented" at 17 and "last" at 31.
-(define source (buffers:make "notes.md" "Intro text.\n    indented line\nlast"))
+(define source-text "Intro text.\n    indented line\nlast")
+(define source (buffers:make "notes.md" source-text))
 
 (modes:set-major-mode markdown:mode source)
 
@@ -38,7 +39,7 @@
 (define (show-source! at)
   (lambda ()
     (layout:switch-to-buffer source)
-    (buffers:replace! source 1 (- (document:length (buffers:document source)) 1) "Intro text.\n    indented line\nlast")
+    (buffers:replace! source 1 (- (document:length (buffers:document source)) 1) source-text)
     ((reset-to! at))))
 
 (test "DEL in a Markdown file erases at once inside a line and joins at a line's start, where Tuna does"
@@ -47,15 +48,30 @@
   (views-test/previews:check-keys! page (view) (show-source! 31)
     '(("Backspace" . "DEL"))))
 
-(test "DEL at the end of a line's indentation shows nothing until Tuna moves the line"
-  ((show-source! 17))
+;; DEL pressed at AT, its input late: the page shows the text as it was,
+;; and Tuna then makes it AFTER.
+(define (check-waits! at after)
+  ((show-source! at))
   (views-test/previews:delay! page 800)
-  (views-test/settled:evaluate page "(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', bubbles: true, cancelable: true })), true)")
-  (check-equal? "Intro text.|    indented line|last" (lines))
+  (let ([shown (lines)])
+    (views-test/settled:evaluate page "(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', bubbles: true, cancelable: true })), true)")
+    (check-equal? shown (lines)))
   (views-test/previews:wait-for-inputs! page (view))
   (views-test/previews:delay! page 0)
   (let ([doc (buffers:document source)])
-    (check-equal? "Intro text.\nindented line\nlast" (document:text doc 1 (- (document:length doc) 1)))))
+    (check-equal? after (document:text doc 1 (- (document:length doc) 1)))))
+
+(test "DEL at the end of a line's indentation shows nothing until Tuna moves the line"
+  (check-waits! 17 "Intro text.\nindented line\nlast"))
+
+(test "while markdown:delete-markup-backward is on, DEL after bare list markup shows nothing until Tuna takes the markup out"
+  (options:set! markdown:delete-markup-backward #t)
+  (set! source-text "- one\n- [x] two\n")
+  (check-waits! 13 "- one\n- two\n")
+  (check-waits! 3 "  one\n- [x] two\n")
+  (views-test/previews:check-keys! page (view) (show-source! 6)
+    '(("Backspace" . "DEL")))
+  (options:set! markdown:delete-markup-backward #f))
 
 (test "the page puts a cursor where Tuna does at every place in the lines of rendered Markdown and a table in it"
   (layout:switch-to-buffer

@@ -274,6 +274,20 @@
   (release!)
   (wait-for-text "ok\nnext\n"))
 
+(test "where DEL dedents, it shows at once but where only blanks stand before it in its line"
+  (buffers:with-buffer b (options:set-local! editing:delete-backward-dedents? #t))
+  (set-text! "  one two\nthree\n" 7)
+  (held-keys "DEL after text" '("Backspace" "Backspace"))
+  (place! (at "three" 0))
+  (held-keys "DEL at a line's start" '("Backspace"))
+  (set-text! "one\n  two\n" 7)
+  (hold!)
+  (press! "Backspace" "x")
+  (check-equal? '("one" "  two" "") (lines))
+  (release!)
+  (wait-for-text "one\nxtwo\n")
+  (buffers:with-buffer b (options:set-local! editing:delete-backward-dedents? #f)))
+
 (test "Return, joins, and Return then Backspace show at once as Tuna draws them, and a screen mid-run shows the same"
   (plain-newlines!)
   (set-text! lines-of-each-length)

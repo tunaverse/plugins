@@ -2662,8 +2662,7 @@
 
 ;; A page shows what a command does to text only where it can tell: in a
 ;; buffer that takes it, not where an active region would be replaced
-;; instead, DEL where it does not dedent, and a word killed back where
-;; it does not stop at blanks. A move by rows is by the rows the page
+;; instead, and a word killed back where it does not stop at blanks. A move by rows is by the rows the page
 ;; lays out where lines wrap under line-move-visual, and elsewhere by
 ;; the buffer's lines, as next-line then moves; a move by characters is
 ;; shown where a cursor stops only between grapheme clusters, as the
@@ -2674,7 +2673,6 @@
       [(and (member kind '("insert" "erase-back" "erase-forward" "newline" "erase-word-back" "erase-word-forward"))
             (or (not b) (buffers:read-only? b)
                 (and (delete-selection) (nonempty-region? (views:cursor-point c) (views:cursor-mark c)))
-                (and (equal? kind "erase-back") (buffers:with-buffer b (delete-backward-dedents?)))
                 (and (equal? kind "erase-word-back") (backward-kill-word-stops-at-whitespace?))))
        #f]
       [(and (member kind '("line-down" "line-up")) (not (and (line-move-visual) (views:wrap-lines))))
@@ -2684,7 +2682,9 @@
 
 ;; Where newline inserts a line break alone: with no electric
 ;; indentation, or with it but no indenter, where it indents as the
-;; nearest line above, which the page can tell in some lines.
+;; nearest line above, which the page can tell in some lines. And the
+;; text before DEL in a line, as a regular expression, at which it moves
+;; the line.
 (define (%preview-data next view)
   (let ([b (views:buffer view)])
     (append (list (cons "words" (word-characters-in b)) (cons "tab" (buffers:with-buffer b (views:tab-width))))
@@ -2692,6 +2692,7 @@
               [(not (buffers:with-buffer b (electric-indent))) (list (cons "newline" "plain"))]
               [(not (indentation:indenter (modes:major-mode b))) (list (cons "newline" "unindented"))]
               [else '()])
+            (if (buffers:with-buffer b (delete-backward-dedents?)) (list (cons "dedents" "^[ \\t]+$")) '())
             (next view))))
 
 (define (%preview-cursor next view c)

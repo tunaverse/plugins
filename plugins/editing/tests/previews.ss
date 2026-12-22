@@ -25,11 +25,12 @@
     (check-equal? "word-forward" (kind "M-f" editing:forward-word))
     (buffers:set-read-only! b #f)))
 
-(test "DEL does not preview where it may dedent"
+(test "the kinds are told before what text DEL dedents, where it does"
   (let ([b (editing-test/scene:show! "abc" 2)])
+    (check-equal? #f (assoc "dedents" (data)))
     (buffers:with-buffer b (options:set-local! editing:delete-backward-dedents? #t))
-    (check-equal? #f (kind "DEL" editing:delete-backward-char))
-    (check-equal? "insert" (kind "<printing-char>" editing:self-insert))))
+    (check-equal? "^[ \\t]+$" (cdr (assoc "dedents" (data))))
+    (check-equal? "erase-back" (kind "DEL" editing:delete-backward-char))))
 
 (test "no text previews where an active region would be replaced, and M-DEL none where it stops at blanks"
   (editing-test/scene:show! "abc def" 2)

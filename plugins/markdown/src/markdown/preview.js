@@ -23,11 +23,3 @@ function cellBeside(point, kept, rows, way) {
 
 definePreview('table-row-down', ({ point, kept, rows }) => cellBeside(point, kept, rows, 1))
 definePreview('table-row-up', ({ point, kept, rows }) => cellBeside(point, kept, rows, -1))
-
-// DEL moves a line whose text before the cursor is only blanks.
-definePreview('erase-back-outside-indentation', ({ point, rows }) => {
-  let at = point
-  while (/^[ \t]$/.test(rows.text(at - 1, at) ?? '')) at--
-  const before = rows.text(at - 1, at)
-  return before === null || (at < point && before === '\n') ? null : { from: point - 1, to: point, text: '' }
-})

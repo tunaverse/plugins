@@ -3,8 +3,25 @@ import { codePoints } from 'views-marks'
 
 definePreview('insert', ({ point, text }) => (codePoints(text) === 1 && !/\p{Cc}/u.test(text) ? { from: point, to: point, text } : null))
 
-// DEL takes one code point, a mark typed on a character alone.
-definePreview('erase-back', ({ point, rows }) => (rows.text(point - 1, point) === null ? null : { from: point - 1, to: point, text: '' }))
+// The text before POINT in its line, and whether its line break was
+// met before text that cannot be read. A line cut into pieces is read
+// too: in pieces that double, and one position at a time where a piece
+// would take in what cannot be read.
+function textBefore(point, rows) {
+  let [start, k] = [point, 1]
+  for (;;) {
+    const piece = rows.text(start - k, start)
+    if (piece?.includes('\n')) return [rows.text(start - codePoints(piece.slice(piece.lastIndexOf('\n') + 1)), point), true]
+    if (piece === null && k === 1) return [rows.text(start, point), false]
+    ;[start, k] = piece === null ? [start, 1] : [start - k, k * 2]
+  }
+}
+
+// DEL takes one code point, a mark typed on a character alone, but for
+// where the text before it in its line is what DEL moves the line at.
+definePreview('erase-back', ({ point, data, rows }) =>
+  (rows.text(point - 1, point) === null || (data.dedents !== undefined && new RegExp(data.dedents).test(textBefore(point, rows)[0])) ? null
+    : { from: point - 1, to: point, text: '' }))
 
 // Delete takes a grapheme cluster as Tuna divides them, which the page
 // can tell only for a cluster of one code point.
@@ -18,25 +35,13 @@ definePreview('erase-forward', ({ point, rows }) => {
 // blanks that end the line it ends and start the text after it: none
 // of that changes anything where the text before the cursor is a whole
 // line that starts and ends in other than a blank, and the text after
-// starts with none. The line is read back to the break before it, as
-// a line cut into pieces is read too: in pieces that double, and one
-// position at a time where a piece would take in what cannot be read.
+// starts with none.
 definePreview('newline', ({ point, data, rows }) => {
   const at = { from: point, to: point, text: '\n' }
   if (data.newline !== 'unindented') return data.newline === 'plain' ? at : null
-  let [start, k] = [point, 1]
-  for (;;) {
-    const piece = rows.text(start - k, start)
-    if (piece?.includes('\n')) {
-      start -= codePoints(piece.slice(piece.lastIndexOf('\n') + 1))
-      break
-    }
-    if (piece === null && k === 1) return null
-    ;[start, k] = piece === null ? [start, 1] : [start - k, k * 2]
-  }
-  const before = rows.text(start, point)
+  const [before, whole] = textBefore(point, rows)
   const blank = /^[ \t]|[ \t]$/
-  return before === null || before === '' || blank.test(before) || /^[ \t]/.test(rows.text(point, point + 1) ?? '') ? null : at
+  return !whole || before === '' || blank.test(before) || /^[ \t]/.test(rows.text(point, point + 1) ?? '') ? null : at
 })
 
 const to = (point) => (point === null ? null : { point, side: 1, goal: null })

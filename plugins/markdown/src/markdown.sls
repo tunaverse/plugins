@@ -2650,6 +2650,9 @@
             (let ([m (%item-marker-start i)])
               (cons (cons (%edit m p (make-string (fx- p m) #\space)) `()) p))]))))
 
+;; %after-bare-markup?, and an indentation, as a page's regular expression.
+(define %indentation-or-markup "^[ \\t]*(?:[ \\t]|(?:[-+*]|\\d+[.)])[ \\t]+(?:\\[[ xX]\\][ \\t]+)?)$")
+
 (define (%outdent-or-delete-plan n markup?)
   (lambda (s b p mark)
     (let ([doc (buffers:document b)])
@@ -3722,12 +3725,12 @@
 (tables:set! views:previews next-row "table-row-down")
 (tables:set! views:previews previous-row "table-row-up")
 (tables:set! views:previews outdent-or-delete "erase-back")
-;; Away from an indentation's end DEL runs delete-backward-char, withheld as it is.
-(advice-add! views:preview-kind
-  (lambda (next view key command)
-    (if (eq? command outdent-or-delete)
-        (and (views:preview-kind view key editing:delete-backward-char) "erase-back-outside-indentation")
-        (next view key command))))
+(advice-add! views:preview-data
+  (lambda (next view)
+    (let ([b (views:buffer view)])
+      (if (%markdown-buffer? b)
+          (cons (cons "dedents" (if (buffers:with-buffer b (delete-markup-backward)) %indentation-or-markup "^[ \\t]+$")) (next view))
+          (next view)))))
 (tables:set! web:stylesheets `markdown-faces "markdown/faces.css")
 
 (hooks:add! mode-hook %mode-settings)
