@@ -1,6 +1,7 @@
 (library (syntax-highlighting-test highlight)
   (export make-marks-highlight make-raising-highlight make-ranged-highlight make-pieces-highlight make-misshapen-highlight
-          make-counting-highlight make-gated-highlight)
+          make-counting-highlight make-gated-highlight make-host-highlight make-echo-highlight
+          make-switched-highlight)
   (import (chezscheme) (document))
 
   (define (separator? c) (memv c '(#\space #\newline #\( #\))))
@@ -96,11 +97,84 @@
       (lambda (doc input edits)
         (set! calls (fx+ calls 1))
         (let ([folder (car input)] [range (cadr input)] [n (number->string calls)])
-          (call-with-output-file (string-append folder "/started-" n) (lambda (p) (void)))
+          (let ([started (string-append folder "/started-" n)])
+            (unless (file-exists? started) (call-with-output-file started (lambda (p) (void)))))
           (wait-for (string-append folder "/gate-" n))
           (let* ([text (document:text doc)] [spans (mark-spans text #\# 0 (string-length text))])
             (values (list (if range (list (car range) (cadr range) spans) spans)) calls))))))
 
   (define (make-misshapen-highlight)
     (lambda (doc input edits)
-      (values (if (equal? input "not a list") 'spans (list 5)) #f))))
+      (values (if (equal? input "not a list") 'spans (list 5)) #f)))
+
+  ;; Its answer after an edit at the text's start reaches past that edit,
+  ;; which an answer read before a later edit must not lose.
+  (define (make-switched-highlight)
+    (let ([calls 0])
+      (lambda (doc input edits)
+        (set! calls (fx+ calls 1))
+        (let ([folder (car input)] [n (number->string calls)])
+          (let ([started (string-append folder "/started-" n)])
+            (unless (file-exists? started) (call-with-output-file started (lambda (p) (void)))))
+          (wait-for (string-append folder "/gate-" n))
+          (let* ([text (document:text doc)] [size (string-length text)]
+                 [face (if (and (fx> size 0) (char=? (string-ref text 0) #\!)) 'string 'comment)]
+                 [spans (vector-map (lambda (s) (list (car s) (cadr s) (list (cons 'face face))))
+                                    (mark-spans text #\# 0 size))])
+            (values (list (if (or (null? edits) (exists (lambda (e) (fx= (car e) 0)) edits))
+                              spans
+                              (let ([from (apply fxmin (map car edits))]
+                                    [to (fxmin size (apply fxmax (map (lambda (e) (fx+ (car e) (caddr e) 1)) edits)))])
+                                (list from to spans))))
+                    #f))))))
+
+  (define (string-at text s i)
+    (let ([n (string-length text)] [k (string-length s)])
+      (let loop ([i i])
+        (cond
+          [(fx> (fx+ i k) n) #f]
+          [(string=? (substring text i (fx+ i k)) s) i]
+          [else (loop (fx+ i 1))]))))
+
+  ;; Its "| " line prefixes stand for a quoted block's markers, which a
+  ;; range's language does not read.
+  (define (make-host-highlight)
+    (lambda (doc input edits)
+      (let* ([text (document:text doc)] [n (string-length text)] [base (car input)])
+        (let loop ([i 0] [faces '()] [ranges '()])
+          (let* ([open (string-at text "<<" i)]
+                 [name-end (and open (let scan ([j (fx+ open 2)])
+                                       (if (or (fx= j n) (memv (string-ref text j) '(#\space #\newline))) j (scan (fx+ j 1)))))]
+                 [close (and name-end (fx< name-end n) (string-at text ">>" name-end))])
+            (if (not close)
+                (values (list (list->vector (reverse faces)) (list->vector (reverse ranges))) #f)
+                (let* ([start (fx+ name-end 1)]
+                       [excluded (let lines ([l start] [acc '()])
+                                   (if (fx>= l close)
+                                       (reverse acc)
+                                       (let ([next (let find ([j l])
+                                                     (cond
+                                                       [(fx>= j close) close]
+                                                       [(char=? (string-ref text j) #\newline) (fx+ j 1)]
+                                                       [else (find (fx+ j 1))]))])
+                                         (lines next
+                                                (if (and (fx<= (fx+ l 2) close) (string=? (substring text l (fx+ l 2)) "| "))
+                                                    (cons (cons (fx- l start) (fx- (fx+ l 2) start)) acc)
+                                                    acc)))))]
+                       [value (if (cadr input)
+                                  (list (cons 'language (substring text (fx+ open 2) name-end)) (cons 'excluded 'all))
+                                  (append (list (cons 'language (substring text (fx+ open 2) name-end)))
+                                      (if (null? excluded) '() (list (cons 'excluded excluded)))
+                                      (if base (list (cons 'base base)) '())))])
+                  (loop (fx+ close 2)
+                        (cons (list open (fx+ close 2) '((face . string))) faces)
+                        (if (fx< start close) (cons (list start close value) ranges) ranges)))))))))
+
+  ;; Its input follows its data, as chez-scheme's names follow its scope.
+  (define (make-echo-highlight)
+    (let ([calls 0])
+      (lambda (doc input edits)
+        (set! calls (fx+ calls 1))
+        (let* ([text (document:text doc)] [k (fxmin (string-length text) (car input))])
+          (values (list (if (fx> k 0) (vector (list 0 k '((face . number)))) '#()))
+                  (list text calls (get-thread-id))))))))

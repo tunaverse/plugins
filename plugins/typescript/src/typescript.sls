@@ -31,6 +31,7 @@
 ;; string never does.
 (languages:define-language "typescript"
   (mode mode)
+  (aliases "ts")
   (file-names "ts" "mts" "cts")
   (interpreters "deno" "bun" "ts-node")
   (grammar typescript)
@@ -42,6 +43,7 @@
 
 (languages:define-language "typescriptreact"
   (mode tsx-mode)
+  (aliases "tsx")
   (file-names "tsx")
   (grammar tsx)
   (line-comments ("//"))

@@ -18,6 +18,7 @@
 ;; string never does.
 (languages:define-language "javascript"
   (mode mode)
+  (aliases "js" "node")
   (file-names "js" "mjs" "cjs" "jsx")
   (interpreters "node" "nodejs" "gjs")
   (grammar javascript)

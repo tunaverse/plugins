@@ -51,7 +51,7 @@
 
 (test "the first call answers nothing; then the drawn range comes first, then the rest outward, in positions of the document, an atom one U+FFFC of three bytes"
   (let* ([doc (document:from-datum '(code () "x = 'a" #(pic ()) "é'\n" "y = 1\n" "z = 2\n"))]
-         [highlight (make-highlight)]
+         [highlight (make-highlight (make-compiled-queries))]
          [y 11]
          [piece (lambda (drawn)
                   (let-values ([(layers data more)

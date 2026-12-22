@@ -37,7 +37,7 @@
 
 (jobs:define-worker (%highlighter input emit receive)
   (import (syntax-highlighting job) (chez-scheme highlight))
-  (serve input emit receive (make-highlight)))
+  (serve input emit receive make-highlight))
 
 (define %face-roles
   (list (cons 'comment faces:comment) (cons 'documentation faces:comment.documentation)
@@ -400,8 +400,11 @@
 (define (%outline-heads)
   (list-sort string<? (map (lambda (entry) (symbol->string (car entry))) (tables:entries outline-kinds))))
 
-(define (%highlight-input buffer data)
-  (when (and data (not (equal? (cadr data) (eq-hashtable-ref %definitions buffer #f))))
+(define (%highlight-input buffer language data)
+  ;; The data of a range of another buffer, coloured as Scheme, is no
+  ;; definition of that buffer's.
+  (when (and data (modes:derived? (modes:major-mode buffer) mode)
+             (not (equal? (cadr data) (eq-hashtable-ref %definitions buffer #f))))
     (eq-hashtable-set! %definitions buffer (cadr data))
     (outline:forget! buffer))
   (list %face-roles (syntax:brackets-used? buffer) (and data (name-pairs buffer (car data))) (%outline-heads)))

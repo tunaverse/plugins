@@ -16,6 +16,7 @@
 
 (languages:define-language "ini"
   (mode mode)
+  (aliases "conf" "dosini")
   (file-names "ini" "cfg" "desktop" ".editorconfig" "mimeapps.list" "hgrc" ".hgrc" ".aws/config" ".aws/credentials")
   (grammar ini)
   (line-comments ("#") (";"))

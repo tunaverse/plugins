@@ -60,31 +60,31 @@
 
 (jobs:define-worker (%marks input emit receive)
   (import (syntax-highlighting job) (syntax-highlighting-test highlight))
-  (serve input emit receive (make-marks-highlight)))
+  (serve input emit receive make-marks-highlight))
 
 (jobs:define-worker (%counting input emit receive)
   (import (syntax-highlighting job) (syntax-highlighting-test highlight))
-  (serve input emit receive (make-counting-highlight)))
+  (serve input emit receive make-counting-highlight))
 
 (jobs:define-worker (%raising input emit receive)
   (import (syntax-highlighting job) (syntax-highlighting-test highlight))
-  (serve input emit receive (make-raising-highlight)))
+  (serve input emit receive make-raising-highlight))
 
 (jobs:define-worker (%ranged input emit receive)
   (import (syntax-highlighting job) (syntax-highlighting-test highlight))
-  (serve input emit receive (make-ranged-highlight)))
+  (serve input emit receive make-ranged-highlight))
 
 (jobs:define-worker (%pieces input emit receive)
   (import (syntax-highlighting job) (syntax-highlighting-test highlight))
-  (serve input emit receive (make-pieces-highlight)))
+  (serve input emit receive make-pieces-highlight))
 
 (jobs:define-worker (%gated input emit receive)
   (import (syntax-highlighting job) (syntax-highlighting-test highlight))
-  (serve input emit receive (make-gated-highlight)))
+  (serve input emit receive make-gated-highlight))
 
 (jobs:define-worker (%misshapen input emit receive)
   (import (syntax-highlighting job) (syntax-highlighting-test highlight))
-  (serve input emit receive (make-misshapen-highlight)))
+  (serve input emit receive make-misshapen-highlight))
 
 (define %inputs '())
 
@@ -99,7 +99,7 @@
 
 (define (inputs-become expected) (test-runner:wait-for-value expected (lambda () (reverse %inputs))))
 
-(define (%input buffer data)
+(define (%input buffer language data)
   (set! %inputs (cons (list (buffers:name buffer) data (length (views:showing buffer))) %inputs))
   (when (input-raises?)
     (error 'marks:input "the input raised"))
@@ -112,19 +112,19 @@
     (set! %counted '())
     found))
 
-(define (%counting-input buffer data)
+(define (%counting-input buffer language data)
   (set! %counted (cons (list data (syntax-highlighting:data-version buffer)) %counted))
   #f)
 
-(define (%own-input buffer data)
+(define (%own-input buffer language data)
   (set! %inputs (cons (list (buffers:name buffer) data (length (views:showing buffer))) %inputs))
   (list "!"))
 
-(define (%pieces-input buffer data)
+(define (%pieces-input buffer language data)
   (set! %inputs (cons (list (buffers:name buffer) data) %inputs))
   (list (string-append (getenv "HOME") "/gates/" (buffers:name buffer))))
 
-(define (%gated-input buffer data)
+(define (%gated-input buffer language data)
   (list (string-append (getenv "HOME") "/gates/" (buffers:name buffer)) (gated-range)))
 
 (define (%texts b type)
@@ -152,12 +152,12 @@
 (tables:set! syntax-highlighting:highlighters raising
   (syntax-highlighting:make-highlighter %raising (list syntax-highlighting:faces) %input))
 (tables:set! syntax-highlighting:highlighters ranged
-  (syntax-highlighting:make-highlighter %ranged (list syntax-highlighting:faces) (lambda (buffer data) (range))))
+  (syntax-highlighting:make-highlighter %ranged (list syntax-highlighting:faces) (lambda (buffer language data) (range))))
 (tables:set! syntax-highlighting:highlighters pieces
   (syntax-highlighting:make-highlighter %pieces (list syntax-highlighting:faces) %pieces-input))
 (tables:set! syntax-highlighting:highlighters gated
   (syntax-highlighting:make-highlighter %gated (list syntax-highlighting:faces) %gated-input))
 (tables:set! syntax-highlighting:highlighters misshapen
-  (syntax-highlighting:make-highlighter %misshapen (list syntax-highlighting:faces) (lambda (buffer data) (shape))))
+  (syntax-highlighting:make-highlighter %misshapen (list syntax-highlighting:faces) (lambda (buffer language data) (shape))))
 (tables:set! auto-mode:file-names "mk" mode)
 

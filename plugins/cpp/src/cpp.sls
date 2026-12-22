@@ -16,6 +16,7 @@
 
 (languages:define-language "cpp"
   (mode mode)
+  (aliases "c++")
   (file-names "cc" "hh" "cpp" "hpp" "cxx" "hxx" "c++" "h++" "C" "H" "ii" "ipp" "tpp" "inl" "ixx" "cppm")
   (grammar cpp)
   (line-comments ("//"))

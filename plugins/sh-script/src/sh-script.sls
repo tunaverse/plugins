@@ -16,6 +16,7 @@
 
 (languages:define-language "shellscript"
   (mode mode)
+  (aliases "sh" "shell" "shell-script" "bash" "zsh" "envrc" "screen")
   (file-names "sh" "bash" "zsh" "ksh" ".bashrc" ".bash_profile" ".bash_logout" ".profile" ".zshrc" ".zshenv" ".zprofile"
               ".envrc" "PKGBUILD")
   (interpreters "sh" "bash" "dash" "zsh" "ksh")

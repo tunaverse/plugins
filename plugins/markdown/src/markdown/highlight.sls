@@ -136,7 +136,20 @@
   (define marker-roles
     '(markup markup-heading markup-list markup-quote markup-rule markup-table markup-reference markup-footnote markup-tag))
 
-  (define (read-text text n faces front-matter? flags alias-first? uri-types start-of end-of)
+  ;; Read as markdown-mode reads it, so a fence names one language in
+  ;; both.
+  (define (fence-language text start end)
+    (let* ([i (skip-blanks text start end)]
+           [i (if (and (fx< i end) (char=? (string-ref text i) #\{)) (skip-blanks text (fx+ i 1) end) i)]
+           [i (if (and (fx< i end) (char=? (string-ref text i) #\.)) (fx+ i 1) i)]
+           [e (let loop ([j i])
+                (if (and (fx< j end) (not (blank? (string-ref text j))) (not (char=? (string-ref text j) #\})))
+                    (loop (fx+ j 1))
+                    j))])
+      (substring text i e)))
+
+  (define (read-text text n faces front-matter? flags alias-first? uri-types natively? front-matter-natively? default-language
+                     start-of end-of)
     (define (face role) (cdr (assq role faces)))
     ;; One list per role, shared by its intervals: a large document has
     ;; hundreds of thousands of them.
@@ -168,6 +181,7 @@
     (define html-ranges '())
     (define heading-ranges '())
     (define tables '())
+    (define embedded '())
 
     (define (emit! s e faces depth)
       (when (fx< s e)
@@ -562,7 +576,42 @@
                 (mark! fence fence-end)
                 (emit! word word-end (faces-of-role 'language) (fx+ depth 1))
                 (emit! rest info-end (faces-of-role 'info) (fx+ depth 1))
-                (when closing (mark! (car closing) (cdr closing)))))))))
+                (when closing
+                  (mark! (car closing) (cdr closing))
+                  (when natively?
+                    (let ([name (let ([written (fence-language text fence-end info-end)])
+                                  (if (and (string=? written "") default-language) default-language written))])
+                      (unless (string=? name "")
+                        (code-language! b (next-line text s n) (line-start text (car closing)) name)))))))))))
+
+    ;; A block's language reads the code md4c reads: each line without
+    ;; the container's prefix and the fence's indentation. A line that is
+    ;; not its code's line with a prefix, as where md4c widened a tab, is
+    ;; no text to colour.
+    (define (code-language! b start end name)
+      (let loop ([l start] [lines (code-lines (markdown-code-block-text b))] [excluded '()])
+        (cond
+          [(fx>= l end)
+           (when (fx< start end)
+             (set! embedded
+               (cons (list start end
+                           (append (list (cons 'language name))
+                                   (if (null? excluded) '() (list (cons 'excluded (reverse excluded))))
+                                   (list (cons 'base (face 'code-block)))))
+                     embedded)))]
+          [(null? lines) #f]
+          [else
+           (let* ([e (line-end text l n)] [code (car lines)] [k (fx- (fx- e l) (string-length code))])
+             (and (fx>= k 0) (string=? code (substring text (fx+ l k) e))
+                  (loop (next-line text l n) (cdr lines)
+                        (if (fx> k 0) (cons (cons (fx- l start) (fx- (fx+ l k) start)) excluded) excluded))))])))
+
+    (define (code-lines code)
+      (let loop ([i 0] [from 0] [acc '()])
+        (cond
+          [(fx= i (string-length code)) (reverse (if (fx< from i) (cons (substring code from i) acc) acc))]
+          [(char=? (string-ref code i) #\newline) (loop (fx+ i 1) (fx+ i 1) (cons (substring code from i) acc))]
+          [else (loop (fx+ i 1) from acc)])))
 
     (define (html-end b)
       (line-end text (nth-line (line-start text (markdown-block-start b)) (fxmax 0 (fx- (newlines (markdown-html-block-text b)) 1))) n))
@@ -1068,6 +1117,10 @@
                   (add! value end (faces-of-role 'value))))
               (loop (next-line text l n)))))
         (add! s2 e2 markup)
+        (when (and front-matter-natively? (fx< (next-line text e1 n) s2))
+          (set! embedded
+            (cons (list (next-line text e1 n) s2 (list (cons 'language (if (string=? (substring text s1 e1) "---") "yaml" "toml"))))
+                  embedded)))
         (reverse fm)))
 
     (let-values ([(matter source)
@@ -1102,7 +1155,8 @@
         (values (list face-runs
                       (list->vector links)
                       (list->vector (reverse boxes))
-                      (literal-spans matter codes spans))
+                      (literal-spans matter codes spans)
+                      (list->vector (list-sort (lambda (a b) (fx< (car a) (car b))) embedded)))
                 (vector (end-of n) (list->vector (reverse headings))
                         (list->vector
                           (map (lambda (pair)
@@ -1172,7 +1226,7 @@
       (assertion-violation 'heading-anchors "not a string" text))
     (unless (and (list? reading) (fx= (length reading) 5))
       (assertion-violation 'heading-anchors "not a reading" reading))
-    (let-values ([(layers data) (apply read-text text (string-length text) (append reading (list values values)))])
+    (let-values ([(layers data) (apply read-text text (string-length text) (append reading (list #f #f #f values values)))])
       (github-slugs (map (lambda (h) (vector-ref h 1)) (vector->list (vector-ref data 1))))))
 
   (define (part<? a b) (fx< (vector-ref a 1) (vector-ref b 1)))

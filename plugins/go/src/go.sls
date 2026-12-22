@@ -42,6 +42,7 @@
 
 (languages:define-language "go"
   (mode mode)
+  (aliases "golang")
   (file-names "go")
   (grammar go)
   (line-comments ("//"))
@@ -52,6 +53,7 @@
 
 (languages:define-language "go.mod"
   (mode mod-mode)
+  (aliases "go-module")
   (file-names "go.mod")
   (grammar gomod)
   (line-comments ("//"))
@@ -61,6 +63,7 @@
 
 (languages:define-language "go.work"
   (mode work-mode)
+  (aliases "go-workspace")
   (file-names "go.work")
   (grammar gowork)
   (line-comments ("//"))

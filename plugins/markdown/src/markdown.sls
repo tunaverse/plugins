@@ -299,6 +299,7 @@
 
 (languages:define-language "markdown"
   (mode mode)
+  (aliases "md" "pandoc")
   (file-names "md" "markdown" "mkd" "mdown" "mkdn" "mdwn" "mdx")
   (block-comments ("<!--" "-->")))
 
@@ -401,6 +402,18 @@
   "The schemes of the bare addresses in a Markdown buffer's text that are links, such as tel:+1-555-0100, besides those md4c reads as autolinks."
   (lambda (v) (syntax-highlighting:update!)))
 
+(options:define-option fontify-code-blocks-natively #t boolean?
+  "When true, a fenced code block's text is coloured as its language, as the language's highlighter colours a buffer of it."
+  (lambda (v) (syntax-highlighting:update!)))
+
+(options:define-option fontify-code-block-default-language #f (lambda (v) (or (not v) (string? v)))
+  "The language a fenced code block that names none is coloured as, or #f to colour it as code."
+  (lambda (v) (syntax-highlighting:update!)))
+
+(options:define-option fontify-front-matter-natively #t boolean?
+  "When true, front matter between --- lines is coloured as YAML and between +++ lines as TOML."
+  (lambda (v) (syntax-highlighting:update!)))
+
 (options:define-option link-space-sub-char "_" string?
   "The text that stands for each space of a wiki link's page in the name of the file it links to.")
 
@@ -416,7 +429,7 @@
 
 (jobs:define-worker (%highlighter input emit receive)
   (import (syntax-highlighting job) (markdown highlight))
-  (serve input emit receive (make-highlight)))
+  (serve input emit receive make-highlight))
 
 (define %face-roles
   `((markup . ,markup) (markup-heading . ,markup.heading) (markup-list . ,markup.list) (markup-quote . ,markup.quote)
@@ -429,16 +442,17 @@
     (box . ,faces:constant.builtin) (underline . ,faces:markup.underline) (constant . ,faces:constant)
     (language . ,faces:type) (info . ,faces:string) (key . ,faces:variable) (value . ,faces:string)
     (comment . ,faces:comment) (tag . ,faces:type) (attribute . ,faces:variable) (attribute-value . ,faces:string)
-    (math . ,faces:string) (highlight . ,faces:match)))
+    (math . ,faces:string) (highlight . ,faces:match) (code-block . markdown.code-block)))
 
 ;; The data's version is syntax-highlighting:data-version's, never kept
 ;; here: data equal to the last moves that version without reaching the
 ;; input procedure.
 (define %data (make-weak-eq-hashtable))
 
-(define (%highlight-input buffer data)
-  (when data (eq-hashtable-set! %data buffer data))
-  (cons %face-roles (%reading buffer)))
+(define (%highlight-input buffer language data)
+  (when (and data (%markdown-buffer? buffer)) (eq-hashtable-set! %data buffer data))
+  (append (cons %face-roles (%reading buffer))
+          `(,(fontify-code-blocks-natively) ,(fontify-front-matter-natively) ,(fontify-code-block-default-language))))
 
 (define (reading buffer)
   (unless (buffers:buffer? buffer)
@@ -1544,6 +1558,12 @@
           (if box
               (values (cons (%edit (fx+ box 1) (fx+ box 2) (if (eqv? (%char doc (fx+ box 1)) #\space) checked " ")) `()) p #f)
               (values #f p #f))))))
+
+(commands:define-command (toggle-fontify-code-blocks-natively [arg (commands:prefix-argument)])
+  "Turns on or off colouring each fenced code block as its language: with no prefix argument switches it, with one turns it on when positive and off otherwise."
+  (let ([on? (if arg (fx> (commands:prefix-number) 0) (not (fontify-code-blocks-natively)))])
+    (options:set! fontify-code-blocks-natively on?)
+    (ask:message (if on? "Code blocks coloured as their language" "Code blocks not coloured as their language"))))
 
 (commands:define-command (toggle-gfm-checkbox)
   "Checks or clears the task box of the list item at each cursor; with a region, gives every task item whose line starts in it the opposite of the first one's state."
@@ -3862,7 +3882,8 @@
 (tables:set! syntax:word-characters mode "\x5f3;\x5f4;\xb7;\x2027;\xff1a;")
 (keys:bind! keymap "RET" enter-key)
 (tables:set! syntax-highlighting:highlighters mode
-  (syntax-highlighting:make-highlighter %highlighter `(,syntax-highlighting:faces ,source-links ,task-boxes ,%literal)
+  (syntax-highlighting:make-highlighter %highlighter
+    `(,syntax-highlighting:faces ,source-links ,task-boxes ,%literal ,syntax-highlighting:embedded)
     %highlight-input))
 (hooks:add! outline:sources outline-source)
 (hooks:add! folding:block-sources foldable-blocks)
@@ -3897,7 +3918,7 @@
     ("C-c C-p" . ,outline-previous) ("C-c C-f" . ,outline-next-same-level) ("C-c C-b" . ,outline-previous-same-level)
     ("C-c C-u" . ,outline-up) ("C-c <up>" . ,move-up) ("C-c <down>" . ,move-down) ("C-c <left>" . ,promote)
     ("C-c <right>" . ,demote) ("C-c C-M-h" . ,mark-subtree) ("M-RET" . ,insert-list-item) ("C-c C-j" . ,insert-list-item)
-    ("C-c C-x u" . ,move-up) ("C-c C-x d" . ,move-down) ("C-c C-x l" . ,promote) ("C-c C-x r" . ,demote)
+    ("C-c C-x C-f" . ,toggle-fontify-code-blocks-natively) ("C-c C-x u" . ,move-up) ("C-c C-x d" . ,move-down) ("C-c C-x l" . ,promote) ("C-c C-x r" . ,demote)
     ("M-n" . ,next-link) ("M-p" . ,previous-link) ("S-TAB" . ,shifttab) ("C-c S-<up>" . ,table-delete-row)
     ("C-c S-<down>" . ,table-insert-row) ("C-c S-<left>" . ,table-delete-column) ("C-c S-<right>" . ,table-insert-column)))
 (keys:remap! keymap editing:indent-region indent-lines)

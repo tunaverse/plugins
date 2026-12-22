@@ -23,6 +23,7 @@
 
 (languages:define-language "python"
   (mode mode)
+  (aliases "py" "py3" "python3" "rusthon")
   (file-names "py" "pyi" "pyw" "SConstruct" "SConscript")
   (interpreters "python")
   (grammar python)

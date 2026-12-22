@@ -26,7 +26,7 @@
           (mutable data)))
 
 (define (%open grammar text files excluded drawn)
-  (make-%session grammar (make-highlight) (document:from-utf8 (string->utf8 text)) files excluded drawn '()
+  (make-%session grammar (make-highlight (make-compiled-queries)) (document:from-utf8 (string->utf8 text)) files excluded drawn '()
                  (make-vector (string-length text) #f) #f))
 
 (define open

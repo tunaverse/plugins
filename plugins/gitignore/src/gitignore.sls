@@ -16,6 +16,7 @@
 
 (languages:define-language "gitignore"
   (mode mode)
+  (aliases "ignore" "git-ignore" "ignore-list")
   (file-names ".gitignore" ".git/info/exclude" "git/ignore")
   (grammar gitignore)
   (line-comments ("#"))

@@ -14,6 +14,7 @@
 
 (languages:define-language "plaintext"
   (mode mode)
+  (aliases "text" "fundamental")
   (file-names "txt" "text"))
 
 (define (%set-local-options) (options:set-local! files:require-final-newline #t views:wrap-lines #t))

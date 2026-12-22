@@ -10,7 +10,7 @@
 
 (jobs:define-worker (worker input emit receive) (void))
 
-(define (input buffer data) #f)
+(define (input buffer language data) #f)
 
 (test "make-highlighter checks its worker, its layer types and its input procedure"
   (check (syntax-highlighting:highlighter? (tables:ref syntax-highlighting:highlighters "marks" #f)))

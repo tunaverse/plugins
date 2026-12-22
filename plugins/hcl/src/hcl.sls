@@ -39,6 +39,7 @@
 
 (languages:define-language "hcl"
   (mode mode)
+  (aliases "opentofu")
   (file-names "hcl" "nomad")
   (grammar hcl)
   (line-comments ("#") ("//"))

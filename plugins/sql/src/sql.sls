@@ -16,6 +16,7 @@
 
 (languages:define-language "sql"
   (mode mode)
+  (aliases "sqlite")
   (file-names "sql")
   (grammar sql)
   (line-comments ("--"))

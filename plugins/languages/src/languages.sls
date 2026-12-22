@@ -10,6 +10,9 @@
 (tables:define-table interpreters
   "Maps a language to the programs a #! line of its files names, a list of strings.")
 
+(tables:define-table aliases
+  "Maps a language to the other names text gives it, such as a code block's py for python, a list of strings.")
+
 (tables:define-table grammar
   "Maps a language to its tree-sitter grammar, made with languages:define-grammar.")
 
@@ -135,7 +138,7 @@
     (syntax-case x ()
       [(_ id clause ...)
        (let ([clause (%clauses who x #'(clause ...)
-                       '(mode file-names interpreters grammar line-comments block-comments strings brackets
+                       '(mode file-names interpreters aliases grammar line-comments block-comments strings brackets
                          word-characters symbol-characters))])
          (define (expression name)
            (syntax-case (clause name) () [(_ e) #'e] [c (syntax-violation who "invalid clause" x #'c)]))
@@ -156,6 +159,10 @@
                                  #`(let ([v #,(string-list 'interpreters)])
                                      (check-strings 'languages:define-language "programs" v)
                                      (tables:set! interpreters language v)))
+                            (and (clause 'aliases)
+                                 #`(let ([v #,(string-list 'aliases)])
+                                     (check-strings 'languages:define-language "aliases" v)
+                                     (tables:set! aliases language v)))
                             (and (clause 'grammar)
                                  #`(let ([v #,(expression 'grammar)])
                                      (unless (grammar? v) (assertion-violation 'languages:define-language "not a grammar" v))
@@ -228,6 +235,7 @@
 
 (define file-names-of (%reader 'languages:file-names-of file-names '() %strings? "a list of file name patterns"))
 (define interpreters-of (%reader 'languages:interpreters-of interpreters '() %strings? "a list of programs"))
+(define aliases-of (%reader 'languages:aliases-of aliases '() %strings? "a list of aliases"))
 (define line-comments-of (%reader 'languages:line-comments-of line-comments '() %delimiters? "a list of delimiters"))
 (define block-comments-of (%reader 'languages:block-comments-of block-comments '() %delimiters? "a list of delimiters"))
 (define strings-of (%reader 'languages:strings-of strings '() %delimiters? "a list of delimiters"))
@@ -244,3 +252,23 @@
               (let ([entry (find (lambda (e) (eq? (cdr e) ancestor)) entries)])
                 (and entry (car entry))))
             (modes:ancestry m))))
+
+;; No table lists every language, so a language is any key of the
+;; tables that describe one.
+(define (of-name name)
+  (unless (string? name)
+    (assertion-violation 'languages:of-name "not a name" name))
+  (let ([named? (lambda (language) (string-ci=? language name))]
+        [languages (list-sort string<?
+                     (fold-left (lambda (acc table)
+                                  (fold-left (lambda (acc entry)
+                                               (if (or (not (string? (car entry))) (member (car entry) acc)) acc (cons (car entry) acc)))
+                                             acc (tables:entries table)))
+                                '()
+                                (list mode file-names interpreters aliases grammar line-comments block-comments strings
+                                      brackets word-characters symbol-characters)))])
+    (or (find named? languages)
+        (find (lambda (language)
+                (let ([listed (tables:ref aliases language '())])
+                  (and (list? listed) (exists (lambda (a) (and (string? a) (named? a))) listed))))
+              languages))))

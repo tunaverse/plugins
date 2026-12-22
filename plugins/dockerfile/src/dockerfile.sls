@@ -16,6 +16,7 @@
 
 (languages:define-language "dockerfile"
   (mode mode)
+  (aliases "containerfile")
   (file-names "Dockerfile" "Containerfile" "Dockerfile.*" "Containerfile.*" "dockerfile")
   (grammar dockerfile)
   (line-comments ("#" word-start))

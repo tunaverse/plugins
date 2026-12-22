@@ -114,7 +114,7 @@
       (if (and (pair? more) (car more)) (loop '()) v))))
 
 (define (fresh-values text)
-  (settled! (make-highlight) (document:from-utf8 (string->utf8 text)) '() (make-vector (string-length text) #f)))
+  (settled! (make-highlight (make-compiled-queries)) (document:from-utf8 (string->utf8 text)) '() (make-vector (string-length text) #f)))
 
 (define (slice v from to)
   (let ([out (make-vector (- to from))])
@@ -123,7 +123,7 @@
 (define pieces '#("(" ")" "[" "]" "{" "}" "'" "\"" "\"\"\"" "#" "\n" "x" "f(" " " "é" "{a}"))
 
 (test "after any edits, the brackets are those of the text read afresh"
-  (let ([highlight (make-highlight)] [seed 7])
+  (let ([highlight (make-highlight (make-compiled-queries))] [seed 7])
     (define (random! n) (set! seed (mod (+ (* seed 1103515245) 12345) 2147483648)) (mod (quotient seed 65536) n))
     (let loop ([round 0] [text (treesit-test:sample "sample")] [v #f])
       (let ([v (or v (settled! highlight (document:from-utf8 (string->utf8 text)) '() (make-vector (string-length text) #f)))])

@@ -26,6 +26,7 @@
 
 (languages:define-language "json"
   (mode mode)
+  (aliases "geojson" "jsonl" "sarif" "topojson")
   (file-names "json" "geojson" "webmanifest" ".prettierrc" ".babelrc")
   (grammar json)
   (strings ("\"" "\"" (escape #\\) line-bound))
@@ -33,6 +34,7 @@
 
 (languages:define-language "jsonc"
   (mode jsonc-mode)
+  (aliases "json-with-comments")
   (file-names "jsonc" "tsconfig.json" "jsconfig.json" ".eslintrc.json" "devcontainer.json")
   (grammar json)
   (line-comments ("//"))

@@ -19,6 +19,7 @@
 ;; nothing, and a quote left open ends with its line.
 (languages:define-language "html"
   (mode mode)
+  (aliases "xhtml")
   (file-names "html" "htm" "xhtml" "shtml")
   (grammar html)
   (block-comments ("<!--" "-->"))

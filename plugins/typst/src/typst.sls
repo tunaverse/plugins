@@ -16,6 +16,7 @@
 
 (languages:define-language "typst"
   (mode mode)
+  (aliases "typ")
   (file-names "typ")
   (grammar typst)
   (line-comments ("//"))

@@ -126,7 +126,8 @@
 
 (jobs:define-worker (%highlighter input emit receive)
   (import (syntax-highlighting job) (treesit highlight))
-  (serve input emit receive (make-highlight)))
+  (let ([compiled (make-compiled-queries)])
+    (serve input emit receive (lambda () (make-highlight compiled)))))
 
 ;; views gives the clients' ranges in no particular order; sorted, the
 ;; same ranges make an equal input, which is not sent again.
@@ -144,9 +145,12 @@
   (let ([doc (buffers:document buffer)])
     (document:offset doc (document:length doc) (document:unit bytes))))
 
-(define (%highlight-input buffer problems)
-  (let* ([language (languages:of (modes:major-mode buffer))]
-         [grammar (%grammar-of language)])
+(define (%highlight-input buffer language problems)
+  (let ([grammar (%grammar-of language)]
+        ;; A range of the buffer in another language is a document of its
+        ;; own, at positions of its own and with none of the buffer's
+        ;; brackets.
+        [own? (equal? language (languages:of (modes:major-mode buffer)))])
     ;; A job's problems are the grammar's and its queries', which languages
     ;; may share.
     (when (and grammar problems)
@@ -173,8 +177,8 @@
                                        (list nvim-treesitter-queries))
                                (languages:grammar-name grammar) "highlights"))
              (excluded-captures)
-             (%drawn-ranges buffer)
-             (and (syntax:brackets-used? buffer)
+             (if own? (%drawn-ranges buffer) '())
+             (and own? (syntax:brackets-used? buffer)
                   (let ([pairs (syntax:mode-bracket-pairs (modes:major-mode buffer))]) (and (pair? pairs) pairs))))])))
 
 (define highlighter

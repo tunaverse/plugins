@@ -16,6 +16,7 @@
 
 (languages:define-language "gitattributes"
   (mode mode)
+  (aliases "git-attributes")
   (file-names ".gitattributes" ".git/info/attributes" "git/attributes")
   (grammar gitattributes)
   (line-comments ("#"))

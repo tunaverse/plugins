@@ -20,6 +20,7 @@
 ;; brackets are text, as a string's are.
 (languages:define-language "xml"
   (mode mode)
+  (aliases "rss" "xsd" "wsdl")
   (file-names "xml" "xsd" "xsl" "xslt" "svg" "rss" "atom" "plist" "csproj" "fsproj" "vbproj" "props" "targets"
               "gpx" "kml" "opml" "wsdl" "xaml" "xliff" "xlf" "ui" "glade")
   (grammar xml)

@@ -90,4 +90,16 @@
     font-size: var(--markdown-markup-tag-font-size, var(--markdown-markup-font-size, revert-layer));
     text-decoration: var(--markdown-markup-tag-text-decoration, var(--markdown-markup-text-decoration, revert-layer));
   }
+
+  [data-face="markdown.code-block"] {
+    color: var(--markdown-code-block-color, revert-layer);
+    background-color: var(--markdown-code-block-background,
+      var(--faces-markup-raw-block-background, var(--faces-markup-raw-background, revert-layer)));
+    font-weight: var(--markdown-code-block-font-weight, revert-layer);
+    font-style: var(--markdown-code-block-font-style, revert-layer);
+    font-family: var(--markdown-code-block-font-family,
+      var(--faces-markup-raw-block-font-family, var(--faces-markup-raw-font-family, var(--tuna-font-code))));
+    font-size: var(--markdown-code-block-font-size, revert-layer);
+    text-decoration: var(--markdown-code-block-text-decoration, revert-layer);
+  }
 }

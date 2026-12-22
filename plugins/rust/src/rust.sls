@@ -18,6 +18,7 @@
 ;; delimiter.
 (languages:define-language "rust"
   (mode mode)
+  (aliases "rs")
   (file-names "rs")
   (grammar rust)
   (line-comments ("//"))

@@ -16,6 +16,7 @@
 
 (languages:define-language "makefile"
   (mode mode)
+  (aliases "make" "mf" "bsdmake")
   (file-names "Makefile" "makefile" "GNUmakefile" "mk" "mak" "make")
   (interpreters "make" "gmake")
   (grammar make)

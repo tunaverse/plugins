@@ -10,9 +10,9 @@
 
 (jobs:define-worker (%highlighter input emit receive)
   (import (syntax-highlighting job) (syntax-highlighting-test log-highlight))
-  (serve input emit receive highlight))
+  (serve input emit receive (lambda () highlight)))
 
 (tables:set! syntax-highlighting:highlighters mode
   (syntax-highlighting:make-highlighter %highlighter (list syntax-highlighting:faces)
-    (lambda (buffer data) faces:comment)))
+    (lambda (buffer language data) faces:comment)))
 (tables:set! auto-mode:file-names "log" mode)

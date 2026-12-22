@@ -16,6 +16,7 @@
 
 (languages:define-language "nix"
   (mode mode)
+  (aliases "nixos")
   (file-names "nix")
   (grammar nix)
   (line-comments ("#"))

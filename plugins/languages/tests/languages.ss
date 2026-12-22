@@ -11,6 +11,7 @@
   (check-equal? shellish (tables:ref languages:mode "shellish" #f))
   (check-equal? '("shellish" ".shellishrc") (tables:ref languages:file-names "shellish" #f))
   (check-equal? '("shellish") (tables:ref languages:interpreters "shellish" #f))
+  (check-equal? '("shl" "shell-ish") (tables:ref languages:aliases "shellish" #f))
   (check (eq? languages-test/shellish:shellish (tables:ref languages:grammar "shellish" #f)))
   (check-equal? '(("#" #f #f #t #f)) (map delimiter-fields (tables:ref languages:line-comments "shellish" #f)))
   (check-equal? '(("\"" "\"" #\\ #f #f) ("'" "'" #f #f #f)) (map delimiter-fields (tables:ref languages:strings "shellish" #f)))
@@ -58,6 +59,8 @@
                 (let () (languages:define-language "x" (mode 'nothing:mode)) #f))
   (check-raises (buffers-test:raised? 'languages:define-language "not a list of file name patterns")
                 (let () (languages:define-language "x" (file-names "a" "")) #f))
+  (check-raises (buffers-test:raised? 'languages:define-language "not a list of aliases")
+                (let () (languages:define-language "x" (aliases "a" "")) #f))
   (check-raises (buffers-test:raised? 'languages:define-language "not a grammar")
                 (let () (languages:define-language "x" (grammar "bash")) #f))
   (check-raises (buffers-test:raised? 'languages:define-language "not a language")
@@ -80,8 +83,8 @@
   (check-equal? "twin-a" (languages:of twin)))
 
 (test "each fact has a checked reader: the entry, else the empty value, raising for an entry of another shape, naming the language"
-  (check-equal? '(("shellish" ".shellishrc") ("shellish") (#\( #\{) "_-" #f)
-                (list (languages:file-names-of "shellish") (languages:interpreters-of "shellish")
+  (check-equal? '(("shellish" ".shellishrc") ("shellish") ("shl" "shell-ish") (#\( #\{) "_-" #f)
+                (list (languages:file-names-of "shellish") (languages:interpreters-of "shellish") (languages:aliases-of "shellish")
                       (map car (languages:brackets-of "shellish")) (languages:symbol-characters-of "shellish")
                       (languages:word-characters-of "shellish")))
   (check-equal? '(("#") () ("\"" "'"))
@@ -89,28 +92,43 @@
                      (list (languages:line-comments-of "shellish") (languages:block-comments-of "shellish")
                            (languages:strings-of "shellish"))))
   (check (eq? languages-test/shellish:shellish (languages:grammar-of "shellish")))
-  (check-equal? '(() () () () () () #f #f #f)
-                (list (languages:file-names-of "none") (languages:interpreters-of "none") (languages:line-comments-of "none")
+  (check-equal? '(() () () () () () () #f #f #f)
+                (list (languages:file-names-of "none") (languages:interpreters-of "none") (languages:aliases-of "none")
+                      (languages:line-comments-of "none")
                       (languages:block-comments-of "none") (languages:strings-of "none") (languages:brackets-of "none")
                       (languages:word-characters-of "none") (languages:symbol-characters-of "none") (languages:grammar-of "none")))
   (let ([configuration '(configuration)])
     (call-as-owner configuration
       (lambda ()
         (for-each (lambda (t) (tables:set! t "broken" 'junk))
-                  (list languages:file-names languages:interpreters languages:line-comments languages:block-comments
+                  (list languages:file-names languages:interpreters languages:aliases languages:line-comments languages:block-comments
                         languages:strings languages:brackets languages:word-characters languages:symbol-characters
                         languages:grammar))))
     (for-each
       (lambda (read who message)
         (check-raises (buffers-test:raised-with? who message '("broken" junk)) (read "broken")))
-      (list languages:file-names-of languages:interpreters-of languages:line-comments-of languages:block-comments-of
-            languages:strings-of languages:brackets-of languages:word-characters-of languages:symbol-characters-of
-            languages:grammar-of)
-      '(languages:file-names-of languages:interpreters-of languages:line-comments-of languages:block-comments-of
+      (list languages:file-names-of languages:interpreters-of languages:aliases-of languages:line-comments-of
+            languages:block-comments-of languages:strings-of languages:brackets-of languages:word-characters-of
+            languages:symbol-characters-of languages:grammar-of)
+      '(languages:file-names-of languages:interpreters-of languages:aliases-of languages:line-comments-of languages:block-comments-of
         languages:strings-of languages:brackets-of languages:word-characters-of languages:symbol-characters-of
         languages:grammar-of)
-      '("the entry is not a list of file name patterns" "the entry is not a list of programs"
+      '("the entry is not a list of file name patterns" "the entry is not a list of programs" "the entry is not a list of aliases"
         "the entry is not a list of delimiters" "the entry is not a list of delimiters" "the entry is not a list of delimiters"
         "the entry is not a list of pairs of characters" "the entry is not a string" "the entry is not a string"
         "the entry is not a grammar")))
   (check-raises (buffers-test:raised? 'languages:strings-of "not a language") (languages:strings-of 'shellish)))
+
+(test "a name in text stands for the language it names or that lists it as an alias, ignoring case"
+  (check-equal? '("shellish" "shellish" "shellish" "shellish" "envish" #f #f)
+                (map languages:of-name '("shellish" "SHELLISH" "shl" "Shell-Ish" "envish" "nosuch" "")))
+  (check-raises (buffers-test:raised? 'languages:of-name "not a name") (languages:of-name 'shl)))
+
+(test "a language's own identifier wins over another language's alias of the same name"
+  (languages:define-language "claimer" (aliases "envish" "claimed"))
+  (check-equal? '("envish" "claimer") (map languages:of-name '("envish" "claimed"))))
+
+(test "of two languages listing one alias, the first by name stands for it"
+  (languages:define-language "zz-second" (aliases "twice"))
+  (languages:define-language "aa-first" (aliases "twice"))
+  (check-equal? "aa-first" (languages:of-name "twice")))

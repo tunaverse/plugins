@@ -12,6 +12,7 @@
   (mode mode)
   (file-names "shellish" ".shellishrc")
   (interpreters "shellish")
+  (aliases "shl" "shell-ish")
   (grammar shellish)
   (line-comments ("#" word-start))
   (strings ("\"" "\"" (escape #\\)) ("'" "'"))

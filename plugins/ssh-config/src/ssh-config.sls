@@ -16,6 +16,7 @@
 
 (languages:define-language "ssh_config"
   (mode mode)
+  (aliases "sshconfig" "sshdconfig" "ssh-config" "sshd_config")
   (file-names ".ssh/config" "ssh_config" ".ssh/config.d/*.conf" "ssh_config.d/*.conf")
   (grammar ssh_config)
   (line-comments ("#"))

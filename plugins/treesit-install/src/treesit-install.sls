@@ -134,7 +134,10 @@ rm -rf \"$3\"")
             (rename-file (%temporary grammar) (treesit:grammar-file grammar))
             (for-each delete-file (other-files grammar))
             (ask:message (format "Installed the tree-sitter grammar for ~a" (languages:grammar-name grammar)))
-            (for-each syntax-highlighting:update! (%grammar-buffers grammar)))
+            (for-each syntax-highlighting:update! (%grammar-buffers grammar))
+            ;; A range of any buffer, such as a Markdown code block, may be
+            ;; in a language of the grammar.
+            (syntax-highlighting:update!))
           (ask:message (%failure-text grammar))))))
 
 (define (%missing-grammar buffer)

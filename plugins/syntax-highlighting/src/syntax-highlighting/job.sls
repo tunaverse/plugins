@@ -138,17 +138,20 @@
           (if (fx< a b) (hull acc (cons a b)) acc)))
       #f ranges))
 
+  (define (record-overlapping record start end)
+    (if (vector? record)
+        (let loop ([k (fx- (vector-length record) 1)] [acc '()])
+          (if (fx< k 0)
+              acc
+              (loop (fx- k 1)
+                    (let ([s (vector-ref record k)])
+                      (if (and (fx< (car s) end) (fx> (cadr s) start)) (cons s acc) acc)))))
+        (spans-overlapping record start end)))
+
   ;; The range widens to hold whole spans, since set-spans! keeps the part
   ;; of a span outside its range.
   (define (update index record range n size start-of end-of)
-    (let* ([spans (if (vector? record)
-                      (let loop ([k (fx- (vector-length record) 1)] [acc '()])
-                        (if (fx< k 0)
-                            acc
-                            (loop (fx- k 1)
-                                  (let ([s (vector-ref record k)])
-                                    (if (and (fx< (car s) (cdr range)) (fx> (cadr s) (car range))) (cons s acc) acc)))))
-                      (spans-overlapping record (car range) (cdr range)))]
+    (let* ([spans (record-overlapping record (car range) (cdr range))]
            [start (fold-left (lambda (m s) (fxmin m (car s))) (car range) spans)]
            [end (fold-left (lambda (m s) (fxmax m (cadr s))) (cdr range) spans)])
       (list index
@@ -165,11 +168,42 @@
        (values (car answer) (cadr answer) (caddr answer))]
       [else (assertion-violation 'serve "not a layer's spans" answer)]))
 
-  (define (serve input emit receive highlight)
+  ;; Only for ranges sorted and apart.
+  (define (outside span ranges)
+    (let loop ([a (car span)] [ranges ranges] [acc '()])
+      (cond
+        [(or (null? ranges) (fx<= (cadr span) (caar ranges)))
+         (reverse (if (fx< a (cadr span)) (cons (list a (cadr span) (caddr span)) acc) acc))]
+        [(fx<= (cdar ranges) a) (loop a (cdr ranges) acc)]
+        [else
+         (loop (fxmax a (cdar ranges)) (cdr ranges)
+               (if (fx< a (caar ranges)) (cons (list a (caar ranges) (caddr span)) acc) acc))])))
+
+  (define (with-base value base)
+    (cond
+      [(not base) value]
+      [(assq 'face value)
+       => (lambda (entry)
+            (let ([faces (cdr entry)])
+              (cons (cons 'face (append (if (list? faces) faces (list faces)) (list base)))
+                    (remq entry value))))]
+      [else (cons (cons 'face base) value)]))
+
+  (define (serve input emit receive make-highlight)
+    (unless (procedure? make-highlight)
+      (assertion-violation 'serve "not a procedure" make-highlight))
+    (case (and (pair? input) (car input))
+      [(buffer) (serve-buffer (cdr input) emit receive (make-highlight))]
+      [(embedded) (serve-embedded (cdr input) emit receive make-highlight)]
+      [else (assertion-violation 'serve "not a highlighting job's input" input)]))
+
+  (define (serve-buffer input emit receive highlight)
     (let ([version (list-ref input 0)] [doc (list-ref input 1)] [given (list-ref input 2)]
-          [faces? (list-ref input 3)] [faces-index (list-ref input 4)] [count (list-ref input 5)])
+          [faces? (list-ref input 3)] [faces-index (list-ref input 4)] [embedded-index (list-ref input 5)]
+          [count (list-ref input 6)])
       (let ([records (make-vector count #f)] [held (make-vector count '())] [edited (make-vector count '())]
-            [edits '()] [dirty? #t] [more? #f] [last-data #f] [data-version #f])
+            [edits '()] [dirty? #t] [more? #f] [last-data #f] [data-version #f]
+            [answered '()] [guest-spans (make-spans)] [sent? #f])
         (define (shown? i) (or faces? (not (eqv? i faces-index))))
         ;; A whole answer stays the vector it came as, holding the edits since,
         ;; until a range answer or a resend needs a store: filling one costs
@@ -190,15 +224,66 @@
           (if (null? (vector-ref held i)) (vector-ref records i) (store-of! i)))
         (define (emit-updates! updates)
           (unless (null? updates)
+            (set! sent? #t)
             (emit (list 'spans version updates))))
+        (define (base-at position)
+          (let ([record (and embedded-index (current-record! embedded-index))])
+            (and record
+                 (exists (lambda (span) (let ([base (assq 'base (caddr span))]) (and base (cdr base))))
+                         (record-overlapping record position (fx+ position 1))))))
+        ;; Each range an embedded highlighter answered shows its spans over
+        ;; the range's base face, and the host's spans everywhere else. The
+        ;; range widens to whole spans and whole answered ranges, since
+        ;; set-spans! keeps the part of a span outside its range.
+        (define (composite range n size start-of end-of)
+          (let ([record (current-record! faces-index)])
+            (let widen ([a (car range)] [b (cdr range)])
+              (let* ([own (if record (record-overlapping record a b) '())]
+                     [a* (fold-left (lambda (m s) (fxmin m (car s))) a own)]
+                     [b* (fold-left (lambda (m s) (fxmax m (cadr s))) b own)]
+                     [inside (filter (lambda (r) (and (fx< (car r) b*) (fx> (cdr r) a*))) answered)]
+                     [a* (fold-left (lambda (m r) (fxmin m (car r))) a* inside)]
+                     [b* (fold-left (lambda (m r) (fxmax m (cdr r))) b* inside)])
+                (if (not (and (fx= a a*) (fx= b b*)))
+                    (widen a* b*)
+                    (let* ([kept (apply append (map (lambda (s) (outside s inside)) own))]
+                           [laid (apply append
+                                   (map (lambda (r)
+                                          (let* ([base (base-at (car r))]
+                                                 [spans (map (lambda (s)
+                                                               (list (fxmax (car s) (car r)) (fxmin (cadr s) (cdr r))
+                                                                     (with-base (caddr s) base)))
+                                                             (spans-overlapping guest-spans (car r) (cdr r)))]
+                                                 [gaps (if base
+                                                           (outside (list (car r) (cdr r) (list (cons 'face base)))
+                                                                    (map (lambda (s) (cons (car s) (cadr s))) spans))
+                                                           '())])
+                                            (append spans gaps)))
+                                        inside))]
+                           [all (list-sort (lambda (x y) (fx< (car x) (car y)))
+                                  (filter (lambda (s) (fx< (car s) (cadr s))) (append kept laid)))])
+                      (list faces-index
+                            (if (fx= a 0) 0 (start-of a))
+                            (if (fx= b n) size (end-of b))
+                            (map (lambda (s) (list (start-of (car s)) (end-of (cadr s)) (caddr s))) all))))))))
+        (define (emission i record range n start-of end-of)
+          (if (and (eqv? i faces-index) (pair? answered))
+              (composite range n (document:length doc) start-of end-of)
+              (update i record range n (document:length doc) start-of end-of)))
         (define (whole-updates indices)
           (let ([n (text-length doc)])
             (let-values ([(start-of end-of) (position-mapping doc n)])
               (fold-right
                 (lambda (i acc)
                   (let ([record (current-record! i)])
-                    (if record (cons (update i record (cons 0 n) n (document:length doc) start-of end-of) acc) acc)))
+                    (if record (cons (emission i record (cons 0 n) n start-of end-of) acc) acc)))
                 '() indices))))
+        (define (range-updates! start end)
+          (when (and faces-index (shown? faces-index) (vector-ref records faces-index))
+            (let ([n (text-length doc)])
+              (let-values ([(start-of end-of) (position-mapping doc n)])
+                (emit-updates!
+                  (list (emission faces-index (current-record! faces-index) (cons start end) n start-of end-of)))))))
         (define (answer! i answer n start-of end-of)
           (let-values ([(start end spans) (answer-range answer n)])
             (let* ([whole? (vector? answer)]
@@ -218,10 +303,11 @@
                    (splice! store 0 n new)
                    (vector-set! records i store))])
               (vector-set! edited i (ranges-without (vector-ref edited i) start end))
-              (and range (shown? i) (update i (vector-ref records i) range n (document:length doc) start-of end-of)))))
+              (and range (shown? i) (emission i (vector-ref records i) range n start-of end-of)))))
         (define (answered! layers data more)
           (unless (and (list? layers) (fx= (length layers) count))
             (assertion-violation 'serve "not a list of spans for each layer" layers))
+          (set! sent? #f)
           (let ([n (text-length doc)])
             (let-values ([(start-of end-of) (position-mapping doc n)])
               (let loop ([i 0] [layers layers] [updates '()])
@@ -233,9 +319,13 @@
           ;; the version is sent alone.
           (when data
             (cond
-              [(not (equal? data last-data)) (emit (list 'data version data))]
-              [(not (eqv? version data-version)) (emit (cons 'data-version version))])
+              [(not (equal? data last-data)) (set! sent? #t) (emit (list 'data version data))]
+              [(not (eqv? version data-version)) (set! sent? #t) (emit (cons 'data-version version))])
             (set! data-version version))
+          ;; The embedded ranges are read on the main thread only once they
+          ;; are known current, which a run that sent nothing must say.
+          (when (and embedded-index (not sent?))
+            (emit (cons 'answered version)))
           (set! last-data data)
           (set! more? (and more #t)))
         (define (run!)
@@ -265,6 +355,9 @@
                      [record (spans-map! record start (list-ref message 3) inserted #f #f #t)]))
                  (vector-set! edited i (ranges-with (ranges-moved (vector-ref edited i) edit)
                                                     start (fx+ start inserted))))
+               (unless (null? answered)
+                 (spans-map! guest-spans start (list-ref message 3) inserted #f #f #t)
+                 (set! answered (ranges-moved answered edit)))
                (set! dirty? #t))]
             [(input)
              (set! given (cdr message))
@@ -273,7 +366,20 @@
              (set! faces? (cdr message))
              (when (and faces? faces-index)
                (emit-updates! (whole-updates (list faces-index))))]
-            [(resend) (emit-updates! (whole-updates (filter shown? (iota count))))]))
+            [(resend) (emit-updates! (whole-updates (filter shown? (iota count))))]
+            ;; An embedded highlighter's spans change only the composite, so
+            ;; they are laid without running the highlighter again.
+            [(embedded)
+             (let ([ranges (list-ref message 1)])
+               (for-each (lambda (r) (splice! guest-spans (car r) (cdr r) '#())) ranges)
+               (vector-for-each (lambda (x) (spans-add! guest-spans (car x) (cadr x) (caddr x))) (list-ref message 2))
+               (for-each (lambda (r) (set! answered (ranges-with answered (car r) (cdr r)))) ranges)
+               (range-updates! (caar ranges) (cdar (last-pair ranges))))]
+            [(plain)
+             (let ([start (list-ref message 1)] [end (list-ref message 2)])
+               (splice! guest-spans start end '#())
+               (set! answered (ranges-without answered start end))
+               (range-updates! start end))]))
         (let loop ()
           (when (or dirty? more?) (run!))
           (unless more? (take! (receive)))
@@ -282,4 +388,71 @@
               (unless (eof-object? message)
                 (take! message)
                 (drain))))
-          (loop))))))
+          (loop)))))
+
+  (define-record-type document-state
+    (sealed #t)
+    (fields highlight (mutable doc) (mutable version) (mutable given) (mutable edits) (mutable dirty?) (mutable more?)
+            (mutable last-data)))
+
+  ;; Answers go undiffed and for faces alone, since the host's job
+  ;; compares them with what it holds.
+  (define (serve-embedded input emit receive make-highlight)
+    (let ([faces-index (list-ref input 0)] [count (list-ref input 1)] [documents (make-eqv-hashtable)])
+      (define (busy? d) (or (document-state-dirty? d) (document-state-more? d)))
+      (define (answered! id d layers data more)
+        (unless (and (list? layers) (fx= (length layers) count))
+          (assertion-violation 'serve "not a list of spans for each layer" layers))
+        (let* ([doc (document-state-doc d)] [n (text-length doc)] [version (document-state-version d)])
+          (let-values ([(start end spans) (answer-range (list-ref layers faces-index) n)]
+                       [(start-of end-of) (position-mapping doc n)])
+            (when (fx< start end)
+              (emit (list 'answer id version
+                          (if (fx= start 0) 0 (start-of start))
+                          (if (fx= end n) (document:length doc) (end-of end))
+                          (vector-map (lambda (s) (list (start-of (car s)) (end-of (cadr s)) (caddr s)))
+                                      (clipped spans start end))))))
+          (when (and data (not (equal? data (document-state-last-data d))))
+            (emit (list 'data id version data)))
+          (document-state-last-data-set! d data)
+          (document-state-more?-set! d (and more #t))))
+      (define (run! id d)
+        (let ([since (reverse (document-state-edits d))])
+          (document-state-edits-set! d '())
+          (document-state-dirty?-set! d #f)
+          (call-with-values (lambda () ((document-state-highlight d) (document-state-doc d) (document-state-given d) since))
+            (case-lambda
+              [(layers data) (answered! id d layers data #f)]
+              [(layers data more) (answered! id d layers data more)]))))
+      (define (take! message)
+        (case (car message)
+          [(open)
+           (hashtable-set! documents (list-ref message 1)
+             (make-document-state (make-highlight) (list-ref message 3) (list-ref message 2) (list-ref message 4)
+                                  '() #t #f #f))]
+          [(edit)
+           (let ([d (hashtable-ref documents (list-ref message 1) #f)])
+             (when d
+               (document-state-version-set! d (list-ref message 2))
+               (document-state-doc-set! d (list-tail message 6))
+               (document-state-edits-set! d (cons (list (list-ref message 3) (list-ref message 4) (list-ref message 5))
+                                                  (document-state-edits d)))
+               (document-state-dirty?-set! d #t)))]
+          [(input)
+           (let ([d (hashtable-ref documents (cadr message) #f)])
+             (when d
+               (document-state-given-set! d (cddr message))
+               (document-state-dirty?-set! d #t)))]
+          [(close) (hashtable-delete! documents (cadr message))]))
+      (let loop ()
+        (let-values ([(ids ds) (hashtable-entries documents)])
+          (let ([busy (filter (lambda (k) (busy? (vector-ref ds k))) (iota (vector-length ds)))])
+            (for-each (lambda (k) (run! (vector-ref ids k) (vector-ref ds k))) busy)
+            (unless (exists (lambda (k) (busy? (vector-ref ds k))) (iota (vector-length ds)))
+              (take! (receive)))))
+        (let drain ()
+          (let ([message (receive 0)])
+            (unless (eof-object? message)
+              (take! message)
+              (drain))))
+        (loop)))))

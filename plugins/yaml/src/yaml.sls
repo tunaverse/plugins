@@ -16,6 +16,7 @@
 
 (languages:define-language "yaml"
   (mode mode)
+  (aliases "yml")
   (file-names "yml" "yaml" ".clang-format" ".clang-tidy")
   (grammar yaml)
   (line-comments ("#" word-start))

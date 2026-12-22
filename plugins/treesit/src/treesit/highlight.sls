@@ -1,5 +1,5 @@
 (library (treesit highlight)
-  (export query-files make-highlight piece-size
+  (export query-files make-compiled-queries make-highlight piece-size
           document-source source-bytes byte->char char->byte query-string)
   ;; tree-sitter finds a node's parent by descending from the root, so the
   ;; ancestor predicates read a walk of the queried range instead.
@@ -1134,7 +1134,14 @@
          (for-all (lambda (r) (and (pair? r) (fixnum? (car r)) (fixnum? (cdr r)))) (list-ref given 4))
          (or (not (list-ref given 5)) (bracket-pairs? (list-ref given 5)))))
 
-  (define (make-highlight)
+  ;; A job colouring many documents of one language, such as the code
+  ;; blocks of a Markdown file, loads its grammar and compiles its query
+  ;; once: compiling Python's takes about 40 ms.
+  (define (make-compiled-queries) (make-hashtable equal-hash equal?))
+
+  (define (make-highlight compiled)
+    (unless (hashtable? compiled)
+      (assertion-violation 'make-highlight "not compiled queries" compiled))
     (let ([setup #f] [language #f] [highlights #f] [problems '()] [excluded #f]
           [parser #f] [tree #f] [source #f]
           [pending '()] [done '()] [records '()] [drawn '()] [drawn-given #f]
@@ -1228,13 +1235,18 @@
       (define (start! file name files)
         (reset!)
         (set! setup (list file name files))
-        (guard (c [(or (language-load-error? c) (language-version-error? c))
-                   (set! problems (list (list 'grammar-error file (condition-message c))))])
-          (set! language (load-language file name))
-          (let-values ([(h ps) (compile-highlights language (map car files))])
-            (set! highlights h)
-            (set! problems ps))
-          (set! parser (make-parser language))))
+        (let ([found (or (hashtable-ref compiled setup #f)
+                         (let ([made (guard (c [(or (language-load-error? c) (language-version-error? c))
+                                                (list #f #f (list (list 'grammar-error file (condition-message c))))])
+                                       (let ([language (load-language file name)])
+                                         (let-values ([(h ps) (compile-highlights language (map car files))])
+                                           (list language h ps))))])
+                           (hashtable-set! compiled setup made)
+                           made))])
+          (set! language (car found))
+          (set! highlights (cadr found))
+          (set! problems (caddr found))
+          (when language (set! parser (make-parser language)))))
       (define (whole!)
         (set! pending (if (fx> (source-length source) 0) (list (cons 0 (source-length source))) '()))
         (set! done '()))
