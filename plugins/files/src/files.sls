@@ -1,6 +1,6 @@
 #!tuna
 (import (buffers) (document) (jobs) (commands) (keys) (ask) (ending) (files disk) (files paths) (hooks) (options) (tables)
-        (saved))
+        (saved) (only (host) host-real-path))
 
 (define %self (current-owner))
 
@@ -69,33 +69,44 @@
         (substring folder 0 (fx- n 1))
         folder)))
 
-;; Files are named by their true paths, so the home folder is matched as
-;; HOME gives it and resolved through symbolic links too. A home of / is
-;; left alone, as Emacs leaves it, since every path would start with ~.
+;; Files are named by their true paths, so the home folder is matched
+;; resolved through symbolic links, the form ~ stands for, and as HOME
+;; gives it too. A home of / is left alone, as Emacs leaves it, since
+;; every path would start with ~.
 (define (%home-forms home)
   (let ([given (and home (%without-final-slash home))])
     (if (and given (fx> (string-length given) 1))
-        (let ([true (true-path given)])
-          (if (or (string=? true given) (fx<= (string-length true) 1)) (list given) (list given true)))
+        (let ([true (host-real-path given)])
+          (if (or (not true) (string=? true given) (fx<= (string-length true) 1)) (list given) (list true given)))
         '())))
 
-;; Resolving the home folder reads the disk, so it is done once for each
-;; value of HOME.
-(define %home-folders-of #f)
+;; Resolving the home folder reads the disk, so it is done as this body
+;; runs, and again only for another value of HOME.
+(define %home-folders-of
+  (let ([home (getenv "HOME")]) (cons home (%home-forms home))))
 
 (define (%home-folders)
-  (let ([home (getenv "HOME")])
-    (unless (and %home-folders-of (equal? (car %home-folders-of) home))
-      (set! %home-folders-of (cons home (%home-forms home))))
-    (cdr %home-folders-of)))
+  (let ([home (getenv "HOME")] [known %home-folders-of])
+    (if (equal? (car known) home)
+        (cdr known)
+        (let ([forms (%home-forms home)])
+          (set! %home-folders-of (cons home forms))
+          forms))))
 
-(define (abbreviated-path path)
+(define (portable-path path)
   (unless (string? path)
-    (assertion-violation 'files:abbreviated-path "not a string" path))
+    (assertion-violation 'files:portable-path "not a string" path))
   (let ([home (find (lambda (home) (%within? path home)) (%home-folders))])
     (if home
         (string-append "~" (substring path (string-length home) (string-length path)))
         path)))
+
+;; Users advise this one to show folders under other names, which
+;; expanded-path cannot undo, so a path is never saved as this gives it.
+(define (abbreviated-path path)
+  (unless (string? path)
+    (assertion-violation 'files:abbreviated-path "not a string" path))
+  (portable-path path))
 
 ;; The disk is not read, as Emacs's expand-file-name does not read it, so
 ;; a .. after a symbolic link leaves the link's text, not its target. A
@@ -115,8 +126,8 @@
                      [(and (fx> n 0) (char=? (string-ref path 0) #\~))
                       (unless (or (fx= n 1) (char=? (string-ref path 1) #\/))
                         (assertion-violation 'files:expanded-path "a path starting with ~user" path))
-                      (let ([home (getenv "HOME")])
-                        (if (fx= n 1) (or home "/") (string-append (or home "") (substring path 1 n))))]
+                      (let ([home (if (null? (%home-folders)) "" (car (%home-folders)))])
+                        (if (fx= n 1) home (string-append home (substring path 1 n))))]
                      [else (string-append folder "/" path)])]
             [parts (fold-left
                      (lambda (kept part)
@@ -235,7 +246,11 @@
 
 (define (%saved-visit-path v) (if (string? v) v (cadr v)))
 
-(saved:define-saved %visits '() (lambda (v) (and (list? v) (for-all %saved-visit? v))))
+(define (%saved-visits-with change)
+  (lambda (visits) (map (lambda (v) (if (string? v) (change v) (list 'literal (change (cadr v))))) visits)))
+
+(saved:define-saved %visits '() (lambda (v) (and (list? v) (for-all %saved-visit? v)))
+  (%saved-visits-with portable-path) (%saved-visits-with expanded-path))
 
 (define-condition-type &canceled &error %make-canceled %canceled?)
 
@@ -1355,7 +1370,8 @@
 (define (visited-elsewhere-condition? v)
   (%visited-elsewhere? v))
 
-(saved:define-saved recent-files '() (lambda (v) (and (list? v) (for-all string? v))))
+(saved:define-saved recent-files '() (lambda (v) (and (list? v) (for-all string? v)))
+  (lambda (v) (map portable-path v)) (lambda (v) (map expanded-path v)))
 
 (options:define-option recent-limit 20 (lambda (v) (or (not v) (and (fixnum? v) (fx>= v 0))))
   "How many paths files:recent-files keeps, the most recent; #f keeps every one.")

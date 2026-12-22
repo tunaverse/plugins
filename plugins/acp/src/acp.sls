@@ -1,5 +1,5 @@
 #!tuna
-(import (jsonrpc) (processes) (downloads) (json-rpc) (hooks) (tables) (saved)
+(import (jsonrpc) (processes) (downloads) (json-rpc) (files) (hooks) (tables) (saved)
         (only (datetime) rfc3339->instant instant->time-utc))
 
 (define %self (current-owner))
@@ -277,7 +277,12 @@
 
 (define %agent-logins (make-eq-hashtable))
 
-(saved:define-saved %saved-sessions '() (lambda (v) (and (list? v) (for-all vector? v))))
+(define (%sessions-with change)
+  (lambda (entries)
+    (map (lambda (e) (let ([e (vector-copy e)]) (vector-set! e 1 (change (vector-ref e 1))) e)) entries)))
+
+(saved:define-saved %saved-sessions '() (lambda (v) (and (list? v) (for-all vector? v)))
+  (%sessions-with files:portable-path) (%sessions-with files:expanded-path))
 
 ;; A turn ends with Tuna, so the next Tuna has to know which sessions had
 ;; one: pairs of an agent's name and a session's id.
@@ -1122,7 +1127,7 @@
        (assertion-violation 'acp:start "not a session id" session-id))
      (or (and session-id
               (find (lambda (s) (and (equal? (%session-id s) session-id) (not (%session-exited? s)))) %sessions))
-         (let ([s (%make-session! agent-name directory session-id)])
+         (let ([s (%make-session! agent-name (files:expanded-path directory) session-id)])
            (%open! s)
            (%save!)
            (%changed! s)

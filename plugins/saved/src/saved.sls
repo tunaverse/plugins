@@ -1,14 +1,14 @@
 #!tuna
 (import (plugins) (plain-data) (only (host) host-sync-file!))
 
-;; stored is value as it was when set, and initial-copy initial as it was
-;; when defined, in copies no other code holds, so the writer can print
-;; them while the originals change in place.
+;; stored is value as written when it was set, and initial-copy initial as
+;; written when it was defined, in copies no other code holds, so the
+;; writer can print them while the originals change in place.
 (define-record-type (%saved %make-saved %saved?)
   (nongenerative)
   (sealed #t)
-  (fields symbol file (mutable initial) (mutable initial-copy) (mutable check) (mutable value)
-          (mutable stored)))
+  (fields symbol file (mutable initial) (mutable initial-copy) (mutable check)
+          (mutable value->written) (mutable value) (mutable stored)))
 
 (define %by-procedure (make-weak-eq-hashtable))
 
@@ -30,11 +30,20 @@
   (unless (check v)
     (assertion-violation who (format "~s is not a valid value for ~s" v symbol))))
 
+;; Checked first, so that a converter is given only values the check
+;; accepts.
+(define (%written-copy who symbol check value->written v)
+  (%check-valid who symbol check v)
+  (plain-data:copy who (value->written v)))
+
 ;; A check that raises rejects the value, but a cancel goes through, so a
 ;; check that never returns can be ended.
 (define (%accepts? check v)
   (guard (c [(not (cancelled? c)) #f])
     (check v)))
+
+(define (%check-converter name v)
+  (unless (procedure? v) (assertion-violation 'saved:define-saved (string-append name " is not a procedure") v)))
 
 (define %folder
   (let ([data (getenv "XDG_DATA_HOME")])
@@ -98,27 +107,30 @@
   (guard (c [(i/o-error? c) (report c)])
     (rename-file file (%rejected-file file))))
 
-(define (%read-saved-file file check)
+(define (%read-saved-file file check written->value)
   (and (file-exists? file)
        (let ([found (%read-only-datum file)])
          (cond
            [(not found) (%reject! file "cannot be read") #f]
            [(not (plain-data:plain-data? (car found))) (%reject! file "holds a value that is not plain data") #f]
-           [(%accepts? check (car found)) found]
+           [(guard (c [(not (cancelled? c)) #f])
+              (let ([v (written->value (plain-data:copy 'saved:define-saved (car found)))])
+                (and (check v) (cons v (car found)))))]
            [else (%reject! file "holds a value that fails its check") #f]))))
 
 (define %main-thread (get-thread-id))
 
-(define (%define-saved owner name initial check)
+(define (%define-saved owner name initial check value->written written->value)
   (unless (eqv? (get-thread-id) %main-thread)
     (assertion-violation 'saved:define-saved "only the main thread makes changes"))
   (unless (procedure? check) (assertion-violation 'saved:define-saved "not a procedure" check))
+  (%check-converter "value->written" value->written)
+  (%check-converter "written->value" written->value)
   (let* ([symbol (if (module-file owner)
                      (string->symbol (format "~{~a~^/~}:~a" owner name))
                      name)]
-         [initial-copy (plain-data:copy 'saved:define-saved initial)]
+         [initial-copy (%written-copy 'saved:define-saved symbol check value->written initial)]
          [file (%file-for owner name)])
-    (%check-valid 'saved:define-saved symbol check initial)
     (cond
       [(hashtable-ref %states file #f)
        => (lambda (st)
@@ -128,16 +140,16 @@
                               (%saved-initial-set! st initial)
                               (%saved-initial-copy-set! st initial-copy)
                               (%saved-check-set! st check)
+                              (%saved-value->written-set! st value->written)
                               (values (%saved-value st) old-initial)))])
               (unless (%accepts? check kept)
                 (%reject-kept-value! st kept old-initial)))
             (%reader st))]
       [else
-       (let* ([found (%read-saved-file file check)]
+       (let* ([found (%read-saved-file file check written->value)]
               [st (if found
-                      (%make-saved symbol file initial initial-copy check
-                        (plain-data:copy 'saved:define-saved (car found)) (car found))
-                      (%make-saved symbol file initial initial-copy check initial initial-copy))])
+                      (%make-saved symbol file initial initial-copy check value->written (car found) (cdr found))
+                      (%make-saved symbol file initial initial-copy check value->written initial initial-copy))])
          (hashtable-set! %states file st)
          (%reader st))])))
 
@@ -165,16 +177,17 @@
 
 (define-syntax define-saved
   (syntax-rules ()
-    [(_ id initial check)
+    [(_ id initial check) (define-saved id initial check (lambda (v) v) (lambda (v) v))]
+    [(_ id initial check value->written written->value)
      (begin
-       (define-public id (%define-saved (current-owner) 'id initial check))
+       (define-public id (%define-saved (current-owner) 'id initial check value->written written->value))
        (define-values () (begin (%register! id (current-owner) 'id) (values))))]))
 
 ;; Queued at once: the queue keeps one request per file, so a datum set
 ;; again before the writer takes it is written once.
 (define (set! s v)
-  (let* ([st (%of 'saved:set! s)] [stored (plain-data:copy 'saved:set! v)])
-    (%check-valid 'saved:set! (%saved-symbol st) (%saved-check st) v)
+  (let* ([st (%of 'saved:set! s)]
+         [stored (%written-copy 'saved:set! (%saved-symbol st) (%saved-check st) (%saved-value->written st) v)])
     (with-mutex %mutex
       (%saved-value-set! st v)
       (%saved-stored-set! st stored)

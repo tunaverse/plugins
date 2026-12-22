@@ -19,7 +19,8 @@
          (let ([names (directory-list root)])
            (cond
              [(null? names) #f]
-             [(null? (cdr names)) (string-append root "/" (car names) path ".ss")]
+             [(null? (cdr names)) (let ([path (files:portable-path path)])
+                                 (string-append root "/" (car names) (if (char=? (string-ref path 0) #\/) "" "/") path ".ss"))]
              [else (errorf 'log-of "~s holds more than one log folder: ~s" root names)])))))
 
 (define (logged? path)

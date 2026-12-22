@@ -16,6 +16,12 @@
     (check-equal? '(idle) (pi-test:activities!))
     (check-equal? (list-ref args 3) (pi:chat-session-id chat))))
 
+(test "a chat's folder is as files:expanded-path gives it, so it is the same folder after a restart"
+  (let ([chat (pi:start (string-append home "/./gone/../"))])
+    (check-equal? (string-append home "/") (pi:chat-directory chat))
+    (check-equal? home (test-pi:folder (pi-test:fake chat)))
+    (pi:stop! chat)))
+
 (test "once Pi answers, the chat has Pi's state: model, thinking level, session, compaction, use and commands, and an empty transcript"
   (let* ([chat (pi-test:started home)] [f (pi-test:fake chat)])
     (test-runner:wait-until (lambda () (= 4 (length (test-pi:requests f)))))

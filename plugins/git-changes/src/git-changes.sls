@@ -1020,7 +1020,10 @@
               (arguments? arguments)
               (or (not given) (and (pair? given) (boolean? (car given)) (string? (cdr given))))))))
 
-(saved:define-saved drafts '() (lambda (v) (and (list? v) (for-all %saved-draft? v))))
+(define (%drafts-with change) (lambda (drafts) (map (lambda (d) (cons (change (car d)) (cdr d))) drafts)))
+
+(saved:define-saved drafts '() (lambda (v) (and (list? v) (for-all %saved-draft? v)))
+  (%drafts-with files:portable-path) (%drafts-with files:expanded-path))
 
 (define (%draft->datum d)
   (let ([aside (%draft-aside d)] [amending (%draft-amending d)] [given (%draft-given d)])

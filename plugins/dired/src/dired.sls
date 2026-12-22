@@ -54,7 +54,8 @@
 
 (tables:define-table name-keymap "Keys on an entry's name, for clicks.")
 
-(saved:define-saved %folders '() (lambda (v) (and (list? v) (for-all string? v))))
+(saved:define-saved %folders '() (lambda (v) (and (list? v) (for-all string? v)))
+  (lambda (v) (map files:portable-path v)) (lambda (v) (map files:expanded-path v)))
 
 (modes:define-major-mode mode (parent modes:special) (lighter "Folder") (keymap keymap) (hook mode-hook) (plugin-only #t))
 

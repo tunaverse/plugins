@@ -1,5 +1,5 @@
 #!tuna
-(import (buffers) (files) (undo) (undo-log disk) (undo-log writer) (ask) (hooks) (options) (scopes) (saved)
+(import (buffers) (files) (undo) (undo-log disk) (undo-log writer) (ask) (hooks) (options) (scopes) (saved) (plugins)
         (only (host) host-real-path))
 
 (define %self (current-owner))
@@ -31,7 +31,7 @@
 
 ;; Saved data is kept by the plugin's source, so a fork names a folder of
 ;; its own and never reads the original's logs.
-(saved:define-saved %log-folder "" string?)
+(saved:define-saved %log-folder "" string? files:portable-path files:expanded-path)
 
 (module %internals
   (read-with-log note-visit! note-saved! note-killed! note-silent-edit! note-rename! flush-logs! logged?
@@ -89,8 +89,9 @@
       (and ((keep-log?) path) #t)))
 
   (define (log-name path)
-    (string-append (%log-folder) (if (and (fx> (string-length path) 0) (char=? (string-ref path 0) #\/)) "" "/")
-                   path))
+    (let ([path (files:portable-path path)])
+      (string-append (%log-folder) (if (and (fx> (string-length path) 0) (char=? (string-ref path 0) #\/)) "" "/")
+                     path)))
 
   (define (log-file path) (string-append (log-name path) ".ss"))
 
@@ -450,7 +451,7 @@
     (when (string=? (%log-folder) "")
       (let ([t (current-time 'time-utc)])
         (saved:set! %log-folder
-          (format "~a/.local/share/tuna/undo-log/~a" (getenv "HOME")
+          (format "~a/undo-log/~a" (plugins:data-folder)
                   (+ (* (time-second t) 1000000000) (time-nanosecond t)))))))
 
   (define writer #f)

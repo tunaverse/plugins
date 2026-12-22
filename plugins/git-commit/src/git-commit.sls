@@ -273,13 +273,16 @@
          [else (and (ask:y-or-n? "Nothing staged.  Commit all uncommitted changes? ")
                     (append arguments '("--all")))])])))
 
+(define (%begun-with change) (lambda (begun) (map (lambda (b) (cons (change (car b)) (cdr b))) begun)))
+
 ;; What was asked as a message was begun is not asked again as it is
 ;; committed, however many tries that takes and over a restart, while the
 ;; repository is where it was asked about: at the same HEAD, and in the
 ;; same merge if in any. Each is a list of the root, that place, whether
 ;; the commit amends, and its git-commit:committer-date.
 (saved:define-saved %begun '()
-  (lambda (v) (and (list? v) (for-all (lambda (b) (and (list? b) (fx= (length b) 4) (string? (car b)) (list? (cadr b)) (boolean? (caddr b)) (memq (cadddr b) '(now keep)) #t)) v))))
+  (lambda (v) (and (list? v) (for-all (lambda (b) (and (list? b) (fx= (length b) 4) (string? (car b)) (list? (cadr b)) (boolean? (caddr b)) (memq (cadddr b) '(now keep)) #t)) v)))
+  (%begun-with files:portable-path) (%begun-with files:expanded-path))
 
 (define (%place repository)
   (let ([state (git:sequence-state repository)])

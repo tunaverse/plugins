@@ -201,7 +201,12 @@
 (tables:define-table mouse-keymap "Mouse keys on the screen of a program that takes the mouse.")
 (tables:define-table %link-keymap "Mouse keys on a link.")
 
-(saved:define-saved %folder #f (lambda (v) (or (not v) (string? v))))
+(saved:define-saved %folder #f (lambda (v) (or (not v) (string? v)))
+  (lambda (v) (and v (files:portable-path v))) (lambda (v) (and v (files:expanded-path v))))
+
+(define (%terminals-with change)
+  (lambda (entries)
+    (map (lambda (e) (let ([e (vector-copy e)]) (vector-set! e 3 (change (vector-ref e 3))) e)) entries)))
 
 (saved:define-saved %terminals '()
   (lambda (v)
@@ -212,7 +217,8 @@
                          (or (not (vector-ref e 2)) (and (list? (vector-ref e 2)) (for-all string? (vector-ref e 2))))
                          (string? (vector-ref e 3))
                          (memq (vector-ref e 4) '(semi-char char copy))))
-                  v))))
+                  v)))
+  (%terminals-with files:portable-path) (%terminals-with files:expanded-path))
 
 (define (%entry-name e) (vector-ref e 0))
 (define (%entry-id e) (vector-ref e 1))

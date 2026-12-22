@@ -142,4 +142,4 @@
         (lambda ()
           (and (file-directory? root)
                (let ([entries (directory-list root)])
-                 (and (pair? entries) (file-exists? (string-append root "/" (car entries) path ".ss"))))))))))
+                 (and (pair? entries) (file-exists? (string-append root "/" (car entries) "/~/saved.txt.ss"))))))))))

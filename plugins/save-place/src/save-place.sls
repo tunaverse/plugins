@@ -24,8 +24,11 @@
 (options:define-option ignored-file-predicate %version-control-file? procedure?
   "A procedure of a file's path that returns true for a file whose place save-place does not keep.")
 
+(define (%places-with change) (lambda (places) (map (lambda (p) (cons (change (car p)) (cdr p))) places)))
+
 (saved:define-saved places '()
-  (lambda (v) (and (list? v) (for-all (lambda (p) (and (pair? p) (string? (car p)) (fixnum? (cdr p)) (fx>= (cdr p) 0))) v))))
+  (lambda (v) (and (list? v) (for-all (lambda (p) (and (pair? p) (string? (car p)) (fixnum? (cdr p)) (fx>= (cdr p) 0))) v)))
+  (%places-with files:portable-path) (%places-with files:expanded-path))
 
 (define (%keep-place! buffer)
   (let ([path (files:path buffer)])

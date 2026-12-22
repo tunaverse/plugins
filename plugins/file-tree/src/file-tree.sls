@@ -46,7 +46,15 @@
 
 (define (%folder-path folder) (if (pair? folder) (cdr folder) folder))
 
-(saved:define-saved pinned-folders '() %folders?)
+(define (%folders-with change)
+  (lambda (folders) (map (lambda (f) (if (pair? f) (cons (car f) (change (cdr f))) (change f))) folders)))
+
+(saved:define-saved pinned-folders '() %folders?
+  (%folders-with files:portable-path) (%folders-with files:expanded-path))
+
+(define (%folds-with change)
+  (lambda (trees)
+    (map (lambda (tree) (cons (car tree) (map (lambda (f) (cons (change (car f)) (cdr f))) (cdr tree)))) trees)))
 
 ;; For each tree's name, a list of pairs of a path and whether it is
 ;; open: the open folders and the closed roots, those shown last first.
@@ -56,7 +64,8 @@
          (for-all (lambda (tree)
                     (and (pair? tree) (string? (car tree)) (list? (cdr tree))
                          (for-all (lambda (f) (and (pair? f) (string? (car f)) (boolean? (cdr f)))) (cdr tree))))
-                  v))))
+                  v)))
+  (%folds-with files:portable-path) (%folds-with files:expanded-path))
 
 (define (%with-slash folder)
   (let ([n (string-length folder)])

@@ -512,10 +512,20 @@
               (%kept-turn? turn) (%kept-notification? notification) (integer? seen) (exact? seen) (boolean? gone?)
               (or (not known) (%member? known (%statuses))) (%natural? known-at)))))
 
+(define (%kept-with change)
+  (define (kept-agent v)
+    (let ([v (vector-copy v)])
+      (vector-set! v 3 (change (vector-ref v 3)))
+      (vector-set! v 4 (change (vector-ref v 4)))
+      (vector-set! v 9 (map kept-agent (vector-ref v 9)))
+      v))
+  (lambda (kept) (map (lambda (e) (cons (kept-agent (car e)) (cdr e))) kept)))
+
 ;; Pairs of an agent and how many starts it has been without its source
 ;; telling of it.
 (saved:define-saved %kept '()
-  (lambda (v) (and (list? v) (for-all (lambda (e) (and (pair? e) (%natural? (cdr e)) (%kept-agent? (car e)))) v))))
+  (lambda (v) (and (list? v) (for-all (lambda (e) (and (pair? e) (%natural? (cdr e)) (%kept-agent? (car e)))) v)))
+  (%kept-with files:portable-path) (%kept-with files:expanded-path))
 
 (define (%agent->kept a)
   (let ([t (%agent-turn a)] [n (%agent-notification a)])

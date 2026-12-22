@@ -38,7 +38,7 @@
 
 (define (log-in home name)
   (let ([root (string-append home "/.local/share/tuna/undo-log")])
-    (string-append root "/" (car (directory-list root)) home "/" name ".ss")))
+    (string-append root "/" (car (directory-list root)) "/~/" name ".ss")))
 
 (define (bytes-of file) (call-with-port (open-file-input-port file) get-bytevector-all))
 

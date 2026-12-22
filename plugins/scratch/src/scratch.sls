@@ -1,6 +1,6 @@
 #!tuna
 (import (buffers) (document) (modes) (views) (layout) (files) (undo) (undo-log disk) (undo-log writer)
-        (commands) (options) (saved) (tables) (hooks))
+        (commands) (options) (saved) (tables) (hooks) (plugins))
 
 (define %self (current-owner))
 
@@ -13,7 +13,7 @@
 (options:define-option keep? #t boolean?
   "Whether each scratch buffer's name, mode, modified flag, text and undo history outlast a restart. While false nothing is written, and exit deletes what was kept.")
 
-(saved:define-saved %folder "" string?)
+(saved:define-saved %folder "" string? files:portable-path files:expanded-path)
 
 (saved:define-saved %scratches '()
   (lambda (v)
@@ -55,7 +55,7 @@
     (when (string=? (%folder) "")
       (let ([t (current-time 'time-utc)])
         (saved:set! %folder
-          (format "~a/.local/share/tuna/scratch/~a" (getenv "HOME")
+          (format "~a/scratch/~a" (plugins:data-folder)
                   (+ (* (time-second t) 1000000000) (time-nanosecond t)))))))
 
   (define (new-id)

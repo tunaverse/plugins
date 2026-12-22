@@ -1,5 +1,5 @@
 #!tuna
-(import (processes) (jobs) (json) (hooks) (options) (timers) (saved)
+(import (processes) (jobs) (json) (files) (hooks) (options) (timers) (saved)
         (only (datetime) rfc3339->instant instant->time-utc))
 
 (define %self (current-owner))
@@ -24,6 +24,10 @@
 
 (define-condition-type &refused &error %make-refused refused?)
 
+(define (%chats-with change)
+  (lambda (entries)
+    (map (lambda (e) (let ([e (vector-copy e)]) (vector-set! e 1 (change (vector-ref e 1))) e)) entries)))
+
 (saved:define-saved %chats '()
   (lambda (v)
     (and (list? v)
@@ -35,7 +39,8 @@
                          (list? (vector-ref e 5)) (for-all string? (vector-ref e 5))
                          (list? (vector-ref e 6)) (for-all (lambda (s) (and (pair? s) (string? (car s)) (string? (cdr s)))) (vector-ref e 6))
                          (list? (vector-ref e 7)) (for-all (lambda (w) (and (vector? w) (fx= (vector-length w) 3))) (vector-ref e 7))))
-                  v))))
+                  v)))
+  (%chats-with files:portable-path) (%chats-with files:expanded-path))
 
 (define (%saved-session-id e) (vector-ref e 0))
 (define (%saved-directory e) (vector-ref e 1))
@@ -1341,7 +1346,7 @@
        (error 'pi:start %version-refusal))
      (or (and session-id
               (find (lambda (c) (equal? (%chat-session-id c) session-id)) %live-chats))
-         (let ([chat (make-chat directory (or session-id (make-session-id)))])
+         (let* ([directory (files:expanded-path directory)] [chat (make-chat directory (or session-id (make-session-id)))])
            (set! %live-chats (append %live-chats (list chat)))
            (cond
              [session-id

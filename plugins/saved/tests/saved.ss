@@ -107,6 +107,38 @@
                     "stored.ss" "trailing.ss.rejected" "wrong.ss.rejected")
                   (sort string<? (directory-list (saved-test/files:file (saved-test/files:source) "saved-test" "hist"))))))
 
+(test "a datum with converters is written in one form and held, set and checked in the other; setting the value it has writes the file again; one whose converter raises, or whose value fails the check, is moved aside with a warning"
+  (let ([converted (lambda (name) (saved-test/files:file (saved-test/files:source) "saved-test" "converted" name))])
+    (for-each (lambda (name text) (saved-test/files:write-text! (converted (string-append name ".ss")) text))
+      '("read-back" "unconverted" "wrong") '("(\"pair\")" "(\"dozen\")" "(\"half\")"))
+    (let ([reported (test-runner:reports-during (lambda () (load-module! '(saved-test converted))) 2)])
+      (check-equal? 2 (length reported))
+      (check (for-all warning? reported)))
+    (let* ([env (environment '(saved-test converted))] [named (lambda (name) (eval (string->symbol (string-append "saved-test/converted:" name)) env))]
+           [datum (named "set")])
+      (check-equal? '(2 1 1 1) (map (lambda (name) ((named name))) '("read-back" "unconverted" "wrong" "set")))
+      (check-equal? '("read-back.ss" "unconverted.ss.rejected" "wrong.ss.rejected")
+                    (sort string<? (directory-list (path-parent (converted "set.ss")))))
+      (check-equal? '("pair") (saved-test/files:stored (converted "read-back.ss")))
+      (saved:set! (named "read-back") ((named "read-back")))
+      (saved-test/files:wait-for-stored! (converted "read-back.ss") '("two"))
+      (saved:set! datum 2)
+      (check-equal? 2 (datum))
+      (saved-test/files:wait-for-stored! (converted "set.ss") '("two"))
+      (check-raises assertion-violation? (saved:set! datum '("one")))
+      (check-raises error? (saved:set! datum 4))
+      (check-raises assertion-violation? (saved:set! datum 3))
+      (check-equal? 2 (datum))
+      (check-equal? '("two") (saved-test/files:stored (converted "set.ss")))
+      (check (for-all (lambda (thread) (= thread (get-thread-id))) ((named "converters")))))))
+
+(test "a converter must be a procedure"
+  (for-each
+    (lambda (name converters)
+      (write-module! name (string-append "#!tuna\n(import (saved))\n(saved:define-saved wrong '() list? " converters ")\n"))
+      (check-raises assertion-violation? (load-module! (list (string->symbol name)))))
+    '("no-writer" "no-reader") '("'x values" "values 'x")))
+
 (test "a check that never returns can be ended, and the stored file stays"
   (let ([x (saved-test/files:file (saved-test/files:source) "saved-test" "looping" "x.ss")])
     (saved-test/files:write-text! x "1")

@@ -628,7 +628,8 @@
   (%project-root project))
 
 (saved:define-saved known-roots '()
-  (lambda (v) (and (list? v) (for-all (lambda (root) (and (absolute? root) (string=? root (with-slash root)))) v))))
+  (lambda (v) (and (list? v) (for-all (lambda (root) (and (absolute? root) (string=? root (with-slash root)))) v)))
+  (lambda (v) (map files:portable-path v)) (lambda (v) (map files:expanded-path v)))
 
 (hooks:define-hook known-excluded
   "Called with a project before projects:remember! records its root; an entry that returns true keeps it out.")

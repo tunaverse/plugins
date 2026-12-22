@@ -44,6 +44,10 @@
 
 (define %output-kind (buffers:kind-name (buffers:constructor-kind %output)))
 
+(define (%runs-with change)
+  (lambda (entries)
+    (map (lambda (e) (let ([e (vector-copy e)]) (vector-set! e 3 (change (vector-ref e 3))) e)) entries)))
+
 (saved:define-saved %runs '()
   (lambda (v)
     (and (list? v)
@@ -54,7 +58,8 @@
                          (string? (vector-ref e 3))
                          (or (not (vector-ref e 4)) (processes:environment? (vector-ref e 4)))
                          (boolean? (vector-ref e 5)) (symbol? (vector-ref e 6)) (real? (vector-ref e 7))))
-                  v))))
+                  v)))
+  (%runs-with files:portable-path) (%runs-with files:expanded-path))
 
 (define (%entry-name e) (vector-ref e 0))
 (define (%entry-id e) (vector-ref e 1))

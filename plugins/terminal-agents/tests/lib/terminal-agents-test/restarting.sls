@@ -35,13 +35,13 @@
   (test-runner:wait-for-value status (lambda () (let ([a (titled title)]) (and a (agents:status a))))))
 
 ;; A kill of Tuna loses what is still on its way to the disk.
-(define (%wait-until-saved! module)
+(define (%wait-until-saved! module written)
   (let ([file (string-append (getenv "HOME") "/.local/share/tuna/saved/" (saved:relative-file module '%kept))])
     (test-runner:wait-until
       (lambda ()
         (test-runner:wait-for-batch)
         (and (file-exists? file)
-             (equal? (call-with-input-file file read) ((eval-in-module '(lambda () (%kept)) module))))))))
+             (equal? (call-with-input-file file read) ((eval-in-module `(lambda () ,written) module))))))))
 
 (define (start!)
   (in-shell! "1" (terminal-agents-test:start-line "claude" (claude "asking" "blocked" '(msg . "Which?") '(kind . "question"))))
@@ -76,7 +76,8 @@
   (for-each (lambda (title) (%wait-for-status! title (agents:status-name working))) %meanwhile)
   (for-each (lambda (n) (terminal-test/told:wait-until-saved! (buffers:find (number->string (+ n 1))))) (iota 15))
   (terminal-test/told:wait-for-entries! 15)
-  (for-each %wait-until-saved! '((agents) (terminal-agents)))
+  (%wait-until-saved! '(agents) '((%kept-with files:portable-path) (%kept)))
+  (%wait-until-saved! '(terminal-agents) '(%kept))
   (call-with-output-file "steady" (lambda (p) (write (facts-of %steady) p))))
 
 (define (note-pids!)

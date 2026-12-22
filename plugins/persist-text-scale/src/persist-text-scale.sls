@@ -17,10 +17,22 @@
 (options:define-option fallback-to-previous? #t boolean?
   "Whether a buffer whose category has no kept text scale takes the last scale a text-scale command set, the first time it gets its major mode.")
 
+;; A file's entry whose path is written in another form is written as a
+;; vector, no entry's own shape, since the user's category procedure may
+;; itself give a path that starts with ~.
+(define (%entry->written e)
+  (let* ([c (car e)] [path (and (list? c) (fx= (length c) 2) (eq? (car c) 'file) (string? (cadr c)) (cadr c))]
+         [portable (and path (files:portable-path path))])
+    (if (equal? path portable) e (vector portable (cdr e)))))
+
+(define (%written->entry w)
+  (if (vector? w) (cons (list 'file (files:expanded-path (vector-ref w 0))) (vector-ref w 1)) w))
+
 (saved:define-saved scales '()
   (lambda (v)
     (and (list? v)
-         (for-all (lambda (e) (and (pair? e) (plain-data:plain-data? (car e)) (or (not (cdr e)) (fixnum? (cdr e))))) v))))
+         (for-all (lambda (e) (and (pair? e) (plain-data:plain-data? (car e)) (or (not (cdr e)) (fixnum? (cdr e))))) v)))
+  (lambda (v) (map %entry->written v)) (lambda (v) (map %written->entry v)))
 
 (saved:define-saved last-scale #f (lambda (v) (or (not v) (fixnum? v))))
 

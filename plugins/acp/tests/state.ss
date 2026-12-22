@@ -20,6 +20,11 @@
   (check (acp:session-takes-prompts? s))
   (check (acp:session-steers? s)))
 
+(test "a session's folder is as files:expanded-path gives it, so it is the same folder after a restart"
+  (let ([s (acp-test:started (string-append (getenv "HOME") "/./gone/../"))])
+    (check-equal? (string-append (getenv "HOME") "/") (acp:session-directory s))
+    (acp:close! s)))
+
 (test "acp:agent-title gives an agent's title by its name"
   (check-equal? "Fake" (acp:agent-title 'fake))
   (check-equal? "Claude" (acp:agent-title acp:claude))
