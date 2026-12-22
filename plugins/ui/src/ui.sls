@@ -2153,7 +2153,7 @@
 (define %tree-row-kind (buffers:kind-name (buffers:constructor-kind %tree-row)))
 
 (define (%set-up-tree)
-  (options:set-local! buffers:revert-function tree-refresh views:wrap-lines #f views:cursor-visible #f))
+  (options:set-local! buffers:revert-function tree-refresh views:wrap-lines #f views:cursor-visible #f views:sideways-margin 0))
 
 (define (%read-when-tree-drawn view buffer) (run-asked! buffer))
 
