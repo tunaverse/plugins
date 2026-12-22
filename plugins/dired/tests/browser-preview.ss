@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (editing) (dired) (dired-test) (views-test settled) (views-test previews))
+(import (tuna) (test) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (editing) (dired) (dired-test) (views-test settled) (views-test previews) (views-test stops))
 
 (for-each (lambda (name) (dired-test:touch! (string-append "d/" name) "x\n")) '("alpha.txt" "beta.txt" "gamma.txt" "delta.txt"))
 
@@ -45,6 +45,10 @@
     (lambda (column)
       (views-test/previews:check-cursors! page (view) reset! (lambda () (click-column! "beta.txt" column)) '("<down>" "<down>" "<up>" "<right>" "<right>" "<end>" "<home>" "<left>")))
     '("mode" "size")))
+
+(test "the page puts a cursor where Tuna does at every place in the lines of a listing"
+  (reset!)
+  (views-test/stops:check-stops! page))
 
 (test "nothing the page showed raised"
   (check-equal? '#() (views-test/previews:errors page)))

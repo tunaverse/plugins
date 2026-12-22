@@ -1,5 +1,5 @@
-(import (tuna) (test) (test-browser) (cdp page) (views) (layout) (buffers) (git) (git-mode) (git-status) (git-status-test)
-        (git-test repositories) (views-test settled) (views-test previews))
+(import (tuna) (test) (test-browser) (cdp page) (views) (layout) (buffers) (git) (git-mode) (git-log) (git-branches) (git-status) (git-status-test)
+        (git-test repositories) (views-test settled) (views-test previews) (views-test stops))
 
 (define page (test-browser:open (page-options [width 1000] [height 700]) views-test/previews:script))
 
@@ -62,6 +62,18 @@
       (views-test/previews:check-cursors! page (view) (reset-to! text)
         '("<right>" "<right>" "<down>" "<down>" "<down>" "<down>" "<down>" "<up>" "<up>" "<up>" "<up>" "<up>" "<up>")))
     '("cc -o x" "y\tz" "all:")))
+
+(test "the page puts a cursor where Tuna does at every place in the lines of a status buffer with its diffs open, a log and refs"
+  (for-each (lambda (s) (let show ([s s]) (ui:show-section! (view) s) (for-each show (ui:section-children s)))) (ui:top-sections (views:buffer (view))))
+  (settle!)
+  (views-test/stops:check-stops! page)
+  (for-each
+    (lambda (keys)
+      (git-status:show repo)
+      (git-status-test:press! keys)
+      (settle!)
+      (views-test/stops:check-stops! page))
+    '("l l" "y")))
 
 (test "nothing the page showed raised"
   (check-equal? '#() (views-test/previews:errors page)))

@@ -631,7 +631,9 @@ function rowsAsShown() {
       const leftOut = (el) => Number(el?.getAttribute('data-tuna-count')) > 0
       const part = { el: host, reader: r(), before: leftOut(host.previousElementSibling), after: leftOut(host.nextElementSibling) }
       const found = position(pos) && position(count) && count !== 0 ? landing([part], [pos, side, goal], count, foreign) : null
-      return found?.state !== 'ok' ? null : { point: found.pos, side: found.side, goal: Math.round(found.x * 64) / 64, ambiguous: found.span !== null, count }
+      if (found?.state !== 'ok') return null
+      const point = r().stop(found.pos)
+      return { point, side: point === found.pos ? found.side : found.others, goal: Math.round(found.x * 64) / 64, count }
     },
     adjacent: (pos, way) => (position(pos) ? r().adjacent(pos, way) : null),
     line: (pos) => (position(pos) ? r().line(pos) : null),
@@ -639,7 +641,7 @@ function rowsAsShown() {
     element: (pos) => (position(pos) ? r().caret(pos, 1)?.el ?? null : null),
     start: (el) => (el instanceof Element && host.contains(el) ? r().start(el) : null),
     end: (el) => (el instanceof Element && host.contains(el) ? r().end(el) : null),
-    shared: (pos) => position(pos) && r().shared(pos),
+    stop: (pos) => (position(pos) ? r().stop(pos) : null),
     laid: (pos, side) => position(pos) && r().caret(pos, side) !== null,
   }
 }
@@ -668,9 +670,10 @@ function dragStep(entry, from) {
   if (item.action === 'up') drag = null
   if (anchor === null || (item.action !== 'move' && item.action !== 'up')) return null
   if (item.action === 'up' && item.drag !== true) return { n: entry.n, edits: [], cursors: from }
-  const hit = hitOf(entry)
+  const rows = rowsAsShown()
+  const hit = rows.stop(hitOf(entry))
   const selecting = hit !== anchor || (item.action === 'move' && from[0].mark !== null)
-  return hit === null || !rowsAsShown().laid(hit, 1) ? null
+  return hit === null || !rows.laid(hit, 1) ? null
     : { n: entry.n, edits: [], cursors: [{ ...typed(hit), mark: selecting ? anchor : null, temporary: selecting }] }
 }
 
@@ -696,7 +699,7 @@ function kindStep(entry) {
   })
   if (results.length === 1 && isCurrent(results[0])) return call.extend ? null : { n: entry.n, edits: [], cursors: from, current: results[0].current }
   if (results.every(isEdit)) {
-    if (preview.show !== true || call.extend || from.some((c) => c.mark !== null || c.ambiguous)) return null
+    if (preview.show !== true || call.extend || from.some((c) => c.mark !== null)) return null
     const order = results.map((e, i) => ({ ...e, i })).sort((a, b) => a.from - b.from)
     if (order.some((e, k) => k > 0 && (e.from < order[k - 1].to || e.from === order[k - 1].from))) return null
     const cursors = []
@@ -706,7 +709,7 @@ function kindStep(entry) {
     }, 0)
     return { n: entry.n, edits: order.map(({ from, to, text }) => ({ from, to, text })), cursors }
   }
-  if (!results.every((r) => isMove(r) && rows.laid(r.point, r.side))) return null
+  if (!results.every((r) => isMove(r) && rows.laid(rows.stop(r.point), r.side))) return null
   // A move with Shift sets the mark where the cursor was, or keeps the
   // one set; one without takes a mark Shift set away, and keeps any
   // other; a kind that says the mark goes takes it away.
@@ -714,7 +717,7 @@ function kindStep(entry) {
     const c = from[i]
     const [mark, temporary] = call.extend ? [c.mark ?? c.point, c.mark === null || c.temporary]
       : r.mark === null || c.temporary ? [null, false] : [c.mark, false]
-    return { point: r.point, side: r.side, mark, goal: r.goal ?? null, temporary, kept: r.kept ?? null, ambiguous: r.ambiguous === true || rows.shared(r.point) }
+    return { point: rows.stop(r.point), side: r.side, mark, goal: r.goal ?? null, temporary, kept: r.kept ?? null }
   }) }
   if (pointer) drag = step.cursors[0].mark ?? step.cursors[0].point
   // Rows that hold text Tuna has not confirmed may break elsewhere in

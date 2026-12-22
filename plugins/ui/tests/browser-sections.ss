@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-browser) (cdp page) (views) (layout) (buffers) (document) (modes) (editing) (ui) (ui-test status)
-        (views-test settled) (views-test previews))
+        (views-test settled) (views-test previews) (views-test stops))
 
 (define hunk ui-test/status:hunk)
 (define file ui-test/status:file)
@@ -48,6 +48,16 @@
 (test "n from a section's body, and the motions back and by sibling, wait"
   (check-equal? '(#f) (shown (+ (heading '(hunk . "@@ -1,3 +1,3 @@") '(file . "a.py") '(unstaged . #f)) 20) '("n")))
   (for-each (lambda (k) (check-equal? '(#f) (shown (heading '(unstaged . #f)) (list k)))) '("p" "M-n" "M-p")))
+
+(test "the page puts a cursor where Tuna does at every place in the lines of sections, and has no line to put one in in a list, whose rows are nodes"
+  (show! (heading '(unstaged . #f)))
+  (views-test/stops:check-stops! page)
+  (let ([rows (buffers:make "*rows*" (ui:list '()))])
+    (ui:set-rows! rows (document:token (buffers:document rows) 0) 30 (lambda (i) (ui:label (format "row ~a" i))) (lambda (i) #f))
+    (layout:switch-to-buffer rows)
+    (test-browser:wait-for-applied page)
+    (views-test/settled:settle! page (views:id v))
+    (check-equal? '(0 ()) (views-test/stops:compared page))))
 
 (test "nothing the page showed raised"
   (check-equal? '#() (views-test/previews:errors page)))

@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-browser) (test-runner) (cdp page) (views) (layout) (buffers) (document) (modes) (markdown) (markdown-test page)
-        (views-test settled) (views-test previews))
+        (views-test settled) (views-test previews) (views-test stops))
 
 (define page (test-browser:open (page-options [width 800] [height 600]) views-test/previews:script))
 
@@ -56,6 +56,14 @@
   (views-test/previews:delay! page 0)
   (let ([doc (buffers:document source)])
     (check-equal? "Intro text.\nindented line\nlast" (document:text doc 1 (- (document:length doc) 1)))))
+
+(test "the page puts a cursor where Tuna does at every place in the lines of rendered Markdown and a table in it"
+  (layout:switch-to-buffer
+    (markdown-test/page:make "*rendered*"
+      "# A *title*\n\nSome **bold *both*** and `code`, a [link](https://example.org) **at the end**\n\n- one\n- **two**\n  1. three\n\n> a quote\n\n| a | bb |\n|---|---|\n| *one* | two **x** |\n| | four |\n\n```scheme\n(f x)\n```\n\n![pic](x.png) after\n"))
+  (test-browser:wait-for-applied page)
+  (views-test/settled:settle! page (views:id (view)))
+  (views-test/stops:check-stops! page))
 
 (test "nothing the page showed raised"
   (check-equal? '#() (views-test/previews:errors page)))

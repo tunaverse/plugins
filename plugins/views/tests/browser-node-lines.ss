@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-browser) (cdp) (cdp page) (haml) (views) (layout) (buffers) (document) (editing) (options)
-        (views-test settled) (views-test previews))
+        (views-test settled) (views-test previews) (views-test stops))
 
 (define page (test-browser:open (page-options [width 900] [height 600]) views-test/previews:script))
 
@@ -110,16 +110,29 @@
   (check-equal? '(#f) (shown folded 3 '("<end>")))
   (check! folded (at folded "after" 2) '("<end>" "<home>" "<right>")))
 
-(test "where Tuna may stand at either side of a node's edge, an arrow goes on at once and typing waits"
-  (show! nodes (at nodes "Head: " 5))
-  (views-test/previews:delay! page 800)
-  (let* ([seen (views-test/previews:cursors-shown page (view) '("<right>" "<right>"))] [html "document.querySelector('.view-lines[contenteditable=\"true\"]').textContent"]
-         [before (evaluate html)])
-    (check-equal? (at nodes "main" 1) (vector-ref (caddr seen) 0))
-    (evaluate (format "window.__keys(~a, ['ArrowLeft', 'z'], 1)" (views:id (view))))
-    (check-equal? before (evaluate html)))
-  (views-test/previews:wait-for-inputs! page (view))
-  (views-test/previews:delay! page 0))
+(define (text-shown) (evaluate "document.querySelector('.view-lines[contenteditable=\"true\"]').textContent"))
+
+(define (keys! names) (evaluate (format "window.__keys(~a, ~a, 1)" (views:id (view)) names)))
+
+(test "at a node's edge, where several positions are one place, a character typed after an arrow shows at once where Tuna puts it"
+  (for-each
+    (lambda (p arrow)
+      (show! nodes p)
+      (views-test/previews:delay! page 800)
+      (let ([before (text-shown)])
+        (keys! (format "['~a', 'z']" arrow))
+        (let ([shown (text-shown)])
+          (views-test/previews:wait-for-inputs! page (view))
+          (views-test/previews:delay! page 0)
+          (check (not (equal? before shown)))
+          (check-equal? (text-shown) shown)
+          (check-equal? "z" (let ([q (views:point (view))]) (document:text (doc nodes) (- q 1) q)))))
+      (test-browser:press! page "DEL"))
+    (list (at nodes "Head: " 5) (at nodes "origin/main" 10) (at nodes " other words" 1))
+    '("ArrowRight" "ArrowRight" "ArrowLeft")))
+
+(test "the page puts a cursor where Tuna does at every place in the lines of nodes that start, end and meet in a line"
+  (for-each (lambda (b) (show! b 4) (views-test/stops:check-stops! page)) (list nodes cards tabs folded)))
 
 (test "nothing the page showed raised"
   (check-equal? '#() (views-test/previews:errors page)))

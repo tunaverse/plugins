@@ -147,7 +147,7 @@ export function read(roots, left, foreign, shift) {
     const at = blockElement(el)
     let b = byElement.get(at)
     if (b === undefined) {
-      b = { el: at, runs: [], units: null, emptyAt: null, emptyOffers: false, joins: new Set(), alone: false, index: blocks.length, gaps, close }
+      b = { el: at, runs: [], units: null, emptyAt: null, emptyOffers: false, joins: new Map(), alone: false, index: blocks.length, gaps, close }
       byElement.set(at, b)
       blocks.push(b)
     }
@@ -158,7 +158,7 @@ export function read(roots, left, foreign, shift) {
   // may lay out no box itself, so the block is sized by what the token
   // shows, never by an ancestor that holds other rows too.
   function aloneBlock(el) {
-    const b = { el, runs: [], units: null, emptyAt: null, emptyOffers: false, joins: new Set(), alone: true, index: blocks.length, gaps, close }
+    const b = { el, runs: [], units: null, emptyAt: null, emptyOffers: false, joins: new Map(), alone: true, index: blocks.length, gaps, close }
     blocks.push(b)
     return b
   }
@@ -210,13 +210,13 @@ export function read(roots, left, foreign, shift) {
             // where the text around it offers any and its own does not.
             const line = owner !== null && to > place.at + 1 ? blockOf(child.parentElement) : null
             const edges = line !== null && bar === open && inside !== open
-            if (line !== null) line.joins.add(place.at)
+            if (line !== null) line.joins.set(place.at, 1)
             if (edges) line.runs.push({ el: child, start: place.at, end: place.at, gaps, offers: 2, edge: 'start' })
             const outer = close
             if (owner === null) close = to - 1
             walk(child, null, inside)
             close = outer
-            if (line !== null) line.joins.add(to - 1)
+            if (line !== null) line.joins.set(to - 1, -1)
             if (edges) line.runs.push({ el: child, start: to, end: to, gaps, offers: 2, edge: 'end' })
             // A token that ends where it starts holds no position, so a
             // line that holds nothing else, as an empty line under a
@@ -235,7 +235,7 @@ export function read(roots, left, foreign, shift) {
               line.runs.push({ el: child, start: place.at, end: to, gaps, offers: bar === all ? 0 : bar === own ? start : 2 })
               // A node with nothing in it only opens and closes, so
               // where it starts, holds nothing and ends are one place.
-              if (child.matches('.node') && to === place.at + 2) line.joins.add(place.at).add(place.at + 1)
+              if (child.matches('.node') && to === place.at + 2) line.joins.set(place.at, 1).set(place.at + 1, -1)
               owner.held = true
             } else {
               aloneBlock(child).runs.push({ el: child, start: place.at, end: to, gaps, offers: bar === all ? 0 : start })
@@ -504,7 +504,7 @@ export function read(roots, left, foreign, shift) {
     if (b.plain !== undefined) return b.plain
     b.plain = false
     if (b.runs.length === 0) return (b.plain = b.emptyOffers)
-    const counted = (r) => (r.node !== undefined ? r.per === 1 : r.el.matches('.node') && (r.end - r.start <= 1 || b.joins.has(r.start)))
+    const counted = (r) => (r.node !== undefined ? r.per === 1 : r.el.matches('.node') && r.end - r.start <= 2)
     if (!b.runs.every((r) => r.offers === 2 && counted(r))) return false
     const units = unitsOf(b)
     if (b.runs.length > 1) {
@@ -531,6 +531,9 @@ export function read(roots, left, foreign, shift) {
     const [a, z] = way > 0 ? [b, next] : [next, b]
     return a.gaps === z.gaps && ended(a) && lastOf(a) < firstOf(z) ? next : null
   }
+
+  // Whether B is where a line starts, as far as the page can tell.
+  const starts = (b) => besideLine(b, -1) !== null || (b.index === 0 && b.gaps === 0)
 
   // The first thing laid out from unit I of block K on, the WAY given:
   // how many stand-ins the walk had passed when it read it, and for one
@@ -765,7 +768,8 @@ export function read(roots, left, foreign, shift) {
     // given, as Tuna's word motion goes: a letter, a digit or one of
     // WORDS is of a word, a line's end is not. The walk stops at the
     // first or last line of the text where nothing is left out beyond
-    // it. Null where it meets other than plain lines held whole.
+    // it. Null where it meets other than lines held whole, or a node's
+    // edge: some nodes stop a word there, which no mark tells.
     word(pos, way, words) {
       const inWord = (c) => /[\p{Alphabetic}\p{N}]/u.test(c) || words.includes(c)
       let b = blockWith(pos)
@@ -780,11 +784,9 @@ export function read(roots, left, foreign, shift) {
         }
         const next = besideLine(b, way)
         if (found || next === null) {
-          const edge = way > 0 ? b.index === blocks.length - 1 && b.gaps === allGaps : b.index === 0 && b.gaps === 0
+          const edge = way > 0 ? b.index === blocks.length - 1 && b.gaps === allGaps : starts(b)
           return found || edge ? (way > 0 ? lastOf(b) : first) : null
         }
-        // A word stops at the edge of a node that isolates its text, which
-        // no mark tells.
         if (next.close !== b.close) return null
         b = next
         pos = way > 0 ? firstOf(b) : lastOf(b)
@@ -795,7 +797,7 @@ export function read(roots, left, foreign, shift) {
     line(pos) {
       const b = blockWith(pos)
       if (!plainLine(b)) return null
-      return [besideLine(b, -1) !== null || (b.index === 0 && b.gaps === 0) ? firstOf(b) : null, ended(b) ? lastOf(b) : null]
+      return [starts(b) ? firstOf(b) : null, ended(b) ? lastOf(b) : null]
     },
     // The line of text POS is in and the one beside it the WAY given,
     // each its characters, a node drawn with no text as one, with where
@@ -804,7 +806,6 @@ export function read(roots, left, foreign, shift) {
     beside(pos, way) {
       const b = blockWith(pos)
       const other = plainLine(b) ? besideLine(b, way) : null
-      const starts = (line) => blocks[line.index - 1]?.gaps !== line.gaps || ended(blocks[line.index - 1])
       if (!plainLine(other) || !starts(b) || !starts(other)) return null
       const chars = (u) => (u.node !== undefined ? [...u.node.data.slice(u.a, u.b)].map((c, i) => [u.start + i, c])
         : u.end === u.start + 1 ? [[u.start, '\ufffc']] : [])
@@ -824,20 +825,29 @@ export function read(roots, left, foreign, shift) {
       const other = besideLine(b, way)
       return plainLine(other) ? (way > 0 ? firstOf(other) : lastOf(other)) : null
     },
-    // Whether POS is one place with other positions, of which only the
-    // server knows where a cursor stands.
-    shared(pos) {
+    // Where a cursor at POS stands: of the positions that are one place,
+    // the last of the deepest, as buffers:stop chooses, since Tuna puts
+    // it there. Null where no text or node read offers POS as a place.
+    stop(pos) {
       const b = blockWith(pos)
-      return b !== null && joined(b, pos)[0] < joined(b, pos)[1]
+      if (b === null) return null
+      const [lo, hi] = joined(b, pos)
+      const offers = (u) => lo <= (u.offers === 2 ? u.end : u.start) && u.start <= hi && u.offers > 0
+      if (!(b.runs.length === 0 ? b.emptyOffers : unitsOf(b).some(offers))) return null
+      let [found, depth, most] = [lo, 0, 0]
+      for (let p = lo; p < hi; p++) {
+        depth += b.joins.get(p)
+        if (depth >= most) [found, most] = [p + 1, depth]
+      }
+      return found
     },
-    // The positions of the line ends from FROM up to TO, each where one
-    // line read ends and the next begins after it.
+    // The positions of the line ends from FROM up to TO.
     breaks(from, to) {
       const found = []
       for (const b of blocks) {
         const end = lastOf(b)
         if (end === null || end < from || end >= to || !b.el.matches('.line[data-tuna-at]')) continue
-        if (b.close === null ? besideLine(b, 1) !== null : ended(b)) found.push(end)
+        if (ended(b)) found.push(end)
       }
       return found
     },
