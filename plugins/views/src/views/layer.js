@@ -13,15 +13,15 @@ let confirmedState = null
 // showed.
 let pending = []
 // The layer: what the page shows that no screen has confirmed, one step
-// per input shown, in order. A step's EDITS replace positions as shown
-// before it, apart and in order, each FROM, TO and TEXT, which may break
-// lines; CURSORS are the cursors shown after it, primary first, each its
-// POINT, SIDE, MARK, GOAL, whether the mark is TEMPORARY, and what a kind
-// KEPT through a run; RECORDS are the changes its last apply made to
-// the rows, which undo inverts newest first.
+// per input shown, in order. A step's EDIT, or null, replaces the
+// positions as shown before it FROM and TO with TEXT, which may break
+// lines; CURSOR is the primary cursor shown after it, its POINT, SIDE,
+// MARK, GOAL, whether the mark is TEMPORARY, and what a kind KEPT
+// through a run; RECORDS are the changes its last apply made to the
+// rows, which undo inverts newest first.
 let steps = []
-// The edits now in the rows, as apply wrote them: a step's last first,
-// so each edit's positions are those as shown when it was written.
+// The edits now in the rows, in the order they were written: each one's
+// positions are those as shown before it.
 let written = []
 // The elements an edit's text broke off: the position as shown where
 // each starts once the edit at AFTER - 1 is written.
@@ -301,20 +301,10 @@ function invert(records) {
   }
 }
 
-// A step's edits are written last first, so the positions of the others
-// hold; where one cannot be written, none is.
 function apply(step) {
   taken()
-  const before = written.length
-  let ok = true
-  for (let i = step.edits.length - 1; i >= 0 && ok; i--) ok = replace(step.n, step.edits[i])
+  const ok = step.edit === null || replace(step.n, step.edit)
   step.records = taken()
-  if (!ok) {
-    invert(step.records)
-    taken()
-    step.records = []
-    written.length = before
-  }
   return ok
 }
 
@@ -350,14 +340,14 @@ function highlight() {
   else CSS.highlights.delete(highlightName)
 }
 
-// The cursors the page draws: with previews off, what keys and presses
+// The cursor the page draws: with previews off, what keys and presses
 // move is followed for what later ones tell, and not drawn.
-const drawnCursors = () => steps.findLast((step) => step.unseen !== true)?.cursors ?? null
+const drawnCursor = () => steps.findLast((step) => step.unseen !== true)?.cursor ?? null
 
 function selectCursor() {
   const s = document.getSelection()
-  const c = drawnCursors()?.[0]
-  if (s === null || document.activeElement !== host || c === undefined) return
+  const c = drawnCursor()
+  if (s === null || document.activeElement !== host || c === null) return
   const at = pointAt(c.point)
   if (at === null) return
   const tail = c.mark === null ? at : pointAt(c.mark) ?? at
@@ -389,9 +379,9 @@ export function confirmed(fn) {
 }
 
 export function displayed(element) {
-  const cursors = drawnCursors()
-  if (reverted || cursors === null || element !== host?.parentElement) return null
-  return { cursors, shift: written.length === 0 ? undefined : shownAt }
+  const cursor = drawnCursor()
+  if (reverted || cursor === null || element !== host?.parentElement) return null
+  return { cursor, shift: written.length === 0 ? undefined : shownAt }
 }
 
 export const selectionShown = (ends) => ends !== null && shown !== null && same(ends[0], shown[0]) && same(ends[1], shown[1])
@@ -518,7 +508,7 @@ function stepOf(entry) {
   const to = shownEnd(entry.names[1], entry.span)
   if (from === null || to === null) return null
   if (item.type === 'select') {
-    return { n: entry.n, edits: [], cursors: [{ ...typed(to), mark: from === to ? null : from, temporary: from !== to }] }
+    return { n: entry.n, edit: null, cursor: { ...typed(to), mark: from === to ? null : from, temporary: from !== to } }
   }
   if (from > to || typeof item.text !== 'string') return null
   return edited(entry.n, { from, to, text: item.text })
@@ -526,22 +516,15 @@ function stepOf(entry) {
 
 const typed = (point) => ({ point, side: 1, mark: null, goal: null, temporary: false, kept: null })
 
-// An edit the platform makes is the primary cursor's; the others keep
-// to the text around them.
-function edited(n, e) {
-  const length = codePoints(e.text)
-  const past = (c) => ({ ...c, point: c.point <= e.from ? c.point : c.point >= e.to ? c.point + length - (e.to - e.from) : e.from + length })
-  return { n, edits: [e], cursors: [typed(e.from + length), ...cursorsNow().slice(1).map(past)] }
-}
+const edited = (n, edit) => ({ n, edit, cursor: typed(edit.from + codePoints(edit.text)) })
 
-const cursorsNow = () => (steps.length > 0 ? steps[steps.length - 1].cursors : screenCursors())
+const cursorNow = () => (steps.length > 0 ? steps[steps.length - 1].cursor : screenCursor())
 
-function screenCursors() {
-  if (confirmedState === null || !Number.isInteger(confirmedState.point)) return []
-  const given = Array.isArray(preview?.cursors) && preview.cursors.length > 0 ? preview.cursors
-    : [{ point: confirmedState.point, side: confirmedState.side, mark: confirmedState.mark === confirmedState.point ? null : confirmedState.mark }]
-  return given.map((c) => ({ point: c.point, side: c.side === -1 ? -1 : 1, mark: Number.isInteger(c.mark) ? c.mark : null,
-                             goal: Number.isFinite(c.goal) ? c.goal : null, temporary: c.temporary === true, kept: Number.isInteger(c.kept) ? c.kept : null }))
+function screenCursor() {
+  if (confirmedState === null || !Number.isInteger(confirmedState.point)) return null
+  const c = preview?.cursor ?? { ...confirmedState, mark: confirmedState.mark === confirmedState.point ? null : confirmedState.mark }
+  return { point: c.point, side: c.side === -1 ? -1 : 1, mark: Number.isInteger(c.mark) ? c.mark : null,
+           goal: Number.isFinite(c.goal) ? c.goal : null, temporary: c.temporary === true, kept: Number.isInteger(c.kept) ? c.kept : null }
 }
 
 export function definePreview(name, fn) {
@@ -662,19 +645,19 @@ function dragStep(entry, from) {
   const [item, anchor] = [entry.item, drag]
   if (item.action === 'up') drag = null
   if (anchor === null || (item.action !== 'move' && item.action !== 'up')) return null
-  if (item.action === 'up' && item.drag !== true) return { n: entry.n, edits: [], cursors: from }
+  if (item.action === 'up' && item.drag !== true) return { n: entry.n, edit: null, cursor: from }
   const rows = rowsAsShown()
   const hit = rows.stop(hitOf(entry))
-  const selecting = hit !== anchor || (item.action === 'move' && from[0].mark !== null)
+  const selecting = hit !== anchor || (item.action === 'move' && from.mark !== null)
   return hit === null || !rows.laid(hit, 1) ? null
-    : { n: entry.n, edits: [], cursors: [{ ...typed(hit), mark: selecting ? anchor : null, temporary: selecting }] }
+    : { n: entry.n, edit: null, cursor: { ...typed(hit), mark: selecting ? anchor : null, temporary: selecting } }
 }
 
 // An edit where a region is set shows nothing: what typing does to a
 // region is Tuna's options' to say.
 function kindStep(entry) {
-  const [item, from] = [entry.item, cursorsNow()]
-  if (host === null || composing !== null || preview === null || from.length === 0) return null
+  const [item, from] = [entry.item, cursorNow()]
+  if (host === null || composing !== null || preview === null || from === null) return null
   const pointer = item.type === 'pointer'
   if (pointer && item.action !== 'down') return dragStep(entry, from)
   if (pointer) drag = null
@@ -682,45 +665,31 @@ function kindStep(entry) {
   const fn = call === null ? undefined : kinds.get(call.kind)
   if (fn === undefined) return null
   const [rows, hit] = [rowsAsShown(), pointer ? hitOf(entry) : null]
-  const results = from.map((c, index) => {
-    try {
-      return fn({ ...c, index, view: host.parentElement, key: pointer ? null : keyName(item), text: pointer ? null : item.key, hit, data: preview.data ?? {}, rows })
-    } catch (e) {
-      reportError(e)
-      return null
-    }
-  })
-  if (results.length === 1 && isCurrent(results[0])) return call.extend ? null : { n: entry.n, edits: [], cursors: from, current: results[0].current }
-  if (results.every(isEdit)) {
-    if (preview.show !== true || call.extend || from.some((c) => c.mark !== null)) return null
-    const order = results.map((e, i) => ({ ...e, i })).sort((a, b) => a.from - b.from)
-    if (order.some((e, k) => k > 0 && (e.from < order[k - 1].to || e.from === order[k - 1].from))) return null
-    const cursors = []
-    order.reduce((delta, e) => {
-      cursors[e.i] = typed(e.from + delta + codePoints(e.text))
-      return delta + codePoints(e.text) - (e.to - e.from)
-    }, 0)
-    return { n: entry.n, edits: order.map(({ from, to, text }) => ({ from, to, text })), cursors }
+  let r
+  try {
+    r = fn({ ...from, view: host.parentElement, key: pointer ? null : keyName(item), text: pointer ? null : item.key, hit, data: preview.data ?? {}, rows })
+  } catch (e) {
+    reportError(e)
+    return null
   }
-  if (!results.every((r) => isMove(r) && rows.laid(rows.stop(r.point), r.side))) return null
+  if (isCurrent(r)) return call.extend ? null : { n: entry.n, edit: null, cursor: from, current: r.current }
+  if (isEdit(r)) return preview.show !== true || call.extend || from.mark !== null ? null : edited(entry.n, r)
+  if (!isMove(r)) return null
+  const point = rows.stop(r.point)
+  if (!rows.laid(point, r.side)) return null
   // A move with Shift sets the mark where the cursor was, or keeps the
   // one set; one without takes a mark Shift set away, and keeps any
   // other; a kind that says the mark goes takes it away.
-  const step = { n: entry.n, edits: [], cursors: results.map((r, i) => {
-    const c = from[i]
-    const [mark, temporary] = call.extend ? [c.mark ?? c.point, c.mark === null || c.temporary]
-      : r.mark === null || c.temporary ? [null, false] : [c.mark, false]
-    return { point: rows.stop(r.point), side: r.side, mark, goal: r.goal ?? null, temporary, kept: r.kept ?? null }
-  }) }
-  if (pointer) drag = step.cursors[0].mark ?? step.cursors[0].point
+  const [mark, temporary] = call.extend ? [from.mark ?? from.point, from.mark === null || from.temporary]
+    : r.mark === null || from.temporary ? [null, false] : [from.mark, false]
+  const cursor = { point, side: r.side, mark, goal: r.goal ?? null, temporary, kept: r.kept ?? null }
+  if (pointer) drag = mark ?? point
   // Rows that hold text Tuna has not confirmed may break elsewhere in
   // the end, so a move over them is left for Tuna to ask about.
-  const count = results[0].count
-  if (count !== undefined && results.every((r) => r.count === count) && written.length === 0) {
-    const place = (c) => [c.point, c.side, c.goal]
-    step.landing = { view: viewMark(), rows: prop('edits').version, count, moves: from.map((c, i) => [place(c), place(step.cursors[i])]) }
-  }
-  return step
+  const place = (c) => [c.point, c.side, c.goal]
+  const landing = r.count === undefined || written.length > 0 ? undefined
+    : { view: viewMark(), rows: prop('edits').version, count: r.count, from: place(from), to: place(cursor) }
+  return { n: entry.n, edit: null, cursor, landing }
 }
 
 // The rows a kind made current, each with what it was: a screen's
@@ -742,7 +711,7 @@ function show(entry, step) {
   let ok
   quietly(() => { ok = apply(step) })
   if (!ok) return false
-  step.unseen = preview?.show !== true && !native(entry.item) && step.edits.length === 0
+  step.unseen = preview?.show !== true && !native(entry.item) && step.edit === null
   if (step.current !== undefined && !step.unseen) markCurrent(step.current)
   steps.push(step)
   entry.step = step
@@ -824,9 +793,9 @@ function correction(was, gone) {
   if (was === null || was.view !== confirmedState.view || gone.some((e) => e.step === undefined)) return true
   const differs = (a, b) => a.point !== b.point || a.side !== b.side || (a.mark ?? null) !== (b.mark ?? null)
   if (gone.length === 0) return confirmedState.version !== was.version || differs(was, confirmedState)
-  const [now, predicted] = [screenCursors(), gone[gone.length - 1].step.cursors]
-  return gone.reduce((v, e) => v + e.step.edits.length, was.version) !== confirmedState.version
-    || now.length !== predicted.length || predicted.some((c, i) => differs(c, now[i]))
+  const now = screenCursor()
+  return gone.reduce((v, e) => v + (e.step.edit === null ? 0 : 1), was.version) !== confirmedState.version
+    || now === null || differs(gone[gone.length - 1].step.cursor, now)
 }
 
 // After each screen the page shows its pending inputs again, from what

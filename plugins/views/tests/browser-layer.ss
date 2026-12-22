@@ -470,7 +470,7 @@
 ;; line's text, point, and the mark where a region shows, or #f.
 (define (shown-state)
   (let ([c (evaluate (string-append
-                       "import('views-layer').then((m) => { const s = window.__host().parentElement; const c = m.displayed(s)?.cursors[0];"
+                       "import('views-layer').then((m) => { const s = window.__host().parentElement; const c = m.displayed(s)?.cursor;"
                        " if (c !== undefined) return [c.point, c.mark]; const [mark, point] = JSON.parse(s.getAttribute('selection')); return [point, mark]; })"))])
     (list (line 0) (vector-ref c 0) (let ([m (vector-ref c 1)]) (and (fixnum? m) (not (= m (vector-ref c 0))) m)))))
 

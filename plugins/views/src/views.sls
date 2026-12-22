@@ -115,7 +115,7 @@
    posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state token-mark view-mark-text
    view-client page-view! raise-scroll-limit page-to-end! recenter! follows-point? leader-of region-ranges-of
    edges-in view-edges? view-edges-start view-edges-end view-edges-first view-edges-last view-edges-across
-   watch-in move-to-row! bare-answer? skip-undrawn-questions! landings-carried move-rows
+   watch-in move-to-row! bare-answer? skip-undrawn-questions! landing-carried move-rows
    face-attributes title-attributes range-attributes text-spans-html
    anchor-record? anchor-record-id anchor-record-view anchor-record-spot anchor-record-gone?
    new-anchor! forget-anchor! anchor-of-id anchor-drawn-for? drawn-ranges-of drawn-gutter-size)
@@ -2689,22 +2689,19 @@
     (vector (point-of cursor) (cursor-record-side cursor) (and keep-goals? (cursor-record-goal-x cursor))))
 
   ;; What a page says of a key's move by rows answers one move, made by
-  ;; that key from the places and over the rows the page read: of any
+  ;; that key from the place and over the rows the page read: of any
   ;; other the page is asked.
-  (define (landings-carried v b c count keep-goals?)
-    (let* ([n (web:input-number)] [x (and n (web:input-field c "landing"))]
-           [cs (view-client v c)] [starts (map (lambda (cursor) (move-start cursor keep-goals?)) (view-record-cursors v))]
-           [moves (and (list? x) (for-all pair? x) (field-or-false x "moves"))])
+  (define (landing-carried v b c count keep-goals?)
+    (let* ([n (web:input-number)] [x (and n (web:input-field c "landing"))] [cs (view-client v c)]
+           [starts (map (lambda (cursor) (move-start cursor keep-goals?)) (view-record-cursors v))]
+           [from (and (list? x) (for-all pair? x) (field-or-false x "from"))])
       (define (same? x y) (if y (and (number? x) (= x y)) (eq? x 'null)))
-      (define (from? move start)
-        (and (vector? move) (fx= (vector-length move) 2)
-             (let ([told (vector-ref move 0)])
-               (and (vector? told) (fx= (vector-length told) 3) (for-all same? (vector->list told) (vector->list start))))))
-      (and (vector? moves) (fx= (vector-length moves) (length starts)) (for-all from? (vector->list moves) starts)
+      (and (vector? from) (fx= (vector-length from) 3) (null? (cdr starts))
+           (for-all same? (vector->list from) (vector->list (car starts)))
            (not (eqv? n (car (client-view-landed cs))))
            (eqv? (field-or-false x "count") count) (eqv? (field-or-false x "rows") (view-record-version v))
            (let* ([q (make-page-question #f 'move (cons* count (buffers:version b) starts) #f #f #f)]
-                  [told (list (cons "at" (field-or-false x "view")) (cons "to" (vector-map (lambda (move) (vector-ref move 1)) moves)))]
+                  [told (list (cons "at" (field-or-false x "view")) (cons "to" (vector (field-or-false x "to"))))]
                   [a (call/cc (lambda (miss) (moved-cursors v b q 'ok told (lambda (why) (miss '(refused))))))])
              (and (eq? (car a) 'ok)
                   (begin (client-view-landed-set! cs (cons n (make-spot b (row-landing-position (caddr a)) #f))) (cddr a)))))))
@@ -3722,15 +3719,14 @@
   ;; must not change what it measures and tells.
   (define (preview-prop v c)
     (let ([b (bound-buffer v)])
-      (and b (not (keys:pending c)) (not (keys:reading c)) (not (keys:prefix-description c))
+      (and b (null? (cdr (view-record-cursors v))) (not (keys:pending c)) (not (keys:reading c)) (not (keys:prefix-description c))
            (with-view-bound v b
              (lambda ()
-               (let ([cursors (drawn-preview-cursors v)])
-                 (and (pair? cursors) (not (keys:secret?))
-                      (list (cons "keys" (append (preview-keys v (remp mouse-key? (keys:one-key-bindings c))) (press-keys v c)))
-                            (cons "cursors" (list->vector (map (lambda (cur) (preview-cursor-prop v cur)) cursors)))
-                            (cons "data" (drawn-entries 'views:preview-data (lambda () (preview-data v))))
-                            (cons "show" (show-previews?))))))))))
+               (and (not (keys:secret?))
+                    (list (cons "keys" (append (preview-keys v (remp mouse-key? (keys:one-key-bindings c))) (press-keys v c)))
+                          (cons "cursor" (preview-cursor-prop v (car (view-record-cursors v))))
+                          (cons "data" (drawn-entries 'views:preview-data (lambda () (preview-data v))))
+                          (cons "show" (show-previews?)))))))))
 
   (define (preview-keys v bindings)
     (let ([typing (cadr (or (assoc "<printing-char>" bindings) '(#f #f)))])
@@ -3770,15 +3766,6 @@
   (define (preview-cursor-prop v cur)
     (append (list (cons "point" (point-of cur)) (cons "side" (cursor-record-side cur)) (cons "mark" (or (mark-of cur) 'null)))
             (drawn-entries 'views:preview-cursor (lambda () (preview-cursor v cur)))))
-
-  (define (drawn-preview-cursors v)
-    (let ([cs (guard (e [(not (cancelled? e)) (report e) '()]) (preview-cursors v))])
-      (if (and (list? cs) (for-all (lambda (c) (memq c (view-record-cursors v))) cs))
-          cs
-          (begin
-            (report (condition (make-who-condition 'views:preview-cursors) (make-message-condition "not a list of the view's cursors")
-                               (make-irritants-condition (list cs))))
-            '()))))
 
   ;; An advice's mistake is reported and the screen still drawn, so
   ;; what it tells the page is checked to be names with values the page
@@ -6507,7 +6494,7 @@
     (and c
          (with-view-bound view b wrap-lines)
          (let ([keep? (eq? goals 'kept-goals)])
-           (or (landings-carried view b c count keep?) (move-rows who view b c count keep?))))))
+           (or (landing-carried view b c count keep?) (move-rows who view b c count keep?))))))
 
 (define (%check-landing who landing)
   (unless (row-landing? landing)
@@ -7081,12 +7068,6 @@
 (define (preview-data view)
   (check-view 'views:preview-data view)
   '())
-
-;; All of a view with one cursor; none where there are several, since no
-;; plugin yet checks that its commands at several cursors do what the
-;; kinds show.
-(define (preview-cursors view)
-  (let ([cs (cursors view)]) (if (null? (cdr cs)) cs '())))
 
 ;; Nothing here: what a cursor's motion keeps, as its goal, is known to
 ;; the plugin whose commands move it, which advises this.

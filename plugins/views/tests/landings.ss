@@ -34,22 +34,21 @@
   (for-each (lambda (line) (views:add-cursor! v (line-start line))) (cdr lines))
   (test-user:settle))
 
-;; What a page that shows C-n at once says of where it landed each
-;; cursor, with FIELDS in place of its own.
-(define (landing moves . fields)
+;; What a page that shows C-n at once says of where it landed the
+;; cursor, FROM one place TO another, with FIELDS in place of its own.
+(define (landing from to . fields)
   (append fields
           (remp (lambda (own) (assoc (car own) fields))
                 (list (cons "view" (views:view-mark v)) (cons "rows" (field (views-test/page:prop (element) "edits") "version"))
-                      (cons "count" 1) (cons "moves" moves)))))
+                      (cons "count" 1) (cons "from" from) (cons "to" to)))))
 
 (define (press! landing)
   (web:post-input! c (append '(("type" . "key") ("key" . "n") ("code" . "KeyN") ("modifiers" . #("control")))
                              (if landing (list (cons "landing" landing)) '())))
   (test-user:settle))
 
-(define (move from to) (vector from to))
-
-(define (from-12-to position side goal) (vector (move (vector (line-start 12) 1 'null) (vector position side goal))))
+(define (from-12-to position side goal . fields)
+  (apply landing (vector (line-start 12) 1 'null) (vector position side goal) fields))
 
 (define there (+ (line-start 13) 2))
 
@@ -57,20 +56,15 @@
 
 (test "a key that says where the page landed it moves the cursor there and asks nothing, and the next goes on from its place, side and goal"
   (start! 12)
-  (press! (landing (from-12-to there -1 31.5)))
+  (press! (from-12-to there -1 31.5))
   (check-equal? (list #f (list (list there -1 31.5))) (list (question) (cursors)))
-  (press! (landing (vector (move (vector there -1 31.5) (vector (line-start 14) 1 31.5)))))
+  (press! (landing (vector there -1 31.5) (vector (line-start 14) 1 31.5)))
   (check-equal? (list #f (list (list (line-start 14) 1 31.5))) (list (question) (cursors))))
 
-(test "a key that lands every cursor moves them all, and one that lands some of them asks the page of all"
-  (let ([one (move (vector (line-start 12) 1 'null) (vector (line-start 13) 1 0))]
-        [other (move (vector (line-start 20) 1 'null) (vector (line-start 21) 1 0))])
-    (start! 12 20)
-    (press! (landing (vector one other)))
-    (check-equal? (list #f (list (line-start 13) (line-start 21))) (list (question) (map car (cursors))))
-    (start! 12 20)
-    (press! (landing (vector one)))
-    (check-equal? "move" (field (question) "kind"))))
+(test "with several cursors a landing answers no move, and the page is asked of all"
+  (start! 12 20)
+  (press! (from-12-to there 1 0))
+  (check-equal? (list "move" (list (line-start 12) (line-start 20))) (list (field (question) "kind") (map car (cursors)))))
 
 (define (asked? landing)
   (start! 12)
@@ -79,19 +73,19 @@
 
 (test "a landing measured on another screen, from another place, side or goal, for another count or in rows changed since asks the page and moves nothing"
   (check (asked? #f))
-  (check (not (asked? (landing (from-12-to there 1 0)))))
+  (check (not (asked? (from-12-to there 1 0))))
   (for-each
-    (lambda (fields) (check-equal? (list fields #t) (list fields (asked? (apply landing (from-12-to there 1 0) fields)))))
-    (list '(("count" . 2)) '(("count" . -1)) '(("rows" . 0)) '(("view" . "v999.0.0")) '(("view" . 7)) '(("moves" . 7)) '(("moves" . #()))
+    (lambda (fields) (check-equal? (list fields #t) (list fields (asked? (apply from-12-to there 1 0 fields)))))
+    (list '(("count" . 2)) '(("count" . -1)) '(("rows" . 0)) '(("view" . "v999.0.0")) '(("view" . 7)) '(("from" . 7)) '(("from" . #())) '(("to" . 7)) '(("to" . #()))
           (list (cons "view" (string-append (views:view-mark v) "9")))
-          (list (cons "moves" (vector (move (vector (line-start 13) 1 'null) (vector there 1 0)))))
-          (list (cons "moves" (vector (move (vector (line-start 12) -1 'null) (vector there 1 0)))))
-          (list (cons "moves" (vector (move (vector (line-start 12) 1 5) (vector there 1 0)))))
-          (list (cons "moves" (vector (move (vector (line-start 12) 1 'null) (vector 99999999 1 0)))))
-          (list (cons "moves" (vector (move (vector (line-start 12) 1 'null) (vector there 0 0)))))
-          (list (cons "moves" (vector (move (vector (line-start 12) 1 'null) "there")))))))
+          (list (cons "from" (vector (line-start 13) 1 'null)))
+          (list (cons "from" (vector (line-start 12) -1 'null)))
+          (list (cons "from" (vector (line-start 12) 1 5)))
+          (list (cons "to" (vector 99999999 1 0)))
+          (list (cons "to" (vector there 0 0)))
+          '(("to" . "there")))))
 
-(define (landing-with . fields) (apply landing (from-12-to there 1 0) fields))
+(define (landing-with . fields) (apply from-12-to there 1 0 fields))
 
 (define (outcomes-after thunk) (test-runner:reports-during (lambda () (thunk) (test-user:settle))))
 
@@ -128,15 +122,15 @@
         (buffers:replace! b (line-start 13) (+ (line-start 13) 1) "")
         (test-user:settle)))
     (list (landing-with (cons "view" (mark-on 0 -1))) (landing-with (cons "view" (mark-on 1 0))) (landing-with (cons "view" (mark-on -1 0)))
-          (landing-with '("moves" . 7)) 7 "landed" '#() '#(1 2) '(("view" . null)))))
+          (landing-with '("from" . 7)) 7 "landed" '#() '#(1 2) '(("view" . null)))))
 
 (test "a landing from a kept goal does not answer a move that starts a run, nor one from no goal a move that goes on with one"
   (start! 12)
-  (press! (landing (vector (move (vector (line-start 12) 1 31.5) (vector there 1 31.5)))))
+  (press! (landing (vector (line-start 12) 1 31.5) (vector there 1 31.5)))
   (check-equal? "move" (field (question) "kind"))
   (start! 12)
-  (press! (landing (from-12-to there 1 31.5)))
-  (press! (landing (vector (move (vector there 1 'null) (vector (line-start 14) 1 0)))))
+  (press! (from-12-to there 1 31.5))
+  (press! (landing (vector there 1 'null) (vector (line-start 14) 1 0)))
   (check-equal? (list "move" (list there)) (list (field (question) "kind") (map car (cursors)))))
 
 (test "a landing still answers once the page has told another width"
@@ -157,14 +151,14 @@
 (test "a landing answers one move of its key: a second from the same place asks the page"
   (with-advice! (lambda (next n) (views:row-motion 'first-of-two v 1 'fresh-goals) (next n))
     (lambda ()
-      (press! (landing (from-12-to there 1 0)))
+      (press! (from-12-to there 1 0))
       (check-equal? (list "move" (list (line-start 12))) (list (field (question) "kind") (map car (cursors)))))))
 
 (test "a command that read a key before its move takes no landing, its own key's nor the read one's"
   (with-advice! (lambda (next n) (keys:read-key) (next n))
     (lambda ()
-      (press! (landing (from-12-to there 1 0)))
-      (press! (landing (from-12-to there 1 0)))
+      (press! (from-12-to there 1 0))
+      (press! (from-12-to there 1 0))
       (check-equal? (list "move" (list (line-start 12))) (list (field (question) "kind") (map car (cursors)))))))
 
 ;; Where the screen lays the view: the kind of place, by its number.
@@ -174,7 +168,7 @@
   (let loop ([line 12] [k 0])
     (when (< k count)
       (web:post-input! c (append '(("type" . "key") ("key" . "n") ("code" . "KeyN") ("modifiers" . #("control")))
-                                 (list (cons "landing" (landing (vector (move (vector (line-start line) 1 (if (= k 0) 'null 0)) (vector (line-start (+ line 1)) 1 0))))))))
+                                 (list (cons "landing" (landing (vector (line-start line) 1 (if (= k 0) 'null 0)) (vector (line-start (+ line 1)) 1 0))))))
       (loop (+ line 1) (+ k 1))))
   (test-user:settle))
 

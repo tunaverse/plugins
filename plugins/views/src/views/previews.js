@@ -88,5 +88,4 @@ function landingFrom(point, rows, way) {
 definePreview('landing-down', ({ point, rows }) => landingFrom(point, rows, 1))
 definePreview('landing-up', ({ point, rows }) => landingFrom(point, rows, -1))
 
-// A press means one place, so it moves no cursor but the primary.
-definePreview('press', ({ hit, index }) => (hit === null || index > 0 ? null : { point: hit, side: 1, goal: null, mark: null }))
+definePreview('press', ({ hit }) => (hit === null ? null : { point: hit, side: 1, goal: null, mark: null }))

@@ -48,7 +48,7 @@
 
 (define (questions) (evaluate "window.__relay.answers()"))
 
-;; The keys the page posted, each with the count and moves of the
+;; The keys the page posted, each with the count and ends of the
 ;; landing it carried, or #f: a landing's other fields name its screen.
 (define (keys-posted)
   (filter values
@@ -56,7 +56,7 @@
            (let ([event (field (string->json body) "event")])
              (and event (equal? "key" (field event "type"))
                   (let ([landing (field event "landing")])
-                    (list (field event "key") (and landing (list (field landing "count") (field landing "moves"))))))))
+                    (list (field event "key") (and landing (list (field landing "count") (field landing "from") (field landing "to"))))))))
          (vector->list (evaluate "window.__relay.log")))))
 
 ;; Two frames apart, about as fast as a held key repeats.

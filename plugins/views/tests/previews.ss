@@ -145,35 +145,29 @@
 
 (define (only-by? who reported) (and (pair? reported) (for-all (lambda (c) (eq? who (condition-who c))) reported)))
 
-(define (cursor-fields) (vector->list (preview-field "cursors")))
 
-(test "the preview lists the cursor of a view that has one, with its point, side and mark, and what an advice tells of it"
+(test "the preview tells the cursor of a view that has one, with its point, side and mark, and what an advice tells of it"
   (views:set-mark! (view) #f)
   (views:set-point! (view) 3)
-  (let ([c (car (cursor-fields))])
+  (let ([c (preview-field "cursor")])
     (check-equal? '(3 1 null) (map (lambda (k) (cdr (assoc k c))) '("point" "side" "mark"))))
   (views:set-mark! (view) 5)
-  (check-equal? 5 (cdr (assoc "mark" (car (cursor-fields)))))
+  (check-equal? 5 (cdr (assoc "mark" (preview-field "cursor"))))
   (let ([advice (lambda (next view cursor) (cons (cons "test-goal" 40) (next view cursor)))])
     (advice-add! views:preview-cursor advice)
     (redraw!)
-    (check-equal? 40 (cdr (assoc "test-goal" (car (cursor-fields)))))
+    (check-equal? 40 (cdr (assoc "test-goal" (preview-field "cursor"))))
     (advice-remove! views:preview-cursor advice))
   (views:set-mark! (view) #f))
 
-(test "a view with several cursors has no preview, unless an advice names the cursors shown, primary first"
+(test "a view with several cursors has no preview"
   (views:set-point! (view) 2)
   (let ([second (views:add-cursor! (view) 6)])
     (test-user:settle)
     (check-equal? #f (preview-drawn))
-    (let ([all (lambda (next view) (views:cursors view))])
-      (advice-add! views:preview-cursors all)
-      (redraw!)
-      (check-equal? (list (views:point (view)) 6) (map (lambda (c) (cdr (assoc "point" c))) (cursor-fields)))
-      (advice-remove! views:preview-cursors all))
     (views:remove-cursor! (view) second))
   (redraw!)
-  (check-equal? 1 (length (cursor-fields))))
+  (check-equal? (views:point (view)) (cdr (assoc "point" (preview-field "cursor")))))
 
 (test "an advice tells the kinds what they need of the view"
   (let ([advice (lambda (next view) (cons (cons "test-words" "_") (next view)))])
@@ -182,7 +176,7 @@
     (check-equal? "_" (cdr (assoc "test-words" (preview-field "data"))))
     (advice-remove! views:preview-data advice)))
 
-(test "an advice that tells what the page cannot be sent, or names no cursor of the view, is reported, and the page told nothing of it"
+(test "an advice that tells what the page cannot be sent is reported, and the page told nothing of it"
   (define (seen-with advice-of bad read)
     (let* ([seen #f]
            [reported (test-runner:reports-during
@@ -195,9 +189,6 @@
                          (test-user:settle)))])
       (cons seen reported)))
   (let ([found (seen-with views:preview-cursor (lambda (next view cursor) (list (cons "test-goal" (lambda () 1))))
-                          (lambda () (car (cursor-fields))))])
+                          (lambda () (preview-field "cursor")))])
     (check-equal? #f (assoc "test-goal" (car found)))
-    (check-equal? #t (only-by? 'views:preview-cursor (cdr found))))
-  (let ([found (seen-with views:preview-cursors (lambda (next view) '(none)) preview-drawn)])
-    (check-equal? #f (car found))
-    (check-equal? #t (only-by? 'views:preview-cursors (cdr found)))))
+    (check-equal? #t (only-by? 'views:preview-cursor (cdr found)))))

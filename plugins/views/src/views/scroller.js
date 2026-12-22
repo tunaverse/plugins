@@ -1187,7 +1187,7 @@ function start(host, root) {
       const own = ownMarks()
       const shown = displayed(host)
       const region = shown === null ? null : shownRegion(shown)
-      for (const [pos, side, primary] of shown === null ? props.carets : shown.cursors.map((c, i) => [c.point, c.side, i === 0])) {
+      for (const [pos, side, primary] of shown === null ? props.carets : [[shown.cursor.point, shown.cursor.side, true]]) {
         const c = caretAt(own, pos, side, shown?.shift)
         if (c !== null) carets.push({ part: primary ? 'caret primary' : 'caret', x: Math.min(c.x - left, caretBox.clientWidth - 2), y: c.top - top, size: c.bottom - c.top })
       }
@@ -1254,9 +1254,10 @@ function start(host, root) {
   }
 
   function shownRegion(shown) {
-    const held = shown.cursors.filter((c) => c.mark !== null && c.mark !== c.point).map((c) => [Math.min(c.mark, c.point), Math.max(c.mark, c.point)])
-    const reader = held.length === 0 ? null : read([doc()], 0, foreign, shown.shift)
-    return { text: held, ends: held.flatMap(([from, to]) => reader.breaks(from, to)) }
+    const { point, mark } = shown.cursor
+    if (mark === null || mark === point) return { text: [], ends: [] }
+    const held = [Math.min(mark, point), Math.max(mark, point)]
+    return { text: [held], ends: read([doc()], 0, foreign, shown.shift).breaks(...held) }
   }
 
   function colourRegion() {
@@ -1306,7 +1307,7 @@ function start(host, root) {
     if (to === true) {
       const primary = props.carets.find((c) => c[2])
       const shown = displayed(host)
-      const c = shown !== null ? caretAt(ownMarks(), shown.cursors[0].point, shown.cursors[0].side, shown.shift)
+      const c = shown !== null ? caretAt(ownMarks(), shown.cursor.point, shown.cursor.side, shown.shift)
         : primary === undefined ? null : caretAt(ownMarks(), primary[0], primary[1])
       if (c === null) return null
       const o = corner()

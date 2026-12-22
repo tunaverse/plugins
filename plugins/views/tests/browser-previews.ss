@@ -680,60 +680,21 @@
     (evaluate (format "(() => { const v = ~a; const h = v.children[1].getBoundingClientRect(); return [...v.shadowRoot.querySelectorAll('#carets > [part~~=\"caret\"]:not([hidden])')].map((c) => { const r = c.getBoundingClientRect(); return [Math.round(r.left - h.left), Math.round(r.top - h.top)]; }); })()"
                       view-js))))
 
-;; The cursors the page shows, each its point, side and mark; and the
-;; cursors and buffer version the screen drew.
-(define (shown-cursors)
-  (evaluate (format "import('views-layer').then((m) => m.displayed(~a).cursors.map((c) => [c.point, c.side, c.mark]))" view-js)))
-
-(define (drawn-cursors)
-  (evaluate (format "JSON.parse(~a.getAttribute('preview')).cursors.map((c) => [c.point, c.side, c.mark])" view-js)))
-
-(define (drawn-version) (evaluate (format "Number(~a.getAttribute('data-version'))" view-js)))
-
-(define (one-cursor!)
-  (for-each (lambda (c) (views:remove-cursor! v c)) (cdr (views:cursors v)))
-  (settle!))
-
-;; KEYS show at both cursors at once, with a caret painted at each; the
-;; screen that runs them draws the cursors and the version the page
-;; predicted, EDITS more, so nothing is run again; and the page then
-;; shows what it showed.
-(define (at-both name keys edits)
-  (let ([before (carets-painted)] [version (drawn-version)])
-    (check-equal? (list name 2) (list name (length before)))
-    (hold!)
-    (apply press! keys)
-    (let ([shown (shown-text)] [carets (carets-painted)] [predicted (shown-cursors)])
-      (check-equal? (list name 2 #f) (list name (length carets) (equal? before carets)))
-      (release!)
-      (quiet!)
-      (check-equal? (list name predicted (+ version edits)) (list name (drawn-cursors) (drawn-version)))
-      (check-equal? (list name shown carets) (list name (shown-text) (carets-painted))))))
-
-(define (every-cursor next view) (views:cursors view))
-
-(test "with every cursor previewed, a typed character, an erase, a Down and a Return show at both at once, as Tuna then draws them; the Down carries one landing that moves both"
-  (advice-add! views:preview-cursors every-cursor)
-  (plain-newlines!)
-  (set-text! "first line\nsecond line\nthird line\nfourth line\n" 4)
+(test "with several cursors nothing shows before Tuna has it, and each command runs at every cursor"
+  (set-text! "first line\nsecond line\n" 4)
   (views:add-cursor! v 16)
   (settle!)
-  (at-both "a typed character" '("x") 2)
-  (at-both "an erase" '("Backspace") 2)
-  (relay "log.splice(0)")
-  (at-both "a Down" '("ArrowDown") 0)
-  (check-equal? '#(#(2 0))
-    (evaluate "(() => { const posts = window.__relay.log.map((b) => JSON.parse(b)); return posts.filter((p) => p.event?.type === 'key').map((p) => [p.event.landing?.moves.length, posts.filter((q) => q.report?.q !== undefined).length]); })()"))
-  (at-both "a Return and a character" '("Enter" "q") 4)
-  (one-cursor!)
-  ((highlighted 20))
-  (views:add-cursor! v 4)
-  (settle!)
-  (at-both "in highlighted lines" '("Enter" "q") 4)
-  (at-both "a join in highlighted lines" '("Backspace" "Backspace") 4)
-  (one-cursor!)
-  (advice-remove! views:preview-cursors every-cursor)
-  (electric-newlines!))
+  (let ([carets (carets-painted)])
+    (check-equal? 2 (length carets))
+    (hold!)
+    (press! "x" "ArrowRight")
+    (check-equal? (list "first line" "second line" carets) (list (line 0) (line 1) (carets-painted)))
+    (release!)
+    (wait-for-text "firxst line\nsecoxnd line\n")
+    (quiet!)
+    (check-equal? '(6 19) (map views:cursor-point (views:cursors v))))
+  (for-each (lambda (c) (views:remove-cursor! v c)) (cdr (views:cursors v)))
+  (settle!))
 
 (tables:define-table changed-mark-keys "Keys on a line's change mark.")
 (buffers:define-kind previews-changed-mark (content atom)
