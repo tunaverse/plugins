@@ -274,6 +274,21 @@
   (release!)
   (wait-for-text "ok\nnext\n"))
 
+(test "over a region, typing and DEL show nothing until Tuna says what becomes of the region"
+  (options:set! editing:delete-selection #t)
+  (for-each
+    (lambda (key after)
+      (set-text! "hello world\n")
+      (views:set-cursor! (car (views:cursors v)) 6 1)
+      (settle!)
+      (hold!)
+      (press! key)
+      (check-equal? "hello world" (line 0))
+      (release!)
+      (wait-for-text after))
+    '("x" "Backspace") '("x world\n" " world\n"))
+  (options:set! editing:delete-selection #f))
+
 (test "where DEL dedents, it shows at once but where only blanks stand before it in its line"
   (buffers:with-buffer b (options:set-local! editing:delete-backward-dedents? #t))
   (set-text! "  one two\nthree\n" 7)

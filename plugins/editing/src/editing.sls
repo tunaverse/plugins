@@ -2655,18 +2655,17 @@
       (views:call-with-view view (lambda () (keys:run-as-input client %select-input view anchor head))))))
 
 ;; A page shows what a command does to text only where it can tell: in a
-;; buffer that takes it, not where an active region would be replaced
-;; instead, and a word killed back where it does not stop at blanks. A move by rows is by the rows the page
+;; buffer that takes it, and a word killed back where it does not stop
+;; at blanks. A move by rows is by the rows the page
 ;; lays out where lines wrap under line-move-visual, and elsewhere by
 ;; the buffer's lines, as next-line then moves; a move by characters is
 ;; shown where a cursor stops only between grapheme clusters, as the
 ;; page divides text.
 (define (%preview-kind next view key command)
-  (let ([kind (next view key command)] [b (views:buffer view)] [c (car (views:cursors view))])
+  (let ([kind (next view key command)] [b (views:buffer view)])
     (cond
       [(and (member kind '("insert" "erase-back" "erase-forward" "newline" "erase-word-back" "erase-word-forward"))
             (or (not b) (buffers:read-only? b)
-                (and (delete-selection) (nonempty-region? (views:cursor-point c) (views:cursor-mark c)))
                 (and (equal? kind "erase-word-back") (backward-kill-word-stops-at-whitespace?))))
        #f]
       [(and (member kind '("line-down" "line-up")) (not (and (line-move-visual) (views:wrap-lines))))

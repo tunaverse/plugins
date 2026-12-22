@@ -32,16 +32,8 @@
     (check-equal? "^[ \\t]+$" (cdr (assoc "dedents" (data))))
     (check-equal? "erase-back" (kind "DEL" editing:delete-backward-char))))
 
-(test "no text previews where an active region would be replaced, and M-DEL none where it stops at blanks"
+(test "M-DEL does not preview where it stops at blanks"
   (editing-test/scene:show! "abc def" 2)
-  (views:set-mark! (layout:selected-view) 5)
-  (check-equal? "insert" (kind "<printing-char>" editing:self-insert))
-  (options:set! editing:delete-selection #t)
-  (check-equal? #f (kind "<printing-char>" editing:self-insert))
-  (check-equal? #f (kind "DEL" editing:delete-backward-char))
-  (check-equal? "word-back" (kind "M-b" editing:backward-word))
-  (options:set! editing:delete-selection #f)
-  (views:set-mark! (layout:selected-view) #f)
   (options:set! editing:backward-kill-word-stops-at-whitespace? #t)
   (check-equal? #f (kind "M-DEL" editing:backward-kill-word))
   (options:set! editing:backward-kill-word-stops-at-whitespace? #f)
