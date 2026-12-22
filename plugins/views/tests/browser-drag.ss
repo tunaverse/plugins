@@ -9,7 +9,9 @@
 
 (evaluate views-test/settled:install-js)
 
-(define (view) (layout:selected-view))
+(define shown-view (make-parameter #f))
+
+(define (view) (or (shown-view) (layout:selected-view)))
 
 (define (settle!) (views-test/settled:settle! page (views:id (view))))
 
@@ -45,12 +47,16 @@
 
 (define (shown) (evaluate "window.__shown()"))
 
-(define (mouse! type at)
-  (test-browser:call
-    (lambda ()
-      (cdp-call (page-session page) "Input.dispatchMouseEvent"
-        (list (cons "type" type) (cons "x" (inexact (car at))) (cons "y" (inexact (cadr at))) (cons "button" "left")
-              (cons "buttons" (if (string=? type "mouseReleased") 0 1)) (cons "clickCount" 1))))))
+(define mouse!
+  (case-lambda
+    [(type at) (mouse! type at (if (string=? type "mouseReleased") 0 1))]
+    [(type at buttons) (mouse! type at buttons 1)]
+    [(type at buttons clicks)
+     (test-browser:call
+       (lambda ()
+         (cdp-call (page-session page) "Input.dispatchMouseEvent"
+           (list (cons "type" type) (cons "x" (inexact (car at))) (cons "y" (inexact (cadr at))) (cons "button" "left")
+                 (cons "buttons" buttons) (cons "clickCount" clicks)))))]))
 
 (define (frame!) (evaluate "new Promise((done) => requestAnimationFrame(() => done(true)))"))
 
@@ -165,6 +171,107 @@
           (list (char-at 0 3) text (list (car over) (cadr text)) (list (+ (car over) 20) (cadr text)) (char-at 2 4)))))
     (check (eq? here (view)))
     (test-browser:press! page "C-x 1")))
+
+;; A view beside the selected one, with each place in it as a point for the
+;; mouse.
+(define (beside! run)
+  (show! numbered)
+  (let ([here (view)])
+    (test-browser:press! page "C-x 3")
+    (test-browser:wait-for-applied page)
+    (let ([there (car (remq here (views:showing numbered)))])
+      (views:set-point! there 1)
+      (test-browser:wait-for-applied page)
+      (delay! 500)
+      (parameterize ([shown-view there]) (run there))
+      (delay! 0)
+      (layout:select! here)
+      (test-browser:press! page "C-x 1"))))
+
+(define (place line column) (+ (max 1 (document:line-start (buffers:document numbered) line)) column))
+
+(define (wait-for-selection! v) (test-runner:wait-until (lambda () (eq? v (evaluate-view)))))
+
+(define (evaluate-view)
+  (views:find (string->number (evaluate "document.querySelector('.view-lines[contenteditable=\"true\"]').parentElement.dataset.view"))))
+
+(define (check-shown-there v)
+  (wait-for-selection! v)
+  ;; What was told before that screen ends with a later one.
+  (for-each
+    (lambda (line column)
+      (mouse! "mouseMoved" (char-at (- line 1) column))
+      (told!)
+      (check-equal? (vector (place line column) (place 1 3)) (shown)))
+    '(3 4 2 3) '(5 2 1 3)))
+
+(test "a drag begun in a view that is not selected shows at once from the screen that selects the view, and ends where Tuna puts it"
+  (beside!
+    (lambda (there)
+      (mouse! "mouseMoved" (char-at 0 3))
+      (mouse! "mousePressed" (char-at 0 3))
+      (mouse! "mouseMoved" (char-at 1 4))
+      (told!)
+      (check-shown-there there)
+      (mouse! "mouseReleased" (char-at 2 3))
+      (let ([end (shown)])
+        (wait-for-inputs!)
+        (check-equal? (vector (place 3 3) (place 1 3)) end)
+        (check-equal? end (region))))))
+
+(test "a press in a view not selected, released before the screen that selects it comes, leaves no drag on"
+  (beside!
+    (lambda (there)
+      (mouse! "mouseMoved" (char-at 0 3))
+      (mouse! "mousePressed" (char-at 0 3))
+      (mouse! "mouseReleased" (char-at 0 3))
+      (wait-for-selection! there)
+      (mouse! "mouseMoved" (char-at 2 5) 0)
+      (told!)
+      (check-equal? (vector (place 1 3) #f) (shown))
+      (wait-for-inputs!)
+      (check-equal? (vector (place 1 3) #f) (region)))))
+
+(test "a drag begun behind a key the page could not show shows at once from the screen that ends both"
+  (show! numbered)
+  (delay! 500)
+  (evaluate "(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', code: 'KeyL', ctrlKey: true, bubbles: true, cancelable: true })), true)")
+  (mouse! "mouseMoved" (char-at 0 3))
+  (mouse! "mousePressed" (char-at 0 3))
+  (mouse! "mouseMoved" (char-at 1 4))
+  (told!)
+  (check-equal? (vector 1 #f) (shown))
+  (test-runner:wait-until (lambda () (not (equal? (vector 1 #f) (shown)))))
+  (mouse! "mouseMoved" (char-at 2 5))
+  (told!)
+  (check-equal? (vector (place 3 5) (place 1 3)) (shown))
+  (mouse! "mouseReleased" (char-at 2 5))
+  (wait-for-inputs!)
+  (delay! 0)
+  (check-equal? (vector (place 3 5) (place 1 3)) (region)))
+
+(test "a drag after a double click, by words, shows only what Tuna has done"
+  (show! numbered)
+  (delay! 500)
+  (mouse! "mouseMoved" (char-at 0 1))
+  (mouse! "mousePressed" (char-at 0 1))
+  (mouse! "mouseReleased" (char-at 0 1))
+  (mouse! "mousePressed" (char-at 0 1) 1 2)
+  (told!)
+  (wait-for-inputs!)
+  (let loop ([points (list (char-at 1 3) (char-at 2 3))])
+    (when (pair? points)
+      (let ([was (shown)])
+        (check-equal? (region) was)
+        (mouse! "mouseMoved" (car points) 1 2)
+        (told!)
+        (check-equal? was (shown))
+        (wait-for-inputs!)
+        (loop (cdr points)))))
+  (mouse! "mouseReleased" (char-at 2 3) 0 2)
+  (wait-for-inputs!)
+  (delay! 0)
+  (check-equal? (vector (place 3 5) 1) (region)))
 
 (define escaped (buffers:make (buffers:free-name "escaped") "first line\nab\x1;\x1;\x1;cd\nthird line\nfourth line\n"))
 

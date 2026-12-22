@@ -741,11 +741,16 @@ function correction(was, gone) {
 }
 
 // A drag goes on in Tuna while the mark is the one it set, or while point
-// has not left the press.
-function keptAnchor() {
+// has not left the press. A press the page could not show, as one in a
+// view not selected yet, went where the screen that ends it has point; a
+// second or third click's drags by words or lines.
+function keptAnchor(gone) {
   const c = screenCursor()
-  if (drag === null || c === null) return null
-  return c.mark === null ? (c.point === drag ? drag : null) : c.temporary ? c.mark : null
+  const last = [...gone, ...pending].findLast((e) => e.item.action === 'down' || e.item.action === 'up')
+  const pressed = gone.includes(last) && last.item.action === 'down' && last.item.clicks === 1 && last.step === undefined && preview !== null
+    && inView(last.item) && !marksOf(last.item).some((w) => /^k\d/.test(w)) && callOf(keyName(last.item), keyName(last.item, true))?.kind === 'press'
+  if (c === null || (drag === null && !pressed)) return null
+  return c.mark === null ? (pressed || c.point === drag ? c.point : null) : c.temporary ? c.mark : null
 }
 
 function replay() {
@@ -760,13 +765,14 @@ function replay() {
   const view = `${scroller.getAttribute('data-view')}.${scroller.getAttribute('data-showing')}`
   confirmedState = { point: selection?.[1], mark: selection?.[0], side: primary?.[1] === -1 ? -1 : 1, version, view }
   preview = prop('preview')
-  const corrected = correction(was, pending.filter((entry) => ended(told, entry.n)))
+  const gone = pending.filter((entry) => ended(told, entry.n))
+  const corrected = correction(was, gone)
   pending = pending.filter((entry) => !ended(told, entry.n))
   const moved = scroller.hasAttribute('moved') ? prop('moved') : []
   const since = Array.isArray(moved) ? moved.filter((e) => e[0] > (was?.version ?? version)) : null
   moveNames(was !== null && was.view === view && since !== null && since.length === version - was.version ? since : null, told, version)
   let showing = true
-  if (corrected) drag = keptAnchor()
+  if (corrected) drag = keptAnchor(gone)
   pending.forEach((entry, i) => {
     const kept = entry.step
     entry.step = undefined
