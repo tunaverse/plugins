@@ -373,6 +373,8 @@
 
 (define (%questions a) (if (%agent-gone? a) '() (%facts-questions (%agent-facts a))))
 
+(define (%unknown? a) (and (not (%agent-gone? a)) (eq? (%activity a) (activity unknown))))
+
 (define (%working? a) (and (not (%agent-gone? a)) (eq? (%activity a) (activity working))))
 
 (define (%unseen-turn a . outcomes)
@@ -387,7 +389,12 @@
 (define (%lowest-below a holds?)
   (filter (lambda (c) (and (holds? c) (not (exists holds? (%below c))))) (%below a)))
 
-(define (%unseen-below a) (%lowest-below a (lambda (c) (%unseen-turn c (outcome finished) (outcome failed)))))
+;; One that nothing is known of may work again, so its last end does not
+;; say that the work below is over.
+(define (%ended-unseen? a . outcomes)
+  (and (not (%unknown? a)) (apply %unseen-turn a outcomes) #t))
+
+(define (%unseen-below a) (%lowest-below a (lambda (c) (%ended-unseen? c (outcome finished) (outcome failed)))))
 
 (define (%status-now a)
   (let* ([family (%family a)] [live? (not (%agent-gone? a))] [says? (lambda (v) (and live? (eq? (%activity a) v)))])
@@ -622,12 +629,16 @@
   (when (%facts-title f) (%agent-program-title-set! a (%facts-title f)))
   (when (%facts-turn f) (%agent-turn-set! a (%facts-turn f)))
   (when (%facts-notification f) (%agent-notification-set! a (%facts-notification f)))
-  (and (not (%says-nothing? f))
-       (let* ([before (%agent-asked a)]
-              [asked (map (lambda (q) (or (%asked-of a q) (%make-asked (%question-id q) heard #f #f))) (%facts-questions f))])
-         (%agent-asked-set! a asked)
-         (let ([below-asks? (%take-subagents! a (%facts-subagents f) heard)])
-           (or below-asks? (exists (lambda (e) (not (memq e before))) asked))))))
+  (let* ([says-more? (not (%says-nothing? f))] [asks-more? (and says-more? (%take-questions! a f heard))]
+         [below-asks-more?
+          (and (or says-more? (pair? (%facts-subagents f))) (%take-subagents! a (%facts-subagents f) heard))])
+    (or asks-more? below-asks-more?)))
+
+(define (%take-questions! a f heard)
+  (let ([before (%agent-asked a)]
+        [asked (map (lambda (q) (or (%asked-of a q) (%make-asked (%question-id q) heard #f #f))) (%facts-questions f))])
+    (%agent-asked-set! a asked)
+    (exists (lambda (e) (not (memq e before))) asked)))
 
 (define (%take-subagents! a subagents heard)
   (let ([left (make-hashtable equal-hash equal?)] [asks-more? #f])
@@ -752,7 +763,7 @@
 
 (define (%count n) (if (= n 1) "1 subagent" (format "~a subagents" n)))
 
-(define (%failed-below a) (%lowest-below a (lambda (c) (%unseen-turn c (outcome failed)))))
+(define (%failed-below a) (%lowest-below a (lambda (c) (%ended-unseen? c (outcome failed)))))
 
 (define (%waiting-text a)
   (let-values ([(q asker) (first-question a)])

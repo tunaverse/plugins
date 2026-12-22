@@ -149,7 +149,7 @@
     border-radius: var(--tuna-panel-radius);
   }
 
-  .chat-question > .node:first-child > .chat-header {
+  .chat-question > .node > .chat-header {
     display: block;
     font-size: inherit;
     font-weight: var(--tuna-font-weight-bold);
@@ -158,6 +158,12 @@
 
   .chat-message {
     font-family: var(--tuna-font-ui);
+  }
+
+  .chat-asker {
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    color: var(--tuna-text-muted);
   }
 
   .chat-question > .node + .node > * {

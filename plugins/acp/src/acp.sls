@@ -6,7 +6,7 @@
 
 (define-enumeration login (unknown logged-in logged-out) %logins)
 
-(define-enumeration activity (starting idle working waiting exited) %activities)
+(define-enumeration activity (starting idle working waiting unknown exited) %activities)
 
 (define-enumeration stop (end-turn max-tokens max-turn-requests refusal cancelled error interrupted) %stops)
 
@@ -16,12 +16,14 @@
 
 (define-enumeration tool-status (pending running done failed) %tool-statuses)
 
+(define-enumeration content-kind (image audio link file terminal session other) %content-kinds)
+
 (define-enumeration permission-kind (allow-once allow-always reject-once reject-always) %permission-kinds)
 
 (define-condition-type &refused &error %make-refused refused?)
 
 (hooks:define-hook session-changed
-  "Called with a session whenever the agent's messages change it, when it starts or ends, and when its agent's login changes.")
+  "Called with a session, never a subagent's, whenever the agent's messages change it or a subagent of it, when it starts or ends, and when its agent's login changes.")
 
 (hooks:define-hook activity-changed "Called with a session, its old activity and its new one.")
 
@@ -176,9 +178,13 @@
   (sealed #t)
   (fields (immutable path diff-path) (immutable old-text diff-old-text) (immutable new-text diff-new-text)))
 
+(define-record-type (%omission %make-omission omission?)
+  (sealed #t)
+  (fields (immutable kind omission-kind) (immutable name omission-name)))
+
 (define-record-type (%permission %make-permission permission?)
   (sealed #t)
-  (fields (immutable id permission-id) (immutable tool-call permission-tool-call)
+  (fields number (immutable session permission-session) (immutable id permission-id) (immutable tool-call permission-tool-call)
           (immutable options permission-options) (mutable resume %permission-resume %permission-resume-set!)))
 
 (define-record-type (%permission-option %make-permission-option permission-option?)
@@ -203,6 +209,8 @@
    %session-pass %session-pass-set! %session-loading? %session-loading?-set! %session-cache %session-cache-set!
    %session-waiters %session-waiters-set! %session-cancelling? %session-cancelling?-set!
    %session-cursors %session-pending-cursors %session-pending-cursors-set! %session-steered
+   %session-parent %session-announced %session-announced-set! %session-listed? %session-listed?-set!
+   %session-subagents %session-subagents-set!
    make-prompt prompt-text
    make-entry entry-kind entry-key entry-pieces entry-pieces-set! entry-item entry-item-set!
    make-pass pass-last pass-last-set! pass-counters
@@ -226,13 +234,14 @@
             (mutable modes) (mutable mode) (mutable options) (mutable commands) (mutable plan) (mutable usage)
             (mutable user-config) (mutable prompts) (mutable follow-ups) (mutable permissions)
             (mutable entries) keys (mutable pass) (mutable loading?) (mutable cache) (mutable waiters)
-            (mutable cancelling?) cursors (mutable pending-cursors) steered)
+            (mutable cancelling?) cursors (mutable pending-cursors) steered
+            parent (mutable announced) (mutable listed?) (mutable subagents))
     (protocol
       (lambda (new)
-        (lambda (agent directory id)
+        (lambda (agent directory id parent)
           (new agent directory id #f (activity starting) #f #f #f #f #f '() #f '() '() '() #f '() '() '() '()
                '() (make-hashtable equal-hash equal?) (make-pass) #f #f '() #f (make-hashtable equal-hash equal?) '()
-               (make-hashtable equal-hash equal?))))))
+               (make-hashtable equal-hash equal?) parent '() #f '())))))
 
   (define (%session-stop! s stop)
     (%session-last-stop-set! s stop)
@@ -293,8 +302,10 @@
   (unless (and (symbol? v) (tables:ref agents v #f))
     (assertion-violation who "not an agent of acp:agents" v)))
 
+(define (%absolute? v) (and (string? v) (fx> (string-length v) 0) (char=? (string-ref v 0) #\/)))
+
 (define (%check-directory who v)
-  (unless (and (string? v) (fx> (string-length v) 0) (char=? (string-ref v 0) #\/))
+  (unless (%absolute? v)
     (assertion-violation who "not an absolute path" v)))
 
 (define (%refusal who message)
@@ -327,7 +338,7 @@
     (if e (vector-ref e 2) '())))
 
 (define (%save-interrupted!)
-  (let ([busy (map (lambda (s) (cons (%session-agent s) (%session-id s))) (filter %busy? (filter %session-id %sessions)))])
+  (let ([busy (map (lambda (s) (cons (%session-agent s) (%session-id s))) (filter %working? (filter %session-id %sessions)))])
     (unless (equal? busy (%interrupted-sessions))
       (saved:set! %interrupted-sessions busy))))
 
@@ -424,7 +435,9 @@
 ;; where a waiting cursor would otherwise take it.
 (define (%user-message! s text steered?)
   (let ([key (%place s)])
-    (when steered? (hashtable-set! (%session-steered s) key #t))
+    (if steered?
+        (hashtable-set! (%session-steered s) key #t)
+        (%unlist-resting! s))
     (%add-entry! s (make-entry 'user key (list text) #f))
     (pass-last-set! (%session-pass s) #f)))
 
@@ -433,6 +446,7 @@
   (hashtable-clear! (%session-keys s))
   (hashtable-clear! (%session-cursors s))
   (hashtable-clear! (%session-steered s))
+  (%session-subagents-set! s '())
   (%session-pending-cursors-set! s '())
   (%session-pass-set! s (make-pass))
   (%session-cache-set! s #f))
@@ -480,20 +494,35 @@
 
 (define (%content-of v)
   (if (vector? v)
-      (filter values
-        (map (lambda (c)
-               (let ([type (ref c "type")])
-                 (cond
-                   [(equal? type "diff") (%make-diff (or (ref c "path") "") (ref c "oldText") (or (ref c "newText") ""))]
-                   [(equal? type "content")
-                    (let ([block (ref c "content")]) (and (equal? (ref block "type") "text") (ref block "text")))]
-                   [else #f])))
-             (vector->list v)))
-      '()))
+      (map %content-part-of (vector->list v))
+      (list (%make-omission (content-kind other) #f))))
+
+(define (%content-part-of part)
+  (let ([type (ref part "type")] [block (ref part "content")])
+    (cond
+      [(and (equal? type "diff") (string? (ref part "path")) (string? (ref part "newText"))
+            (or (not (ref part "oldText")) (string? (ref part "oldText"))))
+       (%make-diff (ref part "path") (ref part "oldText") (ref part "newText"))]
+      [(not (equal? type "content")) (%omission-of part)]
+      [(and (equal? (ref block "type") "text") (string? (ref block "text"))) (ref block "text")]
+      [else (%omission-of block)])))
+
+(define (%omission-of part)
+  (let ([type (ref part "type")])
+    (let-values ([(kind name)
+                  (cond
+                    [(equal? type "image") (values (content-kind image) (ref part "uri"))]
+                    [(equal? type "audio") (values (content-kind audio) #f)]
+                    [(equal? type "resource_link") (values (content-kind link) (ref part "uri"))]
+                    [(equal? type "resource") (values (content-kind file) (ref (ref part "resource") "uri"))]
+                    [(equal? type "terminal") (values (content-kind terminal) (ref part "terminalId"))]
+                    [(equal? type "session") (values (content-kind session) (ref part "sessionId"))]
+                    [else (values (content-kind other) type)])])
+      (%make-omission kind (and (string? name) name)))))
 
 (define (%locations-of v)
   (if (vector? v)
-      (map (lambda (l) (cons (or (ref l "path") "") (let ([line (ref l "line")]) (and (fixnum? line) line))))
+      (map (lambda (l) (cons (let ([path (ref l "path")]) (if (string? path) path "")) (let ([line (ref l "line")]) (and (fixnum? line) line))))
            (vector->list v))
       '()))
 
@@ -518,7 +547,7 @@
        (let* ([old (entry-item e)] [new (%merged-tool old update)])
          (entry-item-set! e new)
          (%session-cache-set! s #f)
-         (when (and (not (%session-loading? s))
+         (when (and (not (%session-loading? (%root s)))
                     (memq (tool-call-status old) (list (tool-status pending) (tool-status running)))
                     (memq (tool-call-status new) (list (tool-status done) (tool-status failed))))
            (tool-call-ended s new)))]
@@ -616,6 +645,7 @@
       [(equal? kind "session_info_update")
        (let ([title (ref update "title")])
          (when (string? title) (%session-title-set! s title)))]
+      [(equal? kind "subagent_update") (%subagent-update! s update)]
       [(equal? kind "current_mode_update")
        (%session-mode-set! s (or (%mode-named s (ref update "currentModeId")) (%session-mode s)))]
       [(equal? kind "config_option_update")
@@ -629,24 +659,106 @@
                     (vector->list commands))
                '())))])))
 
-(define (%busy? s) (memq (%session-activity s) (list (activity working) (activity waiting))))
+;;; Subagents
+
+;; What was announced of a subagent is kept as sent, since each update is a
+;; patch: a field left out stays and null clears it.
+(define (%patched announced update)
+  (append (remp (lambda (field) (eq? (cdr field) 'null)) update)
+          (remp (lambda (field) (assoc (car field) update)) announced)))
+
+(define (%subagent-state s) (ref (%session-announced s) "state"))
+
+(define (%state-is? state name) (equal? (ref state "state") name))
+
+;; What arrives while a session loads is its history, which says nothing of
+;; the state its subagents are in now.
+(define (%subagent-update! parent update)
+  (let* ([id (ref update "sessionId")] [link (%session-link parent)] [known (%session-on link id)]
+         [history? (%session-loading? (%root parent))]
+         [fields (filter (lambda (field) (member (car field) (if history? '("title" "cwd") '("title" "cwd" "state")))) update)])
+    (when (and (string? id) (or (not known) (eq? (%session-parent known) parent)))
+      (let* ([s (or known (%add-subagent! parent id (%turn-begun? (%root parent))))] [before (%subagent-state s)])
+        (%session-announced-set! s (%patched (%session-announced s) fields))
+        (unless (equal? before (%subagent-state s))
+          (%subagent-state-changed! s before (%subagent-state s)))))))
+
+(define (%add-subagent! parent id listed?)
+  (let ([s (make-session (%session-agent parent) #f id parent)])
+    (%session-link-set! s (%session-link parent))
+    (%session-set-up?-set! s #t)
+    (when listed? (%list! s))
+    (%session-subagents-set! parent (append (%session-subagents parent) (list s)))
+    s))
+
+;; Before a turn, as after a load, an agent may tell of a subagent whose
+;; work ended long ago, which is no end of anything.
+(define (%turn-begun? s)
+  (or (pair? (%session-prompts s)) (not (memq (%session-last-stop s) (list #f (stop interrupted))))))
+
+(define (%subagent-state-changed! s before after)
+  (let ([idle? (%state-is? after "idle")])
+    (when (and after (or before (not idle?))) (%list! s))
+    (%session-stop! s (and idle? (%session-listed? s) (%reported-stop (ref after "stopReason"))))
+    (when (eq? (%session-last-stop s) (stop error))
+      (%notice! s 'error (let ([message (ref (ref after "error") "message")]) (if (string? message) message "It gave no reason"))))
+    (when (eq? (%session-last-stop s) (stop cancelled))
+      (for-each (lambda (p) (%answer! s p %cancelled-outcome)) (%session-permissions s)))))
+
+(define (%reported-stop v)
+  (cond
+    [(equal? v "error") (stop error)]
+    [(member v '("end_turn" "max_tokens" "max_turn_requests" "refusal" "cancelled")) (%stop-of v)]
+    [else #f]))
+
+(define (%list! s)
+  (when (%session-parent s)
+    (%session-listed?-set! s #t)
+    (%list! (%session-parent s))))
+
+(define (%listed-subagents s) (filter %session-listed? (%session-subagents s)))
+
+(define (%unlist-resting! s)
+  (for-each
+    (lambda (c)
+      (%unlist-resting! c)
+      (%session-listed?-set! c (or (%working? c) (pair? (%listed-subagents c)))))
+    (%session-subagents s)))
+
+(define (%activity-of s) (if (%session-parent s) (%activity-now s) (%session-activity s)))
+
+(define (%working? s) (and (memq (%activity-of s) (list (activity working) (activity waiting))) #t))
+
+(define (%any-working? s) (exists %working? (%family s)))
 
 (define (session-working? s)
   (%check-session 'acp:session-working? s)
-  (and (%busy? s) #t))
+  (%working? s))
+
+(define (session-busy? s)
+  (%check-session 'acp:session-busy? s)
+  (%any-working? s))
 
 ;; An idle session loses nothing at a quit, since it opens again on its
-;; session, so a quit asks about the agent only while a turn runs.
+;; session, so a quit asks about the agent only while a turn or a subagent
+;; runs.
 (define (%refresh-query! link)
   (when (%link-running? link)
     (processes:set-query-on-exit! (jsonrpc:connection-process (link-connection link))
-      (and (exists (lambda (s) (and (eq? (%session-link s) link) (%busy? s))) %sessions) #t))))
+      (exists %any-working? (%sessions-of link)))))
 
 (define (%activity-now s)
   (cond
     [(%session-exited? s) (activity exited)]
     [(not (%session-set-up? s)) (activity starting)]
     [(pair? (%session-permissions s)) (activity waiting)]
+    [(%session-parent s)
+     (let ([state (%subagent-state s)])
+       (cond
+         [(%state-is? state "running") (activity working)]
+         [(%state-is? state "requires_action") (activity waiting)]
+         [(%state-is? state "idle") (activity idle)]
+         [else (activity unknown)]))]
     [(pair? (%session-prompts s)) (activity working)]
     [else (activity idle)]))
 
@@ -659,8 +771,10 @@
       (activity-changed s old new))))
 
 (define (%changed! s)
-  (%refresh-activity! s)
-  (session-changed s))
+  (let ([root (%root s)])
+    (%refresh-activity! root)
+    (when (pair? (%session-subagents root)) (%refresh-query! (%session-link root)))
+    (session-changed root)))
 
 (define (%wake! s outcome)
   (let ([waiters (%session-waiters s)])
@@ -679,7 +793,13 @@
 
 (define (%sessions-of link) (filter (lambda (s) (eq? (%session-link s) link)) %sessions))
 
-(define (%session-of-id id) (and (string? id) (find (lambda (s) (equal? (%session-id s) id)) %sessions)))
+(define (%root s) (if (%session-parent s) (%root (%session-parent s)) s))
+
+(define (%family s) (cons s (apply append (map %family (%session-subagents s)))))
+
+(define (%session-on link id)
+  (and (string? id)
+       (find (lambda (s) (equal? (%session-id s) id)) (apply append (map %family (%sessions-of link))))))
 
 (define (%handlers link)
   (jsonrpc:handlers
@@ -703,7 +823,7 @@
   (%send-async! link "initialize"
     '(("protocolVersion" . 1)
       ("clientCapabilities" . (("fs" . (("readTextFile" . #f) ("writeTextFile" . #f))) ("terminal" . #f)
-                               ("session" . (("cursors" . ())))))
+                               ("session" . (("cursors" . ()))) ("subagents" . ())))
       ("clientInfo" . (("name" . "tuna") ("title" . "Tuna") ("version" . "1"))))
     (lambda (result) (%initialized! link result))
     (lambda (e) (unless (jsonrpc:ended? e) (%initialize-refused! link e)))))
@@ -827,6 +947,7 @@
     (%release-waiters! link)))
 
 (define (%exit-session! s)
+  (for-each %exit-session! (%session-subagents s))
   (for-each (lambda (p) (let ([resume (%permission-resume p)]) (when resume (resume (lambda () %cancelled-outcome)))))
             (%session-permissions s))
   (%session-permissions-set! s '())
@@ -843,8 +964,8 @@
 (define (%notified link method params)
   (cond
     [(equal? method "session/update")
-     (let ([s (%session-of-id (ref params "sessionId"))] [update (ref params "update")])
-       (when (and s (eq? (%session-link s) link) (pair? update))
+     (let ([s (%session-on link (ref params "sessionId"))] [update (ref params "update")])
+       (when (and s (pair? update))
          (%apply-update! s update)
          (%changed! s)))]
     [(equal? method "auth/status_update")
@@ -871,8 +992,8 @@
                      (let ([text (and link (link-login-text link))]) (if text (string-append ": " text) ""))))))
 
 (define (%agent-request link method params)
-  (let ([s (%session-of-id (ref params "sessionId"))])
-    (if (and (equal? method "session/request_permission") s (eq? (%session-link s) link))
+  (let ([s (%session-on link (ref params "sessionId"))])
+    (if (and (equal? method "session/request_permission") s)
         (%permission! s params)
         (raise (make-json-rpc-error json-rpc-method-not-found-code (string-append "method not found: " method))))))
 
@@ -893,11 +1014,17 @@
               (and o (memq o (permission-options p)) o)))
           (hooks:entries permission-responders)))
 
+(define %permissions-asked 0)
+
 (define (%permission! s params)
   (let* ([update (or (ref params "toolCall") '())]
          [id (or (ref update "toolCallId") "")]
          [known (hashtable-ref (%session-keys s) id #f)]
-         [p (%make-permission id
+         ;; An agent may ask twice about one call, so the call's id would
+         ;; give two questions one name, and an answer to the one shown
+         ;; could go to the other.
+         [number (begin (set! %permissions-asked (fx+ %permissions-asked 1)) %permissions-asked)]
+         [p (%make-permission number s (format "~a ~a" id number)
               (%merged-tool (if known (entry-item known) (%new-tool id)) update)
               (let ([options (ref params "options")])
                 (if (vector? options)
@@ -914,6 +1041,7 @@
          (lambda (resume)
            (%permission-resume-set! p resume)
            (%session-permissions-set! s (append (%session-permissions s) (list p)))
+           (%list! s)
            (%changed! s)))])))
 
 (define (%json-config-options alist)
@@ -971,7 +1099,7 @@
       (%send-prompt! s text))))
 
 (define (%make-session! agent-name directory id)
-  (let ([s (make-session agent-name directory id)])
+  (let ([s (make-session agent-name directory id #f)])
     (when id
       (%session-user-config-set! s (%chosen-options-of agent-name id)))
     (set! %sessions (append %sessions (list s)))
@@ -1010,7 +1138,13 @@
 
 (define (session-directory s)
   (%check-session 'acp:session-directory s)
-  (%session-directory s))
+  (%directory-of s))
+
+(define (%directory-of s)
+  (if (%session-parent s)
+      (let ([cwd (ref (%session-announced s) "cwd")])
+        (if (%absolute? cwd) cwd (%directory-of (%session-parent s))))
+      (%session-directory s)))
 
 (define (session-id s)
   (%check-session 'acp:session-id s)
@@ -1018,11 +1152,20 @@
 
 (define (session-title s)
   (%check-session 'acp:session-title s)
-  (%session-title s))
+  (let ([title (ref (%session-announced s) "title")])
+    (if (string? title) title (%session-title s))))
+
+(define (session-parent s)
+  (%check-session 'acp:session-parent s)
+  (%session-parent s))
+
+(define (session-subagents s)
+  (%check-session 'acp:session-subagents s)
+  (%listed-subagents s))
 
 (define (session-activity s)
   (%check-session 'acp:session-activity s)
-  (%session-activity s))
+  (%activity-of s))
 
 (define (session-last-stop s)
   (%check-session 'acp:session-last-stop s)
@@ -1059,6 +1202,11 @@
 (define (session-permissions s)
   (%check-session 'acp:session-permissions s)
   (%session-permissions s))
+
+(define (waiting-permissions s)
+  (%check-session 'acp:waiting-permissions s)
+  (list-sort (lambda (p q) (< (%permission-number p) (%permission-number q)))
+    (apply append (map %session-permissions (%family s)))))
 
 (define (session-transcript s)
   (%check-session 'acp:session-transcript s)
@@ -1115,7 +1263,12 @@
     (%save!)
     (%changed! s)))
 
+(define (%check-takes-orders who s)
+  (when (%session-parent s)
+    (%refuse who (format "a subagent of ~a takes nothing from you" (%title s)))))
+
 (define (%call s who method params)
+  (%check-takes-orders who s)
   (let ([link (%session-link s)])
     (unless (%link-running? link)
       (%refuse who (format "~a has exited" (%title s))))
@@ -1169,6 +1322,7 @@
 
 (define (restart! s)
   (%check-session 'acp:restart! s)
+  (%check-takes-orders 'acp:restart! s)
   (when (%link-live? (%session-link s))
     (%refuse 'acp:restart! (format "~a is running" (%title s))))
   (unless (%session-id s)
@@ -1231,6 +1385,7 @@
     (assertion-violation who "not a string" text)))
 
 (define (%check-live who s)
+  (%check-takes-orders who s)
   (when (%session-exited? s)
     (%refuse who (format "~a has exited" (%title s)))))
 
@@ -1312,6 +1467,7 @@
 
 (define (take-queue! s)
   (%check-session 'acp:take-queue! s)
+  (%check-takes-orders 'acp:take-queue! s)
   (let ([texts (%session-follow-ups s)])
     (%session-follow-ups-set! s '())
     (%changed! s)
@@ -1334,6 +1490,7 @@
 
 (define (cancel! s)
   (%check-session 'acp:cancel! s)
+  (%check-takes-orders 'acp:cancel! s)
   (when (null? (%session-prompts s))
     (%refuse 'acp:cancel! (format "~a is not working" (%title s))))
   (let ([texts (append (map prompt-text (cdr (%session-prompts s))) (%session-follow-ups s))])
@@ -1377,7 +1534,7 @@
       (lambda (restore)
         (for-each
           (lambda (v)
-            (let ([s (make-session (vector-ref v 0) (vector-ref v 1) (vector-ref v 2))])
+            (let ([s (make-session (vector-ref v 0) (vector-ref v 1) (vector-ref v 2) #f)])
               (%session-user-config-set! s (%chosen-options-of (vector-ref v 0) (vector-ref v 2)))
               (when (member (cons (vector-ref v 0) (vector-ref v 2)) interrupted)
                 (%session-stop! s (stop interrupted)))

@@ -31,7 +31,7 @@
       (fold-left (lambda (joined s) (string-append joined separator s)) (car strings) (cdr strings))))
 
 (define (%ask-while-working s question)
-  (or (not (acp:session-working? s)) (ask:y-or-n? question)))
+  (or (not (acp:session-busy? s)) (ask:y-or-n? question)))
 
 (define (%choose question choices choice-category default)
   (completion:read question

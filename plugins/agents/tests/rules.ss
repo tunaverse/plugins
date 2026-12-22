@@ -36,6 +36,36 @@
     (check-equal? '(waiting #t "Parser" ()) (list (status a) (agents:aside? a) (agents:title a) (agents-test:take-statuses!)))
     (agents-test:forget-all!)))
 
+(test "the subagents told with one that is unknown are taken, so work below it that ended keeps nothing working"
+  (let* ([below (lambda (f) (agents-test:idle "A" [subagents (list (cons 1 (agents-test:facts "S" [activity (agents:activity unknown)] [subagents (list (cons 2 f))])))]))]
+         [a (agents-test:tell! "a" (below (agents-test:working "T")))] [s (car (agents:children a))])
+    (check-equal? '(working working working) (map status (list a s (car (agents:children s)))))
+    (agents-test:tell! "a" (below (agents-test:idle "T" [questions (list (question "go"))])))
+    (check-equal? '(waiting waiting) (map status (list a s)))
+    (agents-test:tell! "a" (below (agents-test:idle "T" [turn (agents-test:finished "Done")])))
+    (check-equal? '(finished "1 subagent finished: T") (list (status a) (agents:description a)))
+    (agents:mark-seen! a)
+    (check-equal? '(idle unknown) (map status (list a s))))
+  (agents-test:forget-all!))
+
+(test "a subagent that turns unknown neither keeps its agent working nor makes it finished; the agent's own end counts"
+  (let* ([below (lambda (f) (list (cons 1 f)))]
+         [unknown (agents-test:facts "S" [activity (agents:activity unknown)])]
+         [a (agents-test:tell! "a" (agents-test:idle "A" [subagents (below (agents-test:working "S"))]))])
+    (check-equal? 'working (status a))
+    (agents-test:tell! "a" (agents-test:idle "A" [subagents (below unknown)]))
+    (check-equal? '(idle "Idle" unknown) (list (status a) (agents:description a) (status (car (agents:children a)))))
+    (for-each
+      (lambda (turn)
+        (agents-test:tell! "a" (agents-test:idle "A" [subagents (below (agents-test:idle "S" [turn turn]))]))
+        (check-equal? 'finished (status a))
+        (agents-test:tell! "a" (agents-test:idle "A" [subagents (below unknown)]))
+        (check-equal? '(idle "Idle") (list (status a) (agents:description a))))
+      (list (agents-test:finished "Done") (agents-test:failed "No key")))
+    (agents-test:tell! "a" (agents-test:idle "A" [turn (agents-test:finished "Over")] [subagents (below unknown)]))
+    (check-equal? '(finished "Finished: Over") (list (status a) (agents:description a))))
+  (agents-test:forget-all!))
+
 (test "an agent first heard of as starting is told of once it says more"
   (agents-test:tell! "a" (agents-test:facts "A" [activity (agents:activity starting)]))
   (check-equal? '() (agents-test:take-statuses!))

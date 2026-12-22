@@ -199,26 +199,91 @@
 
 ;; A title may name the tool alone, as Claude's for an MCP tool does, so
 ;; what the tool is given is said unless the title or the content is it.
-;; A diff shows what an edit is given.
-(define (%unsaid-input call)
-  (let ([input (acp:tool-call-input call)] [said (cons (acp:tool-call-title call) (acp:tool-call-content call))]
-        [text (lambda (v) (if (string? v) v (json->string v)))])
+(define (%unsaid-fields call)
+  (let ([input (acp:tool-call-input call)]
+        [said (cons (acp:tool-call-title call)
+                (append (acp:tool-call-content call) (map acp:diff-old-text (%diffs call)) (map acp:diff-new-text (%diffs call))))])
     (cond
-      [(or (pair? (%diffs call)) (eq? input 'null)) '()]
-      [(list? input)
-       (map (lambda (field) (string-append (car field) ": " (text (cdr field))))
-            (remp (lambda (field) (member (cdr field) said)) input))]
-      [else (list (text input))])))
+      [(eq? input 'null) '()]
+      [(list? input) (remp (lambda (field) (and (string? (cdr field)) (member (cdr field) said))) input)]
+      [else (list (cons #f input))])))
+
+(define (%field-line field)
+  (let ([text (if (string? (cdr field)) (cdr field) (json->string (cdr field)))])
+    (if (car field) (string-append (car field) ": " text) text)))
+
+;; Text after a path may go on with it, as in /srv/app-old or in a name
+;; that holds a space, so a title names a path only at its end.
+(define (%ends-with-path? title path)
+  (let* ([end (string-length title)] [start (fx- end (string-length path))])
+    (and (fx>= start 0) (string=? (substring title start end) path)
+         (or (fx= start 0) (char-whitespace? (string-ref title (fx- start 1)))))))
+
+(define (%path-line path) (string-append "path: " path "\n"))
+
+(define (%first-word s)
+  (let loop ([i 0]) (if (or (fx= i (string-length s)) (char-whitespace? (string-ref s i))) (substring s 0 i) (loop (fx+ i 1)))))
+
+;; A title may be a file's name alone, which does not say whether the file
+;; is read or deleted. A command that is the title says what it does.
+(define (%unsaid-kind call)
+  (let* ([kind (acp:tool-call-kind call)] [title (acp:tool-call-title call)] [input (acp:tool-call-input call)]
+         [name (if (eq? kind (acp:tool-kind switch-mode)) "switch mode" (symbol->string kind))])
+    (if (or (eq? kind (acp:tool-kind other))
+            (and (eq? kind (acp:tool-kind edit)) (pair? (%diffs call)))
+            (and (eq? kind (acp:tool-kind execute)) (list? input) (member (cons "command" title) input))
+            (string-ci=? (%first-word title) (%first-word name)))
+        '()
+        (list (string-append "kind: " name)))))
+
+(define (%subagent-title s) (or (acp:session-title s) "Subagent"))
+
+(define (%titled-subagent s id)
+  (exists (lambda (c) (or (and (equal? (acp:session-id c) id) (acp:session-title c)) (%titled-subagent c id)))
+          (acp:session-subagents s)))
+
+(define (%omission-text s o)
+  (let* ([kind (acp:omission-kind o)] [name (acp:omission-name o)]
+         [name (or (and (eq? kind (acp:content-kind session)) (%titled-subagent s name)) name)])
+    (string-append "Not shown here: "
+      (cond
+        [(eq? kind (acp:content-kind image)) "an image"]
+        [(eq? kind (acp:content-kind audio)) "a sound"]
+        [(eq? kind (acp:content-kind link)) "a linked file"]
+        [(eq? kind (acp:content-kind file)) "a file"]
+        [(eq? kind (acp:content-kind terminal)) "a terminal"]
+        [(eq? kind (acp:content-kind session)) "a session"]
+        [else "something Tuna does not know"])
+      (if name (string-append ", " name) ""))))
 
 ;; What is allowed is shown whole, since a command's second line may do
-;; what its first does not say.
+;; what its first does not say. What cannot be shown is a notice, which
+;; also keeps the question from being answered outside the chat. A
+;; subagent may work in another folder than the chat, where the same
+;; command does something else.
 (define (%permission-datum s p)
-  (let* ([call (acp:permission-tool-call p)] [texts (append (filter string? (acp:tool-call-content call)) (%unsaid-input call))])
+  (let* ([asker (acp:permission-session p)] [call (acp:permission-tool-call p)] [content (acp:tool-call-content call)]
+         [folder (acp:session-directory asker)] [fields (%unsaid-fields call)] [diffs (%diffs call)] [edited (map acp:diff-path diffs)]
+         [said? (lambda (path)
+                  (or (string=? path "") (%ends-with-path? (acp:tool-call-title call) path)
+                      (exists (lambda (field) (equal? (cdr field) path)) fields)))]
+         [others (remp (lambda (path) (or (said? path) (member path edited))) (map car (acp:tool-call-locations call)))]
+         [lines (append (%unsaid-kind call) (filter string? content) (map %field-line fields)
+                        (if (string=? folder (acp:session-directory s)) '() (list (string-append "folder: " folder))))]
+         [texts (append (map %line lines) (map %path-line others))]
+         [omissions (map (lambda (o) (%omission-text s o)) (filter acp:omission? content))])
     (apply chat:question '()
-      (chat:header '() (%line (acp:tool-call-title call)))
       (append
-        (if (null? texts) '() (list (chat:message '() (%line (apply string-append (%join texts "\n"))))))
-        (%diff-datums (%diffs call))
+        (if (eq? asker s) '() (list (chat:asker '() (string-append (%first-line (%subagent-title asker)) " asks\n"))))
+        (list (chat:header '() (%line (acp:tool-call-title call))))
+        (if (null? texts) '() (list (chat:message '() (apply string-append texts))))
+        (if (null? omissions)
+            '()
+            (list (chat:notice '((level . warning)) (%line (apply string-append (%join omissions "\n"))))))
+        (apply append
+          (map (lambda (path diff)
+                 (if (and (said? path) (null? (cdr diffs))) (list diff) (list (chat:message '() (%path-line path)) diff)))
+               edited (%diff-datums diffs)))
         (list (chat:answers
                 (list (cons 'key 'answers)
                       (cons 'answers
@@ -231,9 +296,10 @@
 
 ;; An answer is drawn in the buffer, which holds plain data only, so it
 ;; carries its option's place among the permission's options.
-(define (%answer-permission s p j) (acp:answer-permission! s p (list-ref (acp:permission-options p) j)))
+(define (%answer-permission s p j)
+  (acp:answer-permission! (acp:permission-session p) p (list-ref (acp:permission-options p) j)))
 
-(define (%cancel-permission s p) (acp:answer-permission! s p #f))
+(define (%cancel-permission s p) (acp:answer-permission! (acp:permission-session p) p #f))
 
 (define (%plan-marker status)
   (cond
@@ -322,6 +388,7 @@
       [(eq? activity (acp:activity starting)) (agents:activity starting)]
       [(eq? activity (acp:activity exited)) (agents:activity stopped)]
       [(eq? activity (acp:activity idle)) (agents:activity idle)]
+      [(eq? activity (acp:activity unknown)) (agents:activity unknown)]
       [else (agents:activity working)])))
 
 (define (%last-item s of-kind?)
@@ -350,6 +417,20 @@
       [(eq? stop (acp:stop interrupted)) (failed "Tuna ended in the middle of its turn")]
       [else (failed "The turn was cut short")])))
 
+(define (%subagents s question-for)
+  (map (lambda (c)
+         (cons (acp:session-id c)
+           (agents:facts
+             [title (acp:session-title c)]
+             [program "Subagent"]
+             [folder (acp:session-directory c)]
+             [activity (%state c)]
+             [doing (%doing c)]
+             [questions (map question-for (acp:session-permissions c))]
+             [turn (%last-turn c)]
+             [subagents (%subagents c question-for)])))
+       (acp:session-subagents s)))
+
 (chat:define-source source
   (conversation? acp:session?)
   (conversations acp:sessions)
@@ -373,7 +454,7 @@
   (refused? acp:refused?)
   (item-text %item-text)
   (location %location)
-  (questions acp:session-permissions)
+  (questions acp:waiting-permissions)
   (question-id acp:permission-id)
   (draw-question %permission-datum)
   (answer %answer-permission)
@@ -388,10 +469,11 @@
   (restartable? %restartable?)
   (name acp:session-title)
   (doing %doing)
-  (last-turn %last-turn))
+  (last-turn %last-turn)
+  (subagents %subagents))
 
 (define (%ask-while-working s question)
-  (or (not (acp:session-working? s)) (ask:y-or-n? question)))
+  (or (not (acp:session-busy? s)) (ask:y-or-n? question)))
 
 (commands:define-command (open [new? (and (commands:prefix-argument) #t)])
   "Shows the ACP chat used last in the current buffer's project, point in its prompt, starting a session of acp-chat:agent when there is none; with C-u, always a new one."
@@ -434,6 +516,8 @@
       (let ([dir (acp:session-directory s)])
         (string-append dir (if (char=? (string-ref dir (fx- (string-length dir) 1)) #\/) "" "/") path))))
 
+(define (%chat-of s) (if (acp:session-parent s) (%chat-of (acp:session-parent s)) s))
+
 ;; A read reports where it read too, so only a call that changes files
 ;; names its locations as edited: a read's would warn of an unsaved
 ;; buffer the agent never touched.
@@ -443,7 +527,7 @@
                          (if (memq (acp:tool-call-kind call) (list (acp:tool-kind edit) (acp:tool-kind delete) (acp:tool-kind move)))
                              (map car (acp:tool-call-locations call))
                              '()))])
-      (chat:files-edited! s
+      (chat:files-edited! (%chat-of s)
         (fold-right (lambda (path acc) (if (member path acc) acc (cons path acc)))
                     '()
                     (map (lambda (path) (%absolute s path)) (filter (lambda (path) (not (string=? path ""))) paths)))))))

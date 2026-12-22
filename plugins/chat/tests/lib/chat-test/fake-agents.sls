@@ -72,6 +72,10 @@
 ;; A test gives a procedure for a clause that raises.
 (define (%doing t) (let ([doing (chat-test/fake-talks:talk-doing t)]) (if (procedure? doing) (doing) doing)))
 
+(define (%subagents t question-for)
+  (let ([subagents (chat-test/fake-talks:talk-subagents t)])
+    (if (procedure? subagents) (subagents question-for) subagents)))
+
 (define (%take-queue t)
   (let ([q (chat-test/fake-talks:talk-queue t)])
     (chat-test/fake-talks:queue! t '() '())
@@ -141,7 +145,7 @@
   (name chat-test/fake-talks:talk-name)
   (doing %doing)
   (last-turn chat-test/fake-talks:talk-turn)
-  (subagents chat-test/fake-talks:talk-subagents))
+  (subagents %subagents))
 
 (chat:define-source parrot
   (conversation? (chat-test/fake-talks:of-kind 'parrot))

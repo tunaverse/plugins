@@ -17,15 +17,18 @@
 (define (notices)
   (map (lambda (e) (list (test-user:element-attribute e "data-level") (test-user:element-text e))) (elements "chat-notice")))
 
-;; The lines of the question on the screen above its answers.
+;; The lines of the question on the screen above its answers. Only what is
+;; in view is drawn, so the line at point goes to the top first.
 (define (question-lines)
+  (views:place! (chat-test:view) (views:point (chat-test:view)) (views:edge start))
+  (test-user:settle)
   (let ([questions (elements "chat-question")])
     (if (null? questions)
         '()
         (apply append
           (map (lambda (class) (apply append (map (lambda (e) (map test-user:element-text (test-user:elements e "line")))
                                                   (test-user:elements (car questions) class))))
-               '("chat-header" "chat-message" "chat-removed" "chat-added"))))))
+               '("chat-header" "chat-message" "chat-notice" "chat-removed" "chat-added"))))))
 
 (define (status) (chat:show-status (chat-test:view)))
 

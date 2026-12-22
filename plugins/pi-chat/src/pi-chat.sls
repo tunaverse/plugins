@@ -439,7 +439,7 @@
 
 ;; pi-subagents writes the state of its background runs for programs, about
 ;; once a second while one runs.
-(define (%subagents chat)
+(define (%subagents chat question-for)
   (let ([snapshot (pi:chat-data chat "PI_SUBAGENT_ASYNC_JSON")])
     (if (and (equal? (%ref snapshot "kind") "pi-subagents.async-status-snapshot") (eqv? (%ref snapshot "version") 1))
         (%runs->subagents (%ref snapshot "runs") (pi:chat-directory chat))

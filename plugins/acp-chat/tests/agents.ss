@@ -22,7 +22,7 @@
 
 (test "a permission makes it wait; once it is answered the turn goes on"
   (acp:send! s "(tool \"t2\" \"Edit notes.txt\" \"edit\") (ask \"t2\") (say \"m2\" \"Went on\")")
-  (state-is '(waiting "Asks: Edit notes.txt"))
+  (state-is '(waiting "Asks: Edit notes.txt path: /tmp/notes.txt"))
   (let ([p (acp-test:permission s "t2")])
     (chat:answer-question! s (acp:permission-id p) 0))
   (state-is '(finished "Finished: Went on"))
@@ -30,8 +30,10 @@
 
 ;; What agents:answer asks for a permission to run, or #f when it opens the
 ;; chat, with what the question there shows.
-(define (answered! id title texts input)
-  (acp:send! s (format "(tool ~s \"x\" \"execute\") (ask-to-run ~s ~s ~s ~s)" id id title texts input))
+(define (answered! id title content input . paths) (answered-of-kind! "other" id title content input paths))
+
+(define (answered-of-kind! kind id title content input paths)
+  (acp:send! s (format "(tool ~s \"x\" ~s) (ask-to-run ~s ~s ~s ~s~{ ~s~})" id kind id title content input paths))
   (acp-test:permission s id)
   (test-user:settle)
   (let ([asked #f])
@@ -64,6 +66,69 @@
   (check-equal? '(#f ("mcp__db__query" "sql: drop table orders" "times: 3"))
     (answered! "w3" "mcp__db__query" '() '(("sql" . "drop table orders") ("times" . 3)))))
 
+(define unshown
+  (let ([content (lambda (block) (list '("type" . "content") (cons "content" block)))])
+    (list
+      (cons (content '(("type" . "image") ("mimeType" . "image/png") ("data" . "aGk="))) "Not shown here: an image")
+      (cons (content '(("type" . "image") ("mimeType" . "image/png") ("data" . "aGk=") ("uri" . "file:///plan.png")))
+            "Not shown here: an image, file:///plan.png")
+      (cons (content '(("type" . "audio") ("mimeType" . "audio/wav") ("data" . "aGk="))) "Not shown here: a sound")
+      (cons (content '(("type" . "resource_link") ("name" . "Plan") ("uri" . "file:///plan.pdf")))
+            "Not shown here: a linked file, file:///plan.pdf")
+      (cons (content '(("type" . "resource") ("resource" . (("uri" . "file:///plan.md") ("text" . "Drop the table")))))
+            "Not shown here: a file, file:///plan.md")
+      (cons (content '(("type" . "resource") ("resource" . (("uri" . "file:///plan.bin") ("blob" . "aGk=")))))
+            "Not shown here: a file, file:///plan.bin")
+      (cons '(("type" . "terminal") ("terminalId" . "term-1")) "Not shown here: a terminal, term-1")
+      (cons '(("type" . "session") ("sessionId" . "session-9")) "Not shown here: a session, session-9")
+      (cons (content '(("type" . "video"))) "Not shown here: something Tuna does not know, video")
+      (cons '(("type" . "_hologram")) "Not shown here: something Tuna does not know, _hologram")
+      (cons 7 "Not shown here: something Tuna does not know"))))
+
+(test "a permission that holds what Tuna does not show says so in the chat, and is not answered from elsewhere"
+  (for-each
+    (lambda (part n)
+      (let ([id (format "u~a" n)])
+        (check-equal? (list #f (list "deploy" (cdr part))) (answered! id "deploy" (list (car part)) '()))
+        (check-equal? (string-append id " reject") (last-answer))))
+    unshown (iota (length unshown)))
+  (check-equal? '(#f ("deploy" "Look at this" "Not shown here: an image" "Not shown here: a sound"))
+    (answered! "u" "deploy" (list "Look at this" (car (list-ref unshown 0)) (car (list-ref unshown 2))) '())))
+
+(test "a path the call names nowhere else is asked too"
+  (check-equal? "Parser asks: Read the notes path: /etc/passwd " (car (answered! "p1" "Read the notes" '() '() "/etc/passwd")))
+  (check-equal? "Parser asks: Read /etc/passwd " (car (answered! "p2" "Read /etc/passwd" '() '() "/etc/passwd")))
+  (check-equal? "Parser asks: Read file: /etc/passwd " (car (answered! "p3" "Read" '() '(("file" . "/etc/passwd")) "/etc/passwd"))))
+
+(test "a longer path in the title does not name a shorter one, nor one that goes on after a space"
+  (check-equal? "Parser asks: Compare with /srv/app-old path: /srv/app "
+    (car (answered! "l1" "Compare with /srv/app-old" '() '() "/srv/app")))
+  (check-equal? "Parser asks: Empty /old/srv/app path: /srv/app " (car (answered! "l2" "Empty /old/srv/app" '() '() "/srv/app")))
+  (check-equal? "Parser asks: Empty /srv/app old path: /srv/app " (car (answered! "l3" "Empty /srv/app old" '() '() "/srv/app"))))
+
+(test "what the call does is asked too, unless the title says it"
+  (for-each
+    (lambda (kind id title input asked)
+      (check-equal? (string-append "Parser asks: " asked " ") (car (answered-of-kind! kind id title '() input '()))))
+    '("delete" "move" "execute" "switch_mode" "edit" "delete" "execute" "other")
+    '("k1" "k2" "k3" "k4" "k5" "k6" "k7" "k8")
+    '("/srv/app" "/srv/app" "/srv/app" "Ready" "notes.txt" "Delete notes.txt" "make test" "query")
+    '(() () () () () () (("command" . "make test")) ())
+    '("/srv/app kind: delete" "/srv/app kind: move" "/srv/app kind: execute" "Ready kind: switch mode" "notes.txt kind: edit"
+      "Delete notes.txt" "make test" "query")))
+
+(define (edit path old new) (list '("type" . "diff") (cons "path" path) (cons "oldText" old) (cons "newText" new)))
+
+(test "an edit says which file each diff changes, what else it is given and what else it touches"
+  (check-equal? '(#f ("Edit" "replace_all: true" "path: /etc/shadow" "path: /etc/passwd" "x" "y"))
+    (answered! "d1" "Edit" (list (edit "/etc/passwd" "x" "y")) '(("old_string" . "x") ("new_string" . "y") ("replace_all" . #t))
+      "/etc/passwd" "/etc/shadow"))
+  (check-equal? '(#f ("Edit" "file_path: /etc/passwd" "x" "y"))
+    (answered! "d2" "Edit" (list (edit "/etc/passwd" "x" "y")) '(("file_path" . "/etc/passwd")) "/etc/passwd"))
+  (check-equal? '(#f ("Edit /etc/passwd" "x" "y")) (answered! "d3" "Edit /etc/passwd" (list (edit "/etc/passwd" "x" "y")) '()))
+  (check-equal? '(#f ("Edit /a" "path: /a" "path: /b" "x" "v" "y" "w"))
+    (answered! "d4" "Edit /a" (list (edit "/a" "x" "y") (edit "/b" "v" "w")) '())))
+
 (test "a permission to edit shows its diff in the chat, and is not answered from elsewhere"
   (acp:send! s "(tool \"e1\" \"Edit notes.txt\" \"edit\") (ask \"e1\")")
   (acp-test:permission s "e1")
@@ -71,7 +136,7 @@
   (options:with ([ask:multiple-choice-reader (lambda (question options) (error 'agents-test "asked" question))])
     (agents:answer (agent-of s)))
   (test-user:settle)
-  (check-equal? '("Edit notes.txt" "apple" "pear") (acp-chat-test:question-lines))
+  (check-equal? '("Edit notes.txt" "path: /tmp/notes.txt" "apple" "pear") (acp-chat-test:question-lines))
   (chat:answer-question! s (acp:permission-id (acp-test:permission s "e1")) 2)
   (acp-test:idle s)
   (test-user:settle)

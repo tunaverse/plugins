@@ -55,3 +55,45 @@
     (acp:answer-permission! s p #f)
     (acp-test:idle s)
     (check-equal? "t3 cancelled" (car (reverse (acp-test/fake:answers (acp-test:agent-pid s)))))))
+
+(test "two permissions for one tool call are two, each with an id of its own"
+  (acp:send! s "(ask-to-run \"t5\" \"echo ok\" () ()) (ask-to-run \"t5\" \"rm -r build\" () ())")
+  (let ([first (acp-test:permission s "t5")])
+    (acp:answer-permission! s first #f)
+    (test-runner:wait-until
+      (lambda () (exists (lambda (p) (not (eq? p first))) (acp:session-permissions s))))
+    (let ([second (acp-test:permission s "t5")])
+      (check-equal? '("echo ok" "rm -r build")
+        (map (lambda (p) (acp:tool-call-title (acp:permission-tool-call p))) (list first second)))
+      (check (not (equal? (acp:permission-id first) (acp:permission-id second))))
+      (acp:answer-permission! s second #f)
+      (acp-test:idle s))))
+
+(define (described part)
+  (cond
+    [(string? part) part]
+    [(acp:diff? part) (list 'diff (acp:diff-path part))]
+    [else (list (acp:omission-kind part) (acp:omission-name part))]))
+
+(define (content-of . parts)
+  (acp:send! s (format "(tool \"t4\" \"deploy\" \"execute\") (ask-to-run \"t4\" \"deploy\" ~s ())" parts))
+  (let* ([p (acp-test:permission s "t4")] [content (map described (acp:tool-call-content (acp:permission-tool-call p)))])
+    (acp:answer-permission! s p #f)
+    (acp-test:idle s)
+    content))
+
+(define (block . fields) (list '("type" . "content") (cons "content" fields)))
+
+(test "what a tool call holds beside texts and diffs leaves its kind and its name, in its place"
+  (check-equal? '("a" (image #f) (image "file:///a.png") (audio #f) (link "file:///a.pdf") (file "file:///a.md") "b"
+                  (terminal "term-1") (session "session-9") (other "video") (other "_hologram"))
+    (content-of "a" (block '("type" . "image") '("data" . "aGk=")) (block '("type" . "image") '("uri" . "file:///a.png"))
+      (block '("type" . "audio")) (block '("type" . "resource_link") '("name" . "A") '("uri" . "file:///a.pdf"))
+      (block '("type" . "resource") '("resource" . (("uri" . "file:///a.md") ("text" . "A")))) "b"
+      '(("type" . "terminal") ("terminalId" . "term-1")) '(("type" . "session") ("sessionId" . "session-9"))
+      (block '("type" . "video")) '(("type" . "_hologram")))))
+
+(test "content that does not follow the protocol is one of kind other, never left out"
+  (check-equal? '((other #f) (other "text") (other #f) (other "diff") (other "diff") (diff "/a"))
+    (content-of 7 (block '("type" . "text") '("text" . 7)) '(("type" . "content")) '(("type" . "diff") ("path" . "/a"))
+      '(("type" . "diff") ("path" . "/a") ("oldText" . 7) ("newText" . "x")) '(("type" . "diff") ("path" . "/a") ("newText" . "x")))))

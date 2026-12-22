@@ -78,12 +78,25 @@
 
 (define cursors? #f)
 
+(define subagents? #f)
+
 (define (next!)
   (with-mutex lock (set! counter (+ counter 1)) counter))
 
 (define (history-file id) (path "sessions" (string-append id ".jsonl")))
 
 (define (meta-file id) (path "sessions" (string-append id ".meta")))
+
+;; What is sent of a session's subagents, as it is and in the order sent:
+;; pairs of the session it is sent on and the update.
+(define (subagents-file id) (path "sessions" (string-append id ".subagents")))
+
+(define (present-file id) (path "sessions" (string-append id ".present")))
+
+(define (kept-updates file)
+  (map (lambda (line) (let ([v (string->json line)]) (cons (vector-ref v 0) (vector-ref v 1)))) (file-lines file)))
+
+(define (keep-update! file id update) (append-line! file (json->string (vector id update))))
 
 (define (history! s update)
   (append-line! (history-file (session-id s)) (json->string update)))
@@ -164,6 +177,9 @@
             (list '("type" . "user_message") (cons "messageId" (ref update "messageId")) '("position" . "before"))))
         (loop (cdr updates) #f)))))
 
+(define (send-kept! file)
+  (when subagents? (for-each (lambda (kept) (update! (car kept) (cdr kept))) (kept-updates file))))
+
 (define (last-entity s)
   (let ([update (find (lambda (u) (member (ref u "sessionUpdate") '("agent_message_chunk" "agent_thought_chunk" "tool_call")))
                       (reverse (map string->json (file-lines (history-file (session-id s))))))])
@@ -224,16 +240,28 @@
   '(("title" . "Edit notes.txt") ("kind" . "edit") ("status" . "pending")
     ("content" . #((("type" . "diff") ("path" . "/tmp/notes.txt") ("oldText" . "apple") ("newText" . "pear"))))))
 
-;; As Claude's adapter asks to run a command or a tool: texts are the
-;; call's content, and input what the tool is given.
-(define (execution title texts input)
-  (list (cons "title" title) '("kind" . "execute") '("status" . "pending") (cons "rawInput" input)
-        (cons "content" (list->vector (map (lambda (text) (list '("type" . "content") (cons "content" (list '("type" . "text") (cons "text" text))))) texts)))))
+;; As Claude's adapter asks to run a command or a tool: content is texts,
+;; or parts of content as they are sent, input what the tool is given, and
+;; paths the call's locations. The kind of one that is given no command is
+;; that of the call it is about.
+(define (execution title content input . paths)
+  (list (cons "title" title) (cons "kind" (if (and (pair? input) (assoc "command" input)) "execute" 'null)) '("status" . "pending") (cons "rawInput" input)
+        (cons "content"
+          (list->vector
+            (map (lambda (part)
+                   (if (string? part) (list '("type" . "content") (cons "content" (list '("type" . "text") (cons "text" part)))) part))
+                 content)))
+        (cons "locations" (list->vector (map (lambda (path) (list (cons "path" path))) paths)))))
 
 (define (ask! s t id call)
+  (let ([chosen (answer-to id (session-id s) call)])
+    (tool-update! s t (list '("sessionUpdate" . "tool_call_update") (cons "toolCallId" id)
+                            (cons "status" (if (member chosen '("allow-once" "allow-always")) "completed" "failed"))))))
+
+(define (answer-to id asker call)
   (let ([request-id (format "permission-~a" (next!))])
     (send! (make-json-rpc-request request-id "session/request_permission"
-             (list (cons "sessionId" (session-id s))
+             (list (cons "sessionId" asker)
                    (cons "toolCall" (cons (cons "toolCallId" id) call))
                    (cons "options" '#((("optionId" . "allow-once") ("name" . "Yes") ("kind" . "allow_once"))
                                       (("optionId" . "allow-always") ("name" . "Always") ("kind" . "allow_always"))
@@ -246,8 +274,31 @@
       (let* ([outcome (ref (json-rpc-response-result answer) "outcome")]
              [chosen (if (equal? (ref outcome "outcome") "selected") (ref outcome "optionId") "cancelled")])
         (append-line! (path (number->string pid) "answers") (string-append id " " chosen))
-        (tool-update! s t (list '("sessionUpdate" . "tool_call_update") (cons "toolCallId" id)
-                                (cons "status" (if (member chosen '("allow-once" "allow-always")) "completed" "failed"))))))))
+        chosen))))
+
+;; What a session says of its subagents and they of themselves, which goes
+;; on after its turn: updates as the protocol writes them, sent on the
+;; session of the id given, #f for the session's own; a subagent's
+;; permission, which holds up nothing else; and later, the same once a gate
+;; is open.
+(define (subagent-step! s step)
+  (let ([on (lambda (id) (or id (session-id s)))])
+    (case (car step)
+      [(tell)
+       (when subagents?
+         (let ([id (on (cadr step))])
+           (keep-update! (subagents-file (session-id s)) id (caddr step))
+           (update! id (caddr step))))]
+      [(present) (keep-update! (present-file (session-id s)) (on (cadr step)) (caddr step))]
+      [(subagent-asks)
+       (when subagents?
+         (fork-thread (lambda () (answer-to (caddr step) (cadr step) (apply execution (cdddr step))))))]
+      [(later)
+       (fork-thread
+         (lambda ()
+           (let wait () (unless (file-exists? (path "gates" (cadr step))) (pause! 0.02) (wait)))
+           (for-each (lambda (step) (subagent-step! s step)) (cddr step))))]
+      [else #f])))
 
 (define (wait-for-gate! t name)
   (let wait ()
@@ -322,6 +373,7 @@
            [(unknown)
             (update! (session-id s) '(("sessionUpdate" . "prompt_suggestions_update") ("suggestions" . #("next"))))
             (loop (cdr steps))]
+           [(tell present subagent-asks later) (subagent-step! s step) (loop (cdr steps))]
            [(stop) (cadr step)]
            [(fail) (list 'error (cadr step) (caddr step))]
            [(exit)
@@ -386,6 +438,7 @@
       [(string=? method "initialize")
        (let ([session (ref (ref params "clientCapabilities") "session")])
          (set! cursors? (and (pair? session) (assoc "cursors" session) #t)))
+       (set! subagents? (and (not (getenv "ACP_FAKE_NO_SUBAGENTS")) (assoc "subagents" (ref params "clientCapabilities")) #t))
        (answer! id
          (list '("protocolVersion" . 1)
                (cons "agentCapabilities"
@@ -421,7 +474,9 @@
               (start-child! s))
             (apply-config! s (ref params "configOptions"))
             (replay! s)
+            (send-kept! (subagents-file sid))
             (answer! id (setup-result s))
+            (send-kept! (present-file sid))
             (commands-update! s)]))]
       [(string=? method "session/prompt")
        (let ([s (session-of params)]

@@ -62,9 +62,7 @@
       (check-equal? "haiku" (acp:config-option-value (acp:session-model resumed)))
       (set! s resumed))))
 
-(test "while the agent works, resuming asks first, and n leaves the chat on its session"
-  (acp:send! s "(gate \"resumed\")")
-  (test-runner:wait-until (lambda () (acp:session-working? s)))
+(define (resume-refused!)
   (test-user:press! "C-c C-r")
   (acp-picker-test/picking:settled)
   (test-user:type! "Build")
@@ -73,9 +71,24 @@
   (check-equal? "Fake is working; stop it and resume another session? (y or n) " (acp-chat-test:minibuffer-text))
   (test-user:press! "n")
   (check (eq? s (chat-test:current)))
-  (check (memq s (acp:sessions)))
+  (check (memq s (acp:sessions))))
+
+(test "while the agent works, resuming asks first, and n leaves the chat on its session"
+  (acp:send! s "(gate \"resumed\")")
+  (test-runner:wait-until (lambda () (acp:session-working? s)))
+  (resume-refused!)
   (acp-test/fake:open-gate! "resumed")
   (acp-test:idle s))
+
+(test "it asks too while only a subagent works"
+  (let ([told! (lambda (state)
+                 (acp-test:turn! s
+                   (format "(tell #f ((\"sessionUpdate\" . \"subagent_update\") (\"sessionId\" . \"a\") (\"state\" . ((\"state\" . ~s)))))" state)))])
+    (told! "running")
+    (check-equal? '(#f #t) (list (acp:session-working? s) (acp:session-busy? s)))
+    (resume-refused!)
+    (told! "idle")
+    (check-equal? #f (acp:session-busy? s))))
 
 (test "resuming a session a live chat is on shows that chat, loading nothing"
   (let ([other (acp-test:started folder)])

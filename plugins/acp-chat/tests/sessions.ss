@@ -55,6 +55,7 @@
   (acp-chat-test:at-last! s "(say \"f2\"")
   (test-user:press! "f")
   (test-runner:wait-until (lambda () (not (eq? s (chat-test:current)))))
+  (test-user:settle)
   (let ([copy (chat-test:current)])
     (check-equal? "(say \"f2\" \"Two\")" (chat-test:prompt-text copy))
     (check-equal? '("One") (acp-chat-test:texts "chat-reply"))

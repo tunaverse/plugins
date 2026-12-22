@@ -259,6 +259,74 @@
     (check-equal? '("Review") (map agents:title (agents:children (agent t))))
     (kill! t)))
 
+(define (below-asking t . names)
+  (lambda (question-for)
+    (map (lambda (name)
+           (cons name
+             (agents:facts [title name] [program "Sub"] [folder home] [activity (agents:activity working)]
+               [questions (map question-for (filter (lambda (q) (string=? name (cadr q))) (chat-test/fake-talks:talk-questions t)))])))
+         names)))
+
+(define (asked-of a) (map agents:question-id (agents:questions a)))
+
+(test "each question is its subagent's or the chat's, once; the chat draws them all, and an answer from anywhere reaches the one that asked"
+  (let ([t (started)])
+    (chat-test/fake-talks:subagents! t (below-asking t "Review" "Tests"))
+    (chat-test/fake-talks:working! t #t)
+    (for-each (lambda (id title) (chat-test/fake-talks:ask! t id title allow-or-block))
+      '("q1" "q2" "q3" "q4") '("Review" "Echo" "Tests" "Gone"))
+    (test-user:settle)
+    (let* ([a (agent t)] [children (agents:children a)])
+      (define (asker) (let-values ([(q asker) (agents:first-question a)]) (list (agents:question-id q) (agents:title asker))))
+      (define (answer! a)
+        (options:with ([ask:multiple-choice-reader (lambda (question options) (ask:option-value (car options)))])
+          (agents:answer a))
+        (test-user:settle))
+      (check-equal? '(("q2" "q4" "q1" "q3") ("q1") ("q3")) (map asked-of (cons a children)))
+      (check-equal? '((waiting "Asks (1 of 4): Echo") (waiting waiting)) (list (state t) (map agents:status children)))
+      (answer! (cadr children))
+      (check-equal? '(("q3" . allow)) (chat-test/fake-talks:talk-answered t))
+      (answer! a)
+      (answer! a)
+      (check-equal? '("q1" "Review") (asker))
+      (check-equal? "Review asks: Review" (agents:description a))
+      (chat:show! t)
+      (test-user:settle)
+      (check-equal? 1 (length (test-user:elements (test-user:screen) "chat-question")))
+      (elsewhere!)
+      (answer! a)
+      (check-equal? '("q1" "q4" "q2" "q3") (map car (chat-test/fake-talks:talk-answered t)))
+      (check-equal? '(working "Working, with 2 subagents") (state t)))
+    (chat-test/fake-talks:end! t)
+    (test-user:settle)))
+
+(test "a source that gives one question to two subagents, or one that is not the chat's, is reported"
+  (let ([t (started)])
+    (asks! t "q" allow-or-block)
+    (for-each
+      (lambda (subagents)
+        (chat-test/fake-talks:subagents! t subagents)
+        (check-equal? '("not a question of the chat, or given to a subagent before") (chat-test:reports-during test-user:settle)))
+      (list (lambda (question-for)
+              (let ([q (car (chat-test/fake-talks:talk-questions t))]) (question-for q) (question-for q) '()))
+            (lambda (question-for) (question-for '("other" "Other" ())) '())))
+    (chat-test/fake-talks:end! t)
+    (test-user:settle)))
+
+(test "opening goes to a subagent's question when it is the one to answer first"
+  (let ([t (started)])
+    (chat-test/fake-talks:subagents! t (below-asking t "Review"))
+    (chat-test/fake-talks:ask! t "own" "Echo" allow-or-block)
+    (test-user:settle)
+    (agents:set-aside (agent t))
+    (chat-test/fake-talks:ask! t "below" "Review" allow-or-block)
+    (test-user:settle)
+    (test-user:press! "C-x a TAB RET")
+    (check-equal? '(("below" . allow)) (chat-test/fake-talks:talk-answered t))
+    (elsewhere!)
+    (chat-test/fake-talks:end! t)
+    (test-user:settle)))
+
 (test "a chat whose source raises is reported, and the others are told of"
   (let ([bad (started)] [good (started)])
     ;; The one changed last is told of first.

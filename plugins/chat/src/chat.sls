@@ -205,6 +205,9 @@
 (define (%draw-question node view)
   (haml (:div.chat-question (views:draw-children view node))))
 
+(define (%draw-asker node view)
+  (haml (:div.chat-asker (views:draw-children view node))))
+
 (define (%draw-message node view)
   (haml (:div.chat-message (views:draw-children view node))))
 
@@ -260,6 +263,7 @@
 (buffers:define-kind added (consent %refuse-edits) (draw %draw-added))
 (buffers:define-kind %questions (content nodes) (consent %refuse-edits) (draw %draw-questions))
 (buffers:define-kind question (content nodes) (consent %refuse-edits) (keymap question-keymap) (draw %draw-question))
+(buffers:define-kind asker (consent %refuse-edits) (draw %draw-asker))
 (buffers:define-kind message (consent %refuse-edits) (draw %draw-message))
 (buffers:define-kind answers (content nodes) (consent %refuse-edits) (keymap answers-keymap) (draw %draw-answers))
 (buffers:define-kind field (isolating) (consent %field-edit?) (keymap %field-keymap) (draw %draw-field))
@@ -936,13 +940,14 @@
           label (%answer-field (cadr button) 'value))))
 
 ;; A question that shows more than words, such as a diff, or that takes
-;; text, is answered only where all of it is seen.
+;; text, is answered only where all of it is seen. Who asks is no part of
+;; the words, since agents says it of the subagent.
 (define (%agent-question entry c q)
   (let* ([parts (cddr ((%source-draw-question (cdr entry)) c q))]
          [words (%join (map (lambda (part) (%trimmed (%datum-text part)))
                             (append (%parts-of-kind parts 'chat:header) (%parts-of-kind parts 'chat:message)))
                        " ")]
-         [in-words? (for-all (lambda (part) (and (pair? part) (memq (car part) '(chat:header chat:message chat:answers chat:actions)))) parts)]
+         [in-words? (for-all (lambda (part) (and (pair? part) (memq (car part) '(chat:asker chat:header chat:message chat:answers chat:actions)))) parts)]
          [lists (%parts-of-kind parts 'chat:answers)]
          [buttons (apply append (map (lambda (part) (%parts-of-kind (cddr part) 'chat:answer-button)) (%parts-of-kind parts 'chat:actions)))])
     (agents:question (%question-id entry q) (apply string-append words)
@@ -966,6 +971,19 @@
                    (%questions-of entry c))])
     (hashtable-set! %agent-questions c now)
     now))
+
+;; A question the source gives to no subagent stays the chat's, or nobody
+;; would be told of it.
+(define (%subagents-and-questions entry c)
+  (let ([subagents (%source-subagents (cdr entry))] [left (%agent-questions! entry c)])
+    (define (question-for q)
+      (let* ([id (%question-id entry q)] [found (find (lambda (told) (equal? (agents:question-id told) id)) left)])
+        (unless found
+          (assertion-violation 'chat:source "not a question of the chat, or given to a subagent before" q))
+        (set! left (remq found left))
+        found))
+    (let ([told (if subagents (subagents c question-for) '())])
+      (values told left))))
 
 (define %first-messages (make-weak-eq-hashtable))
 
@@ -1025,8 +1043,9 @@
       (let ([last-turn (%source-last-turn (cdr entry))]) (and last-turn (last-turn c)))))
 
 (define (%tell-agent! entry c)
-  (let* ([s (cdr entry)] [key (%agent-key! entry c)] [activity ((%source-state s) c)]
-         [optional (lambda (clause) (and clause (clause c)))])
+  (let*-values ([(s) (cdr entry)] [(key) (%agent-key! entry c)] [(activity) ((%source-state s) c)]
+                [(optional) (lambda (clause) (and clause (clause c)))]
+                [(subagents questions) (%subagents-and-questions entry c)])
     (agents:tell! %agents key
       (agents:facts
         [title (%agent-title entry c key)]
@@ -1034,10 +1053,10 @@
         [folder (%directory entry c)]
         [activity activity]
         [doing (optional (%source-doing s))]
-        [questions (%agent-questions! entry c)]
+        [questions questions]
         [turn (%turn-of entry c activity)]
         [started (hashtable-ref %first-changed c #f)]
-        [subagents (or (optional (%source-subagents s)) '())]
+        [subagents subagents]
         [buffer (%buffer-of entry c)]))))
 
 (define (%start-choices folder)
@@ -1322,7 +1341,7 @@
 (define (%question-to-show entry c)
   (let ([questions (%questions-of entry c)] [a (agents:agent %agents (hashtable-ref %agent-keys c #f))])
     (let-values ([(q asker) (if a (agents:first-question a) (values #f #f))])
-      (or (and q (eq? asker a) (find (lambda (own) (equal? (%question-id entry own) (agents:question-id q))) questions))
+      (or (and q (find (lambda (own) (equal? (%question-id entry own) (agents:question-id q))) questions))
           (and (pair? questions) (car questions))))))
 
 ;; Point goes on the question and on none of its answers, where a RET
@@ -1661,6 +1680,9 @@
 (define (%field-text b field)
   (document:text (buffers:document b) (fx+ (document:node-start field) 1) (fx- (document:node-end field) 2)))
 
+(define (%refuse-off-answers who node)
+  (error who (if (%child-of node '(chat:field)) "TAB goes to the field" "TAB goes to the answers")))
+
 (commands:define-command (answer)
   "Answers the question at point: with its field's text, the answer at point, or the button pushed."
   (let-values ([(entry c b v position node q) (%question-at 'chat:answer)])
@@ -1675,15 +1697,17 @@
            (let* ([rows (%child-of answers '(ui:list))] [row (and rows (ui:selected-row rows v))])
              (unless row (error 'chat:answer "no answer is at point"))
              (%answer-field (list-ref (%attribute answers 'answers) row) 'value))]
-          [else (error 'chat:answer (if field "TAB goes to the field" "TAB goes to the answers"))])))))
+          [else (%refuse-off-answers 'chat:answer node)])))))
 
 (commands:define-command (answer-by-key)
-  "Answers the question at point with its answer whose key is the key typed."
+  "On a question's answers, answers it with the one whose key is the key typed; elsewhere in the question, says how to reach them."
   (let-values ([(entry c b v position node q) (%question-at 'chat:answer-by-key)])
+    (unless (%enclosing-of b position '(chat:answers chat:actions))
+      (%refuse-off-answers 'chat:answer-by-key node))
     (let* ([char (keys:typed-char)] [key (if char (string char) "")]
            [answers (%child-of node '(chat:answers))]
            [chosen (and answers (find (lambda (a) (equal? (%answer-field a 'key) key)) (%attribute answers 'answers)))])
-      (unless chosen (error 'chat:answer-by-key (string-append "no answer on " key)))
+      (unless chosen (error 'chat:answer-by-key (string-append "no answer on " (if (eqv? char #\space) "SPC" key))))
       ((%source-answer (cdr entry)) c q (%answer-field chosen 'value)))))
 
 (commands:define-command (cancel-question)
@@ -1825,7 +1849,11 @@
 (keys:bind! question-keymap "RET" answer)
 (keys:bind! question-keymap "TAB" go-to-answer)
 (keys:bind! question-keymap "S-RET" editing:newline)
+(keys:bind! question-keymap "<printing-char>" answer-by-key)
+(keys:bind! question-keymap "SPC" answer-by-key)
 (keys:bind! %field-keymap "TAB" editing:indent-for-tab-command)
+(keys:bind! %field-keymap "<printing-char>" editing:self-insert)
+(keys:bind! %field-keymap "SPC" editing:self-insert)
 (keys:bind! question-keymap "C-c C-k" cancel-question)
 (keys:bind! answers-keymap "<printing-char>" answer-by-key)
 (keys:bind! keymap "C-c C-k" cancel)
