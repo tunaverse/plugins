@@ -411,6 +411,8 @@
 
 (buffers:define-layer task-boxes (evaporate) (keymap task-box-keymap))
 
+(buffers:define-layer %literal (evaporate))
+
 (jobs:define-worker (%highlighter input emit receive)
   (import (syntax-highlighting job) (markdown highlight))
   (serve input emit receive (make-highlight)))
@@ -435,7 +437,12 @@
 
 (define (%highlight-input buffer data)
   (when data (eq-hashtable-set! %data buffer data))
-  `(,%face-roles ,(front-matter) ,(dialect) ,(wiki-link-alias-first) ,(uri-types)))
+  (cons %face-roles (%reading buffer)))
+
+(define (reading buffer)
+  (unless (buffers:buffer? buffer)
+    (assertion-violation `markdown:reading "not a buffer" buffer))
+  (cons %face-roles (%reading buffer)))
 
 (define-record-type (%structure-record %make-structure %structure?)
   (sealed #t)
@@ -566,6 +573,28 @@
 
 (define (%blank? text) (for-all char-whitespace? (string->list text)))
 
+;; A caller between keys may not wait, and the parse of the last key may
+;; not have come, so this reads the newest parse, current or not.
+(define (anchors buffer)
+  (unless (buffers:buffer? buffer)
+    (assertion-violation `markdown:anchors "not a buffer" buffer))
+  (let ([data (and (%markdown-buffer? buffer) (eq-hashtable-ref %data buffer #f))])
+    (and data (github-slugs (map %heading-text (vector->list (vector-ref data 1)))))))
+
+;; A code span holds a position strictly between its ends, so a link
+;; typed against either end is not code; a block holds its end, where
+;; an unclosed fence goes on.
+(define (literal-at? buffer position)
+  (unless (buffers:buffer? buffer)
+    (assertion-violation `markdown:literal-at? "not a buffer" buffer))
+  (let ([n (document:length (buffers:document buffer))])
+    (unless (and (fixnum? position) (fx<= 0 position n))
+      (assertion-violation `markdown:literal-at? "not a position in the buffer" position))
+    (exists (lambda (s)
+              (and (fx< (car s) position)
+                   (if (eq? (cdr (assq `literal (caddr s))) `span) (fx< position (cadr s)) (fx<= position (cadr s)))))
+            (buffers:spans (buffers:layer buffer %literal) (fxmax 0 (fx- position 1)) (fxmin n (fx+ position 1))))))
+
 (define (%outline-entries s)
   (let ([ends (make-vector 7 (%structure-text-end s))])
     (let loop ([hs (reverse (filter %heading-top? (vector->list (%structure-headings s))))] [acc `()])
@@ -667,6 +696,13 @@
     (if (and extension (not (file-exists? full)) (string=? (path-extension full) ""))
         (let ([guess (string-append full "." extension)]) (if (file-exists? guess) guess full))
         full)))
+
+(define (link-path buffer path)
+  (unless (buffers:buffer? buffer)
+    (assertion-violation `markdown:link-path "not a buffer" buffer))
+  (unless (string? path)
+    (assertion-violation `markdown:link-path "not a string" path))
+  (%link-path buffer path #t))
 
 (commands:define-command (follow-link-at-point [address (%link-address)] [other-view? (commands:prefix-argument)])
   "Follows ADDRESS, by default the address of the link at point: a web address in the browser, a file in Tuna, in another view when OTHER-VIEW? is true, as a prefix makes it; #NAME, alone or after a file, goes to the heading whose GitHub anchor is NAME, and #L10 or #L10-L20 to that line. A wiki link's address is its page's file beside the buffer's, with the buffer's extension."
@@ -3703,7 +3739,7 @@
 (tables:set! syntax:word-characters mode "\x5f3;\x5f4;\xb7;\x2027;\xff1a;")
 (keys:bind! keymap "RET" enter-key)
 (tables:set! syntax-highlighting:highlighters mode
-  (syntax-highlighting:make-highlighter %highlighter `(,syntax-highlighting:faces ,source-links ,task-boxes)
+  (syntax-highlighting:make-highlighter %highlighter `(,syntax-highlighting:faces ,source-links ,task-boxes ,%literal)
     %highlight-input))
 (hooks:add! outline:sources outline-source)
 (hooks:add! folding:block-sources foldable-blocks)

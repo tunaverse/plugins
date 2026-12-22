@@ -1,6 +1,6 @@
 (library (markdown highlight)
-  (export make-highlight)
-  (import (chezscheme) (md4c) (document) (only (syntax-highlighting job) position-mapping))
+  (export make-highlight heading-anchors)
+  (import (chezscheme) (md4c) (document) (only (syntax-highlighting job) position-mapping) (only (markdown anchors) github-slugs))
 
   (define-record-type interval
     (sealed #t)
@@ -1101,7 +1101,8 @@
                                    (append marker-faces (map face '(url title))) (map face '(link strikethrough)))])
         (values (list face-runs
                       (list->vector links)
-                      (list->vector (reverse boxes)))
+                      (list->vector (reverse boxes))
+                      (literal-spans matter codes spans))
                 (vector (end-of n) (list->vector (reverse headings))
                         (list->vector
                           (map (lambda (pair)
@@ -1147,6 +1148,32 @@
                           (map (lambda (r) (cons (start-of (car r)) (end-of (cdr r))))
                                (hidden-in-tables face-runs)))
                         (list front-matter? flags alias-first? uri-types))))))
+
+  ;; A large file holds thousands of code spans, and the job's garbage
+  ;; stops every thread to be collected, so the spans go straight into one
+  ;; vector sorted in place rather than through lists appended and sorted.
+  (define (literal-spans matter codes spans)
+    (let* ([block '((literal . block))] [span '((literal . span))]
+           [n (fold-left (lambda (k x) (if (eq? (vector-ref x 0) 'code) (fx+ k 1) k))
+                         (fx+ (if (null? matter) 0 1) (length codes)) spans)]
+           [v (make-vector n)] [k 0])
+      (define (add! s) (vector-set! v k s) (set! k (fx+ k 1)))
+      (unless (null? matter) (add! (list 0 (interval-end (car (last-pair matter))) block)))
+      (for-each (lambda (r) (add! (list (car r) (cdr r) block))) codes)
+      (for-each (lambda (x) (when (eq? (vector-ref x 0) 'code) (add! (list (vector-ref x 1) (vector-ref x 2) span)))) spans)
+      (vector-sort! (lambda (a b) (fx< (car a) (car b))) v)
+      v))
+
+  ;; The anchors are read from the buffer's own reading of the text, not
+  ;; from md4c's headings, which take an empty item's - line for a setext
+  ;; underline where the buffer does not.
+  (define (heading-anchors text reading)
+    (unless (string? text)
+      (assertion-violation 'heading-anchors "not a string" text))
+    (unless (and (list? reading) (fx= (length reading) 5))
+      (assertion-violation 'heading-anchors "not a reading" reading))
+    (let-values ([(layers data) (apply read-text text (string-length text) (append reading (list values values)))])
+      (github-slugs (map (lambda (h) (vector-ref h 1)) (vector->list (vector-ref data 1))))))
 
   (define (part<? a b) (fx< (vector-ref a 1) (vector-ref b 1)))
 

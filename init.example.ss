@@ -138,6 +138,7 @@
 (use-plugin markdown
   (config
     (hooks:add! markdown:mode-hook lsp:ensure)))
+(use-plugin markdown-completion)
 (use-plugin nix)
 (use-plugin python)
 (use-plugin ron)
