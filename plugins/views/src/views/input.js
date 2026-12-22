@@ -155,6 +155,18 @@ function markRange() {
   document.documentElement.toggleAttribute('data-views-range', ends !== null && !same(...ends))
 }
 
+// Datastar's documentation does not name this type: it comes just before
+// Datastar applies a patch. A selection that moved is told before the
+// screen moves it back, and the page's own text has to be out of the rows
+// before the screen's morph meets them.
+//
+// It is no attribute since Datastar raises it before this module has loaded.
+document.addEventListener('datastar-fetch', (e) => {
+  if (e.detail.type !== 'datastar-patch-elements') return
+  told()
+  patching()
+}, { capture: true })
+
 action({
   name: 'tunaInput',
   apply(ctx, e) {
@@ -180,14 +192,6 @@ action({
         return compositionStart(e)
       case 'compositionend':
         return compositionEnd(e)
-      // Datastar's documentation does not name this type: it comes just
-      // before Datastar applies a patch. A selection that moved is told
-      // before the screen moves it back, and the page's own text has to
-      // be out of the rows before the screen's morph meets them.
-      case 'datastar-fetch':
-        if (e.detail.type !== 'datastar-patch-elements') return
-        told()
-        return patching()
       case 'tuna-post':
         return note(e.detail)
     }
