@@ -1,0 +1,83 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  /* The sides share what the centre leaves, so it stays in the window's
+     middle until one side is down to the room the window's buttons take,
+     and it gives way only once both are. An app may move its window by
+     the regions named here rather than by the page's messages. */
+  .title-bar {
+    --title-bar-start: max(var(--title-bar-left, 0px), var(--tuna-space-4));
+    --title-bar-end: max(var(--title-bar-right, 0px), var(--tuna-space-4));
+    flex: none;
+    display: grid;
+    grid-template-columns: minmax(var(--title-bar-start), 1fr) minmax(0, auto) minmax(var(--title-bar-end), 1fr);
+    column-gap: var(--title-bar-gap, var(--tuna-space-5));
+    block-size: max(var(--title-bar-height, 0px), 1lh);
+    background-color: var(--title-bar-background, var(--tuna-chrome));
+    color: var(--title-bar-text, var(--tuna-text-muted));
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui-small);
+    line-height: var(--tuna-line-height-1);
+    white-space: nowrap;
+    cursor: default;
+    app-region: drag;
+  }
+
+  .title-bar-left,
+  .title-bar-center,
+  .title-bar-right {
+    display: flex;
+    align-items: center;
+    gap: var(--title-bar-gap, var(--tuna-space-5));
+    min-inline-size: 0;
+    overflow: clip;
+  }
+
+  .title-bar-left {
+    padding-inline-start: var(--title-bar-start);
+  }
+
+  .title-bar-right {
+    justify-content: flex-end;
+    padding-inline-end: var(--title-bar-end);
+  }
+
+  .title-bar-segment {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .title-bar-segment:empty {
+    display: none;
+  }
+
+  /* The project gives way before the name. A shrink factor, however
+     large, still takes a fraction of a pixel from the name, enough to cut
+     it short. */
+  .title-bar-segment[data-segment="title-bar:project"] {
+    flex: 1 1 0;
+    max-inline-size: max-content;
+  }
+
+  .title-bar-segment[data-segment="title-bar:buffer-name"] {
+    color: var(--tuna-text);
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  button.title-bar-segment {
+    margin: 0;
+    padding: 0 var(--tuna-space-2);
+    border: 0;
+    border-radius: var(--tuna-control-radius);
+    font: inherit;
+    color: inherit;
+    background-color: transparent;
+  }
+
+  .title-bar-segment:is([data-tuna-at], [data-key]),
+  .title-bar-segment :is([data-tuna-at], [data-key]) {
+    app-region: no-drag;
+  }
+}

@@ -29,8 +29,8 @@
     margin: 0;
   }
 
-  /* A container, so what is drawn below the screen can size itself by
-     the page's height. */
+  /* A container, so what is drawn above or below the screen can size
+     itself by the page's height. */
   .layout-page {
     display: flex;
     flex-direction: column;
@@ -39,9 +39,9 @@
   }
 
   /* A size container, so what sizes itself by the screen, as the echo
-     area's height does, counts the room left by what is drawn below.
-     Layout containment makes it the box fixed elements, popups among
-     them, are placed in, so they stay above what is drawn below. */
+     area's height does, counts the room left by what is drawn above and
+     below. Layout containment makes it the box fixed elements, popups
+     among them, are placed in, so they stay clear of both. */
   .layout-page-screen {
     flex: 1 1 0;
     min-block-size: 0;

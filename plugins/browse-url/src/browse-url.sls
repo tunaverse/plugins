@@ -1,9 +1,9 @@
 #!tuna
-(import (web) (commands) (ask) (buffers) (document) (views) (tables)
+(import (web) (native) (commands) (ask) (buffers) (document) (views) (tables)
         (prefix (only (url) string->url url-scheme url-host host->string) url:))
 
 (tables:define-table handlers
-  "Maps a scheme, in lower case without its colon, to a procedure of an address and a client or #f, which browse-url:open calls for an address of that scheme in place of opening a tab. An entry for file, or whose value is not a procedure, opens nothing.")
+  "Maps a scheme, in lower case without its colon, to a procedure of an address and a client or #f, which browse-url:open calls for an address of that scheme in place of opening it in a browser. An entry for file, or whose value is not a procedure, opens nothing.")
 
 ;; A file: address names a file on Tuna's machine, which the browser may
 ;; not be on, and openable? cannot tell a mail's link from a file's own,
@@ -40,7 +40,7 @@
                  (and start (document:text doc start end))))))))
 
 (commands:define-command (open [url (ask:line "URL: " (%offered-url))] [client (web:current-client)])
-  "Opens URL, an address browse-url:openable? accepts, by its scheme's procedure in browse-url:handlers, else in a new tab of CLIENT's browser; asked for, it offers the region's text, else the address at point."
+  "Opens URL, an address browse-url:openable? accepts, by its scheme's procedure in browse-url:handlers, else in the default browser when CLIENT's page is in an app that opens links, else in a new tab of CLIENT's browser; asked for, it offers the region's text, else the address at point."
   (unless (string? url)
     (assertion-violation 'browse-url:open "not a string" url))
   (unless (or (not client) (web:client? client))
@@ -53,6 +53,8 @@
     (let ([handler (tables:ref handlers scheme #f)])
       (cond
         [(procedure? handler) (call-as-owner (tables:owner handlers scheme) (lambda () (handler url client) (void)))]
+        [(and client (native:can? client (native:ability open-url)))
+         (native:tell! client (native:ability open-url) (list (cons "url" url)))]
         [client (web:call-page! client "tunaOpen" url)]
         [else (assertion-violation 'browse-url:open "no browser to open it in" url)]))))
 

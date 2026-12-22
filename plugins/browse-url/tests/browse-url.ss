@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (web) (keys) (options) (tables) (buffers) (document) (ask) (editing) (minibuffer)
-        (browse-url) (minibuffer-test screen))
+        (browse-url) (native) (minibuffer-test screen))
 
 (define laptop (test-user:client))
 
@@ -48,6 +48,32 @@
   (browse-url:open "https://tuna.example/a" phone)
   (check-equal? '("mailto:jay@example.org" "HTTP://TUNA.EXAMPLE") (opened laptop))
   (check-equal? '("https://tuna.example/a") (opened phone)))
+
+(define (asked-of-app client)
+  (filter (lambda (message) (not (equal? '(("type" . "hello")) message)))
+          (map cdr (filter (lambda (call) (equal? "tunaTellApp" (car call))) (test-user:take-page-calls! client)))))
+
+(define (in-app! client abilities)
+  (web:post-report! client
+    (list (cons "type" "native")
+          (cons "message" (list (cons "type" "app") (cons "system" "macos") (cons "abilities" abilities) (cons "buttons" 'null)))))
+  (test-user:settle))
+
+(test "a client whose app opens links has it open the address, by an entry in browse-url:handlers all the same, and other clients open tabs"
+  (let ([tablet (test-user:open-client)])
+    (in-app! tablet '#("open-url"))
+    (browse-url:open "https://tuna.example/app" tablet)
+    (check-equal? '((("type" . "open-url") ("url" . "https://tuna.example/app"))) (asked-of-app tablet))
+    (check-equal? '(("man:ls" #t (editing)))
+      (map (lambda (call) (list (car call) (eq? tablet (cadr call)) (caddr call)))
+           (handler-calls "man" (lambda () (browse-url:open "man:ls" tablet)))))
+    (check-equal? '() (asked-of-app tablet))
+    (browse-url:open "https://tuna.example/tab" phone)
+    (check-equal? '("https://tuna.example/tab") (opened phone))
+    (in-app! tablet '#())
+    (browse-url:open "https://tuna.example/tab" tablet)
+    (check-equal? '("https://tuna.example/tab") (opened tablet))
+    (web:close-client! tablet)))
 
 (test "with point on an address, browse-url:open offers it, so RET opens it"
   (test-user:show! "see https://tuna.example/gu|ide here")
