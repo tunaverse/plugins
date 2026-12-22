@@ -946,6 +946,101 @@
     (kill-ring:push! (list text))
     (yank-kills! view (kill-ring:current) selected)))
 
+(hooks:define-hook media-handlers
+  "Procedures of a MIME type, asked in order in the buffer a paste or drop goes to, until one returns a procedure that puts files of that type in it; an entry returns #f for a type it does not take.")
+
+(define-record-type (%media %make-media media?)
+  (sealed #t)
+  (fields (immutable type %media-type) (immutable name %media-name) (immutable size %media-size)
+          (immutable fetch %media-fetch) (mutable bytes %media-bytes %media-bytes-set!)))
+
+(define (%type-name? s start end)
+  (define (name-char? c) (or (char<=? #\a c #\z) (char<=? #\0 c #\9) (memv c '(#\! #\# #\$ #\& #\^ #\_ #\. #\+ #\-))))
+  (and (fx<= 1 (fx- end start) 127)
+       (let ([c (string-ref s start)]) (or (char<=? #\a c #\z) (char<=? #\0 c #\9)))
+       (let loop ([i start]) (or (fx= i end) (and (name-char? (string-ref s i)) (loop (fx+ i 1)))))))
+
+;; A browser gives a file of a type it does not know the empty type.
+(define (%media-type? v)
+  (and (string? v)
+       (or (string=? v "")
+           (let ([n (string-length v)])
+             (let loop ([i 0])
+               (cond
+                 [(fx= i n) #f]
+                 [(char=? (string-ref v i) #\/) (and (%type-name? v 0 i) (%type-name? v (fx+ i 1) n))]
+                 [else (loop (fx+ i 1))]))))))
+
+(define (make-media type name size fetch)
+  (define who 'editing:make-media)
+  (unless (%media-type? type) (assertion-violation who "not a MIME type" type))
+  (unless (string? name) (assertion-violation who "not a string" name))
+  (unless (and (fixnum? size) (fx>= size 0)) (assertion-violation who "not a size" size))
+  (unless (procedure? fetch) (assertion-violation who "not a procedure" fetch))
+  (%make-media type name size fetch #f))
+
+(define (%check-media who m)
+  (unless (media? m) (assertion-violation who "not media" m)))
+
+(define (media-type m)
+  (%check-media 'editing:media-type m)
+  (%media-type m))
+
+(define (media-name m)
+  (%check-media 'editing:media-name m)
+  (%media-name m))
+
+(define (media-bytes m)
+  (%check-media 'editing:media-bytes m)
+  (or (%media-bytes m)
+      (let ([bytes ((%media-fetch m))])
+        (unless (bytevector? bytes)
+          (assertion-violation 'editing:media-bytes "the fetch returned no bytevector" bytes))
+        (unless (fx= (bytevector-length bytes) (%media-size m))
+          (errorf 'editing:media-bytes "~a came as ~a bytes, not ~a" (%media-name m) (bytevector-length bytes) (%media-size m)))
+        (%media-bytes-set! m bytes)
+        bytes)))
+
+(define (%check-media-list who v)
+  (unless (and (pair? v) (list? v) (for-all media? v))
+    (assertion-violation who "not a list of media" v)))
+
+(define (%media-handler who type)
+  (let loop ([entries (hooks:entries media-handlers)])
+    (cond
+      [(null? entries)
+       (errorf who "No handler in this buffer for ~a" (if (string=? type "") "a file of no type" type))]
+      [((car entries) type)
+       => (lambda (handler)
+            (unless (procedure? handler)
+              (assertion-violation who "a media handler returned neither a procedure nor #f" handler))
+            handler)]
+      [else (loop (cdr entries))])))
+
+(define (%media-runs who media)
+  (let loop ([ms media] [runs '()])
+    (if (null? ms)
+        (reverse (map (lambda (run) (cons (car run) (reverse (cdr run)))) runs))
+        (let ([handler (%media-handler who (%media-type (car ms)))])
+          (if (and (pair? runs) (eq? handler (caar runs)))
+              (loop (cdr ms) (cons (cons handler (cons (car ms) (cdar runs))) (cdr runs)))
+              (loop (cdr ms) (cons (list handler (car ms)) runs)))))))
+
+(commands:define-command (paste-media media)
+  "Puts MEDIA, a list of pasted or dropped files, at point by the handlers editing:media-handlers finds for their types, each run of files with one handler in one call, as one undo step; what a handler put in before a later one failed or was quit stays."
+  (%check-media-list 'editing:paste-media media)
+  (let* ([view (views:command-view 'editing:paste-media)] [b (views:buffer view)] [p (views:point view)])
+    (buffers:check-takes-text 'editing:paste-media b p p)
+    (let ([runs (%media-runs 'editing:paste-media media)] [failure #f])
+      ;; An edit group takes its edits back when its body fails, but a
+      ;; handler may already have written the files those edits link to,
+      ;; so, as Emacs keeps what each handler inserted, the failure is
+      ;; raised once the group has closed.
+      (undo:with-edit-group b
+        (guard (c [(or (not (condition? c)) (serious-condition? c)) (set! failure c)])
+          (for-each (lambda (run) ((car run) (cdr run))) runs)))
+      (when failure (raise failure)))))
+
 (define move-cursors!
   (case-lambda
     [(who view n target) (%move-cursors! who view n target #f views:set-cursor-goal!)]
@@ -2220,13 +2315,16 @@
                          (place-kept! view c (position-of (car point) (cdr point))
                                       (and mark (position-of (car mark) (cdr mark)))))))])))))))))
 
-(define (%mouse-view who event)
-  (unless (keys:event? event)
-    (assertion-violation who "not an event" event))
-  (let ([view (views:posn-view (keys:event-start event))])
+(define (%posn-view posn)
+  (let ([view (views:posn-view posn)])
     (and view (views:buffer view)
          (let ([node (layout:view-node view)]) (and node (not (layout:locked? node))))
          view)))
+
+(define (%mouse-view who event)
+  (unless (keys:event? event)
+    (assertion-violation who "not an event" event))
+  (%posn-view (keys:event-start event)))
 
 (define (%in-view view act)
   (layout:select! view)
@@ -2292,6 +2390,18 @@
                 [else
                  (let ([d (drag-in (web:current-client) view)])
                    (select-between! view c (if d (drag-anchor-position d) p) p mode #f))]))))))))
+
+(commands:define-command (drop-media posn media)
+  "Selects the view POSN is in, moves point to POSN as a click does, and puts MEDIA there as editing:paste-media does; does nothing in a locked view."
+  (%check-media-list 'editing:drop-media media)
+  (let ([view (%posn-view posn)])
+    (when view
+      (%in-view view
+        (lambda (c)
+          (let ([p (views:posn-point posn)])
+            (clear-view-marks! view)
+            (when p (views:set-cursor! c p #f)))
+          (paste-media media))))))
 
 ;; No browser lets a page read the system's primary selection, so it is
 ;; kept here, shared by every client, as Emacs keeps one inside its

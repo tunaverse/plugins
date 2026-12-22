@@ -47,7 +47,7 @@ function inText(caret, within) {
 // would go, the mark of the text it is in and the code points from that
 // mark's start, which need not be among the first, as past the end of a
 // name in a row.
-function spotUnder(target, x, y) {
+export function spotUnder(target, x, y) {
   const mark = target.closest(MARKS)
   if (mark === null) return null
   const r = boxOf(mark)

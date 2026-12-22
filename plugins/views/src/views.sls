@@ -102,7 +102,7 @@
    bounds-of live-folds folds-holding open-folds! change-folds! tell-opened! add-fold! narrow-view! widen-view! stop-after stop-before
    set-view-option! remove-view-option! own-option? replace-own-option! state-entry view-record-states view-record-states-set!
    place-view! draw-view current-context context-view context-client in-line? make-context children-html drawing?
-   claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill after-batch view-facts pointer-item posn-keymaps forget-client!
+   claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill after-batch view-facts pointer-item posn-of-item posn-keymaps forget-client!
    posn-record? make-posn-record posn-record-view posn-record-point posn-record-node posn-record-keymaps
    posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state token-mark view-mark-text
    view-client page-view! raise-scroll-limit page-to-end! recenter! follows-point? leader-of region-ranges-of
@@ -5718,6 +5718,20 @@
                       (memv (vector-ref pair 0) '(-1 0 1)) (memv (vector-ref pair 1) '(-1 0 1))
                       (loop (fx+ i 1))))))))
 
+  (define (posn-of-item item)
+    (let* ([fields? (and (list? item) (for-all pair? item))]
+           [at (and fields? (field-or-false item "at"))] [caret (and fields? (field-or-false item "caret"))])
+      (unless (and (vector? at) (or (not caret) (caret? caret)))
+        (assertion-violation 'views:item-posn "not an item naming a place" item))
+      (let ([sm (let ([sm (read-marks at)]) (if (and sm caret) (at-caret sm caret) sm))])
+        (and sm
+             (let* ([v (find-view (spot-marks-view sm))]
+                    [b (and v (fx= (spot-marks-showing sm) (view-record-shown-count v)) (bound-buffer v))])
+               (let-values ([(p node) (if b (spot-place b sm (spot-marks-position sm) (spot-marks-token? sm)) (values 'stale #f))])
+                 (when (eq? p 'stale)
+                   (error 'views:item-posn "Stale place: what the page pointed at is gone"))
+                 (spot-posn v b sm p node item)))))))
+
   (define (pointer-item c item)
     (let ([action (field-or-false item "action")] [at (field-or-false item "at")] [caret (field-or-false item "caret")]
           [out (field-or-false item "out")])
@@ -6695,6 +6709,10 @@
 (define (posn-part posn)
   (%check-posn 'views:posn-part posn)
   (posn-record-part posn))
+
+(define (item-posn item)
+  (check-main-thread 'views:item-posn)
+  (posn-of-item item))
 
 (define (%check-anchor who a)
   (unless (anchor-record? a)

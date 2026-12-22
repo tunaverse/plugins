@@ -328,7 +328,8 @@
 
 (define (%mode-settings)
   (options:set-local! views:tab-width 4)
-  (options:set-local! comment-syntax:column 0))
+  (options:set-local! comment-syntax:column 0)
+  (hooks:add-local! editing:media-handlers media-handler))
 
 (commands:define-command (enter-key)
   "In a Markdown table in the text, moves to the next row as markdown:table-next-row does; elsewhere breaks the line at each cursor, keeping the blanks before the break; as markdown:indent-on-enter says, indents each new line to the line it ends, and in a list item starts a new item."
@@ -3268,8 +3269,8 @@
                  `("http:" "https:" "mailto:" "file:"))
          url)))
 
-;; A destination with unbalanced parentheses goes in <>, where < and >
-;; are escaped, as CommonMark's link destination needs.
+;; A destination with unbalanced parentheses or white space goes in <>,
+;; where < and > are escaped, as CommonMark's link destination needs.
 (define (%destination url)
   (let ([balanced? (let loop ([cs (string->list url)] [depth 0])
                      (cond
@@ -3277,7 +3278,7 @@
                        [(char=? (car cs) #\() (loop (cdr cs) (fx+ depth 1))]
                        [(char=? (car cs) #\)) (and (fx> depth 0) (loop (cdr cs) (fx- depth 1)))]
                        [else (loop (cdr cs) depth)]))])
-    (if (and balanced? (not (exists (lambda (c) (memv c `(#\< #\>))) (string->list url))))
+    (if (and balanced? (not (exists (lambda (c) (or (memv c `(#\< #\>)) (char-whitespace? c))) (string->list url))))
         url
         (string-append "<" (apply string-append (map (lambda (c) (if (memv c `(#\< #\>)) (string #\\ c) (string c))) (string->list url))) ">"))))
 
@@ -3334,6 +3335,128 @@
                 (views:set-cursor! c (fx+ a (string-length inserted)) #f)))
             (list-sort (lambda (x y) (fx> (views:cursor-point x) (views:cursor-point y))) (views:cursors view))))
         (editing:paste text))))
+
+(options:define-option media-folder #f (lambda (v) (or (not v) (and (string? v) (fx> (string-length v) 0))))
+  "The folder pasted and dropped files are written to: #f for the Markdown file's folder, or a folder relative to it, such as \"images\".")
+
+(options:define-option ask-media-name? #t boolean?
+  "When true, a pasted or dropped file's name and link text are asked, as markdown-mode asks; when false, the offered name is taken, and an image's text is empty and another file's its name.")
+
+;; A name keeps any extension of its type, where mailcap's one extension
+;; per type, which markdown-mode gives, renames .jpg and makes SVG's
+;; .svg+xml.
+(define %image-extensions
+  `(("image/png" "png") ("image/jpeg" "jpeg" "jpg") ("image/gif" "gif") ("image/webp" "webp") ("image/avif" "avif")
+    ("image/bmp" "bmp") ("image/tiff" "tiff" "tif") ("image/svg+xml" "svg") ("image/x-icon" "ico")
+    ("image/vnd.microsoft.icon" "ico")))
+
+(define (%image-type? type) (and (fx> (string-length type) 6) (string=? "image/" (substring type 0 6))))
+
+(define (%with-type-extension name type)
+  (let ([extensions (assoc type %image-extensions)])
+    (if (and extensions (not (member (string-downcase (path-extension name)) (cdr extensions))))
+        (string-append (path-root name) "." (cadr extensions))
+        name)))
+
+(define (%with-slash folder)
+  (if (char=? (string-ref folder (fx- (string-length folder) 1)) #\/) folder (string-append folder "/")))
+
+;; VS Code's numbering; files:write-new! numbers a name taken after the
+;; check its own way.
+(define (%free-name folder name)
+  (let ([root (path-root name)] [extension (path-extension name)])
+    (let loop ([i 0])
+      (let ([candidate (if (fx= i 0)
+                           name
+                           (string-append root "-" (number->string i) (if (string=? extension "") "" (string-append "." extension))))])
+        (if (file-exists? (string-append folder candidate) #f) (loop (fx+ i 1)) candidate)))))
+
+(define (%path-parts path)
+  (let loop ([i 0] [start 0] [acc `()])
+    (cond
+      [(fx= i (string-length path)) (reverse (if (fx< start i) (cons (substring path start i) acc) acc))]
+      [(char=? (string-ref path i) #\/) (loop (fx+ i 1) (fx+ i 1) (if (fx< start i) (cons (substring path start i) acc) acc))]
+      [else (loop (fx+ i 1) start acc)])))
+
+(define (%relative-path path folder)
+  (let loop ([ps (%path-parts path)] [fs (%path-parts folder)])
+    (if (and (pair? fs) (pair? (cdr ps)) (string=? (car ps) (car fs)))
+        (loop (cdr ps) (cdr fs))
+        (fold-left (lambda (acc part) (if (string=? acc "") part (string-append acc "/" part)))
+                   "" (append (map (lambda (f) "..") fs) ps)))))
+
+(define (%media-folder b base ask?)
+  (let ([configured (buffers:with-buffer b (media-folder))])
+    (cond
+      [(or (files:path b) (and configured (memv (string-ref configured 0) `(#\/ #\~))))
+       (%with-slash (if configured (files:expanded-path configured base) base))]
+      [ask? base]
+      [else (%with-slash (files:expanded-path (ask:file-name "Folder for pasted files: " base) base))])))
+
+(define (%asked-place m folder offer image?)
+  (let loop ([folder folder] [offer offer] [prefix ""])
+    (let* ([answer (ask:file-name (string-append prefix (if image? "Insert filename for image: " "Insert filename for file: "))
+                                  folder offer)]
+           [path (files:expanded-path answer folder)]
+           [dir (%with-slash (path-parent path))]
+           [safe (files:safe-file-name (path-last path) offer)]
+           [name (if image? (%with-type-extension safe (editing:media-type m)) safe)])
+      (if (file-exists? (string-append dir name) #f)
+          (loop dir (%free-name dir name) (format "~a exists; " name))
+          (values dir name)))))
+
+(define (%escaped-path path)
+  (apply string-append
+    (map (lambda (c)
+           (case c
+             [(#\%) "%25"]
+             [(#\#) "%23"]
+             [(#\?) "%3F"]
+             [(#\:) "%3A"]
+             [else (string c)]))
+         (string->list path))))
+
+;; The questions and the transfer pause, and the view may show another
+;; buffer or the buffer refuse text by the time the file is written, so
+;; the link goes where AT has followed the edits, and nothing is written
+;; when it cannot go there. A path reads as a link's address only once
+;; %, #, ? and : are escaped, which a file's name may hold.
+(define (%put-link! m b at between folder base ask?)
+  (let* ([type (editing:media-type m)] [image? (%image-type? type)]
+         [came (files:safe-file-name (editing:media-name m) (if image? "image" "file"))]
+         [offer (%free-name folder (if image? (%with-type-extension came type) came))])
+    (let-values ([(dir name) (if ask? (%asked-place m folder offer image?) (values folder offer))])
+      (let* ([text (cond
+                     [(not ask?) ""]
+                     [image? (ask:line "Link text: ")]
+                     [else (ask:line (format "Link text (default ~a): " name) name)])]
+             [bytes (editing:media-bytes m)])
+        (buffers:check-takes-text `markdown:media-handler b (buffers:anchor-position at) (buffers:anchor-position at))
+        (unless (file-directory? dir)
+          (files:make-folder dir))
+        (let* ([written (path-last (files:write-new! dir name bytes))]
+               [shown (if (or image? (not (string=? text ""))) text written)]
+               [link (string-append (if image? "![" "[") (%link-label shown) "]("
+                                    (%destination (%escaped-path (%relative-path (string-append dir written) base))) ")")]
+               [p (buffers:anchor-position at)])
+          (buffers:replace! b p p (string-append between link))
+          (buffers:set-anchor! at (fx+ p (string-length between) (string-length link))))))))
+
+(define (%put-media! media)
+  (let* ([view (views:command-view `markdown:media-handler)] [b (views:buffer view)] [base (files:directory b)]
+         [at (buffers:anchor b (views:point view))]
+         [ask? (buffers:with-buffer b (ask-media-name?))] [folder (%media-folder b base ask?)])
+    (let loop ([ms media] [between ""])
+      (unless (null? ms)
+        (%put-link! (car ms) b at between folder base ask?)
+        (when (memq view (views:showing b))
+          (views:set-point! view (buffers:anchor-position at)))
+        (loop (cdr ms) " ")))))
+
+(define (media-handler type)
+  (unless (string? type)
+    (assertion-violation `markdown:media-handler "not a string" type))
+  %put-media!)
 
 (options:define-option table-align? #t boolean?
   "When true, the commands that edit a Markdown table in the text align it after the edit, and TAB, S-TAB and RET in a table align it before they move.")
