@@ -9,4 +9,5 @@
                           '("$ sleep 1; seq 31 33" "[The shell ended.]" "$ pwd" "/tmp" "$ "))
                   (filter (lambda (l) (not (string=? l ""))) (terminal-test:lines (terminal-test:text t))))
     (check-equal? #f (buffers:find "*sleep*"))
-    (check-equal? '("*terminal*") (getprop 'restart 'started '()))))
+    (check-equal? '("*terminal*") (getprop 'restart 'started '()))
+    (check-equal? '(("*terminal*")) (getprop 'restart 'restored '()))))

@@ -8,6 +8,9 @@
 (tables:define-table default-actions
   "Maps a category to the command actions:act-default runs on a target of that category, in place of choosing a read's target as RET does, or of the RET binding of the target's keymaps.")
 
+(tables:define-table target-finding-categories
+  "Maps a category to #t when the actions on it find the target themselves, with actions:acted-on, as commands on what is at point do. Their prompts are then the user's to answer; in any other category the target answers the first.")
+
 (tables:define-table general-keymap "The actions on every target, searched after the target's category's keymaps.")
 
 (define target 'actions.target)
@@ -179,22 +182,41 @@
       (thunk))
     (restore!)))
 
+;; Bound where the action runs, so it goes with the action's task: a
+;; pause, another client's action and a read's own C-. each see their own,
+;; and no way out leaves it behind.
+(define %acting-on (make-thread-parameter #f))
+
+(define (acted-on category)
+  (unless (symbol? category)
+    (assertion-violation 'actions:acted-on "not a category" category))
+  (let ([t (%acting-on)])
+    (and t (eq? (completion:target-category t) category) (completion:target-value t))))
+
+(define (%finds-target? target)
+  (let ([category (completion:target-category target)])
+    (and category (tables:ref target-finding-categories category #f))))
+
 ;; A command marked as acting on the region asks only for what else it
 ;; needs, so the target goes in as the region, never as an answer: C-. |
 ;; on a region leaves the shell line to the user. Every other command's
 ;; first prompt is answered with the target, not with RET, which takes
-;; whatever its read selects.
+;; whatever its read selects, unless its category's commands find the
+;; target: their first prompt may be "End it?".
 (define (%run-action! command target prefix view)
-  (views:call-with-view view
-    (lambda ()
-      (cond
-        [(not (tables:ref commands:region-commands command #f))
-         (minibuffer:call-with-setup
-           (lambda (p) (completion:answer-target! p target))
-           (lambda () (%call command prefix)))]
-        [(completion:target-start target)
-         (%call-on-region view target (lambda () (%call command prefix)))]
-        [else (%call command prefix)]))))
+  (parameterize ([%acting-on target])
+    (views:call-with-view view
+      (lambda ()
+        (cond
+          [(not (tables:ref commands:region-commands command #f))
+           (if (%finds-target? target)
+               (%call command prefix)
+               (minibuffer:call-with-setup
+                 (lambda (p) (completion:answer-target! p target))
+                 (lambda () (%call command prefix))))]
+          [(completion:target-start target)
+           (%call-on-region view target (lambda () (%call command prefix)))]
+          [else (%call command prefix)])))))
 
 ;; A kept read's action runs with the view the read was started from
 ;; selected, since commands such as layout:switch-to-buffer act on the

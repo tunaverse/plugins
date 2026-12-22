@@ -463,9 +463,6 @@
 (define (%current-conversation who)
   (or (current) (error who "not in a chat")))
 
-(define (activity c)
-  ((%source-activity (cdr (%check-conversation 'chat:activity c))) c))
-
 (define (commands c)
   (let ([commands (%source-commands (cdr (%check-conversation 'chat:commands c)))])
     (if commands (commands c) '())))

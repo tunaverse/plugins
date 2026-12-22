@@ -48,5 +48,4 @@
     (views:call-with-view (view) thunk)
     'no-violation))
 
-(keys:bind! keys:global "C-c a s" chat-picker:switch-to-chat)
 (keys:bind! keys:global "C-c a o" chat-picker:add-region-to)

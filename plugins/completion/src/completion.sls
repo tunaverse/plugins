@@ -87,6 +87,8 @@
 
 (define-category identifier-category "Names in a program that no plugin describes, valued by their text.")
 
+(define-category agent-category "Coding agents, valued by the agent.")
+
 (define %age-units
   (list (cons "Y" 31556952) (cons "M" 2629746) (cons "w" 604800) (cons "d" 86400) (cons "h" 3600)
         (cons "m" 60) (cons "s" 1)))

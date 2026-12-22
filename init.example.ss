@@ -224,6 +224,8 @@
 (use-plugin pi-chat)
 (use-plugin pi-picker)
 (use-plugin chat-picker)
+(use-plugin terminal-agents)
+(use-plugin agent-picker)
 (use-plugin pi-menu)
 (use-plugin acp)
 (use-plugin acp-chat)

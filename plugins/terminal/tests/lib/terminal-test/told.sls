@@ -94,6 +94,8 @@
   (for-each (lambda (told) (check-equal? told (%told (car told)))) (call-with-input-file "told" read))
   (for-each (lambda (name) (check-equal? 1 (length (filter (lambda (n) (string=? n name)) (getprop 'restart 'started '())))))
             (cons "meanwhile" %names))
+  (test-runner:wait-for-value 1 (lambda () (length (getprop 'restart 'restored '()))))
+  (check-equal? (length (getprop 'restart 'started '())) (car (getprop 'restart 'restored '())))
   (for-each (lambda (name) (terminal-test/reporting:wait-for-states (terminal-test:running name) '((#f . working)))) '("cut in two" "cut far in"))
   (let ([t (buffers:find "meanwhile")])
     (terminal-test/reporting:wait-for-states t '((#f . done)))

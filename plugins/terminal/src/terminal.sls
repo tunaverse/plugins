@@ -189,6 +189,8 @@
 (hooks:define-hook semantic-prompt "Called with a terminal, a mark, an exit code or #f and a command line or #f.")
 (hooks:define-hook screen-changed "Called once per batch with each terminal whose screen changed.")
 (hooks:define-hook started "Called with a terminal once its program is started, or taken back from an earlier Tuna.")
+(hooks:define-hook restored
+  "Called once as terminal loads, when the programs of an earlier Tuna that could be taken back have been, also when there were none.")
 (hooks:define-hook exited "Called with a terminal and its program's exit status, after the last of its output.")
 
 (hooks:define-hook mode-hook "Called in each buffer that turns on terminal mode.")
@@ -1404,6 +1406,8 @@
     (unless t (assertion-violation who "not a terminal" v))
     t))
 
+(define (shell? terminal) (not (%terminal-command (%check-terminal 'terminal:shell? terminal))))
+
 (define (process terminal) (%terminal-process (%check-terminal 'terminal:process terminal)))
 
 (define (title terminal) (%terminal-title (%check-terminal 'terminal:title terminal)))
@@ -2109,7 +2113,8 @@
               (unless (exists (lambda (entry) (string=? (%entry-id entry) (processes:held-id h))) entries)
                 (guard (c [(not (cancelled? c)) (report c)]) (%adopt! h))))
             held))
-        (%save-entries!)))))
+        (%save-entries!)
+        (restored)))))
 
 (define (%save-changed-screens!)
   (set! %saving #f)

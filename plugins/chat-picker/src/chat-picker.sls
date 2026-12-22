@@ -1,15 +1,9 @@
 #!tuna
-(import (editing) (chat) (projects) (completion) (commands) (keys) (views) (buffers) (document) (faces) (files) (hooks) (tables))
+(import (editing) (agents) (chat) (projects) (completion) (commands) (keys) (views) (buffers) (document) (faces) (hooks) (tables))
 
 (define %self (current-owner))
 
-(completion:define-category chat-category "Live chats, valued by the conversation.")
-
 (completion:define-category command-category "An agent's commands, valued by the name and its description.")
-
-(define (%current-buffer)
-  (let ([v (views:current)])
-    (and v (views:buffer v))))
 
 (define (%first-line s)
   (let loop ([i 0])
@@ -18,43 +12,9 @@
       [(char=? (string-ref s i) #\newline) (substring s 0 i)]
       [else (loop (fx+ i 1))])))
 
-(define (%choose question choices preview)
-  (completion:read question
-    (list (completion:source
-            (candidates (list->vector choices))
-            (in-order)
-            (category chat-category)
-            (preview preview (and preview (lambda (chosen) (preview #f))))))
-    #f
-    #f))
-
-(define (%check-choices who choices)
-  (when (null? choices)
-    (error who "no chat is open"))
-  choices)
-
-(define (%chat-choices chats)
-  (map (lambda (c) (cons (buffers:name (chat:buffer c)) c)) chats))
-
-(define (%chat-preview view)
-  (lambda (c)
-    (if c (views:preview-buffer! view (chat:buffer c)) (views:end-preview! view))))
-
-(define (%read-switch)
-  (let* ([current (chat:current)] [chats (chat:chats-for (%current-buffer))]
-         [ordered (if current (append (remq current chats) (list current)) chats)])
-    (%choose "Switch to chat: "
-      (%check-choices 'chat-picker:switch-to-chat (%chat-choices ordered))
-      (%chat-preview (views:current)))))
-
 (define (%check-chat who c)
   (unless (chat:conversation? c)
     (assertion-violation who "not a chat" c)))
-
-(commands:define-command (switch-to-chat [c (%read-switch)])
-  "Shows C, a live chat, read with a preview of each."
-  (%check-chat 'chat-picker:switch-to-chat c)
-  (chat:show! c))
 
 (define (%region who)
   (let* ([v (views:current)] [mark (and v (views:mark v))])
@@ -62,11 +22,24 @@
       (error who "the region is empty"))
     (values (views:buffer v) (fxmin mark (views:point v)) (fxmax mark (views:point v)))))
 
+;; Chats are read as the agents they are, so their rows and the actions on
+;; them are those of every agent.
+(define (%agent-of c) (let ([agents (agents:in-buffer (chat:buffer c))]) (and (pair? agents) (car agents))))
+
 (define (%read-region-chat)
   (let-values ([(b start end) (%region 'chat-picker:add-region-to)])
-    (%choose "Add the region to chat: "
-      (%check-choices 'chat-picker:add-region-to (%chat-choices (chat:chats-for b)))
-      #f)))
+    (let ([agents (filter values (map %agent-of (chat:chats-for b)))])
+      (when (null? agents)
+        (error 'chat-picker:add-region-to "no chat is open"))
+      (let* ([a (completion:read "Add the region to chat: "
+                  (list (completion:source
+                          (candidates (list->vector (map (lambda (a) (cons (buffers:name (agents:buffer a)) a)) agents)))
+                          (in-order)
+                          (category completion:agent-category)))
+                  #f
+                  #f)]
+             [shown (agents:buffer a)])
+        (and shown (chat:conversation-of shown))))))
 
 (commands:define-command (add-region-to [c (%read-region-chat)])
   "Adds the region to the prompt of C, as chat:add-region does, clears the mark, and shows the chat."
@@ -162,18 +135,12 @@
                           (candidates (lambda (prefix) (%command-choices c)))
                           (category command-category)))))))))
 
-(define (annotate-chat session)
-  (lambda (c details)
-    (list (cons faces:shadow (files:abbreviated-path (chat:folder-for (chat:buffer c))))
-          (cons faces:shadow (chat:activity c)))))
-
 (define (annotate-command session)
   (lambda (command details)
     (if (string? (cdr command))
         (list (cons faces:shadow (%first-line (cdr command))))
         '())))
 
-(tables:set! completion:annotators chat-category annotate-chat)
 (tables:set! completion:annotators command-category annotate-command)
 
 (hooks:add! completion:find-region complete-mention)
