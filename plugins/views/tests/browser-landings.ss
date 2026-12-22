@@ -192,22 +192,21 @@
 
 (test "Down held 150 times and a character at 100 and 400 ms, far past the rows first drawn: every key carries its landing, no question is asked, nothing is discarded and the character lands past them all"
   (show! 120 1)
-  (let ([rows (let loop ([k 0]) (when (< k 150) (test-browser:press! page "M-1 <down>") (loop (+ k 1))) (settle!) (state))])
-    (test-browser:press! page "x")
-    (settle!)
-    (let ([want (state)])
-      (for-each
-        (lambda (ms)
-          (show! 120 1)
-          (delay! ms)
-          (type! (append (map (lambda (i) "ArrowDown") (iota 150)) '("x")))
-          (wait-for-inputs!)
-          (delay! 0)
-          (check-equal? (list ms 0) (list ms (questions)))
-          (check-equal? '() (filter (lambda (k) (not (or (cadr k) (equal? "x" (car k))))) (keys-posted)))
-          (check-equal? '#() (evaluate "JSON.parse(document.querySelector('main#screen').dataset.inputs)[1]"))
-          (check-equal? want (state)))
-        '(100 400)))))
+  (test-browser:press! page "M-1 M-5 M-0 <down> x")
+  (settle!)
+  (let ([want (state)])
+    (for-each
+      (lambda (ms)
+        (show! 120 1)
+        (delay! ms)
+        (type! (append (map (lambda (i) "ArrowDown") (iota 150)) '("x")))
+        (wait-for-inputs!)
+        (delay! 0)
+        (check-equal? (list ms 0) (list ms (questions)))
+        (check-equal? '() (filter (lambda (k) (not (or (cadr k) (equal? "x" (car k))))) (keys-posted)))
+        (check-equal? '#() (evaluate "JSON.parse(document.querySelector('main#screen').dataset.inputs)[1]"))
+        (check-equal? want (state)))
+      '(100 400))))
 
 ;; Low in the first view, so that a run from it ends more than a view past
 ;; what the page last told.
