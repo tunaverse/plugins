@@ -71,8 +71,10 @@
 (use-plugin outline-picker)
 (use-plugin outline-list)
 (use-plugin layout-tree)
+(use-plugin file-tree)
 (use-plugin sidebar
   (config
+    (sidebar:add! "Explorer" 'files file-tree:buffer outline-list:buffer)
     (sidebar:add! "Windows" 'layout (lambda () (layout-tree:buffer layout-tree:windows)))))
 (use-plugin breadcrumb
   (config

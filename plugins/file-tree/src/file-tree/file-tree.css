@@ -1,0 +1,48 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  /* As wide as an icon where no set draws one, so the names stay in a
+     column. */
+  .file-tree-icon {
+    flex: none;
+    inline-size: 1rem;
+    color: var(--file-tree-icon-color, var(--tuna-text-muted));
+  }
+
+  .file-tree-name {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+  }
+
+  .file-tree-root {
+    font-weight: var(--file-tree-root-font-weight, var(--tuna-font-weight-semibold));
+  }
+
+  .file-tree-letter {
+    flex: none;
+    min-inline-size: 2ch;
+    text-align: center;
+    font-weight: var(--tuna-font-weight-bold);
+  }
+
+  .file-tree-name + .file-tree-letter {
+    margin-inline-start: auto;
+  }
+
+  /* On a mark's fill a face's colour can fall under 4.5:1. */
+  .ui-tree-row[aria-selected="true"] :is(.file-tree-name, .file-tree-letter) {
+    color: inherit;
+  }
+}
+
+@layer defaults.faces {
+  [data-face="file-tree.broken-link"] {
+    color: var(--file-tree-broken-link-color, var(--tuna-error));
+    background-color: var(--file-tree-broken-link-background, revert-layer);
+    font-weight: var(--file-tree-broken-link-font-weight, revert-layer);
+    font-style: var(--file-tree-broken-link-font-style, revert-layer);
+    font-family: var(--file-tree-broken-link-font-family, revert-layer);
+    font-size: var(--file-tree-broken-link-font-size, revert-layer);
+    text-decoration: var(--file-tree-broken-link-text-decoration, line-through);
+  }
+}
