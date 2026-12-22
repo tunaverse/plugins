@@ -1,5 +1,5 @@
 #!tuna
-(import (files) (file-watch) (buffers) (document) (views) (modes) (hooks) (options) (timers) (ask))
+(import (files) (file-watch) (jobs) (buffers) (document) (views) (modes) (hooks) (options) (timers) (ask))
 
 (modes:define-minor-mode mode
   "Whether the buffer is watched and reloaded when its source changes."
@@ -18,7 +18,7 @@
 (define (%seconds? v) (and (real? v) (positive? v) (finite? v)))
 
 (options:define-option verbose? #t boolean?
-  "When true, a reload tells the echo area so.")
+  "When true, a reload of a file tells the echo area so.")
 
 (options:define-option use-notify? #t boolean?
   "When false, no buffer is watched, and every buffer is checked every auto-revert:interval seconds."
@@ -28,13 +28,18 @@
   "Seconds between checks of the buffers no watch serves."
   (lambda (v) (%restart-polling!)))
 
-(options:define-option non-file-buffers? #f boolean?
+(options:define-option non-file-buffers? #t boolean?
   "Whether a buffer that visits no file and has a buffers:stale-function is reverted, by its buffers:revert-function, when that says it is stale."
   (lambda (v) (%follow-buffers!)))
 
 (define %followed (make-weak-eq-hashtable))
 (define %checking (make-weak-eq-hashtable))
 (define %poller #f)
+
+;; Changed while no view drew them, so read when one does.
+(define %unread (make-weak-eq-hashtable))
+
+(define %told-gone (make-weak-eq-hashtable))
 
 (define (%source-path b) (or (files:path b) (files:directory b)))
 
@@ -75,6 +80,8 @@
     (when followed
       (eq-hashtable-delete! %followed b)
       (when (car followed) (file-watch:unwatch! (car followed)))
+      (eq-hashtable-delete! %unread b)
+      (eq-hashtable-delete! %told-gone b)
       (%stop-check! b)
       (%clear-stale! b)
       (%update-polling!))))
@@ -84,13 +91,16 @@
     (when (eq? kind 'stopped) (%update-polling!))
     (%check-soon! b)))
 
+(define (%watch! b path)
+  (eq-hashtable-set! %followed b (cons (and (use-notify?) (file-watch:watch! path (%reported b))) path))
+  (%update-polling!))
+
 (define (%follow! b)
   (if (%wanted? b)
       (let ([path (%source-path b)] [followed (eq-hashtable-ref %followed b #f)])
         (unless (and followed (string=? path (cdr followed)) (eq? (and (car followed) #t) (use-notify?)))
           (%unfollow! b)
-          (eq-hashtable-set! %followed b (cons (and (use-notify?) (file-watch:watch! path (%reported b))) path))
-          (%update-polling!)
+          (%watch! b path)
           (%check-soon! b)))
       (%unfollow! b)))
 
@@ -116,11 +126,34 @@
          (when (verbose?) (ask:message (format "Reverted ~a" (buffers:name b))))]
         [else (%clear-stale! b)]))))
 
+(define (%tell-gone! b)
+  (unless (eq-hashtable-contains? %told-gone b)
+    (eq-hashtable-set! %told-gone b #t)
+    (ask:message (format "Folder ~a no longer exists" (files:abbreviated-path (files:directory b))))))
+
+;; A folder made again under its old name is another to the system, which
+;; no longer reports the one watched.
+(define (%renew-watch! b)
+  (let ([followed (eq-hashtable-ref %followed b #f)])
+    (when (and followed (car followed) (not (file-watch:active? (car followed))))
+      (file-watch:unwatch! (car followed))
+      (%watch! b (cdr followed)))))
+
+;; A folder on a network that does not answer must not stop Tuna.
+(jobs:define-worker (%folder-asker folder emit)
+  (emit (file-directory? folder)))
+
 (define (%check-other! b)
   (let ([stale-function (buffers:with-buffer b (buffers:stale-function))])
-    (when (and stale-function (stale-function b) (buffers:live? b))
-      (buffers:with-buffer b (buffers:revert-buffer))
-      (when (verbose?) (ask:message (format "Reverted ~a" (buffers:name b)))))))
+    (cond
+      [(not stale-function) (void)]
+      [(not (jobs:call %folder-asker (files:directory b))) (when (buffers:live? b) (%tell-gone! b))]
+      [else
+       (eq-hashtable-delete! %told-gone b)
+       (%renew-watch! b)
+       (guard (c [(i/o-file-does-not-exist-error? c) (%tell-gone! b)])
+         (when (and (stale-function b) (buffers:live? b))
+           (buffers:with-buffer b (buffers:revert-buffer))))])))
 
 (define (%check! b)
   (when (and (buffers:live? b) (eq-hashtable-contains? %followed b))
@@ -133,19 +166,26 @@
 ;; A burst of reports must not read the file once for each.
 (define (%check-soon! b)
   (let ([running (eq-hashtable-ref %checking b #f)])
-    (if (and running (not (eq? (task-state (%check-task running)) 'done)))
-        (%check-again?-set! running #t)
-        (let ([check (%make-check #f #f)])
-          (eq-hashtable-set! %checking b check)
-          (%check-task-set! check
-            (spawn-task
-              (lambda (restore)
-                (let loop ()
-                  (guard (c [(not (cancelled? c)) (report c)])
-                    (%check! b))
-                  (when (%check-again? check)
-                    (%check-again?-set! check #f)
-                    (loop))))))))))
+    (cond
+      [(and (not (files:path b)) (not (views:drawn? b))) (eq-hashtable-set! %unread b #t)]
+      [(and running (not (eq? (task-state (%check-task running)) 'done))) (%check-again?-set! running #t)]
+      [else
+       (let ([check (%make-check #f #f)])
+         (eq-hashtable-set! %checking b check)
+         (%check-task-set! check
+           (spawn-task
+             (lambda (restore)
+               (let loop ()
+                 (guard (c [(not (cancelled? c)) (report c)])
+                   (%check! b))
+                 (when (%check-again? check)
+                   (%check-again?-set! check #f)
+                   (loop)))))))])))
+
+(define (%read-drawn view b)
+  (when (eq-hashtable-contains? %unread b)
+    (eq-hashtable-delete! %unread b)
+    (%check-soon! b)))
 
 ;; A check pauses while it reads the file, and one under way when the
 ;; buffer stops being followed, as when its mode goes off, would still
@@ -163,10 +203,15 @@
 
 (define (%path-changed! b old new) (%follow! b))
 
+(define (%follow-rename from to) (%follow-buffers!))
+
 (hooks:add! files:after-visit %follow!)
 (hooks:add! files:visited-path-changed %path-changed!)
 (hooks:add! files:after-revert %clear-stale!)
 (hooks:add! files:after-save %clear-stale!)
 (hooks:add! modes:major-mode-changed %follow!)
 (hooks:add! buffers:killed %unfollow!)
+(hooks:add! views:drawn-ranges-changed %read-drawn)
+;; After the entries that move a listing to its folder's new path.
+(hooks:add! files:after-rename %follow-rename 50)
 (%follow-buffers!)

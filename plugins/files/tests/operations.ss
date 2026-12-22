@@ -80,6 +80,44 @@
             (refusal (lambda () (files:rename-file "~/k/a.txt" "~/k/b.txt" (file-options no-fail))))))
     (buffers:kill! b)))
 
+(test "make-symbolic-link keeps the target as given, relative or missing, and replaces a file only with no-fail, a folder and the target itself never"
+  (define (leads-to path) (file-attributes-target (read-file-attributes (files-test:expand path))))
+  (define no-fail (file-options no-fail))
+  (files-test:folder! "~/ln")
+  (files-test:folder! "~/ln/folder")
+  (files-test:write-text! "~/ln/a.txt" "a\n")
+  (files-test:write-text! "~/ln/b.txt" "b\n")
+  (files:make-symbolic-link "a.txt" "~/ln/relative")
+  (files:make-symbolic-link "/no/such" "~/ln/missing")
+  (check-equal? '("a.txt" "/no/such" "a\n") (list (leads-to "~/ln/relative") (leads-to "~/ln/missing") (files-test:read-text "~/ln/relative")))
+  (check-raises i/o-file-already-exists-error? (files:make-symbolic-link "a.txt" "~/ln/b.txt"))
+  (files:make-symbolic-link "a.txt" "~/ln/b.txt" no-fail)
+  (files:make-symbolic-link "a.txt" "~/ln/missing" no-fail)
+  (check-equal? '("a.txt" "a.txt") (list (leads-to "~/ln/b.txt") (leads-to "~/ln/missing")))
+  (check-raises i/o-error? (files:make-symbolic-link "a.txt" "~/ln/folder" no-fail))
+  (check-equal? (list (list '(#t #f #f) (files-test:expand "~/ln/a.txt")) (list '(#t #f #f) (files-test:expand "~/ln/a.txt")))
+    (list (refusal (lambda () (files:make-symbolic-link "a.txt" "~/ln/a.txt" no-fail)))
+          (refusal (lambda () (files:make-symbolic-link (files-test:expand "~/ln/a.txt") "~/ln/a.txt" no-fail)))))
+  (check-equal? "a\n" (files-test:read-text "~/ln/a.txt")))
+
+(test "make-symbolic-link refuses the place of the file its target leads to through links, and of another hard link to it, and replaces a link to it"
+  (define no-fail (file-options no-fail))
+  (files-test:folder! "~/lf")
+  (files-test:write-text! "~/lf/real" "r\n")
+  (files-test:symlink! "~/lf/real" "~/lf/alias")
+  (files-test:symlink! "~/lf/alias" "~/lf/alias2")
+  (files-test:link! "~/lf/real" "~/lf/hard")
+  (for-each
+    (lambda (target path)
+      (for-each
+        (lambda (options)
+          (check-equal? (list '(#t #f #f) (files-test:expand path))
+            (refusal (lambda () (files:make-symbolic-link target path options)))))
+        (list no-fail (file-options))))
+    (list "alias" (files-test:expand "~/lf/alias2") "real") '("~/lf/real" "~/lf/real" "~/lf/hard"))
+  (files:make-symbolic-link "real" "~/lf/alias2" no-fail)
+  (check-equal? '("r\n" "r\n" #t) (list (files-test:read-text "~/lf/real") (files-test:read-text "~/lf/alias2") (files-test:symlink? "~/lf/alias2"))))
+
 ;; /dev/shm is a second file system where it exists.
 (if (file-directory? "/dev/shm")
   (test "a rename replaces only a file or an empty folder, also across file systems, where it copies; nothing moves when refused"

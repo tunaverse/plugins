@@ -1,5 +1,5 @@
 #!tuna
-(import (ui) (file-operations) (file-watch) (file-icons) (icons) (projects) (files) (files attributes) (files reading)
+(import (ui) (file-operations) (shell-commands) (file-watch) (file-icons) (icons) (projects) (files) (files attributes) (files reading)
         (buffers key-hash) (completion) (ask) (layout) (views) (buffers) (document) (modes) (mode-icons) (commands) (keys) (jobs)
         (saved) (web) (haml) (hooks) (options) (tables))
 
@@ -974,13 +974,22 @@
         (ask:message "(No deletions requested)")
         (file-operations:delete (%row-paths rows) #\D))))
 
+(define (%rows-to-change tree rows mark)
+  (let ([marked (%path-table)])
+    (for-each (lambda (row) (hashtable-set! marked (ui:tree-row-key row) #t))
+              (if mark (ui:tree-marked-rows tree mark) (append (ui:tree-marked-rows tree #\*) (ui:tree-marked-rows tree #\D))))
+    (filter (lambda (row) (eq? (hashtable-contains? marked (ui:tree-row-key row)) (not mark))) rows)))
+
+(define (%mark-telling! tree rows mark kind)
+  (let* ([mark (if (commands:prefix-argument) #f mark)] [rows (%rows-to-change tree rows mark)])
+    (for-each (lambda (row) (ui:set-tree-mark! tree (ui:tree-row-key row) mark)) rows)
+    (file-operations:tell-marked (length rows) kind mark)))
+
 (define (%mark-kind! who tree kind of-kind?)
   (%check-tree who tree)
-  (let* ([mark (if (commands:prefix-argument) #f #\*)]
-         [rows (filter (lambda (row) (let ([entry (ui:tree-row-value row)]) (and entry (of-kind? (listed-attributes entry))))) (ui:tree-rows tree))]
-         [n (length rows)])
-    (for-each (lambda (row) (ui:set-tree-mark! tree (ui:tree-row-key row) mark)) rows)
-    (ask:message (format "~a ~a~a ~amarked" n kind (if (fx= n 1) "" "s") (if mark "" "un")))))
+  (%mark-telling! tree
+    (filter (lambda (row) (let ([entry (ui:tree-row-value row)]) (and entry (of-kind? (listed-attributes entry))))) (ui:tree-rows tree))
+    #\* kind))
 
 (define (%of-type? type) (lambda (a) (eq? (file-attributes-type a) type)))
 
@@ -996,6 +1005,30 @@
   "Marks every file TREE shows that some user may execute with *; with a prefix argument, unmarks them."
   (%mark-kind! 'file-tree:mark-executables tree "executable file"
     (lambda (a) (and ((%of-type? (file-type file)) a) (not (fx= 0 (fxand (file-attributes-mode a) #o111)))))))
+
+(define (%matching-rows pattern rows)
+  (let ([rows (filter ui:tree-row-value rows)] [matching (%path-table)])
+    (for-each (lambda (path) (hashtable-set! matching path #t))
+              (file-operations:matching-paths pattern (map ui:tree-row-key rows)))
+    (filter (lambda (row) (hashtable-contains? matching (ui:tree-row-key row))) rows)))
+
+(define (%mark-matching! who tree pattern mark)
+  (%check-tree who tree)
+  (let ([view (views:current)])
+    (if (and view (eq? (views:buffer view) tree) (pair? (views:region-bounds view)))
+        (let ([mark (if (commands:prefix-argument) #f mark)] [n 0])
+          (ui:mark-tree-rows! 1 mark
+            (lambda (rows) (let ([matching (%rows-to-change tree (%matching-rows pattern rows) mark)]) (set! n (length matching)) matching)))
+          (file-operations:tell-marked n "matching file" mark))
+        (%mark-telling! tree (%matching-rows pattern (ui:tree-rows tree)) mark "matching file"))))
+
+(commands:define-command (mark-matching [pattern (file-operations:read-marking-pattern "Mark files (regexp): ")] [tree (buffers:current)])
+  "Marks with * each file and folder TREE shows, or the region holds, whose name the regexp PATTERN matches; with a prefix argument, unmarks them."
+  (%mark-matching! 'file-tree:mark-matching tree pattern #\*))
+
+(commands:define-command (flag-matching [pattern (file-operations:read-marking-pattern "Flag for deletion (regexp): ")] [tree (buffers:current)])
+  "Flags with D each file and folder TREE shows, or the region holds, whose name the regexp PATTERN matches; with a prefix argument, unmarks them."
+  (%mark-matching! 'file-tree:flag-matching tree pattern #\D))
 
 (hooks:add! omitted default-omitted?)
 (hooks:add! follow-excluded default-follow-excluded?)
@@ -1015,6 +1048,9 @@
     ("D" . ,file-operations:delete) ("S-<delete>" . ,file-operations:delete-permanently) ("R" . ,file-operations:rename) ("C" . ,file-operations:copy)
     ("+" . ,file-operations:make-folder) ("c f" . ,file-operations:make-file) ("w" . ,file-operations:copy-names-as-kill)
     ("d" . ,flag-deletion) ("x" . ,delete-flagged) ("s" . ,sort-by) ("C-x M-o" . ,toggle-omit)
+    ("!" . ,shell-commands:shell-command-on-files) ("&" . ,shell-commands:async-shell-command-on-files)
+    ("S" . ,file-operations:make-symbolic-link)
+    ("% m" . ,mark-matching) ("* %" . ,mark-matching) ("% d" . ,flag-matching) ("% R" . ,file-operations:rename-matching)
     ("* /" . ,mark-folders) ("* @" . ,mark-links) ("* *" . ,mark-executables) ("C-c C-p a" . ,pin-folder)))
 (keys:bind! file-keymap "RET" find-file)
 (keys:bind! file-keymap "<mouse-1>" display-file)
@@ -1033,5 +1069,5 @@
 (for-each (lambda (key) (keys:bind! %drag-keymap key %drag-over)) '("<mouse-movement>" "C-<mouse-movement>" "M-<mouse-movement>"))
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
   (list refresh find-file find-file-other-view display-file unpin-folder sort-by toggle-omit flag-deletion delete-flagged mark-folders
-        mark-links mark-executables cut-files copy-files paste-files mouse-press mouse-move mouse-copy))
+        mark-links mark-executables mark-matching flag-matching cut-files copy-files paste-files mouse-press mouse-move mouse-copy))
 (tables:set! commands:region-commands flag-deletion #t)

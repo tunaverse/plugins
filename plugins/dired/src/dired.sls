@@ -1,6 +1,6 @@
 #!tuna
 (import (buffers) (document) (views) (keys) (commands) (modes) (editing) (layout) (ui)
-        (files) (file-operations) (file-icons) (icons) (mode-icons) (jobs) (ask) (web) (haml) (completion) (files attributes)
+        (files) (file-operations) (shell-commands) (diff-mode) (file-icons) (icons) (mode-icons) (jobs) (ask) (web) (haml) (completion) (files attributes)
         (files reading) (files order)
         (hooks) (options) (tables) (saved)
         (only (datetime) format-date-time instant->zoned-date-time make-instant local-time-zone))
@@ -732,13 +732,13 @@
           [else (document:node-attribute e 'mark)])))
     (void)))
 
+(define (%mark-telling! buffer entries mark kind)
+  (let ([mark (if (commands:prefix-argument) #f mark)])
+    (file-operations:tell-marked (%change-marks! buffer entries (lambda (e) mark)) kind mark)))
+
 (define (%mark-kind! who buffer predicate kind)
   (%check-listing who buffer)
-  (let* ([mark (if (commands:prefix-argument) #f #\*)]
-         [n (%change-marks! buffer
-              (filter (lambda (e) (predicate (document:node-attribute e 'attributes))) (%entries buffer))
-              (lambda (e) mark))])
-    (ask:message (format "~a ~a~a ~amarked" n kind (if (fx= n 1) "" "s") (if mark "" "un")))))
+  (%mark-telling! buffer (filter (lambda (e) (predicate (document:node-attribute e 'attributes))) (%entries buffer)) #\* kind))
 
 (commands:define-command (mark-folders [buffer (buffers:current)])
   "Marks every folder of BUFFER with *; with a prefix argument, unmarks them."
@@ -758,6 +758,24 @@
     (lambda (a) (and (not (eq? (file-attributes-type a) (file-type folder)))
                      (not (fx= 0 (fxand (file-attributes-mode a) #o111)))))
     "executable file"))
+
+;; As Emacs's dired-mark-if, only the region's entries when there is one.
+(define (%mark-matching! who buffer pattern mark)
+  (%check-listing who buffer)
+  (let* ([view (views:current)]
+         [entries (remp %trivial? (or (and view (eq? (views:buffer view) buffer) (%region-entries view)) (%entries buffer)))]
+         [matching (make-hashtable string-hash string=?)])
+    (for-each (lambda (path) (hashtable-set! matching path #t))
+              (file-operations:matching-paths pattern (map entry-path entries)))
+    (%mark-telling! buffer (filter (lambda (e) (hashtable-contains? matching (entry-path e))) entries) mark "matching file")))
+
+(commands:define-command (mark-matching [pattern (file-operations:read-marking-pattern "Mark files (regexp): ")] [buffer (buffers:current)])
+  "Marks with * each entry of BUFFER, or of the region, whose name the regexp PATTERN matches; with a prefix argument, unmarks them."
+  (%mark-matching! 'dired:mark-matching buffer pattern #\*))
+
+(commands:define-command (flag-matching [pattern (file-operations:read-marking-pattern "Flag for deletion (regexp): ")] [buffer (buffers:current)])
+  "Flags with D each entry of BUFFER, or of the region, whose name the regexp PATTERN matches; with a prefix argument, unmarks them."
+  (%mark-matching! 'dired:flag-matching buffer pattern #\D))
 
 (define (%count-prefix prefix)
   (and (fixnum? prefix) (not (fx= prefix 0)) prefix))
@@ -827,7 +845,7 @@
     (for-each
       (lambda (pair)
         (let ([mark (and (car pair) (cdr pair)
-                         (if (eq? operation (file-operations:operation copy)) #\C (%take-moved-mark! (cdr pair))))])
+                         (case operation [(copy) #\C] [(link) #\Y] [else (%take-moved-mark! (cdr pair))]))])
           (when mark (hashtable-set! carried (cdr pair) mark))))
       pairs)
     carried))
@@ -868,6 +886,32 @@
   "Sets dired:omit? in the listing BUFFER to the opposite of its value there, which reads the folder again."
   (%check-listing 'dired:toggle-omit buffer)
   (buffers:with-buffer buffer (options:set-local! omit? (not (omit?)))))
+
+(define (%path-at-mark view)
+  (let* ([mark (views:mark view)] [entry (and mark (%entry-containing (buffers:document (views:buffer view)) mark))])
+    (and entry (not (%trivial? entry)) (entry-path entry))))
+
+(define (%read-compared path)
+  (let* ([original (diff-mode:backup-original path)]
+         [candidate (or (%path-at-mark (views:current))
+                        (if original (and (file-exists? original) original) (diff-mode:latest-backup path)))]
+         [question (format "Diff ~a with: " (path-last path))])
+    (if (and candidate (not (string=? candidate path)))
+        (ask:file-name question (%parent-folder candidate) (path-last candidate))
+        (ask:file-name question (file-operations:target-folder (list path))))))
+
+(define (%read-comparison)
+  (let ([path (%path-of-point 'dired:compare)])
+    (when (%trivial-name? (path-last path))
+      (error 'dired:compare "Cannot operate on . or .."))
+    (values path (%read-compared path))))
+
+(commands:define-command (compare [(path other) (%read-comparison)])
+  "Shows what the program diff finds different between OTHER, the old file, and PATH, the new; of a file and its backup, the backup is the old. A prefix argument asks for the program's switches."
+  (let* ([path (%named-path 'dired:compare path)] [other (%named-path 'dired:compare other)])
+    (if (equal? (diff-mode:backup-original path) other)
+        (diff-mode:compare-files path other)
+        (diff-mode:compare-files other path))))
 
 (define (size-text size)
   (unless (and (integer? size) (exact? size) (>= size 0))
@@ -1098,8 +1142,16 @@
 (keys:bind! keymap "S-<delete>" file-operations:delete-permanently)
 (keys:bind! keymap "R" file-operations:rename)
 (keys:bind! keymap "C" file-operations:copy)
+(keys:bind! keymap "S" file-operations:make-symbolic-link)
 (keys:bind! keymap "+" file-operations:make-folder)
 (keys:bind! keymap "w" file-operations:copy-names-as-kill)
+(keys:bind! keymap "!" shell-commands:shell-command-on-files)
+(keys:bind! keymap "&" shell-commands:async-shell-command-on-files)
+(keys:bind! keymap "=" compare)
+(keys:bind! keymap "% m" mark-matching)
+(keys:bind! keymap "* %" mark-matching)
+(keys:bind! keymap "% d" flag-matching)
+(keys:bind! keymap "% R" file-operations:rename-matching)
 (keys:bind! keymap "s" sort-by)
 (keys:bind! keymap "(" toggle-details)
 (keys:bind! keymap "C-x M-o" toggle-omit)
@@ -1111,3 +1163,7 @@
 (spawn-task (lambda (restore) (%reopen!)))
 (for-each (lambda (command) (tables:set! commands:region-commands command #t))
           (list mark unmark flag-deletion toggle-marks))
+(for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
+          (list refresh up find-file find-file-other-view display-file mouse-find-file next-line previous-line mark unmark unmark-backward
+                flag-deletion unmark-all toggle-marks mark-folders mark-links mark-executables mark-matching flag-matching delete-flagged
+                compare sort-by toggle-details toggle-omit))

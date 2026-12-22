@@ -292,6 +292,10 @@
   (import (files disk))
   (emit (guard (c [#t (failure c)]) (apply copy-path input))))
 
+(jobs:define-worker (%linker input emit)
+  (import (files disk))
+  (emit (guard (c [#t (failure c)]) (apply make-link input))))
+
 (jobs:define-worker (%deleter path emit)
   (import (files disk))
   (emit (guard (c [#t (failure c)]) (delete-path path))))
@@ -1461,6 +1465,15 @@
      (let* ([from (%operation-path 'files:copy-file from)] [to (%operation-path 'files:copy-file to)]
             [replace? (%replace? 'files:copy-file options)])
        (run-operation 'files:copy-file %copier (list from to replace?))
+       (void))]))
+
+(define make-symbolic-link
+  (case-lambda
+    [(target path) (make-symbolic-link target path (file-options))]
+    [(target path options)
+     (check-path 'files:make-symbolic-link target)
+     (let ([path (%operation-path 'files:make-symbolic-link path)] [replace? (%replace? 'files:make-symbolic-link options)])
+       (run-operation 'files:make-symbolic-link %linker (list target path replace?))
        (void))]))
 
 (define (delete-file path)

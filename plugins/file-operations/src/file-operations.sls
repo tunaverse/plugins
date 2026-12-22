@@ -1,5 +1,5 @@
 #!tuna
-(import (files) (files paths) (ask) (jobs) (layout) (views) (buffers) (modes) (commands) (kill-ring) (hooks) (options) (tables))
+(import (files) (files paths) (ask) (jobs) (layout) (views) (buffers) (modes) (commands) (kill-ring) (search) (hooks) (options) (tables))
 
 (define %self (current-owner))
 
@@ -7,7 +7,7 @@
 
 (define-enumeration folder-creation (never ask always) %folder-creations)
 
-(define-enumeration operation (delete rename copy make) %operations)
+(define-enumeration operation (delete rename copy link make) %operations)
 
 (define (%one-of names)
   (lambda (v) (and (memq v (enum-set->list (enum-set-universe names))) #t)))
@@ -22,10 +22,10 @@
   "Whether a folder is copied with everything in it: never, top asking for each, or always, given with file-operations:recursion.")
 
 (options:define-option create-destination-folders (folder-creation never) (%one-of (%folder-creations))
-  "Whether renaming and copying make the missing folder they put files into: never, ask, or always, given with file-operations:folder-creation.")
+  "Whether renaming, copying and linking make the missing folder they put files into: never, ask, or always, given with file-operations:folder-creation.")
 
 (options:define-option target-in-other-view? #f boolean?
-  "When true, renaming and copying start in the folder of another view whose mode has an entry in file-operations:path-finders: the first such view after the selected one, in layout:views order, cyclically.")
+  "When true, renaming, copying and linking start in the folder of another view whose mode has an entry in file-operations:path-finders: the first such view after the selected one, in layout:views order, cyclically.")
 
 (options:define-option rename-through-version-control? #f boolean?
   "When true, file-operations:rename and file-operations:rename-file rename with files:rename-file-through-version-control, so a path a version control system tracks moves through it, as Emacs's dired-vc-rename-file.")
@@ -260,7 +260,8 @@
 ;; takes the next windows, rather than by which view was selected last.
 ;; One file starts in its own folder, whichever is current, so that its
 ;; name, filled in and left as it is, moves nothing.
-(define (%target-folder paths)
+(define (target-folder paths)
+  (%check-paths 'file-operations:target-folder paths)
   (or (and (target-in-other-view?)
            (let* ([all (layout:views)] [from (memq (layout:selected-view) all)]
                   [next (if from (append (cdr from) (list-head all (fx- (length all) (length from)))) all)])
@@ -270,17 +271,27 @@
                      next)))
       (if (null? (cdr paths)) (%with-slash (path-parent (car paths))) (files:directory))))
 
-(define (%ask-target verb paths start)
+(define (%ask-target question paths start)
   (if (null? (cdr paths))
-      (ask:file-name (format "~a ~a to: " verb (%name (car paths))) start (%name (car paths)))
-      (ask:file-name (format "~a ~a to: " (if (string=? verb "Rename") "Move" verb) (%files-text paths (%count-or-mark))) start)))
+      (ask:file-name question start (%name (car paths)))
+      (ask:file-name question start)))
+
+(define (ask-about paths ask)
+  (%check-paths 'file-operations:ask-about paths)
+  (unless (procedure? ask)
+    (assertion-violation 'file-operations:ask-about "not a procedure" ask))
+  (%show-names-while " *Marked Files*" (map %name paths)
+    (lambda () (ask (%files-text paths (%count-or-mark))))))
 
 ;; The folder is found before the names are shown, since they may take
 ;; the other view it is found in.
-(define (%read-target verb)
-  (let* ([paths (chosen-paths)] [start (%target-folder paths)])
-    (%show-names-while " *Marked Files*" (map %name paths)
-      (lambda () (%ask-target verb paths start)))))
+(define %read-target
+  (case-lambda
+    [(question) (%read-target question question)]
+    [(one-question several-question)
+     (let* ([paths (chosen-paths)] [start (target-folder paths)])
+       (ask-about paths
+         (lambda (named) (%ask-target (format (if (null? (cdr paths)) one-question several-question) named) paths start))))]))
 
 (define (%same-path? a b)
   (string=? (%true-path (%without-slash a)) (%true-path (%without-slash b))))
@@ -335,6 +346,11 @@
     (act! path to (file-options))
     #t))
 
+(define (%put! act! path to)
+  (let ([from (%true-path path)])
+    (and (%act-replacing! act! path to)
+         (cons from (%true-path to)))))
+
 (define (%operate! who operation verb done-verb paths target allowed? act!)
   (let* ([target (files:expanded-path target (files:directory))]
          [made (%make-destination! operation paths target)]
@@ -343,10 +359,8 @@
         (ask:message (format "~a is already there: nothing ~a" (%name (car paths)) (string-downcase done-verb)))
         (%for-each-path! operation verb done-verb paths made
           (lambda (path)
-            (let ([from (%true-path path)] [to (cdr (assoc path pairs))])
-              (and (allowed? path)
-                   (%act-replacing! act! path to)
-                   (cons from (%true-path to)))))))))
+            (and (allowed? path)
+                 (%put! act! path (cdr (assoc path pairs)))))))))
 
 (define (%rename-noting! from to options)
   (let ([task (current-task)])
@@ -366,17 +380,132 @@
     (%recursion-allowed? (recursive-copies) "Recursive copies of ~a? " paths)
     files:copy-file))
 
-(commands:define-command (rename [paths (chosen-paths)] [target (%read-target "Rename")])
+(commands:define-command (rename [paths (chosen-paths)] [target (%read-target "Rename ~a to: " "Move ~a to: ")])
   "Renames the one path of PATHS to TARGET, or moves each into the folder TARGET; buffers visiting them follow."
   (%rename! 'file-operations:rename paths target))
 
-(commands:define-command (copy [paths (chosen-paths)] [target (%read-target "Copy")])
+(commands:define-command (copy [paths (chosen-paths)] [target (%read-target "Copy ~a to: ")])
   "Copies the one path of PATHS to TARGET, or each into the folder TARGET."
   (%copy! 'file-operations:copy paths target))
 
+(commands:define-command (make-symbolic-link [paths (chosen-paths)] [target (%read-target "Symlink ~a from: ")])
+  "Makes TARGET a symbolic link to the one path of PATHS, or puts a link to each in the folder TARGET."
+  (%check-paths 'file-operations:make-symbolic-link paths)
+  (%check-path 'file-operations:make-symbolic-link target)
+  (%operate! 'file-operations:make-symbolic-link (operation link) "link" "Linked" paths target (lambda (path) #t)
+    files:make-symbolic-link))
+
+;; search matches the text of a buffer alone.
+(define (%map-matches pattern names proc)
+  (let ([query (search:make-query pattern search:regexp)]
+        [b (buffers:make (buffers:free-name " *File Names*") (apply string-append (map (lambda (n) (string-append n "\n")) names)))])
+    (dynamic-wind
+      void
+      (lambda ()
+        (guard (c [(search:pattern-error? c)
+                   (error 'file-operations (format "Bad pattern ~a: ~a" pattern (search:pattern-error-description c pattern)))])
+          (search:query-group-count query b)
+          (let loop ([names names] [start 1] [results '()])
+            (if (null? names)
+                (reverse results)
+                (let ([end (fx+ start (string-length (car names)))])
+                  (loop (cdr names) (fx+ end 1)
+                        (cons (proc b start (search:find b query start (search:direction forward) start end)) results)))))))
+      (lambda () (when (buffers:live? b) (buffers:kill! b))))))
+
+(define (%read-pattern question)
+  (let ([pattern (ask:line-with-history question #f search:prompt-regexp-history)])
+    (when (string=? pattern "")
+      (error 'file-operations "No pattern given"))
+    (%map-matches pattern '() void)
+    pattern))
+
+(define (read-marking-pattern question)
+  (unless (string? question)
+    (assertion-violation 'file-operations:read-marking-pattern "not a string" question))
+  (%read-pattern (if (commands:prefix-argument) "Unmark files (regexp): " question)))
+
+(define (tell-marked count kind mark)
+  (unless (and (fixnum? count) (fx>= count 0))
+    (assertion-violation 'file-operations:tell-marked "not a count" count))
+  (unless (string? kind)
+    (assertion-violation 'file-operations:tell-marked "not a string" kind))
+  (unless (or (not mark) (char? mark))
+    (assertion-violation 'file-operations:tell-marked "neither a mark character nor #f" mark))
+  (ask:message (format "~a ~a~a ~a" count kind (if (fx= count 1) "" "s") (case mark [(#f) "unmarked"] [(#\D) "flagged"] [else "marked"]))))
+
+(define (matching-paths pattern paths)
+  (unless (string? pattern)
+    (assertion-violation 'file-operations:matching-paths "not a string" pattern))
+  (unless (and (list? paths) (for-all string? paths))
+    (assertion-violation 'file-operations:matching-paths "not a list of paths" paths))
+  (filter values
+    (map (lambda (path matched?) (and matched? path)) paths (%map-matches pattern (map %name paths) (lambda (b start match) match)))))
+
+;; As Emacs's expand-file-name takes it, so the file goes where the
+;; question says; a name such as ~old is a name of its own. One that names
+;; no file is kept as it is, for its refusal to show.
+(define (%place-in folder name)
+  (define (starts? prefix)
+    (let ([n (string-length prefix)]) (and (fx>= (string-length name) n) (string=? prefix (substring name 0 n)))))
+  (if (and (not (%no-name? name)) (or (starts? "/") (starts? "~/")))
+      (files:expanded-path name)
+      (string-append folder name)))
+
+(define (%no-name? path) (and (member (path-last path) '("" "." "..")) #t))
+
+(define (%renamings paths pattern replacement whole-path?)
+  (let* ([texts (if whole-path? paths (map %name paths))] [count -1]
+         [renamed (%map-matches pattern texts
+                    (lambda (b start match)
+                      (and match
+                           (begin
+                             (set! count (fx+ count 1))
+                             (list (fx- (search:match-start match) start) (search:expand b match replacement count)
+                                   (fx- (search:match-end match) start))))))])
+    (filter values
+      (map (lambda (path text r)
+             (and r
+                  (let ([new (string-append (substring text 0 (car r)) (cadr r) (substring text (caddr r) (string-length text)))])
+                    (cons path (%place-in (if whole-path? (files:directory) (%with-slash (path-parent path))) new)))))
+           paths texts renamed))))
+
+(define (%read-renaming)
+  (let* ([paths (chosen-paths)] [whole-path? (eqv? (commands:prefix-argument) 0)]
+         [pattern (%read-pattern (if whole-path? "Rename whole paths from (regexp): " "Rename from (regexp): "))])
+    (values paths pattern (ask:line (format "Rename ~a to: " pattern)) whole-path?)))
+
+(define %renaming-answers
+  (list (ask:option "y" "yes" 'yes) (ask:option "n" "no" 'no) (ask:option "!" "all the rest" 'all) (ask:option "q" "quit" 'quit)))
+
+(define (%renaming-question path to whole-path?)
+  (if whole-path?
+      (format "Rename ~a to ~a? " (files:abbreviated-path path) (files:abbreviated-path to))
+      (format "Rename ~a to ~a? " (%name path) (%path-from (%with-slash (path-parent path)) to))))
+
+(commands:define-command (rename-matching [(paths pattern replacement whole-path?) (%read-renaming)])
+  "Renames each of PATHS whose name the regexp PATTERN matches, asking for each: REPLACEMENT, a template of search:expand, takes the place of the first match; with WHOLE-PATH?, given as C-u 0, of the first in the whole path."
+  (%check-paths 'file-operations:rename-matching paths)
+  (%check-path 'file-operations:rename-matching pattern)
+  (%check-path 'file-operations:rename-matching replacement)
+  (let ([renamings (%renamings paths pattern replacement whole-path?)] [answer #f])
+    (define (agreed? path to)
+      (unless (memq answer '(all quit))
+        (set! answer (ask:multiple-choice (%renaming-question path to whole-path?) %renaming-answers)))
+      (memq answer '(yes all)))
+    (if (null? renamings)
+        (ask:message (format "No name matches ~a" pattern))
+        (%for-each-path! (operation rename) "move" "Moved" (map car renamings) '()
+          (lambda (path)
+            (let ([to (cdr (assoc path renamings))])
+              (when (%no-name? to)
+                (error 'file-operations (format "its new name would be ~s" (path-last to))))
+              (and (or (%same-path? path to) (agreed? path to))
+                   (%put! %rename-noting! path to))))))))
+
 (define (%read-path-and-target who verb)
   (let* ([path (ask:file-name (string-append verb " file: "))] [paths (list (%named-path who path))])
-    (values path (%ask-target verb paths (%target-folder paths)))))
+    (values path (%ask-target (format "~a ~a to: " verb (%name (car paths))) paths (target-folder paths)))))
 
 (commands:define-command (rename-file [(path target) (%read-path-and-target 'file-operations:rename-file "Rename")])
   "Renames PATH to TARGET, or moves it into the folder TARGET, as file-operations:rename does."

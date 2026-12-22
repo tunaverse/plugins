@@ -1,5 +1,5 @@
 #!tuna
-(import (files) (buffers) (document) (views) (layout) (auto-mode) (modes) (keys) (commands) (ask) (next-error) (outline)
+(import (files) (processes) (buffers) (document) (views) (layout) (auto-mode) (modes) (keys) (commands) (ask) (next-error) (outline)
         (faces) (kill-ring) (web) (hooks) (options) (tables))
 
 (define %self (current-owner))
@@ -23,6 +23,9 @@
 
 (options:define-option old-revision #f (lambda (v) (or (not v) (procedure? v)))
   "Set locally by the plugin that fills a diff buffer: a procedure of a file's path and a diff-mode:side that returns the buffer of that side's revision of the file, or #f for the file itself, as Emacs's diff-vc-backend and diff-vc-revisions.")
+
+(options:define-option switches "-u" string?
+  "The switches diff-mode:compare-files gives the program diff, separated by blanks, as Emacs's diff-switches. The mode reads unified diffs, which -u makes.")
 
 (define-enumeration %diff-kind (git hg) %diff-kinds)
 
@@ -1112,6 +1115,125 @@
         (not git?)))
     (cond [git? (%diff-kind git)] [hg? (%diff-kind hg)] [else #f])))
 
+;;; Comparing files, as Emacs's diff
+
+(define %text-kind (buffers:kind-name (buffers:constructor-kind buffers:text)))
+
+(define-record-type (%comparison %make-comparison %comparison?)
+  (sealed #t)
+  (fields old new switches))
+
+(define (%comparison-of b)
+  (let ([root (document:token (buffers:document b) 0)])
+    (and (document:node? root) (eq? (document:node-kind root) %text-kind)
+         (let ([compared (document:node-attribute root 'compared #f)]) (and compared (apply %make-comparison compared))))))
+
+(define (%folder-of path)
+  (let ([folder (path-parent path)]) (if (string=? folder "/") folder (string-append folder "/"))))
+
+(define (%comparison-folder b)
+  (let ([c (%comparison-of b)]) (and c (%folder-of (%comparison-new c)))))
+
+(define (%first-line text)
+  (let ([line (get-line (open-string-input-port text))]) (if (eof-object? line) "" line)))
+
+(define (%show-comparison! c text)
+  (let* ([datum (buffers:text (list (cons 'compared (list (%comparison-old c) (%comparison-new c) (%comparison-switches c)))) text)]
+         [old (buffers:find "*Diff*")]
+         [b (or old (buffers:make "*Diff*" datum))])
+    (when old
+      (buffers:with-read-only-inhibited b (buffers:splice! b 0 (document:length (buffers:document b)) (document:from-datum datum))))
+    (buffers:set-modified! b #f)
+    (modes:set-major-mode mode b)
+    (buffers:set-read-only! b #t)
+    (buffers:with-buffer b (options:set-local! buffers:revert-function compare-again))
+    (for-each (lambda (view) (views:set-point! view 1)) (views:showing b))
+    (layout:display-buffer b)
+    (void)))
+
+;; diff quotes a name with a space or an accent in its headers, as C
+;; does, unless it is given as a label; a label names every file of two
+;; folders alike. A diff of two binary files is one sentence, which its
+;; status does not tell apart from a diff on every system.
+(define (%compare! c)
+  (let*-values ([(old new) (values (%comparison-old c) (%comparison-new c))] [(folders?) (values (file-directory? old))]
+                [(status out err)
+                 (processes:run "diff"
+                   (append (%words (%comparison-switches c)) (if folders? '() (list "--label" old "--label" new)) (list old new)) #f
+                   (processes:options [separate-stderr #t] [environment '(("LC_ALL" . "C.UTF-8"))]))])
+    (let* ([text (utf8->string out)] [line (%first-line text)])
+      (cond
+        [(eqv? status 0)
+         (ask:message (format "~a and ~a are the same" (files:abbreviated-path old) (files:abbreviated-path new)))]
+        [(and (not folders?) (%prefix? "Binary files " line) (fx<= (string-length text) (fx+ (string-length line) 1)))
+         (ask:message (format "Binary files ~a and ~a differ" (files:abbreviated-path old) (files:abbreviated-path new)))]
+        [(eqv? status 1) (%show-comparison! c text)]
+        [else
+         (let ([said (%first-line (utf8->string err))])
+           (error 'diff-mode:compare-files (if (string=? said "") (format "diff ended: ~a" (processes:status-text status)) said)))]))))
+
+(define (%original-name name)
+  (let ([n (string-length name)])
+    (and (fx> n 1) (char=? (string-ref name (fx- n 1)) #\~)
+         (let loop ([i (fx- n 2)])
+           (cond
+             [(and (fx> i 1) (char-numeric? (string-ref name i))) (loop (fx- i 1))]
+             [(and (fx> i 1) (fx< i (fx- n 2)) (char=? (string-ref name i) #\~) (char=? (string-ref name (fx- i 1)) #\.))
+              (substring name 0 (fx- i 1))]
+             [else (substring name 0 (fx- n 1))])))))
+
+(define (backup-original path)
+  (unless (string? path)
+    (assertion-violation 'diff-mode:backup-original "not a string" path))
+  (let ([name (%original-name (path-last path))]) (and name (string-append (%folder-of path) name))))
+
+(define (latest-backup path)
+  (unless (string? path)
+    (assertion-violation 'diff-mode:latest-backup "not a string" path))
+  (let ([name (path-last path)])
+    (fold-left
+      (lambda (latest candidate)
+        (let ([candidate (string-append (%folder-of path) candidate)])
+          (if (and (file-exists? candidate) (or (not latest) (time<? (file-modification-time latest) (file-modification-time candidate)))) candidate latest)))
+      #f (filter (lambda (entry) (equal? (%original-name entry) name)) (guard (c [(i/o-error? c) '()]) (directory-list (path-parent path)))))))
+
+;; diff itself pairs a file with the one of its name in a folder, but the
+;; labels have to name that file.
+(define (%file-to-compare path other)
+  (if (and (file-directory? path) (not (file-directory? other)))
+      (string-append path (if (char=? (string-ref path (fx- (string-length path) 1)) #\/) "" "/") (path-last other))
+      path))
+
+(define (%read-compared-files)
+  (let* ([b (buffers:current)] [folder (files:directory b)] [visited (files:path b)])
+    (define (read question default)
+      (files:expanded-path
+        (if default (ask:file-name question (%folder-of default) (path-last default)) (ask:file-name question folder))
+        folder))
+    (let ([new (read "Diff new file: " (and visited (file-exists? visited) visited))])
+      (values (read "Diff original file: " (latest-backup new)) new))))
+
+(commands:define-command (compare-files [(old new) (%read-compared-files)])
+  "Shows in *Diff* what the program diff finds different between the files or folders OLD and NEW, or says that they are the same; a prefix argument asks for the program's switches."
+  (for-each
+    (lambda (path)
+      (unless (string? path)
+        (assertion-violation 'diff-mode:compare-files "not a string" path)))
+    (list old new))
+  (let* ([folder (files:directory)] [old (files:expanded-path old folder)] [new (files:expanded-path new folder)]
+         [old (%file-to-compare old new)] [new (%file-to-compare new old)])
+    (when (string=? old new)
+      (error 'diff-mode:compare-files (format "Cannot compare ~a to itself" (path-last new))))
+    (%compare!
+      (%make-comparison old new
+        (if (commands:prefix-argument)
+            (ask:line (format "Options for diff (default ~a): " (switches)) (switches))
+            (switches))))))
+
+(commands:define-command (compare-again)
+  "Compares the files the current buffer's diff is of again."
+  (%compare! (or (%comparison-of (buffers:current)) (error 'diff-mode:compare-again "This buffer holds no comparison of two files"))))
+
 (define (%setup)
   (let ([b (buffers:current)])
     (call-as-owner %self
@@ -1128,6 +1250,8 @@
 (hooks:add! buffers:read-only-changed %read-only-changed)
 (hooks:add! commands:after-command %after-command)
 (hooks:add! outline:sources outline-source)
+(hooks:add! files:directory-finders %comparison-folder)
+(tables:set! commands:command-modes compare-again '())
 (advice-add! batch-ended %paint-edited)
 (for-each (lambda (extension) (tables:set! auto-mode:file-names extension mode)) '("diff" "diffs" "patch" "rej" "dif" "pat"))
 (tables:set! outline:kinds 'file (outline:make-kind "Files" faces:markup.heading))

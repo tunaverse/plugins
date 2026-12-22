@@ -3,7 +3,7 @@
           save-file fnv-basis look-at-file look-size look-binary?
           failure failure? failure-violation? failure-message failure-irritants failure-format?
           failure-base-condition same-file? inside-itself?
-          check-rename rename-path copy-path delete-path trash-path move-to-home-trash make-new-folder make-new-file
+          check-rename rename-path copy-path delete-path trash-path move-to-home-trash make-new-folder make-new-file make-link
           write-new-file permission-mode name-limit file-name-extension-start utf8-prefix
           contents-document contents-length contents-hash contents-format contents-missing?
           contents-folder-missing? contents-write-protected?
@@ -614,6 +614,18 @@
                       (put-bytevector out chunk 0 n)
                       (loop)))))))))))
 
+  (define (put-link who target path replace?)
+    (check-absent who path replace?)
+    (when (file-exists? path #f)
+      (if (file-directory? path #f)
+          (raise-system-failure who path eisdir)
+          (delete-file path #t)))
+    (let-values ([(result errno)
+                  (call-with-c-string target
+                    (lambda (t) (call-with-c-string path (lambda (p) (c-symlink t p)))))])
+      (unless (fx= result 0)
+        (raise-system-failure who path errno))))
+
   (define (copy-path from to replace?)
     (check-not-inside 'copy-path from to)
     (let copy ([from from] [to to])
@@ -629,16 +641,7 @@
                        (list-sort string<? (directory-list from)))
              (chmod to (file-attributes-mode attributes))]
             [(eq? type (file-type link))
-             (check-absent 'copy-path to replace?)
-             (when (file-exists? to #f)
-               (if (file-directory? to #f)
-                   (raise-system-failure 'copy-path to eisdir)
-                   (delete-file to #t)))
-             (let-values ([(result errno)
-                           (call-with-c-string (file-attributes-target attributes)
-                             (lambda (target) (call-with-c-string to (lambda (p) (c-symlink target p)))))])
-               (unless (fx= result 0)
-                 (raise-system-failure 'copy-path to errno)))]
+             (put-link 'copy-path (file-attributes-target attributes) to replace?)]
             [(eq? type (file-type other)) (raise (special-file-refusal from))]
             [else
              (copy-bytes! from to replace?
@@ -758,6 +761,29 @@
       (unless port (raise-existing 'make-new-file path))
       (close-port port)
       #t))
+
+  (define (device-and-inode path)
+    (guard (c [(i/o-error? c) #f])
+      (let ([attributes (read-file-attributes path)])
+        (cons (file-attributes-device attributes) (file-attributes-inode attributes)))))
+
+  ;; A link in place of what it leads to would destroy it. The disk tells
+  ;; when another name is the same file, as through a link, or in another
+  ;; case where the file system ignores case.
+  (define (leads-to-itself? target path)
+    (let* ([target (if (path-absolute? target) target (join (path-parent path) target))]
+           [named (true-folders-path target)])
+      (or (string=? path named)
+          (let ([replaced (device-and-inode path)])
+            (and replaced
+                 (or (equal? replaced (device-and-inode named)) (equal? replaced (device-and-inode (true-path target)))))))))
+
+  (define (make-link target path replace?)
+    (when (leads-to-itself? target path)
+      (raise (condition (make-same-file path) (make-who-condition 'make-link)
+                        (make-message-condition "the same file") (make-irritants-condition (list path)))))
+    (put-link 'make-link target path replace?)
+    #t)
 
   ;; NAME_MAX on ext4, btrfs, xfs, tmpfs and APFS.
   (define name-limit 255)

@@ -1,5 +1,5 @@
 #!tuna
-(import (runs) (compilation-errors) (processes) (minibuffer) (ask) (files) (layout) (views) (editing) (kill-ring) (buffers) (document)
+(import (runs) (compilation-errors) (processes) (minibuffer) (ask) (files) (file-operations) (layout) (views) (editing) (kill-ring) (buffers) (document)
         (modes) (commands) (keys) (completion) (hooks) (options) (tables) (saved))
 
 (options:define-option compile-command "make -k " string?
@@ -170,12 +170,12 @@
                     (processes:options [directory (files:directory)] [environment (runs:environment)]))])
       (values status (utf8->string out)))))
 
-(define (%async-line line)
+(define (%without-ending line c)
   (let loop ([i (fx- (string-length line) 1)])
     (cond
       [(fx< i 0) #f]
       [(char-whitespace? (string-ref line i)) (loop (fx- i 1))]
-      [(char=? (string-ref line i) #\&) (substring line 0 i)]
+      [(char=? (string-ref line i) c) (substring line 0 i)]
       [else #f])))
 
 (define (%check-takes-text who b ranges)
@@ -196,7 +196,7 @@
                                         [insert? (commands:prefix-argument)])
   "Runs LINE through the shell and shows its output, or with INSERT? puts it at each cursor; a line ending in & runs as shell-commands:async-shell-command."
   (%check-line 'shell-commands:shell-command line)
-  (let ([async (%async-line line)])
+  (let ([async (%without-ending line #\&)])
     (if async
         (async-shell-command async)
         (let ([directory (files:directory)] [view (and insert? (views:current))])
@@ -274,6 +274,96 @@
   "Runs LINE through the shell as the user's run, in the buffer shell-commands:async-shell-command-buffer names."
   (%check-line 'shell-commands:async-shell-command line)
   (%show-run (runs:start (async-shell-command-buffer) line (%here) shell-command-mode)))
+
+;; As Emacs's dired--star-or-qmark-p, a * or ? alone between blanks, or
+;; `?` anywhere, stands for files; the shell reads the others.
+(define (%file-marks line)
+  (define n (string-length line))
+  (define (blank? i) (or (fx< i 0) (fx>= i n) (memv (string-ref line i) '(#\space #\tab))))
+  (define (at? i c) (and (fx< i n) (char=? (string-ref line i) c)))
+  (let loop ([i 0] [stars '()] [questions '()] [others '()])
+    (cond
+      [(fx= i n) (values (reverse stars) (reverse questions) others)]
+      [(and (at? i #\`) (at? (fx+ i 1) #\?) (at? (fx+ i 2) #\`))
+       (loop (fx+ i 3) stars (cons (cons i (fx+ i 3)) questions) others)]
+      [(not (or (at? i #\*) (at? i #\?))) (loop (fx+ i 1) stars questions others)]
+      [(not (and (blank? (fx- i 1)) (blank? (fx+ i 1)))) (loop (fx+ i 1) stars questions (cons (string-ref line i) others))]
+      [(at? i #\*) (loop (fx+ i 1) (cons (cons i (fx+ i 1)) stars) questions others)]
+      [else (loop (fx+ i 1) stars (cons (cons i (fx+ i 1)) questions) others)])))
+
+(define (%with-files line marks files)
+  (if (null? marks)
+      (string-append line " " files)
+      (let loop ([at 0] [marks marks] [acc '()])
+        (if (null? marks)
+            (apply string-append (reverse (cons (substring line at (string-length line)) acc)))
+            (loop (cdar marks) (cdr marks) (cons* files (substring line at (caar marks)) acc))))))
+
+(define (%proceed-with? others)
+  (or (null? others)
+      (let* ([c (if (memv #\* others) #\* #\?)] [n (length (filter (lambda (other) (char=? other c)) others))])
+        (ask:y-or-n? (format "~a of `~a` will not be substituted. Proceed? " (if (fx= n 1) "1 occurrence" (format "~a occurrences" n)) c)))))
+
+(define (%joined parts separator)
+  (apply string-append (car parts) (fold-right (lambda (part rest) (cons* separator part rest)) '() (cdr parts))))
+
+;; A shell returns once the last command of a list ends, so wait keeps it
+;; until those in the background have ended too.
+(define (%line-for-files line stars questions names at-once?)
+  (let ([files (map runs:shell-quote-argument names)])
+    (cond
+      [(pair? stars) (%with-files line stars (%joined files " "))]
+      [(null? (cdr files)) (%with-files line questions (car files))]
+      [else
+       (let ([lines (map (lambda (file) (%with-files line questions file)) files)])
+         (if at-once?
+             (string-append (%joined lines " & ") " & wait")
+             (%joined lines "; ")))])))
+
+(define (%holds? folder path)
+  (or (string=? folder "/")
+      (let ([n (string-length folder)])
+        (and (fx> (string-length path) n) (string=? (substring path 0 n) folder) (char=? (string-ref path n) #\/)))))
+
+(define (%common-folder paths)
+  (let loop ([folder (path-parent (car paths))])
+    (if (for-all (lambda (path) (%holds? folder path)) (cdr paths)) folder (loop (path-parent folder)))))
+
+;; A name that starts with a dash would be read as a switch.
+(define (%name-from folder path)
+  (let ([name (substring path (if (string=? folder "/") 1 (fx+ (string-length folder) 1)) (string-length path))])
+    (if (char=? (string-ref name 0) #\-) (string-append "./" name) name)))
+
+(define (%run-on-files! who paths typed async?)
+  (unless (and (list? paths) (pair? paths) (for-all string? paths))
+    (assertion-violation who "not a list of paths" paths))
+  (%check-line who typed)
+  (let* ([background (%without-ending typed #\&)] [async? (or async? (and background #t))] [line (or background typed)]
+         [in-turn (%without-ending line #\;)] [line (or in-turn line)])
+    (%check-line who line)
+    (let-values ([(stars questions others) (%file-marks line)])
+      (when (and (pair? stars) (pair? questions))
+        (error who "* and ? cannot both stand for files in one line"))
+      (if (%proceed-with? others)
+          (let* ([folder (%common-folder paths)]
+                 [line (%line-for-files line stars questions (map (lambda (path) (%name-from folder path)) paths) (and async? (not in-turn)))])
+            (options:with ([files:directory-override (cons (buffers:current) folder)])
+              (if async? (async-shell-command line) (shell-command line #f))))
+          (ask:message "(No command run)")))))
+
+(define (%read-line-for-files start)
+  (let ([paths (file-operations:chosen-paths)])
+    (values paths
+      (file-operations:ask-about paths
+        (lambda (named) (%read-line (format "~a on ~a: " start named) #f shell-command-history))))))
+
+(commands:define-command (shell-command-on-files [(paths line) (%read-line-for-files "!")])
+  "Runs LINE on PATHS in the folder that holds them, as shell-commands:shell-command runs a line: once for each, its name at the end or in place of each ?, or once with every name in place of each *."
+  (%run-on-files! 'shell-commands:shell-command-on-files paths line #f))
+
+(commands:define-command (async-shell-command-on-files [(paths line) (%read-line-for-files "&")])
+  "Runs LINE on PATHS as shell-commands:shell-command-on-files does, as shell-commands:async-shell-command runs a line: for all the files at once, or one after another when LINE ends in ;."
+  (%run-on-files! 'shell-commands:async-shell-command-on-files paths line #t))
 
 (commands:define-command (shell-command-again)
   "Runs the command line the current buffer's root holds again, as shell-commands:shell-command does."
