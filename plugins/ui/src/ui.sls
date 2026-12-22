@@ -1011,7 +1011,7 @@
                          (fold-right (lambda (entry acc) (let ([h (entry view section)]) (if h (cons h acc) acc)))
                                      '() (hooks:entries section-heading-adornments))
                          '())])
-    (haml (:div.ui-section-heading
+    (haml (:div.ui-section-heading ([data-landing])
             chevron
             (views:draw-children view node)
             ellipsis
@@ -2899,4 +2899,7 @@
 (tables:set! views:position-describers list describe-list)
 (tables:set! web:stylesheets 'ui "ui/ui.css")
 (tables:set! web:scripts 'ui-previews "ui/previews.js")
+;; The other section motions wait for Tuna: p goes first to the start of
+;; the section point is in, and M-n and M-p pass over what it holds.
+(tables:set! views:previews section-forward "landing-down")
 (hooks:add! buffers:killed forget-buffer!)

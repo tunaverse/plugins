@@ -42,7 +42,10 @@
     "   return [cs[0].point, cs[0].mark === null || cs[0].mark === cs[0].point ? false : cs[0].mark]; };"
     " window.__cursorsAfter = async (id, keys) => { const m = await import('views-layer'); const seen = [window.__cursor(m, id)];"
     "   for (const [key, shiftKey] of keys) {"
-    "     document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, shiftKey, bubbles: true, cancelable: true })); seen.push(window.__cursor(m, id)); }"
+    "     const target = document.activeElement;"
+    "     if (target.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, shiftKey, bubbles: true, cancelable: true })) && key.length === 1)"
+    "       target.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: key, bubbles: true, cancelable: true }));"
+    "     seen.push(window.__cursor(m, id)); }"
     "   return seen; };"
     " })();"))
 
@@ -120,8 +123,8 @@
   '(("<down>" . "ArrowDown") ("<up>" . "ArrowUp") ("<left>" . "ArrowLeft") ("<right>" . "ArrowRight") ("<home>" . "Home") ("<end>" . "End")))
 
 (define (key-js key)
-  (let ([shift? (char=? (string-ref key 0) #\S)])
-    (format "[~s,~a]" (cdr (assoc (if shift? (substring key 2 (string-length key)) key) browser-names)) (if shift? "true" "false"))))
+  (let* ([shift? (char=? (string-ref key 0) #\S)] [name (if shift? (substring key 2 (string-length key)) key)])
+    (format "[~s,~a]" (cdr (or (assoc name browser-names) (cons name name))) (if shift? "true" "false"))))
 
 (define (cursors-shown page view keys)
   (vector->list
