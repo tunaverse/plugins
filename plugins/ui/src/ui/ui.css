@@ -461,9 +461,13 @@
     max-block-size: calc(var(--ui-field-lines, 10) * 1lh);
   }
 
+  /* An empty field is one line, in a font and at a scale of its view's
+     own, so the text is centred in the field and not laid on that line. */
   .ui-field-placeholder {
     position: absolute;
-    inset-block-start: var(--tuna-space-2);
+    inset-block: 0;
+    block-size: fit-content;
+    margin-block: auto;
     inset-inline: var(--ui-field-padding, var(--tuna-space-4));
     overflow: hidden;
     text-overflow: ellipsis;

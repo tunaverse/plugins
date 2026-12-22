@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-browser) (test-user) (cdp) (cdp page) (options) (views) (layout) (sidebar) (outline-list) (design-tokens) (transient-test)
+(import (tuna) (test) (test-runner) (test-browser) (test-user) (cdp) (cdp page) (options) (buffers) (views) (layout) (sidebar) (outline-list) (design-tokens) (transient-test)
         (git-changes) (views-test box) (git-changes-test))
 
 (define page (test-browser:open (page-options [width 390] [height 844])))
@@ -28,6 +28,16 @@
   (settle!))
 
 (define (field-lines) (exact (round (/ (rectangle-height (box ".ui-field > .view")) 20))))
+
+(define (middle b) (+ (rectangle-y b) (/ (rectangle-height b) 2)))
+
+(test "the placeholder is in the middle of the box, also with the box's text made larger or smaller"
+  (for-each
+    (lambda (scale)
+      (buffers:with-buffer (git-changes:message) (options:set-local! views:text-scale scale))
+      (settle!)
+      (check (< (abs (- (middle (box ".ui-field-placeholder")) (middle (box ".ui-field")))) 0.51)))
+    '(4 -2 0)))
 
 (test "at 390 px a click in the box types there; the box grows by the line to ten, then scrolls with the cursor in sight, and gives the room back"
   (settle!)
