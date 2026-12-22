@@ -259,6 +259,35 @@
     (check-equal? '(init) called)
     (check-equal? '("mailto:j@example.org") (opened laptop))))
 
+(define (opened-published client)
+  (map cdr (filter (lambda (call) (equal? "tunaOpenPublished" (car call))) (test-user:take-page-calls! client))))
+
+(test "a path web:publish! returned opens in the named client's browser, or by its app when that opens links, and no other client is told"
+  (let ([path (web:publish! (string->utf8 "%PDF") "application/pdf" "a.pdf")] [tablet (test-user:open-client)])
+    (browse-url:open-published path phone)
+    (in-app! tablet '#("open-url"))
+    (browse-url:open-published path tablet)
+    (check-equal? (list (list (cons "path" path) (cons "app" #f))) (opened-published phone))
+    (check-equal? (list (list (cons "path" path) (cons "app" #t))) (opened-published tablet))
+    (check-equal? '() (opened-published laptop))
+    (web:close-client! tablet)))
+
+(test "browse-url:open-published refuses a path web never published or has withdrawn, and any address, and checks the client"
+  (let ([path (web:publish! #vu8() "image/png" #f)]
+        [refused (test-runner:raised-with 'browse-url:open-published "not a path web:publish! returned, or one withdrawn")])
+    (check-raises (test-runner:raised-with 'browse-url:open-published "not a client") (browse-url:open-published path #f))
+    (web:withdraw! path)
+    (for-each (lambda (path) (check-raises refused (browse-url:open-published path laptop)))
+              (list path "/" "/web/tuna.js" "//evil.example/" "https://a.example/" "javascript:alert(1)" #f))
+    (check-equal? '() (opened-published laptop))))
+
+(test "a published path is no address a text can name: browse-url:open refuses it, and none is found at point"
+  (let ([path (web:publish! #vu8() "image/png" #f)])
+    (check-equal? #f (browse-url:openable? path))
+    (check-raises refused (browse-url:open path laptop))
+    (check-equal? #f (text-at (buffers:make "path" (string-append "see " path)) 8))
+    (check-equal? '() (opened laptop))))
+
 (test "a browser that blocks the new tab says so, and the plugin warns with the address"
   (let ([reported (test-runner:reports-during
                     (lambda () (web:post-input! phone '(("type" . "browse-url") ("url" . "https://tuna.example/guide"))) (test-runner:wait-for-batch)))])

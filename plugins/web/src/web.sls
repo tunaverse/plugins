@@ -11,6 +11,7 @@
    stop-server! allow-hosts! refresh-head-files! refresh-file-entries! file-entry-url file-entry-path
    refresh-upload-handlers! post-start! release-first-screens! relative-path split-path home-path? action-name?
    on-main-thread? open-code-client! post-code-input! post-code-report! close-code-client! wait-until-applied
+   add-publication! drop-publication! published-path?
    listening-url as-page-would suspend-for-client-input suspend-holding-client)
 
   (define main-thread (get-thread-id))
@@ -1615,6 +1616,33 @@
                (file-response path (file-bytes path)))]
             [else not-found])))))
 
+  (define published (make-hashtable string-hash string=?))
+
+  ;; Shown in a tab, a type outside this list could run a script as
+  ;; Tuna's own page, so the browser saves it instead; an <img> draws an
+  ;; answer whatever its disposition.
+  (define shown-types '("image/png" "image/jpeg" "image/gif" "image/webp" "application/pdf"))
+
+  (define (add-publication! bytes type name)
+    (let ([path (string-append "/published/" (random-id))]
+          [answer (response 200
+                    (list (cons "content-type" type)
+                          (cons "content-disposition"
+                            (string-append (if (member (string-downcase type) shown-types) "inline" "attachment")
+                              (if name (string-append "; filename*=UTF-8''" (percent-encode name)) "")))
+                          '("x-content-type-options" . "nosniff")
+                          '("cache-control" . "private, max-age=86400, immutable"))
+                    bytes)])
+      (with-lock (hashtable-set! published path answer))
+      path))
+
+  (define (drop-publication! path) (with-lock (hashtable-delete! published path)))
+
+  (define (published-path? path) (with-lock (hashtable-contains? published path)))
+
+  (define (published-file request)
+    (or (with-lock (hashtable-ref published (request-path request) #f)) not-found))
+
   (define (random-id)
     (let ([bytes (call-with-port (open-file-input-port "/dev/urandom")
                    (lambda (p) (get-bytevector-n p 16)))])
@@ -1876,6 +1904,7 @@
                     (route "/goodbye" (checked goodbye))
                     (route "/web/" (checked page-file))
                     (route "/files/" (checked served-file))
+                    (route "/published/" (checked published-file))
                     (route "/" (checked page)))))
       (server-options [on-error report-later]
                       [max-stream-buffer stream-limit]
@@ -2209,6 +2238,31 @@
     [(name path)
      (%check-file-name 'web:file-path name)
      (file-entry-path 'web:file-path name (%path-inside 'web:file-path path))]))
+
+(define (%media-type? v)
+  (define (token-char? c)
+    (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char<=? #\0 c #\9)
+        (memv c '(#\! #\# #\$ #\% #\& #\' #\* #\+ #\- #\. #\^ #\_ #\` #\| #\~))))
+  (define (token? s) (and (not (string=? s "")) (for-all token-char? (string->list s))))
+  (and (string? v)
+       (let ([parts (split-path v)])
+         (and (fx= (length parts) 2) (for-all token? parts)))))
+
+(define (publish! bytes type name)
+  (unless (bytevector? bytes)
+    (assertion-violation 'web:publish! "not a bytevector" bytes))
+  (unless (%media-type? type)
+    (assertion-violation 'web:publish! "not a media type without parameters, such as image/png" type))
+  (unless (or (not name) (string? name))
+    (assertion-violation 'web:publish! "not a file name or #f" name))
+  (add-publication! bytes type name))
+
+(define (withdraw! path)
+  (unless (string? path)
+    (assertion-violation 'web:withdraw! "not a string" path))
+  (drop-publication! path))
+
+(define (published? v) (and (string? v) (published-path? v)))
 
 (advice-add! batch-ended
   (lambda (ended)

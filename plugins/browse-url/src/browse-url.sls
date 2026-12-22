@@ -58,6 +58,16 @@
         [client (web:call-page! client "tunaOpen" url)]
         [else (assertion-violation 'browse-url:open "no browser to open it in" url)]))))
 
+;; The page gives the path its address, since a proxy may stand between
+;; and only the page knows the origin its browser reached Tuna by.
+(define (open-published path client)
+  (unless (web:published? path)
+    (assertion-violation 'browse-url:open-published "not a path web:publish! returned, or one withdrawn" path))
+  (unless (web:client? client)
+    (assertion-violation 'browse-url:open-published "not a client" client))
+  (web:call-page! client "tunaOpenPublished"
+    (list (cons "path" path) (cons "app" (native:can? client (native:ability open-url))))))
+
 ;; A URL ends where Emacs's thing-at-point-url-path-regexp ends it. In
 ;; prose a URL is often followed by punctuation, or closed by a bracket
 ;; that opened before it, which are not part of it.
