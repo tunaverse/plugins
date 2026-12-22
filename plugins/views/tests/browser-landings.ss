@@ -1,9 +1,14 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (json) (web) (views) (layout) (buffers) (document)
         (editing) (commands) (keys) (options) (ask) (views-test settled) (views-test box) (views-test prose) (views-test previews))
 
+;; A screen is confirmed late too, so the next waits and inputs end while
+;; it does.
 (define early
   (string-append views-test/previews:script
-    ";(() => { window.__relay.answers = () => window.__relay.log.filter((b) => JSON.parse(b).report?.q !== undefined).length; })();"))
+    ";(() => { const plain = window.fetch;"
+    " window.fetch = (url, options) => (window.__delay > 0 && String(options?.body).startsWith('{\"client\"')"
+    "   ? new Promise((done) => setTimeout(done, 100)).then(() => plain(url, options)) : plain(url, options));"
+    " window.__relay.answers = () => window.__relay.log.filter((b) => JSON.parse(b).report?.q !== undefined).length; })();"))
 
 (define page (test-browser:open (page-options [width 1000] [height 650]) early))
 
@@ -61,6 +66,9 @@
 
 (define (wait-for-inputs!) (views-test/previews:wait-for-inputs! page v))
 
+(define (wait-for-inputs-alone!)
+  (test-runner:wait-until (lambda () (let ([e (views-test/previews:inputs-ended page)]) (>= (vector-ref e 0) (vector-ref e 1))))))
+
 (define (state) (let ([c (car (views:cursors v))]) (list (text) (views:cursor-point c) (views:cursor-side c) (views:mark v))))
 
 ;; KEYS typed at 400 ms, WHILE run before any reaches Tuna: where they
@@ -95,6 +103,27 @@
   (show! 120 start)
   (for-each (lambda (k) (test-browser:press! page k) (settle!)) keys)
   (state))
+
+(define (held-downs! n)
+  (evaluate "window.__relay.hold('\"key\":\"ArrowDown\"')")
+  (type! (map (lambda (i) "ArrowDown") (iota n))))
+
+;; The first goes last, so all of them run in one batch.
+(define (release-together!)
+  (evaluate "(async () => { const r = window.__relay; r.hold(null); const first = r.held.shift(); await Promise.all(r.held.splice(0).map((h) => h.send())); await first.send(); return true; })()"))
+
+;; Within half a view of the end of the rows drawn, the page is short.
+(test "following the caret toward the end of the rows drawn asks for more once, and posts nothing else, until a screen comes"
+  (options:set! views:drawn-screens 1)
+  (show! 120 1)
+  (evaluate "window.__relay.holdStream()")
+  (held-downs! 60)
+  (let ([asks (vector->list (evaluate "window.__relay.log.map((b) => JSON.parse(b).report).filter((r) => r !== undefined).map((r) => r.ask !== undefined)"))])
+    (evaluate "(window.__relay.sendStream(), true)")
+    (release-together!)
+    (wait-for-inputs!)
+    (options:set! views:drawn-screens 2)
+    (check-equal? '(#t) asks)))
 
 (test "Down, Down and a character land by what the page showed, with no question, where the same moves asked of the page do"
   (let ([run (both-ways 5 '("ArrowDown" "ArrowDown" "x") void)])
@@ -161,21 +190,28 @@
     (check (not (= before (views:point v)))))
   (width! 1000))
 
-(test "Down held 150 times and a character at 400 ms, far past the rows first drawn: every key carries its landing, no question is asked, nothing is discarded and the character lands past them all"
+(test "Down held 150 times and a character at 100 and 400 ms, far past the rows first drawn: every key carries its landing, no question is asked, nothing is discarded and the character lands past them all"
   (show! 120 1)
   (let ([rows (let loop ([k 0]) (when (< k 150) (test-browser:press! page "M-1 <down>") (loop (+ k 1))) (settle!) (state))])
     (test-browser:press! page "x")
     (settle!)
     (let ([want (state)])
-      (show! 120 1)
-      (delay! 400)
-      (type! (append (map (lambda (i) "ArrowDown") (iota 150)) '("x")))
-      (wait-for-inputs!)
-      (delay! 0)
-      (check-equal? 0 (questions))
-      (check-equal? '() (filter (lambda (k) (not (or (cadr k) (equal? "x" (car k))))) (keys-posted)))
-      (check-equal? '#() (evaluate "JSON.parse(document.querySelector('main#screen').dataset.inputs)[1]"))
-      (check-equal? want (state)))))
+      (for-each
+        (lambda (ms)
+          (show! 120 1)
+          (delay! ms)
+          (type! (append (map (lambda (i) "ArrowDown") (iota 150)) '("x")))
+          (wait-for-inputs!)
+          (delay! 0)
+          (check-equal? (list ms 0) (list ms (questions)))
+          (check-equal? '() (filter (lambda (k) (not (or (cadr k) (equal? "x" (car k))))) (keys-posted)))
+          (check-equal? '#() (evaluate "JSON.parse(document.querySelector('main#screen').dataset.inputs)[1]"))
+          (check-equal? want (state)))
+        '(100 400)))))
+
+;; Low in the first view, so that a run from it ends more than a view past
+;; what the page last told.
+(define low 1900)
 
 ;; A run that reaches Tuna in one batch puts the cursor far past what the
 ;; page last told of the view.
@@ -184,7 +220,7 @@
   (define (row) (vector-ref (views-test/previews:caret page v) 1))
   (define (caret-in-view)
     (evaluate (format "(() => { const v = document.getElementById('view-~a'); const s = v.shadowRoot.getElementById('scroller').getBoundingClientRect(); const r = v.shadowRoot.querySelector('#carets > [part~~=\"primary\"]').getBoundingClientRect(); return (r.top - s.top) / s.height; })()" (views:id v))))
-  (show! 120 1)
+  (show! 120 low)
   (evaluate "window.__relay.hold('\"key\":\"ArrowDown\"')")
   (type! (map (lambda (i) "ArrowDown") (iota 60)))
   (let ([top (scroll-top)] [caret (row)])
@@ -195,6 +231,30 @@
   (views:set-point! v (document:line-start (buffers:document (views:buffer v)) 100))
   (settle!)
   (check (< 0.3 (caret-in-view) 0.7)))
+
+(define (scroll-top) (evaluate (format "scrollBox(document.getElementById('view-~a')).scrollTop" (views:id v))))
+
+(test "a hand's scroll during a run wins, though the run reaches Tuna all at once and the hand's rest after it"
+  (show! 120 low)
+  (held-downs! 50)
+  (evaluate "window.__relay.hold('\"key\":\"ArrowDown\"|\"rest\":true')")
+  (let ([at (evaluate (format "(() => { const r = document.getElementById('view-~a').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()" (views:id v)))])
+    (test-browser:call
+      (lambda ()
+        (cdp-call (page-session page) "Input.dispatchMouseEvent"
+          (list (cons "type" "mouseWheel") (cons "x" (inexact (vector-ref at 0))) (cons "y" (inexact (vector-ref at 1))) (cons "deltaX" 0) (cons "deltaY" 900))))))
+  (test-runner:wait-until (lambda () (evaluate "window.__relay.held.some((h) => h.body.includes('\"rest\":true'))")))
+  (let ([left (scroll-top)])
+    (evaluate "(window.__rest = window.__relay.held.splice(window.__relay.held.findIndex((h) => h.body.includes('\"rest\":true')), 1)[0], true)")
+    (release-together!)
+    (wait-for-inputs-alone!)
+    (check-equal? left (scroll-top))
+    (evaluate "window.__rest.send().then(() => true)")
+    (settle!)
+    (check-equal? left (scroll-top)))
+  ;; The page lays no place for the hand's view until an input after the
+  ;; hand has ended, and the next test shows a buffer with none.
+  (test-browser:press! page "C-a"))
 
 (define other (test-browser:open (page-options [width 700] [height 650]) early))
 
