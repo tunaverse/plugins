@@ -109,6 +109,29 @@
   (check-equal? "llo " (evaluate "document.getSelection().toString()"))
   (check-equal? '() (inputs-of '(key edit select))))
 
+;; Whether the browser's caret, and with it a selection's handles on an
+;; iPhone, has a colour, once the page has heard of the selection.
+(define (caret-coloured?)
+  (evaluate (string-append
+              "(async () => { await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));"
+              " return getComputedStyle(document.querySelector('.view-lines[contenteditable=\"true\"]')).caretColor !== 'rgba(0, 0, 0, 0)'; })()")))
+
+(test "the browser's caret has a colour only while its selection is a range, and a screen leaves it"
+  (set-text! "hello world\n")
+  (check-equal? #f (caret-coloured?))
+  (evaluate "(() => { const t = document.querySelector('.view-lines[contenteditable=\"true\"] .line').firstChild; document.getSelection().setBaseAndExtent(t, 1, t, 4); return true; })()")
+  (test-runner:wait-until (lambda () (equal? '(5 2) (list (point) (views:mark v)))))
+  (settle!)
+  (check-equal? #t (caret-coloured?))
+  (buffers:replace! b 12 12 "!")
+  (settle!)
+  (check-equal? #t (caret-coloured?))
+  (evaluate "(document.getSelection().collapseToEnd(), true)")
+  (test-runner:wait-until (lambda () (not (views:mark v))))
+  (settle!)
+  (check-equal? #f (caret-coloured?))
+  (posted!))
+
 (test "a selection moved with no key is told as a select of its two ends, and moves point and mark"
   (set-text! "hello world\n")
   (evaluate

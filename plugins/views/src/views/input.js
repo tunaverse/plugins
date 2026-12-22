@@ -156,7 +156,18 @@ function compositionEnd(e) {
   else if (text !== '') post({ type: 'edit', text, range: range?.names ?? [null, null] })
 }
 
-document.addEventListener('selectionchange', told)
+// iOS draws a selection's handles in the caret's colour, so the caret
+// has one while the selection is a range, when no caret shows. The mark
+// is the page's root's, which no screen draws.
+function markRange() {
+  const ends = nativeEnds()
+  document.documentElement.toggleAttribute('data-views-range', ends !== null && !same(...ends))
+}
+
+document.addEventListener('selectionchange', () => {
+  markRange()
+  told()
+})
 // A selection moved just before a screen is told before the screen
 // moves it back: a screen comes as Datastar's event to the document, so
 // the window hears it first.

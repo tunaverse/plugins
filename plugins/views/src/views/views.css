@@ -213,6 +213,10 @@
     outline: none;
   }
 
+  [data-views-range] .view-lines[contenteditable="true"] {
+    caret-color: var(--tuna-cursor, CanvasText);
+  }
+
   .view-lines[contenteditable="true"] ::selection,
   .view-lines[contenteditable="true"]::selection {
     background: transparent;
