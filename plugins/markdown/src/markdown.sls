@@ -3721,9 +3721,6 @@
       (%on-table who view (fx+ at (string-length break)) (lambda (q) (no-table? (%before-edits edits q))) cell-after))))
 
 (tables:set! web:stylesheets `markdown "markdown/markdown.css")
-(tables:set! web:scripts `markdown-preview "markdown/preview.js")
-(tables:set! views:previews next-row "table-row-down")
-(tables:set! views:previews previous-row "table-row-up")
 (tables:set! views:previews outdent-or-delete "erase-back")
 (advice-add! views:preview-data
   (lambda (next view)

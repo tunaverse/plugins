@@ -11,20 +11,46 @@
 
 (define (view) (layout:selected-view))
 
-;; The cell "a" starts at 13 and "three" at 38.
+;; The cell "a" starts at 13, "one" at 24 and "three" at 38.
 (define (reset-to! at)
   (lambda ()
     (views:set-point! (view) at)
     (test-browser:wait-for-applied page)
     (views-test/settled:settle! page (views:id (view)))))
 
-(test "Down and Up in a table go to the cell in the same column at once, where Tuna puts the cursor"
-  (views-test/previews:check-keys! page (view) (reset-to! 13)
-    '(("ArrowDown" . "<down>") ("ArrowDown" . "<down>") ("ArrowUp" . "<up>"))))
+(define (key! name)
+  (views-test/settled:evaluate page (format "window.__keys(~a, [~s], 0).then(() => true)" (views:id (view)) name)))
 
-(test "from inside a cell, they go as far into the cell beside"
-  (views-test/previews:check-keys! page (view) (reset-to! 40)
-    '(("ArrowUp" . "<up>") ("ArrowUp" . "<up>") ("ArrowDown" . "<down>"))))
+(test "Down and Up in a table show nothing until Tuna goes to the cell in the same column"
+  (for-each
+    (lambda (from name to)
+      ((reset-to! from))
+      (views-test/previews:delay! page 800)
+      (let ([was (views-test/previews:caret page (view))])
+        (key! name)
+        (check-equal? was (views-test/previews:caret page (view)))
+        (views-test/previews:wait-for-inputs! page (view))
+        (views-test/previews:delay! page 0)
+        (check-equal? to (views:point (view)))
+        (check (not (equal? was (views-test/previews:caret page (view)))))))
+    '(13 24 40) '("ArrowDown" "ArrowDown" "ArrowUp") '(24 38 26)))
+
+(define (typed-into-table delay press!)
+  (let ([edited (markdown-test/page:make (buffers:free-name "*typed*") "Intro words here.\n\n| a | bbbbbbbb |\n|---|---|\n| one | two |\n\nAfter.\n")])
+    (layout:switch-to-buffer edited)
+    ((reset-to! 4))
+    (views-test/previews:delay! page delay)
+    (for-each press! '("ArrowDown" "ArrowDown" "Z"))
+    (views-test/previews:wait-for-inputs! page (view))
+    (views-test/previews:delay! page 0)
+    (list (document:text (buffers:document edited)) (views:point (view)) (views-test/previews:caret page (view))
+          (views-test/settled:evaluate page "[...document.querySelectorAll('.rich-text-table-cell')].map((c) => c.textContent).join('|')"))))
+
+(test "a letter typed after Downs from above a table into it, before any screen, goes in the cell at Tuna's cursor, and shows there"
+  (let ([one-by-one (typed-into-table 0 (lambda (k) (key! k) (views-test/previews:wait-for-inputs! page (view))))])
+    (check-equal? "a|bbbbbbbb|oZne|two" (cadddr one-by-one))
+    (check-equal? one-by-one (typed-into-table 800 key!)))
+  (layout:switch-to-buffer b))
 
 ;; The text starts at 1, "indented" at 17 and "last" at 31.
 (define source-text "Intro text.\n    indented line\nlast")
