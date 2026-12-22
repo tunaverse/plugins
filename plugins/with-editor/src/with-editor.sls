@@ -66,18 +66,22 @@
 (define %next-edit-procedure 0)
 
 ;; An environment names its procedure by a number, the only thing a
-;; request carries back; the entry goes with the request it answers.
+;; request carries back; the entry goes with the request it answers. The
+;; program may ask again for a file the procedure knows nothing of, as a
+;; rebase does at a later reword, so the user edits that one.
 (define (%serve-procedure request)
   (let* ([arguments (program-requests:request-arguments request)]
          [id (string->number (or (program-requests:request-variable request "TUNA_EDIT_PROCEDURE") ""))]
          [edit (and id (hashtable-ref %edit-procedures id #f))])
     (when id (hashtable-delete! %edit-procedures id))
-    (if (and edit (pair? arguments)
-             (guard (c [(not (cancelled? c)) (report c) #f])
-               (edit (%resolved (program-requests:request-directory request) (car arguments)))
-               #t))
-        (program-requests:answer! request "")
-        (program-requests:refuse! request))))
+    (cond
+      [(not edit) (%serve request)]
+      [(and (pair? arguments)
+            (guard (c [(not (cancelled? c)) (report c) #f])
+              (edit (%resolved (program-requests:request-directory request) (car arguments)))
+              #t))
+       (program-requests:answer! request "")]
+      [else (program-requests:refuse! request)])))
 
 (define %procedure-kind
   (program-requests:define-kind "edit-procedure" '("TUNA_EDIT_PROCEDURE") (lambda (request) #f) %serve-procedure))

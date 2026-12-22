@@ -413,10 +413,11 @@
 
 (define start
   (case-lambda
-    [(repository arguments on-end) (start repository arguments on-end '())]
-    [(repository arguments on-end environment)
+    [(repository arguments on-end) (start repository arguments on-end '() #f)]
+    [(repository arguments on-end environment) (start repository arguments on-end environment #f)]
+    [(repository arguments on-end environment input)
      (%check-start 'git-mode:start on-end environment)
-     (%start-in-background (lambda (on-end options wrapper) (git:start repository arguments on-end options wrapper))
+     (%start-in-background (lambda (on-end options wrapper) (git:start repository arguments on-end options wrapper input))
                            on-end environment)]))
 
 (define start-line

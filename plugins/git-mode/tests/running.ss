@@ -150,3 +150,10 @@
     (git-mode:start-line repo "echo 'fatal: refused' >&2; exit 3" (git:repository-root repo) '("/bin/sh" "-c") (lambda (c) (void)) '(("EXTRA" . "x")))
     (git-status-test:settle!)
     (check-equal? '("Git error: refused [Type $ for details]") (git-status-test:take-said!))))
+
+(test "git-mode:start gives git its input"
+  (let ([ended #f])
+    (git-mode:start repo '("hash-object" "--stdin") (lambda (c) (set! ended c)) '() (string->utf8 "x\n"))
+    (git-status-test:settle!)
+    (check-equal? "587be6b4c3f93f93c489c0111bba5596147a26cb\n" (git:command-output ended))
+    (git-status-test:take-said!)))

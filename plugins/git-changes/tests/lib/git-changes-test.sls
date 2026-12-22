@@ -50,7 +50,58 @@
 
 (define (view) (find (lambda (v) (eq? (views:buffer v) (panel))) (layout:views)))
 
-(define (users-view) (find (lambda (v) (not (eq? (views:buffer v) (panel)))) (layout:selection-order)))
+(define (users-view)
+  (find (lambda (v) (not (or (eq? (views:buffer v) (panel)) (let ([b (views:buffer v)]) (and b (string=? "*commit message*" (buffers:name b))))))) (layout:selection-order)))
+
+;;; The message box
+
+(define (box) (git-changes:message))
+
+(define (box-view) (find (lambda (v) (eq? (views:buffer v) (box))) (layout:views)))
+
+(define (box-text) (document:text (buffers:document (box))))
+
+(define (go-to-box!) (layout:select! (box-view)) (test-user:settle))
+
+(define (write-message! text)
+  (buffers:replace! (box) 1 (- (document:length (buffers:document (box))) 1) text)
+  (let ([view (box-view)]) (views:set-point! view (- (document:length (buffers:document (box))) 1)))
+  (test-user:settle))
+
+(define (%in-box class) (test-user:settle) (test-user:elements (test-user:screen) class))
+
+(define (%only elements) (and (pair? elements) (car elements)))
+
+(define (%text-in class) (let ([e (%only (%in-box class))]) (and e (test-user:element-text e))))
+
+(define (step) (%text-in "git-changes-step"))
+
+(define (step-why) (test-user:element-attribute (%only (%in-box "git-changes-commit")) "title"))
+
+(define (greyed?) (equal? "true" (test-user:element-attribute (%only (%in-box "git-changes-commit")) "aria-disabled")))
+
+(define (note) (let ([e (%only (%in-box "git-changes-note"))]) (and e (test-user:element-attribute e "title"))))
+
+(define (failure) (map test-user:element-text (%children-in "git-changes-output")))
+
+(define (%children-in class) (let ([e (%only (%in-box class))]) (if e (test-user:elements e "git-changes-output-line") '())))
+
+(define (placeholder) (%text-in "ui-field-placeholder"))
+
+(define (click-in-box! class) (test-user:click-element! (%only (%in-box class))) (test-user:settle))
+
+(define (click-link! text)
+  (test-user:click-element! (find (lambda (e) (equal? text (test-user:element-text e))) (%in-box "ui-link")))
+  (test-user:settle))
+
+(define (hook! repository name script)
+  (let ([file (string-append repository "/.git/hooks/" name)])
+    (write! file (string-append "#!/bin/sh\n" script "\n"))
+    (git-test/repositories:run! "" "chmod" "+x" (path file))))
+
+(define (log-lines repository . arguments) (%lines (apply git-status-test:git-out repository "log" arguments)))
+
+(define (last-message repository) (git-status-test:git-out repository "log" "-1" "--format=%B"))
 
 (define (visit! name)
   (layout:select! (users-view))
@@ -166,4 +217,4 @@
 (define (edit! file) (write! file (string-append (git-status-test:read-file file) "edited\n")))
 
 (advice-add! git:status %reading-status)
-(advice-add! git:find-repository %counting)
+(for-each (lambda (read) (advice-add! read %counting)) (list git:find-repository git:remotes git:message-template git:pending-message))

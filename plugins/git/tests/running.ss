@@ -246,3 +246,11 @@
     (let-values ([(exit out) (git:try-query repo '("hash-object" "--stdin") (bytevector 120 10))])
       (check-equal? '(0 "587be6b4c3f93f93c489c0111bba5596147a26cb\n") (list exit (utf8->string out))))
     (check-equal? logged (length (git:commands repo)))))
+
+(test "git:start gives git its input, whole, however long"
+  (let ([text (make-string 200000 #\x)] [ended #f])
+    (git:start repo '("hash-object" "-w" "--stdin") (lambda (c) (set! ended c)) #f #f (string->utf8 text))
+    (test-runner:wait-until (lambda () ended))
+    (let ([name (git:command-output ended)])
+      (check-equal? text (utf8->string (git:query repo (list "cat-file" "blob" (substring name 0 (- (string-length name) 1))))))))
+  (check-raises assertion-violation? (git:start repo '("hash-object" "--stdin") void #f #f "text")))

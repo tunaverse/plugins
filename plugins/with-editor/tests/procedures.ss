@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (processes) (program-requests) (with-editor) (with-editor-test))
+(import (tuna) (test) (test-user) (test-runner) (buffers) (processes) (program-requests) (with-editor) (with-editor-test))
 
 (define (read-file name)
   (call-with-input-file (with-editor-test:home-path name) get-string-all))
@@ -36,12 +36,24 @@
     (check-equal? '("no such commit") reported)
     (check-equal? "pick 1\n" (read-file "todo"))))
 
-(test "an environment answers its first request; a second through it is refused"
+(test "an environment answers its first request; one after it is the user's to edit, as with-editor:environment's are"
   (with-editor-test:write-file! "todo" "pick 1\n")
-  (let* ([calls 0] [env (with-editor:procedure-environment "GIT_SEQUENCE_EDITOR" (lambda (path) (set! calls (+ calls 1))))])
+  (with-editor-test:write-file! "message" "Later\n")
+  (let* ([calls 0] [env (with-editor:procedure-environment "GIT_SEQUENCE_EDITOR" (lambda (path) (set! calls (+ calls 1))))]
+         [second (box #f)])
     (check-equal? 0 (edit! env "todo"))
-    (check-equal? 1 (edit! env "todo"))
-    (check-equal? 1 calls)))
+    (spawn-task (lambda (restore) (set-box! second (edit! env "message"))))
+    (let ([b (with-editor-test:wait-until-shown "message")])
+      (buffers:replace! b 1 1 "Edited ")
+      (test-user:press! "C-c C-c"))
+    (test-runner:wait-until (lambda () (unbox second)))
+    (check-equal? '(0 1 "Edited Later\n") (list (unbox second) calls (read-file "message")))
+    (spawn-task (lambda (restore) (set-box! second (edit! env "message"))))
+    (with-editor-test:wait-until-shown "message")
+    (set-box! second #f)
+    (test-user:press! "C-c C-k")
+    (test-runner:wait-until (lambda () (unbox second)))
+    (check-equal? 1 (unbox second))))
 
 (test "with-editor:procedure-environment checks its arguments"
   (check-raises assertion-violation? (with-editor:procedure-environment "" (lambda (path) (void))))

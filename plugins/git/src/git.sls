@@ -669,15 +669,17 @@
 
 (define start
   (case-lambda
-    [(repository arguments on-end) (start repository arguments on-end #f #f)]
-    [(repository arguments on-end options) (start repository arguments on-end options #f)]
-    [(repository arguments on-end options wrapper)
+    [(repository arguments on-end) (start repository arguments on-end #f #f #f)]
+    [(repository arguments on-end options) (start repository arguments on-end options #f #f)]
+    [(repository arguments on-end options wrapper) (start repository arguments on-end options wrapper #f)]
+    [(repository arguments on-end options wrapper input)
      (check-repository 'git:start repository)
      (check-arguments 'git:start arguments)
      (unless (procedure? on-end)
        (assertion-violation 'git:start "not a procedure" on-end))
      (check-start-options 'git:start options wrapper)
-     (start-command repository arguments #f
+     (%check-input 'git:start input)
+     (start-command repository arguments input
                     (or (and options (processes:options-environment options)) '())
                     (or (not options) (processes:options-query-on-exit options))
                     wrapper on-end)]))
@@ -2186,6 +2188,31 @@
   (check-repository 'git:comment-char repository)
   (let ([c (config repository "core.commentChar")])
     (if (and c (fx= (string-length c) 1)) (string-ref c 0) #\#)))
+
+(define (%without-comments repository lines)
+  (define (blank? line) (for-all char-whitespace? (string->list line)))
+  (define (drop-blank lines) (or (memp (lambda (line) (not (blank? line))) lines) '()))
+  (let* ([comment (comment-char repository)]
+         [kept (remp (lambda (line) (and (fx> (string-length line) 0) (char=? (string-ref line 0) comment))) lines)]
+         [kept (reverse (drop-blank (reverse (drop-blank kept))))])
+    (if (null? kept)
+        ""
+        (fold-left (lambda (text line) (string-append text "\n" line)) (car kept) (cdr kept)))))
+
+;; Git keeps the message of a commit it could not make in this file until
+;; the commit is made or given up.
+(define (pending-message repository)
+  (check-repository 'git:pending-message repository)
+  (let ([b (%file-bytes (%git-file repository "MERGE_MSG"))])
+    (and b (%without-comments repository (lines b)))))
+
+(define (message-template repository)
+  (check-repository 'git:message-template repository)
+  (let-values ([(status out) (try-query repository '("config" "--type=path" "--get" "commit.template"))])
+    (and (eqv? status 0)
+         (let* ([path (car (lines out))] [root (repository-root repository)]
+                [b (%file-bytes (if (starts-with? path "/") path (string-append root path)))])
+           (and b (%without-comments repository (lines b)))))))
 
 ;; Read with no process, as a menu that draws from the state must not
 ;; pause; git's comment lines, whatever their character, read as no

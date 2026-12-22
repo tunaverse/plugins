@@ -353,20 +353,88 @@
 (define (%check-rebasing who repository)
   (unless (%rebasing? repository) (error who "No rebase in progress")))
 
+(define (%check-rebase-continues! who repository)
+  (%check-rebasing who repository)
+  (when (or (git:unmerged? repository) (%unstaged? repository))
+    (error who "Cannot continue rebase with unstaged changes"))
+  (let ([s (%state repository)])
+    (when (and (%staged? repository) (eq? (git:sequence-kind s) (git:operation rebase)) (not (git-commit:rewrite-confirmed? repository))
+               (git:sequence-orig-head s))
+      (git-commit:check-published! repository (git:sequence-orig-head s) (git-mode:confirmation amend-published)))))
+
 (commands:define-command (rebase-continue [reuse-message (commands:prefix-argument)])
   "Continues the stopped rebase; with C-u, reusing the commit's message as it is."
   (let ([repository (git-mode:current-repository)])
-    (%check-rebasing 'git-sequence:rebase-continue repository)
-    (when (or (git:unmerged? repository) (%unstaged? repository))
-      (error 'git-sequence:rebase-continue "Cannot continue rebase with unstaged changes"))
-    (let ([s (%state repository)])
-      (when (and (%staged? repository) (eq? (git:sequence-kind s) (git:operation rebase)) (not (git-commit:rewrite-confirmed? repository))
-                 (git:sequence-orig-head s))
-        (git-commit:check-published! repository (git:sequence-orig-head s) (git-mode:confirmation amend-published))))
+    (%check-rebase-continues! 'git-sequence:rebase-continue repository)
     (if reuse-message
         (git-mode:start repository '("rebase" "--continue") (lambda (command) (void)) '(("GIT_EDITOR" . "true")))
         (%sequencer! repository '("rebase" "--continue")))
     (void)))
+
+;;; Continuing with a message at hand
+
+;; Git strips the lines that start with its comment character from a
+;; message it asks for, and a rebase takes one in no other way. So where
+;; one starts a line, git is given a character that starts none.
+(define (%comment-arguments repository message)
+  (let ([starts (cons (%first-character message)
+                      (let loop ([i 0])
+                        (cond
+                          [(fx>= (fx+ i 1) (string-length message)) '()]
+                          [(char=? (string-ref message i) #\newline) (cons (string-ref message (fx+ i 1)) (loop (fx+ i 1)))]
+                          [else (loop (fx+ i 1))])))])
+    (if (or (memv #\# starts) (memv (git:comment-char repository) starts))
+        (list "-c" (string-append "core.commentChar=" (string (find (lambda (c) (not (memv c starts))) %comment-characters))))
+        '())))
+
+(define %comment-characters (string->list ";@!$%^&|:~`'\"*+,-./0123456789<=>?ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+
+(define (%first-character s) (and (fx> (string-length s) 0) (string-ref s 0)))
+
+(define (%write-message path message)
+  (call-with-port (open-file-output-port path (file-options no-fail) (buffer-mode block) (make-transcoder (utf-8-codec) (eol-style none)))
+    (lambda (port) (put-string port message))))
+
+;; Git asks for no message for a commit it will not make.
+(define (%continue-rebase! who repository message on-end)
+  (%check-rebase-continues! who repository)
+  (cond
+    [(not (%staged? repository)) (git-mode:start repository '("rebase" "--continue") on-end (%editor))]
+    [(git-commit:check-message message)
+     (git-commit:remember-message! message)
+     (git-mode:start repository (append (%comment-arguments repository message) '("rebase" "--continue")) on-end
+       (with-editor:procedure-environment "GIT_EDITOR" (lambda (path) (%write-message path message))))]
+    [else #f]))
+
+;; Git makes the stopped pick's commit with the message it has, or asks
+;; for one at every later pick too, so the commit is made first, which
+;; keeps the author, and git goes on with the picks left.
+(define (%continue-picks! who repository message on-end)
+  (let ([command (%sequencer-command repository)])
+    (cond
+      [(git:unmerged? repository) (error who "Cannot continue due to unresolved conflicts")]
+      [(%staged? repository)
+       (git-commit:commit-message! repository message '()
+         (lambda (committed)
+           (if (and (eqv? (git:command-exit committed) 0) (%sequencing? repository))
+               (git-mode:start repository (list command "--continue") on-end (%editor))
+               (on-end committed))))]
+      [(ask:y-or-n? (string-append "Nothing is left to commit of this " command ".  Skip it? "))
+       (git-mode:start repository (list command "--skip") on-end (%editor))]
+      [else #f])))
+
+(define (continue-with-message! repository message on-end)
+  (unless (git:repository? repository)
+    (assertion-violation 'git-sequence:continue-with-message! "not a repository" repository))
+  (unless (string? message)
+    (assertion-violation 'git-sequence:continue-with-message! "not a string" message))
+  (unless (procedure? on-end)
+    (assertion-violation 'git-sequence:continue-with-message! "not a procedure" on-end))
+  (cond
+    [(%merging? repository) (git-commit:commit-message! repository message '() on-end)]
+    [(%rebasing? repository) (%continue-rebase! 'git-sequence:continue-with-message! repository message on-end)]
+    [(%sequencing? repository) (%continue-picks! 'git-sequence:continue-with-message! repository message on-end)]
+    [else (error 'git-sequence:continue-with-message! "No merge, rebase, cherry-pick or revert in progress")]))
 
 (commands:define-command (rebase-skip)
   "Skips the commit the rebase stopped at."

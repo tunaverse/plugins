@@ -189,7 +189,7 @@
 (use-plugin git-commit)
 (use-plugin git-changes
   (config
-    (sidebar:add! "Source Control" 'source-control git-changes:buffer (sidebar:collapsed git-changes:graph))))
+    (sidebar:add! "Source Control" 'source-control (list git-changes:message git-changes:buffer) (sidebar:collapsed git-changes:graph))))
 (use-plugin git-remotes)
 (use-plugin git-blame)
 (use-plugin git-dired)

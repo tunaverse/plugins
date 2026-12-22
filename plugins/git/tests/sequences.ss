@@ -234,3 +234,23 @@
     (check-equal? (line "rev-parse" "ORIG_HEAD") (git:sequence-orig-head s)))
   (git! "repo" "am" "--abort")
   (check-equal? #f (git:sequence-state repo)))
+
+(test "git:pending-message is the message git holds for a commit it stopped at, less its comments and the blank lines around it"
+  (git! "repo" "reset" "-q" "--hard" "main")
+  (check-equal? #f (git:pending-message repo))
+  (fails! "merge" "other")
+  (check (let ([s (git:sequence-state repo)]) (and s (eq? 'merge (git:sequence-kind s)))))
+  (check-equal? "Merge branch 'other'" (git:pending-message repo))
+  (git! "repo" "merge" "--abort")
+  (check-equal? #f (git:pending-message repo)))
+
+(test "git:message-template is commit.template's file, by a path from the root, from home or absolute, less its comments; #f without one"
+  (check-equal? #f (git:message-template repo))
+  (git-test/repositories:write-file! "repo/template.txt" "\n# How\nWhy:\n\nWhat:\n\n")
+  (git-test/repositories:write-file! "home.txt" "# Only a comment\n")
+  (for-each
+    (lambda (path text)
+      (git! "repo" "config" "commit.template" path)
+      (check-equal? text (git:message-template repo)))
+    (list "template.txt" (git-test/repositories:path "repo/template.txt") "~/home.txt" "missing.txt")
+    '("Why:\n\nWhat:" "Why:\n\nWhat:" "" #f)))

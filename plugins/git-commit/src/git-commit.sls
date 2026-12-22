@@ -6,6 +6,8 @@
 
 (define-enumeration committer-date (now keep) %committer-dates)
 
+(define-enumeration composition (create amend reword) %compositions)
+
 (define-enumeration staging (verbose ask stage refuse) %stagings)
 
 (define-enumeration style-check (non-empty-second-line overlong-summary-line) %style-checks)
@@ -15,6 +17,9 @@
 (define (%strings? v) (and (list? v) (for-all string? v)))
 
 (options:define-option arguments '("--verbose") %strings? "The arguments the commit menu starts with.")
+
+(options:define-option composer #f (lambda (v) (or (not v) (procedure? v)))
+  "Where git-commit:create, amend and reword have the message written, read where the command runs: a procedure of the repository, a git-commit:composition and the arguments for git-commit:commit-message!, called once their questions are answered; #f for the message buffer git asks for.")
 
 (options:define-option published-branches '("origin/master") %strings?
   "The branches whose commits are published; amending one of their commits asks first.")
@@ -188,13 +193,21 @@
   (let* ([repository (git-mode:current-repository)] [c (hashtable-ref %committing-in (git:repository-root repository) #f)])
     (unless c
       (error 'git-commit:diff "No commit in progress"))
-    (let* ([shown (git-mode:unlocked-buffer repository git-diff:mode)]
-           [shown-spec (and shown (pair? (views:showing shown)) (git-diff:buffer-spec shown))]
-           [spec (cond
-                   [(not (and shown-spec (equal? shown-spec (%committing-spec c)))) (%committing-spec c)]
-                   [(%committing-alternative c) (%committing-alternative c)]
-                   [else (error 'git-commit:diff "No alternative diff while committing")])])
-      (%show-commit-diff! repository c spec))))
+    (%show-diff-in-turn! repository c)))
+
+(define (display-diff repository arguments)
+  (%check-repository 'git-commit:display-diff repository)
+  (%check-strings 'git-commit:display-diff arguments)
+  (%show-diff-in-turn! repository (make-%committing (%commit-spec arguments) (%alternative-spec arguments) #t #f)))
+
+(define (%show-diff-in-turn! repository c)
+  (let* ([shown (git-mode:unlocked-buffer repository git-diff:mode)]
+         [shown-spec (and shown (pair? (views:showing shown)) (git-diff:buffer-spec shown))]
+         [spec (cond
+                 [(not (and shown-spec (equal? shown-spec (%committing-spec c)))) (%committing-spec c)]
+                 [(%committing-alternative c) (%committing-alternative c)]
+                 [else (error 'git-commit:diff "No alternative diff while committing")])])
+    (%show-commit-diff! repository c spec)))
 
 ;; A fixup's message buffer shows no diff, as Magit binds
 ;; magit-commit-show-diff off for it.
@@ -219,12 +232,16 @@
   (guard (c [#t (%close-diff! shown) (raise c)])
     (let ([result (thunk)]) (%close-diff! shown) result)))
 
+(define (%check-repository who v)
+  (unless (git:repository? v)
+    (assertion-violation who "not a repository" v)))
+
 (define (%check-strings who arguments)
   (unless (%strings? arguments)
     (assertion-violation who "not a list of strings" arguments)))
 
 ;; As Magit's magit-commit-assert.
-(define (%commit-assert who repository arguments nopatch? strict?)
+(define (%commit-assert who repository arguments nopatch? strict? answered?)
   (let ([state (git:sequence-state repository)])
     (cond
       [nopatch? arguments]
@@ -241,7 +258,7 @@
       [(file-exists? (string-append (git:repository-git-folder repository) "MERGE_MSG"))
        (cond
          [(git:unmerged? repository) (error who "Unresolved conflicts")]
-         [(and (%unstaged? repository) (not (ask:y-or-n? "Proceed with merge despite unstaged changes? ")))
+         [(and (not answered?) (%unstaged? repository) (not (ask:y-or-n? "Proceed with merge despite unstaged changes? ")))
           (error who "Abort")]
          [else arguments])]
       [(not (%unstaged? repository)) (error who "Nothing staged (or unstaged)")]
@@ -256,24 +273,88 @@
          [else (and (ask:y-or-n? "Nothing staged.  Commit all uncommitted changes? ")
                     (append arguments '("--all")))])])))
 
+;; What was asked as a message was begun is not asked again as it is
+;; committed, however many tries that takes and over a restart, while the
+;; repository is where it was asked about: at the same HEAD, and in the
+;; same merge if in any. Each is a list of the root, that place, whether
+;; the commit amends, and its git-commit:committer-date.
+(saved:define-saved %begun '()
+  (lambda (v) (and (list? v) (for-all (lambda (b) (and (list? b) (fx= (length b) 4) (string? (car b)) (list? (cadr b)) (boolean? (caddr b)) (memq (cadddr b) '(now keep)) #t)) v))))
+
+(define (%place repository)
+  (let ([state (git:sequence-state repository)])
+    (cons (git:resolve-commit repository "HEAD") (if state (git:sequence-heads state) '()))))
+
+(define (%begun-in repository) (assoc (git:repository-root repository) (%begun)))
+
+(define (%set-begun! repository begun)
+  (let* ([root (git:repository-root repository)]
+         [others (filter (lambda (b) (and (not (string=? (car b) root)) (file-directory? (car b)))) (%begun))])
+    (saved:set! %begun (if begun (cons begun others) others))))
+
+(define (%amends? arguments) (and (member "--amend" arguments) #t))
+
+;; With --reuse-message git asks for no message. A composer that raises
+;; has begun nothing, and may still hold the message begun before.
+(define (%compose! who repository composition arguments date)
+  (let ([compose (composer)])
+    (if (and compose (not (transient:argument-value arguments "--reuse-message=")))
+        (let ([place (%place repository)] [before (%begun-in repository)])
+          (when (and (%amends? arguments) (not (car place)))
+            (error who "You have nothing to amend."))
+          (%set-begun! repository (list (git:repository-root repository) place (%amends? arguments) date))
+          (guard (c [#t (%set-begun! repository before) (raise c)])
+            (compose repository composition (remove "--verbose" arguments))))
+        (%commit! repository arguments (%date-environment repository date) #t))
+    (void)))
+
+;; Without --amend git makes a commit of nothing for --allow-empty alone,
+;; so --signoff and the like do not answer what to commit.
+(define (%strict? arguments) (not (member "--allow-empty" arguments)))
+
+(define (commit-message! repository message arguments on-end)
+  (%check-repository 'git-commit:commit-message! repository)
+  (unless (string? message)
+    (assertion-violation 'git-commit:commit-message! "not a string" message))
+  (%check-strings 'git-commit:commit-message! arguments)
+  (unless (procedure? on-end)
+    (assertion-violation 'git-commit:commit-message! "not a procedure" on-end))
+  (let* ([message (%without-blank-ends message)] [amends? (%amends? arguments)] [place (%place repository)]
+         [begun (let ([b (%begun-in repository)]) (and b (equal? (cadr b) place) (eq? (caddr b) amends?) b))])
+    (when (string=? message "")
+      (error 'git-commit:commit-message! "The message is empty"))
+    (when (and amends? (not begun))
+      (check-published! repository "HEAD" (git-mode:confirmation amend-published)))
+    (let ([arguments (if amends?
+                         arguments
+                         (%commit-assert 'git-commit:commit-message! repository arguments #f (%strict? arguments) (and begun #t)))])
+      (and arguments
+           (check-message message)
+           (let ([environment (%date-environment repository (if begun (cadddr begun) 'now))])
+             (%push-message! message)
+             (when (and amends? (not (equal? (car place) (git:resolve-commit repository "HEAD"))))
+               (error 'git-commit:commit-message! "Another commit was made meanwhile, and this would amend it"))
+             (git-mode:start repository (cons* "commit" "--file=-" arguments) on-end environment
+                             (string->utf8 (string-append message "\n"))))))))
+
 (commands:define-command (create [arguments (transient:arguments menu)])
   "Runs git commit with ARGUMENTS, opening the message buffer; with nothing staged, offers to commit everything."
   (%check-strings 'git-commit:create arguments)
   (let* ([repository (git-mode:current-repository)]
-         [arguments (%commit-assert 'git-commit:create repository arguments #f #f)])
+         [arguments (%commit-assert 'git-commit:create repository arguments #f (%strict? arguments) #f)])
     (when arguments
-      (%commit! repository arguments '() #t))))
+      (%compose! 'git-commit:create repository (composition create) arguments 'now))))
 
 (commands:define-command (amend [arguments (transient:arguments menu)])
   "Runs git commit --amend; the message buffer opens with HEAD's message."
   (%check-strings 'git-commit:amend arguments)
   (let ([repository (git-mode:current-repository)])
     (check-published! repository "HEAD" (git-mode:confirmation amend-published))
-    (%commit! repository (cons "--amend" arguments) '() #t)))
+    (%compose! 'git-commit:amend repository (composition amend) (cons "--amend" arguments) 'now)))
 
 ;; As Magit's magit-commit-squash-internal.
 (define (%squash! who repository option commit arguments nopatch? edit? then confirmed?)
-  (let ([arguments (%commit-assert who repository arguments nopatch? (not edit?))])
+  (let ([arguments (%commit-assert who repository arguments nopatch? (not edit?) #f)])
     (when arguments
       (let* ([then (if (and commit then (not (git:merged? repository commit "HEAD")))
                        (case (ask:multiple-choice (string-append commit " isn't an ancestor of HEAD.  ")
@@ -372,7 +453,7 @@
   (%check-strings 'git-commit:reword arguments)
   (let ([repository (git-mode:current-repository)])
     (check-published! repository "HEAD" (git-mode:confirmation amend-published))
-    (%commit! repository (append '("--amend" "--only" "--allow-empty") arguments) (%date-environment repository date) #t)))
+    (%compose! 'git-commit:reword repository (composition reword) (append '("--amend" "--only" "--allow-empty") arguments) date)))
 
 (commands:define-command (show-menu)
   "Shows the commit menu."
@@ -399,17 +480,25 @@
 (define (%choose-mode buffer name)
   (and (%message-file? (or (files:path buffer) name)) (major-mode)))
 
-(define (%message-end doc)
-  (let ([n (document:length doc)])
-    (let loop ([p 0] [line-start? #t])
-      (cond
-        [(fx>= p n) n]
-        [(and line-start? (eqv? (document:token doc p) #\#)) p]
-        [else (let ([t (document:token doc p)]) (loop (fx+ p 1) (cond [(eqv? t #\newline) #t] [(char? t) #f] [else line-start?])))]))))
+;; The buffers of the files git wrote, which end in comments. In any other
+;; buffer of this mode a line that starts with # is the message's own.
+(define %message-buffers (make-weak-eq-hashtable))
+
+(define (%message-end b)
+  (let* ([doc (buffers:document b)] [end (fx- (document:length doc) 1)])
+    (if (eq-hashtable-contains? %message-buffers b)
+        (let loop ([p 0] [line-start? #t])
+          (cond
+            [(fx>= p end) end]
+            [(and line-start? (eqv? (document:token doc p) #\#)) p]
+            [else (let ([t (document:token doc p)]) (loop (fx+ p 1) (cond [(eqv? t #\newline) #t] [(char? t) #f] [else line-start?])))]))
+        end)))
+
+(define (%set-message! b text)
+  (buffers:replace! b 1 (fxmax 1 (%message-end b)) (if (eq-hashtable-contains? %message-buffers b) (string-append text "\n") text)))
 
 (define (%message-text b)
-  (let ([doc (buffers:document b)])
-    (%without-final-whitespace (document:text doc 0 (%message-end doc)))))
+  (%without-final-whitespace (document:text (buffers:document b) 0 (%message-end b))))
 
 (define (%push-message! text)
   (unless (or (string=? text "") (and (pair? (messages)) (string=? (car (messages)) text)))
@@ -422,6 +511,16 @@
   (if (and (fx> (string-length s) 0) (char-whitespace? (string-ref s (fx- (string-length s) 1))))
       (%without-final-whitespace (substring s 0 (fx- (string-length s) 1)))
       s))
+
+(define (%blank? s) (for-all char-whitespace? (string->list s)))
+
+;; An indented first line keeps its indentation.
+(define (%without-blank-ends message)
+  (let drop ([lines (%lines (%without-final-whitespace message))])
+    (cond
+      [(null? lines) ""]
+      [(%blank? (car lines)) (drop (cdr lines))]
+      [else (fold-left (lambda (text line) (string-append text "\n" line)) (car lines) (cdr lines))])))
 
 (define (remember-message! message)
   (unless (string? message)
@@ -437,12 +536,17 @@
 (define %history-index (make-weak-eq-hashtable))
 
 (define (%replace-message! b text)
-  (let ([end (%message-end (buffers:document b))])
-    (buffers:replace! b 1 (fxmax 1 end) (string-append text "\n"))
-    (views:set-point! (views:current) 1)))
+  (%set-message! b text)
+  (views:set-point! (views:current) 1))
+
+;; A message edited since it came from the history is no longer the one
+;; at its place there, so it is saved as a message of its own.
+(define (%place-in-history b)
+  (let ([place (eq-hashtable-ref %history-index b -1)])
+    (if (and (< -1 place (length (messages))) (string=? (%message-text b) (list-ref (messages) place))) place -1)))
 
 (define (%step-history! who b n)
-  (let* ([index (eq-hashtable-ref %history-index b -1)]
+  (let* ([index (%place-in-history b)]
          [_ (when (fx= index -1) (%save-message! b))]
          [index (if (fx= index -1) (if (and (pair? (messages)) (string=? (car (messages)) (%message-text b))) 0 -1) index)]
          [target (+ index n)])
@@ -470,8 +574,7 @@
     (string-append (or name "") " <" (or email "") ">")))
 
 (define (%insert-trailer! b key value)
-  (let* ([doc (buffers:document b)] [end (%message-end doc)] [text (document:text doc 0 end)]
-         [lines (%lines text)]
+  (let* ([lines (%lines (document:text (buffers:document b) 0 (%message-end b)))]
          [content (let loop ([ls (reverse lines)]) (if (and (pair? ls) (string=? (car ls) "")) (loop (cdr ls)) (reverse ls)))]
          [trailers? (and (pair? content)
                          (let ([last (car (reverse content))])
@@ -480,8 +583,7 @@
                                                       (string=? (substring last 0 (string-length p)) p))))
                                    (cons key %trailer-keys))))]
          [kept (apply string-append (map (lambda (l) (string-append l "\n")) content))])
-    (buffers:replace! b 1 (fxmax 1 end)
-      (string-append kept (if (or trailers? (null? content)) "" "\n") key ": " value "\n"))))
+    (%set-message! b (string-append kept (if (or trailers? (null? content)) "" "\n") key ": " value))))
 
 (commands:define-command (insert-trailer [key (ask:line-with-candidates "Trailer: " %trailer-keys)]
                                          [value (ask:line "Value: " (%user-identity))])
@@ -510,7 +612,12 @@
 (define (check-style b)
   (unless (buffers:buffer? b)
     (assertion-violation 'git-commit:check-style "not a buffer" b))
-  (let ([lines (%lines (%message-text b))])
+  (check-message (%message-text b)))
+
+(define (check-message message)
+  (unless (string? message)
+    (assertion-violation 'git-commit:check-message "not a string" message))
+  (let ([lines (%lines message)])
     (and (or (not (memq 'non-empty-second-line (style-checks)))
              (not (and (pair? lines) (pair? (cdr lines)) (not (string=? (cadr lines) ""))))
              (ask:y-or-n? "Second line is not empty.  Commit anyway? "))
@@ -524,14 +631,14 @@
 ;; and an edit above the scissors line repaints only the message: the
 ;; diff --verbose writes below it can be large.
 (define (%paint! b to)
-  (let* ([doc (buffers:document b)] [n (document:length doc)] [end (%message-end doc)] [spans '()])
+  (let* ([doc (buffers:document b)] [n (document:length doc)] [end (%message-end b)] [spans '()])
     (define (span! a z face) (when (fx< a z) (set! spans (cons (list a z (list (cons 'face face))) spans))))
     (let loop ([p 0] [line 1] [scissors? #f])
       (when (fx< p to)
         (let* ([e (let find ([q p]) (if (or (fx>= q n) (eqv? (document:token doc q) #\newline)) q (find (fx+ q 1))))]
                [text (document:text doc p e)])
           (cond
-            [(and (fx> (string-length text) 0) (char=? (string-ref text 0) #\#))
+            [(and (fx>= p end) (fx> (string-length text) 0) (char=? (string-ref text 0) #\#))
              (span! p e faces:comment)
              (loop (fx+ e 1) (fx+ line 1) (or scissors? (string=? text %scissors-line)))]
             [scissors?
@@ -588,8 +695,6 @@
 
 (define (%after-switch view left point) (%fold-diff view))
 
-(define %message-buffers (make-weak-eq-hashtable))
-
 (define (%setup)
   (let* ([b (buffers:current)] [repository (git-mode:find-current-repository)]
          [c (and repository (hashtable-ref %committing-in (git:repository-root repository) #f))])
@@ -610,8 +715,8 @@
 
 (define (%killed b)
   (when (eq-hashtable-ref %message-buffers b #f)
-    (eq-hashtable-delete! %message-buffers b)
-    (%save-message! b)))
+    (%save-message! b)
+    (eq-hashtable-delete! %message-buffers b)))
 
 (define (%canceled path)
   (when (%message-file? path)

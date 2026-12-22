@@ -139,6 +139,117 @@
     margin-block: var(--tuna-space-2);
   }
 
+  .git-changes-buttons,
+  .git-changes-note,
+  .git-changes-failure {
+    margin-block-start: var(--tuna-space-2);
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    line-height: var(--tuna-line-height-3);
+  }
+
+  .git-changes-buttons {
+    display: flex;
+    gap: var(--tuna-border-width);
+    --ui-button-background: var(--git-changes-commit-background, var(--tuna-accent));
+    --ui-button-text: var(--git-changes-commit-text, var(--tuna-on-accent));
+    --ui-button-border: transparent;
+  }
+
+  .git-changes-buttons > .ui-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--tuna-space-3);
+    margin-block: 0;
+    min-block-size: var(--tuna-control-size);
+  }
+
+  .git-changes-buttons > .git-changes-commit {
+    flex: 1 1 0;
+    min-inline-size: 0;
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+  }
+
+  .git-changes-buttons > .git-changes-commit-menu {
+    flex: none;
+    padding-inline: var(--tuna-space-3);
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+  }
+
+  /* A greyed button beside a bright one would read as the lesser of two
+     choices. Its menu still works, so its text is not greyed. */
+  .git-changes-commit[aria-disabled="true"] + .git-changes-commit-menu {
+    border-color: var(--ui-button-disabled-border, var(--tuna-border));
+    background-color: var(--ui-button-disabled-background, var(--tuna-surface-subtle));
+    color: var(--tuna-text);
+  }
+
+  .git-changes-step {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .git-changes-commit > kbd {
+    flex: none;
+    border: 0;
+    padding: 0;
+    font-size: var(--tuna-font-size-ui-tiny);
+    opacity: 0.8;
+  }
+
+  .git-changes-note {
+    display: flex;
+    gap: var(--tuna-space-3);
+    color: var(--git-changes-note-text, var(--tuna-text-muted));
+    font-size: var(--tuna-font-size-ui-small);
+  }
+
+  .git-changes-note-text {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* What a commit will do beside the usual is read before it is made, so
+     the subject gives way and these wrap. */
+  .git-changes-arguments {
+    flex: 0 2 auto;
+    min-inline-size: min(100%, 8ch);
+    overflow-wrap: anywhere;
+    font-family: var(--tuna-font-code);
+    color: var(--git-changes-arguments-text, var(--tuna-text));
+  }
+
+  .git-changes-note > .ui-link {
+    flex: none;
+    margin-inline-start: auto;
+  }
+
+  .git-changes-failure {
+    padding: var(--tuna-space-2) var(--tuna-space-3);
+    border-radius: var(--tuna-control-radius);
+    color: var(--git-changes-failure-text, var(--tuna-text));
+    background-color: var(--git-changes-failure-background, var(--tuna-error-surface));
+    font-size: var(--tuna-font-size-ui-small);
+  }
+
+  /* Three lines of a tool's output can be long ones, and the list below
+     must stay in sight. */
+  .git-changes-output {
+    max-block-size: 9lh;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    font-family: var(--tuna-font-code);
+  }
+
   /* The row says what there is and holds nothing to act on. */
   .ui-tree-row:has(.git-changes-message) {
     --ui-tree-current-background: transparent;

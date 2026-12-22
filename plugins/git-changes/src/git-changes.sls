@@ -1,7 +1,8 @@
 #!tuna
 (import (git) (git-mode) (git-apply) (git-diff) (git-commit) (git-branches) (git-remotes) (git-stash) (git-tags) (git-log) (git-sequence)
-        (git-status) (ui) (file-icons) (icons) (files) (file-watch) (layout) (layout-split) (layout-tabs) (views) (buffers) (modes) (commands) (keys)
-        (transient) (ask) (editing) (completion) (document) (haml) (web) (hooks) (options) (tables) (git-changes paths) (only (files order) numbered-name<?))
+        (git-status) (ui) (file-icons) (icons) (files) (file-watch) (layout) (layout-split) (layout-tabs) (status-line) (views) (buffers) (modes) (text) (undo)
+        (commands) (keys) (transient) (ask) (editing) (completion) (document) (haml) (web) (hooks) (options) (tables) (saved) (git-changes paths)
+        (only (files order) numbered-name<?))
 
 (define %self (current-owner))
 
@@ -51,7 +52,11 @@
 
 (define-record-type %group (sealed #t) (fields name files))
 
-(define-record-type %changes (sealed #t) (fields repository status sequence files))
+;; message is what git holds for the commit under way, and template
+;; commit.template's text, "" for none, or #f when nothing asked for it.
+(define-record-type %changes
+  (sealed #t)
+  (fields repository status sequence files staged changed conflicted message template publishable?))
 
 (define %panel #f)
 
@@ -107,9 +112,14 @@
 (define (%changes-in repository)
   (or (and repository
            (guard (c [(and (not (cancelled? c)) (not (%repository-there? repository))) #f])
-             (let ([status (git:status repository (%in-panel untracked))])
-               (make-%changes repository status (git:sequence-state repository) (%changed-files repository status)))))
-      (make-%changes #f #f #f '())))
+             (let* ([status (git:status repository (%in-panel untracked))] [sequence (git:sequence-state repository)]
+                    [files (%changed-files repository status)] [staged (filter (%in-group? 'staged) files)]
+                    [changed (filter (%in-group? 'changes) files)] [message (and (%live-box) sequence (git:pending-message repository))])
+               (make-%changes repository status sequence files staged changed (filter (%in-group? 'merge) files) message
+                              (and (%live-box) (not message) (%wants-template? (%draft-of repository)) (or (git:message-template repository) ""))
+                              (and (%live-box) (null? staged) (null? changed) (git:status-branch status) (git:status-head status)
+                                   (not (git:status-upstream status)) (pair? (git:remotes repository)))))))
+      (make-%changes #f #f #f '() '() '() '() #f #f #f)))
 
 ;;; Reading
 
@@ -120,7 +130,7 @@
 ;; files:directory gives a buffer with no folder of its own the home
 ;; folder, which may be a repository the user is not looking at.
 (define (%current-folder)
-  (let* ([view (find (lambda (v) (and (%of-users-windows? v) (views:buffer v) (not (eq? (views:buffer v) %panel)))) (layout:selection-order))]
+  (let* ([view (find (lambda (v) (and (%of-users-windows? v) (views:buffer v) (not (memq (views:buffer v) (list %panel %box))))) (layout:selection-order))]
          [b (and view (views:buffer view))])
     (and b (exists (lambda (folder-of) (folder-of b)) (hooks:entries files:directory-finders)))))
 
@@ -138,9 +148,12 @@
 
 (define %read-began (current-time 'time-utc))
 
+(define %reads 0)
+
 ;; The graph shows the repository the list has chosen, so the list
 ;; chooses one while its own section is closed.
-(define (%wanted?) (or (%in-panel show-count?) (%shown? %panel) (and (%live-graph) (%shown? %graph))))
+(define (%wanted?)
+  (or (%in-panel show-count?) (%shown? %panel) (and (%live-box) (%shown? %box)) (and (%live-graph) (%shown? %graph))))
 
 (define (%read!)
   (set! %stale? #t)
@@ -196,6 +209,7 @@
         [(or %stale? (not (equal? repository shown)))
          (set! %stale? #f)
          (set! %read-began (current-time 'time-utc))
+         (set! %reads (+ %reads 1))
          (let ([changes (%changes-in repository)])
            (when (%live-panel) (%show-changes! changes)))]))))
 
@@ -203,6 +217,7 @@
 (define (%show-changes! changes)
   (set! %current changes)
   (%set-in-panel! git-mode:repository (%changes-repository changes))
+  (%show-in-box!)
   (%count!)
   (%watch!)
   (set! %written? #f)
@@ -489,7 +504,7 @@
 (define (%header-actions view)
   (if (%collapsed? view)
       '()
-      (list (if (eq? (shown-as) 'tree) %as-list-action %as-tree-action) %refresh-action %menu-action)))
+      (list (if (eq? (%in-panel shown-as) 'tree) %as-list-action %as-tree-action) %refresh-action %menu-action)))
 
 (define (buffer)
   (or (%live-panel)
@@ -504,6 +519,8 @@
               (options:set-local! layout:view-title "Source Control" buffers:revert-function refresh
                                   layout-split:header-title %draw-title layout-split:header-actions %header-actions)
               (hooks:add-local! completion:target-finders %file-target -20))))
+        (when (%live-box)
+          (%set-in-panel! git-commit:composer %compose))
         %panel)))
 
 ;;; Keeping up
@@ -523,6 +540,7 @@
 ;; A panel about to be drawn gets its rows here, so that its first frame
 ;; has them.
 (define (%keep-up!)
+  (%keep-drafts!)
   (when (%live-panel)
     (cond
       [(%wanted?)
@@ -541,7 +559,7 @@
   (ended))
 
 (define (%panel-directory b)
-  (and (eq? b %panel) (let ([repository (%repository)]) (and repository (git:repository-root repository)))))
+  (and (memq b (list %panel %box)) (let ([repository (%repository)]) (and repository (git:repository-root repository)))))
 
 ;; As every Git buffer's keys, after the panel's own and the tree's.
 (define (%git-keymaps client posn)
@@ -554,11 +572,17 @@
   "Shows the source-control panel and selects it."
   (layout:select! (layout:display-buffer (buffer))))
 
-(define (%panel-view who)
+(define (%current-view-of who . buffers)
   (let ([view (views:current)])
-    (unless (and view (%live-panel) (eq? (views:buffer view) %panel))
+    (unless (and view (views:buffer view) (memq (views:buffer view) buffers))
       (error who "Not in the source-control panel"))
     view))
+
+(define (%panel-view who) (%current-view-of who %panel))
+
+;; The header over the box and the list is the box's, and so are the menus
+;; it opens.
+(define (%view-of-panel-or-box who) (%current-view-of who %panel %box))
 
 (commands:define-command (refresh)
   "Reads the state of the panel's repository again."
@@ -790,7 +814,7 @@
 
 (commands:define-command (stage-all [untracked (commands:prefix-argument)])
   "Stages every change to tracked files, and with C-u untracked files too, asking first when something is staged."
-  (%panel-view 'git-changes:stage-all)
+  (%view-of-panel-or-box 'git-changes:stage-all)
   (%wait-until-current!)
   (let ([repository (%repository-or-raise 'git-changes:stage-all)])
     (unless (or (%any? 'merge 'changes) (and untracked (%any? 'untracked)))
@@ -802,7 +826,7 @@
 
 (commands:define-command (unstage-all)
   "Unstages everything, asking first when there are also unstaged or untracked changes."
-  (%panel-view 'git-changes:unstage-all)
+  (%view-of-panel-or-box 'git-changes:unstage-all)
   (%wait-until-current!)
   (let ([repository (%repository-or-raise 'git-changes:unstage-all)])
     (unless (%any? 'staged)
@@ -857,7 +881,40 @@
   (let ([original (%file-original-path-bytes f)]) (append (if original (list (utf8->string original)) '()) (list (%file-path f)))))
 
 (define (%show-diff! repository spec)
-  (layout:display-buffer (git-diff:show repository spec (git:diff-arguments)) layout:use-other-view))
+  (%display-diff! (lambda () (layout:display-buffer (git-diff:show repository spec (git:diff-arguments)) layout:use-other-view))))
+
+(define-record-type %shown-diff (sealed #t) (fields view made? buffer))
+
+(define %shown-diffs '())
+
+(define (%display-diff! display)
+  (let* ([before (layout:views)] [view (display)] [known (find (lambda (shown) (eq? (%shown-diff-view shown) view)) %shown-diffs)])
+    (set! %shown-diffs
+      (cons (make-%shown-diff view (if known (%shown-diff-made? known) (not (memq view before))) (views:buffer view)) (remq known %shown-diffs)))))
+
+(define (%shows-diff? shown)
+  (and (memq (%shown-diff-view shown) (layout:views)) (buffers:live? (%shown-diff-buffer shown))
+       (eq? (views:buffer (%shown-diff-view shown)) (%shown-diff-buffer shown))))
+
+(define (%close-diff! shown)
+  (if (%shown-diff-made? shown)
+      (layout:delete-part! (layout:view-node (%shown-diff-view shown)))
+      (views:replace-buffer! (%shown-diff-view shown))))
+
+(define (%close-emptied-diffs!)
+  (call-as-owner %self
+    (lambda ()
+      (spawn-task
+        (lambda (restore)
+          (for-each
+            (lambda (shown)
+              (when (%shows-diff? shown)
+                (git-mode:wait-until-current (%shown-diff-buffer shown))
+                (when (and (%shows-diff? shown)
+                           (not (exists (lambda (s) (eq? (ui:section-type s) 'file)) (ui:top-sections (%shown-diff-buffer shown)))))
+                  (%close-diff! shown))))
+            %shown-diffs)
+          (set! %shown-diffs (filter %shows-diff? %shown-diffs)))))))
 
 ;; The unstaged diff of a whole repository holds its conflicted files, so
 ;; beside any of those each group's files are named.
@@ -913,7 +970,7 @@
 
 (commands:define-command (show-menu)
   "Shows the panel's menu, under the panel's header when run from its button there."
-  (%call-under-header (%panel-view 'git-changes:show-menu) (lambda () (transient:show! menu))))
+  (%call-under-header (%view-of-panel-or-box 'git-changes:show-menu) (lambda () (transient:show! menu))))
 
 (ui:define-action %open-action (title "Open file") (icon 'go-to-file "→") (command find-file))
 (ui:define-action %show-action (title "Show changes") (icon 'diff-multiple "±") (command show-diff))
@@ -924,6 +981,639 @@
 (ui:define-action %as-list-action (title "Show as a list") (icon 'list-flat "≡") (command toggle-tree))
 (ui:define-action %refresh-action (title "Refresh") (icon 'refresh "↻") (command buffers:revert-buffer))
 (ui:define-action %menu-action (title "Git commands") (icon 'ellipsis "…") (command show-menu))
+
+;;; The message box
+
+(define-record-type %amending (sealed #t) (fields composition head name subject message))
+
+;; The draft an amend set aside, with the arguments chosen for it.
+(define-record-type %aside (sealed #t) (fields text arguments))
+
+;; What the box was given to start from: the message git holds for an
+;; operation under way, or the template.
+(define-record-type %given (sealed #t) (fields operation? text))
+
+;; The outcome waits for a read that began after it, so that the box, the
+;; button and the rows change together.
+(define-record-type %commit
+  (sealed #t)
+  (fields text continues? label head message (mutable command) (mutable outcome)))
+
+(define-record-type %outcome (sealed #t) (fields message-used? failure shown-by-read))
+
+;; commit is #f, a %commit, or asking while the commit's questions are.
+;; arguments is #f until some are chosen in the menu, or none are.
+(define-record-type %draft
+  (sealed #t)
+  (fields repository (mutable text) (mutable aside) (mutable amending) (mutable arguments) (mutable given) (mutable commit) (mutable failure)))
+
+(define (%new-draft repository) (make-%draft repository "" #f #f #f #f #f #f))
+
+(define (%draft-root d) (let ([repository (%draft-repository d)]) (and repository (git:repository-root repository))))
+
+(define (%saved-draft? v)
+  (define (arguments? v) (or (not v) (and (list? v) (for-all string? v))))
+  (and (list? v) (fx= (length v) 6)
+       (let-values ([(root text aside amending arguments given) (apply values v)])
+         (and (string? root) (string? text) (or (not aside) (and (pair? aside) (string? (car aside)) (arguments? (cdr aside))))
+              (or (not amending) (and (list? amending) (fx= (length amending) 5) (symbol? (car amending)) (for-all string? (cdr amending))))
+              (arguments? arguments)
+              (or (not given) (and (pair? given) (boolean? (car given)) (string? (cdr given))))))))
+
+(saved:define-saved drafts '() (lambda (v) (and (list? v) (for-all %saved-draft? v))))
+
+(define (%draft->datum d)
+  (let ([aside (%draft-aside d)] [amending (%draft-amending d)] [given (%draft-given d)])
+    (list (%draft-root d) (%draft-text d) (and aside (cons (%aside-text aside) (%aside-arguments aside)))
+          (and amending (list (%amending-composition amending) (%amending-head amending) (%amending-name amending)
+                              (%amending-subject amending) (%amending-message amending)))
+          (%draft-arguments d) (and given (cons (%given-operation? given) (%given-text given))))))
+
+(define (%datum->draft repository datum)
+  (let-values ([(root text aside amending arguments given) (apply values datum)])
+    (make-%draft repository text (and aside (make-%aside (car aside) (cdr aside))) (and amending (apply make-%amending amending)) arguments
+                 (and given (make-%given (car given) (cdr given))) #f #f)))
+
+(define %drafts (make-hashtable string-hash string=?))
+
+(define (%draft-of repository)
+  (let ([root (git:repository-root repository)])
+    (or (hashtable-ref %drafts root #f)
+        (let* ([kept (assoc root (drafts))] [d (if kept (%datum->draft repository kept) (%new-draft repository))])
+          (hashtable-set! %drafts root d)
+          d))))
+
+(define (%blank? text) (for-all char-whitespace? (string->list text)))
+
+(define (%template-text d)
+  (let ([given (%draft-given d)]) (if (and given (not (%given-operation? given))) (%given-text given) "")))
+
+(define (%empty? d) (or (%blank? (%draft-text d)) (string=? (%draft-text d) (%template-text d))))
+
+(define (%worth-keeping? d) (or (not (%empty? d)) (%draft-amending d) (%draft-arguments d)))
+
+(define (%default-arguments) (remove "--verbose" (git-commit:arguments)))
+
+(define (%arguments-of d) (or (%draft-arguments d) (%default-arguments)))
+
+(define %changed-drafts '())
+
+(define (%note-draft! d)
+  (when (and (%draft-root d) (not (memq d %changed-drafts)))
+    (set! %changed-drafts (cons d %changed-drafts))))
+
+(define (%keep-drafts!)
+  (unless (null? %changed-drafts)
+    (let ([changed %changed-drafts])
+      (set! %changed-drafts '())
+      (saved:set! drafts
+        (append (map %draft->datum (filter %worth-keeping? changed))
+                (remp (lambda (datum) (exists (lambda (d) (string=? (car datum) (%draft-root d))) changed)) (drafts)))))))
+
+;; Another repository may be made where one was, and a draft for the one
+;; that went would come back in it.
+(define (%drop-drafts-of-gone-repositories!)
+  (let ([gone (filter (lambda (datum) (not (file-directory? (car datum)))) (drafts))])
+    (unless (null? gone)
+      (for-each
+        (lambda (datum)
+          (hashtable-delete! %drafts (car datum))
+          (for-each (lambda (text) (when (and text (not (%blank? text))) (git-commit:remember-message! text)))
+                    (list (and (caddr datum) (car (caddr datum))) (cadr datum))))
+        gone)
+      (saved:set! drafts (remp (lambda (datum) (member datum gone)) (drafts))))))
+
+(define %box #f)
+
+(define (%live-box) (and %box (buffers:live? %box) %box))
+
+(define %shown-draft (%new-draft #f))
+
+(define (%box-text) (let ([doc (buffers:document %box)]) (document:text doc 0 (document:length doc))))
+
+(define (%write-in-box! text at-end?)
+  (unless (string=? text (%box-text))
+    (buffers:replace! %box 1 (fx- (document:length (buffers:document %box)) 1) text))
+  (let ([at (if at-end? (fx- (document:length (buffers:document %box)) 1) 1)])
+    (for-each (lambda (view) (views:set-point! view at)) (views:showing %box))
+    (views:set-last-point! %box at)))
+
+(define (%fill! d text at-end?)
+  (%draft-text-set! d text)
+  (%note-draft! d)
+  (when (and (%live-box) (eq? d %shown-draft))
+    (%write-in-box! text at-end?)))
+
+(define (%forget-undo! d)
+  (when (and (%live-box) (eq? d %shown-draft))
+    (undo:forget! %box)))
+
+;; A text the box was filled with is its draft's already.
+(define (%box-edited b edit)
+  (when (and (eq? b %box) (not (string=? (%box-text) (%draft-text %shown-draft))))
+    (%draft-text-set! %shown-draft (%box-text))
+    (%draft-failure-set! %shown-draft #f)
+    (%note-draft! %shown-draft)))
+
+;; What is typed before the first repository is read is for that one.
+(define (%turn-box-to! d)
+  (let ([before %shown-draft])
+    (unless (eq? d before)
+      (let ([typed (and (not (%draft-root before)) (not (%blank? (%draft-text before))) (%draft-text before))])
+        (set! %shown-draft d)
+        (cond
+          [(and typed (%draft-root d) (not (%draft-amending d)) (%empty? d)) (%fill! d typed #t)]
+          [else
+           (when typed (git-commit:remember-message! typed))
+           (%write-in-box! (%draft-text d) #t)])
+        (undo:forget! %box)))))
+
+(define (%wants-template? d)
+  (let ([given (%draft-given d)])
+    (if (or (not given) (%given-operation? given))
+        (or (%blank? (%draft-text d)) (and given (string=? (%draft-text d) (%given-text given))))
+        #f)))
+
+(define (%give! d text operation?)
+  (%draft-given-set! d (make-%given operation? text))
+  (%note-draft! d))
+
+;; An operation that ended takes its message with it, unless it was
+;; edited.
+(define (%take-back! d message)
+  (let ([given (%draft-given d)])
+    (when (and given (%given-operation? given) (not (equal? message (%given-text given))))
+      (%draft-given-set! d #f)
+      (when (and (%draft-aside d) (string=? (%aside-text (%draft-aside d)) (%given-text given)))
+        (%draft-aside-set! d (make-%aside "" (%aside-arguments (%draft-aside d)))))
+      (when (and (not (%draft-amending d)) (string=? (%draft-text d) (%given-text given)))
+        (%fill! d "" #t))
+      (%note-draft! d))))
+
+(define (%offer! d)
+  (let ([message (%changes-message %current)] [template (%changes-template %current)])
+    (%take-back! d message)
+    (cond
+      [(%draft-amending d) (void)]
+      [(and message (not (and (%draft-given d) (%given-operation? (%draft-given d)))))
+       (when (%empty? d)
+         (%fill! d message #f))
+       (%give! d message #t)]
+      [(and template (not (%draft-given d)))
+       (when (%blank? (%draft-text d))
+         (%fill! d template #f))
+       (%give! d template #f)])))
+
+(define (%show-in-box!)
+  (when (%live-box)
+    (let ([repository (%repository)])
+      (when repository
+        (%drop-drafts-of-gone-repositories!))
+      (%set-in-box! git-mode:repository repository)
+      (%turn-box-to! (if repository (%draft-of repository) (%new-draft #f)))
+      (if repository
+          (let ([commit (%draft-commit %shown-draft)])
+            (when (and (%commit? commit) (%commit-outcome commit) (<= (%outcome-shown-by-read (%commit-outcome commit)) %reads))
+              (%settle! %shown-draft commit))
+            (%offer! %shown-draft))
+          (%leave-box!)))))
+
+(define (%leave-box!)
+  (let ([list-view (find (lambda (v) (eq? (views:buffer v) %panel)) (layout:views))])
+    (when (and list-view (eq? (views:buffer (layout:selected-view)) %box))
+      (layout:select! list-view))))
+
+(define (%set-in-box! option v)
+  (buffers:with-buffer %box (call-as-owner %self (lambda () (options:set-local! option v)))))
+
+(define (message)
+  (or (%live-box)
+      (begin
+        (buffer)
+        (set! %box (call-as-owner %self (lambda () (buffers:make "*commit message*" ""))))
+        (set! %shown-draft (%new-draft #f))
+        (modes:set-major-mode text:mode %box)
+        (buffers:with-buffer %box
+          (call-as-owner %self
+            (lambda ()
+              (options:set-local! layout:view-title "Commit message" buffers:revert-function refresh git-commit:mode #t message-mode #t
+                                  status-line:visible #f git-commit:composer %compose layout-split:header-title %draw-title layout-split:header-actions %header-actions))))
+        (%set-in-panel! git-commit:composer %compose)
+        (when %current (%read!))
+        %box)))
+
+(define (%go-to-box!) (layout:select! (layout:display-buffer (message))))
+
+;;; Making the commit
+
+(define (%files-in-words n) (if (= n 1) "1 file" (format "~a files" n)))
+
+(define (%operation-name sequence)
+  (case (git:sequence-kind sequence) [(rebase-apply) "rebase"] [(am) "applying patches"] [else (symbol->string (git:sequence-kind sequence))]))
+
+;; What the button says is what it does, so one value holds both.
+;; Without an action the button is greyed and why is the reason.
+(define-record-type %step (sealed #t) (fields label icon why action))
+
+(define (%commit-step d label why)
+  (make-%step label 'check why (lambda () (%commit-draft! d))))
+
+(define (%refused-step label why) (make-%step label 'check why #f))
+
+(define (%step-of d)
+  (let ([commit (%draft-commit d)] [amending (%draft-amending d)])
+    (cond
+      [(not (%repository)) (%refused-step "Commit" "Not in a Git repository")]
+      [(%commit? commit) (make-%step (%commit-label commit) 'sync "Git is running" #f)]
+      [amending (%amend-step d amending)]
+      [(%changes-sequence %current) => (lambda (sequence) (%operation-step d sequence))]
+      [else (%commit-or-next-step d)])))
+
+(define (%amend-step d amending)
+  (let ([label (if (eq? (%amending-composition amending) 'reword) "Reword" "Amend")])
+    (if (equal? (%amending-head amending) (git:status-head (%changes-status %current)))
+        (%commit-step d label (string-append label " " (%amending-name amending)))
+        (%refused-step label (%moved-reason amending)))))
+
+(define (%moved-reason amending) (string-append (%amending-name amending) " is no longer the last commit. Cancel, and amend again"))
+
+;; A rebase stopped at an edit, or a pick whose commit the user made, has
+;; no commit waiting for a message, so what is there is committed first.
+(define (%operation-step d sequence)
+  (let* ([kind (git:sequence-kind sequence)] [label (string-append "Continue " (%operation-name sequence))]
+         [conflicted (%changes-conflicted %current)])
+    (cond
+      [(pair? conflicted)
+       (%refused-step label (string-append "Conflicts in " (%listed-in-words (map %file-path conflicted)) ". Resolve and stage first"))]
+      [(eq? kind 'am) (%refused-step label "Patches are being applied. The menu of git am, w, continues")]
+      [(or (eq? kind 'rebase-apply) (%changes-message %current)
+           (and (null? (%changes-staged %current)) (null? (%changes-changed %current))))
+       (make-%step label 'check (string-append label " on " (%branch (%changes-status %current))) (lambda () (%continue! d sequence)))]
+      [else (%commit-or-next-step d)])))
+
+(define (%commit-or-next-step d)
+  (let ([staged (%changes-staged %current)] [changed (%changes-changed %current)] [on (string-append " on " (%branch (%changes-status %current)))])
+    (cond
+      [(and (member "--all" (%arguments-of d)) (or (pair? staged) (pair? changed)))
+       (%commit-step d "Commit all" (string-append "Commit " (%files-in-words (%count-of-paths (append staged changed))) on))]
+      [(pair? staged) (%commit-step d "Commit" (string-append "Commit " (%files-in-words (length staged)) on))]
+      [(pair? changed)
+       (%commit-step d "Commit all" (string-append "Nothing is staged. Commit " (%files-in-words (length changed)) on))]
+      [(member "--allow-empty" (%arguments-of d)) (%commit-step d "Commit" (string-append "Commit" on))]
+      [else (%next-step)])))
+
+(define (%count-of-paths files)
+  (let ([paths (make-hashtable equal-hash equal?)])
+    (for-each (lambda (f) (hashtable-set! paths (%file-path-bytes f) #t)) files)
+    (hashtable-size paths)))
+
+(define (%next-step)
+  (let* ([status (%changes-status %current)] [branch (%branch status)] [ahead (git:status-ahead status)] [behind (git:status-behind status)]
+         [running (git:running (%repository))] [verb (and running (pair? (git:command-arguments running)) (car (git:command-arguments running)))])
+    (define (remote-step label icon why command) (make-%step label icon why (lambda () (commands:run command))))
+    (cond
+      [(equal? verb "push") (make-%step "Pushing…" 'sync "Git is running" #f)]
+      [(equal? verb "pull") (make-%step "Pulling…" 'sync "Git is running" #f)]
+      [(> behind 0)
+       (remote-step (format "Pull ~a" behind) 'repo-pull (%place-in-words status) git-remotes:pull-from-upstream)]
+      [(> ahead 0) (remote-step (format "Push ~a" ahead) 'repo-push (%place-in-words status) git-remotes:push-to-upstream)]
+      [(%changes-publishable? %current)
+       (remote-step (string-append "Publish " branch) 'cloud-upload (%place-in-words status) git-remotes:push-to-upstream)]
+      [(pair? (%files)) (%refused-step "Commit" "Only untracked files. Stage those to commit")]
+      [else (%refused-step "Commit" "No changes")])))
+
+(define (%while-asking d thunk)
+  (%draft-commit-set! d 'asking)
+  (let ([done! (lambda () (when (eq? (%draft-commit d) 'asking) (%draft-commit-set! d #f)))])
+    (guard (c [#t (done!) (raise c)])
+      (thunk)
+      (done!))))
+
+(define (%start-commit! d continues? label begin!)
+  (let* ([repository (%draft-repository d)] [text (%draft-text d)] [amending (%draft-amending d)] [message (git:pending-message repository)]
+         [head (git:resolve-commit repository "HEAD")])
+    (when (and amending (not (equal? head (%amending-head amending))))
+      (%read!)
+      (error 'git-changes:commit (%moved-reason amending)))
+    (let* ([commit (make-%commit text continues? label head message #f #f)]
+           [command (begin! repository text (lambda (command) (%commit-ended! d commit command)))])
+      (when command
+        (%draft-failure-set! d #f)
+        (%commit-command-set! commit command)
+        (%draft-commit-set! d commit)))))
+
+(define (%commit-draft! d)
+  (let ([arguments (%arguments-of d)] [amending (%draft-amending d)])
+    (if (and (%empty? d) (not amending))
+        (options:with ([git-commit:composer #f])
+          (commands:run git-commit:create (append (filter (lambda (a) (string=? a "--verbose")) (git-commit:arguments)) arguments)))
+        (%start-commit! d #f (case (and amending (%amending-composition amending)) [(amend) "Amending…"] [(reword) "Rewording…"] [else "Committing…"])
+          (lambda (repository text on-end) (git-commit:commit-message! repository text arguments on-end))))))
+
+;; Without a text the operation's own command has git ask for one, and git
+;; am's kind of rebase never does.
+(define (%continue! d sequence)
+  (let ([kind (git:sequence-kind sequence)])
+    (cond
+      [(eq? kind 'merge) (%commit-draft! d)]
+      [(and (%changes-message %current) (not (%empty? d)))
+       (%start-commit! d #t "Continuing…" git-sequence:continue-with-message!)]
+      [(memq kind '(rebase rebase-apply)) (commands:run git-sequence:rebase-continue)]
+      [else (commands:run git-sequence:sequencer-continue)])))
+
+(define (%output-lines command)
+  (let ([lines (remp %blank? (git:output-lines (string->utf8 (git:command-output command))))])
+    (cond
+      [(null? lines) '("Git made no commit and printed nothing")]
+      [(fx> (length lines) 3) (list-head lines 3)]
+      [else lines])))
+
+;; A git commit that fails made none, whatever else moved HEAD meanwhile.
+;; One that was stopped may have made it, and so may a rebase or a row of
+;; picks that failed at a later step. Where nothing was left to commit
+;; HEAD stays, but git holds another message.
+(define (%commit-ended! d commit command)
+  (let ([repository (%draft-repository d)])
+    (git-mode:handle-failure! command)
+    (cond
+      [(eqv? (git:command-exit command) 0) (%note-outcome! d commit command #t)]
+      [(and (not (git:command-canceled? command)) (string=? (car (git:command-arguments command)) "commit"))
+       (%note-outcome! d commit command #f)]
+      [else
+       (git-mode:continue repository
+         (lambda ()
+           (%note-outcome! d commit command
+             (not (and (equal? (%commit-head commit) (git:resolve-commit repository "HEAD"))
+                       (equal? (%commit-message commit) (git:pending-message repository)))))))])))
+
+(define (%note-outcome! d commit command message-used?)
+  (%commit-outcome-set! commit
+    (make-%outcome message-used? (and (not (eqv? (git:command-exit command) 0)) (not (git:command-canceled? command)) (%output-lines command))
+                   (+ %reads 1)))
+  (if (and (eq? d %shown-draft) (%live-panel) (%wanted?))
+      (call-as-owner %self
+        (lambda ()
+          (spawn-task
+            (lambda (restore)
+              (git-mode:wait-until-current %panel)
+              (%wait-for-read!)
+              (%settle! d commit)))))
+      (%settle! d commit)))
+
+;; The next step of a rebase or of a row of picks that stops at a conflict
+;; is told by the rows and the header.
+(define (%settle! d commit)
+  (when (eq? (%draft-commit d) commit)
+    (let ([outcome (%commit-outcome commit)])
+      (%draft-commit-set! d #f)
+      (when (%outcome-message-used? outcome)
+        (%commit-made! d commit))
+      (%draft-failure-set! d (if (and (eq? d %shown-draft) (pair? (%changes-conflicted %current))) #f (%outcome-failure outcome))))))
+
+(define (%commit-made! d commit)
+  (let ([aside (%draft-aside d)] [given (%draft-given d)])
+    (when (and given (%given-operation? given))
+      (%draft-given-set! d #f))
+    (unless (%commit-continues? commit)
+      (%draft-arguments-set! d (and aside (%aside-arguments aside))))
+    (%draft-amending-set! d #f)
+    (%draft-aside-set! d #f)
+    (cond
+      [(string=? (%draft-text d) (%commit-text commit))
+       (%fill! d (if aside (%aside-text aside) (%template-text d)) #t)
+       (when aside (%forget-undo! d))]
+      [(and aside (not (%blank? (%aside-text aside)))) (git-commit:remember-message! (%aside-text aside))])
+    (%note-draft! d)
+    (%close-emptied-diffs!)))
+
+(define (%offer-to-stop! d commit)
+  (when (and (not (%commit-outcome commit)) (git-mode:confirmed? (git-mode:confirmation kill-process) "Git is making the commit.  Stop it? "))
+    (let ([command (if (git:command-exit (%commit-command commit)) (git:running (%draft-repository d)) (%commit-command commit))])
+      (when (and command (not (git:command-exit command)) (not (%commit-outcome commit)))
+        (git:set-command-canceled! command)
+        (git:stop! command)
+        (ask:message "Commit stopped")))))
+
+(commands:define-command (commit)
+  "Does what the button under the message box says: commits with the message there, amends, or continues a merge, a rebase, a cherry-pick or a revert; with an empty box, opens git's message buffer beside the diff; with nothing to commit, pulls, pushes or publishes the branch. While git makes the commit, offers to stop it."
+  (unless (%live-box)
+    (error 'git-changes:commit "There is no message box"))
+  (let* ([d %shown-draft] [commit (%draft-commit d)])
+    (cond
+      [(%commit? commit) (%offer-to-stop! d commit)]
+      [commit (%check-no-commit! 'git-changes:commit d)]
+      [else
+       (%while-asking d
+         (lambda ()
+           (%wait-until-current!)
+           (unless (eq? d %shown-draft)
+             (error 'git-changes:commit "The panel went to another repository"))
+           (let ([step (%step-of d)])
+             (if (%step-action step)
+                 ((%step-action step))
+                 (error 'git-changes:commit (%step-why step))))))])))
+
+(define (%check-no-commit! who d)
+  (when (%draft-commit d)
+    (error who (if (%commit? (%draft-commit d)) "Git is making a commit" "The last C-c C-c waits, for git or for an answer to its question"))))
+
+(define (%compose repository composition arguments)
+  (let ([d (%draft-of repository)])
+    (%check-no-commit! 'git-changes:message d)
+    (cond
+      [(memq composition '(amend reword)) (%begin-amend! d repository composition arguments)]
+      [(%draft-amending d) (error 'git-changes:message "The box holds a message to amend. C-c C-k brings the draft back")]
+      [else
+       (%draft-arguments-set! d (and (not (equal? arguments (%default-arguments))) arguments))
+       (%note-draft! d)
+       (if (or (%empty? d) (not (%live-box)) (not (%shown? %box))) (%go-to-box!) (%while-asking d (lambda () (%commit-draft! d))))])))
+
+(define (%fields text)
+  (let loop ([i 0] [start 0] [fields '()])
+    (cond
+      [(fx= i (string-length text)) (reverse (cons (substring text start i) fields))]
+      [(char=? (string-ref text i) #\nul) (loop (fx+ i 1) (fx+ i 1) (cons (substring text start i) fields))]
+      [else (loop (fx+ i 1) start fields)])))
+
+(define (%head-to-amend repository composition)
+  (let-values ([(head name subject body)
+                (apply values (%fields (utf8->string (git:query repository '("show" "-s" "--format=%H%x00%h%x00%s%x00%B" "HEAD")))))])
+    (make-%amending composition head name subject (%without-last-newlines body))))
+
+(define (%without-last-newlines s)
+  (let loop ([end (string-length s)])
+    (if (and (fx> end 0) (char=? (string-ref s (fx- end 1)) #\newline)) (loop (fx- end 1)) (substring s 0 end))))
+
+(define (%remember-edited-amend! d)
+  (unless (or (%blank? (%draft-text d)) (string=? (%draft-text d) (%amending-message (%draft-amending d))))
+    (git-commit:remember-message! (%draft-text d))))
+
+(define (%begin-amend! d repository composition arguments)
+  (let ([before (%draft-amending d)] [amending (%head-to-amend repository composition)])
+    (cond
+      [(not before) (%draft-aside-set! d (make-%aside (%draft-text d) (%draft-arguments d)))]
+      [(not (equal? (%amending-head before) (%amending-head amending))) (%remember-edited-amend! d)])
+    (%draft-arguments-set! d arguments)
+    (%draft-failure-set! d #f)
+    (%draft-amending-set! d amending)
+    (%note-draft! d)
+    (unless (and before (equal? (%amending-head before) (%amending-head amending)))
+      (%fill! d (%amending-message amending) #t)
+      (%forget-undo! d))
+    (%go-to-box!)))
+
+(commands:define-command (cancel)
+  "Gives up the amend in the message box and brings the draft back. With no amend, empties the box and goes to the list. What was typed goes to the message history, git-commit:messages."
+  (unless (%live-box)
+    (error 'git-changes:cancel "There is no message box"))
+  (let ([d %shown-draft])
+    (%check-no-commit! 'git-changes:cancel d)
+    (%draft-failure-set! d #f)
+    (%note-draft! d)
+    (cond
+      [(%draft-amending d)
+       (%remember-edited-amend! d)
+       (let ([aside (%draft-aside d)])
+         (%draft-amending-set! d #f)
+         (%draft-aside-set! d #f)
+         (%draft-arguments-set! d (%aside-arguments aside))
+         (%fill! d (%aside-text aside) #t))
+       (%forget-undo! d)]
+      [else
+       (%draft-arguments-set! d #f)
+       (unless (%empty? d)
+         (git-commit:remember-message! (%draft-text d))
+         (%fill! d (%template-text d) #t))
+       (layout:select! (layout:display-buffer %panel))])))
+
+(commands:define-command (%drop-arguments)
+  "Drops the arguments chosen in the commit menu for the commit in the message box."
+  (%check-no-commit! 'git-changes:cancel %shown-draft)
+  (%draft-arguments-set! %shown-draft '())
+  (%note-draft! %shown-draft))
+
+(commands:define-command (%show-commit-diff)
+  "Shows the diff of what the commit in the message box will hold."
+  (let* ([d %shown-draft] [repository (%repository-or-raise 'git-changes:commit)] [arguments (%arguments-of d)])
+    (%display-diff!
+      (lambda ()
+        (git-commit:display-diff repository
+          (if (or (%draft-amending d) (pair? (%changes-staged %current)) (member "--all" arguments)) arguments (cons "--all" arguments)))
+        (layout:find-view (git-mode:unlocked-buffer repository git-diff:mode))))))
+
+(commands:define-command (%show-commit-menu)
+  "Shows the commit menu, or, during a merge, a rebase, a cherry-pick or a revert, the menu that continues, skips and aborts it."
+  (let ([sequence (and %current (%changes-sequence %current))] [list-view (find (lambda (v) (eq? (views:buffer v) %panel)) (layout:views))])
+    (%call-under-header (or list-view (views:current))
+      (lambda ()
+        (commands:run
+          (case (and sequence (git:sequence-kind sequence))
+            [(merge) git-sequence:show-merge-menu]
+            [(rebase rebase-apply) git-sequence:show-rebase-menu]
+            [(cherry-pick) git-sequence:show-cherry-pick-menu]
+            [(revert) git-sequence:show-revert-menu]
+            [else git-commit:show-menu]))))))
+
+;;; Drawing the box
+
+(tables:define-table message-keymap "Keys in the message box of the source-control panel.")
+
+(modes:define-minor-mode message-mode "Whether a buffer is the source-control panel's message box." (keymap message-keymap))
+
+;; The field and what is under it are drawn around the box's view and not
+;; in it, so a click there is none in that view until it is made one.
+(define %buttons
+  (list (cons "commit" commit) (cons "menu" %show-commit-menu) (cons "output" git-mode:show-commands) (cons "cancel" cancel)
+        (cons "drop-arguments" %drop-arguments)))
+
+(commands:define-command (%press-button [event (keys:command-event)])
+  "Runs the command of the button or the link clicked beside the message box, in the box's view."
+  (let ([button (assoc (views:posn-part (keys:event-start event)) %buttons)] [view (layout:find-view %box)])
+    (when (and button view)
+      (views:call-with-view view (lambda () (commands:run (cdr button)))))))
+
+(tables:define-table %button-keys)
+(tables:define-table %greyed-keys)
+
+(define (%button-mark name) (views:keymap-mark %button-keys name))
+
+(define (%keys-of command)
+  (let ([binding (find (lambda (binding) (eq? (cdr binding) command)) (apply append (map cdr (keys:bindings-in (list message-keymap)))))])
+    (and binding (car binding))))
+
+(define (%draw-link text title button)
+  (haml (:a.ui-link ([role "link"] [title title] [data-tuna-at (%button-mark button)]) text)))
+
+(define (%draw-failure d)
+  (if (%draft-failure d)
+      (list (haml (:div.git-changes-failure ([role "status"])
+                    (:div.git-changes-output (map (lambda (line) (haml (:div.git-changes-output-line line))) (%draft-failure d)))
+                    (%draw-link "Show output" "Show git's output" "output"))))
+      '()))
+
+;; --amend and what a reword adds to it are said by the note's words, and
+;; a rebase or a row of picks goes on without the commit's arguments.
+(define (%noted-arguments d)
+  (let ([sequence (%changes-sequence %current)])
+    (cond
+      [(%draft-amending d) (remp (lambda (a) (member a '("--amend" "--only" "--allow-empty"))) (%draft-arguments d))]
+      [(and sequence (not (eq? (git:sequence-kind sequence) 'merge)) (%changes-message %current)) '()]
+      [(%draft-arguments d)]
+      [(or (pair? (%changes-staged %current)) (pair? (%changes-changed %current))) (%default-arguments)]
+      [else '()])))
+
+(define (%draw-note d)
+  (let* ([amending (%draft-amending d)] [arguments (%noted-arguments d)]
+         [chosen (fold-right (lambda (a rest) (string-append a (if (string=? rest "") "" " ") rest)) "" arguments)]
+         [text (cond
+                 [amending
+                  (string-append (if (eq? (%amending-composition amending) 'reword) "Rewording " "Amending ") (%amending-name amending) " "
+                                 (%amending-subject amending))]
+                 [(pair? arguments) "With"]
+                 [else #f])])
+    (if text
+        (list (haml (:div.git-changes-note ([title (if (string=? chosen "") text (string-append text " " chosen))])
+                      (:span.git-changes-note-text text)
+                      (when (pair? arguments) (:span.git-changes-arguments chosen))
+                      (if amending
+                          (%draw-link "Cancel" "Bring the draft back" "cancel")
+                          (%draw-link "Cancel" "Commit without these arguments" "drop-arguments")))))
+        '())))
+
+(define (%icon-text icon)
+  (case icon [(sync) "↻"] [(repo-pull) "⇣"] [(repo-push) "⇡"] [(cloud-upload) "☁"] [else "✓"]))
+
+(define (%draw-buttons d)
+  (let* ([step (%step-of d)] [does? (and (%step-action step) #t)] [keys (%keys-of commit)])
+    (list
+      (haml (:div.git-changes-buttons
+              (:button.ui-button.git-changes-commit
+                ([type "button"] [tabindex "-1"] [title (if (and does? keys) (string-append (%step-why step) "  " keys) (%step-why step))]
+                 [aria-disabled (if does? "false" "true")] [data-tuna-at (if does? (%button-mark "commit") (views:keymap-mark %greyed-keys))])
+                (icons:icon (%step-icon step) (%icon-text (%step-icon step)))
+                (:span.git-changes-step (%step-label step))
+                (when (and does? keys) (:kbd keys)))
+              (:button.ui-button.git-changes-commit-menu
+                ([type "button"] [tabindex "-1"] [title "More ways to commit"] [aria-label "More ways to commit"]
+                 [data-tuna-at (%button-mark "menu")])
+                (icons:icon 'chevron-down "▾")))))))
+
+(define (%placeholder)
+  (and (string=? (%box-text) "")
+       (if (%repository) (string-append "Message for " (%branch (%changes-status %current))) "Message")))
+
+;; What other plugins draw around a view comes nested in lists.
+(define (%one-list drawn) (if (html? drawn) (list drawn) (apply append (map %one-list drawn))))
+
+(define (%draw-box draw node view client)
+  (cond
+    [(not (and (%live-box) (eq? (views:buffer view) %box))) (draw node view client)]
+    [(and %current (not (%repository)) (%blank? (%box-text))) '()]
+    [else
+     (list (ui:draw-field (%one-list (draw node view client)) (%placeholder)
+             (if (%repository)
+                 (append (%draw-failure %shown-draft) (%draw-note %shown-draft) (%draw-buttons %shown-draft))
+                 '())))]))
 
 ;;; The graph
 
@@ -1013,6 +1703,20 @@
         (cons "M-w" editing:kill-ring-save)))
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
   (list stage unstage discard stage-all unstage-all show-diff find-file toggle-tree sort-by show-menu refresh %initialize))
+(keys:bind! message-keymap "C-c C-c" commit)
+(keys:bind! message-keymap "C-RET" commit)
+(keys:bind! message-keymap "C-c C-k" cancel)
+(keys:remap! message-keymap git-commit:diff %show-commit-diff)
+(for-each
+  (lambda (keymap command)
+    (keys:bind! keymap "<mouse-1>" command)
+    (for-each (lambda (key) (keys:bind! keymap key keys:ignore)) '("<down-mouse-1>" "<drag-mouse-1>" "<double-mouse-1>" "<double-down-mouse-1>")))
+  (list %button-keys %greyed-keys) (list %press-button keys:ignore))
+(tables:set! commands:command-modes commit (list mode message-mode))
+(for-each (lambda (command) (tables:set! commands:command-modes command (list message-mode)))
+  (list cancel %drop-arguments %show-commit-diff %show-commit-menu %press-button))
+(hooks:add! buffers:after-edit %box-edited)
+(advice-add! layout:draw-view-atom %draw-box)
 ;; Before each refresh of Git's buffers and not after each command, since
 ;; reading between two steps of one piece of work can fail.
 (hooks:add! git-mode:before-refresh %before-refresh)
