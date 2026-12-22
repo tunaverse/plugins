@@ -333,7 +333,7 @@
       (layout:switch-to-buffer list-buffer)
       (views:set-point! (view) (button-place list-buffer 'define))
       (test-user:press! "RET")
-      (markdown-test/source:settled b)
+      (markdown-test/commands:quiet b)
       (check-equal? "See [a][x].\n\n[x]: \n" (buffer-text (buffers:name b)))
       (check-equal? #f (buffers:find name))))
   (let* ([b (markdown-test/commands:show! "See [a][y].|\n\n[y]: https://y.example\n[z]: https://z.example\n")]
@@ -342,7 +342,7 @@
     (layout:switch-to-buffer (buffers:find name))
     (views:set-point! (view) (button-place (buffers:find name) 'kill))
     (test-user:press! "RET")
-    (markdown-test/source:settled b)
+    (markdown-test/commands:quiet b)
     (check-equal? "See [a][y].\n\n[y]: https://y.example\n" (buffer-text (buffers:name b)))))
 
 (test "with several cursors, each that types a third backquote at a line's start gets a fenced block, the language asked once"

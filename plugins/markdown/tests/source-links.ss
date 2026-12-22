@@ -289,6 +289,8 @@
     (settled a)
     (views:set-point! (view) (position-of "notes.md"))
     (test-user:press! "C-u C-c C-d")
+    ;; Visiting a file already open compares it with the disk in a job first.
+    (test-runner:wait-until (lambda () (not (eq? a (views:buffer (view))))))
     (check-equal? "notes.md" (buffers:name (views:buffer (view))))
     (check-equal? #f (layout:find-view a))))
 
@@ -298,6 +300,8 @@
     (settled a)
     (views:set-point! (view) (position-of "notes.md"))
     (test-user:press! "C-u C-c C-o")
+    ;; Visiting a file already open compares it with the disk in a job first.
+    (test-runner:wait-until (lambda () (not (eq? a (views:buffer (view))))))
     (check-equal? "notes.md" (buffers:name (views:buffer (view))))
     (check (layout:find-view a))))
 

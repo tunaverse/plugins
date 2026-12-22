@@ -229,12 +229,15 @@
     (buffers:with-buffer b (options:set-local! markdown:front-matter #f))
     (test-runner:wait-until (lambda () (member '("| a |" markup.heading.2) (markdown-test/source:faces b))))
     (test-user:settle)
+    ;; The option changes no version, so settled returns before the parse
+    ;; the command waits for; the command's report marks its end.
     (let ([reported (test-runner:reports-during
                       (lambda ()
                         (test-user:press-together! "C-c S-<up>")
                         (buffers:with-buffer b (options:set-local! markdown:front-matter #t))
                         (markdown-test/source:settled b)
-                        (test-user:settle)))])
+                        (test-user:settle))
+                      1)])
       (check-equal? '("Not at a table") (map condition-message reported))
       (check-equal? "---\n| a |\n---\n" (text-of b)))))
 
