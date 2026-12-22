@@ -29,6 +29,12 @@
       (check (said-killed? errors)))
     (passes "restart/crash-second.ss" home)))
 
+(test "a crash in the middle of typing loses none of the keys written"
+  (let ([home (made-home "typed" "restart/init.ss")])
+    (let-values ([(status errors) (test-runner:run-file "restart/typed-first.ss" home)])
+      (check-equal? 137 status))
+    (passes "restart/typed-second.ss" home)))
+
 (define (saved-index-file home) (string-append home "/.local/share/tuna/saved/" (saved:relative-file '(scratch) '%scratches)))
 
 (test "after a crash that landed the log but not the saved data's modified flag, the buffer still comes back modified"

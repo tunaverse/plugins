@@ -33,4 +33,17 @@
           (length (filter (lambda (r) (eq? (car r) 'group)) records)))
         0)))
 
+(define (edits id)
+  (let ([log (file-of id ".log")])
+    (if log
+        (let-values ([(records torn?) (read-log log)])
+          (fold-left
+            (lambda (n r)
+              (case (car r)
+                [(group) (+ n (length (list-tail r 6)))]
+                [(more) (+ n (length (cdddr r)))]
+                [else n]))
+            0 records))
+        0)))
+
 (define (settle) (test-runner:wait-for-batch) (test-runner:wait-for-batch))

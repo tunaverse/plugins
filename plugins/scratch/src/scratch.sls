@@ -35,7 +35,7 @@
 
   (define-record-type scratch
     (sealed #t)
-    (fields buffer id (mutable whole?) (mutable modified?) (mutable saved-id)))
+    (fields buffer id (mutable whole?) (mutable modified?) (mutable saved-id) (mutable text-state)))
 
   (define scratches (make-weak-eq-hashtable))
 
@@ -85,11 +85,12 @@
     (replace-log! file (records->bytes (list (list 'text id (document:datums doc))))))
 
   (define (send-text! s id)
+    (scratch-text-state-set! s id)
     (let ([file (text-file s)] [doc (buffers:document (scratch-buffer s))])
       (send! (list (vector 'run (lambda () (write-text! file id doc)) #f (list file))))))
 
   (define (add! b id whole?)
-    (let ([s (make-scratch b id whole? (buffers:modified? b) #f)])
+    (let ([s (make-scratch b id whole? (buffers:modified? b) #f #f)])
       (eq-hashtable-set! scratches b s)
       s))
 
@@ -137,13 +138,19 @@
   (define (whole-records? records)
     (and (pair? records) (eq? (caar records) 'undo-history)))
 
-  ;; A trim can drop the state the text file was written at, so the text
-  ;; is written again with the whole history.
-  (define (drops-state? r) (memq (car r) '(root prune)))
+  ;; A trim can drop the state the text file was written at, and typing can
+  ;; join its next keys to that state, which then no longer has the file's
+  ;; text. Either way the text is written again with the whole history.
+  (define (changes-text-state? s r)
+    (case (car r)
+      [(root prune) #t]
+      [(more) (eqv? (cadr r) (scratch-text-state s))]
+      [else #f]))
 
-  (define (take! b whole?)
-    (let ([records (if whole? (undo:take-all-records! b) (undo:take-records! b))])
-      (if (and records (not (whole-records? records)) (exists drops-state? records))
+  (define (take! s)
+    (let* ([b (scratch-buffer s)]
+           [records (if (scratch-whole? s) (undo:take-all-records! b) (undo:take-records! b))])
+      (if (and records (not (whole-records? records)) (exists (lambda (r) (changes-text-state? s r)) records))
           (undo:take-all-records! b)
           records)))
 
@@ -156,7 +163,7 @@
   ;; the newest text, and a restore that finds the log short of it keeps
   ;; the text and gives up the history.
   (define (flush! s)
-    (let* ([b (scratch-buffer s)] [records (take! b (scratch-whole? s))])
+    (let* ([b (scratch-buffer s)] [records (take! s)])
       (scratch-whole?-set! s #f)
       (when records
         (when (or (whole-records? records) (not (eq? (buffers:modified? b) (scratch-modified? s))))
@@ -263,6 +270,7 @@
               (report-warning 'scratch "the undo history of ~a could not be read back, so it keeps its text and starts a new history" name))
             (let ([s (add! b id (not (and installed? fits? (not torn?))))])
               (scratch-saved-id-set! s (and installed? saved-id))
+              (scratch-text-state-set! s state)
               (set! unrestored (remq e unrestored))))
           (modes:set-major-mode (restored-mode (vector-ref e 2)) b)))))
 
