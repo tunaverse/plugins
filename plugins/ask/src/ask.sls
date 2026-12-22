@@ -7,6 +7,9 @@
 (options:define-option file-name-reader (%no-reader 'ask:file-name-reader) procedure?
   "A procedure of a question, and optionally the folder to start in and then a file name to fill in after it or #f, that reads a file name and returns it, as Emacs's read-file-name-function.")
 
+(options:define-option naming? #f boolean?
+  "Whether the file name being asked for is of something to be made, so that the answer is the name typed and not a file like it; ask:new-file-name sets it for ask:file-name-reader.")
+
 (options:define-option line-reader (%no-reader 'ask:line-reader) procedure?
   "A procedure of a question and a default or #f that reads a line of text and returns it, as Emacs's read-string.")
 
@@ -61,6 +64,9 @@
      (unless (or (not initial) (string? initial))
        (assertion-violation 'ask:file-name "neither a string nor #f" initial))
      ((file-name-reader) question folder initial)]))
+
+(define (new-file-name . arguments)
+  (options:with ([naming? #t]) (apply file-name arguments)))
 
 (define (%check-default who default)
   (unless (or (not default) (string? default))

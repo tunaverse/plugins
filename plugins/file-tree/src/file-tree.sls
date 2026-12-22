@@ -968,7 +968,7 @@
     (for-each
       (lambda (path)
         (let ([name (path-last path)])
-          (file-operations:copy (list path) (ask:file-name (format "Copy ~a to: " name) (%with-slash folder) name))))
+          (file-operations:copy (list path) (ask:new-file-name (format "Copy ~a to: " name) (%with-slash folder) name))))
       here)))
 
 (commands:define-command (paste-files [folder (files:directory)])

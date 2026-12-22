@@ -273,7 +273,7 @@
 
 (define (%ask-target question paths start)
   (if (null? (cdr paths))
-      (ask:file-name question start (%name (car paths)))
+      (ask:new-file-name question start (%name (car paths)))
       (ask:file-name question start)))
 
 (define (ask-about paths ask)
@@ -524,12 +524,12 @@
       (%call-making (operation make) paths (lambda () (make! path))))
     (%tell! (operation make) (map %made paths))))
 
-(commands:define-command (make-folder [path (ask:file-name "Create folder: " (files:directory))])
+(commands:define-command (make-folder [path (ask:new-file-name "Create folder: " (files:directory))])
   "Makes the folder PATH and any missing folder above it."
   (%make! 'file-operations:make-folder "Cannot create folder ~a: it exists"
     (%named-path 'file-operations:make-folder path) files:make-folder))
 
-(commands:define-command (make-file [path (ask:file-name "Create empty file: " (files:directory))])
+(commands:define-command (make-file [path (ask:new-file-name "Create empty file: " (files:directory))])
   "Makes the empty file PATH and any missing folder above it."
   (%check-path 'file-operations:make-file path)
   (%make! 'file-operations:make-file "Cannot create file ~a: it exists"

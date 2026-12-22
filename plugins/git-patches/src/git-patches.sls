@@ -106,7 +106,7 @@
   (let loop ([a arguments] [acc '()])
     (if (or (null? a) (string=? (car a) "--")) (values (reverse acc) (if (null? a) '() (cdr a))) (loop (cdr a) (cons (car a) acc)))))
 
-(commands:define-command (save [file (begin (%diff-spec 'git-patches:save) (ask:file-name "Write patch file: " (%root)))]
+(commands:define-command (save [file (begin (%diff-spec 'git-patches:save) (ask:new-file-name "Write patch file: " (%root)))]
                                [buffer-arguments? (commands:prefix-argument)])
   "Writes the current diff buffer's diff to FILE as a patch, with the arguments git-patches:save-arguments returns for the buffer's own, or with C-u the buffer's own."
   (%check-strings 'git-patches:save (list file))

@@ -111,12 +111,13 @@
                        (minibuffer:add-keymap! p keymap)
                        (minibuffer:set-input! p (string-append (files:abbreviated-path dir) (or initial ""))))
                      (lambda ()
-                       (completion:read-or-input question
-                         (list (completion:source
-                                 (job %list-directory (cons (%home) dir))
-                                 (split %after-last-slash)
-                                 (category completion:file-category)))
-                         h)))])
+                       (options:with ([completion:read-preselect (if (ask:naming?) 'none (completion:read-preselect))])
+                         (completion:read-or-input question
+                           (list (completion:source
+                                   (job %list-directory (cons (%home) dir))
+                                   (split %after-last-slash)
+                                   (category completion:file-category)))
+                           h))))])
          (when h (%substitute-newest! h))
          (files:expanded-path (substitute-file-name name) dir)))]))
 

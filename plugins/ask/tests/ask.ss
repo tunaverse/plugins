@@ -53,6 +53,11 @@
     (let ([candidates (list (vector "TERM" "15. Termination") "HUP")])
       (check-equal? (list "Signal: " candidates "TERM") (ask:line-with-candidates "Signal: " candidates "TERM")))))
 
+(test "ask:new-file-name asks as ask:file-name does, and tells its reader that the name is of something new"
+  (options:with ([ask:file-name-reader (lambda (question . rest) (cons* (ask:naming?) question rest))])
+    (check-equal? '((#t "To: " "/home/ada/" "a.txt") (#f "File: "))
+      (list (ask:new-file-name "To: " "/home/ada/" "a.txt") (ask:file-name "File: ")))))
+
 (test "ask:file-name passes a starting folder to its reader when given one"
   (options:with ([ask:file-name-reader (lambda (question . folder) (cons question folder))])
     (check-equal? '("Copy notes.txt to: " "/home/ada/archive/") (ask:file-name "Copy notes.txt to: " "/home/ada/archive/"))

@@ -94,7 +94,7 @@
 (define (%read-arguments)
   (let* ([url (%read-source)]
          [start (or (and (folder) ((folder) url)) (files:directory) (getenv "HOME"))]
-         [to (files:expanded-path (ask:file-name "Clone to: " (%with-slash start) (%url-name url)))])
+         [to (files:expanded-path (ask:new-file-name "Clone to: " (%with-slash start) (%url-name url)))])
     (values url to (transient:arguments menu))))
 
 (define (%folder-empty? f) (null? (directory-list f)))

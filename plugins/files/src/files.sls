@@ -1130,7 +1130,7 @@
         path)))
 
 (define (%read-file-to-write)
-  (let ([buffer (buffers:current)] [path (ask:file-name "Write file: ")])
+  (let ([buffer (buffers:current)] [path (ask:new-file-name "Write file: ")])
     (check-path 'files:write-file path)
     (let ([path (%check-file-to-save 'files:write-file (true-path (%file-in-folder path buffer)) buffer)])
       (unless (commands:prefix-argument)

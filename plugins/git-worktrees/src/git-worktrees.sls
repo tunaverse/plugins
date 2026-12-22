@@ -26,7 +26,7 @@
 (define (%read-sibling-folder question branch)
   (let* ([root (git:repository-root (git-mode:current-repository))] [name (%last-name root)]
          [prefix (let find ([i 0]) (cond [(fx= i (string-length name)) name] [(char=? (string-ref name i) #\_) (substring name 0 i)] [else (find (fx+ i 1))]))])
-    (ask:file-name question (%parent root) (string-append prefix "_" (if branch (%dashed branch) "")))))
+    (ask:new-file-name question (%parent root) (string-append prefix "_" (if branch (%dashed branch) "")))))
 
 (options:define-option read-folder %read-sibling-folder procedure?
   "A procedure of a question and the branch to be checked out, or #f for a commit, that asks the new worktree's folder and returns it.")
@@ -82,7 +82,7 @@
 (define (%read-move)
   (let* ([repository (git-mode:current-repository)]
          [worktree (%choose "Move worktree" (cdr (%paths repository)) (%worktree-at-point))])
-    (values worktree (files:expanded-path (ask:file-name "Move worktree to: ")))))
+    (values worktree (files:expanded-path (ask:new-file-name "Move worktree to: ")))))
 
 (define (%main? worktree) (file-directory? (string-append (%with-slash worktree) ".git")))
 

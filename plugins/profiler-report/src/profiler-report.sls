@@ -343,12 +343,12 @@
     (set! %shown r)
     (%show! r)))
 
-(commands:define-command (profiler-write-report [path (ask:file-name "Write report to file: ")])
+(commands:define-command (profiler-write-report [path (ask:new-file-name "Write report to file: ")])
   "Writes the report *Profile* shows, else that of the last recording, to the file at PATH."
   (let ([report (text (%shown-recording 'profiler-write-report))])
     (%write-file! path (lambda (port) (put-string port report)))))
 
-(commands:define-command (profiler-report-write-profile [path (ask:file-name "Write profile to file: ")])
+(commands:define-command (profiler-report-write-profile [path (ask:new-file-name "Write profile to file: ")])
   "Writes the recording *Profile* shows, else the last recording, to the file at PATH as Scheme data, which profiler-find-profile reads."
   (let ([r (%shown-recording 'profiler-report-write-profile)])
     (%write-file! path (lambda (port) (write-recording r port)))))

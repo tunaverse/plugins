@@ -1,5 +1,5 @@
-(import (tuna) (test) (test-user) (options) (hooks) (tables) (keys) (commands) (kill-ring) (faces) (views) (layout)
-        (files) (ask) (minibuffer) (completion) (completion-list) (completion-annotations) (file-picker)
+(import (tuna) (test) (test-runner) (test-user) (options) (hooks) (tables) (keys) (commands) (kill-ring) (faces) (views) (layout)
+        (files) (file-operations) (ask) (minibuffer) (completion) (completion-list) (completion-annotations) (file-picker)
         (completion-test sessions) (minibuffer-test reading) (completion-test picking) (file-picker-test tree))
 
 (define (home-relative path)
@@ -46,6 +46,37 @@
     (choices)
     (test-user:press! "RET")
     (check-equal? (file-picker-test/tree:path "src/rel.txt") (minibuffer-test/reading:result r))))
+
+(test "RET at a name for something new takes what was typed, though a file is like it, and the file once moved to; a read of a file takes the file"
+  (define (asking ask keys)
+    (let ([r (minibuffer-test/reading:start! (lambda () (ask "Name: " "~/src/")))])
+      (test-user:type! "tex")
+      (check-equal? '("text.txt") (choices))
+      (test-user:press! keys)
+      (answer r)))
+  (check-equal? "/src/tex" (asking ask:new-file-name "RET"))
+  (check-equal? "/src/text.txt" (asking ask:new-file-name "C-n RET"))
+  (check-equal? "/src/text.txt" (asking ask:new-file-name "TAB RET"))
+  (check-equal? "/src/text.txt" (asking ask:file-name "RET")))
+
+(test "a file is renamed to a shorter name by RET"
+  (let ([path (lambda (name) (file-picker-test/tree:path (string-append "src/" name)))])
+    (call-with-output-file (path "todo.md") (lambda (port) (put-string port "x\n")))
+    (let ([r (minibuffer-test/reading:start! (lambda () (commands:run file-operations:rename-file)))])
+      (test-user:press! "C-a C-k")
+      (test-user:type! "~/src/todo.md")
+      (choices)
+      (let ([first (minibuffer:current-prompt)])
+        (test-user:press! "RET")
+        (test-runner:wait-until (lambda () (not (memq (minibuffer:current-prompt) (list first #f))))))
+      (check-equal? "~/src/todo.md" (minibuffer-test/reading:input))
+      (test-user:press! "DEL DEL DEL")
+      (choices)
+      (test-user:press! "RET")
+      (minibuffer-test/reading:result r))
+    (test-runner:wait-for-value '(#t #f) (lambda () (list (file-exists? (path "todo")) (file-exists? (path "todo.md")))))
+    (test-user:settle)
+    (delete-file (path "todo"))))
 
 (test "ask:file-name with a file name fills it in after the folder, as read-file-name's initial input, and RET takes it"
   (let ([r (minibuffer-test/reading:start! (lambda () (ask:file-name "Apply patch: " "~/src/" "text.txt")))])
