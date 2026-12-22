@@ -132,9 +132,6 @@
          [name (git-mode:read-word "Submodule name" default)])
     (values url path name (%filtered (transient:arguments menu) '("--force")))))
 
-(define (%delete-folder! path)
-  (if (files:delete-by-moving-to-trash?) (files:move-to-trash path) (files:delete-file path)))
-
 (define (%timestamp) (format-date-time "%-Y-%m-%d-%H:%M:%S" (current-zoned-date-time)))
 
 ;; As Magit's magit-submodule--maybe-reuse-gitdir: a module removed
@@ -146,14 +143,14 @@
       (case (ask:multiple-choice (string-append gitdir " already exists. ")
                                  (list (ask:option "u" "use it and create the working tree" 'use)
                                        (ask:option "r" "rename it and clone again" 'rename)
-                                       (ask:option "t" "trash it and clone again" 'trash)))
+                                       (ask:option "t" (if (files:delete-by-moving-to-trash?) "trash it and clone again" "delete it and clone again") 'trash)))
         [(use)
          (files:make-folder worktree)
          (call-with-output-file (string-append worktree "/.git")
            (lambda (p) (put-string p (string-append "gitdir: " (%relative-from gitdir worktree) "\n"))))
          (git-mode:run (git:find-repository worktree) '("reset" "--hard" "HEAD" "--"))]
         [(rename) (files:rename-file gitdir (string-append gitdir "-" (%timestamp)))]
-        [else (%delete-folder! gitdir)]))))
+        [else (files:trash-or-delete gitdir)]))))
 
 (define (%components path)
   (let loop ([i 0] [start 0] [acc '()])
@@ -215,7 +212,7 @@
     (for-each (lambda (m)
                 (let ([gitdir (string-append (git:repository-git-folder repository) "modules/" (cdr (assoc m names)))])
                   (when (file-exists? gitdir)
-                    (%delete-folder! gitdir))))
+                    (files:trash-or-delete gitdir))))
               named)))
 
 (commands:define-command (remove [(modules arguments trash-gitdirs?) (%read-remove)])
@@ -240,11 +237,13 @@
                                              (fold-left (lambda (acc m) (if (string=? acc "") m (string-append acc ", " m))) "" modified)))))
                   (remp (lambda (m) (member m modified)) modules)])])
           (unless (null? modules)
-            (let ([names (and (or trash-gitdirs? (offer-trash-gitdirs?)) (%module-names repository))])
+            (let ([names (and (or trash-gitdirs? (offer-trash-gitdirs?)) (%module-names repository))]
+                  [verb (if (files:delete-by-moving-to-trash?) "Trash" "Delete")])
               (git-mode:run repository (append '("submodule" "absorbgitdirs" "--") modules))
               (git-mode:run repository (append '("submodule" "deinit") arguments '("--") modules))
               (git-mode:run repository (append '("rm") arguments '("--") modules))
-              (when (and names (%confirmed-items? (git-mode:confirmation trash-module-gitdirs) modules "Trash gitdir of module" "Trash gitdirs of ~a modules"))
+              (when (and names (%confirmed-items? (git-mode:confirmation trash-module-gitdirs) modules
+                                (string-append verb " gitdir of module") (string-append verb " gitdirs of ~a modules")))
                 (%trash-gitdirs! repository modules names)))))))))
 
 (define (%visit-module! repository module other-view?)

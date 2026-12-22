@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-user) (test-runner) (options) (ask) (files) (views) (layout) (ui) (git) (git-mode) (git-status) (git-apply)
-        (git-diff) (git-status-test) (git-test repositories))
+        (git-diff) (git-status-test) (git-test repositories) (files-test trash))
 
 (define git! git-test/repositories:git!)
 
@@ -78,7 +78,7 @@
     (check-equal? (list "staged\n" (string-append "gone.txt\n" original)) (list (read "worktree/a.txt") (read "worktree/gone.txt")))
     (check-equal? "M  a.txt\n" (git-status-test:short "worktree"))))
 
-(test "a staged new file is deleted; one edited since leaves the index and keeps its text; a staged deletion comes back in the index"
+(test "a staged new file goes to the trash; one edited since leaves the index and keeps its text; a staged deletion comes back in the index"
   (let ([repo (repository! "staged")])
     (write! "staged/new.txt" "n\n")
     (write! "staged/kept.txt" "n\n")
@@ -89,7 +89,7 @@
     (discard! repo 'staged "new.txt")
     (discard! repo 'staged "kept.txt")
     (discard! repo 'staged "gone.txt")
-    (check-equal? '("Delete \"new.txt\"? " "Discard staged changes in \"kept.txt\"? " "Resurrect \"gone.txt\"? ") (asked))
+    (check-equal? '("Trash \"new.txt\"? " "Discard staged changes in \"kept.txt\"? " "Resurrect \"gone.txt\"? ") (asked))
     (check-equal? '(#f "edited\n" " D gone.txt\n?? kept.txt\n")
       (list (present? "staged/new.txt") (read "staged/kept.txt") (git-status-test:short "staged")))))
 
@@ -136,20 +136,21 @@
     (check-equal? '("For f.txt checkout: ") (asked))
     (check-equal? '("other\n" "M  f.txt\n") (list (read "conflict/f.txt") (git-status-test:short "conflict")))))
 
-(test "untracked files and folders are deleted, or moved to the trash while files:delete-by-moving-to-trash? holds"
+(test "untracked files and folders are moved to the trash, or deleted while files:delete-by-moving-to-trash? is #f"
   (let ([repo (repository! "untracked")])
     (for-each (lambda (f) (write! (string-append "untracked/" f) "x\n")) '("one.txt" "folder/deep/two.txt" "three.txt" "bin/four.txt"))
     (git-status-test:answer! #t)
     (discard! repo 'untracked "one.txt" "folder/")
-    (check-equal? '("one.txt\nfolder/\nDelete 2 files? ") (asked))
+    (check-equal? '("one.txt\nfolder/\nTrash 2 files? ") (asked))
     (check-equal? '(#f #f #t #t) (map (lambda (f) (present? (string-append "untracked/" f))) '("one.txt" "folder" "three.txt" "bin")))
-    (options:set! files:delete-by-moving-to-trash? #t)
+    (check-equal? '(#t #t) (map files-test/trash:holds? '("one.txt" "folder/deep/two.txt")))
+    (options:set! files:delete-by-moving-to-trash? #f)
     (git-status-test:answer! #t)
     (discard! repo 'untracked "three.txt" "bin/")
     (options:unset! files:delete-by-moving-to-trash?)
-    (check-equal? '("three.txt\nbin/\nTrash 2 files? ") (asked))
-    (check-equal? '(#f #f #t #t)
-      (map present? '("untracked/three.txt" "untracked/bin" ".local/share/Trash/files/three.txt" ".local/share/Trash/files/bin/four.txt")))))
+    (check-equal? '("three.txt\nbin/\nDelete 2 files? ") (asked))
+    (check-equal? '(#f #f #f #f)
+      (append (map present? '("untracked/three.txt" "untracked/bin")) (map files-test/trash:holds? '("three.txt" "bin"))))))
 
 (test "a file inside a folder that is wholly untracked is discarded alone"
   (let ([repo (repository! "inside")])
@@ -157,7 +158,7 @@
     (write! "inside/folder/two.txt" "2\n")
     (git-status-test:answer! #t)
     (discard! repo 'untracked "folder/one.txt")
-    (check-equal? '("Delete \"folder/one.txt\"? ") (asked))
+    (check-equal? '("Trash \"folder/one.txt\"? ") (asked))
     (check-equal? '(#f #t) (map present? '("inside/folder/one.txt" "inside/folder/two.txt")))))
 
 (define (several! name)
@@ -193,7 +194,7 @@
     (git! "kinds" "mv" "old/moves.txt" "moved.txt")
     (git-status-test:answer! #t #t #t #t)
     (discard! repo 'staged "a.txt" "new.txt" "later.txt" "gone.txt" "moved.txt")
-    (check-equal? '("Resurrect \"gone.txt\"? " "Delete \"new.txt\"? " "Undo rename old/moves.txt -> moved.txt? " "Discard staged changes in 2 files? ")
+    (check-equal? '("Resurrect \"gone.txt\"? " "Trash \"new.txt\"? " "Undo rename old/moves.txt -> moved.txt? " "Discard staged changes in 2 files? ")
       (asked))
     (check-equal? " D gone.txt\n?? later.txt\n" (git-status-test:short "kinds"))))
 
@@ -340,15 +341,26 @@
     (answers-again!)
     (check-equal? "edited\n" (read "failing/a.txt"))))
 
-(test "a deletion the file system refuses raises, and the files after it stay"
+(test "a deletion the file system refuses is told once the others are done, trashed or deleted, and the row of each file gone goes"
   (let ([repo (repository! "readonly")])
-    (write! "readonly/locked/one.txt" "1\n")
-    (write! "readonly/two.txt" "2\n")
-    (git-test/repositories:run! "readonly" "chmod" "555" "locked")
-    (git-status-test:answer! #t)
-    (check-raises i/o-error? (discard! repo 'untracked "locked/one.txt" "two.txt"))
-    (git-test/repositories:run! "readonly" "chmod" "755" "locked")
-    (check-equal? '(#t #t) (map present? '("readonly/locked/one.txt" "readonly/two.txt")))
+    (git-status:show repo)
+    (git-status-test:settle!)
+    (for-each
+      (lambda (trash? verb)
+        (options:set! files:delete-by-moving-to-trash? trash?)
+        (for-each (lambda (f) (write! (string-append "readonly/" f) "x\n")) '("a1.txt" "locked/one.txt" "z.txt"))
+        (git-mode:refresh-repository repo)
+        (git-test/repositories:run! "readonly" "chmod" "555" "locked")
+        (git-status-test:answer! #t)
+        (check-equal? (format "1 of 3 files failed: Cannot ~a \"locked/one.txt\": failed for ~~/readonly/locked/one.txt: permission denied" verb)
+          (refusal repo 'untracked "a1.txt" "locked/one.txt" "z.txt"))
+        (git-test/repositories:run! "readonly" "chmod" "755" "locked")
+        (git-status-test:settle!)
+        (check-equal? '(#f #t #f) (map present? '("readonly/a1.txt" "readonly/locked/one.txt" "readonly/z.txt")))
+        (check-equal? '(#f #f)
+          (map (lambda (f) (and (git-status-test:section (cons 'file f) '(untracked . #f)) #t)) '("a1.txt" "z.txt"))))
+      '(#t #f) '("trash" "delete"))
+    (options:unset! files:delete-by-moving-to-trash?)
     (asked)))
 
 (test "paths are strings or bytes, and hold spaces, quotes, line breaks and any letter"

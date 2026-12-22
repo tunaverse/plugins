@@ -1,5 +1,5 @@
 #!tuna
-(import (test-runner) (test-user) (eval-test caught-reports) (hooks) (options) (ask) (echo-area) (document) (buffers) (views) (layout) (dired))
+(import (test-runner) (test-user) (eval-test caught-reports) (hooks) (options) (ask) (echo-area) (document) (buffers) (views) (layout) (dired) (files-test trash))
 
 (define (home-path name) (string-append (getenv "HOME") "/" name))
 

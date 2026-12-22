@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-user) (test-runner) (options) (hooks) (commands) (buffers) (views) (layout) (ui) (files) (transient)
-        (git) (git-mode) (git-status) (git-submodules) (transient-test) (git-status-test) (git-submodules-test) (git-test repositories))
+        (git) (git-mode) (git-status) (git-submodules) (transient-test) (git-status-test) (git-submodules-test) (git-test repositories) (files-test trash))
 
 (options:set! git:command-log-size 1000)
 
@@ -63,11 +63,23 @@
   (git! "submodule" "update" "-q" "--init")
   (git-submodules-test:refresh! repo))
 
-(test "o C-u k asks Trash gitdir of module M? after removing it; y removes its git folder"
+(test "o C-u k asks Trash gitdir of module M? after removing it; y moves its git folder to the trash"
   (answer! "lib2" #t)
   (git-status-test:press! "o C-u k")
   (check-equal? '("Remove module: " "Trash gitdir of module lib2? ") (asked))
-  (check (not (file-exists? (git-submodules-test:path "repo/.git/modules/lib2"))))
+  (check-equal? '(#f #t) (list (file-exists? (git-submodules-test:path "repo/.git/modules/lib2")) (files-test/trash:holds? "lib2/HEAD")))
+  (git! "reset" "-q" "--hard")
+  (git! "submodule" "update" "-q" "--init")
+  (git-submodules-test:refresh! repo))
+
+(test "with files:delete-by-moving-to-trash? #f, o C-u k asks Delete gitdir of module M?, and y deletes its git folder outright"
+  (options:set! files:delete-by-moving-to-trash? #f)
+  (let ([before (files-test/trash:names)])
+    (answer! "lib2" #t)
+    (git-status-test:press! "o C-u k")
+    (check-equal? '("Remove module: " "Delete gitdir of module lib2? ") (asked))
+    (check-equal? (list #f before) (list (file-exists? (git-submodules-test:path "repo/.git/modules/lib2")) (files-test/trash:names))))
+  (options:unset! files:delete-by-moving-to-trash?)
   (git! "reset" "-q" "--hard")
   (git! "submodule" "update" "-q" "--init")
   (git-submodules-test:refresh! repo))

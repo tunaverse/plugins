@@ -3,14 +3,14 @@
           save-file fnv-basis look-at-file look-size look-binary?
           failure failure? failure-violation? failure-message failure-irritants failure-format?
           failure-base-condition same-file? inside-itself?
-          check-rename rename-path copy-path delete-path trash-path make-new-folder make-new-file
+          check-rename rename-path copy-path delete-path trash-path move-to-home-trash make-new-folder make-new-file
           write-new-file permission-mode name-limit file-name-extension-start utf8-prefix
           contents-document contents-length contents-hash contents-format contents-missing?
           contents-folder-missing? contents-write-protected?
           disk-fingerprint
           decode-bytes encode-document line-hunks new-line plain-text-format text-format? text-format-bom? text-format-crlf?
           text-format-literal?)
-  (import (chezscheme) (document) (sequence-diff) (files attributes) (files system) (files paths)
+  (import (chezscheme) (document) (sequence-diff) (files attributes) (files system) (files paths) (files mac-trash)
           (only (host) host-sync-file! host-set-modified-time! host-open-regular-file host-open-new-file
                 host-file-device-and-inode enotdir eisdir exdev enotempty))
 
@@ -565,16 +565,20 @@
     (when (file-exists? to #f)
       (delete-path to)))
 
+  (define (rename-errno from to)
+    (let-values ([(result errno)
+                  (call-with-c-string from
+                    (lambda (f) (call-with-c-string to (lambda (t) (c-rename f t)))))])
+      (if (fx= result 0) 0 errno)))
+
   ;; Across file systems rename(2) fails, and the file is copied, then
   ;; deleted, as mv does. moved is called once to holds the whole file,
   ;; before the deletion, which a cancel can stop part way.
   (define (rename-path from to replace? moved)
     (check-rename from to replace?)
-    (let-values ([(result errno)
-                  (call-with-c-string from
-                    (lambda (f) (call-with-c-string to (lambda (t) (c-rename f t)))))])
+    (let ([errno (rename-errno from to)])
       (cond
-        [(fx= result 0) (moved) #t]
+        [(fx= errno 0) (moved) #t]
         [(fx= errno exdev)
          (clear-target! to)
          (copy-path from to #f)
@@ -679,31 +683,70 @@
                   (if (and xdg (fx> (string-length xdg) 0)) xdg (join (or (getenv "HOME") "/") ".local/share")))])
       (join data "Trash")))
 
+  ;; A copy's folders have their originals' modes, which may refuse the
+  ;; deletion.
+  (define (delete-copy path)
+    (when (file-directory? path #f)
+      (chmod path #o700)
+      (for-each (lambda (name) (delete-copy (join path name))) (directory-list path)))
+    (if (file-directory? path #f) (delete-directory path #f) (delete-file path #f)))
+
   ;; The info file is made first and exclusively, so two trashings of
   ;; files with one name never take the same name, as the freedesktop.org
-  ;; trash specification asks.
-  (define (trash-path path)
-    (let* ([trash (trash-folder)] [files (join trash "files")] [info (join trash "info")])
+  ;; trash specification asks. A quit stops the job, which no guard sees,
+  ;; so a winder takes back a copy cut short, whose original is whole, and
+  ;; an info file that names nothing in the trash. No stop may come
+  ;; between that file's making and its noting, or it would stay.
+  (define (move-to-home-trash path)
+    (let* ([trash (trash-folder)] [files (join trash "files")] [info (join trash "info")] [ending ".trashinfo"]
+           [target #f] [info-file #f] [port #f] [copying? #f])
+      (define (claim! n)
+        (let* ([number (if (fx= n 1) "" (format ".~a" n))]
+               [name (string-append (utf8-prefix (path-last path) (fx- name-limit (string-length number) (string-length ending))) number)]
+               [its-info (join info (string-append name ending))])
+          (set! target (join files name))
+          (unless (and (not (file-exists? target #f))
+                       (with-interrupts-disabled
+                         (set! port (host-open-new-file its-info #o666 (buffer-mode none)))
+                         (when port (set! info-file its-info))
+                         port))
+            (claim! (fx+ n 1)))))
       (for-each (lambda (folder)
                   (unless (file-exists? folder)
                     (make-folders folder)
                     (chmod folder #o700)))
                 (list trash files info))
-      (let loop ([n 1])
-        (let* ([name (if (fx= n 1) (path-last path) (format "~a.~a" (path-last path) n))]
-               [info-file (join info (string-append name ".trashinfo"))]
-               [port (and (not (file-exists? (join files name) #f))
-                          (guard (c [(i/o-file-already-exists-error? c) #f])
-                            (open-file-output-port info-file (file-options) (buffer-mode block) (native-transcoder))))])
-          (if port
-              (begin
-                (call-with-port port
-                  (lambda (port)
-                    (put-string port (format "[Trash Info]\nPath=~a\nDeletionDate=~a\n" (percent-encoded path) (trash-date)))))
-                (guard (c [#t (delete-file info-file #f) (raise c)])
-                  (rename-path path (join files name) #f void))
-                #t)
-              (loop (fx+ n 1)))))))
+      (dynamic-wind
+        void
+        (lambda ()
+          (claim! 1)
+          (put-bytevector port (string->utf8 (format "[Trash Info]\nPath=~a\nDeletionDate=~a\n" (percent-encoded path) (trash-date))))
+          (close-port port)
+          (check-rename path target #f)
+          (let ([errno (rename-errno path target)])
+            (cond
+              [(fx= errno 0) (void)]
+              [(fx= errno exdev)
+               (set! copying? #t)
+               (copy-path path target #f)
+               (set! copying? #f)
+               (delete-path path)]
+              [else (raise-system-failure 'move-to-home-trash path errno)])))
+        (lambda ()
+          (when info-file
+            (close-port port)
+            (guard (c [(i/o-error? c) (void)])
+              (when copying? (delete-copy target)))
+            (unless (file-exists? target #f)
+              (delete-file info-file #f))
+            (set! info-file #f))))))
+
+  ;; The Finder shows nothing of the freedesktop.org trash.
+  (define (trash-path path)
+    (if (memq (machine-type) '(ta6osx tarm64osx))
+        (move-to-mac-trash path)
+        (move-to-home-trash path))
+    #t)
 
   (define (make-new-folder path)
     (check-absent 'make-new-folder path #f)

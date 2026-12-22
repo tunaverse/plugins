@@ -1915,7 +1915,7 @@
                (%apply-text-edits! conn b (cadddr step) (if existing (version-of b (caddr step)) (buffers:version b))))]
             [(create) (unless (file-exists? (cadr step)) (call-with-output-file (cadr step) (lambda (p) (void))))]
             [(rename) (files:rename-file (cadr step) (caddr step))]
-            [(delete) (files:delete-file (cadr step))]))
+            [(delete) (files:trash-or-delete (cadr step))]))
         steps))))
 
 (define (%execute-command who c command timeout)

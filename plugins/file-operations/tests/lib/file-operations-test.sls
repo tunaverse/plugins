@@ -1,5 +1,5 @@
 #!tuna
-(import (test-runner) (test-user) (eval-test caught-reports) (hooks) (tables) (keys) (modes) (buffers) (layout) (files) (files-test)
+(import (test-runner) (test-user) (eval-test caught-reports) (hooks) (tables) (keys) (modes) (buffers) (layout) (files) (files-test) (files-test trash)
         (file-operations))
 
 (tables:define-table keymap "Keys in a buffer whose file commands act on the paths a test chose.")
@@ -92,6 +92,7 @@
 (hooks:add! files:directory-finders %folder-of)
 (hooks:add! file-operations:after-operation %note)
 (keys:bind! keymap "D" file-operations:delete)
+(keys:bind! keymap "S-<delete>" file-operations:delete-permanently)
 (keys:bind! keymap "R" file-operations:rename)
 (keys:bind! keymap "C" file-operations:copy)
 (keys:bind! keymap "+" file-operations:make-folder)

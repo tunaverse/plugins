@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-user) (options) (buffers) (document) (views) (layout) (layout-split) (editing) (files) (ui) (git)
-        (git-mode) (git-status) (git-apply) (git-status-test) (git-test repositories))
+        (git-mode) (git-status) (git-apply) (git-status-test) (git-test repositories) (files-test trash))
 
 (define repo (git-status-test:fresh! "repo"))
 
@@ -124,22 +124,23 @@
   (check-equal? '(("Discard staged changes in \"am.txt\"? ") "?? am.txt\n" "one\ntwo\n") (list (asked) (short "am.txt") (read-file "am.txt")))
   (delete-file (git-status-test:path "repo/am.txt")))
 
-(test "k on an untracked file deletes it, or moves it to the trash while files:delete-by-moving-to-trash? holds; on Untracked files it asks once, listing them"
+(test "k on an untracked file moves it to the trash, or deletes it while files:delete-by-moving-to-trash? is #f; on Untracked files it asks once, listing them"
   (for-each (lambda (n) (write-file! (string-append "repo/" n) "x\n")) '("n1.txt" "n2.txt" "n3.txt"))
   (refresh!)
   (git-status-test:show-files! '(untracked . #f))
   (go-to-section! '(file . "n1.txt") '(untracked . #f))
   (discard! #t "k")
-  (check-equal? '(("Delete \"n1.txt\"? ") #f) (list (asked) (file-exists? (git-status-test:path "repo/n1.txt"))))
+  (check-equal? '(("Trash \"n1.txt\"? ") #f #t)
+                (list (asked) (file-exists? (git-status-test:path "repo/n1.txt")) (files-test/trash:holds? "n1.txt")))
   (check (not (member "n1.txt" (git-status-test:status))))
-  (options:set! files:delete-by-moving-to-trash? #t)
+  (options:set! files:delete-by-moving-to-trash? #f)
   (go-to-section! '(file . "n2.txt") '(untracked . #f))
   (discard! #t "k")
-  (check-equal? '(("Trash \"n2.txt\"? ") #f #t)
-                (list (asked) (file-exists? (git-status-test:path "repo/n2.txt")) (file-exists? (git-status-test:path ".local/share/Trash/files/n2.txt"))))
+  (check-equal? '(("Delete \"n2.txt\"? ") #f #f)
+                (list (asked) (file-exists? (git-status-test:path "repo/n2.txt")) (files-test/trash:holds? "n2.txt")))
   (go-to-section! '(untracked . #f))
   (discard! #t "k")
-  (check-equal? '(("n3.txt\nnew.txt\nTrash 2 files? ") #f #f)
+  (check-equal? '(("n3.txt\nnew.txt\nDelete 2 files? ") #f #f)
                 (list (asked) (file-exists? (git-status-test:path "repo/n3.txt")) (file-exists? (git-status-test:path "repo/new.txt"))))
   (options:unset! files:delete-by-moving-to-trash?))
 

@@ -129,10 +129,20 @@
         (git-mode:confirm (if trash? (git-mode:confirmation trash) (git-mode:confirmation delete)) question))
     trash?))
 
+;; Git's own remove refuses a locked worktree, but the trash would take
+;; it, and git would go on listing a folder that is gone.
+(define (%refuse-locked! repository worktree)
+  (let* ([w (find (lambda (w) (string=? (%with-slash worktree) (%with-slash (git:worktree-path w)))) (git:worktrees repository))]
+         [locked (and w (git:worktree-locked w))])
+    (when locked
+      (error 'git-worktrees:delete
+             (string-append "Cannot delete worktree \"" (%last-name worktree) "\": it is locked" (if (string? locked) (string-append ", lock reason: " locked) ""))))))
+
 (commands:define-command (delete [worktree (%read-delete)])
-  "Deletes WORKTREE, to the trash while files:delete-by-moving-to-trash? holds, then prunes the repository's worktrees; its branch stays."
+  "Deletes WORKTREE, to the trash while files:delete-by-moving-to-trash? holds, then prunes the repository's worktrees; its branch stays. A locked worktree is refused."
   (when (%main? worktree)
     (error 'git-worktrees:delete (string-append "Deleting " worktree " would delete the shared .git directory")))
+  (%refuse-locked! (git-mode:current-repository) worktree)
   (let* ([repository (git-mode:current-repository)] [primary (car (%paths repository))]
          [trash? (and (file-exists? worktree) (%confirm-delete! worktree))])
     (git-mode:call-with-failures-reported repository

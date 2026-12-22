@@ -219,11 +219,11 @@
               [(always) #t]
               [else (ask:yes-or-no? (format question (%name path)))]))))))
 
-(define (%delete-paths! paths chosen-by trash?)
+(define (%delete-paths! paths chosen-by trash? adverb)
   (if (%show-names-while " *Deletions*" (map %name paths)
-        (lambda () ((deletion-confirmer) (format "~a ~a? " (if trash? "Trash" "Delete") (%files-text paths chosen-by)))))
+        (lambda () ((deletion-confirmer) (format "~a ~a~a? " (if trash? "Trash" "Delete") (%files-text paths chosen-by) adverb))))
       (let ([allowed? (%recursion-allowed? (recursive-deletes)
-                        (if trash? "Recursively trash ~a? " "Recursively delete ~a? ") paths)])
+                        (string-append (if trash? "Recursively trash ~a" "Recursively delete ~a") adverb "? ") paths)])
         (%for-each-path! (operation delete) (if trash? "trash" "delete") (if trash? "Trashed" "Deleted") paths '()
           (lambda (path)
             (and (allowed? path)
@@ -236,7 +236,13 @@
   "Asks, then deletes PATHS, or moves them to the trash when files:delete-by-moving-to-trash? is true. CHOSEN-BY, the mark or the count that chose the paths, is for the question's words alone."
   (%check-paths 'file-operations:delete paths)
   (%check-chosen-by 'file-operations:delete chosen-by)
-  (%delete-paths! paths chosen-by (files:delete-by-moving-to-trash?)))
+  (%delete-paths! paths chosen-by (files:delete-by-moving-to-trash?) ""))
+
+(commands:define-command (delete-permanently [paths (chosen-paths)] [chosen-by (%count-or-mark)])
+  "Asks, then deletes PATHS outright, whatever files:delete-by-moving-to-trash? is, as file-operations:delete does with it false."
+  (%check-paths 'file-operations:delete-permanently paths)
+  (%check-chosen-by 'file-operations:delete-permanently chosen-by)
+  (%delete-paths! paths chosen-by #f " permanently"))
 
 ;; As Emacs's delete-file, C-u deletes outright where the files would go
 ;; to the trash.
@@ -246,7 +252,7 @@
 
 (commands:define-command (delete-file [(path trash?) (%read-deletion)])
   "Asks, then deletes PATH, a file or a folder, as file-operations:delete deletes one path, or with TRASH? moves it to the trash."
-  (%delete-paths! (list (%named-path 'file-operations:delete-file path)) #\* trash?))
+  (%delete-paths! (list (%named-path 'file-operations:delete-file path)) #\* trash? ""))
 
 ;; By the views after the selected one, as Emacs's dired-dwim-target-next
 ;; takes the next windows, rather than by which view was selected last.

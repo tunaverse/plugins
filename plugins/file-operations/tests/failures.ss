@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (hooks) (options) (ask) (buffers) (files) (files-test) (file-operations) (file-operations-test))
+(import (tuna) (test) (test-runner) (hooks) (options) (ask) (buffers) (files) (files-test) (files-test trash) (file-operations) (file-operations-test))
 
 (define asked-and-said file-operations-test:asked-and-said)
 
@@ -7,25 +7,26 @@
 (options:set! ask:yes-or-no-reader (files-test:answer #t))
 (options:set! ask:y-or-n-reader (files-test:answer #t))
 
+(define (starts-with? prefix s)
+  (and (<= (string-length prefix) (string-length s)) (string=? prefix (substring s 0 (string-length prefix)))))
+
 (files-test:folder! "~/f")
 (files-test:folder! "~/f/into")
 (file-operations-test:open! "~/f/")
 
 (define (vanishing path reply) (lambda (question . rest) (delete-file (files-test:expand path)) reply))
 
-(test "a file gone between the question and the deletion fails alone: the others are done, the summary names it, and after-operation is told that it is gone"
-  (file-operations-test:write! "~/f/a.txt" "~/f/b.txt" "~/f/c.txt")
-  (file-operations-test:choose! "~/f/a.txt" "~/f/b.txt" "~/f/c.txt")
-  (options:set! file-operations:deletion-confirmer (vanishing "~/f/b.txt" #t))
-  (check-equal? '("1 of 3 files failed: Cannot delete b.txt: failed for ~/f/b.txt: no such file or directory") (file-operations-test:said "D"))
-  (check-equal? '((delete ("~/f/a.txt" #f) ("~/f/b.txt" #f) ("~/f/c.txt" #f))) (file-operations-test:take-operations!))
-  (file-operations-test:write! "~/f/a.txt")
-  (file-operations-test:choose! "~/f/a.txt")
-  (options:set! files:delete-by-moving-to-trash? #t file-operations:deletion-confirmer (vanishing "~/f/a.txt" #t))
-  (check-equal? '("1 of 1 file failed: Cannot trash a.txt: failed for ~/f/a.txt: no such file or directory") (file-operations-test:said "D"))
-  (check-equal? '((delete ("~/f/a.txt" #f))) (file-operations-test:take-operations!))
-  (options:unset! files:delete-by-moving-to-trash?)
-  (options:unset! file-operations:deletion-confirmer))
+(test "a file gone between the question and the deletion fails alone, trashed or deleted: the others are done, the summary names it, and after-operation is told that it is gone"
+  (for-each
+    (lambda (trash? verb)
+      (options:set! files:delete-by-moving-to-trash? trash? file-operations:deletion-confirmer (vanishing "~/f/b.txt" #t))
+      (file-operations-test:write! "~/f/a.txt" "~/f/b.txt" "~/f/c.txt")
+      (file-operations-test:choose! "~/f/a.txt" "~/f/b.txt" "~/f/c.txt")
+      (check-equal? (list (format "1 of 3 files failed: Cannot ~a b.txt: failed for ~~/f/b.txt: no such file or directory" verb))
+        (file-operations-test:said "D"))
+      (check-equal? '((delete ("~/f/a.txt" #f) ("~/f/b.txt" #f) ("~/f/c.txt" #f))) (file-operations-test:take-operations!)))
+    '(#t #f) '("trash" "delete"))
+  (options:unset! files:delete-by-moving-to-trash? file-operations:deletion-confirmer))
 
 (test "a file gone while the target is read fails alone for R and C too"
   (for-each
@@ -41,7 +42,8 @@
 (if (zero? (c-geteuid))
     (test-runner:skip-test "a folder without permission" "root may read and write any folder")
     (begin
-      (test "a folder the user may not read fails alone, by its own reason, and the others are deleted"
+      (test "a folder the user may not read cannot be deleted outright: it fails alone, by its own reason, and the others are deleted"
+        (options:set! files:delete-by-moving-to-trash? #f)
         (files-test:folder! "~/f/closed")
         (file-operations-test:write! "~/f/closed/inside.txt" "~/f/open.txt")
         (files-test:set-mode! "~/f/closed" #o000)
@@ -50,17 +52,26 @@
                         ("1 of 2 files failed: Cannot delete closed: failed for ~/f/closed: permission denied"))
           (asked-and-said "D"))
         (check-equal? '((delete ("~/f/open.txt" #f))) (file-operations-test:take-operations!))
+        (options:unset! files:delete-by-moving-to-trash?)
         (files-test:set-mode! "~/f/closed" #o700)
         (check (files-test:exists? "~/f/closed/inside.txt")))
+      (test "a file in a folder the user may not write fails alone, and the others go to the trash"
+        (files-test:folder! "~/f/fixed")
+        (file-operations-test:write! "~/f/fixed/held.txt" "~/f/loose.txt")
+        (files-test:set-mode! "~/f/fixed" #o500)
+        (file-operations-test:choose! "~/f/fixed/held.txt" "~/f/loose.txt")
+        (check (starts-with? "1 of 2 files failed: Cannot trash held.txt: " (car (file-operations-test:said "D"))))
+        (check-equal? '((delete ("~/f/loose.txt" #f))) (file-operations-test:take-operations!))
+        (files-test:set-mode! "~/f/fixed" #o700)
+        (check-equal? '(#t #f #t) (list (files-test:exists? "~/f/fixed/held.txt") (files-test/trash:holds? "held.txt") (files-test/trash:holds? "loose.txt"))))
       (test "a folder that cannot be read is asked about, or refused, before it goes to the trash, as it may hold files"
         (files-test:set-mode! "~/f/closed" #o300)
-        (options:set! files:delete-by-moving-to-trash? #t file-operations:recursive-deletes (file-operations:recursion never))
+        (options:set! file-operations:recursive-deletes (file-operations:recursion never))
         (file-operations-test:choose! "~/f/closed")
         (check-equal? '(("Trash closed? ") ("1 of 1 file failed: Cannot trash closed: it cannot be read and may hold files")) (asked-and-said "D"))
         (options:unset! file-operations:recursive-deletes)
         (options:set! ask:yes-or-no-reader (files-test:replies #t #f))
         (check-equal? '(("Trash closed? " "Recursively trash closed? ") ("Trashed 0 files; declined closed")) (asked-and-said "D"))
-        (options:unset! files:delete-by-moving-to-trash?)
         (options:set! ask:yes-or-no-reader (files-test:answer #t))
         (files-test:set-mode! "~/f/closed" #o700)
         (check-equal? '(#t ()) (list (files-test:exists? "~/f/closed/inside.txt") (file-operations-test:take-operations!))))

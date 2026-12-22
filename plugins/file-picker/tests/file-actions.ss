@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (options) (keys) (buffers) (views) (minibuffer) (completion) (file-picker) (files) (files-test)
+(import (tuna) (test) (test-runner) (test-user) (options) (keys) (buffers) (views) (minibuffer) (completion) (file-picker) (files) (files-test) (files-test trash)
         (file-operations) (actions) (actions-test acting))
 
 (files-test:folder! "~/f")
@@ -29,7 +29,7 @@
     (lambda (key command) (check (eq? command (keys:lookup-in (list completion:file-action-keymap) key))))
     '("d" "r" "c" "+")
     (list file-operations:delete-file file-operations:rename-file file-operations:copy-file file-operations:make-folder))
-  (options:set! file-operations:deletion-confirmer (lambda (question) #t))
+  (options:set! file-operations:deletion-confirmer (files-test:answer #t))
   (act! "~/f/a.txt" "r")
   (test-runner:wait-until minibuffer:current-prompt)
   (test-user:settle)
@@ -50,5 +50,6 @@
   (wait-for-files! "b.txt" "c.txt")
   (act! "~/f/b.txt" "d")
   (wait-for-files! "c.txt")
+  (check (files-test/trash:holds? "b.txt"))
   (act! "~/f/made" "+")
   (wait-for-files! "c.txt" "made"))

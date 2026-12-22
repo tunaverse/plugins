@@ -435,6 +435,15 @@
         (string-append (fold-right (lambda (file listed) (string-append file "\n" listed)) "" files)
                        verb " " (number->string (length files)) " files? "))))
 
+(define (%raise-undeleted count failures)
+  (let ([verb (if (files:delete-by-moving-to-trash?) "trash" "delete")])
+    (raise
+      (condition (make-i/o-error) (make-who-condition 'git-apply:discard-files)
+                 (make-message-condition
+                   (format "~a of ~a failed: ~{~a~^; ~}" (length failures) (if (= count 1) "1 file" (format "~a files" count))
+                           (map (lambda (failure) (format "Cannot ~a ~a: ~a" verb (%quoted (car failure)) (condition-message (cdr failure))))
+                                failures)))))))
+
 (define (%delete-files! repository side changes current)
   (let ([files (map %change-path changes)] [root (git:repository-root repository)])
     (git-mode:confirm (if (files:delete-by-moving-to-trash?) (git-mode:confirmation trash) (git-mode:confirmation delete))
@@ -442,15 +451,19 @@
     (current changes)
     (when (eq? side 'staged)
       (git:run repository (append '("rm" "--cached" "--force" "-q" "--") files)))
-    (for-each (lambda (file)
-                (let ([path (string-append root file)])
-                  (when (or (file-exists? path #f) (file-directory? path))
-                    (if (files:delete-by-moving-to-trash?) (files:move-to-trash path) (files:delete-file path)))))
-              files)
-    ;; Deleting an untracked file runs no git command, so nothing else
-    ;; refreshes the repository's buffers.
-    (unless (eq? side 'staged)
-      (git-mode:refresh-repository repository))))
+    (let ([failures (fold-left
+                      (lambda (failures file)
+                        (guard (c [(i/o-error? c) (append failures (list (cons file c)))])
+                          (let ([path (string-append root file)])
+                            (when (or (file-exists? path #f) (file-directory? path)) (files:trash-or-delete path))
+                            failures)))
+                      '() files)])
+      ;; Deleting an untracked file runs no git command, so nothing else
+      ;; refreshes the repository's buffers.
+      (unless (eq? side 'staged)
+        (git-mode:refresh-repository repository))
+      (unless (null? failures)
+        (%raise-undeleted (length files) failures)))))
 
 (define (%undo-renames! repository side changes current)
   (let ([root (git:repository-root repository)])

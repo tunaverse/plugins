@@ -419,11 +419,11 @@
                   #t))))))
 
 (commands:define-command (delete [force (commands:prefix-argument)])
-  "Asks for a file, the visited one by default, and deletes it, asking nothing more: with git rm when tracked, C-u forcing it, else as files:delete-file."
+  "Asks for a file, the visited one by default, and deletes it, asking nothing more: with git rm when tracked, C-u forcing it, else to the trash while files:delete-by-moving-to-trash? holds."
   (let* ([repository (git-mode:current-repository)] [file (%read-file repository "Delete file" #f)])
     (if (%tracked? repository file)
         (%run repository (append '("rm") (if force '("--force") '()) (list "--" file)))
-        (files:delete-file (string-append (%root repository) file)))))
+        (files:trash-or-delete (string-append (%root repository) file)))))
 
 (commands:define-command (checkout)
   "Asks for a revision, the blob's or the current branch by default, and a file of it, and checks that file out from it."

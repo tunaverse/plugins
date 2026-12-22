@@ -34,7 +34,7 @@
       (quit!)
       (check-equal? '(("a.txt" "b.txt" "c.txt" "full" "into") () ()) (left)))
     '("D" "R" "C" "+" "f")
-    '("Delete * [2 files]? (yes or no) " "Move * [2 files] to: " "Copy * [2 files] to: " "Create folder: " "Create empty file: ")))
+    '("Trash * [2 files]? (yes or no) " "Move * [2 files] to: " "Copy * [2 files] to: " "Create folder: " "Create empty file: ")))
 
 (test "the question for one file's target holds its name, so a name typed over it renames the file"
   (file-operations-test:choose! "~/q/c.txt")
@@ -46,12 +46,12 @@
   (check-equal? '("Moved 1 file") (file-operations-test:summary))
   (check-equal? '(("a.txt" "b.txt" "d.md" "full" "into") () ((rename ("~/q/c.txt" "~/q/d.md")))) (left)))
 
-(test "C-g at Recursively delete keeps that folder and the files after it; after-operation hears of the files already deleted"
+(test "C-g at Recursively trash keeps that folder and the files after it; after-operation hears of the files already trashed"
   (file-operations-test:choose! "~/q/a.txt" "~/q/full" "~/q/b.txt")
   (test-user:press! "D")
-  (wait-for-question! "Delete * [3 files]? (yes or no) ")
+  (wait-for-question! "Trash * [3 files]? (yes or no) ")
   (answer! "yes")
-  (wait-for-question! "Recursively delete full? (yes or no) ")
+  (wait-for-question! "Recursively trash full? (yes or no) ")
   (quit!)
   (check-equal? '(("b.txt" "d.md" "full" "into") () ((delete ("~/q/a.txt" #f)))) (left)))
 

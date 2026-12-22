@@ -1,5 +1,5 @@
-(import (tuna) (test) (test-user) (test-runner) (options) (hooks) (buffers) (views) (layout) (ui) (files) (git) (git-mode)
-        (git-status) (git-worktrees) (transient-test) (git-status-test) (git-worktrees-test))
+(import (tuna) (test) (test-user) (test-runner) (options) (hooks) (ask) (buffers) (views) (layout) (ui) (files) (git) (git-mode)
+        (git-status) (git-worktrees) (transient-test) (git-status-test) (git-worktrees-test) (files-test trash))
 
 (define repo (git-worktrees-test:repository!))
 
@@ -126,38 +126,38 @@
   (check-equal? '((git-worktrees:move "You may not move the main working tree")) (git-status-test:press-reporting! "Z m"))
   (check-equal? (list (string-append "Move worktree (default " (slashed (home "repo")) "): ") "Move worktree to: ") (asked)))
 
-(test "k on a clean worktree's row asks Delete worktree \"NAME\"?, removes it with --force, then prunes; its branch stays"
+(test "k on a clean worktree's row asks Trash worktree \"NAME\"?, moves it to the trash, then prunes; its branch stays"
   (git-status-test:go-to! "feature ~/repo_feature/")
   (let ([n (length (git:commands repo))])
     (answer! "" #t)
     (git-status-test:press! "k")
-    (check-equal? (list (string-append "Delete worktree (default " (slashed (home "repo_feature")) "): ") "Delete worktree \"repo_feature\"? ")
+    (check-equal? (list (string-append "Delete worktree (default " (slashed (home "repo_feature")) "): ") "Trash worktree \"repo_feature\"? ")
                   (asked))
-    (check-equal? (list (list "worktree" "remove" "--force" (home "repo_feature")) '("worktree" "prune")) (commands-since repo n)))
-  (check (not (file-exists? (home "repo_feature"))))
+    (check-equal? '(("worktree" "prune")) (commands-since repo n)))
+  (check-equal? '(#f #t) (list (file-exists? (home "repo_feature")) (files-test/trash:holds? "repo_feature")))
   (check (not (member (slashed (home "repo_feature")) (git-worktrees-test:worktree-paths repo))))
   (check-equal? "feature" (git-worktrees-test:trimmed (git-worktrees-test:out "branch" "--list" "feature" "--format=%(refname:short)"))))
 
-(test "Z k: answering n deletes nothing; with delete in git-mode:no-confirm, a clean worktree goes unasked"
+(test "Z k: answering n deletes nothing; with trash in git-mode:no-confirm, a clean worktree goes unasked"
   (git-status-test:go-to! "Head:")
   (answer! (slashed (home "repo_fix-one")) #f)
   (check-equal? '((git-mode:confirm "Abort")) (git-status-test:press-reporting! "Z k"))
   (asked)
   (check (file-exists? (home "repo_fix-one")))
-  (options:set! git-mode:no-confirm (list (git-mode:confirmation delete)))
+  (options:set! git-mode:no-confirm (list (git-mode:confirmation trash)))
   (answer! (slashed (home "repo_fix-one")))
   (git-status-test:press! "Z k")
   (check-equal? '("Delete worktree: ") (asked))
   (check (not (file-exists? (home "repo_fix-one"))))
   (options:unset! git-mode:no-confirm))
 
-(test "Z k on a worktree with uncommitted changes asks Delete worktree \"NAME\" despite uncommitted changes?, whatever git-mode:no-confirm holds"
+(test "Z k on a worktree with uncommitted changes asks Trash worktree \"NAME\" despite uncommitted changes?, whatever git-mode:no-confirm holds"
   (git-worktrees-test:git! "worktree" "add" "-q" (home "repo_dirty") "HEAD~1")
   (git-test/repositories:write-file! "repo_dirty/new.txt" "new\n")
   (options:set! git-mode:no-confirm (list (git-mode:confirmation delete) (git-mode:confirmation trash)))
   (answer! (slashed (home "repo_dirty")) #f)
   (check-equal? '((git-worktrees:delete "Abort")) (git-status-test:press-reporting! "Z k"))
-  (check-equal? '("Delete worktree: " "Delete worktree \"repo_dirty\" despite uncommitted changes? ") (asked))
+  (check-equal? '("Delete worktree: " "Trash worktree \"repo_dirty\" despite uncommitted changes? ") (asked))
   (check (file-exists? (home "repo_dirty/new.txt")))
   (answer! (slashed (home "repo_dirty")) #t)
   (git-status-test:press! "Z k")
@@ -165,17 +165,16 @@
   (check (not (file-exists? (home "repo_dirty"))))
   (options:unset! git-mode:no-confirm))
 
-(test "while files:delete-by-moving-to-trash? holds, Z k asks Trash worktree \"NAME\"? and moves the folder to the trash, then prunes"
-  (git-worktrees-test:git! "worktree" "add" "-q" (home "repo_trash") "HEAD~1")
-  (options:set! files:delete-by-moving-to-trash? #t)
+(test "while files:delete-by-moving-to-trash? is #f, Z k asks Delete worktree \"NAME\"?, removes it with --force, then prunes"
+  (git-worktrees-test:git! "worktree" "add" "-q" (home "repo_outright") "HEAD~1")
+  (options:set! files:delete-by-moving-to-trash? #f)
   (let ([n (length (git:commands repo))])
-    (answer! (slashed (home "repo_trash")) #t)
+    (answer! (slashed (home "repo_outright")) #t)
     (git-status-test:press! "Z k")
-    (check-equal? '("Delete worktree: " "Trash worktree \"repo_trash\"? ") (asked))
-    (check-equal? '(("worktree" "prune")) (commands-since repo n)))
-  (check (not (file-exists? (home "repo_trash"))))
-  (check (file-exists? (home ".local/share/Trash/files/repo_trash")))
-  (check (not (member (slashed (home "repo_trash")) (git-worktrees-test:worktree-paths repo))))
+    (check-equal? '("Delete worktree: " "Delete worktree \"repo_outright\"? ") (asked))
+    (check-equal? (list (list "worktree" "remove" "--force" (home "repo_outright")) '("worktree" "prune")) (commands-since repo n)))
+  (check-equal? '(#f #f) (list (file-exists? (home "repo_outright")) (files-test/trash:holds? "repo_outright")))
+  (check (not (member (slashed (home "repo_outright")) (git-worktrees-test:worktree-paths repo))))
   (options:unset! files:delete-by-moving-to-trash?))
 
 (test "Z k on the main worktree's row says it would delete the shared .git folder"
@@ -185,17 +184,44 @@
                 (git-status-test:press-reporting! "Z k"))
   (asked))
 
-(test "a remove git refuses, as of a locked worktree, stops before the prune"
+(test "Z k on a locked worktree is refused before any question, with git's reason for the lock when it has one, whatever files:delete-by-moving-to-trash? is; unlocked, it goes and git lists it no more"
+  (define (refused)
+    (answer! (slashed (home "repo_kept")))
+    (let* ([n (length (git:commands repo))] [reported (git-status-test:press-reporting! "Z k")])
+      (check-equal? '(("Delete worktree: ") () #t) (list (asked) (commands-since repo n) (file-exists? (home "repo_kept"))))
+      reported))
+  (git-worktrees-test:git! "worktree" "add" "-q" (home "repo_kept") "HEAD~1")
+  (git-status-test:go-to! "Head:")
+  (for-each
+    (lambda (trash?)
+      (options:set! files:delete-by-moving-to-trash? trash?)
+      (git-worktrees-test:git! "worktree" "lock" (home "repo_kept"))
+      (check-equal? '((git-worktrees:delete "Cannot delete worktree \"repo_kept\": it is locked")) (refused))
+      (git-worktrees-test:git! "worktree" "unlock" (home "repo_kept"))
+      (git-worktrees-test:git! "worktree" "lock" "--reason" "on a USB disk" (home "repo_kept"))
+      (check-equal? '((git-worktrees:delete "Cannot delete worktree \"repo_kept\": it is locked, lock reason: on a USB disk")) (refused))
+      (git-worktrees-test:git! "worktree" "unlock" (home "repo_kept")))
+    '(#t #f))
+  (options:unset! files:delete-by-moving-to-trash?)
+  (answer! (slashed (home "repo_kept")) #t)
+  (git-status-test:press! "Z k")
+  (check-equal? '("Delete worktree: " "Trash worktree \"repo_kept\"? ") (asked))
+  (check (files-test/trash:holds? "repo_kept"))
+  (check (not (member (slashed (home "repo_kept")) (git-worktrees-test:worktree-paths repo)))))
+
+(test "with files:delete-by-moving-to-trash? #f, a remove git refuses, as of a worktree locked while the question is open, stops before the prune"
+  (options:set! files:delete-by-moving-to-trash? #f)
   (git-worktrees-test:git! "worktree" "add" "-q" (home "repo_locked") "HEAD~1")
-  (git-worktrees-test:git! "worktree" "lock" (home "repo_locked"))
   (git-status-test:take-said!)
+  (options:set! ask:y-or-n-reader (lambda (question) (git-worktrees-test:git! "worktree" "lock" (home "repo_locked")) #t))
   (let ([n (length (git:commands repo))])
-    (answer! (slashed (home "repo_locked")) #t)
+    (answer! (slashed (home "repo_locked")))
     (git-status-test:press! "Z k")
     (asked)
     (check-equal? (list (list "worktree" "remove" "--force" (home "repo_locked"))) (commands-since repo n)))
   (check (exists (lambda (s) (git-status-test:contains? s "Git error: cannot remove a locked working tree")) (git-status-test:take-said!)))
-  (check (file-exists? (home "repo_locked"))))
+  (check (file-exists? (home "repo_locked")))
+  (options:unset! ask:y-or-n-reader files:delete-by-moving-to-trash?))
 
 (test "Z k from the deleted worktree's own status buffer shows the main worktree's status, reporting nothing"
   (git-worktrees-test:git! "worktree" "add" "-q" (home "repo_self") "HEAD~1")
@@ -203,7 +229,7 @@
   (git-status-test:settle!)
   (answer! (slashed (home "repo_self")) #t)
   (check-equal? '() (git-status-test:press-reporting! "Z k"))
-  (check-equal? (list "Delete worktree: " "Delete worktree \"repo_self\"? ")
+  (check-equal? (list "Delete worktree: " "Trash worktree \"repo_self\"? ")
                 (asked))
   (check-equal? "*git: repo*" (git-status-test:shown-buffer))
   (check (not (file-exists? (home "repo_self"))))

@@ -790,8 +790,8 @@
              (ask:message "(Nothing done)")]
             [(and deletion? (not switched?))
              (let ([path (files:path target)])
-               (when (ask:y-or-n? (string-append "Delete file " (files:abbreviated-path path) "? "))
-                 (if (files:delete-by-moving-to-trash?) (files:move-to-trash path) (files:delete-file path))
+               (when (ask:y-or-n? (string-append (if (files:delete-by-moving-to-trash?) "Trash file " "Delete file ") (files:abbreviated-path path) "? "))
+                 (files:trash-or-delete path)
                  (buffers:kill! target)))]
             [else
              (%replace-text! location (%location-destination location))

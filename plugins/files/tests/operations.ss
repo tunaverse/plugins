@@ -146,14 +146,6 @@
   (check (files-test:exists? "~/g/h/i"))
   (check-equal? '(files:make-folder "file exists") (raised (lambda () (files:make-folder "~/g/h")))))
 
-(test "files:move-to-trash moves to the freedesktop.org trash with a .trashinfo naming the path; a second file of the name gets another"
-  (files:move-to-trash "~/g/h")
-  (files:make-folder "~/g/h")
-  (files:move-to-trash "~/g/h")
-  (check-equal? '(("h" "h.2") ("h.2.trashinfo" "h.trashinfo") "[Trash Info]\nPath=")
-    (list (files-test:folder-files "~/.local/share/Trash/files") (files-test:folder-files "~/.local/share/Trash/info")
-          (substring (files-test:read-text "~/.local/share/Trash/info/h.trashinfo") 0 18))))
-
 (define listing (buffers:make "listing of e" ""))
 
 (define visitors-asked '())

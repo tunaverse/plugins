@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (eval-test caught-reports) (hooks) (options) (tables) (ask) (keys) (document) (buffers)
-        (views) (layout) (layout-split) (modes) (files attributes) (files) (kill-ring) (files-test) (file-operations)
+        (views) (layout) (layout-split) (modes) (files attributes) (files) (kill-ring) (files-test) (files-test trash) (file-operations)
         (file-operations-test))
 
 (define asked-and-said file-operations-test:asked-and-said)
@@ -32,10 +32,10 @@
 
 (file-operations-test:open! "~/ops/")
 
-(test "D asks with deletion-confirmer, deletes the chosen path and tells after-operation"
-  (check-equal? '(("Delete a.txt? ") ("Deleted 1 file")) (asked-and-said "D"))
-  (check-equal? '(#f ((delete ("~/ops/a.txt" #f))))
-    (list (files-test:exists? "~/ops/a.txt") (file-operations-test:take-operations!))))
+(test "D asks with deletion-confirmer, moves the chosen path to the trash and tells after-operation"
+  (check-equal? '(("Trash a.txt? ") ("Trashed 1 file")) (asked-and-said "D"))
+  (check-equal? '(#f #t ((delete ("~/ops/a.txt" #f))))
+    (list (files-test:exists? "~/ops/a.txt") (files-test/trash:holds? "a.txt") (file-operations-test:take-operations!))))
 
 (define shown-while-asking #f)
 
@@ -48,7 +48,7 @@
 (test "several paths are named in *Deletions* while it asks; a folder that holds files is asked about, as recursive-deletes is top"
   (file-operations-test:choose! "~/ops/b.txt" "~/ops/full")
   (options:set! file-operations:deletion-confirmer note-deletions)
-  (check-equal? '(("Delete * [2 files]? " "Recursively delete full? ") ("Deleted 2 files")) (asked-and-said "D"))
+  (check-equal? '(("Trash * [2 files]? " "Recursively trash full? ") ("Trashed 2 files")) (asked-and-said "D"))
   (check-equal? '("b.txt\nfull\n" #f ("c.txt") ((delete ("~/ops/b.txt" #f) ("~/ops/full" #f))))
     (list shown-while-asking (buffers:find " *Deletions*") (files-test:folder-files "~/ops") (file-operations-test:take-operations!)))
   (options:unset! file-operations:deletion-confirmer))
@@ -58,7 +58,7 @@
   (file-operations-test:write! "~/ops/keep/inside.txt" "~/ops/gone.txt")
   (file-operations-test:choose! "~/ops/keep" "~/ops/gone.txt")
   (options:set! file-operations:recursive-deletes (file-operations:recursion never))
-  (check-equal? '(("Delete * [2 files]? ") ("1 of 2 files failed: Cannot delete keep: it holds files")) (asked-and-said "D"))
+  (check-equal? '(("Trash * [2 files]? ") ("1 of 2 files failed: Cannot trash keep: it holds files")) (asked-and-said "D"))
   (check-equal? '(("c.txt" "keep") ((delete ("~/ops/gone.txt" #f))))
     (list (files-test:folder-files "~/ops") (file-operations-test:take-operations!)))
   (options:unset! file-operations:recursive-deletes))
@@ -66,18 +66,17 @@
 (test "a folder the user declines to delete is named apart, and after-operation is not called when nothing was done"
   (file-operations-test:choose! "~/ops/keep")
   (options:set! ask:yes-or-no-reader (files-test:replies #t #f))
-  (check-equal? '(("Delete keep? " "Recursively delete keep? ") ("Deleted 0 files; declined keep")) (asked-and-said "D"))
+  (check-equal? '(("Trash keep? " "Recursively trash keep? ") ("Trashed 0 files; declined keep")) (asked-and-said "D"))
   (options:set! ask:yes-or-no-reader (files-test:answer #f))
-  (check-equal? '(("Delete keep? ") ("(No deletions performed)")) (asked-and-said "D"))
+  (check-equal? '(("Trash keep? ") ("(No deletions performed)")) (asked-and-said "D"))
   (check-equal? '(#t ()) (list (files-test:exists? "~/ops/keep/inside.txt") (file-operations-test:take-operations!)))
   (options:set! ask:yes-or-no-reader (files-test:answer #t)))
 
-(test "with files:delete-by-moving-to-trash?, the questions say trash and the files go to the freedesktop.org trash, with their .trashinfo"
-  (options:set! files:delete-by-moving-to-trash? #t)
-  (check-equal? '(("Trash keep? " "Recursively trash keep? ") ("Trashed 1 file")) (asked-and-said "D"))
-  (check-equal? '(#f #t #t ((delete ("~/ops/keep" #f))))
-    (list (files-test:exists? "~/ops/keep") (files-test:exists? "~/.local/share/Trash/files/keep/inside.txt")
-          (files-test:exists? "~/.local/share/Trash/info/keep.trashinfo") (file-operations-test:take-operations!)))
+(test "with files:delete-by-moving-to-trash? #f, D's questions say delete, and the files are gone outright"
+  (options:set! files:delete-by-moving-to-trash? #f)
+  (check-equal? '(("Delete keep? " "Recursively delete keep? ") ("Deleted 1 file")) (asked-and-said "D"))
+  (check-equal? '(#f #f ((delete ("~/ops/keep" #f))))
+    (list (files-test:exists? "~/ops/keep") (files-test/trash:holds? "keep") (file-operations-test:take-operations!)))
   (options:unset! files:delete-by-moving-to-trash?))
 
 (test "the question names how several files were chosen: the count typed, else *, or what the caller gives, which is a mark or a count"
@@ -89,8 +88,8 @@
     (file-operations:delete paths #\D)
     (file-operations:delete paths 2)
     (for-each (lambda (chosen-by) (check-raises assertion-violation? (file-operations:delete paths chosen-by))) '("D" 0 #f)))
-  (check-equal? '("Delete * [2 files]? " "Delete [next 2 files]? " "Delete [next -2 files]? " "Delete * [2 files]? "
-                  "Delete D [2 files]? " "Delete [next 2 files]? ")
+  (check-equal? '("Trash * [2 files]? " "Trash [next 2 files]? " "Trash [next -2 files]? " "Trash * [2 files]? "
+                  "Trash D [2 files]? " "Trash [next 2 files]? ")
     (files-test:questions))
   (options:unset! file-operations:deletion-confirmer))
 
@@ -226,7 +225,8 @@
 (test "a path given by code that is no path, or none at all, raises before anything is asked"
   (files-test:questions)
   (for-each (lambda (thunk) (check-raises assertion-violation? (thunk)))
-    (list (lambda () (file-operations:delete '() #\*)) (lambda () (file-operations:rename '(1) "~/x")) (lambda () (file-operations:copy '(1) "~/x"))
+    (list (lambda () (file-operations:delete '() #\*)) (lambda () (file-operations:delete-permanently '() #\*))
+          (lambda () (file-operations:delete-permanently '("/a") "D")) (lambda () (file-operations:rename '(1) "~/x")) (lambda () (file-operations:copy '(1) "~/x"))
           (lambda () (file-operations:copy '("/a") 1)) (lambda () (file-operations:make-folder 1)) (lambda () (file-operations:make-file 1))
           (lambda () (file-operations:copy-names-as-kill "a"))))
   (check-equal? '() (files-test:questions)))
@@ -288,6 +288,6 @@
   (let ([said #f])
     (check-equal? '("an entry's own trouble")
       (map condition-message (eval-test/caught-reports:during (lambda () (set! said (file-operations-test:said "D"))))))
-    (check-equal? '((()) ("Deleted 1 file") ((delete ("~/ops/e.txt" #f)))) (list told said (file-operations-test:take-operations!))))
+    (check-equal? '((()) ("Trashed 1 file") ((delete ("~/ops/e.txt" #f)))) (list told said (file-operations-test:take-operations!))))
   (hooks:remove! file-operations:after-operation raising)
   (hooks:remove! file-operations:after-operation note-first))

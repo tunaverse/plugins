@@ -1,4 +1,4 @@
-(import (tuna) (test) (options) (buffers) (document) (views) (layout) (layout-split) (files) (undo) (diff-mode) (diff-mode-test))
+(import (tuna) (test) (options) (buffers) (document) (views) (layout) (layout-split) (files) (undo) (diff-mode) (diff-mode-test) (files-test trash))
 
 (define before "zero\none\ntwo\nthree\nfour\nfive\nsix\n")
 
@@ -92,16 +92,21 @@
   (check-equal? '("Use C-u C-c C-a to apply it to the other file") (diff-mode-test:reported "C-c C-a"))
   (check-equal? '("Really apply this hunk to c.txt~? ") (diff-mode-test:take-asked!)))
 
-(test "a hunk deleting its whole file asks Delete file; y deletes it and kills its buffer"
-  (diff-mode-test:write! "q/gone.txt" "x\ny\n")
-  (diff-mode-test:write! "q/g.diff" "--- a/gone.txt\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-x\n-y\n")
-  (diff-mode-test:visit! "q/g.diff")
+(define (apply-deletion! name)
+  (diff-mode-test:write! (string-append "q/" name) "x\ny\n")
+  (diff-mode-test:write! (string-append "q/" name ".diff") (format "--- a/~a\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-x\n-y\n" name))
+  (diff-mode-test:visit! (string-append "q/" name ".diff"))
   (diff-mode-test:go-to-line! 3)
   (diff-mode-test:answer! #t)
   (diff-mode-test:press! "C-c C-a")
-  (check-equal? (list '("Delete file ~/q/gone.txt? ") #f #f)
-                (list (diff-mode-test:take-asked!) (file-exists? (diff-mode-test:path "q/gone.txt"))
-                      (files:buffer-visiting (diff-mode-test:path "q/gone.txt")))))
+  (list (diff-mode-test:take-asked!) (file-exists? (diff-mode-test:path (string-append "q/" name)))
+        (files:buffer-visiting (diff-mode-test:path (string-append "q/" name))) (files-test/trash:holds? name)))
+
+(test "a hunk deleting its whole file asks Trash file; y moves it to the trash and kills its buffer; with files:delete-by-moving-to-trash? #f it says Delete, and deletes"
+  (check-equal? '(("Trash file ~/q/gone.txt? ") #f #f #t) (apply-deletion! "gone.txt"))
+  (options:set! files:delete-by-moving-to-trash? #f)
+  (check-equal? '(("Delete file ~/q/outright.txt? ") #f #f #f) (apply-deletion! "outright.txt"))
+  (options:unset! files:delete-by-moving-to-trash?))
 
 (test "with the region, C-c C-a applies every hunk it overlaps, unsaved"
   (back!)

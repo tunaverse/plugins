@@ -1,6 +1,6 @@
 (import (tuna) (test) (test-runner) (test-user) (buffers) (document) (files) (layout) (views) (modes) (options) (transient) (editing) (undo)
         (git) (git-mode) (git-diff) (git-log) (git-status) (chez-scheme) (git-file) (transient-test) (git-status-test)
-        (git-file-test) (git-test repositories))
+        (git-file-test) (git-test repositories) (files-test trash))
 
 (define repo (git-file-test:repository! "repo"))
 
@@ -87,7 +87,7 @@
   (check-equal? (list (string-append "Destination directory " (git-test/repositories:path "repo/none") "/ does not exist"))
                 (menu-messages-during ", r")))
 
-(test ", k asks Delete file and deletes a tracked file with git rm, asking nothing more; an untracked one as a file"
+(test ", k asks Delete file and deletes a tracked file with git rm, asking nothing more; an untracked one goes to the trash, or with files:delete-by-moving-to-trash? #f is deleted outright"
   (git-test/repositories:write-file! "repo/doomed.txt" "x\n")
   (git! "repo" "add" "doomed.txt")
   (git! "repo" "commit" "-qm" "doomed")
@@ -98,7 +98,13 @@
   (check-equal? "D  doomed.txt\n" (short-status "doomed.txt"))
   (git-status-test:answer! "new.txt")
   (git-file-test:menu! ", k")
-  (check (not (file-exists? (git-test/repositories:path "repo/new.txt")))))
+  (check-equal? '(#f #t) (list (file-exists? (git-test/repositories:path "repo/new.txt")) (files-test/trash:holds? "new.txt")))
+  (git-test/repositories:write-file! "repo/outright.txt" "x\n")
+  (options:set! files:delete-by-moving-to-trash? #f)
+  (git-status-test:answer! "outright.txt")
+  (git-file-test:menu! ", k")
+  (options:unset! files:delete-by-moving-to-trash?)
+  (check-equal? '(#f #f) (list (file-exists? (git-test/repositories:path "repo/outright.txt")) (files-test/trash:holds? "outright.txt"))))
 
 (test ", c asks a revision and a file of it, and checks the file out from it"
   (git-status-test:take-asked!)

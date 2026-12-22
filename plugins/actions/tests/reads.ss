@@ -1,6 +1,6 @@
 (import (tuna) (test) (test-user) (test-runner) (options) (tables) (keys) (commands) (buffers) (document) (views) (layout) (files) (file-operations)
         (kill-ring) (editing) (minibuffer) (completion) (completion-list) (echo-area) (buffer-picker) (file-picker)
-        (command-picker) (help) (dired) (which-key) (actions) (actions-test acting) (minibuffer-test screen))
+        (command-picker) (help) (dired) (which-key) (actions) (actions-test acting) (minibuffer-test screen) (files-test trash))
 
 (buffers:make "*scratch*" "")
 
@@ -224,7 +224,7 @@
   (test-user:press! "+")
   (test-runner:wait-until (lambda () (file-directory? (home-file "src/made")))))
 
-(test "d deletes a file chosen in C-x C-f, after asking"
+(test "d moves a file chosen in C-x C-f to the trash, after asking"
   (write-file! "src/doomed.txt" "doomed\n")
   (options:set! file-operations:deletion-confirmer (lambda (question) #t))
   (test-user:press! "C-x C-f")
@@ -234,6 +234,7 @@
   (check-equal? "Act on ~/src/doomed.txt: " (actions-test/acting:action-prompt))
   (test-user:press! "d")
   (test-runner:wait-until (lambda () (not (file-exists? (home-file "src/doomed.txt")))))
+  (check (files-test/trash:holds? "doomed.txt"))
   (options:unset! file-operations:deletion-confirmer))
 
 (test "a click while C-. reads the action is not an action, and the read stays"

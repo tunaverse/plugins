@@ -1,4 +1,4 @@
-(import (tuna) (test) (options) (ask) (keys) (buffers) (layout) (files) (files-test) (file-operations) (file-operations-test))
+(import (tuna) (test) (options) (ask) (keys) (buffers) (layout) (files) (files-test) (files-test trash) (file-operations) (file-operations-test))
 
 (define asked-and-said file-operations-test:asked-and-said)
 
@@ -16,25 +16,26 @@
 
 (define (answer-files! . paths) (options:set! ask:file-name-reader (apply files-test:replies paths)))
 
-(test "delete-file reads a file name, then asks as delete does and deletes it, in a view that has no path finder"
+(test "delete-file reads a file name, then asks as delete does and moves it to the trash, in a view that has no path finder"
   (answer-files! "~/names/a.txt")
-  (check-equal? '(("Delete file: " "Delete a.txt? ") ("Deleted 1 file")) (asked-and-said "C-c d"))
-  (check-equal? '(#f ((delete ("~/names/a.txt" #f)))) (list (files-test:exists? "~/names/a.txt") (file-operations-test:take-operations!))))
+  (check-equal? '(("Move file to trash: " "Trash a.txt? ") ("Trashed 1 file")) (asked-and-said "C-c d"))
+  (check-equal? '(#f #t ((delete ("~/names/a.txt" #f))))
+    (list (files-test:exists? "~/names/a.txt") (files-test/trash:holds? "a.txt") (file-operations-test:take-operations!))))
 
 (test "delete-file deletes a folder named with a final slash, asking about the files it holds"
   (answer-files! "~/names/full/")
-  (check-equal? '(("Delete file: " "Delete full? " "Recursively delete full? ") ("Deleted 1 file")) (asked-and-said "C-c d"))
+  (check-equal? '(("Move file to trash: " "Trash full? " "Recursively trash full? ") ("Trashed 1 file")) (asked-and-said "C-c d"))
   (check-equal? #f (files-test:exists? "~/names/full")))
 
-(test "with files:delete-by-moving-to-trash?, delete-file asks to move the file to the trash and does; C-u deletes it outright"
+(test "delete-file deletes outright, and says delete, with C-u and with files:delete-by-moving-to-trash? #f"
   (file-operations-test:write! "~/names/e.txt" "~/names/f.txt")
-  (options:set! files:delete-by-moving-to-trash? #t)
   (answer-files! "~/names/e.txt")
-  (check-equal? '(("Move file to trash: " "Trash e.txt? ") ("Trashed 1 file")) (asked-and-said "C-c d"))
-  (check-equal? '(#f #t) (map files-test:exists? '("~/names/e.txt" "~/.local/share/Trash/files/e.txt")))
+  (check-equal? '(("Delete file: " "Delete e.txt? ") ("Deleted 1 file")) (asked-and-said "C-u C-c d"))
+  (options:set! files:delete-by-moving-to-trash? #f)
   (answer-files! "~/names/f.txt")
-  (check-equal? '(("Delete file: " "Delete f.txt? ") ("Deleted 1 file")) (asked-and-said "C-u C-c d"))
-  (check-equal? '(#f #f) (map files-test:exists? '("~/names/f.txt" "~/.local/share/Trash/files/f.txt")))
+  (check-equal? '(("Delete file: " "Delete f.txt? ") ("Deleted 1 file")) (asked-and-said "C-c d"))
+  (check-equal? '(#f #f #f #f)
+    (append (map files-test:exists? '("~/names/e.txt" "~/names/f.txt")) (map files-test/trash:holds? '("e.txt" "f.txt"))))
   (options:unset! files:delete-by-moving-to-trash?))
 
 (test "the three commands take a path as typed, with ~ and a final slash, when called from code"

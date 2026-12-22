@@ -1125,6 +1125,7 @@
 (keys:bind! keymap "* *" mark-executables)
 (keys:bind! keymap "x" delete-flagged)
 (keys:bind! keymap "D" file-operations:delete)
+(keys:bind! keymap "S-<delete>" file-operations:delete-permanently)
 (keys:bind! keymap "R" file-operations:rename)
 (keys:bind! keymap "C" file-operations:copy)
 (keys:bind! keymap "+" file-operations:make-folder)

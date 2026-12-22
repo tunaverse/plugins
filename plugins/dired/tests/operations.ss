@@ -1,5 +1,5 @@
 (import (tuna) (test) (eval-test caught-reports) (test-runner) (test-user) (hooks) (options) (ask) (commands) (buffers) (views) (layout)
-        (layout-split) (keys) (minibuffer) (completion) (files) (file-operations) (undo) (dired) (dired-test))
+        (layout-split) (keys) (minibuffer) (completion) (files) (file-operations) (undo) (dired) (dired-test) (files-test trash))
 
 (define (lines) (dired-test:shown-lines))
 
@@ -15,10 +15,10 @@
 
 (options:set! ask:yes-or-no-reader (dired-test:answer #t))
 
-(test "D, R, C, + and w in a listing are file-operations' commands, which act on dired:operation-paths"
-  (check-equal? '(file-operations:delete file-operations:rename file-operations:copy file-operations:make-folder
+(test "D, S-<delete>, R, C, + and w in a listing are file-operations' commands, which act on dired:operation-paths"
+  (check-equal? '(file-operations:delete file-operations:delete-permanently file-operations:rename file-operations:copy file-operations:make-folder
                   file-operations:copy-names-as-kill)
-    (map (lambda (key) (commands:command-name (keys:lookup-in (list dired:keymap) key))) '("D" "R" "C" "+" "w")))
+    (map (lambda (key) (commands:command-name (keys:lookup-in (list dired:keymap) key))) '("D" "S-<delete>" "R" "C" "+" "w")))
   (dired-test:goto! "a.txt")
   (check-equal? (dired:operation-paths (dired-test:view) 2) (file-operations:chosen-paths (dired-test:view) 2)))
 
@@ -28,19 +28,20 @@
 
 (define (note-lines text) (set! lines-at-summary (lines)))
 
-(test "D deletes the entry at point, whose line is gone before the summary is shown"
+(test "D moves the entry at point to the trash; its line is gone before the summary is shown"
   (dired-test:goto! "a.txt")
   (let ([write (ask:message-writer)])
     (options:set! ask:message-writer (lambda (text) (note-lines text) (write text)))
-    (check-equal? '(("Delete a.txt? ") "Deleted 1 file") (asked-and-said "D"))
+    (check-equal? '(("Trash a.txt? ") "Trashed 1 file") (asked-and-said "D"))
     (options:set! ask:message-writer write))
-  (check-equal? '(#f ("  ." "  .." "  b.txt" "  c.txt" "  full")) (list (dired-test:exists? "ops/a.txt") lines-at-summary)))
+  (check-equal? '(#f #t ("  ." "  .." "  b.txt" "  c.txt" "  full"))
+    (list (dired-test:exists? "ops/a.txt") (files-test/trash:holds? "a.txt") lines-at-summary)))
 
 (test "D of the marked entries leaves the one that failed listed, with its mark"
   (options:set! file-operations:recursive-deletes (file-operations:recursion never))
   (dired-test:goto! "c.txt")
   (test-user:press! "m m")
-  (check-equal? '(("Delete * [2 files]? ") "1 of 2 files failed: Cannot delete full: it holds files") (asked-and-said "D"))
+  (check-equal? '(("Trash * [2 files]? ") "1 of 2 files failed: Cannot trash full: it holds files") (asked-and-said "D"))
   (check-equal? '("  ." "  .." "  b.txt" "* full") (lines))
   (options:unset! file-operations:recursive-deletes))
 
@@ -51,20 +52,35 @@
   (dired-test:goto! "gone.txt")
   (test-user:press! "U")
   (dired-test:questions)
-  (check-equal? '(("Delete gone.txt? ") "1 of 1 file failed: Cannot delete gone.txt: failed for ~/ops/gone.txt: no such file or directory")
+  (check-equal? '(("Trash gone.txt? ") "1 of 1 file failed: Cannot trash gone.txt: failed for ~/ops/gone.txt: no such file or directory")
     (asked-and-said "D"))
   (check-equal? '("  ." "  .." "  b.txt" "  full") (lines))
   (dired-test:goto! "full")
   (test-user:press! "m"))
 
-(test "x deletes the entries flagged D after asking, naming the flag for several, and says so when none are"
+(test "x moves the entries flagged D to the trash after asking, naming the flag for several, and says so when none are"
   (check-equal? "(No deletions requested)" (dired-test:press-for-message! "x"))
   (for-each (lambda (name) (dired-test:touch! (string-append "ops/" name) "x\n")) '("x.txt" "y.txt" "z.txt"))
   (dired-test:press-until-read! "g")
   (dired-test:goto! "x.txt")
   (test-user:press! "d d")
-  (check-equal? '(("Delete D [2 files]? ") "Deleted 2 files") (asked-and-said "x"))
-  (check-equal? '("  ." "  .." "  b.txt" "* full" "  z.txt") (lines))
+  (check-equal? '(("Trash D [2 files]? ") "Trashed 2 files") (asked-and-said "x"))
+  (check-equal? '(("  ." "  .." "  b.txt" "* full" "  z.txt") #t #t) (list (lines) (files-test/trash:holds? "x.txt") (files-test/trash:holds? "y.txt")))
+  (test-user:press! "U"))
+
+(test "x with files:delete-by-moving-to-trash? #f, and S-<delete> always, delete outright; S-<delete> acts on the marked entries"
+  (for-each (lambda (name) (dired-test:touch! (string-append "ops/" name) "x\n")) '("m1.txt" "m2.txt" "m3.txt"))
+  (dired-test:press-until-read! "g")
+  (dired-test:goto! "m1.txt")
+  (test-user:press! "d")
+  (options:set! files:delete-by-moving-to-trash? #f)
+  (check-equal? '(("Delete m1.txt? ") "Deleted 1 file") (asked-and-said "x"))
+  (options:unset! files:delete-by-moving-to-trash?)
+  (dired-test:goto! "m2.txt")
+  (test-user:press! "m m")
+  (check-equal? '(("Delete * [2 files] permanently? ") "Deleted 2 files") (asked-and-said "S-<delete>"))
+  (check-equal? '(("  ." "  .." "  b.txt" "  full" "  z.txt") (#f #f #f))
+    (list (lines) (map files-test/trash:holds? '("m1.txt" "m2.txt" "m3.txt"))))
   (test-user:press! "U"))
 
 (test "R renames the entry at point, which keeps its mark, and point follows the file"
@@ -209,7 +225,7 @@
   (dired-test:goto! "b.txt")
   (test-user:press! "m")
   (dired-test:goto! "a.txt")
-  (check-equal? '(("Delete a.txt? ") "Deleted 1 file") (asked-and-said "C-u D"))
+  (check-equal? '(("Trash a.txt? ") "Trashed 1 file") (asked-and-said "C-u D"))
   (check-equal? '("  ." "  .." "* b.txt" "  c.txt") (lines))
   (dired-test:goto! "c.txt")
   (answer-files! "~/ops/pick/d.txt")
@@ -248,5 +264,5 @@
   (dired-test:press-for-message! "2 D")
   (dired-test:goto! "d.txt")
   (dired-test:press-for-message! "- 2 D")
-  (check-equal? '("Delete [next 2 files]? " "Delete [next -2 files]? ") (dired-test:questions))
+  (check-equal? '("Trash [next 2 files]? " "Trash [next -2 files]? ") (dired-test:questions))
   (options:unset! file-operations:deletion-confirmer))

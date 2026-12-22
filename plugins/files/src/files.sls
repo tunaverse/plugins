@@ -209,8 +209,8 @@
 (options:define-option offer-save? #t boolean?
   "When false in a buffer that visits no file, the buffer holds nothing to save: killing it asks nothing, and files:save-buffer leaves it alone.")
 
-(options:define-option delete-by-moving-to-trash? #f boolean?
-  "When true, commands that delete files for the user move them to the trash with files:move-to-trash.")
+(options:define-option delete-by-moving-to-trash? #t boolean?
+  "When true, commands that delete files for the user move them to the trash with files:move-to-trash; otherwise they delete them outright.")
 
 (define (%joined parts separator)
   (if (null? parts)
@@ -1470,6 +1470,9 @@
 (define (move-to-trash path)
   (run-operation 'files:move-to-trash %trasher (%operation-path 'files:move-to-trash path))
   (void))
+
+(define (trash-or-delete path)
+  (if (delete-by-moving-to-trash?) (move-to-trash path) (delete-file path)))
 
 (define (make-folder path)
   (run-operation 'files:make-folder %folder-creator (%operation-path 'files:make-folder path))
