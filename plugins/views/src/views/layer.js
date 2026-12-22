@@ -29,8 +29,11 @@ let browserWrite = null
 let preview = null
 let drag = null
 let lastPosted = 0
-// Each pending key is shown again at each screen.
+// Each pending key is shown again at each screen. A drag's moves before
+// the last to name a place, which are PASSED, show nothing, and a drag
+// over a slow connection has many.
 const mostPending = 64
+const counts = (entry) => entry.passed !== true
 // A change the browser makes is told to the observer before the event
 // that ends its write, so the observer keeps what it is told.
 const changes = []
@@ -593,12 +596,15 @@ function dragStep(entry, from) {
   const [item, anchor] = [entry.item, drag]
   if (anchor === null || (item.action !== 'move' && item.action !== 'up')) return null
   // Tuna leaves the region as it is for a place in no text of the view.
-  if ((item.action === 'up' && item.drag !== true) || entry.names === undefined || !inView(item)) return { n: entry.n, edit: null, cursor: from }
+  const unplaced = entry.names === undefined || !inView(item)
+  entry.passed ||= item.action === 'move' && unplaced
+  if (entry.passed || unplaced || (item.action === 'up' && item.drag !== true)) return { n: entry.n, edit: null, cursor: from }
   const rows = rowsAsShown()
   const hit = rows.stop(shownEnd(entry.names[0], false))
   const selecting = hit !== anchor || (item.action === 'move' && from.mark !== null)
-  return hit === null || !rows.laid(hit, 1) ? null
-    : { n: entry.n, edit: null, cursor: { ...typed(hit), mark: selecting ? anchor : null, temporary: selecting } }
+  if (hit === null || !rows.laid(hit, 1)) return null
+  for (let i = pending.indexOf(entry) - 1; pending[i]?.item.action === 'move'; i--) pending[i].passed = true
+  return { n: entry.n, edit: null, cursor: { ...typed(hit), mark: selecting ? anchor : null, temporary: selecting } }
 }
 
 // An edit where a region is set shows nothing: what typing does to a
@@ -652,8 +658,9 @@ function markCurrent(row) {
 
 function show(entry, step) {
   if (step === null || host === null) return false
-  let ok
-  quietly(() => { ok = apply(step) })
+  let ok = true
+  if (step.edit === null) apply(step)
+  else quietly(() => { ok = apply(step) })
   if (!ok) return false
   step.unseen = preview?.show !== true && !native(entry.item) && step.edit === null
   if (step.current !== undefined && !step.unseen) markCurrent(step.current)
@@ -695,7 +702,7 @@ export function note(detail) {
   }
   if (reverted) return
   const step = native(item) ? stepOf(entry)
-    : pending.length <= mostPending && pending.every((e) => e === entry || e.step !== undefined) ? kindStep(entry) : null
+    : pending.filter(counts).length <= mostPending && pending.every((e) => e === entry || e.step !== undefined) ? kindStep(entry) : null
   if (!show(entry, step)) return
   if (step.landing !== undefined) item.landing = step.landing
   if (step.unseen) return
@@ -773,11 +780,13 @@ function replay() {
   moveNames(was !== null && was.view === view && since !== null && since.length === version - was.version ? since : null, told, version)
   let showing = true
   if (corrected) drag = keptAnchor(gone)
-  pending.forEach((entry, i) => {
+  let counted = 0
+  pending.forEach((entry) => {
+    if (counts(entry)) counted++
     const kept = entry.step
     entry.step = undefined
     if (native(entry.item)) showing = show(entry, stepOf(entry)) && showing
-    else showing = showing && i < mostPending && show(entry, corrected || kept?.current !== undefined ? kindStep(entry) : kept ?? null)
+    else showing = showing && counted <= mostPending && show(entry, corrected || kept?.current !== undefined ? kindStep(entry) : kept ?? null)
   })
   if (steps.length > 0) shownSteps()
 }

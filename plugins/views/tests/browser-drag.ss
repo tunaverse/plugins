@@ -99,6 +99,38 @@
       (check-equal? end (region))
       (check-equal? end (shown)))))
 
+(define (relay js) (evaluate (string-append "window.__relay." js)))
+
+(define (waiting) (evaluate "window.__relay.held.length"))
+
+(test "a drag of over 150 moves shows its end at the pointer in every frame, with none of them sent and while a few at a time are, and ends where Tuna puts it"
+  (show! prose)
+  (relay "hold('^.\"event\"')")
+  (let* ([o (corner)] [at (lambda (x y) (list (+ (car o) x) (+ (cadr o) y)))]
+         [turns (list (at 40 30.5) (at 700 420.5) (at 60 60.25) (at 800 330.75) (at 90 440.5))]
+         [moves (lambda (from to each!)
+                  (for-each (lambda (p) (mouse! "mouseMoved" p) (frame!) (frame!) (frame!) (each!)) (along from to 80)))])
+    (define (send-some!) (do ([k 0 (+ k 1)]) ((or (= k 2) (= 0 (waiting)))) (relay "send(0)")))
+    (mouse! "mouseMoved" (car turns))
+    (mouse! "mousePressed" (car turns))
+    (evaluate "(window.__dragging = true)")
+    (for-each (lambda (from to) (moves from to void)) (list-head turns 3) (list-head (cdr turns) 3))
+    (check (> (waiting) 150))
+    (moves (list-ref turns 3) (list-ref turns 4) send-some!)
+    (told!)
+    (evaluate "(window.__dragging = false)")
+    (check (> (waiting) 64))
+    (let ([frames (map vector->list (vector->list (evaluate "window.__frames.splice(0)")))] [end (shown)])
+      (check (< 0 (cadr (car (reverse frames)))))
+      (check-equal? '() (filter (lambda (f) (not (and (caddr f) (eqv? (caddr f) (cadddr f))))) frames))
+      (mouse! "mouseReleased" (list-ref turns 4))
+      (check-equal? end (shown))
+      (relay "hold(null)")
+      (let loop () (when (> (waiting) 0) (relay "send(0)") (loop)))
+      (wait-for-inputs!)
+      (check-equal? end (region))
+      (check-equal? end (shown)))))
+
 (define (char-at line k)
   (vector->list
     (evaluate
