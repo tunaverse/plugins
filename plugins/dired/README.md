@@ -1,3 +1,3 @@
 # dired
 
-Shows a folder's entries in a buffer and acts on them, as Emacs's Dired: opening, marking, deleting, renaming, copying, making folders, sorting and hiding details (`C-x d`).
+Shows a folder's entries in a buffer and acts on them, as Emacs's Dired: opening, marking, sorting and hiding details (`C-x d`). In a listing, `D`, `R`, `C`, `+` and `w` are `file-operations`' commands to delete, rename, copy, make a folder and copy names.

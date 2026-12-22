@@ -1,5 +1,5 @@
 (import (tuna) (test) (eval-test caught-reports) (test-runner) (test-user) (options) (ask) (document) (buffers) (views) (layout)
-        (layout-split) (editing) (echo-area) (minibuffer) (completion) (files) (undo) (dired) (dired-test))
+        (layout-split) (editing) (echo-area) (minibuffer) (completion) (files) (file-operations) (undo) (dired) (dired-test))
 
 (dired-test:touch! "here/a.txt" "a\n")
 (dired-test:touch! "here/b.txt" "b\n")
@@ -20,13 +20,13 @@
       (and names (pair? (views:showing names)) (document:text (buffers:document names)))))
   "~/there/")
 
-(test "with dired:other-listing-target?, R of several files starts in the other listing's folder, though their names take that listing's view while it asks"
+(test "with file-operations:target-in-other-view?, R of several files starts in the other listing's folder, though their names take that listing's view while it asks"
   (layout:switch-to-buffer there)
   (test-user:press! "C-x 3")
   (layout:switch-to-buffer here)
   (options:set! layout-split:split-width-threshold #f)
   (options:set! layout-split:split-height-threshold #f)
-  (options:set! dired:other-listing-target? #t)
+  (options:set! file-operations:target-in-other-view? #t)
   (options:set! ask:file-name-reader note-start)
   (dired-test:goto! "a.txt")
   (test-user:press! "m m")

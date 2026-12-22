@@ -199,3 +199,29 @@
   (let ([a (read-file-attributes (files-test:expand "~/e"))] [t (file-modification-time (files-test:expand "~/e"))])
     (check-equal? (list (time-second t) (time-nanosecond t))
       (list (file-attributes-modified a) (file-attributes-modified-nanoseconds a)))))
+
+(test "files:make-file makes an empty file and the missing folders above it, and refuses a path that exists, a dangling link's included"
+  (files:make-file "~/made/below/empty.txt")
+  (check-equal? #vu8() (files-test:read-bytes "~/made/below/empty.txt"))
+  (files-test:write-text! "~/made/kept.txt" "kept\n")
+  (files-test:symlink! "~/made/nowhere" "~/made/dangling")
+  (for-each
+    (lambda (path)
+      (check-raises (lambda (c) (and (i/o-file-already-exists-error? c) (equal? (files-test:expand path) (i/o-error-filename c))))
+        (files:make-file path)))
+    '("~/made/kept.txt" "~/made/below" "~/made/dangling"))
+  (check-equal? '("kept\n" #f) (list (files-test:read-text "~/made/kept.txt") (files-test:exists? "~/made/nowhere"))))
+
+(test "files:make-file refuses a name that ends in a slash, and makes no folder"
+  (check-equal? "~/made/late/ names a folder"
+    (guard (c [(i/o-filename-error? c) (apply format (condition-message c) (condition-irritants c))])
+      (files:make-file "~/made/late/")))
+  (check (not (files-test:exists? "~/made/late"))))
+
+(test "of two tasks that make one file at once, one makes it and the other is refused"
+  (let* ([start (lambda () (spawn-task (lambda (restore)
+                                         (guard (c [(i/o-file-already-exists-error? c) 'refused])
+                                           (files:make-file "~/made/contested.txt")
+                                           'made))))]
+         [tasks (list (start) (start))])
+    (check-equal? '(made refused) (list-sort (lambda (a b) (string<? (symbol->string a) (symbol->string b))) (map test-runner:join tasks)))))

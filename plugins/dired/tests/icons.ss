@@ -5,6 +5,7 @@
 (dired-test:folder! "d/src")
 (dired-test:folder! "d/zz")
 (dired-test:symlink! "src" "d/link-to-folder")
+(dired-test:symlink! "link-to-folder" "d/link-to-link")
 (dired-test:symlink! "a.py" "d/linked.py")
 (dired-test:symlink! "nowhere" "d/lost.py")
 
@@ -21,7 +22,7 @@
 
 (define (text) (document:text (buffers:document b)))
 
-(define names '("." ".." "a.py" "b.unknown" "link-to-folder" "linked.py" "lost.py" "package.json" "src" "zz"))
+(define names '("." ".." "a.py" "b.unknown" "link-to-folder" "link-to-link" "linked.py" "lost.py" "package.json" "src" "zz"))
 
 (test "each entry is drawn with its file's or folder's icon before its name"
   (test-user:settle)
@@ -29,8 +30,16 @@
   (check-equal? '((("folder")) (("folder")) (("python")) (("file")) (("nodejs")) (("folder-src")) (("folder")))
                 (map icon-of '("." ".." "a.py" "b.unknown" "package.json" "src" "zz"))))
 
-(test "a link takes the icon of its own name as a file's, whatever it leads to"
-  (check-equal? '((("file")) (("python")) (("python"))) (map icon-of '("link-to-folder" "linked.py" "lost.py"))))
+(test "a link to a folder takes a folder's icon by its own name, through another link too, and any other link a file's"
+  (check-equal? '((("folder")) (("folder")) (("python")) (("python")))
+                (map icon-of '("link-to-folder" "link-to-link" "linked.py" "lost.py"))))
+
+(test "a mark set on a link to a folder leaves its icon"
+  (dired-test:goto! "link-to-folder")
+  (test-user:press! "m")
+  (test-user:settle)
+  (check-equal? '(("folder")) (icon-of "link-to-folder"))
+  (test-user:press! "U"))
 
 (test "a name's face, such as a broken link's strike, is on its text and not on its icon"
   (let ([faced (map (lambda (e) (test-user:elements-with e "data-face")) (dired-test:drawn "dired-name"))])

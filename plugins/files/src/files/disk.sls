@@ -3,7 +3,7 @@
           save-file fnv-basis look-at-file look-size look-binary?
           failure failure? failure-violation? failure-message failure-irritants failure-format?
           failure-base-condition same-file? inside-itself?
-          check-rename rename-path copy-path delete-path trash-path make-new-folder
+          check-rename rename-path copy-path delete-path trash-path make-new-folder make-new-file
           write-new-file permission-mode name-limit file-name-extension-start utf8-prefix
           contents-document contents-length contents-hash contents-format contents-missing?
           contents-folder-missing? contents-write-protected?
@@ -537,10 +537,13 @@
                          (make-message-condition "cannot put a folder inside itself")
                          (make-irritants-condition (list from to))))]))
 
+  (define (raise-existing who path)
+    (raise (condition (make-i/o-file-already-exists-error path) (make-who-condition who)
+                      (make-message-condition "file exists") (make-irritants-condition (list path)))))
+
   (define (check-absent who path replace?)
     (when (and (not replace?) (file-exists? path #f))
-      (raise (condition (make-i/o-file-already-exists-error path) (make-who-condition who)
-                        (make-message-condition "file exists") (make-irritants-condition (list path))))))
+      (raise-existing who path)))
 
   ;; rename(2) replaces only a file by a file and an empty folder by a
   ;; folder, so every rename refuses the rest before it moves anything.
@@ -705,6 +708,13 @@
   (define (make-new-folder path)
     (check-absent 'make-new-folder path #f)
     (make-folders path))
+
+  (define (make-new-file path)
+    (make-folders (path-parent path))
+    (let ([port (host-open-new-file path #o666 (buffer-mode none))])
+      (unless port (raise-existing 'make-new-file path))
+      (close-port port)
+      #t))
 
   ;; NAME_MAX on ext4, btrfs, xfs, tmpfs and APFS.
   (define name-limit 255)

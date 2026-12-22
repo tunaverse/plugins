@@ -85,6 +85,7 @@
 (use-plugin persist-text-scale)
 (use-plugin editorconfig)
 (use-plugin file-icons)
+(use-plugin file-operations)
 (use-plugin dired)
 
 ;;; Processes

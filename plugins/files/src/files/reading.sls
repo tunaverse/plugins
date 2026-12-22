@@ -1,8 +1,8 @@
-(library (dired reading)
+(library (files reading)
   (export resolve-folder resolved-path resolved-modified modification-stamp folder-state state-stamp state-names
           read-folder folder-read-attributes folder-read-space folder-read-entries
-          listed-name listed-attributes listed-broken?
-          non-empty-folders failure? failure-message failure-irritants failure-format? failure-base-condition)
+          listed-name listed-attributes listed-broken? listed-folder?
+          folder-fullness failure? failure-message failure-irritants failure-format? failure-base-condition)
   (import (chezscheme) (files attributes) (files paths))
 
   ;; What a job sends back is plain data, so each result is a vector, read
@@ -15,6 +15,7 @@
   (define (listed-name e) (vector-ref e 0))
   (define (listed-attributes e) (vector-ref e 1))
   (define (listed-broken? e) (vector-ref e 2))
+  (define (listed-folder? e) (vector-ref e 3))
   (define (failure? v) (and (vector? v) (fx= (vector-length v) 6) (eq? (vector-ref v 0) 'failed)))
   (define (failure-message f) (vector-ref f 1))
   (define (failure-irritants f) (vector-ref f 2))
@@ -31,7 +32,7 @@
 
   ;; A job's raise would go to report as well as to the task waiting for
   ;; it, so a worker hands back its failure as data. The main thread
-  ;; formats the message, so that it names paths as the listing's
+  ;; formats the message, so that it names paths as the user's
   ;; questions do; it is marked a format only when it formats with the
   ;; irritants as sent, so formatting there cannot fail.
   (define (failing thunk)
@@ -81,8 +82,10 @@
           (define (entry name)
             (let ([path (string-append folder name)])
               (guard (c [(i/o-error? c) #f])
-                (let ([a (read-file-attributes path names)])
-                  (vector name a (and (eq? (file-attributes-type a) (file-type link)) (not (file-exists? path))))))))
+                (let* ([a (read-file-attributes path names)]
+                       [link? (eq? (file-attributes-type a) (file-type link))]
+                       [folder? (if link? (file-directory? path) (folder? a))])
+                  (vector name a (and link? (not folder?) (not (file-exists? path))) folder?)))))
           (unless (folder? self)
             (raise (condition (make-i/o-filename-error folder) (make-format-condition) (make-message-condition "~a is not a folder")
                               (make-irritants-condition (list folder)))))
@@ -92,7 +95,9 @@
             (vector self
                     (guard (c [(i/o-error? c) #f]) (file-system-space folder))
                     (list->vector
-                      (cons* (vector "." self #f) (vector ".." parent #f) (filter values (map entry listed))))))))))
+                      (cons* (vector "." self #f #t) (vector ".." parent #f #t) (filter values (map entry listed))))))))))
 
-  (define (non-empty-folders paths)
-    (filter (lambda (path) (and (file-directory? path #f) (pair? (directory-list path)))) paths)))
+  (define (folder-fullness path)
+    (and (file-directory? path #f)
+         (guard (c [(i/o-error? c) 'unreadable])
+           (if (null? (directory-list path)) 'empty 'full)))))

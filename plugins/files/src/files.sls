@@ -304,6 +304,10 @@
   (import (files disk))
   (emit (guard (c [#t (failure c)]) (make-new-folder path))))
 
+(jobs:define-worker (%file-creator path emit)
+  (import (files disk))
+  (emit (guard (c [#t (failure c)]) (make-new-file path))))
+
 (jobs:define-worker (%new-file-writer input emit)
   (import (files disk))
   (emit (guard (c [#t (failure c)]) (apply write-new-file input))))
@@ -1469,6 +1473,17 @@
 
 (define (make-folder path)
   (run-operation 'files:make-folder %folder-creator (%operation-path 'files:make-folder path))
+  (void))
+
+;; Resolving a path drops its final slash, which would make a file of the
+;; folder it names.
+(define (make-file path)
+  (check-path 'files:make-file path)
+  (unless (string=? path (%without-final-slash path))
+    (raise (condition (make-i/o-filename-error path) (make-who-condition 'files:make-file) (make-format-condition)
+                      (make-message-condition "~a names a folder")
+                      (make-irritants-condition (list (abbreviated-path path))))))
+  (run-operation 'files:make-file %file-creator (%operation-path 'files:make-file path))
   (void))
 
 (define %permission-options

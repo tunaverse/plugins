@@ -1,6 +1,7 @@
 #!tuna
-(import (buffers) (document) (views) (keys) (commands) (modes) (editing) (kill-ring) (layout) (ui)
-        (files) (file-icons) (icons) (mode-icons) (jobs) (ask) (web) (haml) (completion) (files attributes) (dired reading)
+(import (buffers) (document) (views) (keys) (commands) (modes) (editing) (layout) (ui)
+        (files) (file-operations) (file-icons) (icons) (mode-icons) (jobs) (ask) (web) (haml) (completion) (files attributes)
+        (files reading)
         (hooks) (options) (tables) (saved)
         (only (datetime) format-date-time instant->zoned-date-time make-instant local-time-zone))
 
@@ -8,11 +9,7 @@
 
 (define-enumeration sorting (name time size extension) %sortings)
 
-(define-enumeration recursion (never top always) %recursions)
-
 (define-enumeration column (mode links owner group size time) %columns)
-
-(define-enumeration folder-creation (never ask always) %folder-creations)
 
 (define (%names-of names) (enum-set->list (enum-set-universe names)))
 
@@ -42,24 +39,6 @@
 
 (options:define-option free-space? #t boolean?
   "When true, the header gives the space available on the folder's file system.")
-
-(options:define-option deletion-confirmer ask:yes-or-no? procedure?
-  "The procedure of a question that asks whether to delete; deletion goes on when it returns true.")
-
-(options:define-option recursive-deletes (recursion top) (%one-of (%recursions))
-  "Whether a folder that holds files is deleted: never, top asking for each, or always.")
-
-(options:define-option recursive-copies (recursion top) (%one-of (%recursions))
-  "Whether a folder is copied with everything in it: never, top asking for each, or always.")
-
-(options:define-option create-destination-folders (folder-creation never) (%one-of (%folder-creations))
-  "Whether renaming and copying make the missing folder they put files into: never, ask, or always, given with dired:folder-creation.")
-
-(options:define-option other-listing-target? #f boolean?
-  "When true and another view shows a listing, renaming and copying start in its folder: the first such view after the selected one, in layout:views order, cyclically.")
-
-(options:define-option rename-through-version-control? #f boolean?
-  "When true, dired:rename and dired:rename-file rename with files:rename-file-through-version-control, so a path a version control system tracks moves through it, as Emacs's dired-vc-rename-file.")
 
 (options:define-option refresh-when-revisited? #f boolean?
   "When true, visiting a listing whose folder changed since it was read reads it again.")
@@ -123,20 +102,16 @@
       [else (loop (fx- i 1))])))
 
 (jobs:define-worker (%resolver path emit)
-  (import (dired reading))
+  (import (files reading))
   (emit (resolve-folder path)))
 
 (jobs:define-worker (%reader folder emit)
-  (import (dired reading))
+  (import (files reading))
   (emit (read-folder folder)))
 
 (jobs:define-worker (%state-reader folder emit)
-  (import (dired reading))
+  (import (files reading))
   (emit (folder-state folder)))
-
-(jobs:define-worker (%non-empty-folders paths emit)
-  (import (dired reading))
-  (emit (non-empty-folders paths)))
 
 (module %internals
   (job-result)
@@ -188,10 +163,6 @@
 (define (%check-entry who entry)
   (unless (and (document:node? entry) (eq? (document:node-kind entry) %entry-kind))
     (assertion-violation who "not an entry" entry)))
-
-(define (%check-paths who paths)
-  (unless (and (list? paths) (pair? paths) (for-all string? paths))
-    (assertion-violation who "not a list of paths" paths)))
 
 (define (%folder-node doc)
   (and (fx> (document:length doc) 2)
@@ -286,10 +257,11 @@
     (and folder
          (find (lambda (n) (eq? (document:node-kind n) %entry-kind)) (%children folder)))))
 
-(define (%entry-datum folder-path name attributes broken mark)
-  (%entry (list (cons 'key name) (cons 'path (string-append folder-path name)) (cons 'attributes attributes)
-                (cons 'broken broken) (cons 'mark mark))
-          (string-append name "\n")))
+(define (%entry-datum folder-path e mark)
+  (let ([name (listed-name e)])
+    (%entry (list (cons 'key name) (cons 'path (string-append folder-path name)) (cons 'attributes (listed-attributes e))
+                  (cons 'broken (listed-broken? e)) (cons 'folder (listed-folder? e)) (cons 'mark mark))
+            (string-append name "\n"))))
 
 (define (%header-datum folder-path used available hidden)
   (apply %header (list (cons 'key 'header) (cons 'used used) (cons 'available available) (cons 'hidden hidden))
@@ -380,7 +352,7 @@
                      (folder-read-space read)
                      (if hidden (length hidden) 0))
       (map (lambda (e)
-             (%entry-datum folder-path (listed-name e) (listed-attributes e) (listed-broken? e) (marks (listed-name e))))
+             (%entry-datum folder-path e (marks (listed-name e))))
            (append trivial (%sorted b others))))))
 
 (define (%protect! b)
@@ -433,7 +405,24 @@
       (not (equal? new-names
                    (filter (lambda (name) (hashtable-contains? new name)) (map %entry-name (%entries b))))))))
 
+;; A mark whose file is gone at a read, as a rename under way takes it,
+;; is kept by its path, for files:after-rename comes only once the rename
+;; has ended, and a version control system's takes longer than a read.
+(define %dropped-marks (make-hashtable string-hash string=?))
+
+(define (%keep-dropped-marks! b read)
+  (let ([marked (filter (lambda (e) (document:node-attribute e 'mark)) (%entries b))])
+    (unless (null? marked)
+      (let ([names (make-hashtable string-hash string=?)])
+        (vector-for-each (lambda (e) (hashtable-set! names (listed-name e) #t)) (folder-read-entries read))
+        (for-each
+          (lambda (e)
+            (unless (hashtable-contains? names (%entry-name e))
+              (hashtable-set! %dropped-marks (document:node-attribute e 'path) (document:node-attribute e 'mark))))
+          marked)))))
+
 (define (%write-read! b read carried)
+  (%keep-dropped-marks! b read)
   (let* ([folder-path (folder b)] [points (%points b)]
          [datum (%folder-datum b folder-path read (%with-carried-marks folder-path carried (%marks-of b)))])
     (buffers:with-silent-edits b
@@ -693,7 +682,7 @@
       (document:slice
         (document:from-datum
           (%entry (map (lambda (key) (cons key (if (eq? key 'mark) mark (document:node-attribute entry key))))
-                       '(key path attributes broken mark))))
+                       '(key path attributes broken folder mark))))
         0 1))))
 
 (define (%check-mark who mark)
@@ -826,135 +815,12 @@
          [(null? chosen) (error 'dired:operation-paths "no file on this line")]
          [else (error 'dired:operation-paths "Cannot operate on . or ..")]))]))
 
-(define %current-paths
-  (case-lambda
-    [(who) (%current-paths who (commands:prefix-argument))]
-    [(who prefix)
-     (let ([view (views:current)])
-       (unless (and view (views:buffer view) (folder (views:buffer view)))
-         (assertion-violation who "not in a listing"))
-       (operation-paths view prefix))]))
-
-(define (%name path) (path-last path))
-
 (define (%count-text n) (if (= n 1) "1 file" (format "~a files" n)))
-
-(define (%chosen-by)
-  (or (%count-prefix (commands:prefix-argument)) #\*))
-
-(define (%files-text paths chosen-by)
-  (cond
-    [(null? (cdr paths)) (%name (car paths))]
-    [(fixnum? chosen-by) (format "[next ~a files]" chosen-by)]
-    [else (format "~a [~a]" chosen-by (%count-text (length paths)))]))
-
-(define (%path-from folder path)
-  (let ([n (string-length folder)])
-    (if (and (fx< n (string-length path)) (string=? folder (substring path 0 n)))
-        (substring path n (string-length path))
-        (files:abbreviated-path path))))
-
-;; The sentence names the path, so the irritants of a refusal, which name
-;; it again, are left out; a violation keeps them, as they are what a
-;; report of the defect needs.
-(define (%reason c)
-  (cond
-    [(not (message-condition? c)) (format "~s" c)]
-    [(and (violation? c) (irritants-condition? c) (pair? (condition-irritants c)))
-     (format "~a with irritants ~s" (condition-message c) (condition-irritants c))]
-    [else (condition-message c)]))
-
-(define (%failure-text verb path c)
-  (let ([name (%name path)] [from (%parent-folder path)])
-    (cond
-      [(files:same-file-condition? c) (format "Cannot ~a ~a to itself" verb name)]
-      [(files:inside-itself-condition? c)
-       (format "Cannot ~a ~a into its own folder ~a" verb name (%path-from from (i/o-error-filename c)))]
-      [(files:visited-elsewhere-condition? c)
-       (format "Cannot ~a ~a: another buffer visits ~a" verb name (%path-from from (i/o-error-filename c)))]
-      [else (format "Cannot ~a ~a: ~a" verb name (%reason c))])))
-
-;; Each path is tried alone, so one failure leaves the others done. The
-;; summary is returned, for the caller to say once the listings are read
-;; again, as Dired removes the lines before it says it is done.
-(define (%for-each-path! verb done-verb paths act!)
-  (let ([done 0] [declined '()] [failures '()])
-    (for-each
-      (lambda (path)
-        (guard (c [(not (cancelled? c)) (set! failures (cons (cons path c) failures))])
-          (if (act! path)
-              (set! done (fx+ done 1))
-              (set! declined (cons path declined)))))
-      paths)
-    (let ([failures (reverse failures)] [declined (reverse declined)])
-      (string-append
-        (if (null? failures)
-            (format "~a ~a" done-verb (%count-text done))
-            (format "~a of ~a failed: ~{~a~^; ~}" (length failures) (%count-text (length paths))
-                    (map (lambda (f) (%failure-text verb (car f) (cdr f))) failures)))
-        (if (null? declined)
-            ""
-            (format "; declined ~{~a~^, ~}" (map %name declined)))))))
-
-(define (%show-names-while buffer-name names thunk)
-  (if (null? (cdr names))
-      (thunk)
-      (let ([b (begin
-                 (let ([old (buffers:find buffer-name)]) (when old (buffers:kill! old)))
-                 (buffers:make buffer-name (apply string-append (map (lambda (n) (string-append n "\n")) names))))])
-        ;; The winder also runs at each pause of the question, while the
-        ;; names are shown, where they must stay.
-        (dynamic-wind
-          void
-          (lambda () (layout:show-while b thunk))
-          (lambda ()
-            (when (and (buffers:live? b) (not (exists (lambda (v) (eq? (views:buffer v) b)) (layout:views))))
-              (buffers:kill! b)))))))
-
-(define (%recursion-allowed? option question paths)
-  (let ([folders (job-result 'dired:recursion %non-empty-folders paths)])
-    (lambda (path)
-      (or (not (member path folders))
-          (case option
-            [(never) (error 'dired "it holds files")]
-            [(always) #t]
-            [else (ask:yes-or-no? (format question (%name path)))])))))
-
-(define (%delete-paths! paths chosen-by trash?)
-  (let ([verb (if trash? "Trash" "Delete")])
-    (if (%show-names-while " *Deletions*" (map %name paths)
-          (lambda () ((deletion-confirmer) (format "~a ~a? " verb (%files-text paths chosen-by)))))
-        (let ([allowed? (%recursion-allowed? (recursive-deletes)
-                          (if trash? "Recursively trash ~a? " "Recursively delete ~a? ") paths)])
-          (let ([summary (%for-each-path! (if trash? "trash" "delete") (if trash? "Trashed" "Deleted") paths
-                           (lambda (path)
-                             (and (allowed? path)
-                                  (begin
-                                    (if trash? (files:move-to-trash path) (files:delete-file path))
-                                    #t))))])
-            (%refresh-folders! (map %parent-folder paths) (%no-carried-marks))
-            (ask:message summary)))
-        (ask:message "(No deletions performed)"))))
-
-(commands:define-command (delete [paths (%current-paths 'dired:delete)])
-  "Asks, then deletes PATHS, or moves them to the trash when files:delete-by-moving-to-trash? is true."
-  (%check-paths 'dired:delete paths)
-  (%delete-paths! paths (%chosen-by) (files:delete-by-moving-to-trash?)))
 
 (define (%named-path who path)
   (unless (string? path)
     (assertion-violation who "not a string" path))
   (%without-slash (files:expanded-path path (files:directory))))
-
-;; As Emacs's delete-file, C-u deletes outright where the files would go
-;; to the trash.
-(define (%read-deletion)
-  (let ([trash? (and (files:delete-by-moving-to-trash?) (not (commands:prefix-argument)))])
-    (values (ask:file-name (if trash? "Move file to trash: " "Delete file: ")) trash?)))
-
-(commands:define-command (delete-file [(path trash?) (%read-deletion)])
-  "Asks, then deletes PATH, a file or a folder, as dired:delete deletes the paths of a listing, or with TRASH? moves it to the trash."
-  (%delete-paths! (list (%named-path 'dired:delete-file path)) #\* trash?))
 
 (commands:define-command (delete-flagged [buffer (buffers:current)])
   "Deletes the entries of the listing BUFFER flagged D."
@@ -963,161 +829,52 @@
                     (filter (lambda (e) (eqv? (document:node-attribute e 'mark) #\D)) (%entries buffer)))])
     (if (null? paths)
         (ask:message "(No deletions requested)")
-        (%delete-paths! paths #\D (files:delete-by-moving-to-trash?)))))
-
-;; By the views after the selected one, as Emacs's dired-dwim-target-next
-;; takes the next windows, rather than by which view was selected last.
-(define (%target-folder)
-  (let ([own (files:directory)])
-    (or (and (other-listing-target?)
-             (let* ([all (layout:views)] [from (memq (layout:selected-view) all)]
-                    [next (if from (append (cdr from) (list-head all (fx- (length all) (length from)))) all)])
-               (exists (lambda (view) (and (views:buffer view) (folder (views:buffer view)))) next)))
-        own)))
-
-(define (%target-question verb paths)
-  (if (null? (cdr paths))
-      (format "~a ~a to: " verb (%name (car paths)))
-      (format "~a ~a to: " (if (string=? verb "Rename") "Move" verb) (%files-text paths (%chosen-by)))))
-
-;; The folder is found before the names are shown, since they may take
-;; the view of the other listing it is found in.
-(define (%read-target who verb)
-  (let* ([paths (%current-paths who)] [question (%target-question verb paths)] [start (%target-folder)])
-    (%show-names-while " *Marked Files*" (map %name paths)
-      (lambda () (ask:file-name question start)))))
-
-(define (%folder-target? paths target)
-  (or (pair? (cdr paths)) (file-directory? target) (char=? (string-ref target (fx- (string-length target) 1)) #\/)))
-
-(define (%first-missing path)
-  (let loop ([p path])
-    (let ([parent (path-parent p)])
-      (if (or (string=? parent "") (string=? parent p) (file-exists? parent)) p (loop parent)))))
-
-(define (%destination-made! paths target)
-  (let* ([target (files:expanded-path target (files:directory))]
-         [folder (%without-slash (if (%folder-target? paths target) target (path-parent target)))])
-    (and (not (file-exists? folder))
-         (case (create-destination-folders)
-           [(always) #t]
-           [(ask) (ask:yes-or-no? (format "Create destination folder ~a? " (%with-slash (files:abbreviated-path folder))))]
-           [else #f])
-         (let ([first (%first-missing folder)])
-           (files:make-folder folder)
-           first))))
-
-(define (%targets who paths target)
-  (let ([target (files:expanded-path target (files:directory))])
-    (if (%folder-target? paths target)
-        (begin
-          (unless (file-directory? target)
-            (errorf who "~a is not a folder" (files:abbreviated-path target)))
-          (map (lambda (p) (cons p (string-append (%with-slash target) (%name p)))) paths))
-        (list (cons (car paths) target)))))
-
-(define (%act-replacing! act! path to)
-  (guard (c [(i/o-file-already-exists-error? c)
-             (and (ask:y-or-n? (format "Overwrite ~a? " (files:abbreviated-path to)))
-                  (begin (act! path to (file-options no-fail)) #t))])
-    (act! path to (file-options))
-    #t))
-
-(define (%resolved-folder path)
-  (%with-slash (resolved-path (job-result 'dired:resolve %resolver (%parent-folder path)))))
+        (file-operations:delete paths #\D))))
 
 (define (%mark-of path)
   (let* ([b (%listing-of (%parent-folder path))]
          [e (and b (find (lambda (e) (equal? (document:node-attribute e 'path) path)) (%entries b)))])
-    (and e (document:node-attribute e 'mark))))
+    (if e (document:node-attribute e 'mark) (hashtable-ref %dropped-marks path #f))))
 
-;; Each file lands at its resolved path, which the listings name, so its
-;; mark is carried there and point follows it, as Dired moves point to
-;; the file it made. Overwriting is asked only when files refuses the
-;; target, so its refusals of the same file and of a file another buffer
-;; visits come before the question.
-(define (%operate! who verb done-verb paths target allowed? act! mark)
-  (%check-paths who paths)
-  (unless (string? target)
-    (assertion-violation who "not a string" target))
-  (let* ([made (%destination-made! paths target)]
-         [pairs (%targets who paths target)] [landed '()] [carried (%no-carried-marks)]
-         [summary (%for-each-path! verb done-verb paths
-                    (lambda (path)
-                      (let ([to (cdr (assoc path pairs))] [mark (or mark (%mark-of path))])
-                        (and (allowed? path) (%act-replacing! act! path to)
-                             (let ([at (string-append (%resolved-folder to) (%name to))])
-                               (when mark (hashtable-set! carried at mark))
-                               (set! landed (cons at landed))
-                               #t)))))])
-    (%refresh-folders! (append (if made (list (%resolved-folder made)) '()) (map %parent-folder paths) (map %parent-folder landed))
-                       carried)
-    (let ([view (views:current)])
-      (when (and view (pair? landed) (views:buffer view)
-                 (equal? (folder (views:buffer view)) (%parent-folder (car landed))))
-        (%point-on! view (car landed))))
-    (ask:message summary)))
+;; A listing may be read again while an operation still runs, as
+;; auto-revert reads it, and then no longer lists the files moved so far,
+;; so each mark is taken as its file moves.
+(define %moved-marks (make-hashtable string-hash string=?))
 
-(define (%rename! who paths target)
-  (%operate! who "move" "Moved" paths target (lambda (path) #t)
-             (if (rename-through-version-control?) files:rename-file-through-version-control files:rename-file)
-             #f))
+(define (%note-moved-mark! from to)
+  (let ([mark (%mark-of from)])
+    (if mark
+        (hashtable-set! %moved-marks to mark)
+        (hashtable-delete! %moved-marks to))))
 
-(define (%copy! who paths target)
-  (%operate! who "copy" "Copied" paths target
-    (%recursion-allowed? (recursive-copies) "Recursive copies of ~a? " paths)
-    files:copy-file #\C))
+(define (%take-moved-mark! to)
+  (let ([mark (hashtable-ref %moved-marks to #f)])
+    (hashtable-delete! %moved-marks to)
+    mark))
 
-(commands:define-command (rename [paths (%current-paths 'dired:rename)] [target (%read-target 'dired:rename "Rename")])
-  "Renames the one path of PATHS to TARGET, or moves each into the folder TARGET; buffers visiting them follow."
-  (%rename! 'dired:rename paths target))
+(define (%carried-marks operation pairs)
+  (let ([carried (%no-carried-marks)])
+    (for-each
+      (lambda (pair)
+        (let ([mark (and (car pair) (cdr pair)
+                         (if (eq? operation (file-operations:operation copy)) #\C (%take-moved-mark! (cdr pair))))])
+          (when mark (hashtable-set! carried (cdr pair) mark))))
+      pairs)
+    carried))
 
-(commands:define-command (copy [paths (%current-paths 'dired:copy)] [target (%read-target 'dired:copy "Copy")])
-  "Copies the one path of PATHS to TARGET, or each into the folder TARGET; copies listed are marked C."
-  (%copy! 'dired:copy paths target))
+(define (%landed operation pairs)
+  (if (eq? operation (file-operations:operation make))
+      (cdar pairs)
+      (let ([last (car (last-pair pairs))])
+        (and (car last) (cdr last)))))
 
-(define (%read-path-and-target who verb)
-  (let ([path (ask:file-name (string-append verb " file: "))])
-    (values path (ask:file-name (%target-question verb (list (%named-path who path))) (%target-folder)))))
-
-(commands:define-command (rename-file [(path target) (%read-path-and-target 'dired:rename-file "Rename")])
-  "Renames PATH to TARGET, or moves it into the folder TARGET, as dired:rename does."
-  (%rename! 'dired:rename-file (list (%named-path 'dired:rename-file path)) target))
-
-(commands:define-command (copy-file [(path target) (%read-path-and-target 'dired:copy-file "Copy")])
-  "Copies PATH to TARGET, or into the folder TARGET, as dired:copy does."
-  (%copy! 'dired:copy-file (list (%named-path 'dired:copy-file path)) target))
-
-(commands:define-command (make-folder [path (ask:file-name "Create folder: " (files:directory))])
-  "Makes the folder PATH and any missing folder above it, then puts point on the first folder made."
-  (unless (string? path)
-    (assertion-violation 'dired:make-folder "not a string" path))
-  (let* ([path (%without-slash (files:expanded-path path (files:directory)))]
-         [first (%first-missing path)])
-    (guard (c [(i/o-file-already-exists-error? c)
-               (raise (condition (make-i/o-file-already-exists-error path) (make-who-condition 'dired:make-folder)
-                                 (make-format-condition) (make-message-condition "Cannot create folder ~a: it exists")
-                                 (make-irritants-condition (list (files:abbreviated-path path)))))])
-      (files:make-folder path))
-    (let* ([parent (%resolved-folder first)] [made (string-append parent (path-last first))])
-      (%refresh-folders! (list parent) (%no-carried-marks))
-      (let ([view (views:current)] [b (%listing-of parent)])
-        (when (and view b (eq? (views:buffer view) b))
-          (%point-on! view made))))))
-
-;; Dired's C-u w names the marked files from an inserted subfolder, which
-;; a listing never holds, so C-u picks the paths as no prefix does.
-(define (%names-to-copy)
-  (let ([prefix (commands:prefix-argument)])
-    (%current-paths 'dired:copy-names-as-kill (if (pair? prefix) #f prefix))))
-
-(commands:define-command (copy-names-as-kill [paths (%names-to-copy)])
-  "Pushes the names of PATHS, joined by spaces, onto the kill ring; with the prefix argument 0, their whole paths."
-  (%check-paths 'dired:copy-names-as-kill paths)
-  (let ([text (fold-left (lambda (s p) (if (string=? s "") p (string-append s " " p))) ""
-                         (if (eqv? (commands:prefix-argument) 0) paths (map %name paths)))])
-    (kill-ring:push! (list text))
-    (ask:message text)))
+(define (%follow-operation operation pairs)
+  (%refresh-folders! (map %parent-folder (filter values (append (map car pairs) (map cdr pairs))))
+                     (%carried-marks operation pairs))
+  (hashtable-clear! %dropped-marks)
+  (let ([view (views:current)] [landed (%landed operation pairs)])
+    (when (and view landed (views:buffer view) (equal? (folder (views:buffer view)) (%parent-folder landed)))
+      (%point-on! view landed))))
 
 (define (%read-sorting)
   (if (pair? (commands:prefix-argument))
@@ -1230,10 +987,10 @@
 
 ;; An empty box, where no loaded set draws the icon, keeps the names in
 ;; one column.
-(define (%draw-icon node a)
+(define (%draw-icon node)
   (let ([path (document:node-attribute node 'path)])
     (haml (:span.dired-icon ([aria-hidden "true"])
-            (icons:icon (if (eq? (file-attributes-type a) (file-type folder))
+            (icons:icon (if (document:node-attribute node 'folder)
                             (file-icons:for-folder path #f)
                             (file-icons:for-file path)))))))
 
@@ -1244,7 +1001,7 @@
             (map (lambda (c) (haml (:div ([class "dired-" (symbol->string c)]) (%column-text c a))))
                  (%shown-columns))
             (:div.dired-name ([data-tuna-at (views:keymap-mark name-keymap)])
-              (when (icons?) (%draw-icon node a))
+              (when (icons?) (%draw-icon node))
               (:div ([data-face (%name-face node a)]) (views:draw-children view node)))
             (when (and (not (hide-details?)) (file-attributes-target a))
               (:div.dired-target "-> " (file-attributes-target a)))))))
@@ -1290,6 +1047,7 @@
       (spawn-task (lambda (restore) (when (buffers:live? b) (refresh b)))))))
 
 (define (%follow-rename from to)
+  (%note-moved-mark! from to)
   (for-each
     (lambda (b)
       (let* ([listed (folder b)] [new (and listed (files:renamed-path listed from to))])
@@ -1331,6 +1089,8 @@
 (hooks:add! files:folder-visitors visit)
 (hooks:add! files:directory-finders folder)
 (hooks:add! files:after-rename %follow-rename)
+(tables:set! file-operations:path-finders mode operation-paths)
+(hooks:add! file-operations:after-operation %follow-operation)
 (hooks:add! buffers:killed %forget-killed)
 (hooks:add! omitted default-omitted?)
 (tables:set! mode-icons:icons mode 'folder)
@@ -1364,11 +1124,11 @@
 (keys:bind! keymap "* @" mark-links)
 (keys:bind! keymap "* *" mark-executables)
 (keys:bind! keymap "x" delete-flagged)
-(keys:bind! keymap "D" delete)
-(keys:bind! keymap "R" rename)
-(keys:bind! keymap "C" copy)
-(keys:bind! keymap "+" make-folder)
-(keys:bind! keymap "w" copy-names-as-kill)
+(keys:bind! keymap "D" file-operations:delete)
+(keys:bind! keymap "R" file-operations:rename)
+(keys:bind! keymap "C" file-operations:copy)
+(keys:bind! keymap "+" file-operations:make-folder)
+(keys:bind! keymap "w" file-operations:copy-names-as-kill)
 (keys:bind! keymap "s" sort-by)
 (keys:bind! keymap "(" toggle-details)
 (keys:bind! keymap "C-x M-o" toggle-omit)
@@ -1376,10 +1136,6 @@
 (keys:bind! name-keymap "<mouse-2>" mouse-find-file)
 (keys:bind! name-keymap "<down-mouse-1>" keys:ignore)
 (keys:bind! name-keymap "<drag-mouse-1>" keys:ignore)
-(keys:bind! completion:file-action-keymap "d" delete-file)
-(keys:bind! completion:file-action-keymap "r" rename-file)
-(keys:bind! completion:file-action-keymap "c" copy-file)
-(keys:bind! completion:file-action-keymap "+" make-folder)
 (keys:bind! completion:file-action-keymap "j" jump-to-file)
 (spawn-task (lambda (restore) (%reopen!)))
 (for-each (lambda (command) (tables:set! commands:region-commands command #t))

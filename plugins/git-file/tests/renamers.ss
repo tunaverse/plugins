@@ -1,4 +1,4 @@
-(import (tuna) (test) (options) (buffers) (layout) (files) (dired) (git-file) (git-status-test) (git-test repositories)
+(import (tuna) (test) (options) (buffers) (layout) (files) (file-operations) (dired) (git-file) (git-status-test) (git-test repositories)
         (git-file-test) (dired-test))
 
 (define git! git-test/repositories:git!)
@@ -18,7 +18,7 @@
 (git! "" "init" "-q" "-b" "main" "other")
 (git-test/repositories:conflict! "conf")
 
-(options:set! dired:rename-through-version-control? #t)
+(options:set! file-operations:rename-through-version-control? #t)
 
 (define (listing! folder) (layout:switch-to-buffer (dired:visit (path folder))))
 

@@ -1,5 +1,5 @@
 #!tuna
-(import (completion) (minibuffer) (files) (projects) (jobs) (ask) (layout) (commands) (keys) (buffers) (document) (views) (faces)
+(import (completion) (minibuffer) (files) (file-operations) (projects) (jobs) (ask) (layout) (commands) (keys) (buffers) (document) (views) (faces)
         (only (file-picker folders) discarded-length restarted-name) (hooks) (options) (tables) (saved))
 
 (saved:define-saved file-name-history '() (lambda (v) (and (list? v) (for-all string? v))))
@@ -333,4 +333,8 @@
 (keys:bind! completion:file-action-keymap "f" find-file)
 (keys:bind! completion:file-action-keymap "o" find-file-other-view)
 (keys:bind! completion:file-action-keymap "\\" forget-recent-file)
+(keys:bind! completion:file-action-keymap "d" file-operations:delete-file)
+(keys:bind! completion:file-action-keymap "r" file-operations:rename-file)
+(keys:bind! completion:file-action-keymap "c" file-operations:copy-file)
+(keys:bind! completion:file-action-keymap "+" file-operations:make-folder)
 (hooks:add! completion:target-finders file-name-target -10)
