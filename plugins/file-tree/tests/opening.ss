@@ -17,7 +17,7 @@
 
 (file-tree:show)
 (define panel (layout:selected-view))
-(define rows '("~/app" "~/app/sub" "~/app/a.txt" "~/app/b.txt" "~/app/c.txt" "~/app/d.txt"))
+(define rows '("~/app/sub" "~/app/a.txt" "~/app/b.txt" "~/app/c.txt" "~/app/d.txt"))
 (wait-shown b rows)
 
 (define (user-shows) (let ([path (files:path (views:buffer user))]) (and path (files:abbreviated-path path))))
@@ -54,7 +54,7 @@
 (test "a click on a folder, on its name, icon or chevron, opens and closes it and shows no file"
   (layout:select! panel)
   (click! "~/app/sub")
-  (wait-shown b '("~/app" "~/app/sub" "~/app/sub/s.txt" "~/app/a.txt" "~/app/b.txt" "~/app/c.txt" "~/app/d.txt"))
+  (wait-shown b '("~/app/sub" "~/app/sub/s.txt" "~/app/a.txt" "~/app/b.txt" "~/app/c.txt" "~/app/d.txt"))
   (press! "RET")
   (wait-shown b rows)
   (check-equal? "~/app/d.txt" (user-shows)))

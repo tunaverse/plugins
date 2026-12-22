@@ -5,7 +5,7 @@
 (test "the one root is the folder of the file edited, and follows it"
   (file-tree-test:visit! "~/notes/n.txt")
   (file-tree-test:press! "C-x C-n")
-  (file-tree-test:wait-shown b '("~/notes" "~/notes/n.txt"))
+  (file-tree-test:wait-shown b '("~/notes/n.txt"))
   (file-tree-test:visit! "~/Code/library/src/l.ss")
-  (file-tree-test:wait-shown b '("~/Code/library/src" "~/Code/library/src/l.ss"))
-  (check-equal? '("~/Code/library/src") (file-tree-test:open-folders b)))
+  (file-tree-test:wait-shown b '("~/Code/library/src/l.ss"))
+  (check-equal? "src" (buffers:with-buffer b (layout:view-title))))

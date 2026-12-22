@@ -188,6 +188,10 @@
     content: "\e091";
   }
 
+  [data-icon-set="lucide:lucide"][data-icon="repo-fetch"]::before {
+    content: "\e089";
+  }
+
   [data-icon-set="lucide:lucide"][data-icon="repo-push"]::before {
     content: "\e45a";
   }

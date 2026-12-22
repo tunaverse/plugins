@@ -20,28 +20,28 @@
 (file-tree:show)
 (define tree (file-tree:buffer))
 (define panel (layout:selected-view))
-(file-tree-test:wait-shown tree (list "~/app" "~/app/src" (string-append "~/app/" long) "~/app/a.txt" "~/app/b.txt"))
+(file-tree-test:wait-shown tree (list "~/app/src" (string-append "~/app/" long) "~/app/a.txt" "~/app/b.txt"))
 (test-browser:wait-for-applied page)
 
 (test "a click anywhere on a file's row shows the file and leaves the tree selected; a double click opens and selects it"
-  (click! (lambda () (test-browser:click! page (row 3))))
+  (click! (lambda () (test-browser:click! page (row 2))))
   (test-runner:wait-for-value "a.txt" user-shows)
   (check (eq? panel (layout:selected-view)))
-  (click! (lambda () (test-browser:double-click! page (row 4))))
+  (click! (lambda () (test-browser:double-click! page (row 3))))
   (test-runner:wait-for-value "b.txt" user-shows)
   (test-runner:wait-until (lambda () (eq? user (layout:selected-view))))
   (check-equal? #f (views:mark panel)))
 
 (test "a double click on a folder opens it once, and shows no file"
-  (click! (lambda () (test-browser:double-click! page (row 1))))
-  (file-tree-test:wait-shown tree (list "~/app" "~/app/src" "~/app/src/s.txt" (string-append "~/app/" long) "~/app/a.txt" "~/app/b.txt"))
+  (click! (lambda () (test-browser:double-click! page (row 0))))
+  (file-tree-test:wait-shown tree (list "~/app/src" "~/app/src/s.txt" (string-append "~/app/" long) "~/app/a.txt" "~/app/b.txt"))
   (check-equal? "b.txt" (user-shows)))
 
-(test "a long name is cut to the panel, and icons are in one column"
+(test "a long name is cut to the panel, icons are in one column, and a level is 8 pixels"
   (test-browser:wait-for-applied page)
   (let ([view (box (car (query (format "#view-~a" (views:id panel)))))])
     (check (for-all (lambda (e) (<= (+ (rectangle-x (box e)) (rectangle-width (box e))) (+ (rectangle-x view) (rectangle-width view))))
                     (query ".file-tree-name"))))
   (let ([lefts (map (lambda (e) (rectangle-x (box e))) (query ".file-tree-icon"))])
-    (check-equal? (list-ref lefts 1) (list-ref lefts 3))
-    (check (< (list-ref lefts 1) (list-ref lefts 2)))))
+    (check-equal? (list-ref lefts 0) (list-ref lefts 2))
+    (check-equal? 8.0 (round (- (list-ref lefts 1) (list-ref lefts 0))))))

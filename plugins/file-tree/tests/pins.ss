@@ -19,7 +19,7 @@
 
 (test "C-c C-p a pins the folder read, C-u with a name, and the tree in the only view shows them at once"
   (pin! "C-c C-p a" "~/work/app/")
-  (wait-shown b '("~/work/app" "~/work/app/sub" "~/work/app/a.txt"))
+  (wait-shown b '("~/work/app/sub" "~/work/app/a.txt"))
   (pin! "C-u C-c C-p a" "~/notes" "My notes")
   (wait-shown b '("~/work/app" "~/work/app/sub" "~/work/app/a.txt" "~/notes" "~/notes/n.txt"))
   (check-equal? '("app" "sub" "a.txt" "My notes" "n.txt") (file-tree-test:labels b))
@@ -30,19 +30,26 @@
     (map (lambda (path) (refusal (lambda () (file-tree:pin-folder path #f)))) '("~/notes/" "~/work/app/sub" "~/work/app/a.txt" "~/none")))
   (check-equal? 2 (length (file-tree:pinned-folders))))
 
-(test "C-c C-p d takes out the top folder at point, and is bound on no other row"
-  (file-tree-test:go! "~/work/app/sub")
-  (file-tree-test:messages (lambda () (file-tree-test:press! "C-c C-p d")))
-  (check-equal? 2 (length (file-tree:pinned-folders)))
+(test "C-c C-p d takes out the top folder at point, or the one the row at point is in, the only one too"
   (file-tree-test:go! "~/notes")
   (file-tree-test:press! "C-c C-p d")
-  (wait-shown b '("~/work/app" "~/work/app/sub" "~/work/app/a.txt"))
-  (check-equal? "~/notes is not pinned" (refusal (lambda () (file-tree:unpin-folder "~/notes")))))
+  (wait-shown b '("~/work/app/sub" "~/work/app/a.txt"))
+  (check-equal? "~/notes is not pinned" (refusal (lambda () (file-tree:unpin-folder "~/notes"))))
+  (pin! "C-c C-p a" "~/notes")
+  (wait-shown b '("~/work/app" "~/work/app/sub" "~/work/app/a.txt" "~/notes" "~/notes/n.txt"))
+  (file-tree-test:go! "~/work/app/sub")
+  (file-tree-test:press! "C-c C-p d")
+  (wait-shown b '("~/notes/n.txt"))
+  (file-tree-test:go! "~/notes/n.txt")
+  (file-tree-test:press! "C-c C-p d")
+  (test-runner:wait-for-value '() (lambda () (file-tree:pinned-folders)))
+  (pin! "C-c C-p a" "~/notes")
+  (wait-shown b '("~/notes/n.txt")))
 
 (test "in a tree of other roots both refuse and name the option, before anything is asked"
-  (let ([other (file-tree-test:plant! "Other" '("~/notes") '("~/notes" "~/notes/n.txt"))] [says "This tree does not show the pinned folders: file-tree:roots gives its folders"])
+  (let ([other (file-tree-test:plant! "Other" '("~/notes") '("~/notes/n.txt"))] [says "This tree does not show the pinned folders: file-tree:roots gives its folders"])
     (files-test:questions)
     (check-equal? (list says) (file-tree-test:messages (lambda () (pin! "C-c C-p a" "~/work"))))
-    (check-equal? (list says) (file-tree-test:messages (lambda () (file-tree-test:go! "~/notes") (file-tree-test:press! "C-c C-p d"))))
+    (check-equal? (list says) (file-tree-test:messages (lambda () (file-tree-test:go! "~/notes/n.txt") (file-tree-test:press! "C-c C-p d"))))
     (check-equal? '() (files-test:questions))
     (check-equal? 1 (length (file-tree:pinned-folders)))))

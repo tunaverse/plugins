@@ -11,7 +11,7 @@
 ;; No mouse event is sent to this page: Chromium answers no touch after
 ;; a wheel made through the same session.
 (define page (test-browser:open (page-options [width 390] [height 844])))
-(file-tree-test:wait-shown tree (cons* "~/app" "~/app/to" names))
+(file-tree-test:wait-shown tree (cons* "~/app/to" names))
 (test-browser:wait-for-applied page)
 
 (define (call method parameters) (test-browser:call (lambda () (cdp-call (page-session page) method parameters))))
@@ -30,12 +30,12 @@
 (define (top) (cdr (middle-of 0)))
 
 (test "a finger's tap on a folder opens it, and on a file shows the file"
-  (touch! "touchStart" (middle-of 1))
+  (touch! "touchStart" (middle-of 0))
   (touch! "touchEnd")
-  (test-runner:wait-for-value '("~/app" "~/app/to") (lambda () (file-tree-test:open-folders tree)))
+  (test-runner:wait-for-value '("~/app/to") (lambda () (file-tree-test:open-folders tree)))
   (file-tree-test:quiet!)
   (test-browser:wait-for-applied page)
-  (touch! "touchStart" (middle-of 3))
+  (touch! "touchStart" (middle-of 2))
   (touch! "touchEnd")
   (test-runner:wait-until (lambda () (files:buffer-visiting (files-test:expand "~/app/f1.txt")))))
 

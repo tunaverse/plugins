@@ -44,6 +44,11 @@
   '("one" "two"))
 (write! "outside/note.txt" "x\n")
 
+;; git-branches reads the repository of each file visited for the status
+;; line, which these tests do not count.
+(advice-add! git:find-repository
+  (lambda (next folder) (and (not (equal? '(git-branches) (task-owner (current-task)))) (next folder))))
+
 (define (listing) (dired:visit (path "two")))
 
 (sidebar:add! "Source Control" 'source-control git-changes:buffer listing)

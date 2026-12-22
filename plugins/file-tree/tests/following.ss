@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (options) (hooks) (jobs) (commands) (buffers) (views) (layout) (layout-split) (files) (files-test) (ui)
-        (file-tree) (file-tree-test))
+        (file-watch) (file-tree) (file-tree-test))
 
 (define make! file-tree-test:make!)
 (define shown file-tree-test:shown)
@@ -18,7 +18,7 @@
 (define b (file-tree:buffer))
 (buffers:with-buffer b (options:set-local! file-tree:roots '("~/app")))
 (views:set-buffer! side b)
-(define closed '("~/app" "~/app/lib" "~/app/node_modules" "~/app/one" "~/app/two" "~/app/top.txt"))
+(define closed '("~/app/lib" "~/app/node_modules" "~/app/one" "~/app/two" "~/app/top.txt"))
 (wait-shown b closed)
 
 (define (at) (file-tree-test:at side))
@@ -42,6 +42,21 @@
   (wait-at "~/app/top.txt")
   (visit! "~/apart.txt")
   (check-equal? "~/app/top.txt" (at)))
+
+(test "a file made in the root since its rows were read is revealed too, where the system refuses to watch the root"
+  (define (refuse next path handler) (next (files-test:expand "~/nowhere/at/all") handler))
+  (advice-add! file-watch:watch! refuse)
+  (make! "~/alone/one.txt")
+  (buffers:with-buffer b (options:set-local! file-tree:roots '("~/alone")))
+  (wait-shown b '("~/alone/one.txt"))
+  (make! "~/alone/two.txt")
+  (visit! "~/alone/two.txt")
+  (wait-at "~/alone/two.txt")
+  (advice-remove! file-watch:watch! refuse)
+  (buffers:with-buffer b (options:set-local! file-tree:roots '("~/app")))
+  (test-runner:wait-until (lambda () (member "~/app/top.txt" (shown b))))
+  (visit! "~/app/top.txt")
+  (wait-at "~/app/top.txt"))
 
 (test "a file under node_modules is not revealed, one a user's entry names neither, and reveal-file shows it all the same"
   (define (top? path) (string=? (path-last path) "top.txt"))
@@ -77,8 +92,6 @@
 (test "of two quick changes the second file is the one revealed, though the first one's folder answers last"
   (ui:tree-collapse-all b)
   (quiet!)
-  (ui:expand-tree-row! b (files-test:expand "~/app"))
-  (quiet!)
   (hold! "~/app/one")
   (visit! "~/app/one/a.txt")
   (test-runner:wait-until (lambda () (pair? waiting)))
@@ -91,8 +104,6 @@
   (visit! "~/app/top.txt")
   (wait-at "~/app/top.txt")
   (ui:tree-collapse-all b)
-  (quiet!)
-  (ui:expand-tree-row! b (files-test:expand "~/app"))
   (quiet!)
   (let ([before (shown b)])
     (hold! "~/app/two/deep")
@@ -132,7 +143,7 @@
   (ui:tree-collapse-all b)
   (visit! "~/app/top.txt")
   (visit! "~/app/two/deep/b.txt")
-  (check-equal? '("~/app") (shown b))
+  (check-equal? closed (shown b))
   (views:set-buffer! side b)
   (wait-at "~/app/two/deep/b.txt")
   (check (eq? user (layout:selected-view))))

@@ -1,5 +1,5 @@
 #!tuna
-(import (ui) (file-operations) (shell-commands) (file-watch) (file-icons) (icons) (projects) (files) (files attributes) (files reading)
+(import (ui) (layout-split) (file-operations) (shell-commands) (file-watch) (file-icons) (icons) (projects) (files) (files attributes) (files reading)
         (buffers key-hash) (completion) (ask) (layout) (views) (buffers) (document) (modes) (mode-icons) (commands) (keys) (jobs)
         (saved) (web) (haml) (hooks) (options) (tables))
 
@@ -11,7 +11,7 @@
 
 (tables:define-table folder-keymap "Keys and clicks on a folder's row, looked up before file-tree:keymap.")
 
-(tables:define-table root-keymap "Keys and clicks on a top folder's row, looked up before file-tree:keymap.")
+(tables:define-table root-keymap "Keys and clicks on the row of a top folder, or on the one that stands for an only one, looked up before file-tree:keymap.")
 
 (tables:define-table %drag-keymap)
 
@@ -71,21 +71,23 @@
 ;;; Trees
 
 ;; roots is the list last given, root-paths the true paths of those shown,
-;; and new-roots those that have just taken the place of others. links
-;; are the folders read whose true path is another, as below a link, each
-;; with it, and told those whose failure a reveal has told of. missed is a
-;; file still to be revealed. keep-in-sight? is true while folders still
-;; to be read may push a file revealed out of sight.
+;; new-roots those that have just taken the place of others, and title
+;; what the tree is called once it shows their rows. links are the
+;; folders read whose true path is another, as below a link, each with
+;; it, and told those whose failure has been told of. missed is a file
+;; still to be revealed. keep-in-sight? is true while folders still to be
+;; read may push a file revealed out of sight.
 (define-record-type %state
   (sealed #t)
-  (fields tree name watches links told initial-folds (mutable roots) (mutable root-paths) (mutable new-roots) (mutable missed) (mutable reveal)
-          (mutable keep-in-sight?) (mutable reads) (mutable reveals) (mutable roots-failed?) (mutable decorator-failed?))
+  (fields tree name watches links told initial-folds (mutable roots) (mutable root-paths) (mutable new-roots) (mutable title)
+          (mutable shown-title) (mutable drop-in-root?) (mutable missed) (mutable reveal) (mutable keep-in-sight?)
+          (mutable reads) (mutable reveals) (mutable roots-failed?) (mutable decorator-failed?))
   (protocol
     (lambda (new)
       (lambda (tree name folds)
         (let ([initial (%path-table)])
           (for-each (lambda (f) (hashtable-set! initial (car f) (cdr f))) folds)
-          (new tree name (%path-table) (%path-table) (%path-table) initial '() '() '() #f #f #f 0 0 #f #f))))))
+          (new tree name (%path-table) (%path-table) (%path-table) initial '() '() '() name name #f #f #f #f 0 0 #f #f))))))
 
 (define %states '())
 
@@ -110,7 +112,8 @@
     (set! %states (append %states (list s)))
     (modes:set-major-mode mode tree)
     (buffers:with-buffer tree
-      (options:set-local! layout:view-title name buffers:revert-function refresh ui:tree-level-opens? %leads-on?)
+      (options:set-local! layout:view-title name layout-split:header-actions %header-actions buffers:revert-function refresh
+                          ui:tree-level-opens? %leads-on?)
       (hooks:add-local! completion:target-finders %row-target -20))
     (let* ([view (%users-view)] [path (and view (files:path (views:buffer view)))])
       (%ask-roots! s view)
@@ -202,12 +205,54 @@
                     [else (%state-roots s)])])
     (unless (equal? folders (%state-roots s))
       (%state-roots-set! s folders)
+      (unless (views:drawn? (%state-tree s))
+        (%name-from-roots! s))
       (ui:refresh-tree! (%state-tree s) #f))))
 
 (commands:define-command (refresh [tree (buffers:current)])
   "Asks for the top folders of TREE again and reads every open folder again."
   (%ask-roots! (%check-tree 'file-tree:refresh tree) (%users-view))
   (ui:refresh-tree! tree))
+
+(define (%only-root s)
+  (let ([paths (%state-root-paths s)]) (and (pair? paths) (null? (cdr paths)) (car paths))))
+
+(define (shown-roots tree) (%state-root-paths (%check-tree 'file-tree:shown-roots tree)))
+
+(define (%refresh-rows! s folder)
+  (ui:refresh-tree! (%state-tree s) (if (equal? folder (%only-root s)) #f folder)))
+
+(define (%root-name folder path)
+  (let ([name (if (pair? folder) (car folder) (path-last path))]) (%one-line (if (string=? name "") path name))))
+
+(define (%title-of s folders paths)
+  (if (and (pair? folders) (null? (cdr folders))) (%root-name (car folders) (car paths)) (%state-name s)))
+
+(define (%show-title! s)
+  (%state-shown-title-set! s (%state-title s))
+  (buffers:with-buffer (%state-tree s)
+    (call-as-owner %self (lambda () (options:set-local! layout:view-title (%state-title s))))))
+
+;; A header may name a tree no view draws, and which reads nothing.
+(define (%name-from-roots! s)
+  (let ([folders (%state-roots s)])
+    (%state-title-set! s (%title-of s folders (map (lambda (f) (%without-slash (files:expanded-path (%folder-path f)))) folders)))
+    (%show-title! s)))
+
+;; Rows held back until a file is found in them show some draws after they
+;; were read, and until then the tree is still the one before.
+(define (%show-title-of-rows! s)
+  (unless (or (string=? (%state-title s) (%state-shown-title s)) (not (%shows-roots? s)))
+    (%show-title! s)))
+
+(define (%shows-roots? s)
+  (let ([rows (ui:tree-rows (%state-tree s))] [only (%only-root s)])
+    (or (null? rows)
+        (let ([key (ui:tree-row-key (car rows))] [value (ui:tree-row-value (car rows))])
+          (cond
+            [(not value) (not only)]
+            [(eq? value 'stand-in) (equal? key only)]
+            [else (equal? (path-parent key) only)])))))
 
 ;;; Rows
 
@@ -243,14 +288,32 @@
                     [(or (member (car paths*) seen) (exists (lambda (p) (%above? p (car paths*))) paths))
                      (loop (cdr folders) (cdr paths*) seen)]
                     [else (cons (cons (car paths*) (car folders)) (loop (cdr folders) (cdr paths*) (cons (car paths*) seen)))]))])
-    (unless (null? (%state-root-paths s))
-      (%state-new-roots-set! s (remp (lambda (path) (%root? s path)) (map car shown))))
+    (let ([before (remove (%only-root s) (%state-root-paths s))])
+      (unless (null? (%state-root-paths s))
+        (%state-new-roots-set! s (remp (lambda (path) (member path before)) (map car shown)))))
     (%state-root-paths-set! s (map car shown))
-    (map (lambda (root)
-           (let ([path (car root)] [folder (cdr root)] [opened (%state-initial-folds s)])
-             (hashtable-set! opened path (hashtable-ref opened path #t))
-             (%branch s path (if (pair? folder) (car folder) (path-last path)) root-keymap #f #t)))
-         shown)))
+    (%state-title-set! s (%title-of s (map cdr shown) (map car shown)))
+    (if (%only-root s)
+        (%only-root-rows s (%only-root s))
+        (map (lambda (root)
+               (let ([path (car root)] [opened (%state-initial-folds s)])
+                 (hashtable-set! opened path (hashtable-ref opened path #t))
+                 (%branch s path (%root-name (cdr root) path) root-keymap #f #t)))
+             shown))))
+
+;; One row stands for a root with no row to show, so that a command, a
+;; click and a drop have a place, and its key is the root's.
+(define (%stand-in path text) (list (ui:tree-leaf path text root-keymap 'stand-in)))
+
+;; The root was seen open, so it is when it has a row again.
+(define (%only-root-rows s path)
+  (%state-new-roots-set! s '())
+  (hashtable-set! (%state-initial-folds s) path #t)
+  (guard (c [(%unreadable-folder? c)
+             (%report-once! s c)
+             (%stand-in path (let ([why (%unreadable-folder-why c)]) (string-append (string-upcase (substring why 0 1)) (substring why 1 (string-length why)))))])
+    (let ([rows (%folder-rows s path)])
+      (if (null? rows) (%stand-in path "No files") rows))))
 
 (define (%root? s path) (and (member path (%state-root-paths s)) #t))
 
@@ -267,22 +330,26 @@
       (apply string-append (map (lambda (c) (if (char=? c #\newline) "\\n" (string c))) (string->list name)))
       name))
 
-;; Names the folder, so that a reveal, which the user did not ask for,
-;; tells of it once.
+;; Names the folder, so that what the user did not ask for tells of it
+;; once.
 (define-condition-type &unreadable-folder &condition
-  %make-unreadable-folder %unreadable-folder? (path %unreadable-folder-path))
+  %make-unreadable-folder %unreadable-folder? (path %unreadable-folder-path) (why %unreadable-folder-why))
 
 (define (%failure-condition path f)
-  (condition (failure-base-condition f) (%make-unreadable-folder path) (make-who-condition 'file-tree)
-             (make-message-condition
-               (format "Cannot read ~a: ~a" (files:abbreviated-path path)
-                       (let ([irritants (failure-irritants f)])
-                         (cond
-                           [(i/o-file-does-not-exist-error? (failure-base-condition f)) "no such folder"]
-                           [(and (failure-format? f) (pair? irritants) (pair? (cdr irritants)) (string? (cadr irritants)))
-                            (string-downcase (cadr irritants))]
-                           [(failure-format? f) (apply format (failure-message f) irritants)]
-                           [else (failure-message f)]))))))
+  (let* ([irritants (failure-irritants f)]
+         [why (cond
+                [(i/o-file-does-not-exist-error? (failure-base-condition f)) "no such folder"]
+                [(and (failure-format? f) (pair? irritants) (pair? (cdr irritants)) (string? (cadr irritants)))
+                 (string-downcase (cadr irritants))]
+                [(failure-format? f) (apply format (failure-message f) irritants)]
+                [else (failure-message f)])])
+    (condition (failure-base-condition f) (%make-unreadable-folder path why) (make-who-condition 'file-tree)
+               (make-message-condition (format "Cannot read ~a: ~a" (files:abbreviated-path path) why)))))
+
+(define (%report-once! s c)
+  (unless (hashtable-contains? (%state-told s) (%unreadable-folder-path c))
+    (hashtable-set! (%state-told s) (%unreadable-folder-path c) #t)
+    (report c)))
 
 ;; ui shows the rows a read returned in a task it starts then, so the read
 ;; is over only in the task after that one.
@@ -295,15 +362,19 @@
           (lambda (restore)
             (count! -1)
             (unless (%reading? s) (%state-keep-in-sight?-set! s #f))
+            (when (%state-of (%state-tree s)) (%show-title-of-rows! s))
             (%rest-undrawn! s))))))
   (count! 1)
   (let ([read (guard (c [#t (end!) (raise c)]) (jobs:call %reader request))])
     (end!)
     read))
 
-;; The watch starts before the read, so no change falls between them.
+;; The watch starts before the read, so no change falls between them. One
+;; that began while the folder was missing tells of the folder alone.
 (define (%folder-rows s path)
   (let ([tree (%state-tree s)])
+    (when (hashtable-contains? (%state-told s) path)
+      (%unwatch! s path))
     (%watch! s path)
     (let ([read (%read s (list (%with-slash path) (sort) (folders-first?)))])
       (cond
@@ -319,7 +390,7 @@
         ;; Its row goes with the rows of the folder above, so a folder
         ;; deleted while it was open is no failure.
         [(and (not (%root? s path)) (i/o-file-does-not-exist-error? (failure-base-condition read)))
-         (ui:refresh-tree! tree (path-parent path))
+         (%refresh-rows! s (path-parent path))
          '()]
         [else (raise (%failure-condition path read))]))))
 
@@ -360,7 +431,7 @@
         (call-as-owner %self
           (lambda ()
             (file-watch:watch! path
-              (lambda (entry kind) (when (%state-of tree) (ui:refresh-tree! tree path))))))))))
+              (lambda (entry kind) (when (%state-of tree) (%refresh-rows! s path))))))))))
 
 (define (%unwatch! s path)
   (let ([w (hashtable-ref (%state-watches s) path #f)])
@@ -388,8 +459,9 @@
 (define (%follow-rows tree)
   (let ([s (%state-of tree)])
     (when s
-      (let ([open (%path-table)] [paths (map ui:tree-row-key (ui:tree-expanded-rows tree))])
-        (for-each (lambda (path) (hashtable-set! open path #t)) paths)
+      (let ([open (%path-table)] [paths (map ui:tree-row-key (ui:tree-expanded-rows tree))] [only (%only-root s)])
+        (for-each (lambda (path) (hashtable-set! open path #t)) (if only (cons only paths) paths))
+        (%show-title-of-rows! s)
         (%save-folds! s paths (lambda (path) (hashtable-contains? open path)))
         (%unwatch-closed! s (lambda (path) (hashtable-contains? open path)))
         (%open-new-roots! s (lambda (path) (hashtable-contains? open path)))
@@ -499,25 +571,33 @@
       (lambda (key folder names) (let ([name (files:renamed-path path folder key)]) (if name (cons name names) names)))
       '() (vector->list keys) (vector->list folders))))
 
+;; ui knows a file by the top row above it, and one made in the root since
+;; its rows were read is in none.
+(define (%reveal-row! s view path)
+  (or (ui:reveal-tree-row! view path)
+      (let ([only (%only-root s)])
+        (and only (%above? only path)
+             (not (exists (lambda (row) (let ([key (ui:tree-row-key row)]) (or (string=? key path) (%above? key path)))) (ui:tree-rows (%state-tree s))))
+             (begin
+               (%refresh-rows! s only)
+               (ui:reveal-tree-row! view path))))))
+
 (define (%reveal! s view path)
   (define (count! n) (%state-reveals-set! s (fx+ (%state-reveals s) n)))
   (define (end!)
     (count! -1)
     (when (%state-of (%state-tree s))
-      (let ([open (map ui:tree-row-key (ui:tree-expanded-rows (%state-tree s)))])
+      (let ([open (cons (%only-root s) (map ui:tree-row-key (ui:tree-expanded-rows (%state-tree s))))])
         (%unwatch-closed! s (lambda (path) (member path open))))))
   (count! 1)
   (let ([found? (guard (c [#t (end!) (raise c)])
-                  (or (ui:reveal-tree-row! view path)
-                      (exists (lambda (key) (ui:reveal-tree-row! view key)) (%keys-of s path))))])
+                  (or (%reveal-row! s view path)
+                      (exists (lambda (key) (%reveal-row! s view key)) (%keys-of s path))))])
     (end!)
     found?))
 
 (define (%reveal-unasked! s view path)
-  (guard (c [(%unreadable-folder? c)
-             (unless (hashtable-contains? (%state-told s) (%unreadable-folder-path c))
-               (hashtable-set! (%state-told s) (%unreadable-folder-path c) #t)
-               (report c))])
+  (guard (c [(%unreadable-folder? c) (%report-once! s c)])
     (%reveal! s view path)))
 
 ;; Point stays where a command in the tree leaves it.
@@ -536,7 +616,7 @@
       (%reveal-missed! s))))
 
 (define (%refresh-folder! s folder)
-  (for-each (lambda (key) (ui:refresh-tree! (%state-tree s) key)) (cons folder (%keys-of s folder))))
+  (for-each (lambda (key) (%refresh-rows! s key)) (cons folder (%keys-of s folder))))
 
 (define (%rename-in table new-key)
   (let-values ([(keys values) (hashtable-entries table)])
@@ -629,11 +709,23 @@
                 [(or (%root? s above) (string=? above (path-parent above))) #t]
                 [else (loop (path-parent above))])))))))
 
-(define (%folder-row? row) (let ([entry (ui:tree-row-value row)]) (or (not entry) (listed-folder? entry))))
+(define (%entry row) (let ([value (ui:tree-row-value row)]) (and (not (eq? value 'stand-in)) value)))
+
+(define (%folder-row? row) (let ([entry (%entry row)]) (or (not entry) (listed-folder? entry))))
+
+;; The view that holds a row of this class is marked, since a root with no
+;; row has none to mark.
+(define (%drop-class s) (if (%state-drop-in-root? s) " file-tree-drop-in-root" ""))
 
 (define (%draw-row row view label open?)
-  (let* ([s (%state-of (views:buffer view))] [path (ui:tree-row-key row)] [entry (ui:tree-row-value row)] [folder? (%folder-row? row)]
-         [decorations (%decorations s path folder?)] [cut (if (%cut? s path) " file-tree-cut" "")])
+  (let ([s (%state-of (views:buffer view))])
+    (if (eq? (ui:tree-row-value row) 'stand-in)
+        (list (haml (:div.file-tree-stand-in ([class (%drop-class s)] [title (files:abbreviated-path (ui:tree-row-key row))]) label)))
+        (%draw-file-row s row label open?))))
+
+(define (%draw-file-row s row label open?)
+  (let* ([path (ui:tree-row-key row)] [entry (ui:tree-row-value row)] [folder? (%folder-row? row)]
+         [decorations (%decorations s path folder?)] [cut (string-append (if (%cut? s path) " file-tree-cut" "") (%drop-class s))])
     (cons*
       (haml (:span ([class "file-tree-icon" cut] [aria-hidden "true"])
               (icons:icon (if folder? (file-icons:for-folder path open?) (file-icons:for-file path)))))
@@ -651,7 +743,7 @@
 (define (%chosen-path) (ui:tree-row-key (ui:chosen-tree-row)))
 
 (define (%operable-rows rows)
-  (let ([rows (filter ui:tree-row-value rows)])
+  (let ([rows (filter %entry rows)])
     (when (null? rows)
       (error 'file-tree "Cannot operate on a root folder"))
     rows))
@@ -693,7 +785,7 @@
 
 (define (%row-target view)
   (let ([row (ui:tree-row-at view)])
-    (and row
+    (and row (not (eq? (ui:tree-row-value row) 'stand-in))
          (let ([node (%node-at (buffers:document (views:buffer view)) (views:point view))] [path (ui:tree-row-key row)])
            (completion:make-target completion:file-category path (files:abbreviated-path path)
                                    (document:node-start node) (document:node-end node))))))
@@ -774,8 +866,12 @@
     (saved:set! pinned-folders (append (pinned-folders) (list (if (and name (not (string=? name ""))) (cons name path) path))))
     (%ask-every-tree!)))
 
-(commands:define-command (unpin-folder [folder (%chosen-path)])
-  "Takes FOLDER, by default the top folder at point, out of the folders pinned in the file tree."
+(define (%root-at-point)
+  (let ([path (%chosen-path)])
+    (or (find (lambda (root) (or (string=? root path) (%above? root path))) (shown-roots (buffers:current))) path)))
+
+(commands:define-command (unpin-folder [folder (%root-at-point)])
+  "Takes FOLDER, by default the top folder the row at point is in, out of the folders pinned in the file tree."
   (%check-string 'file-tree:unpin-folder folder)
   (%check-pinning 'file-tree:unpin-folder)
   (let* ([path (%true-folder folder)] [kept (remp (lambda (f) (string=? (%true-folder (%folder-path f)) path)) (pinned-folders))])
@@ -906,7 +1002,7 @@
 (define (%draggable-paths tree row)
   (let ([marked (ui:tree-marked-rows tree #\*)])
     (map (lambda (path) (%resolved (%state-of tree) path))
-         (%row-paths (filter ui:tree-row-value (if (memq row marked) marked (list row)))))))
+         (%row-paths (filter %entry (if (memq row marked) marked (list row)))))))
 
 (define (%start-drag! view row)
   (let ([client (web:current-client)] [tree (views:buffer view)])
@@ -916,7 +1012,7 @@
                     (lambda (found command) (memq command (list %drag-over mouse-move mouse-copy)))
                     (lambda ()
                       (eq-hashtable-delete! %drags client)
-                      (when (%state-of tree) (ui:set-tree-drop-row! tree #f))))])
+                      (let ([s (%state-of tree)]) (when s (%mark-drop! s #f)))))])
         (eq-hashtable-set! %drags client (make-%drag view tree paths end))))))
 
 (commands:define-command (mouse-press [event (keys:command-event)])
@@ -938,10 +1034,22 @@
     (and view p (memq ui:tree-row-keys (keys:active-keymaps (web:current-client) posn))
          (ui:tree-row-at view p))))
 
+(define (%below-rows? posn tree)
+  (let ([p (views:posn-point posn)] [rows (ui:tree-rows tree)])
+    (and p (pair? rows) (eq? (ui:tree-row-at (views:posn-view posn) p) (car (last-pair rows))))))
+
+(define (%mark-drop! s folder)
+  (let ([in-root? (and folder (equal? folder (%only-root s)))])
+    (%state-drop-in-root?-set! s in-root?)
+    (ui:set-tree-drop-row! (%state-tree s) (if in-root? #f folder))))
+
 (define (%drop-at drag posn)
   (let* ([view (%drag-view drag)] [tree (%drag-tree drag)] [s (%state-of tree)] [paths (%drag-paths drag)]
-         [row (and (eq? (views:posn-view posn) view) (eq? (views:buffer view) tree) (%row-under posn))]
-         [folder (and row (%row-folder row))]
+         [folder (and (eq? (views:posn-view posn) view) (eq? (views:buffer view) tree)
+                      (cond
+                        [(%row-under posn) => %row-folder]
+                        [(%below-rows? posn tree) (%only-root s)]
+                        [else #f]))]
          [paths (if (or (not folder) (exists (lambda (path) (%holds? s path folder)) paths))
                     '()
                     (remp (%in? (%resolved-folder s folder)) paths))])
@@ -952,7 +1060,7 @@
   (let ([drag (%current-drag)])
     (when drag
       (let-values ([(paths folder) (%drop-at drag (keys:event-end event))])
-        (ui:set-tree-drop-row! (%drag-tree drag) folder)))))
+        (%mark-drop! (%state-of (%drag-tree drag)) folder)))))
 
 ;; The button is still to come up after a C-g has ended the drag, so there
 ;; may be none here.
@@ -968,7 +1076,7 @@
           (operate! paths folder))))))
 
 (commands:define-command (mouse-move [event (keys:command-event)])
-  "Moves the file dragged, or the marked files when it is marked, into the folder it is dropped on, or the one holding the file it is dropped on, asking first when file-tree:confirm-drags? is true."
+  "Moves the file dragged, or the marked files when it is marked, into the folder it is dropped on, or the one holding the file it is dropped on, or below the rows into an only top folder, asking first when file-tree:confirm-drags? is true."
   (%drop! 'file-tree:mouse-move event "Move" file-operations:rename))
 
 (commands:define-command (mouse-copy [event (keys:command-event)])
@@ -1017,7 +1125,7 @@
 (define (%mark-kind! who tree kind of-kind?)
   (%check-tree who tree)
   (%mark-telling! tree
-    (filter (lambda (row) (let ([entry (ui:tree-row-value row)]) (and entry (of-kind? (listed-attributes entry))))) (ui:tree-rows tree))
+    (filter (lambda (row) (let ([entry (%entry row)]) (and entry (of-kind? (listed-attributes entry))))) (ui:tree-rows tree))
     #\* kind))
 
 (define (%of-type? type) (lambda (a) (eq? (file-attributes-type a) type)))
@@ -1036,7 +1144,7 @@
     (lambda (a) (and ((%of-type? (file-type file)) a) (not (fx= 0 (fxand (file-attributes-mode a) #o111)))))))
 
 (define (%matching-rows pattern rows)
-  (let ([rows (filter ui:tree-row-value rows)] [matching (%path-table)])
+  (let ([rows (filter %entry rows)] [matching (%path-table)])
     (for-each (lambda (path) (hashtable-set! matching path #t))
               (file-operations:matching-paths pattern (map ui:tree-row-key rows)))
     (filter (lambda (row) (hashtable-contains? matching (ui:tree-row-key row))) rows)))
@@ -1059,6 +1167,19 @@
   "Flags with D each file and folder TREE shows, or the region holds, whose name the regexp PATTERN matches; with a prefix argument, unmarks them."
   (%mark-matching! 'file-tree:flag-matching tree pattern #\D))
 
+;;; The header
+
+(ui:define-action %new-file-action (title "New file") (icon 'new-file "+") (command file-operations:make-file))
+(ui:define-action %new-folder-action (title "New folder") (icon 'new-folder "+/") (command file-operations:make-folder))
+(ui:define-action %refresh-action (title "Refresh") (icon 'refresh "↻") (command buffers:revert-buffer))
+(ui:define-action %collapse-action (title "Collapse all") (icon 'collapse-all "−") (command ui:tree-cycle-all))
+
+(define %actions (list %new-file-action %new-folder-action %refresh-action %collapse-action))
+
+;; A tree in a closed section reads nothing, so its header may name a
+;; project while its rows and point are still another's.
+(define (%header-actions view) (if (layout-split:collapsed? (layout:view-node view)) '() %actions))
+
 (hooks:add! omitted default-omitted?)
 (hooks:add! follow-excluded default-follow-excluded?)
 (hooks:add! ui:tree-rows-changed %follow-rows)
@@ -1080,12 +1201,11 @@
     ("!" . ,shell-commands:shell-command-on-files) ("&" . ,shell-commands:async-shell-command-on-files)
     ("S" . ,file-operations:make-symbolic-link)
     ("% m" . ,mark-matching) ("* %" . ,mark-matching) ("% d" . ,flag-matching) ("% R" . ,file-operations:rename-matching)
-    ("* /" . ,mark-folders) ("* @" . ,mark-links) ("* *" . ,mark-executables) ("C-c C-p a" . ,pin-folder)))
+    ("* /" . ,mark-folders) ("* @" . ,mark-links) ("* *" . ,mark-executables) ("C-c C-p a" . ,pin-folder) ("C-c C-p d" . ,unpin-folder)))
 (keys:bind! file-keymap "RET" find-file)
 (keys:bind! file-keymap "<mouse-1>" display-file)
 (keys:bind! file-keymap "<double-mouse-1>" find-file)
 (keys:bind! file-keymap "<mouse-2>" find-file)
-(keys:bind! root-keymap "C-c C-p d" unpin-folder)
 (keys:bind! keymap "C-w" cut-files)
 (keys:bind! keymap "M-w" copy-files)
 (keys:bind! keymap "C-y" paste-files)

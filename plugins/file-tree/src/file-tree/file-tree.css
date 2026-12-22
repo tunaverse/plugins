@@ -1,6 +1,10 @@
 @layer defaults, themes, preferences;
 
 @layer defaults {
+  .layout-view:has(> .view :is(.file-tree-name, .file-tree-stand-in)) {
+    --ui-tree-level-padding: var(--file-tree-level-padding, var(--tuna-space-4));
+  }
+
   /* As wide as an icon where no set draws one, so the names stay in a
      column. */
   .file-tree-icon {
@@ -16,6 +20,21 @@
 
   .file-tree-root {
     font-weight: var(--file-tree-root-font-weight, var(--tuna-font-weight-semibold));
+  }
+
+  .file-tree-stand-in {
+    min-inline-size: 0;
+    color: var(--file-tree-stand-in-text, var(--tuna-text-muted));
+  }
+
+  .ui-tree-row:has(.file-tree-stand-in) {
+    --ui-tree-current-background: transparent;
+  }
+
+  .layout-view:has(> .view .file-tree-drop-in-root) > .view {
+    outline: var(--tuna-focus-width) dashed var(--ui-tree-drop-outline, var(--tuna-accent));
+    outline-offset: calc(-1 * var(--tuna-focus-width));
+    background-color: var(--ui-tree-drop-background, color-mix(in oklab, var(--tuna-accent) 20%, transparent));
   }
 
   .file-tree-cut {
@@ -36,6 +55,15 @@
   /* On a mark's fill a face's colour can fall under 4.5:1. */
   .ui-tree-row[aria-selected="true"] :is(.file-tree-name, .file-tree-letter) {
     color: inherit;
+  }
+}
+
+@layer preferences {
+  @media (forced-colors: active) {
+    .layout-view:has(> .view .file-tree-drop-in-root) > .view {
+      outline: 3px double Highlight;
+      outline-offset: -3px;
+    }
   }
 }
 

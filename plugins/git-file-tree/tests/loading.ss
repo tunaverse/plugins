@@ -5,10 +5,10 @@
 (git-file-tree-test:repository! "r" "a.txt")
 (git-test/repositories:write-file! "r/a.txt" "changed\n")
 
-(file-tree-test:plant! "Loading" '("~/r") '("~/r" "~/r/a.txt"))
+(file-tree-test:plant! "Loading" '("~/r") '("~/r/a.txt"))
 
 (test "loading the plugin with a tree shown colours it"
-  (git-file-tree-test:wait-lettered '("r" "a.txt"))
+  (git-file-tree-test:wait-lettered '("a.txt"))
   (load-module! '(git-file-tree))
-  (git-file-tree-test:wait-lettered '("r M" "a.txt M")))
+  (git-file-tree-test:wait-lettered '("a.txt M")))
 

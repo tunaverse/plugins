@@ -5,8 +5,8 @@
 
 (define-record-type %repository
   (sealed #t)
-  (fields top (mutable git) (mutable states) (mutable read-began) (mutable reading?) (mutable failure))
-  (protocol (lambda (new) (lambda (top) (new top #f #f #f #f #f)))))
+  (fields top (mutable git) (mutable watch) (mutable states) (mutable read-began) (mutable reading?) (mutable failure))
+  (protocol (lambda (new) (lambda (top) (new top #f #f #f #f #f #f)))))
 
 ;; Below a link a folder's path on disk is not its path in the tree. While
 ;; path is #f, no repository means not yet looked for, rather than none.
@@ -37,19 +37,44 @@
 
 ;;; Reading the states
 
-(define (%now)
-  (let ([t (current-time 'time-utc)]) (+ (* (time-second t) 1000000000) (time-nanosecond t))))
+(define (%nanoseconds t) (+ (* (time-second t) 1000000000) (time-nanosecond t)))
+
+(define (%now) (%nanoseconds (current-time 'time-utc)))
 
 ;; Git takes a .git that a clone cut short left, or has only begun, for no
 ;; repository, and gives the one around it, so that answer is not kept.
 (define (%read-states r)
   (let* ([top (%repository-top r)] [known (%repository-git r)]
          [git (if (and known (string=? (git:repository-root known) (%with-slash top))) known (git:find-repository top))])
-    (%repository-git-set! r git)
+    (unless (eq? git known)
+      (%unwatch! r)
+      (%repository-git-set! r git)
+      (when (and git (eq? r (hashtable-ref %repositories top #f)))
+        (%watch! r git)))
     (and git (git:path-states git ""))))
 
+;; A command Tuna ran is heard as it ends, and again from the disk once
+;; its states are being read.
+(define (%watch! r git)
+  (%repository-watch-set! r
+    (call-as-owner %self
+      (lambda ()
+        (git:watch! git
+          (lambda (parts time)
+            (let ([began (%repository-read-began r)])
+              (when (and began (>= (%nanoseconds time) began))
+                (%ask! (lambda (top) (string=? top (%repository-top r))))))))))))
+
+(define (%unwatch! r)
+  (when (%repository-watch r)
+    (git:unwatch! (%repository-watch r))
+    (%repository-watch-set! r #f)))
+
+;; A repository deleted and made again needs a watch of its own.
 (define (%note-failure! r c)
   (%repository-states-set! r #f)
+  (%unwatch! r)
+  (%repository-git-set! r #f)
   (when (file-exists? (string-append (%with-slash (%repository-top r)) ".git"))
     (let ([text (if (message-condition? c) (condition-message c) "")])
       (unless (exists (lambda (other) (equal? text (%repository-failure other))) (vector->list (hashtable-values %repositories)))
@@ -96,16 +121,16 @@
 
 (define (%open-folders tree) (map ui:tree-row-key (ui:tree-expanded-rows tree)))
 
-(define (%closed-tops tree)
-  (let loop ([rows (map ui:tree-row-key (ui:tree-rows tree))] [top #f] [tops '()])
-    (cond
-      [(null? rows) (let ([open (%open-folders tree)]) (remp (lambda (folder) (member folder open)) tops))]
-      [(and top (%path-below (car rows) top)) (loop (cdr rows) top tops)]
-      [else (loop (cdr rows) (car rows) (cons (car rows) tops))])))
+(define (%roots-not-in folders tree) (remp (lambda (root) (member root folders)) (file-tree:shown-roots tree)))
 
 ;; A closed folder takes its state from the folder above it, which a top
-;; folder does not have.
-(define (%folders-of tree) (append (%open-folders tree) (%closed-tops tree)))
+;; folder does not have. An only top folder has no row, and is always
+;; open.
+(define (%folders-of tree)
+  (let ([open (%open-folders tree)]) (append open (%roots-not-in open tree))))
+
+(define (%closed-tops tree)
+  (if (fx= (length (file-tree:shown-roots tree)) 1) '() (%roots-not-in (%open-folders tree) tree)))
 
 (define (%place-at! folder)
   (or (hashtable-ref %places folder #f)
@@ -154,6 +179,7 @@
         (%place-repository-set! place (and (cdr at) (%repository-at! (cdr at))))))
     folders places)
   (let ([used (map %place-repository (vector->list (hashtable-values %places)))])
+    (vector-for-each (lambda (r) (unless (memq r used) (%unwatch! r))) (hashtable-values %repositories))
     (%keep-only! %repositories (lambda (top) (memq (hashtable-ref %repositories top #f) used)))))
 
 (define (%look-once!)

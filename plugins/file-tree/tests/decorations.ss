@@ -2,7 +2,7 @@
 
 (file-tree-test:make! "~/d/dir/" "~/d/a.txt" "~/d/b.txt")
 
-(define b (file-tree-test:plant! "Decorated" '("~/d") '("~/d" "~/d/dir" "~/d/a.txt" "~/d/b.txt")))
+(define b (file-tree-test:plant! "Decorated" '("~/d") '("~/d/dir" "~/d/a.txt" "~/d/b.txt")))
 
 (define (parts path)
   (let* ([row (file-tree-test:row-element path)] [name (car (test-user:elements row "file-tree-name"))])

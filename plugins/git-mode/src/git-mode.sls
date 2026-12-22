@@ -147,24 +147,33 @@
     (assertion-violation who "not a repository" repo))
   (unless (string? prefix)
     (assertion-violation who "not a string" prefix))
+  (%check-mode-and-procedure who major-mode rebuild))
+
+(define (%check-mode-and-procedure who major-mode rebuild)
   (unless (and (symbol? major-mode) (modes:derived? major-mode mode))
     (assertion-violation who "not a mode derived from git-mode:mode" major-mode))
   (unless (procedure? rebuild)
     (assertion-violation who "not a procedure" rebuild)))
 
 (define (%make-buffer repo prefix major-mode rebuild)
-  (let* ([name (%name repo prefix #f #f)]
-         [b (buffers:make name (%contents '()))])
+  (let ([b (%make-named-buffer (%name repo prefix #f #f) major-mode rebuild)])
+    (%set-local! b repository repo %prefix prefix)
+    b))
+
+(define (panel-buffer name major-mode rebuild)
+  (unless (string? name)
+    (assertion-violation 'git-mode:panel-buffer "not a string" name))
+  (%check-mode-and-procedure 'git-mode:panel-buffer major-mode rebuild)
+  (%make-named-buffer name major-mode rebuild))
+
+(define (%make-named-buffer name major-mode rebuild)
+  (let ([b (buffers:make name (%contents '()))])
     (buffers:set-silent! b #t)
     (modes:set-major-mode major-mode b)
     ;; As git-mode, so the user's own local values still beat these. Lines
     ;; do not wrap, as in Magit, so a commit row stays one line and its
     ;; graph meets the next row's.
-    (buffers:with-buffer b
-      (call-as-owner %self
-        (lambda ()
-          (options:set-local! repository repo %refresher rebuild %prefix prefix buffers:revert-function refresh
-                             files:offer-save? #f views:wrap-lines #f))))
+    (%set-local! b %refresher rebuild buffers:revert-function refresh files:offer-save? #f views:wrap-lines #f)
     b))
 
 (define (%name repository prefix value self)

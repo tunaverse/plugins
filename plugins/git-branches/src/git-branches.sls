@@ -1,5 +1,5 @@
 #!tuna
-(import (git-mode) (git) (with-editor) (transient) (ask) (status-line) (files) (file-watch) (icons) (ui) (buffers) (document)
+(import (git-mode) (git) (with-editor) (transient) (ask) (status-line) (files) (icons) (ui) (buffers) (document)
         (views) (layout) (keys) (commands) (modes) (faces) (web) (haml) (hooks) (options) (tables))
 
 (define %self (current-owner))
@@ -945,7 +945,7 @@
 
 (define-record-type %watched
   (sealed #t)
-  (fields repository watch (mutable again?) (mutable running?)))
+  (fields repository watch (mutable read-began) (mutable again?) (mutable running?)))
 
 (define %watches (make-hashtable string-hash string=?))
 
@@ -988,9 +988,10 @@
                       (lambda ()
                         (let loop ()
                           (%watched-again?-set! w #f)
+                          (%watched-read-began-set! w (current-time 'time-utc))
                           (let* ([repository (%watched-repository w)] [buffers (%buffers-of root)])
                             (if (null? buffers)
-                                (begin (file-watch:unwatch! (%watched-watch w)) (hashtable-delete! %watches root))
+                                (begin (git:unwatch! (%watched-watch w)) (hashtable-delete! %watches root))
                                 (let* ([status (git:status repository)]
                                        [where (or (git:status-branch status) (let ([h (git:status-head status)]) (and h (short-hash h))) "")]
                                        [states (git:file-states repository (map (lambda (b) (cdr (eq-hashtable-ref %file-of b #f))) buffers))])
@@ -1001,12 +1002,15 @@
 (define (%watch! repository)
   (let ([root (git:repository-root repository)])
     (unless (hashtable-contains? %watches root)
-      (let* ([folder (git:repository-git-folder repository)]
-             [watch (file-watch:watch! (substring folder 0 (fx- (string-length folder) 1))
-                      (lambda (entry kind)
-                        (when (or (memq kind '(unknown)) (member entry (list (string-append folder "HEAD") (string-append folder "index"))))
-                          (%refresh-segments! root))))])
-        (hashtable-set! %watches root (make-%watched repository watch #f #f))))))
+      (hashtable-set! %watches root
+        (make-%watched repository (git:watch! repository (lambda (parts time) (%repository-changed root time))) (current-time 'time-utc) #f #f)))))
+
+;; A command Tuna ran is heard twice, as it ends and from the disk, and
+;; the read its end began already shows it.
+(define (%repository-changed root time)
+  (let ([w (hashtable-ref %watches root #f)])
+    (unless (and w (time<? time (%watched-read-began w)))
+      (%refresh-segments! root))))
 
 (define (%note-file! b)
   (let ([path (files:path b)])

@@ -1,5 +1,5 @@
 #!tuna
-(import (processes) (diff) (hooks) (options) (only (host) host-open-regular-file))
+(import (processes) (diff) (file-watch) (hooks) (options) (only (host) host-open-regular-file))
 
 (options:define-option program "git" string? "The git program run.")
 
@@ -118,6 +118,20 @@
 (define-enumeration stash-part (both index worktree) %stash-parts)
 
 (define-enumeration stash-including (tracked untracked ignored) %stash-includings)
+
+(define-enumeration repository-part (index head) %repository-parts)
+
+(define-record-type (%watch %make-watch watch?)
+  (sealed #t)
+  (fields watched handler owner))
+
+;; The file watches every watch of one repository shares. In a linked
+;; worktree the index and HEAD are in its own folder, and the refs in the
+;; common one. changed holds the parts whose change the watches are still
+;; to be told of.
+(define-record-type %watched
+  (sealed #t)
+  (fields git-folder common-folder folder-watches (mutable watches) (mutable changed) (mutable changed-at)))
 
 (module %internals
   (check-repository check-arguments check-paths check-start-options repository-vector call-git logged-command start-command
@@ -475,6 +489,137 @@
         [(fx< i 0) (substring root 0 end)]
         [(char=? (string-ref root i) #\/) (substring root (fx+ i 1) end)]
         [else (loop (fx- i 1))]))))
+
+;;; Watching a repository
+
+(define %self (current-owner))
+
+(define %watched-repositories (make-hashtable string-hash string=?))
+
+(define (%common-folder git-folder)
+  (let ([file (string-append git-folder "commondir")])
+    (if (file-exists? file)
+        (let ([path (call-with-input-file file get-line)])
+          (with-slash (if (starts-with? path "/") path (string-append git-folder path))))
+        git-folder)))
+
+(define (%watch-folder! w folder part-of)
+  (let ([before (hashtable-ref (%watched-folder-watches w) folder #f)])
+    (unless (and before (file-watch:active? before))
+      (hashtable-set! (%watched-folder-watches w) folder
+        (call-as-owner %self
+          (lambda () (file-watch:watch! folder (lambda (entry kind) (%hear! w part-of entry kind)))))))))
+
+(define (%watch-ref-folders! w folder)
+  (when (file-directory? folder)
+    (%watch-folder! w folder (lambda (entry) (repository-part head)))
+    (for-each (lambda (name) (%watch-ref-folders! w (string-append folder "/" name)))
+              (guard (c [(i/o-error? c) '()]) (directory-list folder)))))
+
+(define %operation-files '("MERGE_HEAD" "CHERRY_PICK_HEAD" "REVERT_HEAD" "rebase-merge" "rebase-apply"))
+
+;; Refs are under refs, and with git's reftable format under reftable.
+(define %ref-folders '("refs" "reftable"))
+
+(define (%in-ref-folder? w entry)
+  (exists
+    (lambda (folder) (exists (lambda (name) (starts-with? entry (string-append folder name))) %ref-folders))
+    (list (%watched-git-folder w) (%watched-common-folder w))))
+
+(define (%git-folder-part w)
+  (lambda (entry)
+    (let ([name (path-last entry)])
+      (cond
+        [(string=? name "index") (repository-part index)]
+        [(or (string=? name "HEAD") (member name %operation-files) (member name %ref-folders)) (repository-part head)]
+        [else (and (string=? (%watched-git-folder w) (%watched-common-folder w)) (%common-folder-part entry))]))))
+
+(define (%common-folder-part entry) (and (string=? (path-last entry) "packed-refs") (repository-part head)))
+
+(define (%watch-folders! w)
+  (let ([own (%watched-git-folder w)] [common (%watched-common-folder w)])
+    (%watch-folder! w own (%git-folder-part w))
+    (unless (string=? own common)
+      (%watch-folder! w common %common-folder-part))
+    (for-each
+      (lambda (name) (for-each (lambda (folder) (%watch-ref-folders! w (string-append folder name))) (list own common)))
+      %ref-folders)))
+
+;; Git renames most of these files from their locks, which leaves a file
+;; the time it was written, before the change, so its folder's counts too.
+(define (%change-time entry)
+  (define (time-of path) (guard (c [(i/o-error? c) #f]) (file-modification-time path)))
+  (let ([folder (time-of (path-parent entry))] [file (time-of entry)])
+    (cond
+      [(and folder file) (%later folder file)]
+      [(or folder file)]
+      [else (current-time 'time-utc)])))
+
+(define (%later a b) (if (time<? a b) b a))
+
+(define (%hear! w part-of entry kind)
+  (case kind
+    [(stopped) (void)]
+    [(unknown)
+     (%watch-folders! w)
+     (for-each (lambda (part) (%note-change! w part (current-time 'time-utc))) (list (repository-part index) (repository-part head)))]
+    [else
+     (let ([part (and (not (%ends-with? entry ".lock")) (part-of entry))])
+       (when part
+         (when (%in-ref-folder? w entry)
+           (%watch-ref-folders! w entry))
+         (%note-change! w part (%change-time entry))))]))
+
+(define (%ends-with? s end)
+  (let ([n (fx- (string-length s) (string-length end))]) (and (fx>= n 0) (string=? end (substring s n (string-length s))))))
+
+;; One git command changes files in several folders, whose events come one
+;; by one in one task, so the watches are told in a task after it.
+(define (%note-change! w part time)
+  (let ([before (%watched-changed w)])
+    (%watched-changed-set! w (if (memq part before) before (cons part before)))
+    (%watched-changed-at-set! w (if (null? before) time (%later time (%watched-changed-at w))))
+    (when (null? before)
+      (spawn-task (lambda (restore) (%tell-watches! w))))))
+
+(define (%tell-watches! w)
+  (let ([parts (%watched-changed w)] [time (%watched-changed-at w)])
+    (%watched-changed-set! w '())
+    (for-each
+      (lambda (watch)
+        (call-as-owner (%watch-owner watch)
+          (lambda ()
+            (spawn-task (lambda (restore) (when (memq watch (%watched-watches w)) ((%watch-handler watch) parts time)))))))
+      (reverse (%watched-watches w)))))
+
+;; Cancels are held off, since one that landed part way would leave file
+;; watches nothing ends.
+(define (watch! repository handler)
+  (check-repository 'git:watch! repository)
+  (unless (procedure? handler)
+    (assertion-violation 'git:watch! "not a procedure" handler))
+  (call-with-cancellation-masked
+    (lambda (restore)
+      (let* ([folder (repository-git-folder repository)]
+             [w (or (hashtable-ref %watched-repositories folder #f)
+                    (make-%watched folder (%common-folder folder) (make-hashtable string-hash string=?) '() '() #f))]
+             [watch (%make-watch w handler (current-owner))])
+        (hashtable-set! %watched-repositories folder w)
+        (%watched-watches-set! w (cons watch (%watched-watches w)))
+        (%watch-folders! w)
+        watch))))
+
+(define (unwatch! watch)
+  (unless (watch? watch)
+    (assertion-violation 'git:unwatch! "not a watch" watch))
+  (call-with-cancellation-masked
+    (lambda (restore)
+      (let ([w (%watch-watched watch)])
+        (when (memq watch (%watched-watches w))
+          (%watched-watches-set! w (remq watch (%watched-watches w)))
+          (when (null? (%watched-watches w))
+            (hashtable-delete! %watched-repositories (%watched-git-folder w))
+            (vector-for-each file-watch:unwatch! (hashtable-values (%watched-folder-watches w)))))))))
 
 (define (%check-input who input)
   (unless (or (not input) (bytevector? input))

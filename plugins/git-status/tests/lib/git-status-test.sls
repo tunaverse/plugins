@@ -108,7 +108,8 @@
 
 (define (status-buffer) (find git-status:buffer? (buffers:all)))
 
-(define (git-buffers) (filter (lambda (b) (modes:derived? (modes:major-mode b) git-mode:mode)) (buffers:all)))
+(define (git-buffers)
+  (filter (lambda (b) (and (modes:derived? (modes:major-mode b) git-mode:mode) (buffers:with-buffer b (git-mode:repository)))) (buffers:all)))
 
 (define (shown-buffer) (let ([b (views:buffer (view))]) (and b (buffers:name b))))
 

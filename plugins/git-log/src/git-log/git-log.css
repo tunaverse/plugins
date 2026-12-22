@@ -215,4 +215,138 @@
     font-family: var(--tuna-font-ui);
     color: var(--git-log-select-usage-color, var(--tuna-text-muted));
   }
+
+  /* A row is a line of the view's height in the interface's font, so that
+     each row's lanes meet the next's. */
+  .git-log-compact {
+    --git-log-line: var(--views-line-height, 1lh);
+    flex: 1 1 auto;
+    display: flex;
+    min-inline-size: 0;
+    box-sizing: border-box;
+    block-size: var(--git-log-line);
+    line-height: var(--git-log-line);
+    padding-inline: var(--tuna-space-1) var(--tuna-space-2);
+    border-radius: var(--git-log-compact-radius, var(--tuna-control-radius));
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+  }
+
+  .ui-section-heading > .line:has(.git-log-compact) {
+    flex: 1 1 auto;
+    display: flex;
+    min-inline-size: 0;
+  }
+
+  /* The spans a view draws round a line's nodes, and round the spaces
+     between them, which a flex box then leaves out. */
+  :is(.git-log-compact, .git-log-compact-labels) > [data-tuna-at],
+  .git-log-compact-labels > [data-tuna-at] > [data-tuna-at]:not(.node) {
+    display: contents;
+  }
+
+  /* One tangle among hundreds of commits makes every row's graph wide, so
+     lanes past the middle of the row are cut. */
+  .git-log-compact-graph {
+    flex: none;
+    max-inline-size: 50%;
+    overflow: hidden;
+    margin-inline-end: var(--tuna-space-3);
+  }
+
+  .git-log-compact .commit-graph-row {
+    display: block;
+    block-size: var(--git-log-line);
+    margin-inline-end: 0;
+  }
+
+  /* The summary gives up its room before a label does, down to a width
+     that still tells one commit from another. */
+  .git-log-compact-summary {
+    flex: 0 1000000 auto;
+    min-inline-size: min(5em, 100%);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: pre;
+  }
+
+  .git-log-head .git-log-compact-summary {
+    font-weight: var(--git-log-head-font-weight, var(--tuna-font-weight-semibold));
+  }
+
+  /* The labels that do not fit go on a second line, out of sight, but the
+     box is as wide as if they were on the first. */
+  .git-log-compact-labels {
+    flex: 0 1 auto;
+    display: flex;
+    flex-wrap: wrap;
+    place-content: flex-start flex-end;
+    gap: 0 var(--tuna-space-1);
+    min-inline-size: 0;
+    max-inline-size: 55%;
+    block-size: var(--git-log-line);
+    overflow: hidden;
+    margin-inline-start: auto;
+    padding-inline-start: var(--tuna-space-3);
+  }
+
+  /* A line's first item stays on it however little room there is, so
+     that would be a label cut to a letter. */
+  .git-log-compact-labels::before {
+    content: "";
+    block-size: var(--git-log-line);
+  }
+
+  .git-log-compact-labels .git-mode-ref-label {
+    max-inline-size: max(4em, 100% - var(--tuna-space-1));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: pre;
+    box-sizing: border-box;
+    margin-block: var(--tuna-space-1);
+    padding-inline: var(--tuna-space-2);
+    border-radius: var(--git-log-label-radius, var(--tuna-control-radius));
+    font-size: var(--tuna-font-size-ui-tiny);
+    line-height: calc(var(--git-log-line) - 2 * var(--tuna-space-1));
+  }
+
+  /* As a tree's rows, which a panel's log stands beside. */
+  .layout-view:has(> .view :is(.git-log-panel-row, .git-log-panel-note)) {
+    --views-padding-inline: var(--tuna-space-2);
+    --views-scroll-bar-gutter: auto;
+    --ui-section-gutter: 0px;
+    --ui-section-current-background: transparent;
+  }
+
+  .git-log-panel-note {
+    margin: 0;
+    padding-inline: var(--tuna-space-1);
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    color: var(--git-log-panel-note-text, var(--tuna-text-muted));
+  }
+
+  .ui-section.current .git-log-panel-row {
+    background-color: var(--git-log-panel-current-background, color-mix(in oklab, var(--tuna-text) 10%, transparent));
+  }
+
+  .layout-view.selected .ui-section.current .git-log-panel-row {
+    outline: var(--tuna-border-width) solid var(--git-log-panel-current-outline, var(--tuna-focus));
+    outline-offset: calc(-1 * var(--tuna-border-width));
+  }
+}
+
+@layer preferences {
+  /* The fill of the row at point goes with the other backgrounds. */
+  @media (forced-colors: active) {
+    .ui-section.current .git-log-panel-row {
+      outline: 1px dashed CanvasText;
+      outline-offset: -1px;
+    }
+
+    .layout-view.selected .ui-section.current .git-log-panel-row {
+      outline: 2px solid CanvasText;
+      outline-offset: -2px;
+    }
+  }
 }

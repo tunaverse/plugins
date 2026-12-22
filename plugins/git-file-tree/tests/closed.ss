@@ -34,12 +34,14 @@
 
 (test "a tree of closed top folders alone shows a commit made while no view drew it"
   (repository! "alone" "a.txt")
+  (repository! "beside" "b.txt")
   (write! "alone/a.txt" "changed\n")
-  (let ([b (file-tree-test:plant! "Alone" '("~/alone") '("~/alone" "~/alone/a.txt"))])
+  (let ([b (file-tree-test:plant! "Alone" '("~/alone" "~/beside") '("~/alone" "~/alone/a.txt" "~/beside" "~/beside/b.txt"))])
     (ui:collapse-tree-row! b (expand "~/alone"))
-    (wait-lettered '("alone M"))
+    (ui:collapse-tree-row! b (expand "~/beside"))
+    (wait-lettered '("alone M" "beside"))
     (while-away b (lambda () (git-mode:run (git:find-repository (expand "~/alone")) '("commit" "-qam" "all"))))
-    (wait-lettered '("alone"))))
+    (wait-lettered '("alone" "beside"))))
 
 (test "a save shows though the tree was hidden while it was looked for which repository holds what, and drawn again"
   (let ([b (file-tree:buffer "Alone")] [held '()] [file (files:visit (expand "~/alone/a.txt"))])
@@ -52,7 +54,7 @@
     (test-runner:wait-until (lambda () (pair? held)))
     (advice-remove! jobs:call hold)
     (while-away b (lambda () (for-each (lambda (resume) (resume void)) held)))
-    (wait-lettered '("alone M"))))
+    (wait-lettered '("alone M" "beside"))))
 
 (test "a tree drawn again after nothing changed runs no git status for its closed top folders"
   (let ([b (file-tree:buffer "Alone")])

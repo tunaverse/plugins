@@ -1,6 +1,6 @@
 #!tuna
-(import (git) (git-mode) (git-apply) (git-diff) (git-commit) (ui) (file-icons) (icons) (files) (layout) (views) (buffers) (modes)
-        (commands) (keys) (completion) (document) (header-line) (haml) (web) (hooks) (options) (tables))
+(import (git) (git-mode) (git-apply) (git-diff) (git-commit) (git-log) (git-remotes) (transient) (layout-split) (ui) (file-icons) (icons)
+        (files) (layout) (views) (buffers) (modes) (commands) (keys) (completion) (document) (header-line) (haml) (web) (hooks) (options) (tables))
 
 (define %self (current-owner))
 
@@ -62,8 +62,13 @@
   (let ([shown (%repository)] [folder (%current-folder)])
     (set! %followed-folder folder)
     (let ([repository (or (and folder (git:find-repository folder)) (and shown (%repository-there? shown) shown))])
-      (call-as-owner %self (lambda () (options:set-local! git-mode:repository repository)))
-      repository)))
+      ;; Two lookups may run at once, and that of a folder left since may
+      ;; end last.
+      (cond
+        [(equal? folder %followed-folder)
+         (call-as-owner %self (lambda () (options:set-local! git-mode:repository repository)))
+         repository]
+        [else (%choose-repository!)]))))
 
 (define (%entry-files repository entry)
   (define (file group change)
@@ -213,15 +218,21 @@
       (%refresh!))))
 
 (define (%follow!)
-  (when (and (%live-panel) (views:drawn? %panel))
-    (let ([folder (%current-folder)])
-      (unless (or (not folder) (equal? folder %followed-folder))
-        (set! %followed-folder folder)
-        (%refresh!)))))
+  (let ([list-drawn? (and (%live-panel) (views:drawn? %panel))])
+    (when (or list-drawn? (%graph-drawn?))
+      (let ([folder (%current-folder)])
+        (unless (or (not folder) (equal? folder %followed-folder))
+          (set! %followed-folder folder)
+          (%refresh!)
+          ;; With its own section closed the list reads nothing, and the
+          ;; graph shows the repository the list has chosen.
+          (unless list-drawn?
+            (call-as-owner %self
+              (lambda () (spawn-task (lambda (restore) (when (%live-panel) (buffers:with-buffer %panel (%choose-repository!)))))))))))))
 
 ;; A raise here would skip the advice inside, which draws every client.
 (define (%end-batch ended)
-  (guard (c [(not (cancelled? c)) (report c)]) (%follow!))
+  (guard (c [(not (cancelled? c)) (report c)]) (%follow!) (%follow-graph!))
   (ended))
 
 (define (%panel-directory b)
@@ -410,6 +421,65 @@
 (commands:define-command (%discard-clicked [row (ui:chosen-tree-row)])
   "Discards the changes of the file whose button was clicked, asking first."
   (discard (list row)))
+
+;;; The graph
+
+(options:define-option graph-revisions '("HEAD" "@{upstream}") (lambda (v) (and (list? v) (for-all string? v)))
+  "The revisions whose commits git-changes:graph shows; one that names no commit is left out."
+  (lambda (v) (when (%live-graph) (%show-in-graph! (%repository)))))
+
+(tables:define-table %graph-keymap)
+
+(modes:define-minor-mode %graph-mode "Whether a buffer is the source-control panel's graph." (keymap %graph-keymap))
+
+(define %graph #f)
+
+(define (%live-graph) (and %graph (buffers:live? %graph) %graph))
+
+(define (%graph-drawn?) (and (%live-graph) (views:drawn? %graph)))
+
+(define (%show-in-graph! repository) (git-log:show-in! %graph repository (graph-revisions)))
+
+(define (%follow-graph!)
+  (when (and (%live-graph) (%live-panel))
+    (let ([repository (%repository)])
+      (unless (equal? repository (buffers:with-buffer %graph (git-mode:repository)))
+        (%show-in-graph! repository)))))
+
+(define (graph)
+  (or (%live-graph)
+      (begin
+        (buffer)
+        (set! %graph (git-log:panel-buffer " *Graph*"))
+        (buffers:with-buffer %graph
+          (call-as-owner %self
+            (lambda () (options:set-local! layout:view-title "Graph" layout-split:header-actions %graph-actions %graph-mode #t))))
+        %graph)))
+
+(define (%show-at-header! command)
+  (let ([view (views:current)])
+    (if (keys:event? (keys:command-event))
+        (transient:call-at view (or (views:edges-start (views:edges view (web:current-client))) (views:point view)) (lambda () (commands:run command)))
+        (commands:run command))))
+
+(commands:define-command (%fetch) "Shows the fetch menu, under the graph's header when run from its button there." (%show-at-header! git-remotes:fetch))
+
+(commands:define-command (%pull) "Shows the pull menu, under the graph's header when run from its button there." (%show-at-header! git-remotes:pull))
+
+(commands:define-command (%push) "Shows the push menu, under the graph's header when run from its button there." (%show-at-header! git-remotes:push))
+
+(ui:define-action %fetch-action (title "Fetch") (icon 'repo-fetch "↓") (command %fetch))
+(ui:define-action %pull-action (title "Pull") (icon 'repo-pull "⇣") (command %pull))
+(ui:define-action %push-action (title "Push") (icon 'repo-push "⇡") (command %push))
+
+;; With both sections closed nothing follows the user, so the graph may be
+;; of a repository he has left.
+(define (%graph-actions view)
+  (if (layout-split:collapsed? (layout:view-node view)) '() (list %fetch-action %pull-action %push-action)))
+
+(for-each (lambda (from to) (keys:remap! %graph-keymap from to))
+  (list git-remotes:fetch git-remotes:pull git-remotes:push) (list %fetch %pull %push))
+(for-each (lambda (command) (tables:set! commands:command-modes command (list git-log:panel-mode))) (list %fetch %pull %push))
 
 (for-each
   (lambda (button-keys command)

@@ -31,9 +31,9 @@
 
 (make! "~/t/open/a.log" "~/t/open/b.txt" "~/t/shut/c.log" "~/t/d.log" "~/t/e.txt")
 
-(define b (file-tree-test:plant! "Commands" '("~/t") '("~/t" "~/t/open" "~/t/shut" "~/t/d.log" "~/t/e.txt")))
+(define b (file-tree-test:plant! "Commands" '("~/t") '("~/t/open" "~/t/shut" "~/t/d.log" "~/t/e.txt")))
 
-(define rows '("~/t" "~/t/open" "~/t/open/a.log" "~/t/open/b.txt" "~/t/shut" "~/t/d.log" "~/t/e.txt"))
+(define rows '("~/t/open" "~/t/open/a.log" "~/t/open/b.txt" "~/t/shut" "~/t/d.log" "~/t/e.txt"))
 
 (file-tree-test:open! b "~/t/open" rows)
 
@@ -43,7 +43,7 @@
     (map (lambda (key) (keys:lookup-in (list file-tree:keymap) key)) '("!" "&" "S" "% m" "% d" "% R")))
   (check (not (commands:command? (keys:lookup-in (list file-tree:keymap ui:tree-keymap) "=")))))
 
-(test "% m and % d mark the rows shown whose name matches, never a root nor a file under a closed folder, and a prefix argument unmarks them"
+(test "% m and % d mark the rows shown whose name matches, no file under a closed folder, and a prefix argument unmarks them"
   (pattern! "log|t")
   (check-equal? '(("Mark files (regexp): ") ("5 matching files marked")) (said-by "% m"))
   (check-equal? '("~/t/open/a.log" "~/t/open/b.txt" "~/t/shut" "~/t/d.log" "~/t/e.txt") (marked b #\*))
@@ -64,11 +64,11 @@
 
 (test "! runs on the marked rows, named from the folder that holds them all, and the tree shows what it made"
   (check-equal? "! on * [2 files]: " (typed "!" "cp ? `?`.new"))
-  (wait-shown b '("~/t" "~/t/open" "~/t/open/a.log" "~/t/open/b.txt" "~/t/open/b.txt.new" "~/t/shut" "~/t/d.log" "~/t/d.log.new" "~/t/e.txt"))
+  (wait-shown b '("~/t/open" "~/t/open/a.log" "~/t/open/b.txt" "~/t/open/b.txt.new" "~/t/shut" "~/t/d.log" "~/t/d.log.new" "~/t/e.txt"))
   (press! "U")
   (go! "~/t/open/b.txt.new")
   (check-equal? "& on b.txt.new: " (typed "&" "rm"))
-  (wait-shown b '("~/t" "~/t/open" "~/t/open/a.log" "~/t/open/b.txt" "~/t/shut" "~/t/d.log" "~/t/d.log.new" "~/t/e.txt"))
+  (wait-shown b '("~/t/open" "~/t/open/a.log" "~/t/open/b.txt" "~/t/shut" "~/t/d.log" "~/t/d.log.new" "~/t/e.txt"))
   (check-equal? (string-append (files-test:expand "~/t/open") "/") (files:directory (buffers:find "*Async Shell Command*"))))
 
 (test "S links the row's file into a folder and puts point on the link"
@@ -83,12 +83,13 @@
   (said-by "% m")
   (options:set! ask:line-reader (files-test:answer ".old") ask:multiple-choice-reader (files-test:pressing "!"))
   (check-equal? '(("Rename from (regexp): " "Rename \\.log to: " "Rename a.log to a.old? ") ("Moved 3 files")) (said-by "% R"))
-  (wait-shown b '("~/t" "~/t/open" "~/t/open/a.old" "~/t/open/b.txt" "~/t/open/e.txt" "~/t/shut" "~/t/d.old" "~/t/d.old.new" "~/t/e.txt"))
+  (wait-shown b '("~/t/open" "~/t/open/a.old" "~/t/open/b.txt" "~/t/open/e.txt" "~/t/shut" "~/t/d.old" "~/t/d.old.new" "~/t/e.txt"))
   (check-equal? '(("~/t/open/a.old" "~/t/d.old" "~/t/d.old.new") #t) (list (marked b #\*) (files-test:exists? "~/t/shut/c.log")))
   (press! "U"))
 
 (test "each command refuses a root"
-  (go! "~/t")
+  (make! "~/u/")
+  (file-tree-test:plant! "Roots" '("~/u") '("~/u"))
   (for-each
     (lambda (keys) (check-equal? '("Cannot operate on a root folder") (file-tree-test:messages (lambda () (press! keys)))))
     '("!" "&" "S" "% R")))

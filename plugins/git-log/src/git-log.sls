@@ -17,6 +17,9 @@
 
 (options:define-option refs-after-summary? #f boolean? "Whether a row's ref labels follow its summary.")
 
+(options:define-option compact? #f boolean?
+  "Whether a commit's row is its graph, its summary and as many ref labels as fit, with its author, age and hash in the tooltip; read in the buffer as it refreshes.")
+
 (options:define-option header-format "%+b%+N\nAuthor:    %aN <%aE>\nCommitter: %cN <%cE>" string?
   "The format of the headers -h shows under each commit, as git log's --format.")
 
@@ -47,6 +50,10 @@
 
 (tables:define-table select-keymap "Keys in a log to pick a commit from, git-log:select's.")
 
+(tables:define-table panel-keymap "Keys in a panel's log, git-log:panel-buffer's.")
+
+(tables:define-table panel-row-keymap "Clicks on a commit's row in a panel's log.")
+
 (hooks:define-hook mode-hook "Called in each log buffer as its mode is set.")
 
 (hooks:define-hook reflog-mode-hook "Called in each reflog buffer as its mode is set.")
@@ -74,6 +81,17 @@
   (lighter "Git Select")
   (keymap select-keymap)
   (hook select-mode-hook)
+  (plugin-only #t))
+
+(hooks:define-hook panel-mode-hook "Called in each panel's log as its mode is set.")
+
+;; A mode of its own, so that a log shown from the panel finds the
+;; repository's log buffer and not the panel's.
+(modes:define-major-mode panel-mode
+  (parent mode)
+  (lighter "Git Log")
+  (keymap panel-keymap)
+  (hook panel-mode-hook)
   (plugin-only #t))
 
 (modes:define-major-mode cherry-mode
@@ -208,19 +226,72 @@
       [(char=? (string-ref s i) #\newline) (loop (fx+ i 1) (fx+ i 1) (cons (substring s start i) acc))]
       [else (loop (fx+ i 1) start acc)])))
 
-(define (%row-datum entry arguments graph-row draw-row draw-through labels)
-  (let* ([commit (git:log-entry-commit entry)] [name (git:commit-name commit)] [short (git:commit-short-name commit)]
-         [after? (refs-after-summary?)]
-         [label-content (apply append (map (lambda (l) (list l " ")) labels))]
-         [heading (append (list (%margin-of commit) (git-mode:face-span (%hash-face (git:commit-signature commit)) short) " ")
-                          (if graph-row (list (draw-row graph-row)) '())
-                          (if after? '() label-content)
-                          (%summary-content (git:commit-subject commit))
-                          (if (and after? (pair? labels)) (cons " " (reverse (cdr (reverse label-content)))) '()))]
+;; An age grows while the row stays, so the tooltip is made at each draw.
+;; It names the refs too, since a narrow row leaves out some of its labels.
+(define (%tooltip node)
+  (let ([commit (document:node-attribute node 'commit #f)])
+    (and commit
+         (let-values ([(summary author time short refs) (apply values commit)])
+           (string-append (format "~a • ~a, ~a ago • ~a" summary author (git-mode:age time #f) short)
+                          (if (null? refs) "" (string-append " • " (%joined refs ", "))))))))
+
+(define (%ref-name ref)
+  (let ([prefix (find (lambda (p) (%starts? ref p)) '("refs/heads/" "refs/remotes/" "refs/tags/"))])
+    (if prefix (substring ref (string-length prefix) (string-length ref)) ref)))
+
+(define (%draw-compact node view)
+  (let ([panel? (eq? (modes:major-mode (views:buffer view)) panel-mode)])
+    (haml (:span.git-log-compact ([class (and (document:node-attribute node 'head? #f) "git-log-head")]
+                                  [class (and panel? "git-log-panel-row")]
+                                  [title (%tooltip node)]
+                                  [data-tuna-at (and panel? (views:keymap-mark panel-row-keymap))])
+            (views:draw-children view node)))))
+
+(define (%draw-compact-graph node view)
+  (haml (:span.git-log-compact-graph (views:draw-children view node))))
+
+(define (%draw-compact-summary node view)
+  (haml (:span.git-log-compact-summary (views:draw-children view node))))
+
+(define (%draw-compact-labels node view)
+  (haml (:span.git-log-compact-labels (views:draw-children view node))))
+
+(buffers:define-kind %compact (inline) (draw %draw-compact))
+
+(buffers:define-kind %compact-graph (inline) (draw %draw-compact-graph))
+
+(buffers:define-kind %compact-summary (inline) (draw %draw-compact-summary))
+
+(buffers:define-kind %compact-labels (inline) (draw %draw-compact-labels))
+
+(define (%compact-heading attributes graph-content summary labels)
+  (list (apply %compact attributes
+               (append (if (null? graph-content) '() (list (apply %compact-graph '() graph-content)))
+                       (list (apply %compact-summary '() summary))
+                       (if (null? labels) '() (list (apply %compact-labels '() (apply append (map (lambda (l) (list " " l)) labels)))))))))
+
+(define (%compact-commit-heading commit graph-content labels at-head)
+  (%compact-heading
+    `((head? . ,(equal? (git:commit-name commit) at-head))
+      (commit ,(git:commit-subject commit) ,(git:commit-author commit) ,(git:commit-author-time commit) ,(git:commit-short-name commit)
+              ,(map %ref-name (git:commit-refs commit))))
+    graph-content (%summary-content (git:commit-subject commit)) labels))
+
+(define (%commit-heading commit graph-content labels)
+  (let ([after? (refs-after-summary?)] [label-content (apply append (map (lambda (l) (list l " ")) labels))])
+    (append (list (%margin-of commit) (git-mode:face-span (%hash-face (git:commit-signature commit)) (git:commit-short-name commit)) " ")
+            graph-content
+            (if after? '() label-content)
+            (%summary-content (git:commit-subject commit))
+            (if (and after? (pair? labels)) (cons " " (reverse (cdr (reverse label-content)))) '()))))
+
+(define (%row-datum entry arguments graph-row draw-row draw-through labels at-head)
+  (let* ([commit (git:log-entry-commit entry)] [name (git:commit-name commit)] [graph-content (if graph-row (list (draw-row graph-row)) '())]
          [body (%body-datums entry name arguments)])
-    (apply git-mode:commit-section `((type . commit) (value . ,name)) heading
+    (apply git-mode:commit-section `((type . commit) (value . ,name))
+           (if (compact?) (%compact-commit-heading commit graph-content labels at-head) (%commit-heading commit graph-content labels))
            (if (and graph-row (pair? body))
-               (list (draw-through graph-row body (fx+ 1 (string-length short))))
+               (list (draw-through graph-row body (if (compact?) 0 (fx+ 1 (string-length (git:commit-short-name commit))))))
                body))))
 
 ;; A rewritten parent that is no real one stands for the hidden commits
@@ -267,11 +338,11 @@
 (buffers:define-kind %hash-gap (content atom) (draw %draw-hash-gap))
 
 (define (%uncommitted-datum count graph-row draw-row hash-width)
-  (uncommitted-section '((type . uncommitted) (value . #f))
-    (append (if graph-row
-                (list (%hash-gap `((width . ,(fx+ hash-width 1)))) (draw-row graph-row))
-                '())
-            (list (format "Uncommitted changes (~a)" count)))))
+  (let ([text (format "Uncommitted changes (~a)" count)] [graph-content (if graph-row (list (draw-row graph-row)) '())])
+    (uncommitted-section '((type . uncommitted) (value . #f))
+      (if (compact?)
+          (%compact-heading '() graph-content (list text) '())
+          (append (if graph-row (list (%hash-gap `((width . ,(fx+ hash-width 1))))) '()) graph-content (list text))))))
 
 (define (%rows repository revisions arguments files uncommitted head)
   (let-values ([(git-arguments graph? color? decorate?) (%git-arguments arguments files)])
@@ -282,7 +353,7 @@
            [shown (let ([t (make-hashtable string-hash string=?)])
                     (for-each (lambda (e) (hashtable-set! t (git:commit-name (git:log-entry-commit e)) #t)) entries)
                     t)]
-           [at-head (or head (and graph? (git:resolve-commit repository "HEAD")))]
+           [at-head (or head (and (or graph? (compact?)) (git:resolve-commit repository "HEAD")))]
            [head (and uncommitted at-head (hashtable-contains? shown at-head) at-head)]
            [graph-rows (and graph?
                             (let ([edges (%edges repository revisions entries git-arguments files shown)])
@@ -298,7 +369,8 @@
                        (reverse acc)
                        (loop (cdr es) (and gs (cdr gs))
                              (cons (%row-datum (car es) arguments (and gs (car gs)) draw-row draw-through
-                                               (if facts (git-mode:ref-labels facts (git:commit-refs (git:log-entry-commit (car es)))) '()))
+                                               (if facts (git-mode:ref-labels facts (git:commit-refs (git:log-entry-commit (car es)))) '())
+                                               at-head)
                                    acc))))])
       (values (append (if head
                           (list (%uncommitted-datum uncommitted (and graph-rows (car graph-rows)) draw-row
@@ -345,25 +417,26 @@
 
 (define (%refresh-log! b) (%refresh-log-under! b '()))
 
-(define (%refresh-log-under! b header)
+(define (%refresh-log-under! b header) (%refresh-log-of! b header (%value-ref (buffers:with-buffer b (git-mode:value)) 'revisions)))
+
+(define (%refresh-log-of! b header revisions)
   (buffers:with-buffer b
     (let* ([repository (git-mode:repository)] [v (git-mode:value)] [arguments (%value-ref v 'arguments)]
            [files (%value-ref v 'files)]
            [status (and (%value-ref v 'uncommitted?) (show-uncommitted?) (git:status repository))]
            [changed (if status (+ (length (git:status-entries status)) (length (git:status-untracked status))) 0)]
-           [uncommitted (and (> changed 0) changed)])
-      (buffers:reconcile! b (document:token (buffers:document b) 0)
-        (append
-          header
-          (guard (c [(git:failed-condition? c)
-                     (map (lambda (l) (%line '() l "\n")) (%lines (git:command-output (git:failure-command c))))])
-            (let-values ([(rows entries) (%rows repository (%value-ref v 'revisions) arguments files uncommitted (and status (git:status-head status)))])
-              (append rows
-                      (if (eqv? (length entries) (%limit-of arguments))
-                          (list (ui:section '((type . longer) (value . #f)) (list (more-link '() "Type + to show more history"))))
-                          '()))))
-          (git-mode:history-links b))))
-    (diff-sections:refine! b)))
+           [uncommitted (and (> changed 0) changed)]
+           [rows (guard (c [(git:failed-condition? c)
+                            (map (lambda (l) (%line '() l "\n")) (%lines (git:command-output (git:failure-command c))))])
+                   (let-values ([(rows entries) (%rows repository revisions arguments files uncommitted (and status (git:status-head status)))])
+                     (append rows
+                             (if (eqv? (length entries) (%limit-of arguments))
+                                 (list (ui:section '((type . longer) (value . #f)) (list (more-link '() "Type + to show more history"))))
+                                 '()))))])
+      ;; A panel may have been turned to another repository while git read.
+      (when (equal? repository (git-mode:repository))
+        (%write-rows! b (append header rows (git-mode:history-links b)))
+        (diff-sections:refine! b)))))
 
 (define (%go-to-commit! view b name)
   (let ([s (find (lambda (s) (and (eq? (ui:section-type s) 'commit) (equal? (ui:section-value s) name))) (ui:top-sections b))])
@@ -417,6 +490,135 @@
       (when (eq? (views:buffer view) b)
         (views:set-point! view (or (views:next-stop view 0) 0))))
     b))
+
+;;; Logs in panels
+
+;; stale? is true while the log is to be read again once a view draws it.
+;; moved? is true until the log of another repository is first shown.
+(define-record-type %panel
+  (sealed #t)
+  (fields (mutable watch) (mutable read-began) (mutable stale?) (mutable moved?)))
+
+(define %panels (make-weak-eq-hashtable))
+
+(define (%panel-of who b)
+  (or (and (buffers:buffer? b) (eq-hashtable-ref %panels b #f))
+      (assertion-violation who "not a panel's log" b)))
+
+(define (%draw-note node view)
+  (haml (:p.git-log-panel-note (views:draw-children view node))))
+
+(buffers:define-kind %note (draw %draw-note))
+
+(define (panel-buffer name)
+  (unless (string? name)
+    (assertion-violation 'git-log:panel-buffer "not a string" name))
+  (let ([existing (buffers:find name)])
+    (if (and existing (eq-hashtable-ref %panels existing #f))
+        existing
+        (let ([b (git-mode:panel-buffer name panel-mode %refresh-panel!)])
+          (eq-hashtable-set! %panels b (make-%panel #f #f #t #f))
+          ;; What its keys show opens among the user's windows, splitting
+          ;; none of them.
+          (%set-local! b git-mode:value-name %value-name git-mode:side %side-in-log diff-sections:source (%log-source b)
+                       compact? #t views:cursor-visible #f views:sideways-margin 0 layout:display-action layout:use-other-view)
+          b))))
+
+(define (show-in! b repository revisions)
+  (let ([panel (%panel-of 'git-log:show-in! b)])
+    (unless (or (not repository) (git:repository? repository))
+      (assertion-violation 'git-log:show-in! "not a repository or #f" repository))
+    (unless (%strings? revisions)
+      (assertion-violation 'git-log:show-in! "not a list of strings" revisions))
+    (unless (equal? repository (buffers:with-buffer b (git-mode:repository)))
+      (%end-watch! panel)
+      (%panel-moved?-set! panel #t)
+      (%set-local! b git-mode:repository repository))
+    (cond
+      [repository
+       (let-values ([(files log-arguments) (git-mode:arguments-files (buffers:with-buffer b (arguments)))])
+         (git-mode:set-value! b (%value revisions log-arguments files #f)))
+       (%refresh-panel-soon! b)]
+      [else (%write-rows! b '())])))
+
+(define (%write-rows! b rows) (buffers:reconcile! b (document:token (buffers:document b) 0) rows))
+
+(define (%refresh-panel-soon! b)
+  (call-as-owner %self
+    (lambda ()
+      (spawn-task
+        (lambda (restore)
+          (when (and (buffers:live? b) (buffers:with-buffer b (git-mode:repository)))
+            (git-mode:refresh-buffer b)))))))
+
+(define (%end-watch! panel)
+  (when (%panel-watch panel)
+    (git:unwatch! (%panel-watch panel))
+    (%panel-watch-set! panel #f)))
+
+(define (%rest-panel! panel)
+  (%end-watch! panel)
+  (%panel-stale?-set! panel #t))
+
+(define (%repository-changed b panel)
+  (lambda (parts time)
+    (when (memq (git:repository-part head) parts)
+      ;; After a command Tuna ran, git-mode refreshes this buffer in its
+      ;; turn, which may be yet to come.
+      (git-mode:wait-until-current b)
+      (cond
+        [(not (views:drawn? b)) (%rest-panel! panel)]
+        [(not (time<? time (%panel-read-began panel))) (git-mode:refresh-buffer b)]))))
+
+;; A branch may have no upstream, and a new repository no commit. git log
+;; shows HEAD when it is given no revision.
+(define (%revisions-there repository revisions)
+  (filter (lambda (r) (or (%starts? r "-") (%range? (list r)) (git:resolve-commit repository r))) revisions))
+
+(define (%refresh-panel! b)
+  (let ([panel (eq-hashtable-ref %panels b #f)])
+    (if (views:drawn? b)
+        (let-values ([(repository value) (buffers:with-buffer b (values (git-mode:repository) (git-mode:value)))])
+          (define (still-shown?) (equal? repository (buffers:with-buffer b (git-mode:repository))))
+          (%panel-stale?-set! panel #f)
+          (%panel-read-began-set! panel (current-time 'time-utc))
+          (unless (%panel-watch panel)
+            (%panel-watch-set! panel (call-as-owner %self (lambda () (git:watch! repository (%repository-changed b panel))))))
+          ;; Another repository may be shown while git reads this one, and is
+          ;; read next, so a failure of this read is of no use to the user.
+          (guard (c [(not (or (cancelled? c) (still-shown?))) (void)])
+            (let ([revisions (%revisions-there repository (%value-ref value 'revisions))])
+              (cond
+                [(not (still-shown?)) (void)]
+                [(null? revisions) (%write-rows! b (list (%note '() "No commits\n")))]
+                [else (%refresh-log-of! b '() revisions)])))
+          (when (and (%panel-moved? panel) (still-shown?))
+            (%panel-moved?-set! panel #f)
+            (for-each (lambda (v) (views:set-point! v (or (views:next-stop v 0) 0))) (views:showing b))))
+        (%rest-panel! panel))))
+
+(define (%panel-drawn view b)
+  (let ([panel (eq-hashtable-ref %panels b #f)])
+    (when panel
+      (cond
+        [(not (views:drawn? b)) (%rest-panel! panel)]
+        [(%panel-stale? panel)
+         (%panel-stale?-set! panel #f)
+         (%refresh-panel-soon! b)]))))
+
+(define (%forget-panel! b)
+  (let ([panel (eq-hashtable-ref %panels b #f)]) (when panel (%end-watch! panel))))
+
+(define (%clicked-commit)
+  (let* ([posn (keys:event-start (keys:command-event))] [view (views:posn-view posn)] [p (views:posn-point posn)] [section (and p (ui:section-at view p))])
+    (and section (eq? (ui:section-type section) 'commit) (ui:section-value section))))
+
+(commands:define-command (%show-clicked)
+  "Shows the commit clicked in the commit buffer, in another view, and leaves the log selected."
+  (let ([commit (%clicked-commit)])
+    (when commit
+      (%cancel-preview!)
+      (layout:display-buffer (git-diff:show-revision (git-mode:current-repository) commit (git:diff-arguments))))))
 
 ;; As Magit's magit-log-select.
 (define %select-arguments '("-n256" "--graph"))
@@ -665,6 +867,10 @@
 
 (define %preview #f)
 
+(define (%cancel-preview!)
+  (when %preview (timers:cancel! %preview))
+  (set! %preview #f))
+
 (define %section-motions
   (list ui:section-forward ui:section-backward ui:section-forward-sibling ui:section-backward-sibling ui:section-up))
 
@@ -682,7 +888,7 @@
         [(eq? (ui:section-type section) 'commit)
          (let ([repository (buffers:with-buffer b (git-mode:repository))] [name (ui:section-value section)])
            (when (%revision-view repository)
-             (when %preview (timers:cancel! %preview))
+             (%cancel-preview!)
              (set! %preview
                (call-as-owner %self
                  (lambda ()
@@ -1057,6 +1263,12 @@
 (keys:bind! git-mode:keymap "l" show-menu)
 (keys:bind! git-mode:keymap "L" show-section-arguments-menu)
 (keys:bind! git-mode:keymap "Y" cherry)
+(keys:bind! panel-row-keymap "<mouse-1>" %show-clicked)
+(keys:bind! panel-row-keymap "<double-mouse-1>" git-diff:visit-commit)
+(keys:bind! panel-row-keymap "<double-down-mouse-1>" keys:ignore)
+(tables:set! commands:command-modes %show-clicked (list panel-mode))
+(hooks:add! views:drawn-ranges-changed %panel-drawn)
+(hooks:add! buffers:killed %forget-panel!)
 (keys:bind! select-keymap "." select-pick)
 (keys:bind! select-keymap "e" select-pick)
 (keys:bind! select-keymap "C-c C-c" select-pick)

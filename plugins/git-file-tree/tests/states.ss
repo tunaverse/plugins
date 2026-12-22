@@ -36,14 +36,14 @@
 (git-test/repositories:run! "r" "ln" "-s" "clean.txt" "type")
 
 (define closed
-  '("r !" "build I" "new U" "src M" ".gitignore" "added.txt A" "changed.txt M" "clean.txt" "debug.log I" "f.txt !" "renamed.txt R"
+  '("build I" "new U" "src M" ".gitignore" "added.txt A" "changed.txt M" "clean.txt" "debug.log I" "f.txt !" "renamed.txt R"
     "staged.txt M" "type T" "untracked.txt U"))
 
 (define b
   (file-tree-test:plant! "States" '("~/r")
-    (cons "~/r" (map (lambda (name) (string-append "~/r/" name))
-                     '("build" "new" "src" ".gitignore" "added.txt" "changed.txt" "clean.txt" "debug.log" "f.txt" "renamed.txt" "staged.txt" "type"
-                       "untracked.txt")))))
+    (map (lambda (name) (string-append "~/r/" name))
+         '("build" "new" "src" ".gitignore" "added.txt" "changed.txt" "clean.txt" "debug.log" "f.txt" "renamed.txt" "staged.txt" "type"
+           "untracked.txt"))))
 
 (define (toggle! path)
   (test-runner:wait-until (lambda () (member path (file-tree-test:shown b))))
@@ -66,13 +66,13 @@
   (wait-lettered closed))
 
 (test "a file shows its letter and a folder a dot; what is ignored shows neither"
-  (check-equal? '(("r" "•") ("build" #f) ("new" "•") ("src" "•") (".gitignore" #f) ("added.txt" "A") ("changed.txt" "M") ("clean.txt" #f)
+  (check-equal? '(("build" #f) ("new" "•") ("src" "•") (".gitignore" #f) ("added.txt" "A") ("changed.txt" "M") ("clean.txt" #f)
                   ("debug.log" #f) ("f.txt" "!") ("renamed.txt" "R") ("staged.txt" "M") ("type" "T") ("untracked.txt" "U"))
     (map (lambda (m) (list (car m) (cadr m))) (git-file-tree-test:marks))))
 
 (test "the letter has the name's face, and the tooltip says the state"
   (for-each (lambda (m) (check-equal? (list (car m) (caddr m)) (list (car m) (cadddr m)))) (filter cadr (git-file-tree-test:marks)))
-  (check-equal? '("~/r • conflicted" "~/r/build • ignored" "~/r/new • untracked" "~/r/src • modified" "~/r/.gitignore" "~/r/added.txt • added"
+  (check-equal? '("~/r/build • ignored" "~/r/new • untracked" "~/r/src • modified" "~/r/.gitignore" "~/r/added.txt • added"
                   "~/r/changed.txt • modified" "~/r/clean.txt" "~/r/debug.log • ignored" "~/r/f.txt • conflicted" "~/r/renamed.txt • renamed"
                   "~/r/staged.txt • modified" "~/r/type → clean.txt • type changed" "~/r/untracked.txt • untracked")
     (map (lambda (m) (list-ref m 4)) (git-file-tree-test:marks))))
@@ -80,12 +80,12 @@
 (test "an open folder keeps its state, and what is in it shows its own"
   (for-each toggle! '("~/r/src" "~/r/src/deep"))
   (wait-lettered
-    '("r !" "build I" "new U" "src M" "deep M" "x.log I" "x.txt M" "new.txt U" "y.txt" ".gitignore" "added.txt A" "changed.txt M" "clean.txt"
+    '("build I" "new U" "src M" "deep M" "x.log I" "x.txt M" "new.txt U" "y.txt" ".gitignore" "added.txt A" "changed.txt M" "clean.txt"
       "debug.log I" "f.txt !" "renamed.txt R" "staged.txt M" "type T" "untracked.txt U")))
 
 (test "what is in a folder git reports whole has the folder's state"
   (for-each toggle! '("~/r/src" "~/r/build" "~/r/new" "~/r/new/deep"))
-  (test-runner:wait-for-value '("r !" "build I" "out.o I" "new U" "deep U" "a.txt U" "src M") (lambda () (list-head (lettered) 7))))
+  (test-runner:wait-for-value '("build I" "out.o I" "new U" "deep U" "a.txt U" "src M") (lambda () (list-head (lettered) 6))))
 
 (test "names have the faces they have in a listing of the folder, and files the letters"
   (let ([files '("added.txt" "changed.txt" "f.txt" "renamed.txt" "staged.txt" "untracked.txt")] [names '("build" "new" "src" "added.txt" "changed.txt" "debug.log" "f.txt" "renamed.txt" "staged.txt" "untracked.txt")]

@@ -20,6 +20,18 @@
     (check-equal? (list one git-mode:mode git-mode:refresh #f)
                   (buffers:with-buffer b (list (git-mode:repository) (modes:major-mode b) (buffers:revert-function) (files:offer-save?))))))
 
+(test "git-mode:panel-buffer makes a buffer that is a Git buffer once a repository is set in it, which then refreshes with the repository's others"
+  (let ([b (git-mode:panel-buffer " *Panel*" git-mode:mode rebuild)])
+    (check-equal? (list " *Panel*" #f git-mode:refresh #f) (buffers:with-buffer b (list (buffers:name b) (git-mode:repository) (buffers:revert-function) (files:offer-save?))))
+    (check-raises (test-runner:raised-with 'git-mode:refresh-buffer "not a Git buffer") (git-mode:refresh-buffer b))
+    (buffers:with-buffer b (options:set-local! git-mode:repository one))
+    (set! rebuilt '())
+    (git-mode:refresh-repository one)
+    (check (member " *Panel*" rebuilt))
+    (buffers:kill! b))
+  (check-raises (test-runner:raised-with 'git-mode:panel-buffer "not a string") (git-mode:panel-buffer 7 git-mode:mode rebuild))
+  (check-raises (test-runner:raised-with 'git-mode:panel-buffer "not a mode derived from git-mode:mode") (git-mode:panel-buffer "x" modes:special rebuild)))
+
 (test "files:directory of a Git buffer is its repository's root, as Magit's default-directory, whatever buffer was current when it was made"
   (let ([made-from-file (buffers:with-buffer (files:visit (git-status-test:path "elsewhere/notes.txt"))
                           (git-mode:buffer one "from a file" git-mode:commands-mode (lambda (b) (void))))])

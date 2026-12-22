@@ -188,6 +188,10 @@
     content: "\eac3";
   }
 
+  [data-icon-set="codicons:codicons"][data-icon="repo-fetch"]::before {
+    content: "\ec1d";
+  }
+
   [data-icon-set="codicons:codicons"][data-icon="repo-push"]::before {
     content: "\eb41";
   }

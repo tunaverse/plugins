@@ -21,6 +21,6 @@
 
 (test "after a restart the file in the user's window is revealed, and stays in sight as the folders open above it fill with rows"
   (test-runner:join released)
-  (test-runner:wait-until (lambda () (= 203 (length (file-tree-test:rows tree)))))
+  (test-runner:wait-until (lambda () (= 202 (length (file-tree-test:rows tree)))))
   (file-tree-test:quiet!)
   (test-runner:wait-until (lambda () (file-tree-test/sight:at-in-sight? side))))

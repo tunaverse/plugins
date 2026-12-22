@@ -25,7 +25,7 @@
 
 (commands:define-command (root-up)
   "Makes the folder above the root the tree's one root."
-  (let ([root (ui:tree-row-key (car (ui:tree-rows (buffers:current))))])
+  (let ([root (car (file-tree:shown-roots (buffers:current)))])
     (options:set-local! file-tree:roots (list (path-parent root)))))
 
 (hooks:add! layout:selection-changed close-tree-float)

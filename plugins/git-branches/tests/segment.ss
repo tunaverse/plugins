@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (test-runner) (options) (buffers) (views) (layout) (files) (status-line) (git) (git-mode)
+(import (tuna) (test) (test-user) (test-runner) (options) (buffers) (views) (layout) (files) (file-watch) (status-line) (git) (git-mode)
         (git-status) (git-branches) (transient-test) (git-status-test) (git-branches-test) (status-line-test) (git-test repositories))
 
 (define repo (git-branches-test:refs! "repo"))
@@ -81,6 +81,21 @@
     (git-status-test:settle!)
     (advice-remove! git:file-states counting)
     (check (for-all (lambda (paths) (and (member "a.py" paths) (member "b.txt" paths) (member "long.txt" paths))) calls))))
+
+;; A busy machine may tell of a command's end later than of its change on
+;; disk, which is then a read of its own.
+(test "a command run in Tuna is one read, though its change on disk is heard after it"
+  (options:set! file-watch:delay 0.5)
+  (let* ([reads 0] [heard? #f] [watch (git:watch! repo (lambda (parts time) (set! heard? #t)))]
+         [counting (lambda (original repository paths) (set! reads (+ reads 1)) (original repository paths))])
+    (advice-add! git:file-states counting)
+    (git:run repo '("tag" "once"))
+    (test-runner:wait-until (lambda () heard?))
+    (git-status-test:settle!)
+    (advice-remove! git:file-states counting)
+    (git:unwatch! watch)
+    (options:unset! file-watch:delay)
+    (check-equal? 1 reads)))
 
 (test "a click on the field shows the branch menu for the file's repository in that view"
   (visit! "repo/a.py")

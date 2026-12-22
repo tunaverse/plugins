@@ -10,7 +10,7 @@
 (file-tree-test/sight:open-page!)
 (define tree (file-tree:buffer))
 (views:set-buffer! side tree)
-(file-tree-test:wait-shown tree '("~/app" "~/app/many" "~/app/z.txt"))
+(file-tree-test:wait-shown tree '("~/app/many" "~/app/z.txt"))
 (ui:expand-tree-row! tree (files-test:expand "~/app/many"))
 (views:set-point! side (file-tree-test:label-start tree "~/app/many"))
 (file-tree-test:quiet!)

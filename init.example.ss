@@ -78,7 +78,7 @@
 (use-plugin syntax-tree-panel)
 (use-plugin sidebar
   (config
-    (sidebar:add! "Explorer" 'files file-tree:buffer outline-list:buffer)
+    (sidebar:add! "Explorer" 'files file-tree:buffer (sidebar:collapsed outline-list:buffer))
     (sidebar:add! "Windows" 'layout (lambda () (layout-tree:buffer "Windows")))))
 (use-plugin breadcrumb
   (config
@@ -188,7 +188,7 @@
 (use-plugin git-commit)
 (use-plugin git-changes
   (config
-    (sidebar:add! "Source Control" 'source-control git-changes:buffer)))
+    (sidebar:add! "Source Control" 'source-control git-changes:buffer (sidebar:collapsed git-changes:graph))))
 (use-plugin git-remotes)
 (use-plugin git-blame)
 (use-plugin git-dired)

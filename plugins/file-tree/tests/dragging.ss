@@ -32,14 +32,18 @@
 
 (define (questions-of thunk) (files-test:questions) (thunk) (files-test:questions))
 
+;; An only root has no row to mark, so the whole tree is.
 (define (targets)
   (test-user:settle)
+  (append (if (null? (test-user:elements (test-user:screen) "file-tree-drop-in-root")) '() '(root)) (marked-folders)))
+
+(define (marked-folders)
   (map (lambda (row) (test-user:element-text (car (test-user:elements row "ui-tree-label"))))
        (filter (lambda (e) (test-user:element-attribute e "data-ui-drop")) (test-user:elements (test-user:screen) "ui-tree-row"))))
 
-(define all '("~/d" "~/d/one" "~/d/one/deep" "~/d/one/in.txt" "~/d/two" "~/d/a.txt" "~/d/b.txt" "~/d/c.txt"))
+(define all '("~/d/one" "~/d/one/deep" "~/d/one/in.txt" "~/d/two" "~/d/a.txt" "~/d/b.txt" "~/d/c.txt"))
 (make! "~/d/one/deep/" "~/d/one/in.txt" "~/d/two/" "~/d/a.txt" "~/d/b.txt" "~/d/c.txt")
-(show! "~/d" '("~/d" "~/d/one" "~/d/two" "~/d/a.txt" "~/d/b.txt" "~/d/c.txt"))
+(show! "~/d" '("~/d/one" "~/d/two" "~/d/a.txt" "~/d/b.txt" "~/d/c.txt"))
 (file-tree-test:open! tree "~/d/one" all)
 
 (test "while a row is dragged only the folder that would take it is marked, and no text is selected"
@@ -47,8 +51,8 @@
   (check-equal? '("~/d/a.txt" ()) (list (at) (targets)))
   (for-each
     (lambda (over expected) (move-over! over) (check-equal? expected (targets)))
-    '("~/d/two" "~/d/one/in.txt" "~/d/one/deep" "~/d/b.txt" "~/d" "~/d/a.txt" "~/d/one")
-    '(("two") ("one") ("deep") () () () ("one")))
+    '("~/d/two" "~/d/one/in.txt" "~/d/one/deep" "~/d/b.txt" "~/d/a.txt" "~/d/one")
+    '(("two") ("one") ("deep") () () ("one")))
   (check-equal? #f (views:mark (view)))
   (release-over! "~/d/a.txt")
   (check-equal? '(() () #f "~/d/a.txt") (list (targets) (files-test:questions) (views:mark (view)) (at))))
@@ -58,7 +62,6 @@
     (questions-of
       (lambda ()
         (drag! "~/d/a.txt" "~/d/a.txt")
-        (drag! "~/d/a.txt" "~/d")
         (drag! "~/d/a.txt" "~/d/b.txt")
         (drag! "~/d/one" "~/d/one/deep")
         (drag! "~/d/one" "~/d/one/in.txt")
@@ -73,11 +76,15 @@
 (test "a top folder is not dragged, not onto another either"
   (make! "~/other/o.txt")
   (buffers:with-buffer tree (options:set-local! file-tree:roots '("~/d" "~/other")))
-  (wait-shown tree (append all '("~/other" "~/other/o.txt")))
+  (wait-shown tree (append '("~/d") all '("~/other" "~/other/o.txt")))
   (press-row! "~/d")
   (move-over! "~/other")
   (check-equal? '() (targets))
   (check-equal? '() (questions-of (lambda () (release-over! "~/other"))))
+  (press-row! "~/d/a.txt")
+  (move-over! "~/other/o.txt")
+  (check-equal? '("other") (targets))
+  (release-over! "~/d/b.txt")
   (show! "~/d" all))
 
 (test "a folder and a file in it, both marked, are dragged as one"
@@ -92,33 +99,42 @@
   (check-equal? all (file-tree-test:shown tree))
   (options:set! ask:y-or-n-reader (files-test:answer #t))
   (check-equal? '("Move a.txt to ~/d/one/? ") (questions-of (lambda () (drag! "~/d/a.txt" "~/d/one/in.txt"))))
-  (wait-shown tree '("~/d" "~/d/one" "~/d/one/deep" "~/d/one/a.txt" "~/d/one/in.txt" "~/d/two" "~/d/b.txt" "~/d/c.txt"))
+  (wait-shown tree '("~/d/one" "~/d/one/deep" "~/d/one/a.txt" "~/d/one/in.txt" "~/d/two" "~/d/b.txt" "~/d/c.txt"))
   (check-equal? "~/d/one/a.txt" (at)))
 
 (test "a drag of a marked row moves all the marked, less those already there; one of an unmarked row moves it alone"
   (ui:set-tree-mark! tree (files-test:expand "~/d/one/a.txt") #\*)
   (ui:set-tree-mark! tree (files-test:expand "~/d/b.txt") #\*)
-  (check-equal? '("Move a.txt to ~/d/? ") (questions-of (lambda () (drag! "~/d/b.txt" "~/d"))))
-  (wait-shown tree '("~/d" "~/d/one" "~/d/one/deep" "~/d/one/in.txt" "~/d/two" "~/d/a.txt" "~/d/b.txt" "~/d/c.txt"))
+  (check-equal? '("Move a.txt to ~/d/? ")
+    (questions-of
+      (lambda ()
+        (press-row! "~/d/b.txt")
+        (move-over! "~/d/c.txt")
+        (check-equal? '(root) (targets))
+        (release-over! "~/d/c.txt")
+        (check-equal? '() (targets)))))
+  (wait-shown tree '("~/d/one" "~/d/one/deep" "~/d/one/in.txt" "~/d/two" "~/d/a.txt" "~/d/b.txt" "~/d/c.txt"))
   (check-equal? '("Move c.txt to ~/d/one/? ") (questions-of (lambda () (drag! "~/d/c.txt" "~/d/one"))))
-  (wait-shown tree '("~/d" "~/d/one" "~/d/one/deep" "~/d/one/c.txt" "~/d/one/in.txt" "~/d/two" "~/d/a.txt" "~/d/b.txt"))
+  (wait-shown tree '("~/d/one" "~/d/one/deep" "~/d/one/c.txt" "~/d/one/in.txt" "~/d/two" "~/d/a.txt" "~/d/b.txt"))
   (check-equal? '("Move 2 files to ~/d/one/? ") (questions-of (lambda () (drag! "~/d/a.txt" "~/d/one"))))
-  (wait-shown tree '("~/d" "~/d/one" "~/d/one/deep" "~/d/one/a.txt" "~/d/one/b.txt" "~/d/one/c.txt" "~/d/one/in.txt" "~/d/two"))
+  (wait-shown tree '("~/d/one" "~/d/one/deep" "~/d/one/a.txt" "~/d/one/b.txt" "~/d/one/c.txt" "~/d/one/in.txt" "~/d/two"))
   (ui:tree-unmark-all tree))
 
 (test "with C- or M- a drag copies, asking so, and with file-tree:confirm-drags? off nothing asks"
   (check-equal? '("Copy a.txt to ~/d/two/? ") (questions-of (lambda () (drag! "~/d/one/a.txt" "~/d/two" "C-<down-mouse-1>"))))
-  (wait-shown tree '("~/d" "~/d/one" "~/d/one/deep" "~/d/one/a.txt" "~/d/one/b.txt" "~/d/one/c.txt" "~/d/one/in.txt" "~/d/two" "~/d/two/a.txt"))
+  (wait-shown tree '("~/d/one" "~/d/one/deep" "~/d/one/a.txt" "~/d/one/b.txt" "~/d/one/c.txt" "~/d/one/in.txt" "~/d/two" "~/d/two/a.txt"))
   (buffers:with-buffer tree (options:set-local! file-tree:confirm-drags? #f))
+  (make! "~/d/top.txt")
+  (test-runner:wait-until (lambda () (member "~/d/top.txt" (file-tree-test:shown tree))))
   (check-equal? '()
     (questions-of
       (lambda ()
-        (drag! "~/d/one/a.txt" "~/d" "M-<down-mouse-1>")
-        (wait-shown tree '("~/d" "~/d/one" "~/d/one/deep" "~/d/one/a.txt" "~/d/one/b.txt" "~/d/one/c.txt" "~/d/one/in.txt" "~/d/two" "~/d/two/a.txt" "~/d/a.txt"))
-        (drag! "~/d/one/b.txt" "~/d")
-        (wait-shown tree '("~/d" "~/d/one" "~/d/one/deep" "~/d/one/a.txt" "~/d/one/c.txt" "~/d/one/in.txt" "~/d/two" "~/d/two/a.txt" "~/d/a.txt" "~/d/b.txt"))))))
+        (drag! "~/d/one/a.txt" "~/d/top.txt" "M-<down-mouse-1>")
+        (wait-shown tree '("~/d/one" "~/d/one/deep" "~/d/one/a.txt" "~/d/one/b.txt" "~/d/one/c.txt" "~/d/one/in.txt" "~/d/two" "~/d/two/a.txt" "~/d/a.txt" "~/d/top.txt"))
+        (drag! "~/d/one/b.txt" "~/d/top.txt")
+        (wait-shown tree '("~/d/one" "~/d/one/deep" "~/d/one/a.txt" "~/d/one/c.txt" "~/d/one/in.txt" "~/d/two" "~/d/two/a.txt" "~/d/a.txt" "~/d/b.txt" "~/d/top.txt"))))))
 
-(define crowded '("~/e" "~/e/to" "~/e/b.txt" "~/e/c.txt"))
+(define crowded '("~/e/to" "~/e/b.txt" "~/e/c.txt"))
 (make! "~/e/to/" "~/e/b.txt" "~/e/c.txt")
 (show! "~/e" crowded)
 
@@ -138,17 +154,17 @@
   (move-over! "~/e/to")
   (delete-file (files-test:expand "~/e/b.txt"))
   (make! "~/e/a.txt" "~/e/early/")
-  (wait-shown tree '("~/e" "~/e/early" "~/e/to" "~/e/a.txt" "~/e/c.txt"))
+  (wait-shown tree '("~/e/early" "~/e/to" "~/e/a.txt" "~/e/c.txt"))
   (check-equal? '("to") (targets))
   (release-over! "~/e/to")
-  (wait-shown tree '("~/e" "~/e/early" "~/e/to" "~/e/to/c.txt" "~/e/a.txt")))
+  (wait-shown tree '("~/e/early" "~/e/to" "~/e/to/c.txt" "~/e/a.txt")))
 
 (make! "~/l/real/in.txt" "~/l/other/")
 (files-test:symlink! "~/l/real" "~/l/link")
 
 (test "under a link a file's own folder, a folder's own rows and the link's take no drop, whichever name they are shown by"
-  (show! "~/l" '("~/l" "~/l/link" "~/l/other" "~/l/real"))
-  (file-tree-test:open! tree "~/l/link" '("~/l" "~/l/link" "~/l/link/in.txt" "~/l/other" "~/l/real"))
+  (show! "~/l" '("~/l/link" "~/l/other" "~/l/real"))
+  (file-tree-test:open! tree "~/l/link" '("~/l/link" "~/l/link/in.txt" "~/l/other" "~/l/real"))
   (for-each
     (lambda (from to)
       (press-row! from)
@@ -162,14 +178,14 @@
   (check-equal? '("Move link to ~/l/other/? " "Move in.txt to ~/l/other/? ")
     (questions-of (lambda () (drag! "~/l/link" "~/l/other") (drag! "~/l/link/in.txt" "~/l/other"))))
   (options:set! ask:y-or-n-reader (files-test:answer #t))
-  (show! "~/e" '("~/e" "~/e/early" "~/e/to" "~/e/to/c.txt" "~/e/a.txt")))
+  (show! "~/e" '("~/e/early" "~/e/to" "~/e/to/c.txt" "~/e/a.txt")))
 
 (test "a press and a release on a row is a click still, S- a range, and C- a mark"
   (file-tree-test:click! "~/e/early")
   (file-tree-test:click! "~/e/to")
-  (wait-shown tree '("~/e" "~/e/early" "~/e/to" "~/e/a.txt"))
+  (wait-shown tree '("~/e/early" "~/e/to" "~/e/a.txt"))
   (test-user:click-element! (car (test-user:elements (file-tree-test:row-element "~/e/to") "ui-tree-chevron")))
-  (wait-shown tree '("~/e" "~/e/early" "~/e/to" "~/e/to/c.txt" "~/e/a.txt"))
+  (wait-shown tree '("~/e/early" "~/e/to" "~/e/to/c.txt" "~/e/a.txt"))
   (test-user:click! (view) (place "~/e/early") "C-<mouse-1>")
   (check-equal? '("~/e/early") (marked tree #\*))
   (test-user:click! (view) (place "~/e/to/c.txt") "S-<mouse-1>")
@@ -192,6 +208,7 @@
   (press-row! "~/e/a.txt")
   (move-over! "~/e/to")
   (check-equal? '("to") (targets))
-  (file-tree-test:plant! "Another" '("~/d") '("~/d" "~/d/one" "~/d/two" "~/d/a.txt" "~/d/b.txt"))
-  (test-user:move-pointer! (+ (file-tree-test:label-start (file-tree:buffer "Another") "~/d/two") 1))
+  (make! "~/another/into/" "~/another/o.txt")
+  (file-tree-test:plant! "Another" '("~/another") '("~/another/into" "~/another/o.txt"))
+  (test-user:move-pointer! (+ (file-tree-test:label-start (file-tree:buffer "Another") "~/another/into") 1))
   (check-equal? '(() ()) (list (targets) (questions-of (lambda () (file-tree-test:messages (lambda () (test-user:release-button! #f))))))))

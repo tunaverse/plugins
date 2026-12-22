@@ -8,7 +8,7 @@
 
 (file-tree-test:make! "~/r/a.txt" "~/r/b.txt" "~/r/c.txt")
 (define panel (layout:selected-view))
-(define tree (file-tree-test:plant! "Right" '("~/r") '("~/r" "~/r/a.txt" "~/r/b.txt" "~/r/c.txt")))
+(define tree (file-tree-test:plant! "Right" '("~/r") '("~/r/a.txt" "~/r/b.txt" "~/r/c.txt")))
 
 (test "a right click puts point on the row and reads an action on its file, which runs on it; C-g ends the read"
   (file-tree-test:go! "~/r/a.txt")

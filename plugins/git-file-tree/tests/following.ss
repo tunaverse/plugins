@@ -14,7 +14,7 @@
 (define b (file-tree:buffer "Following"))
 (buffers:with-buffer b (options:set-local! file-tree:roots '("~/r") file-tree:follow? #f))
 (views:set-buffer! side b)
-(wait-lettered '("r" "src" "a.txt"))
+(wait-lettered '("src" "a.txt"))
 
 (define repo (git:find-repository (expand "~/r")))
 
@@ -26,33 +26,46 @@
 
 (test "a save shows, in the folder above the file while that is closed"
   (save! "~/r/src/in/x.txt" "more ")
-  (wait-lettered '("r M" "src M" "a.txt")))
+  (wait-lettered '("src M" "a.txt")))
 
 (test "a git command shows: a file staged, a commit, a checkout"
   (write! "r/new.txt" "new\n")
-  (wait-lettered '("r M" "src M" "a.txt" "new.txt U"))
+  (wait-lettered '("src M" "a.txt" "new.txt U"))
   (git-mode:run repo '("add" "new.txt"))
-  (wait-lettered '("r M" "src M" "a.txt" "new.txt A"))
+  (wait-lettered '("src M" "a.txt" "new.txt A"))
   (git-mode:run repo '("commit" "-qam" "more"))
-  (wait-lettered '("r" "src" "a.txt" "new.txt"))
+  (wait-lettered '("src" "a.txt" "new.txt"))
   (save! "~/r/src/in/x.txt" "again ")
-  (wait-lettered '("r M" "src M" "a.txt" "new.txt"))
+  (wait-lettered '("src M" "a.txt" "new.txt"))
   (git-mode:run repo '("checkout" "--" "src"))
-  (wait-lettered '("r" "src" "a.txt" "new.txt")))
+  (wait-lettered '("src" "a.txt" "new.txt")))
+
+(test "a stage, a commit and a checkout made by another program show, though no file in the tree changes"
+  (write! "r/a.txt" "changed\n")
+  (write! "r/later.txt" "later\n")
+  (wait-lettered '("src" "a.txt M" "later.txt U" "new.txt"))
+  (git! "r" "add" "later.txt")
+  (wait-lettered '("src" "a.txt M" "later.txt A" "new.txt"))
+  (git! "r" "commit" "-qam" "outside")
+  (wait-lettered '("src" "a.txt" "later.txt" "new.txt"))
+  (git! "r" "reset" "-q" "--soft" "HEAD~1")
+  (wait-lettered '("src" "a.txt M" "later.txt A" "new.txt"))
+  (git! "r" "reset" "-q" "--hard")
+  (wait-lettered '("src" "a.txt" "new.txt")))
 
 (test "a file changed, made and put back by another program in an open folder shows"
   (write! "r/a.txt" "changed\n")
-  (wait-lettered '("r M" "src" "a.txt M" "new.txt"))
+  (wait-lettered '("src" "a.txt M" "new.txt"))
   (write! "r/other.txt" "other\n")
-  (wait-lettered '("r M" "src" "a.txt M" "new.txt" "other.txt U"))
+  (wait-lettered '("src" "a.txt M" "new.txt" "other.txt U"))
   (delete-file (expand "~/r/other.txt"))
   (git! "r" "checkout" "-q" "--" "a.txt")
-  (wait-lettered '("r" "src" "a.txt" "new.txt")))
+  (wait-lettered '("src" "a.txt" "new.txt")))
 
 (test "a file changed by another program while its folder was closed shows once the folder is opened"
   (write! "r/src/y.txt" "changed\n")
   (ui:expand-tree-row! b (expand "~/r/src"))
-  (wait-lettered '("r M" "src M" "in" "y.txt M" "a.txt" "new.txt")))
+  (wait-lettered '("src M" "in" "y.txt M" "a.txt" "new.txt")))
 
 (test "a folder just opened shows its names coloured at once, before it is known which repository holds it; a save meanwhile is not lost"
   (let ([held '()])
@@ -64,15 +77,15 @@
     (advice-add! jobs:call hold)
     (ui:expand-tree-row! b (expand "~/r/src"))
     (test-runner:wait-until (lambda () (pair? held)))
-    (wait-lettered '("r M" "src M" "in" "y.txt M" "a.txt" "new.txt"))
+    (wait-lettered '("src M" "in" "y.txt M" "a.txt" "new.txt"))
     (save! "~/r/a.txt" "more ")
     (advice-remove! jobs:call hold)
     (for-each (lambda (resume) (resume void)) held)
-    (wait-lettered '("r M" "src M" "in" "y.txt M" "a.txt M" "new.txt"))))
+    (wait-lettered '("src M" "in" "y.txt M" "a.txt M" "new.txt"))))
 
 (test "a folder renamed in Tuna keeps what is in it coloured"
   (files:rename-file (expand "~/r/src") (expand "~/r/lib"))
-  (wait-lettered '("r M" "lib U" "in U" "y.txt U" "a.txt M" "new.txt")))
+  (wait-lettered '("lib U" "in U" "y.txt U" "a.txt M" "new.txt")))
 
 ;; The folder saved in is closed, so no watch asks for a run of its own.
 (test "saves while git runs are one more run of it"
