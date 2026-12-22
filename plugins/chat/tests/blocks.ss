@@ -54,14 +54,14 @@
   (check-equal? '(#f #f) (opens)))
 
 (test "chat:markdown-blocks keys each block with the part's key; a streaming text is read unfinished, a history text plain until chat's thread converts it"
-  (check-equal? '((markdown:paragraph ((key 3 . 0)) "Reply " (markdown:strong () "49") "\n"))
+  (check-equal? '((rich-text:paragraph ((key 3 . 0)) "Reply " (rich-text:strong () "49") "\n"))
     (chat:markdown-blocks "Reply **49**" (chat:text-state live) 3))
-  (check-equal? '((markdown:paragraph ((key 3 . 0)) "Some " (markdown:strong () "bol") "\n"))
+  (check-equal? '((rich-text:paragraph ((key 3 . 0)) "Some " (rich-text:strong () "bol") "\n"))
     (chat:markdown-blocks "Some **bol" (chat:text-state streaming) 3))
   (let ([text "History **50**"])
-    (check-equal? '((markdown:paragraph ((key 0 . 0)) "History **50**\n")) (chat:markdown-blocks text (chat:text-state history) 0))
+    (check-equal? '((rich-text:paragraph ((key 0 . 0)) "History **50**\n")) (chat:markdown-blocks text (chat:text-state history) 0))
     (test-runner:wait-until
-      (lambda () (equal? '((markdown:paragraph ((key 0 . 0)) "History " (markdown:strong () "50") "\n"))
+      (lambda () (equal? '((rich-text:paragraph ((key 0 . 0)) "History " (rich-text:strong () "50") "\n"))
                          (chat:markdown-blocks text (chat:text-state history) 0))))))
 
 (test "the closed sets are forms that refuse a misspelling"

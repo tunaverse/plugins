@@ -267,6 +267,18 @@
     (map cdr (filter (lambda (call) (equal? "tunaOpen" (car call))) (test-user:take-page-calls!))))
   (check-equal? (list b) (shown-buffers)))
 
+(test "a link in a reply that names one site and goes to another asks before it opens"
+  (chat-test/fake-talks:reply! e "Sign in at [www.yourbank.example](https://login.attacker.test/in).")
+  (test-user:settle)
+  (test-user:take-page-calls!)
+  (chat-test:at! b "www.yourbank.example")
+  (let ([question #f])
+    (options:set! ask:y-or-n-reader (lambda (q) (set! question q) #f))
+    (test-user:press! "RET")
+    (options:unset! ask:y-or-n-reader)
+    (check-equal? "The link says www.yourbank.example but goes to login.attacker.test. Open login.attacker.test? " question)
+    (check-equal? '() (filter (lambda (call) (equal? "tunaOpen" (car call))) (test-user:take-page-calls!)))))
+
 (test "chat:files-edited! reverts an unmodified buffer visiting the file, and leaves a modified one with a notice naming the source"
   (let ([fresh (files:visit (at "proj/lib/b.txt"))])
     (write-file! "proj/lib/b.txt" "before\n")

@@ -28,7 +28,7 @@
   (test-user:settle)
   (check-equal? '("(say \"m1\" \"A bold reply\") (gate \"first\")") (acp-chat-test:texts "chat-user-message"))
   (check-equal? '("A bold reply") (acp-chat-test:texts "chat-reply"))
-  (check (pair? (test-user:elements (car (acp-chat-test:elements "chat-reply")) "markdown-strong")))
+  (check (pair? (test-user:elements (car (acp-chat-test:elements "chat-reply")) "rich-text-strong")))
   (check (in-prompt?))
   (check-equal? "Fake · Default · Manual · working" (acp-chat-test:status)))
 

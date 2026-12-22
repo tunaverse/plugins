@@ -1,5 +1,5 @@
 #!tuna
-(import (docs-at-point) (echo-area) (layout) (markdown) (buffers) (document) (views) (modes) (commands) (keys) (haml) (hooks) (options) (tables))
+(import (docs-at-point) (echo-area) (layout) (markdown) (rich-text) (buffers) (document) (views) (modes) (commands) (keys) (haml) (hooks) (options) (tables))
 
 (options:define-option echo-lines #f (lambda (v) (or (not v) (and (fixnum? v) (fx> v 0))))
   "How many lines of docs the echo area shows; #f for as many as it holds.")
@@ -135,12 +135,12 @@
 (define (%datums-and-spans doc)
   (append
     (if (docs-at-point:doc-thing doc)
-        (list (cons (markdown:heading (list (cons 'level 2)) (string-append (docs-at-point:doc-thing doc) "\n"))
+        (list (cons (rich-text:heading (list (cons 'level 2)) (string-append (docs-at-point:doc-thing doc) "\n"))
                     (%thing-spans doc)))
         '())
     (if (docs-at-point:doc-markdown? doc)
         (map (lambda (block) (cons block '())) (markdown:blocks (docs-at-point:doc-text doc)))
-        (list (cons (markdown:code-block (list (cons 'language "")) (string-append (docs-at-point:doc-text doc) "\n"))
+        (list (cons (rich-text:code-block '() (string-append (docs-at-point:doc-text doc) "\n"))
                     (docs-at-point:doc-spans doc))))))
 
 ;; Each block's spans count from its text, which starts after its node's

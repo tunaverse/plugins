@@ -1,5 +1,5 @@
 #!tuna
-(import (plugins) (tables) (web) (buffers) (document) (views) (layout) (commands) (faces) (markdown) (dired) (haml) (minibuffer)
+(import (plugins) (tables) (web) (buffers) (document) (views) (layout) (commands) (faces) (rich-text) (dired) (haml) (minibuffer)
         (test-browser) (test-runner) (cdp) (cdp page))
 
 (buffers:define-layer fixture-faces)
@@ -92,17 +92,20 @@
   (views:with-view (%view) (apply commands:run command arguments)))
 
 ;; No plugin draws a faced strong element, nor transient's key in the
-;; key-binding face, and Markdown's drawing of text has no buffer of its
-;; own, so a node of the test's draws them.
+;; key-binding face, so a node of the test's draws them.
 (buffers:define-kind %samples
   (content nodes)
   (draw (lambda (node view)
           (haml (:div (:strong ([data-face (symbol->string faces:keyword)]) "ua")
                       (:kbd.transient-key ([data-face (symbol->string faces:key-binding)]) "b")
-                      (markdown:html "Some `code` here.\n\n```\nblock\n```\n"))))))
+                      (views:draw-children view node))))))
 
 (define (show-samples!)
-  (layout:switch-to-buffer (or (buffers:find "*samples*") (buffers:make "*samples*" (%samples '())))))
+  (layout:switch-to-buffer (or (buffers:find "*samples*")
+                               (buffers:make "*samples*"
+                                 (%samples '()
+                                   (rich-text:paragraph '() "Some " (rich-text:code '() "code") " here.\n")
+                                   (rich-text:code-block '() "block\n"))))))
 
 (define %cases 0)
 

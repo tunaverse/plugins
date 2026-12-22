@@ -40,12 +40,12 @@
   (test-user:settle)
   (check-equal? (list (docs) notes-view) (list (views:buffer other-view) (layout:selected-view)))
   (check-equal? docs-at-point-display:docs-mode (modes:major-mode (docs)))
-  (check-equal? '("alpha" "alpha") (texts "markdown-heading"))
+  (check-equal? '("alpha" "alpha") (texts "rich-text-heading"))
   (check-equal? '("2" "2") (map (lambda (e) (test-user:element-attribute e "aria-level"))
-                                (test-user:elements (test-user:screen) "markdown-heading")))
-  (check-equal? '("(alpha x)") (texts "markdown-code-block"))
-  (check-equal? '("alpha") (texts "markdown-strong"))
-  (check-equal? '("Takes alpha.") (texts "markdown-paragraph")))
+                                (test-user:elements (test-user:screen) "rich-text-heading")))
+  (check-equal? '("(alpha x)") (texts "rich-text-code-block"))
+  (check-equal? '("alpha") (texts "rich-text-strong"))
+  (check-equal? '("Takes alpha.") (texts "rich-text-paragraph")))
 
 (test "*Docs* keeps no undo history and refuses edits"
   (check (buffers:silent? (docs)))
@@ -111,7 +111,7 @@
                                     (test-user:elements-with (test-user:screen) "data-face"))))])
     (check (member "total" (faced-texts faces:function)))
     (check (member "items" (faced-texts faces:highlight)))
-    (check-equal? '("(total items)") (texts "markdown-code-block")))
+    (check-equal? '("(total items)") (texts "rich-text-code-block")))
   (hooks:remove! docs-at-point:sources faced))
 
 (test "where no source answers, C-h . shows *Docs* empty; making *Docs* again runs docs-mode-hook in it"

@@ -2,7 +2,7 @@
 
 (define (reply-numbers)
   (fold-right (lambda (reply acc)
-                (let ([strong (test-user:elements reply "markdown-strong")])
+                (let ([strong (test-user:elements reply "rich-text-strong")])
                   (if (pair? strong) (cons (string->number (test-user:element-text (car strong))) acc) acc)))
               '() (pi-chat-test:elements "chat-reply")))
 

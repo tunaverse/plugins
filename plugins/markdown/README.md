@@ -1,6 +1,6 @@
 # markdown
 
-Turns Markdown text into buffer content of node kinds this plugin draws, or into HTML for a kind's draw procedure, through the `(md4c)` library. Raw HTML shows as text, and a link is kept only when `browse-url:openable?` accepts its address. Text still being written can be read with what is open at its end closed.
+Turns Markdown text into buffer content of `rich-text`'s node kinds, through the `(md4c)` library. Raw HTML shows as text, and a link is kept only when `browse-url:openable?` accepts its address. Text still being written can be read with what is open at its end closed.
 
 It is also the major mode for Markdown files, `markdown:mode`, derived from `text:mode`: it colours a file's text from md4c's parse in a highlighting job, and each fenced code block and the front matter as their language, lists its headings as an outline, follows links and toggles task boxes on a click, and keeps a hard break's spaces on `RET`. The parse is the plain library `(markdown highlight)`.
 

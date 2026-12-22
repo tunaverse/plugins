@@ -14,17 +14,17 @@
 
 (test "the example's chat rebuilds the reply once per batch while it streams, closing what is open at its end"
   (receive! "Steps:\n-")
-  (check-equal? '((markdown-test/chat:reply () (markdown:paragraph ((key . 0)) "Steps:\n"))) (datums chat))
+  (check-equal? '((markdown-test/chat:reply () (rich-text:paragraph ((key . 0)) "Steps:\n"))) (datums chat))
   (receive! " **one")
-  (check-equal? '((markdown-test/chat:reply () (markdown:paragraph ((key . 0)) "Steps:\n")
-                   (markdown:list ((key . 1) (ordered . #f) (tight . #t)) (markdown:item ((key . 0)) (markdown:paragraph ((key . 0)) (markdown:strong () "one") "\n")))))
+  (check-equal? '((markdown-test/chat:reply () (rich-text:paragraph ((key . 0)) "Steps:\n")
+                   (rich-text:list ((key . 1) (tight . #t)) (rich-text:item ((key . 0)) (rich-text:paragraph ((key . 0)) (rich-text:strong () "one") "\n")))))
                 (datums chat))
   (markdown-test/chat:receive! "** and `two`\n")
   (markdown-test/chat:finish!)
   (test-user:settle)
-  (check-equal? '((markdown-test/chat:reply () (markdown:paragraph ((key . 0)) "Steps:\n")
-                   (markdown:list ((key . 1) (ordered . #f) (tight . #t))
-                                  (markdown:item ((key . 0)) (markdown:paragraph ((key . 0)) (markdown:strong () "one") " and " (markdown:code () "two") "\n")))))
+  (check-equal? '((markdown-test/chat:reply () (rich-text:paragraph ((key . 0)) "Steps:\n")
+                   (rich-text:list ((key . 1) (tight . #t))
+                                   (rich-text:item ((key . 0)) (rich-text:paragraph ((key . 0)) (rich-text:strong () "one") " and " (rich-text:code () "two") "\n")))))
                 (datums chat)))
 
 (test "the reply is silent, keeping no undo history and never modified, and read-only"

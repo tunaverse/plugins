@@ -1,5 +1,5 @@
 #!tuna
-(import (projects) (markdown) (ask) (buffers) (document) (views) (layout) (keys) (commands) (modes)
+(import (projects) (markdown) (rich-text) (ask) (buffers) (document) (views) (layout) (keys) (commands) (modes)
         (agents) (agents looking) (status-line) (ui) (kill-ring) (files) (editing) (jump-history) (faces) (web) (haml)
         (hooks) (options) (tables) (saved))
 
@@ -546,8 +546,8 @@
 (define (%plain-blocks text)
   (if (string=? text "")
       '()
-      (list (list 'markdown:paragraph '((key . 0))
-                  (if (char=? (string-ref text (fx- (string-length text) 1)) #\newline) text (string-append text "\n"))))))
+      (list (rich-text:paragraph '((key . 0))
+              (if (char=? (string-ref text (fx- (string-length text) 1)) #\newline) text (string-append text "\n"))))))
 
 ;; History is converted on a thread of this plugin's own, which posts the
 ;; blocks back, since a long session's Markdown takes seconds.

@@ -30,10 +30,10 @@
     border-radius: var(--chat-user-message-radius, var(--tuna-panel-radius));
   }
 
-  .chat-user-message > .node:last-child > .markdown-paragraph,
-  .chat-reply > .node:last-child > .markdown-paragraph,
-  .chat-reply > .node:last-child > .markdown-list,
-  .chat-reply > .node:last-child > .markdown-code-block {
+  .chat-user-message > .node:last-child > .rich-text-paragraph,
+  .chat-reply > .node:last-child > .rich-text-paragraph,
+  .chat-reply > .node:last-child > .rich-text-list,
+  .chat-reply > .node:last-child > .rich-text-code-block {
     margin-block-end: 0;
   }
 

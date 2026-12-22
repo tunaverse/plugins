@@ -44,7 +44,7 @@
     (map (lambda (c) (apply on-prompt c)) cases)))
 
 (test "blocks yanked into the prompt go in as text; a line moved into the datum above is refused; a region reaching out of the prompt is refused"
-  (kill-ring:push! (list (buffers:piece (buffers:make "*plan*" '(markdown:quote () (markdown:heading ((level . 1)) "Plan\n"))) 1 8)))
+  (kill-ring:push! (list (buffers:piece (buffers:make "*plan*" '(rich-text:quote () (rich-text:heading ((level . 1)) "Plan\n"))) 1 8)))
   (check-equal? '("Plan\nhi there" 5 ()) (on-prompt 0 "C-y"))
   (check-equal? '("w1hi there" 0 ("the node refuses the edit")) (on-prompt 0 "C-x C-t"))
   (chat:set-prompt! e "hi there")

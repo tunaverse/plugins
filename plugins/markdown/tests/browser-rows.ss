@@ -55,7 +55,7 @@
 (define (rows) (vector-length (evaluate (views-test/reader:call "rows" (views:id v) (views-test/reader:runs b)))))
 
 (test "Down and Up through paragraphs with a rule, and two rules, between them pass each rule, which shows no row of text, and land in the paragraph past it where the reader lands them, with the goal at the left and past every row's end"
-  (check-equal? 3 (length (test-browser:call (lambda () (page-query page ".markdown-rule")))))
+  (check-equal? 3 (length (test-browser:call (lambda () (page-query page ".rich-text-rule")))))
   (check (> (rows) 3))
   (for-each
     (lambda (x)

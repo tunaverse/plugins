@@ -118,10 +118,10 @@
   (let ([blocks (markdown:blocks (describe-markdown
                                    '(("binding" ("name" . "v") ("line" . 0) ("value" . "1") ("parameter" . #t) ("type" . "a | b") ("argument" . "")
                                                 ("schema" ("name" . "v") ("doc" . "") ("closed" . #t) ("fields" . #((("name" . "k") ("type" . "x | y")))))))))])
-    (check-equal? '(markdown:heading ((key . 0) (level . 3)) "$v " (markdown:code () "a | b") "\n") (car blocks))
-    (check-equal? '(markdown:paragraph ((key . 1)) "Parameter at line 1.\n") (cadr blocks))
-    (check-equal? '(markdown:table-row ((key . 1)) (markdown:table-cell ((key . 0)) (markdown:code () "k") "\n")
-                                       (markdown:table-cell ((key . 1)) "x | y\n"))
+    (check-equal? '(rich-text:heading ((key . 0) (level . 3)) "$v " (rich-text:code () "a | b") "\n") (car blocks))
+    (check-equal? '(rich-text:paragraph ((key . 1)) "Parameter at line 1.\n") (cadr blocks))
+    (check-equal? '(rich-text:table-row ((key . 1)) (rich-text:table-cell ((key . 0)) (rich-text:code () "k") "\n")
+                                        (rich-text:table-cell ((key . 1)) "x | y\n"))
                   (cadddr (list-ref blocks 4)))))
 
 (define (command . fields)
@@ -132,7 +132,7 @@
 
 (test "code that holds backquotes stays whole: its fence, and the marks around it, are longer than any run in it"
   (check-equal? "### geo draw\n\n#### Example\n\n````ion\ndraw\n```\n**not bold**\n````\n\n" (command '("doc" . "example: draw\n  ```\n  **not bold**")))
-  (check-equal? '(markdown:heading markdown:heading markdown:code-block) (kinds (command '("doc" . "example: draw\n  ```\n  **not bold**"))))
+  (check-equal? '(rich-text:heading rich-text:heading rich-text:code-block) (kinds (command '("doc" . "example: draw\n  ```\n  **not bold**"))))
   (check-equal? "### geo draw\n\nSee ``` a``b ```, `` ` ``.\n\n" (command '("doc" . "see: a``b\nsee: `"))))
 
 (test "a line break in a table's cell is a space"

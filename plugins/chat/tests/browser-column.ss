@@ -18,6 +18,16 @@
     (check (> left 0))
     (check-compare (lambda (a b) (< (abs (- a b)) 1)) left right)))
 
+(test "your message and a reply end at their last paragraph, list or code block, with no space under it"
+  (chat-test/fake-talks:add! e 'user "One.\n\nTwo.")
+  (chat-test/fake-talks:reply! e "- one\n- two")
+  (chat-test/fake-talks:reply! e "```\ncode\n```")
+  (test-browser:wait-for-applied page)
+  (let ([spaces (lambda (selector)
+                  (test-browser:call (lambda () (map (lambda (el) (element-style el "margin-bottom")) (page-query page selector)))))])
+    (check-equal? '("0px") (spaces ".chat-user-message > .node:last-child > *"))
+    (check-equal? '("0px" "0px" "0px") (spaces ".chat-reply > .node:last-child > *"))))
+
 (test "a question's title of several lines stands line below line"
   (chat-test/fake-talks:ask! e "d1" "echo ok\nrm -rf /" 'buttons)
   (test-browser:wait-for-applied page)

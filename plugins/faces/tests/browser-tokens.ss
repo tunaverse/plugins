@@ -107,7 +107,7 @@
           (check-equal? (list class "ui-monospace" "17px" "rgb(1, 2, 3)" (base-style faces:markup.raw "color"))
                         (list class (faces-test:family shot e) (faces-test:style shot e "font-size")
                               (faces-test:style shot e "background-color") (faces-test:style shot e "color")))))
-      '("markdown-code" "markdown-code-block"))))
+      '("rich-text-code" "rich-text-code-block"))))
 
 (test "a strong element in a face that sets no weight stays bold"
   (let ([shot (faces-test:snapshot page)])

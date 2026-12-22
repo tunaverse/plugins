@@ -2,15 +2,12 @@
 (import (buffers) (document) (views) (ui) (commands) (keys) (editing) (faces) (web) (haml) (browse-url) (modes)
         (languages) (text) (syntax) (comment-syntax) (indentation) (jobs) (syntax-highlighting) (outline) (files)
         (layout) (jump-history) (hooks) (options) (md4c) (markdown unfinished) (markdown anchors) (markdown table) (tables)
-        (ask) (saved) (kill-ring) (search) (undo) (projects) (folding) (unicode-width))
+        (ask) (saved) (kill-ring) (search) (undo) (projects) (folding) (unicode-width) (rich-text))
 
 (define %self (current-owner))
 
-;; This module defines quote and list as kind constructors and do as a
-;; command, so its own code writes symbols and lists with quasiquote and
-;; cons, and loops with named let.
-
-(tables:define-table table-keymap "Keys in a Markdown table.")
+;; This module defines do as a command, so its own code loops with named
+;; let.
 
 (module %convert (blocks->datums)
 
@@ -22,44 +19,47 @@
 
   (define (block->datum b key)
     (cond
-      [(markdown-paragraph? b) (apply paragraph `((key . ,key)) (text-content (markdown-paragraph-inlines b)))]
+      [(markdown-paragraph? b) (apply rich-text:paragraph `((key . ,key)) (text-content (markdown-paragraph-inlines b)))]
       [(markdown-heading? b)
-       (apply heading `((key . ,key) (level . ,(markdown-heading-level b))) (text-content (markdown-heading-inlines b)))]
+       (apply rich-text:heading `((key . ,key) (level . ,(markdown-heading-level b))) (text-content (markdown-heading-inlines b)))]
       [(markdown-code-block? b)
        (let ([text (markdown-code-block-text b)])
-         (apply code-block `((key . ,key) (language . ,(markdown-code-block-language b)))
+         (apply rich-text:code-block `((key . ,key) (language . ,(markdown-code-block-language b)))
            (if (string=? text "") `() (cons text `()))))]
-      [(markdown-quote? b) (apply quote `((key . ,key)) (blocks->datums (markdown-quote-blocks b) 0))]
+      [(markdown-quote? b) (apply rich-text:quote `((key . ,key)) (blocks->datums (markdown-quote-blocks b) 0))]
       [(markdown-list? b)
-       (apply list
-         (if (markdown-list-ordered? b)
-             `((key . ,key) (ordered . #t) (start . ,(markdown-list-first-number b)) (tight . ,(markdown-list-tight? b)))
-             `((key . ,key) (ordered . #f) (tight . ,(markdown-list-tight? b))))
-         (blocks->datums (markdown-list-items b) 0))]
-      [(markdown-item? b)
-       (apply item
-         (if (markdown-item-task? b)
-             `((key . ,key) (task . ,(if (markdown-item-checked? b) `checked `unchecked)))
-             `((key . ,key)))
-         (blocks->datums (markdown-item-blocks b) 0))]
+       (apply rich-text:list `((key . ,key) (tight . ,(markdown-list-tight? b)))
+         (let ([first (and (markdown-list-ordered? b) (markdown-list-first-number b))])
+           (let loop ([items (markdown-list-items b)] [key 0])
+             (if (null? items)
+                 `()
+                 (cons (item->datum (car items) key (and first (+ first key))) (loop (cdr items) (fx+ key 1)))))))]
       [(markdown-table? b)
        (let ([alignments (markdown-table-alignments b)])
-         (apply table `((key . ,key) (columns . ,(length alignments)))
-           (table-row-datum (markdown-table-header b) alignments `((key . 0) (header . #t)))
+         (apply rich-text:table `((key . ,key) (columns . ,(length alignments)))
+           (table-row-datum (markdown-table-header b) alignments 0 #t)
            (let loop ([rows (markdown-table-rows b)] [key 1])
              (if (null? rows)
                  `()
-                 (cons (table-row-datum (car rows) alignments `((key . ,key))) (loop (cdr rows) (fx+ key 1)))))))]
-      [(markdown-rule? b) (rule `((key . ,key)))]
+                 (cons (table-row-datum (car rows) alignments key #f) (loop (cdr rows) (fx+ key 1)))))))]
+      [(markdown-rule? b) (rich-text:rule `((key . ,key)))]
       [else (assertion-violation `markdown "unknown md4c block" b)]))
 
-  (define (table-row-datum cells alignments attributes)
-    (apply table-row attributes
+  (define (item->datum b key number)
+    (apply rich-text:item
+      `((key . ,key) ,@(if number `((marker . ,(format "~a." number))) `())
+        ,@(if (markdown-item-task? b) `((task . ,(if (markdown-item-checked? b) `checked `unchecked))) `()))
+      (blocks->datums (markdown-item-blocks b) 0)))
+
+  (define (table-row-datum cells alignments key header?)
+    (apply rich-text:table-row `((key . ,key))
       (let loop ([cells cells] [alignments alignments] [key 0])
         (if (null? cells)
             `()
             (let ([align (and (pair? alignments) (car alignments))])
-              (cons (apply table-cell (if align `((key . ,key) (align . ,align)) `((key . ,key))) (text-content (car cells)))
+              (cons (apply rich-text:table-cell
+                      `((key . ,key) ,@(if header? `((header . #t)) `()) ,@(if align `((align . ,align)) `()))
+                      (text-content (car cells)))
                     (loop (cdr cells) (if (pair? alignments) (cdr alignments) alignments) (fx+ key 1))))))))
 
   (define (text-content inlines)
@@ -77,10 +77,10 @@
       [(markdown-line-break? x) (cons (if (markdown-line-break-hard? x) "\n" " ") acc)]
       [(markdown-span? x)
        (cons (apply (case (markdown-span-kind x)
-                      [(emphasis) emphasis]
-                      [(strong) strong]
-                      [(strikethrough) strikethrough]
-                      [(code) code]
+                      [(emphasis) rich-text:emphasis]
+                      [(strong) rich-text:strong]
+                      [(strikethrough) rich-text:strikethrough]
+                      [(code) rich-text:code]
                       [else (assertion-violation `markdown "unknown md4c span" (markdown-span-kind x))])
                `()
                (joined (inlines->datums (markdown-span-inlines x) in-link?) ""))
@@ -89,12 +89,12 @@
        (let ([label (inlines->datums (markdown-link-inlines x) #t)])
          (if in-link?
              (append label acc)
-             (cons (apply link `((href . ,(markdown-link-href x))) (joined label "")) acc)))]
+             (cons (apply rich-text:link `((href . ,(markdown-link-href x))) (joined label "")) acc)))]
       [(markdown-link? x) (append (inlines->datums (markdown-link-inlines x) in-link?) acc)]
       [(and (markdown-image? x) (browse-url:openable? (markdown-image-src x)))
        (let ([label (let ([text (markdown-inlines-text (markdown-image-inlines x))])
                       (if (string=? text "") "image" text))])
-         (cons (if in-link? label (link `((href . ,(markdown-image-src x))) label)) acc))]
+         (cons (if in-link? label (rich-text:link `((href . ,(markdown-image-src x))) label)) acc))]
       [(markdown-image? x) (append (inlines->datums (markdown-image-inlines x) in-link?) acc)]
       [else (assertion-violation `markdown "unknown md4c inline" x)]))
 
@@ -133,158 +133,6 @@
           (if source
               (append (blocks->datums (list-head records n) 0) (blocks->datums (markdown-parse source) n))
               (blocks->datums records 0))))))
-
-(define (%wrap kind attribute parent children)
-  (case kind
-    [(markdown:paragraph) (haml (:div.markdown-paragraph children))]
-    [(markdown:heading)
-     (haml (:div.markdown-heading ([role "heading"] [aria-level (attribute `level)]) children))]
-    [(markdown:code-block)
-     (let ([language (attribute `language)])
-       (haml (:div.markdown-code-block ([data-language (and language (not (string=? language "")) language)]
-                                        [data-face (symbol->string faces:markup.raw)])
-               children)))]
-    [(markdown:quote) (haml (:blockquote.markdown-quote children))]
-    [(markdown:list) (haml (:div.markdown-list ([role "list"] [data-tight (attribute `tight)]) children))]
-    [(markdown:item) (haml (:div.markdown-item ([role "listitem"]) (%item-marker attribute parent) children))]
-    [(markdown:table)
-     (haml (:div.markdown-table ([role "table"] [style "--markdown-table-columns:" (attribute `columns)]) children))]
-    [(markdown:table-row) (haml (:div.markdown-table-row ([role "row"] [data-header (attribute `header)]) children))]
-    [(markdown:table-cell)
-     (let ([align (attribute `align)])
-       (haml (:div.markdown-table-cell ([role (if (parent `header) "columnheader" "cell")]
-                                        [data-align (and align (symbol->string align))])
-               children)))]
-    [(markdown:rule) (haml (:hr.markdown-rule))]
-    [(markdown:strong) (haml (:strong.markdown-strong children))]
-    [(markdown:emphasis) (haml (:em.markdown-emphasis children))]
-    [(markdown:strikethrough) (haml (:del.markdown-strikethrough children))]
-    [(markdown:code) (haml (:code.markdown-code ([data-face (symbol->string faces:markup.raw)]) children))]
-    [(markdown:link) (haml (:span.markdown-link children))]))
-
-(define (%item-marker attribute parent)
-  (let ([task (attribute `task)])
-    (if task
-        (haml (:input.markdown-item-box ([type "checkbox"] [tabindex "-1"] [disabled] [checked (eq? task `checked)])))
-        (haml (:span.markdown-item-marker
-                (if (parent `ordered)
-                    (string-append (number->string (+ (parent `start) (attribute `key))) ".")
-                    "•"))))))
-
-(define (%draw node view)
-  (let ([doc (buffers:document (views:buffer view))])
-    (%wrap (document:node-kind node)
-      (lambda (name) (document:node-attribute node name #f))
-      (lambda (name)
-        (let ([holder (document:enclosing doc (document:node-start node))])
-          (and holder (document:node-attribute holder name #f))))
-      (if (document:atom? node) `() (views:draw-children view node)))))
-
-(define (%datums->html datums parent)
-  (map (lambda (d)
-         (cond
-           [(string? d) d]
-           [(vector? d) (%wrap (vector-ref d 0) (%alist-attribute (vector-ref d 1)) parent `())]
-           [else
-            (let ([attribute (%alist-attribute (cadr d))])
-              (%wrap (car d) attribute parent (%datums->html (cddr d) attribute)))]))
-       datums))
-
-(define (%alist-attribute attributes)
-  (lambda (name) (let ([a (assq name attributes)]) (and a (cdr a)))))
-
-(define (html text)
-  (%check-text `markdown:html text)
-  (haml (:div.markdown (%datums->html (blocks text) (lambda (name) #f)))))
-
-(commands:define-command (follow-link [link (ui:pushed-button)])
-  "Opens the address of the link pushed in a new tab of the browser whose click or key ran the command."
-  (unless (and (document:node? link) (eq? (document:node-kind link) `markdown:link))
-    (assertion-violation `markdown:follow-link "not a Markdown link" link))
-  (browse-url:open (document:node-attribute link `href) (web:current-client)))
-
-(buffers:define-kind paragraph (draw %draw))
-(buffers:define-kind heading (draw %draw))
-(buffers:define-kind code-block (draw %draw))
-(buffers:define-kind quote (content nodes) (draw %draw))
-(buffers:define-kind list (content nodes) (draw %draw))
-(buffers:define-kind item (content nodes) (draw %draw))
-(buffers:define-kind table (content nodes) (whole) (keymap table-keymap) (draw %draw))
-(buffers:define-kind table-row (content nodes) (draw %draw))
-(buffers:define-kind table-cell (isolating) (draw %draw))
-(buffers:define-kind rule (content atom) (draw %draw))
-(buffers:define-kind strong (inline) (draw %draw))
-(buffers:define-kind emphasis (inline) (draw %draw))
-(buffers:define-kind strikethrough (inline) (draw %draw))
-(buffers:define-kind code (inline) (draw %draw))
-(ui:define-link link follow-link)
-
-(define (%children doc node)
-  (let ([acc `()])
-    (document:for-each-child node (document:node-start node) (document:node-end node)
-      (lambda (child at) (when (document:node? child) (set! acc (cons child acc)))))
-    (reverse acc)))
-
-(define (%number-of node nodes)
-  (let loop ([nodes nodes] [k 1])
-    (if (fx= (document:node-start (car nodes)) (document:node-start node)) k (loop (cdr nodes) (fx+ k 1)))))
-
-(define (%holder doc node) (document:enclosing doc (document:node-start node)))
-
-(define (describe-cell cell view)
-  (unless (and (document:node? cell) (eq? (document:node-kind cell) `markdown:table-cell))
-    (assertion-violation `markdown:describe-cell "not a Markdown table cell" cell))
-  (unless (and (views:view? view) (views:buffer view))
-    (assertion-violation `markdown:describe-cell "not a view showing a buffer" view))
-  (let* ([doc (buffers:document (views:buffer view))] [row (%holder doc cell)] [table (%holder doc row)]
-         [column (%number-of cell (%children doc row))])
-    (if (document:node-attribute row `header #f)
-        (format "header, column ~a" column)
-        (format "row ~a, column ~a" (fx- (%number-of row (%children doc table)) 1) column))))
-
-(define (%cell-at doc p)
-  (let loop ([n (document:enclosing doc p)])
-    (cond
-      [(not n) #f]
-      [(eq? (document:node-kind n) `markdown:table-cell) n]
-      [else (loop (%holder doc n))])))
-
-(define (%row-line doc cell n)
-  (let* ([row (%holder doc cell)] [table (%holder doc row)] [rows (%children doc table)]
-         [r (+ (fx- (%number-of row rows) 1) n)])
-    (cond
-      [(< r 0) (+ (document:line doc (document:node-start table)) r)]
-      [(>= r (length rows)) (+ (document:line doc (fx- (document:node-end table) 1)) (- r (length rows)))]
-      [else
-       (let* ([target (list-ref rows r)] [cells (%children doc target)])
-         (document:line doc
-           (document:node-start
-             (if (null? cells)
-                 target
-                 (list-ref cells (fxmin (fx- (%number-of cell (%children doc row)) 1) (fx- (length cells) 1)))))))])))
-
-(define (%check-count who n)
-  (unless (and (integer? n) (exact? n))
-    (assertion-violation who "not an exact integer" n)))
-
-(define (%move-rows who n)
-  (let ([view (views:current)])
-    (unless (and view (views:buffer view))
-      (assertion-violation who "no view showing a buffer is current"))
-    (editing:move-cursors! who view n
-      (lambda (c doc lo hi)
-        (let* ([p (views:cursor-point c)] [cell (%cell-at doc p)])
-          ((editing:line-motion-target view (if cell (- (%row-line doc cell n) (document:line doc p)) n)) c doc lo hi))))))
-
-(commands:define-command (next-row [n (commands:prefix-number)])
-  "Moves each cursor in a Markdown table cell to the cell in its column N rows down, or past the last row to the lines after the table, and each other cursor N lines down, as next-line does."
-  (%check-count `markdown:next-row n)
-  (%move-rows `markdown:next-row n))
-
-(commands:define-command (previous-row [n (commands:prefix-number)])
-  "Moves each cursor in a Markdown table cell to the cell in its column N rows up, or past the header to the lines before the table, and each other cursor N lines up, as previous-line does."
-  (%check-count `markdown:previous-row n)
-  (%move-rows `markdown:previous-row (- n)))
 
 (tables:define-table keymap "Keys in Markdown buffers.")
 
@@ -2168,7 +2016,7 @@
     (buffers:with-buffer b (options:set-local! dialect (if on? (if (memq `latex-math flags) flags (append flags `(latex-math))) (remq `latex-math flags))))
     (ask:message (if on? "Markdown math support enabled" "Markdown math support disabled"))))
 
-(define (%draw-reference-page node view) (haml (:div.markdown (views:draw-children view node))))
+(define (%draw-reference-page node view) (haml (:div.markdown-reference-page (views:draw-children view node))))
 
 (buffers:define-kind %reference-page (content nodes) (draw %draw-reference-page))
 
@@ -2243,7 +2091,7 @@
                            (reference-button `((action . ,action) (buffer . ,(buffers:name b)) (line . ,line) (label . ,label)) text))]
                  [rows (map (lambda (e)
                               (let ([label (vector-ref e 1)] [lines (vector-ref e 2)])
-                                (apply paragraph `()
+                                (apply rich-text:paragraph `()
                                   (if (eq? kind `undefined)
                                       `(,(button `define (car lines) label label) " ("
                                         ,@(let loop ([lines lines])
@@ -2255,8 +2103,8 @@
                                         ,(button `kill (car lines) label "X") "]\n")))))
                             found)]
                  [page (apply %reference-page `()
-                         (paragraph `() (if (eq? kind `undefined) "The following references are undefined:\n" "The following references are unused:\n"))
-                         (paragraph `() "\n")
+                         (rich-text:paragraph `() (if (eq? kind `undefined) "The following references are undefined:\n" "The following references are unused:\n"))
+                         (rich-text:paragraph `() "\n")
                          rows)]
                  [list-buffer (or shown (let ([new (buffers:make name (%reference-page `()))])
                                           (buffers:set-silent! new #t)
@@ -3869,10 +3717,6 @@
       (%apply! b edits)
       (%on-table who view (fx+ at (string-length break)) (lambda (q) (no-table? (%before-edits edits q))) cell-after))))
 
-(keys:remap! table-keymap editing:next-line next-row)
-(keys:remap! table-keymap editing:previous-line previous-row)
-(tables:set! views:position-describers code-block views:describe-line)
-(tables:set! views:position-describers table-cell describe-cell)
 (tables:set! web:stylesheets `markdown "markdown/markdown.css")
 (tables:set! web:stylesheets `markdown-faces "markdown/faces.css")
 

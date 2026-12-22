@@ -21,7 +21,7 @@
 (test "your messages and Pi's replies are Markdown as buffer content"
   (test-pi:run-turn! f "u1" "a1" "Show **this**" '("A *reply*:\n\n" "- one\n- two"))
   (test-runner:wait-until (lambda () (= 2 (length (filter pi:item-entry-id (pi:chat-transcript chat))))))
-  (pi-chat-test:wait-for-elements "markdown-list" 1)
+  (pi-chat-test:wait-for-elements "rich-text-list" 1)
   (check-equal? '("Show this") (pi-chat-test:texts "chat-user-message"))
   (check-equal? '(("A reply:" "one" "two")) (map pi-chat-test:lines (pi-chat-test:elements "chat-reply")))
   (check-equal? '("stop") (map (lambda (el) (test-user:element-attribute el "data-stop")) (pi-chat-test:elements "chat-reply"))))
@@ -116,7 +116,7 @@
   ;; thread, comes back.
   (test-runner:wait-until
     (lambda ()
-      (exists (lambda (el) (pair? (test-user:elements el "markdown-strong")))
+      (exists (lambda (el) (pair? (test-user:elements el "rich-text-strong")))
               (pi-chat-test:elements "pi-chat-extension-message"))))
   (check-equal? '(#t #f) (opens "pi-chat-extension-message"))
   (check-equal? '("subagent-notifyRun done" "report") (pi-chat-test:texts "pi-chat-extension-message"))

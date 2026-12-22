@@ -113,7 +113,7 @@
 
 (define (headings-in datum)
   (cond
-    [(and (pair? datum) (eq? (car datum) 'markdown:heading)) 1]
+    [(and (pair? datum) (eq? (car datum) 'rich-text:heading)) 1]
     [(pair? datum) (+ (headings-in (car datum)) (headings-in (cdr datum)))]
     [else 0]))
 
