@@ -189,6 +189,7 @@
 (use-plugin git-remotes)
 (use-plugin git-blame)
 (use-plugin git-dired)
+(use-plugin git-file-tree)
 (use-plugin git-sequence)
 (use-plugin git-stash)
 (use-plugin git-tags)
