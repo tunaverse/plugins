@@ -3125,6 +3125,4 @@
 (tables:set! web:stylesheets 'layout "layout/layout.css")
 (advice-add! batch-ended %end-batch)
 (advice-add! views:set-buffer! %refuse-dedicated)
-;; In the part mode a key acts on the layout's parts, not on a view.
-(advice-add! views:preview-kind (lambda (next view key command) (and (not (in-part-mode?)) (next view key command))))
 (on-exit save-now!)

@@ -45,9 +45,40 @@
     (views-test/previews:delay! page 0)
     (map vector? seen)))
 
-(test "n from a section's body, and the motions back and by sibling, wait"
-  (check-equal? '(#f) (shown (+ (heading '(hunk . "@@ -1,3 +1,3 @@") '(file . "a.py") '(unstaged . #f)) 20) '("n")))
-  (for-each (lambda (k) (check-equal? '(#f) (shown (heading '(unstaged . #f)) (list k)))) '("p" "M-n" "M-p")))
+(define first-hunk (heading '(hunk . "@@ -1,3 +1,3 @@") '(file . "a.py") '(unstaged . #f)))
+
+(test "p goes at once to the start of the section point is in, and from there from heading to heading, out of sections and past a hidden one"
+  (check! (heading '(hunk . "@@ -1 +1 @@") '(file . "b.txt") '(staged . #f)) '("p" "p" "p" "p" "p" "p" "p" "p" "p"))
+  (check! (+ first-hunk 4) '("p" "p" "n" "<right>" "p" "p"))
+  (check! (+ first-hunk 20) '("p" "p" "<down>" "<down>" "<down>" "<end>" "p")))
+
+(test "p from the text of a section after the sections in it goes to that section's own heading"
+  (let ([mixed (buffers:make "*mixed*"
+                 (ui-test/status:status-datum
+                   (ui:section '((type . outer)) "Outer" (ui:section '((type . inner)) "Inner" "in it\n") "after it\nand more\n")
+                   (ui:section '((type . last)) "Last")))])
+    (modes:set-major-mode ui:section-mode mixed)
+    (layout:switch-to-buffer mixed)
+    (check! (- (ui:section-heading-start (ui:find-section mixed '((last . #f)))) 6) '("p" "n" "p"))
+    (layout:switch-to-buffer b)))
+
+(test "n from a section's body, and the motions by sibling, wait"
+  (check-equal? '(#f) (shown (+ first-hunk 20) '("n")))
+  (for-each (lambda (k) (check-equal? '(#f) (shown (heading '(unstaged . #f)) (list k)))) '("M-n" "M-p")))
+
+(test "p from far down a section, whose heading is not drawn, waits, and goes to it"
+  (let ([long (buffers:make "*long*"
+                (ui-test/status:status-datum
+                  (ui:section '((type . long)) "Long" (apply string-append (map (lambda (i) (format "line ~a\n" i)) (iota 2000)))
+                    (ui:section '((type . inner)) "Inner") (apply string-append (map (lambda (i) (format "after ~a\n" i)) (iota 20))))))])
+    (modes:set-major-mode ui:section-mode long)
+    (layout:switch-to-buffer long)
+    (let ([end (ui:section-heading-start (ui:find-section long '((inner . #f) (long . #f))))])
+      (check-equal? '(#f) (shown (- end 8) '("p")))
+      (check-equal? (ui:section-heading-start (ui:find-section long '((long . #f)))) (views:point v))
+      (check-equal? '(#f) (shown end '("p")))
+      (check-equal? '(#f) (shown (- (document:length (buffers:document long)) 6) '("p"))))
+    (layout:switch-to-buffer b)))
 
 (test "the page puts a cursor where Tuna does at every place in the lines of sections, and has no line to put one in in a list, whose rows are nodes"
   (show! (heading '(unstaged . #f)))

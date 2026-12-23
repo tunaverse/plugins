@@ -103,7 +103,7 @@
   (check-equal? "test-move" (drawn "C-f")))
 
 (test "a plugin's advice decides a key's kind"
-  (let ([advice (lambda (next view key command) (if (eq? command test-move) #f (next view key command)))])
+  (let ([advice (lambda (next view key command replaced) (if (eq? command test-move) #f (next view key command replaced)))])
     (advice-add! views:preview-kind advice)
     (redraw!)
     (check-equal? 'absent (drawn "C-f"))
@@ -113,7 +113,7 @@
 
 (test "a draw asks the kinds of only the commands that have one"
   (keys:bind! test-keymap "C-o" test-other)
-  (let* ([asked '()] [advice (lambda (next view key command) (set! asked (cons command asked)) (next view key command))])
+  (let* ([asked '()] [advice (lambda (next view key command replaced) (set! asked (cons command asked)) (next view key command replaced))])
     (advice-add! views:preview-kind advice)
     (redraw!)
     (test-user:settle)
@@ -121,6 +121,26 @@
     (check-equal? #t (and (memq test-move asked) #t))
     (check-equal? '() (filter (lambda (command) (not (tables:ref views:previews command #f))) asked)))
   (tables:remove! test-keymap "C-o"))
+
+(test "a command that keys:remap! puts in the place of one with a kind is drawn with that one's kind; one with an entry, or #f, by its own; and advice is given both commands"
+  (keys:remap! test-keymap test-move test-other)
+  (keys:bind! test-keymap "C-f" test-move)
+  (redraw!)
+  (check-equal? "test-move" (drawn "C-f"))
+  (tables:set! views:previews test-other #f)
+  (redraw!)
+  (check-equal? 'absent (drawn "C-f"))
+  (tables:set! views:previews test-other "test-own")
+  (redraw!)
+  (check-equal? "test-own" (drawn "C-f"))
+  (tables:remove! views:previews test-other)
+  (let* ([asked '()] [advice (lambda (next view key command replaced) (set! asked (cons (list key command replaced) asked)) #f)])
+    (advice-add! views:preview-kind advice)
+    (redraw!)
+    (check-equal? 'absent (drawn "C-f"))
+    (advice-remove! views:preview-kind advice)
+    (check-equal? #t (and (member (list "C-f" test-other test-move) asked) #t)))
+  (tables:remove! test-keymap test-move))
 
 (test "a kind that is not a name is reported and not drawn"
   (tables:set! views:previews test-other "Not a name")

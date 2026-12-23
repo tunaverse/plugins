@@ -265,11 +265,6 @@
             closers))
         (next n))))
 
-(define (%preview-kind next view key command)
-  (let ([kind (next view key command)])
-    (if (and (equal? kind "erase-back") (%acts? (views:buffer view))) #f kind)))
-
 (advice-add! editing:self-insert %self-insert)
-(advice-add! views:preview-kind %preview-kind)
 (advice-add! editing:delete-backward-char %delete-backward-char)
 (advice-add! editing:newline %newline)

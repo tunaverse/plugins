@@ -533,8 +533,8 @@
                         (let*-values ([(v found shifted?) (resolve-sequence keymaps key)] [(command) (remapped keymaps v)])
                           (hashtable-set! seen key #t)
                           (cond
-                            [(prefix-binding? v) (cons (list key #t (page-key key)) acc)]
-                            [(commands:command? command) (cons (list key command (page-key key)) acc)]
+                            [(prefix-binding? v) (cons (list key #t (page-key key) #f) acc)]
+                            [(commands:command? command) (cons (list key command (page-key key) (and (not (eq? v command)) v)) acc)]
                             [else acc])))))
                 acc (tables:entries keymap)))
             '() keymaps)))))

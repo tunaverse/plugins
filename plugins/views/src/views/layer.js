@@ -100,14 +100,17 @@ function inText(node, offset) {
 // Where the page took text out for a pending input are two places to
 // Tuna, and the one named leaves that text out of a range, were Tuna not
 // to take it out after all: the far one for a place that starts a range
-// or stands alone, the near one for the END of a range.
+// or stands alone, the near one for the END of a range. The place after
+// text it put in is likewise the far one, which Tuna moves past whatever
+// it puts in there itself.
 function named(pos, end) {
   for (let k = written.length - 1; k >= 0; k--) {
     const e = written[k]
     const removed = e.to - e.from
     if (pos < e.from) continue
-    if (e.length > 0 && pos <= e.from + e.length) return [e.n, pos - e.from, e.text]
-    pos = e.length === 0 && pos === e.from ? (end ? e.from : e.from + removed) : pos - e.length + removed
+    const after = pos === e.from + e.length
+    if (e.length > 0 && (end ? pos <= e.from + e.length : pos < e.from + e.length)) return [e.n, pos - e.from, e.text]
+    pos = after ? (end ? e.from : e.from + removed) : pos - e.length + removed
   }
   return [`t${pos}`, 0]
 }
@@ -566,7 +569,8 @@ function rowsAsShown() {
 const isEdit = (r) => Number.isInteger(r?.from) && Number.isInteger(r.to) && r.from <= r.to && typeof r.text === 'string'
 const isMove = (r) => Number.isInteger(r?.point) && (r.side === 1 || r.side === -1) && (r.goal == null || Number.isFinite(r.goal)) && (r.mark ?? null) === null
 
-const isCurrent = (r) => r?.current instanceof Element && r.current.parentElement?.closest('[role="list"], ul, ol') != null
+const lists = '[role="list"], [role="tree"], ul, ol'
+const isCurrent = (r) => r?.current instanceof Element && r.current.parentElement?.closest(lists) != null
 
 const marksOf = (item) => (Array.isArray(item.at) ? item.at.flatMap((m) => String(m).split(' ')) : [])
 
@@ -607,8 +611,6 @@ function dragStep(entry, from) {
   return { n: entry.n, edit: null, cursor: { ...typed(hit), mark: selecting ? anchor : null, temporary: selecting } }
 }
 
-// An edit where a region is set shows nothing: what typing does to a
-// region is Tuna's options' to say.
 function kindStep(entry) {
   const [item, from] = [entry.item, cursorNow()]
   if (host === null || composing !== null || preview === null || from === null) return null
@@ -625,8 +627,8 @@ function kindStep(entry) {
     reportError(e)
     return null
   }
-  if (isCurrent(r)) return call.extend ? null : { n: entry.n, edit: null, cursor: from, current: r.current }
-  if (isEdit(r)) return preview.show !== true || call.extend || from.mark !== null ? null : edited(entry.n, r)
+  if (isCurrent(r) && !isMove(r)) return call.extend ? null : { n: entry.n, edit: null, cursor: from, current: r.current }
+  if (isEdit(r)) return preview.show !== true ? null : edited(entry.n, r)
   if (!isMove(r)) return null
   const point = rows.stop(r.point)
   if (!rows.laid(point, r.side)) return null
@@ -639,7 +641,7 @@ function kindStep(entry) {
   const place = (c) => [c.point, c.side, c.goal]
   const landing = r.count === undefined || written.length > 0 ? undefined
     : { view: viewMark(), rows: prop('edits').version, count: r.count, from: place(from), to: place(cursor) }
-  return { n: entry.n, edit: null, cursor, landing }
+  return { n: entry.n, edit: null, cursor, landing, current: isCurrent(r) ? r.current : undefined }
 }
 
 // A screen's morph must find the rows a kind made current as the last
@@ -649,7 +651,7 @@ const current = (el, was) => (was === null ? el.removeAttribute('aria-current') 
 const unmark = () => marked.splice(0).reverse().forEach(([el, was]) => current(el, was))
 
 function markCurrent(row) {
-  for (const el of [...row.parentElement.closest('[role="list"], ul, ol').querySelectorAll('[aria-current="true"]'), row]) {
+  for (const el of [...row.parentElement.closest(lists).querySelectorAll('[aria-current="true"]'), row]) {
     marked.push([el, el.getAttribute('aria-current')])
     current(el, null)
   }

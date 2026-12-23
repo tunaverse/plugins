@@ -21,18 +21,17 @@
 (define (key! name)
   (views-test/settled:evaluate page (format "window.__keys(~a, [~s], 0).then(() => true)" (views:id (view)) name)))
 
-(test "Down and Up in a table show nothing until Tuna goes to the cell in the same column"
+(test "Down and Up in a table move the cursor at once, and once Tuna has run them it is in the cell in the same column"
   (for-each
     (lambda (from name to)
       ((reset-to! from))
       (views-test/previews:delay! page 800)
       (let ([was (views-test/previews:caret page (view))])
         (key! name)
-        (check-equal? was (views-test/previews:caret page (view)))
+        (check (not (equal? was (views-test/previews:caret page (view)))))
         (views-test/previews:wait-for-inputs! page (view))
         (views-test/previews:delay! page 0)
-        (check-equal? to (views:point (view)))
-        (check (not (equal? was (views-test/previews:caret page (view)))))))
+        (check-equal? to (views:point (view)))))
     '(13 24 40) '("ArrowDown" "ArrowDown" "ArrowUp") '(24 38 26)))
 
 (define (typed-into-table delay press!)
@@ -74,28 +73,38 @@
   (views-test/previews:check-keys! page (view) (show-source! 31)
     '(("Backspace" . "DEL"))))
 
-(define (check-waits! at after)
+(define (check-corrected! at shown after)
   ((show-source! at))
   (views-test/previews:delay! page 800)
-  (let ([shown (lines)])
-    (views-test/settled:evaluate page "(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', bubbles: true, cancelable: true })), true)")
-    (check-equal? shown (lines)))
+  (views-test/settled:evaluate page "(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', bubbles: true, cancelable: true })), true)")
+  (check-equal? shown (lines))
   (views-test/previews:wait-for-inputs! page (view))
   (views-test/previews:delay! page 0)
-  (let ([doc (buffers:document source)])
-    (check-equal? after (document:text doc 1 (- (document:length doc) 1)))))
+  (check-equal? after (lines)))
 
-(test "DEL at the end of a line's indentation shows nothing until Tuna moves the line"
-  (check-waits! 17 "Intro text.\nindented line\nlast"))
+(test "DEL at the end of a line's indentation takes one blank at once, and the rest once Tuna has moved the line"
+  (check-corrected! 17 "Intro text.|   indented line|last" "Intro text.|indented line|last"))
 
-(test "while markdown:delete-markup-backward is on, DEL after bare list markup shows nothing until Tuna takes the markup out"
+(test "while markdown:delete-markup-backward is on, DEL after bare list markup takes the blank at once, and the markup once Tuna has"
   (options:set! markdown:delete-markup-backward #t)
   (set! source-text "- one\n- [x] two\n")
-  (check-waits! 13 "- one\n- two\n")
-  (check-waits! 3 "  one\n- [x] two\n")
+  (check-corrected! 13 "- one|- [x]two|" "- one|- two|")
+  (check-corrected! 3 "-one|- [x] two|" "  one|- [x] two|")
   (views-test/previews:check-keys! page (view) (show-source! 6)
     '(("Backspace" . "DEL")))
   (options:set! markdown:delete-markup-backward #f))
+
+(test "RET breaks the line at once, and Tuna's screen brings the next item of a list"
+  (options:set! markdown:indent-on-enter 'indent-and-new-item)
+  (set! source-text "- one\nlast")
+  ((show-source! 6))
+  (views-test/previews:delay! page 800)
+  (key! "Enter")
+  (check-equal? "- one||last" (lines))
+  (views-test/previews:wait-for-inputs! page (view))
+  (views-test/previews:delay! page 0)
+  (check-equal? "- one|- |last" (lines))
+  (options:set! markdown:indent-on-enter #t))
 
 (test "the page puts a cursor where Tuna does at every place in the lines of rendered Markdown and a table in it"
   (layout:switch-to-buffer

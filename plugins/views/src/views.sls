@@ -43,7 +43,7 @@
   "Whether the page shows what keys and clicks do before Tuna confirms them.")
 
 (tables:define-table previews
-  "Commands whose effect the page shows before Tuna runs them, as keys; each value names one of the page's preview kinds, which advice of views:preview-kind may replace or withhold.")
+  "Commands whose effect the page shows before Tuna runs them, as keys; each value names one of the page's preview kinds, which advice of views:preview-kind may replace or withhold, or is #f for one that shows nothing until Tuna has run it. A command a keymap puts in the place of another with keys:remap!, and with no entry here, shows as that other does; Tuna's screen puts right what the page guessed wrong.")
 
 (tables:define-table span-properties
   "Maps a key of a span's value to a procedure that returns attributes for the span's element.")
@@ -110,7 +110,7 @@
    bounds-of live-folds folds-holding open-folds! change-folds! tell-opened! add-fold! narrow-view! widen-view! stop-after stop-before
    set-view-option! remove-view-option! own-option? replace-own-option! state-entry view-record-states view-record-states-set!
    place-view! draw-view current-context context-view context-client in-line? make-context children-html drawing?
-   claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill after-batch view-facts pointer-item posn-of-item input-endpoint note-receipt posn-keymaps forget-client!
+   claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill after-batch view-facts pointer-item posn-of-item listed-preview-kind input-endpoint note-receipt posn-keymaps forget-client!
    posn-record? make-posn-record posn-record-view posn-record-point posn-record-node posn-record-keymaps
    posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state token-mark view-mark-text
    view-client page-view! raise-scroll-limit page-to-end! recenter! follows-point? leader-of region-ranges-of
@@ -3704,7 +3704,7 @@
       (fold-right
         (lambda (binding acc)
           (let* ([key (car binding)] [command (cadr binding)]
-                 [kind (drawn-preview-kind v key command)]
+                 [kind (drawn-preview-kind v key command (cadddr binding))]
                  [name (and (or kind (and (fx= (string-length key) 1) (not (eq? command typing))) (shifted-key? key))
                             (caddr binding))])
             (if name (cons (cons name (or kind 'null)) acc) acc)))
@@ -3725,7 +3725,7 @@
            [press (keys:lookup-in keymaps (car press-key-names))]
            [shifted (keys:lookup-in keymaps (cadr press-key-names))])
       (define (entry key command)
-        (cons key (or (drawn-preview-kind v key command) 'null)))
+        (cons key (or (drawn-preview-kind v key command #f) 'null)))
       (append (if press (list (entry (car press-key-names) press)) '())
               (if (and shifted (not (eq? shifted press))) (list (entry (cadr press-key-names) shifted)) '()))))
 
@@ -3757,9 +3757,12 @@
 
   ;; Every key bound is looked at in each draw and few have a kind, so
   ;; only of the commands in the table are the plugins' advices asked.
-  (define (drawn-preview-kind v key command)
-    (let ([kind (and (tables:ref previews command #f)
-                     (guard (e [(not (cancelled? e)) (report e) #f]) (preview-kind v key command)))])
+  (define (listed-preview-kind command replaced)
+    (tables:ref previews command (and replaced (tables:ref previews replaced #f))))
+
+  (define (drawn-preview-kind v key command replaced)
+    (let ([kind (and (listed-preview-kind command replaced)
+                     (guard (e [(not (cancelled? e)) (report e) #f]) (preview-kind v key command replaced)))])
       (if (or (not kind) (preview-kind-name? kind))
           kind
           (begin
@@ -7008,14 +7011,17 @@
         (web:refuse-input 'views:input-position p)
         p)))
 
-;; Only commands in the previews table are asked about.
-(define (preview-kind view key command)
+;; Asked only of a command in the previews table, or in the place of
+;; REPLACED, one in it, where keys:remap! put it there.
+(define (preview-kind view key command replaced)
   (check-view 'views:preview-kind view)
   (unless (string? key)
     (assertion-violation 'views:preview-kind "not a key" key))
   (unless (commands:command? command)
     (assertion-violation 'views:preview-kind "not a command" command))
-  (tables:ref previews command #f))
+  (unless (or (not replaced) (commands:command? replaced))
+    (assertion-violation 'views:preview-kind "neither a command nor #f" replaced))
+  (listed-preview-kind command replaced))
 
 ;; Nothing here: what a kind needs beyond the rows, as a mode's word
 ;; characters, is known to the plugin whose commands the kind shows,
@@ -7154,6 +7160,8 @@
 (tables:set! web:scripts 'views-layer "views/layer.js")
 (tables:set! web:scripts 'views-input "views/input.js")
 (tables:set! web:scripts 'views-previews "views/previews.js")
+;; It takes the place of what types, where nothing is typed.
+(tables:set! previews keys:undefined #f)
 (for-each (lambda (event) (tables:set! web:page-attributes (string-append "data-on:" event) "@tunaPointer(evt)"))
           '("mousedown__window" "mouseup__window" "mousemove__window__throttle.32ms.trailing"))
 ;; Captured are a key, which keys posts at the window, and an item, which

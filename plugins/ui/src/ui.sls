@@ -2415,7 +2415,7 @@
   (let* ([s (%tree-drawing-state d)] [n (vector-ref (%shown s) index)] [row (tree:node-row n)]
          [branch? (tree:row-branch? row)] [open? (tree:node-expanded? n)] [mark (tree:node-mark (tree-state-model s) n)])
     (haml
-      (:div.ui-tree-row ([role "treeitem"]
+      (:div.ui-tree-row ([role "treeitem"] [data-landing]
                          [aria-level (fx+ (tree:node-depth n) 1)]
                          [aria-setsize (tree:node-siblings n)]
                          [aria-posinset (fx+ (tree:node-place n) 1)]
@@ -2898,7 +2898,8 @@
 (hooks:add! keys:find-keymaps %choosing-keymaps -5)
 (tables:set! views:position-describers list describe-list)
 (tables:set! web:stylesheets 'ui "ui/ui.css")
-;; The other section motions wait for Tuna: p goes first to the start of
-;; the section point is in, and M-n and M-p pass over what it holds.
 (tables:set! views:previews section-forward "landing-down")
+(tables:set! views:previews section-backward "section-back")
+(tables:set! views:previews tree-next-row "landing-down")
+(tables:set! views:previews tree-previous-row "landing-up")
 (hooks:add! buffers:killed forget-buffer!)

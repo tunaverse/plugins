@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (json) (hooks) (web) (views) (layout) (buffers) (document)
-        (editing) (keys) (commands) (ask) (options) (tables) (haml) (isearch) (web-test relay) (views-test box) (views-test settled))
+        (editing) (keys) (commands) (ask) (options) (tables) (haml) (isearch) (modes) (indentation) (web-test relay) (views-test box) (views-test settled))
 
 (define page (test-browser:open (page-options [width 1000] [height 700]) web-test/relay:script))
 
@@ -362,20 +362,32 @@
 (define (post-raw-edit! text from to)
   (evaluate (format "import('tuna').then((m) => { m.event({ type: 'edit', text: ~s, range: [[~s, 0], [~s, 0]], view: window.__host().parentElement.getAttribute('data-tuna-at') }); return true; })" text from to)))
 
-(test "dictation right after a Return that showed nothing goes after the indentation the Return put in, once its screen comes"
-  (set-text! "    abc\n" 8)
+(define (dictated-after-return! shown after)
   (hold!)
   (press-held! "Enter")
   (dispatch! "insertText" "x" #f)
   (dispatch! "insertText" " " #f)
   (dispatch! "insertText" "y" #f)
-  (check-equal? "    abcx y" (line 0))
+  (check-equal? shown (lines))
   (relay "send(0)")
-  (test-runner:wait-until (lambda () (equal? "    abc\n    \n" (text))) text)
-  (settle!)
-  (check-equal? '("    abc" "    x y" "") (lines))
+  (test-runner:wait-until (lambda () (equal? after (lines))) lines)
   (release!)
-  (wait-for-text "    abc\n    x y\n"))
+  (quiet!)
+  (check-equal? after (lines)))
+
+(tables:define-table three-keymap)
+(hooks:define-hook three-hook)
+(modes:define-major-mode three (keymap three-keymap) (hook three-hook))
+(tables:set! indentation:indenters three (lambda (buffer position) (list 3)))
+
+(test "dictation right after a Return goes after the indentation Tuna puts in, whether the page showed that one or another"
+  (set-text! "    abc\n" 8)
+  (dictated-after-return! '("    abc" "    x y" "") '("    abc" "    x y" ""))
+  (let ([was (modes:major-mode b)])
+    (modes:set-major-mode three b)
+    (set-text! "abc\n" 4)
+    (dictated-after-return! '("abc" "x y" "") '("   abc" "   x y" ""))
+    (modes:set-major-mode was b)))
 
 (test "an edit that reaches a view taking keys is refused with its reason, and the inputs after it are not run"
   (set-text! "hello\n" 6)
@@ -540,7 +552,7 @@
     (mouse! "mousePressed" (vector-ref at 0) (vector-ref at 1))
     (mouse! "mouseReleased" (vector-ref at 0) (vector-ref at 1)))
   (test-runner:wait-until (lambda () (>= (posted-count) 2)))
-  (check-equal? '(pointer "down" #(0 3 "abc")) (car (posted!)))
+  (check-equal? '(pointer "down" #("t1" 0)) (car (posted!)))
   (release!)
   (wait-for-text "abchello\n")
   (quiet!)
@@ -727,7 +739,7 @@
     (mouse! "mousePressed" (vector-ref at 0) (vector-ref at 1))
     (mouse! "mouseReleased" (vector-ref at 0) (vector-ref at 1)))
   (test-runner:wait-until (lambda () (>= (posted-count) 4)))
-  (check-equal? '((edit "Apple" #(#("t5" 0) #("t5" 0))) (key "x") (pointer "down" #(2 1 "x")) (pointer "up" #(2 1 "x"))) (posted!))
+  (check-equal? '((edit "Apple" #(#("t5" 0) #("t5" 0))) (key "x") (pointer "down" #("t5" 0)) (pointer "up" #("t5" 0))) (posted!))
   (check-equal? '#(0 10) (caret-line))
   (release!)
   (wait-for-text "the Applexend\n")

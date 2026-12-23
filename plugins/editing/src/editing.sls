@@ -2651,16 +2651,14 @@
 
 ;; The page divides text into grapheme clusters, so it can move by
 ;; characters only where a cursor stops between those alone.
-(define (%preview-kind next view key command)
-  (let ([kind (next view key command)] [b (views:buffer view)])
+(define (%preview-kind next view key command replaced)
+  (let ([kind (next view key command replaced)] [b (views:buffer view)])
     (cond
       [(and (member kind '("insert" "erase-back" "erase-forward" "newline" "erase-word-back" "erase-word-forward"))
-            (or (not b) (buffers:read-only? b)
-                (and (equal? kind "erase-word-back") (backward-kill-word-stops-at-whitespace?))))
+            (or (not b) (buffers:read-only? b)))
        #f]
       [(and (member kind '("line-down" "line-up")) (not (and (line-move-visual) (views:wrap-lines))))
        (if (string=? kind "line-down") "column-down" "column-up")]
-      [(member kind '("char-forward" "char-back")) (and b (not (buffers:with-buffer b (buffers:stop-inside-clusters))) kind)]
       [else kind])))
 
 ;; With electric indentation and no indenter, newline indents as the
@@ -2668,11 +2666,6 @@
 (define (%preview-data next view)
   (let ([b (views:buffer view)])
     (append (list (cons "words" (word-characters-in b)) (cons "tab" (buffers:with-buffer b (views:tab-width))))
-            (cond
-              [(not (buffers:with-buffer b (electric-indent))) (list (cons "newline" "plain"))]
-              [(not (indentation:indenter (modes:major-mode b))) (list (cons "newline" "unindented"))]
-              [else '()])
-            (if (buffers:with-buffer b (delete-backward-dedents?)) (list (cons "dedents" "^[ \\t]+$")) '())
             (next view))))
 
 (define (%preview-cursor next view c)
@@ -2705,6 +2698,8 @@
 (tables:set! views:previews move-end-of-line "line-end")
 (tables:set! views:previews next-line "line-down")
 (tables:set! views:previews previous-line "line-up")
+(tables:set! views:previews next-logical-line "column-down")
+(tables:set! views:previews previous-logical-line "column-up")
 (tables:set! views:previews mouse-drag-region "press")
 (tables:set! web:input-handlers "edit" %edit-input)
 (tables:set! web:input-handlers "select" %select-input-item)

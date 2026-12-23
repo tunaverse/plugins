@@ -254,33 +254,38 @@
   (release!)
   (wait-for-text "ok\nnext\n"))
 
-(test "over a region, typing and DEL show nothing until Tuna says what becomes of the region"
-  (options:set! editing:delete-selection #t)
+(define (check-guess! key shown after)
+  (hold!)
+  (press! key)
+  (check-equal? (list key shown) (list key (lines)))
+  (release!)
+  (wait-for-text after)
+  (quiet!)
+  (check-equal? after (string-append (apply string-append (map (lambda (l) (string-append l "\n")) (reverse (cdr (reverse (lines)))))))))
+
+(test "over a region DEL and Delete take the region at once, and a character typed goes in at point, or once Tuna has it over the region"
   (for-each
-    (lambda (key after)
+    (lambda (replaces? key shown after)
+      (options:set! editing:delete-selection replaces?)
       (set-text! "hello world\n")
       (views:set-cursor! (car (views:cursors v)) 6 1)
       (settle!)
-      (hold!)
-      (press! key)
-      (check-equal? "hello world" (line 0))
-      (release!)
-      (wait-for-text after))
-    '("x" "Backspace") '("x world\n" " world\n"))
+      (check-guess! key shown after))
+    '(#f #f #f #t) '("Backspace" "Delete" "x" "x")
+    '((" world" "") (" world" "") ("hellox world" "") ("hellox world" "")) '(" world\n" " world\n" "hellox world\n" "x world\n"))
   (options:set! editing:delete-selection #f))
 
-(test "where DEL dedents, it shows at once but where only blanks stand before it in its line"
+(test "where DEL dedents, one blank goes at once and the rest with Tuna's screen, and what is typed after it goes where Tuna puts it"
   (buffers:with-buffer b (options:set-local! editing:delete-backward-dedents? #t))
-  (set-text! "  one two\nthree\n" 7)
-  (held-keys "DEL after text" '("Backspace" "Backspace"))
-  (place! (at "three" 0))
-  (held-keys "DEL at a line's start" '("Backspace"))
   (set-text! "one\n  two\n" 7)
+  (check-guess! "Backspace" '("one" " two" "") "one\ntwo\n")
+  (set-text! "one\n    two\n" 9)
   (hold!)
   (press! "Backspace" "x")
-  (check-equal? '("one" "  two" "") (lines))
+  (check-equal? '("one" "   xtwo" "") (lines))
   (release!)
-  (wait-for-text "one\nxtwo\n")
+  (quiet!)
+  (check-equal? (list (text)) (list (string-append (line 0) "\n" (line 1) "\n")))
   (buffers:with-buffer b (options:set-local! editing:delete-backward-dedents? #f)))
 
 (test "Return, joins, and Return then Backspace show at once as Tuna draws them, and a screen mid-run shows the same"
@@ -337,28 +342,17 @@
   (held-keys "a region by words with Shift" (list (cons "ArrowRight" (modifiers alt shift))))
   (check-equal? '(12 9) (list (views:point v) (views:mark v))))
 
-(test "Return shows where newline puts a line break alone: not before blanks, nor in a line that starts with them, nor where a mode indents"
+(test "Return breaks the line at once, with the indentation of the line it ends, and Tuna's screen brings what else it does to the two lines"
   (electric-newlines!)
-  (set-text! "one\nhello world\n  indented\n" 16)
-  (held-keys "at a line's end" '("Enter"))
-  (set-text! "one\nhello world\n  indented\n" 10)
-  (hold!)
-  (press! "Enter")
-  (check-equal? '("one" "hello world" "  indented" "") (lines))
-  (release!)
-  (wait-for-text "one\nhello\nworld\n  indented\n")
-  (set-text! "one\nhello world\n  indented\n" 27)
-  (hold!)
-  (press! "Enter")
-  (check-equal? '("one" "hello world" "  indented" "") (lines))
-  (release!)
-  (wait-for-text "one\nhello world\n  indented\n  \n")
-  (set-text! "one\n" 4)
-  (hold!)
-  (press! "Enter")
-  (check-equal? '("one" "") (lines))
-  (release!)
-  (wait-for-text "one\n\n"))
+  (for-each
+    (lambda (from point shown after)
+      (set-text! from point)
+      (check-guess! "Enter" shown after))
+    '("one\nhello world\n" "one\nhello world\n" "one\n  indented\n" "one\n" "(define x\n")
+    '(16 10 15 4 10)
+    '(("one" "hello world" "" "") ("one" "hello" " world" "") ("one" "  indented" "  " "") ("one" "" "") ("(define x" "" ""))
+    '("one\nhello world\n\n" "one\nhello\nworld\n" "one\n  indented\n  \n" "one\n\n" "(define x\n\n")))
+
 (buffers:define-layer faces-here (priority 0))
 
 (define (both-ways name setup! k s prelude)
@@ -503,9 +497,10 @@
     (held-keys "in a cut line, read back to its start" '("Enter"))))
 
 (test "Return splits a line across faces, in nested marks and after an atom as Tuna draws it"
-  (plain-newlines!)
-  ((highlighted 20))
+  (electric-newlines!)
+  ((highlighted 22))
   (held-keys "in a face" '("Enter" "q"))
+  (plain-newlines!)
   ((highlighted 8))
   (held-keys "at a face's end" '("Enter" "q"))
   (set-text! plain 17)

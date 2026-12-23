@@ -63,7 +63,7 @@
     (and kind (string? (cdr kind)) (cdr kind))))
 
 (define (kind-of v command)
-  (and (commands:command? command) (views:call-with-view v (lambda () (views:preview-kind v press command)))))
+  (and (commands:command? command) (views:call-with-view v (lambda () (views:preview-kind v press command #f)))))
 
 (define (check-presses! b)
   (layout:switch-to-buffer b)

@@ -704,8 +704,8 @@
       '()))
 
 ;; With no goal attribute a row's move is a move by the buffer's lines.
-(define (%preview-kind next view key command)
-  (let ([kind (next view key command)] [b (views:buffer view)])
+(define (%preview-kind next view key command replaced)
+  (let ([kind (next view key command replaced)] [b (views:buffer view)])
     (if (and b (member kind '("landing-down" "landing-up")) (not (buffers:with-buffer b (goal-attribute))))
         (if (string=? kind "landing-down") "column-down" "column-up")
         kind)))

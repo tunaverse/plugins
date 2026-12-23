@@ -1,18 +1,5 @@
 import { codePoints } from 'views-marks'
 
-// A line cut into pieces has text that cannot be read, and reading a long
-// line one position at a time is slow: it is read back in pieces that
-// double, and by one where a piece takes in what cannot be read.
-function textBefore(point, rows) {
-  let [start, k] = [point, 1]
-  for (;;) {
-    const piece = rows.text(start - k, start)
-    if (piece?.includes('\n')) return [rows.text(start - codePoints(piece.slice(piece.lastIndexOf('\n') + 1)), point), true]
-    if (piece === null && k === 1) return [rows.text(start, point), false]
-    ;[start, k] = piece === null ? [start, 1] : [start - k, k * 2]
-  }
-}
-
 const to = (point) => (point === null ? null : { point, side: 1, goal: null })
 
 const erased = (a, b) => (b === null || a === b ? null : { from: Math.min(a, b), to: Math.max(a, b), text: '' })
@@ -27,11 +14,27 @@ function byColumn({ point, kept, data, rows }, way) {
   return { point: there?.[0] ?? lines.there.end, side: 1, goal: null, kept: goal }
 }
 
+// A landing that is a list's current row hands that on.
+function landOn(landing, from, rows) {
+  const point = landing === undefined ? null : rows.start(landing)
+  return point === null ? null : { ...to(point), current: from.getAttribute('aria-current') === 'true' ? landing : undefined }
+}
+
 function landingFrom(point, rows, way) {
   const row = rows.element(point)?.closest('[data-tuna-row]')
   const landings = row == null ? [] : [...row.closest('.view-lines').querySelectorAll('[data-landing]')]
   const k = landings.findIndex((l) => l.contains(row) || l.closest('[data-tuna-row]') === row)
-  return k < 0 || landings[k + way] === undefined ? null : to(rows.start(landings[k + way]))
+  return k < 0 ? null : landOn(landings[k + way], landings[k], rows)
+}
+
+// Where the rows drawn begin inside the section, its first landing is of a
+// section in it.
+function sectionBack(point, rows) {
+  const section = rows.element(point)?.closest('section, .view-lines')
+  const heading = section?.querySelector('[data-landing]')
+  const start = heading?.closest('section') === section && section != null ? rows.start(heading) : null
+  if (start === null) return null
+  return rows.stop(point) === rows.stop(start) ? landingFrom(point, rows, -1) : to(start)
 }
 
 // A list whose current row a view's keys move is drawn outside that view,
@@ -50,31 +53,19 @@ function rowBeside(view, way) {
 export const previews = Object.freeze({
   'insert': ({ point, text }) => (codePoints(text) === 1 && !/\p{Cc}/u.test(text) ? { from: point, to: point, text } : null),
 
-  // DEL dedents rather than erase after some text, as Tuna's data for the
-  // view tells.
-  'erase-back': ({ point, data, rows }) =>
-    (rows.text(point - 1, point) === null || (data.dedents !== undefined && new RegExp(data.dedents).test(textBefore(point, rows)[0])) ? null
-      : { from: point - 1, to: point, text: '' }),
-
-  // Tuna's grapheme clusters are not the browser's, which agree only on one
-  // code point.
-  'erase-forward': ({ point, rows }) => {
+  // Over a region it is the region that goes, as Tuna has it unless told
+  // otherwise.
+  'erase-back': ({ point, mark, rows }) =>
+    erased(point, mark ?? (rows.text(point - 1, point) === null ? null : point - 1)),
+  'erase-forward': ({ point, mark, rows }) => {
     const cluster = rows.cluster(point, 1)
-    return cluster === null || codePoints(cluster) !== 1 ? null : { from: point, to: point + 1, text: '' }
+    return erased(point, mark ?? (cluster === null ? null : point + codePoints(cluster)))
   },
 
-  // With electric indentation and no indenter, RET indents the new line
-  // as the nearest line above that holds more than blanks, and takes the
-  // blanks that end the line it ends and start the text after it: none
-  // of that changes anything where the text before the cursor is a whole
-  // line that starts and ends in other than a blank, and the text after
-  // starts with none.
-  'newline': ({ point, data, rows }) => {
-    const at = { from: point, to: point, text: '\n' }
-    if (data.newline !== 'unindented') return data.newline === 'plain' ? at : null
-    const [before, whole] = textBefore(point, rows)
-    const blank = /^[ \t]|[ \t]$/
-    return !whole || before === '' || blank.test(before) || /^[ \t]/.test(rows.text(point, point + 1) ?? '') ? null : at
+  // The line's own indentation; Tuna's screen brings an indenter's.
+  'newline': ({ point, rows }) => {
+    const start = rows.line(point)?.[0] ?? point
+    return { from: point, to: point, text: `\n${/^[ \t]*/.exec(rows.text(start, point) ?? '')[0]}` }
   },
 
   'word-forward': ({ point, data, rows }) => to(rows.word(point, 1, data.words)),
@@ -91,6 +82,7 @@ export const previews = Object.freeze({
   'column-up': (c) => byColumn(c, -1),
   'landing-down': ({ point, rows }) => landingFrom(point, rows, 1),
   'landing-up': ({ point, rows }) => landingFrom(point, rows, -1),
+  'section-back': ({ point, rows }) => sectionBack(point, rows),
   'row-down': ({ view }) => rowBeside(view, 1),
   'row-up': ({ view }) => rowBeside(view, -1),
   'press': ({ hit }) => (hit === null ? null : { point: hit, side: 1, goal: null, mark: null }),

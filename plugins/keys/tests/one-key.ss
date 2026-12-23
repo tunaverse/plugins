@@ -70,6 +70,14 @@
     (check-equal? #t (cadr (assoc "C-c" found)))
     (check-equal? second-command (cadr (assoc "q" found)))))
 
+(test "a binding tells the command its own took the place of, or #f"
+  (keys:remap! outer-keymap second-command third-command)
+  (let ([found (keys:one-key-bindings client)])
+    (check-equal? (list third-command second-command) (list (cadr (assoc "q" found)) (cadddr (assoc "q" found))))
+    (check-equal? #f (cadddr (assoc "C-c" found))))
+  (tables:remove! outer-keymap second-command)
+  (check-equal? #f (cadddr (assoc "q" (keys:one-key-bindings client)))))
+
 (test "the bindings come from one walk until a keymap changes, and each call has a list of its own"
   (let ([a (keys:one-key-bindings client)] [b (keys:one-key-bindings client)])
     (check-equal? #f (eq? a b))

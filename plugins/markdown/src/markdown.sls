@@ -2650,9 +2650,6 @@
             (let ([m (%item-marker-start i)])
               (cons (cons (%edit m p (make-string (fx- p m) #\space)) `()) p))]))))
 
-;; What %after-bare-markup? tells here, a page tells by this.
-(define %indentation-or-markup "^[ \\t]*(?:[ \\t]|(?:[-+*]|\\d+[.)])[ \\t]+(?:\\[[ xX]\\][ \\t]+)?)$")
-
 (define (%outdent-or-delete-plan n markup?)
   (lambda (s b p mark)
     (let ([doc (buffers:document b)])
@@ -3722,12 +3719,7 @@
 
 (tables:set! web:stylesheets `markdown "markdown/markdown.css")
 (tables:set! views:previews outdent-or-delete "erase-back")
-(advice-add! views:preview-data
-  (lambda (next view)
-    (let ([b (views:buffer view)])
-      (if (%markdown-buffer? b)
-          (cons (cons "dedents" (if (buffers:with-buffer b (delete-markup-backward)) %indentation-or-markup "^[ \\t]+$")) (next view))
-          (next view)))))
+(tables:set! views:previews enter-key "newline")
 (tables:set! web:stylesheets `markdown-faces "markdown/faces.css")
 
 (hooks:add! mode-hook %mode-settings)

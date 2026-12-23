@@ -1,7 +1,7 @@
-(import (tuna) (test) (test-user) (options) (tables) (hooks) (views) (buffers) (layout) (modes) (indentation) (syntax) (editing)
+(import (tuna) (test) (test-user) (options) (views) (buffers) (layout) (syntax) (editing)
         (editing-test scene))
 
-(define (kind key command) (views:call-with-view (layout:selected-view) (lambda () (views:preview-kind (layout:selected-view) key command))))
+(define (kind key command) (views:call-with-view (layout:selected-view) (lambda () (views:preview-kind (layout:selected-view) key command #f))))
 
 (define (data) (views:call-with-view (layout:selected-view) (lambda () (views:preview-data (layout:selected-view)))))
 
@@ -25,35 +25,9 @@
     (check-equal? "word-forward" (kind "M-f" editing:forward-word))
     (buffers:set-read-only! b #f)))
 
-(test "the kinds are told before what text DEL dedents, where it does"
+(test "the kinds are told the buffer's word characters"
   (let ([b (editing-test/scene:show! "abc" 2)])
-    (check-equal? #f (assoc "dedents" (data)))
-    (buffers:with-buffer b (options:set-local! editing:delete-backward-dedents? #t))
-    (check-equal? "^[ \\t]+$" (cdr (assoc "dedents" (data))))
-    (check-equal? "erase-back" (kind "DEL" editing:delete-backward-char))))
-
-(test "M-DEL does not preview where it stops at blanks"
-  (editing-test/scene:show! "abc def" 2)
-  (options:set! editing:backward-kill-word-stops-at-whitespace? #t)
-  (check-equal? #f (kind "M-DEL" editing:backward-kill-word))
-  (options:set! editing:backward-kill-word-stops-at-whitespace? #f)
-  (check-equal? "erase-word-back" (kind "M-DEL" editing:backward-kill-word)))
-
-(tables:define-table indented-keymap)
-(hooks:define-hook indented-hook)
-(modes:define-major-mode indented (keymap indented-keymap) (hook indented-hook))
-
-(tables:set! indentation:indenters indented (lambda (buffer position) (list 0)))
-
-(test "the kinds are told the buffer's word characters, and how newline breaks a line: alone, as the line above, or by an indenter"
-  (let ([b (editing-test/scene:show! "abc" 2)])
-    (check-equal? (syntax:buffer-word-characters b) (cdr (assoc "words" (data))))
-    (check-equal? "unindented" (cdr (assoc "newline" (data))))
-    (buffers:with-buffer b (options:set-local! editing:electric-indent #f))
-    (check-equal? "plain" (cdr (assoc "newline" (data))))
-    (buffers:with-buffer b (options:set-local! editing:electric-indent #t))
-    (modes:set-major-mode indented b)
-    (check-equal? #f (assoc "newline" (data)))))
+    (check-equal? (syntax:buffer-word-characters b) (cdr (assoc "words" (data))))))
 
 (test "a cursor's preview says whether a motion without Shift takes its mark away"
   (editing-test/scene:show! "abc def" 2)
@@ -83,13 +57,6 @@
   (views:set-option! (view) views:wrap-lines #f)
   (check-equal? "column-down" (kind "C-n" editing:next-line))
   (views:remove-option! (view) views:wrap-lines))
-
-(test "a move by characters previews only where a cursor stops between grapheme clusters alone"
-  (let ([b (editing-test/scene:show! "abc\n" 2)])
-    (buffers:with-buffer b (options:set-local! buffers:stop-inside-clusters #t))
-    (check-equal? #f (kind "C-f" editing:forward-char))
-    (check-equal? "line-end" (kind "C-e" editing:move-end-of-line))
-    (buffers:with-buffer b (options:set-local! buffers:stop-inside-clusters #f))))
 
 (test "the goal a move by rows set is told for the next move by rows only"
   (editing-test/scene:show! "abc\ndef\nghi\n" 2)
