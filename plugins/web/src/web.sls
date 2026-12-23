@@ -326,10 +326,11 @@
                          count))])
           (error who (failure-text why count))))))
 
-  (define (post-item c procedure)
-    (let ([t (spawn-as-web procedure)])
-      (when t
-        (client-item-tasks-set! c (cons t (live-item-tasks c))))))
+  ;; Caller holds the lock. An item is noted once it is sure to run: a quit
+  ;; that named one about to be put behind a waiting command would leave
+  ;; the command waiting.
+  (define (note-item-task! c)
+    (client-item-tasks-set! c (cons (current-task) (live-item-tasks c))))
 
   (define (enqueue! thunk)
     (set! outbox (cons thunk outbox))
@@ -506,7 +507,7 @@
          (set! queued (fx+ queued 1))
          (client-posted-set! c (fx+ (client-posted c) 1))
          (let ([discards (client-discards c)])
-           (post-item c (lambda (restore) (run-item c n item discards restore))))])))
+           (spawn-as-web (lambda (restore) (run-item c n item discards restore))))])))
 
   (define (report-fenced count)
     (report-warning 'web "~a more ~a typed before that showed ~a not run"
@@ -916,7 +917,8 @@
               (client-posted-set! c (fx- (client-posted c) 1))
               (or (fx< discards (client-discards c))
                   (and (or (fx> (client-held c) 0) (pair? (client-deferred c)))
-                       (begin (client-deferred-set! c (append (client-deferred c) (list (list seq item discards)))) #t))))
+                       (begin (client-deferred-set! c (append (client-deferred c) (list (list seq item discards)))) #t))
+                  (begin (note-item-task! c) #f)))
       (handle c seq item restore)))
 
   ;; An item task spawned under the lock by a task starts masked, as the
@@ -954,7 +956,7 @@
   ;; that holds them in turn holds the rest again.
   (define (post-deferred! c)
     (set! queued (fx+ queued 1))
-    (post-item c
+    (spawn-as-web
       (lambda (restore)
         (let ([next (with-lock
                       (set! queued (fx- queued 1))
@@ -963,6 +965,7 @@
                              (begin
                                (assert (fx= (caddr (car items)) (client-discards c)))
                                (client-deferred-set! c (cdr items))
+                               (note-item-task! c)
                                (when (pair? (cdr items)) (post-deferred! c))
                                (car items)))))])
           (when next

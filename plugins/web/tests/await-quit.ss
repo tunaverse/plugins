@@ -1,4 +1,5 @@
-(import (tuna) (test) (test-runner) (web) (tables) (web-test http))
+(import (tuna) (test) (test-runner) (web) (tables) (web-test http)
+        (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 
 (web-test/http:use-url! (lambda () (web:url)))
 (test-runner:wait-until (lambda () (web:url)))
@@ -108,7 +109,34 @@
         (lambda ()
           (web-test/http:send-posts! p (list (list 'input 15 2 '(("type" . "quit"))) (list 'input 16 2 '(("type" . "quit")))))
           (settle!)))))
-  (check-equal? '(quit quit) (filter (lambda (x) (eq? x 'quit)) (taken!)))
+  ;; The second may come while the first runs, which it then cancels.
+  (check (member (filter (lambda (x) (eq? x 'quit)) (taken!)) '((quit) (quit quit))))
   (check-equal? '(204) (web-test/http:send-posts! p (list (list 'input 17 2 '(("type" . "note"))))))
   (settle!)
   (check-equal? '((note 17)) (taken!)))
+
+;; The quit test runs under web's lock, which a note's task needs before
+;; it can go behind the waiting command.
+(test "a quit that arrives as an input typed ahead is put behind the wait ends the command, not that input"
+  (step! 18)
+  (let ([testing? #f] [sent #f])
+    (web:set-quit-test! c
+      (lambda (item)
+        (and (equal? (told item "type") "quit")
+             (begin
+               (set! testing? #t)
+               (chez:sleep (make-time 'time-duration 200000000 0))
+               #t))))
+    (check-equal? '((test-step "a quit ended it, so 1 input typed after it was not run"))
+      (shown
+        (test-runner:reports-during
+          (lambda ()
+            (fork-task
+              (lambda (restore)
+                (set! sent (web-test/http:send-posts! p
+                             (list (list 'input 19 2 '(("type" . "note"))) (list 'input 20 2 '(("type" . "quit"))))))))
+            (let loop () (unless testing? (chez:sleep (make-time 'time-duration 1000000 0)) (loop)))
+            (test-runner:wait-until (lambda () sent)))
+          1)))
+    (settle!)
+    (check-equal? '((cancelled quit) quit) (taken!))))
