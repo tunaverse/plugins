@@ -151,12 +151,19 @@ function closed(el) {
   return el.getAttribute('contenteditable') === 'false' || (place !== null && !place.token && place.per !== 1)
 }
 
+// An empty place for text, such as a prompt's field before anything is
+// typed: the caret goes in it, though it holds no text node.
+function vacant(el) {
+  const place = el.childNodes.length === 0 ? placeOf(el) : null
+  return place !== null && !place.token && place.per === 1
+}
+
 function leavesOf(el, into = []) {
   for (const n of el.childNodes) {
     if (n.nodeType === Node.TEXT_NODE) {
       const mark = markOf(n)
       if (mark !== null && placeOf(mark)?.token === false) into.push(n)
-    } else if (n.nodeType === Node.ELEMENT_NODE && n.localName !== 'br') (closed(n) ? into.push(n) : leavesOf(n, into))
+    } else if (n.nodeType === Node.ELEMENT_NODE && n.localName !== 'br') (closed(n) || vacant(n) ? into.push(n) : leavesOf(n, into))
   }
   return into
 }
@@ -179,6 +186,9 @@ function lineAt(pos) {
       const mark = markOf(node)
       const start = shownStart(mark, placeOf(mark).at) + caretOf(node, 0)[1]
       found.parts.push({ node, start, end: start + codePoints(node.data) })
+    } else if (vacant(node)) {
+      const start = shownStart(node, placeOf(node).at)
+      found.parts.push({ node, start, end: start })
     } else if (node.hasAttribute('data-tuna-count')) {
       return null
     } else {
@@ -198,7 +208,7 @@ function pointAt(pos) {
   const at = lineAt(pos)
   if (at === null) return null
   const text = at.parts.find((p) => !p.closed && p.start <= pos && pos <= p.end)
-  if (text !== undefined) return { node: text.node, offset: unitsBefore(text.node.data, pos - text.start), line: at.line }
+  if (text !== undefined) return { node: text.node, offset: text.start === text.end ? 0 : unitsBefore(text.node.data, pos - text.start), line: at.line }
   if (at.parts.some((p) => p.start < pos && pos < p.end)) return null
   const before = at.parts.findLast((p) => p.end === pos)
   if (before !== undefined) return { node: before.node.parentElement, offset: [...before.node.parentElement.childNodes].indexOf(before.node) + 1, line: at.line }
@@ -517,6 +527,7 @@ function textIn(at, from, to) {
   for (const p of at.parts) {
     if (p.end <= from || p.start >= to) continue
     if (p.closed) return null
+    if (p.start === p.end) continue
     text += p.node.data.slice(unitsBefore(p.node.data, Math.max(from, p.start) - p.start), unitsBefore(p.node.data, Math.min(to, p.end) - p.start))
   }
   return text

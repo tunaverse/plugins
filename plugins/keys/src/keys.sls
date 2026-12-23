@@ -1241,11 +1241,15 @@
 
 ;; A key that ran a command types text only as a character, SPC, TAB or
 ;; RET, and RET's text is a line break, where C-q RET inserts a carriage
-;; return and C-q C-a its control character.
+;; return and C-q C-a its control character. A command that ran because
+;; the key is bound without its Shift has the text of that key.
 (define (typed-char)
   (let ([keys (current-keys)])
     (and keys
-         (let ([key (last-key keys)])
+         (let* ([key (last-key keys)]
+                [key (if (and (current-shifted) (fx> (string-length key) 2) (string=? (substring key 0 2) "S-"))
+                         (substring key 2 (string-length key))
+                         key)])
            (cond
              [(string=? key "RET") #\newline]
              [(or (fx= (string-length key) 1) (member key '("SPC" "TAB"))) (key-char key)]

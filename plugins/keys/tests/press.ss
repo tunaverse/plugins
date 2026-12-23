@@ -129,6 +129,15 @@
     (hooks:remove! keys:find-keymaps entry))
   (check-equal? "|!iH" (test-user:text)))
 
+(test "a space typed with Shift down is a space, unless S-SPC is bound"
+  (tables:define-table spaced-keymap)
+  (keys:bind! spaced-keymap "SPC" moving)
+  (let ([entry (lambda (client posn) (list spaced-keymap))])
+    (hooks:add! keys:find-keymaps entry -50)
+    (test-user:press! "S-SPC")
+    (hooks:remove! keys:find-keymaps entry))
+  (check-equal? '((moving #\space 1 #t)) (take-seen!)))
+
 (test "the prefix commands give the next command its prefix argument"
   (escape-as-meta!)
   (for-each
