@@ -167,7 +167,8 @@
   (let ([scan (%search-scan s)] [m (%state-match state)])
     (if (and scan m)
         (let ([i (search:scan-index scan (search:match-start m))])
-          (format "~a/~a " (if i (+ i 1) "?") (if (search:scan-done? scan) (search:scan-count scan) "?")))
+          (format "~a/~a " (if i (+ i 1) "?")
+                  (if (and (search:scan-done? scan) (not (search:scan-error scan))) (search:scan-count scan) "?")))
         "")))
 
 (define (%head s state word)
@@ -188,7 +189,7 @@
   (%check 'isearch:prompt s)
   (let* ([state (%top s)] [text (%state-text state)]
          [matched (min (%state-matched-length state) (string-length text))]
-         [error (%state-error state)])
+         [error (or (%state-error state) (let ([scan (%search-scan s)]) (and scan (search:scan-error scan))))])
     (append
       (list (%head s state "I-search"))
       (if (> matched 0) (list (cons #f (substring text 0 matched))) '())
@@ -868,7 +869,7 @@
   (unless (procedure? thunk) (assertion-violation who "not a procedure" thunk))
   (let ([b (views:buffer view)] [shown #f] [timer #f] [prompt #f] [question #f] [task (current-task)])
     (define (count! scan)
-      (when (and prompt (lazy-count) shown (eq? scan (car shown)) (search:scan-done? scan))
+      (when (and prompt (lazy-count) shown (eq? scan (car shown)) (search:scan-done? scan) (not (search:scan-error scan)))
         (minibuffer:set-question! prompt (format "~a ~a" (search:scan-count scan) question))))
     (define (scan! input)
       (set! timer #f)

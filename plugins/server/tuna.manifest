@@ -20,7 +20,7 @@
   (build "make" "-s" "layout" "LAYOUT=src/build/host/layout.ss"))
 (library chez-process
   (git "https://github.com/jaybonthius/chez-process.git")
-  (commit "5760afdfecabcf5b62f78161910a4e8cf98d92fb")
+  (commit "83c90dfabd5f9deab323478f41eb830f592a4e54")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "OBJ=." "src/process/libchez-process.so"))
 (library chez-datetime

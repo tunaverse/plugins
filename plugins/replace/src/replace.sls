@@ -249,8 +249,17 @@
     (let ([run (%session-run s)]) (when run (%wake! run)))
     (updated s)))
 
+;; What THUNK returns, or the refusal to end the session with when a match
+;; takes more memory than search allows.
+(define (%or-refusal s thunk)
+  (guard (c [(search:pattern-error? c) (search:pattern-error-description c (search:query-text (%session-query s)))])
+    (thunk)))
+
 (define (%next! s position)
-  (%ask! s (%find s position)))
+  (let ([m (%or-refusal s (lambda () (%find s position)))])
+    (if (string? m)
+        (%finish! s m)
+        (%ask! s m))))
 
 (define (%refusal c)
   (if (message-condition? c) (condition-message c) "The buffer refuses the edit"))
@@ -642,15 +651,17 @@
   (%new-range-session view b #f query (search:query-text query) #f (and view (not (isearch:search-folds))) replacement start end direction #f #f))
 
 (define (%replace-every! s position)
-  (let loop ([m (%find s position)])
-    (and m
-         (begin
-           (%session-match-set! s m)
-           (let* ([adjacent? (%adjacent-allowed? s m)] [r (%replace-current! s)])
-             (cond
-               [(string? r) r]
-               [(eq? r 'skipped) (loop (%find s (%step s (search:match-start m) (search:match-end m) adjacent?)))]
-               [else (loop (%find s (%after-replaced s r adjacent?)))]))))))
+  (%or-refusal s
+    (lambda ()
+      (let loop ([m (%find s position)])
+        (and m
+             (begin
+               (%session-match-set! s m)
+               (let* ([adjacent? (%adjacent-allowed? s m)] [r (%replace-current! s)])
+                 (cond
+                   [(string? r) r]
+                   [(eq? r 'skipped) (loop (%find s (%step s (search:match-start m) (search:match-end m) adjacent?)))]
+                   [else (loop (%find s (%after-replaced s r adjacent?)))]))))))))
 
 (define (%replace-all! view query to direction)
   (let-values ([(start end filter) (%range-of view direction)])
@@ -785,7 +796,9 @@
 (define (%answer who answer)
   (let ([run (eq-hashtable-ref %runs (web:current-client) #f)])
     (let ([s (if run (%take-turn! run) (%session-of who))])
-      (when s (answer s)))))
+      (when s
+        (let ([refusal (%or-refusal s (lambda () (answer s) #f))])
+          (when refusal (%finish! s refusal)))))))
 
 (define (%act-and-go! s)
   (%act! s (lambda (r next) (%visit! s r) (%next! s next))))

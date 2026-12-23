@@ -21,6 +21,11 @@
 (options:define-option whitespace "[ \\t]+" string?
   "The pattern a run of spaces matches under a lax whitespace rule; it must hold no capturing group.")
 
+;; PCRE2's own limit is 20 GB, which a pattern such as (a|b)+[0-9] goes on
+;; to fill over a line of millions of letters.
+(options:define-option memory-limit (* 256 1024 1024) (lambda (v) (or (not v) (and (fixnum? v) (fx<= 1 v (expt 2 41)))))
+  "The most memory, in bytes, that finding one match of a regexp may take before the search ends with \"pattern too complex\"; #f for PCRE2's own limit, 20 GB. (.|\\n)*$ takes about 290 bytes a character.")
+
 (options:define-option history-length 16 (lambda (v) (and (fixnum? v) (fx>= v 0)))
   "How many texts search:history and search:regexp-history each keep.")
 
@@ -347,13 +352,14 @@
     (assertion-violation 'search:pattern-error-description "not a string" text))
   (let ([offset (pattern-error-offset c)])
     (cond
-      [(not offset) "pattern too complex"]
-      [(and (%pattern-error-unfinished? c) (= offset (string-length text))) "incomplete input"]
+      [(and (%pattern-error-unfinished? c) (eqv? offset (string-length text))) "incomplete input"]
       [else (condition-message c)])))
+
+(define %too-complex "pattern too complex")
 
 (define (%raise-pattern-error who c)
   (raise (condition (%make-pattern-error (pcre2-error-offset c) (pcre2-unfinished-error? c)) (make-who-condition who)
-                    (make-message-condition (condition-message c))
+                    (make-message-condition (if (pcre2-limit-error? c) %too-complex (condition-message c)))
                     (make-irritants-condition (if (irritants-condition? c) (condition-irritants c) '())))))
 
 (define (%pattern buffer query)
@@ -369,12 +375,12 @@
 (define %codes '())
 
 (define (%code who pattern caseless?)
-  (let ([key (cons pattern caseless?)])
+  (let ([key (list pattern caseless? (memory-limit))])
     (cond
       [(assoc key %codes) => cdr]
       [else
        (let ([code (guard (c [(pcre2-error? c) (%raise-pattern-error who c)])
-                     (compile-pattern pattern caseless?))])
+                     (compile-pattern pattern caseless? (memory-limit)))])
          (set! %codes (cons (cons key code) (if (> (length %codes) 31) (list-head %codes 31) %codes)))
          code)])))
 
@@ -493,14 +499,14 @@
   (fields buffer (immutable query scan-query) start end seen seen-end position on-update
           (mutable accepted) (mutable refused) (mutable covered) (mutable done?) (mutable version)
           (mutable job) (mutable stopped?) (mutable pattern) (mutable caseless?) (mutable accept)
-          (mutable old?) (mutable generation)))
+          (mutable old?) (mutable generation) (mutable error)))
 
 (define %live-scans (make-weak-eq-hashtable))
 
 (jobs:define-worker (%scanner input emit receive)
   (import (document) (pcre2) (search scanning))
   (let* ([doc (vector-ref input 0)] [gathered (vector-ref input 1)] [gathered-to (vector-ref input 9)]
-         [code (compile-pattern (vector-ref input 2) (vector-ref input 3))]
+         [code (compile-pattern (vector-ref input 2) (vector-ref input 3) (vector-ref input 11))]
          [start (vector-ref input 4)] [end (vector-ref input 5)] [seen (vector-ref input 6)]
          [seen-end (vector-ref input 7)] [position (vector-ref input 8)]
          ;; The copy is made here, off the main thread, and handed back, so
@@ -529,35 +535,40 @@
           (set! k 0)
           (set! chunk-from upto))
         (let ([reached
-               (scan-pass doc atoms-of text code from to start end seen seen-end
-                 (lambda (m)
-                   (let ([at (stop? m)])
-                     (if at
-                         (begin (set! stopped-at at) #f)
-                         (begin
-                           (set! found (cons m found))
-                           (set! k (fx+ k 1))
-                           (when (fx= k chunk) (flush! (fx+ (vector-ref m 0) 1)))
-                           #t))))
-                 #f)])
+               (guard (c [(and (pcre2-limit-error? c) (pair? found))
+                          (flush! (fx+ (vector-ref (car found) 0) 1))
+                          (raise c)])
+                 (scan-pass doc atoms-of text code from to start end seen seen-end
+                   (lambda (m)
+                     (let ([at (stop? m)])
+                       (if at
+                           (begin (set! stopped-at at) #f)
+                           (begin
+                             (set! found (cons m found))
+                             (set! k (fx+ k 1))
+                             (when (fx= k chunk) (flush! (fx+ (vector-ref m 0) 1)))
+                             #t))))
+                   #f))])
           (flush! (or stopped-at (fxmax chunk-from (fxmin to reached))))
           reached)))
     ;; The matches near position report first; the part before goes on
     ;; past position until its chain meets the first's, so none is missed
     ;; or found twice.
     (let ([first-starts (make-eqv-hashtable)] [p1 position])
-      (when (fx< p1 end)
-        (pass 'back p1 end
-              (lambda (m)
-                (hashtable-set! first-starts (vector-ref m 0) (vector-ref m 1))
-                #f)))
-      (when (fx< start p1)
-        (pass 'front start end
-              (lambda (m)
-                (and (fx>= (vector-ref m 0) p1)
-                     (eqv? (hashtable-ref first-starts (vector-ref m 0) #f) (vector-ref m 1))
-                     (vector-ref m 0)))))
-      (emit 'done))))
+      (emit
+        (guard (c [(pcre2-limit-error? c) 'too-complex])
+          (when (fx< p1 end)
+            (pass 'back p1 end
+                  (lambda (m)
+                    (hashtable-set! first-starts (vector-ref m 0) (vector-ref m 1))
+                    #f)))
+          (when (fx< start p1)
+            (pass 'front start end
+                  (lambda (m)
+                    (and (fx>= (vector-ref m 0) p1)
+                         (eqv? (hashtable-ref first-starts (vector-ref m 0) #f) (vector-ref m 1))
+                         (vector-ref m 0)))))
+          'done)))))
 
 (define (%add-covered covered from to)
   (let loop ([cs (list-sort (lambda (a b) (fx< (car a) (car b))) (cons (cons from to) covered))] [acc '()])
@@ -585,8 +596,10 @@
     [else (%take-matches! scan report)]))
 
 (define (%take-matches! scan report)
-  (if (eq? report 'done)
-      (%scan-done?-set! scan #t)
+  (if (memq report '(done too-complex))
+      (begin
+        (when (eq? report 'too-complex) (%scan-error-set! scan %too-complex))
+        (%scan-done?-set! scan #t))
       (let ([part (vector-ref report 0)] [from (vector-ref report 1)] [to (vector-ref report 2)]
             [found (vector-ref report 3)] [accept (%scan-accept scan)])
         (when (%scan-old? scan)
@@ -616,13 +629,15 @@
         (%scan-version-set! scan (buffers:version b))
         (%scan-covered-set! scan '())
         (%scan-done?-set! scan #f)
+        (%scan-error-set! scan #f)
         (%scan-generation-set! scan (fx+ (%scan-generation scan) 1))
         (let ([generation (%scan-generation scan)])
           (%scan-job-set! scan
             (call-as-owner %self
               (lambda ()
                 (jobs:start %scanner
-                            (vector doc atoms (%scan-pattern scan) (%scan-caseless? scan) start end seen seen-end position gathered-to text)
+                            (vector doc atoms (%scan-pattern scan) (%scan-caseless? scan) start end seen seen-end position gathered-to text
+                                    (memory-limit))
                             (lambda (report)
                               (when (and (fx= generation (%scan-generation scan)) (not (%scan-stopped? scan)))
                                 (%take-report! scan report doc))))))))))))
@@ -640,7 +655,7 @@
        (let ([s (%new-scan buffer query (buffers:anchor buffer start) (buffers:anchor buffer end)
                            (buffers:anchor buffer seen) (buffers:anchor buffer seen-end)
                            (buffers:anchor buffer (fxmax start (fxmin end position))) on-update
-                           (%new-store) (%new-store) '() #f -1 #f #f pattern caseless? (%accepter buffer query) #f 0)])
+                           (%new-store) (%new-store) '() #f -1 #f #f pattern caseless? (%accepter buffer query) #f 0 #f)])
          (eq-hashtable-set! %live-scans s #t)
          (%start-scan! s)
          s))]))
@@ -658,6 +673,11 @@
 (define (scan-done? s)
   (unless (scan? s) (assertion-violation 'search:scan-done? "not a scan" s))
   (and (%scan-done? s) (not (%scan-stale? s))))
+
+;; A scan that ended for it is done, and lacks the matches from there on.
+(define (scan-error s)
+  (unless (scan? s) (assertion-violation 'search:scan-error "not a scan" s))
+  (and (scan-done? s) (%scan-error s)))
 
 (define (scan-count s)
   (unless (scan? s) (assertion-violation 'search:scan-count "not a scan" s))

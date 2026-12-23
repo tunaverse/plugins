@@ -330,8 +330,17 @@
                 (lambda (scan)
                   (when (and (search:scan-done? scan) (eq? scan (%listing-scan l)))
                     (%listing-scan-set! l #f)
-                    (%group! b l (search:scan-matches scan lo hi))))
+                    (if (search:scan-error scan)
+                        (%too-complex! b l (search:scan-error scan))
+                        (%group! b l (search:scan-matches scan lo hi)))))
                 0 (document:length doc))))))))
+
+;; A listing made before stays as it was, to be listed again with another
+;; option or text.
+(define (%too-complex! b l message)
+  (ask:message (format "No lines listed for ~a: ~a" (%described (%listing-query l)) message))
+  (when (= 0 (vector-length (%listing-entries l)))
+    (%discard! b)))
 
 (define (%group! b l matches)
   (let* ([source (%listing-source l)] [doc (buffers:document source)]
