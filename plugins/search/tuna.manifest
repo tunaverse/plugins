@@ -1,5 +1,5 @@
 (library chez-pcre2
   (git "https://github.com/jaybonthius/chez-pcre2.git")
-  (commit "73a4d734782b416485ef60d4f4f0a954b79c40e0")
+  (commit "df212030773da76ebe8112b7335a20638286f411")
   (library-directories ("src" . "build/obj/src"))
   (build))
