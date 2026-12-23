@@ -1,5 +1,5 @@
 #!tuna
-(import (except (h2o) files) (datastar) (json) (haml) (hooks) (options) (tables) (timers))
+(import (except (h2o) files) (datastar) (json) (haml) (hooks) (options) (tables) (timers) (plugins))
 
 (define %self (current-owner))
 
@@ -216,7 +216,7 @@
     (sealed #t)
     (fields slot name folder last))
 
-  (define configuration-folder (string-append (getenv "HOME") "/.config/tuna"))
+  (define configuration-folder (path-parent (plugins:configuration-file)))
 
   (define clients-by-id (make-hashtable string-hash string=?))
   (define connected '())
@@ -231,10 +231,14 @@
   (define server-settings #f)
   (define started? #f)
   (define start-posted? #f)
+  ;; Each Host a request may name, with the origins its page may have.
   (define allowed '())
+  ;; Whether every request comes over the socket file.
+  (define by-file? #f)
   (define proxy-secret #f)
   (define reported-types '())
-  (define listening-port #f)
+  ;; A port's number, a socket file's path or #f.
+  (define listening-on #f)
   (define first-free-port 7337)
 
   (define file-table-entries '())
@@ -1843,8 +1847,11 @@
   ;; A page kept for the back button may be shown again, and then its
   ;; stream reopens, so only a page that is going away says goodbye. The
   ;; browser drops a post that a page makes as it goes, and sends a beacon.
+  ;; An app's page, at the app's own scheme, may send neither: sendBeacon
+  ;; raises there. The app, which sees the page's stream stop, posts the
+  ;; goodbye.
   (define goodbye-action
-    "evt.persisted || navigator.sendBeacon('/goodbye', JSON.stringify({client: $client}))")
+    "evt.persisted || !location.protocol.startsWith('http') || navigator.sendBeacon('/goodbye', JSON.stringify({client: $client}))")
 
   ;; The one place that posts an item: the page's code raises it as an
   ;; event and knows no address. An options form takes a payload that is
@@ -1965,23 +1972,23 @@
   ;; peer at another address may be anyone on that network, such as a
   ;; proxy's, so it passes only with the proxy's secret. A web page from
   ;; elsewhere may send a request to the port, but its browser names that
-  ;; page's origin.
+  ;; page's origin. Whoever can open the socket file is this user, whose
+  ;; requests come with no address; one on a port may have none too, once
+  ;; its connection is broken.
   (define (allowed? request)
-    (let* ([state (with-lock (cons allowed proxy-secret))]
-           [names (car state)]
+    (let* ([state (with-lock (vector allowed proxy-secret by-file?))]
+           [hosts (vector-ref state 0)]
            [host (request-authority request)]
            [origin (request-header request "origin")])
-      (and (or (member (request-client-address request) '("127.0.0.1" "::1"))
-               (let ([given (request-header request "tuna-proxy-secret")] [secret (cdr state)])
+      (and (or (vector-ref state 2)
+               (member (request-client-address request) '("127.0.0.1" "::1"))
+               (let ([given (request-header request "tuna-proxy-secret")] [secret (vector-ref state 1)])
                  (and given secret (secret=? (string->utf8 given) secret))))
            host
-           (member (string-downcase host) names)
+           (assoc (string-downcase host) hosts)
            (or (not origin)
                (let ([origin (string-downcase origin)])
-                 (exists (lambda (name)
-                           (or (string=? origin (string-append "http://" name))
-                               (string=? origin (string-append "https://" name))))
-                         names))))))
+                 (exists (lambda (entry) (member origin (cdr entry))) hosts))))))
 
   ;; Every byte is compared whatever the first difference, so the time
   ;; taken does not tell a guesser how much of the secret was right.
@@ -1996,12 +2003,20 @@
   (define (checked handle)
     (handler (lambda (request) (if (allowed? request) (handle request) forbidden))))
 
-  (define (allow-hosts!) (allow-port! listening-port))
+  (define (allow-hosts!) (allow! listening-on))
 
-  (define (allow-port! p)
-    (let ([names (append (if p (list (format "127.0.0.1:~a" p) (format "localhost:~a" p)) '())
-                         (map string-downcase (hosts)))])
-      (with-lock (set! allowed names))))
+  ;; No browser reaches a socket file, but an app that shows Tuna's page
+  ;; does, and gives the page the origin tuna://localhost. A page at
+  ;; http://localhost is then some other program's.
+  (define (allow! on)
+    (define (at-http name) (list name (string-append "http://" name) (string-append "https://" name)))
+    (let ([own (cond
+                 [(string? on) '(("localhost" "tuna://localhost"))]
+                 [on (map at-http (list (format "127.0.0.1:~a" on) (format "localhost:~a" on)))]
+                 [else '()])])
+      (with-lock
+        (set! by-file? (string? on))
+        (set! allowed (append own (map (lambda (name) (at-http (string-downcase name))) (hosts)))))))
 
   (define (report-later e)
     (post-as-web (lambda () (report e))))
@@ -2043,11 +2058,14 @@
   (define (home-path? path)
     (and (fx>= (string-length path) 2) (string=? (substring path 0 2) "~/")))
 
+  (define (expanded-path path)
+    (if (home-path? path)
+        (string-append (getenv "HOME") (substring path 1 (string-length path)))
+        path))
+
   ;; The file's text is never put in a report, which may be logged.
   (define (read-proxy-secret path)
-    (let ([file (if (home-path? path)
-                    (string-append (getenv "HOME") (substring path 1 (string-length path)))
-                    path)])
+    (let ([file (expanded-path path)])
       (guard (e [(i/o-error? e) (report-warning 'web:proxy-secret-file "cannot read the file ~s" path) #f])
         (cond
           [(not (fx= 0 (fxand (get-mode file) #o077)))
@@ -2071,13 +2089,17 @@
         (report-warning 'web:listen-also "web:proxy-secret-file is not set, so only 127.0.0.1 is listened on"))
       (and secret address)))
 
-  ;; The names are allowed before the port is listened on, so the first
-  ;; request finds them.
   (define (listen p addresses)
-    (allow-port! p)
-    (start-server
-      (map (lambda (address) (http-listener address p)) addresses)
-      (list (make-host (list (format "127.0.0.1:~a" p))
+    (serve p (map (lambda (address) (http-listener address p)) addresses) (format "127.0.0.1:~a" p)))
+
+  (define (listen-on-file path) (serve path (list (unix-listener path)) "localhost"))
+
+  ;; What is allowed is set before Tuna listens, so the first request finds
+  ;; it.
+  (define (serve on listeners host)
+    (allow! on)
+    (start-server listeners
+      (list (make-host (list host)
               ;; Each screen repeats most of the one before. Brotli finds it
               ;; from quality 2 and gains little past 5; zstd from 9 keeps a
               ;; 4 MB window, which avoided the occasional near-whole screen
@@ -2096,7 +2118,9 @@
                       [max-stream-buffer stream-limit]
                       [http1-request-io-timeout (* 4 heartbeat-seconds 1000)])))
 
-  (define (current-settings) (list (port) (listen-also) (proxy-secret-file)))
+  (define (current-settings)
+    (let ([file (socket-file)])
+      (if file (list (expanded-path file)) (list (port) (listen-also) (proxy-secret-file)))))
 
   ;; An address that cannot be listened on, such as a proxy network not up
   ;; yet, leaves Tuna on 127.0.0.1 rather than nowhere, and is reported.
@@ -2124,14 +2148,17 @@
 
   (define (start-server!)
     (set! started? #t)
-    (let ([also (proxy-address)] [me (list 'sender)])
-      (let-values ([(s p) (if (port) (values (listen-at (port) also) (port)) (listen-free also))])
+    (let ([file (and (socket-file) (expanded-path (socket-file)))] [me (list 'sender)])
+      (let-values ([(s on) (if file
+                               (values (listen-on-file file) file)
+                               (let ([also (proxy-address)])
+                                 (if (port) (values (listen-at (port) also) (port)) (listen-free also))))])
         (set! server s)
-        (set! listening-port p))
+        (set! listening-on on))
       (set! server-settings (current-settings))
       (with-lock (set! sender me))
       (fork-task (lambda (restore) (send-loop me)))
-      (printf "Tuna is at ~a\n" (listening-url))
+      (printf "Tuna is at ~a\n" (or file (listening-url)))
       (flush-output-port (current-output-port))))
 
   (define (stop-server!)
@@ -2140,7 +2167,7 @@
       (condition-broadcast wake))
     (let ([s server])
       (set! server #f)
-      (set! listening-port #f)
+      (set! listening-on #f)
       (when s (server-stop! s))))
 
   ;; Taking back a setting, as at exit or when the configuration is
@@ -2157,7 +2184,7 @@
                   [(and server (equal? server-settings now)) (void)]
                   ;; Listening again would close the pages' streams, and
                   ;; another process could take the port in between.
-                  [(and server (eqv? (car now) listening-port) (equal? (cdr server-settings) (cdr now)))
+                  [(and server (eqv? (car now) listening-on) (equal? (cdr server-settings) (cdr now)))
                    (set! server-settings now)]
                   [else (stop-server!) (start-server!)]))))))))
 
@@ -2196,7 +2223,7 @@
       (forget-client! c)))
 
   (define (listening-url)
-    (and listening-port (format "http://127.0.0.1:~a/" listening-port)))
+    (and (fixnum? listening-on) (format "http://127.0.0.1:~a/" listening-on)))
 
   (record-writer (record-type-descriptor client)
     (lambda (c p wr) (fprintf p "#<client ~a>" (client-number c)))))
@@ -2205,6 +2232,14 @@
 
 (options:define-option port #f (lambda (v) (or (not v) (and (fixnum? v) (fx<= 1 v 65535))))
   "The port Tuna listens on, on 127.0.0.1 and on web:listen-also; #f for 7337 or the next free port above it."
+  (lambda (v) (restart-server!)))
+
+(options:define-option socket-file #f
+  (lambda (v)
+    (or (not v)
+        (and (string? v) (fx> (string-length v) 0) (not (memv #\nul (string->list v)))
+             (or (home-path? v) (not (char=? (string-ref v 0) #\~))))))
+  "A socket file Tuna listens on in place of web:port and web:listen-also, for an app that shows Tuna's page at tuna://localhost; its mode is 600, so no other user can open it. A relative name starts at the folder Tuna was started in. #f for a port."
   (lambda (v) (restart-server!)))
 
 (options:define-option hosts '() (lambda (v) (and (list? v) (for-all string? v)))

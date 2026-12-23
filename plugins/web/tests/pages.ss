@@ -55,7 +55,7 @@
                   (body-attribute p "data-on:tuna-post__prevent"))
     (check-equal? "@get('/screen', {filterSignals: {include: '^client$'}, retry: 'always', retryMaxCount: 1000000000})"
                   (body-attribute p "data-init"))
-    (check-equal? "evt.persisted || navigator.sendBeacon('/goodbye', JSON.stringify({client: $client}))"
+    (check-equal? "evt.persisted || !location.protocol.startsWith('http') || navigator.sendBeacon('/goodbye', JSON.stringify({client: $client}))"
                   (body-attribute p "data-on:pagehide__window"))))
 
 (test "a page's body names its client where page code that sends no item reads it"
