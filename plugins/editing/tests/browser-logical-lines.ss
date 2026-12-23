@@ -53,6 +53,28 @@
     (check! b 3 moves)
     (check! b 25 '("<down>" "<right>" "<left>" "<end>" "<home>" "<up>"))))
 
+(test "and through lines long enough to be drawn in pieces, as moves by characters and to a line's start do there"
+  (let* ([long (lambda (n) (apply string-append (map (lambda (i) (format "word~a " i)) (iota n))))]
+         [b (buffers:make "*pieces*" (string-append "one\n" (long 90) "\n" (long 110) "\nlast one\n"))]
+         [far (buffers:make "*far*" (string-append "one\n" (long 2000) "\nlast one\n"))])
+    (for-each (lambda (b) (buffers:with-buffer b (options:set-local! views:wrap-lines #f))) (list b far))
+    (check! b 3 '("<down>" "<right>" "<right>" "<left>" "<down>" "<down>" "<up>" "<up>" "<up>"))
+    (check! b 516 '("<left>" "<right>" "<right>" "<right>" "<left>" "<home>" "<right>"))
+    (check! far 20 '("<right>" "<right>" "<left>" "<home>" "<up>" "<down>"))))
+
+(test "End waits where the page holds no end of the line, wrapped or not"
+  (let ([b (buffers:make "*no-end*" (string-append "one\n" (apply string-append (map (lambda (i) (format "word~a " i)) (iota 3000))) "\nlast\n"))])
+    (for-each
+      (lambda (wrap?)
+        (buffers:with-buffer b (options:set-local! views:wrap-lines wrap?))
+        (show! b 20)
+        (views-test/previews:delay! page 800)
+        (check-equal? 'null (vector-ref (views-test/settled:evaluate page (format "window.__cursorsAfter(~a, [['End', false]])" (views:id v))) 1))
+        (views-test/previews:wait-for-inputs! page v)
+        (views-test/previews:delay! page 0)
+        (check-equal? (- (document:length (buffers:document b)) 7) (views:point v)))
+      '(#t #f))))
+
 (test "Down past the last line goes to the end of the text and Up past the first to its start, at once, and keep the column"
   (let ([b (buffers:make "*short*" "first line\nsecond")])
     (buffers:with-buffer b (options:set-local! views:wrap-lines #f))

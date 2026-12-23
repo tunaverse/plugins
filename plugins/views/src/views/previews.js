@@ -16,7 +16,8 @@ function byColumn({ point, kept, data, rows }, way) {
   const goal = kept ?? lines.here.chars.reduce((at, [p, c]) => (p < point ? past(c, at) : at), 0)
   let at = 0
   const there = lines.there.chars.find(([, c]) => (at = past(c, at)) > goal)
-  return { point: there?.[0] ?? lines.there.end, side: 1, goal: null, kept: goal }
+  const to = there?.[0] ?? lines.there.end
+  return to === null ? null : { point: to, side: 1, goal: null, kept: goal }
 }
 
 function landingFrom(point, rows, way) {

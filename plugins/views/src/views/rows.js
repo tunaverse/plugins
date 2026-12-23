@@ -499,7 +499,7 @@ export function read(roots, left, foreign, shift) {
   // part alone tells where the cluster ends. A fold is a token like a
   // node drawn with no text, and stands for more than it shows.
   function plainLine(b) {
-    if (b === null || !b.el.matches('.line[data-tuna-at]') || b.el.querySelector('[data-tuna-piece], [data-tuna-count]') !== null) return false
+    if (b === null || !b.el.matches('.line[data-tuna-at]')) return false
     if (b.plain !== undefined) return b.plain
     b.plain = false
     if (b.runs.length === 0) return (b.plain = b.emptyOffers)
@@ -517,6 +517,20 @@ export function read(roots, left, foreign, shift) {
     return (b.plain = true)
   }
 
+  // How many stand-ins a long line holds on its WAY side for its pieces
+  // there. Where lines wrap it holds none: the view's stand-in beside it
+  // is for its pieces and the lines past them alike, and at the first and
+  // last line lies outside what is read here.
+  function standIns(b, way) {
+    const cuts = b.el.matches('.line') ? b.el.querySelectorAll('[data-tuna-count]') : []
+    return Number(cuts[way > 0 ? cuts.length - 1 : 0]?.getAttribute('data-tuna-count')) > 0 ? 1 : 0
+  }
+
+  function leftOut(b, way) {
+    if (b.el.querySelector('[data-tuna-piece]') === null) return false
+    return b.el.querySelector('[data-tuna-count]') === null ? blocks[b.index + way]?.gaps !== b.gaps : standIns(b, way) > 0
+  }
+
   // A line whose node closes with no newline goes on into what follows
   // the node, as one that ends at a card does.
   const ended = (b) => !b.alone && (b.close === null || joined(b, lastOf(b))[1] < b.close)
@@ -526,7 +540,7 @@ export function read(roots, left, foreign, shift) {
     const next = blocks[b.index + way]
     if (next === undefined) return null
     const [a, z] = way > 0 ? [b, next] : [next, b]
-    return a.gaps === z.gaps && ended(a) && lastOf(a) < firstOf(z) ? next : null
+    return a.gaps + standIns(a, 1) + standIns(z, -1) === z.gaps && ended(a) && lastOf(a) < firstOf(z) ? next : null
   }
 
   const starts = (b) => besideLine(b, -1) !== null || (b.index === 0 && b.gaps === 0)
@@ -755,7 +769,7 @@ export function read(roots, left, foreign, shift) {
       let b = blockWith(pos)
       let found = false
       for (;;) {
-        if (!plainLine(b) || b.joins.size > 0 || b.runs.some((r) => r.node === undefined)) return null
+        if (!plainLine(b) || leftOut(b, -1) || leftOut(b, 1) || b.joins.size > 0 || b.runs.some((r) => r.node === undefined)) return null
         const text = [...b.runs.map((r) => r.node.data).join('')]
         const first = firstOf(b)
         for (let i = pos - first; way > 0 ? i < text.length : i > 0; i += way) {
@@ -775,19 +789,19 @@ export function read(roots, left, foreign, shift) {
     line(pos) {
       const b = blockWith(pos)
       if (!plainLine(b)) return null
-      return [starts(b) ? firstOf(b) : null, ended(b) ? lastOf(b) : null]
+      return [starts(b) && !leftOut(b, -1) ? firstOf(b) : null, ended(b) && !leftOut(b, 1) ? lastOf(b) : null]
     },
     // Past the last line is the end of the text, and past the first its
     // start, unless the page holds no MORE of it there.
     beside(pos, way, more) {
       const b = blockWith(pos)
-      if (!plainLine(b) || !starts(b)) return null
+      if (!plainLine(b) || !starts(b) || leftOut(b, -1)) return null
       const last = !more && blocks[b.index + way] === undefined && b.gaps === (way > 0 ? allGaps : 0)
       const other = besideLine(b, way)
-      if (!last && (!plainLine(other) || !starts(other))) return null
+      if (!last && (!plainLine(other) || !starts(other) || leftOut(other, -1))) return null
       const chars = (u) => (u.node !== undefined ? [...u.node.data.slice(u.a, u.b)].map((c, i) => [u.start + i, c])
         : u.end === u.start + 1 ? [[u.start, '\ufffc']] : [])
-      const line = (block) => ({ chars: unitsOf(block).flatMap(chars), end: lastOf(block) })
+      const line = (block) => ({ chars: unitsOf(block).flatMap(chars), end: leftOut(block, 1) ? null : lastOf(block) })
       return { here: line(b), there: last ? { chars: [], end: way > 0 ? lastOf(b) : firstOf(b) } : line(other) }
     },
     adjacent(pos, way) {
@@ -796,9 +810,9 @@ export function read(roots, left, foreign, shift) {
       const [lo, hi] = joined(b, pos)
       const u = unitsOf(b).find((u) => u.start < u.end && (way > 0 ? u.start === hi : u.end === lo))
       if (u !== undefined) return way > 0 ? u.end : u.start
-      if (way > 0 ? hi < lastOf(b) : lo > firstOf(b)) return null
+      if ((way > 0 ? hi < lastOf(b) : lo > firstOf(b)) || leftOut(b, way)) return null
       const other = besideLine(b, way)
-      return plainLine(other) ? (way > 0 ? firstOf(other) : lastOf(other)) : null
+      return plainLine(other) && !leftOut(other, -way) ? (way > 0 ? firstOf(other) : lastOf(other)) : null
     },
     stop,
     breaks(from, to) {
