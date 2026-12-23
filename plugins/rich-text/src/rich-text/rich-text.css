@@ -175,10 +175,24 @@
     text-align: right;
   }
 
+  /* A picture given both sides keeps their proportions, not its own,
+     when a narrow view makes it smaller. */
   .rich-text-image {
     max-inline-size: 100%;
     block-size: auto;
+    aspect-ratio: var(--rich-text-image-ratio, auto);
     vertical-align: bottom;
+  }
+
+  /* The region is a highlight over the text on both sides of a picture,
+     which Chromium paints over the picture too, hiding it. Seen through,
+     the picture shows the fill that marks an atom in the region. */
+  .rich-text-image::highlight(views-region) {
+    background-color: transparent;
+  }
+
+  .view .node[data-region] > .rich-text-image {
+    opacity: 0.6;
   }
 
   .rich-text-image-label {

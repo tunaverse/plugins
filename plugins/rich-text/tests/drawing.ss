@@ -94,8 +94,8 @@
 (test "a picture draws its address, description and size, asks its server without naming Tuna, and loads as it comes near"
   (show! (rich-text-test/page:make "*picture*"
            (line "See " (rich-text:image '((src . "https://p.example/a.png") (alt . "A plot") (width . 640) (height . 480))) ".")))
-  (check-equal? '(("https://p.example/a.png" "A plot" "640" "480" "lazy" "no-referrer" "false"))
-                (map cddr (drawn "rich-text-image" "src" "alt" "width" "height" "loading" "referrerpolicy" "draggable"))))
+  (check-equal? '(("https://p.example/a.png" "A plot" "640" "480" "lazy" "low" "no-referrer" "false" "--rich-text-image-ratio:640/480"))
+                (map cddr (drawn "rich-text-image" "src" "alt" "width" "height" "loading" "fetchpriority" "referrerpolicy" "draggable" "style"))))
 
 (test "a picture with no address is its description in a box, or the word picture"
   (show! (rich-text-test/page:make "*blocked*" (line (rich-text:image '((alt . "A plot"))) (rich-text:image '((alt . ""))) (rich-text:image '()))))

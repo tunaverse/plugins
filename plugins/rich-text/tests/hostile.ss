@@ -33,7 +33,7 @@
 
 (define drawn-attributes
   '(class id role title style aria-level aria-colspan aria-disabled data-tight data-align data-language data-face src alt width height
-    loading referrerpolicy draggable type tabindex disabled checked data-to data-tuna-at data-tuna-row data-region data-click data-keymap))
+    loading fetchpriority referrerpolicy draggable type tabindex disabled checked data-to data-tuna-at data-tuna-row data-region data-click data-keymap))
 
 (define (page-element) (car (filter (lambda (e) (pair? (test-user:elements e "rich-text-heading"))) (shown "view-lines"))))
 

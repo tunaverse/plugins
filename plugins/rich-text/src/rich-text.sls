@@ -70,9 +70,14 @@
 
 ;; Without no-referrer, the request tells the picture's server the address
 ;; of the user's Tuna.
+;; Chromium raises the priority of a picture on screen to that of a key's
+;; request, and over HTTP/1.1 thirty pictures of Tuna's own then held a key
+;; back until the last had come.
 (define (%image src alt width height)
   (if (string? src)
-      (haml (:img.rich-text-image ([src src] [alt (or alt "")] [width width] [height height] [loading "lazy"]
+      (haml (:img.rich-text-image ([src src] [alt (or alt "")] [width width] [height height]
+                                   [style (and width height (format "--rich-text-image-ratio:~a/~a" width height))]
+                                   [loading "lazy"] [fetchpriority "low"]
                                    [referrerpolicy "no-referrer"] [draggable "false"])))
       (haml (:span.rich-text-image-label (or alt "picture")))))
 
