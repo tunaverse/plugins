@@ -1,5 +1,6 @@
 import { action } from 'datastar'
 import { event } from 'tuna'
+import { holding, press as pressKey, release } from 'keys'
 import { codePoints } from 'views-marks'
 import { editable, rangeNames, pointName, selectionShown, selectionTold, quiet, compose, startWrite, readWrite, undoWrite, wrote, patching, note } from 'views-layer'
 
@@ -49,8 +50,13 @@ function told() {
 
 const keyOf = (c) => (c === '\n' || c === '\r' ? 'Enter' : c === '\t' ? 'Tab' : c)
 
-function key(name) {
-  event({ type: 'key', key: name, code: '', modifiers: [] })
+// A held modifier takes one character. Text that is no one character goes
+// in as it is, and lets the modifier go.
+const fitsHeld = (text) => holding() && codePoints(text) === 1
+
+function keys(text) {
+  if (codePoints(text) !== 1) release()
+  for (const c of text) pressKey(keyOf(c))
 }
 
 // An iPhone's dictation sends some words with no text to read.
@@ -72,8 +78,8 @@ function beforeInput(e) {
   const text = deletion ? '' : inserted(e, type)
   const target = e.getTargetRanges()[0]
   const range = target === undefined ? null : [{ node: target.startContainer, offset: target.startOffset }, { node: target.endContainer, offset: target.endOffset }]
-  const keys = host.getAttribute('data-input') === 'keys'
-  if (text === null && !keys && /^insert(Text|ReplacementText)$/.test(type) && (range ?? ends) !== null) {
+  const takesKeys = host.getAttribute('data-input') === 'keys'
+  if (text === null && !takesKeys && /^insert(Text|ReplacementText)$/.test(type) && (range ?? ends) !== null) {
     const named = rangeNames(...ordered(range ?? ends))
     if (named.from !== null && named.to !== null) {
       writing = named
@@ -89,10 +95,11 @@ function beforeInput(e) {
   if (ends !== null) selectionTold(ends)
   if (pressed !== null) {
     event(pressed)
-  } else if (keys) {
-    if (deletion) key(backward ? 'Backspace' : 'Delete')
-    else for (const c of text) key(keyOf(c))
+  } else if (takesKeys || fitsHeld(text) || (deletion && holding())) {
+    if (deletion) pressKey(backward ? 'Backspace' : 'Delete')
+    else keys(text)
   } else if (range !== null || ends !== null) {
+    release()
     post({ type: 'edit', text, range: rangeNames(...ordered(range ?? ends)).names })
   }
 }
@@ -111,6 +118,7 @@ function input() {
   const w = writing
   if (w === null) return
   writing = null
+  release()
   const step = written(w)
   if (step !== null) wrote(step, () => post({ type: 'edit', text: step.text, range: w.names }))
 }
@@ -138,18 +146,23 @@ function compositionEnd(e) {
   const text = e.data ?? ''
   if (!c.scroller.isConnected || c.scroller !== host?.parentElement) return
   const range = c.range !== null && c.range.from !== null && c.range.to !== null ? c.range : null
-  const keys = host.getAttribute('data-input') === 'keys'
-  const step = text !== '' && range !== null && !keys ? written(range) : null
+  const takesKeys = host.getAttribute('data-input') === 'keys'
+  const step = text !== '' && range !== null && !takesKeys && !fitsHeld(text) ? written(range) : null
   if (step !== null) {
+    release()
     wrote(step, () => {
-      if (c.collapsed && codePoints(step.text) === 1) key(keyOf(step.text))
+      if (c.collapsed && codePoints(step.text) === 1) keys(step.text)
       else post({ type: 'edit', text: step.text, range: range.names })
     })
     return
   }
   undoWrite(startWrite())
-  if (keys || (c.collapsed && codePoints(text) === 1)) for (const ch of text) key(keyOf(ch))
-  else if (text !== '') post({ type: 'edit', text, range: range?.names ?? [null, null] })
+  if (takesKeys || fitsHeld(text) || (c.collapsed && codePoints(text) === 1)) {
+    keys(text)
+  } else if (text !== '') {
+    release()
+    post({ type: 'edit', text, range: range?.names ?? [null, null] })
+  }
 }
 
 // iOS draws a selection's handles in the caret's colour, so the caret has

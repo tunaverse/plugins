@@ -23,6 +23,37 @@ function pasteKey(e) {
   return (v && e.ctrlKey && e.shiftKey) || (e.key === "Insert" && e.shiftKey && !e.ctrlKey);
 }
 
+// The modifiers held for the next key by an app's own keys. Each has the
+// number of the press that held it, and is LOCKED when it stays held.
+let held = [];
+let used = 0;
+let onUse = null;
+
+// The app learns of a use after it, so what it tells may still hold a
+// press that is used.
+export function hold(modifiers, tellUse) {
+  held = modifiers.filter((m) => m.locked || m.press > used);
+  onUse = tellUse;
+}
+
+export const holding = () => held.length > 0;
+
+// Takes the held modifiers' names, and lets go those not locked.
+export function release() {
+  const names = held.map((m) => m.name);
+  const once = held.filter((m) => !m.locked);
+  if (once.length > 0) {
+    used = Math.max(...once.map((m) => m.press));
+    held = held.filter((m) => m.locked);
+    onUse(used);
+  }
+  return names;
+}
+
+export function press(key, code = "", names = []) {
+  event({ type: "key", key, code, modifiers: [...new Set([...names, ...release()])] });
+}
+
 function modifiers(e) {
   const names = [];
   if (e.getModifierState("AltGraph")) {
@@ -59,9 +90,9 @@ function typed(e) {
   // which Tuna may take as Meta.
   if (e.key === "Dead" && !(mac && e.altKey)) return;
   if ([...e.key].length !== 1 && !/^[A-Za-z0-9]+$/.test(e.key)) return;
-  if (pasteKey(e) || typedNatively(e)) return;
+  if (pasteKey(e) || (!holding() && typedNatively(e))) return;
   e.preventDefault();
-  return event({ type: "key", key: e.key, code: e.code, modifiers: modifiers(e) });
+  return press(e.key, e.code, modifiers(e));
 }
 
 function onScreenKey(e) {
