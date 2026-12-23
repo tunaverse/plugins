@@ -408,63 +408,34 @@
   (import (projects walking))
   (emit (present-folders folders)))
 
-(define-record-type %search
-  (sealed #t)
-  (fields question started (mutable answer) (mutable wake)))
-
 (define (%now) (current-time 'time-monotonic))
 
 (define (%older? time seconds) (time>? (time-difference (%now) time) (make-time 'time-duration 0 seconds)))
 
-;; Searches whose user gave up, by C-g or at the limit of a wait. On a disk
-;; slower than that limit no command would ever get its answer, so a command
-;; that asks the same again takes over the search that went on. An answer is
-;; taken once, and no search is after a minute, since a project may be made
-;; meanwhile and a search may hang for good.
-(define %left-searches '())
-
-(define (%recent-left-searches) (remp (lambda (s) (%older? (%search-started s) 60)) %left-searches))
-
-(define (%leave-search! search) (set! %left-searches (cons search (%recent-left-searches))))
-
-(define (%take-left-search! question)
-  (let-values ([(same others) (partition (lambda (s) (equal? (%search-question s) question)) (%recent-left-searches))])
-    (set! %left-searches others)
-    (and (pair? same) (car same))))
-
 ;; A job runs on one computer, so there is one for each.
-(define (%start-search worker folders input)
-  (let ([search (make-%search (list worker folders input) (%now) #f void)]
-        [by-computer (make-hashtable string-hash string=?)] [answers (make-hashtable string-hash string=?)] [raised #f])
-    (for-each (lambda (folder) (hashtable-update! by-computer (paths:computer folder) (lambda (others) (cons folder others)) '())) folders)
-    (let* ([groups (vector->list (hashtable-values by-computer))] [left (length groups)])
-      (for-each
-        (lambda (group)
-          (jobs:start worker group input
-            (lambda (found) (for-each (lambda (folder answer) (hashtable-set! answers folder answer)) group found))
-            (lambda (ended)
-              (set! left (fx- left 1))
-              (when (condition? ended) (set! raised ended))
-              (when (fx= left 0)
-                (%search-answer-set! search
-                  (lambda ()
-                    (when raised (raise raised))
-                    (map (lambda (folder) (hashtable-ref answers folder #f)) folders)))
-                ((%search-wake search))))))
-        groups))
-    search))
-
 (define (%ask-disks worker folders input)
   (if (null? folders)
       '()
-      (let ([search (or (and (web:current-client) (%take-left-search! (list worker folders input))) (%start-search worker folders input))])
-        (unless (%search-answer search)
-          (guard (c [(and (cancelled? c) (web:current-client))
-                     (%search-wake-set! search void)
-                     (%leave-search! search)
-                     (raise c)])
-            (suspend (lambda (resume) (%search-wake-set! search (lambda () (resume void)))))))
-        ((%search-answer search)))))
+      (let ([by-computer (make-hashtable string-hash string=?)] [answers (make-hashtable string-hash string=?)]
+            [running '()] [raised #f])
+        (for-each (lambda (folder) (hashtable-update! by-computer (paths:computer folder) (lambda (others) (cons folder others)) '())) folders)
+        (guard (c [(cancelled? c) (for-each jobs:stop! running) (raise c)])
+          (suspend
+            (lambda (resume)
+              (let* ([groups (vector->list (hashtable-values by-computer))] [left (length groups)])
+                (for-each
+                  (lambda (group)
+                    (set! running
+                      (cons (jobs:start worker group input
+                              (lambda (found) (for-each (lambda (folder answer) (hashtable-set! answers folder answer)) group found))
+                              (lambda (ended)
+                                (set! left (fx- left 1))
+                                (when (condition? ended) (set! raised ended))
+                                (when (fx= left 0) (resume void))))
+                            running)))
+                  groups)))))
+        (when raised (raise raised))
+        (map (lambda (folder) (hashtable-ref answers folder #f)) folders))))
 
 ;; ANSWER-ALL gives an answer for each of a list of folders, each ending
 ;; in / and named once; so FOLDER, one or a list, gets its answer or a list.

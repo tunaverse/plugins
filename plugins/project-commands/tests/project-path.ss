@@ -64,23 +64,3 @@
         (check-equal? (list without 0) (list with-segment asked))))))
 
 (tables:set! status-line:segments project-commands:project-path (status-line:left 25))
-
-;; The segment's answer turns 5 s old as the command waits, so the draw of
-;; its error asks again, and must leave the command's search to the next.
-(test "C-x p f opens at the second try on a disk slower than the limit, with the project in the status line"
-  (projects-test/trees:write-file! "slow/.hg/store" "")
-  (projects-test/trees:write-file! "slow/a.txt" "")
-  (projects-test/trees:write-file! "slow/b/c.txt" "")
-  (visit! "slow/a.txt")
-  (options:set! web:answer-seconds 1)
-  (test-runner:wait-for-value "slow/a.txt" shown)
-  (let ([prompt (lambda () (exists (lambda (v) (views:call-with-view v completion:current-session)) (cons (view) (layout:views))))])
-    (projects-test/trees:finding-slowly 1.6
-      (lambda ()
-        (timers:sleep 4.3)
-        (check-equal? '("no answer in 1 s") (map condition-message (test-runner:reports-during (lambda () (test-user:press-together! "C-x p f") (timers:sleep 1.3)))))
-        (test-user:press! "C-a")
-        (check-equal? '() (map condition-message (test-runner:reports-during (lambda () (test-user:press-together! "C-x p f") (timers:sleep 1)))))
-        (check (prompt)))))
-  (test-user:press! "C-g")
-  (options:unset! web:answer-seconds))

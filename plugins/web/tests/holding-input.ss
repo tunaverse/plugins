@@ -59,23 +59,7 @@
   (wait-for-notes 2)
   (check-equal? '(answer "a") (taken!)))
 
-(test "a command given no answer in web:answer-seconds fails and says so, and what came meanwhile does not run"
-  (options:set! web:answer-seconds .2)
-  (let ([reports (test-runner:reports-during
-                   (lambda ()
-                     (post! "ask")
-                     (post! "a")
-                     (post! "b")
-                     (wait-for-notes 1)))])
-    (check-equal? '((ask "no answer in 0.2 s, so 2 inputs typed after it were not run"))
-                  (map (lambda (c) (list (condition-who c) (condition-message c))) reports)))
-  (post! "b")
-  (wait-for-notes 2)
-  (check-equal? '("no answer in 0.2 s, so 2 inputs typed after it were not run" "b") (taken!))
-  (resume (lambda () 'late))
-  (options:unset! web:answer-seconds))
-
-(test "a wait inside a wait holds until both have ended, and the inner limit is the one that ends it"
+(test "a wait inside a wait holds until both have ended"
   (handle! "nested" (lambda ()
                       (note! (web:holding-input 'outer
                                (lambda ()
@@ -92,22 +76,16 @@
   (wait-for-notes 2)
   (check-equal? '((1 2) "a") (taken!)))
 
-;; The answer is queued before the main thread, kept busy here, comes to
-;; the limit, so the limit's cancel finds a task with its answer.
-(test "a limit that passes as the answer comes ends the wait, not the command later"
-  (options:set! web:answer-seconds .1)
-  (test-runner:reports-during
-    (lambda ()
-      (post! "ask")
-      (post! "a")
-      (test-runner:wait-for-batch)
-      (let ([until (add-duration (current-time 'time-monotonic) (make-time 'time-duration 0 1))])
-        (let loop () (when (time<? (current-time 'time-monotonic) until) (loop))))
-      (resume (lambda () 'answer))
-      (wait-for-notes 1)))
-  (post! "b")
-  (test-runner:wait-until (lambda () (member "b" notes)))
-  (check-equal? '("no answer in 0.1 s, so 1 input typed after it was not run" "b") (taken!))
+(test "a wait outlasts web:answer-seconds, and what came meanwhile runs after it"
+  (options:set! web:answer-seconds .05)
+  (post! "ask")
+  (post! "a")
+  (test-runner:wait-for-batch)
+  (join-task (fork-task (lambda (restore) (sleep (make-time 'time-duration 200000000 0)))))
+  (check-equal? '() (taken!))
+  (resume (lambda () 'answer))
+  (wait-for-notes 2)
+  (check-equal? '(answer "a") (taken!))
   (options:unset! web:answer-seconds))
 
 (test "a quit ends the wait and drops what was typed before it, saying how many; the quit and what comes after run"
@@ -139,7 +117,7 @@
           (test-runner:wait-for-batch)))))
   (check-equal? '(cancelled "quit") (taken!)))
 
-(test "with no client it only calls its procedure, without a limit; it checks its arguments and that it is in a task"
+(test "with no client it only calls its procedure; it checks its arguments and that it is in a task"
   (options:set! web:answer-seconds .05)
   (spawn-task (lambda (restore) (note! (web:holding-input 'ask answer))))
   (test-runner:wait-for-batch)

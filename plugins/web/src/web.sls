@@ -283,48 +283,8 @@
 
   (define (command-waiting? c) (with-lock (pair? (client-own-waits c))))
 
-  (define too-late (string->uninterned-symbol "too-late"))
-
-  ;; A handler, unlike a guard, leaves the wait only at the limit. The
-  ;; limit can pass after the answer has come and before the task runs
-  ;; again; the pause then lets that cancel land here rather than in the
-  ;; command.
   (define (call-holding-client c who thunk)
-    (let* ([task (current-task)] [wait (make-own-wait task who)] [seconds (answer-seconds)] [late? #f]
-           [timer (run-after-as-web seconds
-                    (lambda ()
-                      (when (own-wait-held? wait)
-                        (set! late? #t)
-                        (cancel-task task too-late))))])
-      ((call/cc
-         (lambda (k)
-           (with-exception-handler
-             (lambda (e)
-               (if (and (cancelled? e) (eq? (cancelled-reason e) too-late))
-                   (k (lambda () (fail-held c who (format "no answer in ~a s" seconds))))
-                   (raise-continuable e)))
-             (lambda ()
-               (let-values ([results
-                             (holding-for wait c
-                               (lambda ()
-                                 (let-values ([results (thunk)])
-                                   (when late? (suspend (lambda (resume) (resume void))))
-                                   (apply values results))))])
-                 (timers:cancel! timer)
-                 (lambda () (apply values results))))))))))
-
-  ;; What was typed behind the command was meant for what its answer would
-  ;; have made. A cancel between the discard and the raise would leave the
-  ;; discard unsaid.
-  (define (fail-held c who why)
-    (call-with-cancellation-masked
-      (lambda (restore)
-        (let ([count (with-lock
-                       (let ([count (discard-unrun! c)])
-                         (show-fence! c)
-                         (advance! c)
-                         count))])
-          (error who (failure-text why count))))))
+    (holding-for (make-own-wait (current-task) who) c thunk))
 
   ;; Caller holds the lock. An item is noted once it is sure to run: a quit
   ;; that named one about to be put behind a waiting command would leave
@@ -2124,7 +2084,7 @@
   (lambda (v) (restart-server!)))
 
 (options:define-option answer-seconds 5 (lambda (v) (and (real? v) (< 0 v 3600)))
-  "The seconds a command waits, with the page's input held, for its page to answer a question or for web:holding-input's procedure to return; then the command fails and the input typed since is not run.")
+  "The seconds a command waits, with the page's input held, for its page to answer a question; then the command fails and the input typed since is not run.")
 
 (hooks:define-hook client-added "Called with a client when its page is served or it is opened.")
 
@@ -2169,8 +2129,7 @@
   (let ([c (current-client)])
     (if c (suspend-holding-client c receiver) (suspend receiver))))
 
-;; A command run for no client holds nobody's input, so nothing limits
-;; its wait.
+;; Nothing limits the wait, which may be for a slow disk; C-g ends it.
 (define (holding-input who thunk)
   (unless (symbol? who)
     (assertion-violation 'web:holding-input "not a name" who))

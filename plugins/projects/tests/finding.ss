@@ -168,73 +168,17 @@
   (when (= 5 (length arguments)) (set! searches (+ searches 1)))
   (apply next arguments))
 
-(define too-slow "no answer in 0.1 s")
-
-(define (check-left-search name give-up wait)
-  (test name
-    (options:set! web:answer-seconds .1)
-    (projects-test/trees:finding-slowly .6
-      (lambda ()
-        (advice-add! jobs:start count-searches)
-        (set! searches 0)
-        (give-up)
-        (wait)
-        (options:set! web:answer-seconds 5)
-        (check-equal? (projects-test/trees:path "hg-thing/") ((find-hg-thing)))
-        (check-equal? 1 searches)
-        (check-equal? (projects-test/trees:path "hg-thing/") ((find-hg-thing)))
-        (check-equal? 2 searches)
-        (advice-remove! jobs:start count-searches)))
-    (options:unset! web:answer-seconds)))
-
-(define (pass-the-limit) (test-runner:reports-during (lambda () (check-equal? too-slow ((find-hg-thing))))))
-
-(check-left-search "a search a command gave up on is joined by the next that asks the same, and only by that one" pass-the-limit void)
-
-(check-left-search "its answer that came late is used, once" pass-the-limit (lambda () (timers:sleep 1)))
-
-(check-left-search "a search ended by C-g goes on too"
-  (lambda ()
-    (options:set! web:answer-seconds 5)
-    (let ([ended (find-hg-thing)])
-      (test-runner:wait-for-batch)
-      (web:post-input! client '(("type" . "quit")))
-      (check-equal? 'quit (ended))))
-  void)
-
-(test "with other marks it is another question; what a draw or a task asks takes over no search, and none that no command gave up on is used again"
-  (options:set! web:answer-seconds .1)
+(test "a command waits for a slow disk's answer however long it takes, and C-g ends the wait"
+  (projects-test/trees:finding-slowly 6
+    (lambda ()
+      (check-equal? (projects-test/trees:path "hg-thing/") ((find-hg-thing)))))
   (projects-test/trees:finding-slowly .6
     (lambda ()
-      (pass-the-limit)
-      (options:set! web:answer-seconds 5)
-      (advice-add! jobs:start count-searches)
-      (set! searches 0)
-      (options:with ([projects:extra-root-markers (list "b.txt")])
-        (check-equal? (projects-test/trees:path "hg-thing/sub/") (projects-test/trees:root-of "hg-thing/sub")))
-      (check-equal? 1 searches)
-      (projects-test/trees:root-of "hg-thing/sub")
-      (check-equal? 2 searches)
-      ((find-hg-thing))
-      (check-equal? 2 searches)
-      ((find-hg-thing))
-      (check-equal? 3 searches)
-      (advice-remove! jobs:start count-searches)))
-  (options:unset! web:answer-seconds))
-
-(define older? (eval-in-module '%older? '(projects)))
-
-(define (a-minute-later next time seconds) (or (= seconds 60) (next time seconds)))
-
-(test "a search that hangs is joined for a minute, and stops no command after it"
-  (options:set! web:answer-seconds .1)
-  (projects-test/trees:finding-slowly 40 pass-the-limit)
-  (pass-the-limit)
-  (options:set! web:answer-seconds 5)
-  (advice-add! older? a-minute-later)
-  (check-equal? (projects-test/trees:path "hg-thing/") ((find-hg-thing)))
-  (advice-remove! older? a-minute-later)
-  (options:unset! web:answer-seconds))
+      (let ([ended (find-hg-thing)])
+        (test-runner:wait-for-batch)
+        (web:post-input! client '(("type" . "quit")))
+        (check-equal? 'quit (ended)))
+      (check-equal? (projects-test/trees:path "hg-thing/") ((find-hg-thing))))))
 
 (test "projects:found asks about all the folders it does not know in one question, and not again while it runs"
   (let ([folders (map projects-test/trees:path '("notes/x" "src/app/y" "notes/x" "hg-thing/z"))])
