@@ -245,6 +245,36 @@
   (check-equal? '((key "ArrowRight" "ArrowRight") (key "ArrowRight" "ArrowRight") (key "ArrowRight" "ArrowRight"))
     (inputs-of '(key edit select))))
 
+(test "text a phone writes before the page has the screen of another buffer is refused, told, and in neither buffer, and keys behind it do not run; keys alone go to the buffer shown"
+  (define (before-its-screen! type!)
+    (let ([other (buffers:make (buffers:free-name "other") "other\n")])
+      (set-text! "hello\n")
+      (said!)
+      (relay "holdStream()")
+      (layout:switch-to-buffer other)
+      (type!)
+      (test-runner:wait-until (lambda () (evaluate "window.__relay.log.some((body) => body.startsWith('{\"event\"'))")))
+      (relay "sendStream()")
+      (test-runner:wait-until (lambda () (equal? "other" (evaluate "document.querySelector('.view-lines[contenteditable=\"true\"]').textContent.slice(-5)"))))
+      (settle!)
+      (let ([found (list (text) (document:text (buffers:document other)))])
+        (layout:switch-to-buffer b)
+        (settle!)
+        (posted!)
+        found)))
+  (define (phone!) (cdp! "Input.insertText" '("text" . "swiped ")))
+  (define (keys!) (test-browser:call (lambda () (page-type! page "xy"))))
+  (let ([reports (test-runner:reports-during
+                   (lambda ()
+                     (check-equal? '("hello\n" "other\n") (before-its-screen! phone!))
+                     (check-equal? '("hello\n" "other\n") (before-its-screen! (lambda () (phone!) (keys!))))
+                     ;; Inputs left out are told once a later one runs.
+                     (check-equal? '("hello\n" "xyother\n") (before-its-screen! keys!)))
+                   3)])
+    (check-equal? '("it names a view that no longer shows that text" "it names a view that no longer shows that text"
+                    "~a more ~a typed before that showed ~a not run")
+      (map condition-message reports))))
+
 (test "a split leaves one view edited natively, the selected one"
   (set-text! "hello\n")
   (test-browser:press! page "C-x 2")

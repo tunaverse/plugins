@@ -46,7 +46,7 @@
         (load-on! request))
       (wait-for "document.readyState === 'complete' && customElements.get('tuna-scroller') !== undefined")
       (another-screen!)
-      (wait-for "document.activeElement?.matches('.view-lines[contenteditable=\"true\"]') === true")
+      (wait-for (format "document.activeElement?.matches('.view-lines[contenteditable=\"true\"]') === true && document.activeElement.textContent.startsWith('text ~a')" shown))
       (cdp! "Input.insertText" (cons "text" "typed "))
       (wait-for (format "document.activeElement.textContent.startsWith('typed text ~a')" shown))
       (check-equal? (list file '#()) (list file (evaluate "window.__errors"))))
