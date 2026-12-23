@@ -2665,7 +2665,8 @@
 ;; nearest line above, which the page can tell in some lines.
 (define (%preview-data next view)
   (let ([b (views:buffer view)])
-    (append (list (cons "words" (word-characters-in b)) (cons "tab" (buffers:with-buffer b (views:tab-width))))
+    (append (list (cons "words" (word-characters-in b)) (cons "tab" (buffers:with-buffer b (views:tab-width)))
+                  (cons "replaces" (delete-selection)))
             (next view))))
 
 (define (%preview-cursor next view c)

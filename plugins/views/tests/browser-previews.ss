@@ -263,7 +263,7 @@
   (quiet!)
   (check-equal? after (string-append (apply string-append (map (lambda (l) (string-append l "\n")) (reverse (cdr (reverse (lines)))))))))
 
-(test "over a region DEL and Delete take the region at once, and a character typed goes in at point, or once Tuna has it over the region"
+(test "over a region DEL and Delete take the region at once, and a character typed goes in at point, or over the region where editing:delete-selection says so"
   (for-each
     (lambda (replaces? key shown after)
       (options:set! editing:delete-selection replaces?)
@@ -272,7 +272,7 @@
       (settle!)
       (check-guess! key shown after))
     '(#f #f #f #t) '("Backspace" "Delete" "x" "x")
-    '((" world" "") (" world" "") ("hellox world" "") ("hellox world" "")) '(" world\n" " world\n" "hellox world\n" "x world\n"))
+    '((" world" "") (" world" "") ("hellox world" "") ("x world" "")) '(" world\n" " world\n" "hellox world\n" "x world\n"))
   (options:set! editing:delete-selection #f))
 
 (test "where DEL dedents, one blank goes at once and the rest with Tuna's screen, and what is typed after it goes where Tuna puts it"

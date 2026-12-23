@@ -4,6 +4,11 @@ const to = (point) => (point === null ? null : { point, side: 1, goal: null })
 
 const erased = (a, b) => (b === null || a === b ? null : { from: Math.min(a, b), to: Math.max(a, b), text: '' })
 
+const typed = ({ point, mark, data }, text) => {
+  const other = data.replaces === true ? mark ?? point : point
+  return { from: Math.min(point, other), to: Math.max(point, other), text }
+}
+
 function byColumn({ point, kept, data, rows }, way) {
   const lines = rows.beside(point, way)
   if (lines === null) return null
@@ -51,7 +56,7 @@ function rowBeside(view, way) {
 }
 
 export const previews = Object.freeze({
-  'insert': ({ point, text }) => (codePoints(text) === 1 && !/\p{Cc}/u.test(text) ? { from: point, to: point, text } : null),
+  'insert': (c) => (codePoints(c.text) === 1 && !/\p{Cc}/u.test(c.text) ? typed(c, c.text) : null),
 
   // Over a region it is the region that goes, as Tuna has it unless told
   // otherwise.
@@ -63,9 +68,9 @@ export const previews = Object.freeze({
   },
 
   // The line's own indentation; Tuna's screen brings an indenter's.
-  'newline': ({ point, rows }) => {
-    const start = rows.line(point)?.[0] ?? point
-    return { from: point, to: point, text: `\n${/^[ \t]*/.exec(rows.text(start, point) ?? '')[0]}` }
+  'newline': (c) => {
+    const start = c.rows.line(c.point)?.[0] ?? c.point
+    return typed(c, `\n${/^[ \t]*/.exec(c.rows.text(start, c.point) ?? '')[0]}`)
   },
 
   'word-forward': ({ point, data, rows }) => to(rows.word(point, 1, data.words)),
