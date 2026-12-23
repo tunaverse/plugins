@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-browser) (cdp page) (haml) (views) (layout) (buffers) (document) (options) (keys) (tables) (editing)
+(import (tuna) (test) (test-browser) (cdp page) (haml) (views) (layout) (buffers) (document) (options) (keys) (tables) (web) (editing)
         (views-test settled) (views-test previews))
 
 (define page (test-browser:open (page-options [width 600] [height 500]) views-test/previews:script))
@@ -39,6 +39,24 @@
     (buffers:with-buffer b (options:set-local! views:wrap-lines #f))
     (check! b 3 moves)
     (check! b 25 moves)))
+
+(buffers:define-kind flexed (inline) (draw (lambda (node view) (haml (:span ([style "flex: none; inline-size: 9em; overflow: hidden"]) (views:draw-children view node))))))
+(buffers:define-kind flex-row (whole) (draw (lambda (node view) (haml (:div.flexed-row (views:draw-children view node))))))
+(call-with-output-file (string-append (getenv "HOME") "/.config/tuna/flexed.css")
+  (lambda (p) (put-string p ".flexed-row > .line { display: flex; }\n")) 'replace)
+(tables:set! web:stylesheets 'flexed "flexed.css")
+
+(test "and where a row's line is laid out as a flex box, its parts side by side"
+  (let ([b (buffers:make "*flexed*"
+             (apply rows '() (map (lambda (i) (flex-row '() (flexed '() (format "Sender ~a" (expt 10 i))) (part '() (format "What it is about ~a" i)) "\n")) (iota 8))))])
+    (buffers:with-buffer b (options:set-local! views:wrap-lines #f))
+    (check! b 3 moves)
+    (check! b 25 '("<down>" "<right>" "<left>" "<end>" "<home>" "<up>"))))
+
+(test "Down past the last line goes to the end of the text and Up past the first to its start, at once, and keep the column"
+  (let ([b (buffers:make "*short*" "first line\nsecond")])
+    (buffers:with-buffer b (options:set-local! views:wrap-lines #f))
+    (check! b 4 '("<down>" "<down>" "<up>" "<up>" "<down>"))))
 
 (test "nothing the page showed raised"
   (check-equal? '#() (views-test/previews:errors page)))

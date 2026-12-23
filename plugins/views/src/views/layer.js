@@ -537,7 +537,9 @@ function rowsAsShown() {
   let reader = null
   const r = () => (reader ??= read([host], host.getBoundingClientRect().left, foreign, written.length === 0 ? undefined : shownAt))
   const position = (pos) => Number.isInteger(pos)
+  const more = (way) => Number((way > 0 ? host.nextElementSibling : host.previousElementSibling)?.getAttribute('data-tuna-count')) > 0
   return {
+    more,
     text: (from, to) => (position(from) && position(to) && from <= to ? textAsShown(from, to) : null),
     cluster(pos, way) {
       const at = position(pos) ? lineAt(pos) : null
@@ -551,14 +553,13 @@ function rowsAsShown() {
     },
     word: (pos, way, words) => (position(pos) && (way === 1 || way === -1) ? r().word(pos, way, typeof words === 'string' ? words : '') : null),
     landing(pos, side, goal, count) {
-      const leftOut = (el) => Number(el?.getAttribute('data-tuna-count')) > 0
-      const part = { el: host, reader: r(), before: leftOut(host.previousElementSibling), after: leftOut(host.nextElementSibling) }
+      const part = { el: host, reader: r(), before: more(-1), after: more(1) }
       const found = position(pos) && position(count) && count !== 0 ? landing([part], [pos, side, goal], count, foreign) : null
       return found?.state === 'ok' ? { point: found.pos, side: found.side, goal: Math.round(found.x * 64) / 64, count } : null
     },
     adjacent: (pos, way) => (position(pos) ? r().adjacent(pos, way) : null),
     line: (pos) => (position(pos) ? r().line(pos) : null),
-    beside: (pos, way) => (position(pos) ? r().beside(pos, way) : null),
+    beside: (pos, way) => (position(pos) ? r().beside(pos, way, more(way)) : null),
     element: (pos) => (position(pos) ? r().caret(pos, 1)?.el ?? null : null),
     start: (el) => (el instanceof Element && host.contains(el) ? r().start(el) : null),
     stop: (pos) => (position(pos) ? r().stop(pos) : null),

@@ -126,10 +126,17 @@ export function read(roots, left, foreign, shift) {
   let gaps = 0
   let close = null
 
+  // A line laid out as a flex box makes each thing in it a block, and is
+  // one line all the same.
+  function inFlexLine(el) {
+    const line = el.parentElement?.closest('.line') ?? null
+    return line !== null && /flex/.test(getComputedStyle(line).display)
+  }
+
   function blockElement(el) {
     let found = blockElements.get(el)
     if (found === undefined) {
-      found = inLine.test(getComputedStyle(el).display) && el.parentElement !== null ? blockElement(el.parentElement) : el
+      found = (inLine.test(getComputedStyle(el).display) && el.parentElement !== null) || inFlexLine(el) ? blockElement(el.parentElement) : el
       blockElements.set(el, found)
     }
     return found
@@ -770,14 +777,18 @@ export function read(roots, left, foreign, shift) {
       if (!plainLine(b)) return null
       return [starts(b) ? firstOf(b) : null, ended(b) ? lastOf(b) : null]
     },
-    beside(pos, way) {
+    // Past the last line is the end of the text, and past the first its
+    // start, unless the page holds no MORE of it there.
+    beside(pos, way, more) {
       const b = blockWith(pos)
-      const other = plainLine(b) ? besideLine(b, way) : null
-      if (!plainLine(other) || !starts(b) || !starts(other)) return null
+      if (!plainLine(b) || !starts(b)) return null
+      const last = !more && blocks[b.index + way] === undefined && b.gaps === (way > 0 ? allGaps : 0)
+      const other = besideLine(b, way)
+      if (!last && (!plainLine(other) || !starts(other))) return null
       const chars = (u) => (u.node !== undefined ? [...u.node.data.slice(u.a, u.b)].map((c, i) => [u.start + i, c])
         : u.end === u.start + 1 ? [[u.start, '\ufffc']] : [])
       const line = (block) => ({ chars: unitsOf(block).flatMap(chars), end: lastOf(block) })
-      return { here: line(b), there: line(other) }
+      return { here: line(b), there: last ? { chars: [], end: way > 0 ? lastOf(b) : firstOf(b) } : line(other) }
     },
     adjacent(pos, way) {
       const b = blockWith(pos)

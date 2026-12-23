@@ -19,17 +19,16 @@ function byColumn({ point, kept, data, rows }, way) {
   return { point: there?.[0] ?? lines.there.end, side: 1, goal: null, kept: goal }
 }
 
-// A landing that is a list's current row hands that on.
-function landOn(landing, from, rows) {
-  const point = landing === undefined ? null : rows.start(landing)
-  return point === null ? null : { ...to(point), current: from.getAttribute('aria-current') === 'true' ? landing : undefined }
-}
-
 function landingFrom(point, rows, way) {
   const row = rows.element(point)?.closest('[data-tuna-row]')
   const landings = row == null ? [] : [...row.closest('.view-lines').querySelectorAll('[data-landing]')]
   const k = landings.findIndex((l) => l.contains(row) || l.closest('[data-tuna-row]') === row)
-  return k < 0 ? null : landOn(landings[k + way], landings[k], rows)
+  const landing = landings[k + way]
+  if (k < 0 || (landing === undefined && rows.more(way))) return null
+  // A landing that is a list's current row hands that on.
+  const current = landings[k].getAttribute('aria-current') === 'true' ? landing : undefined
+  const start = landing === undefined ? point : rows.start(landing)
+  return start === null ? null : { ...to(start), current }
 }
 
 // Where the rows drawn begin inside the section, its first landing is of a
