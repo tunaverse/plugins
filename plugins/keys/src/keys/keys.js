@@ -41,9 +41,8 @@ export const holding = () => held.length > 0;
 // Takes the held modifiers' names, and lets go those not locked.
 export function release() {
   const names = held.map((m) => m.name);
-  const once = held.filter((m) => !m.locked);
-  if (once.length > 0) {
-    used = Math.max(...once.map((m) => m.press));
+  if (held.length > 0) {
+    used = Math.max(...held.map((m) => m.press));
     held = held.filter((m) => m.locked);
     onUse(used);
   }
@@ -51,7 +50,9 @@ export function release() {
 }
 
 export function press(key, code = "", names = []) {
-  event({ type: "key", key, code, modifiers: [...new Set([...names, ...release()])] });
+  const all = [...new Set([...names, ...release()])];
+  event({ type: "key", key, code, modifiers: all });
+  return all;
 }
 
 function modifiers(e) {
