@@ -130,13 +130,14 @@
   (test-user:settle)
   (check-equal? '(("T" "true" #f) ("C" "true" #f)) (tab-icons)))
 
+(import (codicons))
+
 (test "a tab shows the icon its part or its buffer's layout-tabs:icon names, where a set draws it"
-  (load-module! '(layout-tabs-test tab-icons))
   (test-user:settle)
-  (check-equal? '(("T" "true" "tabs") ("C" "true" "counter")) (tab-icons))
-  (layout:set-part-attribute! (car (children-of (sidebar))) 'icon 'list)
+  (check-equal? '(("T" "true" "tabs") ("C" "true" "symbol-numeric")) (tab-icons))
+  (layout:set-part-attribute! (car (children-of (sidebar))) 'icon 'list-flat)
   (test-user:settle)
-  (check-equal? '("T" "true" "list") (car (tab-icons))))
+  (check-equal? '("T" "true" "list-flat") (car (tab-icons))))
 
 (test "a tab of icons carries its title as aria-label and tooltip and draws no close button; its strip is inert and its tabs clickable"
   (panels!)

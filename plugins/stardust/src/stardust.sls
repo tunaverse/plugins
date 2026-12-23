@@ -2,7 +2,7 @@
 (import (lsp) (dust) (projects) (files) (buffers) (document) (views) (layout) (modes) (commands) (keys) (ask) (ui)
         (hooks) (options) (tables) (runs) (processes) (timers) (status-line) (ending) (plugins) (icons) (mode-icons))
 
-(icons:define-set logo (folder "stardust/icons"))
+(icons:define-set logo (for files) (folder "stardust/icons"))
 
 (define %self (current-owner))
 

@@ -392,9 +392,9 @@
   (lambda (o p wr) (format p "#<outline ~a>" (buffers:name (%outline-buffer o)))))
 
 (for-each (lambda (k) (tables:set! kinds (car k) (apply make-kind (cdr k))))
-  (list (list 'class "Classes" faces:type 'symbol-class) (list 'struct "Structs" faces:type 'symbol-struct)
+  (list (list 'class "Classes" faces:type 'symbol-class) (list 'struct "Structs" faces:type 'symbol-structure)
         (list 'interface "Interfaces" faces:type 'symbol-interface) (list 'enum "Enums" faces:type 'symbol-enum)
-        (list 'module "Modules" faces:type 'symbol-module) (list 'namespace "Namespaces" faces:type 'symbol-namespace)
+        (list 'module "Modules" faces:type 'symbol-namespace) (list 'namespace "Namespaces" faces:type 'symbol-namespace)
         (list 'package "Packages" faces:type 'symbol-package) (list 'function "Functions" faces:function 'symbol-function)
         (list 'constructor "Constructors" faces:function 'symbol-constructor) (list 'macro "Macros" faces:function 'symbol-macro)
         (list 'event "Events" faces:function 'symbol-event) (list 'method "Methods" faces:function.method 'symbol-method)

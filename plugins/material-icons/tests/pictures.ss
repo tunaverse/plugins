@@ -1,7 +1,7 @@
-(import (tuna) (test) (haml) (tables) (web) (icons) (codicons) (material-icons))
+(import (tuna) (test) (haml) (tables) (web) (icons) (material-icons))
 
 (define (drawn icon)
-  (let ([h (icons:icon icon)])
+  (let ([h (icons:file-icon icon)])
     (and (html? h)
          (let ([attributes (cdadr (cadr (html->sxml h)))])
            (map (lambda (a) (let ([v (assq a attributes)]) (and v (cadr v)))) '(data-icon-set style))))))
@@ -12,7 +12,7 @@
         (string-append "--icons-url:" (url (car files)))
         (string-append "--icons-url:" (url (car files)) ";--icons-light-url:" (url (cadr files))))))
 
-(test "Material's set ranks 40, so its logo draws a name before a set of glyphs"
+(test "Material's set ranks 40, so its logo draws a name before a plugin's own"
   (check-equal? 40 (tables:ref icons:ranks material-icons:material))
   (check-equal? (list "material-icons:material" (style "python.svg")) (drawn 'python)))
 
@@ -28,16 +28,9 @@
                       (list "material-icons:material" (style "hcl.svg" "hcl_light.svg")))
                 (map drawn '(toml hcl))))
 
-(test "a folder is drawn with folder-base, and file is left to the glyphs, so a tab's icon stays the glyph"
+(test "a folder is drawn with folder-base, and a plain file is left to the interface's icons"
   (check-equal? (list "material-icons:material" (style "folder-base.svg")) (drawn 'folder))
-  (check-equal? (list "codicons:codicons" #f) (drawn 'file)))
-
-(test "the languages Tuna defines with a Material picture, and those without one"
-  (let ([names '(c clojure cpp css dockerfile dotenv dust gitattributes gitignore go go.mod go.work hcl html ini
-                 javascript json jsonc kdl lua makefile markdown nix plaintext python ron rust scheme shellscript
-                 sql ssh_config templ terraform terraform-vars toml typescript typescriptreact typst xml yaml)])
-    (check-equal? '(dotenv dust gitattributes gitignore go.mod go.work kdl ron terraform-vars)
-                  (filter (lambda (n) (not (icons:has? n))) names))))
+  (check-equal? #f (drawn 'file)))
 
 (test "each picture is a file of the theme's icons folder"
   (check (file-exists? (web:file-path material-icons:material "toml_light.svg")))

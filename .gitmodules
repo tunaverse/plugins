@@ -4,3 +4,9 @@
 [submodule "plugins/material-icons/src/material-icons/vscode-material-icon-theme"]
 	path = plugins/material-icons/src/material-icons/vscode-material-icon-theme
 	url = https://github.com/material-extensions/vscode-material-icon-theme.git
+[submodule "plugins/codicons/src/codicons/vscode-codicons"]
+	path = plugins/codicons/src/codicons/vscode-codicons
+	url = https://github.com/microsoft/vscode-codicons.git
+[submodule "plugins/lucide/src/lucide/lucide"]
+	path = plugins/lucide/src/lucide/lucide
+	url = https://github.com/lucide-icons/lucide.git

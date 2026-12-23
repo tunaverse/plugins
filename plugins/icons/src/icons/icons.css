@@ -10,7 +10,6 @@
 
   [data-icon-set]::before {
     content: "";
-    text-align: center;
     inline-size: 1rem;
     block-size: 1rem;
     background-image: var(--icons-url);
@@ -19,11 +18,19 @@
     background-repeat: no-repeat;
   }
 
+  /* Forced colours paint every background the page's, which would hide an
+     icon drawn by its background. */
+  [data-icon-monochrome]::before {
+    background: currentColor;
+    mask: var(--icons-url) center / contain no-repeat;
+    forced-color-adjust: preserve-parent-color;
+  }
+
   /* light-dark() follows a part's color-scheme, which prefers-color-scheme
      ignores; a browser that does not take it over images keeps the
      default picture. */
   @supports (background-image: light-dark(url("a.svg"), url("b.svg"))) {
-    [data-icon-set]::before {
+    [data-icon-set]:not([data-icon-monochrome])::before {
       background-image: light-dark(var(--icons-light-url, var(--icons-url)), var(--icons-url));
     }
   }

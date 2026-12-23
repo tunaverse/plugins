@@ -11,12 +11,12 @@
 (define (raised? who message)
   (lambda (c) (and (who-condition? c) (eq? who (condition-who c)) (equal? message (condition-message c)))))
 
-(test "a name takes its entry's icon, else the icon of the mode it opens in, else file"
-  (check-equal? '(noted notes-lang notes-lang file)
+(test "a name takes its entry's icon, else the icon of the mode it opens in, else none"
+  (check-equal? '(noted notes-lang notes-lang #f)
                 (map file-icons:for-file '("index.note" "a.note" "Notefile" "a.unknown"))))
 
 (test "the name may be a path, so a mode's rule that reads folders counts"
-  (check-equal? '(noted notes-lang file) (map file-icons:for-file '("/p/index.note" "/p/.notes/config" "/p/config"))))
+  (check-equal? '(noted notes-lang #f) (map file-icons:for-file '("/p/index.note" "/p/.notes/config" "/p/config"))))
 
 (test "the user's entry replaces a plugin's of the same name, and his removal leaves the file its mode's icon"
   (check-equal? 'noted (file-icons:for-file "replaced.note"))
@@ -27,11 +27,11 @@
 
 (test "an entry no loaded set draws gives way to the mode's icon"
   (with-entries (["a.note" 'nowhere] ["*.gone" 'nowhere])
-    (check-equal? '(notes-lang file) (map file-icons:for-file '("a.note" "a.gone")))))
+    (check-equal? '(notes-lang #f) (map file-icons:for-file '("a.note" "a.gone")))))
 
 (test "a glob matches the last part, or with a / the end of the path, and an exact name beats it whoever set it"
   (with-entries (["*.note" 'short] ["drafts/*" 'long])
-    (check-equal? '(short noted long file)
+    (check-equal? '(short noted long #f)
                   (map file-icons:for-file '("/p/a.note" "/p/index.note" "/p/drafts/x" "/p/drafts/x/y")))))
 
 (test "of two globs the one with more characters that are not * or ? wins, whichever was set first"
@@ -56,8 +56,8 @@
   (with-entries (["*.note" 'short])
     (check-equal? 'lower (file-icons:for-file "LOWER.note"))))
 
-(test "odd names raise nothing and take file"
-  (check-equal? '(file file file file file file file file)
+(test "odd names raise nothing and take none"
+  (check-equal? '(#f #f #f #f #f #f #f #f)
                 (map file-icons:for-file (list "" "." ".." "/" "src/" "été — 文件" "a." (make-string 5000 #\x)))))
 
 (test "for-file checks its argument"

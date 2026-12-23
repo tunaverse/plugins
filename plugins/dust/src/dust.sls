@@ -11,7 +11,7 @@
   (keymap keymap)
   (hook mode-hook))
 
-(icons:define-set logo (folder "dust/icons"))
+(icons:define-set logo (for files) (folder "dust/icons"))
 
 (languages:define-language "dust"
   (mode mode)

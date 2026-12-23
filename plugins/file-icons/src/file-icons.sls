@@ -42,7 +42,7 @@
         (lambda (name) (let ([entry (best-glob (globs) name)]) (and entry (cdr entry))))
         name)))
 
-(define (%drawn icon) (and icon (icons:has? icon) icon))
+(define (%drawn icon) (and icon (icons:has-file-icon? icon) icon))
 
 (define (for-file name)
   (unless (string? name)
@@ -77,7 +77,7 @@
         (and open? (%folder-icon name "-open"))
         (and (or open? (not (%names-open-folder? (string-downcase name)))) (%folder-icon name ""))
         (and open? (%drawn 'folder-open))
-        'folder)))
+        (%drawn 'folder))))
 
 (define (%set-icons! table icons+names)
   (for-each

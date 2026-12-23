@@ -228,7 +228,7 @@
 (use-plugin agent-picker)
 (use-plugin agent-list
   (config
-    (sidebar:add! "Agents" 'agents agent-list:buffer)))
+    (sidebar:add! "Agents" 'robot agent-list:buffer)))
 (use-plugin pi-menu)
 (use-plugin acp)
 (use-plugin acp-chat)

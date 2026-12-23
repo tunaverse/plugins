@@ -131,4 +131,4 @@
 (define (home-root) (let-values ([(root worktree) (agents:project-of agents-test:home)]) root))
 
 (layout:switch-to-buffer desk)
-(sidebar:add! "Agents" 'agents agent-list:buffer)
+(sidebar:add! "Agents" 'robot agent-list:buffer)

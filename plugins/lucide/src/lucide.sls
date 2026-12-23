@@ -2,11 +2,19 @@
 (import (icons))
 
 (icons:define-set lucide
-  (stylesheet "lucide/lucide.css")
-  (names close file chevron-right chevron-down git-branch region split-horizontal split-vertical tabs floats layout files source-control
-         add remove discard list-tree symbol-class symbol-struct symbol-interface symbol-enum symbol-module symbol-namespace
-         symbol-package symbol-function symbol-constructor symbol-macro symbol-event symbol-method symbol-property symbol-field
-         symbol-variable symbol-constant symbol-heading
-         go-to-file refresh ellipsis list-flat new-file new-folder collapse-all check sync
-         cloud-upload repo-fetch repo-push repo-pull diff-multiple
-         agents question failed finished working idle bell stopped unknown filter reply stop))
+  (for interface)
+  (folder "lucide/lucide/icons")
+  (monochrome)
+  (aliases
+    (region square) (tabs app-window) (floats layers-2) (layout panels-top-left)
+    (split-horizontal columns-2) (split-vertical rows-2)
+    (close x) (add plus) (remove minus) (discard undo-2) (refresh rotate-cw) (sync refresh-cw)
+    (go-to-file file-symlink) (new-file file-plus) (new-folder folder-plus) (collapse-all copy-minus) (list-flat list)
+    (source-control git-branch) (repo-fetch cloud-download) (repo-push arrow-up-from-line) (repo-pull arrow-down-to-line)
+    (diff-multiple file-stack) (filter funnel) (robot bot)
+    (question circle-question-mark) (error circle-x) (pass-filled circle-check) (loading loader-circle)
+    (circle-large circle) (debug-stop square) (stop-circle circle-stop) (dash minus)
+    (symbol-class component) (symbol-structure blocks) (symbol-interface plug) (symbol-enum list-ordered)
+    (symbol-namespace braces) (symbol-package package) (symbol-function square-function) (symbol-constructor hammer)
+    (symbol-macro wand) (symbol-event zap) (symbol-method box) (symbol-property wrench) (symbol-field tag)
+    (symbol-variable variable) (symbol-constant pi) (symbol-heading letter-h)))

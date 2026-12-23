@@ -1003,11 +1003,10 @@
 ;; An empty box, where no loaded set draws the icon, keeps the names in
 ;; one column.
 (define (%draw-icon node)
-  (let ([path (document:node-attribute node 'path)])
+  (let* ([path (document:node-attribute node 'path)] [folder? (document:node-attribute node 'folder)]
+         [icon (if folder? (file-icons:for-folder path #f) (file-icons:for-file path))])
     (haml (:span.dired-icon ([aria-hidden "true"])
-            (icons:icon (if (document:node-attribute node 'folder)
-                            (file-icons:for-folder path #f)
-                            (file-icons:for-file path)))))))
+            (if icon (icons:file-icon icon) (icons:icon (if folder? 'folder 'file)))))))
 
 (define (%draw-entry node view)
   (let ([a (document:node-attribute node 'attributes)] [mark (document:node-attribute node 'mark)])

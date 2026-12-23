@@ -756,10 +756,11 @@
 
 (define (%draw-file-row s row label open?)
   (let* ([path (ui:tree-row-key row)] [entry (ui:tree-row-value row)] [folder? (%folder-row? row)]
+         [icon (if folder? (file-icons:for-folder path open?) (file-icons:for-file path))]
          [decorations (%decorations s path folder?)] [cut (string-append (if (%cut? s path) " file-tree-cut" "") (%drop-class s))])
     (cons*
       (haml (:span ([class "file-tree-icon" cut] [aria-hidden "true"])
-              (icons:icon (if folder? (file-icons:for-folder path open?) (file-icons:for-file path)))))
+              (if icon (icons:file-icon icon) (icons:icon (if folder? 'folder 'file)))))
       (haml (:div ([class (if entry "file-tree-name" "file-tree-name file-tree-root") cut]
                    [title (%title path entry decorations)]
                    [data-face (%face entry decorations)])

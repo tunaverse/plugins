@@ -1,6 +1,4 @@
 #!tuna
 (import (icons))
 
-(icons:define-set more-glyphs
-  (stylesheet "more-glyphs.css")
-  (names close moon))
+(icons:define-set more-glyphs (for interface) (folder "more-glyphs") (monochrome))

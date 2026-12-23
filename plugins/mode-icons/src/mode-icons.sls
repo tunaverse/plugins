@@ -13,14 +13,13 @@
 (define (for-mode mode)
   (unless (symbol? mode)
     (assertion-violation 'mode-icons:for-mode "not a mode" mode))
-  (or (exists (lambda (m)
-                (let ([own (tables:ref icons m #f)])
-                  (if (and own (icons:has? own))
-                      own
-                      (let ([language (%own-language-icon m)])
-                        (and language (icons:has? language) language)))))
-              (modes:ancestry mode))
-      'file))
+  (exists (lambda (m)
+            (let ([own (tables:ref icons m #f)])
+              (if (and own (icons:has-file-icon? own))
+                  own
+                  (let ([language (%own-language-icon m)])
+                    (and language (icons:has-file-icon? language) language)))))
+          (modes:ancestry mode)))
 
 (define (for-buffer buffer)
   (unless (buffers:buffer? buffer)
@@ -29,6 +28,9 @@
 
 (define (show-icon view)
   (let ([b (views:buffer view)])
-    (and b (icons:icon (for-buffer b)))))
+    (and b
+         (cond
+           [(for-buffer b) => icons:file-icon]
+           [else (icons:icon 'file)]))))
 
 (ui:define-segment icon (show show-icon))

@@ -417,10 +417,12 @@
 
 (define (%draw-file f view label)
   (let-values ([(name folder) (%name+folder f)])
-    (let ([path (%file-path f)] [state (%file-state f)] [description (%description f)])
+    (let* ([path (%file-path f)] [folder? (%folder-path? path)]
+           [icon (if folder? (file-icons:for-folder path #f) (file-icons:for-file path))]
+           [state (%file-state f)] [description (%description f)])
       (list
         (haml (:div.git-changes-file ([title description] [data-state (symbol->string state)])
-                (icons:icon (if (%folder-path? path) (file-icons:for-folder path #f) (file-icons:for-file path)))
+                (if icon (icons:file-icon icon) (icons:icon (if folder? 'folder 'file)))
                 (:div.git-changes-name
                   label
                   (when (and (eq? (shown-as) 'list) (not (string=? folder "")))

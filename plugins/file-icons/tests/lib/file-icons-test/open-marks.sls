@@ -2,5 +2,6 @@
 (import (icons))
 
 (icons:define-set open-marks
-  (stylesheet "marks.css")
-  (names folder-open folder-src-open folder-crate-open folder-store-open))
+  (for files)
+  (folder "marks")
+  (aliases (folder-open mark) (folder-src-open mark) (folder-crate-open mark) (folder-store-open mark)))

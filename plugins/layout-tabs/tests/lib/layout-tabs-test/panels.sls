@@ -44,7 +44,7 @@
 
 (ui:define-button add add-one)
 
-(define counter (%panel! " *Counter*" "Counter" 'counter (apply buffers:text '() (%counter-content 0))))
+(define counter (%panel! " *Counter*" "Counter" 'symbol-numeric (apply buffers:text '() (%counter-content 0))))
 
 (commands:define-command (show-tabs-panel)
   "Shows the tabs panel in the left sidebar and selects it."

@@ -1,4 +1,4 @@
 #!tuna
 (import (icons))
 
-(icons:define-set s (folder 42))
+(icons:define-set s (for files) (folder 42))

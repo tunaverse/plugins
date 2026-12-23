@@ -1,12 +1,12 @@
 #!tuna
 (import (web) (haml) (tables))
 
-(tables:define-table ranks "Maps a set of icons to its rank: of the sets that draw a name, the lowest-ranked draws it.")
+(tables:define-table ranks "Maps a set of icons to its rank: of the sets of one kind that draw a name, the lowest-ranked draws it.")
 
 (tables:define-table %sets)
 
 (module %internals
-  (check-main-thread make-picture-set make-stylesheet-set drawing-sets set-name set-draws? set-attributes)
+  (check-main-thread make-set drawing-set loaded? draw)
 
   (define main-thread (get-thread-id))
 
@@ -16,12 +16,7 @@
 
   (define-record-type icon-set
     (sealed #t)
-    (fields name pictures light-pictures))
-
-  (define (make-stylesheet-set name names)
-    (let ([table (make-eq-hashtable)])
-      (for-each (lambda (n) (hashtable-set! table n #t)) names)
-      (make-icon-set name table #f)))
+    (fields name kind monochrome? pictures light-pictures))
 
   (define (svg-base file)
     (let ([n (string-length file)])
@@ -31,7 +26,7 @@
     (let ([n (string-length s)] [k (string-length suffix)])
       (and (fx> k 0) (fx> n k) (string=? (substring s (fx- n k) n) suffix) (substring s 0 (fx- n k)))))
 
-  (define (make-picture-set who name files light aliases)
+  (define (make-set who name kind monochrome? files light aliases)
     (let ([pictures (make-eq-hashtable)] [light-pictures (make-hashtable string-hash string=?)] [found (make-hashtable string-hash string=?)])
       (for-each
         (lambda (base)
@@ -48,11 +43,7 @@
               (assertion-violation who "no picture in the folder for the alias" (car alias) (cdr alias)))
             (hashtable-set! pictures (car alias) base)))
         aliases)
-      (make-icon-set name pictures light-pictures)))
-
-  (define (set-draws? s icon) (hashtable-contains? (icon-set-pictures s) icon))
-
-  (define (set-name s) (icon-set-name s))
+      (make-icon-set name kind monochrome? pictures light-pictures)))
 
   (define ordered '())
   (define ordered-versions #f)
@@ -82,15 +73,21 @@
                 (loop (cdr sets) (cons (cons (car sets) r) ranked) bad)))))
       ordered))
 
+  (define (drawing-set kind icon)
+    (find (lambda (s) (and (eq? (icon-set-kind s) kind) (hashtable-contains? (icon-set-pictures s) icon))) (drawing-sets)))
+
+  (define (loaded? kind) (exists (lambda (s) (eq? (icon-set-kind s) kind)) (drawing-sets)))
+
   (define (picture-url s base)
     (string-append "url(\"" (web:file-url (icon-set-name s) (string-append base ".svg")) "\")"))
 
-  (define (set-attributes s icon)
-    (let ([base (hashtable-ref (icon-set-pictures s) icon #f)])
-      (and (string? base)
-           (let ([light (hashtable-ref (icon-set-light-pictures s) base #f)])
-             (string-append "--icons-url:" (picture-url s base)
-                            (if light (string-append ";--icons-light-url:" (picture-url s light)) "")))))))
+  (define (draw s icon fallback)
+    (let* ([base (hashtable-ref (icon-set-pictures s) icon #f)] [light (hashtable-ref (icon-set-light-pictures s) base #f)])
+      (haml (:span ([data-icon (symbol->string icon)] [data-icon-set (symbol->string (icon-set-name s))]
+                    [data-icon-monochrome (icon-set-monochrome? s)]
+                    [style "--icons-url:" (picture-url s base) (if light (string-append ";--icons-light-url:" (picture-url s light)) "")]
+                    [aria-hidden "true"])
+              fallback)))))
 
 (import %internals)
 
@@ -99,7 +96,7 @@
       id
       (string->symbol (format "~{~a~^/~}:~a" owner id))))
 
-(define (%define-picture-set! id folder light aliases)
+(define (%define-set! id kind folder monochrome? light aliases)
   (unless (string? folder)
     (assertion-violation 'icons:define-set "not a string" folder))
   (unless (or (not light) (and (string? light) (fx> (string-length light) 0)))
@@ -107,71 +104,57 @@
   (let ([name (%set-name (current-owner) id)])
     (tables:set! web:files name folder)
     (let ([files (directory-list (web:file-path name))])
-      (tables:set! %sets name (make-picture-set 'icons:define-set name files light aliases)))
-    name))
-
-(define (%define-stylesheet-set! id stylesheet names)
-  (unless (string? stylesheet)
-    (assertion-violation 'icons:define-set "not a string" stylesheet))
-  (let ([name (%set-name (current-owner) id)])
-    (tables:set! web:stylesheets name stylesheet)
-    (tables:set! %sets name (make-stylesheet-set name names))
+      (tables:set! %sets name (make-set 'icons:define-set name kind monochrome? files light aliases)))
     name))
 
 (define-syntax define-set
   (lambda (x)
-    (define (invalid c) (syntax-violation 'icons:define-set "invalid clause" x c))
-    (define (names-of c)
+    (define (parse c)
       (syntax-case c ()
-        [(_ n ...) (for-all identifier? #'(n ...)) (syntax->datum #'(n ...))]
-        [_ (invalid c)]))
-    (define (aliases-of c)
-      (syntax-case c ()
-        [(_ (n file) ...) (for-all identifier? #'(n ... file ...)) (syntax->datum #'((n . file) ...))]
-        [_ (invalid c)]))
-    (define (expression-of c)
-      (syntax-case c () [(_ e) #'e] [_ (invalid c)]))
+        [(k kind)
+         (and (eq? (syntax->datum #'k) 'for) (memq (syntax->datum #'kind) '(interface files)))
+         (cons 'for #''kind)]
+        [(k e) (memq (syntax->datum #'k) '(folder light)) (cons (syntax->datum #'k) #'e)]
+        [(k) (eq? (syntax->datum #'k) 'monochrome) (cons 'monochrome #'#t)]
+        [(k (name file) ...)
+         (and (eq? (syntax->datum #'k) 'aliases) (for-all identifier? #'(name ... file ...)))
+         (cons 'aliases #''((name . file) ...))]
+        [_ (syntax-violation 'icons:define-set "invalid clause" x c)]))
     (syntax-case x ()
       [(_ id clause ...)
        (identifier? #'id)
        (let loop ([clauses #'(clause ...)] [found '()])
-         (if (null? clauses)
-             (let ([given (lambda (k) (let ([c (assq k found)]) (and c (cdr c))))])
-               (cond
-                 [(and (given 'folder) (given 'stylesheet))
-                  (syntax-violation 'icons:define-set "a set has a folder or a stylesheet, not both" x)]
-                 [(given 'folder)
-                  (when (given 'names)
-                    (syntax-violation 'icons:define-set "a folder's names are its pictures' names; names goes with a stylesheet" x))
-                  #`(define-public id
-                      (%define-picture-set! 'id #,(expression-of (given 'folder))
-                        #,(if (given 'light) (expression-of (given 'light)) #'#f)
-                        '#,(datum->syntax #'id (if (given 'aliases) (aliases-of (given 'aliases)) '()))))]
-                 [(given 'stylesheet)
-                  (when (or (given 'light) (given 'aliases))
-                    (syntax-violation 'icons:define-set "light and aliases go with a folder" x))
-                  (unless (given 'names)
-                    (syntax-violation 'icons:define-set "a stylesheet's set needs a names clause" x))
-                  #`(define-public id
-                      (%define-stylesheet-set! 'id #,(expression-of (given 'stylesheet))
-                        '#,(datum->syntax #'id (names-of (given 'names)))))]
-                 [else (syntax-violation 'icons:define-set "a folder or a stylesheet clause is required" x)]))
-             (let* ([c (car clauses)]
-                    [k (syntax-case c () [(k . _) (identifier? #'k) (syntax->datum #'k)] [_ (invalid c)])])
-               (unless (memq k '(folder light aliases stylesheet names))
-                 (invalid c))
-               (when (assq k found)
-                 (syntax-violation 'icons:define-set "clause given twice" x c))
-               (loop (cdr clauses) (cons (cons k c) found)))))]
+         (if (pair? clauses)
+             (let ([c (parse (car clauses))])
+               (when (assq (car c) found)
+                 (syntax-violation 'icons:define-set "clause given twice" x (car clauses)))
+               (loop (cdr clauses) (cons c found)))
+             (let ([given (lambda (k default) (cond [(assq k found) => cdr] [else default]))])
+               (unless (and (given 'for #f) (given 'folder #f))
+                 (syntax-violation 'icons:define-set "a set needs a for clause and a folder clause" x))
+               (when (and (given 'monochrome #f) (given 'light #f))
+                 (syntax-violation 'icons:define-set "a monochrome set takes no light clause" x))
+               #`(define-public id
+                   (%define-set! 'id #,(given 'for #f) #,(given 'folder #f) #,(given 'monochrome #'#f)
+                     #,(given 'light #'#f) #,(given 'aliases #''()))))))]
       [_ (syntax-violation 'icons:define-set "expected (icons:define-set id clause ...)" x)])))
 
-(define (%drawing-set who icon)
+(define (%drawing-set who kind icon)
   (check-main-thread who)
   (unless (symbol? icon)
     (assertion-violation who "not an icon's name" icon))
-  (find (lambda (s) (set-draws? s icon)) (drawing-sets)))
+  (drawing-set kind icon))
 
-(define (has? icon) (and (%drawing-set 'icons:has? icon) #t))
+(define (has? icon) (and (%drawing-set 'icons:has? 'interface icon) #t))
+
+(define (has-file-icon? icon) (and (%drawing-set 'icons:has-file-icon? 'files icon) #t))
+
+(define %warned (make-eq-hashtable))
+
+(define (%warn-of-undrawn! icon)
+  (when (and (loaded? 'interface) (not (hashtable-contains? %warned icon)))
+    (hashtable-set! %warned icon #t)
+    (report-warning 'icons:icon "no loaded set of interface icons has ~s" icon)))
 
 (define icon
   (case-lambda
@@ -179,11 +162,12 @@
     [(name fallback)
      (unless (string? fallback)
        (assertion-violation 'icons:icon "not a string" fallback))
-     (let ([s (%drawing-set 'icons:icon name)])
-       (if s
-           (haml (:span ([data-icon (symbol->string name)] [data-icon-set (symbol->string (set-name s))]
-                         [style (set-attributes s name)] [aria-hidden "true"])
-                   fallback))
-           fallback))]))
+     (cond
+       [(%drawing-set 'icons:icon 'interface name) => (lambda (s) (draw s name fallback))]
+       [else (%warn-of-undrawn! name) fallback])]))
+
+(define (file-icon name)
+  (let ([s (%drawing-set 'icons:file-icon 'files name)])
+    (and s (draw s name ""))))
 
 (tables:set! web:stylesheets 'icons "icons/icons.css")

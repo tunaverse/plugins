@@ -125,7 +125,7 @@
     (set! %lists (append %lists (list l)))
     (modes:set-major-mode mode tree)
     (buffers:with-buffer tree
-      (options:set-local! layout:view-title name layout-tabs:icon 'agents buffers:revert-function refresh
+      (options:set-local! layout:view-title name layout-tabs:icon 'robot buffers:revert-function refresh
                           layout-split:heading? #t layout-split:header-title %heading layout-split:header-actions %header-actions)
       (hooks:add-local! agents:finders %agent-here -20)
       (hooks:add-local! completion:target-finders %row-target -20))
@@ -416,14 +416,14 @@
 (define (%status-icon a)
   (case (agents:status a)
     [(waiting) (icons:icon 'question "?")]
-    [(failed) (icons:icon 'failed "×")]
+    [(failed) (icons:icon 'error "×")]
     [(notified) (icons:icon 'bell "!")]
-    [(working) (icons:icon 'working "◐")]
-    [(finished) (icons:icon 'finished "✓")]
-    [(stopped) (icons:icon 'stopped "■")]
-    [(unknown) (icons:icon 'unknown "–")]
+    [(working) (icons:icon 'loading "◐")]
+    [(finished) (icons:icon 'pass-filled "✓")]
+    [(stopped) (icons:icon 'debug-stop "■")]
+    [(unknown) (icons:icon 'dash "–")]
     [(starting) (icons:icon 'ellipsis "…")]
-    [else (icons:icon 'idle "○")]))
+    [else (icons:icon 'circle-large "○")]))
 
 (define (%status-name a) (symbol->string (agents:status a)))
 
@@ -707,7 +707,7 @@
 (ui:define-action answer-action (title "Answer") (icon 'reply "↩") (command agents:answer))
 (ui:define-action aside-action (title "Set aside") (icon 'check "✓") (command agents:set-aside))
 (ui:define-action put-back-action (title "Put back") (icon 'check "✓") (command agents:set-aside))
-(ui:define-action stop-action (title "Stop its turn") (icon 'stop "■") (command agents:stop))
+(ui:define-action stop-action (title "Stop its turn") (icon 'stop-circle "■") (command agents:stop))
 (ui:define-action end-action (title "End") (icon 'close "×") (command agents:end))
 
 (define (%menu-title) (let ([a (%agent-here)]) (if a (agents:title a) "Agents")))

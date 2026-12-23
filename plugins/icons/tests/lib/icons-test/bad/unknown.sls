@@ -1,4 +1,4 @@
 #!tuna
 (import (icons))
 
-(icons:define-set s (folder "pictures") (rank 40))
+(icons:define-set s (for files) (folder "pictures") (rank 40))

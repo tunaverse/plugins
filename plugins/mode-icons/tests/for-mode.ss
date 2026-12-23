@@ -1,4 +1,4 @@
-(import (tuna) (test) (haml) (tables) (buffers) (views) (modes) (ui) (icons) (mode-icons)
+(import (tuna) (test) (haml) (tables) (buffers) (views) (modes) (ui) (icons) (codicons) (mode-icons)
         (mode-icons-test marks) (mode-icons-test modes))
 
 (define parent mode-icons-test/modes:parent)
@@ -33,19 +33,28 @@
   (check-equal? 'child-lang (mode-icons:for-mode grandchild))
   (tables:remove! mode-icons:icons parent))
 
-(test "with nothing drawn along the way, the icon is file"
-  (check-equal? 'file (mode-icons:for-mode bare)))
+(test "with nothing drawn along the way there is no icon, though a set of interface icons draws the name"
+  (tables:set! mode-icons:icons bare 'file)
+  (check (icons:has? 'file))
+  (check-equal? #f (mode-icons:for-mode bare))
+  (tables:remove! mode-icons:icons bare))
 
-(test "for-buffer is for-mode of the buffer's major mode, and the segment draws it"
+(define (segment b)
+  (let ([attributes (cdadr (cadr (html->sxml (ui:segment-content mode-icons:icon (views:make b)))))])
+    (map (lambda (name) (cadr (assq name attributes))) '(data-icon data-icon-set))))
+
+(test "for-buffer is for-mode of the buffer's major mode, and the segment draws it, or the interface's file for none"
   (let ([b (buffers:make "child" "")])
     (modes:set-major-mode child b)
     (check-equal? 'child-lang (mode-icons:for-buffer b))
-    (check-equal? '(span (@ (data-icon "child-lang") (data-icon-set "mode-icons-test/marks:marks") (aria-hidden "true")))
-                  (cadr (html->sxml (ui:segment-content mode-icons:icon (views:make b)))))))
+    (check-equal? '("child-lang" "mode-icons-test/marks:marks") (segment b))
+    (modes:set-major-mode bare b)
+    (check-equal? #f (mode-icons:for-buffer b))
+    (check-equal? '("file" "codicons:codicons") (segment b))))
 
 (test "for-mode and for-buffer check their arguments, and an entry must be an icon's name"
   (check-raises (raised? 'mode-icons:for-mode "not a mode") (mode-icons:for-mode "child"))
   (check-raises (raised? 'mode-icons:for-buffer "not a buffer") (mode-icons:for-buffer 'child))
   (tables:set! mode-icons:icons bare "file")
-  (check-raises (raised? 'icons:has? "not an icon's name") (mode-icons:for-mode bare))
+  (check-raises (raised? 'icons:has-file-icon? "not an icon's name") (mode-icons:for-mode bare))
   (tables:remove! mode-icons:icons bare))

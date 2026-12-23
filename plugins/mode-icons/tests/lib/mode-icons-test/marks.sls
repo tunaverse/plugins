@@ -2,5 +2,6 @@
 (import (icons))
 
 (icons:define-set marks
-  (stylesheet "marks.css")
-  (names parent-lang child-lang plugin-choice user-choice parent-choice))
+  (for files)
+  (folder "marks")
+  (aliases (parent-lang mark) (child-lang mark) (plugin-choice mark) (user-choice mark) (parent-choice mark)))
