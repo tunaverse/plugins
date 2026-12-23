@@ -54,7 +54,7 @@
     display: flex;
     flex: 0 1 auto;
     align-items: center;
-    gap: var(--ui-tree-row-gap, var(--tuna-space-2));
+    gap: inherit;
     min-inline-size: 0;
   }
 
@@ -103,7 +103,7 @@
   .git-changes-hidden {
     flex: none;
     box-sizing: border-box;
-    min-inline-size: 1.25rem;
+    min-inline-size: calc(1.25 * var(--tuna-icon-size, 1rem));
     text-align: center;
     font-size: var(--tuna-font-size-ui-tiny);
     font-variant-numeric: tabular-nums;
@@ -122,7 +122,7 @@
   .git-changes-count {
     padding-inline: var(--tuna-space-2);
     border-radius: var(--tuna-radius-full);
-    line-height: 1rem;
+    line-height: var(--tuna-icon-size, 1rem);
     color: var(--git-changes-count-color, var(--tuna-text));
     background-color: var(--git-changes-count-background, color-mix(in oklab, var(--tuna-text) 14%, transparent));
   }

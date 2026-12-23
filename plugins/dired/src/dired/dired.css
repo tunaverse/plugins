@@ -38,7 +38,7 @@
     display: grid;
     align-content: center;
     align-self: start;
-    inline-size: 1rem;
+    inline-size: var(--tuna-icon-size, 1rem);
     block-size: 1lh;
     color: var(--dired-icon-color, var(--tuna-text-muted));
   }

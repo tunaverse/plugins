@@ -250,14 +250,14 @@
   /* A heading's chevron sits in a gutter left of the text, as Magit's
      sits in the fringe, so a heading's text lines up with its body's. */
   .view-lines:has(.ui-section) {
-    padding-inline-start: var(--ui-section-gutter, 1.25rem);
+    padding-inline-start: var(--ui-section-gutter, calc(1.25 * var(--tuna-icon-size, 1rem)));
   }
 
   .ui-section-chevron {
     flex: none;
     text-align: center;
-    inline-size: var(--ui-section-gutter, 1.25rem);
-    margin-inline-start: calc(-1 * var(--ui-section-gutter, 1.25rem));
+    inline-size: var(--ui-section-gutter, calc(1.25 * var(--tuna-icon-size, 1rem)));
+    margin-inline-start: calc(-1 * var(--ui-section-gutter, calc(1.25 * var(--tuna-icon-size, 1rem))));
     color: var(--ui-section-chevron-text, var(--tuna-text-muted));
     cursor: pointer;
   }
@@ -314,11 +314,12 @@
   /* The row's own keymap is marked here, over the whole row, and its
      overlay would double the row's. */
   .ui-tree-row-content {
-    --ui-tree-step: var(--ui-tree-level-padding, var(--tuna-space-6));
+    --ui-tree-gap: calc(var(--ui-tree-row-gap, var(--tuna-space-2)) * var(--tuna-text-scale, 1));
+    --ui-tree-step: calc(var(--ui-tree-level-padding, var(--tuna-space-6)) * var(--tuna-text-scale, 1));
     position: relative;
     display: flex;
     align-items: center;
-    gap: var(--ui-tree-row-gap, var(--tuna-space-2));
+    gap: var(--ui-tree-gap);
     box-sizing: border-box;
     min-block-size: var(--ui-tree-row-height, var(--views-line-height, 1lh));
     padding-inline-start: calc(var(--tuna-space-1) + var(--ui-tree-depth) * var(--ui-tree-step));
@@ -333,7 +334,7 @@
     content: "";
     position: absolute;
     inset-block: 0;
-    inset-inline-start: calc(var(--tuna-space-1) + var(--ui-tree-chevron-size, 1rem) / 2);
+    inset-inline-start: calc(var(--tuna-space-1) + var(--ui-tree-chevron-size, var(--tuna-icon-size, 1rem)) / 2);
     inline-size: calc(var(--ui-tree-depth) * var(--ui-tree-step));
     background-image: repeating-linear-gradient(to right,
                         var(--ui-tree-guide-color, var(--tuna-border)) 0 var(--tuna-border-width),
@@ -343,7 +344,7 @@
 
   .ui-tree-chevron {
     flex: none;
-    inline-size: var(--ui-tree-chevron-size, 1rem);
+    inline-size: var(--ui-tree-chevron-size, var(--tuna-icon-size, 1rem));
     text-align: center;
     background-image: none;
     color: var(--ui-tree-chevron-color, var(--tuna-text-muted));
@@ -403,8 +404,8 @@
   .ui-action {
     display: inline-grid;
     place-items: center;
-    inline-size: var(--ui-action-size, 1.375rem);
-    block-size: 1.25rem;
+    inline-size: var(--ui-action-size, calc(1.375 * var(--tuna-icon-size, 1rem)));
+    block-size: calc(1.25 * var(--tuna-icon-size, 1rem));
     margin: 0;
     padding: 0;
     border: 0;
@@ -418,12 +419,12 @@
      follows them keeps to the row's end. Empty, it would leave the row's
      gap on both its sides, so it takes one back. */
   .ui-tree-row .ui-actions {
-    margin-inline: auto calc(-1 * var(--ui-tree-row-gap, var(--tuna-space-2)));
+    margin-inline: auto calc(-1 * var(--ui-tree-gap));
   }
 
   .ui-tree-row .ui-action {
     display: none;
-    block-size: min(1.25rem, var(--ui-tree-row-height, var(--views-line-height, 1lh)));
+    block-size: min(1.25 * var(--tuna-icon-size, 1rem), var(--ui-tree-row-height, var(--views-line-height, 1lh)));
   }
 
   .layout-view.selected .ui-tree-row[aria-current="true"] .ui-action {

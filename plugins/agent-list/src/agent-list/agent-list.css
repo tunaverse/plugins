@@ -8,8 +8,8 @@
   .agent-list-agent {
     flex: 1 1 auto;
     display: grid;
-    grid-template-columns: 1rem minmax(0, 1fr) auto auto;
-    column-gap: var(--tuna-space-2);
+    grid-template-columns: var(--tuna-icon-size, 1rem) minmax(0, 1fr) auto auto;
+    column-gap: inherit;
     align-items: center;
     min-inline-size: 0;
     padding-block: calc(var(--tuna-space-1) / 2);
@@ -30,7 +30,7 @@
     z-index: 1;
     inset-block: 0;
     inset-inline-end: 0;
-    inline-size: 1.25rem;
+    inline-size: calc(1.25 * var(--tuna-icon-size, 1rem));
     padding-block-end: var(--tuna-space-1);
   }
 
@@ -40,7 +40,7 @@
   }
 
   .ui-tree-row[aria-expanded] :is(.agent-list-line, .agent-list-agent:not(:has(.agent-list-line))) {
-    padding-inline-end: 1rem;
+    padding-inline-end: var(--tuna-icon-size, 1rem);
   }
 
   /* The marks stand where the lines of a tree's levels would run. */
@@ -51,12 +51,12 @@
   /* As high as a button, so that showing the buttons moves no row. */
   .agent-list-title,
   .agent-list-agent > .ui-actions {
-    min-block-size: 1.25rem;
+    min-block-size: calc(1.25 * var(--tuna-icon-size, 1rem));
   }
 
   .agent-list-mark {
     flex: none;
-    inline-size: 1rem;
+    inline-size: var(--tuna-icon-size, 1rem);
     text-align: center;
     color: var(--agent-list-idle-color, var(--tuna-text-faint));
   }
@@ -162,7 +162,6 @@
   }
 
   .agent-list-agent[data-status="working"] > .agent-list-mark > * {
-    display: inline-block;
     animation: var(--tuna-animation-spin);
   }
 

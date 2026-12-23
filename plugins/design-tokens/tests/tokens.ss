@@ -2,8 +2,8 @@
 
 (define token design-tokens-test/token-file:token)
 
-(test "the token file declares 565 custom properties: 499 primitives, 194 of them colours, and 66 semantic tokens"
-  (check-equal? '(565 499 194 66)
+(test "the token file declares 566 custom properties: 499 primitives, 194 of them colours, and 67 semantic tokens"
+  (check-equal? '(566 499 194 67)
     (list (length design-tokens-test/token-file:tokens) (length design-tokens-test/token-file:primitives) (length design-tokens-test/token-file:colour-primitives) (length design-tokens-test/token-file:semantic-names)))
   (check (for-all design-tokens-test/token-file:declared? (map (lambda (n) (string-append "--tuna-" n)) design-tokens-test/token-file:semantic-names))))
 
@@ -93,9 +93,9 @@
 (define type-scale-names
   (append (map (lambda (n) (format "font-size-~a" (+ n 1))) (iota 10))
           (map (lambda (n) (format "font-size-fluid-~a" (+ n 1))) (iota 4))
-          '("font-size-ui" "font-size-ui-small" "font-size-ui-tiny" "font-size-code" "font-size-prose")))
+          '("font-size-ui" "font-size-ui-small" "font-size-ui-tiny" "font-size-code" "font-size-prose" "icon-size")))
 
-(test "the font-size tokens are declared on :root and again on any element marked data-text-scale, each step and each semantic size's base times --tuna-text-scale, 1 by default"
+(test "the font-size tokens and the icon size are declared on :root and again on any element marked data-text-scale, each step and each semantic size's base times --tuna-text-scale, 1 by default"
   (let ([r (find (lambda (r) (and (string=? "defaults" (design-tokens-test/css:rule-layer r))
                                   (design-tokens-test/css:declaration r "--tuna-font-size-3")))
                  (design-tokens-test/css:rules design-tokens-test/token-file:text))])
@@ -103,8 +103,9 @@
     (check-equal? (map (lambda (n) (string-append "--tuna-" n)) type-scale-names)
                   (map car (design-tokens-test/css:rule-declarations r)))
     (check-equal? '("calc(0.75rem * var(--tuna-text-scale))" "calc(clamp(1.5rem, 6cqi, 2.5rem) * var(--tuna-text-scale))"
-                    "calc(var(--tuna-font-size-ui-base) * var(--tuna-text-scale))" "calc(var(--tuna-font-size-code-base) * var(--tuna-text-scale))")
-                  (map token '("font-size-1" "font-size-fluid-3" "font-size-ui" "font-size-code")))
+                    "calc(var(--tuna-font-size-ui-base) * var(--tuna-text-scale))" "calc(var(--tuna-font-size-code-base) * var(--tuna-text-scale))"
+                    "calc(1rem * var(--tuna-text-scale))")
+                  (map token '("font-size-1" "font-size-fluid-3" "font-size-ui" "font-size-code" "icon-size")))
     (check-equal? '("0.8125rem" "0.75rem" "0.6875rem" "0.875rem" "0.875rem")
                   (map token '("font-size-ui-base" "font-size-ui-small-base" "font-size-ui-tiny-base" "font-size-code-base" "font-size-prose-base")))
     (check-equal? "1" (token "text-scale"))))

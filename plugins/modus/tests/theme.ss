@@ -15,7 +15,7 @@
 (define colour-semantic-names
   (filter (lambda (n) (not (or (design-tokens-test/css:prefix? "font-" n) (design-tokens-test/css:prefix? "line-height" n)
                                (member n '("control-radius" "panel-radius" "border-width" "focus-width" "shadow-raised" "bar-size"
-                                           "control-size" "duration" "ease" "panel-inset" "row-padding")))))
+                                           "control-size" "icon-size" "duration" "ease" "panel-inset" "row-padding")))))
           design-tokens-test/token-file:semantic-names))
 
 ;; Modus's two options are variables the user declares, so the theme

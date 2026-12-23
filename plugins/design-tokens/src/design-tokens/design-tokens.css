@@ -686,6 +686,7 @@
     --tuna-font-size-ui-tiny: calc(var(--tuna-font-size-ui-tiny-base) * var(--tuna-text-scale));
     --tuna-font-size-code: calc(var(--tuna-font-size-code-base) * var(--tuna-text-scale));
     --tuna-font-size-prose: calc(var(--tuna-font-size-prose-base) * var(--tuna-text-scale));
+    --tuna-icon-size: calc(1rem * var(--tuna-text-scale));
   }
 
   /* A custom property cannot hold a keyframe rule, so each one ships

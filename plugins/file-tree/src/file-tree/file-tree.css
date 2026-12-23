@@ -9,7 +9,7 @@
      column. */
   .file-tree-icon {
     flex: none;
-    inline-size: 1rem;
+    inline-size: var(--tuna-icon-size, 1rem);
     color: var(--file-tree-icon-color, var(--tuna-text-muted));
   }
 

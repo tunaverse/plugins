@@ -3,7 +3,7 @@
 @layer defaults {
   .outline-list-icon {
     flex: none;
-    inline-size: 1rem;
+    inline-size: var(--tuna-icon-size, 1rem);
   }
 
   .outline-list-name {

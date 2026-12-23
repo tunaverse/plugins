@@ -30,7 +30,7 @@
     "error" "error-surface" "warning" "warning-surface" "success" "success-surface" "info" "info-surface"
     "added" "added-surface" "removed" "removed-surface" "changed" "changed-surface"
     "font-ui" "font-code" "font-size-ui" "font-size-ui-small" "font-size-ui-tiny" "font-size-code" "font-size-prose"
-    "font-size-ui-base" "font-size-ui-small-base" "font-size-ui-tiny-base" "font-size-code-base" "font-size-prose-base"
+    "font-size-ui-base" "font-size-ui-small-base" "font-size-ui-tiny-base" "font-size-code-base" "font-size-prose-base" "icon-size"
     "line-height-code" "line-height-prose" "panel-inset" "row-padding"
     "control-radius" "panel-radius" "border-width" "focus-width" "shadow-raised" "bar-size" "control-size"
     "duration" "ease"))
