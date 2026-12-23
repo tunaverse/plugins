@@ -1,5 +1,5 @@
 #!tuna
-(import (commands) (hooks) (options) (keys) (ask))
+(import (commands) (hooks) (options) (keys) (ask) (plugins))
 
 (options:define-option confirm-exit? #f boolean?
   "When true, ending:exit-tuna and ending:restart-tuna ask \"Really exit Tuna?\" before they end Tuna, unless an entry of ending:questions has asked.")
@@ -21,14 +21,20 @@
             [(ask:yes-or-no? question) (loop (cdr entries) #t)]
             [else #f])))))
 
+;; On iOS an app that ends itself looks to its user like a crash, and
+;; none can start itself again.
+(define (%app-only-closes?) (eq? plugins:system 'ios))
+
 (commands:define-command (exit-tuna)
-  "Exits Tuna, after asking each question of ending:questions, or \"Really exit Tuna?\" when none was asked and ending:confirm-exit? is true."
-  (when (%may-end? 'ending:exit-tuna 'exit)
-    (exit)))
+  "Exits Tuna, after asking each question of ending:questions, or \"Really exit Tuna?\" when none was asked and ending:confirm-exit? is true; on iOS, says how to close the app."
+  (cond
+    [(%app-only-closes?) (ask:message "To end Tuna, close the app: swipe it away in the app switcher")]
+    [(%may-end? 'ending:exit-tuna 'exit) (exit)]))
 
 (commands:define-command (restart-tuna)
-  "Ends Tuna and starts it again with the same arguments, after asking as ending:exit-tuna does, with restart for exit."
-  (when (%may-end? 'ending:restart-tuna 'restart)
-    (restart)))
+  "Ends Tuna and starts it again with the same arguments, after asking as ending:exit-tuna does, with restart for exit; on iOS, says how to do so."
+  (cond
+    [(%app-only-closes?) (ask:message "To restart Tuna, close the app, swiping it away in the app switcher, and open it again")]
+    [(%may-end? 'ending:restart-tuna 'restart) (restart)]))
 
 (keys:bind! keys:global "C-x C-c" exit-tuna)
