@@ -69,6 +69,25 @@
   (let ([file (%session-file server n "data")])
     (and (file-exists? file) (utf8->string (mail-test/maildir:read-file file)))))
 
+;; The text of a message the client broke off is kept too; only one whose
+;; end it sent is whole.
+(define (whole? server n)
+  (%wait-for-end! server n)
+  (file-exists? (%session-file server n "whole")))
+
+;; Larger than the client's socket buffers, so a server that stops
+;; reading stops msmtp's writes.
+(define (large-message id from to)
+  (let* ([header (message id from to)]
+         [line (string->utf8 (string-append (make-string 78 #\x) "\r\n"))]
+         [count 200000]
+         [n (bytevector-length line)]
+         [bytes (make-bytevector (fx+ (bytevector-length header) (fx* n count)))])
+    (bytevector-copy! header 0 bytes 0 (bytevector-length header))
+    (do ([i 0 (fx+ i 1)]) ((fx= i count))
+      (bytevector-copy! line 0 bytes (fx+ (bytevector-length header) (fx* i n)) n))
+    bytes))
+
 ;; A file that holds a password must be the user's alone, or msmtp
 ;; refuses it.
 (define write-msmtprc!
@@ -95,20 +114,35 @@
                      more))
         (list "\r\n" "Text of " id ".\r\n")))))
 
-(define %ended '())
+(define %c-kill (begin (load-shared-object #f) (foreign-procedure "kill" (int int) int)))
 
-(define (%note! item) (set! %ended (cons item %ended)))
+(define (kill-tuna!) (%c-kill (get-process-id) 9))
 
-;; The hooks come last, once the item's state is written and said, so an
-;; item has ended once either is called for it.
+(define (draft-path name) (string-append mail/send:drafts-folder "/" name))
+
+(define (make-draft! name)
+  (let ([draft (draft-path name)])
+    (mail-test/maildir:write-file! (string-append draft "/draft.tunamail") (string-append "Subject: " name "\n\nText\n"))
+    (mail-test/maildir:write-file! (string-append draft "/photo.png") "not a picture")
+    draft))
+
+;; What the outbox held when it last told of a change, which it does once
+;; an item's state is written and said.
+(define %unended '())
+
+(define (%unended? item)
+  (case (mail/send:item-state item)
+    [(queued submitting) #t]
+    [(accepted) (not (mail/send:item-error item))]
+    [else #f]))
+
+(define (%note!) (set! %unended (filter %unended? (mail/send:items))))
+
 (define (outcome item)
-  (test-runner:wait-until (lambda () (memq item %ended))
+  (test-runner:wait-until (lambda () (not (memq item %unended)))
     (lambda () (map (lambda (i) (list (mail/send:item-id i) (mail/send:item-state i) (mail/send:item-error i)))
                     (mail/send:items))))
-  (set! %ended (remq item %ended))
   (mail/send:item-state item))
 
-(define (ended? item) (and (memq item %ended) #t))
-
-(hooks:add! mail/send:accepted %note!)
-(hooks:add! mail/send:failed %note!)
+(%note!)
+(hooks:add! mail/send:changed %note!)

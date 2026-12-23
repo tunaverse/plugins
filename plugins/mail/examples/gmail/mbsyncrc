@@ -1,0 +1,51 @@
+# For ~/.mbsyncrc. Write your address under IMAPAccount. Make an app
+# password at https://myaccount.google.com/apppasswords, which needs
+# 2-Step Verification, and store it with:
+#   secret-tool store --label="mail gmail" service mail account gmail
+# On a Mac, store it and read it with:
+#   security add-generic-password -s mail -a gmail -w
+#   PassCmd "security find-generic-password -s mail -a gmail -w"
+
+# These copy mail down and change nothing on the server. To send read
+# marks, archiving and deleting back to it, write Sync All, Create Both
+# and Expunge Both, and turn auto-expunge off in Gmail's IMAP settings.
+Sync Pull
+Create Near
+Expunge Near
+Remove Near
+
+CopyArrivalDate yes
+SyncState *
+
+# isync before 1.5 spells TLSType as SSLType.
+IMAPAccount gmail
+Host imap.gmail.com
+User robin.vale@gmail.com
+PassCmd "secret-tool lookup service mail account gmail"
+TLSType IMAPS
+
+IMAPStore gmail-remote
+Account gmail
+
+MaildirStore gmail-local
+Path ~/Mail/gmail/
+Inbox ~/Mail/gmail/INBOX
+SubFolders Verbatim
+
+# Channels are copied in this order, so the inbox can be read first.
+Channel gmail-inbox
+Far :gmail-remote:
+Near :gmail-local:
+Patterns INBOX
+
+Channel gmail-folders
+Far :gmail-remote:
+Near :gmail-local:
+Patterns "[Gmail]/Drafts" "[Gmail]/Trash" "[Gmail]/Spam"
+
+# Gmail keeps every message but the trash and spam here, whatever its
+# labels, so a label's own folder would hold second copies.
+Channel gmail-all-mail
+Far :gmail-remote:
+Near :gmail-local:
+Patterns "[Gmail]/All Mail"

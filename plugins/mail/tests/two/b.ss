@@ -18,4 +18,6 @@
   (check-equal? 'accepted (mail-test/sending:outcome t2))
   (check-equal? (list t1) (mail/send:items))
   (check-equal? 'submitting (mail/send:item-state t1))
+  (check-equal? 'submitting (mail/send:item-state (mail/send:draft-item (mail-test/sending:draft-path "t1"))))
+  (check-equal? '(#t #f) (map (lambda (name) (file-exists? (mail-test/sending:draft-path name))) '("t1" "t2")))
   (check-equal? '("Sending mail…" "Mail sent") (reverse said)))

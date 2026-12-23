@@ -1,7 +1,7 @@
 (import (tuna) (test) (test-runner) (tables) (hooks) (options) (processes) (buffers) (document)
         (mail store) (mail sync) (mail-test maildir) (mail-test server))
 
-(mail-test/maildir:require-programs! '("notmuch" "mbsync" "dovecot" "openssl"))
+(mail-test/maildir:require-programs! '("notmuch" "mbsync" "dovecot" "openssl" "python3"))
 (mail-test/server:require-sessions!)
 (mail-test/maildir:sample!)
 (mail-test/maildir:hear!)
@@ -50,13 +50,19 @@
 (test "before any sync there is no result"
   (check-equal? #f last-before-any))
 
-(test "a sync runs mbsync --all as a process a quit does not ask about, then indexes, and says how many arrived"
+(define (mbsync? p) (equal? '("mbsync" "-V" "--all") (processes:command-line p)))
+
+(define (wait-for-mbsync!) (test-runner:wait-until (lambda () (exists mbsync? (processes:all)))))
+
+(define (unread-said n) (format "Mail synced: ~a unread in the inbox" n))
+
+(test "a sync runs mbsync -V --all as a process a quit does not ask about, then indexes, and says how many are unread in the inbox"
   (mail-test/server:write-mbsyncrc! (list alice))
   (for-each (lambda (i) (deliver! "alice" (format "s~a@example.net" i) (format "Server ~a" i))) '(1 2 3))
-  (let ([changes '()] [started 0])
-    (let ([note-change (lambda (q) (set! changes (cons q changes)))] [note-start (lambda () (set! started (fx+ started 1)))])
+  (tables:set! mail/store:accounts "srv" (mail/store:account [maildir "srv"] [addresses "alice@example.org"]))
+  (let ([changes 0] [before (mail/store:count "tag:unread and folder:purelymail/INBOX or tag:unread and folder:personal-gmail/INBOX")])
+    (let ([note-change (lambda () (set! changes (fx+ changes 1)))])
       (hooks:add! mail/store:changed note-change)
-      (hooks:add! mail/sync:started note-start)
       (let-values ([(result said)
                     (said-after
                       (lambda ()
@@ -64,30 +70,30 @@
                           (lambda ()
                             (mail/sync:run)
                             (check (mail/sync:running?))
-                            (let ([p (find (lambda (p) (equal? '("mbsync" "--all") (processes:command-line p))) (processes:all))])
+                            (wait-for-mbsync!)
+                            (let ([p (find mbsync? (processes:all))])
                               (check (processes:process? p))
                               (check-equal? #f (processes:query-on-exit? p)))))))])
         (hooks:remove! mail/store:changed note-change)
-        (hooks:remove! mail/sync:started note-start)
         (unless (eq? 'ok (mail/sync:result-status result))
           (display (mail-test/server:log-text) (current-error-port)))
-        (check-equal? '("Syncing mail…" "Mail synced: 3 new") said)
-        (check-equal? 1 started)
+        (check-equal? (list "Syncing mail…" (unread-said (+ before 3))) said)
         (check-equal? 'ok (mail/sync:result-status result))
         (check-equal? 3 (mail/sync:result-added result))
         (check-equal? #f (mail/sync:result-message result))
         (check (integer? (mail/sync:result-ended result)))
         (check (eq? result (mail/sync:last-result)))
         (check-equal? #f (mail/sync:running?))
-        (check (member #f changes))
-        (check-equal? '("srv/INBOX") (mail-test/maildir:message-folders "s1@example.net")))))
-  (let-values ([(result said) (said-after sync!)])
-    (check-equal? '("Syncing mail…" "Mail synced: no new mail") said)))
+        (check-equal? 1 changes)
+        (check-equal? '("srv/INBOX") (mail-test/maildir:message-folders "s1@example.net"))))
+    (let-values ([(result said) (said-after sync!)])
+      (check-equal? (list "Syncing mail…" (unread-said (+ before 3))) said))))
 
-(test "a sync asked for while one runs starts nothing"
+(test "a sync asked for while one runs starts nothing and says how to stop it"
   (let-values ([(result said)
                 (said-after (lambda () (finished-after (lambda () (mail/sync:run) (mail/sync:run)))))])
-    (check-equal? '("Syncing mail…" "Mail is already syncing" "Mail synced: no new mail") said)))
+    (check-equal? '("Syncing mail…" "Mail is syncing; C-u G stops it") (list-head said 2))
+    (check-equal? 3 (length said))))
 
 (test "a PassCmd that fails fails the sync with its own line"
   (mail-test/server:write-mbsyncrc! '(("srv" "alice" "sh -c 'echo no item found >&2; exit 1'")))
@@ -105,30 +111,70 @@
     (check-equal? "Mail sync failed: false exited with code 1" (cadr said)))
   (options:unset! mail/sync:command))
 
-(test "a channel refused does not stop the others, and the index after the failure counts what arrived"
-  (mail-test/server:write-mbsyncrc! (list alice '("bad" "bob" "printf wrong")))
+(define (channels-and-errors)
+  (filter (lambda (l) (or (and (fx> (string-length l) 8) (string=? "Channel " (substring l 0 8)))
+                          (mail-test/maildir:contains? l "[AUTHENTICATIONFAILED]")))
+          (mail-test/maildir:split-lines (sync-text))))
+
+(test "a channel refused does not stop the others, and is named above its error, whatever follows it"
+  (mail-test/server:write-mbsyncrc! (list alice '("bad" "bob" "printf wrong") '("last" "alice" "printf secret")))
   (for-each (lambda (i) (deliver! "alice" (format "t~a@example.net" i) (format "Second ~a" i))) '(1 2 3))
   (let-values ([(result said) (said-after sync!)])
     (check-equal? 'failed (mail/sync:result-status result))
     (check-equal? 3 (mail/sync:result-added result))
     (check (mail-test/maildir:contains? (mail/sync:result-message result) "[AUTHENTICATIONFAILED]"))
-    (check-equal? (format "Mail sync failed: ~a; 3 new" (mail/sync:result-message result)) (cadr said))))
+    (check-equal? (string-append "Mail sync failed: " (mail/sync:result-message result)) (cadr said))
+    (check-equal? (list "Channel srv" "Channel bad" (mail/sync:result-message result) "Channel last") (channels-and-errors))))
 
 (test "the sync's buffer holds the command line, what the program wrote, how it ended and the index"
   (let ([text (sync-text)])
-    (check (mail-test/maildir:contains? text "mbsync --all\n"))
-    (check (mail-test/maildir:contains? text "[AUTHENTICATIONFAILED]"))
+    (check (mail-test/maildir:contains? text "mbsync -V --all\n"))
     (check (mail-test/maildir:contains? text "mbsync exited with code 1\n"))
     (check (mail-test/maildir:contains? text "notmuch new: 3 new\n"))
     (check (buffers:read-only? (buffers:find "*mail-sync*")))))
 
+(test "the sync's buffer keeps the newest million characters, from the start of a line"
+  (options:set! mail/sync:command '("sh" "-c" "yes 'a line of forty characters, forty in all' | head -n 30000; echo the last line"))
+  (sync!)
+  (options:unset! mail/sync:command)
+  (let* ([text (sync-text)] [lines (mail-test/maildir:split-lines text)])
+    (check (fx<= (string-length text) 1000000))
+    (check (fx> (string-length text) 990000))
+    (check-equal? "a line of forty characters, forty in all" (car lines))
+    (check (member "the last line" lines))))
+
+(test "mail another program is syncing is told as that, not as a failure, and indexed"
+  (mail-test/server:write-mbsyncrc! (list alice))
+  (let* ([marker (mail-test/maildir:home "holding")]
+         [holder (processes:start "python3"
+                   (list "-c" (string-append "import fcntl,sys,time; f=open(sys.argv[1],'a'); fcntl.lockf(f,fcntl.LOCK_EX); "
+                                "open(sys.argv[2],'w').close(); time.sleep(600)")
+                     (mail-test/maildir:home "Mail" "srv" "INBOX" ".mbsyncstate.lock") marker)
+                   (lambda (bytes end) (void)) (lambda (status) (void)) (processes:options [query-on-exit #f]))])
+    (test-runner:wait-until (lambda () (file-exists? marker)))
+    (local! "beside1@example.org")
+    (let-values ([(result said) (said-after sync!)])
+      (check-equal? '("Syncing mail…" "Another sync is running") said)
+      (check-equal? 'locked (mail/sync:result-status result))
+      (check-equal? #f (mail/sync:result-message result))
+      (check-equal? 1 (mail/sync:result-added result)))
+    (processes:stop! holder)))
+
 (test "a sync stopped while it runs still indexes and says it stopped"
   (mail-test/server:write-mbsyncrc! '(("srv" "alice" "sleep 600")))
   (local! "stop1@example.org")
-  (let-values ([(result said) (said-after (lambda () (finished-after (lambda () (mail/sync:run) (mail/sync:stop)))))])
-    (check-equal? '("Syncing mail…" "Mail sync stopped; 1 new") said)
+  (let-values ([(result said) (said-after (lambda () (finished-after (lambda () (mail/sync:run) (wait-for-mbsync!) (mail/sync:stop)))))])
+    (check-equal? '("Syncing mail…" "Mail sync stopped") said)
     (check-equal? 'stopped (mail/sync:result-status result))
     (check-equal? 1 (mail/sync:result-added result))))
+
+(test "a sync stopped before its program has started never starts it"
+  (options:set! mail/sync:command (list "touch" (mail-test/maildir:home "synced")))
+  (let-values ([(result said) (said-after (lambda () (finished-after (lambda () (mail/sync:run) (mail/sync:stop)))))])
+    (check-equal? '("Syncing mail…" "Mail sync stopped") said)
+    (check-equal? 'stopped (mail/sync:result-status result))
+    (check-equal? #f (file-exists? (mail-test/maildir:home "synced"))))
+  (options:unset! mail/sync:command))
 
 (test "stop with no sync running says so"
   (let-values ([(result said) (said-after mail/sync:stop)])
@@ -151,7 +197,7 @@
                           (mail/sync:run)
                           (mail/sync:stop)
                           (mail-test/maildir:write-file! gate "")))))])
-      (check-equal? '("Syncing mail…" "Mail is indexing; it ends by itself" "Mail synced: no new mail") said)))
+      (check-equal? '("Syncing mail…" "Mail is indexing; it ends by itself") (list-head said 2))))
   (no-hook! "pre-new")
   (options:unset! mail/sync:command))
 
@@ -165,7 +211,7 @@
   (options:set! mail/sync:command '("no-such-mbsync" "--all"))
   (local! "missing1@example.org")
   (let-values ([(result said) (said-after sync!)])
-    (check-equal? "Mail sync failed: could not start no-such-mbsync; 1 new" (cadr said)))
+    (check-equal? "Mail sync failed: could not start no-such-mbsync" (cadr said)))
   (options:unset! mail/sync:command))
 
 (test "with no sync command a sync only indexes, with notmuch's hooks"
@@ -173,7 +219,8 @@
   (hook-file! "pre-new" (format "touch ~a\n" (mail-test/maildir:home "pre-new-ran")))
   (local! "hooked1@example.org")
   (let-values ([(result said) (said-after sync!)])
-    (check-equal? '("Syncing mail…" "Mail synced: 1 new") said)
+    (check-equal? 1 (mail/sync:result-added result))
+    (check (mail-test/maildir:contains? (cadr said) "Mail synced: "))
     (check (file-exists? (mail-test/maildir:home "pre-new-ran"))))
   (no-hook! "pre-new")
   (options:unset! mail/sync:command))
@@ -214,6 +261,6 @@
   (mail-test/maildir:run! "mbsync" "--all")
   (mail-test/maildir:notmuch "new")
   (check-equal? '("From the timer")
-    (map mail/store:thread-subject (mail/store:search "id:outside1@example.net"))))
+    (map mail/store:thread-subject (mail/store:search "id:outside1@example.net" 100 #f))))
 
 (mail-test/server:stop!)

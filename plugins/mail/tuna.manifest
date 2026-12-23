@@ -1,3 +1,8 @@
+(library chez-haml
+  (git "https://github.com/jaybonthius/chez-haml.git")
+  (commit "ec84c27bc73ce1b5972279c54def256e15d86ea8")
+  (library-directories ("src" . "build/obj/src"))
+  (build))
 (library chez-json
   (git "https://github.com/jaybonthius/chez-json.git")
   (commit "542c745ae1dcbe914b033df7cb8483ec4d9c26f3")
@@ -8,3 +13,23 @@
   (commit "ead147b259339a2652c8be69e8106c33d3f6b0e9")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "-s" "layout" "LAYOUT=src/build/host/layout.ss"))
+(library chez-html
+  (git "https://github.com/jaybonthius/chez-html.git")
+  (commit "844d5df519c3eff41cd05422b0eb7ef0343e0c9f")
+  (library-directories ("src" . "build/obj/src"))
+  (build))
+(library chez-url
+  (git "https://github.com/jaybonthius/chez-url.git")
+  (commit "ab9133ae0d5db203dee08393569cd09b0003182c")
+  (library-directories ("src" . "build/obj/src"))
+  (build))
+(library chez-base64
+  (git "https://github.com/jaybonthius/chez-base64.git")
+  (commit "240370b7544372a8a7f3d5757f6b3e95071f27ec")
+  (library-directories ("src" . "build/obj/src"))
+  (build))
+(library chez-mime
+  (git "https://github.com/jaybonthius/chez-mime.git")
+  (commit "a8120ad257c246af0e25e74d052ddacffc10e1d2")
+  (library-directories ("src" . "build/obj/src"))
+  (build))

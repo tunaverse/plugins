@@ -1,0 +1,36 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .mail-setup {
+    font-family: var(--tuna-font-ui);
+  }
+
+  .mail-setup-title {
+    margin: 0;
+    line-height: inherit;
+    padding-block: var(--tuna-space-3);
+    padding-inline-start: 1.5rem;
+    font-size: calc(var(--tuna-font-size-prose) * 1.25);
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .mail-setup-check,
+  .mail-setup-hint {
+    padding-inline-start: 3rem;
+    padding-block: var(--tuna-space-1);
+  }
+
+  .mail-setup-check {
+    position: relative;
+  }
+
+  .mail-setup-mark {
+    position: absolute;
+    inset-inline-start: 1.5rem;
+    color: var(--tuna-error);
+  }
+
+  .mail-setup-check[data-ok="true"] > .mail-setup-mark {
+    color: var(--tuna-success);
+  }
+}

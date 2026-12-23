@@ -1,0 +1,13 @@
+@layer defaults, themes, preferences;
+
+@layer defaults.faces {
+  [data-face="mail.draft"] {
+    color: var(--mail-draft-color, revert-layer);
+    background-color: var(--mail-draft-background, revert-layer);
+    font-weight: var(--mail-draft-font-weight, revert-layer);
+    font-style: var(--mail-draft-font-style, revert-layer);
+    font-family: var(--mail-draft-font-family, var(--tuna-font-ui));
+    font-size: var(--mail-draft-font-size, revert-layer);
+    text-decoration: var(--mail-draft-text-decoration, revert-layer);
+  }
+}

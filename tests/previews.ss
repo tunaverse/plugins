@@ -75,7 +75,7 @@
      diagnostics-list:next-diagnostic diagnostics-list:previous-diagnostic occur:show-next occur:show-previous
      outline-list:next-entry outline-list:previous-entry next-error:next-error next-error:previous-error)
     ("It goes to a place only the text's structure tells, often one not drawn."
-     chat:next-message chat:previous-message conflicts:next conflicts:previous conflicts:merge-next conflicts:merge-previous
+     chat:next-message chat:previous-message mail:next-message mail:previous-message conflicts:next conflicts:previous conflicts:merge-next conflicts:merge-previous
      diff-mode:hunk-next diff-mode:hunk-previous git-blame:next-chunk git-blame:previous-chunk
      git-mode:next-reference git-mode:previous-reference sexp:forward-list sexp:backward-list)
     ("It changes the buffer or a row's mark."

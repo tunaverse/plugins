@@ -1,11 +1,13 @@
 #!tuna
-(import (mail store) (processes) (timers) (options) (hooks) (tables) (ask) (plugins) (only (plugins locks) try-lock-file! unlock-file!)
-        (only (host) host-sync-file!))
+(import (mail store) (mail on-thread) (processes) (timers) (options) (hooks) (tables) (ask) (plugins)
+        (only (plugins locks) try-lock-file! unlock-file!)
+        (only (host) host-sync-file!) (only (mail html) clean-text)
+        (only (mail address) sendable-address?))
 
 (define %self (current-owner))
 
 (options:define-option program '("msmtp") processes:command-line?
-  "The sending program and its leading arguments, run with no shell; it takes msmtp's options.")
+  "The sending program and its leading arguments, which no shell reads; it takes msmtp's options.")
 
 ;; msmtp reads the value as a C int. 600 is RFC 5321 §4.5.3.2's longest
 ;; client timeout, for the server's reply to the message's end; msmtp has
@@ -13,17 +15,15 @@
 (options:define-option timeout 600 (lambda (v) (and (fixnum? v) (fx<= 1 v 2147483647)))
   "Seconds msmtp waits for each read from or write to the server; a run ends after three times this.")
 
-(hooks:define-hook accepted
-  "Called with an item once the server has taken it and its sent copy is filed, or could not be.")
-
-(hooks:define-hook failed
-  "Called with an item when it becomes failed or unknown.")
+(hooks:define-hook changed
+  "Called with no arguments after every change of the outbox: an item added, sent, ended or removed.")
 
 (define-enumeration state (queued submitting accepted failed unknown) %state-set)
 
 (define-record-type (%item %make-item item?)
   (sealed #t)
-  (fields id account-name sender recipients replying-to submitted (mutable state) (mutable error)))
+  (fields id account-name sender recipients replying-to (mutable draft-name) draft-saved submitted (mutable state) (mutable error) (mutable filed?)
+    (mutable stored)))
 
 (define (%check-item who v) (unless (item? v) (assertion-violation who "not an outbox item" v)))
 
@@ -31,6 +31,9 @@
 (define (item-sender v) (%check-item 'mail/send:item-sender v) (%item-sender v))
 (define (item-recipients v) (%check-item 'mail/send:item-recipients v) (%item-recipients v))
 (define (item-replying-to v) (%check-item 'mail/send:item-replying-to v) (%item-replying-to v))
+(define (item-draft v)
+  (%check-item 'mail/send:item-draft v)
+  (let ([name (%item-draft-name v)]) (and name (string-append drafts-folder "/" name))))
 (define (item-submitted v) (%check-item 'mail/send:item-submitted v) (%item-submitted v))
 (define (item-state v) (%check-item 'mail/send:item-state v) (%item-state v))
 (define (item-error v) (%check-item 'mail/send:item-error v) (%item-error v))
@@ -48,17 +51,34 @@
 ;; run had begun; each item's files are on disk before either counts.
 (define %folder (string-append (plugins:data-folder) "/mail/outbox"))
 
+(define drafts-folder (string-append (plugins:data-folder) "/mail/drafts"))
+
+(define draft-file-name "draft.tunamail")
+
+;; A draft's folder is deleted with all it holds, so an item names it only
+;; by its name in drafts-folder.
+(define (%draft-name? v)
+  (and (string? v) (not (member v '("" "." ".."))) (string=? (path-last v) v)))
+
+(define (%draft-name who draft)
+  (let ([name (and (string? draft) (path-last draft))])
+    (unless (and (%draft-name? name) (string=? draft (string-append drafts-folder "/" name)))
+      (assertion-violation who "not a folder in mail/send:drafts-folder" draft))
+    name))
+
 (define (%id-path id extension) (string-append %folder "/" id extension))
 
 (define (%path item extension) (%id-path (%item-id item) extension))
 
-(define (%item->bytes item state error)
+(define (%item->bytes item state error filed?)
   (string->utf8
     (parameterize ([print-level #f] [print-length #f] [print-radix 10] [print-graph #f])
       (format "~s\n"
         (list (cons 'account (%item-account-name item)) (cons 'sender (%item-sender item))
               (cons 'recipients (%item-recipients item)) (cons 'replying-to (%item-replying-to item))
-              (cons 'submitted (%item-submitted item)) (cons 'state state) (cons 'error error))))))
+              (cons 'draft (%item-draft-name item)) (cons 'draft-saved (%item-draft-saved item))
+              (cons 'submitted (%item-submitted item)) (cons 'state state) (cons 'error error)
+              (cons 'filed filed?))))))
 
 (define (%item-from-datum id datum)
   (let ([field (lambda (name check)
@@ -69,12 +89,16 @@
           [sender (field 'sender string?)]
           [recipients (field 'recipients (lambda (v) (or (not v) (and (list? v) (for-all string? v)))))]
           [replying-to (field 'replying-to string-or-false?)]
+          [draft (field 'draft (lambda (v) (or (not v) (%draft-name? v))))]
+          [draft-saved (field 'draft-saved
+                         (lambda (v) (or (not v) (and (pair? v) (for-all (lambda (n) (and (integer? n) (exact? n))) (list (car v) (cdr v)))))))]
           [submitted (field 'submitted (lambda (v) (and (integer? v) (exact? v))))]
           [state (field 'state %state?)]
-          [error (field 'error string-or-false?)])
-      (and account sender recipients replying-to submitted state error
-           (%make-item id (cdr account) (cdr sender) (cdr recipients) (cdr replying-to) (cdr submitted)
-                       (cdr state) (cdr error))))))
+          [error (field 'error string-or-false?)]
+          [filed (field 'filed boolean?)])
+      (and account sender recipients replying-to draft draft-saved submitted state error filed
+           (%make-item id (cdr account) (cdr sender) (cdr recipients) (cdr replying-to) (cdr draft) (cdr draft-saved)
+                       (cdr submitted) (cdr state) (cdr error) (cdr filed) (list (cdr state) (cdr error) (cdr filed) (cdr draft)))))))
 
 (define (%read-bytes path)
   (call-with-port (open-file-input-port path)
@@ -151,33 +175,95 @@
       (rename-file temporary path))
     (%sync-folder! (path-parent path))))
 
-;; A raise in a task is reported where it ends, and again by whoever
-;; handles it, so a task's raise is carried back to the caller as a value.
-(define (%caught thunk)
-  (guard (c [#t (cons 'raised c)])
-    (call-with-values thunk (lambda results (cons 'returned results)))))
+(define (%save-as! item state error filed?)
+  (let ([bytes (%item->bytes item state error filed?)])
+    (mail/on-thread:call (lambda () (%write-file! (%path item ".ss") bytes)))
+    (%item-stored-set! item (list state error filed? (%item-draft-name item)))))
 
-(define (%result who how detail)
-  (if (eq? how 'returned)
-      (if (eq? (car (car detail)) 'raised) (raise (cdr (car detail))) (apply values (cdr (car detail))))
-      (error who (format "the outbox's work was ~a" how))))
+(define (%save! item) (%save-as! item (%item-state item) (%item-error item) (%item-filed? item)))
 
-;; Flushing waits on the disk, which must not hold the main thread.
-(define (%on-thread thunk)
-  (let-values ([(how detail) (join-task (fork-task (lambda (restore) (%caught thunk))))])
-    (%result 'mail/send how detail)))
+(define (%try-save-as! item state error filed?)
+  (or (equal? (%item-stored item) (list state error filed? (%item-draft-name item)))
+      (guard (c [(error? c) (report c) #f])
+        (%save-as! item state error filed?)
+        #t)))
 
-(define (%save-as! item state error)
-  (let ([bytes (%item->bytes item state error)])
-    (%on-thread (lambda () (%write-file! (%path item ".ss") bytes)))))
-
-(define (%save! item) (%save-as! item (%item-state item) (%item-error item)))
+(define (%try-save! item) (%try-save-as! item (%item-state item) (%item-error item) (%item-filed? item)))
 
 (define (%delete-files! item)
-  (%on-thread
+  (mail/on-thread:call
     (lambda ()
-      (for-each (lambda (extension) (delete-file (%path item extension) #f)) '(".eml" ".ss" ".lock"))
+      (when (file-exists? (%path item ".eml")) (delete-file (%path item ".eml") #t))
+      (for-each (lambda (extension) (delete-file (%path item extension) #f)) '(".ss" ".lock"))
       (%sync-folder! %folder))))
+
+(define (%delete-tree! path)
+  (cond
+    [(file-directory? path #f)
+     (for-each (lambda (name) (%delete-tree! (string-append path "/" name))) (directory-list path))
+     (delete-directory path #t)]
+    [else (delete-file path #t)]))
+
+;; The user's alone, since a draft can hold what its file's own folder
+;; keeps from others.
+(define (make-draft-folder! name)
+  (unless (%draft-name? name) (assertion-violation 'mail/send:make-draft-folder! "not a folder's name" name))
+  (let ([folder (string-append drafts-folder "/" name)])
+    (mail/on-thread:call
+      (lambda ()
+        (%make-folder! drafts-folder)
+        (mkdir folder #o700)
+        (%sync-folder! drafts-folder)))
+    folder))
+
+;; The deletion is flushed, or a power cut could bring back a draft whose
+;; item, deleted after it, no longer tells that it was sent.
+(define (delete-draft! draft)
+  (%draft-name 'mail/send:delete-draft! draft)
+  (mail/on-thread:call
+    (lambda ()
+      (when (file-exists? draft #f)
+        (%delete-tree! draft)
+        (%sync-folder! drafts-folder)))))
+
+(define (draft-saved draft)
+  (let ([path (string-append drafts-folder "/" (%draft-name 'mail/send:draft-saved draft) "/" draft-file-name)])
+    (guard (c [(i/o-error? c) #f])
+      (let ([time (file-modification-time path)]) (cons (time-second time) (time-nanosecond time))))))
+
+;; Another Tuna, or a buffer a restart opened again, can save the draft
+;; while its message is on its way, and what was written then is nowhere
+;; else. A draft with no text left is one half deleted.
+(define (draft-changed? item)
+  (%check-item 'mail/send:draft-changed? item)
+  (let* ([draft (item-draft item)] [saved (and draft (draft-saved draft))])
+    (and saved (not (equal? saved (%item-draft-saved item))))))
+
+(define (%message-name-file draft) (string-append draft "/.message-name"))
+
+(define (message-name draft)
+  (let ([name (%draft-name 'mail/send:message-name draft)])
+    (guard (c [(i/o-error? c) name]) (utf8->string (%read-bytes (%message-name-file draft))))))
+
+;; A draft written on after its message went out is another message: under
+;; the first one's id a mail program would take it for a second copy and
+;; hide it.
+(define (renew-message-name! draft)
+  (let* ([now (current-time)] [part (lambda (n) (string-downcase (number->string n 36)))]
+         [name (string-append (%draft-name 'mail/send:renew-message-name! draft) "." (part (time-second now)) (part (time-nanosecond now)))])
+    (mail/on-thread:call (lambda () (%write-file! (%message-name-file draft) (string->utf8 name))))))
+
+(define (%failure-of thunk) (guard (c [(error? c) (clean-text (%condition-text c))]) (thunk) #f))
+
+(define (%delete-sent-draft! draft)
+  (let ([reason (%failure-of (lambda () (delete-draft! draft)))])
+    (and reason (string-append "its draft was not deleted: " reason))))
+
+(define (%let-draft-go! item draft)
+  (let ([reason (%failure-of (lambda () (renew-message-name! draft)))])
+    (if reason
+        (string-append "its draft, changed since, is still tied to it: " reason)
+        (begin (%item-draft-name-set! item #f) #f))))
 
 ;; A cancel that landed in the caller between a message's write and its
 ;; registration, or between a retry's write and its new state, would
@@ -191,7 +277,7 @@
                  (lambda ()
                    (spawn-task
                      (lambda (restore)
-                       (set! result (%caught thunk))
+                       (set! result (mail/on-thread:caught thunk))
                        (when (and abandoned? (eq? (car result) 'raised))
                          (report (cdr result)))))))])
     (guard (c [(cancelled? c)
@@ -227,34 +313,56 @@
     (%start-runner! (%item-account-name item))))
 
 ;; Returns the item's lock, the item brought up to date from its files,
-;; or #f when another holds it or its files are gone, which drops it. A
-;; free lock while the files say submitting was left by a Tuna that ended
-;; during the run, which may have sent the message.
-(define (%claim! item on-ended)
+;; or #f when another holds it or its files are gone, which drops it. When
+;; the files are as this Tuna left them, what it knows is newer: a full
+;; disk may have kept it from writing how the run ended. A free lock while
+;; the files say submitting was left by a Tuna that ended during the run,
+;; which may have sent the message.
+;;
+;; It reads on the main thread and does not pause, so a lookup, which lets
+;; go of the lock at once, is never what another call finds holding it.
+(define (%claim! item)
   (let ([lock (%try-lock (%item-id item))])
     (and lock
          (guard (c [#t (unlock-file! lock) (raise c)])
-           (let ([found (%on-thread (lambda () (%read-state (%item-id item))))])
+           (let ([found (%read-state (%item-id item))])
              (cond
                [(item? found)
-                (%item-state-set! item (%item-state found))
-                (%item-error-set! item (%item-error found))
+                (unless (equal? (%item-stored found) (%item-stored item)) (%take-stored! item found))
                 (when (eq? (%item-state item) (state submitting))
                   (%item-state-set! item (state unknown))
-                  (%item-error-set! item "Tuna ended while it was being sent")
-                  (%save! item)
-                  (on-ended item))
+                  (%item-error-set! item %ended-text)
+                  (ask:message (%ended-message 1))
+                  (%tell-later!))
                 lock]
                [(eq? found 'gone)
-                (set! %items (remq item %items))
-                (%on-thread (lambda () (delete-file (%path item ".lock") #f)))
+                (delete-file (%path item ".lock") #f)
                 (unlock-file! lock)
+                (when (memq item %items)
+                  (set! %items (remq item %items))
+                  (%tell-later!))
                 #f]
                [else (unlock-file! lock) #f]))))))
 
-(define (%tell-ended! item)
-  (ask:message "Not known whether 1 message went out before Tuna ended; it is in the outbox")
-  (failed item))
+(define (%take-stored! item found)
+  (%item-state-set! item (%item-state found))
+  (%item-error-set! item (%item-error found))
+  (%item-filed?-set! item (%item-filed? found))
+  (%item-draft-name-set! item (%item-draft-name found))
+  (%item-stored-set! item (%item-stored found))
+  (%tell-later!))
+
+;; What hears of a change may pause, or look an item up, while the lock is
+;; held.
+(define (%tell-later!)
+  (call-as-owner %self (lambda () (spawn-task (lambda (restore) (changed))))))
+
+(define %ended-text "Tuna ended while it was being sent")
+
+(define (%ended-message count)
+  (if (fx= count 1)
+      "Not known whether 1 message went out before Tuna ended; it is in the outbox"
+      (format "Not known whether ~a messages went out before Tuna ended; they are in the outbox" count)))
 
 (define %items '())
 
@@ -273,31 +381,17 @@
     (unless entry (assertion-violation who "not an account of mail/store:accounts" account))
     (car entry)))
 
-(define (%header-lines bytes)
-  (let* ([n (bytevector-length bytes)]
-         [end (let loop ([i 0])
-                (cond
-                  [(fx>= (fx+ i 1) n) n]
-                  [(and (fx= (bytevector-u8-ref bytes i) 10)
-                        (or (fx= (bytevector-u8-ref bytes (fx+ i 1)) 10)
-                            (and (fx< (fx+ i 2) n) (fx= (bytevector-u8-ref bytes (fx+ i 1)) 13)
-                                 (fx= (bytevector-u8-ref bytes (fx+ i 2)) 10))))
-                   i]
-                  [else (loop (fx+ i 1))]))]
-         [header (make-bytevector end)])
-    (bytevector-copy! bytes 0 header 0 end)
-    (%lines (utf8->string header))))
-
-(define (%has-field? header name)
-  (let ([prefix (string-append name ":")])
-    (exists (lambda (line) (%prefix-ci? prefix line)) header)))
-
 (define (%check-recipients who recipients)
-  (unless (or (not recipients)
-              (and (list? recipients) (pair? recipients)
-                   (for-all (lambda (r) (and (string? r) (fx> (string-length r) 0) (processes:command-line? (list r))))
-                            recipients)))
-    (assertion-violation who "not #f or a non-empty list of addresses" recipients)))
+  (unless (or (not recipients) (and (list? recipients) (pair? recipients)))
+    (assertion-violation who "not #f or a non-empty list of addresses" recipients))
+  (for-each
+    (lambda (r)
+      (unless (sendable-address? r) (error who (format "not an address: ~a" (if (string? r) (clean-text r) r)))))
+    (or recipients '())))
+
+(define (%check-header who bytes name)
+  (when (member (mail/store:header-value bytes name) '(#f ""))
+    (error who (format "a message to send needs a ~a" name))))
 
 (define (%new-id)
   (let ([now (current-time)])
@@ -311,35 +405,85 @@
   (case-lambda
     [(account bytes)
      (unless (mail/store:account? account) (assertion-violation 'mail/send:submit "not an account" account))
-     (submit account bytes (car (mail/store:account-addresses account)) #f #f)]
-    [(account bytes sender recipients replying-to)
+     (submit account bytes (car (mail/store:account-addresses account)) #f #f #f)]
+    [(account bytes sender recipients replying-to draft)
+     (submit account bytes sender recipients replying-to draft (and draft (draft-saved draft)))]
+    [(account bytes sender recipients replying-to draft saved)
      (define who 'mail/send:submit)
-     (let ([name (%account-name who account)])
+     (let ([name (%account-name who account)] [draft-name (and draft (%draft-name who draft))])
        (unless (bytevector? bytes) (assertion-violation who "not a bytevector" bytes))
        (unless (string? sender) (assertion-violation who "not an address" sender))
        (%check-recipients who recipients)
        (unless (or (not replying-to) (string? replying-to)) (assertion-violation who "not a message id or #f" replying-to))
-       (let ([header (%header-lines bytes)])
-         (unless (%has-field? header "message-id") (error who "a message to send needs a Message-ID"))
-         (unless (%has-field? header "date") (error who "a message to send needs a Date"))
-         (unless (exists (lambda (a) (string-ci=? a sender)) (mail/store:account-addresses account))
-           (error who (format "~a is not an address of ~a" sender name)))
-         (%in-own-task
-           (lambda ()
-             (let ([item (%make-item (%new-id) name sender recipients replying-to (time-second (current-time))
-                           (state queued) #f)])
-               (%on-thread (lambda () (%make-folder! %folder)))
-               (let ([lock (%try-lock (%item-id item))])
-                 (unless lock (error who "a new message's lock is held"))
-                 (guard (c [#t (unlock-file! lock) (raise c)])
-                   (let ([state-bytes (%item->bytes item (state queued) #f)])
-                     (%on-thread
-                       (lambda ()
-                         (%write-file! (%path item ".eml") bytes)
-                         (%write-file! (%path item ".ss") state-bytes)))))
-                 (set! %items (append %items (list item)))
-                 (%release! item lock))
-               item)))))]))
+       (%check-header who bytes "Message-ID")
+       (%check-header who bytes "Date")
+       (unless (exists (lambda (a) (string-ci=? a sender)) (mail/store:account-addresses account))
+         (error who (format "~a is not an address of ~a" sender name)))
+       (mail/store:require-folder! account (mail/store:role sent))
+       ;; Another Tuna may have sent it since the caller looked.
+       (unless (or (not draft) (file-directory? draft #f)) (error who "This draft is no longer here"))
+       (%in-own-task
+         (lambda ()
+           (let ([item (%make-item (%new-id) name sender recipients replying-to draft-name saved
+                         (time-second (current-time)) (state queued) #f #f #f)])
+             (mail/on-thread:call (lambda () (%make-folder! %folder)))
+             (let ([lock (%try-lock (%item-id item))])
+               (unless lock (error who "a new message's lock is held"))
+               (guard (c [#t (guard (c [(error? c) (report c)]) (%delete-files! item)) (unlock-file! lock) (raise c)])
+                 (mail/on-thread:call (lambda () (%write-file! (%path item ".eml") bytes)))
+                 (%save! item))
+               (set! %items (append %items (list item)))
+               (%release! item lock))
+             (changed)
+             item))))]))
+
+(define (%item-with-id id) (find (lambda (item) (string=? (%item-id item) id)) %items))
+
+;; A draft sent, edited and sent again has two items if Tuna ended before
+;; the first was cancelled. The one that most forbids sending it is told,
+;; so none that went out, or may have, is missed.
+(define %forbidding-states (list (state submitting) (state queued) (state accepted) (state unknown) (state failed)))
+
+(define (draft-item draft)
+  (let ([name (%draft-name 'mail/send:draft-item draft)])
+    (%in-own-task
+      (lambda ()
+        (let* ([ids (mail/on-thread:call (lambda () (%ids-of-draft name)))] [items (%filter-map %item-now ids)])
+          (exists (lambda (wanted) (find (lambda (item) (eq? (%item-state item) wanted)) items)) %forbidding-states))))))
+
+;; A state that cannot be read may be this draft's, and to answer that
+;; none is would let it be sent twice.
+(define (%readable-state id)
+  (let ([found (%read-state id)])
+    (when (eq? found 'unreadable)
+      (error 'mail/send:draft-item (format "~a cannot be read, so whether this draft was sent is not known" (%id-path id ".ss"))))
+    found))
+
+(define (%ids-of-draft name)
+  (filter (lambda (id)
+            (let ([found (%readable-state id)]) (and (item? found) (equal? (%item-draft-name found) name))))
+          (%item-ids)))
+
+;; An item another task or Tuna holds is being sent, or about to be,
+;; whatever its files say. One another Tuna made joins this outbox, so it
+;; can be cancelled here.
+(define (%item-now id)
+  (let* ([known (%item-with-id id)] [item (or known (%readable-state id))])
+    (and (item? item)
+         (let ([lock (%claim! item)])
+           (if lock
+               (begin
+                 (unless known
+                   (set! %items (list-sort (lambda (a b) (string<? (%item-id a) (%item-id b))) (cons item %items)))
+                   (%tell-later!))
+                 (%release! item lock)
+                 item)
+               (let ([found (%readable-state id)])
+                 (and (item? found)
+                      (begin
+                        (%item-state-set! found (state submitting))
+                        (%item-error-set! found #f)
+                        found))))))))
 
 (define (%check-outbox-item who item)
   (%check-item who item)
@@ -350,41 +494,66 @@
       (error who "This message is being sent")
       (error who "This message is not in the outbox")))
 
+(define (%claim-outbox-item! who item)
+  (%check-outbox-item who item)
+  (or (%claim! item) (%refuse-unclaimed who item)))
+
+;; The caller acts on the state it showed the user. Another Tuna may have
+;; tried the message since, so one that has come to be unknown is not sent
+;; again, nor one that has been sent cancelled with its only copy.
 (define (retry item)
   (define who 'mail/send:retry)
-  (%check-outbox-item who item)
-  (let loop ([confirmed? #f])
-    (when (and (eq? (%in-own-task (lambda () (%retry! who item confirmed?))) 'unconfirmed)
-               (ask:y-or-n? "This message may have been sent. Send it again?"))
-      (loop #t))))
-
-;; The question is asked with the lock released, since an answer can take
-;; any time, and the state is read again once it is taken back.
-(define (%retry! who item confirmed?)
-  (let ([lock (%claim! item %tell-ended!)])
-    (unless lock (%refuse-unclaimed who item))
-    (%holding item lock
+  (%check-item who item)
+  (let ([seen (%item-state item)])
+    (%in-own-task
       (lambda ()
-        (case (%item-state item)
-          [(failed) (%requeue! item) 'queued]
-          [(unknown) (if confirmed? (begin (%requeue! item) 'queued) 'unconfirmed)]
-          [(accepted) (%file-again! item) 'filed]
-          [else (error who "Only a failed or unknown message can be sent again")])))))
+        (let ([lock (%claim-outbox-item! who item)])
+          (%holding item lock
+            (lambda ()
+              (case (%item-state item)
+                [(failed) (%requeue! item)]
+                [(unknown)
+                 (unless (eq? seen (state unknown)) (error who "This message may have been sent"))
+                 (%requeue! item)]
+                [(accepted) (%file-again! item)]
+                [else (error who "Only a failed or unknown message can be sent again")])))
+          (changed))))))
+
+;; The user learned that a message that may have gone out did, so what is
+;; left to do for a sent one is done, or its text would be kept nowhere.
+(define (note-sent! item)
+  (define who 'mail/send:note-sent!)
+  (%check-item who item)
+  (%in-own-task
+    (lambda ()
+      (let ([lock (%claim-outbox-item! who item)])
+        (%holding item lock
+          (lambda ()
+            (unless (eq? (%item-state item) (state unknown)) (error who "Only a message that may have been sent can be noted as sent"))
+            (let ([account (tables:ref mail/store:accounts (%item-account-name item))])
+              (unless account (error who (format "there is no mail account ~a" (%item-account-name item))))
+              (%accepted! item account))))
+        (changed)))))
 
 (define (cancel item)
   (define who 'mail/send:cancel)
-  (%check-outbox-item who item)
-  (%in-own-task
-    (lambda ()
-      (let ([lock (%claim! item %tell-ended!)])
-        (unless lock (%refuse-unclaimed who item))
-        (set! %items (remq item %items))
-        (%holding item lock (lambda () (%delete-files! item)))))))
+  (%check-item who item)
+  (let ([seen (%item-state item)])
+    (%in-own-task
+      (lambda ()
+        (let ([lock (%claim-outbox-item! who item)])
+          (%holding item lock
+            (lambda ()
+              (when (and (eq? (%item-state item) (state accepted)) (not (eq? seen (state accepted))))
+                (error who "This message has been sent"))
+              (%delete-files! item)
+              (set! %items (remq item %items))))
+          (changed))))))
 
 ;; The disk says queued before the item does, so no sender takes it while
 ;; its state is still being written.
 (define (%requeue! item)
-  (%save-as! item (state queued) #f)
+  (%save-as! item (state queued) #f #f)
   (%item-state-set! item (state queued))
   (%item-error-set! item #f))
 
@@ -405,7 +574,7 @@
                                        (not (hashtable-ref %passed i #f))))
                       %items)])
       (when item
-        (let ([lock (%claim! item %tell-ended!)])
+        (let ([lock (%claim! item)])
           (cond
             [(not lock) (when (memq item %items) (hashtable-set! %passed item #t))]
             [(eq? (%item-state item) (state queued)) (%send! item lock)]
@@ -421,19 +590,36 @@
           [(not account) (%end! item (state failed) (format "there is no mail account ~a" (%item-account-name item)))]
           [(not (processes:program-path name)) (%end! item (state failed) (format "could not start ~a" name))]
           [(guard (c [(error? c) (%end! item (state failed) (format "the outbox cannot be read: ~a" (%condition-text c))) #f])
-             (%on-thread (lambda () (%read-bytes (%path item ".eml")))))
-           => (lambda (bytes) (%submit-bytes! item account bytes))])))))
+             (close-port (open-file-input-port (%path item ".eml")))
+             #t)
+           (%submit-bytes! item account)]))))
+  (changed))
 
-(define (%submit-bytes! item account bytes)
+(define (%submit-bytes! item account)
   (%item-state-set! item (state submitting))
-  (when (guard (c [(error? c) (%end! item (state failed) (format "the outbox cannot be written: ~a" (%condition-text c))) #f])
+  (when (guard (c [(error? c)
+                   (%leave-to-draft! item)
+                   (%end! item (state failed) (format "the outbox cannot be written: ~a" (%condition-text c)))
+                   #f])
           (%save! item)
           #t)
     (ask:message "Sending mail…")
-    (let-values ([(outcome reason) (call-with-values (lambda () (%run-program item bytes)) %outcome)])
+    (changed)
+    (let-values ([(outcome reason) (call-with-values (lambda () (%run-program item)) %outcome)])
       (if (eq? outcome (state accepted))
           (%accepted! item account)
           (%end! item outcome reason)))))
+
+;; A disk that cannot take submitting cannot take failed either, and the
+;; files would still say queued: the next start would send, unasked, what
+;; the user was told was not sent, and delete the draft, edited since. A
+;; full disk still deletes files, and the draft has all the item had.
+(define (%leave-to-draft! item)
+  (let ([draft (item-draft item)])
+    (when (and draft (file-directory? draft #f))
+      (guard (c [(error? c) (report c)])
+        (%delete-files! item)
+        (set! %items (remq item %items))))))
 
 (define (%arguments item seconds)
   (append (cdr (program))
@@ -453,7 +639,12 @@
 ;; retry a timed-out read or write for ever.
 (define (%deadline seconds) (* 3 seconds))
 
-(define (%run-program item bytes)
+;; msmtp takes the end of its input for the message's end. A pipe from
+;; Tuna closes when Tuna ends, and msmtp would then send what it had of the
+;; message as the whole, so its input is the file.
+(define %from-file "message=$1; shift; exec \"$@\" <\"$message\"")
+
+(define (%run-program item)
   (let ([line (program)] [seconds (timeout)] [output '()] [errors '()] [ended? #f] [overdue? #f])
     (let ([status
            (suspend
@@ -462,7 +653,7 @@
                  (lambda ()
                    (let* ([deadline #f]
                           [process
-                           (processes:start (car line) (%arguments item seconds)
+                           (processes:start "sh" (cons* "-c" %from-file "sh" (%path item ".eml") (car line) (%arguments item seconds))
                              (lambda (piece end) (unless (eof-object? piece) (set! output (cons piece output))))
                              (lambda (status)
                                (set! ended? #t)
@@ -477,7 +668,6 @@
                              (unless ended?
                                (set! overdue? #t)
                                (processes:stop! process))))))
-                     (processes:send! process bytes)
                      (processes:close-input! process))))))])
       (values status (%text output) (%text errors) (and overdue? (%deadline seconds))))))
 
@@ -565,15 +755,16 @@
          (and at (not (%find-string (substring line (fx+ at (fx+ (string-length name) 3)) (fx- end 1)) "'")) at))))
 
 (define (%end! item outcome reason)
-  (%item-state-set! item outcome)
-  (%item-error-set! item reason)
-  (guard (c [(error? c) (report c)])
-    (%save! item))
-  (ask:message
-    (if (eq? outcome (state failed))
-        (format "Could not send mail: ~a" reason)
-        (format "Not known whether the mail went out: ~a" reason)))
-  (failed item))
+  (let ([reason (clean-text reason)])
+    (%item-state-set! item outcome)
+    (%item-error-set! item reason)
+    (when (memq item %items) (%try-save! item))
+    (ask:message
+      (if (eq? outcome (state failed))
+          (string-append "Could not send mail: " reason)
+          (string-append "Not known whether the mail went out: " reason)))))
+
+(define (%files-copy? account) (string? (mail/store:account-folder account (mail/store:role sent))))
 
 ;; Until the copy is filed the disk keeps the message as sent with its
 ;; copy unfiled, so a Tuna that ends meanwhile leaves it accepted, which
@@ -581,46 +772,59 @@
 ;; unknown.
 (define (%accepted! item account)
   (%item-state-set! item (state accepted))
-  (guard (c [(error? c) (report c)])
-    (%save-as! item (state accepted) "its copy was not filed before Tuna ended"))
+  (let ([copy? (%files-copy? account)])
+    (%try-save-as! item (state accepted) (and copy? "its copy is not in Sent: Tuna ended before it was filed") (not copy?)))
   (let ([replying-to (%item-replying-to item)])
     (when replying-to
       (guard (c [(and (error? c) (message-condition? c))
                  (report-warning 'mail/send "could not tag ~a replied: ~a" replying-to (%condition-text c))])
-        (mail/store:tag! (string-append "id:" (%xapian-quoted replying-to)) '("+replied")))))
-  (%finish-accepted! item (%file-copy! item account) "Mail sent")
-  (accepted item))
+        (mail/store:tag! (list replying-to) '("+replied")))))
+  (%finish! item (%copy-failure item account) "Mail sent"))
 
 (define (%file-again! item)
-  (let ([account (tables:ref mail/store:accounts (%item-account-name item))])
-    (unless account
-      (error 'mail/send:retry (format "there is no mail account ~a" (%item-account-name item))))
-    (%finish-accepted! item (%file-copy! item account) "Filed the sent mail's copy")))
+  (if (%item-filed? item)
+      (%finish! item #f "Deleted the sent mail's draft")
+      (let ([account (tables:ref mail/store:accounts (%item-account-name item))])
+        (unless account
+          (error 'mail/send:retry (format "there is no mail account ~a" (%item-account-name item))))
+        (%finish! item (%copy-failure item account) "Filed the sent mail's copy"))))
+
+(define (%copy-failure item account)
+  (and (%files-copy? account)
+       (guard (c [(and (error? c) (message-condition? c)) (clean-text (%condition-text c))])
+         (mail/store:insert! account (mail/store:role sent) (mail/on-thread:call (lambda () (%read-bytes (%path item ".eml"))))
+           '("+sent" "-unread"))
+         #f)))
 
 ;; A copy that cannot be filed keeps the message in the outbox, or the
-;; message sent would be lost.
-(define (%file-copy! item account)
-  (let ([failure
-         (and (string? (mail/store:account-folder account (mail/store:role sent)))
-              (guard (c [(and (error? c) (message-condition? c)) (%condition-text c)])
-                (mail/store:insert! account (mail/store:role sent) (%on-thread (lambda () (%read-bytes (%path item ".eml"))))
-                  '("+sent" "-unread"))
-                #f))])
-    (when failure
-      (%item-error-set! item (format "its copy was not filed: ~a" failure))
-      (guard (c [(error? c) (report c)])
-        (%save! item)))
-    (not failure)))
+;; message sent would be lost. That it was sent is on disk before its
+;; draft goes, and the draft goes before the item: whatever moment Tuna
+;; ends at, a draft that is there after it was sent has an item that says so.
+(define (%finish! item failure done)
+  (%item-error-set! item (and failure (string-append "its copy is not in Sent: " failure)))
+  (%item-filed?-set! item (not failure))
+  (let ([kept? (and (or (%try-save! item) (not failure)) (%clear-away! item))])
+    (ask:message
+      (cond
+        [(%item-error item) => (lambda (error) (string-append "Mail sent; " error))]
+        [kept? "Mail sent; its draft was changed since, so it is kept"]
+        [else done]))))
 
-(define (%finish-accepted! item filed? done)
-  (cond
-    [filed?
-     (set! %items (remq item %items))
-     (%item-error-set! item #f)
-     (guard (c [(error? c) (report c)])
-       (%delete-files! item))
-     (ask:message done)]
-    [else (ask:message (string-append "Mail sent; " (%item-error item)))]))
+(define (%clear-away! item)
+  (let* ([kept? (draft-changed? item)] [draft (item-draft item)]
+         [failure (and draft (if kept? (%let-draft-go! item draft) (%delete-sent-draft! draft)))])
+    (cond
+      [failure
+       (when (%item-filed? item)
+         (%item-error-set! item failure)
+         (%try-save! item))]
+      [(%item-filed? item)
+       (%item-error-set! item #f)
+       (guard (c [(error? c) (report c)])
+         (%delete-files! item)
+         (set! %items (remq item %items)))]
+      [kept? (%try-save! item)])
+    kept?))
 
 ;; Chez's own input and output errors put the file in an irritant that
 ;; their message formats.
@@ -630,7 +834,70 @@
         (guard (e [(violation? e) message]) (apply format message (condition-irritants c)))
         message)))
 
-(define (%xapian-quoted s) (string-append "\"" (%replace-all s "\"" "\"\"") "\""))
+;;; Checks of the set-up
+
+(define (%short-path path)
+  (let ([home (string-append (or (getenv "HOME") "") "/")])
+    (if (%prefix? home path) (string-append "~/" (substring path (string-length home) (string-length path))) path)))
+
+(define (%first-line text) (find (lambda (line) (not (string=? (%trim line) ""))) (%lines text)))
+
+(define (%run-check arguments)
+  (guard (c [(error? c) (values #f "" (%condition-text c))])
+    (let-values ([(status output errors)
+                  (processes:run (car (program)) (append (cdr (program)) arguments) #f
+                    (processes:options [separate-stderr #t] [environment %environment]))])
+      (values status (utf8->string output) (utf8->string errors)))))
+
+(define (%program-check)
+  (let ([name (car (program))])
+    (if (not (processes:program-path name))
+        (mail/store:make-check #f (format "~a is not installed; install your system's msmtp package, which sends mail" name) #f)
+        (let-values ([(status output errors) (%run-check '("--version"))])
+          (if (eqv? status 0)
+              (mail/store:make-check #t (format "~a is installed" (or (%first-line output) name)) #f)
+              (mail/store:make-check #f (format "~a does not run: ~a" name (or (%first-line errors) (processes:status-text status))) #f))))))
+
+(define (%names-file?)
+  (exists (lambda (a) (or (%prefix? "-C" a) (%prefix? "--file" a))) (cdr (program))))
+
+(define (%configuration-file)
+  (let* ([home (or (getenv "HOME") "")] [own (string-append home "/.msmtprc")]
+         [xdg (string-append (or (getenv "XDG_CONFIG_HOME") (string-append home "/.config")) "/msmtp/config")])
+    (or (find file-exists? (list own xdg)) own)))
+
+;; --pretend sends nothing, and without authentication msmtp runs no
+;; passwordeval, which could ask the user to unlock the keyring.
+(define (%sender-problem address)
+  (let-values ([(status output errors) (%run-check (list "--pretend" "--auth=off" (string-append "--from=" address) "--" address))])
+    (cond
+      [(and (eqv? status 0) (%find-string (string-append output errors) "account chosen by envelope from address")) #f]
+      [(or (eqv? status 0) (%find-string errors "account default not found")) 'no-account]
+      [else (or (%first-line errors) (processes:status-text status))])))
+
+(define (%sender-checks file)
+  (let loop ([addresses (apply append (map (lambda (e) (mail/store:account-addresses (cdr e))) (tables:entries mail/store:accounts)))] [without '()])
+    (if (null? addresses)
+        (if (null? without)
+            (list (mail/store:make-check #t (format "~a has an account for each of your addresses" file) #f))
+            (map (lambda (address)
+                   (mail/store:make-check #f
+                     (format "~a has no account that sends from ~a; add one with the line: from ~a" file address address) "msmtprc"))
+                 (reverse without)))
+        (let ([problem (%sender-problem (car addresses))])
+          (cond
+            [(not problem) (loop (cdr addresses) without)]
+            [(eq? problem 'no-account) (loop (cdr addresses) (cons (car addresses) without))]
+            [else (list (mail/store:make-check #f (format "msmtp cannot read its settings: ~a" problem) #f))])))))
+
+(define (checks)
+  (let ([installed (%program-check)] [file (%configuration-file)])
+    (cons installed
+      (cond
+        [(not (mail/store:check-ok? installed)) '()]
+        [(%names-file?) (%sender-checks "msmtp")]
+        [(file-exists? file) (%sender-checks (%short-path file))]
+        [else (list (mail/store:make-check #f (format "~a is missing" (%short-path file)) "msmtprc"))]))))
 
 ;; A crash can leave a temporary, or a message without its state; the
 ;; Tuna that takes an item's lock deletes them, listing the item's files
@@ -641,7 +908,7 @@
       (let ([lock (%try-lock id)])
         (when lock
           (guard (c [#t (unlock-file! lock) (raise c)])
-            (%on-thread
+            (mail/on-thread:call
               (lambda ()
                 (let* ([own (filter (lambda (name) (equal? (%name-id name) id)) (%folder-names))]
                        [complete? (and (member (string-append id ".eml") own) (member (string-append id ".ss") own) #t)])
@@ -666,7 +933,7 @@
 ;; items are sent once the configuration that defines their accounts has
 ;; run, which this body comes before.
 (define (%restore!)
-  (let ([ended '()])
+  (let ([held '()] [ended 0])
     (set! %items
       (%filter-map
         (lambda (id)
@@ -674,10 +941,12 @@
             (when (eq? found 'unreadable)
               (report-warning 'mail/send "~a cannot be read, so the outbox leaves it out" (%id-path id ".ss")))
             (cond
-              [(and lock (item? found) (eq? (%item-state found) (state submitting)))
-               (%item-state-set! found (state unknown))
-               (%item-error-set! found "Tuna ended while it was being sent")
-               (set! ended (cons (cons found lock) ended))]
+              [(and lock (item? found) (memq (%item-state found) (list (state submitting) (state accepted))))
+               (when (eq? (%item-state found) (state submitting))
+                 (%item-state-set! found (state unknown))
+                 (%item-error-set! found %ended-text)
+                 (set! ended (fx+ ended 1)))
+               (set! held (cons (cons found lock) held))]
               [lock (unlock-file! lock)])
             (and (item? found) found)))
         (%item-ids)))
@@ -685,18 +954,15 @@
       (lambda (restore)
         (for-each
           (lambda (entry)
-            (%holding (car entry) (cdr entry)
-              (lambda () (guard (c [(error? c) (report c)]) (%save! (car entry))))))
-          (reverse ended))
+            (let ([item (car entry)])
+              (%holding item (cdr entry)
+                (lambda ()
+                  (if (eq? (%item-state item) (state unknown)) (%try-save! item) (%clear-away! item))))))
+          (reverse held))
         (guard (c [(error? c) (report c)])
           (%clean-leftovers!))
-        (unless (null? ended)
-          (ask:message
-            (if (null? (cdr ended))
-                "Not known whether 1 message went out before Tuna ended; it is in the outbox"
-                (format "Not known whether ~a messages went out before Tuna ended; they are in the outbox"
-                  (length ended)))))
-        (for-each (lambda (entry) (failed (car entry))) (reverse ended))
+        (when (fx> ended 0) (ask:message (%ended-message ended)))
+        (unless (null? held) (changed))
         (for-each (lambda (item)
                     (when (eq? (%item-state item) (state queued))
                       (%start-runner! (%item-account-name item))))
@@ -711,9 +977,6 @@
 
 (define (%prefix? prefix s)
   (and (fx>= (string-length s) (string-length prefix)) (string=? (substring s 0 (string-length prefix)) prefix)))
-
-(define (%prefix-ci? prefix s)
-  (and (fx>= (string-length s) (string-length prefix)) (string-ci=? (substring s 0 (string-length prefix)) prefix)))
 
 (define (%suffix? suffix s)
   (let ([n (string-length s)] [m (string-length suffix)])

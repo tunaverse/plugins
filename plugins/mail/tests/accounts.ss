@@ -55,10 +55,19 @@
     (check-equal? "Jay B" (mail/store:account-from-name gmail))
     (check-equal? #f (mail/store:account-from-name plain))))
 
+(test "an account's signature is its text, or none"
+  (check-equal? "Jay\nLisbon" (mail/store:account-signature (mail/store:account [maildir "x"] [addresses "a@x.org"] [signature "Jay\nLisbon"])))
+  (check-equal? #f (mail/store:account-signature (mail/store:account [maildir "x"] [addresses "a@x.org"])))
+  (check-equal? "not a signature or #f" (raised-message (lambda () (mail/store:account [maildir "x"] [addresses "a@x.org"] [signature 'jay]))))
+  (check-equal? '(mail/store:account "clause given twice")
+    (syntax-message '(mail/store:account [maildir "x"] [addresses "a@x.org"] [signature "a"] [signature "b"])))
+  (check-equal? '(mail/store:account "expected [signature text]")
+    (syntax-message '(mail/store:account [maildir "x"] [addresses "a@x.org"] [signature]))))
+
 (test "once the configuration has loaded, an address notmuch does not know as the user's is warned about"
   (mail-test/maildir:notmuch-config! (cons 'other-email "me@gmail.com"))
   (check-equal?
-    '("hello@example.org is not in notmuch's user.primary_email or user.other_email, so a reply to mail sent there will not be from it")
+    '("notmuch does not know hello@example.org as yours, so a reply to mail sent there is not from it; add it to user.other_email in ~/.notmuch-config")
     (warnings plugins:configuration-loaded 1))
   (mail-test/maildir:notmuch-config!))
 
@@ -66,9 +75,9 @@
   (tables:set! mail/store:accounts "work" (mail/store:account [maildir "work"] [addresses "jay@example.org"]))
   (mail-test/maildir:notmuch-config! (cons 'synchronize-flags "false"))
   (check-equal?
-    (list "purelymail and work both have jay@example.org"
-          (string-append "no folder work under " (mail-test/maildir:mail-root))
-          "notmuch's maildir.synchronize_flags is false, so read and flagged marks never reach the server")
+    (list "purelymail and work both have jay@example.org; leave it in one of them"
+          "notmuch's maildir.synchronize_flags is false, so read marks and stars never reach the server; set it to true in ~/.notmuch-config"
+          "work: the folder ~/Mail/work is missing. Make it: mkdir -p ~/Mail/work")
     (warnings plugins:configuration-loaded 3))
   (tables:remove! mail/store:accounts "work")
   (mail-test/maildir:notmuch-config!)
@@ -97,7 +106,7 @@
                    " and not path:\"personal-gmail/[Gmail]/Trash/**\" and not path:\"personal-gmail/[Gmail]/Spam/**\")"
                    " or folder:\"purelymail/Archive\"")
     (mail/store:role-query (mail/store:role archive)))
-  (check-equal? '("Plans" "Lunch?") (map mail/store:thread-subject (mail/store:search (mail/store:role-query (mail/store:role sent))))))
+  (check-equal? '("Plans" "Lunch?") (map mail/store:thread-subject (mail/store:search (mail/store:role-query (mail/store:role sent)) 100 #f))))
 
 (test "a role's query with no account defined raises"
   (tables:remove! mail/store:accounts "personal-gmail")
@@ -110,12 +119,12 @@
   (let ([plain (tables:ref mail/store:accounts "purelymail")])
     (check (eq? plain (mail/store:account-for-address "JAY@example.org")))
     (check-equal? #f (mail/store:account-for-address "nobody@example.org"))
-    (check (eq? plain (mail/store:message-account (car (mail/store:show (mail/store:thread-id (car (mail/store:search "id:m3@example.se"))))))))))
+    (check (eq? plain (mail/store:message-account (car (mail-test/maildir:messages-with "m3@example.se")))))))
 
 (test "no procedure of mail writes mbsync's, msmtp's or notmuch's configuration"
   (let ([before (mail-test/maildir:read-file (mail-test/maildir:home ".notmuch-config"))])
-    (mail/store:search "*")
-    (mail/store:tag! "id:m1@example.org" '("+seen-by-test"))
+    (mail/store:search "*" 100 #f)
+    (mail/store:tag! '("m1@example.org") '("+seen-by-test"))
     (mail/store:index!)
     (check-equal? before (mail-test/maildir:read-file (mail-test/maildir:home ".notmuch-config")))
     (check-equal? #f (file-exists? (mail-test/maildir:home ".mbsyncrc")))
@@ -127,8 +136,8 @@
       "if [ \"$1 $2\" = \"config list\" ]; then notmuch config list | sed 's/sexp_queries=true/sexp_queries=false/'; else exec notmuch \"$@\"; fi\n"))
   (let ([refusal "notmuch was built without sexp queries (notmuch config get built_with.sexp_queries), which mail needs"])
     (check-equal? (list refusal) (warnings plugins:configuration-loaded 1))
-    (check-equal? refusal (raised-message (lambda () (mail/store:search "*"))))
-    (check-equal? refusal (raised-message (lambda () (mail/store:count '("*")))))
-    (check-equal? refusal (raised-message (lambda () (mail/store:tags "*")))))
+    (check-equal? refusal (raised-message (lambda () (mail/store:search "*" 100 #f))))
+    (check-equal? refusal (raised-message (lambda () (mail/store:count "*"))))
+    (check-equal? refusal (raised-message (lambda () (mail/store:tags)))))
   (options:unset! mail/store:notmuch-program)
   (check-equal? '() (warnings (lambda () (plugins:configuration-loaded) (test-runner:wait-for-batch)) 0)))

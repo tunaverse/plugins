@@ -216,7 +216,9 @@
   (config
     ;; (tables:set! mail/store:accounts "purelymail"
     ;;   (mail/store:account [maildir "purelymail"] [addresses "jay@example.org"]))
-    ))
+    (sidebar:add! "Mail" 'mail mail/folders:buffer)
+    ;; Turning to a mail buffer from another opens the panel.
+    (hooks:add! mail:entered mail:show-folders)))
 
 ;;; Chats
 (use-plugin pi)

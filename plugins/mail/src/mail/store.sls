@@ -1,5 +1,6 @@
 #!tuna
-(import (processes) (jobs) (options) (hooks) (tables) (buffers) (ask) (plugins) (json))
+(import (processes) (jobs) (options) (hooks) (tables) (ask) (plugins) (json) (mail cleanup)
+        (only (mail html) clean-text))
 
 (define %self (current-owner))
 
@@ -9,28 +10,10 @@
 (tables:define-table accounts
   "Maps an account's name, a string, to the account mail/store:account makes.")
 
-(hooks:define-hook before-tag
-  "Called with a query and its tag changes before each change of tags; an entry that raises stops the change.")
-
 (hooks:define-hook changed
-  "Called with a query matching the messages changed, after a tag change or a triage step,
-or with #f after an insert, a removal from a folder or an index.")
-
-(hooks:define-hook triaged
-  "Called with the buffer, the threads and the triage procedure after a triage step.")
-
-(hooks:define-hook thread-finders
-  "Procedures of a buffer that return the threads the user means there, those the region touches, else the one at point, or #f.")
-
-(hooks:define-hook message-finders
-  "Procedures of a buffer and a position that return the message there, or #f.")
+  "Called with no arguments after any change to the mailbox.")
 
 (define-enumeration role (inbox sent drafts trash spam archive) %role-set)
-
-(define-enumeration %search-setting (oldest-first show-excluded) search-settings)
-
-(define (search-settings? v)
-  (and (enum-set? v) (enum-set-subset? v (search-settings oldest-first show-excluded))))
 
 (define (%role? v) (and (memq v (enum-set->list (enum-set-universe (%role-set)))) #t))
 
@@ -38,14 +21,14 @@ or with #f after an insert, a removal from a folder or an index.")
 
 (define-record-type (%account %make-account account?)
   (sealed #t)
-  (fields maildir addresses from-name folders))
+  (fields maildir addresses from-name signature folders))
 
 (define %presets
   '((plain (inbox . "INBOX") (sent . "Sent") (drafts . "Drafts") (trash . "Trash") (spam . "Junk") (archive . "Archive"))
     (gmail (inbox . "INBOX") (sent . server) (drafts . "[Gmail]/Drafts") (trash . "[Gmail]/Trash") (spam . "[Gmail]/Spam")
            (archive . remove))))
 
-(define (%make-checked-account maildir addresses from-name preset folders)
+(define (%make-checked-account maildir addresses from-name signature preset folders)
   (define who 'mail/store:account)
   (unless (and (string? maildir) (fx> (string-length maildir) 0) (not (char=? (string-ref maildir 0) #\/)))
     (assertion-violation who "not a folder relative to the mail root" maildir))
@@ -58,12 +41,14 @@ or with #f after an insert, a removal from a folder or an index.")
     addresses)
   (unless (or (not from-name) (string? from-name))
     (assertion-violation who "not a name or #f" from-name))
+  (unless (or (not signature) (string? signature))
+    (assertion-violation who "not a signature or #f" signature))
   (for-each
     (lambda (folder)
       (unless (or (symbol? (cdr folder)) (and (string? (cdr folder)) (fx> (string-length (cdr folder)) 0)))
         (assertion-violation who (format "not a folder for ~a" (car folder)) (cdr folder))))
     folders)
-  (%make-account (%without-final-slash maildir) addresses from-name
+  (%make-account (%without-final-slash maildir) addresses from-name signature
     (map (lambda (preset-folder) (or (assq (car preset-folder) folders) preset-folder))
          (cdr (assq preset %presets)))))
 
@@ -94,37 +79,40 @@ or with #f after an insert, a removal from a folder or an index.")
         [_ (fail "expected [role folder]" clause)]))
     (syntax-case x ()
       [(_ clause ...)
-       (let loop ([clauses #'(clause ...)] [seen '()] [maildir #f] [addresses #f] [from-name #'#f] [preset 'plain]
-                  [folders '()])
+       (let loop ([clauses #'(clause ...)] [seen '()] [maildir #f] [addresses #f] [from-name #'#f] [signature #'#f]
+                  [preset 'plain] [folders '()])
          (if (null? clauses)
              (begin
                (unless maildir (fail "missing clause maildir" #f))
                (unless addresses (fail "missing clause addresses" #f))
-               #`(%make-checked-account #,maildir (list #,@addresses) #,from-name '#,(datum->syntax #'here preset)
-                   (list #,@(reverse folders))))
+               #`(%make-checked-account #,maildir (list #,@addresses) #,from-name #,signature
+                   '#,(datum->syntax #'here preset) (list #,@(reverse folders))))
              (let* ([c (car clauses)] [name (name-of c)])
                (when (memq name seen) (fail "clause given twice" c))
                (let ([seen (cons name seen)])
                  (case name
                    [(maildir)
-                    (syntax-case c () [(_ e) (loop (cdr clauses) seen #'e addresses from-name preset folders)]
+                    (syntax-case c () [(_ e) (loop (cdr clauses) seen #'e addresses from-name signature preset folders)]
                       [_ (fail "expected [maildir folder]" c)])]
                    [(addresses)
-                    (syntax-case c () [(_ e ...) (loop (cdr clauses) seen maildir #'(e ...) from-name preset folders)])]
+                    (syntax-case c () [(_ e ...) (loop (cdr clauses) seen maildir #'(e ...) from-name signature preset folders)])]
                    [(from-name)
-                    (syntax-case c () [(_ e) (loop (cdr clauses) seen maildir addresses #'e preset folders)]
+                    (syntax-case c () [(_ e) (loop (cdr clauses) seen maildir addresses #'e signature preset folders)]
                       [_ (fail "expected [from-name name]" c)])]
+                   [(signature)
+                    (syntax-case c () [(_ e) (loop (cdr clauses) seen maildir addresses from-name #'e preset folders)]
+                      [_ (fail "expected [signature text]" c)])]
                    [(preset)
                     (syntax-case c ()
                       [(_ p) (and (identifier? #'p) (memq (syntax->datum #'p) '(gmail plain)))
-                       (loop (cdr clauses) seen maildir addresses from-name (syntax->datum #'p) folders)]
+                       (loop (cdr clauses) seen maildir addresses from-name signature (syntax->datum #'p) folders)]
                       [_ (fail "expected [preset gmail] or [preset plain]" c)])]
                    [(folders)
                     (syntax-case c ()
                       [(_ fc ...)
                        (let folder-loop ([fcs #'(fc ...)] [roles '()] [made folders])
                          (if (null? fcs)
-                             (loop (cdr clauses) seen maildir addresses from-name preset made)
+                             (loop (cdr clauses) seen maildir addresses from-name signature preset made)
                              (folder-loop (cdr fcs) (cons (syntax->datum (syntax-case (car fcs) () [(r . _) #'r] [_ #f])) roles)
                                           (cons (folder-clause (car fcs) roles) made))))])]
                    [else (fail "unknown clause" c)])))))])))
@@ -148,6 +136,10 @@ or with #f after an insert, a removal from a folder or an index.")
 (define (account-from-name account)
   (%check-account 'mail/store:account-from-name account)
   (%account-from-name account))
+
+(define (account-signature account)
+  (%check-account 'mail/store:account-signature account)
+  (%account-signature account))
 
 (define (account-folder account role)
   (%check-account 'mail/store:account-folder account)
@@ -223,23 +215,59 @@ or with #f after an insert, a removal from a folder or an index.")
                     (%lines error-output))])
     (or line (format "notmuch ~a" (processes:status-text status)))))
 
-(define (%failed message arguments error-output)
-  (condition (%make-failed) (make-who-condition 'notmuch) (make-message-condition message)
-             (make-irritants-condition (list arguments error-output))))
+(define (%failed message)
+  (condition (%make-failed) (make-who-condition 'notmuch) (make-message-condition (clean-text message))))
+
+;; Without it Xapian indexes and searches a run of Chinese, Japanese or
+;; Korean text as one word.
+(define %environment '(("XAPIAN_CJK_NGRAM" . "1")))
+
+(define (%not-started program c)
+  (%failed (if (and (processes:program-path program) (message-condition? c))
+               (condition-message c)
+               (format "could not start ~a" program))))
 
 (define (%run arguments input)
   (let ([program (notmuch-program)])
-    (guard (c [(cancelled? c) (raise c)]
-              [(and (error? c) (not (processes:program-path program)))
-               (raise (%failed (format "could not start ~a" program) arguments ""))])
-      (processes:run program arguments input (processes:options [separate-stderr #t])))))
+    (guard (c [(error? c) (raise (%not-started program c))])
+      (processes:run program arguments input
+        (processes:options [separate-stderr #t] [environment %environment])))))
+
+(define (%notmuch-within limit arguments)
+  (let ([program (notmuch-program)] [process #f] [output '()] [errors '()] [size 0])
+    ;; processes:start reports a program that cannot start as well as
+    ;; telling of it.
+    (unless (processes:program-path program) (raise (%failed (format "could not start ~a" program))))
+    (let ([status
+           (guard (c [(cancelled? c) (when process (processes:stop! process)) (raise c)])
+             (suspend
+               (lambda (resume)
+                 (set! process
+                   (processes:start program arguments
+                     (lambda (bytes end)
+                       (unless (or (eof-object? bytes) (> size limit))
+                         (set! size end)
+                         (if (> size limit)
+                             (processes:stop! process)
+                             (set! output (cons bytes output)))))
+                     (lambda (status) (resume (lambda () status)))
+                     (processes:options [environment %environment] [query-on-exit #f])
+                     (lambda (bytes end) (unless (eof-object? bytes) (set! errors (cons bytes errors))))))
+                 (processes:close-input! process))))])
+      (cond
+        [(> size limit) #f]
+        [(eqv? status 0) (%bytes-join (reverse output))]
+        [(condition? status) (raise (%not-started program status))]
+        [else
+         (let ([error-output (utf8->string (%bytes-join (reverse errors)))])
+           (raise (%failed (%failure-message error-output status))))]))))
 
 (define (%notmuch arguments input)
   (let-values ([(status out err) (%run arguments input)])
     (if (eqv? status 0)
         out
         (let ([error-output (utf8->string err)])
-          (raise (%failed (%failure-message error-output status) arguments error-output))))))
+          (raise (%failed (%failure-message error-output status)))))))
 
 ;; notmuch reports a query its sexp parser's infix part refuses only as
 ;; "Syntax error in infix query", so the query alone is counted to learn
@@ -250,15 +278,14 @@ or with #f after an insert, a removal from a folder or an index.")
                               (let-values ([(status out err) (%run (list "count" "--" q) #f)])
                                 (and (not (eqv? status 0)) (%failure-message (utf8->string err) status))))
                             queries)])
-        (if reason
-            (condition (%make-failed) (make-who-condition 'notmuch) (make-message-condition reason)
-                       (make-irritants-condition (condition-irritants c)))
-            c))
+        (if reason (%failed reason) c))
       c))
 
 ;; notmuch's configuration, read once and again whenever the user's
-;; configuration has loaded, since every reading procedure needs the mail
-;; root and the sexp check.
+;; configuration has loaded or the set-up is checked, since every reading
+;; procedure needs the mail root and the sexp check. Without a
+;; configuration file notmuch prints no setting and ends well, which is
+;; not kept, so the file is seen as soon as it is made.
 (define %settings #f)
 
 (define (%read-settings!)
@@ -266,7 +293,7 @@ or with #f after an insert, a removal from a folder or an index.")
                              (let ([i (%string-index line #\=)])
                                (and i (cons (substring line 0 i) (substring line (fx+ i 1) (string-length line))))))
                            (%lines (utf8->string (%notmuch '("config" "list") #f))))])
-    (set! %settings pairs)
+    (set! %settings (and (assoc "database.path" pairs) pairs))
     pairs))
 
 (define (%setting name)
@@ -276,9 +303,11 @@ or with #f after an insert, a removal from a folder or an index.")
 (define %sexp-refusal
   "notmuch was built without sexp queries (notmuch config get built_with.sexp_queries), which mail needs")
 
-(define (%require-sexp!)
-  (unless (equal? (%setting "built_with.sexp_queries") "true")
-    (error 'mail %sexp-refusal)))
+(define (%require-notmuch!)
+  (let ([refuse (lambda (message) (raise (%failed message)))])
+    (cond
+      [(not (%setting "database.path")) (refuse (%no-configuration))]
+      [(not (equal? (%setting "built_with.sexp_queries") "true")) (refuse %sexp-refusal)])))
 
 (define (%mail-root)
   (%without-final-slash (or (%setting "database.mail_root") (%setting "database.path") "")))
@@ -309,17 +338,18 @@ or with #f after an insert, a removal from a folder or an index.")
                        '(trash spam)))
          (%account-entries))))
 
-(define (%reading-query query settings)
-  (let ([user (if (%all-mail? query) #f (format "(infix ~a)" (%sexp-string (%trim query))))]
-        [terms (if (enum-set-member? 'show-excluded settings) '() (%exclusion-terms))])
+(define (%visible term hidden?)
+  (let ([terms (if hidden? '() (%exclusion-terms))])
     (cond
-      [(null? terms) (or user "()")]
+      [(null? terms) (or term "()")]
       [else
        (let ([not-part (format "(not (or ~a))" (%join terms " "))])
-         (if user (format "(and ~a ~a)" user not-part) not-part))])))
+         (if term (format "(and ~a ~a)" term not-part) not-part))])))
 
-(define (%exclude-argument settings)
-  (if (enum-set-member? 'show-excluded settings) "--exclude=false" "--exclude=true"))
+(define (%reading-query query hidden?)
+  (%visible (and (not (%all-mail? query)) (format "(infix ~a)" (%sexp-string (%trim query)))) hidden?))
+
+(define (%exclude-argument hidden?) (if hidden? "--exclude=false" "--exclude=true"))
 
 (define (%ids-sexp ids)
   (format "(id ~a)" (%join (map %sexp-string ids) " ")))
@@ -340,15 +370,15 @@ or with #f after an insert, a removal from a folder or an index.")
 
 (define-record-type (%thread %make-thread thread?)
   (sealed #t)
-  (fields id date matched total authors subject tags query ids))
+  (fields id date matched total authors subject tags query matched-ids ids))
 
 (define-record-type (%message %make-message message?)
   (sealed #t)
-  (fields id date tags files parts depth matched? excluded? headers))
+  (fields id date tags files parts too-large? headers))
 
 (define-record-type (%part %make-part part?)
   (sealed #t)
-  (fields id type file-name encoded-size disposition content-id text children))
+  (fields id type file-name size disposition content-id text headers children))
 
 (define (%check-message who v) (unless (message? v) (assertion-violation who "not a message" v)))
 (define (%check-thread who v) (unless (thread? v) (assertion-violation who "not a thread" v)))
@@ -362,21 +392,22 @@ or with #f after an insert, a removal from a folder or an index.")
 (define (thread-subject v) (%check-thread 'mail/store:thread-subject v) (%thread-subject v))
 (define (thread-tags v) (%check-thread 'mail/store:thread-tags v) (%thread-tags v))
 (define (thread-query v) (%check-thread 'mail/store:thread-query v) (%thread-query v))
+(define (thread-ids v) (%check-thread 'mail/store:thread-ids v) (%thread-ids v))
+(define (thread-matched-ids v) (%check-thread 'mail/store:thread-matched-ids v) (%thread-matched-ids v))
 (define (message-id v) (%check-message 'mail/store:message-id v) (%message-id v))
 (define (message-date v) (%check-message 'mail/store:message-date v) (%message-date v))
 (define (message-tags v) (%check-message 'mail/store:message-tags v) (%message-tags v))
 (define (message-files v) (%check-message 'mail/store:message-files v) (%message-files v))
 (define (message-parts v) (%check-message 'mail/store:message-parts v) (%message-parts v))
-(define (message-depth v) (%check-message 'mail/store:message-depth v) (%message-depth v))
-(define (message-matched? v) (%check-message 'mail/store:message-matched? v) (%message-matched? v))
-(define (message-excluded? v) (%check-message 'mail/store:message-excluded? v) (%message-excluded? v))
+(define (message-too-large? v) (%check-message 'mail/store:message-too-large? v) (%message-too-large? v))
 (define (part-id v) (%check-part 'mail/store:part-id v) (%part-id v))
 (define (part-type v) (%check-part 'mail/store:part-type v) (%part-type v))
 (define (part-file-name v) (%check-part 'mail/store:part-file-name v) (%part-file-name v))
-(define (part-encoded-size v) (%check-part 'mail/store:part-encoded-size v) (%part-encoded-size v))
+(define (part-size v) (%check-part 'mail/store:part-size v) (%part-size v))
 (define (part-disposition v) (%check-part 'mail/store:part-disposition v) (%part-disposition v))
 (define (part-content-id v) (%check-part 'mail/store:part-content-id v) (%part-content-id v))
 (define (part-text v) (%check-part 'mail/store:part-text v) (%part-text v))
+(define (part-headers v) (%check-part 'mail/store:part-headers v) (%part-headers v))
 (define (part-children v) (%check-part 'mail/store:part-children v) (%part-children v))
 
 (define (message-header message name)
@@ -416,226 +447,293 @@ or with #f after an insert, a removal from a folder or an index.")
                      (bare (fx+ j 1))))))]
         [else (let skip ([j i]) (if (or (fx>= j n) (char=? (string-ref query j) #\space)) (loop j ids) (skip (fx+ j 1))))]))))
 
+;; A header can be as long as a text, so one that is kept is cut.
+(define %kept-characters 1000)
+
+(define (%cut s) (if (and (string? s) (fx> (string-length s) %kept-characters)) (substring s 0 %kept-characters) s))
+
 (define (%thread-of object)
-  (let* ([queries (filter string? (%strings (%field object "query")))]
+  (let* ([lists (map (lambda (q) (if (string? q) q "")) (%strings (%field object "query")))]
+         [queries (filter (lambda (q) (not (string=? q ""))) lists)]
          [query (if (fx= (length queries) 1)
                     (car queries)
-                    (%join (map (lambda (q) (string-append "(" q ")")) queries) " or "))])
+                    (%join (map (lambda (q) (string-append "(" q ")")) queries) " or "))]
+         [ids (map %query-ids lists)])
     (%make-thread (%field object "thread") (%field object "timestamp") (%field object "matched") (%field object "total")
-                  (or (%field object "authors") "") (or (%field object "subject") "") (%strings (%field object "tags"))
-                  query (apply append (map %query-ids queries)))))
+                  (%cut (or (%field object "authors") "")) (%cut (or (%field object "subject") ""))
+                  (map %cut (%strings (%field object "tags")))
+                  query (if (pair? ids) (car ids) '()) (apply append ids))))
 
-;; notmuch prints a search as "[", one thread a line ended by ",", then
-;; "]", so each line parses alone.
-(define (%line-thread line)
-  (let* ([s (%trim line)]
-         [s (if (%starts-with? s "[") (substring s 1 (string-length s)) s)]
-         [n (string-length s)]
-         [s (if (and (fx> n 0) (memv (string-ref s (fx- n 1)) '(#\, #\]))) (substring s 0 (fx- n 1)) s)])
-    (and (not (string=? (%trim s) "")) (%thread-of (string->json s)))))
+(define (%utf8-length s)
+  (let loop ([i 0] [n 0])
+    (if (fx= i (string-length s))
+        n
+        (let ([c (string-ref s i)])
+          (loop (fx+ i 1) (fx+ n (cond [(char<=? c #\x7f) 1] [(char<=? c #\x7ff) 2] [(char<=? c #\xffff) 3] [else 4])))))))
+
+;; notmuch gives a part's length in the file, where base64 takes four
+;; characters for three bytes and a line break after each 76.
+(define (%size-of p)
+  (let ([text (%field p "content")] [encoded (%field p "content-length")] [encoding (%field p "content-transfer-encoding")])
+    (cond
+      [(string? text) (%utf8-length text)]
+      [(and encoded encoding (string-ci=? encoding "base64")) (quotient (* encoded 76 3) (* 77 4))]
+      [else encoded])))
 
 (define (%part-of p)
-  (let ([content (%field p "content")])
-    (%make-part (%field p "id") (or (%field p "content-type") "") (%field p "filename") (%field p "content-length")
+  (let* ([content (%field p "content")] [children (%strings content)])
+    (%make-part (%field p "id") (or (%field p "content-type") "") (%field p "filename") (%size-of p)
                 (%field p "content-disposition") (%field p "content-id") (and (string? content) content)
-                (if (vector? content)
-                    (apply append
-                      (map (lambda (child)
-                             (cond
-                               [(%field child "content-type") (list (%part-of child))]
-                               [(%field child "body") => (lambda (body) (map %part-of (%strings body)))]
-                               [else '()]))
-                           (vector->list content)))
-                    '()))))
+                (or (exists (lambda (child) (%field child "headers")) children) '())
+                (apply append
+                  (map (lambda (child)
+                         (cond
+                           [(%field child "content-type") (list (%part-of child))]
+                           [(%field child "body") => (lambda (body) (map %part-of (%strings body)))]
+                           [else '()]))
+                       children)))))
 
-(define (%in-folder? relative folder)
-  (or (string=? relative folder) (%starts-with? relative (string-append folder "/"))))
+(define (%message-of object too-large?)
+  (%make-message (%field object "id") (%field object "timestamp") (%strings (%field object "tags"))
+                 (%strings (%field object "filename")) (map %part-of (%strings (%field object "body")))
+                 too-large? (or (%field object "headers") '())))
 
-(define (%hidden-file? relative)
-  (exists (lambda (e)
-            (exists (lambda (r) (let ([f (%role-folder (cdr e) r)]) (and f (%in-folder? relative f))))
-                    '(trash spam)))
-          (%account-entries)))
+;; notmuch show nests each reply in its parent, and gives null for a
+;; message of the thread the query does not match.
+(define (%shown-objects shown)
+  (let walk ([trees (apply append (map %strings (%strings shown)))] [found '()])
+    (fold-left
+      (lambda (found tree)
+        (let ([tree (%strings tree)])
+          (if (null? tree)
+              found
+              (let ([found (if (pair? (car tree)) (cons (car tree) found) found)])
+                (if (pair? (cdr tree)) (walk (%strings (cadr tree)) found) found)))))
+      found trees)))
 
-(define (%message-of object depth matched?)
-  (let ([files (%strings (%field object "filename"))])
-    (%make-message (%field object "id") (%field object "timestamp") (%strings (%field object "tags")) files
-                   (map %part-of (%strings (%field object "body"))) depth matched?
-                   (or (eq? (%field object "excluded") #t) (exists (lambda (f) (%hidden-file? (%file-folder f))) files))
-                   (map (lambda (pair) (cons (car pair) (cdr pair))) (or (%field object "headers") '())))))
-
-(define (%shown-messages shown matched?)
-  (let walk ([trees (apply append (map %strings (%strings shown)))] [depth 0])
-    (apply append
-      (map (lambda (tree)
-             (let ([tree (%strings tree)])
-               (if (null? tree)
-                   '()
-                   (let ([object (car tree)])
-                     (append (if (pair? object) (list (%message-of object depth (matched? object))) '())
-                             (if (pair? (cdr tree)) (walk (%strings (cadr tree)) (fx+ depth 1)) '()))))))
-           trees))))
-
+;; A long chain of replies nests notmuch's JSON as deep as it is long, and
+;; notmuch passes on a message's bytes in an unknown charset as they are.
+;; A raise in a job is reported as well as raised, so the failure comes
+;; back as #f.
 (jobs:define-worker (%json-reader bytes emit)
   (import (json))
-  (emit (bytevector->json bytes)))
+  (emit (guard (c [(json-error? c) #f])
+          (parameterize ([json-max-depth (most-positive-fixnum)])
+            (string->json (utf8->string bytes))))))
 
-(define (%json-of bytes) (jobs:call %json-reader bytes))
+(define (%json-of bytes)
+  (or (jobs:call %json-reader bytes)
+      (raise (%failed "notmuch's answer cannot be read"))))
+
+(define (%notmuch-json arguments) (%json-of (%notmuch arguments #f)))
 
 (define (%check-query who q)
   (unless (string? q) (assertion-violation who "not a query" q)))
 
-(define (%check-settings who s)
-  (unless (search-settings? s) (assertion-violation who "not search settings" s)))
+(define (%check-limit who limit)
+  (unless (and (fixnum? limit) (fx> limit 0)) (assertion-violation who "not a positive number" limit)))
 
-(define (%stream arguments on-line)
-  (unless (processes:program-path (notmuch-program))
-    (raise (%failed (format "could not start ~a" (notmuch-program)) arguments "")))
-  (let* ([errors '()] [waiting #f] [ended #f] [program (notmuch-program)]
-         [finish (lambda (thunk) (if waiting (waiting thunk) (set! ended thunk)))]
-         [process
-          (processes:start program arguments
-            (processes:line-receiver (lambda (line end) (unless (eof-object? line) (on-line line))))
-            (lambda (status)
-              (finish
-                (lambda ()
-                  (cond
-                    [(eqv? status 0) (void)]
-                    [(condition? status) (raise (%failed (format "could not start ~a" program) arguments ""))]
-                    [else
-                     (let ([error-output (utf8->string (%bytes-join (reverse errors)))])
-                       (raise (%failed (%failure-message error-output status) arguments error-output)))]))))
-            (processes:options [query-on-exit #f])
-            (lambda (bytes end) (unless (eof-object? bytes) (set! errors (cons (bytevector-copy bytes) errors)))))])
-    (processes:close-input! process)
-    (guard (c [(cancelled? c) (processes:stop! process) (raise c)])
-      (suspend (lambda (resume) (if ended (resume ended) (set! waiting resume)))))))
+(define %thread-output (* 64 1024 1024))
+(define %message-output (* 16 1024 1024))
 
-(define search-each
-  (case-lambda
-    [(query receiver) (search-each query receiver (search-settings))]
-    [(query receiver settings)
-     (%check-query 'mail/store:search-each query)
-     (unless (procedure? receiver) (assertion-violation 'mail/store:search-each "not a procedure" receiver))
-     (%check-settings 'mail/store:search-each settings)
-     (%require-sexp!)
-     (let ([found 0])
-       (guard (c [(failed-condition? c) (raise (%reading-failure c (list query)))])
-         (%stream (list "search" "--format=json" "--format-version=5" "--output=summary"
-                        (if (enum-set-member? 'oldest-first settings) "--sort=oldest-first" "--sort=newest-first")
-                        (%exclude-argument settings) "--query=sexp" "--" (%reading-query query settings))
-           (lambda (line)
-             (let ([thread (%line-thread line)])
-               (when thread
-                 (set! found (fx+ found 1))
-                 (receiver thread))))))
-       found)]))
+(define (%search-arguments output offset limit query hidden?)
+  (list "search" "--format=json" "--format-version=5" output "--sort=newest-first" (format "--offset=~a" offset) (format "--limit=~a" limit)
+        (%exclude-argument hidden?) "--query=sexp" "--" query))
 
-(define search
-  (case-lambda
-    [(query) (search query (search-settings))]
-    [(query settings)
-     (%check-query 'mail/store:search query)
-     (%check-settings 'mail/store:search settings)
-     (let ([threads '()])
-       (search-each query (lambda (t) (set! threads (cons t threads))) settings)
-       (reverse threads))]))
+;; One subject can be 40 MB long, and then only what the index holds of
+;; its thread is read.
+(define (%thread-without-headers offset query hidden?)
+  (map (lambda (id)
+         (let* ([within (format "(and (thread ~a) ~a)" (%sexp-string id) query)]
+                [strings (lambda (output query hidden?)
+                           (%strings (%notmuch-json (list "search" "--format=json" output (%exclude-argument hidden?)
+                                                          "--query=sexp" "--" query))))]
+                [ids (strings "--output=messages" (format "(thread ~a)" (%sexp-string id)) #t)]
+                [matched (strings "--output=messages" within hidden?)])
+           (%make-thread id 0 (length matched) (length ids) "" ""
+             (map %cut (strings "--output=tags" (format "(thread ~a)" (%sexp-string id)) #t))
+             (%join (map (lambda (id) (string-append "id:" (%always-quoted id))) ids) " or ") matched ids)))
+       (%strings (%notmuch-json (%search-arguments "--output=threads" offset 1 query hidden?)))))
+
+(define (%threads-within offset limit query hidden?)
+  (let ([bytes (%notmuch-within %thread-output
+                 (%search-arguments "--output=summary" offset limit query hidden?))])
+    (cond
+      [bytes (map %thread-of (%strings (%json-of bytes)))]
+      [(fx= limit 1) (%thread-without-headers offset query hidden?)]
+      [else
+       (let* ([half (fxquotient limit 2)] [newer (%threads-within offset half query hidden?)])
+         (append newer (%threads-within (fx+ offset half) (fx- limit half) query hidden?)))])))
+
+;; Mail that arrives between two halves moves a thread from one to the
+;; other.
+(define (%each-once threads)
+  (let ([seen (make-hashtable string-hash string=?)])
+    (filter (lambda (t)
+              (let ([new? (not (hashtable-contains? seen (%thread-id t)))]) (hashtable-set! seen (%thread-id t) #t) new?))
+            threads)))
+
+(define (search query limit hidden?)
+  (%check-query 'mail/store:search query)
+  (%check-limit 'mail/store:search limit)
+  (%require-notmuch!)
+  (guard (c [(failed-condition? c) (raise (%reading-failure c (list query)))])
+    (%each-once (%threads-within 0 limit (%reading-query query hidden?) hidden?))))
 
 (define count
   (case-lambda
-    [(queries) (count queries (search-settings))]
-    [(queries settings)
-     (unless (and (list? queries) (for-all string? queries))
-       (assertion-violation 'mail/store:count "not a list of queries" queries))
-     (%check-settings 'mail/store:count settings)
-     (if (null? queries)
-         '()
-         (begin
-           (%require-sexp!)
-           (let ([out (guard (c [(failed-condition? c) (raise (%reading-failure c queries))])
-                        (%notmuch (list "count" "--batch" (%exclude-argument settings) "--query=sexp")
-                          (apply string-append (map (lambda (q) (string-append (%reading-query q settings) "\n")) queries))))])
-             (map string->number (filter (lambda (l) (not (string=? l ""))) (%lines (utf8->string out)))))))]))
+    [(query) (count query #f)]
+    [(query hidden?)
+     (%check-query 'mail/store:count query)
+     (%require-notmuch!)
+     (string->number
+       (%trim
+         (utf8->string
+           (guard (c [(failed-condition? c) (raise (%reading-failure c (list query)))])
+             (%notmuch (list "count" (%exclude-argument hidden?) "--query=sexp" "--" (%reading-query query hidden?)) #f)))))]))
 
-(define (%show-sexp sexp)
-  (%json-of (%notmuch (list "show" "--format=json" "--format-version=5" "--include-html" "--exclude=false" "--query=sexp"
-                            "--" sexp)
-                      #f)))
+;; notmuch opens a message's file to read it, so a file mbsync renamed
+;; since the last index fails the read until an index. indexed is called
+;; only once the read then works: what shows mail reads again when told of
+;; a change, and a file that stays unreadable would have it read for ever.
+(define (%indexing-once indexed thunk)
+  (guard (c [(and (failed-condition? c) (%starts-with? (condition-message c) "Error opening "))
+             (%serially (lambda () (%index! #f)))
+             (call-with-values thunk (lambda results (indexed) (apply values results)))])
+    (thunk)))
 
-(define show
-  (case-lambda
-    [(thread-id) (show thread-id "*")]
-    [(thread-id query)
-     (unless (string? thread-id) (assertion-violation 'mail/store:show "not a thread id" thread-id))
-     (%check-query 'mail/store:show query)
-     (%require-sexp!)
-     (let ([thread-sexp (format "(thread ~a)" (%sexp-string thread-id))])
-       (if (%all-mail? query)
-           (%shown-messages (%show-sexp thread-sexp) (lambda (object) (eq? (%field object "match") #t)))
-           (let ([messages (%shown-messages
-                             (guard (c [(failed-condition? c) (raise (%reading-failure c (list query)))])
-                               (%show-sexp (format "(and ~a (infix ~a))" thread-sexp (%sexp-string (%trim query)))))
-                             (lambda (object) (eq? (%field object "match") #t)))])
-             (if (exists %message-matched? messages)
-                 messages
-                 (%shown-messages (%show-sexp thread-sexp) (lambda (object) #f))))))]))
+(define (%show-arguments body ids)
+  (list "show" "--format=json" "--format-version=5" "--include-html" body "--entire-thread=false" "--exclude=false"
+        "--query=sexp" "--" (%ids-sexp ids)))
+
+(define (%shown-within limit ids)
+  (let* ([arguments (%show-arguments "--body=true" ids)] [bytes (%notmuch-within limit arguments)])
+    (and bytes (map (lambda (object) (%message-of object #f)) (%shown-objects (%json-of bytes))))))
+
+(define (%without-bodies ids too-large?)
+  (let ([bytes (%notmuch-within %message-output (%show-arguments "--body=false" ids))])
+    (and bytes (map (lambda (object) (%message-of object too-large?)) (%shown-objects (%json-of bytes))))))
+
+;; Headers alone can pass every limit too, and then only what the index
+;; holds of the message is read.
+(define (%without-headers id)
+  (let* ([output (lambda (kind)
+                   (%strings
+                     (%notmuch-json
+                       (list "search" kind "--format=json" "--exclude=false" "--query=sexp" "--" (%ids-sexp (list id))))))]
+         [files (output "--output=files")])
+    (if (null? files) '() (list (%make-message id #f (output "--output=tags") files '() #t '())))))
+
+(define (%headers-alone id too-large?) (or (%without-bodies (list id) too-large?) (%without-headers id)))
+
+(define (%shown-alone id) (or (%shown-within %message-output (list id)) (%headers-alone id #t)))
+
+(define (%in-order ids messages)
+  (let ([found (make-hashtable string-hash string=?)])
+    (for-each (lambda (m) (hashtable-set! found (%message-id m) m)) messages)
+    (%filter-map (lambda (id) (hashtable-ref found id #f)) ids)))
+
+(define (%check-ids who ids)
+  (unless (and (list? ids) (for-all string? ids)) (assertion-violation who "not a list of message ids" ids)))
+
+(define (thread-message-ids thread-id hidden?)
+  (unless (string? thread-id) (assertion-violation 'mail/store:thread-message-ids "not a thread id" thread-id))
+  (%require-notmuch!)
+  (%strings
+    (%notmuch-json
+      (list "search" "--output=messages" "--format=json" "--sort=newest-first" (%exclude-argument hidden?)
+            "--query=sexp" "--" (%visible (format "(thread ~a)" (%sexp-string thread-id)) hidden?)))))
+
+(define (%headers-of ids indexed)
+  (define (read thunk) (let ([found (%indexing-once indexed thunk)]) (and found (map without-text found))))
+  (apply append
+    (map (lambda (run)
+           (let ([together (read (lambda () (%without-bodies run #f)))])
+             (if together
+                 (%in-order run together)
+                 (apply append (map (lambda (id) (read (lambda () (%headers-alone id #f)))) run)))))
+         (%id-runs ids))))
+
+(define (messages ids)
+  (%check-ids 'mail/store:messages ids)
+  (%require-notmuch!)
+  (%headers-of ids changed))
+
+;; Messages of a stranger's making can take 16 MB each, so those of a run
+;; too large to read at once are read, handed over and let go one by one.
+(define (read-messages ids proc)
+  (%check-ids 'mail/store:read-messages ids)
+  (unless (procedure? proc) (assertion-violation 'mail/store:read-messages "not a procedure" proc))
+  (%require-notmuch!)
+  (let next-run ([runs (%id-runs ids)])
+    (when (pair? runs)
+      (let ([together (%indexing-once changed (lambda () (%shown-within %thread-output (car runs))))])
+        (when (if together
+                  (let next ([messages (%in-order (car runs) together)])
+                    (or (null? messages) (and (proc (car messages)) (next (cdr messages)))))
+                  (let next ([ids (car runs)])
+                    (or (null? ids)
+                        (let ([message (%indexing-once changed (lambda () (%shown-alone (car ids))))])
+                          (and (or (null? message) (proc (car message))) (next (cdr ids)))))))
+          (next-run (cdr runs)))))))
+
+(define (%cut-headers headers) (map (lambda (pair) (cons (car pair) (%cut (cdr pair)))) headers))
+
+(define (%part-without-text p)
+  (%make-part (%part-id p) (%cut (%part-type p)) (%cut (%part-file-name p)) (%part-size p) (%cut (%part-disposition p))
+              (%cut (%part-content-id p)) #f (%cut-headers (%part-headers p)) (map %part-without-text (%part-children p))))
+
+(define (without-text message)
+  (%check-message 'mail/store:without-text message)
+  (%make-message (%message-id message) (%message-date message) (%message-tags message) (%message-files message)
+                 (map %part-without-text (%message-parts message)) (%message-too-large? message)
+                 (%cut-headers (%message-headers message))))
+
+(define (%message-bytes message arguments)
+  (%require-notmuch!)
+  (%indexing-once changed
+    (lambda ()
+      (%notmuch (append '("show" "--format=raw") arguments
+                        (list "--exclude=false" "--query=sexp" "--" (%ids-sexp (list (%message-id message)))))
+                #f))))
 
 (define (part-bytes message part)
   (%check-message 'mail/store:part-bytes message)
-  (unless (part? part) (assertion-violation 'mail/store:part-bytes "not a part" part))
-  (%require-sexp!)
-  (%notmuch (list "show" "--format=raw" (format "--part=~a" (%part-id part)) "--exclude=false" "--query=sexp" "--"
-                  (%ids-sexp (list (%message-id message))))
-            #f))
+  (%check-part 'mail/store:part-bytes part)
+  (%message-bytes message (list (format "--part=~a" (%part-id part)))))
 
 (define (raw message)
   (%check-message 'mail/store:raw message)
-  (%require-sexp!)
-  (%notmuch (list "show" "--format=raw" "--exclude=false" "--query=sexp" "--" (%ids-sexp (list (%message-id message)))) #f))
+  (%message-bytes message '()))
 
-(define (tags query)
-  (%check-query 'mail/store:tags query)
-  (%require-sexp!)
-  (let ([found (guard (c [(failed-condition? c) (raise (%reading-failure c (list query)))])
-                 (string->json
-                   (utf8->string
-                     (%notmuch (list "search" "--output=tags" "--format=json" "--exclude=false" "--query=sexp" "--"
-                                     (%reading-query query (search-settings show-excluded)))
-                               #f))))])
-    (list-sort string<? (%strings found))))
+(define (tags)
+  (%require-notmuch!)
+  (list-sort string<? (%strings (%notmuch-json '("search" "--output=tags" "--format=json" "--exclude=false" "*")))))
 
 (define (%prefix-ci? prefix s)
   (and (fx<= (string-length prefix) (string-length s))
        (string-ci=? prefix (substring s 0 (string-length prefix)))))
 
-(define (addresses prefix)
-  (unless (string? prefix) (assertion-violation 'mail/store:addresses "not a string" prefix))
+(define %most-addresses 5000)
+
+(define (addresses)
   (let ([mine (%all-addresses)])
     (when (null? mine) (%no-account-error 'mail/store:addresses))
-    (%require-sexp!)
+    (%require-notmuch!)
     (let* ([from (format "(or ~a)" (%join (map (lambda (a) (format "(from ~a)" (%sexp-string a))) mine) " "))]
-           [terms (%exclusion-terms)]
-           [query (if (null? terms) from (format "(and ~a (not (or ~a)))" from (%join terms " ")))]
-           [found (%strings (string->json
-                              (utf8->string
-                                (%notmuch (list "address" "--format=json" "--output=recipients" "--output=count"
-                                                "--deduplicate=address" "--exclude=true" "--query=sexp" "--" query)
-                                          #f))))]
-           [prefix (%trim prefix)]
-           [matching (filter (lambda (o)
-                               (or (%prefix-ci? prefix (or (%field o "address") ""))
-                                   (exists (lambda (word) (%prefix-ci? prefix word)) (%words (or (%field o "name") "")))))
-                             found)])
-      (map (lambda (o) (%field o "name-addr"))
-           (list-sort (lambda (a b)
-                        (let ([ca (or (%field a "count") 0)] [cb (or (%field b "count") 0)])
-                          (or (> ca cb)
-                              (and (= ca cb)
-                                   (let ([na (or (%field a "name") "")] [nb (or (%field b "name") "")])
-                                     (or (string-ci<? na nb)
-                                         (and (string-ci=? na nb)
-                                              (string-ci<? (or (%field a "address") "") (or (%field b "address") "")))))))))
-                      matching)))))
+           [found (%strings (%notmuch-json (list "address" "--format=json" "--output=recipients" "--output=count"
+                                                 "--deduplicate=address" "--exclude=true" "--query=sexp" "--"
+                                                 (%visible from #f))))]
+           [ranked (list-sort (lambda (a b)
+                                (let ([ca (or (%field a "count") 0)] [cb (or (%field b "count") 0)])
+                                  (or (> ca cb)
+                                      (and (= ca cb)
+                                           (let ([na (or (%field a "name") "")] [nb (or (%field b "name") "")])
+                                             (or (string-ci<? na nb)
+                                                 (and (string-ci=? na nb)
+                                                      (string-ci<? (or (%field a "address") "") (or (%field b "address") "")))))))))
+                              found)])
+      (map (lambda (o) (%field o "name-addr")) (list-head ranked (fxmin %most-addresses (length ranked)))))))
 
 (define (%address-of name-addr)
   (let ([open (%string-last-index name-addr #\<)] [close (%string-last-index name-addr #\>)])
@@ -649,12 +747,18 @@ or with #f after an insert, a removal from a folder or an index.")
       (format "\"~a\" <~a>" (%replace-all (%replace-all name "\\" "\\\\") "\"" "\\\"") address)
       (format "~a <~a>" name address)))
 
+(define (account-senders account)
+  (%check-account 'mail/store:account-senders account)
+  (let ([name (or (%account-from-name account) (%setting "user.name") "")])
+    (map (lambda (address) (if (string=? name "") address (%name-addr name address))) (%account-addresses account))))
+
 (define (%reply-headers who message reply-to)
   (%check-message who message)
-  (%require-sexp!)
-  (let* ([reply (%json-of (%notmuch (list "reply" "--format=json" "--format-version=5" reply-to "--query=sexp" "--"
-                                          (%ids-sexp (list (%message-id message))))
-                                    #f))]
+  (%require-notmuch!)
+  (let* ([reply (%indexing-once changed
+                  (lambda ()
+                    (%notmuch-json (list "reply" "--format=json" "--format-version=5" reply-to "--query=sexp" "--"
+                                         (%ids-sexp (list (%message-id message)))))))]
          [headers (or (%field reply "reply-headers") '())]
          [get (lambda (name) (let ([pair (find (lambda (p) (string-ci=? (car p) name)) headers)]) (and pair (cdr pair))))]
          [from (get "From")]
@@ -670,50 +774,40 @@ or with #f after an insert, a removal from a folder or an index.")
 
 ;; Every change waits for those called before it, as alot queues its
 ;; writes, so a triage step never reads tags another step is changing.
-(define-record-type (%waiter %make-waiter %waiter?)
-  (sealed #t)
-  (fields task (mutable resume) (mutable granted?)))
-
+;; The turn's holder does not queue behind itself: a reading that indexes
+;; does so inside a step too.
 (define %writer #f)
 (define %waiting '())
 
-(define (%release!)
-  (if (null? %waiting)
-      (set! %writer #f)
-      (let ([w (car %waiting)])
-        (set! %waiting (cdr %waiting))
-        (%waiter-granted?-set! w #t)
-        (set! %writer (%waiter-task w))
-        ((%waiter-resume w) void))))
+(define (%release! task)
+  (when (eq? %writer task)
+    (if (null? %waiting)
+        (set! %writer #f)
+        (let ([next (car %waiting)])
+          (set! %waiting (cdr %waiting))
+          (set! %writer (car next))
+          ((cdr next) void)))))
 
-;; A main-thread task runs a winder's after at each of its pauses, so the
-;; turn is released by a handler, which a stop skips; a writer a stop
-;; ended so never released its turn, and the next taker passes it on.
-(define (%acquire!)
-  (when (and %writer (eq? (task-state %writer) 'done))
-    (%release!))
+(define (%acquire! task)
   (if (not %writer)
-      (set! %writer (current-task))
-      (let ([w (%make-waiter (current-task) #f #f)])
-        (guard (c [(cancelled? c)
-                   (if (%waiter-granted? w)
-                       (%release!)
-                       (set! %waiting (remq w %waiting)))
-                   (raise c)])
-          (suspend (lambda (resume)
-                     (%waiter-resume-set! w resume)
-                     (set! %waiting (append %waiting (list w)))))))))
+      (set! %writer task)
+      (let ([taken? #f])
+        (mail/cleanup:after
+          (lambda ()
+            (suspend (lambda (resume) (set! %waiting (append %waiting (list (cons task resume))))))
+            (set! taken? #t))
+          (lambda ()
+            (unless taken?
+              (set! %waiting (remp (lambda (waiter) (eq? (car waiter) task)) %waiting))
+              (%release! task)))))))
 
-;; A before-tag entry runs inside its change's turn and may change tags
-;; itself, so the turn's holder does not queue behind itself.
 (define (%serially thunk)
-  (if (eq? %writer (current-task))
-      (thunk)
-      (begin
-        (%acquire!)
-        (call-with-values
-          (lambda () (guard (c [#t (%release!) (raise c)]) (thunk)))
-          (lambda results (%release!) (apply values results))))))
+  (let ([task (current-task)])
+    (if (eq? %writer task)
+        (thunk)
+        (begin
+          (%acquire! task)
+          (mail/cleanup:after thunk (lambda () (%release! task)))))))
 
 ;; Batch lines take a tag hex-encoded; notmuch.el encodes the same
 ;; characters (notmuch-hex-encode).
@@ -741,23 +835,28 @@ or with #f after an insert, a removal from a folder or an index.")
         (error who (format "not a tag change: ~a" c))))
     changes))
 
-(define (%run-before-tag query changes)
-  (for-each (lambda (entry) (entry query changes)) (hooks:entries before-tag)))
-
 (define (%tag-lines! lines)
   (unless (null? lines)
     (%notmuch '("tag" "--batch" "--query=sexp") (apply string-append lines))))
 
-(define (tag! query changes)
-  (%check-query 'mail/store:tag! query)
+;; A tag kept as a flag of a file's name is lost at the next index when the
+;; file was renamed since the last: notmuch finds no file to rename, says
+;; nothing, and then takes the tags from the name it finds.
+(define (%files-there? ids)
+  (for-all file-exists?
+    (%strings (%notmuch-json (list "search" "--output=files" "--format=json" "--exclude=false" "--query=sexp" "--" (%ids-sexp ids))))))
+
+(define (tag! ids changes)
+  (%check-ids 'mail/store:tag! ids)
   (%check-changes 'mail/store:tag! changes)
-  (%require-sexp!)
-  (%serially
-    (lambda ()
-      (%run-before-tag query changes)
-      (unless (null? changes)
-        (%tag-lines! (list (%batch-line changes (if (%all-mail? query) "()" (format "(infix ~a)" (%sexp-string (%trim query))))))))))
-  (changed query))
+  (%require-notmuch!)
+  (unless (or (null? ids) (null? changes))
+    (let ([runs (%id-runs ids)])
+      (%serially
+        (lambda ()
+          (unless (for-all %files-there? runs) (%index! #f))
+          (%tag-lines! (map (lambda (run) (%batch-line changes (%ids-sexp run))) runs)))))
+    (changed)))
 
 (define (%index-count output)
   (let ([words (%words output)])
@@ -772,7 +871,7 @@ or with #f after an insert, a removal from a folder or an index.")
 
 (define (index!)
   (let ([added (%serially (lambda () (%index! #t)))])
-    (changed #f)
+    (changed)
     added))
 
 (define (%header-end bytes)
@@ -786,28 +885,30 @@ or with #f after an insert, a removal from a folder or an index.")
          i]
         [else (loop (fx+ i 1))]))))
 
-(define (%message-id-of bytes)
-  (let* ([end (%header-end bytes)]
-         [header (make-bytevector end)])
+(define (header-value bytes name)
+  (define who 'mail/store:header-value)
+  (unless (bytevector? bytes) (assertion-violation who "not a bytevector" bytes))
+  (unless (string? name) (assertion-violation who "not a header name" name))
+  (let* ([end (%header-end bytes)] [header (make-bytevector end)] [prefix (string-append name ":")])
+    (define (continuations lines)
+      (if (and (pair? lines) (fx> (string-length (car lines)) 0) (memv (string-ref (car lines) 0) '(#\space #\tab)))
+          (cons (car lines) (continuations (cdr lines)))
+          '()))
     (bytevector-copy! bytes 0 header 0 end)
-    (%message-id-in (%lines (utf8->string header)))))
+    (let loop ([lines (%lines (utf8->string header))])
+      (cond
+        [(or (null? lines) (string=? (car lines) "")) #f]
+        [(%prefix-ci? prefix (car lines))
+         (%trim (apply string-append (substring (car lines) (string-length prefix) (string-length (car lines)))
+                  (continuations (cdr lines))))]
+        [else (loop (cdr lines))]))))
 
-(define (%message-id-in lines)
-  (let loop ([ls lines])
+(define (%message-id-of bytes)
+  (let* ([value (or (header-value bytes "Message-ID") "")] [open (%string-index value #\<)] [close (%string-last-index value #\>)])
     (cond
-      [(null? ls) #f]
-      [(%prefix-ci? "message-id:" (car ls))
-       (let* ([value (apply string-append
-                       (substring (car ls) 11 (string-length (car ls)))
-                       (let more ([rest (cdr ls)])
-                         (if (and (pair? rest) (fx> (string-length (car rest)) 0) (memv (string-ref (car rest) 0) '(#\space #\tab)))
-                             (cons (car rest) (more (cdr rest)))
-                             '())))]
-              [open (%string-index value #\<)] [close (%string-last-index value #\>)])
-         (if (and open close (fx< open close))
-             (substring value (fx+ open 1) close)
-             (let ([id (%trim value)]) (and (not (string=? id "")) id))))]
-      [else (loop (cdr ls))])))
+      [(and open close (fx< open close)) (substring value (fx+ open 1) close)]
+      [(string=? value "") #f]
+      [else value])))
 
 (define (%server-folder-error who account role)
   (if (eq? role 'sent)
@@ -829,7 +930,7 @@ or with #f after an insert, a removal from a folder or an index.")
     (unless folder (%server-folder-error who account role))
     (unless id (error who "a message to insert needs a Message-ID"))
     (%serially (lambda () (%notmuch (cons* "insert" (string-append "--folder=" folder) changes) bytes)))
-    (changed #f)
+    (changed)
     id))
 
 (define (%file-relative path)
@@ -876,102 +977,115 @@ or with #f after an insert, a removal from a folder or an index.")
           unique)
       flags)))
 
-(define (%make-folder! folder)
-  (for-each (lambda (sub)
-              (let ([path (string-append (%mail-root) "/" folder sub)])
-                (unless (file-directory? path) (%make-directories! path))))
-            '("" "/cur" "/new" "/tmp")))
+(define (%folder-path folder) (string-append (%mail-root) "/" folder))
 
-(define (%make-directories! path)
-  (let-values ([(status out err) (processes:run "mkdir" (list "-p" path) #f (processes:options [separate-stderr #t]))])
-    (unless (eqv? status 0) (error 'mail (%trim (utf8->string err))))))
+(define (%folder-there? folder) (file-directory? (string-append (%folder-path folder) "/cur")))
 
-(define (%move-file! path folder)
-  (and (file-exists? path)
-       (begin
-         (%make-folder! folder)
-         (let ([target (string-append (%mail-root) "/" folder "/cur/" (%moved-name (%base-name path)))])
-           (rename-file path target)
-           target))))
+;; A folder made here would be made on the server too, beside the one the
+;; provider names otherwise.
+(define (%require-folder! folder)
+  (unless (%folder-there? folder)
+    (raise (%failed (format "the folder ~a is missing" (%short-path (%folder-path folder)))))))
+
+(define (require-folder! account role)
+  (%check-account 'mail/store:require-folder! account)
+  (%check-role 'mail/store:require-folder! role)
+  (let ([folder (%role-folder account role)])
+    (when folder
+      (%require-notmuch!)
+      (%require-folder! folder))))
+
+(define (%flags name) (let ([info (%find-string name ":2,")]) (if info (substring name info (string-length name)) ":2,")))
 
 (define %copies 0)
 
-;; A copy keeps its file's modification time, which mbsync with
-;; CopyArrivalDate gives the server as the arrival date.
 ;; Chez's random starts from one seed in every process, so a name takes
 ;; the time to the nanosecond too, and one that exists is passed over.
-(define (%copy-name folder flags)
+(define (%new-name folder flags)
   (set! %copies (fx+ %copies 1))
   (let* ([now (current-time)]
-         [target (format "~a/~a/cur/~a.M~aC~aR~a.tuna~a" (%mail-root) folder (time-second now) (time-nanosecond now) %copies
-                         (random 1000000000) flags)])
-    (if (file-exists? target) (%copy-name folder flags) target)))
+         [name (format "~a.M~aC~aR~a.tuna~a" (time-second now) (time-nanosecond now) %copies (random 1000000000) flags)])
+    (if (file-exists? (string-append (%folder-path folder) "/cur/" name)) (%new-name folder flags) name)))
 
-(define (%copy-file! path folder)
-  (%make-folder! folder)
-  (let* ([name (%base-name path)]
-         [info (%find-string name ":2,")]
-         [target (%copy-name folder (if info (substring name info (string-length name)) ":2,"))])
-    (let-values ([(status out err) (processes:run "cp" (list "-p" path target) #f (processes:options [separate-stderr #t]))])
-      (unless (eqv? status 0) (error 'mail (%trim (utf8->string err)))))
+;; A rename replaces a file that has the name already.
+(define (%move-file! path folder)
+  (%require-folder! folder)
+  (let* ([in-cur (lambda (name) (string-append (%folder-path folder) "/cur/" name))]
+         [kept (in-cur (%moved-name (%base-name path)))]
+         [target (if (file-exists? kept) (in-cur (%new-name folder (%flags (%base-name path)))) kept)])
+    (rename-file path target)
     target))
 
-(define (%delete-file! path)
-  (and (file-exists? path) (begin (delete-file path) #t)))
+;; A copy keeps its file's modification time, which mbsync with
+;; CopyArrivalDate gives the server as the arrival date. It is made in
+;; tmp, as Maildir has it, since a disk that fills up leaves half a file,
+;; which mbsync would send from cur.
+(define (%copy-file! path folder)
+  (%require-folder! folder)
+  (let* ([name (%new-name folder (%flags (%base-name path)))]
+         [made (string-append (%folder-path folder) "/tmp/" name)]
+         [target (string-append (%folder-path folder) "/cur/" name)])
+    (let-values ([(status out err) (processes:run "cp" (list "-p" path made) #f (processes:options [separate-stderr #t]))])
+      (unless (eqv? status 0)
+        (delete-file made #f)
+        (raise (%failed (utf8->string err)))))
+    (rename-file made target)
+    target))
 
-(define-record-type (%state %make-state %state?)
-  (sealed #t)
-  (fields id tags files from))
-
-(define (%states ids)
-  (guard (c [(and (failed-condition? c) (%starts-with? (condition-message c) "Error opening "))
-             (%index! #f)
-             (%read-states ids)])
-    (%read-states ids)))
-
-;; notmuch show opens a message's file for its headers, so a file mbsync
-;; renamed since the last index fails the read until an index.
-(define (%read-states ids)
-  (apply append
-    (map (lambda (run)
-           (let ([shown (%json-of (%notmuch (list "show" "--format=json" "--format-version=5" "--body=false" "--entire-thread=false"
-                                                  "--exclude=false" "--query=sexp" "--" (%ids-sexp run))
-                                            #f))])
-             (let walk ([trees (apply append (map %strings (%strings shown)))])
-               (apply append
-                 (map (lambda (tree)
-                        (let ([tree (%strings tree)])
-                          (append
-                            (if (and (pair? tree) (pair? (car tree)))
-                                (let ([o (car tree)])
-                                  (list (%make-state (%field o "id") (%strings (%field o "tags")) (%strings (%field o "filename"))
-                                                     (let ([h (%field o "headers")]) (and h (%field h "From"))))))
-                                '())
-                            (if (and (pair? tree) (pair? (cdr tree))) (walk (%strings (cadr tree))) '()))))
-                      trees)))))
-         (%id-runs ids))))
+(define (%in-folder? relative folder)
+  (or (string=? relative folder) (%starts-with? relative (string-append folder "/"))))
 
 (define (%file-in folder files)
   (find (lambda (f) (string=? (%file-folder f) folder)) files))
 
-(define (%file-under folder files)
-  (find (lambda (f) (%in-folder? (%file-folder f) folder)) files))
+;; A folder deleted in another client lands under the trash.
+(define (%in-role? f role)
+  (let* ([a (%file-account f)] [folder (and a (%role-folder a role))])
+    (and folder
+         (if (memq role '(drafts trash spam)) (%in-folder? (%file-folder f) folder) (string=? (%file-folder f) folder)))))
 
-(define (%inbox-file files)
-  (find (lambda (f) (let ([a (%file-account f)]) (and a (string=? (%file-folder f) (%role-folder a 'inbox))))) files))
+(define (%files-in role files) (filter (lambda (f) (%in-role? f role)) files))
+
+(define (%hidden-files files) (append (%files-in 'trash files) (%files-in 'spam files)))
+
+;; As remove-from-folder! finds the files it deletes.
+(define (in-folder? message role)
+  (%check-message 'mail/store:in-folder? message)
+  (%check-role 'mail/store:in-folder? role)
+  (exists (lambda (f) (let ([a (%file-account f)]) (and a (equal? (%file-folder f) (%role-folder a role))))) (%message-files message)))
 
 (define (%kept-file? f)
-  (let ([a (%file-account f)])
-    (and a
-         (not (exists (lambda (r) (let ([folder (%role-folder a r)]) (and folder (%in-folder? (%file-folder f) folder))))
-                      '(drafts trash spam))))))
+  (and (%file-account f) (not (exists (lambda (role) (%in-role? f role)) '(drafts trash spam)))))
 
-(define (%primary-file files)
-  (or (%inbox-file files) (find %kept-file? files)))
+(define (%kept-beside f files)
+  (find (lambda (other)
+          (and (eq? (%file-account other) (%file-account f)) (%kept-file? other) (not (%in-role? other 'inbox)) (file-exists? other)))
+        files))
+
+;; mbsync renames a file whose flags the server changed. A tag kept as a
+;; flag of a name notmuch does not know is lost, and such a file cannot be
+;; moved.
+(define (%stored ids)
+  (let ([found (%headers-of ids void)])
+    (if (for-all (lambda (m) (for-all file-exists? (%message-files m))) found)
+        found
+        (begin (%index! #f) (%headers-of ids void)))))
+
+;; A file renamed since it was found is looked for once more in the folder
+;; it was in, and nowhere else: one that has left it was moved by someone.
+(define (%with-file id path files proc)
+  (define (look-again)
+    (%index! #f)
+    (let* ([found (%headers-of (list id) void)] [files (if (null? found) '() (%message-files (car found)))]
+           [again (%file-in (%file-folder path) files)])
+      (and again (file-exists? again) (proc again files))))
+  (if (file-exists? path)
+      (guard (c [(and (error? c) (not (file-exists? path))) (look-again)]) (proc path files))
+      (look-again)))
 
 (define-record-type (%move %make-move %move?)
   (sealed #t)
-  (fields kind from to))
+  (fields kind from to path))
 
 (define-record-type (%entry %make-entry %entry?)
   (sealed #t)
@@ -979,27 +1093,15 @@ or with #f after an insert, a removal from a folder or an index.")
 
 (define-record-type (%step %make-step %step?)
   (sealed #t)
-  (fields name count query entries))
+  (fields name what entries))
 
-(define %histories (make-eq-hashtable))
+(define %most-steps 100)
 
-(define (%forget-history! buffer) (hashtable-delete! %histories buffer))
+(define %history '())
 
-(define (threads-at buffer)
-  (unless (buffers:buffer? buffer) (assertion-violation 'mail/store:threads-at "not a buffer" buffer))
-  (or (exists (lambda (entry) (entry buffer)) (hooks:entries thread-finders)) '()))
-
-(define (message-at buffer position)
-  (unless (buffers:buffer? buffer) (assertion-violation 'mail/store:message-at "not a buffer" buffer))
-  (unless (and (fixnum? position) (fx>= position 0)) (assertion-violation 'mail/store:message-at "not a position" position))
-  (exists (lambda (entry) (entry buffer position)) (hooks:entries message-finders)))
-
-(define (%threads-word n) (if (fx= n 1) "1 thread" (format "~a threads" n)))
-
-(define (%threads-query threads)
-  (if (fx= (length threads) 1)
-      (%thread-query (car threads))
-      (%join (map (lambda (t) (string-append "(" (%thread-query t) ")")) threads) " or ")))
+(define (%remember! name what entries)
+  (let ([steps (cons (%make-step name what entries) %history)])
+    (set! %history (list-head steps (fxmin %most-steps (length steps))))))
 
 (define (%make-entries) (make-hashtable string-hash string=?))
 
@@ -1011,307 +1113,452 @@ or with #f after an insert, a removal from a folder or an index.")
         (hashtable-set! entries id e)
         e)))
 
-(define (%note-move! entries id move)
-  (let ([e (%entry-for entries id)]) (%entry-moves-set! e (cons move (%entry-moves e)))))
+(define (%note-move! entries id kind from to path)
+  (let ([e (%entry-for entries id)]) (%entry-moves-set! e (cons (%make-move kind from to path) (%entry-moves e)))))
 
-;; A rename that finds its file gone, as when mbsync renamed it meanwhile,
-;; indexes, finds the message's file in the same folder again and tries
-;; once more.
-(define (%move-from! entries id path from to)
-  (or (let ([moved (%move-file! path to)])
-        (and moved (begin (%note-move! entries id (%make-move 'move from to)) #t)))
-      (begin
-        (%index! #f)
-        (let* ([state (find (lambda (s) (string=? (%state-id s) id)) (%states (list id)))]
-               [again (and state (%file-in from (%state-files state)))])
-          (and again (%move-file! again to) (begin (%note-move! entries id (%make-move 'move from to)) #t))))))
+(define (%move! entries id path files role)
+  (let ([to (%role-folder (%file-account path) role)])
+    (%with-file id path files (lambda (path files) (%note-move! entries id 'move (%file-folder path) to (%move-file! path to))))))
 
-;; A deletion that finds its file gone does the same, since mbsync renames
-;; a file whose flags the server changed.
-(define (%delete-from! id path folder)
-  (or (%delete-file! path)
-      (begin
-        (%index! #f)
-        (let* ([state (find (lambda (s) (string=? (%state-id s) id)) (%states (list id)))]
-               [again (and state (%file-in folder (%state-files state)))])
-          (and again (%delete-file! again))))))
-
-(define (%archive-moves! states entries back?)
-  (let ([kept 0])
+(define (%archive-message! m entries)
+  (let ([files (%message-files m)] [id (%message-id m)] [no-other-copy? #f])
     (for-each
-      (lambda (s)
-        (let ([files (%state-files s)] [id (%state-id s)])
-          (if back?
-              (unless (%inbox-file files)
-                (let* ([source (find (lambda (f)
-                                       (let ([a (%file-account f)])
-                                         (and a (%role-folder a 'archive) (string=? (%file-folder f) (%role-folder a 'archive)))))
-                                     files)]
-                       [source-account (and source (%file-account source))]
-                       [remove-account (and (not source)
-                                            (find (lambda (f)
-                                                    (let ([a (%file-account f)]) (and a (not (%role-folder a 'archive)) (%kept-file? f))))
-                                                  files))])
+      (lambda (f)
+        (if (%role-folder (%file-account f) 'archive)
+            (%move! entries id f files 'archive)
+            ;; Looking for a renamed file pauses, and the other copy can go
+            ;; meanwhile, so it is looked for right before the deletion.
+            (%with-file id f files
+              (lambda (path files)
+                (let ([other (%kept-beside path files)])
                   (cond
-                    [source (%move-from! entries id source (%file-folder source) (%role-folder source-account 'inbox))]
-                    [remove-account
-                     (let ([inbox (%role-folder (%file-account remove-account) 'inbox)])
-                       (%copy-file! remove-account inbox)
-                       (%note-move! entries id (%make-move 'copy #f inbox)))])))
-              (let ([inbox (%inbox-file files)])
-                (when inbox
-                  (let* ([a (%file-account inbox)] [archive (%role-folder a 'archive)] [from (%file-folder inbox)])
-                    (if archive
-                        (%move-from! entries id inbox from archive)
-                        (if (exists (lambda (f) (and (not (string=? f inbox)) (%kept-file? f))) files)
-                            (when (%delete-from! id inbox from) (%note-move! entries id (%make-move 'delete from #f)))
-                            (set! kept (fx+ kept 1))))))))))
-      states)
-    kept))
+                    [other (delete-file path #t) (%note-move! entries id 'delete (%file-folder path) other path)]
+                    [else (set! no-other-copy? #t)]))))))
+      (%files-in 'inbox files))
+    no-other-copy?))
 
-(define (%folder-moves! states entries role back? only)
-  (for-each
-    (lambda (s)
-      (let ([files (%state-files s)] [id (%state-id s)])
-        (if back?
-            (unless (%inbox-file files)
-              (let ([source (find (lambda (f) (let ([a (%file-account f)]) (and a (%in-folder? (%file-folder f) (%role-folder a role))))) files)])
-                (when source
-                  (%move-from! entries id source (%file-folder source) (%role-folder (%file-account source) 'inbox)))))
-            (when (only s)
-              (let ([primary (%primary-file files)])
-                (when primary
-                  (%move-from! entries id primary (%file-folder primary) (%role-folder (%file-account primary) role))))))))
-    states))
+;; A message in the trash or spam already is left there, and so are its
+;; other copies.
+(define (%move-out! m entries role drafts?)
+  (let* ([files (%message-files m)] [inbox (%files-in 'inbox files)] [drafts (%files-in 'drafts files)] [kept (find %kept-file? files)])
+    (for-each (lambda (f) (%move! entries (%message-id m) f files role))
+      (cond
+        [(pair? (%hidden-files files)) '()]
+        [(pair? inbox) inbox]
+        [(and drafts? (pair? drafts)) drafts]
+        [kept (filter (lambda (f) (string=? (%file-folder f) (%file-folder kept))) files)]
+        [else '()]))))
 
-(define (%mine? state)
-  (let ([from (%state-from state)])
+(define (%move-to-inbox! m entries hidden?)
+  (let* ([files (%message-files m)] [id (%message-id m)] [hidden (%hidden-files files)] [archived (%files-in 'archive files)]
+         [copied (find (lambda (f) (and (%kept-file? f) (not (%role-folder (%file-account f) 'archive)))) files)])
+    (cond
+      [(pair? hidden) (when hidden? (for-each (lambda (f) (%move! entries id f files 'inbox)) hidden))]
+      [(pair? (%files-in 'inbox files)) (void)]
+      [(pair? archived) (%move! entries id (car archived) files 'inbox)]
+      [(and copied (not (%mine? m)))
+       (let ([inbox (%role-folder (%file-account copied) 'inbox)])
+         (%with-file id copied files (lambda (path files) (%note-move! entries id 'copy path inbox (%copy-file! path inbox)))))])))
+
+(define (%mine? m)
+  (let ([from (message-header m "From")])
     (and from (exists (lambda (a) (string-ci=? a (%address-of from))) (%all-addresses)))))
 
-(define (%tag-changes! states entries removed added)
-  (let ([lines
-         (%filter-map
-           (lambda (s)
-             (let* ([have (%state-tags s)]
-                    [gone (filter (lambda (t) (member t have)) removed)]
-                    [new (filter (lambda (t) (not (member t have))) added)])
-               (and (or (pair? gone) (pair? new))
-                    (let ([e (%entry-for entries (%state-id s))])
-                      (%entry-removed-set! e (append (%entry-removed e) gone))
-                      (%entry-added-set! e (append (%entry-added e) new))
-                      (%batch-line (append (map (lambda (t) (string-append "+" t)) new) (map (lambda (t) (string-append "-" t)) gone))
-                                   (%ids-sexp (list (%state-id s))))))))
-           states)])
-    (%tag-lines! lines)))
+(define (%change-tags! found entries removed added)
+  (%tag-lines!
+    (%filter-map
+      (lambda (m)
+        (let* ([have (%message-tags m)]
+               [gone (filter (lambda (t) (member t have)) removed)]
+               [new (filter (lambda (t) (not (member t have))) added)])
+          (and (or (pair? gone) (pair? new))
+               (let ([e (%entry-for entries (%message-id m))])
+                 (%entry-removed-set! e gone)
+                 (%entry-added-set! e new)
+                 (%tag-line (%message-id m) new gone)))))
+      found)))
 
-;; Only what the step did and what still stands is taken back, so a
-;; change a sync or another buffer made since is kept: a file still in
-;; the folder its move put it in goes back, a deleted inbox file comes
-;; back as a copy of a file outside drafts, trash and spam, and only the
-;; tags the step changed are changed back.
+(define (%tag-line id added removed)
+  (%batch-line (append (map (lambda (t) (string-append "+" t)) added) (map (lambda (t) (string-append "-" t)) removed))
+               (%ids-sexp (list id))))
+
+;; A file that a sync renamed is known by the folder the move put it in,
+;; and one that notmuch does not know, as while another program indexes,
+;; by its path. A copy is deleted only while the message has another file.
+;; An undo tried again finds what the first did in its old folder, and one
+;; whose old folder is gone would fail for ever.
+(define (%take-back-move! move files)
+  (let* ([path (%move-path move)] [from (%move-from move)] [to (%move-to move)]
+         [there (lambda (folder) (find file-exists? (cons path (filter (lambda (f) (string=? (%file-folder f) folder)) files))))])
+    (case (%move-kind move)
+      [(move)
+       (let ([moved (there to)])
+         (cond
+           [(not (%folder-there? from)) #f]
+           [moved (%move-file! moved from) #t]
+           [else (and (there from) #t)]))]
+      [(delete)
+       (let ([source (%kept-beside path (cons to files))])
+         (cond
+           [(there from) #t]
+           [(and source (%folder-there? from)) (%copy-file! source from) #t]
+           [else #f]))]
+      [(copy)
+       (let ([copy (there to)])
+         (and copy (exists (lambda (f) (and (not (string=? (%base-name f) (%base-name copy))) (file-exists? f))) (cons from files))
+              (begin (delete-file copy #t) #t)))])))
+
+(define (%index-failure) (guard (c [(failed-condition? c) c]) (%index! #f) #f))
+
+(define (%messages-now entries unread)
+  (let ([table (make-hashtable string-hash string=?)])
+    (for-each (lambda (m) (hashtable-set! table (%message-id m) m))
+      (guard (c [(and unread (failed-condition? c)) '()]) (%headers-of (map %entry-id entries) void)))
+    table))
+
+;; Only what the step did and what still stands is taken back, so a change
+;; a sync or another program made since is kept. A disk too full for
+;; notmuch's index still has its files moved back, by the paths they were
+;; moved to; one not found so may only be unknown to notmuch.
 (define (%take-back! entries)
-  (unless (null? entries)
-    (%index! #f)
-    (let ([states (make-hashtable string-hash string=?)] [lines '()])
-      (for-each (lambda (s) (hashtable-set! states (%state-id s) s)) (%states (map %entry-id entries)))
-      (for-each
+  (let* ([unread (%index-failure)] [now (%messages-now entries unread)]
+         [stood? (lambda (e)
+                   (let* ([m (hashtable-ref now (%entry-id e) #f)] [files (if m (%message-files m) '())]
+                          [moves (map (lambda (move) (%take-back-move! move files)) (%entry-moves e))])
+                     (and (or m (pair? moves)) (for-all values moves))))]
+         [moved (length (remp values (map stood? entries)))]
+         [unindexed (if (exists (lambda (e) (pair? (%entry-moves e))) entries) (%index-failure) unread)])
+    (when (and unread (fx> moved 0)) (raise unread))
+    (%tag-lines!
+      (%filter-map
         (lambda (e)
-          (let ([state (hashtable-ref states (%entry-id e) #f)])
-            (when state
-              (for-each
-                (lambda (move)
-                  (let ([files (%state-files state)])
-                    (case (%move-kind move)
-                      [(move)
-                       (let ([there (%file-in (%move-to move) files)])
-                         (when there (%move-file! there (%move-from move))))]
-                      [(delete)
-                       (unless (%file-in (%move-from move) files)
-                         (let ([source (find %kept-file? files)])
-                           (when source (%copy-file! source (%move-from move)))))]
-                      [(copy)
-                       (let ([there (%file-in (%move-to move) files)])
-                         (when there (%delete-file! there)))])))
-                (%entry-moves e))
-              (let* ([have (%state-tags state)]
-                     [back (filter (lambda (t) (not (member t have))) (%entry-removed e))]
-                     [drop (filter (lambda (t) (member t have)) (%entry-added e))])
-                (when (or (pair? back) (pair? drop))
-                  (set! lines (cons (%batch-line (append (map (lambda (t) (string-append "+" t)) back)
-                                                         (map (lambda (t) (string-append "-" t)) drop))
-                                                 (%ids-sexp (list (%entry-id e))))
-                                    lines)))))))
-        entries)
-      (%tag-lines! (reverse lines))
-      (%index! #f))))
+          (let* ([m (hashtable-ref now (%entry-id e) #f)] [have (if m (%message-tags m) '())]
+                 [back (if m (filter (lambda (t) (not (member t have))) (%entry-removed e)) '())]
+                 [drop (filter (lambda (t) (member t have)) (%entry-added e))])
+            (and (or (pair? back) (pair? drop)) (%tag-line (%entry-id e) back drop))))
+        entries))
+    (values moved (%unindexed-remark unindexed))))
 
-(define (%triage! who name buffer procedure act)
-  (unless (buffers:buffer? buffer) (assertion-violation who "not a buffer" buffer))
-  (let ([threads (threads-at buffer)])
-    (when (null? threads) (error who "No thread here"))
-    (%require-sexp!)
-    (let* ([query (%threads-query threads)] [entries (%make-entries)]
-           [said
-            (%serially
-              (lambda ()
-                (guard (c [(error? c)
-                           (%take-back! (%entry-list entries))
-                           (ask:message (format "Could not ~a: ~a" name (if (message-condition? c) (condition-message c) "error")))
-                           #f]
-                          [else (%take-back! (%entry-list entries)) (raise c)])
-                  (let-values ([(text step-name)
-                                (act (%states (apply append (map %thread-ids threads))) entries (length threads))])
-                    (%index! #f)
-                    (hashtable-update! %histories buffer
-                      (lambda (steps) (cons (%make-step step-name (length threads) query (%entry-list entries)) steps))
-                      '())
-                    text))))])
-      (when said
-        (ask:message said)
-        (changed query)
-        (triaged buffer threads procedure)))))
+(define (%reason c)
+  (clean-text
+    (cond
+      [(not (message-condition? c)) "an error"]
+      [(irritants-condition? c)
+       (guard (unfit [(error? unfit) (condition-message c)]) (apply format (condition-message c) (condition-irritants c)))]
+      [else (condition-message c)])))
 
-(define (%back-to-inbox! who buffer procedure move!)
-  (%triage! who "move to the inbox" buffer procedure
-    (lambda (states entries n)
-      (move! states entries)
-      (values (format "Moved ~a to the inbox" (%threads-word n)) "move to the inbox"))))
+(define (%messages-text n) (if (= n 1) "1 message" (format "~a messages" n)))
 
-(define (archive buffer)
-  (%triage! 'mail/store:archive "archive" buffer archive
-    (lambda (states entries n)
-      (let ([kept (%archive-moves! states entries #f)])
-        (values
-          (cond
-            [(fx= kept 0) (format "Archived ~a" (%threads-word n))]
-            [(fx= kept 1) (format "Archived ~a; 1 message has no other copy and stays in the inbox" (%threads-word n))]
-            [else (format "Archived ~a; ~a messages have no other copy and stay in the inbox" (%threads-word n) kept)])
-          "archive")))))
+(define-record-type (%work %make-work %work?)
+  (sealed #t)
+  (fields name doing done nothing act))
 
-(define (unarchive buffer)
-  (%back-to-inbox! 'mail/store:unarchive buffer unarchive (lambda (states entries) (%archive-moves! states entries #t))))
+(define %told-from 50)
 
-(define (delete buffer)
-  (%triage! 'mail/store:delete "delete" buffer delete
-    (lambda (states entries n)
-      (%folder-moves! states entries 'trash #f (lambda (s) #t))
-      (values (format "Deleted ~a" (%threads-word n)) "delete"))))
+(define (%say-doing doing n)
+  (when (> n %told-from) (ask:message (string-append (format doing (%messages-text n)) "…"))))
 
-(define (undelete buffer)
-  (%back-to-inbox! 'mail/store:undelete buffer undelete
-    (lambda (states entries) (%folder-moves! states entries 'trash #t (lambda (s) #t)))))
+(define (%gone-text what)
+  (if (%starts-with? what "1 ")
+      (format "This ~a is no longer here" (substring what 2 (string-length what)))
+      (format "None of the ~a is here any longer" what)))
 
-(define (spam buffer)
-  (%triage! 'mail/store:spam "mark spam" buffer spam
-    (lambda (states entries n)
-      (%folder-moves! states entries 'spam #f (lambda (s) (not (%mine? s))))
-      (values (format "Marked ~a spam" (%threads-word n)) "mark spam"))))
+(define (%unindexed-remark failure) (and failure (format "notmuch did not index it: ~a" (condition-message failure))))
 
-(define (unspam buffer)
-  (%back-to-inbox! 'mail/store:unspam buffer unspam
-    (lambda (states entries) (%folder-moves! states entries 'spam #t (lambda (s) #t)))))
+(define (%joined . remarks) (%join (filter values remarks) "; "))
 
-(define (%toggle! who name buffer procedure tag on-word off-word on-name off-name)
-  (%triage! who name buffer procedure
-    (lambda (states entries n)
-      (let ([on? (exists (lambda (s) (not (member tag (%state-tags s)))) states)])
-        (%run-before-tag (%threads-query (threads-at buffer)) (list (string-append (if on? "+" "-") tag)))
-        (if on?
-            (%tag-changes! states entries '() (list tag))
-            (%tag-changes! states entries (list tag) '()))
-        (values (format (if on? on-word off-word) (%threads-word n)) (if on? on-name off-name))))))
+(define (%work! work found what entries)
+  (%say-doing (%work-doing work) (length found))
+  (let* ([remark ((%work-act work) found entries)] [n (hashtable-size entries)])
+    (if (fx= n 0)
+        (ask:message (or remark (%work-nothing work)))
+        ;; The next index puts right what notmuch does not know of a move,
+        ;; so a move is not taken back for want of one.
+        (let* ([entries (%entry-list entries)]
+               [unindexed (and (exists (lambda (e) (pair? (%entry-moves e))) entries) (%index-failure))])
+          (%remember! (%work-name work) what entries)
+          (ask:message (%joined (format (%work-done work) what) remark (%unindexed-remark unindexed)))))
+    n))
 
-(define (toggle-unread buffer)
-  (%toggle! 'mail/store:toggle-unread "mark unread" buffer toggle-unread "unread" "Marked ~a unread" "Marked ~a read"
-    "mark unread" "mark read"))
+(define (%abandon! c name what entries)
+  (let ([left (and (pair? entries) (guard (c [(error? c) (%reason c)]) (%take-back! entries) #f))])
+    (when left (%remember! name what entries))
+    (ask:message
+      (if left
+          (format "Could not ~a: ~a. Part of it could not be taken back, which undo tries again: ~a" name (%reason c) left)
+          (format "Could not ~a: ~a" name (%reason c))))))
 
-(define (toggle-flag buffer)
-  (%toggle! 'mail/store:toggle-flag "flag" buffer toggle-flag "flagged" "Flagged ~a" "Unflagged ~a" "flag" "unflag"))
+;; Screens are told of every step, one that did nothing too, since what it
+;; found gone or moved can still be on screen.
+(define (%triage! who ids what name plan)
+  (%check-ids who ids)
+  (unless (string? what) (assertion-violation who "not a string" what))
+  (let ([changed-messages
+         (%serially
+           (lambda ()
+             (let ([entries (%make-entries)])
+               (guard (c [(error? c) (%abandon! c name what (%entry-list entries)) #f]
+                         [else (unless (fx= 0 (hashtable-size entries)) (%take-back! (%entry-list entries))) (raise c)])
+                 (%require-notmuch!)
+                 (let ([found (%stored ids)])
+                   (cond
+                     [(null? found) (ask:message (%gone-text what)) 0]
+                     [else (%work! (plan found) found what entries)]))))))])
+    (changed)
+    changed-messages))
+
+(define (archive ids what)
+  (%triage! 'mail/store:archive ids what "archive"
+    (lambda (found)
+      (%make-work "archive" "Archiving ~a" "Archived ~a" "Nothing to archive"
+        (lambda (found entries)
+          (let ([kept (length (filter values (map (lambda (m) (%archive-message! m entries)) found)))])
+            (and (fx> kept 0)
+                 (format "~a ~a no other copy and ~a in the inbox" (%messages-text kept)
+                   (if (fx= kept 1) "has" "have") (if (fx= kept 1) "stays" "stay")))))))))
+
+(define (delete ids what)
+  (%triage! 'mail/store:delete ids what "delete"
+    (lambda (found)
+      (%make-work "delete" "Deleting ~a" "Deleted ~a" "Nothing to delete"
+        (lambda (found entries) (for-each (lambda (m) (%move-out! m entries 'trash #t)) found) #f)))))
+
+(define (spam ids what)
+  (%triage! 'mail/store:spam ids what "mark spam"
+    (lambda (found)
+      (%make-work "mark spam" "Marking ~a spam" "Marked ~a spam" "Nothing to mark spam"
+        (lambda (found entries) (for-each (lambda (m) (%move-out! m entries 'spam #f)) (remp %mine? found)) #f)))))
+
+(define (to-inbox ids what hidden?)
+  (%triage! 'mail/store:to-inbox ids what "move to the inbox"
+    (lambda (found)
+      (%make-work "move to the inbox" "Moving ~a to the inbox" "Moved ~a to the inbox"
+        (if (exists (lambda (m) (pair? (%files-in 'inbox (%message-files m)))) found)
+            "Already in the inbox"
+            "Nothing to move to the inbox")
+        (lambda (found entries) (for-each (lambda (m) (%move-to-inbox! m entries hidden?)) found) #f)))))
+
+;; A row shows a tag that one message of its thread has, so a toggle takes
+;; it from every message when any has it.
+(define (%toggle! who ids what name tag add remove)
+  (%triage! who ids what name
+    (lambda (found)
+      (if (exists (lambda (m) (member tag (%message-tags m))) found)
+          (remove (lambda (found entries) (%change-tags! found entries (list tag) '()) #f))
+          (add (lambda (found entries) (%change-tags! found entries '() (list tag)) #f))))))
+
+(define (toggle-unread ids what)
+  (%toggle! 'mail/store:toggle-unread ids what "mark read or unread" "unread"
+    (lambda (act) (%make-work "mark unread" "Marking ~a unread" "Marked ~a unread" "" act))
+    (lambda (act) (%make-work "mark read" "Marking ~a read" "Marked ~a read" "" act))))
+
+(define (toggle-flag ids what)
+  (%toggle! 'mail/store:toggle-flag ids what "star" "flagged"
+    (lambda (act) (%make-work "star" "Starring ~a" "Starred ~a" "" act))
+    (lambda (act) (%make-work "unstar" "Unstarring ~a" "Unstarred ~a" "" act))))
 
 (define (%check-tags who given)
   (unless (and (list? given) (pair? given) (for-all (lambda (t) (and (string? t) (fx> (string-length t) 0))) given))
     (assertion-violation who "not a list of tags" given)))
 
-(define (add-tags buffer new-tags)
+(define (%signed sign tags) (%replace-all (%join (map (lambda (t) (string-append sign (clean-text t))) tags) " ") "~" "~~"))
+
+(define (add-tags ids what new-tags)
   (%check-tags 'mail/store:add-tags new-tags)
-  (%triage! 'mail/store:add-tags "tag" buffer add-tags
-    (lambda (states entries n)
-      (%run-before-tag (%threads-query (threads-at buffer)) (map (lambda (t) (string-append "+" t)) new-tags))
-      (%tag-changes! states entries '() new-tags)
-      (values (format "Tagged ~a ~a" (%threads-word n) (%join (map (lambda (t) (string-append "+" t)) new-tags) " "))
-              "tag"))))
+  (%triage! 'mail/store:add-tags ids what "tag"
+    (lambda (found)
+      (%make-work "tag" "Tagging ~a" (string-append "Tagged ~a " (%signed "+" new-tags)) "Already tagged so"
+        (lambda (found entries) (%change-tags! found entries '() new-tags) #f)))))
 
-(define (remove-tags buffer old-tags)
+(define (remove-tags ids what old-tags)
   (%check-tags 'mail/store:remove-tags old-tags)
-  (%triage! 'mail/store:remove-tags "untag" buffer remove-tags
-    (lambda (states entries n)
-      (%run-before-tag (%threads-query (threads-at buffer)) (map (lambda (t) (string-append "-" t)) old-tags))
-      (%tag-changes! states entries old-tags '())
-      (values (format "Untagged ~a ~a" (%threads-word n) (%join (map (lambda (t) (string-append "-" t)) old-tags) " "))
-              "untag"))))
+  (%triage! 'mail/store:remove-tags ids what "untag"
+    (lambda (found)
+      (%make-work "untag" "Untagging ~a" (string-append "Untagged ~a " (%signed "-" old-tags)) "Not tagged so"
+        (lambda (found entries) (%change-tags! found entries old-tags '()) #f)))))
 
-(define (undo buffer)
-  (unless (buffers:buffer? buffer) (assertion-violation 'mail/store:undo "not a buffer" buffer))
-  (let ([steps (hashtable-ref %histories buffer '())])
-    (when (null? steps) (error 'mail/store:undo "No further mail undo information"))
-    (let ([step (car steps)])
-      (%require-sexp!)
-      (%serially
-        (lambda ()
-          (%take-back! (%step-entries step))
-          (hashtable-set! %histories buffer (cdr steps))))
-      (ask:message (format "Undid ~a of ~a" (%step-name step) (%threads-word (%step-count step))))
-      (changed (%step-query step)))))
+(define (%undo-step! step)
+  (let ([entries (%step-entries step)] [name (%step-name step)] [what (%step-what step)])
+    (%say-doing (string-append "Undoing " name " of ~a") (length entries))
+    (guard (c [(error? c) (ask:message (format "Could not undo ~a of ~a: ~a" name what (%reason c))) #f])
+      (let-values ([(moved unindexed) (%take-back! entries)])
+        (set! %history (cdr %history))
+        (ask:message
+          (%joined (format "Undid ~a of ~a" name what)
+            (and (fx> moved 0) (format "~a had moved since" (%messages-text moved))) unindexed))
+        (map %entry-id entries)))))
+
+;; The history is read in the turn, so an undo takes back the changes
+;; called before it, and two take back two.
+(define (undo)
+  (let ([ids (%serially
+               (lambda ()
+                 (if (null? %history)
+                     (begin (ask:message "No further mail undo information") '())
+                     (%undo-step! (car %history)))))])
+    (unless (null? ids) (changed))
+    ids))
 
 (define (remove-from-folder! message-id role)
   (define who 'mail/store:remove-from-folder!)
   (unless (string? message-id) (assertion-violation who "not a message id" message-id))
   (%check-role who role)
-  (%require-sexp!)
+  (%require-notmuch!)
   (%serially
     (lambda ()
-      (let* ([states (%states (list message-id))] [files (if (null? states) '() (%state-files (car states)))]
+      (let* ([found (%headers-of (list message-id) void)] [files (if (null? found) '() (%message-files (car found)))]
              [account (and (pair? files) (%file-account (car files)))])
         (unless account (error who "no message has this id in an account's folder" message-id))
         (let ([folder (%role-folder account role)])
           (unless folder (%server-folder-error who account role))
-          (for-each (lambda (f) (when (string=? (%file-folder f) folder) (%delete-from! message-id f folder))) files)
+          (for-each (lambda (f) (when (string=? (%file-folder f) folder) (%with-file message-id f files (lambda (path files) (delete-file path #t))))) files)
           (%index! #f)))))
-  (changed #f))
+  (changed))
 
-(define (%check-configuration)
-  (let ([entries (%account-entries)])
-    (unless (null? entries)
-      (guard (c [(cancelled? c) (raise c)]
-                [(failed-condition? c) (report-warning 'mail "~a" (condition-message c))])
-        (%read-settings!)
-        (unless (equal? (%setting "built_with.sexp_queries") "true")
-          (report-warning 'mail "~a" %sexp-refusal))
-        (let ([known (map string-downcase
-                          (append (%setting-list "user.primary_email") (%setting-list "user.other_email")))])
-          (for-each
+(define-record-type (%check %make-check check?)
+  (sealed #t)
+  (fields ok? text example))
+
+(define (make-check ok? text example)
+  (define who 'mail/store:make-check)
+  (unless (boolean? ok?) (assertion-violation who "not a boolean" ok?))
+  (unless (string? text) (assertion-violation who "not a string" text))
+  (unless (or (not example) (string? example)) (assertion-violation who "not an example file's name or #f" example))
+  (%make-check ok? text example))
+
+(define (%check-check who v) (unless (check? v) (assertion-violation who "not a check" v)))
+(define (check-ok? v) (%check-check 'mail/store:check-ok? v) (%check-ok? v))
+(define (check-text v) (%check-check 'mail/store:check-text v) (%check-text v))
+(define (check-example v) (%check-check 'mail/store:check-example v) (%check-example v))
+
+(define (%right text) (%make-check #t text #f))
+(define (%wrong text) (%make-check #f text #f))
+
+(define (checks synced?)
+  (let ([program (%program-check)])
+    (cons program
+      (append (%accounts-checks)
+              (if (%check-ok? program) (%configuration-checks synced?) '())))))
+
+(define (%program-check)
+  (let ([program (notmuch-program)])
+    (if (processes:program-path program)
+        (guard (c [(failed-condition? c) (%wrong (format "~a does not run: ~a" program (condition-message c)))])
+          (let ([version (%trim (utf8->string (%notmuch '("--version") #f)))] [settings (%read-settings!)])
+            (if (and (assoc "database.path" settings) (not (member '("built_with.sexp_queries" . "true") settings)))
+                (%wrong %sexp-refusal)
+                (%right (format "~a is installed" version)))))
+        (%wrong (format "~a is not installed; install your system's notmuch package" program)))))
+
+(define (%accounts-checks)
+  (let* ([entries (%account-entries)] [names (map car entries)])
+    (if (null? entries)
+        (list (%make-check #f "init.ss names no mail account" "init.ss"))
+        (cons
+          (%right (if (null? (cdr names))
+                      (format "init.ss names one account, ~a" (car names))
+                      (format "init.ss names ~a accounts, ~a" (length names) (%join names ", "))))
+          (let loop ([es entries])
+            (if (null? es)
+                '()
+                (append
+                  (%filter-map
+                    (lambda (address)
+                      (let ([other (find (lambda (e) (exists (lambda (a) (string-ci=? a address)) (%account-addresses (cdr e))))
+                                         (cdr es))])
+                        (and other
+                             (%wrong (format "~a and ~a both have ~a; leave it in one of them" (car (car es)) (car other) address)))))
+                    (%account-addresses (cdr (car es))))
+                  (loop (cdr es)))))))))
+
+(define (%short-path path)
+  (let ([home (string-append (or (getenv "HOME") "") "/")])
+    (if (and (fx> (string-length home) 1) (%starts-with? path home))
+        (string-append "~/" (substring path (string-length home) (string-length path)))
+        path)))
+
+;; A quoted ~ is no home folder to a shell.
+(define (%shell-path path)
+  (define (plain? c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\/ #\. #\_ #\- #\+ #\@ #\, #\: #\%))))
+  (let-values ([(home rest) (if (%starts-with? path "~/")
+                                (values "~/" (substring path 2 (string-length path)))
+                                (values "" path))])
+    (if (for-all plain? (string->list rest))
+        path
+        (string-append home "'" (%replace-all rest "'" "'\\''") "'"))))
+
+(define (configuration-file)
+  (let* ([home (or (getenv "HOME") "")]
+         [profile (getenv "NOTMUCH_PROFILE")]
+         [xdg (string-append (or (getenv "XDG_CONFIG_HOME") (string-append home "/.config")) "/notmuch/" (or profile "default")
+                "/config")])
+    (cond
+      [(getenv "NOTMUCH_CONFIG") => values]
+      [(file-exists? xdg) xdg]
+      [else (string-append home "/.notmuch-config" (if profile (string-append "." profile) ""))])))
+
+(define (%no-configuration)
+  (let ([file (configuration-file)])
+    (format (if (file-exists? file) "notmuch cannot read ~a" "~a is missing") (%short-path file))))
+
+(define (%configuration-checks synced?)
+  (if (not (%setting "database.path"))
+      (list (%make-check #f (%no-configuration) "notmuch-config"))
+      (let ([file (%short-path (configuration-file))]
+            [known (append (%setting-list "user.primary_email") (%setting-list "user.other_email"))])
+        (append
+          (list (%right (format "~a: mail is under ~a" file (%short-path (%mail-root)))))
+          (%filter-map
             (lambda (address)
-              (unless (member (string-downcase address) known)
-                (report-warning 'mail
-                  "~a is not in notmuch's user.primary_email or user.other_email, so a reply to mail sent there will not be from it"
-                  address)))
-            (%all-addresses)))
-        (let loop ([es entries])
-          (unless (null? es)
-            (for-each
-              (lambda (address)
-                (let ([other (find (lambda (e) (exists (lambda (a) (string-ci=? a address)) (%account-addresses (cdr e)))) (cdr es))])
-                  (when other
-                    (report-warning 'mail "~a and ~a both have ~a" (car (car es)) (car other) address))))
-              (%account-addresses (cdr (car es))))
-            (loop (cdr es))))
-        (for-each
-          (lambda (e)
-            (unless (file-directory? (string-append (%mail-root) "/" (%account-maildir (cdr e))))
-              (report-warning 'mail "no folder ~a under ~a" (%account-maildir (cdr e)) (%mail-root))))
-          entries)
-        (unless (equal? (%setting "maildir.synchronize_flags") "true")
-          (report-warning 'mail "notmuch's maildir.synchronize_flags is false, so read and flagged marks never reach the server"))))))
+              (and (not (exists (lambda (k) (string-ci=? k address)) known))
+                   (%wrong (format "notmuch does not know ~a as yours, so a reply to mail sent there is not from it; add it to user.other_email in ~a"
+                             address file))))
+            (%all-addresses))
+          (if (equal? (%setting "maildir.synchronize_flags") "true")
+              '()
+              (list (%wrong (format "notmuch's maildir.synchronize_flags is false, so read marks and stars never reach the server; set it to true in ~a"
+                              file))))
+          (apply append (map (lambda (e) (%folder-checks (car e) (cdr e) synced?)) (%account-entries)))))))
+
+(define (%folder-checks name account synced?)
+  (let* ([maildir (%account-maildir account)] [folder (string-append (%mail-root) "/" maildir)] [short (%short-path folder)])
+    (cond
+      [(char=? (string-ref maildir 0) #\~)
+       (list (%wrong (format "~a: its maildir ~a starts with ~~; name the folder under ~a alone, as ~s"
+                       name maildir (%short-path (%mail-root)) (path-last maildir))))]
+      [(not (file-directory? folder))
+       (list (%wrong (format "~a: the folder ~a is missing. Make it: mkdir -p ~a" name short (%shell-path short))))]
+      [synced?
+       (guard (c [(i/o-error? c)
+                  (list (%wrong (format "~a: a folder cannot be read: ~a" name (apply format (condition-message c) (condition-irritants c)))))])
+         (%role-checks name account folder))]
+      [else (list (%right (format "~a: its folder ~a is there" name short)))])))
+
+(define (%role-checks name account folder)
+  (let* ([there (list-sort string<? (%maildir-folders folder))]
+         [wrong (%filter-map
+                  (lambda (r)
+                    (let ([f (cdr r)])
+                      (and (string? f) (not (member f there))
+                           (%wrong (format "~a: it has no folder ~a for ~a. Name the right one in init.ss, as [folders [~a \"NAME\"]]. It has ~a"
+                                     name f (car r) (car r) (if (null? there) "none" (%join there ", ")))))))
+                  (%account-folders account))])
+    (if (null? wrong) (list (%right (format "~a: each of its folders is there" name))) wrong)))
+
+(define (%maildir-folders folder)
+  (let walk ([path folder] [relative ""])
+    (apply append
+      (map (lambda (name)
+             (let ([inner (string-append path "/" name)] [relative (string-append relative name)])
+               (if (or (member name '("cur" "new" "tmp")) (not (file-directory? inner)))
+                   '()
+                   (append (if (file-directory? (string-append inner "/cur")) (list relative) '())
+                           (walk inner (string-append relative "/"))))))
+           (directory-list path)))))
+
+(define (%warn-of-checks)
+  (unless (null? (%account-entries))
+    (for-each (lambda (c) (unless (%check-ok? c) (report-warning 'mail "~a" (%check-text c)))) (checks #f))))
 
 (define (%setting-list name)
   (let ([v (%setting name)])
@@ -1384,9 +1631,7 @@ or with #f after an insert, a removal from a folder or an index.")
   (let loop ([l l] [acc '()])
     (if (null? l) (reverse acc) (let ([v (f (car l))]) (loop (cdr l) (if v (cons v acc) acc))))))
 
-(hooks:add! buffers:killed %forget-history!)
-
 (advice-add! plugins:configuration-loaded
   (lambda (next)
     (next)
-    (call-as-owner %self (lambda () (spawn-task (lambda (restore) (%check-configuration)))))))
+    (call-as-owner %self (lambda () (spawn-task (lambda (restore) (%warn-of-checks)))))))

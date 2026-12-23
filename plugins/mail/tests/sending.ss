@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (tables) (options) (hooks) (plugins)
-        (mail store) (mail send) (mail-test maildir) (mail-test sending))
+        (mail store) (mail send) (only (mail html) clean-text) (mail-test maildir) (mail-test sending))
 
 (mail-test/maildir:require-programs! '("msmtp" "python3"))
 (mail-test/maildir:hear!)
@@ -53,7 +53,7 @@
   (options:set! mail/send:program (list fake))
   (hold-sends!)
   (let* ([bytes (mail-test/sending:message "f1@gmail.com" "me@gmail.com" "bob@example.org")]
-         [item (mail/send:submit personal bytes "me@gmail.com" '("bob@example.org") #f)])
+         [item (mail/send:submit personal bytes "me@gmail.com" '("bob@example.org") #f #f)])
     (check-equal? 'queued (mail/send:item-state item))
     (check-equal? (list item) (mail/send:items))
     (check-equal? (list item) (mail/send:items (mail/send:state queued)))
@@ -78,7 +78,7 @@
 (test "the program gets the timeout, the sender and the recipients as arguments, the message on standard input, and the C locale"
   (let ([bytes (mail-test/sending:message "f2@gmail.com" "me@gmail.com" "bob@example.org")])
     (let-values ([(argv stdin locale)
-                  (fake-run (lambda () (mail/send:submit personal bytes "me@googlemail.com" '("bob@example.org" "-carol@example.org") #f)))])
+                  (fake-run (lambda () (mail/send:submit personal bytes "me@googlemail.com" '("bob@example.org" "-carol@example.org") #f #f)))])
       (check-equal? '("--file=/dev/null" "--timeout=600" "--logfile=-" "--from=me@googlemail.com" "--remove-bcc-headers=on"
                       "--" "bob@example.org" "-carol@example.org")
                     argv)
@@ -112,7 +112,7 @@
   (let ([server (mail-test/sending:start! "given" "ok")])
     (mail-test/sending:write-msmtprc! (list (list "gmail" "me@gmail.com" (mail-test/sending:port server))))
     (let* ([bytes (mail-test/sending:message "f5@gmail.com" "me@gmail.com" "bob@example.org" (cons "Bcc" "dan@example.org"))]
-           [item (mail/send:submit personal bytes "me@gmail.com" '("bob@example.org" "dan@example.org") #f)])
+           [item (mail/send:submit personal bytes "me@gmail.com" '("bob@example.org" "dan@example.org") #f #f)])
       (check-equal? 'accepted (mail-test/sending:outcome item))
       (check-equal? '("MAIL FROM:<me@gmail.com>" "RCPT TO:<bob@example.org>" "RCPT TO:<dan@example.org>")
                     (mail-test/sending:envelope server 0))
@@ -127,11 +127,19 @@
     (check-equal? "a message to send needs a Date"
       (raised-message (lambda () (mail/send:submit personal (string->utf8 "Message-ID: <x@y>\n\nDate: in the body\n")))))
     (check-equal? "stranger@example.org is not an address of personal-gmail"
-      (raised-message (lambda () (mail/send:submit personal good "stranger@example.org" #f #f))))
+      (raised-message (lambda () (mail/send:submit personal good "stranger@example.org" #f #f #f))))
     (check-equal? "not an account of mail/store:accounts"
       (raised-message (lambda () (mail/send:submit (mail/store:account [maildir "x"] [addresses "x@example.org"]) good))))
     (check-equal? "not #f or a non-empty list of addresses"
-      (raised-message (lambda () (mail/send:submit personal good "me@gmail.com" '() #f))))
+      (raised-message (lambda () (mail/send:submit personal good "me@gmail.com" '() #f #f))))
+    (for-each
+      (lambda (wrong)
+        (check-equal? (string-append "not an address: " (clean-text wrong))
+          (raised-message (lambda () (mail/send:submit personal good "me@gmail.com" (list "bob@example.org" wrong) #f #f)))))
+      '("bob" "@example.org" "bob@" "bob smith@example.org" "bob@example.org\nRCPT TO:<x@example.org>" "bob@example.org\x7f;"
+        "bob\x202e;@example.org" "" "bob@example.org,eve@example.org" "\"a,b\"@example.org" "Bob<bob@example.org>" "bob(@)example.org"))
+    (check-equal? "not an address: bob evil@example.org"
+      (raised-message (lambda () (mail/send:submit personal good "me@gmail.com" '("bob\n\x202e;evil@example.org") #f #f))))
     (check-equal? "not a bytevector" (raised-message (lambda () (mail/send:submit personal "text"))))
     (check-equal? '() (mail/send:items))))
 
@@ -157,22 +165,24 @@
     (mail-test/sending:stop! quick))
   (mail-test/maildir:forget-said!))
 
-(test "accepted is called once for a message taken, failed once for each that fails or ends unknown"
-  (let ([taken '()] [lost '()])
-    (let ([note-taken (lambda (item) (set! taken (cons item taken)))] [note-lost (lambda (item) (set! lost (cons item lost)))])
-      (hooks:add! mail/send:accepted note-taken)
-      (hooks:add! mail/send:failed note-lost)
-      (let ([server (mail-test/sending:start! "hooks" "ok" "rcpt550" "dropafterdata")])
-        (mail-test/sending:write-msmtprc! (list (list "gmail" "me@gmail.com" (mail-test/sending:port server))))
-        (let* ([ok (mail/send:submit personal (mail-test/sending:message "h1@gmail.com" "me@gmail.com" "bob@example.org"))]
-               [refused (mail/send:submit personal (mail-test/sending:message "h2@gmail.com" "me@gmail.com" "bob@example.org"))]
-               [dropped (mail/send:submit personal (mail-test/sending:message "h3@gmail.com" "me@gmail.com" "bob@example.org"))])
-          (for-each mail-test/sending:outcome (list ok refused dropped))
-          (check-equal? (list ok) taken)
-          (check-equal? (list dropped refused) lost)
-          (check-equal? '(failed unknown) (map mail/send:item-state (mail/send:items)))
-          (for-each mail/send:cancel (mail/send:items)))
-        (mail-test/sending:stop! server))
-      (hooks:remove! mail/send:accepted note-taken)
-      (hooks:remove! mail/send:failed note-lost)))
+(test "changed is called at each change of the outbox, the item's state being what it says"
+  (let* ([seen '()]
+         [note (lambda ()
+                 (let ([states (map (lambda (item) (list (mail/send:item-state item) (and (mail/send:item-error item) #t))) (mail/send:items))])
+                   (unless (and (pair? seen) (equal? states (car seen))) (set! seen (cons states seen)))))]
+         [seen-during (lambda (thunk) (set! seen '()) (thunk) (reverse seen))]
+         [server (mail-test/sending:start! "hooks" "ok" "rcpt550" "dropafterdata" "ok")])
+    (define (send id) (mail/send:submit personal (mail-test/sending:message id "me@gmail.com" "bob@example.org")))
+    (mail-test/sending:write-msmtprc! (list (list "gmail" "me@gmail.com" (mail-test/sending:port server))))
+    (hooks:add! mail/send:changed note)
+    (check-equal? '(((queued #f)) ((submitting #f)) ())
+      (seen-during (lambda () (mail-test/sending:outcome (send "h1@gmail.com")))))
+    (check-equal? '(((queued #f)) ((submitting #f)) ((failed #t)) ())
+      (seen-during (lambda () (let ([item (send "h2@gmail.com")]) (mail-test/sending:outcome item) (mail/send:cancel item)))))
+    (check-equal? '(((queued #f)) ((submitting #f)) ((unknown #t)) ((queued #f)) ((submitting #f)) ())
+      (seen-during
+        (lambda ()
+          (let ([item (send "h3@gmail.com")]) (mail-test/sending:outcome item) (mail/send:retry item) (mail-test/sending:outcome item)))))
+    (hooks:remove! mail/send:changed note)
+    (mail-test/sending:stop! server))
   (mail-test/maildir:forget-said!))

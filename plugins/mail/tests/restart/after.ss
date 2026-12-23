@@ -7,8 +7,8 @@
 (tables:set! mail/store:accounts "work-gmail"
   (mail/store:account [maildir "work-gmail"] [addresses "work@gmail.com"] [preset gmail]))
 
-(define told '())
-(hooks:add! mail/send:failed (lambda (item) (set! told (cons item told))))
+(define changes 0)
+(hooks:add! mail/send:changed (lambda () (set! changes (fx+ changes 1))))
 
 (define (holding id)
   (find (lambda (item) (mail-test/maildir:contains? (utf8->string (mail/send:item-bytes item)) (format "<~a>" id)))
@@ -25,6 +25,7 @@
 
 (test "the queued message goes out by itself; the unknown one is told once and stays"
   (check-equal? 'accepted (mail-test/sending:outcome queued))
-  (check-equal? (list ended) told)
+  (check (fx> changes 0))
+  (check-equal? 'unknown (mail/send:item-state ended))
   (check (member "Not known whether 1 message went out before Tuna ended; it is in the outbox" said))
   (check-equal? '(failed unknown) (map mail/send:item-state (mail/send:items))))

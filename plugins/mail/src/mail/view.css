@@ -1,0 +1,136 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .mail-thread {
+    max-inline-size: 48rem;
+    font-family: var(--tuna-font-ui);
+  }
+
+  .mail-thread-subject {
+    margin: 0;
+    padding-block: var(--tuna-space-3);
+    padding-inline-start: var(--tuna-space-7);
+    font-size: calc(var(--tuna-font-size-prose) * 1.25);
+    line-height: inherit;
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  /* Only a message's heading, not a hidden quotation's, holds a sender. */
+  .mail-thread .ui-section-heading:has(.mail-message-from) {
+    padding-block: var(--tuna-space-1);
+    border-block-start: var(--tuna-border-width) solid var(--tuna-border);
+  }
+
+  .mail-thread .ui-section-heading:has(.mail-message-from) > .ui-section-ellipsis {
+    display: none;
+  }
+
+  .mail-thread .ui-section-heading > .line:has(.mail-message-from) {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    display: flex;
+    white-space: pre;
+  }
+
+  /* A name is cut before the address beside it, which a long name would
+     else push out of sight, and neither may turn the other's letters. */
+  .mail-message-from,
+  .mail-message-address {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    unicode-bidi: isolate;
+  }
+
+  /* The date stands at the end by a margin after the text before it. The
+     date is an atom, so a span over the line goes around it, and a margin
+     of its own would then be inside that span. */
+  .mail-message-from {
+    margin-inline-end: auto;
+  }
+
+  .node:has(+ .node > .mail-message-address) > .mail-message-from {
+    flex: none;
+    max-inline-size: 40%;
+    margin-inline-end: 0;
+  }
+
+  /* An address ends in the site that sent the mail, so a long one is cut
+     at its start: the line that is cut runs from right to left, and the
+     text in it from left to right. Its inline start is then its right
+     side, where the date stands. */
+  .mail-message-address {
+    direction: rtl;
+    margin-inline-start: auto;
+    padding-inline-end: var(--tuna-space-2);
+  }
+
+  .mail-message-address-text {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+
+  .mail-message-from[data-unread] {
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .mail-message-address,
+  .mail-message-date,
+  .mail-message-headers,
+  .mail-message-note {
+    color: var(--tuna-text-muted);
+  }
+
+  .mail-message-date {
+    flex: none;
+    padding-inline-start: var(--tuna-space-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mail-message-headers {
+    padding-inline-start: var(--tuna-space-7);
+    padding-block-end: var(--tuna-space-4);
+    font-size: var(--tuna-font-size-ui-small);
+    overflow-wrap: anywhere;
+  }
+
+  .mail-message-body {
+    padding-inline-start: var(--tuna-space-7);
+    padding-block-end: var(--tuna-space-4);
+  }
+
+  .mail-thread-subject,
+  .mail-message-body .line {
+    unicode-bidi: plaintext;
+  }
+
+  .mail-message-body .rich-text-quote {
+    --ui-section-gutter: var(--tuna-space-6);
+  }
+
+  .mail-thread > .node > .mail-message-note {
+    padding-inline-start: var(--tuna-space-7);
+    padding-block-end: var(--tuna-space-3);
+  }
+
+  .mail-message-verb {
+    color: var(--tuna-link);
+    text-decoration: underline;
+  }
+
+  .mail-message-picture {
+    padding-block-start: var(--tuna-space-4);
+  }
+
+  .mail-message-files {
+    padding-block-start: var(--tuna-space-5);
+    line-height: 1.9;
+  }
+
+  .mail-message-files .ui-button {
+    max-inline-size: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    unicode-bidi: isolate;
+  }
+}

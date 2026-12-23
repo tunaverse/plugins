@@ -1,0 +1,33 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .mail-folder {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+  }
+
+  .mail-folder[aria-current="true"] {
+    color: var(--mail-folder-current-text, var(--tuna-link));
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .mail-folder-unread {
+    flex: none;
+    box-sizing: border-box;
+    min-inline-size: calc(1.25 * var(--tuna-icon-size, 1rem));
+    margin-inline-start: auto;
+    padding-inline: var(--tuna-space-2);
+    border-radius: var(--tuna-radius-full);
+    line-height: var(--tuna-icon-size, 1rem);
+    text-align: center;
+    font-size: var(--tuna-font-size-ui-tiny);
+    font-variant-numeric: tabular-nums;
+    color: var(--mail-folder-unread-text, var(--tuna-text));
+    background-color: var(--mail-folder-unread-background, color-mix(in oklab, var(--tuna-text) 14%, transparent));
+  }
+
+  /* On a mark's fill this colour can fall under 4.5:1. */
+  .ui-tree-row[aria-selected="true"] .mail-folder {
+    color: inherit;
+  }
+}

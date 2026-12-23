@@ -49,6 +49,13 @@ class Session(socketserver.StreamRequestHandler):
             record(number, "envelope", "".join(line + "\n" for line in envelope).encode())
             record(number, "done", mode.encode())
 
+    def wait_for_release(self, number):
+        release = os.path.join(folder, "session-%d.release" % number)
+        os.mkfifo(release)
+        record(number, "held", b"")
+        with open(release, "rb") as f:
+            f.read()
+
     def drain(self):
         while self.rfile.readline():
             pass
@@ -68,6 +75,9 @@ class Session(socketserver.StreamRequestHandler):
             command = line.decode("utf-8", "replace").rstrip("\r\n")
             upper = command.upper()
             if upper.startswith("EHLO"):
+                if mode == "silentehlo":
+                    self.drain()
+                    return
                 self.reply("250-fake")
                 self.reply("250-AUTH PLAIN" if mode in ("auth535", "authok") else "250-8BITMIME")
                 self.reply("250 PIPELINING")
@@ -83,6 +93,9 @@ class Session(socketserver.StreamRequestHandler):
                 self.reply("550 5.7.1 sender refused" if mode == "mailfrom550" else "250 ok")
             elif upper.startswith("RCPT TO:"):
                 envelope.append(command)
+                if mode == "silentrcpt":
+                    self.drain()
+                    return
                 self.reply("550 5.1.1 no such user" if mode == "rcpt550" else "250 ok")
             elif upper == "DATA":
                 if mode == "data554":
@@ -98,11 +111,7 @@ class Session(socketserver.StreamRequestHandler):
                 if mode == "dropafterdata":
                     return
                 if mode == "gate":
-                    release = os.path.join(folder, "session-%d.release" % number)
-                    os.mkfifo(release)
-                    record(number, "held", b"")
-                    with open(release, "rb") as f:
-                        f.read()
+                    self.wait_for_release(number)
                 if mode == "hold":
                     while self.rfile.readline():
                         pass
@@ -111,11 +120,16 @@ class Session(socketserver.StreamRequestHandler):
                     self.reply("451 4.3.0 queue failure")
                 elif mode == "554afterdata":
                     self.reply("554 5.6.0 rejected content")
+                elif mode == "554odd":
+                    self.reply("554 5.6.0 no \u202eknaht\u202c you")
                 elif mode == "299afterdata":
                     self.reply("299 2.0.0 taken, oddly")
                 else:
                     self.reply("250 2.0.0 ok queued")
             elif upper == "QUIT":
+                if mode == "silentquit":
+                    self.drain()
+                    return
                 self.reply("221 bye")
                 return
             else:
@@ -128,7 +142,11 @@ class Session(socketserver.StreamRequestHandler):
             if not line or line in (b".\r\n", b".\n"):
                 break
             lines.append(line[1:] if line.startswith(b".") else line)
+            if mode == "gateupload" and len(lines) == 100:
+                self.wait_for_release(number)
         record(number, "data", b"".join(lines))
+        if line:
+            record(number, "whole", b"")
         if mode == "hold":
             record(number, "held", b"")
 
@@ -138,7 +156,7 @@ socketserver.ThreadingTCPServer.daemon_threads = True
 server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Session, bind_and_activate=False)
 # A session that stops reading must fill the client's buffers soon, which
 # a small window does.
-if "stopreading" in modes:
+if "stopreading" in modes or "gateupload" in modes:
     server.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
 server.server_bind()
 server.server_activate()

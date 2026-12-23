@@ -1,0 +1,125 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .mail-list {
+    font-family: var(--tuna-font-ui);
+  }
+
+  .mail-row,
+  .mail-list-line {
+    padding-inline: var(--tuna-space-2);
+    padding-block: var(--tuna-space-1);
+    border-radius: var(--tuna-control-radius);
+    color: var(--tuna-text-muted);
+    background-color: transparent;
+  }
+
+  .mail-row {
+    display: flex;
+    align-items: baseline;
+    gap: var(--tuna-space-2);
+    white-space: pre;
+  }
+
+  .mail-row[data-unread] {
+    color: var(--tuna-text);
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .mail-row[aria-current="true"],
+  .mail-list-line[aria-current="true"] {
+    background-color: color-mix(in oklab, var(--tuna-text) 10%, transparent);
+  }
+
+  .mail-row-star {
+    flex: none;
+    inline-size: 1.25em;
+    color: var(--tuna-warning);
+  }
+
+  .mail-row > .line {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    display: flex;
+    overflow: hidden;
+  }
+
+  /* A sender's or a subject's own writing direction must not reorder
+     what stands beside it. */
+  .mail-row-senders,
+  .mail-row-subject {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    unicode-bidi: isolate;
+  }
+
+  .mail-row-senders {
+    flex: none;
+    inline-size: 13em;
+    padding-inline-end: var(--tuna-space-3);
+  }
+
+  .mail-row-end {
+    flex: none;
+    max-inline-size: 50%;
+    display: flex;
+    align-items: baseline;
+    gap: var(--tuna-space-2);
+    color: var(--tuna-text-muted);
+    font-weight: var(--tuna-font-weight-regular);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mail-row-tag {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding-inline: var(--tuna-space-1);
+    border-radius: var(--tuna-control-radius);
+    font-size: var(--tuna-font-size-ui-small);
+    background-color: var(--tuna-surface-subtle);
+    unicode-bidi: isolate;
+  }
+
+  .mail-row-count,
+  .mail-row-date {
+    flex: none;
+  }
+
+  .mail-row-date {
+    min-inline-size: 3.6em;
+    text-align: end;
+  }
+
+  .mail-list-line {
+    padding-inline-start: calc(var(--tuna-space-2) * 2 + 1.25em);
+    white-space: pre-wrap;
+  }
+
+  .mail-list-line[data-problem] {
+    color: var(--tuna-error);
+  }
+
+  @container (max-width: 40rem) {
+    .mail-row > .line {
+      flex-wrap: wrap;
+    }
+
+    .mail-row-senders,
+    .mail-row-subject {
+      flex: 1 1 100%;
+      inline-size: 100%;
+    }
+  }
+}
+
+@layer preferences {
+  @media (forced-colors: active) {
+    .mail-row[aria-current="true"],
+    .mail-list-line[aria-current="true"] {
+      outline: 1px solid Highlight;
+      outline-offset: -1px;
+    }
+  }
+}

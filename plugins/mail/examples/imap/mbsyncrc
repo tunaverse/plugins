@@ -1,0 +1,44 @@
+# For ~/.mbsyncrc. Write your address and your provider's server under
+# IMAPAccount, and store the password, an app password if your provider
+# has them, with:
+#   secret-tool store --label="mail work" service mail account work
+# On a Mac, store it and read it with:
+#   security add-generic-password -s mail -a work -w
+#   PassCmd "security find-generic-password -s mail -a work -w"
+
+# These copy mail down and change nothing on the server. To send read
+# marks, archiving and deleting back to it, write Sync All, Create Both
+# and Expunge Both.
+Sync Pull
+Create Near
+Expunge Near
+Remove Near
+
+CopyArrivalDate yes
+SyncState *
+
+# isync before 1.5 spells TLSType as SSLType.
+IMAPAccount work
+Host imap.work.example
+User robin@work.example
+PassCmd "secret-tool lookup service mail account work"
+TLSType IMAPS
+
+IMAPStore work-remote
+Account work
+
+MaildirStore work-local
+Path ~/Mail/work/
+Inbox ~/Mail/work/INBOX
+SubFolders Verbatim
+
+# Channels are copied in this order, so the inbox can be read first.
+Channel work-inbox
+Far :work-remote:
+Near :work-local:
+Patterns INBOX
+
+Channel work-folders
+Far :work-remote:
+Near :work-local:
+Patterns * !INBOX

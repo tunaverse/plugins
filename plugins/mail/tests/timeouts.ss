@@ -23,19 +23,6 @@
 
 (define (small id) (mail-test/sending:message id "me@gmail.com" "bob@example.org"))
 
-;; Larger than the client's socket buffers, so a server that stops
-;; reading stops msmtp's writes.
-(define (large id)
-  (let* ([header (small id)]
-         [line (string->utf8 (string-append (make-string 78 #\x) "\r\n"))]
-         [count 200000]
-         [n (bytevector-length line)]
-         [bytes (make-bytevector (fx+ (bytevector-length header) (fx* n count)))])
-    (bytevector-copy! header 0 bytes 0 (bytevector-length header))
-    (do ([i 0 (fx+ i 1)]) ((fx= i count))
-      (bytevector-copy! line 0 bytes (fx+ (bytevector-length header) (fx* i n)) n))
-    bytes))
-
 (define (check-ends item said state reason)
   (check-equal? state (mail/send:item-state item))
   (check-equal? reason (mail/send:item-error item))
@@ -74,8 +61,14 @@
 (test "no greeting: unknown, since msmtp's line is the same at every read"
   (check-equal? '() (silent-at "silentgreeting" "t1@gmail.com")))
 
+(test "no answer to EHLO: unknown"
+  (check-equal? '() (silent-at "silentehlo" "t7@gmail.com")))
+
 (test "no answer to MAIL: unknown"
   (check-equal? '("MAIL FROM:<me@gmail.com>") (silent-at "silentmail" "t2@gmail.com")))
+
+(test "no answer to RCPT: unknown"
+  (check-equal? '("MAIL FROM:<me@gmail.com>" "RCPT TO:<bob@example.org>") (silent-at "silentrcpt" "t8@gmail.com")))
 
 (test "no answer to DATA: unknown"
   (check-equal? '("MAIL FROM:<me@gmail.com>" "RCPT TO:<bob@example.org>") (silent-at "silentdata" "t3@gmail.com")))
@@ -88,9 +81,17 @@
       (check-cancels item))
     (mail-test/sending:stop! server)))
 
+(test "no answer after the server took the message: accepted"
+  (let ([server (mail-test/sending:start! "silentquit" "silentquit")])
+    (let-values ([(item said) (send-to server '() (small "t9@gmail.com"))])
+      (check-equal? 'accepted (mail/send:item-state item))
+      (check-equal? '("Sending mail…" "Mail sent") said)
+      (check-equal? '() (mail/send:items)))
+    (mail-test/sending:stop! server)))
+
 (test "a server that stops reading the message: failed, since its end was never written"
   (let ([server (mail-test/sending:start! "stopreading" "stopreading")])
-    (let-values ([(item said) (send-to server '() (large "t5@gmail.com"))])
+    (let-values ([(item said) (send-to server '() (mail-test/sending:large-message "t5@gmail.com" "me@gmail.com" "bob@example.org"))])
       (check (member (mail/send:item-error item) '("network write error" "network write error: the operation timed out")))
       (check-ends item said 'failed (mail/send:item-error item))
       (check-cancels item))

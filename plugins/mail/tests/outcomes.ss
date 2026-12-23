@@ -92,6 +92,10 @@
   (let-values ([(item said) (send-through "554afterdata")])
     (check-ends item said 'failed "the server did not accept the mail: 554 5.6.0 rejected content")))
 
+(test "a server's words are said without what would hide or turn them"
+  (let-values ([(item said) (send-through "554odd")])
+    (check-ends item said 'failed "the server did not accept the mail: 554 5.6.0 no knaht you")))
+
 (test "the connection dropped after the message's end: unknown"
   (let-values ([(item said) (send-through "dropafterdata")])
     (check-ends item said 'unknown "the server sent an empty reply")))
@@ -130,7 +134,7 @@
     (mail-test/sending:write-msmtprc! (list (list "gmail" "me@gmail.com" (mail-test/sending:port server))))
     (let ([item (mail/send:submit gmail (mail-test/sending:message (next-id) "me@gmail.com" "bob@example.org"))])
       (mail-test/sending:wait-until-held! server 0)
-      (let ([process (find (lambda (p) (equal? "msmtp" (car (processes:command-line p)))) (processes:all))])
+      (let ([process (find (lambda (p) (member "msmtp" (processes:command-line p))) (processes:all))])
         (check (processes:query-on-exit? process))
         (processes:signal! process (processes:signal kill)))
       (check-equal? 'unknown (mail-test/sending:outcome item))

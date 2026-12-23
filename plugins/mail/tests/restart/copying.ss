@@ -1,7 +1,7 @@
 (import (tuna) (tables) (options) (ask) (processes) (mail store) (mail send) (mail-test maildir) (mail-test sending))
 
 (options:set! ask:message-writer (lambda (text) (void)))
-(mail-test/maildir:use-accounts!)
+(mail-test/maildir:sample!)
 
 (advice-add! mail/store:insert!
   (lambda (next . arguments)

@@ -123,15 +123,62 @@
 
 (define %delivered 0)
 
-(define (deliver! user text)
+(define (%deliver-into! box text)
   (set! %delivered (fx+ %delivered 1))
-  (let ([box (folder "mail" user)])
-    (for-each (lambda (sub) (mail-test/maildir:run! "mkdir" "-p" (string-append box "/" sub))) '("cur" "new" "tmp"))
-    (mail-test/maildir:write-file! (format "~a/new/1796400~3,'0d.~a.server" box %delivered %delivered) text)))
+  (for-each (lambda (sub) (mail-test/maildir:run! "mkdir" "-p" (string-append box "/" sub))) '("cur" "new" "tmp"))
+  (mail-test/maildir:write-file! (format "~a/new/1796400~3,'0d.~a.server" box %delivered %delivered) text))
+
+(define (deliver! user text) (%deliver-into! (folder "mail" user) text))
+
+(define (deliver-to! user name text) (%deliver-into! (%folder-path user name) text))
 
 ;; isync 1.4 spells TLSType as SSLType.
 (define (%tls-keyword)
   (if (%starts-with? (%text "mbsync" "--version") "isync 1.4") "SSLType" "TLSType"))
+
+(define (tls-lines) (format "~a IMAPS\nCertificateFile ~a" (%tls-keyword) (folder "cert.pem")))
+
+;; dovecot's Maildir++ layout: every folder is beside the inbox, a dot
+;; first and a dot for each /.
+(define (%folder-path user name)
+  (folder "mail" user (string-append "." (list->string (map (lambda (c) (if (char=? c #\/) #\. c)) (string->list name))))))
+
+(define (make-folder! user name)
+  (for-each (lambda (sub) (mail-test/maildir:run! "mkdir" "-p" (string-append (%folder-path user name) "/" sub))) '("cur" "new" "tmp")))
+
+(define (delete-folder! user name) (mail-test/maildir:run! "rm" "-r" (%folder-path user name)))
+
+(define (folders-of user)
+  (list-sort string<?
+    (cons "INBOX"
+      (map (lambda (name) (list->string (map (lambda (c) (if (char=? c #\.) #\/ c)) (cdr (string->list name)))))
+           (filter (lambda (name)
+                     (and (char=? (string-ref name 0) #\.) (file-directory? (folder "mail" user name "cur"))))
+                   (directory-list (folder "mail" user)))))))
+
+(define (%message-files user)
+  (mail-test/maildir:split-lines
+    (mail-test/maildir:run! "find" (folder "mail" user) "-path" "*/cur/*" "-o" "-path" "*/new/*")))
+
+;; The flag a stands for a keyword dovecot sets itself.
+(define (messages user)
+  (list-sort string<?
+    (map (lambda (path) (list->string (remv #\a (string->list (path-last path))))) (%message-files user))))
+
+(define (%files-of user id)
+  (filter (lambda (path) (%contains? (%read-text path) (string-append "<" id ">"))) (%message-files user)))
+
+(define (folders-holding user id)
+  (let ([root (string-append (folder "mail" user) "/")])
+    (list-sort string<?
+      (map (lambda (path)
+             (let ([name (path-parent (path-parent path))])
+               (if (fx< (string-length name) (string-length root)) "INBOX" (substring name (fx+ (string-length root) 1) (string-length name)))))
+           (%files-of user id)))))
+
+(define (mark-deleted! user id)
+  (let ([path (car (%files-of user id))])
+    (rename-file path (string-append path (if (%contains? path ":2,") "T" ":2,T")))))
 
 (define (write-mbsyncrc! channels . options)
   (let ([tls (let ([o (assq 'tls-keyword options)]) (if o (cdr o) (%tls-keyword)))]

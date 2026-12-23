@@ -26,8 +26,8 @@
   (let ([v (thunk)]) (values v (mail-test/maildir:said))))
 
 (test "a message taken by the server is filed in its account's sent folder, read, its Bcc kept"
-  (let ([server (use-server! "copy" "ok")] [changes '()])
-    (let ([note (lambda (q) (set! changes (cons q changes)))])
+  (let ([server (use-server! "copy" "ok")] [changes 0])
+    (let ([note (lambda () (set! changes (fx+ changes 1)))])
       (hooks:add! mail/store:changed note)
       (let* ([bytes (mail-test/sending:message "c1@example.org" "Jay B <jay@example.org>" "alice@example.org"
                       (cons "Bcc" "carol@example.org"))]
@@ -36,7 +36,7 @@
         (check-equal? '("purelymail/Sent") (mail-test/maildir:message-folders "c1@example.org"))
         (check-equal? '("sent") (mail-test/maildir:message-tags "c1@example.org"))
         (check-equal? bytes (mail-test/maildir:read-file (mail-test/maildir:notmuch-line "search" "--output=files" "id:c1@example.org")))
-        (check (member #f changes))
+        (check (fx> changes 0))
         (check-equal? #f (mail-test/maildir:contains? (mail-test/sending:data server 0) "Bcc")))
       (hooks:remove! mail/store:changed note))
     (mail-test/sending:stop! server)))
@@ -51,7 +51,7 @@
 (test "the message replied to is tagged replied once its reply is taken, and not before"
   (let ([server (use-server! "replied" "rcpt550" "ok")])
     (let ([item (mail/send:submit purelymail (mail-test/sending:message "c3@example.org" "jay@example.org" "alice@example.org")
-                  "jay@example.org" '("alice@example.org") "m1@example.org")])
+                  "jay@example.org" '("alice@example.org") "m1@example.org" #f)])
       (check-equal? 'failed (mail-test/sending:outcome item))
       (check-equal? #f (member "replied" (mail-test/maildir:message-tags "m1@example.org")))
       (check-equal? "m1@example.org" (mail/send:item-replying-to item))
@@ -60,54 +60,61 @@
       (check (member "replied" (mail-test/maildir:message-tags "m1@example.org"))))
     (mail-test/sending:stop! server)))
 
+(define (sent-path) (string-append (mail-test/maildir:mail-root) "/purelymail/Sent"))
+
+(define (without-sent-folder thunk)
+  (let ([away (string-append (mail-test/maildir:mail-root) "/away")])
+    (rename-file (sent-path) away)
+    (thunk)
+    (rename-file away (sent-path))))
+
+(test "a message whose copy has no folder to go to is refused, naming the folder, and nothing is sent"
+  (without-sent-folder
+    (lambda ()
+      (check-equal? "the folder ~/Mail/purelymail/Sent is missing"
+        (raised-message (lambda () (mail/send:submit purelymail (mail-test/sending:message "n1@example.org" "jay@example.org" "alice@example.org")))))
+      (check-equal? '() (mail/send:items)))))
+
 (test "a copy that cannot be filed keeps the message, accepted, and retry files it"
-  (tables:set! mail/store:accounts "elsewhere"
-    (mail/store:account [maildir "purelymail"] [addresses "elsewhere@example.org"] [folders [sent "Sent Items"]]))
-  (let ([server (mail-test/sending:start! "copyless" "ok")] [elsewhere (tables:ref mail/store:accounts "elsewhere")])
-    (mail-test/sending:write-msmtprc! (list (list "elsewhere" "elsewhere@example.org" (mail-test/sending:port server))))
-    (let*-values ([(item) (mail/send:submit elsewhere
-                            (mail-test/sending:message "c4@example.org" "elsewhere@example.org" "alice@example.org"))]
-                  [(state said) (said-after (lambda () (mail-test/sending:outcome item)))])
-      (check-equal? 'accepted state)
-      (check (mail-test/maildir:contains? (mail/send:item-error item) "its copy was not filed: "))
-      (check-equal? (list "Sending mail…" (string-append "Mail sent; its copy was not filed: "
-                                            (substring (mail/send:item-error item) 24 (string-length (mail/send:item-error item)))))
-                    said)
-      (check-equal? (list item) (mail/send:items (mail/send:state accepted)))
-      (check (file-exists? (outbox-file item ".eml")))
-      (mail-test/maildir:make-folder! "purelymail/Sent Items")
+  (let ([server (use-server! "copyless" "gate")])
+    (let ([item (mail/send:submit purelymail (mail-test/sending:message "c4@example.org" "jay@example.org" "alice@example.org"))])
+      (mail-test/sending:wait-until-held! server 0)
+      (without-sent-folder
+        (lambda ()
+          (let-values ([(state said)
+                        (said-after (lambda () (mail-test/sending:release! server 0) (mail-test/sending:outcome item)))])
+            (check-equal? 'accepted state)
+            (check (mail-test/maildir:starts-with? (mail/send:item-error item) "its copy is not in Sent: "))
+            (check-equal? (list (string-append "Mail sent; " (mail/send:item-error item))) said))
+          (check-equal? (list item) (mail/send:items (mail/send:state accepted)))
+          (check (file-exists? (outbox-file item ".eml")))))
       (let-values ([(v said) (said-after (lambda () (mail/send:retry item)))])
         (check-equal? '("Filed the sent mail's copy") said))
       (check-equal? '() (mail/send:items))
       (check-equal? #f (file-exists? (outbox-file item ".eml")))
-      (check-equal? '("purelymail/Sent Items") (mail-test/maildir:message-folders "c4@example.org"))
+      (check-equal? '("purelymail/Sent") (mail-test/maildir:message-folders "c4@example.org"))
       (check-equal? 1 (mail-test/sending:sessions server)))
-    (mail-test/sending:stop! server))
-  (tables:remove! mail/store:accounts "elsewhere"))
+    (mail-test/sending:stop! server)))
 
 (test "retry sends a failed message again"
   (let ([server (use-server! "retry" "rcpt550" "ok")])
     (let ([item (mail/send:submit gmail (mail-test/sending:message "r1@gmail.com" "me@gmail.com" "alice@example.org"))])
       (check-equal? 'failed (mail-test/sending:outcome item))
       (mail/send:retry item)
-      (check-equal? 'queued (mail/send:item-state item))
+      (check (memq (mail/send:item-state item) '(queued submitting)))
       (check-equal? #f (mail/send:item-error item))
       (check-equal? 'accepted (mail-test/sending:outcome item))
       (check-equal? 2 (mail-test/sending:sessions server)))
     (mail-test/sending:stop! server)))
 
-(test "retry of a message that may have been sent asks first: no leaves it, yes sends it"
-  (let ([server (use-server! "unknown" "dropafterdata" "ok")] [asked '()] [answer #f])
-    (options:set! ask:y-or-n-reader (lambda (question) (set! asked (cons question asked)) answer))
+(test "retry of a message that may have been sent sends it again, asking nothing"
+  (let ([server (use-server! "unknown" "dropafterdata" "ok")] [asked? #f])
+    (options:set! ask:y-or-n-reader (lambda (question) (set! asked? #t) #f))
     (let ([item (mail/send:submit gmail (mail-test/sending:message "r2@gmail.com" "me@gmail.com" "alice@example.org"))])
       (check-equal? 'unknown (mail-test/sending:outcome item))
       (mail/send:retry item)
-      (check-equal? '("This message may have been sent. Send it again?") asked)
-      (check-equal? 'unknown (mail/send:item-state item))
-      (set! answer #t)
-      (mail/send:retry item)
       (check-equal? 'accepted (mail-test/sending:outcome item))
-      (check-equal? 2 (length asked))
+      (check-equal? #f asked?)
       (check-equal? 2 (mail-test/sending:sessions server)))
     (options:unset! ask:y-or-n-reader)
     (mail-test/sending:stop! server)))
@@ -153,7 +160,7 @@
     (let ([resume held-send]) (set! held-send #f) (resume void))))
 
 (test "a message whose account is no longer defined fails, naming it"
-  (tables:set! mail/store:accounts "gone" (mail/store:account [maildir "gone"] [addresses "gone@example.org"]))
+  (tables:set! mail/store:accounts "gone" (mail/store:account [maildir "gone"] [addresses "gone@example.org"] [preset gmail]))
   (hold-sends!)
   (let ([item (mail/send:submit (tables:ref mail/store:accounts "gone")
                 (mail-test/sending:message "g1@example.org" "gone@example.org" "alice@example.org"))])

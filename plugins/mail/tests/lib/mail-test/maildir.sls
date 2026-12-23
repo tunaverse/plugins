@@ -1,5 +1,5 @@
 #!tuna
-(import (processes) (options) (tables) (hooks) (buffers) (ask) (test-runner) (mail store))
+(import (processes) (options) (tables) (ask) (test-runner) (mail store) (mail send))
 
 (define (require-programs! programs)
   (let ([missing (filter (lambda (program) (not (processes:program-path program))) programs)])
@@ -71,6 +71,12 @@
                (if (file-directory? path) (map (lambda (f) (string-append sub "/" f)) (directory-list path)) '())))
            '("cur" "new")))))
 
+(define (folders account)
+  (let ([root (string-append (mail-root) "/" account "/")])
+    (list-sort string<?
+      (map (lambda (path) (substring path (string-length root) (fx- (string-length path) 4)))
+           (split-lines (run! "find" (string-append (mail-root) "/" account) "-type" "d" "-name" "cur"))))))
+
 (define (message-tags id)
   (let ([line (notmuch "search" "--output=tags" "--exclude=false" (string-append "id:" id))])
     (list-sort string<? (filter (lambda (s) (not (string=? s ""))) (split-lines line)))))
@@ -85,6 +91,22 @@
                                [else (loop (fx- i 1) slashes)]))])
              (substring relative 0 cut)))
          (split-lines (notmuch "search" "--output=files" "--exclude=false" (string-append "id:" id))))))
+
+(define (files-in folder id)
+  (filter (lambda (f) (contains? f (string-append "/" folder "/")))
+    (split-lines (notmuch "search" "--output=files" "--exclude=false" (string-append "id:" id)))))
+
+(define (file-in folder id) (let ([files (files-in folder id)]) (and (pair? files) (car files))))
+
+(define (set-flags! path flags)
+  (let* ([info (let loop ([i (fx- (string-length path) 3)]) (if (string=? (substring path i (fx+ i 3)) ":2,") i (loop (fx- i 1))))]
+         [renamed (string-append (substring path 0 info) ":2," flags)])
+    (rename-file path renamed)
+    renamed))
+
+(define (move-to! path folder)
+  (make-folder! folder)
+  (rename-file path (string-append (mail-root) "/" folder "/cur/" (path-last path) (if (contains? path ":2,") "" ":2,"))))
 
 (define (split-lines s)
   (let loop ([start 0] [i 0] [lines '()])
@@ -166,6 +188,14 @@
   (notmuch "new")
   (use-accounts!))
 
+;; A set-up in which nothing is wrong with sending, whether msmtp is
+;; installed or not.
+(define (stub-msmtp! . arguments)
+  (let ([path (home "bin" "msmtp")])
+    (write-file! path "#!/bin/sh\n[ \"$1\" = --version ] && echo 'msmtp version 1.8.32'\necho 'account chosen by envelope from address'\n")
+    (run! "chmod" "+x" path)
+    (options:set! mail/send:program (cons path arguments))))
+
 (define %said '())
 
 (define (hear!)
@@ -178,20 +208,26 @@
 
 (define (forget-said!) (set! %said '()))
 
-(define %at '())
-
-(define (list-buffer)
-  (let ([b (or (buffers:find "*mail list*") (buffers:make "*mail list*" ""))])
-    (hooks:add! mail/store:thread-finders (lambda (buffer) (and (eq? buffer b) (pair? %at) %at)))
-    b))
-
-(define (point-at! threads) (set! %at threads))
-
 (define (thread-of query)
-  (let ([found (mail/store:search query (mail/store:search-settings show-excluded))])
+  (let ([found (mail/store:search query 100 #t)])
     (unless (fx= (length found) 1) (error 'mail-test/maildir:thread-of "not one thread" query (length found)))
     (car found)))
+
+(define (thread-ids . queries) (apply append (map (lambda (q) (mail/store:thread-ids (thread-of q))) queries)))
+
+(define (thread-messages thread-id hidden?)
+  (let ([found '()])
+    (mail/store:read-messages (mail/store:thread-message-ids thread-id hidden?) (lambda (m) (set! found (cons m found)) #t))
+    found))
+
+(define messages-with
+  (case-lambda
+    [(id) (messages-with id #f)]
+    [(id hidden?) (thread-messages (mail/store:thread-id (thread-of (string-append "id:" id))) hidden?)]))
 
 (define (contains? s part)
   (let ([n (string-length s)] [m (string-length part)])
     (let loop ([i 0]) (cond [(fx> (fx+ i m) n) #f] [(string=? (substring s i (fx+ i m)) part) #t] [else (loop (fx+ i 1))]))))
+
+(define (starts-with? s prefix)
+  (and (fx>= (string-length s) (string-length prefix)) (string=? (substring s 0 (string-length prefix)) prefix)))

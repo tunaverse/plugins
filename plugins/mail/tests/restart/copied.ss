@@ -6,7 +6,7 @@
 (define before (map (lambda (item) (list (mail/send:item-state item) (mail/send:item-error item))) (mail/send:items)))
 
 (test "the message is kept as sent, its copy not filed, and retry files it"
-  (check-equal? '((accepted "its copy was not filed before Tuna ended")) before)
+  (check-equal? '((accepted "its copy is not in Sent: Tuna ended before it was filed")) before)
   (mail/send:retry (car (mail/send:items)))
   (check-equal? '("Filed the sent mail's copy") (mail-test/maildir:said))
   (check-equal? '() (mail/send:items))

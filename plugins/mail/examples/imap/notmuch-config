@@ -1,0 +1,21 @@
+# For ~/.notmuch-config. Write your name and every address you have.
+
+[database]
+path=Mail
+
+[user]
+name=Robin Vale
+primary_email=robin@work.example
+# other_email=second@example.org;third@example.org
+
+# No inbox tag: the inbox is the account's folder.
+[new]
+tags=unread;
+ignore=.mbsyncstate;.mbsyncstate.journal;.mbsyncstate.new;.mbsyncstate.lock;.uidvalidity
+
+[search]
+exclude_tags=deleted;spam;
+
+# Read marks and stars become the files' flags, which mbsync carries.
+[maildir]
+synchronize_flags=true
