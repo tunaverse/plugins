@@ -81,6 +81,8 @@
     (let ([entry (entry-of b)])
       (and entry (equal? (logged-path b) (entry-path entry))
            (not (eq-hashtable-contains? silenced b))
+           (not (eq? (entry-whole? entry) #t))
+           (not (undo-log/writer:failed? writer (entry-file entry)))
            (let ([saved (cadr (undo:history b))])
              (and saved (or (assv saved (entry-saves entry)) (entry-save entry)) #t)))))
 
@@ -140,9 +142,11 @@
           (when saved (note-save! entry saved fingerprint))))))
 
   ;; A log is first written once its history holds an edit group, so a
-  ;; file visited and left alone gets none.
+  ;; file visited and left alone gets none. One that has grown takes the
+  ;; new records first, so that it holds them if there is no room to
+  ;; write it again.
   (define (flush-log! entry)
-    (let* ([b (entry-buffer entry)] [forced? (entry-whole? entry)]
+    (let* ([b (entry-buffer entry)] [whole? (entry-whole? entry)] [forced? (eq? whole? #t)]
            [records (if forced? (undo:take-all-records! b) (undo:take-records! b))])
       (entry-whole?-set! entry #f)
       (cond
@@ -165,7 +169,9 @@
              [(entry-written? entry)
               (let ([all (append records queued)])
                 (unless (null? all)
-                  (send! (list (vector 'append (entry-file entry) all)))))]
+                  (send! (list (vector 'append (entry-file entry) all))))
+                (when (eq? whole? 'grown)
+                  (send! (list (vector 'compact (entry-file entry) (with-saves! entry (undo:take-all-records! b)))))))]
              [(exists group? records)
               (entry-whole?-set! entry #t)
               (flush-log! entry)]))])))
@@ -414,6 +420,11 @@
     (eq-hashtable-delete! silenced b)
     (note-saved! b))
 
+  ;; There may be room again since the last write that failed.
+  (define (rewrite-if-failed! entry)
+    (when (undo-log/writer:failed? writer (entry-file entry))
+      (entry-whole?-set! entry #t)))
+
   (define (note-saved! b)
     (let* ([write (take-write! b)] [written (car write)]
            [entry (eq-hashtable-ref logs b #f)] [path (logged-path b)])
@@ -426,6 +437,7 @@
         [(and entry (not (entry-ready? entry))) (void)]
         [else
          (when entry
+           (rewrite-if-failed! entry)
            (flush-log! entry)
            (eq-hashtable-delete! logs b))
          (when (and path (not (equal? path (eq-hashtable-ref unreadable-logs b #f))))
@@ -438,6 +450,7 @@
       (without-cancels
         (lambda ()
           (when entry
+            (rewrite-if-failed! entry)
             (flush-log! entry)
             (when (entry-written? entry)
               (let* ([h (undo:history b)] [current (car h)] [saved (cadr h)])
@@ -446,7 +459,8 @@
           (eq-hashtable-delete! logs b)))))
 
   ;; The move goes through the writer's queue, so the log's earlier
-  ;; writes land before it and its later ones after, at the new path.
+  ;; writes land before it and its later ones after, at the new path. The
+  ;; log is then written whole, since one of the earlier may yet fail.
   (define (note-rename! from to)
     (without-cancels
       (lambda ()
@@ -455,7 +469,8 @@
             (let ([path (files:renamed-path (entry-path entry) from to)])
               (when path
                 (entry-path-set! entry path)
-                (entry-file-set! entry (log-file path)))))
+                (entry-file-set! entry (log-file path))
+                (when (entry-written? entry) (entry-whole?-set! entry #t)))))
           (hashtable-values logs))
         (let-values ([(buffers paths) (hashtable-entries unreadable-logs)])
           (vector-for-each
@@ -468,7 +483,11 @@
 
   (define (compact! file)
     (let ([entry (find (lambda (entry) (equal? (entry-file entry) file)) (vector->list (hashtable-values logs)))])
-      (when entry (entry-whole?-set! entry #t))))
+      (and entry
+           (begin
+             (unless (entry-whole? entry)
+               (entry-whole?-set! entry (if (undo-log/writer:failed? writer file) #t 'grown)))
+             #t))))
 
   (define (ensure-log-folder!)
     (when (string=? (%log-folder) "")
@@ -506,10 +525,17 @@
   (define (stop-writer!)
     (unless (undo-log/writer:stop! writer writer-wait)
       (report-warning 'undo-log "the log writer did not finish within ~a seconds; the edits it had not written are not in the logs"
-        writer-wait)))
+        writer-wait))
+    (vector-for-each
+      (lambda (entry)
+        (when (and (buffers:modified? (entry-buffer entry)) (undo-log/writer:failed? writer (entry-file entry)))
+          (report-warning 'undo-log "the log of edits to ~a could not be written, so its newest unsaved edits are not kept"
+            (files:abbreviated-path (entry-path entry)))))
+      (hashtable-values logs)))
 
   (define (stop!)
     (stop-attaching!)
+    (vector-for-each rewrite-if-failed! (hashtable-values logs))
     (flush-logs!)
     (stop-writer!)))
 

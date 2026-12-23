@@ -81,13 +81,12 @@
 
   (define (send! items) (undo-log/writer:send! writer items))
 
-  (define (write-text! file id doc)
-    (replace-log! file (records->bytes (list (list 'text id (document:datums doc))))))
+  (define (failed? s)
+    (or (undo-log/writer:failed? writer (log-file s)) (undo-log/writer:failed? writer (text-file s))))
 
   (define (send-text! s id)
     (scratch-text-state-set! s id)
-    (let ([file (text-file s)] [doc (buffers:document (scratch-buffer s))])
-      (send! (list (vector 'run (lambda () (write-text! file id doc)) #f (list file))))))
+    (send! (list (vector 'replace (text-file s) (list (list 'text id (buffers:document (scratch-buffer s))))))))
 
   (define (add! b id whole?)
     (let ([s (make-scratch b id whole? (buffers:modified? b) #f #f)])
@@ -149,7 +148,7 @@
 
   (define (take! s)
     (let* ([b (scratch-buffer s)]
-           [records (if (scratch-whole? s) (undo:take-all-records! b) (undo:take-records! b))])
+           [records (if (eq? (scratch-whole? s) #t) (undo:take-all-records! b) (undo:take-records! b))])
       (if (and records (not (whole-records? records)) (exists (lambda (r) (changes-text-state? s r)) records))
           (undo:take-all-records! b)
           records)))
@@ -163,7 +162,7 @@
   ;; the newest text, and a restore that finds the log short of it keeps
   ;; the text and gives up the history.
   (define (flush! s)
-    (let* ([b (scratch-buffer s)] [records (take! s)])
+    (let* ([b (scratch-buffer s)] [grown? (eq? (scratch-whole? s) 'grown)] [records (take! s)])
       (scratch-whole?-set! s #f)
       (when records
         (when (or (whole-records? records) (not (eq? (buffers:modified? b) (scratch-modified? s))))
@@ -171,8 +170,10 @@
         (cond
           [(whole-records? records)
            (send-text! s (cadr (car (last-pair records))))
-           (send! (list (vector 'replace (log-file s) records)))]
-          [(pair? records) (send! (list (vector 'append (log-file s) records)))]))
+           (send! (list (vector 'replace-after (log-file s) records (text-file s))))]
+          [else
+           (when (pair? records) (send! (list (vector 'append (log-file s) records))))
+           (when grown? (send! (list (vector 'compact (log-file s) (undo:take-all-records! b)))))]))
       records))
 
   (define (flush-all!)
@@ -197,6 +198,7 @@
           [(keep?)
            (for-each
              (lambda (s)
+               (when (failed? s) (scratch-whole?-set! s #t))
                (let ([records (flush! s)])
                  (when records (note-saved-id! s))
                  (send-text! s (and records (car (undo:history (scratch-buffer s)))))))
@@ -207,11 +209,20 @@
              (send! (list (vector 'run (lambda () (clear! folder)) #f #t))))
            (saved:set! %scratches '())])))
     (unless (undo-log/writer:stop! writer writer-wait)
-      (report-warning 'scratch "the scratch writer did not finish within ~a seconds; what it had not written is not kept" writer-wait)))
+      (report-warning 'scratch "the scratch writer did not finish within ~a seconds; what it had not written is not kept" writer-wait))
+    (when (keep?)
+      (for-each
+        (lambda (s)
+          (when (undo-log/writer:failed? writer (text-file s))
+            (report-warning 'scratch "~a could not be written, so its newest text is not kept" (buffers:name (scratch-buffer s)))))
+        (live))))
 
   (define (compact! file)
-    (let ([s (find (lambda (s) (string=? (log-file s) file)) (live))])
-      (when s (scratch-whole?-set! s #t))))
+    (let ([s (find (lambda (s) (or (string=? (log-file s) file) (string=? (text-file s) file))) (live))])
+      (and s
+           (begin
+             (unless (scratch-whole? s) (scratch-whole?-set! s (if (failed? s) #t 'grown)))
+             (keep?)))))
 
   (define (start-writer!) (set! writer (undo-log/writer:make compact!)))
 

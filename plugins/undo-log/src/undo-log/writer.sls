@@ -6,8 +6,8 @@
 ;; never waits on another's writes.
 (define-record-type (%writer %make-writer writer?)
   (sealed #t)
-  (fields mutex work idle on-grown sizes
-          (mutable queue) (mutable busy?) (mutable stopping?)))
+  (fields mutex work idle rewrite! sizes failed
+          (mutable retry-at) (mutable retry-seconds) (mutable queue) (mutable busy?) (mutable stopping?)))
 
 (define (%without-cancels thunk)
   (let ([result #f])
@@ -27,8 +27,12 @@
                (for-all (lambda (item)
                           (and (vector? item) (fx> (vector-length item) 0)
                                (case (vector-ref item 0)
-                                 [(append replace) (and (fx= (vector-length item) 3) (string? (vector-ref item 1))
-                                                        (list? (vector-ref item 2)))]
+                                 [(append replace compact)
+                                  (and (fx= (vector-length item) 3) (string? (vector-ref item 1))
+                                       (list? (vector-ref item 2)))]
+                                 [(replace-after)
+                                  (and (fx= (vector-length item) 4) (string? (vector-ref item 1))
+                                       (list? (vector-ref item 2)) (string? (vector-ref item 3)))]
                                  [(delete) (and (fx= (vector-length item) 2) (string? (vector-ref item 1)))]
                                  [(run) (and (fx= (vector-length item) 4) (procedure? (vector-ref item 1))
                                              (or (not (vector-ref item 2)) (procedure? (vector-ref item 2)))
@@ -51,6 +55,61 @@
                        #t)))))
     (%drop! items)))
 
+(define %first-retry 1)
+(define %last-retry 60)
+
+(define (%seconds-from-now seconds)
+  (add-duration (current-time 'time-monotonic) (make-time 'time-duration 0 seconds)))
+
+;; What follows a failed write would follow a gap, and a log reads back
+;; only as far as its first gap. So the file takes no more appends until
+;; it is written whole. Only the first failure is reported: a full disk
+;; fails every write until there is room.
+(define (%note-failed! w file c)
+  (let ([new? (with-mutex (%writer-mutex w)
+                (let ([new? (not (hashtable-contains? (%writer-failed w) file))])
+                  (hashtable-set! (%writer-failed w) file #t)
+                  (when new?
+                    (%writer-retry-seconds-set! w %first-retry)
+                    (%writer-retry-at-set! w (%seconds-from-now %first-retry)))
+                  new?))])
+    (when (and new? c) (%report-later c))))
+
+(define (%forget-failed! w file)
+  (with-mutex (%writer-mutex w)
+    (hashtable-delete! (%writer-failed w) file)
+    (when (fx= (hashtable-size (%writer-failed w)) 0)
+      (%writer-retry-at-set! w #f))))
+
+(define (failed? w file)
+  (unless (writer? w) (assertion-violation 'undo-log/writer:failed? "not a writer" w))
+  (unless (string? file) (assertion-violation 'undo-log/writer:failed? "not a file" file))
+  (%without-cancels
+    (lambda ()
+      (with-mutex (%writer-mutex w) (hashtable-contains? (%writer-failed w) file)))))
+
+;; A file nobody wants written any more, as after its buffer is killed
+;; or its log renamed, would otherwise be asked for without end.
+(define (%ask-rewrite! w file)
+  (spawn-task
+    (lambda (restore)
+      (unless ((%writer-rewrite! w) file)
+        (%without-cancels (lambda () (%forget-failed! w file)))))))
+
+(define (%retry-due? w)
+  (let ([at (%writer-retry-at w)])
+    (and at (time<=? at (current-time 'time-monotonic)))))
+
+(define (%until-retry w)
+  (let ([left (time-difference (%writer-retry-at w) (current-time 'time-monotonic))])
+    (if (< (time-second left) 0) (make-time 'time-duration 0 0) left)))
+
+(define (%take-retries! w)
+  (let ([seconds (min %last-retry (* 2 (%writer-retry-seconds w)))])
+    (%writer-retry-seconds-set! w seconds)
+    (%writer-retry-at-set! w (%seconds-from-now seconds))
+    (map (lambda (file) (vector 'retry file)) (vector->list (hashtable-keys (%writer-failed w))))))
+
 (define (%take-work! w)
   (with-mutex (%writer-mutex w)
     (let loop ()
@@ -60,11 +119,16 @@
            (%writer-queue-set! w '())
            (%writer-busy?-set! w #t)
            items)]
+        [(and (not (%writer-stopping? w)) (%retry-due? w)) (%take-retries! w)]
         [else
          (%writer-busy?-set! w #f)
          (condition-broadcast (%writer-idle w))
          (and (not (%writer-stopping? w))
-              (begin (condition-wait (%writer-work w) (%writer-mutex w)) (loop)))]))))
+              (begin
+                (if (%writer-retry-at w)
+                    (condition-wait (%writer-work w) (%writer-mutex w) (%until-retry w))
+                    (condition-wait (%writer-work w) (%writer-mutex w)))
+                (loop)))]))))
 
 (define (%report-later c) (spawn-task (lambda (restore) (report c))))
 
@@ -87,7 +151,7 @@
       (if (> size (+ (* 2 (car entry)) 65536))
           (begin
             (%note-size! w file size)
-            (spawn-task (lambda (restore) ((%writer-on-grown w) file))))
+            (%ask-rewrite! w file))
           (set-cdr! entry size)))))
 
 (define (%replace-records! w file records)
@@ -99,14 +163,23 @@
 ;; never past another item for the same log. An item the writer runs
 ;; names the files it touches, or #t for any; their appends go before
 ;; it, and their sizes are measured again after it, since it may have
-;; read, moved or set them aside.
+;; read, moved or set them aside. A compact item's log is whole without
+;; it, so one that fails, as with no room for a second copy, leaves the
+;; log taking appends. A replace-after item is written only if the last
+;; write of the file it names did not fail, since the two must agree.
 (define (%write-round! w items)
   (let ([appends '()])
     (define (flush-appends! file)
       (let ([entry (assoc file appends)])
         (when entry
           (set! appends (remq entry appends))
-          (%attempt (lambda () (%append-records! w file (reverse (cdr entry))))))))
+          (unless (failed? w file)
+            (guard (c [#t (%note-failed! w file c)])
+              (%append-records! w file (reverse (cdr entry))))))))
+    (define (replace! file records)
+      (guard (c [#t (%note-failed! w file c)])
+        (%replace-records! w file records)
+        (%forget-failed! w file)))
     (define (flush-all!)
       (for-each (lambda (entry) (flush-appends! (car entry))) (reverse appends)))
     (for-each
@@ -119,10 +192,26 @@
                  (set! appends (cons (cons file (reverse (vector-ref item 2))) appends))))]
           [(replace)
            (flush-appends! (vector-ref item 1))
-           (%attempt (lambda () (%replace-records! w (vector-ref item 1) (vector-ref item 2))))]
+           (replace! (vector-ref item 1) (vector-ref item 2))]
+          [(replace-after)
+           (let ([file (vector-ref item 1)])
+             (flush-appends! file)
+             (if (failed? w (vector-ref item 3))
+                 (%note-failed! w file #f)
+                 (replace! file (vector-ref item 2))))]
+          [(compact)
+           (let ([file (vector-ref item 1)])
+             (flush-appends! file)
+             (unless (failed? w file)
+               (%attempt (lambda () (%replace-records! w file (vector-ref item 2))))))]
+          [(retry) (%ask-rewrite! w (vector-ref item 1))]
           [(delete)
            (flush-appends! (vector-ref item 1))
-           (%attempt (lambda () (delete-log! (vector-ref item 1)) (hashtable-delete! (%writer-sizes w) (vector-ref item 1))))]
+           (%attempt
+             (lambda ()
+               (delete-log! (vector-ref item 1))
+               (hashtable-delete! (%writer-sizes w) (vector-ref item 1))
+               (%forget-failed! w (vector-ref item 1))))]
           [(run)
            (let ([files (vector-ref item 3)] [sizes (%writer-sizes w)])
              (if (eq? files #t) (flush-all!) (for-each flush-appends! files))
@@ -133,10 +222,11 @@
       items)
     (flush-all!)))
 
-(define (make on-grown)
-  (unless (procedure? on-grown) (assertion-violation 'undo-log/writer:make "not a procedure" on-grown))
-  (let ([w (%make-writer (make-mutex) (make-condition) (make-condition) on-grown
-                         (make-hashtable string-hash string=?) '() #f #f)])
+(define (make rewrite!)
+  (unless (procedure? rewrite!) (assertion-violation 'undo-log/writer:make "not a procedure" rewrite!))
+  (let ([w (%make-writer (make-mutex) (make-condition) (make-condition) rewrite!
+                         (make-hashtable string-hash string=?) (make-hashtable string-hash string=?)
+                         #f %first-retry '() #f #f)])
     (fork-task
       (lambda (restore)
         (let loop ()

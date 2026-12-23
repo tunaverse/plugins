@@ -17,6 +17,7 @@
     (case (car r)
       [(group) (append (list-head r 6) (map edit-datum (list-tail r 6)))]
       [(more) (cons* 'more (cadr r) (caddr r) (map edit-datum (cdddr r)))]
+      [(text) (list 'text (cadr r) (document:datums (caddr r)))]
       [else r]))
 
   ;; A record must read back as the datum written, whatever the printer
@@ -124,13 +125,21 @@
         (call-with-port (open-file-input-port file) port-length)
         0))
 
+  ;; Closing a port writes what it still holds, which on a full disk
+  ;; raises again and leaves the file open.
+  (define (write-and-close! p bytes file undo!)
+    (guard (c [#t (clear-output-port p) (undo!) (close-port p) (raise c)])
+      (put-bytevector p bytes)
+      (sync! p file))
+    (close-port p))
+
   (define (append-log! file bytes)
     (make-folders! (path-parent file))
     (let ([p (open-file-output-port file private-append)])
-      (dynamic-wind
-        void
-        (lambda () (put-bytevector p bytes) (sync! p file))
-        (lambda () (close-port p)))))
+      (let ([size (port-length p)])
+        ;; Part of a record is of no use, and may have taken the last of
+        ;; the disk's room, which the user's own files need.
+        (write-and-close! p bytes file (lambda () (guard (c [#t (void)]) (truncate-port p size)))))))
 
   ;; The new log replaces the old by a rename, so a crash leaves one or
   ;; the other whole.
@@ -138,11 +147,9 @@
     (let ([folder (path-parent file)] [temporary (string-append file ".new")])
       (make-folders! folder)
       (let ([p (open-file-output-port temporary private)])
-        (dynamic-wind
-          void
-          (lambda () (put-bytevector p bytes) (sync! p temporary))
-          (lambda () (close-port p))))
-      (rename-file temporary file)
+        (guard (c [#t (delete-file temporary #f) (raise c)])
+          (write-and-close! p bytes temporary void)
+          (rename-file temporary file)))
       (sync-folder! folder)))
 
   ;; An earlier log set aside holds edits its warning said were kept.

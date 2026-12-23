@@ -87,3 +87,13 @@
       (check (not (eqv? status 0)))
       (check-equal? "" (utf8->string errors)))
     (check-equal? '("said: restored unsaved edits to e.txt") (start-with home "restart/typed-second.ss"))))
+
+(test "a log that could not be written during exit is reported"
+  (let ([home (home-named "failing")])
+    (test-runner:make-home! home "restart/failing-first.ss")
+    (let-values ([(status output errors)
+                  (processes:run (car (command-line)) '() ""
+                    (processes:options [directory home] [environment (test-runner:home-environment home)] [separate-stderr #t]))])
+      (chmod (path-parent (log-in home "f.txt")) #o700)
+      (check-equal? "! (undo-log) undo-log: the log of edits to ~/f.txt could not be written, so its newest unsaved edits are not kept\n"
+        (utf8->string errors)))))
