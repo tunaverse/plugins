@@ -77,7 +77,8 @@ function beforeInput(e) {
   const deletion = type.startsWith('delete')
   const text = deletion ? '' : inserted(e, type)
   const target = e.getTargetRanges()[0]
-  const range = target === undefined ? null : [{ node: target.startContainer, offset: target.startOffset }, { node: target.endContainer, offset: target.endOffset }]
+  // A browser names an empty place as the end of the text before it.
+  const range = target === undefined || (target.collapsed && ends !== null && same(...ends)) ? null : [{ node: target.startContainer, offset: target.startOffset }, { node: target.endContainer, offset: target.endOffset }]
   const takesKeys = host.getAttribute('data-input') === 'keys'
   if (text === null && !takesKeys && /^insert(Text|ReplacementText)$/.test(type) && (range ?? ends) !== null) {
     const named = rangeNames(...ordered(range ?? ends))
