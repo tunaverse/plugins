@@ -1,30 +1,35 @@
 (library (file-picker folders)
-  (export discarded-length restarted-name expand-path directory? folder-entries prefix-base-length partial-expansions
-          existing-files newest-received)
-  (import (chezscheme) (completion matcher) (files attributes))
+  (export name-starts restarted-name folder-entries list-folder existing-files)
+  (import (chezscheme) (completion matcher) (files attributes) (only (paths text) computer-length))
 
-  (define (discarded-length name)
-    (let ([n (string-length name)])
-      (let loop ([i (fx- n 1)])
-        (cond
-          [(fx< i 1) 0]
-          [(and (char=? (string-ref name (fx- i 1)) #\/)
-                (let ([c (string-ref name i)])
-                  (or (char=? c #\/)
-                      (and (char=? c #\~) (or (fx= (fx+ i 1) n) (char=? (string-ref name (fx+ i 1)) #\/))))))
-           i]
-          [else (loop (fx- i 1))]))))
+  ;; As in Emacs, a // or /~/ starts the name again on the computer it
+  ;; names, and a /// or //~/ leaves that computer.
+  (define (name-starts text)
+    (let ([n (string-length text)])
+      (define (slash? i) (char=? (string-ref text i) #\/))
+      (define (restart? i)
+        (and (slash? (fx- i 1))
+             (or (slash? i)
+                 (and (char=? (string-ref text i) #\~) (or (fx= (fx+ i 1) n) (slash? (fx+ i 1)))))))
+      (let start-at ([start 0])
+        (let ([computer-end (fx+ start (computer-length (substring text start n)))])
+          (let loop ([i (fx+ computer-end 1)] [name-start computer-end])
+            (cond
+              [(fx>= i n) (values start computer-end name-start)]
+              [(not (restart? i)) (loop (fx+ i 1) name-start)]
+              [(or (fx= start computer-end) (and (fx>= (fx- i 2) computer-end) (slash? (fx- i 2)))) (start-at i)]
+              [else (loop (fx+ i 1) i)]))))))
 
-  (define (restarted-name name)
-    (substring name (discarded-length name) (string-length name)))
+  (define (restarted-name text)
+    (let-values ([(start computer-end name-start) (name-starts text)])
+      (string-append (substring text start computer-end) (substring text name-start (string-length text)))))
 
-  (define (expand-path home start typed)
-    (define prefix (restarted-name typed))
+  (define (expand-name start typed)
     (cond
-      [(and (fx> (string-length prefix) 0) (char=? (string-ref prefix 0) #\~))
-       (string-append home (substring prefix 1 (string-length prefix)))]
-      [(and (fx> (string-length prefix) 0) (char=? (string-ref prefix 0) #\/)) prefix]
-      [else (string-append start prefix)]))
+      [(and (fx> (string-length typed) 0) (char=? (string-ref typed 0) #\~))
+       (string-append (or (getenv "HOME") "") (substring typed 1 (string-length typed)))]
+      [(and (fx> (string-length typed) 0) (char=? (string-ref typed 0) #\/)) typed]
+      [else (string-append start typed)]))
 
   (define (directory? path) (guard (c [#t #f]) (file-directory? path)))
 
@@ -48,15 +53,15 @@
                (if (if (and a (not (eq? (file-attributes-type a) (file-type link))))
                        (eq? (file-attributes-type a) (file-type folder))
                        (directory? path))
-                   (vector (string-append shown name "/") (string-append path "/") details)
-                   (vector (string-append shown name) path details))))
+                   (cons (string-append shown name "/") details)
+                   (cons (string-append shown name) details))))
            (names dir))))
 
-  (define (prefix-base-length home start prefix)
+  (define (prefix-base-length start prefix)
     (let loop ([i (fx- (string-length prefix) 1)])
       (cond
         [(fx< i 0) 0]
-        [(and (char=? (string-ref prefix i) #\/) (directory? (expand-path home start (substring prefix 0 (fx+ i 1)))))
+        [(and (char=? (string-ref prefix i) #\/) (directory? (expand-name start (substring prefix 0 (fx+ i 1)))))
          (fx+ i 1)]
         [else (loop (fx- i 1))])))
 
@@ -67,7 +72,7 @@
         [(char=? (car cs) #\/) (loop (cdr cs) '() (if (null? part) acc (cons (list->string (reverse part)) acc)))]
         [else (loop (cdr cs) (cons (car cs) part) acc)])))
 
-  (define (partial-expansions home start n prefix)
+  (define (partial-expansions folder parts)
     (fold-left
       (lambda (found component)
         (let ([matches? (pattern-matcher (partial-pattern component))])
@@ -78,8 +83,20 @@
                           (filter (lambda (name) (and (matches? name) (directory? (string-append path name))))
                                   (names path)))))
                  found))))
-      (list (cons (expand-path home start (substring prefix 0 n)) ""))
-      (components (substring prefix n (string-length prefix)))))
+      (list (cons folder ""))
+      (components parts)))
+
+  (define (list-folder start typed partial?)
+    (let ([folder (expand-name start typed)])
+      (cond
+        [(directory? folder) (vector (string-length typed) folder (list->vector (folder-entries folder "")))]
+        [partial?
+         (let* ([n (prefix-base-length start typed)] [folder (expand-name start (substring typed 0 n))])
+           (vector n folder
+             (list->vector
+               (apply append (map (lambda (dir) (folder-entries (car dir) (cdr dir)))
+                                  (partial-expansions folder (substring typed n (string-length typed))))))))]
+        [else #f])))
 
   (define (existing-files items details?)
     (let ([owners (make-owner-names)])
@@ -93,10 +110,4 @@
                             (cons (vector-ref item 1) (vector-ref item 2)))
                         kept)
                   kept)))
-          '() items))))
-
-  ;; Typing faster than folders list queues prefixes whose answers would
-  ;; be dropped, so only the newest is listed.
-  (define (newest-received receive v)
-    (let ([newer (receive 0)])
-      (if (eof-object? newer) v (newest-received receive newer)))))
+          '() items)))))

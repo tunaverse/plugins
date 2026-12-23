@@ -1,4 +1,4 @@
-(import (test) (test-runner))
+(import (tuna) (test) (test-runner) (saved))
 ;; The files this one runs import it, so a system that does not load it
 ;; skips this file too.
 (import (dired))
@@ -20,3 +20,15 @@
   (passes "restart/first.ss")
   (delete-tree! (string-append home "/notes"))
   (passes "restart/second.ss"))
+
+(define folders-file (string-append home "/.local/share/tuna/saved/" (saved:relative-file '(dired) '%folders)))
+
+(test "a listing on a computer that does not answer is kept for the next start"
+  (call-with-output-file folders-file (lambda (p) (write '("/away:x:/d/" "~/src/") p)) 'replace)
+  (passes "restart/away.ss")
+  (check-equal? '("/away:x:/d/" "~/src/") (list-sort string<? (call-with-input-file folders-file read))))
+
+(test "a listing that could not be reopened, once opened by hand and killed, is not saved"
+  (call-with-output-file folders-file (lambda (p) (write (list (string-append "/test:self:" home "/src/")) p)) 'replace)
+  (passes "restart/refused.ss")
+  (check-equal? '() (call-with-input-file folders-file read)))

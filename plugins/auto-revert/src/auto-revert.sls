@@ -1,5 +1,5 @@
 #!tuna
-(import (files) (file-watch) (jobs) (buffers) (document) (views) (modes) (hooks) (options) (timers) (ask))
+(import (paths) (files) (file-watch) (jobs) (buffers) (document) (views) (modes) (hooks) (options) (timers) (ask))
 
 (modes:define-minor-mode mode
   "Whether the buffer is watched and reloaded when its source changes."
@@ -48,6 +48,9 @@
 (define (%wanted? b)
   (and (buffers:live? b)
        (buffers:with-buffer b (mode))
+       ;; As Emacs's auto-revert-remote-files, off by default, since nothing
+       ;; watches a file on another computer and a look at it is a trip.
+       (string=? (paths:computer (%source-path b)) "/")
        (if (files:path b)
            (not (files:temporary? b))
            (and (non-file-buffers?) (buffers:with-buffer b (buffers:stale-function)) #t))))

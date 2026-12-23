@@ -151,12 +151,12 @@
     (list->vector
       (fold-right
         (lambda (entry acc)
-          (let* ([shown (vector-ref entry 0)] [n (string-length shown)]
+          (let* ([shown (car entry)] [n (string-length shown)]
                  [folder? (and (fx> n 0) (char=? (string-ref shown (fx- n 1)) #\/))]
                  [name (if folder? (substring shown 0 (fx- n 1)) shown)])
             (if (exists (lambda (pattern) (name-matches? pattern name)) excluded)
                 acc
-                (cons (vector (string-append (escaped-name name angle?) (if folder? "/" "")) (vector-ref entry 1) (vector-ref entry 2))
+                (cons (vector (string-append (escaped-name name angle?) (if folder? "/" "")) (string-append folder shown) (cdr entry))
                       acc))))
         '()
         (folder-entries folder ""))))

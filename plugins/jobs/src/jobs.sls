@@ -378,6 +378,15 @@
 (tables:define-table computers
   "The kinds of computers a path may name beside this one: a kind, such as \"ssh\" for /ssh:NAME:, and a procedure that starts a job there. It is called on the main thread with NAME, the job, and two procedures to call on the main thread, one with each value the job emits and then one with its end, which is #f, stopped or what the job raised. It returns two procedures: one of a value, which sends it to the job, and one of nothing, which stops the job. The job is #(IMPORTS SOURCE NAMES INPUT MAY-RUN-LATE?), plain data: SOURCE is a lambda of NAMES, INPUT, an emit and, when it takes four arguments, a receive.")
 
+(tables:define-table computer-names
+  "Maps a kind of jobs:computers to a procedure that returns the names of the computers of that kind the user may mean, which a prompt offers. It is called in a task, may wait, and connects to none of them.")
+
+(tables:define-table computer-states
+  "Maps a kind of jobs:computers to a procedure of a computer's NAME that returns what to tell the user of it while it gives no answers, such as \"box waiting\", or #f.")
+
+(tables:define-table computer-consents
+  "Maps a kind of jobs:computers to a procedure of a computer's NAME that returns #f once the user has said yes to jobs there, or else a pair of what a yes does, such as \"logs in to box\", and a procedure that asks him in the calling task and returns whether he said yes.")
+
 (define-record-type (%job-there %make-job-there %job-there?)
   (sealed #t)
   (fields worker (mutable send) (mutable stop) (mutable ended?)))
@@ -398,15 +407,29 @@
 
 (define (%names paths) (if (string? paths) (paths:path->name paths) (map paths:path->name paths)))
 
+(define (%kind-and-name computer)
+  (let ([colon (let loop ([i 1]) (if (char=? (string-ref computer i) #\:) i (loop (fx+ i 1))))])
+    (values (substring computer 1 colon) (substring computer (fx+ colon 1) (fx- (string-length computer) 2)))))
+
+(define (%answer-of table path)
+  (let ([computer (paths:computer path)])
+    (and (not (string=? computer "/"))
+         (let-values ([(kind name) (%kind-and-name computer)])
+           (let ([answer (tables:ref table kind #f)]) (and answer (answer name)))))))
+
+(define (computer-state path) (%answer-of computer-states path))
+
+(define (needed-consent path) (%answer-of computer-consents path))
+
 (define (%start-there who computer w names input on-result on-end)
-  (let* ([colon (let loop ([i 1]) (if (char=? (string-ref computer i) #\:) i (loop (fx+ i 1))))]
-         [start-there (or (tables:ref computers (substring computer 1 colon) #f)
-                          (assertion-violation who "no plugin reaches this computer" computer))]
-         [j (%make-job-there w #f #f #f)] [owner (current-owner)])
+  (let*-values ([(kind name) (%kind-and-name computer)]
+                [(start-there) (or (tables:ref computers kind #f)
+                                   (assertion-violation who "no plugin reaches this computer" computer))]
+                [(j) (%make-job-there w #f #f #f)] [(owner) (current-owner)])
     (define (as-starter procedure)
       (lambda (v) (without-cancels (lambda () (call-as-owner owner (lambda () (procedure v)))))))
     (let-values ([(send stop)
-                  (start-there (substring computer (fx+ colon 1) (fx- (string-length computer) 2))
+                  (start-there name
                     (vector (worker-imports w) (worker-source w) names input (worker-may-run-late? w))
                     (as-starter on-result)
                     (as-starter

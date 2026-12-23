@@ -193,7 +193,7 @@
 (define (answer-listing folder) (set! visitors-asked (cons 'answered visitors-asked)) listing)
 
 (test "files:visit of a folder asks files:folder-visitors by depth and takes the first buffer; with none answering it raises"
-  (check-raises (raised-by 'files:read-document) (files:visit "~/e"))
+  (check-raises (raised-by 'files:visit) (files:visit "~/e"))
   (hooks:add! files:folder-visitors answer-listing)
   (hooks:add! files:folder-visitors decline -10)
   (check-equal? (list #t '(answered "e")) (list (eq? listing (files:visit "~/e")) visitors-asked))

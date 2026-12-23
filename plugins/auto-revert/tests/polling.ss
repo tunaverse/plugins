@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (options) (buffers) (files) (auto-revert) (file-watch-test) (auto-revert-test))
+(import (tuna) (test) (test-runner) (test-remote) (options) (buffers) (document) (files) (auto-revert) (file-watch-test) (auto-revert-test))
 
 (define (home name) (file-watch-test:home name))
 
@@ -24,3 +24,15 @@
     (options:unset! auto-revert:use-notify?)
     (check (> (auto-revert-test:watched-folders) 0))
     (auto-revert-test:wait-for-text p "p checked once\n")))
+
+(test "a file on another computer is neither watched nor looked at"
+  (options:set! auto-revert:interval 0.05)
+  (options:set! auto-revert:use-notify? #f)
+  (file-watch-test:write! "q.txt" "q\n")
+  (file-watch-test:write! "r.txt" "r\n")
+  (let ([there (files:visit (test-remote:there (home "q.txt")))] [here (files:visit (home "r.txt"))])
+    (file-watch-test:write! "q.txt" "q changed\n")
+    (file-watch-test:write! "r.txt" "r changed\n")
+    (auto-revert-test:wait-for-text here "r changed\n")
+    (check-equal? "q\n" (document:text (buffers:document there))))
+  (options:unset! auto-revert:use-notify?))

@@ -133,22 +133,27 @@
 
 (define (note-rename from to) (set! renamed (list (path-last from) (path-last to))))
 
-(define (quit-as-job-ends start worker input on-result . on-end)
-  (quit-as-ends #t start worker input on-result on-end))
+;; Only the job given the two paths is the rename, and only the one given
+;; a file's bytes is the write.
+(define (rename? path input) (pair? path))
 
-;; A save reads the file's fingerprint on a job before it writes, so only
-;; the job given the buffer's text is the write.
-(define (quit-as-write-ends start worker input on-result . on-end)
-  (quit-as-ends (and (pair? input) (pair? (cdr input)) (document? (cadr input))) start worker input on-result on-end))
+(define (write? path input) (and (pair? input) (bytevector? (car input))))
 
-(define (quit-as-ends quit? start worker input on-result on-end)
-  (let ([t (and quit? renamer)])
-    (if t
-        (start worker input on-result
-          (lambda (ended)
-            (when (eq? t renamer) (cancel-task t 'quit))
-            ((car on-end) ended)))
-        (apply start worker input on-result on-end))))
+(define (on-disk-job wanted? change)
+  (lambda (start worker . arguments)
+    (if (and renamer (= 4 (length arguments)) (wanted? (car arguments) (cadr arguments)))
+        (apply change renamer start worker arguments)
+        (apply start worker arguments))))
+
+(define (quit-as-ends t start worker path input on-result on-end)
+  (start worker path input on-result
+    (lambda (ended)
+      (when (eq? t renamer) (cancel-task t 'quit))
+      (on-end ended))))
+
+(define quit-as-job-ends (on-disk-job rename? quit-as-ends))
+
+(define quit-as-write-ends (on-disk-job write? quit-as-ends))
 
 ;; A quit is for the call that is quitting, so one that arrives after it
 ;; has returned lands nowhere.
@@ -168,11 +173,10 @@
   (check-equal? (list (files-test:expand "~/after.txt") "after.txt" '("before.txt" "after.txt") #t)
     (list (files:path moving) (buffers:name moving) renamed (files-test:exists? "~/after.txt"))))
 
-(define (quit-at-first-value start worker input on-result . on-end)
-  (let ([t renamer])
-    (if t
-        (apply start worker input (lambda (v) (when (eq? t renamer) (cancel-task t 'quit)) (on-result v)) on-end)
-        (apply start worker input on-result on-end))))
+(define quit-at-first-value
+  (on-disk-job rename?
+    (lambda (t start worker path input on-result on-end)
+      (start worker path input (lambda (v) (when (eq? t renamer) (cancel-task t 'quit)) (on-result v)) on-end))))
 
 ;; /dev/shm is a second file system where it exists.
 (if (file-directory? "/dev/shm")
@@ -189,9 +193,9 @@
       (hooks:remove! files:after-rename note-rename)))
   (test-runner:skip-test "a quit after a copy across file systems" "no /dev/shm, a second file system"))
 
-(define (stop-at-start start worker input on-result . on-end)
-  (let ([j (apply start worker input on-result on-end)])
-    (jobs:stop! j)
+(define (stop-at-start start worker . arguments)
+  (let ([j (apply start worker arguments)])
+    (when (pair? (car arguments)) (jobs:stop! j))
     j))
 
 ;; A stop lands wherever the job's thread has got to: before the rename,
@@ -215,17 +219,13 @@
 ;; for the file to be where the job leaves it.
 (define unended 0)
 
-(define (signal-at-start start worker input on-result . on-end)
-  (let ([t renamer])
-    (if t
-        (let ([j (apply start worker input on-result
-                   (map (lambda (end)
-                          (set! unended (+ unended 1))
-                          (lambda (ended) (end ended) (set! unended (- unended 1))))
-                        on-end))])
-          (spawn-task (lambda (restore) (when (eq? t renamer) (cancel-task t 'quit))))
-          j)
-        (apply start worker input on-result on-end))))
+(define signal-at-start
+  (on-disk-job rename?
+    (lambda (t start worker path input on-result on-end)
+      (set! unended (+ unended 1))
+      (let ([j (start worker path input on-result (lambda (ended) (on-end ended) (set! unended (- unended 1))))])
+        (spawn-task (lambda (restore) (when (eq? t renamer) (cancel-task t 'quit))))
+        j))))
 
 (define (rename-quitting n)
   (let ([from (format "~~/f~a.txt" n)] [to (format "~~/g~a.txt" n)])

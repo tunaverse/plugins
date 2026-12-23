@@ -1,18 +1,19 @@
 (library (files disk)
-  (export true-folders-path writable? readable? make-folders read-file read-file-literally revert-file revert-file-literally
-          save-file fnv-basis look-at-file look-size look-binary?
+  (export true-folders-path writable? readable? make-folders fnv-basis
           failure failure? failure-violation? failure-message failure-irritants failure-format?
           failure-base-condition same-file? inside-itself?
           check-rename rename-path copy-path delete-path trash-path move-to-home-trash make-new-folder make-new-file make-link
           write-new-file permission-mode name-limit file-name-extension-start utf8-prefix
           contents-document contents-length contents-hash contents-format contents-missing?
           contents-folder-missing? contents-write-protected?
-          disk-fingerprint
+          disk-fingerprint read-file
+          open-raw raw-true-name raw-folder? raw-missing? raw-size raw-binary? raw-bytes raw-unread? raw->contents raw-changes save-raw
+          kind-on-disk
           decode-bytes encode-document line-hunks new-line plain-text-format text-format? text-format-bom? text-format-crlf?
           text-format-literal?)
   (import (chezscheme) (document) (sequence-diff) (files attributes) (files system) (files paths) (files mac-trash)
           (only (host) host-sync-file! host-set-modified-time! host-open-regular-file host-open-new-file
-                host-file-device-and-inode enotdir eisdir exdev enotempty))
+                host-file-device-and-inode host-path-owner-and-mode enotdir eisdir exdev enotempty))
 
   ;; Each call that can wait on a slow or network file system lets other
   ;; threads collect meanwhile, so it takes no Scheme string: memory it
@@ -25,6 +26,9 @@
   (define c-close (foreign-procedure "close" (int) int))
   (define c-geteuid (foreign-procedure "geteuid" () unsigned-32))
   (define c-rename (foreign-procedure __collect_safe __errno "rename" (uptr uptr) int))
+  (define c-chmod (foreign-procedure __collect_safe __errno "chmod" (uptr unsigned) int))
+  (define c-unlink (foreign-procedure __collect_safe "unlink" (uptr) int))
+  (define c-mkdir (foreign-procedure __collect_safe __errno "mkdir" (uptr unsigned) int))
   (define c-symlink (foreign-procedure __collect_safe __errno "symlink" (uptr uptr) int))
 
   (define (join folder name)
@@ -40,6 +44,18 @@
       (if (member name '("" "." ".."))
           (true-path path)
           (join (true-path (let ([folder (path-parent path)]) (if (string=? folder "") "." folder))) name))))
+
+  ;; Chez's own file-exists? and its like hold up every thread's collection
+  ;; while a disk does not answer, so a visit and a save use these.
+  (define (there? path)
+    (fx= (call-with-c-string path (lambda (p) (c-access p 0))) 0))
+
+  ;; A name ending in / names only a folder, or a link to one.
+  (define (folder? path) (and (host-path-owner-and-mode (join path "")) #t))
+
+  (define (change-mode! path mode)
+    (let-values ([(result errno) (call-with-c-string path (lambda (p) (c-chmod p mode)))])
+      (unless (fx= result 0) (raise-system-failure 'change-mode! path errno))))
 
   (define read-access 4)
   (define write-access 2)
@@ -96,8 +112,8 @@
   (define (failure-filename f) (list-ref f 5))
   (define (failure-kind f) (list-ref f 6))
 
-  (define (failure-base-condition f)
-    (let ([filename (failure-filename f)])
+  (define (failure-base-condition f as-path)
+    (let ([filename (as-path (failure-filename f))])
       (cond
         [(failure-violation? f) (make-assertion-violation)]
         [(eq? (failure-kind f) 'not-text) (document:make-not-text-condition)]
@@ -113,17 +129,31 @@
 
   ;; Opening a pipe with no writer waits for one, and a device such as
   ;; /dev/zero never ends, so only a regular file is opened.
-  (define (read-bytes path)
+  (define (call-with-regular-file path proc)
     (let ([port (host-open-regular-file path)])
       (unless port
         (raise (condition (make-i/o-filename-error path) (make-format-condition)
                           (make-message-condition "~a is not a regular file")
                           (make-irritants-condition (list path)))))
-      (let ([bytes (call-with-port port get-bytevector-all)])
-        (if (eof-object? bytes) (make-bytevector 0) bytes))))
+      (call-with-port port proc)))
+
+  (define (read-bytes path) (call-with-regular-file path (lambda (port) (bytes-to-end port #vu8()))))
+
+  ;; get-bytevector-all asks for the file's length, which holds up every
+  ;; thread's collection as Chez's file-exists? does.
+  (define (bytes-to-end port start)
+    (let-values ([(out extract) (open-bytevector-output-port)])
+      (put-bytevector out start)
+      (let ([chunk (make-bytevector copy-chunk)])
+        (let loop ()
+          (let ([n (get-bytevector-n! port chunk 0 copy-chunk)])
+            (unless (eof-object? n)
+              (put-bytevector out chunk 0 n)
+              (loop)))))
+      (extract)))
 
   (define (check-not-folder path)
-    (when (file-directory? path)
+    (when (folder? path)
       (raise (condition (make-i/o-filename-error path) (make-message-condition "is a folder")
                         (make-irritants-condition (list path))))))
 
@@ -244,30 +274,6 @@
     (let ([n (bytevector-length prefix)])
       (let loop ([i 0]) (and (fx< i n) (or (fx= (bytevector-u8-ref prefix i) 0) (loop (fx+ i 1)))))))
 
-  (define (look-at-file path)
-    (and (file-exists? path) (readable? path)
-         (let ([port (host-open-regular-file path)])
-           (and port
-                (call-with-port port
-                  (lambda (port)
-                    (let ([prefix (get-bytevector-n port prefix-length)])
-                      (cons (file-length port) (and (bytevector? prefix) (binary-prefix? prefix))))))))))
-
-  (define (look-size look) (car look))
-  (define (look-binary? look) (cdr look))
-
-  (define (read-file-as path format)
-    (check-not-folder path)
-    (if (file-exists? path)
-        (decode (read-bytes path) format (not (writable? path)))
-        (let ([folder (path-parent path)])
-          (make-contents (text-document (make-bytevector 0)) 0 fnv-basis format #t (not (file-directory? folder))
-                         (and (file-directory? folder) (not (writable? folder)))))))
-
-  (define (read-file path) (read-file-as path plain-text-format))
-
-  (define (read-file-literally path) (read-file-as path literal-text-format))
-
   (define (char-token doc i)
     (let loop ([p (document:position doc i (document:unit characters))])
       (let ([t (document:token doc p)])
@@ -381,18 +387,6 @@
                          (vector-ref b-bounds (hunk-new-start h)) (vector-ref b-bounds (hunk-new-end h))))
              (vector-diff a-ids b-ids fx=)))))
 
-  (define (revert path old format)
-    (check-not-folder path)
-    (unless (file-exists? path)
-      (raise (condition (make-i/o-file-does-not-exist-error path) (make-message-condition "no such file")
-                        (make-irritants-condition (list path)))))
-    (let ([contents (decode (read-bytes path) format (not (writable? path)))])
-      (cons contents (changed-hunks old (contents-document contents)))))
-
-  (define (revert-file path old) (revert path old plain-text-format))
-
-  (define (revert-file-literally path old) (revert path old literal-text-format))
-
   (define (encode-document doc format)
     (unless (document? doc)
       (assertion-violation 'encode-document "not a document" doc))
@@ -450,10 +444,12 @@
               (put-bytevector out bv start (fx- end start)))))
       (extract)))
 
+  (define (bytes-fingerprint bytes)
+    (list (bytevector-length bytes) (fnv bytes 0 (bytevector-length bytes) fnv-basis)))
+
   (define (disk-fingerprint path)
-    (and (file-exists? path)
-         (let ([bytes (read-bytes path)])
-           (list (bytevector-length bytes) (fnv bytes 0 (bytevector-length bytes) fnv-basis)))))
+    (and (there? path)
+         (bytes-fingerprint (read-bytes path))))
 
   (define (flush! port path)
     (flush-output-port port)
@@ -488,10 +484,11 @@
            (begin
              ;; The mode is set before any byte is written, so a private
              ;; file's text is never readable under the default mode.
-             (guard (c [#t (close-port port) (delete-file temporary #f) (raise c)])
-               (when (file-exists? path) (chmod temporary (get-mode path)))
+             (guard (c [#t (close-port port) (call-with-c-string temporary c-unlink) (raise c)])
+               (cond [(host-path-owner-and-mode path) => (lambda (found) (change-mode! temporary (fxand (cdr found) #o7777)))])
                (write-bytes! port temporary bytes)
-               (rename-file temporary path))
+               (let ([errno (rename-errno temporary path)])
+                 (unless (fx= errno 0) (raise-system-failure 'write-by-rename! path errno))))
              (flush-folder! folder)
              #t))))
 
@@ -504,24 +501,86 @@
                (not (= (file-attributes-uid attributes) (c-geteuid)))))))
 
   (define (make-folders folder)
-    (unless (file-exists? folder)
+    (unless (there? folder)
       (make-folders (path-parent folder))
-      (mkdir folder))
+      (let-values ([(result errno) (call-with-c-string folder (lambda (p) (c-mkdir p #o777)))])
+        (unless (fx= result 0) (raise-system-failure 'make-folders folder errno))))
     #t)
 
-  ;; The path may have become a link since the file was visited, and a
-  ;; rename onto a link would replace the link itself.
-  (define (save-file path doc format)
-    (let* ([path (true-path path)] [folder (path-parent path)])
-      (unless (file-directory? folder)
-        (raise (condition (make-i/o-file-does-not-exist-error folder) (make-message-condition "no such folder")
-                          (make-irritants-condition (list folder)))))
-      (check-not-folder path)
-      (let ([bytes (encode doc format)])
-        (unless (and (not (and (file-exists? path) (in-place? path)))
-                     (write-by-rename! path bytes))
-          (write-in-place! path bytes))
-        (list (bytevector-length bytes) (fnv bytes 0 (bytevector-length bytes) fnv-basis)))))
+  ;; Reading a few KiB of binary as text costs little.
+  (define binary-floor 4096)
+
+  (define (open-raw path limit any?)
+    (let ([path (true-path path)])
+      (cond
+        [(folder? path) (vector path 'folder #f #f #f #f #f)]
+        [(not (there? path))
+         (let ([folder (path-parent path)])
+           (vector path 'missing 0 #f #f (and (folder? folder) (not (writable? folder))) (not (folder? folder))))]
+        [else
+         (call-with-regular-file path
+           (lambda (port)
+             (let* ([size (file-attributes-size (read-file-attributes path))] [n (get-bytevector-n port prefix-length)]
+                    [prefix (if (eof-object? n) #vu8() n)] [binary? (binary-prefix? prefix)]
+                    [ask? (or (and binary? (> size binary-floor)) (and limit (> size limit)))])
+               (vector path 'file size binary? (and (or any? (not ask?)) (bytes-to-end port prefix)) (not (writable? path)) #f))))])))
+
+  (define (raw-true-name raw) (vector-ref raw 0))
+  (define (raw-folder? raw) (eq? (vector-ref raw 1) 'folder))
+  (define (raw-missing? raw) (eq? (vector-ref raw 1) 'missing))
+  (define (raw-size raw) (vector-ref raw 2))
+  (define (raw-binary? raw) (vector-ref raw 3))
+  (define (raw-bytes raw) (vector-ref raw 4))
+  (define (raw-unread? raw) (and (eq? (vector-ref raw 1) 'file) (not (raw-bytes raw))))
+  (define (raw-write-protected? raw) (vector-ref raw 5))
+  (define (raw-folder-missing? raw) (vector-ref raw 6))
+
+  (define (raw->contents raw literally?)
+    (let ([format (if literally? literal-text-format plain-text-format)])
+      (if (raw-missing? raw)
+          (make-contents (text-document (make-bytevector 0)) 0 fnv-basis format #t (raw-folder-missing? raw) (raw-write-protected? raw))
+          (decode (raw-bytes raw) format (raw-write-protected? raw)))))
+
+  (define (raw-changes raw old literally?)
+    (when (raw-missing? raw)
+      (raise (condition (make-i/o-file-does-not-exist-error (raw-true-name raw)) (make-message-condition "no such file")
+                        (make-irritants-condition (list (raw-true-name raw))))))
+    (let ([contents (raw->contents raw literally?)])
+      (cons contents (changed-hunks old (contents-document contents)))))
+
+  (define (read-file path)
+    (check-not-folder path)
+    (raw->contents (open-raw path #f #t) #f))
+
+  ;; The checks and the write of a save, in one answer: the new
+  ;; fingerprint, or what the user must be asked about first. EXPECTED is
+  ;; the fingerprint the file may have, or any; a file that holds BYTES
+  ;; already is no other program's change, since a save whose answer was
+  ;; lost is made again; one that cannot be read may be anything. The path may have become a link since the file was
+  ;; visited, and a rename onto a link would replace the link itself.
+  (define (save-raw path bytes expected allowed)
+    (let* ([path (true-path path)] [folder (path-parent path)] [exists? (there? path)])
+      (cond
+        [(and (not (memq 'no-folder allowed)) (not (folder? folder))) 'no-folder]
+        [(and exists? (not (memq 'write-protected allowed)) (not (writable? path))) 'write-protected]
+        [(and exists? (not (eq? expected 'any))
+              (let* ([on-disk (guard (c [#t #f]) (read-bytes path))]
+                     [fingerprint (if on-disk (bytes-fingerprint on-disk) 'unreadable)])
+                (and (not (equal? fingerprint expected)) (not (equal? on-disk bytes)) fingerprint)))
+         => (lambda (fingerprint) (cons 'changed fingerprint))]
+        [else
+         (make-folders folder)
+         (check-not-folder path)
+         (unless (and (not (and exists? (in-place? path))) (write-by-rename! path bytes))
+           (write-in-place! path bytes))
+         (bytes-fingerprint bytes)])))
+
+  ;; A symbolic link to nothing is something.
+  (define (kind-on-disk path)
+    (cond
+      [(folder? path) 'folder]
+      [(host-path-owner-and-mode path) 'file]
+      [else #f]))
 
   (define (inside? path folder)
     (let ([n (string-length folder)])

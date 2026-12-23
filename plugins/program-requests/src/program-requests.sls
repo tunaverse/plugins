@@ -331,6 +331,11 @@
                 (lambda () (for-each %close! (%open-through wrapper)))))])
     wrapper))
 
+(define (open? wrapper)
+  (unless (procedure? wrapper)
+    (assertion-violation 'program-requests:open? "not a procedure" wrapper))
+  (pair? (%open-through wrapper)))
+
 ;; A stopped program's output is no longer delivered, so neither its
 ;; helper's end nor the output's end reaches the wrapper; its starter
 ;; says when it has ended.

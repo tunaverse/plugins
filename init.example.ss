@@ -94,6 +94,7 @@
 (use-plugin file-icons)
 (use-plugin file-operations)
 (use-plugin dired)
+(use-plugin remote)
 
 ;;; Processes
 (use-plugin ansi-colors)

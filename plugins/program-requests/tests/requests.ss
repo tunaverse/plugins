@@ -83,11 +83,13 @@
                         (program-requests:request-variable request "HOME")))
     (check-equal? (getenv "HOME") (program-requests:request-directory request))
     (check-equal? "asked: Password for 'x': \n" (text-of (run-errors r)))
+    (check-equal? '(#t #f) (list (program-requests:open? (run-wrapper r)) (program-requests:open? (program-requests:output-wrapper))))
     (check-equal? '(#t) (map (lambda (name) (file-directory? (string-append (getenv "TMPDIR") "/" name))) (request-folders)))
     (check (program-requests:answer! request "s3cret"))
     (release!)
     (check-equal? 0 (ended r))
     (check-equal? "s3cret" (text-of (run-output r)))
+    (check-equal? #f (program-requests:open? (run-wrapper r)))
     (check-equal? '() (request-folders))
     (check-equal? #f (program-requests:canceled? (run-wrapper r)))))
 

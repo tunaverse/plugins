@@ -76,6 +76,17 @@
       (check-equal? (timing-id job) (timing-fact (the-one (named r 'task "end of #<job echo>")) 'cause #f))
       (check (run-end (car (timing-runs job)))))))
 
+(test "a job of a worker for a disk, which takes a path besides, is timed too"
+  (let* ([told '()] [tell! (lambda (v) (set! told (cons v told)))]
+         [r (recorded
+              (lambda ()
+                (jobs:start profiler-test:echo-name "/a" #f tell!)
+                (jobs:start profiler-test:echo-name "/b" #f tell! tell!)
+                (test-runner:wait-until (lambda () (= 3 (length told))))
+                (test-runner:wait-for-batch)))])
+    (check-equal? #t (and (member "/a" told) (member "/b" told) (memq #f told) #t))
+    (check-equal? '("#<job echo-name>" "#<job echo-name>") (map timing-name (of-kind r 'job)))))
+
 (test "a plugin timing whose body pauses has a run in each batch it ran in, under its task"
   (let* ([resume! #f]
          [r (recorded

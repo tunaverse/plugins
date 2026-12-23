@@ -369,12 +369,12 @@
 (define (%failure-condition path f)
   (let* ([irritants (failure-irritants f)]
          [why (cond
-                [(i/o-file-does-not-exist-error? (failure-base-condition f)) "no such folder"]
+                [(i/o-file-does-not-exist-error? (failure-base-condition f values)) "no such folder"]
                 [(and (failure-format? f) (pair? irritants) (pair? (cdr irritants)) (string? (cadr irritants)))
                  (string-downcase (cadr irritants))]
                 [(failure-format? f) (apply format (failure-message f) irritants)]
                 [else (failure-message f)])])
-    (condition (failure-base-condition f) (%make-unreadable-folder path why) (make-who-condition 'file-tree)
+    (condition (failure-base-condition f values) (%make-unreadable-folder path why) (make-who-condition 'file-tree)
                (make-message-condition (format "Cannot read ~a: ~a" (files:abbreviated-path path) why)))))
 
 (define (%report-once! s c)
@@ -420,7 +420,7 @@
          (map (lambda (e) (%entry-row s path e)) (%shown-entries s path (cdr read)))]
         ;; Its row goes with the rows of the folder above, so a folder
         ;; deleted while it was open is no failure.
-        [(and (not (%root? s path)) (i/o-file-does-not-exist-error? (failure-base-condition read)))
+        [(and (not (%root? s path)) (i/o-file-does-not-exist-error? (failure-base-condition read values)))
          (%refresh-rows! s (path-parent path))
          '()]
         [else (raise (%failure-condition path read))]))))

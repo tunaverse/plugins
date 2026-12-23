@@ -22,7 +22,7 @@
         [parts (map (lambda (i) (list-ref names (random (length names)))) (iota (random 5)))])
     (let ([path (string-append folder (apply string-append (map (lambda (part) (string-append "/" part)) parts)))])
       (cond
-        [(string=? path "") "/"]
+        [(member path '("" "/ssh:box:")) (string-append path "/")]
         [(= (random 2) 0) (string-append path "/")]
         [else path]))))
 

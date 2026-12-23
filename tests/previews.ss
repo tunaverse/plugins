@@ -19,7 +19,7 @@
         (minibuffer) (mode-icons) (modes) (modus) (native) (next-error) (nix) (occur) (options) (outline)
         (outline-list) (outline-picker) (owned) (paths) (persist-text-scale) (pi) (pi-chat) (pi-menu) (pi-picker) (plain-data)
         (plex-sans) (plugin-commands) (proced) (processes) (profiler) (profiler-commands) (profiler-report) (prog)
-        (program-requests) (project-commands) (projects) (pulse) (python) (rainbow-delimiters) (recent-views) (repeat)
+        (program-requests) (project-commands) (projects) (pulse) (python) (rainbow-delimiters) (recent-views) (remote) (repeat)
         (replace) (rich-text) (ron) (runs) (rust) (sampler) (save-place) (saved) (scopes) (scratch) (search) (sensors)
         (server) (sexp) (sh-script) (shell-commands) (show-paren) (sidebar) (sql) (ssh-config) (stardust)
         (status-line) (strict-balance) (syntax) (syntax-highlighting) (syntax-tree) (syntax-tree-panel)

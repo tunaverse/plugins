@@ -44,4 +44,4 @@
 (test "a folder that cannot be read comes back as a failure, whose condition says whether it is missing"
   (let ([missing (read-folder (files-test:expand "~/none/"))] [file (read-folder (files-test:expand "~/d/file"))])
     (check (and (failure? missing) (failure? file)))
-    (check-equal? '(#t #f) (map (lambda (f) (i/o-file-does-not-exist-error? (failure-base-condition f))) (list missing file)))))
+    (check-equal? '(#t #f) (map (lambda (f) (i/o-file-does-not-exist-error? (failure-base-condition f values))) (list missing file)))))

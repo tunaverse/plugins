@@ -82,3 +82,8 @@
   (check-equal? '(jobs:call "not a path or a list of paths") (raised (lambda () (jobs:call names-of '() 1))))
   (check-equal? '(jobs:call "paths on several computers") (raised (lambda () (jobs:call names-of '("/a" "/test:self:/b") 1))))
   (check-equal? '(jobs:call "no plugin reaches this computer") (raised (lambda () (jobs:call names-of "/no:box:/b" 1)))))
+
+(test "a computer's state is what its kind says of it, and there is none here or for a kind that says nothing"
+  (tables:set! jobs:computer-states "test" (lambda (name) (string-append name " waiting")))
+  (check-equal? '("self waiting" #f #f) (map jobs:computer-state '("/test:self:/a/b" "/a/b" "/none:x:/a")))
+  (tables:remove! jobs:computer-states "test"))

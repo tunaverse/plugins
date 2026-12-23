@@ -21,6 +21,8 @@
 
 (jobs:define-worker (echo input emit) (emit input))
 
+(jobs:define-disk-worker (echo-name name input emit) (emit name))
+
 (jobs:define-worker (echoes input emit receive)
   (let loop ([v input])
     (emit v)

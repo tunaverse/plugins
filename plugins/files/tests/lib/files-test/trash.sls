@@ -18,7 +18,7 @@
 (define (%trash-in-home next path)
   (let ([result (jobs:call %trasher (true-folders-path path))])
     (when (failure? result)
-      (raise (condition (failure-base-condition result) (make-who-condition 'files:move-to-trash)
+      (raise (condition (failure-base-condition result values) (make-who-condition 'files:move-to-trash)
                         (make-message-condition
                           (apply format (failure-message result) (map files:abbreviated-path (failure-irritants result)))))))))
 

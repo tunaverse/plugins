@@ -84,7 +84,7 @@
 (test "files:visit-temporarily refuses them, raising an &i/o-filename condition with the whole path"
   (for-each
     (lambda (path file)
-      (check-equal? (list 'files:read-document (files-test:expand file))
+      (check-equal? (list 'files:visit-temporarily (files-test:expand file))
         (guard (c [(i/o-filename-error? c) (list (condition-who c) (i/o-error-filename c))])
           (files:visit-temporarily path))))
     '("~/fifo" "~/to-socket")

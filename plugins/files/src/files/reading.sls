@@ -23,8 +23,8 @@
   (define (failure-filename f) (vector-ref f 4))
   (define (failure-missing? f) (vector-ref f 5))
 
-  (define (failure-base-condition f)
-    (let ([filename (failure-filename f)])
+  (define (failure-base-condition f as-path)
+    (let ([filename (as-path (failure-filename f))])
       (cond
         [(not filename) (make-i/o-error)]
         [(failure-missing? f) (make-i/o-file-does-not-exist-error filename)]

@@ -1,5 +1,5 @@
 #!tuna
-(import (options) (ask) (jobs) (document) (buffers) (files attributes))
+(import (options) (ask) (jobs) (document) (buffers) (files) (files attributes))
 
 (define (expand path)
   (if (and (>= (string-length path) 2) (string=? (substring path 0 2) "~/"))
@@ -81,9 +81,9 @@
 ;; read and its result, which a job delivers in a later task.
 (define (typing-during-read buffer text thunk)
   (let ([typed? #f])
-    (define (type next worker input . rest)
-      (let ([job (apply next worker input rest)])
-        (when (and (not typed?) (pair? input) (eq? (cdr input) (buffers:document buffer)))
+    (define (type next worker . arguments)
+      (let ([job (apply next worker arguments)])
+        (when (and (not typed?) (equal? (car arguments) (files:path buffer)))
           (set! typed? #t)
           (buffers:replace! buffer 1 1 text))
         job))

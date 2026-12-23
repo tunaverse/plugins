@@ -60,7 +60,7 @@
     (files:save-buffer fresh)
     (check-equal? '("new\n" #f) (list (files-test:read-text "~/fresh.txt") (buffers:modified? fresh))))
   (check-equal? (files-test:expand "~/no/such/folder/x.txt") (files:path (files:visit "~/no/such/folder/x.txt")))
-  (check-raises (raised-by 'files:read-document) (files:visit "~")))
+  (check-raises (raised-by 'files:visit) (files:visit "~")))
 
 (test "a save renames a new file over the old one, keeping its mode, and leaves no temporary file"
   (files-test:folder! "~/kept")

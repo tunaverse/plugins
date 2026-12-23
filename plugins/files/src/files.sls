@@ -1,6 +1,6 @@
 #!tuna
-(import (buffers) (document) (jobs) (commands) (keys) (ask) (ending) (files disk) (files paths) (hooks) (options) (tables)
-        (saved) (only (host) host-real-path))
+(import (paths) (buffers) (document) (jobs) (commands) (keys) (ask) (ending) (files disk) (files paths) (hooks) (options) (tables)
+        (saved) (web) (prefix (paths text) text:) (only (host) host-real-path))
 
 (define %self (current-owner))
 
@@ -17,7 +17,7 @@
   "Called with a buffer after it has visited a file temporarily, before files:visit-temporarily returns, in place of files:after-visit: the work a temporary visit allows.")
 
 (hooks:define-hook before-save
-  "Called with a buffer before it is written; an entry may edit it.")
+  "Called with a buffer as a save of it starts; an entry may edit it. The save may still ask the user something, and the edits stay when the user says no.")
 
 (hooks:define-hook write-begins
   "Called with a buffer as a save takes the text it writes. An entry may neither edit the buffer nor wait, since the text is taken once every entry has returned.")
@@ -123,34 +123,20 @@
        (assertion-violation 'files:expanded-path "not a string" path))
      (unless (%absolute-folder? folder)
        (assertion-violation 'files:expanded-path "not a folder starting with /" folder))
-     (let* ([n (string-length path)]
-            [whole (cond
-                     [(and (fx> n 0) (char=? (string-ref path 0) #\/)) path]
-                     [(and (fx> n 0) (char=? (string-ref path 0) #\~))
-                      (unless (or (fx= n 1) (char=? (string-ref path 1) #\/))
-                        (assertion-violation 'files:expanded-path "a path starting with ~user" path))
-                      (let ([home (if (null? (%home-folders)) "" (car (%home-folders)))])
-                        (if (fx= n 1) home (string-append home (substring path 1 n))))]
-                     [else (string-append folder "/" path)])]
-            [parts (fold-left
-                     (lambda (kept part)
-                       (cond
-                         [(or (string=? part "") (string=? part ".")) kept]
-                         [(string=? part "..") (if (null? kept) kept (cdr kept))]
-                         [else (cons part kept)]))
-                     '() (%split-path whole))]
-            [joined (fold-left (lambda (rest part) (string-append "/" part rest)) "" parts)])
+     (let* ([n (text:computer-length path)] [computer (string-append (substring path 0 n) "/")] [name (substring path n (string-length path))])
        (cond
-         [(string=? joined "") "/"]
-         [(char=? (string-ref whole (fx- (string-length whole) 1)) #\/) (string-append joined "/")]
-         [else joined]))]))
+         [(string=? name "") (if (fx= n 0) (paths:name->path "" folder) computer)]
+         [(char=? (string-ref name 0) #\~)
+          (unless (or (fx= (string-length name) 1) (char=? (string-ref name 1) #\/))
+            (assertion-violation 'files:expanded-path "a path starting with ~user" path))
+          (let ([home (if (fx= n 0) (if (null? (%home-folders)) "" (car (%home-folders))) (jobs:call %home-finder computer #f))])
+            (paths:name->path (if (fx= (string-length name) 1) home (string-append home (substring name 1 (string-length name)))) computer))]
+         [(char=? (string-ref name 0) #\/) (paths:name->path name computer)]
+         [else (paths:name->path name folder)]))]))
 
-(define (%split-path path)
-  (let loop ([i (fx- (string-length path) 1)] [end (string-length path)] [parts '()])
-    (cond
-      [(fx< i 0) (cons (substring path 0 end) parts)]
-      [(char=? (string-ref path i) #\/) (loop (fx- i 1) i (cons (substring path (fx+ i 1) end) parts))]
-      [else (loop (fx- i 1) end parts)])))
+(jobs:define-disk-worker (%home-finder top input emit)
+  (may-run-late)
+  (emit (or (getenv "HOME") "/")))
 
 (define (%noncharacter? c)
   (let ([n (char->integer c)])
@@ -263,6 +249,9 @@
 
 (define-condition-type %&confirmation-needed &i/o-filename %make-confirmation-needed %confirmation-needed?)
 
+;; Raised by an answer of the disk, so not when its computer gave none.
+(define-condition-type %&answered &condition %make-answered %answered?)
+
 (define (%raise-visited-elsewhere who path buffer)
   (raise (condition (%make-visited-elsewhere path) (make-who-condition who) (make-format-condition)
                     (make-message-condition "Buffer ~a already visits ~a")
@@ -270,85 +259,111 @@
 
 ;; A job's raise would go to report as well as to the task waiting for
 ;; it, so a worker hands back its failure as data.
-(jobs:define-worker (%reader path emit)
+(jobs:define-disk-worker (%opener name input emit)
+  (may-run-late)
   (import (files disk))
-  (emit (guard (c [#t (failure c)]) (if (file-directory? path) 'folder (read-file path)))))
+  (emit (guard (c [#t (failure c)]) (open-raw name (car input) (cadr input)))))
 
-(jobs:define-worker (%looker path emit)
+(jobs:define-worker (%decoder input emit)
   (import (files disk))
-  (emit (guard (c [#t (failure c)]) (look-at-file path))))
+  (emit (guard (c [#t (failure c)]) (raw->contents (car input) (cdr input)))))
 
-(jobs:define-worker (%literal-reader path emit)
+(jobs:define-worker (%differ input emit)
   (import (files disk))
-  (emit (guard (c [#t (failure c)]) (read-file-literally path))))
+  (emit (guard (c [#t (failure c)]) (apply raw-changes input))))
 
-(jobs:define-worker (%reverter input emit)
+(jobs:define-worker (%encoder input emit)
   (import (files disk))
-  (emit (guard (c [#t (failure c)]) (revert-file (car input) (cdr input)))))
+  (emit (guard (c [#t (failure c)]) (encode-document (car input) (cdr input)))))
 
-(jobs:define-worker (%literal-reverter input emit)
+;; It writes over nothing but the text last read or written, or what the
+;; user has allowed, so it does no harm late.
+(jobs:define-disk-worker (%saver name input emit)
+  (may-run-late)
   (import (files disk))
-  (emit (guard (c [#t (failure c)]) (revert-file-literally (car input) (cdr input)))))
+  (emit (guard (c [#t (failure c)]) (apply save-raw name input))))
 
-(jobs:define-worker (%folder-maker folder emit)
+(jobs:define-disk-worker (%folder-maker folder input emit)
+  (may-run-late)
   (import (files disk))
   (emit (guard (c [#t (failure c)]) (make-folders folder))))
 
-(jobs:define-worker (%writer input emit)
+(jobs:define-disk-worker (%renamer names replace? emit)
   (import (files disk))
-  (emit (guard (c [#t (failure c)]) (apply save-file input))))
+  (emit (guard (c [#t (failure c)]) (rename-path (car names) (cadr names) replace? (lambda () (emit 'moved))))))
 
-(jobs:define-worker (%renamer input emit)
+(jobs:define-disk-worker (%rename-checker names replace? emit)
+  (may-run-late)
   (import (files disk))
-  (emit (guard (c [#t (failure c)]) (apply rename-path (append input (list (lambda () (emit 'moved))))))))
+  (emit (guard (c [#t (failure c)])
+          (check-rename (car names) (cadr names) replace?)
+          (if (file-directory? (cadr names) #f) 'folder 'checked))))
 
-(jobs:define-worker (%rename-checker input emit)
+(jobs:define-disk-worker (%copier names replace? emit)
   (import (files disk))
-  (emit (guard (c [#t (failure c)]) (apply check-rename input) (if (file-directory? (cadr input) #f) 'folder 'checked))))
+  (emit (guard (c [#t (failure c)]) (copy-path (car names) (cadr names) replace?))))
 
-(jobs:define-worker (%copier input emit)
+(jobs:define-disk-worker (%deleter name input emit)
   (import (files disk))
-  (emit (guard (c [#t (failure c)]) (apply copy-path input))))
+  (emit (guard (c [#t (failure c)]) (delete-path name))))
 
-(jobs:define-worker (%linker input emit)
+(jobs:define-disk-worker (%linker name input emit)
   (import (files disk))
-  (emit (guard (c [#t (failure c)]) (apply make-link input))))
+  (emit (guard (c [#t (failure c)]) (make-link (car input) name (cadr input)))))
 
-(jobs:define-worker (%deleter path emit)
+(jobs:define-disk-worker (%trasher name input emit)
   (import (files disk))
-  (emit (guard (c [#t (failure c)]) (delete-path path))))
+  (emit (guard (c [#t (failure c)]) (trash-path name))))
 
-(jobs:define-worker (%trasher path emit)
+(jobs:define-disk-worker (%folder-creator name input emit)
   (import (files disk))
-  (emit (guard (c [#t (failure c)]) (trash-path path))))
+  (emit (guard (c [#t (failure c)]) (make-new-folder name))))
 
-(jobs:define-worker (%folder-creator path emit)
-  (import (files disk))
-  (emit (guard (c [#t (failure c)]) (make-new-folder path))))
-
-(jobs:define-worker (%file-creator path emit)
-  (import (files disk))
-  (emit (guard (c [#t (failure c)]) (make-new-file path))))
-
-(jobs:define-worker (%new-file-writer input emit)
-  (import (files disk))
-  (emit (guard (c [#t (failure c)]) (apply write-new-file input))))
+(jobs:define-disk-worker (%new-file-writer folder input emit)
+  (import (files disk) (files paths))
+  (emit (guard (c [#t (failure c)]) (apply write-new-file (true-path folder) input))))
 
 ;; A file that cannot be read counts as unchanged, so its buffer is left
 ;; as a gone file's is.
-(jobs:define-worker (%fingerprinter paths emit)
+(jobs:define-disk-worker (%fingerprinter names input emit)
+  (may-run-late)
   (import (files disk))
-  (emit (map (lambda (path) (guard (c [#t #f]) (disk-fingerprint path))) paths)))
+  (emit (map (lambda (name)
+               (or (guard (c [#t #f]) (disk-fingerprint name))
+                   (and (not (kind-on-disk name)) 'missing)))
+             names)))
 
-(jobs:define-worker (%unreadable-finder paths emit)
+(jobs:define-disk-worker (%file-creator name input emit)
   (import (files disk))
-  (emit (filter (lambda (path) (not (readable? path))) paths)))
+  (emit (guard (c [#t (failure c)]) (make-new-file name))))
+
+(jobs:define-disk-worker (%unreadable-finder names input emit)
+  (may-run-late)
+  (import (files disk))
+  (emit (filter (lambda (name) (not (readable? name))) names)))
+
+(jobs:define-disk-worker (%kind-finder name input emit)
+  (may-run-late)
+  (import (files disk))
+  (emit (kind-on-disk name)))
+
+(jobs:define-disk-worker (%resolver name input emit)
+  (may-run-late)
+  (import (files disk) (files paths))
+  (emit (let ([true (true-path name)]) (cons true (kind-on-disk true)))))
+
+(jobs:define-disk-worker (%folders-resolver name input emit)
+  (may-run-late)
+  (import (files disk))
+  (emit (true-folders-path name)))
 
 (module %internals
   (check-main-thread check-buffer check-path check-task file-entry entry-of entry-path entry-length entry-hash entry-format
    entry-left-alone entry-left-alone-set! entry-missing
    entry-live? literal-entry? visited-buffers buffer-at open-buffer! remember-read! take-read!
-   move-entry! move-entries-under! check-not-visited-under with-entry-lock run-job run-operation record-read! save! forget-killed! rename-groups!
+   move-entry! move-entries-under! check-not-visited-under with-entry-lock disk-job data-job run-operation record-read!
+   prepare-save! save! forget-killed! rename-groups!
+   remember-raw! take-raw!
    open-pending! save-visits! mark-temporary! end-temporary! temporary-buffer?)
 
   (define main-thread (get-thread-id))
@@ -385,6 +400,7 @@
   ;; their reads apart; weak, so a read no visit takes is dropped with its
   ;; task.
   (define last-reads (make-weak-eq-hashtable))
+  (define last-raws (make-weak-eq-hashtable))
 
   (define (entry-of b) (eq-hashtable-ref by-buffer b #f))
 
@@ -544,6 +560,13 @@
       (rename-members! members (list-head names (length members)))
       (list-ref names (length members))))
 
+  (define (remember-raw! path raw) (eq-hashtable-set! last-raws (current-task) (cons path raw)))
+
+  (define (take-raw! path)
+    (let ([last (eq-hashtable-ref last-raws (current-task) #f)])
+      (eq-hashtable-delete! last-raws (current-task))
+      (and last (string=? path (car last)) (cdr last))))
+
   (define (remember-read! read) (eq-hashtable-set! last-reads (current-task) read))
 
   (define (take-read!)
@@ -576,9 +599,17 @@
           (save-visits!)
           b))))
 
+  ;; Entries no buffer has any more, whose files a job still writes: the
+  ;; next write of such a file waits for it.
+  (define left-writing '())
+
+  (define (leave-entry! e)
+    (when (entry-job e) (set! left-writing (cons e left-writing))))
+
   (define (forget-entry! e)
     (without-cancels
       (lambda ()
+        (leave-entry! e)
         (eq-hashtable-delete! by-buffer (entry-buffer e))
         (hashtable-delete! by-path (entry-path e))
         (set! visited (remq e visited))
@@ -593,32 +624,33 @@
       e))
 
   ;; The buffer leaves its name first, so a file named as the buffer is
-  ;; not given a name made distinct from the buffer's own.
+  ;; not given a name made distinct from the buffer's own. Another path
+  ;; gets an entry of its own, so that a save still writing the old path,
+  ;; which may wait for its computer, neither holds the new one up nor
+  ;; counts as a write of it.
   (define (move-entry-quietly! b path)
     (without-cancels
       (lambda ()
         (buffers:rename! b (string-append (buffers:name b) "\x0;"))
         (let ([e (entry-of b)])
-          (if e
-              (let ([old (entry-path e)])
-                (hashtable-delete! by-path old)
-                (entry-path-set! e path)
-                (entry-left-alone-set! e #f)
-                (set! visited (remq e visited))
-                (let ([name (name-for! path)])
-                  (buffers:rename! b name)
-                  (entry-given-name-set! e name))
-                (set! visited (cons e visited))
-                (hashtable-set! by-path path e)
-                (rename-group! (path-last old))
-                (save-visits!)
-                e)
-              (let ([name (name-for! path)])
-                (buffers:rename! b name)
-                (let ([e (make-entry b path name 0 fnv-basis plain-text-format #f #f '() #f #t)])
-                  (add-entry! e)
-                  (save-visits!)
-                  e)))))))
+          (when e
+            (hashtable-delete! by-path (entry-path e))
+            (set! visited (remq e visited)))
+          (let ([name (name-for! path)])
+            (buffers:rename! b name)
+            (let ([new (cond
+                         [(not e) (make-entry b path name 0 fnv-basis plain-text-format #f #f '() #f #t)]
+                         [(string=? path (entry-path e))
+                          (entry-given-name-set! e name)
+                          (entry-left-alone-set! e #f)
+                          e]
+                         [else
+                          (leave-entry! e)
+                          (make-entry b path name (entry-length e) (entry-hash e) (entry-format e) #f #f '() #f (entry-missing e))])])
+              (add-entry! new)
+              (when e (rename-group! (path-last (entry-path e))))
+              (save-visits!)
+              new))))))
 
   ;; The hook is called as the save is recorded, not when the saving task
   ;; resumes, since a cancel can reach that task after the file is written.
@@ -707,15 +739,18 @@
                 (set! leaving #f)
                 v))
             (let wait ()
-              (when (or (entry-holder e) (entry-job e))
-                (suspend
-                  (lambda (resume)
-                    (without-cancels
-                      (lambda ()
-                        (let ([w (cons who resume)])
-                          (set! waiting (cons w waiting))
-                          (entry-waiters-set! e (cons w (entry-waiters e))))))))
-                (wait)))
+              (let ([busy (if (or (entry-holder e) (entry-job e))
+                              e
+                              (find (lambda (left) (string=? (entry-path left) (entry-path e))) left-writing))])
+                (when busy
+                  (suspend
+                    (lambda (resume)
+                      (without-cancels
+                        (lambda ()
+                          (let ([w (cons who resume)])
+                            (set! waiting (cons w waiting))
+                            (entry-waiters-set! busy (cons w (entry-waiters busy))))))))
+                  (wait))))
             (dynamic-wind
               (lambda ()
                 (entry-holder-set! e me)
@@ -735,11 +770,13 @@
                   (entry-holder-set! e #f)
                   (wake-waiters! e))))))))
 
-  (define (failed result who)
+  (define (failed result who path)
+    (define (as-path x)
+      (if (and path (string? x) (%absolute-folder? x)) (paths:name->path x (if (string? path) path (car path))) x))
     (and (failure? result)
-         (let ([irritants (map (lambda (x) (if (string? x) (abbreviated-path x) x)) (failure-irritants result))]
+         (let ([irritants (map (lambda (x) (let ([x (as-path x)]) (if (string? x) (abbreviated-path x) x))) (failure-irritants result))]
                [format? (failure-format? result)])
-           (raise (condition (failure-base-condition result)
+           (raise (condition (failure-base-condition result as-path) (%make-answered)
                              (make-who-condition who)
                              (make-message-condition
                                (if format? (apply format (failure-message result) irritants) (failure-message result)))
@@ -750,7 +787,7 @@
   ;; until the job ends, so another save cannot read the file mid-write.
   ;; The job, its waiter and the mark start with cancels held off, so none
   ;; is left without the others.
-  (define (run-job who worker input record! e)
+  (define (run-job who path e record! start)
     (let ([result #f])
       (suspend
         (lambda (resume)
@@ -759,11 +796,12 @@
               (lambda ()
                 (call-as-owner %self
                   (lambda ()
-                    (jobs:start worker input
+                    (start
                       (lambda (v) (set! result v) (record! v))
                       (lambda (ended)
                         (when e
                           (entry-job-set! e #f)
+                          (set! left-writing (remq e left-writing))
                           (wake-waiters! e))
                         (when (take-waiter! w)
                           (resume
@@ -771,10 +809,16 @@
                               (cond
                                 [(condition? ended) (raise ended)]
                                 [ended (assertion-violation who "the job was stopped")])
-                              (failed result who)
+                              (failed result who path)
                               result)))))))
                 (set! waiting (cons w waiting))
                 (when e (entry-job-set! e #t)))))))))
+
+  (define (disk-job who worker path input e)
+    (run-job who path e (lambda (v) (void)) (lambda (on-result on-end) (jobs:start worker path input on-result on-end))))
+
+  (define (data-job who worker input e)
+    (run-job who #f e (lambda (v) (void)) (lambda (on-result on-end) (jobs:start worker input on-result on-end))))
 
   ;; Unlike a save, an operation on files may run long, so a cancel of the
   ;; task waiting for it stops the job; the files already done stay done.
@@ -783,8 +827,8 @@
   ;; task resumes.
   (define run-operation
     (case-lambda
-      [(who worker input) (run-operation who worker input (lambda (v) (void)))]
-      [(who worker input record!)
+      [(who worker path input) (run-operation who worker path input (lambda (v) (void)))]
+      [(who worker path input record!)
        (let ([job #f] [result #f])
          (guard (c [#t (when job (jobs:stop! job)) (raise c)])
            (suspend
@@ -795,7 +839,7 @@
                      (call-as-owner %self
                        (lambda ()
                          (set! job
-                           (jobs:start worker input
+                           (jobs:start worker path input
                              (lambda (v) (set! result v) (record! v))
                              (lambda (ended)
                                (when (take-waiter! w)
@@ -804,7 +848,7 @@
                                      (cond
                                        [(condition? ended) (raise ended)]
                                        [ended (assertion-violation who "the job was stopped")])
-                                     (failed result who)
+                                     (failed result who path)
                                      result))))))))
                      (set! waiting (cons w waiting)))))))))]))
 
@@ -828,48 +872,87 @@
 
   ;; A file read literally is written back byte for byte, as Emacs's
   ;; find-file-literally adds no final newline.
-  (define (save! who e)
+  (define (prepare-save! e)
     (let ([b (entry-buffer e)])
       (buffers:with-buffer b (before-save b))
       (when (and (entry-live? e) (not (literal-entry? e)) (buffers:with-buffer b (trim-trailing-whitespace?)))
         (trim-trailing-whitespace! b))
       (when (and (entry-live? e) (not (literal-entry? e)) (buffers:with-buffer b (require-final-newline)))
-        (add-final-newline! b))
-      (when (entry-live? e)
-        (buffers:with-buffer b (write-begins b))
-        (let ([version (buffers:version b)])
-          (run-job who %writer (list (entry-path e) (buffers:document b) (entry-format e))
-            (lambda (result) (record-save! e version result))
-            e)))))
+        (add-final-newline! b))))
+
+  ;; EXPECTED is the fingerprint the file may have, or any. Returns the new
+  ;; one, or what the user must allow first: no-folder, write-protected, or
+  ;; changed and the fingerprint the file has.
+  (define (save! who e expected allowed)
+    (and (entry-live? e)
+         (let* ([b (entry-buffer e)] [path (entry-path e)] [version (begin (buffers:with-buffer b (write-begins b)) (buffers:version b))])
+           (run-job who path e (lambda (result) (record-save! e version result))
+             (lambda (on-result on-end)
+               ;; The second job starts as the first gives its bytes, not
+               ;; when the saving task resumes, which a cancel can end. It
+               ;; fails as a job only when what runs it on another computer
+               ;; ended, and is made once more, since saving twice does no
+               ;; harm.
+               (let ([bytes #f])
+                 (jobs:start %encoder (cons (buffers:document b) (entry-format e))
+                   (lambda (v) (set! bytes v))
+                   (lambda (ended)
+                     (cond
+                       [(bytevector? bytes)
+                        (let save ([again? (not (string=? (paths:computer path) "/"))])
+                          (jobs:start %saver path (list bytes expected allowed) on-result
+                            (lambda (ended) (if (and again? (condition? ended)) (save #f) (on-end ended)))))]
+                       [else (when bytes (on-result bytes)) (on-end ended)])))))))))
 
   (define (forget-killed! buffer)
     (let ([e (entry-of buffer)])
       (when e (forget-entry! e))))
 
+  ;; Each computer's files are opened in a task of their own, so one that
+  ;; does not answer holds back no other's. Its files are kept for the next
+  ;; start.
   (define (open-pending! reopen)
-    (for-each (lambda (v)
-                (guard (c [(%confirmation-needed? c) (ask:message (condition-message c))]
-                          [(not (cancelled? c)) (report c)])
-                  (reopen v))
-                (set! pending (remq v pending)))
-              pending)))
+    (define (forget! v) (set! pending (remq v pending)))
+    (let loop ([left pending])
+      (unless (null? left)
+        (let*-values ([(computer-of) (lambda (v) (paths:computer (%saved-visit-path v)))]
+                      [(computer) (computer-of (car left))]
+                      [(these others) (partition (lambda (v) (string=? (computer-of v) computer)) left)])
+          (spawn-task
+            (lambda (restore)
+              (for-each (lambda (v)
+                          (guard (c [(%confirmation-needed? c) (ask:message (condition-message c)) (forget! v)]
+                                    [(not (cancelled? c))
+                                     (report c)
+                                     (when (or (string=? computer "/") (%answered? c) (%folder? c)) (forget! v))])
+                            (reopen v)
+                            (forget! v)))
+                        these)))
+          (loop others))))))
 
 (import %internals)
 
+(define (%raw who path limit any?) (disk-job who %opener path (list limit any?) #f))
+
+(define (%folder-condition who path)
+  (condition (%make-folder path) (make-who-condition who) (make-format-condition)
+             (make-message-condition "~a is a folder") (make-irritants-condition (list (abbreviated-path path)))))
+
+;; A visit has read the file already, in the one job that also said what
+;; to ask about it, and leaves the bytes to this procedure, which advice
+;; may add unsaved edits to.
 (define (read-document path)
   (check-path 'files:read-document path)
   (check-task 'files:read-document)
-  (let* ([path (true-path path)]
-         [read (run-job 'files:read-document %reader path (lambda (read) (void)) #f)])
-    (when (eq? read 'folder)
-      (raise (condition (%make-folder path) (make-who-condition 'files:read-document) (make-format-condition)
-                        (make-message-condition "~a is a folder") (make-irritants-condition (list (abbreviated-path path))))))
-    (remember-read! read)
-    (values (contents-document read) (contents-length read) (contents-hash read))))
+  (let* ([path (expanded-path path)] [raw (or (take-raw! path) (%raw 'files:read-document path #f #t))])
+    (when (raw-folder? raw) (raise (%folder-condition 'files:read-document path)))
+    (let ([read (data-job 'files:read-document %decoder (cons raw #f) #f)])
+      (remember-read! read)
+      (values (contents-document read) (contents-length read) (contents-hash read)))))
 
-(define (%visit-folder path c)
+(define (%visit-folder who path)
   (let ([b (exists (lambda (entry) (entry path)) (hooks:entries folder-visitors))])
-    (unless b (raise c))
+    (unless b (raise (%folder-condition who path)))
     (unless (buffers:buffer? b)
       (assertion-violation 'files:visit "a folder visitor returned no buffer" b))
     b))
@@ -891,15 +974,13 @@
     (with-entry-lock 'files:visit e
       (lambda ()
         (when (entry-live? e)
-          (if (and (not (entry-missing e)) (not (file-exists? (entry-path e))))
-              (ask:message (format "File ~a no longer exists" (abbreviated-path (entry-path e))))
-              (let-values ([(reloaded left) (revert-changed-buffers (lambda (x) (eq? x b)))])
-                (cond
-                  [(memq b reloaded) (%tell-reverted b)]
-                  [(memq b left) (ask:message (format "~a changed on disk; unsaved edits kept" (buffers:name b)))]))))))
+          (let-values ([(reloaded left missing) (%revert-changed 'files:visit (list b))])
+            (cond
+              [(memq b reloaded) (%tell-reverted b)]
+              [(memq b left) (ask:message (format "~a changed on disk; unsaved edits kept" (buffers:name b)))]
+              [(and (memq b missing) (not (entry-missing e)))
+               (ask:message (format "File ~a no longer exists" (abbreviated-path (entry-path e))))])))))
     (%completed b)))
-
-(define (%look who path) (run-job who %looker path (lambda (look) (void)) #f))
 
 ;; As Emacs's file-size-human-readable-iec, which its question about a
 ;; large file uses.
@@ -916,15 +997,6 @@
   (if size
       (format "File ~a is ~a (~a)" (path-last path) kind (%size-text size))
       (format "File ~a is ~a" (path-last path) kind)))
-
-;; Reading a few KiB of binary as text costs little.
-(define %binary-floor 4096)
-
-(define (%binary-look? look) (and (look-binary? look) (> (look-size look) %binary-floor)))
-
-(define (%large-look? look)
-  (let ([limit (large-file-threshold)])
-    (and limit (> (look-size look) limit))))
 
 ;; A binary file is not offered y: its bytes read as text are what
 ;; costs, a node for each byte that is not UTF-8.
@@ -945,23 +1017,6 @@
   (raise (condition (%make-confirmation-needed path) (make-who-condition who)
                     (make-message-condition (string-append (%described path kind size) ", so it is not opened without asking")))))
 
-;; The bytes, once read, can prove not to be text past what the look at
-;; the file's start could tell.
-(define (%visit-as-text path not-text)
-  (guard (c [(%folder? c) (%visit-folder path c)])
-    (let-values ([(doc length hash) (guard (c [(document:not-text-condition? c) (values #f #f #f)])
-                                      (read-document path))])
-      (if (not doc)
-          (not-text)
-          (let ([read (take-read!)])
-            (cond
-              [(buffer-at path) => %completed]
-              [else
-               (let ([b (open-buffer! path doc length hash read)])
-                 (when read (%tell-read path read))
-                 (buffers:with-buffer b (after-visit b))
-                 b)]))))))
-
 (define (%tell-read path read)
   (cond
     [(contents-missing? read)
@@ -973,11 +1028,56 @@
     [(contents-write-protected? read)
      (ask:message "Note: file is write protected")]))
 
+;; HOW is ask, for a visit the user makes; text or literally, what the
+;; user chose for a large or binary file, or a caller that asks nothing;
+;; reopen or reopen-literally, for a restart, which reads a large file as
+;; it was opened; or temporarily, which opens only what ask opens without
+;; asking.
+(define (%visit-as who path how)
+  (let* ([raw (%raw who path (and (memq how '(ask temporarily)) (large-file-threshold)) (and (memq how '(text literally reopen-literally)) #t))]
+         [true (paths:name->path (raw-true-name raw) path)])
+    (define (refuse kind) (%refuse-unasked who true kind (raw-size raw)))
+    (cond
+      [(raw-folder? raw) (if (memq how '(ask text)) (%visit-folder who true) (raise (%folder-condition who true)))]
+      [(buffer-at true)
+       => (lambda (b)
+            (cond
+              [(eq? how 'temporarily) b]
+              ;; Opened by another visit as this one read the file.
+              [(string=? path true) (%completed b)]
+              [else (%revisited b)]))]
+      [(and (eq? how 'reopen-literally) (raw-missing? raw))
+       (ask:message (format "File ~a no longer exists, so it is not opened" (abbreviated-path true)))]
+      [(raw-unread? raw)
+       (if (eq? how 'ask)
+           (%visit-as who path (if (raw-binary? raw) (%ask-binary who true (raw-size raw)) (%ask-large who true (raw-size raw))))
+           (refuse (if (raw-binary? raw) "binary" "large")))]
+      [(memq how '(literally reopen-literally)) (%show-literally who true raw)]
+      [else
+       (or (%show-text true raw how)
+           (if (memq how '(ask text)) (%visit-as who path (%ask-binary who true (raw-size raw))) (refuse "binary")))])))
+
+;; The bytes, once read, can prove not to be text past what the look at
+;; the file's start could tell; then there is no buffer.
+(define (%show-text path raw how)
+  (remember-raw! path raw)
+  (let-values ([(doc length hash) (guard (c [(document:not-text-condition? c) (values #f #f #f)]) (read-document path))])
+    (and doc
+         (let ([read (take-read!)] [temporarily? (eq? how 'temporarily)])
+           (cond
+             [(buffer-at path) => (if temporarily? values %completed)]
+             [else
+              (let ([b (open-buffer! path doc length hash read)])
+                (when temporarily? (mark-temporary! b))
+                (when (and read (not temporarily?)) (%tell-read path read))
+                (buffers:with-buffer b (if temporarily? (after-temporary-visit b) (after-visit b)))
+                b)])))))
+
 ;; A literal buffer runs no files:after-visit entry, as Emacs's
 ;; find-file-literally runs no find-file-hook, so no mode or other
 ;; per-character work starts on bytes that are not text.
-(define (%visit-literally who path)
-  (let ([read (run-job who %literal-reader path (lambda (read) (void)) #f)])
+(define (%show-literally who path raw)
+  (let ([read (data-job who %decoder (cons raw #t) #f)])
     (cond
       [(buffer-at path) => %completed]
       [else
@@ -989,30 +1089,18 @@
 ;; byte-order mark or the CRs of CR LF line ends.
 (define (visit-literally path)
   (check-path 'files:visit-literally path)
-  (let ([path (true-path path)])
+  (let ([path (expanded-path path)])
     (cond
       [(buffer-at path) => %revisited]
-      [else (%visit-literally 'files:visit-literally path)])))
+      [else (%visit-as 'files:visit-literally path 'literally)])))
 
 (define (visit path)
   (check-path 'files:visit path)
-  (let ([path (true-path path)])
+  (let ([path (expanded-path path)])
     (cond
       [(buffer-at path) => %revisited]
       [else
-       (let ([look (%look 'files:visit path)])
-         (define (literally) (%visit-literally 'files:visit path))
-         (case (cond
-                 [(not look) 'text]
-                 [(%binary-look? look) (%ask-binary 'files:visit path (look-size look))]
-                 [(%large-look? look) (%ask-large 'files:visit path (look-size look))]
-                 [else 'text])
-           [(literally) (literally)]
-           [else
-            (%visit-as-text path
-              (lambda ()
-                (%ask-binary 'files:visit path (and look (look-size look)))
-                (literally)))]))])))
+       (%visit-as 'files:visit path 'ask)])))
 
 ;; A restart opens each file as it was opened, without asking, since
 ;; neither text read as text nor bytes read literally cost much. As
@@ -1022,37 +1110,17 @@
   (let ([path (%saved-visit-path saved-visit)])
     (cond
       [(buffer-at path) => %revisited]
-      [(and (not (string? saved-visit)) (not (file-exists? path)))
-       (ask:message (format "File ~a no longer exists, so it is not opened" (abbreviated-path path)))]
       [(string? saved-visit)
-       (let ([look (%look 'files:visit path)])
-         (when (and look (%binary-look? look))
-           (%refuse-unasked 'files:visit path "binary" (look-size look)))
-         (%visit-as-text path (lambda () (%refuse-unasked 'files:visit path "binary" (and look (look-size look))))))]
-      [else (%visit-literally 'files:visit path)])))
+       (%visit-as 'files:visit path 'reopen)]
+      [else (%visit-as 'files:visit path 'reopen-literally)])))
 
 ;; A temporary visit serves a preview or a search through many files,
 ;; where a question would interrupt, so it opens only what files:visit
 ;; opens without asking.
 (define (visit-temporarily path)
   (check-path 'files:visit-temporarily path)
-  (let ([path (true-path path)])
-    (or (buffer-at path)
-        (let ([look (%look 'files:visit-temporarily path)])
-          (when look
-            (cond
-              [(%binary-look? look) (%refuse-unasked 'files:visit-temporarily path "binary" (look-size look))]
-              [(%large-look? look) (%refuse-unasked 'files:visit-temporarily path "large" (look-size look))]))
-          (let-values ([(doc length hash)
-                        (guard (c [(document:not-text-condition? c)
-                                   (%refuse-unasked 'files:visit-temporarily path "binary" (and look (look-size look)))])
-                          (read-document path))])
-            (let ([read (take-read!)])
-              (or (buffer-at path)
-                  (let ([b (open-buffer! path doc length hash read)])
-                    (mark-temporary! b)
-                    (buffers:with-buffer b (after-temporary-visit b))
-                    b))))))))
+  (let ([path (expanded-path path)])
+    (or (buffer-at path) (%visit-as 'files:visit-temporarily path 'temporarily))))
 
 (define (temporary? buffer)
   (check-buffer 'files:temporary? buffer)
@@ -1070,7 +1138,7 @@
 ;; file stays the file's until a visit completes it.
 (define (buffer-visiting path)
   (check-path 'files:buffer-visiting path)
-  (let ([b (buffer-at (true-path path))])
+  (let ([b (buffer-at (let ([path (expanded-path path)]) (if (string=? (paths:computer path) "/") (true-path path) path)))])
     (and b (not (temporary-buffer? b)) b)))
 
 (define (buffers)
@@ -1115,72 +1183,87 @@
 (define (%cancel who)
   (raise (condition (%make-canceled) (make-who-condition who) (make-message-condition "Canceled"))))
 
+(jobs:define-disk-worker (%writable name input emit)
+  (may-run-late)
+  (import (files disk))
+  (emit (writable? name)))
+
+;; A key typed while the disk is asked is for the question that may follow.
+(define (%before-question who worker path)
+  (web:holding-input who (lambda () (run-operation who worker path #f))))
+
 (define (%confirm-overwrite who path)
-  (when (and (file-exists? path) (not (ask:y-or-n? (format "File ~a exists; overwrite? " (abbreviated-path path)))))
+  (when (and (%before-question who %kind-finder path) (not (ask:y-or-n? (format "File ~a exists; overwrite? " (abbreviated-path path)))))
+    (%cancel who)))
+
+(define (%allow who path what)
+  (unless (case what
+            [(no-folder) (ask:y-or-n? (format "Folder ~a does not exist; create? " (abbreviated-path (path-parent path))))]
+            [(write-protected) (ask:yes-or-no? (format "File ~a is write-protected; try to save anyway? " (abbreviated-path path)))])
     (%cancel who)))
 
 (define (%confirm-save who path)
   (let ([folder (path-parent path)])
     (cond
-      [(not (file-exists? folder))
-       (unless (ask:y-or-n? (format "Folder ~a does not exist; create? " (abbreviated-path folder)))
-         (%cancel who))
-       (run-job who %folder-maker folder (lambda (made) (void)) #f)]
-      [(and (file-exists? path) (not (writable? path))
-            (not (ask:yes-or-no? (format "File ~a is write-protected; try to save anyway? " (abbreviated-path path)))))
-       (%cancel who)])))
+      [(not (%before-question who %kind-finder folder))
+       (%allow who path 'no-folder)
+       (disk-job who %folder-maker folder #f #f)]
+      [(and (%before-question who %kind-finder path) (not (%before-question who %writable path)))
+       (%allow who path 'write-protected)])))
 
-(define (%check-file-to-save who path buffer)
+(define (%check-file-to-save who path kind buffer)
   (let ([other (buffer-at path)])
-    (when (file-directory? path)
+    (when (eq? kind 'folder)
       (errorf who "~a is a folder" (abbreviated-path path)))
     (when (and other (not (eq? other buffer)))
       (%raise-visited-elsewhere who path other))
     path))
 
+(define (%path-to-save who path buffer)
+  (define (in-folder path) (string-append (%with-final-slash path) (path-last (let ([e (entry-of buffer)]) (if e (entry-path e) (buffers:name buffer))))))
+  (define (looked-up path)
+    (let ([found (%before-question who %resolver path)]) (values (paths:name->path (car found) path) (cdr found))))
+  (let ([path (expanded-path path)] [final-slash? (let ([n (string-length path)]) (and (fx> n 0) (char=? (string-ref path (fx- n 1)) #\/)))])
+    (let*-values ([(true kind) (looked-up (if final-slash? (in-folder path) path))]
+                  [(true kind) (if (and (eq? kind 'folder) (not final-slash?)) (looked-up (in-folder true)) (values true kind))])
+      (%check-file-to-save who true kind buffer))))
+
 (define (%ask-file-name who question buffer)
   (let ([path (ask:file-name question)])
     (check-path who path)
-    (%check-file-to-save who (true-path path) buffer)))
-
-(define (%file-in-folder path buffer)
-  (let ([n (string-length path)])
-    (if (or (and (fx> n 0) (char=? (string-ref path (fx- n 1)) #\/))
-            (file-directory? (true-path path)))
-        (string-append (%with-final-slash path)
-                       (path-last (let ([e (entry-of buffer)]) (if e (entry-path e) (buffers:name buffer)))))
-        path)))
+    (let* ([path (expanded-path path)] [found (%before-question who %resolver path)])
+      (%check-file-to-save who (paths:name->path (car found) path) (cdr found) buffer))))
 
 (define (%read-file-to-write)
   (let ([buffer (buffers:current)] [path (ask:new-file-name "Write file: ")])
     (check-path 'files:write-file path)
-    (let ([path (%check-file-to-save 'files:write-file (true-path (%file-in-folder path buffer)) buffer)])
+    (let ([path (%path-to-save 'files:write-file path buffer)])
       (unless (commands:prefix-argument)
         (%confirm-overwrite 'files:write-file path))
       (%confirm-save 'files:write-file path)
       path)))
 
-;; Asked before before-save runs, as Emacs's basic-save-buffer asks, so an
-;; entry that edits the buffer or asks a server runs only for a save that
-;; will be made.
-;; The file is read under the entry lock, so a save still writing it is
-;; done and recorded first, and its write is no other program's change;
-;; that save may also leave nothing to save.
-(define (%save-over-change? buffer e)
-  (or (not (with-entry-lock 'files:save-buffer e
-             (lambda ()
-               (and (entry-live? e) (buffers:modified? buffer)
-                    (let ([on-disk (car (run-operation 'files:save-buffer %fingerprinter (list (entry-path e))))])
-                      (and on-disk (not (equal? on-disk (list (entry-length e) (entry-hash e))))))))))
-      (case (ask:multiple-choice (format "~a changed on disk since it was read; save anyway? " (abbreviated-path (entry-path e)))
-              (list (ask:option "y" "yes" 'yes) (ask:option "n" "no" 'no)
-                    (ask:option "r" "reload and discard your edits" 'reload)))
-        [(yes) #t]
-        [(reload)
-         (revert-from-file buffer)
-         (%tell-reverted buffer)
-         #f]
-        [else (%cancel 'files:save-buffer)])))
+;; One job checks the file and writes it, so what the user must allow is
+;; asked only when it comes back unwritten. The questions are asked outside
+;; the entry lock, so other saves of the buffer do not wait on the user.
+(define (%save! who buffer e)
+  (with-entry-lock who e
+    (lambda () (when (and (entry-live? e) (buffers:modified? buffer)) (prepare-save! e))))
+  (let try ([overwritten #f] [allowed '()])
+    (let ([answer (with-entry-lock who e
+                    (lambda ()
+                      (and (entry-live? e) (buffers:modified? buffer)
+                           (save! who e (or overwritten (list (entry-length e) (entry-hash e))) allowed))))])
+      (cond
+        [(not (entry-live? e)) (void)]
+        [(symbol? answer) (%allow who (entry-path e) answer) (try overwritten (cons answer allowed))]
+        [(and (pair? answer) (eq? (car answer) 'changed))
+         (case (ask:multiple-choice (format "~a changed on disk since it was read; save anyway? " (abbreviated-path (entry-path e)))
+                 (list (ask:option "y" "yes" 'yes) (ask:option "n" "no" 'no)
+                       (ask:option "r" "reload and discard your edits" 'reload)))
+           [(yes) (try (cdr answer) allowed)]
+           [(reload) (revert-from-file buffer) (%tell-reverted buffer)]
+           [else (%cancel who)])]))))
 
 (commands:define-command (save-buffer [buffer (buffers:current)])
   "Saves BUFFER to its file when it is modified, asking for a file when it visits none and files:offer-save? is true there."
@@ -1191,15 +1274,7 @@
       [(or (not (buffers:modified? buffer)) (and (not e) (not (buffers:with-buffer buffer (offer-save?)))))
        (when (eq? (commands:this-command) save-buffer)
          (ask:message "(No changes need to be saved)"))]
-      [e
-       ;; Asked outside the entry lock, so other saves of the buffer do not
-       ;; wait on the user.
-       (%confirm-save 'files:save-buffer (entry-path e))
-       (when (%save-over-change? buffer e)
-         (with-entry-lock 'files:save-buffer e
-           (lambda ()
-             (when (and (entry-live? e) (buffers:modified? buffer))
-               (save! 'files:save-buffer e)))))]
+      [e (%save! 'files:save-buffer buffer e)]
       [else
        (let ([path (%ask-file-name 'files:save-buffer "File to save in: " buffer)])
          (%confirm-overwrite 'files:save-buffer path)
@@ -1211,16 +1286,15 @@
   (check-path 'files:write-file path)
   (check-buffer 'files:write-file buffer)
   (check-task 'files:write-file)
-  (let* ([path (true-path (%file-in-folder path buffer))] [other (buffer-at path)])
-    (when (file-directory? path)
-      (errorf 'files:write-file "~a is a folder" (abbreviated-path path)))
-    (when (and other (not (eq? other buffer)))
-      (%raise-visited-elsewhere 'files:write-file path other))
-    (let ([e (move-entry! buffer path)])
-      (with-entry-lock 'files:write-file e
-        (lambda ()
-          (when (entry-live? e)
-            (save! 'files:write-file e)))))))
+  (let ([e (move-entry! buffer (%path-to-save 'files:write-file path buffer))])
+    (with-entry-lock 'files:write-file e
+      (lambda ()
+        (when (entry-live? e)
+          (prepare-save! e)
+          (when (eq? (save! 'files:write-file e 'any '(write-protected)) 'no-folder)
+            (let ([folder (path-parent (entry-path e))])
+              (raise (condition (make-i/o-file-does-not-exist-error folder) (make-who-condition 'files:write-file)
+                                (make-message-condition "no such folder") (make-irritants-condition (list (abbreviated-path folder))))))))))))
 
 (define (%every-buffer buffer) #t)
 
@@ -1237,8 +1311,19 @@
         (save-buffer b)))
     (visited-buffers)))
 
-(define (%disk-fingerprints buffers)
-  (run-operation 'files:revert-changed-buffers %fingerprinter (map (lambda (b) (entry-path (entry-of b))) buffers)))
+(define (%by-computer answer paths)
+  (let ([answers (make-hashtable string-hash string=?)])
+    (let loop ([left paths])
+      (unless (null? left)
+        (let*-values ([(computer) (paths:computer (car left))]
+                      [(these others) (partition (lambda (p) (string=? (paths:computer p) computer)) left)])
+          (for-each (lambda (p a) (hashtable-set! answers p a)) these (answer these))
+          (loop others))))
+    (map (lambda (p) (hashtable-ref answers p #f)) paths)))
+
+(define (%disk-fingerprints who buffers)
+  (%by-computer (lambda (paths) (run-operation who %fingerprinter paths #f))
+    (map (lambda (b) (entry-path (entry-of b))) buffers)))
 
 ;; The hunks go in last first, so each one's positions are still those of
 ;; the text they were found in; with no pause between them they are one
@@ -1252,7 +1337,9 @@
                        hunk))
               (reverse hunks))))
 
-(define (%reverter-of e) (if (literal-entry? e) %literal-reverter %reverter))
+(define (%read-changes who e old)
+  (let ([raw (disk-job who %opener (entry-path e) (list #f #t) e)])
+    (data-job who %differ (list raw old (literal-entry? e)) e)))
 
 ;; Typing goes on while a job reads the file, so the new text goes in only
 ;; if the buffer still has the text it was read against.
@@ -1266,8 +1353,7 @@
           [else
            (let* ([version (buffers:version buffer)]
                   [read (guard (c [(or (i/o-error? c) (document:not-text-condition? c)) #f])
-                          (run-job 'files:revert-changed-buffers (%reverter-of e) (cons (entry-path e) (buffers:document buffer))
-                            (lambda (read) (void)) e))]
+                          (%read-changes 'files:revert-changed-buffers e (buffers:document buffer)))]
                   [fingerprint (and read (list (contents-length (car read)) (contents-hash (car read))))])
              (cond
                [(or (not read) (not (entry-live? e))) 'unchanged]
@@ -1286,31 +1372,36 @@
   (unless (procedure? predicate)
     (assertion-violation 'files:revert-changed-buffers "not a procedure" predicate))
   (check-task 'files:revert-changed-buffers)
-  (let ([candidates (filter predicate (visited-buffers))])
-    (let loop ([buffers candidates]
-               [fingerprints (if (null? candidates) '() (%disk-fingerprints candidates))]
-               [reloaded '()]
-               [left '()])
-      (if (null? buffers)
-          (values (reverse reloaded) (reverse left))
-          (let* ([b (car buffers)] [fingerprint (car fingerprints)] [e (and (buffers:live? b) (entry-of b))])
-            (define (next reloaded left) (loop (cdr buffers) (cdr fingerprints) reloaded left))
-            (cond
-              [(or (not e) (not fingerprint)) (next reloaded left)]
-              [(equal? fingerprint (list (entry-length e) (entry-hash e)))
-               (entry-left-alone-set! e #f)
-               (next reloaded left)]
-              ;; A change left alone stays left alone, even once the buffer is
-              ;; undone back to unmodified, since its edits were kept on
-              ;; purpose; the file's next change is a change again.
-              [(or (buffers:modified? b) (equal? fingerprint (entry-left-alone e)))
-               (entry-left-alone-set! e fingerprint)
-               (next reloaded (cons b left))]
-              [else
-               (case (%reload-unmodified! b fingerprint)
-                 [(reloaded) (next (cons b reloaded) left)]
-                 [(left) (next reloaded (cons b left))]
-                 [else (next reloaded left)])]))))))
+  (let-values ([(reloaded left missing) (%revert-changed 'files:revert-changed-buffers (filter predicate (visited-buffers)))])
+    (values reloaded left)))
+
+(define (%revert-changed who candidates)
+  (let loop ([buffers candidates]
+             [fingerprints (if (null? candidates) '() (%disk-fingerprints who candidates))]
+             [reloaded '()]
+             [left '()]
+             [missing '()])
+    (if (null? buffers)
+        (values (reverse reloaded) (reverse left) missing)
+        (let* ([b (car buffers)] [fingerprint (car fingerprints)] [e (and (buffers:live? b) (entry-of b))])
+          (define (next reloaded left) (loop (cdr buffers) (cdr fingerprints) reloaded left missing))
+          (cond
+            [(or (not e) (not fingerprint)) (next reloaded left)]
+            [(eq? fingerprint 'missing) (loop (cdr buffers) (cdr fingerprints) reloaded left (cons b missing))]
+            [(equal? fingerprint (list (entry-length e) (entry-hash e)))
+             (entry-left-alone-set! e #f)
+             (next reloaded left)]
+            ;; A change left alone stays left alone, even once the buffer is
+            ;; undone back to unmodified, since its edits were kept on
+            ;; purpose; the file's next change is a change again.
+            [(or (buffers:modified? b) (equal? fingerprint (entry-left-alone e)))
+             (entry-left-alone-set! e fingerprint)
+             (next reloaded (cons b left))]
+            [else
+             (case (%reload-unmodified! b fingerprint)
+               [(reloaded) (next (cons b reloaded) left)]
+               [(left) (next reloaded (cons b left))]
+               [else (next reloaded left)])])))))
 
 (commands:define-command (revert-from-file [buffer (buffers:current)])
   "Reads BUFFER's file again and replaces the lines that differ, as one edit."
@@ -1324,7 +1415,7 @@
         (let retry ([tries 0])
           (let* ([version (buffers:version buffer)]
                  [old (buffers:document buffer)]
-                 [read (run-job 'files:revert-from-file (%reverter-of e) (cons (entry-path e) old) (lambda (read) (void)) e)])
+                 [read (%read-changes 'files:revert-from-file e old)])
             (cond
               [(not (entry-live? e)) (void)]
               [(and (not (= version (buffers:version buffer))) (fx< tries 2)) (retry (fx+ tries 1))]
@@ -1398,15 +1489,17 @@
     (saved:set! recent-files (remove path (recent-files)))))
 
 ;; The list is filtered as it is when the job ends, since visits may have
-;; changed it meanwhile.
+;; changed it meanwhile. A file on another computer stays, since asking
+;; about it could log in there.
 (define (%forget-unreadable! paths)
-  (unless (null? paths)
-    (let ([gone (run-operation 'files:cleanup-recent %unreadable-finder paths)])
-      (unless (null? gone)
-        (saved:set! recent-files (remp (lambda (p) (member p gone)) (recent-files)))))))
+  (let ([paths (filter (lambda (p) (string=? (paths:computer p) "/")) paths)])
+    (unless (null? paths)
+      (let ([gone (run-operation 'files:cleanup-recent %unreadable-finder paths #f)])
+        (unless (null? gone)
+          (saved:set! recent-files (remp (lambda (p) (member p gone)) (recent-files))))))))
 
 (commands:define-command (cleanup-recent)
-  "Removes the paths of files:recent-files whose files cannot be read."
+  "Removes the paths of files:recent-files whose files cannot be read; a file on another computer is not asked about."
   (check-main-thread 'files:cleanup-recent)
   (check-task 'files:cleanup-recent)
   (%forget-unreadable! (recent-files)))
@@ -1437,7 +1530,8 @@
 (define (%operation-path who path)
   (check-path who path)
   (check-task who)
-  (true-folders-path path))
+  (let ([path (expanded-path path)])
+    (paths:name->path (run-operation who %folders-resolver path #f) path)))
 
 (define (%replace? who options)
   (unless (enum-set? options)
@@ -1445,7 +1539,7 @@
   (enum-set-member? 'no-fail options))
 
 (define (%rename-path! who from to replace?)
-  (run-operation who %renamer (list from to replace?)
+  (run-operation who %renamer (list from to) replace?
     (lambda (v)
       (when (eq? v 'moved)
         (move-entries-under! from to)
@@ -1472,8 +1566,8 @@
        (check-not-visited-under who from to)
        ;; A version control system's move puts a folder inside an existing
        ;; one, where rename(2) replaces it when empty, so it goes first.
-       (when (eq? (run-operation who %rename-checker (list from to replace?)) 'folder)
-         (run-operation who %deleter to))
+       (when (eq? (run-operation who %rename-checker (list from to) replace?) 'folder)
+         (run-operation who %deleter to #f))
        (if (exists (lambda (entry) (entry from to)) (hooks:entries renamers))
            (begin
              (move-entries-under! from to)
@@ -1487,7 +1581,7 @@
     [(from to options)
      (let* ([from (%operation-path 'files:copy-file from)] [to (%operation-path 'files:copy-file to)]
             [replace? (%replace? 'files:copy-file options)])
-       (run-operation 'files:copy-file %copier (list from to replace?))
+       (run-operation 'files:copy-file %copier (list from to) replace?)
        (void))]))
 
 (define make-symbolic-link
@@ -1496,22 +1590,22 @@
     [(target path options)
      (check-path 'files:make-symbolic-link target)
      (let ([path (%operation-path 'files:make-symbolic-link path)] [replace? (%replace? 'files:make-symbolic-link options)])
-       (run-operation 'files:make-symbolic-link %linker (list target path replace?))
+       (run-operation 'files:make-symbolic-link %linker path (list target replace?))
        (void))]))
 
 (define (delete-file path)
-  (run-operation 'files:delete-file %deleter (%operation-path 'files:delete-file path))
+  (run-operation 'files:delete-file %deleter (%operation-path 'files:delete-file path) #f)
   (void))
 
 (define (move-to-trash path)
-  (run-operation 'files:move-to-trash %trasher (%operation-path 'files:move-to-trash path))
+  (run-operation 'files:move-to-trash %trasher (%operation-path 'files:move-to-trash path) #f)
   (void))
 
 (define (trash-or-delete path)
   (if (delete-by-moving-to-trash?) (move-to-trash path) (delete-file path)))
 
 (define (make-folder path)
-  (run-operation 'files:make-folder %folder-creator (%operation-path 'files:make-folder path))
+  (run-operation 'files:make-folder %folder-creator (%operation-path 'files:make-folder path) #f)
   (void))
 
 ;; Resolving a path drops its final slash, which would make a file of the
@@ -1522,7 +1616,7 @@
     (raise (condition (make-i/o-filename-error path) (make-who-condition 'files:make-file) (make-format-condition)
                       (make-message-condition "~a names a folder")
                       (make-irritants-condition (list (abbreviated-path path))))))
-  (run-operation 'files:make-file %file-creator (%operation-path 'files:make-file path))
+  (run-operation 'files:make-file %file-creator (%operation-path 'files:make-file path) #f)
   (void))
 
 (define %permission-options
@@ -1551,7 +1645,8 @@
        (unless (enum-set-subset? options %permission-options)
          (assertion-violation who "only permission options" options))
        (check-task who)
-       (run-operation who %new-file-writer (list (true-path folder) name bytes (permission-mode options))))]))
+       (let ([folder (expanded-path folder)])
+         (paths:name->path (run-operation who %new-file-writer folder (list name bytes (permission-mode options))) folder)))]))
 
 (hooks:add! buffers:killed %forget-killed!)
 (hooks:add! after-visit %record-recent!)
@@ -1569,5 +1664,5 @@
 (keys:bind! keys:global "M-~" not-modified)
 (keys:bind! keys:global "C-x x g" buffers:revert-buffer)
 (on-exit save-visits!)
-(spawn-task (lambda (restore) (open-pending! %reopen)))
+(open-pending! %reopen)
 (spawn-task (lambda (restore) (%forget-unreadable! (recent-files))))

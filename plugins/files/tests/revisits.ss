@@ -54,12 +54,13 @@
 
 (define held '())
 
-(define (hold-write next worker input on-result . on-end)
-  (if (and (pair? input) (pair? (cdr input)) (document? (cadr input)))
-      (next worker input
-        (lambda (v) (set! held (append held (list (lambda () (on-result v))))))
-        (lambda (ended) (set! held (append held (list (lambda () ((car on-end) ended)))))))
-      (apply next worker input on-result on-end)))
+(define (hold-write next worker . arguments)
+  (if (and (= 4 (length arguments)) (pair? (cadr arguments)) (bytevector? (car (cadr arguments))))
+      (let-values ([(path input on-result on-end) (apply values arguments)])
+        (next worker path input
+          (lambda (v) (set! held (append held (list (lambda () (on-result v))))))
+          (lambda (ended) (set! held (append held (list (lambda () (on-end ended))))))))
+      (apply next worker arguments)))
 
 (test "a visit while a save writes the file waits for the save, and says nothing of Tuna's own write"
   (buffers:replace! kept 1 1 "saved ")
@@ -74,3 +75,11 @@
       (test-runner:join saving)
       (test-runner:join visiting)))
   (check-equal? '(("Wrote ~/kept.txt") #f) (list (files-test:take-said!) (buffers:modified? kept))))
+
+(test "a visit again asks whether the file is there and reads it in one job"
+  (let ([jobs 0])
+    (define (count next . arguments) (set! jobs (+ jobs 1)) (apply next arguments))
+    (advice-add! jobs:start count)
+    (files:visit "~/kept.txt")
+    (advice-remove! jobs:start count)
+    (check-equal? 1 jobs)))

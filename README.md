@@ -23,6 +23,7 @@ Some plugins need other programs installed:
 | mail | notmuch 0.34 built with sexp queries; isync 1.4.4, not 1.5.0; msmtp 1.8; on Debian, Ubuntu and Mint, libsecret-tools for secret-tool, which reads passwords from the keyring (macOS: Homebrew's notmuch, isync, msmtp; not on Intel Macs) |
 | pi | Pi 1.5.0 |
 | processes | Linux 5.4, or macOS 11 |
+| remote | ssh, sha256sum; on the other computer, Linux on x86-64 and sha256sum |
 | system-processes | Linux 5.4 |
 | search | libpcre2-8 built with JIT (macOS: Homebrew's pcre2; on an Intel Mac, MacPorts' pcre2) |
 | stardust | a running `stardust run` with its `lsp` plugin |

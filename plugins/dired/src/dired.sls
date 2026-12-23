@@ -1,5 +1,5 @@
 #!tuna
-(import (buffers) (document) (views) (keys) (commands) (modes) (editing) (layout) (ui)
+(import (paths) (buffers) (document) (views) (keys) (commands) (modes) (editing) (layout) (ui)
         (files) (file-operations) (shell-commands) (diff-mode) (file-icons) (icons) (mode-icons) (jobs) (ask) (web) (haml) (completion) (files attributes)
         (files reading) (files order)
         (hooks) (options) (tables) (saved)
@@ -87,21 +87,20 @@
 
 (define (%home) (%with-slash (or (getenv "HOME") "/")))
 
-(define (%parent-folder path)
-  (let ([n (string-length path)])
-    (if (and (fx> n 1) (char=? (string-ref path (fx- n 1)) #\/))
-        (%with-slash (path-parent (substring path 0 (fx- n 1))))
-        (%with-slash (path-parent path)))))
+(define (%parent-folder path) (%with-slash (paths:name->path ".." path)))
 
-(jobs:define-worker (%resolver path emit)
+(jobs:define-disk-worker (%resolver path input emit)
+  (may-run-late)
   (import (files reading))
   (emit (resolve-folder path)))
 
-(jobs:define-worker (%reader folder emit)
+(jobs:define-disk-worker (%reader folder input emit)
+  (may-run-late)
   (import (files reading))
   (emit (read-folder folder)))
 
-(jobs:define-worker (%state-reader folder emit)
+(jobs:define-disk-worker (%state-reader folder input emit)
+  (may-run-late)
   (import (files reading))
   (emit (folder-state folder)))
 
@@ -114,13 +113,15 @@
     (and (memq w waiting)
          (begin (set! waiting (remq w waiting)) #t)))
 
-  (define (failure-condition who f)
-    (let ([irritants (map (lambda (x) (if (string? x) (files:abbreviated-path x) x)) (failure-irritants f))])
-      (condition (failure-base-condition f) (make-who-condition who)
+  (define (failure-condition who f path)
+    (define (as-path x)
+      (if (and (string? x) (fx> (string-length x) 0) (char=? (string-ref x 0) #\/)) (paths:name->path x path) x))
+    (let ([irritants (map (lambda (x) (let ([x (as-path x)]) (if (string? x) (files:abbreviated-path x) x))) (failure-irritants f))])
+      (condition (failure-base-condition f as-path) (make-who-condition who)
                  (make-message-condition (if (failure-format? f) (apply format (failure-message f) irritants) (failure-message f)))
                  (make-irritants-condition (if (failure-format? f) '() irritants)))))
 
-  (define (job-result who worker input)
+  (define (job-result who worker path)
     (let ([job #f] [result #f])
       (guard (c [#t (when job (jobs:stop! job)) (raise c)])
         (suspend
@@ -129,7 +130,7 @@
               (call-as-owner %self
                 (lambda ()
                   (set! job
-                    (jobs:start worker input
+                    (jobs:start worker path #f
                       (lambda (v) (set! result v))
                       (lambda (ended)
                         (when (take-waiter! w)
@@ -138,7 +139,7 @@
                               (cond
                                 [(condition? ended) (raise ended)]
                                 [ended (assertion-violation who "the job was stopped")]
-                                [(failure? result) (raise (failure-condition who result))])
+                                [(failure? result) (raise (failure-condition who result path))])
                               result))))))))
               (set! waiting (cons w waiting)))))))))
 
@@ -179,8 +180,14 @@
   (unless (folder b)
     (assertion-violation who "not a listing" b)))
 
-(define (%remember-folders!)
-  (saved:set! %folders (map folder (%listings))))
+;; Saved by the last run and not listed again so far, as while their
+;; computer does not answer.
+(define %unopened (%folders))
+
+(define (%save-folders! listings)
+  (saved:set! %folders (append (map folder listings) %unopened)))
+
+(define (%remember-folders!) (%save-folders! (%listings)))
 
 (define (%children node)
   (let ([acc '()])
@@ -262,13 +269,13 @@
 (define (%path-links folder-path)
   (let* ([shown (files:abbreviated-path folder-path)]
          [home? (and (fx> (string-length shown) 0) (char=? (string-ref shown 0) #\~))]
-         [start (if home? (%home) "/")]
-         [parts (let loop ([chars (string->list (substring shown (if home? 2 1) (string-length shown)))] [part '()] [acc '()])
+         [start (if home? (%home) (paths:computer folder-path))]
+         [parts (let loop ([chars (string->list (substring shown (if home? 2 (string-length start)) (string-length shown)))] [part '()] [acc '()])
                   (cond
                     [(null? chars) (reverse (if (null? part) acc (cons (list->string (reverse part)) acc)))]
                     [(char=? (car chars) #\/) (loop (cdr chars) '() (if (null? part) acc (cons (list->string (reverse part)) acc)))]
                     [else (loop (cdr chars) (cons (car chars) part) acc)]))])
-    (let loop ([parts parts] [at start] [acc (list (%folder-link (list (cons 'path start)) (if home? "~/" "/")))])
+    (let loop ([parts parts] [at start] [acc (list (%folder-link (list (cons 'path start)) (if home? "~/" start)))])
       (if (null? parts)
           (reverse acc)
           (let ([at (string-append at (car parts) "/")])
@@ -412,6 +419,7 @@
         (list (%folder-datum b folder-path read (lambda (name) #f)))))
     (modes:set-major-mode mode b)
     (%protect! b)
+    (set! %unopened (remove folder-path %unopened))
     (%remember-folders!)
     (buffers:with-buffer b (after-read b))
     b))
@@ -444,13 +452,14 @@
   (unless (string? folder-path)
     (assertion-violation 'dired:visit "not a string" folder-path))
   (%check-task 'dired:visit)
-  (let* ([found (guard (c [(i/o-file-does-not-exist-error? c) (%no-such-folder 'dired:visit c)])
-                  (job-result 'dired:visit %resolver folder-path))]
-         [resolved (%with-slash (resolved-path found))] [modified (resolved-modified found)])
+  (let* ([given (files:expanded-path folder-path)]
+         [found (guard (c [(i/o-file-does-not-exist-error? c) (%no-such-folder 'dired:visit c)])
+                  (job-result 'dired:visit %resolver given))]
+         [resolved (%with-slash (paths:name->path (resolved-path found) given))] [modified (resolved-modified found)])
     (unless modified
       (raise (condition (make-i/o-filename-error resolved) (make-who-condition 'dired:visit) (make-format-condition)
                         (make-message-condition "~a is not a folder")
-                        (make-irritants-condition (list (files:abbreviated-path (resolved-path found)))))))
+                        (make-irritants-condition (list (files:abbreviated-path (%without-slash resolved)))))))
     (let ([b (%listing-of resolved)])
       (if b
           (begin
@@ -893,6 +902,7 @@
     (and entry (not (%trivial? entry)) (entry-path entry))))
 
 (define (%read-compared path)
+  (file-operations:refuse-another-computer 'dired:compare (list path))
   (let* ([original (diff-mode:backup-original path)]
          [candidate (or (%path-at-mark (views:current))
                         (if original (and (file-exists? original) original) (diff-mode:latest-backup path)))]
@@ -910,6 +920,7 @@
 (commands:define-command (compare [(path other) (%read-comparison)])
   "Shows what the program diff finds different between OTHER, the old file, and PATH, the new; of a file and its backup, the backup is the old. A prefix argument asks for the program's switches."
   (let* ([path (%named-path 'dired:compare path)] [other (%named-path 'dired:compare other)])
+    (file-operations:refuse-another-computer 'dired:compare (list path other))
     (if (equal? (diff-mode:backup-original path) other)
         (diff-mode:compare-files path other)
         (diff-mode:compare-files other path))))
@@ -1071,19 +1082,30 @@
 
 (define (%forget-killed b)
   (when (folder b)
-    (saved:set! %folders (map folder (remq b (%listings))))))
+    (%save-folders! (remq b (%listings)))))
 
 ;; A folder gone since the last run is left out, as Emacs's desktop
 ;; leaves out a missing folder.
-(define (%reopen!)
+(define (%reopen! folders)
   (for-each
     (lambda (f)
       (unless (%listing-of f)
         (guard (c [(and (i/o-error? c) (not (cancelled? c)))
                    (ask:message (format "Folder ~a no longer exists" (files:abbreviated-path f)))])
-          (visit f))))
-    (%folders))
+          (visit f)))
+      (set! %unopened (remove f %unopened)))
+    folders)
   (%remember-folders!))
+
+;; In a task for each computer, so one that does not answer holds back no
+;; other's folders.
+(define (%reopen-saved!)
+  (let loop ([left %unopened])
+    (unless (null? left)
+      (let*-values ([(computer) (paths:computer (car left))]
+                    [(these others) (partition (lambda (f) (string=? (paths:computer f) computer)) left)])
+        (spawn-task (lambda (restore) (%reopen! these)))
+        (loop others)))))
 
 (define (%entry-target view)
   (let ([entry (entry-at view)])
@@ -1162,7 +1184,7 @@
 (keys:bind! name-keymap "<down-mouse-1>" keys:ignore)
 (keys:bind! name-keymap "<drag-mouse-1>" keys:ignore)
 (keys:bind! completion:file-action-keymap "j" jump-to-file)
-(spawn-task (lambda (restore) (%reopen!)))
+(%reopen-saved!)
 (for-each (lambda (command) (tables:set! commands:region-commands command #t))
           (list mark unmark flag-deletion toggle-marks))
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))

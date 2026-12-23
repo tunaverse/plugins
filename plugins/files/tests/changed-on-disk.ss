@@ -76,18 +76,54 @@
     (check-equal? '("~/notes.txt changed on disk since it was read; save anyway? ") asked)
     (options:unset! ask:multiple-choice-reader)))
 
+(test "a file that holds the text being saved already is no change to ask about, as when the answer to a save was lost"
+  (files:revert-from-file notes)
+  (buffers:replace! notes 1 1 "same ")
+  (files-test:write-text! "~/notes.txt" (files-test:text notes))
+  (files:save-buffer notes)
+  (check-equal? '(() #f) (list (files-test:questions) (buffers:modified? notes))))
+
+(test "a yes is for the text the question was about: another change made while it was asked is asked about too"
+  (buffers:replace! notes 1 1 "mine ")
+  (files-test:write-text! "~/notes.txt" "first\n")
+  (options:set! ask:multiple-choice-reader
+    (let ([yes (files-test:pressing "y")] [changes '("second\n")])
+      (lambda (question options)
+        (for-each (lambda (text) (files-test:write-text! "~/notes.txt" text)) changes)
+        (set! changes '())
+        (yes question options))))
+  (files:save-buffer notes)
+  (check-equal? (make-list 2 "~/notes.txt changed on disk since it was read; save anyway? ") (files-test:questions))
+  (check-equal? (files-test:text notes) (files-test:read-text "~/notes.txt"))
+  (options:unset! ask:multiple-choice-reader))
+
+(if (= 0 ((foreign-procedure "geteuid" () unsigned-32)))
+    (test-runner:skip-test "a file that can no longer be read is asked about" "root may read any file")
+    (test "a file that can no longer be read is asked about, since what it holds is not known"
+      (buffers:replace! notes 1 1 "mine ")
+      (files-test:set-mode! "~/notes.txt" #o200)
+      (options:set! ask:multiple-choice-reader (files-test:pressing "n"))
+      (check-raises (canceled-by 'files:save-buffer) (files:save-buffer notes))
+      (options:set! ask:multiple-choice-reader (files-test:pressing "y"))
+      (files:save-buffer notes)
+      (check-equal? (make-list 2 "~/notes.txt changed on disk since it was read; save anyway? ") (files-test:questions))
+      (options:unset! ask:multiple-choice-reader)
+      (files-test:set-mode! "~/notes.txt" #o644)
+      (check-equal? (files-test:text notes) (files-test:read-text "~/notes.txt"))))
+
 (define before-saves 0)
 
 (define (count-before-save buffer) (set! before-saves (+ before-saves 1)))
 
-(test "the question comes before files:before-save: no runs no entry, yes runs each once"
+(test "files:before-save runs before the question, once, whatever the answer, since the job that finds the change is the one that writes"
   (files:revert-from-file notes)
   (hooks:add! files:before-save count-before-save)
   (buffers:replace! notes 1 1 "again ")
   (files-test:write-text! "~/notes.txt" "theirs, again\n")
   (options:set! ask:multiple-choice-reader (files-test:pressing "n"))
   (check-raises (canceled-by 'files:save-buffer) (files:save-buffer notes))
-  (check-equal? 0 before-saves)
+  (check-equal? 1 before-saves)
+  (set! before-saves 0)
   (options:set! ask:multiple-choice-reader (files-test:pressing "y"))
   (files:save-buffer notes)
   (check-equal? 1 before-saves)
@@ -96,22 +132,19 @@
 
 (define held '())
 (define writes 0)
-(define reads 0)
 
 ;; The write's job runs, but what it reports is held, so its save stays
 ;; under way with the file written and its fingerprint not yet recorded.
-(define (hold-write next worker input on-result . on-end)
-  (cond
-    [(and (pair? input) (pair? (cdr input)) (document? (cadr input)))
-     (set! writes (+ writes 1))
-     (next worker input
-       (lambda (v) (set! held (append held (list (lambda () (on-result v))))))
-       (lambda (ended) (set! held (append held (list (lambda () ((car on-end) ended)))))))]
-    [else
-     (when (and (list? input) (equal? input (list (files:path notes)))) (set! reads (+ reads 1)))
-     (apply next worker input on-result on-end)]))
+(define (hold-write next worker . arguments)
+  (if (and (= 4 (length arguments)) (pair? (cadr arguments)) (bytevector? (car (cadr arguments))))
+      (let-values ([(path input on-result on-end) (apply values arguments)])
+        (set! writes (+ writes 1))
+        (next worker path input
+          (lambda (v) (set! held (append held (list (lambda () (on-result v))))))
+          (lambda (ended) (set! held (append held (list (lambda () (on-end ended))))))))
+      (apply next worker arguments)))
 
-(test "a second save while the first one writes reads the file only once the first is recorded, and asks nothing about Tuna's own write"
+(test "a second save while the first one writes starts only once the first is recorded, and asks nothing about Tuna's own write"
   (files:revert-from-file notes)
   (buffers:replace! notes 1 1 "twice ")
   (options:set! ask:multiple-choice-reader (files-test:pressing "y"))
@@ -120,7 +153,7 @@
     (test-runner:wait-until (lambda () (= 2 (length held))))
     (let ([second (spawn-task (lambda (restore) (files:save-buffer notes)))])
       (test-runner:wait-until (lambda () (eq? 'paused (task-state second))))
-      (check-equal? 1 reads)
+      (check-equal? 1 writes)
       (for-each (lambda (release) (release)) held)
       (test-runner:join first)
       (test-runner:join second)))

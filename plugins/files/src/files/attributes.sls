@@ -8,9 +8,8 @@
 
   (define-enumeration file-type (file folder link other) file-types)
 
-  ;; The same symbol in every process, so attributes a job read are known
-  ;; as such on the main thread.
-  (define tag (gensym "file-attributes" "q3v8kd1x7m2p0s9w4zj6nb5tyc-0"))
+  ;; No generated symbol, which cannot be sent from another computer.
+  (define tag 'files:file-attributes)
 
   ;; Each call can wait on a slow or network file system, so it lets other
   ;; threads collect meanwhile and takes no Scheme string.

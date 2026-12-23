@@ -1,5 +1,5 @@
 #!tuna
-(import (files) (files paths) (ask) (jobs) (layout) (views) (buffers) (modes) (commands) (kill-ring) (search) (hooks) (options) (tables))
+(import (paths) (files) (files paths) (ask) (jobs) (layout) (views) (buffers) (modes) (commands) (kill-ring) (search) (hooks) (options) (tables))
 
 (define %self (current-owner))
 
@@ -59,6 +59,13 @@
 (jobs:define-worker (%fullnesses paths emit)
   (import (files reading))
   (emit (map folder-fullness paths)))
+
+;; What changes files looks at them on this computer, where a path on
+;; another one would name nothing, or another file.
+(define (refuse-another-computer who paths)
+  (let ([path (find (lambda (path) (not (string=? (paths:computer path) "/"))) paths)])
+    (when path
+      (error who (format "Not yet on another computer: ~a" (files:abbreviated-path path))))))
 
 (define (%check-paths who paths)
   (unless (and (list? paths) (pair? paths) (for-all string? paths))
@@ -222,6 +229,7 @@
               [else (ask:yes-or-no? (format question (%name path)))]))))))
 
 (define (%delete-paths! paths chosen-by trash? adverb)
+  (refuse-another-computer 'file-operations:delete paths)
   (if (%show-names-while " *Deletions*" (map %name paths)
         (lambda () ((deletion-confirmer) (format "~a ~a~a? " (if trash? "Trash" "Delete") (%files-text paths chosen-by) adverb))))
       (let ([allowed? (%recursion-allowed? (recursive-deletes)
@@ -280,6 +288,7 @@
   (%check-paths 'file-operations:ask-about paths)
   (unless (procedure? ask)
     (assertion-violation 'file-operations:ask-about "not a procedure" ask))
+  (refuse-another-computer 'file-operations:ask-about paths)
   (%show-names-while " *Marked Files*" (map %name paths)
     (lambda () (ask (%files-text paths (%count-or-mark))))))
 
@@ -352,7 +361,9 @@
          (cons from (%true-path to)))))
 
 (define (%operate! who operation verb done-verb paths target allowed? act!)
-  (let* ([target (files:expanded-path target (files:directory))]
+  (let* ([target (let ([target (files:expanded-path target (files:directory))])
+                   (refuse-another-computer who (append paths (list target)))
+                   target)]
          [made (%make-destination! operation paths target)]
          [pairs (%targets who paths target)])
     (if (and (null? (cdr paths)) (%same-path? (car paths) (cdar pairs)))
@@ -376,6 +387,7 @@
 (define (%copy! who paths target)
   (%check-paths who paths)
   (%check-path who target)
+  (refuse-another-computer who paths)
   (%operate! who (operation copy) "copy" "Copied" paths target
     (%recursion-allowed? (recursive-copies) "Recursive copies of ~a? " paths)
     files:copy-file))
@@ -471,7 +483,8 @@
            paths texts renamed))))
 
 (define (%read-renaming)
-  (let* ([paths (chosen-paths)] [whole-path? (eqv? (commands:prefix-argument) 0)]
+  (let* ([paths (let ([paths (chosen-paths)]) (refuse-another-computer 'file-operations:rename-matching paths) paths)]
+         [whole-path? (eqv? (commands:prefix-argument) 0)]
          [pattern (%read-pattern (if whole-path? "Rename whole paths from (regexp): " "Rename from (regexp): "))])
     (values paths pattern (ask:line (format "Rename ~a to: " pattern)) whole-path?)))
 
@@ -493,6 +506,7 @@
       (unless (memq answer '(all quit))
         (set! answer (ask:multiple-choice (%renaming-question path to whole-path?) %renaming-answers)))
       (memq answer '(yes all)))
+    (refuse-another-computer 'file-operations:rename-matching (append paths (map cdr renamings)))
     (if (null? renamings)
         (ask:message (format "No name matches ~a" pattern))
         (%for-each-path! (operation rename) "move" "Moved" (map car renamings) '()
@@ -505,6 +519,7 @@
 
 (define (%read-path-and-target who verb)
   (let* ([path (ask:file-name (string-append verb " file: "))] [paths (list (%named-path who path))])
+    (refuse-another-computer who paths)
     (values path (%ask-target (format "~a ~a to: " verb (%name (car paths))) paths (target-folder paths)))))
 
 (commands:define-command (rename-file [(path target) (%read-path-and-target 'file-operations:rename-file "Rename")])
@@ -515,7 +530,13 @@
   "Copies PATH to TARGET, or into the folder TARGET, as file-operations:copy does."
   (%copy! 'file-operations:copy-file (list (%named-path 'file-operations:copy-file path)) target))
 
+(define (%read-new-file who question)
+  (let ([folder (files:directory)])
+    (refuse-another-computer who (list folder))
+    (ask:new-file-name question folder)))
+
 (define (%make! who refusal path make!)
+  (refuse-another-computer who (list path))
   (let ([paths (append (%missing-folders (path-parent path)) (list path))])
     (guard (c [(i/o-file-already-exists-error? c)
                (raise (condition (make-i/o-file-already-exists-error path) (make-who-condition who) (make-format-condition)
@@ -524,12 +545,12 @@
       (%call-making (operation make) paths (lambda () (make! path))))
     (%tell! (operation make) (map %made paths))))
 
-(commands:define-command (make-folder [path (ask:new-file-name "Create folder: " (files:directory))])
+(commands:define-command (make-folder [path (%read-new-file 'file-operations:make-folder "Create folder: ")])
   "Makes the folder PATH and any missing folder above it."
   (%make! 'file-operations:make-folder "Cannot create folder ~a: it exists"
     (%named-path 'file-operations:make-folder path) files:make-folder))
 
-(commands:define-command (make-file [path (ask:new-file-name "Create empty file: " (files:directory))])
+(commands:define-command (make-file [path (%read-new-file 'file-operations:make-file "Create empty file: ")])
   "Makes the empty file PATH and any missing folder above it."
   (%check-path 'file-operations:make-file path)
   (%make! 'file-operations:make-file "Cannot create file ~a: it exists"

@@ -144,6 +144,9 @@
   (let ([found (or (assq (platform) (%artifact-entries a)) (assq 'any (%artifact-entries a)))])
     (and found (cdr found))))
 
+(define (artifact-sha256 name)
+  (let ([entry (%entry-of (%artifact-of 'downloads:artifact-sha256 name))]) (and entry (string-downcase (%entry-sha256 entry)))))
+
 (define (%check-main-thread who)
   (unless (fx= (get-thread-id) %main-thread)
     (assertion-violation who "not on the main thread")))

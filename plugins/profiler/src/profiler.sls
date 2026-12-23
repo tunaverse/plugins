@@ -348,7 +348,7 @@
   ;; A job's run is timed whole from the main thread, where it starts and
   ;; where its end is delivered: a job's thread runs no changeable
   ;; procedure.
-  (define (start-job next w input on-result on-end)
+  (define (start-job next w given on-result on-end)
     (if (observing?)
         (let ([job-entry #f])
           (define (job-task-seen! what)
@@ -356,17 +356,19 @@
           (see! 'jobs:start)
           (let* ([since (allocated-now)] [own0 own] [m (mark-from since own0)])
             (own-since! since own0)
-            (let ([job (next w input
-                         (lambda (v)
-                           (when (and job-entry (current? job-entry)) (job-task-seen! "result of "))
-                           (on-result v))
-                         (lambda (ended)
-                           (when (and job-entry (on-main-thread?) (current? job-entry) (entry-open job-entry))
-                             (recorder-work (since own0)
-                               (close-run! job-entry (mark-from since own0))
-                               (set! live-jobs (remq job-entry live-jobs)))
-                             (job-task-seen! "end of "))
-                           (on-end ended)))])
+            (let ([job (apply next w
+                         (append given
+                           (list
+                             (lambda (v)
+                               (when (and job-entry (current? job-entry)) (job-task-seen! "result of "))
+                               (on-result v))
+                             (lambda (ended)
+                               (when (and job-entry (on-main-thread?) (current? job-entry) (entry-open job-entry))
+                                 (recorder-work (since own0)
+                                   (close-run! job-entry (mark-from since own0))
+                                   (set! live-jobs (remq job-entry live-jobs)))
+                                 (job-task-seen! "end of "))
+                               (on-end ended)))))])
               (recorder-work (since own0)
                 (let* ([owner (current-owner)] [name (format "~a" job)] [track next-track]
                        [e (new-entry! (innermost (current-task)) track 'job name #f owner '())])
@@ -378,12 +380,16 @@
                   (for-each (lambda (span) (when span (entry-jobs-set! span (cons (entry-id e) (entry-jobs span)))))
                             (list batch idle))))
               job)))
-        (next w input on-result on-end)))
+        (apply next w (append given (list on-result on-end)))))
 
-  (define on-jobs-start
-    (case-lambda
-      [(next w input on-result) (start-job next w input on-result (lambda (ended) (void)))]
-      [(next w input on-result on-end) (start-job next w input on-result on-end)]))
+  ;; A worker for a disk takes a path before its input. Neither is a
+  ;; procedure, and jobs itself refuses a call of any other form.
+  (define (on-jobs-start next w . arguments)
+    (let-values ([(procedures given) (partition procedure? arguments)])
+      (case (length procedures)
+        [(1) (start-job next w given (car procedures) (lambda (ended) (void)))]
+        [(2) (start-job next w given (car procedures) (cadr procedures))]
+        [else (apply next w arguments)])))
 
   ;;; Batches
 
