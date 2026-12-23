@@ -1,6 +1,6 @@
 (library chez-process
   (git "https://github.com/jaybonthius/chez-process.git")
-  (commit "cdaf66c480b7237243366d0ae1c3d1b815d5776f")
+  (commit "5760afdfecabcf5b62f78161910a4e8cf98d92fb")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "OBJ=." "src/process/libchez-process.so"))
 (library chez-net
