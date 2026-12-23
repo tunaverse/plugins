@@ -35,7 +35,7 @@
 
 (define (used!) (evaluate "JSON.stringify(window.tunaApp.heard.splice(0).filter((m) => m.type === 'modifiers-used').map((m) => m.press))"))
 
-(define b (buffers:make (buffers:free-name "app-keys") "\n"))
+(define b (buffers:make (buffers:free-name "app-keys") ""))
 (layout:switch-to-buffer b)
 (define v (layout:selected-view))
 
@@ -56,12 +56,14 @@
   (used!)
   (set! ran '()))
 
-;; The keys that ran, the text, and which presses the app was told are used.
-(define (after! . did)
+;; Text a browser inserts may reach Tuna after the call that inserted it
+;; has answered.
+(define (check-after keys s used)
+  (test-runner:wait-until (lambda () (and (equal? s (text)) (= (length keys) (length ran)))) (lambda () (list (reverse ran) (text))))
   (test-browser:wait-for-applied page)
-  (list (reverse ran) (text) (used!)))
-
-(define (used-press) (format "[~a]" presses))
+  (check-equal? keys (reverse ran))
+  (check-equal? s (text))
+  (check-equal? (format "[~{~a~^,~}]" used) (used!)))
 
 (define (type! s) (test-browser:type! page s))
 (define (insert! s) (cdp! "Input.insertText" (cons "text" s)))
@@ -78,7 +80,7 @@
   (press! "x" "alt")
   (press! "Tab")
   (press! "(")
-  (check-equal? '(("ESC" "<left>" "M-x" "TAB") "(\n" "[]") (after!)))
+  (check-after '("ESC" "<left>" "M-x" "TAB") "(" '()))
 
 (test "a held modifier takes the next key however the character arrives, once, and the character is not typed"
   (for-each
@@ -86,9 +88,9 @@
       (reset!)
       (hold! "control")
       (arrive "w")
-      (check-equal? (list '("C-w") "\n" (used-press)) (after!))
+      (check-after '("C-w") "" (list presses))
       (arrive "w")
-      (check-equal? '(("C-w") "w\n" "[]") (after!)))
+      (check-after '("C-w") "w" '()))
     (list type! insert! compose! replace!)))
 
 (test "a word after a held modifier goes in as text and lets it go"
@@ -97,7 +99,7 @@
       (reset!)
       (hold! "control")
       (arrive "word")
-      (check-equal? (list '() "word\n" (used-press)) (after!)))
+      (check-after '() "word" (list presses)))
     (list insert! compose! replace!)))
 
 (test "keys that are no characters take a held modifier"
@@ -108,7 +110,7 @@
   (test-browser:press! page "RET")
   (hold! "control")
   (press! "ArrowLeft")
-  (check-equal? '("C-DEL" "C-RET" "C-<left>") (car (after!))))
+  (check-after '("C-DEL" "C-RET" "C-<left>") "" (list (- presses 2) (- presses 1) presses)))
 
 (test "a space, a letter with an accent and a shifted sign take one"
   (reset!)
@@ -118,7 +120,15 @@
   (insert! "é")
   (hold! "alt")
   (test-browser:press! page "<")
-  (check-equal? (list '("C-SPC" "C-é" "M-<") "\n") (list-head (after!) 2)))
+  (check-after '("C-SPC" "C-é" "M-<") "" (list (- presses 2) (- presses 1) presses)))
+
+(test "a key that repeats keeps the modifiers it took"
+  (reset!)
+  (hold! "control")
+  (press! "ArrowLeft")
+  (say! "{ type: 'key', key: 'ArrowLeft', modifiers: [], repeat: true }")
+  (press! "ArrowLeft")
+  (check-after '("C-<left>" "C-<left>" "<left>") "" (list presses)))
 
 (test "more than one may be held, and Command is super"
   (reset!)
@@ -126,7 +136,7 @@
   (type! "e")
   (hold! "super")
   (type! "e")
-  (check-equal? '("C-M-e" "s-e") (car (after!))))
+  (check-after '("C-M-e" "s-e") "" (list (- presses 1) presses)))
 
 (test "each key of a sequence takes its own modifier"
   (reset!)
@@ -136,7 +146,7 @@
   (type! "s")
   (hold! "control")
   (type! "xs")
-  (check-equal? '(("C-x C-s" "C-x s") "\n") (list-head (after!) 2)))
+  (check-after '("C-x C-s" "C-x s") "" (list (- presses 2) (- presses 1) presses)))
 
 (test "a locked modifier stays, through a word too, until the app lets it go"
   (reset!)
@@ -144,10 +154,10 @@
   (type! "ww")
   (insert! "word")
   (type! "w")
-  (check-equal? '(("C-w" "C-w" "C-w") "word\n" "[]") (after!))
+  (check-after '("C-w" "C-w" "C-w") "word" (list presses presses presses presses))
   (say! "{ type: 'modifiers', held: [] }")
   (type! "w")
-  (check-equal? "wordw\n" (cadr (after!))))
+  (check-after '("C-w" "C-w" "C-w") "wordw" '()))
 
 (test "a press already used is not held again by what the app said before it heard so"
   (reset!)
@@ -156,4 +166,4 @@
   (say! (format "{ type: 'modifiers', held: [{ name: 'control', press: ~a, locked: false }, { name: 'alt', press: ~a, locked: false }] }" presses (+ presses 1)))
   (set! presses (+ presses 1))
   (type! "x")
-  (check-equal? '(("C-w" "M-x") "\n") (list-head (after!) 2)))
+  (check-after '("C-w" "M-x") "" (list (- presses 1) presses)))

@@ -6,9 +6,12 @@ const app = globalThis.tunaApp;
 
 export const tell = (message) => app?.postMessage(JSON.stringify(message));
 
+// What the app's last key took, which it keeps while it repeats.
+let taken = [];
+
 app?.addEventListener("message", (e) => {
   const message = JSON.parse(e.data);
-  if (message.type === "key") press(message.key, "", message.modifiers);
+  if (message.type === "key") taken = press(message.key, "", message.repeat ? taken : message.modifiers);
   else if (message.type === "modifiers") hold(message.held, (used) => tell({ type: "modifiers-used", press: used }));
   else report({ type: "native", message });
 });
