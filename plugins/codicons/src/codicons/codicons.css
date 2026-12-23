@@ -203,4 +203,52 @@
   [data-icon-set="codicons:codicons"][data-icon="diff-multiple"]::before {
     content: "\ec23";
   }
+
+  [data-icon-set="codicons:codicons"][data-icon="agents"]::before {
+    content: "\ec20";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="question"]::before {
+    content: "\eb32";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="failed"]::before {
+    content: "\ea87";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="finished"]::before {
+    content: "\ebb3";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="working"]::before {
+    content: "\eb19";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="idle"]::before {
+    content: "\ebb5";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="bell"]::before {
+    content: "\eaa2";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="stopped"]::before {
+    content: "\ead7";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="unknown"]::before {
+    content: "\eacc";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="filter"]::before {
+    content: "\eaf1";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="reply"]::before {
+    content: "\ea7d";
+  }
+
+  [data-icon-set="codicons:codicons"][data-icon="stop"]::before {
+    content: "\eba5";
+  }
 }

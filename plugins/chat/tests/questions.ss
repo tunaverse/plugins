@@ -131,15 +131,12 @@
 (for-each
   (lambda (kind)
     (let-values ([(name answers message typed value) (apply values kind)])
-      (test (string-append "a click on the text that says an agent asks answers nothing, for a question with " name "; a click on the answer does")
+      (test (string-append "a click on its answer answers a question with " name)
         (chat-test/fake-talks:ask! e name "Drop the table?" answers)
         (layout:switch-to-buffer (buffers:find "other"))
         (test-user:settle)
         (let ([before (answered)])
-          (test-user:click-element! (chat-test:element "chat-waiting"))
-          (check (eq? b (views:buffer (chat-test:view))))
-          (chat-test:press! "RET RET")
-          (check-equal? before (answered))
+          (test-user:press! "C-x a")
           (case answers
             [(buttons) (test-user:click-element! (element-of "ui-button" "Yes"))]
             [(field lines)

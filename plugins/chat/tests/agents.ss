@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (test-runner) (agents) (ask) (options) (hooks) (buffers) (views) (layout) (chat)
+(import (tuna) (test) (test-user) (test-runner) (agents) (ask) (options) (hooks) (buffers) (views) (layout) (commands) (keys) (chat)
         (chat-test fake-talks) (chat-test fake-agents) (chat-test))
 
 (define home (getenv "HOME"))
@@ -42,6 +42,8 @@
 (define (take-statuses!) (let ([all (reverse statuses)]) (set! statuses '()) all))
 
 (define (kill! t) (buffers:kill! (chat:buffer t)) (test-user:settle))
+
+(commands:define-command (kill-chat) "Kills the current buffer." (buffers:kill! (buffers:current)))
 
 (elsewhere!)
 
@@ -258,6 +260,36 @@
     (check-equal? '(finished "Finished: Done") (state t))
     (check-equal? '("Review") (map agents:title (agents:children (agent t))))
     (kill! t)))
+
+(define (subagent . clauses)
+  (list (cons "s" (agents:facts [title "Review"] [program "Sub"] [folder home] [activity (agents:activity working)] [questions clauses]))))
+
+(test "while only its subagents are at work a chat says so, and killing it asks, once however it is ended"
+  (let ([t (started)] [asked '()] [answer #f])
+    (define (asked-by proc)
+      (set! asked '())
+      (proc)
+      (test-user:settle)
+      asked)
+    (keys:bind! keys:global "C-c k" kill-chat)
+    (options:set! ask:y-or-n-reader (lambda (question) (set! asked (cons question asked)) answer))
+    (chat:show! t)
+    (test-user:settle)
+    (check-equal? "idle" (chat:show-status (chat-test:view)))
+    (chat-test/fake-talks:subagents! t (subagent))
+    (test-user:settle)
+    (check-equal? "1 subagent working" (chat:show-status (chat-test:view)))
+    (check-equal? '("Echo's subagents are at work; stop it and kill the chat? ") (asked-by (lambda () (test-user:press! "C-c k"))))
+    (chat-test/fake-talks:subagents! t (subagent (agents:question "q" "Allow rm?")))
+    (test-user:settle)
+    (check-equal? "Review asks" (chat:show-status (chat-test:view)))
+    (check-equal? '("Echo's subagents are at work; stop it and kill the chat? ") (asked-by (lambda () (test-user:press! "C-c k"))))
+    (check (memq t ((chat-test/fake-talks:live 'echo))))
+    (set! answer #t)
+    (check-equal? '("Echo waits for you; end it? ") (asked-by (lambda () (agents:end (agent t)))))
+    (check (not (memq t ((chat-test/fake-talks:live 'echo)))))
+    (options:unset! ask:y-or-n-reader)
+    (elsewhere!)))
 
 (define (below-asking t . names)
   (lambda (question-for)

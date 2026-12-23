@@ -1914,6 +1914,20 @@
   (check-main-thread 'layout:selection-order)
   (order-views))
 
+(define users-view
+  (case-lambda
+    [() (users-view (lambda (view) #t))]
+    [(accepts?)
+     (unless (procedure? accepts?)
+       (assertion-violation 'layout:users-view "not a procedure" accepts?))
+     (check-main-thread 'layout:users-view)
+     (let* ([ix (current-index)]
+            [theirs? (lambda (u)
+                       (and (other-view-in? ix u) (not (locked-in? ix u)) (not (dedicated-in? ix u))
+                            (let ([v (view-of u)]) (and (views:buffer v) (accepts? v)))))]
+            [atom (most-recent-atom ix (filter theirs? (visible-atoms)) (current-order))])
+       (and atom (view-of atom)))]))
+
 (tables:define-table keymap "The layout's keymap, last on the focus path and for mouse keys on the layout's own drawing.")
 
 (define (%draw-region node shown focused draw-child client)
@@ -2422,18 +2436,19 @@
   (unless (procedure? proc)
     (assertion-violation 'layout:call-with-display-view "not a procedure" proc))
   (check-main-thread 'layout:call-with-display-view)
-  (let ([overriding (%overriding)] [selected (view-of (reference-atom (current-index)))] [found #f] [made #f] [held? #f])
+  (let* ([overriding (%overriding)] [selected (view-of (reference-atom (current-index)))]
+         [from (or (and (%dedicated? selected) (users-view)) selected)] [found #f] [made #f] [held? #f])
     (define (view b)
       (unless (buffers:buffer? b)
         (assertion-violation 'layout:call-with-display-view "not a buffer" b))
       (unless found
         (if (and overriding (unbox overriding))
-            (let-values ([(v new? held) (%display-view-for (or (views:buffer selected) b) selected overriding)])
+            (let-values ([(v new? held) (%display-view-for (or (views:buffer from) b) selected overriding)])
               (set! found v)
               (set! held? held)
               (when new? (set! made v))
               (set-box! overriding (lambda (b) (unless (eq? (views:buffer v) b) (views:set-buffer! v b)) v)))
-            (set! found selected)))
+            (set! found from)))
       found)
     (define (release!)
       (when (and held? (views:previewing? found))

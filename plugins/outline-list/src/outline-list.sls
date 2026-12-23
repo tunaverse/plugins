@@ -115,17 +115,11 @@
     (buffers:with-buffer %follower (options:set-local! layout:view-title "Outline")))
   %follower)
 
-(define (%users-view)
-  (find (lambda (v)
-          (let ([atom (layout:view-node v)])
-            (and atom (not (layout:locked? atom)) (not (layout:dedicated? (layout:region-of atom))))))
-        (layout:selection-order)))
-
 (define (%may-follow? b)
   (and b (not (buffers:internal-name? (buffers:name b))) (not (%list-of b))))
 
 (define (%buffer-to-list tree)
-  (let* ([v (and (eq? tree %follower) (%users-view))] [shown (and v (views:buffer v))])
+  (let* ([v (and (eq? tree %follower) (layout:users-view))] [shown (and v (views:buffer v))])
     (if (%may-follow? shown) shown (%listed-buffer (%list-of tree)))))
 
 ;; outline makes the first outline of a buffer only read once Tuna is
@@ -147,7 +141,7 @@
       [(or turned? (%list-changed? l) (if o first? (%list-outline l)))
        (%list-listed-set! l b)
        (%show! tree o)
-       (let ([v (%users-view)])
+       (let ([v (layout:users-view)])
          (when (and o v (eq? (views:buffer v) b) (or first? (%follows-point? tree)))
            (for-each (lambda (list-view) (%select-entry-at! tree list-view (views:point v))) list-views)))
        (when (and b (not o)) (%ask-outline! b))]
@@ -176,7 +170,7 @@
     (values l view (car place))))
 
 (define (%view-of-listed list-view b)
-  (let ([v (and (eq? (views:buffer list-view) %follower) (%users-view))])
+  (let ([v (and (eq? (views:buffer list-view) %follower) (layout:users-view))])
     (if (and v (eq? (views:buffer v) b)) v (layout:display-buffer b layout:display-in-other-view))))
 
 ;; jump-history:push! records in the selected view's history, so the

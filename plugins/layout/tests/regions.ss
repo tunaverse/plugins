@@ -146,6 +146,60 @@
   (check-equal? "*scratch*" (name-of notes))
   (check-equal? "Term" (name-of term)))
 
+(define (previewed-in)
+  (layout:call-with-display-view (lambda (view) (name-of (view (named "mail"))))))
+
+(test "users-view is the user's window used last, whatever else is selected since: a sidebar, by a click too, a terminal panel, a prompt"
+  (start!)
+  (check (eq? notes (layout:users-view)))
+  (layout:select! init)
+  (check (eq? init (layout:users-view)))
+  (layout:select! term)
+  (check (eq? init (layout:users-view)))
+  (layout:select! files)
+  (layout:select! init)
+  (test-user:settle)
+  (test-user:click! files 1)
+  (check (eq? files (layout:selected-view)))
+  (check (eq? init (layout:users-view)))
+  (test-user:press! "C-c q")
+  (check (eq? init (layout:users-view)))
+  (end-prompts!)
+  (check (eq? notes (layout:users-view (lambda (view) (not (eq? view init))))))
+  (check (not (layout:users-view (lambda (view) #f))))
+  (check-raises (test-runner:raised-with 'layout:users-view "not a procedure") (layout:users-view 5)))
+
+(test "users-view passes over a window closed since, one a zoom hides and a dedicated one; with none it is #f"
+  (start!)
+  (layout:select! init)
+  (commands:run layout:delete-view)
+  (layout:select! files)
+  (check (eq? notes (layout:users-view)))
+  (start!)
+  (layout:select! init)
+  (commands:run layout:zoom)
+  (layout:select! files)
+  (check (eq? init (layout:users-view)))
+  (start!)
+  (layout:set-part-attribute! (layout:region-of notes) 'dedicated #t)
+  (check (not (layout:users-view)))
+  (layout:select! files)
+  (check-equal? "Files" (previewed-in)))
+
+(test "a read begun in a sidebar previews in the user's window used last, where C-x b there shows the buffer, under C-x 4 4 too"
+  (start!)
+  (layout:select! init)
+  (layout:select! files)
+  (check-equal? "init.ss" (previewed-in))
+  (switch-to-scratch!)
+  (check (eq? init (layout:selected-view)))
+  (views:set-buffer! init (named "init.ss"))
+  (layout:select! files)
+  (layout:call-with-overriding-action layout:display-in-other-view
+    (lambda ()
+      (layout:call-with-display-view
+        (lambda (view) (check (member (name-of (view (named "mail"))) '("notes.org" "init.ss"))))))))
+
 (test "C-c <left> in Files after a C-x b there steps back the user's region"
   (start!)
   (layout:select! files)

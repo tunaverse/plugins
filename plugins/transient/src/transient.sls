@@ -301,6 +301,11 @@
 
 (define %chosen (make-thread-parameter #f))
 
+;; A list of the scope, or #f outside a draw and a chosen command. Clients
+;; share the open menus, so while a chosen command waits the top menu may
+;; be one that another client opened.
+(define %scoped (make-thread-parameter #f))
+
 (define %unset "(unset)")
 
 (define (arguments menu)
@@ -643,7 +648,7 @@
   (unless (null? %stack)
     (let* ([s (car %stack)] [v (%menu-view s)])
       (if v
-          (let-values ([(datum drawn) (views:call-with-view v (lambda () (%build s)))])
+          (let-values ([(datum drawn) (views:call-with-view v (lambda () (parameterize ([%scoped (list (%showing-scope s))]) (%build s))))])
             (%showing-drawn-set! s drawn)
             (%write! datum)
             (%display! (%showing-place s)))
@@ -704,7 +709,10 @@
       (thunk))))
 
 (define (scope)
-  (and (pair? %stack) (%showing-scope (car %stack))))
+  (cond
+    [(%scoped) => car]
+    [(pair? %stack) (%showing-scope (car %stack))]
+    [else #f]))
 
 (define (buffer? b)
   (unless (buffers:buffer? b)
@@ -750,8 +758,8 @@
                              (document:node-attribute t 'key #f)))))))
         (keys:command-keys))))
 
-(define (%run-command menu argument-list e)
-  (parameterize ([%chosen (cons menu argument-list)])
+(define (%run-command s argument-list e)
+  (parameterize ([%chosen (cons (%showing-menu s) argument-list)] [%scoped (list (%showing-scope s))])
     (apply commands:run (%entry-command e) (%entry-command-arguments e))))
 
 (define (%act! s e)
@@ -759,8 +767,8 @@
     [(command)
      (let ([argument-list (list-copy (%showing-arguments s))])
        (%close-all!)
-       (%run-command (%showing-menu s) argument-list e))]
-    [(staying) (%run-command (%showing-menu s) (list-copy (%showing-arguments s)) e)]
+       (%run-command s argument-list e))]
+    [(staying) (%run-command s (list-copy (%showing-arguments s)) e)]
     [(switch)
      (let ([argument (%entry-argument e)])
        (if (member argument (%showing-arguments s))

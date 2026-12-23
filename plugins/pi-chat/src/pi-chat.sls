@@ -253,10 +253,12 @@
 
 (define (%activity-text chat)
   (let ([activity (pi:chat-activity chat)])
-    (if (eq? activity (pi:activity running))
-        (let ([running (filter (lambda (c) (eq? (pi:tool-call-state c) (pi:tool-state running))) (%tool-calls chat))])
-          (if (null? running) "running" (string-append "running " (pi:tool-call-name (car (last-pair running))))))
-        (symbol->string activity))))
+    (cond
+      [(eq? activity (pi:activity running))
+       (let ([running (filter (lambda (c) (eq? (pi:tool-call-state c) (pi:tool-state running))) (%tool-calls chat))])
+         (if (null? running) "running" (string-append "running " (pi:tool-call-name (car (last-pair running))))))]
+      [(eq? activity (pi:activity idle)) (chat:idle-text chat)]
+      [else (symbol->string activity)])))
 
 (define (%status chat)
   (let ([model (pi:chat-model chat)] [usage (pi:chat-usage chat)])

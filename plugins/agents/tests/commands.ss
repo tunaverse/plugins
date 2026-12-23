@@ -77,7 +77,19 @@
     (agents:stop a)
     (check-equal? '((stop "a")) (agents-test:take-done!))
     (agents-test:tell! "a" (agents-test:idle "A"))
-    (check-equal? '(#f "A is not working") (list (agents:stoppable? a) (message-of (lambda () (agents:stop a))))))
+    (check-equal? '(#f "A is not working") (list (agents:stoppable? a) (message-of (lambda () (agents:stop a)))))
+    (agents-test:tell! "a" (agents-test:idle "A" [subagents (list (cons 1 (agents-test:working "S")))]))
+    (check-equal? '(working #f "A does not work itself, and Tuna cannot stop its subagents")
+      (list (agents:status a) (agents:stoppable? a) (message-of (lambda () (agents:stop a))))))
+  (agents-test:forget-all!))
+
+(test "an agent its source says it cannot stop or end now is offered for neither, and the commands still ask the source, which says why"
+  (let ([a (agents-test:tell! "a" (agents-test:working "A" [stoppable? #f] [endable? #f]))])
+    (check-equal? '(#f #f) (list (agents:stoppable? a) (agents:endable? a)))
+    (agents:stop a)
+    (check-equal? '((stop "a")) (agents-test:take-done!))
+    (agents-test:tell! "a" (agents-test:working "A"))
+    (check-equal? '(#t #t) (list (agents:stoppable? a) (agents:endable? a))))
   (agents-test:forget-all!))
 
 (test "end asks first while the agent works or waits, and does nothing on no; an idle one ends unasked"
@@ -90,7 +102,21 @@
       (check-equal? '() (agents-test:take-done!))
       (agents-test:tell! "a" (agents-test:idle "A"))
       (agents:end a)
-      (check-equal? '(() ((end "a")) ()) (list (take-asked!) (agents-test:take-done!) (agents:all))))))
+      (check-equal? '(() ((end "a")) ()) (list (take-asked!) (agents-test:take-done!) (agents:all)))
+      (check-equal? '("A has ended" ()) (let ([said (message-of (lambda () (agents:end a)))]) (list said (agents-test:take-done!)))))))
+
+(test "rename, set-aside and end say that an agent that has left has ended, before anything is asked, and tell of no change"
+  (let* ([a (agents-test:tell! "a" (agents-test:working "A"))] [asked? #f] [here (lambda () a)])
+    (agents-test:tell! "a" (agents-test:idle "A" [turn (agents-test:finished)]))
+    (agents:mark-seen! a)
+    (agents:gone! agents-test:source "a")
+    (agents-test:take-statuses!)
+    (hooks:add! agents:finders here)
+    (options:with ([ask:line-reader (lambda (question . more) (set! asked? #t) "New")])
+      (check-equal? '("A has ended" "A has ended" "A has ended")
+        (map cadr (test-runner:shown-reports-during (lambda () (for-each commands:run (list agents:rename agents:set-aside agents:end)))))))
+    (check-equal? '(#f "A" ()) (list asked? (agents:title a) (agents-test:take-statuses!)))
+    (hooks:remove! agents:finders here)))
 
 (test "an agent that ends while the question whether to end it is open leaves without its source being asked"
   (let ([a (agents-test:tell! "a" (agents-test:working "A"))])

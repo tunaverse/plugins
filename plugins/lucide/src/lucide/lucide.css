@@ -203,4 +203,52 @@
   [data-icon-set="lucide:lucide"][data-icon="diff-multiple"]::before {
     content: "\e4a1";
   }
+
+  [data-icon-set="lucide:lucide"][data-icon="agents"]::before {
+    content: "\e1bb";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="question"]::before {
+    content: "\e082";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="failed"]::before {
+    content: "\e084";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="finished"]::before {
+    content: "\e226";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="working"]::before {
+    content: "\e10a";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="idle"]::before {
+    content: "\e076";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="bell"]::before {
+    content: "\e059";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="stopped"]::before {
+    content: "\e167";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="unknown"]::before {
+    content: "\e11c";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="filter"]::before {
+    content: "\e0dc";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="reply"]::before {
+    content: "\e22a";
+  }
+
+  [data-icon-set="lucide:lucide"][data-icon="stop"]::before {
+    content: "\e083";
+  }
 }

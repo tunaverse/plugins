@@ -202,3 +202,32 @@
     (check-equal? '("changes" "graph") (titles))
     (layout:delete-part! (layout:view-node graph))
     (check-equal? '(() ()) (list (titles) (layout-split-test/parts:attributes-of changes)))))
+
+(define (header-in-view title)
+  (find (lambda (e) (exists (lambda (h) (equal? title (title-of h))) (test-user:elements e "split-header"))) (elements "layout-view")))
+
+(test "with heading? a view under no header draws its own, with its title and actions but no button that folds it, and its action runs there"
+  (let ([user (fresh "user")] [lone (fresh "lone")])
+    (set-parts! (row (atom user) (layout-tabs:container '() (atom lone))))
+    (layout:select! user)
+    (check-equal? '() (titles))
+    (set-in! lone layout-split:heading? #t)
+    (set-in! lone layout-split:header-title (lambda (view) (haml (:b "Lone one"))))
+    (set-in! lone layout-split:header-actions (lambda (view) (list fetch-action)))
+    (check-equal? '("Lone one") (titles))
+    (check (header-in-view "Lone one"))
+    (check-equal? '() (elements "split-header-button"))
+    (set! ran '())
+    (click-action! "Lone one" "Fetch")
+    (check-equal? '(("lone") "user") (list ran (selected)))
+    (test-user:click-element! (header "Lone one"))
+    (check-equal? "lone" (selected))))
+
+(test "a view with heading? has one header only, whatever part of the split its header stands on"
+  (let ([a (fresh "a")] [b (fresh "b")] [c (fresh "c")])
+    (for-each (lambda (view) (set-in! view layout-split:heading? #t)) (list a b c))
+    (set-parts! (stack (atom a) (row (atom b) (atom c))))
+    (layout:select! b)
+    (check-equal? '("a" "b") (titles))
+    (set-parts! (row (atom a) (atom b) (atom c)))
+    (check-equal? '("a" "b" "c") (titles))))

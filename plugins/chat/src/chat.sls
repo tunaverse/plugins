@@ -399,6 +399,10 @@
                     (%source-parts '((placement . above))) (prompt '() (%draft-of entry c) "\n")
                     (%source-parts '((placement . below)))))])
     (modes:set-major-mode (%source-mode (cdr entry)) b)
+    ;; A picker's preview and C-x b show a chat that no view has shown,
+    ;; whose beginning is the least of it.
+    (unless (views:last-point b)
+      (views:set-last-point! b (%prompt-end b)))
     b))
 
 (define (%root b) (document:token (buffers:document b) 0))
@@ -864,6 +868,18 @@
 
 (define %agent-keys (make-weak-eq-hashtable))
 
+(define (%agent-of c) (let ([key (hashtable-ref %agent-keys c #f)]) (and key (agents:agent %agents key))))
+
+(define (%subagents-busy? entry c)
+  (let ([a (%agent-of c)])
+    (and a (not (%working? entry c))
+         (exists (lambda (s) (memq (agents:status s) (list (agents:status-name working) (agents:status-name waiting)))) (agents:children a))
+         #t)))
+
+(define (idle-text c)
+  (let ([entry (%check-conversation 'chat:idle-text c)])
+    (if (%subagents-busy? entry c) (agents:status-text (%agent-of c)) "idle")))
+
 (define (%chat-of-key key)
   (exists (lambda (p) (and (equal? (hashtable-ref %agent-keys (cdr p) #f) key) p)) (%live-entries)))
 
@@ -1316,13 +1332,6 @@
         (editing:clear-marks! v)
         (show! c)))))
 
-(define (%waiting-questions)
-  (apply append
-    (map (lambda (p)
-           (let ([questions (%source-questions (cdr (car p)))])
-             (if questions (map (lambda (q) (list (car p) (cdr p) q)) (questions (cdr p))) '())))
-         (%live-entries))))
-
 (define (%nodes-of-kind node kind)
   (apply append
     (map (lambda (n)
@@ -1339,7 +1348,7 @@
       [else #f])))
 
 (define (%question-to-show entry c)
-  (let ([questions (%questions-of entry c)] [a (agents:agent %agents (hashtable-ref %agent-keys c #f))])
+  (let ([questions (%questions-of entry c)] [a (%agent-of c)])
     (let-values ([(q asker) (if a (agents:first-question a) (values #f #f))])
       (or (and q (find (lambda (own) (equal? (%question-id entry own) (agents:question-id q))) questions))
           (and (pair? questions) (car questions))))))
@@ -1353,7 +1362,9 @@
       (let ([id (%question-id entry q)])
         (unless (%question-node-of b id)
           (%rewrite! entry c b))
-        (views:set-point! (layout:selected-view) (fx+ (document:node-start (%question-node-of b id)) 1))))))
+        (let ([view (layout:selected-view)] [at (document:node-start (%question-node-of b id))])
+          (views:set-point! view (fx+ at 1))
+          (views:place! view at (views:edge start)))))))
 
 (commands:define-command (go-to-answer)
   "Moves point to where the question at point is answered: the end of its field's text, its first answer or its first button."
@@ -1742,7 +1753,10 @@
            (let ([queued (fx+ (length steering) (length follow-ups))])
              (apply string-append
                (%join (filter values
-                        (append (if status (status c) (list ((%source-activity s) c)))
+                        (append (cond
+                                  [status (status c)]
+                                  [(%subagents-busy? entry c) (list (agents:status-text (%agent-of c)))]
+                                  [else (list ((%source-activity s) c))])
                                 (list (and (fx> queued 0) (string-append (number->string queued) " queued")))))
                       " · ")))))))
 
@@ -1756,19 +1770,6 @@
     (assertion-violation 'chat:cost-text "not an amount" dollars))
   (let* ([cents (exact (round (* 100 dollars)))] [whole (quotient cents 100)] [rest (remainder cents 100)])
     (string-append "$" (number->string whole) "." (if (< rest 10) "0" "") (number->string rest))))
-
-(define (show-waiting view)
-  (let ([waiting (%waiting-questions)])
-    (and (pair? waiting)
-         (let* ([n (length waiting)]
-                [one-source? (for-all (lambda (w) (eq? (car (car w)) (car (car (car waiting))))) waiting)]
-                [who (if one-source? (%title (car (car waiting)) (cadr (car waiting))) "Agents")])
-           (haml (:span.chat-waiting ([title (string-append who (if one-source? " waits" " wait")
-                                                            " for an answer; click to go to the question")])
-                   (cond
-                     [(fx= n 1) (string-append who " asks")]
-                     [one-source? (string-append who " asks " (number->string n) " questions")]
-                     [else (string-append who " ask " (number->string n) " questions")])))))))
 
 (commands:define-command (status-menu [event (keys:command-event)])
   "Selects the view whose status segment was clicked and shows the menu of its chat's source."
@@ -1785,11 +1786,7 @@
     (when command
       (views:call-with-view v (lambda () (commands:run command))))))
 
-(tables:define-table %waiting-keymap "Clicks on the count of the agents' questions.")
-
 (ui:define-segment status (show show-status) (keymap status-keymap))
-
-(ui:define-segment waiting (show show-waiting) (keymap %waiting-keymap))
 
 (define (%chat-edited b edit)
   (when (and (not (buffers:edit-silent? edit)) (conversation-of b))
@@ -1799,12 +1796,13 @@
 
 (define (%confirm-kill b)
   (let* ([c (conversation-of b)] [entry (and c (%entry-of c))])
-    (or (not entry) (not (%working? entry c))
-        (ask:y-or-n? (string-append (%title entry c) " is working; stop it and kill the chat? ")))))
+    (or (not entry) (not (or (%working? entry c) (%subagents-busy? entry c)))
+        (ask:y-or-n? (string-append (%title entry c) (if (%working? entry c) " is working" "'s subagents are at work")
+                                    "; stop it and kill the chat? ")))))
 
 ;; What it finished is no news to one who kills the chat.
 (define (%forget-seen-agent! c)
-  (let* ([key (hashtable-ref %agent-keys c #f)] [a (and key (agents:agent %agents key))])
+  (let ([a (%agent-of c)])
     (when a (agents:mark-seen! a))
     (%forget-agent! c)))
 
@@ -1824,13 +1822,9 @@
   (when (eq? option thinking-shown?)
     (for-each (lambda (p) (%mark-dirty! (cdr p))) (%live-entries))))
 
-(keys:bind! %waiting-keymap "<mouse-1>" agents:next)
-(keys:bind! %waiting-keymap "<down-mouse-1>" keys:ignore)
-(keys:bind! %waiting-keymap "<drag-mouse-1>" keys:ignore)
 (keys:bind! status-keymap "<mouse-1>" status-menu)
 
 (tables:set! status-line:segments status (status-line:right 30))
-(tables:set! status-line:segments waiting (status-line:left 60))
 
 (keys:bind! prompt-keymap "RET" send)
 (keys:bind! prompt-keymap "C-c C-c" send)

@@ -123,14 +123,10 @@
 
 ;;; Reading
 
-(define (%of-users-windows? view)
-  (let ([atom (layout:view-node view)])
-    (and atom (not (layout:locked? atom)) (not (layout:dedicated? (layout:region-of atom))))))
-
 ;; files:directory gives a buffer with no folder of its own the home
 ;; folder, which may be a repository the user is not looking at.
 (define (%current-folder)
-  (let* ([view (find (lambda (v) (and (%of-users-windows? v) (views:buffer v) (not (memq (views:buffer v) (list %panel %box))))) (layout:selection-order))]
+  (let* ([view (layout:users-view (lambda (v) (not (memq (views:buffer v) (list %panel %box)))))]
          [b (and view (views:buffer view))])
     (and b (exists (lambda (folder-of) (folder-of b)) (hooks:entries files:directory-finders)))))
 

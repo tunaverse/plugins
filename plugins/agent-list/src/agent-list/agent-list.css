@@ -1,0 +1,246 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .ui-tree:has(.agent-list-agent) {
+    --ui-tree-level-padding: var(--tuna-space-3);
+  }
+
+  .agent-list-agent {
+    flex: 1 1 auto;
+    display: grid;
+    grid-template-columns: 1rem minmax(0, 1fr) auto auto;
+    column-gap: var(--tuna-space-2);
+    align-items: center;
+    min-inline-size: 0;
+    padding-block: calc(var(--tuna-space-1) / 2);
+    /* The row draws the pointer's overlay, which this one would double. */
+    background-image: none;
+  }
+
+  /* Few agents have subagents, so the chevron of one that has them stands
+     at the end of its row and not in a column before every title. */
+  .ui-tree-row-content:has(.agent-list-agent) > .ui-tree-chevron {
+    display: none;
+  }
+
+  .ui-tree-row[aria-expanded] > .ui-tree-row-content:has(.agent-list-agent) > .ui-tree-chevron {
+    display: grid;
+    align-content: end;
+    position: absolute;
+    z-index: 1;
+    inset-block: 0;
+    inset-inline-end: 0;
+    inline-size: 1.25rem;
+    padding-block-end: var(--tuna-space-1);
+  }
+
+  .ui-tree-row[aria-expanded] > .ui-tree-row-content:has(.agent-list-agent):not(:has(.agent-list-line)) > .ui-tree-chevron {
+    align-content: center;
+    padding-block-end: 0;
+  }
+
+  .ui-tree-row[aria-expanded] :is(.agent-list-line, .agent-list-agent:not(:has(.agent-list-line))) {
+    padding-inline-end: 1rem;
+  }
+
+  /* The marks stand where the lines of a tree's levels would run. */
+  .ui-tree-row-content:is(:has(.agent-list-agent), :has(.agent-list-note))::before {
+    display: none;
+  }
+
+  /* As high as a button, so that showing the buttons moves no row. */
+  .agent-list-title,
+  .agent-list-agent > .ui-actions {
+    min-block-size: 1.25rem;
+  }
+
+  .agent-list-mark {
+    flex: none;
+    inline-size: 1rem;
+    text-align: center;
+    color: var(--agent-list-idle-color, var(--tuna-text-faint));
+  }
+
+  .agent-list-agent > .agent-list-mark {
+    grid-row: 1 / span 2;
+    align-self: stretch;
+    cursor: default;
+  }
+
+  .agent-list-title {
+    min-inline-size: 0;
+    color: var(--tuna-text);
+  }
+
+  .agent-list-title > .ui-tree-label {
+    overflow: hidden;
+  }
+
+  .agent-list-line {
+    grid-column: 2 / -1;
+    display: flex;
+    gap: var(--tuna-space-3);
+    min-inline-size: 0;
+    font-size: var(--tuna-font-size-ui-small);
+    line-height: 1.25;
+    color: var(--tuna-text-muted);
+  }
+
+  .agent-list-what {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .agent-list-word {
+    font-weight: var(--tuna-font-weight-medium);
+  }
+
+  .agent-list-place {
+    flex: 0 1 auto;
+    max-inline-size: 45%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .agent-list-program,
+  .agent-list-line > .agent-list-age {
+    flex: none;
+  }
+
+  .agent-list-age,
+  .agent-list-count {
+    font-size: var(--tuna-font-size-ui-small);
+    font-variant-numeric: tabular-nums;
+    color: var(--tuna-text-muted);
+  }
+
+  .agent-list-agent > .agent-list-age {
+    min-inline-size: 3ch;
+    text-align: end;
+  }
+
+  /* A question is read before it is answered, so on top it has two lines
+     where every other row is cut at the end of one. */
+  .agent-list-line:has(> .agent-list-what > .agent-list-where) {
+    white-space: normal;
+  }
+
+  .agent-list-what:has(> .agent-list-where) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow-wrap: anywhere;
+    color: var(--tuna-text);
+  }
+
+  .agent-list-where {
+    color: var(--tuna-text-muted);
+    padding-inline-end: var(--tuna-space-1);
+  }
+
+  :is([data-status="waiting"], [data-status="notified"]) > .agent-list-mark,
+  .agent-list-mark:is([data-status="waiting"], [data-status="notified"]) {
+    color: var(--agent-list-waiting-color, var(--tuna-warning));
+  }
+
+  [data-status="failed"] > .agent-list-mark,
+  .agent-list-mark[data-status="failed"] {
+    color: var(--agent-list-failed-color, var(--tuna-error));
+  }
+
+  [data-status="finished"] > .agent-list-mark,
+  .agent-list-mark[data-status="finished"] {
+    color: var(--agent-list-finished-color, var(--tuna-success));
+  }
+
+  [data-status="working"] > .agent-list-mark,
+  .agent-list-mark[data-status="working"] {
+    color: var(--agent-list-working-color, var(--tuna-accent));
+  }
+
+  .agent-list-agent[data-status="working"] > .agent-list-mark > * {
+    display: inline-block;
+    animation: var(--tuna-animation-spin);
+  }
+
+  .agent-list-agent[data-aside] > .agent-list-mark {
+    color: var(--agent-list-idle-color, var(--tuna-text-faint));
+  }
+
+  .agent-list-agent:is([data-status="waiting"], [data-status="failed"], [data-status="notified"]):not([data-aside]) .agent-list-what {
+    color: var(--tuna-text);
+  }
+
+  /* What you have still to see is bold, so it is told from the rest
+     without its colour. */
+  .agent-list-agent:is([data-status="waiting"], [data-status="failed"], [data-status="notified"], [data-status="finished"]):not([data-aside], [data-told-above]) > .agent-list-title {
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .agent-list-agent:is([data-status="idle"], [data-status="stopped"], [data-status="unknown"], [data-status="starting"]) > .agent-list-title {
+    color: var(--tuna-text-muted);
+  }
+
+  /* A project's name is quieter than its agents' titles, or the two look
+     alike. */
+  .agent-list-group {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    font-size: var(--tuna-font-size-ui-small);
+    font-weight: var(--tuna-font-weight-semibold);
+    color: var(--tuna-text-muted);
+  }
+
+  .agent-list-heading {
+    display: flex;
+    gap: var(--tuna-space-3);
+  }
+
+  .agent-list-scope {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: var(--tuna-font-weight-regular);
+  }
+
+  .agent-list-note {
+    color: var(--tuna-text-muted);
+  }
+
+  .agent-list-note:is([data-note="start"], [data-note="elsewhere"]) {
+    color: var(--tuna-link);
+  }
+
+  .agent-list-attention {
+    color: var(--agent-list-waiting-color, var(--tuna-warning));
+  }
+
+  @container (max-inline-size: 22rem) {
+    .agent-list-program {
+      display: none;
+    }
+  }
+
+  @container (max-inline-size: 15rem) {
+    .agent-list-line > .agent-list-place {
+      display: none;
+    }
+  }
+
+  /* A marked row's fill leaves its own text colour alone readable. */
+  .ui-tree-row[aria-selected="true"] :is(.agent-list-mark, .agent-list-title, .agent-list-line, .agent-list-what, .agent-list-where, .agent-list-age, .agent-list-group) {
+    color: inherit;
+  }
+}
+
+@layer preferences {
+  @media (forced-colors: active) {
+    /* The row's own outline says that a click does something. */
+    .agent-list-agent:hover {
+      outline: none;
+    }
+  }
+}

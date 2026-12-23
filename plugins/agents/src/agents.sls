@@ -156,7 +156,7 @@
 
 (define-record-type (%facts %make-facts facts?)
   (sealed #t)
-  (fields title program folder activity doing questions turn notification started buffer subagents))
+  (fields title program folder activity doing questions turn notification started buffer subagents stoppable? endable?))
 
 (define (%absolute? v) (and (string? v) (fx> (string-length v) 0) (char=? (string-ref v 0) #\/)))
 
@@ -170,7 +170,7 @@
        (for-all (lambda (s) (and (pair? s) (%key? (car s)) (facts? (cdr s)))) v)
        (%distinct? (map car v))))
 
-(define (%checked-facts title program folder activity doing questions turn notification started buffer subagents)
+(define (%checked-facts title program folder activity doing questions turn notification started buffer subagents stoppable? endable?)
   (define (check valid? clause v)
     (unless valid?
       (assertion-violation 'agents:facts (format "the wrong kind of value for the ~a clause" clause) v)))
@@ -185,8 +185,10 @@
   (check (or (not started) (%time-utc? started)) 'started started)
   (check (or (not buffer) (buffers:buffer? buffer)) 'buffer buffer)
   (check (%subagents? subagents) 'subagents subagents)
+  (check (boolean? stoppable?) 'stoppable? stoppable?)
+  (check (boolean? endable?) 'endable? endable?)
   (%make-facts (%first-line title) (%first-line program) (%with-slash folder) activity (%first-line doing) questions turn notification
-               (and started (%ms started)) buffer subagents))
+               (and started (%ms started)) buffer subagents stoppable? endable?))
 
 (meta define (%check-clauses who form clauses names required)
   (let loop ([clauses clauses] [seen '()])
@@ -205,7 +207,7 @@
 
 (define-syntax facts
   (lambda (x)
-    (define names '(title program folder activity doing questions turn notification started buffer subagents))
+    (define names '(title program folder activity doing questions turn notification started buffer subagents stoppable? endable?))
     (syntax-case x ()
       [(_ [name value] ...)
        (for-all identifier? #'(name ...))
@@ -215,7 +217,7 @@
            (with-syntax ([(argument ...)
                           (let ([given (map cons (syntax->datum #'(name ...)) #'(temporary ...))])
                             (map (lambda (name)
-                                   (cond [(assq name given) => cdr] [(memq name '(questions subagents)) #''()] [else #'#f]))
+                                   (cond [(assq name given) => cdr] [(memq name '(questions subagents)) #''()] [(memq name '(stoppable? endable?)) #'#t] [else #'#f]))
                                  names))])
              #'(let* ([temporary value] ...) (%checked-facts argument ...)))))]
       [_ (syntax-violation 'agents:facts "expected (agents:facts [clause expr] ...)" x)])))
@@ -543,7 +545,7 @@
                  seen gone? known known-at)
                 (apply values (vector->list v))])
     (let ([a (%make-agent source-name key parent started folder project worktree name program-title
-               (%make-facts #f program folder (activity starting) #f '() #f #f #f #f '())
+               (%make-facts #f program folder (activity starting) #f '() #f #f #f #f '() #t #t)
                '() (map (lambda (e) (%from-vector %make-asked e)) asked) (%from-vector %make-turn turn)
                (%from-vector %make-notification notification) seen gone? #f known known-at (status-name starting))])
       (%agent-children-set! a (map (lambda (c) (%kept->agent c a)) children))
@@ -705,6 +707,7 @@
   (define (notification-parts f)
     (let ([n (%facts-notification f)]) (and n (cons (%notification-time n) (%notification-message n)))))
   (and (eq? (%facts-activity a) (%facts-activity b)) (eq? (%facts-buffer a) (%facts-buffer b))
+       (eq? (%facts-stoppable? a) (%facts-stoppable? b)) (eq? (%facts-endable? a) (%facts-endable? b))
        (for-all same? (list %facts-doing %facts-title %facts-program %facts-folder question-parts turn-parts notification-parts))
        (let ([below-a (%facts-subagents a)] [below-b (%facts-subagents b)])
          (and (fx= (length below-a) (length below-b))
@@ -828,6 +831,7 @@
          (%turn-text a)
          (let ([failed (%failed-below a)]) (title (%last-ended (if (pair? failed) failed (%unseen-below a))))))]
     [(failed idle) (%turn-text a)]
+    [(stopped) (%facts-doing (%agent-facts a))]
     [else #f]))
 
 (define (description a)
@@ -866,11 +870,11 @@
 
 (define (stoppable? a)
   (%check 'agents:stoppable? a)
-  (and (not (%agent-parent a)) (not (%agent-gone? a)) (%busy? a) (%clause a %source-stop) #t))
+  (and (not (%agent-parent a)) (%working? a) (%facts-stoppable? (%agent-facts a)) (%clause a %source-stop) #t))
 
 (define (endable? a)
   (%check 'agents:endable? a)
-  (and (not (%agent-parent a)) (or (%agent-gone? a) (%clause a %source-end)) #t))
+  (and (not (%agent-parent a)) (or (%agent-gone? a) (and (%facts-endable? (%agent-facts a)) (%clause a %source-end))) #t))
 
 (define (%procedure-for who a clause what)
   (when (%agent-parent a)
@@ -890,25 +894,32 @@
   "Stops what A does; it then waits for your next message."
   (%check 'agents:stop a)
   (let ([stop (%procedure-for 'agents:stop a %source-stop "stop")])
-    (when (or (%agent-gone? a) (not (%busy? a)))
-      (error 'agents:stop (string-append (title a) " is not working")))
+    (unless (%working? a)
+      (error 'agents:stop
+        (string-append (title a) (if (%busy? a) " does not work itself, and Tuna cannot stop its subagents" " is not working"))))
     (stop (%agent-key a))))
 
 (define (%confirm-end? a)
   (or (not (%busy? a))
       (ask:y-or-n? (string-append (title a) (if (%status? a (status-name waiting)) " waits for you" " is working") "; end it? "))))
 
+(define (%check-listed who a)
+  (unless (exists (lambda (root) (memq a (%family root))) %agents)
+    (error who (string-append (title a) " has ended"))))
+
 ;; It may end by itself while the user is asked.
+(define (%ask-and-end! a)
+  (let ([end (%procedure-for 'agents:end a %source-end "end")])
+    (when (%confirm-end? a)
+      (if (%agent-gone? a)
+          (mark-seen! a)
+          (%end! a end)))))
+
 (commands:define-command (end [a (here)])
   "Ends A, asking first while it works or waits for you; one that has ended leaves."
   (%check 'agents:end a)
-  (if (and (%agent-gone? a) (not (%agent-parent a)))
-      (mark-seen! a)
-      (let ([end (%procedure-for 'agents:end a %source-end "end")])
-        (when (%confirm-end? a)
-          (if (%agent-gone? a)
-              (mark-seen! a)
-              (%end! a end))))))
+  (%check-listed 'agents:end a)
+  (if (or (%agent-parent a) (not (%agent-gone? a))) (%ask-and-end! a) (mark-seen! a)))
 
 ;; A source may pause until its program has ended, which leaves the winder
 ;; too.
@@ -932,6 +943,7 @@
 (commands:define-command (set-aside [a (here)])
   "Takes A from those that need you until it asks something else, or puts it back; one that ended counts as seen, one you have seen is marked again."
   (%check 'agents:set-aside a)
+  (%check-listed 'agents:set-aside a)
   (let ([root (%root a)])
     (cond
       [(%status? root (status-name waiting))
@@ -944,15 +956,17 @@
        (%settle! root '())]
       [else (error 'agents:set-aside (string-append (title root) " asks nothing and has finished nothing"))])))
 
-(define (%read-name)
-  (let ([a (here)])
-    (values a (ask:line (string-append "Rename " (title a) " to: ") (title a)))))
+(define (%read-name a)
+  (%check 'agents:rename a)
+  (%check-listed 'agents:rename a)
+  (ask:line (string-append "Rename " (title a) " to: ") (title a)))
 
-(commands:define-command (rename [(a name) (%read-name)])
+(commands:define-command (rename [(a name) (let ([a (here)]) (values a (%read-name a)))])
   "Gives A the name NAME, which stays whatever its program calls it; an empty name gives it its program's title again."
   (%check 'agents:rename a)
   (unless (string? name)
     (assertion-violation 'agents:rename "not a string" name))
+  (%check-listed 'agents:rename a)
   (%agent-name-set! a (%first-line name))
   (%settle! (%root a) '()))
 

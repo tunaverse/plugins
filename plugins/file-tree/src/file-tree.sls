@@ -141,11 +141,7 @@
 
 ;;; Roots
 
-(define (%of-users-windows? view)
-  (let ([atom (layout:view-node view)] [b (views:buffer view)])
-    (and atom b (not (layout:locked? atom)) (not (layout:dedicated? (layout:region-of atom))) (not (%state-of b)))))
-
-(define (%users-view) (find %of-users-windows? (layout:selection-order)))
+(define (%users-view) (layout:users-view (lambda (view) (not (%state-of (views:buffer view))))))
 
 ;; files:directory gives a buffer that belongs to no folder the home
 ;; folder, which may be a project the user has not turned to.
@@ -523,8 +519,8 @@
 (define %turned-to #f)
 
 (define (%follow-user!)
-  (let ([view (layout:selected-view)])
-    (when (and (pair? %states) view (%of-users-windows? view))
+  (let ([view (and (pair? %states) (%users-view))])
+    (when (and view (eq? view (layout:selected-view)))
       (let* ([b (views:buffer view)] [path (files:path b)] [now (list view b path)])
         (unless (equal? now %turned-to)
           (set! %turned-to now)

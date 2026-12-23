@@ -1,5 +1,5 @@
 #!tuna
-(import (agents) (completion) (actions) (layout) (views) (commands) (keys) (faces) (hooks) (saved) (tables))
+(import (agents) (agents acting) (completion) (layout) (views) (commands) (keys) (faces) (saved) (tables))
 
 (saved:define-saved history '() (lambda (v) (and (list? v) (for-all string? v))))
 
@@ -82,11 +82,6 @@
 
 (define (annotate session) (lambda (a details) (list (cons (%face a) (agents:description a)))))
 
-(define (%acted-on) (actions:acted-on completion:agent-category))
-
 (tables:set! completion:annotators completion:agent-category annotate)
 (tables:set! completion:category-default-styles completion:agent-category (list completion:any-order))
-(tables:set! completion:action-keymaps completion:agent-category (list agents:action-keymap))
-(tables:set! actions:target-finding-categories completion:agent-category #t)
-(hooks:add! agents:finders %acted-on -50)
 (keys:bind! keys:global "C-x A" switch-to-agent)

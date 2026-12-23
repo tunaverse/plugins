@@ -332,19 +332,43 @@
       (%header-value view header-actions 'layout-split:header-actions (lambda (v) (and (list? v) (for-all ui:action? v))) '())
       '()))
 
+(options:define-option heading? #f boolean?
+  "Whether a view under no split's header draws one of its own, with the title and actions the other header options give it.")
+
+(define (%draw-header-title view part)
+  (haml (:span.split-header-title
+          (or (%header-value view header-title 'layout-split:header-title (lambda (v) (or (not v) (html? v))) #f)
+              (layout:part-title part)))))
+
+(define (%draw-header-actions view)
+  (let ([actions (%actions-of view)])
+    (if (null? actions)
+        '()
+        (ui:draw-actions view actions (lambda (a) (views:keymap-mark %header-action-keys (%action-name a)))))))
+
+(define (%under-header? part)
+  (let ([above (layout:parent part)])
+    (and above (or (and (split? above) (headers? above)) (%under-header? above)))))
+
+(define (%add-heading draw-view-atom part view client)
+  (let ([content (draw-view-atom part view client)])
+    (if (and (layout:view-node view) (views:buffer view) (views:with-view view (heading?)) (not (%under-header? part)))
+        (list (haml (:div.split-header ([class (and (eq? view (layout:selected-view)) "current")])
+                      (%draw-header-title view part)
+                      (%draw-header-actions view)))
+              content)
+        content)))
+
 (define (%draw-header part section)
-  (let* ([view (layout:part-view part)] [actions (%actions-of view)] [collapsed? (marked-collapsed? part)])
+  (let* ([view (layout:part-view part)] [collapsed? (marked-collapsed? part)])
     (haml (:div.split-header ([class (and (%holds-selected? section) "current")]
                               [data-at (document:node-start part)] [data-to (document:node-end part)]
                               [data-tuna-at (views:position-mark (document:node-start part) header-keymap)])
             (:button.split-header-button ([type "button"] [tabindex "-1"] [aria-expanded (if collapsed? "false" "true")])
               (:span.split-header-chevron ([aria-hidden "true"])
                 (if collapsed? (icons:icon 'chevron-right "▸") (icons:icon 'chevron-down "▾")))
-              (:span.split-header-title
-                (or (%header-value view header-title 'layout-split:header-title (lambda (v) (or (not v) (html? v))) #f)
-                    (layout:part-title part))))
-            (when (pair? actions)
-              (ui:draw-actions view actions (lambda (a) (views:keymap-mark %header-action-keys (%action-name a)))))))))
+              (%draw-header-title view part))
+            (%draw-header-actions view)))))
 
 (define (%holds-selected? section)
   (let ([selected (layout:view-node (layout:selected-view))])
@@ -902,9 +926,11 @@
 
 (commands:define-command (mouse-run-action [event (keys:command-event)])
   "Runs the action clicked on a header, in the header's view."
-  (let-values ([(split part) (layout:pressed-part event container)])
-    (when part
-      (let* ([view (layout:part-view part)] [name (views:posn-part (keys:event-start event))]
+  (unless (keys:event? event)
+    (assertion-violation 'layout-split:mouse-run-action "not an event" event))
+  (let* ([posn (keys:event-start event)] [pressed-in (views:posn-view posn)] [part (views:posn-node posn)])
+    (when (and pressed-in part (eq? (views:buffer pressed-in) layout:buffer))
+      (let* ([view (layout:part-view part)] [name (views:posn-part posn)]
              [action (find (lambda (a) (equal? (%action-name a) name)) (%actions-of view))])
         (unless action
           (error 'layout-split:mouse-run-action "the header has that action no more"))
@@ -943,6 +969,7 @@
           '("<mouse-1>" "<double-mouse-1>" "<triple-mouse-1>"))
 (for-each (lambda (key) (keys:bind! %header-action-keys key keys:ignore))
           '("<down-mouse-1>" "<double-down-mouse-1>" "<triple-down-mouse-1>" "<drag-mouse-1>"))
+(advice-add! layout:draw-view-atom %add-heading)
 (keys:bind! divider-keymap "<down-mouse-1>" mouse-drag-divider)
 (keys:bind! divider-keymap "<mouse-1>" keys:ignore)
 (keys:bind! divider-keymap "<drag-mouse-1>" keys:ignore)

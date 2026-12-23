@@ -46,9 +46,5 @@
   (let ([found (test-user:elements (test-user:screen) class)])
     (and (pair? found) (car found))))
 
-(define (waiting)
-  (let ([e (element "chat-waiting")])
-    (and e (list (test-user:element-text e) (test-user:element-attribute e "title")))))
-
 (keys:bind! keys:global "C-c a t" chat:toggle)
 (keys:bind! keys:global "C-c a r" chat:add-region)

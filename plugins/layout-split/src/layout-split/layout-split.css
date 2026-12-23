@@ -75,6 +75,20 @@
     background-color: transparent;
   }
 
+  /* A view's own header is inside its part, whose room above the text
+     goes below the header. */
+  .layout-view:not(.locked):has(> .split-header) {
+    padding-block-start: 0;
+  }
+
+  .layout-view > .split-header {
+    margin-block-end: var(--tuna-space-2);
+  }
+
+  .layout-view > .split-header > .split-header-title {
+    flex: 1 1 auto;
+  }
+
   .split-header .ui-action {
     display: none;
   }
@@ -89,6 +103,7 @@
      Safari keeps back the click of a tap whose hover shows something. */
   @media (hover: hover) {
     .split-child:hover > .split-header .ui-action,
+    .layout-view:hover > .split-header .ui-action,
     .split-child:has(~ .split-same-section:hover):not(:has(~ .split-child:not(.split-same-section) ~ .split-same-section:hover)) > .split-header .ui-action {
       display: inline-grid;
     }

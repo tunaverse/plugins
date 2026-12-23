@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (test-runner) (hooks) (buffers) (views) (layout) (chat) (acp) (acp-chat) (acp-test)
+(import (tuna) (test) (test-user) (test-runner) (hooks) (agents) (buffers) (views) (layout) (chat) (acp) (acp-chat) (acp-test)
         (acp-test fake) (chat-test fake-talks) (chat-test fake-agents) (chat-test) (acp-chat-test))
 
 (define home (getenv "HOME"))
@@ -16,7 +16,7 @@
 
 (define (elsewhere!) (layout:switch-to-buffer (buffers:make "other" "")))
 
-(test "a permission the agent asks for is a question: the tool call's title, its diff and its options keyed y, ! and n; point stays in the prompt, every status line says the agent asks, and the session waits"
+(test "a permission the agent asks for is a question: the tool call's title, its diff and its options keyed y, ! and n; point stays in the prompt, the agent needs you, and the session waits"
   (test-user:type! "draft")
   (asked! s "t1")
   (let ([question (car (acp-chat-test:elements "chat-question"))])
@@ -28,20 +28,20 @@
   (check (in-prompt?))
   (test-user:type! "!")
   (check-equal? "draft!" (chat-test:prompt-text s))
-  (check-equal? '("Fake asks" "Fake waits for an answer; click to go to the question") (chat-test:waiting))
+  (check-equal? 1 (length (agents:that-need-you)))
   (check-equal? 'waiting (acp:session-activity s)))
 
 (test "C-x a shows the chat of a question you have not looked at first, then the one you left; TAB goes to its first answer, and RET answers with the answer at point and the question leaves"
   (let ([e (chat-test/fake-talks:start 'echo home)])
     (chat-test/fake-talks:ask! e "d1" "Echo?" '(((label . "Sure") (key . #f) (value . sure))))
     (test-user:settle)
-    (check-equal? '("Agents ask 2 questions" "Agents wait for an answer; click to go to the question") (chat-test:waiting))
+    (check-equal? 2 (length (agents:that-need-you)))
     (elsewhere!)
     (test-user:press! "C-x a TAB")
     (check (eq? (chat:buffer e) (views:buffer (chat-test:view))))
     (test-user:press! "RET")
     (check-equal? '(("d1" . sure)) (chat-test/fake-talks:talk-answered e))
-    (check-equal? '("Fake asks" "Fake waits for an answer; click to go to the question") (chat-test:waiting))
+    (check-equal? 1 (length (agents:that-need-you)))
     (test-user:press! "C-x a TAB")
     (check (eq? (chat:buffer s) (views:buffer (chat-test:view))))
     (test-user:press! "RET")
@@ -49,7 +49,7 @@
     (test-user:settle)
     (check-equal? '("t1 allow-once") (answers))
     (check-equal? '(tool "t1" done) (assoc 'tool (acp-test:transcript s)))
-    (check-equal? #f (chat-test:waiting))
+    (check-equal? '() (agents:that-need-you))
     (chat-test/fake-talks:end! e)
     (chat:show! s)))
 
@@ -85,18 +85,8 @@
     (test-runner:wait-until (lambda () (member "t5 allow-once" (answers))))
     (test-user:settle)
     (check-equal? '() (acp-chat-test:elements "chat-question"))
-    (check-equal? #f (chat-test:waiting))
+    (check-equal? '() (agents:that-need-you))
     (acp-test/fake:open-gate! "answered")
     (acp-test:idle s)
     (check-equal? '(working idle) (reverse activities))
     (hooks:remove! acp:permission-responders allow)))
-
-(test "questions of one source say how many the agent asks; of two sources, how many the agents ask"
-  (let ([others (list (acp-test:started home) (acp-test:started home))])
-    (asked! s "t6")
-    (for-each (lambda (other id) (asked! other id)) others '("t7" "t8"))
-    (check-equal? "Fake asks 3 questions" (car (chat-test:waiting)))
-    (let ([e (chat-test/fake-talks:start 'echo home)])
-      (chat-test/fake-talks:ask! e "d2" "Echo?" '(((label . "Sure") (key . #f) (value . sure))))
-      (test-user:settle)
-      (check-equal? "Agents ask 4 questions" (car (chat-test:waiting))))))

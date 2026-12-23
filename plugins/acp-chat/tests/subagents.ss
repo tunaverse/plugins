@@ -82,7 +82,7 @@
   (sends! (announced "a" '("title" . "Review\nrm -rf /") running) '(subagent-asks "a" "p1" "Drop the table" () ()))
   (question-count-is! 1)
   (state-is! '((waiting "Review asks: Drop the table") ("Review" waiting "Asks: Drop the table")))
-  (check-equal? '("Fake asks" "Fake waits for an answer; click to go to the question") (chat-test:waiting))
+  (check-equal? 1 (length (agents:that-need-you)))
   (check-equal? "p1 allow-once" (begin (test-user:press! "C-x a TAB y") (test-runner:wait-until last-answer) (last-answer)))
   (check (eq? (chat:buffer s) (views:buffer (chat-test:view))))
   (question-count-is! 0)

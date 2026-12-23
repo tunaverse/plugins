@@ -8,4 +8,5 @@
          symbol-package symbol-function symbol-constructor symbol-macro symbol-event symbol-method symbol-property symbol-field
          symbol-variable symbol-constant symbol-heading
          go-to-file refresh ellipsis list-flat new-file new-folder collapse-all check sync
-         cloud-upload repo-fetch repo-push repo-pull diff-multiple))
+         cloud-upload repo-fetch repo-push repo-pull diff-multiple
+         agents question failed finished working idle bell stopped unknown filter reply stop))

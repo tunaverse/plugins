@@ -83,27 +83,21 @@
   (check-equal? '("Parrot cannot restart") (chat-test:press! "C-c C-x"))
   (chat:show! e))
 
-(test "one waiting segment counts the questions of every source, in every window"
+(test "agents:next goes to the chat that has waited longest, whatever its source; on its answers a key answers with the answer that has it"
   (chat-test/fake-talks:ask! p "p1" "Proceed?" '(((label . "Go") (key . #f) (value . go))))
   (test-user:settle)
-  (check-equal? '("Parrot asks" "Parrot waits for an answer; click to go to the question") (chat-test:waiting))
   (chat-test/fake-talks:ask! e "e1" "Allow?" '(((label . "Yes") (key . "y") (value . yes)) ((label . "No") (key . "n") (value . no))))
   (test-user:settle)
-  (check-equal? '("Agents ask 2 questions" "Agents wait for an answer; click to go to the question") (chat-test:waiting)))
-
-(test "agents:next goes to the chat that has waited longest; on its answers a key answers with the answer that has it"
   (test-user:press! "C-x a TAB")
   (check (eq? p (chat-test:current)))
   (check-equal? '("no answer on y") (chat-test:press! "y"))
   (test-user:press! "RET")
   (check-equal? '(("p1" . go)) (chat-test/fake-talks:talk-answered p))
-  (check-equal? '("Echo asks" "Echo waits for an answer; click to go to the question") (chat-test:waiting))
   (test-user:press! "C-x a TAB")
   (check (eq? e (chat-test:current)))
   (check-equal? '("no answer on x") (chat-test:press! "x"))
   (test-user:press! "n")
   (check-equal? '(("e1" . no)) (chat-test/fake-talks:talk-answered e))
-  (check-equal? #f (chat-test:waiting))
   (check-equal? '("No agent needs you") (chat-test:press! "C-x a")))
 
 (test "without a fork clause f raises; without last-reply the last reply drawn is copied, as its item text"

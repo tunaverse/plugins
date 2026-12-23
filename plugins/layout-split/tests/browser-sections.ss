@@ -88,6 +88,26 @@
   (check-equal? '("0px" "0px" "1px")
                 (map (lambda (e) (style e "border-block-start-width")) (query ".split.headers > .split-child"))))
 
+(test "a view's own header starts at its part's top, and shows its actions under the pointer or while the view is selected"
+  (let ([lone (views:make (panel "lone"))])
+    (buffers:with-buffer (views:buffer lone) (options:set-local! layout-split:heading? #t))
+    (layout:add-beside! user (atom lone) (layout:direction right) layout-split:container)
+    (settle!)
+    (let* ([part (car (query (format "#layout-view-~a" (views:id lone))))] [header (car (query ".layout-view > .split-header"))] [box (box-of header)])
+      (define (shown?) (not (equal? "none" (style (car (query ".layout-view > .split-header .ui-action")) "display"))))
+      (check-equal? (rectangle-y (box-of part)) (rectangle-y box))
+      (check (> (rectangle-y (box-of (view-element lone))) (+ (rectangle-y box) (rectangle-height box) -0.5)))
+      (hover! (line-of user))
+      (check (not (shown?)))
+      (hover! (line-of lone))
+      (check (shown?))
+      (hover! (line-of user))
+      (layout:select! lone)
+      (settle!)
+      (check (shown?)))
+    (layout:select! user)
+    (layout:delete-part! (layout:view-node lone))))
+
 (define (touch! on?)
   (test-browser:call
     (lambda ()

@@ -340,6 +340,7 @@
              "working"
              (let ([kind (symbol->string (acp:tool-call-kind (car (last-pair running))))])
                (string-append "running " (string (char-upcase (string-ref kind 0))) (substring kind 1 (string-length kind))))))]
+      [(eq? activity (acp:activity idle)) (chat:idle-text s)]
       [else (symbol->string activity)])))
 
 (define (%model-text s)
