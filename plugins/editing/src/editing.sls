@@ -412,6 +412,7 @@
 
   (define (add-kill! entry backward? after-kill?)
     (cond
+      [(keys:secret?) (void)]
       [(not after-kill?) (kill-ring:push! entry)]
       [backward? (kill-ring:prepend! entry)]
       [else (kill-ring:append! entry)]))
@@ -939,12 +940,15 @@
     (%delete-chars 'editing:delete-char view n (delete-selection) (lambda (c p) #f))))
 
 (commands:define-command (paste text)
-  "Puts TEXT on the kill ring and yanks it."
+  "Puts TEXT on the kill ring and yanks it; where keys are secret, inserts it and keeps it nowhere."
   (unless (string? text)
     (assertion-violation 'editing:paste "not a string" text))
-  (let* ([view (views:command-view 'editing:paste)] [selected (replaced-ranges view (delete-selection))])
-    (kill-ring:push! (list text))
-    (yank-kills! view (kill-ring:current) selected)))
+  (let ([view (views:command-view 'editing:paste)])
+    (if (keys:secret?)
+        (insert-at-cursors! view text (delete-selection) (lambda (start end) end))
+        (let ([selected (replaced-ranges view (delete-selection))])
+          (kill-ring:push! (list text))
+          (yank-kills! view (kill-ring:current) selected)))))
 
 (hooks:define-hook media-handlers
   "Procedures of a MIME type, asked in order in the buffer a paste or drop goes to, until one returns a procedure that puts files of that type in it; an entry returns #f for a type it does not take.")
@@ -2414,7 +2418,7 @@
 
 (define (%select-active-region! command)
   (let ([view (layout:selected-view)])
-    (when (and view (views:buffer view))
+    (when (and view (views:buffer view) (not (buffers:with-buffer (views:buffer view) (keys:secret?))))
       (let* ([c (car (views:cursors view))] [rs (views:region-bounds view c)])
         (when (exists (lambda (r) (pair? (buffers:fitted-ranges (views:buffer view) (car r) (cdr r)))) rs)
           (set! %primary (extract-region view c rs)))))))

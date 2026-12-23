@@ -74,3 +74,8 @@
   (keys:remap! keys:global editing:paste own-paste)
   (post! laptop '(("type" . "paste") ("text" . "elsewhere")))
   (check-equal? '("elsewhere") remapped))
+
+(test "the text of a paste that another command took is copied when it is killed later"
+  (test-user:show! "|elsewhere")
+  (test-user:press! laptop "M-d")
+  (check-equal? '("elsewhere") (copies laptop)))

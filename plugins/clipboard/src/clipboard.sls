@@ -3,7 +3,7 @@
 
 ;; A paste puts its text on the kill ring, where this plugin would copy
 ;; it back to the computer's clipboard, which holds it already.
-(define %pasted #f)
+(define %pasting (make-thread-parameter #f))
 
 (define (%text item key)
   (let ([text (cdr (or (assoc key item) '(#f . #f)))])
@@ -13,9 +13,9 @@
 
 (define (%paste client item)
   (let ([text (%text item "text")])
-    (set! %pasted text)
-    (views:call-with-view (layout:selected-view)
-      (lambda () (keys:run-as-input client editing:paste text)))))
+    (parameterize ([%pasting text])
+      (views:call-with-view (layout:selected-view)
+        (lambda () (keys:run-as-input client editing:paste text))))))
 
 (define (copy-to! client text)
   (unless (web:client? client)
@@ -26,9 +26,8 @@
 
 (define (copy entry)
   (let ([text (kill-ring:text entry)] [client (web:current-client)])
-    (cond
-      [(equal? text %pasted) (set! %pasted #f)]
-      [client (copy-to! client text)])))
+    (when (and client (not (equal? text (%pasting))))
+      (copy-to! client text))))
 
 ;; A browser offers its clipboard only to a page served over HTTPS or
 ;; from localhost, and may refuse it when the page is not focused.

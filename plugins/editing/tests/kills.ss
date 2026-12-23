@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (test-runner) (buffers) (views) (kill-ring) (editing) (minibuffer) (completion)
+(import (tuna) (test) (test-user) (test-runner) (options) (keys) (buffers) (views) (kill-ring) (editing) (minibuffer) (completion)
         (editing-test scene) (editing-test md) (completion-test sessions) (minibuffer-test reading))
 
 (editing-test/scene:take-said!)
@@ -290,3 +290,19 @@
   (editing-test/scene:show! (editing-test/md:doc '() (editing-test/md:para '() "Last.\n")) 7)
   (test-user:press! "M-d")
   (check-equal? '("newest") (editing-test/scene:kills 1)))
+
+(test "where keys are secret, a kill deletes, a paste inserts and a region is marked, and none of their text is kept"
+  (editing-test/scene:show-marked! "|kept")
+  (test-user:press! "C-SPC C-e")
+  (kill-ring:push! (list "newest"))
+  (let ([b (editing-test/scene:show! "one two three" 1)] [selection (editing:primary-selection)])
+    (define (kept) (list (editing-test/scene:kills 1) (eq? selection (editing:primary-selection))))
+    (buffers:with-buffer b (options:set-local! keys:secret? #t))
+    (test-user:press! "M-d")
+    (test-user:press! "C-SPC M-f C-w")
+    (check-equal? " three" (editing-test/scene:text))
+    (test-user:press! "C-SPC C-e M-w")
+    (check-equal? '(("newest") #t) (kept))
+    (editing-test/scene:run editing:paste "!")
+    (check-equal? " three!" (editing-test/scene:text))
+    (check-equal? '(("newest") #t) (kept))))

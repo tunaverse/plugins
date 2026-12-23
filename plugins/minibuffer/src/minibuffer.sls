@@ -99,6 +99,7 @@
    history-of entries-of prompt-chosen prompt-chosen-set! default-of shown-in prompt-keymaps prompt-keymaps-set! prompt-message prompt-message-set!
    prompt-recalled prompt-recalled-set! prompt-typed prompt-typed-set! prompt-ended? prompt-node prompt-parts
    input-range input-text prompt-holding prompt-at start-prompt! end-prompt! answer! prompt-of
+   prompt-secret keep-secret! prompt-shown-to prompt-shown-to-set! hide-typed! typed-char
    setups prompt-keymaps-at quit-condition without-cancels bar-view narrow-views! at-bottom bottom-prompt
    write-content! write-question! prompt-answer prompt-resume-set! clear-messages! prompt-before-id live-view)
 
@@ -117,7 +118,8 @@
             (mutable ended? prompt-ended? prompt-ended?-set!) (mutable resume prompt-resume prompt-resume-set!)
             (mutable answer prompt-answer prompt-answer-set!) (mutable before-id prompt-before-id prompt-before-id-set!)
             (mutable point prompt-point prompt-point-set!) (mutable final prompt-final prompt-final-set!)
-            (immutable entries entries-of) (mutable chosen prompt-chosen prompt-chosen-set!)))
+            (immutable entries entries-of) (mutable chosen prompt-chosen prompt-chosen-set!)
+            (mutable secret prompt-secret prompt-secret-set!) (mutable shown-to prompt-shown-to prompt-shown-to-set!)))
 
   (define (check-prompt who p)
     (unless (prompt-record? p)
@@ -178,10 +180,63 @@
 
   ;; An ended prompt keeps its last input, for prompt-ended's entries.
   (define (input-text p)
-    (if (prompt-ended? p)
-        (prompt-final p)
-        (let-values ([(s e) (input-range p)])
-          (document:text (buffers:document buffer) s e))))
+    (cond
+      [(prompt-ended? p) (prompt-final p)]
+      [else
+       (let*-values ([(s e) (input-range p)] [(text) (document:text (buffers:document buffer) s e)])
+         (if (prompt-secret p)
+             (list->string (map (lambda (c) (typed-char p c)) (string->list text)))
+             text))]))
+
+  ;; Any command may read the text at point, and searches, completions,
+  ;; histories and messages keep or show what they read. So a secret
+  ;; prompt's input holds stand-ins, and the prompt keeps what each stands
+  ;; for. A stand-in stands for the same character wherever a command puts
+  ;; it, as when it moves or copies text it read, and a character with no
+  ;; stand-in yet, as when a cancel comes between an edit and this, is
+  ;; itself, so the input always reads as what was typed. Two of the same
+  ;; character get two stand-ins, or a reader could tell them alike; past
+  ;; the last one a character stays, since the answer must be right.
+  (define first-stand-in #x100000)
+  (define last-stand-in #x10FFFD)
+
+  (define (typed-char p c) (hashtable-ref (prompt-secret p) c c))
+
+  (define (stand-in! p c)
+    (let* ([typed (prompt-secret p)] [n (fx+ first-stand-in (hashtable-size typed))])
+      (if (fx> n last-stand-in)
+          c
+          (let ([hidden (integer->char n)])
+            (hashtable-set! typed hidden c)
+            hidden))))
+
+  (define (hide-typed! p)
+    (let ([doc (buffers:document buffer)])
+      (define (typed? t) (and (char? t) (not (hashtable-contains? (prompt-secret p) t))))
+      (let-values ([(s e) (input-range p)])
+        (let loop ([at s])
+          (when (fx< at e)
+            (if (typed? (document:token doc at))
+                (let run ([end at] [acc '()])
+                  (let ([t (and (fx< end e) (document:token doc end))])
+                    (if (typed? t)
+                        (run (fx+ end 1) (cons (stand-in! p t) acc))
+                        (begin
+                          (write! at end (list->string (reverse acc)))
+                          (loop end)))))
+                (loop (fx+ at 1))))))))
+
+  ;; The minibuffer's keys are secret while its innermost prompt, the one
+  ;; that takes them, is.
+  (define (settle-secrecy!)
+    (buffers:with-buffer buffer
+      (if (and (pair? prompts) (prompt-secret (car prompts)))
+          (options:set-local! keys:secret? #t)
+          (options:unset-local! keys:secret?))))
+
+  (define (keep-secret! p)
+    (prompt-secret-set! p (make-eqv-hashtable))
+    (settle-secrecy!))
 
   (define (write-question! p text)
     (let ([q (car (prompt-parts (prompt-node p)))])
@@ -273,21 +328,25 @@
             (narrow-views! p)
             (let-values ([(s e) (input-range p)]) (views:set-point! v e))
             (layout:select! v)
-            (set-other-view! v #t))))))
+            (set-other-view! v #t)
+            (settle-secrecy!))))))
 
   ;; Only the innermost prompt's end moves the selection: an outer one
   ;; ending while an inner one waits leaves the inner one selected. A
-  ;; prompt whose start raised may have no node.
+  ;; prompt whose start raised may have no node. What prompt-ended's
+  ;; entries read of a secret prompt is nothing, however it ended.
   (define (end-prompt! p)
     (unless (prompt-ended? p)
       (without-cancels
         (lambda ()
           (let ([v (live-view (shown-id p))] [n (prompt-node p)] [before (live-view (prompt-before-id p))]
                 [innermost? (and (pair? prompts) (eq? p (car prompts)))])
-            (prompt-final-set! p (if n (input-text p) ""))
+            (prompt-final-set! p (if (and n (not (prompt-secret p))) (input-text p) ""))
+            (prompt-secret-set! p #f)
             (prompt-ended?-set! p #t)
             (set! prompts (remq p prompts))
             (when n (write! (document:node-start n) (document:node-end n) ""))
+            (settle-secrecy!)
             (let ([selected? (and innermost? v (eq? (layout:selected-view) v))])
               (cond
                 [(pair? prompts)
@@ -317,7 +376,12 @@
     (let ([resume (prompt-resume p)])
       (when resume
         (prompt-resume-set! p #f)
-        (resume thunk)))))
+        (resume thunk))))
+
+  ;; A record is printed with its fields, and a report prints what an
+  ;; error names.
+  (record-writer (record-type-descriptor prompt-record)
+    (lambda (p port wr) (display "#<prompt>" port))))
 
 (import %internals)
 
@@ -487,7 +551,7 @@
        (assertion-violation 'minibuffer:read "not in a task"))
      (let* ([t (current-task)]
             [p (make-prompt (fx+ 1 (fold-left (lambda (m p) (fxmax m (prompt-depth p))) 0 prompts))
-                            t h default #f #f '() #f 0 #f #f #f #f #f #f #f entries #f)])
+                            t h default #f #f '() #f 0 #f #f #f #f #f #f #f entries #f #f #f)])
        ;; A stop reaches no handler, so the prompt ends in a winder; the
        ;; winder also runs at the read's own pause, where it must stay.
        (dynamic-wind
@@ -633,83 +697,55 @@
 
 (tables:define-table password-keymap "Added to the prompt of each password question.")
 
-;; While a secret prompt is open the minibuffer's keys are secret, which
-;; also keeps them from its undo history.
-(define %secrets (make-weak-eq-hashtable))
-
-(define (%secret-prompts) (filter (lambda (p) (eq-hashtable-contains? %secrets p)) prompts))
-
-(define (%keep-secrets! on?)
-  (buffers:with-buffer buffer
-    (if on?
-        (options:set-local! keys:secret? #t)
-        (options:unset-local! keys:secret?))))
-
 (modes:define-minor-mode password-mode
   "Whether point is in a prompt that reads a password."
   (state ()
     (let ([p (%prompt-holding-point)])
-      (and p (eq-hashtable-contains? %secrets p)))))
+      (and p (prompt-secret p) #t))))
 
 (define (%password-prompt who)
   (let ([p (%prompt-holding-point)])
-    (if (and p (eq-hashtable-contains? %secrets p))
+    (if (and p (prompt-secret p))
         p
-        (or (find (lambda (p) (eq-hashtable-contains? %secrets p)) prompts)
+        (or (find prompt-secret prompts)
             (assertion-violation who "no password question waits")))))
 
 (commands:define-command (toggle-password-shown)
-  "Shows the password question's input, or hides it again."
-  (let ([p (%password-prompt 'minibuffer:toggle-password-shown)])
-    (eq-hashtable-set! %secrets p (not (eq-hashtable-ref %secrets p #f)))))
+  "Shows the password question's input in the browser that asks, and in no other, or hides it again."
+  (let ([p (%password-prompt 'minibuffer:toggle-password-shown)] [client (web:current-client)])
+    (prompt-shown-to-set! p (and (not (eq? (prompt-shown-to p) client)) client))))
 
 (commands:define-command (clear-password)
   "Clears the password question's input."
   (set-input! (%password-prompt 'minibuffer:clear-password) ""))
 
-;; The input is erased before the prompt ends, so an ended prompt, which
-;; keeps its last input for prompt-ended's entries, keeps none.
-(commands:define-command (exit-password)
-  "Ends the password question with its input as the answer, erasing the input."
-  (let* ([p (%password-prompt 'minibuffer:exit-password)] [text (input-text p)])
-    (set-input! p "")
-    (exit! p text)))
-
-;; Drawn in place of each character, so the text never reaches the page,
-;; and each character is a span of its own, so the cursor stands between
-;; dots as between characters.
+;; A character shown is drawn in its stand-in's place, and a dot over any
+;; other whatever the buffer holds there, for a view no browser draws too.
+;; Each is a span of its own, so the cursor stands between them.
 (define (%password-spans view client start end)
   (if (eq? (views:buffer view) buffer)
-      (fold-left
-        (lambda (acc p)
-          (if (eq-hashtable-ref %secrets p #f)
-              acc
-              (let-values ([(s e) (input-range p)])
-                (let loop ([q (fxmax s start)] [acc acc])
-                  (if (fx< q (fxmin e end))
-                      (loop (fx+ q 1) (cons (list q (fx+ q 1) '((replace . "\x2022;"))) acc))
-                      acc)))))
-        '() (%secret-prompts))
+      (let ([doc (buffers:document buffer)])
+        (define (drawn p q)
+          (let ([t (document:token doc q)])
+            (if (and client (char? t) (eq? (prompt-shown-to p) client)) (string (typed-char p t)) "\x2022;")))
+        (fold-left
+          (lambda (acc p)
+            (let-values ([(s e) (input-range p)])
+              (let loop ([q (fxmax s start)] [acc acc])
+                (if (fx< q (fxmin e end))
+                    (loop (fx+ q 1) (cons (list q (fx+ q 1) (list (cons 'replace (drawn p q)))) acc))
+                    acc))))
+          '() (filter prompt-secret prompts)))
       '()))
 
 (define (read-password question)
   (unless (string? question)
     (assertion-violation 'minibuffer:read-password "not a string" question))
-  (let ([taken #f])
-    (dynamic-wind
-      void
-      (lambda ()
-        (call-with-setup
-          (lambda (p)
-            (set! taken p)
-            (eq-hashtable-set! %secrets p #f)
-            (%keep-secrets! #t)
-            (add-keymap! p password-keymap))
-          (lambda () (%read question #f #f))))
-      (lambda ()
-        (when (and taken (prompt-ended? taken))
-          (eq-hashtable-delete! %secrets taken)
-          (when (null? (%secret-prompts)) (%keep-secrets! #f)))))))
+  (call-with-setup
+    (lambda (p)
+      (keep-secret! p)
+      (add-keymap! p password-keymap))
+    (lambda () (%read question #f #f))))
 
 (tables:define-table multiple-choice-keymap "Added to the prompt of each one-key choice.")
 
@@ -785,7 +821,14 @@
 (define (%input-edited b e)
   (when (and (eq? b buffer) (not (buffers:edit-silent? e)))
     (let ([p (prompt-holding (buffers:edit-start e))])
-      (when p (input-changed p)))))
+      (when p
+        (when (prompt-secret p) (hide-typed! p))
+        (input-changed p)))))
+
+;; A cancel can end a command between its edit and buffers:after-edit's
+;; entries; none lands while commands:after-command's run.
+(define (%hide-left-typed command)
+  (for-each (lambda (p) (when (prompt-secret p) (hide-typed! p))) prompts))
 
 (define (%prompt-keymaps client posn)
   (if posn
@@ -887,7 +930,7 @@
   (list exit abort previous-history next-history mouse-set-point))
 (tables:set! commands:command-modes answer-yes (list y-or-n-mode))
 (for-each (lambda (command) (tables:set! commands:command-modes command (list password-mode)))
-          (list toggle-password-shown clear-password exit-password))
+          (list toggle-password-shown clear-password))
 (tables:set! commands:command-modes answer-multiple-choice (list multiple-choice-mode))
 (tables:set! commands:command-modes answer-no (list y-or-n-mode))
 (hooks:add! keys:find-keymaps %prompt-keymaps 40)
@@ -900,13 +943,13 @@
 (options:set! ask:multiple-choice-reader read-multiple-choice)
 (keys:bind! password-keymap "TAB" toggle-password-shown)
 (keys:bind! password-keymap "C-u" clear-password)
-(keys:remap! password-keymap exit exit-password)
 (keys:bind! multiple-choice-keymap "<printing-char>" answer-multiple-choice)
 (keys:remap! multiple-choice-keymap exit answer-multiple-choice)
 (tables:set! web:stylesheets 'minibuffer "minibuffer/minibuffer.css")
 (tables:set! views:span-sources %password-spans 0)
 (tables:set! views:span-sources %keys-prompt-spans 0)
 (hooks:add! buffers:after-edit %input-edited)
+(hooks:add! commands:after-command %hide-left-typed -100)
 (hooks:add! buffers:kill-queries %keep-buffer)
 (advice-add! echo-area:hidden? %hide-echo-area)
 (advice-add! keys:press! %clear-on-key)

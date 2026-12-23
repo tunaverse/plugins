@@ -970,7 +970,7 @@
       v)))
 
 (options:define-option secret? #f boolean?
-  "Whether keys typed while a view of this buffer is selected are secret, set locally in a buffer that reads a password; a plugin that records keys or what they type, as lossage and undo do, records none of it.")
+  "Whether keys typed while a view of this buffer is selected are secret, set locally in a buffer that reads a password; a plugin that keeps keys, or what they type, kill or select, as lossage, undo and editing do, keeps none of it.")
 
 (define (bind! keymap keys binding)
   (check-main-thread 'keys:bind!)
