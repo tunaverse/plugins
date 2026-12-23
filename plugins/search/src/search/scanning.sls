@@ -136,9 +136,9 @@
         [else (fxmin (subject-end s) (after-structure doc p))])))
 
   ;; ^ and $ match at every line's start and end, as Emacs's do.
-  (define (compile-pattern pattern caseless?)
+  (define (compile-pattern pattern caseless? memory-limit)
     (pcre2-compile pattern (if caseless? (pcre2-options utf ucp multiline caseless) (pcre2-options utf ucp multiline))
-                   (pcre2-jit-modes complete partial-hard)))
+                   (pcre2-jit-modes complete partial-hard) memory-limit))
 
   (define (characters-before doc p n floor)
     (let* ([at (document:offset doc p characters)] [target (fxmax (document:offset doc floor characters) (fx- at n))])

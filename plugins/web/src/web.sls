@@ -231,13 +231,10 @@
   (define server-settings #f)
   (define started? #f)
   (define start-posted? #f)
-  ;; Each Host a request may name, with the origins its page may have.
   (define allowed '())
-  ;; Whether every request comes over the socket file.
   (define by-file? #f)
   (define proxy-secret #f)
   (define reported-types '())
-  ;; A port's number, a socket file's path or #f.
   (define listening-on #f)
   (define first-free-port 7337)
 
@@ -2234,12 +2231,15 @@
   "The port Tuna listens on, on 127.0.0.1 and on web:listen-also; #f for 7337 or the next free port above it."
   (lambda (v) (restart-server!)))
 
-(options:define-option socket-file #f
+;; An app starts Tuna with the variable set, so that no mistake in init.ss
+;; can cut the app off from the Tuna inside it.
+(options:define-option socket-file
+  (let ([file (getenv "TUNA_WEB_SOCKET")]) (and file (not (string=? file "")) file))
   (lambda (v)
     (or (not v)
         (and (string? v) (fx> (string-length v) 0) (not (memv #\nul (string->list v)))
              (or (home-path? v) (not (char=? (string-ref v 0) #\~))))))
-  "A socket file Tuna listens on in place of web:port and web:listen-also, for an app that shows Tuna's page at tuna://localhost; its mode is 600, so no other user can open it. A relative name starts at the folder Tuna was started in. #f for a port."
+  "A socket file Tuna listens on in place of web:port and web:listen-also, for an app that shows Tuna's page at tuna://localhost; its mode is 600, so no other user can open it. A relative name starts at the folder Tuna was started in. #f for a port. By default the environment variable TUNA_WEB_SOCKET, or #f."
   (lambda (v) (restart-server!)))
 
 (options:define-option hosts '() (lambda (v) (and (list? v) (for-all string? v)))

@@ -95,3 +95,16 @@
   (let ([refused-value? (lambda (c) (and (who-condition? c) (eq? 'options:set! (condition-who c))))])
     (for-each (lambda (v) (check-raises refused-value? (options:set! web:socket-file v)))
       (list "" "~other/web.sock" 'web.sock "a\x0;b"))))
+
+(test "TUNA_WEB_SOCKET is the option's default, unless it is empty, with no line in init.ss for it"
+  (let ([home (string-append (getenv "HOME") "/by-variable")])
+    (define (run variable)
+      (let-values ([(status output errors)
+                    (processes:run (car (command-line)) '() ""
+                      (processes:options [directory home] [separate-stderr #t]
+                        [environment (cons (cons "TUNA_WEB_SOCKET" variable) (test-runner:home-environment home))]))])
+        (list status (utf8->string output) (utf8->string errors))))
+    (test-runner:make-home! home "socket-file/by-variable.ss")
+    (check-equal? '(0 "Tuna is at app.sock\n(\"app.sock\" #t #f)\n" "") (run "app.sock"))
+    (check-equal? '(0 #t "")
+      (let ([r (run "")]) (list (car r) (string=? "Tuna is at http://127.0.0.1:" (substring (cadr r) 0 28)) (caddr r))))))
