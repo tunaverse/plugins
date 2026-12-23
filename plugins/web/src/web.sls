@@ -6,13 +6,14 @@
 ;; The server's threads run this code, so none of it may be a top-level
 ;; definition, which can change under a running thread.
 (module %internals
-  (client-record? code-client? connected-clients give-screen! call-page await-answers skip-question refuse-resumed
+  (client-record? code-client? connected-clients give-screen! call-page await-answers skip-question refuse-resumed refuse-handled
    install-quit-test! late-event-count ignored-answer-count refused-post-count start-server! restart-server!
    stop-server! allow-hosts! refresh-head-files! refresh-file-entries! file-entry-url file-entry-path
    refresh-upload-handlers! post-start! release-first-screens! relative-path split-path home-path? action-name?
    on-main-thread? open-code-client! post-code-input! post-code-report! close-code-client! wait-until-applied
    add-publication! drop-publication! published-path?
-   listening-url as-page-would suspend-for-client-input suspend-holding-client call-holding-client command-waiting?)
+   listening-url as-page-would suspend-for-client-input suspend-holding-client call-holding-client command-waiting?
+   running-input-number started-input-field)
 
   (define main-thread (get-thread-id))
   (define lock (make-mutex))
@@ -25,8 +26,8 @@
       [(_ e1 e2 ...)
        (call-with-cancellation-masked (lambda (restore) (with-mutex lock e1 e2 ...)))]))
 
-  ;; Only the main thread uses through and removal-timer; the lock guards
-  ;; the other mutable fields.
+  ;; Only the main thread uses removal-timer; the lock guards the other
+  ;; mutable fields.
   ;; FIRST is the screen the page carries: #f until a batch draws one,
   ;; and the symbol served once the page has gone with it. TITLE is the
   ;; one the page shows, as far as this plugin knows; #f when it cannot
@@ -39,10 +40,12 @@
   ;; and the gap fields hold the timer that waits for it. ANSWERED holds
   ;; the numbers of the reports given to a waiting command ahead of their
   ;; turn, and RESUMED the task so answered until an input of the page
-  ;; next runs. POSTED counts the inputs handed to the main loop that it
-  ;; has not yet taken up, and DISCARDS the times the page's unrun input
-  ;; was discarded: an input handed over before a discard is told from
-  ;; one handed over since by the count it was given.
+  ;; next runs. THROUGH is the last input given to its handler: every
+  ;; input after it is unrun. FINISHED is the input up to which every
+  ;; input has ended, and ENDED holds the runs of ended inputs after it
+  ;; and the runs refused or discarded among the recent ones up to it,
+  ;; which each screen tells the page; INPUTS-SHOWN is what the last
+  ;; screen sent told.
   ;; FENCE is #f, or unreported once the page's unrun input was discarded,
   ;; reported once the page can be drawn the failure, and then the number
   ;; of the first screen sent since: an input from a page that had not
@@ -52,7 +55,7 @@
   (define-record-type (client make-client client-record?)
     (sealed #t)
     (fields id number code
-            inputs (mutable next-input) (mutable seen-input) (mutable input-gap) (mutable posted) (mutable discards)
+            inputs (mutable next-input) (mutable seen-input) (mutable input-gap) (mutable finished) (mutable ended)
             reports (mutable next-report) (mutable seen-report) (mutable report-gap) (mutable answered)
             (mutable removed?) (mutable stream)
             (mutable through) (mutable removal-timer)
@@ -60,16 +63,16 @@
             (mutable waiting) (mutable waiting-timer) (mutable calls) (mutable call-count)
             (mutable links) (mutable scripts-version) (mutable title) (mutable first)
             (mutable held) (mutable own-waits) (mutable deferred) (mutable item-tasks) (mutable quit-cancelled)
-            (mutable quit-tests) (mutable question) (mutable wait) (mutable resumed) (mutable fence) (mutable fenced)
-            (mutable held-shown?) (mutable input-readers) (mutable applied-waiters))
+            (mutable quit-tests) (mutable quits) (mutable question) (mutable wait) (mutable resumed) (mutable fence) (mutable fenced)
+            (mutable inputs-shown) (mutable input-readers) (mutable applied-waiters))
     (protocol
       (lambda (new)
         (lambda (id number code links scripts-version)
           (new id number code
-               (make-eqv-hashtable) 1 0 #f 0 0
+               (make-eqv-hashtable) 1 0 #f 0 '()
                (make-eqv-hashtable) 1 0 #f '()
                #f #f 0 #f #f 0 #f 0 '() #f #f '() 0
-               links scripts-version "Tuna" #f 0 '() '() '() #f '() 0 #f #f #f 0 #f '() '())))))
+               links scripts-version "Tuna" #f 0 '() '() '() #f '() '() 0 #f #f #f 0 #f '() '())))))
 
   (define-record-type own-wait
     (sealed #t)
@@ -85,6 +88,97 @@
   (define-record-type parked
     (sealed #t)
     (fields item after applied))
+
+  (define-record-type ended-run
+    (sealed #t)
+    (fields first last outcome))
+
+  ;; A page has the inputs it gave out recently still in mind, and a run
+  ;; it is told of may be a long one.
+  (define recent-inputs 64)
+
+  ;; The input whose handler runs in the current task. A forked thread
+  ;; inherits the parameter but handles no input, so the task is kept.
+  (define-record-type handled-input
+    (sealed #t)
+    (fields client number task (mutable ended?)))
+
+  (define current-input (make-thread-parameter #f))
+
+  (define (handling-input)
+    (let ([i (current-input)])
+      (and i (eq? (handled-input-task i) (current-task)) (not (handled-input-ended? i)) i)))
+
+  (define (running-input-number)
+    (let ([i (handling-input)])
+      (and i (handled-input-number i))))
+
+  (define started-items (make-weak-eq-hashtable))
+
+  (define (started-input-field c name)
+    (field (with-lock (hashtable-ref started-items c '())) name))
+
+  ;; Caller holds the lock. An input that has ended is never told another
+  ;; outcome.
+  (define (end-inputs! c first last outcome)
+    (let loop ([runs (client-ended c)] [from (fxmax first (fx+ (client-finished c) 1))] [kept '()] [count 0])
+      (define (done runs count)
+        (settle-ended! c (append (reverse kept) runs))
+        count)
+      (cond
+        [(fx> from last) (done runs count)]
+        [(or (null? runs) (fx< last (ended-run-first (car runs))))
+         (done (cons (make-ended-run from last outcome) runs) (fx+ count (fx- last from) 1))]
+        [(fx< (ended-run-last (car runs)) from) (loop (cdr runs) from (cons (car runs) kept) count)]
+        [(fx< from (ended-run-first (car runs)))
+         (let ([to (fx- (ended-run-first (car runs)) 1)])
+           (loop (cdr runs) (fx+ (ended-run-last (car runs)) 1)
+                 (cons* (car runs) (make-ended-run from to outcome) kept) (fx+ count (fx- to from) 1)))]
+        [else (loop (cdr runs) (fx+ (ended-run-last (car runs)) 1) (cons (car runs) kept) count)])))
+
+  ;; Caller holds the lock. RUNS are in order and apart.
+  (define (settle-ended! c runs)
+    (let* ([runs (fold-right
+                   (lambda (r acc)
+                     (if (and (pair? acc) (eq? (ended-run-outcome r) (ended-run-outcome (car acc)))
+                              (fx= (fx+ (ended-run-last r) 1) (ended-run-first (car acc))))
+                         (cons (make-ended-run (ended-run-first r) (ended-run-last (car acc)) (ended-run-outcome r)) (cdr acc))
+                         (cons r acc)))
+                   '() runs)]
+           [finished (fold-left (lambda (f r) (if (fx<= (ended-run-first r) (fx+ f 1)) (fxmax f (ended-run-last r)) f))
+                                (client-finished c) runs)]
+           [oldest (fx- finished (fx- recent-inputs 1))])
+      (client-finished-set! c finished)
+      (client-ended-set! c
+        (fold-right
+          (lambda (r acc)
+            (cond
+              [(fx< (ended-run-last r) oldest) acc]
+              [(and (fx<= (ended-run-last r) finished) (eq? (ended-run-outcome r) 'applied)) acc]
+              [(fx< (ended-run-first r) oldest) (cons (make-ended-run oldest (ended-run-last r) (ended-run-outcome r)) acc)]
+              [else (cons r acc)]))
+          '() runs))))
+
+  ;; Caller holds the lock.
+  (define (ended? c n)
+    (or (fx<= n (client-finished c))
+        (exists (lambda (r) (fx<= (ended-run-first r) n (ended-run-last r))) (client-ended c))))
+
+  (define none-ended (json->string (vector 0 (vector))))
+
+  ;; Caller holds the lock.
+  (define (inputs-text c)
+    (json->string
+      (vector (client-finished c)
+              (list->vector
+                (map (lambda (r) (vector (ended-run-first r) (ended-run-last r) (symbol->string (ended-run-outcome r))))
+                     (client-ended c))))))
+
+  ;; Caller holds the lock.
+  (define (end-handled! i outcome)
+    (let ([c (handled-input-client i)])
+      (handled-input-ended?-set! i #t)
+      (end-inputs! c (handled-input-number i) (handled-input-number i) outcome)))
 
   ;; SECONDS is the limit, read when the wait begins since a server thread
   ;; may start the timer. DRAWN? is whether the client has been given a
@@ -249,11 +343,15 @@
 
   ;; A reader holds its client from the call of its resume, so a key
   ;; typed after the one it takes acts on what the reader made of it.
+  ;; The input whose handler became the reader is applied: what the page
+  ;; sends next is what it reads.
   (define (suspend-for-client-input c receiver)
-    (let ([t (current-task)])
+    (let ([t (current-task)] [i (handling-input)])
       (holding c
         (lambda (hold!)
-          (with-lock (client-input-readers-set! c (cons t (client-input-readers c))))
+          (with-lock
+            (when (and i (eq? (handled-input-client i) c)) (end-handled! i 'applied))
+            (client-input-readers-set! c (cons t (client-input-readers c))))
           (suspend (lambda (resume) (receiver (lambda (thunk) (resume thunk) (hold!))))))
         (lambda () (client-input-readers-set! c (remq t (client-input-readers c)))))))
 
@@ -378,7 +476,8 @@
       [(hashtable-contains? (client-inputs c) n) #f]
       [else
        (when (quit? c item)
-         (quit-item-task! c n))
+         (quit-item-task! c n)
+         (client-quits-set! c (cons n (unrun-quits c))))
        (hashtable-set! (client-inputs c) n (make-parked item after applied))
        (client-seen-input-set! c (fxmax n (client-seen-input c)))
        (client-seen-report-set! c (fxmax after (client-seen-report c)))
@@ -450,13 +549,17 @@
   ;; Caller holds the lock. An input typed before the page showed that
   ;; its input was discarded would act on a place the user has not seen,
   ;; so it is discarded too; the first typed after it lifts the fence.
+  ;; A discarded input runs nothing, so no batch would draw what became
+  ;; of it but for the one posted here.
   (define (dispatch-input! c n input)
     (assert (fx= n (client-next-input c)))
     (client-next-input-set! c (fx+ n 1))
     (let ([fence (client-fence c)] [item (parked-item input)])
       (cond
         [(and fence (not (and (fixnum? fence) (fx>= (parked-applied input) fence))))
-         (client-fenced-set! c (fx+ (client-fenced c) 1))]
+         (client-fenced-set! c (fx+ (client-fenced c) 1))
+         (end-inputs! c n n 'discarded)
+         (enqueue! (lambda () (post-as-web void)))]
         [else
          (when fence
            (let ([fenced (client-fenced c)])
@@ -465,9 +568,7 @@
              (when (fx> fenced 0)
                (enqueue! (lambda () (post-as-web (lambda () (report-fenced fenced))))))))
          (set! queued (fx+ queued 1))
-         (client-posted-set! c (fx+ (client-posted c) 1))
-         (let ([discards (client-discards c)])
-           (spawn-as-web (lambda (restore) (run-item c n item discards restore))))])))
+         (spawn-as-web (lambda (restore) (run-item c n item restore)))])))
 
   (define (report-fenced count)
     (report-warning 'web "~a more ~a typed before that showed ~a not run"
@@ -570,6 +671,7 @@
   ;; applied, so it has no fence: what it posts after the failure runs.
   (define (discard-parked! c)
     (let ([count (hashtable-size (client-inputs c))])
+      (end-inputs! c (client-next-input c) (client-seen-input c) 'discarded)
       (hashtable-clear! (client-inputs c))
       (client-next-input-set! c (fxmax (client-next-input c) (fx+ (client-seen-input c) 1)))
       (unless (client-code c)
@@ -581,13 +683,13 @@
     (fx+ (discard-held! c) (discard-parked! c)))
 
   ;; Caller holds the lock. An input handed to the main loop and not yet
-  ;; taken up is in neither list, so it is counted here and dropped when
-  ;; its turn comes, by the count it was handed over with.
+  ;; taken up is in no list, so it is ended here and dropped when its
+  ;; turn comes.
   (define (discard-held! c)
-    (let ([deferred (length (client-deferred c))])
-      (client-deferred-set! c '())
-      (client-discards-set! c (fx+ (client-discards c) 1))
-      (fx+ deferred (client-posted c))))
+    (client-deferred-set! c '())
+    (end-inputs! c (fx+ (client-through c) 1) (fx- (client-next-input c) 1) 'discarded))
+
+  (define (unrun-quits c) (remp (lambda (n) (ended? c n)) (client-quits c)))
 
   ;; Caller holds the lock. W is the wait of the task the quit numbered N cancels.
   ;; Its wait ends here and not when the task next runs, so a second quit
@@ -597,6 +699,7 @@
   ;; first, and no fence is raised, which would discard the quit itself:
   ;; the user knows of a quit without being shown it. An input sent
   ;; before the quit that comes after it is late, and is not counted.
+  ;; Nor is an earlier quit, typed to end the command and not for it.
   ;; A quit that comes once the answer has finds no wait, though its
   ;; command may not have run again: what is held behind the command then
   ;; runs after it, as it would had the quit come a moment later.
@@ -612,7 +715,9 @@
   (define (discard-before! c n)
     (let* ([inputs (client-inputs c)]
            [before (filter (lambda (k) (fx< k n)) (vector->list (hashtable-keys inputs)))]
-           [count (fx+ (discard-held! c) (length before))])
+           [quits (length (filter (lambda (q) (fx< q n)) (unrun-quits c)))]
+           [count (fx- (fx+ (discard-held! c) (length before)) quits)])
+      (end-inputs! c (client-next-input c) (fx- n 1) 'discarded)
       (for-each (lambda (k) (hashtable-delete! inputs k)) before)
       (client-next-input-set! c (fxmax (client-next-input c) n))
       count))
@@ -754,6 +859,25 @@
             (assertion-violation 'web:refuse-answer "the calling command was not just given an answer by the client" c))
           (error who (failure-text why count))))))
 
+  ;; The inputs typed after a refused one were typed for what it would
+  ;; have made, so they are not run either. A cancel that landed after
+  ;; the discard would leave it unreported, so the raise is masked too.
+  (define (refuse-handled who why)
+    (call-with-cancellation-masked
+      (lambda (restore)
+        (let* ([i (handling-input)]
+               [count (and i
+                           (let ([c (handled-input-client i)])
+                             (with-lock
+                               (end-handled! i 'refused)
+                               (let ([count (discard-unrun! c)])
+                                 (show-fence! c)
+                                 (advance! c)
+                                 count))))])
+          (unless count
+            (assertion-violation 'web:refuse-input "no handler of a page's input is running"))
+          (error who (failure-text why count))))))
+
   (define (cancel-limit! w)
     (let ([timer (page-wait-timer w)])
       (when timer (timers:cancel! timer))))
@@ -869,16 +993,21 @@
   ;; them to run outside what it quit. An input that arrives while earlier
   ;; ones still wait joins them, since it may run before the task that
   ;; releases them continues.
-  ;; An input handed over before the page's unrun input was discarded was
-  ;; typed before the failure and counted with it, so it is dropped.
-  (define (run-item c seq item discards restore)
+  ;; An input discarded since it was handed over has ended, and does not
+  ;; run. One taken up is through under the lock, so no discard ends it
+  ;; once it runs.
+  (define (run-item c seq item restore)
     (unless (with-lock
               (set! queued (fx- queued 1))
-              (client-posted-set! c (fx- (client-posted c) 1))
-              (or (fx< discards (client-discards c))
-                  (and (or (fx> (client-held c) 0) (pair? (client-deferred c)))
-                       (begin (client-deferred-set! c (append (client-deferred c) (list (list seq item discards)))) #t))
-                  (begin (note-item-task! c) #f)))
+              (cond
+                [(ended? c seq) #t]
+                [(or (fx> (client-held c) 0) (pair? (client-deferred c)))
+                 (client-deferred-set! c (append (client-deferred c) (list (cons seq item))))
+                 #t]
+                [else
+                 (client-through-set! c seq)
+                 (note-item-task! c)
+                 #f]))
       (handle c seq item restore)))
 
   ;; An item task spawned under the lock by a task starts masked, as the
@@ -886,23 +1015,30 @@
   ;; a quit would wait for the command it is meant to stop. SEQ is an
   ;; input's number, and #f for a report.
   (define (handle c seq item restore)
+    (when seq (with-lock (hashtable-set! started-items c item)))
     (run-handler c seq restore (lambda () (handle-item c item))))
 
+  ;; An input whose handler returns or raises is applied; its wind's
+  ;; after thunk runs at each of the task's pauses too, which end
+  ;; nothing.
   (define (run-handler c seq restore run)
-    (dynamic-wind
-      (lambda () (timers:set-idle! #f))
-      (lambda ()
-        (unless (client-removed? c)
-          (when seq
-            (with-lock
-              (assert (fx= (client-held c) 0))
-              (client-resumed-set! c #f))
-            (client-through-set! c seq))
-          (parameterize ([current-client c])
-            (restore run))))
-      (lambda ()
-        (when (with-lock (fx= queued 0))
-          (timers:set-idle! #t)))))
+    (let* ([t (current-task)] [i (and seq (make-handled-input c seq t #f))])
+      (dynamic-wind
+        (lambda () (timers:set-idle! #f))
+        (lambda ()
+          (unless (client-removed? c)
+            (when seq
+              (with-lock
+                (assert (fx= (client-held c) 0))
+                (client-resumed-set! c #f)))
+            (parameterize ([current-client c] [current-input i])
+              (restore run))))
+        (lambda ()
+          (when (with-lock
+                  (when (and i (not (handled-input-ended? i)) (not (and t (memq (task-state t) '(paused woken)))))
+                    (end-handled! i 'applied))
+                  (fx= queued 0))
+            (timers:set-idle! #t))))))
 
   ;; Caller holds the lock.
   (define (release-held! c)
@@ -923,13 +1059,13 @@
                       (let ([items (client-deferred c)])
                         (and (fx= (client-held c) 0) (pair? items)
                              (begin
-                               (assert (fx= (caddr (car items)) (client-discards c)))
                                (client-deferred-set! c (cdr items))
+                               (client-through-set! c (caar items))
                                (note-item-task! c)
                                (when (pair? (cdr items)) (post-deferred! c))
                                (car items)))))])
           (when next
-            (handle c (car next) (cadr next) restore))))))
+            (handle c (car next) (cdr next) restore))))))
 
   (define (handle-item c item)
     (let* ([type (field item "type")]
@@ -1101,9 +1237,9 @@
       (fetch-options [retry (fetch-retry never)] [request-cancellation (request-cancellation disabled)]
                      [filter-signals-include "^(client|applied)$"])))
 
-  (define (screen-element n through held? content)
+  (define (screen-element n inputs content)
     (haml
-      (:main ([id "screen"] [data-count n] [data-through through] [data-tuna-held held?]
+      (:main ([id "screen"] [data-count n] [data-inputs inputs]
               [data-init "$applied = " n "; " acknowledgement])
         (raw-html content))))
 
@@ -1169,22 +1305,24 @@
 
   ;; A screen the stream library cannot hold whole would fail the stream,
   ;; and the page's next stream would be sent the same screen, so it is
-  ;; not sent at all. Caller holds the lock.
-  (define (dispatch-screen! c content through now)
+  ;; not sent at all. INPUTS is as of the draw: the screen shows nothing
+  ;; of one that ended since. Caller holds the lock.
+  (define (dispatch-screen! c content inputs now)
     (let ([size (event-size content)])
       (drop-waiting! c)
       (start-limit! c)
+      ;; A screen too large to send counts too, or each batch would try it again.
+      (client-inputs-shown-set! c inputs)
       (if (fx> size stream-limit)
           (begin (too-large c size) (wake-applied! c))
-          (let ([n (fx+ (client-count c) 1)] [stream (client-stream c)] [held? (and (client-wait c) #t)])
+          (let ([n (fx+ (client-count c) 1)] [stream (client-stream c)])
             (client-count-set! c n)
-            (client-held-shown?-set! c held?)
             (client-in-flight-set! c n)
             (client-sent-at-set! c now)
             (client-unconfirmed-set! c (append (client-unconfirmed c) (list (cons n size))))
             (enqueue!
               (lambda ()
-                (unless (or (patch-elements stream (screen-element n through held? content))
+                (unless (or (patch-elements stream (screen-element n inputs content))
                             (not (with-lock (eq? (client-stream c) stream))))
                   (stream-failed c))))))))
 
@@ -1265,13 +1403,12 @@
 
   (define (give-page-screen! c screen title)
     (let ([content (if (bytevector? screen) screen (html->bytevector screen))]
-          [through (client-through c)]
           [now (real-time)])
       (when (fx>= (fx- now files-checked) 1000)
         (set! files-checked now)
         (check-files!))
       (with-lock
-        (let ([content (content-and-calls! c content)] [last (client-last c)] [stream (client-stream c)] [w (client-wait c)])
+        (let ([content (content-and-calls! c content)] [inputs (inputs-text c)] [last (client-last c)] [stream (client-stream c)] [w (client-wait c)])
           (when w (page-wait-drawn?-set! w #t))
           (when (memq c opening)
             (client-first-set! c content)
@@ -1279,12 +1416,12 @@
           (when (and stream (not (equal? title (client-title c))))
             (client-title-set! c title)
             (enqueue! (lambda () (patch-elements stream (title-element title)))))
-          ;; A page shown that its input is held is told when it no longer
-          ;; is, though nothing else on its screen changed, and one whose
-          ;; input was discarded is sent a screen its later input can name.
+          ;; A page is told what became of its inputs, though nothing else
+          ;; on its screen changed, and one whose input was discarded is
+          ;; sent a screen its later input can name.
           (when (and stream
                      (or (eq? (client-fence c) 'reported)
-                         (not (eq? (and w #t) (client-held-shown? c)))
+                         (not (equal? inputs (client-inputs-shown c)))
                          (not (and last (bytevector=? content last)))))
             (when (eq? (client-fence c) 'reported)
               (client-fence-set! c (fx+ (client-count c) 1)))
@@ -1293,9 +1430,9 @@
                      (or (fx< (fx- now (client-sent-at c)) confirmation-wait)
                          (fx> (fx+ (unconfirmed-bytes c) (event-size content)) stream-limit)))
                 (begin
-                  (client-waiting-set! c (cons content through))
+                  (client-waiting-set! c (cons content inputs))
                   (time-waiting! c now))
-                (dispatch-screen! c content through now)))
+                (dispatch-screen! c content inputs now)))
           (unless (client-waiting c)
             (start-limit! c))))))
 
@@ -1320,7 +1457,9 @@
       (when old
         (enqueue! (lambda () (stream-close! old)))))
     (client-stream-set! c stream)
-    (client-last-set! c (let ([first (client-first c)]) (and (bytevector? first) first)))
+    (let ([first (client-first c)])
+      (client-last-set! c (and (bytevector? first) first))
+      (client-inputs-shown-set! c (and (bytevector? first) none-ended)))
     (when (eq? (client-first c) 'served)
       (client-title-set! c #f))
     (client-first-set! c 'served)
@@ -1772,7 +1911,9 @@
       (:html ([lang "en"])
         (:head
           (:meta ([charset "utf-8"]))
-          (:meta ([name "viewport"] [content "width=device-width, initial-scale=1"]))
+          ;; iOS zooms into focused text under 16 px unless a maximum is set,
+          ;; and lets a hand pinch all the same.
+          (:meta ([name "viewport"] [content "width=device-width, initial-scale=1, maximum-scale=1"]))
           (:meta ([name "color-scheme"] [content "light dark"]))
           (title-element title-text)
           (:link ([rel "icon"] [href "/web/favicon.ico"]))
@@ -2214,6 +2355,22 @@
   (unless (string? why)
     (assertion-violation 'web:refuse-answer "not a string" why))
   (refuse-resumed client who why))
+
+(define (input-number) (running-input-number))
+
+(define (input-field client name)
+  (unless (client-record? client)
+    (assertion-violation 'web:input-field "not a client" client))
+  (unless (string? name)
+    (assertion-violation 'web:input-field "not a string" name))
+  (started-input-field client name))
+
+(define (refuse-input who why)
+  (unless (symbol? who)
+    (assertion-violation 'web:refuse-input "not a name" who))
+  (unless (string? why)
+    (assertion-violation 'web:refuse-input "not a string" why))
+  (refuse-handled who why))
 
 (define (set-quit-test! client test)
   (unless (client-record? client)

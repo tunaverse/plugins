@@ -2567,11 +2567,146 @@
     (when (and v (views:buffer v)) (clear-view-marks! v)))
   (quit))
 
+;; A character no keymap names is typed by <printing-char>'s binding.
+(define (%keys-type? bindings)
+  (define (types? key) (eq? (cadr (or (assoc key bindings) '(#f #f))) self-insert))
+  (and (types? "<printing-char>") (types? "SPC")
+       (for-all (lambda (b) (or (not (fx= (string-length (car b)) 1)) (eq? (cadr b) self-insert))) bindings)))
+
+;; A key read or typed after a prefix means what the binding makes of it,
+;; and the text of a secret buffer goes to no input method.
+(define (%keys-only-reason view client)
+  (let ([b (views:buffer view)])
+    (cond
+      [(and b (buffers:with-buffer b (keys:secret?))) "the text is secret"]
+      [(keys:reading client) "a command was reading a key"]
+      [(keys:pending client) "a prefix key was pending"]
+      [(keys:prefix-description client) "a prefix argument was given"]
+      [(layout:part-mode?) "the layout was taking keys"]
+      [(not (%keys-type? (views:call-with-view view (lambda () (keys:one-key-bindings client)))))
+       "a key there runs a command other than typing"]
+      [else #f])))
+
+(define (%input-state next view client)
+  (cond
+    [(not (and (eq? view (layout:selected-view)) (views:buffer view))) 'off]
+    [(%keys-only-reason view client) 'keys]
+    [else 'text]))
+
+(define (%input-field who item name valid?)
+  (let ([v (cdr (or (assoc name item) '(#f . #f)))])
+    (unless (valid? v)
+      (assertion-violation who "not an input of this type" item))
+    v))
+
+(define (%edit-view who client)
+  (let ([view (layout:selected-view)])
+    (unless (eq? (views:input-state view client) 'text)
+      (web:refuse-input who
+        (string-append "an edit came where keys are taken: "
+          (or (%keys-only-reason view client) "the view takes no typing"))))
+    view))
+
+(define (%most-input-text? v)
+  (and (string? v) (fx<= (string-length v) 16384)))
+
+(define (%range? v)
+  (and (vector? v) (fx= (vector-length v) 2)))
+
+(commands:define-command (input-replace view from to text)
+  "Replaces the text from FROM to TO with TEXT, leaving point after it, as an input method's edit does; runs each edit a page makes natively."
+  (let* ([b (views:buffer view)] [primary (car (views:cursors view))] [edit (buffers:replace! b from to text)])
+    (place-cursor! view primary (fx+ (buffers:edit-start edit) (buffers:piece-length (buffers:edit-inserted edit))) #f)))
+
+(define (%edit-input client item)
+  (let* ([text (%input-field 'editing:edit-input item "text" %most-input-text?)]
+         [range (%input-field 'editing:edit-input item "range" %range?)]
+         [view (%edit-view 'editing:edit-input client)]
+         [from (views:input-position view item (vector-ref range 0) #f)]
+         ;; One name at both ends is one place, which a start names: an
+         ;; end would keep before text put in there since, and the range
+         ;; would replace it.
+         [span? (not (equal? (vector-ref range 0) (vector-ref range 1)))]
+         [to (views:input-position view item (vector-ref range 1) span?)])
+    (when (fx> from to)
+      (web:refuse-input 'editing:edit-input "the text it names has changed: its ends crossed"))
+    (views:call-with-view view (lambda () (keys:run-as-input client input-replace view from to text)))))
+
+(commands:define-command (%select-input view anchor head)
+  "Moves point to HEAD, with the mark at ANCHOR where the two differ, as the page's selection was moved."
+  (for-each (lambda (c) (views:remove-cursor! view c)) (cdr (views:cursors view)))
+  (let ([c (car (views:cursors view))])
+    (clear-view-marks! view)
+    (if (fx= anchor head)
+        (views:set-cursor! c head #f)
+        (place-temporary! c head anchor))))
+
+(define (%select-input-item client item)
+  (let ([view (layout:selected-view)])
+    (when (eq? (views:input-state view client) 'off)
+      (web:refuse-input 'editing:select-input "a selection moved in a view that takes no typing"))
+    (let ([anchor (views:input-position view item (cdr (or (assoc "anchor" item) '(#f . #f))) #f)]
+          [head (views:input-position view item (cdr (or (assoc "head" item) '(#f . #f))) #f)])
+      (views:call-with-view view (lambda () (keys:run-as-input client %select-input view anchor head))))))
+
+;; The page divides text into grapheme clusters, so it can move by
+;; characters only where a cursor stops between those alone.
+(define (%takes-text? b p)
+  (guard (c [(not (cancelled? c)) #f])
+    (buffers:check-takes-text 'editing:preview-kind b p p)
+    #t))
+
+(define (%preview-kind next view key command replaced)
+  (let ([kind (next view key command replaced)] [b (views:buffer view)])
+    (cond
+      [(and (member kind '("insert" "erase-back" "erase-forward" "newline" "erase-word-back" "erase-word-forward"))
+            (not (and b (%takes-text? b (views:point view)))))
+       #f]
+      [(and (member kind '("line-down" "line-up")) (not (and (line-move-visual) (views:wrap-lines))))
+       (if (string=? kind "line-down") "column-down" "column-up")]
+      [else kind])))
+
+(define (%preview-data next view)
+  (let ([b (views:buffer view)])
+    (append (list (cons "words" (word-characters-in b)) (cons "tab" (buffers:with-buffer b (views:tab-width)))
+                  (cons "replaces" (delete-selection)))
+            (next view))))
+
+(define (%preview-cursor next view c)
+  (append (list (cons "goal" (or (and (line-motion-continues?) (views:cursor-goal-x c)) 'null))
+                (cons "kept" (or (and (line-motion-continues?) (views:cursor-goal c)) 'null))
+                (cons "temporary" (and (memq c (shift-selected view)) #t)))
+          (next view c)))
+
 (hooks:add! buffers:after-edit note-change!)
 (hooks:add! commands:after-command clear-changed-marks!)
 (hooks:add! commands:after-command remember-kill!)
 (hooks:add! commands:after-command %select-active-region!)
 (advice-add! keys:keyboard-quit %quit-clears-marks)
+(advice-add! views:input-state %input-state)
+(advice-add! views:preview-kind %preview-kind)
+(advice-add! views:preview-data %preview-data)
+(advice-add! views:preview-cursor %preview-cursor)
+(tables:set! views:previews self-insert "insert")
+(tables:set! views:previews delete-backward-char "erase-back")
+(tables:set! views:previews delete-forward-char "erase-forward")
+(tables:set! views:previews delete-char "erase-forward")
+(tables:set! views:previews newline "newline")
+(tables:set! views:previews forward-word "word-forward")
+(tables:set! views:previews backward-word "word-back")
+(tables:set! views:previews backward-kill-word "erase-word-back")
+(tables:set! views:previews kill-word "erase-word-forward")
+(tables:set! views:previews forward-char "char-forward")
+(tables:set! views:previews backward-char "char-back")
+(tables:set! views:previews move-beginning-of-line "line-start")
+(tables:set! views:previews move-end-of-line "line-end")
+(tables:set! views:previews next-line "line-down")
+(tables:set! views:previews previous-line "line-up")
+(tables:set! views:previews next-logical-line "column-down")
+(tables:set! views:previews previous-logical-line "column-up")
+(tables:set! views:previews mouse-drag-region "press")
+(tables:set! web:input-handlers "edit" %edit-input)
+(tables:set! web:input-handlers "select" %select-input-item)
 
 (keys:bind! keys:global "<printing-char>" self-insert)
 (keys:bind! modes:special-keymap "<" beginning-of-buffer)

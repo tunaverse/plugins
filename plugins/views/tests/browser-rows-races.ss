@@ -61,6 +61,10 @@
              [else 'applied])))
        (vector->list (evaluate (format "window.__relay.log.slice(~a)" from)))))
 
+;; A key alone says where its move lands; one after a count does not, so
+;; the page is asked.
+(define asking-down "M-1 <down>")
+
 (define (key! key code . held)
   (evaluate
     (format "document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: '~a', code: '~a'~a }))"
@@ -144,7 +148,7 @@
   (go! (+ (line-start 9) 40))
   (let* ([from (place)] [read (read-move v (car from) 1 #f 1)])
     (relay "hold('\"q\":')")
-    (test-browser:press! page "<down>")
+    (test-browser:press! page asking-down)
     (wait-held 1)
     (style! "spaced" ".view { letter-spacing: 1.5px; }")
     (frames!)
@@ -214,7 +218,7 @@
   (go! (+ (line-start 9) 40))
   (let ([from (posts)] [before (text)])
     (relay "hold('\"q\":')")
-    (test-browser:press! page "<down>")
+    (test-browser:press! page asking-down)
     (wait-held 1)
     (buffers:replace! b (line-start 8) (line-start 8) "some words put in above the cursor by another hand ")
     (test-browser:wait-for-applied page)
@@ -225,7 +229,7 @@
       (test-runner:wait-until (lambda () (not (equal? moved (place)))))
       (settle!)
       (check-equal? want (place))
-      (check-equal? '(key ok ok) (filter (lambda (p) (memq p '(key ok short end unsupported))) (posted from))))
+      (check-equal? '(key key ok ok) (filter (lambda (p) (memq p '(key ok short end unsupported))) (posted from))))
     (buffers:replace! b (line-start 8) (+ (line-start 8) 51) "")
     (check-equal? before (text))))
 

@@ -102,10 +102,9 @@
                                         (filter (lambda (d) (not (design-tokens-test/css:prefix? "--" (car d)))) (design-tokens-test/css:rule-declarations r))))))))
 
 (test "without the token file the region and the selected view's edge still show"
-  (check-equal? '(() () () () ())
+  (check-equal? '(() () ())
     (map (lambda (r) (apply bare-tokens r))
          '(("views/views.css" "::highlight(views-region)")
-           ("views/views.css" ".view .line.region-line") ("views/views.css" ".view.nowrap .line.region-line")
            ("layout/layout.css" ".layout-view:not(.locked)") ("layout/layout.css" ".layout-view.selected:not(.locked) > .view:last-child::after")))))
 
 ;; A view's element paints the carets in its own shadow tree, by rules its

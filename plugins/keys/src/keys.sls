@@ -27,6 +27,7 @@
    temporary-prompt-of prompt?
    keymaps-of resolve-key resolve-sequence prefix-binding? lone-escape? remapped
    keymap-bindings bindings-found found-binding-keymap found-binding-sequence found-binding-command command-sequences
+   one-key-bindings-of valid-key?
    last-key key-count key-digit browser-key pointer-item-key screen-key valid-event? key-or-event? check-event event-key-clicks
    event-basic-type-of event-modifiers-of dropped-mouse-key? drag-as-click pending-typed pending-seq pending-posn make-pending
    current-press make-press current-keys current-shifted current-session current-event make-quit
@@ -471,46 +472,72 @@
           walked))
       (reverse found)))
 
-  (define-record-type where-is-walk
+  (define-record-type walk
     (sealed #t)
-    (fields keymaps escape-meta? versions sequences))
+    (fields keymaps escape-meta? versions found))
 
-  ;; One walk answers for every command until a keymap it read changes,
-  ;; as Emacs's where_is_cache does, since completion asks about each
-  ;; row's command in turn and each walk reads every binding. Whether ESC
-  ;; makes the next key Meta is an option, not a keymap, so it is kept too.
-  (define where-is-cache #f)
-
-  (define (cache-current? c keymaps)
-    (and c
-         (let same ([a (where-is-walk-keymaps c)] [b keymaps])
+  (define (walk-current? w keymaps)
+    (and w
+         (let same ([a (walk-keymaps w)] [b keymaps])
            (if (null? a) (null? b) (and (pair? b) (eq? (car a) (car b)) (same (cdr a) (cdr b)))))
-         (eq? (where-is-walk-escape-meta? c) (escape-meta?))
-         (for-all (lambda (version) (fx= (tables:version (car version)) (cdr version))) (where-is-walk-versions c))))
+         (eq? (walk-escape-meta? w) (escape-meta?))
+         (for-all (lambda (version) (fx= (tables:version (car version)) (cdr version))) (walk-versions w))))
 
-  (define (command-sequences keymaps)
-    (let ([c where-is-cache])
-      (if (cache-current? c keymaps)
-          (where-is-walk-sequences c)
+  ;; One walk answers until a keymap it read changes, as Emacs's
+  ;; where_is_cache does, since completion asks about each row's command
+  ;; in turn and each walk reads every binding. Whether ESC makes the next
+  ;; key Meta is an option, not a keymap, so it is kept too.
+  (define (kept-walk find)
+    (let ([last #f])
+      (lambda (keymaps)
+        (unless (walk-current? last keymaps)
           (let* ([versions (make-eq-hashtable)]
-                 [found (bindings-found keymaps (lambda (keymap) (eq-hashtable-set! versions keymap (tables:version keymap))))]
-                 [sequences (make-eq-hashtable)])
-            (for-each
-              (lambda (b)
-                (eq-hashtable-update! sequences (found-binding-command b)
-                  (lambda (seqs) (cons (found-binding-sequence b) seqs)) '()))
-              found)
-            (let-values ([(commands seqs) (hashtable-entries sequences)])
-              (vector-for-each
-                (lambda (command seqs)
-                  (eq-hashtable-set! sequences command
-                    (list-sort (lambda (a b) (fx< (key-count a) (key-count b))) (reverse seqs))))
-                commands seqs))
-            (let-values ([(keymaps-read read-versions) (hashtable-entries versions)])
-              (set! where-is-cache
-                (make-where-is-walk keymaps (escape-meta?) (map cons (vector->list keymaps-read) (vector->list read-versions))
-                  sequences)))
-            sequences))))
+                 [found (find keymaps (lambda (keymap) (eq-hashtable-set! versions keymap (tables:version keymap))))])
+            (let-values ([(read numbers) (hashtable-entries versions)])
+              (set! last (make-walk keymaps (escape-meta?) (map cons (vector->list read) (vector->list numbers)) found)))))
+        (walk-found last))))
+
+  (define command-sequences
+    (kept-walk
+      (lambda (keymaps read!)
+        (let ([sequences (make-eq-hashtable)])
+          (for-each
+            (lambda (b)
+              (eq-hashtable-update! sequences (found-binding-command b)
+                (lambda (seqs) (cons (found-binding-sequence b) seqs)) '()))
+            (bindings-found keymaps read!))
+          (let-values ([(commands seqs) (hashtable-entries sequences)])
+            (vector-for-each
+              (lambda (command seqs)
+                (eq-hashtable-set! sequences command
+                  (list-sort (lambda (a b) (fx< (key-count a) (key-count b))) (reverse seqs))))
+              commands seqs))
+          sequences))))
+
+  ;; Kept apart from command-sequences: while a command is read, each
+  ;; draw asks this of the prompt's keymaps and that of the ones under it.
+  ;; A prefix's bindings may all be shadowed, and it still waits for the
+  ;; next key.
+  (define one-key-bindings-of
+    (kept-walk
+      (lambda (keymaps read!)
+        (let ([seen (make-hashtable string-hash string=?)])
+          (for-each read! keymaps)
+          (fold-right
+            (lambda (keymap acc)
+              (fold-right
+                (lambda (entry acc)
+                  (let* ([k (car entry)] [i (and (string? k) (space-after k 0))] [key (if i (substring k 0 i) k)])
+                    (if (or (not (string? k)) (hashtable-contains? seen key))
+                        acc
+                        (let*-values ([(v found shifted?) (resolve-sequence keymaps key)] [(command) (remapped keymaps v)])
+                          (hashtable-set! seen key #t)
+                          (cond
+                            [(prefix-binding? v) (cons (list key #t (page-key key) #f) acc)]
+                            [(commands:command? command) (cons (list key command (page-key key) (and (not (eq? v command)) v)) acc)]
+                            [else acc])))))
+                acc (tables:entries keymap)))
+            '() keymaps)))))
 
   (define named-keys
     (let ([t (make-hashtable string-hash string=?)])
@@ -521,6 +548,26 @@
           ("ArrowRight" . "<right>") ("ArrowUp" . "<up>") ("ArrowDown" . "<down>")
           ("Home" . "<home>") ("End" . "<end>") ("PageUp" . "<prior>") ("PageDown" . "<next>")))
       t))
+
+  (define page-key-names
+    (let ([t (make-hashtable string-hash string=?)])
+      (let-values ([(browser named) (hashtable-entries named-keys)])
+        (vector-for-each (lambda (b n) (hashtable-set! t n b)) browser named))
+      t))
+
+  ;; Shift is part of a character's own name, as the browser gives it, and
+  ;; a key whose name Tuna lower-cased from the browser's cannot be named
+  ;; back.
+  (define (page-key key)
+    (cond
+      [(mouse-parts key) key]
+      [(string=? key "<printing-char>") key]
+      [else
+       (let* ([end (string-length key)] [base (base-start key 0 end)] [name (substring key base end)]
+              [page (cond [(hashtable-ref page-key-names name #f)] [(fx= (string-length name) 1) name] [else #f])])
+         (and page
+              (not (and (fx= (string-length name) 1) (shift-modifier? key 0 base)))
+              (string-append (substring key 0 base) page)))]))
 
   ;; A Mac composes a character from Option and the key, so Meta reads
   ;; the key from its place on a US keyboard; only Chromium offers the
@@ -1027,6 +1074,12 @@
   (unless (commands:command? command)
     (assertion-violation 'keys:where-is "not a command" command))
   (list-copy (eq-hashtable-ref (command-sequences (keymaps-of client #f)) command '())))
+
+;; Each a list of a key, the command it runs or #t for a prefix, and the
+;; name a page gives the key, or #f where the page cannot name it.
+(define (one-key-bindings client)
+  (check-main-thread 'keys:one-key-bindings)
+  (list-copy (one-key-bindings-of (keymaps-of client #f))))
 
 (define (press! client key)
   (check-main-thread 'keys:press!)

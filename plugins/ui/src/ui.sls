@@ -1011,7 +1011,7 @@
                          (fold-right (lambda (entry acc) (let ([h (entry view section)]) (if h (cons h acc) acc)))
                                      '() (hooks:entries section-heading-adornments))
                          '())])
-    (haml (:div.ui-section-heading
+    (haml (:div.ui-section-heading ([data-landing])
             chevron
             (views:draw-children view node)
             ellipsis
@@ -2415,7 +2415,7 @@
   (let* ([s (%tree-drawing-state d)] [n (vector-ref (%shown s) index)] [row (tree:node-row n)]
          [branch? (tree:row-branch? row)] [open? (tree:node-expanded? n)] [mark (tree:node-mark (tree-state-model s) n)])
     (haml
-      (:div.ui-tree-row ([role "treeitem"]
+      (:div.ui-tree-row ([role "treeitem"] [data-landing]
                          [aria-level (fx+ (tree:node-depth n) 1)]
                          [aria-setsize (tree:node-siblings n)]
                          [aria-posinset (fx+ (tree:node-place n) 1)]
@@ -2898,4 +2898,8 @@
 (hooks:add! keys:find-keymaps %choosing-keymaps -5)
 (tables:set! views:position-describers list describe-list)
 (tables:set! web:stylesheets 'ui "ui/ui.css")
+(tables:set! views:previews section-forward "landing-down")
+(tables:set! views:previews section-backward "section-back")
+(tables:set! views:previews tree-next-row "landing-down")
+(tables:set! views:previews tree-previous-row "landing-up")
 (hooks:add! buffers:killed forget-buffer!)

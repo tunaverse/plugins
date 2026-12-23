@@ -223,7 +223,6 @@
     (check-equal? unread (refused (landed good (vector (+ (document:length (buffers:document b)) 5) 1 0))))
     (check-equal? unread (refused (landed good (vector (line-start 15) 0 0))))
     (check-equal? unread (refused (landed good (vector (line-start 15) 1 "far"))))
-    (check-equal? unread (refused (landed good (vector 0 1 0))))
     (check-equal? unread (refused `("result" . (("to" . ,(vector good good))))))
     (check-equal? unread (refused `("result" . (("at" . ,(mark))))))
     (check-equal? (list "its page answered for another view" (list (line-start 12) (line-start 14)) #f)
@@ -233,51 +232,9 @@
 (buffers:define-kind motion-block)
 (buffers:define-kind motion-word (inline))
 
-(test "a landing off a stop is taken at the stop of its place where that stop lies between the least and the greatest position the page names as laid at the landing's point; one that names no such positions, or two that end short of the stop, do not hold the landing or are no two positions of the view in order, is refused, as is the end of a block whose stop is the next block's start"
-  (let ([nodes (buffers:make (buffers:free-name "nodes")
-                 (motion-page '()
-                   (motion-block '() "ab" (motion-word '() "cd") (motion-word '() "ef") " gh\n")
-                   (motion-block '() "ij" (motion-word '() "kl") (motion-word '() "mn") " op\n")
-                   (motion-block '() "abc")
-                   (motion-block '() "def\n")))])
-    (views:set-buffer! v nodes)
-    (test-user:settle)
-    (views-test/page:report! desktop v 1 0 #t)
-    (let* ([from (views-test/text:position-of v "cd")]
-           [off (+ (views-test/text:position-of v "kl") 2)]
-           [stop (buffers:stop nodes off)]
-           [end (+ (views-test/text:position-of v "abc") 3)]
-           [move (lambda (result)
-                   (views:set-point! v from)
-                   (test-user:settle)
-                   (press! "C-n")
-                   (let ([failed (test-runner:reports-during
-                                   (lambda () (parameterize ([top 1]) (answer! (with-facts "ok" '() result)))))])
-                     (list (map condition-message failed) (views:point v) (views:cursor-side (cursor)) (question))))]
-           [unread (list (list "its page's answer is not one its question allows") from 1 #f)])
-      (check-equal? (+ off 2) stop)
-      (check-equal? (list '() stop 1 #f) (move (landed (vector off -1 7 (vector off stop)))))
-      (check-equal? (list '() stop -1 #f) (move (landed (vector stop -1 7 (vector off stop)))))
-      (check-equal? unread (move (landed (vector off 1 7))))
-      (check-equal? unread (move (landed (vector off 1 7 (vector off (+ off 1))))))
-      (check-equal? unread (move (landed (vector off 1 7 (vector from off)))))
-      (check-equal? unread (move (landed (vector off 1 7 (vector (+ off 1) stop)))))
-      (check-equal? unread (move (landed (vector off 1 7 (vector stop off)))))
-      (check-equal? unread (move (landed (vector off 1 7 (vector off off)))))
-      (check-equal? unread (move (landed (vector off 1 7 (vector off (+ (document:length (buffers:document nodes)) 5))))))
-      (check-equal? unread (move (landed (vector off 1 7 (vector stop)))))
-      (check-equal? unread (move (landed (vector off 1 7 (vector off (+ off 1) stop)))))
-      (check-equal? unread (move (landed (vector off 1 7 (vector off "x")))))
-      (check-equal? unread (move (landed (vector off 1 7 stop))))
-      (check-equal? unread (move (landed (vector off 1 7 (vector off stop) 0))))
-      (check (not (= end (buffers:stop nodes end))))
-      (check-equal? unread (move (landed (vector end 1 7)))))
-    (views:set-buffer! v b)
-    (buffers:kill! nodes)))
-
 (buffers:define-kind motion-barred (inline) (stops none))
 
-(test "a landing inside text whose kind lets no cursor stand there is refused, whatever the page names beside it; at the node's edge it is taken at the stop outside the node; and a stop the page names by another position lands on the side the page gives for it, the downstream side where it gives none"
+(test "a landing off a stop is taken at the stop of its place, on the side the page gives; one inside text whose kind lets no cursor stand there is refused, as is one that says more"
   (let ([nodes (buffers:make (buffers:free-name "barred")
                  (motion-page '()
                    (motion-block '() "ab" (motion-barred '() "cdef") " gh\n")
@@ -286,8 +243,8 @@
     (test-user:settle)
     (views-test/page:report! desktop v 1 0 #t)
     (let* ([from (views-test/text:position-of v "ij")]
-           [inside (+ (views-test/text:position-of v "cdef") 2)]
            [first (views-test/text:position-of v "cdef")]
+           [inside (+ first 2)]
            [off (+ (views-test/text:position-of v "kl") 2)]
            [stop (buffers:stop nodes off)]
            [move (lambda (result)
@@ -298,19 +255,12 @@
                                    (lambda () (parameterize ([top 1]) (answer! (with-facts "ok" '() result)))))])
                      (list (map condition-message failed) (views:point v) (views:cursor-side (cursor)) (question))))]
            [unread (list (list "its page's answer is not one its question allows") from 1 #f)])
-      (check-equal? #f (buffers:stop nodes inside))
-      (check-equal? (- first 1) (buffers:stop nodes first))
+      (check-equal? (list #f (- first 1) (+ off 2)) (list (buffers:stop nodes inside) (buffers:stop nodes first) stop))
       (check-equal? unread (move (landed (vector inside 1 7))))
-      (check-equal? unread (move (landed (vector inside 1 7 (vector (- inside 1) (+ inside 1))))))
-      (check-equal? unread (move (landed (vector inside 1 7 (vector (- first 1) (+ inside 1)) -1))))
-      (check-equal? (list '() (- first 1) 1 #f) (move (landed (vector first 1 7 (vector (- first 1) first)))))
-      (check-equal? (list '() stop -1 #f) (move (landed (vector off -1 7 (vector off stop) -1))))
-      (check-equal? (list '() stop 1 #f) (move (landed (vector off -1 7 (vector off stop) 1))))
-      (check-equal? (list '() stop 1 #f) (move (landed (vector off -1 7 (vector off stop)))))
-      (check-equal? unread (move (landed (vector off -1 7 (vector off (- stop 1)) -1))))
-      (check-equal? unread (move (landed (vector off -1 7 (vector off stop) 2))))
-      (check-equal? unread (move (landed (vector off -1 7 (vector off stop) -1 -1))))
-      (check-equal? unread (move (landed (vector off -1 7 -1)))))
+      (check-equal? (list '() (- first 1) 1 #f) (move (landed (vector first 1 7))))
+      (check-equal? (list '() stop -1 #f) (move (landed (vector off -1 7))))
+      (check-equal? (list '() stop 1 #f) (move (landed (vector stop 1 7))))
+      (check-equal? unread (move (landed (vector off 1 7 (vector off stop))))))
     (views:set-buffer! v b)
     (buffers:kill! nodes)))
 

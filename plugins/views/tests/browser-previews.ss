@@ -1,0 +1,705 @@
+(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (json) (hooks) (web) (views) (layout) (buffers) (document)
+        (editing) (keys) (commands) (ask) (options) (tables) (haml) (isearch) (web-test relay) (views-test box) (views-test settled))
+
+(define page (test-browser:open (page-options [width 1000] [height 700]) web-test/relay:script))
+
+(views-test/box:install! page)
+
+(define (evaluate js) (views-test/settled:evaluate page js))
+
+(define (cdp! method . params)
+  (test-browser:call (lambda () (cdp-call (page-session page) method params))))
+
+(define b (buffers:make (buffers:free-name "previews") "hello world\n"))
+
+(layout:switch-to-buffer b)
+
+(define v (layout:selected-view))
+
+(define (text) (document:text (buffers:document b)))
+
+(define (relay js) (evaluate (string-append "window.__relay." js)))
+
+(define (settle!) (test-browser:wait-for-applied page))
+
+;; An iPhone's dictation sends some words with no text the page can read,
+;; which the browser then writes: __unreadable makes a beforeinput so.
+(define helpers-js
+  (string-append
+    "(() => { if (window.__layer) return true; window.__layer = true;"
+    " window.__host = () => document.querySelector('.view-lines[contenteditable=\"true\"]');"
+    " window.__lines = () => [...window.__host().querySelectorAll('.line')];"
+    " const open = (t) => t.parentElement.closest('[contenteditable=\"false\"]') === null;"
+    " window.__at = ([line, k]) => { const el = window.__lines()[line];"
+    "   const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);"
+    "   for (let t = w.nextNode(); t !== null; t = w.nextNode()) { if (!open(t)) continue; if (k <= t.data.length) return [t, k]; k -= t.data.length; }"
+    "   return [el, 0]; };"
+    " window.__text = (line) => { const el = window.__lines()[line]; if (el === undefined) return null; let s = '';"
+    "   const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); for (let t = w.nextNode(); t !== null; t = w.nextNode()) if (open(t)) s += t.data; return s; };"
+    " window.__select = (a, b) => { const [s, so] = window.__at(a); const [e, eo] = window.__at(b ?? a); document.getSelection().setBaseAndExtent(s, so, e, eo); return true; };"
+    " window.__dispatch = (inputType, data, a, b) => { const sel = document.getSelection();"
+    "   const [s, so] = a === null ? [sel.focusNode, sel.focusOffset] : window.__at(a);"
+    "   const [e, eo] = a === null ? [s, so] : window.__at(b ?? a);"
+    "   sel.setBaseAndExtent(s, so, e, eo);"
+    "   window.__host().dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType, data,"
+    "     targetRanges: [new StaticRange({ startContainer: s, startOffset: so, endContainer: e, endOffset: eo })] })); return true; };"
+    " window.__unreadable = false;"
+    " window.addEventListener('beforeinput', (e) => { if (window.__unreadable) Object.defineProperty(e, 'data', { value: null }); }, { capture: true });"
+    " window.__dimmed = () => [...(CSS.highlights.get('views-provisional') ?? [])].map((r) => {"
+    "   const x = document.createRange(); x.setStart(r.startContainer, r.startOffset); x.setEnd(r.endContainer, r.endOffset); return x.toString(); }).join('|');"
+    " window.__count = () => document.querySelector('main#screen').dataset.count;"
+    " window.__confirmed = () => import('views-layer').then((m) => m.confirmed(() => window.__host().innerHTML));"
+    " window.__caretLine = () => { const s = document.getSelection(); const lines = window.__lines();"
+    "   const line = lines.findIndex((l) => l.contains(s.focusNode)); if (line < 0) return null;"
+    "   const r = document.createRange(); r.setStart(lines[line], 0); r.setEnd(s.focusNode, s.focusOffset); return [line, [...r.toString()].length]; };"
+    " return true; })()"))
+
+(define (lines) (vector->list (evaluate "window.__lines().map((l, i) => window.__text(i))")))
+(define (line k) (evaluate (format "window.__text(~a)" k)))
+(define (dimmed) (evaluate "window.__dimmed()"))
+(define (html) (evaluate "window.__host().innerHTML"))
+(define (confirmed-html) (evaluate "window.__confirmed()"))
+(define (caret-line) (evaluate "window.__caretLine()"))
+
+(define (js-end end) (if end (format "[~a, ~a]" (car end) (cdr end)) "null"))
+
+(define (dispatch! type data a . b)
+  (evaluate (format "window.__dispatch(~s, ~a, ~a, ~a)" type (if data (json->string data) "null") (js-end a)
+                    (if (null? b) "undefined" (js-end (car b))))))
+
+(define (select! a . b)
+  (evaluate (format "window.__select(~a, ~a)" (js-end a) (if (null? b) "undefined" (js-end (car b))))))
+
+(define (browser-writes! s)
+  (evaluate "(window.__unreadable = true)")
+  (cdp! "Input.insertText" (cons "text" s))
+  (evaluate "(window.__unreadable = false)"))
+
+(define (hold!) (relay "hold('\"event\"')"))
+
+(define (press-held! name . control)
+  (test-browser:call (lambda () (page-press! page name (if (null? control) (modifiers) (modifiers control))))))
+
+(define (release!)
+  (relay "hold(null)")
+  (let loop ()
+    (when (> (vector-length (relay "bodies()")) 0)
+      (relay "send(0)")
+      (loop))))
+
+(define (outcomes) (string->json (evaluate "document.querySelector('main#screen').dataset.inputs")))
+
+(define (posted-count) (evaluate "window.__relay.log.length"))
+
+;; A receipt names an input by its number, counted here from the first
+;; input of those posted.
+(define (posted!)
+  (let* ([bodies (filter (lambda (body) (assoc "event" (string->json body))) (vector->list (relay "log.splice(0)")))]
+         [base (if (null? bodies) 0 (- (cdr (assoc "n" (cdr (assoc "event" (string->json (car bodies)))))) 1))])
+    (define (end e) (if (and (vector? e) (= 3 (vector-length e))) (vector (- (vector-ref e 0) base) (vector-ref e 1) (vector-ref e 2)) e))
+    (filter values
+      (map (lambda (body)
+             (let ([event (assoc "event" (string->json body))])
+               (and event
+                    (let* ([item (cdr event)] [field (lambda (name) (cdr (or (assoc name item) '(#f . #f))))])
+                      (case (string->symbol (field "type"))
+                        [(key) (let ([mods (field "modifiers")])
+                                 (if (and (vector? mods) (> (vector-length mods) 0)) (list 'key (field "key") mods) (list 'key (field "key"))))]
+                        [(edit) (list 'edit (field "text") (let ([r (field "range")]) (and r (vector-map end r))))]
+                        [(select) (list 'select (end (field "anchor")) (end (field "head")))]
+                        [(pointer) (list 'pointer (field "action") (end (field "caret")))]
+                        [else (list (string->symbol (field "type")))])))))
+           bodies))))
+
+;; Text starts at 1: 0 is before the document's own opening. Inputs a
+;; failed test left held are sent first.
+(define (set-text! s . point)
+  (release!)
+  (buffers:replace! b 1 (- (document:length (buffers:document b)) 1) s)
+  (views:set-cursor! (car (views:cursors v)) (if (null? point) 1 (car point)) #f)
+  (settle!)
+  (evaluate (format "window.__settled(~a)" (views:id v)))
+  (settle!)
+  (posted!))
+
+(define (wait-for-text s)
+  (test-runner:wait-until (lambda () (equal? s (text))) text)
+  (settle!))
+
+(define (quiet!)
+  (test-runner:wait-until
+    (lambda () (evaluate "(() => { const told = JSON.parse(document.querySelector('main#screen').dataset.inputs); return told[0] >= window.__posted && window.__dimmed() === '' })()")))
+  (settle!))
+
+;; Hiding a view's carets brings a screen that changes no text.
+(define (another-screen!)
+  (let ([was (evaluate "window.__count()")])
+    (options:set! views:cursor-visible (not (views:cursor-visible)))
+    (test-runner:wait-until (lambda () (not (equal? was (evaluate "window.__count()")))))
+    (options:set! views:cursor-visible (not (views:cursor-visible)))
+    (test-runner:wait-until (lambda () (not (equal? was (evaluate "window.__count()")))))))
+
+(evaluate views-test/settled:install-js)
+(evaluate helpers-js)
+(evaluate "(() => { window.__posted = 0; document.addEventListener('tuna-post', (e) => { if (e.detail?.event) window.__posted = e.detail.event.n; }, { capture: true }); return true; })()")
+(settle!)
+(posted!)
+
+(define (refusals thunk)
+  (map (lambda (c) (list (and (who-condition? c) (condition-who c)) (condition-message c))) (test-runner:reports-during thunk)))
+
+(define (press-with! name mods)
+  (test-browser:call (lambda () (page-press! page name mods))))
+
+(define (press! . keys)
+  (for-each (lambda (k) (if (pair? k) (press-with! (car k) (cdr k)) (press-held! k))) keys))
+
+(define (alt k) (cons k (modifiers alt)))
+(define (shift k) (cons k (modifiers shift)))
+
+(define (split-lines s)
+  (let loop ([i 0] [start 0] [acc '()])
+    (cond
+      [(= i (string-length s)) (reverse (cons (substring s start i) acc))]
+      [(char=? (string-ref s i) #\newline) (loop (+ i 1) (+ i 1) (cons (substring s start i) acc))]
+      [else (loop (+ i 1) start acc)])))
+
+(define (at word k)
+  (let loop ([p 1] [lines (split-lines (text))])
+    (cond
+      [(null? lines) (error 'at "no such line" word)]
+      [(let ([l (car lines)]) (and (>= (string-length l) (string-length word)) (string=? word (substring l 0 (string-length word))))) (+ p k)]
+      [else (loop (+ p 1 (string-length (car lines))) (cdr lines))])))
+
+(define (place! p)
+  (views:set-cursor! (car (views:cursors v)) p #f)
+  (settle!)
+  (posted!))
+
+(define (plain-newlines!) (buffers:with-buffer b (options:set-local! editing:electric-indent #f)))
+(define (electric-newlines!) (buffers:with-buffer b (options:set-local! editing:electric-indent #t)))
+
+(define (posted-number) (evaluate "window.__posted"))
+
+(define (shown-text)
+  (let loop ([ls (lines)] [acc ""])
+    (if (null? ls) acc (loop (cdr ls) (if (equal? acc "") (car ls) (string-append acc "\n" (car ls)))))))
+
+(define (caret-at)
+  (let ([c (caret-line)])
+    (and c (+ (vector-ref c 1) (apply + (map (lambda (l) (+ 1 (string-length l))) (list-head (lines) (vector-ref c 0))))))))
+
+(define (held-keys name keys . options)
+  (let ([drawn (html)] [before (cons (caret-at) (shown-text))] [first (+ 1 (posted-number))] [same? (memq 'same options)])
+    (hold!)
+    (apply press! keys)
+    (let ([shown (shown-text)] [caret (caret-at)] [undone (confirmed-html)])
+      (check-equal? (list name #t) (list name (or (and same? #t) (not (equal? before (cons caret shown))))))
+      (check-equal? (list name drawn) (list name undone))
+      (when (> (length keys) 1)
+        (relay "send(0)")
+        (test-runner:wait-until (lambda () (>= (vector-ref (outcomes) 0) first)))
+        (settle!)
+        (check-equal? (list name shown caret) (list name (shown-text) (caret-at))))
+      (release!)
+      (quiet!)
+      (check-equal? (list name shown caret) (list name (shown-text) (caret-at)))
+      (check-equal? (list name '()) (list name (filter (lambda (i) (eq? (car i) 'select)) (posted!))))
+      shown)))
+
+(define lines-of-each-length
+  (string-append
+    "At dawn the fleet turned north. A low swell carried the little boats past the old light and into the channel. The first mate opened the log and wrote down the time. Far across the water, a line of gulls marked the edge of a shoal. By midday the wind would change again.\n"
+    "second line\nthird line here\nfourth line\nalpha\n\nsixth line\nseventh line\neighth line\nninth line here\n"
+    "tenth line\neleventh\ntwelfth\nthirteenth\nfourteenth\nfifteenth\n"))
+
+(test "typed keys show at once, dimmed, before Tuna has them, and plain once a screen confirms them"
+  (set-text! "hello\n")
+  (hold!)
+  (press! "a" "b" "c")
+  (check-equal? "abchello" (line 0))
+  (check-equal? "a|b|c" (dimmed))
+  (check-equal? '#(0 3) (caret-line))
+  (check-equal? "hello\n" (text))
+  (release!)
+  (wait-for-text "abchello\n")
+  (quiet!)
+  (check-equal? "abchello" (line 0)))
+
+(test "a screen that confirms the first of three typed keys shows the other two still dimmed after it"
+  (set-text! "hello\n")
+  (hold!)
+  (press! "a" "b" "c")
+  (relay "send(0)")
+  (test-runner:wait-until (lambda () (equal? "ahello\n" (text))))
+  (test-runner:wait-until (lambda () (equal? "b|c" (dimmed))) dimmed)
+  (check-equal? "abchello" (line 0))
+  (release!)
+  (wait-for-text "abchello\n"))
+
+(test "DEL and Delete take their character out at once, and typing on an empty line shows"
+  (set-text! "hello\n" 3)
+  (hold!)
+  (press! "Backspace")
+  (check-equal? "hllo" (line 0))
+  (press! "Delete")
+  (check-equal? "hlo" (line 0))
+  (check-equal? "hello\n" (text))
+  (release!)
+  (wait-for-text "hlo\n")
+  (set-text! "\nnext\n")
+  (hold!)
+  (press! "o" "k")
+  (check-equal? '("ok" "next" "") (lines))
+  (release!)
+  (wait-for-text "ok\nnext\n"))
+
+(define (check-guess! key shown after)
+  (hold!)
+  (press! key)
+  (check-equal? (list key shown) (list key (lines)))
+  (release!)
+  (wait-for-text after)
+  (quiet!)
+  (check-equal? after (string-append (apply string-append (map (lambda (l) (string-append l "\n")) (reverse (cdr (reverse (lines)))))))))
+
+(test "over a region DEL and Delete take the region at once, and a character typed goes in at point, or over the region where editing:delete-selection says so"
+  (for-each
+    (lambda (replaces? key shown after)
+      (options:set! editing:delete-selection replaces?)
+      (set-text! "hello world\n")
+      (views:set-cursor! (car (views:cursors v)) 6 1)
+      (settle!)
+      (check-guess! key shown after))
+    '(#f #f #f #t) '("Backspace" "Delete" "x" "x")
+    '((" world" "") (" world" "") ("hellox world" "") ("x world" "")) '(" world\n" " world\n" "hellox world\n" "x world\n"))
+  (options:set! editing:delete-selection #f))
+
+(test "where DEL dedents, one blank goes at once and the rest with Tuna's screen, and what is typed after it goes where Tuna puts it"
+  (buffers:with-buffer b (options:set-local! editing:delete-backward-dedents? #t))
+  (set-text! "one\n  two\n" 7)
+  (check-guess! "Backspace" '("one" " two" "") "one\ntwo\n")
+  (set-text! "one\n    two\n" 9)
+  (hold!)
+  (press! "Backspace" "x")
+  (check-equal? '("one" "   xtwo" "") (lines))
+  (release!)
+  (quiet!)
+  (check-equal? (list (text)) (list (string-append (line 0) "\n" (line 1) "\n")))
+  (buffers:with-buffer b (options:set-local! editing:delete-backward-dedents? #f)))
+
+(test "Return, joins, and Return then Backspace show at once as Tuna draws them, and a screen mid-run shows the same"
+  (plain-newlines!)
+  (set-text! lines-of-each-length)
+  (place! (at "At dawn" 152))
+  (held-keys "return mid wrapped line then xy" '("Enter" "x" "y"))
+  (place! (at "second" 11))
+  (held-keys "return at line end" '("Enter" "Enter"))
+  (place! (at "sixth" 0))
+  (held-keys "return at line start" '("Enter" "x"))
+  (place! (+ 1 (at "alpha" 5)))
+  (held-keys "return in empty line" '("Enter" "x"))
+  (place! (at "ninth" 3))
+  (held-keys "three returns" '("Enter" "Enter" "Enter"))
+  (place! (at "thirteenth" 0))
+  (held-keys "backspace at line start" '("Backspace" "x"))
+  (place! (at "fourteenth" 10))
+  (held-keys "delete at line end" '("Delete" "y"))
+  (place! (at "second" 0))
+  (held-keys "backspace at the start of line 2" '("Backspace" "z"))
+  (place! (at "fourth" 4))
+  (held-keys "return then backspace" '("Enter" "Backspace") 'same)
+  (electric-newlines!))
+
+(test "a screen that is not what the page showed runs the pending keys again from what it drew"
+  (set-text! "hello\n" 3)
+  (hold!)
+  (press! "a" "b")
+  (check-equal? "heabllo" (line 0))
+  (buffers:replace! b 1 1 "X")
+  (test-runner:wait-until (lambda () (equal? "Xheabllo" (line 0))) (lambda () (line 0)))
+  (check-equal? "a|b" (dimmed))
+  (press! "c")
+  (check-equal? "Xheabcllo" (line 0))
+  (release!)
+  (wait-for-text "Xheabcllo\n")
+  (quiet!)
+  (check-equal? "Xheabcllo" (line 0)))
+
+(test "word motions and word kills show at once where Tuna puts them, across a line's end and back"
+  (define words "hello brave_new world\nnext line\n")
+  (set-text! words 9)
+  (held-keys "words forward" (list (alt "f") (alt "f") (alt "f") (alt "f")))
+  (set-text! words 9)
+  (held-keys "words back" (list (alt "b") (alt "ArrowLeft")))
+  (set-text! words (at "next" 0))
+  (held-keys "a word back across a line's end" (list (alt "b")))
+  (set-text! words 9)
+  (held-keys "a word killed back, and one forward" (list (alt "Backspace") (alt "d")))
+  (set-text! words (at "next" 0))
+  (held-keys "a word killed back across a line's end" (list (alt "Backspace")))
+  (set-text! words 9)
+  (held-keys "a region by words with Shift" (list (cons "ArrowRight" (modifiers alt shift))))
+  (check-equal? '(12 9) (list (views:point v) (views:mark v))))
+
+(test "Return breaks the line at once, with the indentation of the line it ends, and Tuna's screen brings what else it does to the two lines"
+  (electric-newlines!)
+  (for-each
+    (lambda (from point shown after)
+      (set-text! from point)
+      (check-guess! "Enter" shown after))
+    '("one\nhello world\n" "one\nhello world\n" "one\n  indented\n" "one\n" "(define x\n")
+    '(16 10 15 4 10)
+    '(("one" "hello world" "" "") ("one" "hello" " world" "") ("one" "  indented" "  " "") ("one" "" "") ("(define x" "" ""))
+    '("one\nhello world\n\n" "one\nhello\nworld\n" "one\n  indented\n  \n" "one\n\n" "(define x\n\n")))
+
+(buffers:define-layer faces-here (priority 0))
+
+(define (both-ways name setup! k s prelude)
+  (define (run write!)
+    (setup!)
+    (let ([drawn (html)])
+      (hold!)
+      (prelude)
+      (posted!)
+      (write! s)
+      (let* ([posted (posted!)] [shown (line k)] [undone (equal? drawn (confirmed-html))] [caret (caret-line)])
+        (another-screen!)
+        (let ([replayed (line k)] [replayed-caret (caret-line)])
+          (release!)
+          (quiet!)
+          (list posted shown undone caret replayed replayed-caret (line k) (text))))))
+  (let ([page (run (lambda (s) (cdp! "Input.insertText" (cons "text" s))))]
+        [browser (run browser-writes!)])
+    (check-equal? (list name page) (list name browser))
+    (check-equal? (list name #t) (list name (list-ref browser 2)))
+    (check-equal? (list name (list-ref browser 1) (list-ref browser 3)) (list name (list-ref browser 4) (list-ref browser 5)))
+    page))
+
+(define plain "hello world\n\nab\x1;cd\nthe end\n")
+
+(define (at-point s p . mark)
+  (lambda ()
+    (set-text! s p)
+    (unless (null? mark)
+      (views:set-cursor! (car (views:cursors v)) p (car mark))
+      (settle!))))
+
+(define code "(define (f x)\n  \"a string\" (car x))\n")
+
+(define (highlighted p)
+  (lambda ()
+    (set-text! code p)
+    (buffers:remove-span! (buffers:layer b faces-here) '((face . keyword)))
+    (buffers:remove-span! (buffers:layer b faces-here) '((face . string)))
+    (buffers:add-span! (buffers:layer b faces-here) 2 8 '((face . keyword)))
+    (buffers:add-span! (buffers:layer b faces-here) 17 27 '((face . string)))
+    (settle!)))
+
+(define (mouse! type x y)
+  (cdp! "Input.dispatchMouseEvent" (cons "type" type) (cons "x" x) (cons "y" y) (cons "button" "left")
+        (cons "buttons" (if (equal? type "mousePressed") 1 0)) (cons "clickCount" 1)))
+
+(define (left-of l k)
+  (evaluate (format "(() => { const [t, o] = window.__at([~a, ~a]); const r = document.createRange(); r.setStart(t, o); r.setEnd(t, o + 1); const b = r.getBoundingClientRect(); return [b.left + 1, b.top + b.height / 2]; })()" l k)))
+
+(define (compose! . texts)
+  (for-each (lambda (t) (cdp! "Input.imeSetComposition" (cons "text" t) (cons "selectionStart" (string-length t)) (cons "selectionEnd" (string-length t))))
+            texts))
+
+(buffers:define-kind previews-page (content nodes))
+(buffers:define-kind previews-para)
+(buffers:define-kind previews-word (inline))
+
+(define (bars view c start end)
+  (and (eq? (views:buffer view) b)
+       (let ([doc (buffers:document b)])
+         (let loop ([line (document:line doc start)] [acc '()])
+           (if (or (> line (document:line doc end)) (> line (document:line doc (document:length doc))))
+               (reverse acc)
+               (loop (+ line 1) (cons (list (document:line-start doc line) "|") acc)))))))
+
+(define view-js (format "document.getElementById('view-~a')" (views:id v)))
+
+(define (numbered n) (apply string-append (map (lambda (i) (format "line ~a\n" (+ 1000 i))) (iota n))))
+
+(define (caret-in-view?)
+  (evaluate (format "(() => { const c = caretOf(~a); if (c === null) return false; const r = c.getBoundingClientRect(); const s = scrollBox(~a).getBoundingClientRect(); return r.top >= s.top - 1 && r.bottom <= s.bottom + 1; })()" view-js view-js)))
+
+(test "a word swiped after a key, with another writer taking out the text between, is shown after the key, where Tuna puts it"
+  (set-text! "hello world\n" 1)
+  (hold!)
+  (press! "x")
+  (check-equal? "xhello world" (line 0))
+  (dispatch! "insertText" "big " '(0 . 7))
+  (check-equal? "xhello big world" (line 0))
+  (buffers:replace! b 1 7 "")
+  (test-runner:wait-until (lambda () (equal? "xbig world" (line 0))) (lambda () (line 0)))
+  (release!)
+  (wait-for-text "xbig world\n")
+  (quiet!)
+  (check-equal? "xbig world" (line 0)))
+
+(test "keys pending beside an edit another writer moved run again from the screen's cursors, the edit where its names now stand"
+  (set-text! "hello world\n" 12)
+  (hold!)
+  (press! "a")
+  (dispatch! "insertText" "big " '(0 . 6))
+  (press! "b")
+  (check-equal? "hello big bworlda" (line 0))
+  (buffers:replace! b 1 1 "XYZ")
+  (test-runner:wait-until (lambda () (equal? "XYZhello big bworlda" (line 0))) (lambda () (line 0)))
+  (release!)
+  (wait-for-text "XYZhello big bworlda\n")
+  (quiet!)
+  (check-equal? "XYZhello big bworlda" (line 0)))
+
+(test "a key after an edit the page cannot write shows nothing until that edit ends, then shows where Tuna puts it"
+  (set-text! "hello world\n" 6)
+  (hold!)
+  (dispatch! "insertText" "abc" #f)
+  (do ([i 0 (+ i 1)]) ((= i 65)) (buffers:replace! b 12 12 "!"))
+  (settle!)
+  (let ([bangs (make-string 65 #\!)])
+    (check-equal? (string-append "hello world" bangs) (line 0))
+    (press! "q")
+    (check-equal? (string-append "hello world" bangs) (line 0))
+    (relay "send(0)")
+    (test-runner:wait-until (lambda () (equal? (string-append "helloabcq world" bangs) (line 0))) (lambda () (line 0)))
+    (release!)
+    (wait-for-text (string-append "helloabcq world" bangs "\n"))))
+
+(test "text written after a key goes after the key's text, as the user saw it, whether the page or the browser writes it"
+  (let ([page (both-ways "after a key" (at-point plain 6) 0 "xyz" (lambda () (press! "q")))])
+    (check-equal? "helloqxyz world" (list-ref page 1))
+    (check-equal? "helloqxyz world" (list-ref page 6))))
+
+(test "after a composition, a key before any screen shows at once where the composed text ends"
+  (set-text! "the end\n" 5)
+  (hold!)
+  (compose! "App" "Apple")
+  (cdp! "Input.insertText" '("text" . "Apple"))
+  (press! "x")
+  (check-equal? "the Applexend" (line 0))
+  (check-equal? "Apple|x" (dimmed))
+  (release!)
+  (wait-for-text "the Applexend\n")
+  (quiet!)
+  (check-equal? 11 (views:point v)))
+
+(test "Return in a line cut into pieces shows at once as Tuna draws it"
+  (plain-newlines!)
+  (let ([long (string-append (make-string 4500 #\x) " end")])
+    (set-text! (string-append "short\n" long "\n") 107)
+    (held-keys "in a cut line" '("Enter" "y"))
+    (electric-newlines!)
+    (set-text! (string-append "short\n" long "\n") 107)
+    (held-keys "in a cut line, read back to its start" '("Enter"))))
+
+(test "Return splits a line across faces, in nested marks and after an atom as Tuna draws it"
+  (electric-newlines!)
+  ((highlighted 22))
+  (held-keys "in a face" '("Enter" "q"))
+  (plain-newlines!)
+  ((highlighted 8))
+  (held-keys "at a face's end" '("Enter" "q"))
+  (set-text! plain 17)
+  (held-keys "after an escape" '("Enter" "q"))
+  (set-text! plain 16)
+  (held-keys "before an escape" '("Enter"))
+  (buffers:remove-span! (buffers:layer b faces-here) '((face . keyword)))
+  (buffers:remove-span! (buffers:layer b faces-here) '((face . string)))
+  (let ([nb (buffers:make (buffers:free-name "nodes") (previews-page '() (previews-para '() "see " (previews-word '() "word") " end\n")))])
+    (layout:switch-to-buffer nb)
+    (buffers:with-buffer nb (options:set-local! editing:electric-indent #f))
+    (settle!)
+    (views:set-cursor! (car (views:cursors (layout:selected-view))) 12 #f)
+    (settle!)
+    (posted!)
+    (held-keys "after a node in a line" '("Enter" "q"))
+    (layout:switch-to-buffer b)
+    (settle!))
+  (electric-newlines!))
+
+(test "a place in a pending line break is named by its key, and a caret at a pending join's seam on its far side"
+  (plain-newlines!)
+  (set-text! "hello world\n" 6)
+  (hold!)
+  (press! "Enter")
+  (dispatch! "insertReplacementText" "X" '(0 . 3) '(1 . 0))
+  (check-equal? '("helX world" "") (lines))
+  (check-equal? '((key "Enter") (edit "X" #(#("t4" 0) #(1 1 "\n")))) (posted!))
+  (release!)
+  (wait-for-text "helX world\n")
+  (set-text! "ab\ncd\n" 4)
+  (hold!)
+  (press! "Backspace")
+  (check-equal? '("abcd" "") (lines))
+  (posted!)
+  (dispatch! "insertText" "Y" #f)
+  (check-equal? '("abYcd" "") (lines))
+  (check-equal? '((edit "Y" #(#("t4" 0) #("t4" 0)))) (posted!))
+  (release!)
+  (wait-for-text "abYcd\n")
+  (electric-newlines!))
+
+(test "Return far down a long buffer, with the lines above it not held, shows at once as Tuna draws it"
+  (plain-newlines!)
+  (set-text! (numbered 400) (+ 1 (* 10 390) 4))
+  (evaluate (format "window.__settled(~a)" (views:id v)))
+  (settle!)
+  (check-equal? #t (evaluate (format "Number(~a.querySelector('.view-spacer').dataset.tunaCount) > 0" view-js)))
+  (held-keys "below lines not held" '("Enter" "z"))
+  (electric-newlines!))
+
+(define (read-at from to)
+  (evaluate
+    (format "Promise.all([import('views-layer'), import('views-rows')]).then(([L, R]) => { const h = window.__host(); const shown = L.displayed(h.parentElement); const r = R.read([h], h.getBoundingClientRect().left, (el) => el.localName === 'tuna-scroller', shown?.shift); const out = []; for (let p = ~a; p <= ~a; p++) { const c = r.caret(p, 1); out.push([p, c && Math.round(c.top - h.getBoundingClientRect().top), c && Math.round(c.x), r.word(p, 1, ''), r.word(p, -1, '')]); } return out; })"
+            from to)))
+
+(test "with a line split or joined at once, the reader finds outside it what it finds in the rows Tuna draws with that text"
+  (plain-newlines!)
+  (let ([s "first line\nsecond line here\nthird\nfourth line\n"])
+    (set-text! s 18)
+    (hold!)
+    (press! "Enter")
+    (let ([shown (read-at 1 (+ 2 (string-length s)))])
+      (release!)
+      (quiet!)
+      (check-equal? shown (read-at 1 (+ 2 (string-length s)))))
+    (set-text! s 29)
+    (hold!)
+    (press! "Backspace")
+    (let ([shown (read-at 1 (string-length s))])
+      (release!)
+      (quiet!)
+      (check-equal? shown (read-at 1 (string-length s)))))
+  (electric-newlines!))
+
+(define (click! l k)
+  (let ([at (left-of l k)])
+    (mouse! "mousePressed" (vector-ref at 0) (vector-ref at 1))
+    (mouse! "mouseReleased" (vector-ref at 0) (vector-ref at 1))))
+
+(test "a press in text a pending key wrote shows the caret there at once, named as an edit that starts there is"
+  (set-text! "hello\n" 1)
+  (hold!)
+  (press! "a" "b" "c")
+  (posted!)
+  (click! 0 2)
+  (check-equal? '#(0 2) (caret-line))
+  (dispatch! "insertText" "Z" #f)
+  (check-equal? "abZchello" (line 0))
+  (let ([posted (posted!)])
+    (check-equal? '(pointer pointer edit) (map car posted))
+    (check-equal? 3 (vector-length (caddr (car posted))))
+    (check-equal? (caddr (car posted)) (vector-ref (caddr (caddr posted)) 0)))
+  (release!)
+  (wait-for-text "abZchello\n")
+  (quiet!)
+  (check-equal? 4 (views:point v)))
+
+(test "a press after a Return and a Backspace shows at once, and moves with the text another writer puts in before it, to where Tuna puts it"
+  (plain-newlines!)
+  (set-text! "hello world\nnext\n" 6)
+  (hold!)
+  (press! "Enter" "Backspace")
+  (check-equal? '("hello world" "next" "") (lines))
+  (click! 0 8)
+  (check-equal? '#(0 8) (caret-line))
+  (buffers:replace! b 1 1 "XY")
+  (test-runner:wait-until (lambda () (equal? "XYhello world" (line 0))) (lambda () (line 0)))
+  (check-equal? '#(0 10) (caret-line))
+  (release!)
+  (wait-for-text "XYhello world\nnext\n")
+  (quiet!)
+  (check-equal? '(11 #(0 10)) (list (views:point v) (caret-line)))
+  (electric-newlines!))
+
+(define (click-strip! l)
+  (let ([at (evaluate (format "(() => { const r = window.__lines()[~a].getBoundingClientRect(); return [window.__host().parentElement.getBoundingClientRect().left + 2, r.bottom - r.height / 2]; })()" l))])
+    (mouse! "mousePressed" (vector-ref at 0) (vector-ref at 1))
+    (mouse! "mouseReleased" (vector-ref at 0) (vector-ref at 1))))
+
+(test "a press on the strip beside a line pending keys wrote at the start of, or broke off, goes to that line's start at once"
+  (plain-newlines!)
+  (buffers:with-buffer b (options:set-local! views:wrap-lines #f))
+  (for-each
+    (lambda (point keys text to)
+      (set-text! "hello world\nnext\n" point)
+      (hold!)
+      (apply press! keys)
+      (click-strip! 1)
+      (check-equal? '#(1 0) (caret-line))
+      (release!)
+      (wait-for-text text)
+      (quiet!)
+      (check-equal? (list to '#(1 0)) (list (views:point v) (caret-line))))
+    '(13 6) '(("a" "b") ("Enter")) '("hello world\nabnext\n" "hello\n world\nnext\n") '(13 7))
+  (buffers:with-buffer b (options:unset-local! views:wrap-lines))
+  (electric-newlines!))
+
+(define (landings-posted)
+  (vector->list (evaluate "window.__relay.log.map((b) => JSON.parse(b).event).filter((e) => e?.type === 'key').map((e) => e.landing !== undefined)")))
+
+(test "with previews off a Down says where it landed, from where a press before it did, and neither shows; an edit shows, with the caret after it, through a Down behind it"
+  (options:set! views:show-previews? #f)
+  (set-text! "hello world\nnext line\nlast line\n" 3)
+  (relay "log.splice(0)")
+  (hold!)
+  (press! "ArrowDown")
+  (click! 0 6)
+  (press! "ArrowDown")
+  (check-equal? '(#(0 2) (#t #t)) (list (caret-line) (landings-posted)))
+  (dispatch! "insertText" "word" #f)
+  (press! "ArrowDown")
+  (check-equal? '("heword" #(0 6) (#t #t #f)) (list (substring (line 0) 0 6) (caret-line) (landings-posted)))
+  (release!)
+  (quiet!)
+  (check-equal? '("heword" 1) (list (substring (line 0) 0 6) (vector-ref (caret-line) 0)))
+  (options:set! views:show-previews? #t)
+  (settle!))
+
+(define (carets-painted)
+  (vector->list
+    (evaluate (format "(() => { const v = ~a; const h = v.children[1].getBoundingClientRect(); return [...v.shadowRoot.querySelectorAll('#carets > [part~~=\"caret\"]:not([hidden])')].map((c) => { const r = c.getBoundingClientRect(); return [Math.round(r.left - h.left), Math.round(r.top - h.top)]; }); })()"
+                      view-js))))
+
+(test "with several cursors nothing shows before Tuna has it, and each command runs at every cursor"
+  (set-text! "first line\nsecond line\n" 4)
+  (views:add-cursor! v 16)
+  (settle!)
+  (let ([carets (carets-painted)])
+    (check-equal? 2 (length carets))
+    (hold!)
+    (press! "x" "ArrowRight")
+    (check-equal? (list "first line" "second line" carets) (list (line 0) (line 1) (carets-painted)))
+    (release!)
+    (wait-for-text "firxst line\nsecoxnd line\n")
+    (quiet!)
+    (check-equal? '(6 19) (map views:cursor-point (views:cursors v))))
+  (for-each (lambda (c) (views:remove-cursor! v c)) (cdr (views:cursors v)))
+  (settle!))
+
+(tables:define-table changed-mark-keys "Keys on a line's change mark.")
+(buffers:define-kind previews-changed-mark (content atom)
+  (draw (lambda (node view) (haml (:span ([data-tuna-at (views:keymap-mark changed-mark-keys)]))))))
+
+(define (changed view c start end)
+  (and (eq? (views:buffer view) b)
+       (let ([doc (buffers:document b)] [s (text)])
+         (let loop ([line (document:line doc start)] [acc '()])
+           (if (or (> line (document:line doc end)) (> line (document:line doc (document:length doc))))
+               (reverse acc)
+               (let ([at (document:line-start doc line)])
+                 (loop (+ line 1)
+                       (if (and (<= 1 at (string-length s)) (char=? #\newline (string-ref s (- at 1))))
+                           (cons (list at (previews-changed-mark '())) acc)
+                           acc))))))))
+
+(test "End, Down, Home and Up beside an empty line whose gutter holds a change mark show at once where Tuna puts them"
+  (tables:set! views:gutter-sources changed (views:gutter-column 10 "changed" 0.5))
+  (set-text! "abc\n\ndef\n" 1)
+  (check-equal? 1 (evaluate (format "~a.querySelectorAll('.view-gutter-cell [data-tuna-at]').length" view-js)))
+  (held-keys "beside a changed empty line" '("End" "ArrowDown" "ArrowDown" "Home" "End" "ArrowUp" "ArrowUp"))
+  (tables:remove! views:gutter-sources changed))

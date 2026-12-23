@@ -14,7 +14,7 @@
 ;; must not wait on the network.
 (module (request request-in-batch response-status response-header response-body open-page page-id page-sxml
          page-connect! page-close! page-send! page-send-numbered! send-items page-send-all! page-send-range!
-         page-send-report! send-posts page-held? note-held!
+         page-send-report! send-posts page-inputs note-inputs! page-seq
          page-confirm! page-applied-set! page-goodbye! page-next page-connect-and-next! heartbeats-seen
          occupy-port! unused-port target-port target-address source-address set-port-source! percent-encode-all
          flood auto-confirm open-raw-stream raw-stream-encoding raw-stream-next raw-stream-close!
@@ -296,7 +296,7 @@
   ;; report, as a browser page's two counts are.
   (define-record-type page
     (fields id (mutable seq) (mutable reports) (mutable applied) mutex arrived (mutable events) (mutable stream)
-            (mutable closed?) (mutable heartbeats) sxml (mutable held?)))
+            (mutable closed?) (mutable heartbeats) sxml (mutable inputs)))
 
   (define (open-page)
     (let* ([sxml (html->sxml (response-body (request "GET" "/" '() #f)))]
@@ -542,13 +542,17 @@
         (page-seq-set! page seq)
         statuses)))
 
-  (define (note-held! page e)
+  (define (note-inputs! page e)
     (when (pair? e)
       (let ([text (let ([d (assoc "elements" (cdr e))]) (and d (cdr d)))])
         (when text
           (let ([mains (tagged (html->sxml text) 'main)])
             (when (pair? mains)
-              (page-held?-set! page (and (attribute (car mains) "data-tuna-held") #t)))))))
+              (let ([told (string->json (attribute (car mains) "data-inputs"))])
+                (page-inputs-set! page
+                  (list (vector-ref told 0)
+                        (map (lambda (r) (list (vector-ref r 0) (vector-ref r 1) (string->symbol (vector-ref r 2))))
+                             (vector->list (vector-ref told 1)))))))))))
     e)
 
   (define (number-items! page items)
@@ -667,7 +671,7 @@
 
 (define (connect! p) (page-connect! p))
 
-(define (connect-and-next! p) (show (note-held! p (page-connect-and-next! p))))
+(define (connect-and-next! p) (show (note-inputs! p (page-connect-and-next! p))))
 
 (define (close! p) (page-close! p))
 
@@ -693,8 +697,18 @@
 
 (define (send-posts! p posts) (send-posts p posts))
 
-;; Whether the last screen taken said the page's input is held.
-(define (held? p) (page-held? p))
+(define (outcomes p) (page-inputs p))
+
+(define (held? p)
+  (let ([told (page-inputs p)])
+    (and told
+         (let loop ([n (fx+ (car told) 1)] [runs (cadr told)])
+           (cond
+             [(fx> n (page-seq p)) #f]
+             [(null? runs) #t]
+             [(fx< (cadar runs) n) (loop n (cdr runs))]
+             [(fx<= (caar runs) n) (loop (fx+ (cadar runs) 1) (cdr runs))]
+             [else #t])))))
 
 (define (occupy! port) (occupy-port! port))
 
@@ -729,8 +743,8 @@
 
 (define next
   (case-lambda
-    [(p) (show (note-held! p (page-next p)))]
-    [(p seconds) (show (note-held! p (page-next p seconds)))]))
+    [(p) (show (note-inputs! p (page-next p)))]
+    [(p seconds) (show (note-inputs! p (page-next p seconds)))]))
 
 (define (elements-named sxml name) (tagged sxml name))
 
@@ -765,7 +779,7 @@
              [first (and (pair? (cdr sxml)) (pair? (cadr sxml)) (cadr sxml))])
         (cond
           [(and first (eq? (car first) 'main) (attribute first "data-count"))
-           (list 'screen (string->number (attribute first "data-count")) (string->number (attribute first "data-through"))
+           (list 'screen (string->number (attribute first "data-count")) (vector-ref (string->json (attribute first "data-inputs")) 0)
                  (children first))]
           [(and first (eq? (car first) 'script) (equal? (field "selector") "body"))
            (list 'script (element-text first))]

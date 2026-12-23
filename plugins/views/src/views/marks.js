@@ -36,6 +36,24 @@ export function codePoints(text) {
   return n
 }
 
+const own = (el) => el.closest('[data-tuna-at]')
+
+export function caretOf(node, offset) {
+  const el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node
+  const mark = el === null ? null : own(el)
+  if (mark === null) return null
+  const end = document.createRange()
+  end.setStart(node, offset)
+  let count = 0
+  const walk = document.createTreeWalker(mark, NodeFilter.SHOW_TEXT)
+  for (let t = walk.nextNode(); t !== null; t = walk.nextNode()) {
+    if (t === node) return [mark.getAttribute('data-tuna-at'), count + codePoints(t.data.slice(0, offset))]
+    if (end.comparePoint(t, t.data.length) > 0) break
+    if (own(t.parentElement) === mark) count += codePoints(t.data)
+  }
+  return [mark.getAttribute('data-tuna-at'), count]
+}
+
 // What stands in the gutter's gap stands beside many rows of text, so
 // it says nothing of which one is near.
 const LEAVES = `:is(${MARKS}):not(.view-gutter-gap *)`

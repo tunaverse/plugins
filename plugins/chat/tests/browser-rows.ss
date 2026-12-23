@@ -1,6 +1,6 @@
 (import (tuna) (test) (test-runner) (test-browser) (cdp page) (views) (buffers) (document) (editing) (chat)
         (chat-test fake-talks) (chat-test fake-agents) (chat-test) (views-test settled) (views-test box) (views-test reader)
-        (views-test carets))
+        (views-test carets) (views-test stops))
 
 (define page (test-browser:open (page-options [width 700] [height 700]) views-test/reader:script))
 
@@ -75,3 +75,12 @@
         (check (> up 2))
         (check-equal? (+ up 1) down)))
     '(#f 22.0 30.0 38.0 60.0 120.0 5000.0)))
+
+(test "the page puts a cursor where Tuna does at every place in the lines of a conversation, its queue, its question and its prompt"
+  (chat-test/fake-talks:add! e 'user "Two lines\nof a question")
+  (chat-test/fake-talks:add! e 'thinking "Pondering")
+  (chat-test/fake-talks:reply! e "Some **bold *both*** and `code`, a [link](https://example.org) **at the end**\n\n- one\n- **two**\n\n| a | bb |\n|---|---|\n| *one* | two |\n\n```scheme\n(f x)\n```\n\n")
+  (chat-test/fake-talks:queue! e '("first") '("second"))
+  (test-runner:wait-until (lambda () (equal? (evaluate (format "+document.getElementById('view-~a').dataset.version" (views:id v))) (buffers:version b))))
+  (settle!)
+  (views-test/stops:check-stops! page))

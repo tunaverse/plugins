@@ -1,6 +1,7 @@
 import { action } from 'datastar'
 import { event } from 'tuna'
-import { MARKS, namesOf, marksFrom, codePoints, boxOf } from 'views-marks'
+import { MARKS, namesOf, marksFrom, boxOf } from 'views-marks'
+import { caretName, editable } from 'views-layer'
 
 // The marked elements from EL outwards, each once for every mark it is
 // named by, so they stand in the order of the marks.
@@ -23,6 +24,19 @@ function caretAt(x, y) {
   }
   const range = document.caretRangeFromPoint(x, y)
   return range && within(range.startContainer, range.startOffset)
+}
+
+// A browser gives a point outside text it edits no place in that text, so
+// one in the view beside the rows is asked about at their edge, and one
+// past them is their end or start.
+function caretUnder(target, x, y) {
+  const host = editable()
+  if (host === null || target !== host.parentElement) return caretAt(x, y)
+  const r = host.getBoundingClientRect()
+  if (y < r.top) return { node: host.firstElementChild ?? host, offset: 0 }
+  const last = host.lastElementChild ?? host
+  if (y >= r.bottom) return { node: last, offset: last.childNodes.length }
+  return caretAt(Math.min(Math.max(x, r.left), r.right - 1), y)
 }
 
 // A caret is a boundary point: in text its offset counts characters, in
@@ -68,19 +82,16 @@ export function spotUnder(target, x, y) {
   const spot = { at: marksFrom(mark), in: [share((x - r.left) / r.width), share((y - r.top) / r.height)] }
   if (target.shadowRoot?.elementFromPoint(x, y)?.id === 'strip') {
     const row = rowBeside(target, y)
-    if (row !== null) spot.caret = [row.getAttribute('data-tuna-at'), 0]
+    if (row !== null) spot.caret = caretName(row, 0) ?? [row.getAttribute('data-tuna-at'), 0]
     spot.strip = true
     return { mark, spot }
   }
-  const found = caretAt(x, y)
-  const caret = found !== null && mark.contains(found.node) ? inText(found, mark) : null
-  if (caret !== null) {
-    const own = caret.node.parentElement.closest(MARKS)
-    const range = document.createRange()
-    range.selectNodeContents(own)
-    range.setEnd(caret.node, caret.offset)
-    spot.caret = [namesOf(own)[0], codePoints(range.toString())]
-  }
+  // An event's place is told in whole pixels and its target is found in
+  // finer ones, so the place may lie just before the target's box.
+  const found = caretUnder(target, Math.min(Math.max(x, r.left), x + 1), Math.min(Math.max(y, r.top), y + 1))
+  const caret = found !== null && mark.contains(found.node) ? inText(found, mark) ?? found : null
+  const at = caret === null ? null : caretName(caret.node, caret.offset)
+  if (at !== null) spot.caret = at
   return { mark, spot }
 }
 
@@ -153,13 +164,29 @@ function wheel(ctx, e) {
   return event({ type: 'pointer', action: 'wheel', mods: mods(e), at: marksFrom(ctx.el), turn })
 }
 
+// A touch on text the page edits natively is the browser's to place the
+// caret, show the handles and open the keyboard: the selection it makes
+// is told as an input of its own.
+let touching = false
+window.addEventListener('pointerdown', (e) => { touching = e.pointerType === 'touch' }, { capture: true })
+
+function natively(target) {
+  if (!touching) return false
+  const host = target.closest('[contenteditable]')
+  if (host === null || host.contentEditable !== 'true') return false
+  for (let e = target; e !== host; e = e.parentElement) {
+    if (e.hasAttribute('data-click') || /(^| )k\d/.test(e.getAttribute('data-tuna-at') ?? '')) return false
+  }
+  return true
+}
+
 action({
   name: 'tunaPointer',
   apply(ctx, e) {
     switch (e.type) {
       case 'mousedown': {
         const button = buttons[e.button]
-        if (press !== null || button === undefined || !(e.target instanceof Element) || onBar(e)) return
+        if (press !== null || button === undefined || !(e.target instanceof Element) || onBar(e) || natively(e.target)) return
         const found = spotUnder(e.target, e.clientX, e.clientY)
         if (found === null) return
         const { mark, spot } = found

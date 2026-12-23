@@ -39,9 +39,14 @@
 (define (%draw-frame node view)
   (let ([l (%list-of-id (document:node-attribute node 'view))])
     (haml (:div.completion-list ([style (and l (string-append "--completion-list-lines:"
-                                                (number->string (if (fixed-height?) (lines) (%shown-height l)))))])
+                                                (number->string (if (fixed-height?) (lines) (%shown-height l)))))]
+                                 [data-rows-for (and l (%input-view-id l))])
             (when l (%counts l))
             (views:draw-children view node)))))
+
+(define (%input-view-id l)
+  (let ([v (completion:session-view (completion/rows:session (%shown-rows l)))])
+    (and v (number->string (views:id v)))))
 
 (define (%refuse-edits node edit) #f)
 

@@ -53,12 +53,12 @@
   (check-equal? '(screen 6 0 ((p "seven"))) (next))
   (web-test/http:confirm! p 6))
 
-(test "a screen records the last item of its client that ran before it"
+(test "a screen tells the input of its client up to which all had ended before it, which is not one still running"
   (tables:set! web:input-handlers "draw" (lambda (client item) (web:send-screen! client (haml (:p "drawn")) "Tuna")))
   (tables:set! web:input-handlers "noop" (lambda (client item) (void)))
   (check-equal? 204 (web-test/http:send-numbered! p 2 '(("type" . "draw"))))
   (check-equal? 204 (web-test/http:send-numbered! p 1 '(("type" . "noop"))))
-  (check-equal? '(screen 7 2 ((p "drawn"))) (next))
+  (check-equal? '(screen 7 1 ((p "drawn"))) (next))
   (web-test/http:confirm! p 7)
   (tables:remove! web:input-handlers "draw")
   (tables:remove! web:input-handlers "noop"))

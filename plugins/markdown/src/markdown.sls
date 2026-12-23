@@ -3718,6 +3718,8 @@
       (%on-table who view (fx+ at (string-length break)) (lambda (q) (no-table? (%before-edits edits q))) cell-after))))
 
 (tables:set! web:stylesheets `markdown "markdown/markdown.css")
+(tables:set! views:previews outdent-or-delete "erase-back")
+(tables:set! views:previews enter-key "newline")
 (tables:set! web:stylesheets `markdown-faces "markdown/faces.css")
 
 (hooks:add! mode-hook %mode-settings)

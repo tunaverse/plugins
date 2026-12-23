@@ -62,10 +62,13 @@
     -webkit-tap-highlight-color: transparent;
   }
 
-  /* Safari types nothing into a control whose text cannot be selected. */
-  :where(input, textarea, [contenteditable]) {
+  /* Safari types nothing into a control whose text cannot be selected.
+     Text edited natively is the browser's to select, and to show the
+     handles and the long-press menu for. */
+  :where(input, textarea, [contenteditable="true"]) {
     -webkit-user-select: text;
     user-select: text;
+    -webkit-touch-callout: default;
   }
 
   :where(:disabled, [aria-disabled="true"]) {

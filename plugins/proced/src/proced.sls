@@ -379,6 +379,8 @@
 
 (buffers:define-layer %faces (priority -10))
 
+(buffers:define-layer %landings)
+
 ;; Marks, refinements, omissions and folds are kept here, not in the
 ;; text, so a reading that rewrites the text keeps them.
 (define-record-type %list
@@ -692,6 +694,22 @@
           (cdr v)))
       saved)))
 
+(define (%landing-spans l doc)
+  (if (buffers:with-buffer (%list-buffer l) (goal-attribute))
+      (let loop ([i (- (vector-length (%list-entries l)) 1)] [acc '()])
+        (if (< i 0)
+            acc
+            (let ([at (%goal-position l doc i)])
+              (loop (- i 1) (if (< at (%line-end doc i)) (cons (list at (+ at 1) '((proced-landing . #t))) acc) acc)))))
+      '()))
+
+;; With no goal attribute a row's move is a move by the buffer's lines.
+(define (%preview-kind next view key command replaced)
+  (let ([kind (next view key command replaced)] [b (views:buffer view)])
+    (if (and b (member kind '("landing-down" "landing-up")) (not (buffers:with-buffer b (goal-attribute))))
+        (if (string=? kind "landing-down") "column-down" "column-up")
+        kind)))
+
 (define (%goal-position l doc i)
   (let* ([entries (%list-entries l)] [count (vector-length entries)])
     (if (>= i count)
@@ -751,7 +769,8 @@
         (%list-header-set! l (%header-text columns))
         (let* ([doc (buffers:document b)] [n (document:length doc)] [start-of (lambda (i) (%row-start doc i))])
           (buffers:set-spans! (buffers:layer b cells) 0 n (%cell-spans columns entries start-of))
-          (buffers:set-spans! (buffers:layer b %faces) 0 n (%face-spans l entries start-of)))
+          (buffers:set-spans! (buffers:layer b %faces) 0 n (%face-spans l entries start-of))
+          (buffers:set-spans! (buffers:layer b %landings) 0 n (%landing-spans l doc)))
         (let ([name (%mode-name)])
           (call-as-owner %self (lambda () (options:set-local! modes:mode-name name))))))
     (%restore-places! l b saved)
@@ -1398,6 +1417,10 @@
 (hooks:add! system-processes:updated %reading-arrived)
 (tables:set! header-line:segments columns 50)
 (tables:set! views:span-properties 'proced-share %share-attributes)
+(tables:set! views:span-properties 'proced-landing (lambda (v) '(("data-landing" . #t))))
+(tables:set! views:previews next-line "landing-down")
+(tables:set! views:previews previous-line "landing-up")
+(advice-add! views:preview-kind %preview-kind)
 (tables:set! web:stylesheets 'proced "proced/proced.css")
 (keys:bind! keymap "n" next-line)
 (keys:bind! keymap "SPC" next-line)

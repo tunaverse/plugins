@@ -1,5 +1,9 @@
 import { marksFrom, namesOf, countAt, lineNear } from 'views-marks'
-import { read, placeOf, Unreadable } from 'views-rows'
+import { read, placeOf, landing } from 'views-rows'
+import { confirmed, displayed, isMade, postedInput, endedInput } from 'views-layer'
+// A view tells its facts as soon as it is defined, through an action this
+// module defines.
+import 'views-input'
 
 // Firefox lays out nothing taller than 17.9M px; past 2^24 Chromium shifts
 // a held row a pixel at each correction.
@@ -514,6 +518,9 @@ function start(host, root) {
   let kept = 0
   let armed = false
   let owed = false
+  // Facts cost a measurement of the rows Tuna drew, so only a frame that
+  // owes them tells any; the page's own text owes none.
+  let due = true
   let cellsTold = ''
   let unseen = true
   let asked = false
@@ -612,7 +619,7 @@ function start(host, root) {
       return true
     }
     for (const el of doc().querySelectorAll('[data-tuna-row], [data-tuna-piece]')) {
-      if (inner.size > 0 && !own(el)) continue
+      if ((inner.size > 0 && !own(el)) || isMade(el)) continue
       if (el.hasAttribute('data-tuna-row')) found.push({ el, n: +el.dataset.tunaRow, pieces: [] })
       else found[found.length - 1].pieces.push(el)
     }
@@ -1113,12 +1120,13 @@ function start(host, root) {
   // The row that holds a position, and the one after it, where a
   // position no row holds is shown: the last mark at or before the
   // position is found by halving, and a mark that names no position
-  // stands where the one before it does.
-  function rowsNear(marks, pos) {
+  // stands where the one before it does. SHIFT reads positions as the
+  // page shows them, as rows.js's read does.
+  function rowsNear(marks, pos, shift) {
     const at = (i) => {
       for (; i >= 0; i--) {
         const place = placeOf(marks[i])
-        if (place !== null) return place.at
+        if (place !== null) return shift === undefined ? place.at : shift(place.at, marks[i])
       }
       return -Infinity
     }
@@ -1134,6 +1142,8 @@ function start(host, root) {
       return row !== null && row !== doc() && doc().contains(row) ? row : mark
     }
     if (lo === 0) return []
+    // A mark that names no position, as a keymap's, holds no row of POS.
+    while (lo > 1 && placeOf(marks[lo - 1]) === null) lo--
     const row = rowOf(marks[lo - 1])
     let next = lo
     while (next < marks.length && row.contains(marks[next])) next++
@@ -1142,8 +1152,8 @@ function start(host, root) {
 
   // Where the caret of a cursor is painted, against the window: at the
   // edge of the text its side names, as tall as the line of text there.
-  function caretAt(marks, pos, side) {
-    const c = read(rowsNear(marks, pos), 0, foreign).caret(pos, side)
+  function caretAt(marks, pos, side, shift) {
+    const c = read(rowsNear(marks, pos, shift), 0, foreign, shift).caret(pos, side)
     if (c === null) return null
     const line = parseFloat(getComputedStyle(c.el).lineHeight)
     const tall = line > c.bottom - c.top
@@ -1176,12 +1186,14 @@ function start(host, root) {
       const o = caretBox.getBoundingClientRect()
       const [left, top] = [o.left, o.top]
       const own = ownMarks()
-      for (const [pos, side, primary] of props.carets) {
-        const c = caretAt(own, pos, side)
+      const shown = displayed(host)
+      const region = shown === null ? null : shownRegion(shown)
+      for (const [pos, side, primary] of shown === null ? props.carets : [[shown.cursor.point, shown.cursor.side, true]]) {
+        const c = caretAt(own, pos, side, shown?.shift)
         if (c !== null) carets.push({ part: primary ? 'caret primary' : 'caret', x: Math.min(c.x - left, caretBox.clientWidth - 2), y: c.top - top, size: c.bottom - c.top })
       }
-      for (const pos of props.regions.ends) {
-        const c = caretAt(own, pos, 1)
+      for (const pos of region === null ? props.regions.ends : region.ends) {
+        const c = caretAt(own, pos, 1, shown?.shift)
         if (c !== null) ends.push({ part: 'region-end', x: c.x - left, y: c.top - top, size: c.bottom - c.top })
       }
     }
@@ -1242,8 +1254,16 @@ function start(host, root) {
     close()
   }
 
+  function shownRegion(shown) {
+    const { point, mark } = shown.cursor
+    if (mark === null || mark === point) return { text: [], ends: [] }
+    const held = [Math.min(mark, point), Math.max(mark, point)]
+    return { text: [held], ends: read([doc()], 0, foreign, shown.shift).breaks(...held) }
+  }
+
   function colourRegion() {
-    const text = live() ? props.regions.text : []
+    const shown = live() ? displayed(host) : null
+    const text = shown !== null ? shownRegion(shown).text : live() ? props.regions.text : []
     if (globalThis.CSS?.highlights === undefined) {
       // Told once: the view goes on showing its text, with no region.
       if (text.length > 0 && !uncoloured) reportError(new Error('tuna-scroller: this browser has no CSS highlights, so no region shows'))
@@ -1252,7 +1272,7 @@ function start(host, root) {
     }
     uncolour()
     if (text.length === 0) return
-    const reader = read([doc()], 0, foreign)
+    const reader = read([doc()], 0, foreign, shown?.shift)
     // Of the spans above the region, the outermost: what one holds is
     // above the region with it.
     const above = [...doc().querySelectorAll(aboveSelector)].filter((el) => el.parentElement.closest(aboveSelector) === null)
@@ -1287,7 +1307,9 @@ function start(host, root) {
   function named(to) {
     if (to === true) {
       const primary = props.carets.find((c) => c[2])
-      const c = primary === undefined ? null : caretAt(ownMarks(), primary[0], primary[1])
+      const shown = displayed(host)
+      const c = shown !== null ? caretAt(ownMarks(), shown.cursor.point, shown.cursor.side, shown.shift)
+        : primary === undefined ? null : caretAt(ownMarks(), primary[0], primary[1])
       if (c === null) return null
       const o = corner()
       return { along: [c.top - o.y, c.bottom - o.y], across: [c.x - o.x, c.x - o.x + 2] }
@@ -1367,12 +1389,21 @@ function start(host, root) {
   function arm() {
     if (props.keep.n === kept) return
     kept = props.keep.n
-    armed = !hand
+    armed = !hand && !before()
+  }
+  // What the inputs posted before a hand took the view move or lay comes
+  // after the hand's place, which wins, so until an input after them has
+  // ended their keeps and places are passed over, and Tuna takes the
+  // hand's rest after them.
+  let grabbed = null
+  function before() {
+    if (grabbed !== null && endedInput() > grabbed) grabbed = null
+    return grabbed !== null
   }
   const tailing = () => armed && props.keep.to === 'end'
   function follow(s) {
-    if (!armed || hand || !names(props.keep.to) || tailing()) return false
-    const at = named(props.keep.to)
+    if (!armed || hand || tailing()) return false
+    const at = displayed(host) !== null ? named(true) : names(props.keep.to) ? named(props.keep.to) : null
     if (at === null) return false
     const box = inside()
     moved = false
@@ -1402,7 +1433,7 @@ function start(host, root) {
   function place(s) {
     const p = props.place
     if (p.n === placed) return true
-    if (hand || (p.mine && placed !== null)) {
+    if (hand || (p.mine && placed !== null) || before()) {
       placed = p.n
       stepped = null
       owed ||= hand
@@ -1544,6 +1575,7 @@ function start(host, root) {
   // After a screen, a resize or a font: measure, size the stand-ins, and
   // put back what the reader was looking at.
   function settle() {
+    due = true
     changed()
     if (!live()) {
       if (!hand) unpin()
@@ -1679,6 +1711,7 @@ function start(host, root) {
       }
     }
     if (rest) facts.rest = true
+    if (rest && grabbed !== null) facts.after = grabbed
     if (reply !== null) Object.assign(facts, reply)
     const wire = JSON.stringify(facts)
     // The listener the server drew on the host cancels the event it
@@ -1738,6 +1771,7 @@ function start(host, root) {
     asks++
     asked = false
     told = ''
+    due = true
     resting ||= askedAtRest
     onFrame()
   }
@@ -1807,41 +1841,25 @@ function start(host, root) {
       if (el.slot !== 'measure') continue
       const [lo, hi] = [el.getAttribute('data-tuna-from'), el.getAttribute('data-tuna-to')]
       if (lo === null || hi === null) return { state: 'unsupported' }
-      parts.push({ el, lo: +lo, hi: +hi })
+      parts.push({ el, before: +lo !== 0, after: +hi !== s.total })
     }
-    parts.push({ el: doc(), lo: s.lo ?? 0, hi: s.hi })
+    parts.push({ el: doc(), before: (s.lo ?? 0) !== 0, after: s.hi !== s.total })
     const to = []
     const short = []
     const ended = []
     const absent = []
-    try {
-      for (let i = 0; i < cursors.length; i++) {
-        const [pos, side, goal] = cursors[i]
-        let found = null
-        let part = null
-        for (const p of parts) {
-          p.reader ??= read([p.el], p.el.getBoundingClientRect().left, foreign)
-          const here = p.reader.move(pos, side, goal, rows)
-          if (here === null || (found !== null && here.found <= found.found)) continue
-          found = here
-          part = p
-          if (found.found === Math.abs(rows)) break
-        }
-        // No row of the cursor is here to read: the server says which
-        // cursors it drew none for.
-        if (found === null) {
-          absent.push(i)
-          continue
-        }
-        const landing = [found.pos, found.side, Math.round(found.x / unit) * unit]
-        to.push(found.span === null ? landing : found.others < 0 ? [...landing, found.span, -1] : [...landing, found.span])
-        if (found.found === Math.abs(rows)) continue
-        if (rows > 0 ? part.hi === s.total : part.lo === 0) ended.push(i)
-        else short.push([i, found.found])
+    for (let i = 0; i < cursors.length; i++) {
+      const found = landing(parts, cursors[i], rows, foreign)
+      if (found.state === 'unsupported') return { state: 'unsupported' }
+      // No row of the cursor is here to read: the server says which
+      // cursors it drew none for.
+      if (found.state === 'absent') {
+        absent.push(i)
+        continue
       }
-    } catch (e) {
-      if (e instanceof Unreadable) return { state: 'unsupported' }
-      throw e
+      to.push([found.pos, found.side, Math.round(found.x / unit) * unit])
+      if (found.state === 'end') ended.push(i)
+      else if (found.state === 'short') short.push([i, found.found])
     }
     const at = host.getAttribute('data-tuna-at')
     if (absent.length > 0) return { state: 'unsupported', result: { at, absent } }
@@ -1918,9 +1936,13 @@ function start(host, root) {
     moving = 0
     if (unseen && placed === props.place.n && covered(s)) unseen = false
     setStyle(content, 'opacity', unseen ? '0' : null)
+    due ||= !asked && wanted(s, rows, length()).short
     // Facts kept while nothing posts them stay owed, a rest among them.
-    if (silent) return
-    if (tell(s, resting)) {
+    // What following the layer's caret owes waits for a screen: a held
+    // key would post it a frame.
+    if (silent || !(due || (owed && displayed(host) === null) || resting || (props.question !== null && props.question.q !== answered))) return
+    if (confirmed(tellAsDrawn)) {
+      due = false
       resting = false
       unheard = 0
     } else if (++unheard < patience) {
@@ -1930,6 +1952,18 @@ function start(host, root) {
       // ends, until the host's attributes change.
       silent = true
       throw new Error(`tuna-scroller: nothing posts the facts of ${host.id}`)
+    }
+  }
+
+  // The place held on the rows shown is put back after.
+  function tellAsDrawn() {
+    const shown = held
+    const s = scan()
+    capture(s)
+    try {
+      return tell(s, resting)
+    } finally {
+      held = shown
     }
   }
 
@@ -1987,10 +2021,12 @@ function start(host, root) {
     if (!hand) tellAround(true)
     hand = true
     armed = false
+    if (postedInput() > endedInput()) grabbed = postedInput()
     pin()
   }
 
   const onScroll = () => {
+    due ||= offset() !== known.top || offsetAcross() !== known.left
     if (!hand && byHand()) grab()
     scrolling = hand
     known = look()
@@ -2162,6 +2198,27 @@ function start(host, root) {
   arrived()
   return {
     arrived,
+    // The page's own text is no screen, and the size it gives the rows no
+    // resize.
+    quietly(fn) {
+      take(changes.takeRecords())
+      if (touched) arrived()
+      try {
+        return fn()
+      } finally {
+        changes.takeRecords()
+        watch()
+      }
+    },
+    paint() {
+      paintCarets()
+      colourRegion()
+    },
+    reveal() {
+      if (hand || !live()) return
+      armed = true
+      onFrame()
+    },
     stop() {
       stopped = true
       events.abort()
@@ -2217,5 +2274,17 @@ customElements.define('tuna-scroller', class extends HTMLElement {
 
   attributeChangedCallback() {
     this.#running?.arrived()
+  }
+
+  quietly(fn) {
+    return this.#running === null ? fn() : this.#running.quietly(fn)
+  }
+
+  paint() {
+    this.#running?.paint()
+  }
+
+  reveal() {
+    this.#running?.reveal()
   }
 })
