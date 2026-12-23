@@ -17,7 +17,7 @@
         (languages) (layout) (layout-float) (layout-split) (layout-tabs) (layout-tree) (lilex) (line-picker) (lossage)
         (lsp) (lua) (lucide) (machine) (mail) (makefile) (markdown) (markdown-completion) (material-icons) (metrics)
         (minibuffer) (mode-icons) (modes) (modus) (native) (next-error) (nix) (occur) (options) (outline)
-        (outline-list) (outline-picker) (owned) (persist-text-scale) (pi) (pi-chat) (pi-menu) (pi-picker) (plain-data)
+        (outline-list) (outline-picker) (owned) (paths) (persist-text-scale) (pi) (pi-chat) (pi-menu) (pi-picker) (plain-data)
         (plex-sans) (plugin-commands) (proced) (processes) (profiler) (profiler-commands) (profiler-report) (prog)
         (program-requests) (project-commands) (projects) (pulse) (python) (rainbow-delimiters) (recent-views) (repeat)
         (replace) (rich-text) (ron) (runs) (rust) (sampler) (save-place) (saved) (scopes) (scratch) (search) (sensors)
@@ -31,7 +31,7 @@
   (let ([loaded (map car (filter (lambda (spec) (and (pair? spec) (null? (cdr spec))))
                                  (cdr (call-with-input-file (string-append (path-parent (test-runner:plugins-folder)) "/tests/previews.ss") read))))]
         [folder (test-runner:plugins-folder)])
-    (check-equal? '(console test-browser test-pi test-user)
+    (check-equal? '(console test-browser test-pi test-remote test-user)
       (filter (lambda (plugin) (and (file-exists? (format "~a/~a/src/~a.sls" folder plugin plugin)) (not (memq plugin loaded))))
               (sort (lambda (a b) (string<? (symbol->string a) (symbol->string b))) (map string->symbol (directory-list folder)))))))
 
