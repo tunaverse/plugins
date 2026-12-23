@@ -2651,11 +2651,16 @@
 
 ;; The page divides text into grapheme clusters, so it can move by
 ;; characters only where a cursor stops between those alone.
+(define (%takes-text? b p)
+  (guard (c [(not (cancelled? c)) #f])
+    (buffers:check-takes-text 'editing:preview-kind b p p)
+    #t))
+
 (define (%preview-kind next view key command replaced)
   (let ([kind (next view key command replaced)] [b (views:buffer view)])
     (cond
       [(and (member kind '("insert" "erase-back" "erase-forward" "newline" "erase-word-back" "erase-word-forward"))
-            (or (not b) (buffers:read-only? b)))
+            (not (and b (%takes-text? b (views:point view)))))
        #f]
       [(and (member kind '("line-down" "line-up")) (not (and (line-move-visual) (views:wrap-lines))))
        (if (string=? kind "line-down") "column-down" "column-up")]

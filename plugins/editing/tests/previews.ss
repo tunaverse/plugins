@@ -17,13 +17,18 @@
   (check-equal? "erase-word-back" (kind "M-DEL" editing:backward-kill-word))
   (check-equal? "erase-word-forward" (kind "M-d" editing:kill-word)))
 
-(test "no text previews in a read-only buffer, and moves still preview there"
+(buffers:define-layer kept (read-only))
+
+(test "no text previews in a read-only buffer or text, and moves still preview there"
   (let ([b (editing-test/scene:show! "abc" 2)])
     (buffers:set-read-only! b #t)
     (check-equal? #f (kind "<printing-char>" editing:self-insert))
     (check-equal? #f (kind "RET" editing:newline))
     (check-equal? "word-forward" (kind "M-f" editing:forward-word))
-    (buffers:set-read-only! b #f)))
+    (buffers:set-read-only! b #f)
+    (check-equal? "insert" (kind "<printing-char>" editing:self-insert))
+    (buffers:add-span! (buffers:layer b kept) 1 4 '())
+    (check-equal? #f (kind "<printing-char>" editing:self-insert))))
 
 (test "the kinds are told the buffer's word characters"
   (let ([b (editing-test/scene:show! "abc" 2)])
