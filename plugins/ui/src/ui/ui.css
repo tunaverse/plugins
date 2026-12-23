@@ -1,8 +1,10 @@
 @layer defaults, themes, preferences;
 
 @layer defaults {
+  /* What lies past the page's own parts, as round a phone's screen, is
+     filled with this too. */
   :where(body) {
-    background: var(--tuna-surface);
+    background: var(--tuna-chrome);
     color: var(--tuna-text);
     font-family: var(--tuna-font-ui);
     font-size: var(--tuna-font-size-ui);
