@@ -1,6 +1,6 @@
 import { action } from "datastar";
 import { report } from "tuna";
-import { hold, press } from "keys";
+import { hold, inTurn, press } from "keys";
 
 const app = globalThis.tunaApp;
 
@@ -11,8 +11,8 @@ let taken = [];
 
 app?.addEventListener("message", (e) => {
   const message = JSON.parse(e.data);
-  if (message.type === "key") taken = press(message.key, "", message.repeat ? taken : message.modifiers);
-  else if (message.type === "modifiers") hold(message.held, (used) => tell({ type: "modifiers-used", press: used }));
+  if (message.type === "key") inTurn(() => { taken = press(message.key, "", message.repeat ? taken : message.modifiers); });
+  else if (message.type === "modifiers") inTurn(() => hold(message.held, (used) => tell({ type: "modifiers-used", press: used })));
   else report({ type: "native", message });
 });
 

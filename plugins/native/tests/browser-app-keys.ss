@@ -102,6 +102,34 @@
       (check-after '() "word" (list presses)))
     (list insert! compose! replace!)))
 
+(test "the space an iPhone puts before a swiped word is no key"
+  (reset!)
+  (hold! "control")
+  (insert! " ")
+  (insert! "word")
+  (check-after '() " word" (list presses)))
+
+;; As Safari on an iPhone sends a character: its text only after the
+;; keydown has been answered.
+(define (send-event! constructor type fields)
+  (evaluate (format "document.activeElement.dispatchEvent(new ~a('~a', { bubbles: true, cancelable: true, ~a })), 0" constructor type fields)))
+
+(test "an app's key or modifier pressed between a character's keydown and its text comes after the character"
+  (reset!)
+  (send-event! "KeyboardEvent" "keydown" "key: 'a', code: 'KeyA'")
+  (hold! "control")
+  (press! "ArrowLeft")
+  (send-event! "InputEvent" "beforeinput" "inputType: 'insertText', data: 'a'")
+  (send-event! "KeyboardEvent" "keyup" "key: 'a', code: 'KeyA'")
+  (check-after '("C-<left>") "a" (list presses)))
+
+(test "a key pressed after a keydown whose text never comes waits for no more than its keyup"
+  (reset!)
+  (send-event! "KeyboardEvent" "keydown" "key: 'a', code: 'KeyA'")
+  (press! "ArrowLeft")
+  (send-event! "KeyboardEvent" "keyup" "key: 'a', code: 'KeyA'")
+  (check-after '("<left>") "" '()))
+
 (test "keys that are no characters take a held modifier"
   (reset!)
   (hold! "control")
