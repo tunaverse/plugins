@@ -1434,7 +1434,7 @@
 (tables:set! web:scripts 'keys "keys/keys.js")
 (for-each
   (lambda (event) (tables:set! web:page-attributes (string-append "data-on:" event "__window") "@tunaKey(evt)"))
-  '("keydown" "keyup" "blur"))
+  '("keydown" "keyup" "beforeinput" "blur"))
 ;; In the capture phase, so a press on an on-screen key is taken before
 ;; any listener that would take it as a press in a view.
 (for-each

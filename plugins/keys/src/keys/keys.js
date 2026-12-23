@@ -55,6 +55,22 @@ export function press(key, code = "", names = []) {
   return all;
 }
 
+// A character's text comes after its keydown, in Safari on an iPhone
+// milliseconds after, so what an app's own keys do in between waits for
+// it, or it would come before the character.
+let coming = null;
+let waiting = [];
+
+export function inTurn(act) {
+  if (coming === null) act();
+  else waiting.push(act);
+}
+
+function came() {
+  coming = null;
+  for (const act of waiting.splice(0)) act();
+}
+
 function modifiers(e) {
   const names = [];
   if (e.getModifierState("AltGraph")) {
@@ -91,7 +107,11 @@ function typed(e) {
   // which Tuna may take as Meta.
   if (e.key === "Dead" && !(mac && e.altKey)) return;
   if ([...e.key].length !== 1 && !/^[A-Za-z0-9]+$/.test(e.key)) return;
-  if (pasteKey(e) || (!holding() && typedNatively(e))) return;
+  if (pasteKey(e)) return;
+  if (!holding() && typedNatively(e)) {
+    coming = { key: e.key, code: e.code };
+    return;
+  }
   e.preventDefault();
   return press(e.key, e.code, modifiers(e));
 }
@@ -112,11 +132,15 @@ action({
       case "blur":
         leftOption = false;
         rightOption = false;
+        return came();
+      case "beforeinput":
+        if (e.data === coming?.key) came();
         return;
       case "keyup":
       case "keydown":
         if (e.code === "AltLeft") leftOption = e.type === "keydown";
         if (e.code === "AltRight") rightOption = e.type === "keydown";
+        if (e.type === "keydown" || e.code === coming?.code) came();
         return e.type === "keydown" ? typed(e) : undefined;
       // Stopped at the window, so the press reaches no listener that
       // would take it as a press in a view.

@@ -51,8 +51,9 @@ function told() {
 const keyOf = (c) => (c === '\n' || c === '\r' ? 'Enter' : c === '\t' ? 'Tab' : c)
 
 // A held modifier takes one character. Text that is no one character goes
-// in as it is, and lets the modifier go.
-const fitsHeld = (text) => holding() && codePoints(text) === 1
+// in as it is, and lets the modifier go. So does a space no key typed,
+// which an iPhone puts before a word swiped.
+const fitsHeld = (text) => holding() && text !== ' ' && codePoints(text) === 1
 
 function keys(text) {
   if (codePoints(text) !== 1) release()
