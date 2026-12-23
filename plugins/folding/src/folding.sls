@@ -1,8 +1,6 @@
 #!tuna
 (import (buffers) (document) (indentation) (views) (outline) (commands) (keys) (modes) (hooks) (tables) (ask) (web))
 
-(define %self (current-owner))
-
 (tables:define-table keymap "Keys in buffers where folding:mode is on.")
 
 (tables:define-table prefix-keymap "Keys after C-c @ where folding:mode is on.")
@@ -23,22 +21,6 @@
     (let ([c (%char doc p)]) (if (and c (not (char=? c #\newline))) (loop (fx+ p 1)) p))))
 
 (define (%line-start doc p) (indentation:text-start doc (document:line doc p)))
-
-;; outline:get and a block source may pause in a plain suspend, which
-;; lets the client's later keys run first; a cycle acts on the folds and
-;; the last command the key before it left, so later keys wait here.
-(define (%held thunk)
-  (let ([left? #f])
-    (guard (c [(cancelled? c) (set! left? #t) (raise c)])
-      (web:suspend-holding-input
-        (lambda (resume)
-          (call-as-owner %self
-            (lambda ()
-              (spawn-task
-                (lambda (restore)
-                  (let ([answer (guard (c [else (lambda () (raise c))])
-                                  (let ([v (thunk)]) (lambda () v)))])
-                    (unless left? (resume answer))))))))))))
 
 (define (%shown-buffer who v)
   (or (views:buffer v) (assertion-violation who "the view shows no buffer" v)))
@@ -166,12 +148,14 @@
 
 ;; A key acts where it was typed, as Emacs runs a command before the
 ;; events after its key: a hand's scroll or another page may move point
-;; while the command waits, so point goes back, moved only by edits.
+;; while the command waits, so point goes back, moved only by edits. A
+;; cycle acts on the folds and the last command the key before it left, so
+;; later keys are held.
 (define (%wait-at-point who v thunk)
   (let* ([b (%shown-buffer who v)]
          [kept (let ([p (views:point v)])
                  (if (buffers:with-buffer b (views:point-after-insertion?)) (buffers:anchor-after b p) (buffers:anchor b p)))]
-         [answer (%held (lambda () (thunk b)))])
+         [answer (web:holding-input who (lambda () (thunk b)))])
     (unless (eq? (views:buffer v) b)
       (error who "The view no longer shows the buffer the command was given"))
     (let ([p (buffers:anchor-position kept)])
@@ -286,7 +270,7 @@
   (unless (and (fixnum? position) (fx>= position 0))
     (assertion-violation 'folding:subtree-visibility "not a position" position))
   (let* ([b (%shown-buffer 'folding:subtree-visibility view)] [kept (buffers:anchor b position)]
-         [o (%held (lambda () (outline:get b)))] [nodes (%nodes o (buffers:document b))]
+         [o (web:holding-input 'folding:subtree-visibility (lambda () (outline:get b)))] [nodes (%nodes o (buffers:document b))]
          [n (%node-at nodes (buffers:anchor-position kept))])
     (and n
          (let ([folds (%outline-folds view b nodes)])

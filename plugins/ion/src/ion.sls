@@ -252,14 +252,16 @@
 ;; A connection that failed or was lost released every buffer it served,
 ;; so each of the project's is served again, not only the current one.
 (define (%serve! b)
-  (let ([c (%connection-of b)] [root (%root 'ion b)])
-    (if c
-        (lsp:reconnect c)
-        (for-each
-          (lambda (o)
-            (when (and (files:path o) (modes:derived? (modes:major-mode o) mode) (equal? root (%root 'ion o)))
-              (lsp:attach! o server)))
-          (buffers:all)))))
+  (let ([root (%root 'ion b)])
+    (cond
+      [(%connection-of b) => lsp:reconnect]
+      [else
+       (let ([all (filter (lambda (o) (and (files:path o) (modes:derived? (modes:major-mode o) mode))) (buffers:all))])
+         (for-each
+           (lambda (o project)
+             (when (and (buffers:live? o) (equal? root (and project (projects:root project))))
+               (lsp:attach! o server root)))
+           all (projects:find (map (lambda (o) (path-parent (files:path o))) all))))])))
 
 (define (%ask-port)
   (let ([n (string->number (ask:line "Trusted Ion live port on 127.0.0.1: "))])

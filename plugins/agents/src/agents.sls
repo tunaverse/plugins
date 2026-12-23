@@ -7,6 +7,8 @@
 
 (define-enumeration status-name (waiting failed notified finished working idle starting unknown stopped) %statuses)
 
+(define %self (current-owner))
+
 (hooks:define-hook changed "Called with an agent after it comes, changes or goes.")
 
 (hooks:define-hook status-changed
@@ -265,10 +267,10 @@
   (fields id heard (mutable looked) (mutable aside?)))
 
 ;; Times are milliseconds. seen is the newest end or notification the user
-;; has seen of an agent and all below it.
+;; has seen of an agent and all below it. project is #f until it is found.
 (define-record-type (%agent %make-agent agent?)
   (sealed #t)
-  (fields source-name (mutable key) parent started folder project worktree
+  (fields source-name (mutable key) parent started folder (mutable project) (mutable worktree)
           (mutable name) (mutable program-title) (mutable facts) (mutable children) (mutable asked)
           (mutable turn) (mutable notification) (mutable seen) (mutable gone?) (mutable ended-by-user?)
           (mutable known) (mutable known-at) (mutable status)))
@@ -334,7 +336,12 @@
 
 (define (project a)
   (%check 'agents:project a)
-  (%agent-project a))
+  (or (%agent-project a) (%likely-project (%agent-folder a)) (%with-slash (%agent-folder a))))
+
+;; A list groups agents by project, and one that starts where another is
+;; would else show in a group of its own until its project is found.
+(define (%likely-project folder)
+  (exists (lambda (a) (and (string=? folder (%agent-folder a)) (%agent-project a))) %agents))
 
 (define (worktree a)
   (%check 'agents:worktree a)
@@ -358,9 +365,8 @@
 (define (project-of folder)
   (unless (%absolute? folder)
     (assertion-violation 'agents:project-of "not an absolute path" folder))
-  (let-values ([(worktree main) (projects:linked-worktree folder)])
-    (let* ([home (or main (%with-slash folder))] [p (projects:find home)])
-      (values (if p (projects:root p) home) (and worktree (%folder-name worktree))))))
+  (let* ([linked (projects:linked-worktree folder)] [home (if linked (cdr linked) (%with-slash folder))] [p (projects:find home)])
+    (values (if p (projects:root p) home) (and linked (%folder-name (car linked))))))
 
 (define (%folder-name folder) (%line (path-last (path-parent (%with-slash folder)))))
 
@@ -508,7 +514,7 @@
        (let-values ([(source-name key started folder project worktree name program-title program children asked turn notification
                       seen gone? known known-at)
                      (apply values (vector->list v))])
-         (and (list? source-name) key (%natural? started) (%absolute? folder) (%absolute? project) (%string-or-false? worktree)
+         (and (list? source-name) key (%natural? started) (%absolute? folder) (or (not project) (%absolute? project)) (%string-or-false? worktree)
               (%string-or-false? name) (%string-or-false? program-title) (string? program)
               (list? children) (for-all %kept-agent? children) (list? asked) (for-all %kept-asked? asked)
               (%kept-turn? turn) (%kept-notification? notification) (integer? seen) (exact? seen) (boolean? gone?)
@@ -518,7 +524,7 @@
   (define (kept-agent v)
     (let ([v (vector-copy v)])
       (vector-set! v 3 (change (vector-ref v 3)))
-      (vector-set! v 4 (change (vector-ref v 4)))
+      (vector-set! v 4 (and (vector-ref v 4) (change (vector-ref v 4))))
       (vector-set! v 9 (map kept-agent (vector-ref v 9)))
       v))
   (lambda (kept) (map (lambda (e) (cons (kept-agent (car e)) (cdr e))) kept)))
@@ -565,7 +571,28 @@
     (and e
          (begin
            (set! %untold (remq e %untold))
-           (%kept->agent (car e) #f)))))
+           (%find-project! (%kept->agent (car e) #f))))))
+
+;; Finding the project looks at a disk, for which a source that tells of its
+;; agents does not wait.
+(define (%find-project! a)
+  (unless (%agent-project a)
+    (let ([shown (project a)])
+      (call-as-owner %self
+        (lambda ()
+          (spawn-task
+            (lambda (restore)
+              (let-values ([(found worktree) (project-of (%agent-folder a))])
+                (for-each
+                  (lambda (m)
+                    (unless (%agent-project m)
+                      (%agent-project-set! m found)
+                      (%agent-worktree-set! m worktree)))
+                  (%family a))
+                (when (memq a %agents)
+                  (%save!)
+                  (when (or worktree (not (string=? found shown))) (changed a))))))))))
+  a)
 
 (define (%add! a)
   (set! %agents
@@ -579,7 +606,7 @@
   (for-each
     (lambda (e)
       (if (vector-ref (car e) 14)
-          (%set-statuses! (%add! (%kept->agent (car e) #f)))
+          (%set-statuses! (%find-project! (%add! (%kept->agent (car e) #f))))
           (set! %untold (append %untold (list (cons (car e) (+ (cdr e) 1)))))))
     (filter (lambda (e) (< (cdr e) %most-starts-untold)) (%kept))))
 
@@ -617,18 +644,10 @@
 ;; A turn that ended just as the agent started is news.
 (define (%new-agent source-name key parent f)
   (let* ([started (or (%facts-started f) (%now))] [seen (- started 1)])
-    (let-values ([(project worktree)
-                  (if parent
-                      (values (%agent-project parent) (%agent-worktree parent))
-                      (%project-or-folder (%facts-folder f)))])
-      (%make-agent source-name key parent started (%facts-folder f) project worktree #f #f f '() '() #f #f seen #f #f #f (%now)
-                   (status-name starting)))))
+    (%make-agent source-name key parent started (%facts-folder f) (and parent (%agent-project parent)) (and parent (%agent-worktree parent))
+                 #f #f f '() '() #f #f seen #f #f #f (%now) (status-name starting))))
 
 (define (%failure? c) (not (or (cancelled? c) (warning-only? c))))
-
-(define (%project-or-folder folder)
-  (guard (c [(%failure? c) (report c) (values folder #f)])
-    (project-of folder)))
 
 (define (%says-nothing? f)
   (and (memq (%facts-activity f) (list (activity starting) (activity unknown))) (null? (%facts-questions f))))
@@ -689,7 +708,7 @@
     (assertion-violation 'agents:tell! "not agents:facts" f))
   (let* ([name (%source-name source)] [known (%with-key name key)])
     (unless (and known (not (%agent-gone? known)) (%same-facts? (%agent-facts known) f))
-      (let* ([a (or (%find-or-restore! name key) (%add! (%new-agent name key #f f)))]
+      (let* ([a (or (%find-or-restore! name key) (%find-project! (%add! (%new-agent name key #f f))))]
              [turn-before (%turn-time a)] [notification-before (%notification-moment a)] [asks-more? (%take! a f (%moment!))])
         (%settle! a
           (append (if asks-more? (list (status-name waiting)) '())

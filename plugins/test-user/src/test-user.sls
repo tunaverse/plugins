@@ -106,11 +106,18 @@
 ;; only in the next batch, and no kernel name tells whether one was woken,
 ;; so a second wait always follows. A page answers in a draw, so a
 ;; command that asked it more than once continues later still.
+;; A command that holds the input has not shown its prompt, which a user
+;; would wait for, and which is drawn only in a batch after its wait ends; a
+;; test may mean to type behind one, so this waits a second at most.
 (define (settle)
-  (set! %answered? #f)
-  (test-runner:wait-for-batch)
-  (test-runner:wait-for-batch)
-  (when %answered? (settle)))
+  (let ([until (add-duration (current-time 'time-monotonic) (make-time 'time-duration 0 1))])
+    (define (command-waited?)
+      (test-runner:wait-for-batch)
+      (and (exists web:command-waits? (web:clients)) (time<? (current-time 'time-monotonic) until)))
+    (let loop ()
+      (set! %answered? #f)
+      (let* ([first (command-waited?)] [second (command-waited?)])
+        (when (or %answered? first second) (loop))))))
 
 (define (%post-key! client key)
   (web:post-input! client (list (cons "type" "key") (cons "name" key))))

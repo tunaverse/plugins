@@ -509,12 +509,13 @@
     (if (procedure? command) (command root) command)))
 
 (define (%root-of description path)
-  (let* ([folder (%folder-of path)] [root (%server-root description)])
-    (or (cond
-          [(procedure? root) (root folder)]
-          [(pair? root) (exists (lambda (name) (projects:find-marked folder (list name))) root)]
-          [else #f])
-        (let ([project (projects:find folder)]) (and project (projects:root project))))))
+  (let* ([folder (%folder-of path)] [root (%server-root description)]
+         [found (or (cond
+                      [(procedure? root) (root folder)]
+                      [(pair? root) (exists (lambda (name) (projects:find-marked folder (list name))) root)]
+                      [else #f])
+                    (let ([project (projects:find folder)]) (and project (projects:root project))))])
+    (and found (%with-slash found))))
 
 (define (%folder-of path)
   (let loop ([i (fx- (string-length path) 1)])
@@ -957,7 +958,7 @@
   (let ([b (%ensurable)])
     (when b
       (if (views:drawn? b)
-          (%ensure! b)
+          (%ensure-soon! b)
           (eq-hashtable-set! %undrawn b (modes:major-mode b))))))
 
 (define (ensure-now)
@@ -970,12 +971,46 @@
   (let ([mode (eq-hashtable-ref %undrawn b #f)])
     (when (and mode (memq view (views:showing b)) (pair? (views:drawn-ranges view)))
       (if (eq? mode (modes:major-mode b))
-          (%ensure! b)
+          (%ensure-soon! b)
           (eq-hashtable-delete! %undrawn b)))))
+
+;; Finding a root waits for a disk, which neither the visit whose mode
+;; hook asks nor a draw does.
+(define (%ensure-soon! b)
+  (eq-hashtable-delete! %undrawn b)
+  (call-as-owner %self
+    (lambda ()
+      (spawn-task
+        (lambda (restore)
+          (when (and (buffers:live? b) (files:path b))
+            (buffers:with-buffer b (%ensure! b))))))))
+
+;; What each buffer was last ensured as. An ensure that a later one follows
+;; by the time its roots are found leaves the buffer to that one, as does
+;; one whose buffer changed mode, whose hook asks again; a file renamed
+;; meanwhile has nothing else to ask for it.
+(define %ensuring (make-weak-eq-hashtable))
+
+;; Asks for a root and the user's shutdowns are numbered together. A server
+;; the user shut down while a root was looked for would otherwise come back
+;; as it is found.
+(define %asks 0)
+(define %all-shut-down 0)
+(define %shut-down (make-hashtable equal-hash equal?))
+
+(define (%next-ask!)
+  (set! %asks (fx+ %asks 1))
+  %asks)
+
+(define (%note-shut-down! conn) (hashtable-set! %shut-down (cons (%conn-name conn) (%conn-root conn)) (%next-ask!)))
+
+(define (%shut-down-since? asked name root)
+  (fx< asked (fxmax %all-shut-down (hashtable-ref %shut-down (cons name root) 0))))
 
 (define (%ensure! b)
   (eq-hashtable-delete! %undrawn b)
   (eq-hashtable-delete! %refused b)
+  (eq-hashtable-delete! %ensuring b)
   (let* ([path (files:path b)] [mode (modes:major-mode b)] [language (languages:of mode)]
          [spec (and language (tables:ref language-servers language #f))])
     (cond
@@ -986,29 +1021,41 @@
        (%report-once! b (cons 'no-entry language) (%fmt "lsp: no servers are listed for ~a" language))
        (%release-all! b '())]
       [else
-       (let ([wanted (filter values (map (lambda (e) (%resolve b e)) spec))])
-         (for-each
-           (lambda (conn)
-             (let ([d (%doc-of conn b)])
-               (when (or (and (not (%doc-attached? d)) (not (memq (%conn-name conn) wanted)))
-                         (not (eq? (%doc-mode d) mode))
-                         (not (equal? (%doc-path d) path)))
-                 (%release! conn b))))
-           (%conns-of b))
-         (for-each
-           (lambda (name)
-             (let* ([description (tables:ref servers name #f)]
-                    [reached (and (extend-to-xref?) (hashtable-ref %xref-reached path #f))]
-                    [root (let ([r (%root-of description path)]) (and r (%with-slash r)))]
-                    [found (%find-conn name root)]
-                    [conn (cond
-                            [(and reached (%conn-name reached) (eq? (%conn-name reached) name) (memq reached %connections))
-                             reached]
-                            [(not found) (%start! name description root (or root (%folder-of path)))]
-                            [(and (not (%doc-of found b)) (%refuse-if-moved! b found description)) #f]
-                            [else found])])
-               (when (and conn (not (%doc-of conn b))) (%manage! conn b path))))
-           wanted))])))
+       (let* ([wanted (map (lambda (name) (cons name (tables:ref servers name #f)))
+                           (filter values (map (lambda (e) (%resolve b e)) spec)))]
+              [asked (%next-ask!)] [asking (list path mode)])
+         (eq-hashtable-set! %ensuring b asking)
+         (let ([roots (map (lambda (server) (%root-of (cdr server) path)) wanted)])
+           (when (and (eq? (eq-hashtable-ref %ensuring b #f) asking) (buffers:live? b) (files:path b) (eq? (modes:major-mode b) mode))
+             (cond
+               [(equal? (files:path b) path)
+                (eq-hashtable-delete! %ensuring b)
+                (%serve! b path mode wanted roots asked)]
+               [else (%ensure! b)]))))])))
+
+(define (%serve! b path mode wanted roots asked)
+  (for-each
+    (lambda (conn)
+      (let ([d (%doc-of conn b)])
+        (when (or (and (not (%doc-attached? d)) (not (assq (%conn-name conn) wanted)))
+                  (not (eq? (%doc-mode d) mode))
+                  (not (equal? (%doc-path d) path)))
+          (%release! conn b))))
+    (%conns-of b))
+  (for-each
+    (lambda (server root)
+      (let* ([name (car server)] [description (cdr server)]
+             [reached (and (extend-to-xref?) (hashtable-ref %xref-reached path #f))]
+             [found (%find-conn name root)]
+             [conn (cond
+                     [(%shut-down-since? asked name root) #f]
+                     [(and reached (%conn-name reached) (eq? (%conn-name reached) name) (memq reached %connections))
+                      reached]
+                     [(not found) (%start! name description root (or root (%folder-of path)))]
+                     [(and (not (%doc-of found b)) (%refuse-if-moved! b found description)) #f]
+                     [else found])])
+        (when (and conn (not (%doc-of conn b))) (%manage! conn b path))))
+    wanted roots))
 
 ;; A buffer that joined a connection to another endpoint than its server's
 ;; description now names would send its text where it was not meant to
@@ -1030,27 +1077,39 @@
 (define (%release-all! b keep)
   (for-each (lambda (conn) (unless (or (memq conn keep) (%doc-attached? (%doc-of conn b))) (%release! conn b))) (%conns-of b)))
 
-(define (attach! b name)
+(define (%check-attaching b name)
   (unless (and (buffers:buffer? b) (buffers:live? b) (files:path b))
     (assertion-violation 'lsp:attach! "not a buffer visiting a file" b))
-  (let ([description (tables:ref servers name #f)])
-    (unless description
-      (assertion-violation 'lsp:attach! (%fmt "no server is defined as ~a" name) name))
-    (and (%resolve b name)
-         (let* ([path (files:path b)]
-                [root (let ([r (%root-of description path)]) (and r (%with-slash r)))]
-                [found (%find-conn name root)]
-                [conn (cond
-                        [(not found) (%start! name description root (or root (%folder-of path)))]
-                        [(and (not (%doc-of found b)) (%refuse-if-moved! b found description)) #f]
-                        [else found])])
-           (if conn
-               (begin
-                 (%doc-attached?-set! (or (%doc-of conn b) (%manage! conn b path)) #t)
-                 (%conn-rpc conn))
-               (begin
-                 (eq-hashtable-update! %refused-attach b (lambda (conns) (if (memq found conns) conns (cons found conns))) '())
-                 #f))))))
+  (or (tables:ref servers name #f)
+      (assertion-violation 'lsp:attach! (%fmt "no server is defined as ~a" name) name)))
+
+;; Finding the root waits. A caller that attaches several buffers, or that
+;; knows the root, gives it, so that nothing ends the connection between
+;; one buffer and the next.
+(define attach!
+  (case-lambda
+    [(b name)
+     (let* ([description (%check-attaching b name)] [asked (%next-ask!)] [path (files:path b)] [root (%root-of description path)])
+       (cond
+         [(not (and (buffers:live? b) (files:path b))) #f]
+         [(not (equal? (files:path b) path)) (attach! b name)]
+         [(%shut-down-since? asked name root) #f]
+         [else (attach! b name root)]))]
+    [(b name root)
+     (let ([description (%check-attaching b name)] [path (files:path b)] [root (and root (%with-slash root))])
+       (and (%resolve b name)
+            (let* ([found (%find-conn name root)]
+                   [conn (cond
+                           [(not found) (%start! name description root (or root (%folder-of path)))]
+                           [(and (not (%doc-of found b)) (%refuse-if-moved! b found description)) #f]
+                           [else found])])
+              (if conn
+                  (begin
+                    (%doc-attached?-set! (or (%doc-of conn b) (%manage! conn b path)) #t)
+                    (%conn-rpc conn))
+                  (begin
+                    (eq-hashtable-update! %refused-attach b (lambda (conns) (if (memq found conns) conns (cons found conns))) '())
+                    #f)))))]))
 
 
 ;; The text before an edit's start is the same before and after it, so
@@ -1473,15 +1532,20 @@
 
 (commands:define-command (shutdown [c (%current-conn 'lsp:shutdown)])
   "Asks connection C's server to shut down and exit, then stops it when it has not exited after 1.5 seconds or, for a server reached by host and port, closes the connection; returns once the connection has ended and released its buffers."
-  (%shutdown! (%conn-of 'lsp:shutdown c)))
+  (let ([conn (%conn-of 'lsp:shutdown c)])
+    (%note-shut-down! conn)
+    (%shutdown! conn)))
 
 (commands:define-command (shutdown-all)
   "Shuts down every connection."
+  (set! %all-shut-down (%next-ask!))
   (for-each %shutdown! %connections))
 
 (commands:define-command (disconnect [c (%current-conn 'lsp:disconnect)])
   "Closes connection C to a server reached by host and port without asking it to shut down or exit, releasing its buffers; shuts down one whose server Tuna started, as lsp:shutdown does."
-  (%disconnect! (%conn-of 'lsp:disconnect c)))
+  (let ([conn (%conn-of 'lsp:disconnect c)])
+    (%note-shut-down! conn)
+    (%disconnect! conn)))
 
 (define (%reconnectable-conn)
   (%choose-conn 'lsp:reconnect

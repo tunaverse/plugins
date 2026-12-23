@@ -1,5 +1,5 @@
 #!tuna
-(import (processes) (projects) (test-runner))
+(import (processes) (projects) (jobs) (timers) (test-runner))
 
 (define (path name) (string-append (getenv "HOME") "/" name))
 
@@ -72,3 +72,54 @@
     (list-sort string<? paths)))
 
 (define (listed-in folder) (listed (projects:find (path folder))))
+
+(define %seconds .3)
+
+(define %searching 0)
+
+(define (%count! n) (set! %searching (+ %searching n)))
+
+;; Only a search of a disk starts a job with a list of paths.
+(define (%search? arguments) (and (= 4 (length arguments)) (list? (car arguments))))
+
+(define (%counting start worker . arguments)
+  (if (%search? arguments)
+      (let-values ([(folders input on-result on-end) (apply values arguments)])
+        (%count! 1)
+        (start worker folders input on-result
+          (lambda (ended)
+            (on-end ended)
+            (%count! -1))))
+      (apply start worker arguments)))
+
+(define (%slow start worker . arguments)
+  (if (%search? arguments)
+      (let-values ([(folders input on-result on-end) (apply values arguments)] [(seconds) %seconds])
+        (start worker folders input on-result
+          (lambda (ended)
+            (%count! 1)
+            (timers:run-after seconds
+              (lambda ()
+                (on-end ended)
+                (%count! -1))))))
+      (apply start worker arguments)))
+
+(define finding-slowly
+  (case-lambda
+    [(thunk) (finding-slowly .3 thunk)]
+    [(seconds thunk)
+     (set! %seconds seconds)
+     (advice-add! jobs:start %slow)
+     (thunk)
+     (advice-remove! jobs:start %slow)]))
+
+;; What asks may start a batch from now, and go on from one answer to the
+;; next question, so no search must run for a few batches. A test that
+;; nothing comes of an answer waits here for the answer.
+(define (wait-for-finding)
+  (let loop ([quiet 0])
+    (test-runner:wait-until (lambda () (= %searching 0)))
+    (test-runner:wait-for-batch)
+    (when (< quiet 5) (loop (if (= %searching 0) (+ quiet 1) 0)))))
+
+(advice-add! jobs:start %counting)

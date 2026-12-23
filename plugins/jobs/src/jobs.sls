@@ -1,11 +1,13 @@
 #!tuna
+(import (paths) (tables) (prefix (paths text) text:))
 (import (rename (only (chezscheme) enable-interrupts) (enable-interrupts chez:enable-interrupts)))
 
 ;; The internals are in a module form, so that they stay private and a
 ;; job's thread runs no changeable definition, which advice could change
 ;; under it.
-(module ((define-worker make-worker) start-job send-to-job! stop-job! freeze-vector
-         job-record? worker-record?)
+(module ((define-worker make-worker) (define-disk-worker make-worker) start-job send-to-job! stop-job! freeze-vector
+         job-record? worker-record? worker-name worker-imports worker-source worker-disk? worker-may-run-late?
+         check-start check-sendable without-cancels)
 
   (define main-thread (get-thread-id))
 
@@ -13,11 +15,12 @@
 
   (define-record-type (worker make-worker worker-record?)
     (sealed #t)
-    (fields name imports source (mutable procedure))
+    (fields name imports source disk? may-run-late? (mutable procedure))
     (protocol
       (lambda (new)
-        (lambda (name imports source)
-          (new name imports source #f)))))
+        (case-lambda
+          [(name imports source) (new name imports source #f #f #f)]
+          [(name imports source may-run-late?) (new name imports source #t may-run-late? #f)]))))
 
   ;; A cancel can land in a delivery before it counts its value, so
   ;; delivered is the number of the newest value delivered, not a count: a
@@ -55,6 +58,30 @@
          (head? #'(id input emit receive ...))
          #'(define-public id
              (make-worker 'id '() '(lambda (input emit receive ...) body1 body2 ...)))])))
+
+  (define-syntax define-disk-worker
+    (lambda (x)
+      (define (named? id name) (and (identifier? id) (eq? (syntax->datum id) name)))
+      (define (definition head late? specs body)
+        (syntax-case head ()
+          [(id name input emit receive ...)
+           (and (for-all identifier? #'(id name input emit receive ...)) (fx<= (length #'(receive ...)) 1))
+           (with-syntax ([late? late?] [specs specs] [body body])
+             #'(define-public id
+                 (make-worker 'id 'specs '(lambda (name input emit receive ...) . body) late?)))]
+          [_ (syntax-violation 'jobs:define-disk-worker "expected (id name input emit [receive])" x head)]))
+      (syntax-case x ()
+        [(_ head (late) (import spec ...) body1 body2 ...)
+         (and (named? #'late 'may-run-late) (named? #'import 'import))
+         (definition #'head #'#t #'(spec ...) #'(body1 body2 ...))]
+        [(_ head (late) body1 body2 ...)
+         (named? #'late 'may-run-late)
+         (definition #'head #'#t #'() #'(body1 body2 ...))]
+        [(_ head (import spec ...) body1 body2 ...)
+         (named? #'import 'import)
+         (definition #'head #'#f #'(spec ...) #'(body1 body2 ...))]
+        [(_ head body1 body2 ...)
+         (definition #'head #'#f #'() #'(body1 body2 ...))])))
 
   (define (plain-atom? v)
     (or (number? v) (char? v) (string? v) (symbol? v) (boolean? v) (bytevector? v) (null? v)))
@@ -171,9 +198,13 @@
                 (when (uses-tuna? name)
                   (assertion-violation (worker-name w) "a worker cannot import a library that uses Tuna" name))))
             specs)
-          (let ([p (if (fx= (procedure-arity-mask p) 4)
-                       (lambda (input emit receive) (p input emit))
-                       p)])
+          (let ([p (cond
+                     [(worker-disk? w)
+                      (if (fx= (procedure-arity-mask p) 8)
+                          (lambda (input emit receive) (p (car input) (cdr input) emit))
+                          (lambda (input emit receive) (p (car input) (cdr input) emit receive)))]
+                     [(fx= (procedure-arity-mask p) 4) (lambda (input emit receive) (p input emit))]
+                     [else p])])
             (worker-procedure-set! w p)
             p))))
 
@@ -292,16 +323,17 @@
                   (restore (lambda () (p input emit receive)))
                   (end #f)))))))))
 
-  (define (start-job w input on-result on-end)
-    (unless (worker-record? w)
-      (assertion-violation 'jobs:start "not a worker" w))
+  (define (check-start who input on-result on-end)
     (unless (procedure? on-result)
-      (assertion-violation 'jobs:start "not a procedure" on-result))
+      (assertion-violation who "not a procedure" on-result))
     (unless (procedure? on-end)
-      (assertion-violation 'jobs:start "not a procedure" on-end))
+      (assertion-violation who "not a procedure" on-end))
     (unless (eqv? (get-thread-id) main-thread)
-      (assertion-violation 'jobs:start "not on the main thread"))
-    (check-sendable 'jobs:start input)
+      (assertion-violation who "not on the main thread"))
+    (check-sendable who input))
+
+  (define (start-job who w input on-result on-end)
+    (check-start who input on-result on-end)
     (let ([p (worker-procedure! w)] [j (make-job w (current-owner) on-result on-end)])
       (job-task-set! j (fork-task (lambda (restore) (run-job j p input restore))))
       j))
@@ -330,20 +362,112 @@
   (record-writer (record-type-descriptor job)
     (lambda (j p wr) (fprintf p "#<job ~a>" (worker-name (job-worker j))))))
 
+;; The job's message calls a file by its name there, which the user would
+;; look for here.
+(define (%naming-computer computer c)
+  (if (message-condition? c)
+      (apply condition
+        (map (lambda (part)
+               (if (message-condition? part)
+                   (make-message-condition
+                     (string-append "on " (substring computer 1 (fx- (string-length computer) 2)) ": " (condition-message part)))
+                   part))
+             (simple-conditions c)))
+      c))
+
+(tables:define-table computers
+  "The kinds of computers a path may name beside this one: a kind, such as \"ssh\" for /ssh:NAME:, and a procedure that starts a job there. It is called on the main thread with NAME, the job, and two procedures to call on the main thread, one with each value the job emits and then one with its end, which is #f, stopped or what the job raised. It returns two procedures: one of a value, which sends it to the job, and one of nothing, which stops the job. The job is #(IMPORTS SOURCE NAMES INPUT MAY-RUN-LATE?), plain data: SOURCE is a lambda of NAMES, INPUT, an emit and, when it takes four arguments, a receive.")
+
+(define-record-type (%job-there %make-job-there %job-there?)
+  (sealed #t)
+  (fields worker (mutable send) (mutable stop) (mutable ended?)))
+
+(define (%check-worker who w)
+  (unless (worker-record? w)
+    (assertion-violation who "not a worker" w)))
+
+(define (%computer-of who paths)
+  (cond
+    [(text:path? paths) (paths:computer paths)]
+    [(and (pair? paths) (list? paths) (for-all text:path? paths))
+     (let ([computer (paths:computer (car paths))])
+       (unless (for-all (lambda (p) (string=? (paths:computer p) computer)) (cdr paths))
+         (assertion-violation who "paths on several computers" paths))
+       computer)]
+    [else (assertion-violation who "not a path or a list of paths" paths)]))
+
+(define (%names paths) (if (string? paths) (paths:path->name paths) (map paths:path->name paths)))
+
+(define (%start-there who computer w names input on-result on-end)
+  (let* ([colon (let loop ([i 1]) (if (char=? (string-ref computer i) #\:) i (loop (fx+ i 1))))]
+         [start-there (or (tables:ref computers (substring computer 1 colon) #f)
+                          (assertion-violation who "no plugin reaches this computer" computer))]
+         [j (%make-job-there w #f #f #f)] [owner (current-owner)])
+    (define (as-starter procedure)
+      (lambda (v) (without-cancels (lambda () (call-as-owner owner (lambda () (procedure v)))))))
+    (let-values ([(send stop)
+                  (start-there (substring computer (fx+ colon 1) (fx- (string-length computer) 2))
+                    (vector (worker-imports w) (worker-source w) names input (worker-may-run-late? w))
+                    (as-starter on-result)
+                    (as-starter
+                      (lambda (ended)
+                        (%job-there-ended?-set! j #t)
+                        (on-end (cond
+                                  [(or (not ended) (eq? ended 'stopped)) ended]
+                                  [else (let ([c (%naming-computer computer ended)]) (report c) c)])))))])
+      (%job-there-send-set! j send)
+      (%job-there-stop-set! j stop)
+      j)))
+
+(define (%start who w paths input on-result on-end)
+  (let ([computer (%computer-of who paths)])
+    (check-start who input on-result on-end)
+    (if (string=? computer "/")
+        (start-job who w (cons (%names paths) input) on-result on-end)
+        (%start-there who computer w (%names paths) input on-result on-end))))
+
+(define (%ignore-end ended) (void))
+
 (define start
   (case-lambda
-    [(w input on-result) (start-job w input on-result (lambda (ended) (void)))]
-    [(w input on-result on-end) (start-job w input on-result on-end)]))
+    [(w input on-result)
+     (%check-worker 'jobs:start w)
+     (when (worker-disk? w)
+       (assertion-violation 'jobs:start "a worker for a disk takes a path, then its input" w))
+     (start-job 'jobs:start w input on-result %ignore-end)]
+    [(w a b c)
+     (%check-worker 'jobs:start w)
+     (if (worker-disk? w)
+         (%start 'jobs:start w a b c %ignore-end)
+         (start-job 'jobs:start w a b c))]
+    [(w path input on-result on-end)
+     (%check-worker 'jobs:start w)
+     (unless (worker-disk? w)
+       (assertion-violation 'jobs:start "a worker made with jobs:define-worker takes no path" w))
+     (%start 'jobs:start w path input on-result on-end)]))
+
+(define call
+  (case-lambda
+    [(w input)
+     (%check-worker 'jobs:call w)
+     (when (worker-disk? w)
+       (assertion-violation 'jobs:call "a worker for a disk takes a path, then its input" w))
+     (%call w (lambda (on-result on-end) (start-job 'jobs:call w input on-result on-end)))]
+    [(w path input)
+     (%check-worker 'jobs:call w)
+     (unless (worker-disk? w)
+       (assertion-violation 'jobs:call "a worker made with jobs:define-worker takes no path" w))
+     (%call w (lambda (on-result on-end) (%start 'jobs:call w path input on-result on-end)))]))
 
 ;; The job's raise is reported as it ends, and raised again here, in the
 ;; task that waits for it.
-(define (call w input)
+(define (%call w start)
   (unless (current-task)
     (assertion-violation 'jobs:call "not in a task"))
   (let ([result #f] [given? #f])
     (suspend
       (lambda (resume)
-        (start-job w input
+        (start
           (lambda (v) (set! result v) (set! given? #t))
           (lambda (ended)
             (resume
@@ -353,12 +477,23 @@
                   [given? result]
                   [else (error 'jobs:call "the job ended with no result" w)])))))))))
 
-(define (send! j v) (send-to-job! j v))
+(define (send! j v)
+  (cond
+    [(%job-there? j)
+     (check-sendable 'jobs:send! v)
+     (unless (%job-there-ended? j) ((%job-there-send j) v))]
+    [else (send-to-job! j v)]))
 
-(define (stop! j) (stop-job! j))
+(define (stop! j)
+  (if (%job-there? j)
+      (unless (%job-there-ended? j) ((%job-there-stop j)))
+      (stop-job! j)))
 
 (define (freeze v) (freeze-vector v))
 
-(define (job? v) (job-record? v))
+(define (job? v) (or (%job-there? v) (job-record? v)))
 
 (define (worker? v) (worker-record? v))
+
+(record-writer (record-type-descriptor %job-there)
+  (lambda (j p wr) (fprintf p "#<job ~a>" (worker-name (%job-there-worker j)))))

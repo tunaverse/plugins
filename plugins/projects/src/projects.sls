@@ -1,8 +1,10 @@
 #!tuna
-(import (processes) (buffers) (files) (ask) (commands) (jobs) (hooks) (options) (saved))
+(import (paths) (processes) (buffers) (files) (ask) (commands) (jobs) (hooks) (options) (saved) (web) (projects text))
+
+(define %self (current-owner))
 
 (hooks:define-hook finders
-  "Called with a folder ending in /; each entry returns the project holding it, or #f, and projects:find takes the first project returned.")
+  "Called with a list of folders, each ending in /. An entry returns a list as long: for each folder the project holding it, or #f, which leaves the folder to the next entry. An entry may wait.")
 
 (options:define-option merge-submodules? #t boolean?
   "Whether a git submodule belongs to the project of the repository holding it, for finding and for listing.")
@@ -62,198 +64,12 @@
   (sealed #t)
   (fields root lister name))
 
-(module %internals (absolute? with-slash folder-name starts-with? version-control-markers search backend merged check-lister
-                    git-listing find-listing last-slash linked-worktree-of)
+(jobs:define-disk-worker (%repository-finder folder nested? emit)
+  (may-run-late)
+  (import (projects walking))
+  (emit (repositories-under folder nested?)))
 
-  (define (absolute? v) (and (string? v) (fx> (string-length v) 0) (char=? (string-ref v 0) #\/)))
-
-  (define (with-slash folder)
-    (let ([n (string-length folder)])
-      (if (char=? (string-ref folder (fx- n 1)) #\/) folder (string-append folder "/"))))
-
-  (define (last-slash text before)
-    (let loop ([i (fx- before 1)])
-      (cond
-        [(fx< i 0) #f]
-        [(char=? (string-ref text i) #\/) i]
-        [else (loop (fx- i 1))])))
-
-  (define (folder-name folder)
-    (let ([end (fx- (string-length folder) 1)])
-      (let loop ([i (fx- end 1)])
-        (if (or (fx< i 0) (char=? (string-ref folder i) #\/))
-            (substring folder (fx+ i 1) end)
-            (loop (fx- i 1))))))
-
-  (define (starts-with? s part at)
-    (let ([n (string-length part)])
-      (and (fx<= (fx+ at n) (string-length s))
-           (let loop ([i 0])
-             (or (fx= i n)
-                 (and (char=? (string-ref s (fx+ at i)) (string-ref part i)) (loop (fx+ i 1))))))))
-
-  (define (index-of s part from)
-    (let loop ([i from])
-      (and (fx<= (fx+ i (string-length part)) (string-length s))
-           (if (starts-with? s part i) i (loop (fx+ i 1))))))
-
-  (define (parent folder)
-    (let loop ([i (fx- (string-length folder) 2)])
-      (cond
-        [(fx< i 0) "/"]
-        [(char=? (string-ref folder i) #\/) (substring folder 0 (fx+ i 1))]
-        [else (loop (fx- i 1))])))
-
-  (define (home)
-    (let ([h (getenv "HOME")])
-      (if (absolute? h) (with-slash h) "/")))
-
-  ;; A repository of / or /home would otherwise hold every folder in the
-  ;; home folder, and looking in /net/ or /afs/ can mount a network folder.
-  (define (walk folder found?)
-    (let ([stop (home)])
-      (let loop ([dir folder])
-        (cond
-          [(member dir '("/net/" "/afs/")) #f]
-          [(found? dir) dir]
-          [(or (string=? dir "/") (string=? dir stop)) #f]
-          [else (loop (parent dir))]))))
-
-  (define (holds? dir name) (file-exists? (string-append dir name) #f))
-
-  (define version-control-markers '(".svn" ".bzr" ".git" ".hg"))
-
-  (define (search folder markers)
-    (walk folder (lambda (dir) (exists (lambda (marker) (holds? dir marker)) markers))))
-
-  (define (backend root)
-    (exists (lambda (marker) (and (holds? root marker) marker)) version-control-markers))
-
-  (define (first-line file)
-    (guard (c [(i/o-error? c) #f])
-      (let ([line (call-with-input-file file get-line)]) (and (string? line) line))))
-
-  ;; The parts are joined and not worked out, since a link among them would
-  ;; make .. name another folder.
-  (define (folder-named-in line from)
-    (with-slash (if (absolute? line) line (string-append from line))))
-
-  (define (git-folder root)
-    (let ([git (string-append root ".git")])
-      (and (not (file-directory? git))
-           (let ([line (first-line git)])
-             (and line (starts-with? line "gitdir: " 0)
-                  (folder-named-in (substring line 8 (string-length line)) root))))))
-
-  ;; Git keeps this file only for a worktree that git worktree added. The
-  ;; path does not tell one of a submodule from a submodule whose name
-  ;; holds worktrees.
-  (define (common-folder git)
-    (let ([line (first-line (string-append git "commondir"))]) (and line (folder-named-in line git))))
-
-  ;; A submodule of a worktree has its own folder in the worktree's.
-  (define (in-modules? git)
-    (let loop ([i 0])
-      (and (fx<= (fx+ i 6) (string-length git))
-           (or (and (starts-with? git "/.git/" i)
-                    (or (starts-with? git "modules/" (fx+ i 6))
-                        (and (starts-with? git "worktrees/" (fx+ i 6))
-                             (index-of git "modules/" (fx+ i 16)))))
-               (loop (fx+ i 1))))))
-
-  (define (submodule? root)
-    (let ([git (git-folder root)])
-      (and git (in-modules? git) (not (common-folder git)))))
-
-  (define (merged root merge?)
-    (let loop ([root root])
-      (cond
-        [(not (and merge? (submodule? root))) root]
-        [(string=? root "/") #f]
-        [(walk (parent root) (lambda (dir) (holds? dir ".git"))) => loop]
-        [else #f])))
-
-  (define (repository-top folder)
-    (let loop ([dir folder])
-      (cond
-        [(holds? dir ".git") dir]
-        [(string=? dir "/") folder]
-        [else (loop (parent dir))])))
-
-  (define (skip-blanks line i)
-    (if (and (fx< i (string-length line)) (memv (string-ref line i) '(#\space #\tab))) (skip-blanks line (fx+ i 1)) i))
-
-  (define (skip-spaces line i)
-    (if (and (fx< i (string-length line)) (char=? (string-ref line i) #\space)) (skip-spaces line (fx+ i 1)) i))
-
-  (define (setting line name)
-    (let ([i (skip-blanks line 0)])
-      (and (starts-with? line name i)
-           (let ([i (skip-spaces line (fx+ i (string-length name)))])
-             (and (fx< i (string-length line))
-                  (char=? (string-ref line i) #\=)
-                  (let ([i (skip-spaces line (fx+ i 1))])
-                    (and (fx< i (string-length line)) (substring line i (string-length line)))))))))
-
-  ;; .gitmodules names paths from the repository's top, which a root found
-  ;; by an extra marker inside the repository is not.
-  (define (gitmodule-paths folder)
-    (let* ([top (repository-top folder)]
-           [under (substring folder (string-length top) (string-length folder))]
-           [paths (guard (c [(i/o-error? c) '()])
-                    (call-with-input-file (string-append top ".gitmodules")
-                      (lambda (p)
-                        (let loop ([acc '()])
-                          (let ([line (get-line p)])
-                            (cond
-                              [(eof-object? line) (reverse acc)]
-                              [(setting line "path") => (lambda (path) (loop (cons path acc)))]
-                              [else (loop acc)]))))))])
-      (fold-right
-        (lambda (path acc)
-          (if (and (starts-with? path under 0) (fx> (string-length path) (string-length under)))
-              (cons (substring path (string-length under) (string-length path)) acc)
-              acc))
-        '() paths)))
-
-  (define (without-dots folder)
-    (let loop ([parts (folder-parts folder)] [dir "/"])
-      (cond
-        [(null? parts) dir]
-        [(member (car parts) '("" ".")) (loop (cdr parts) dir)]
-        [(string=? (car parts) "..") (loop (cdr parts) (parent dir))]
-        [else (loop (cdr parts) (string-append dir (car parts) "/"))])))
-
-  (define (folder-parts folder)
-    (let loop ([i 0] [from 0] [parts '()])
-      (cond
-        [(fx= i (string-length folder)) (reverse parts)]
-        [(char=? (string-ref folder i) #\/) (loop (fx+ i 1) (fx+ i 1) (cons (substring folder from i) parts))]
-        [else (loop (fx+ i 1) from parts)])))
-
-  ;; A submodule keeps its repository in that of its parent, and names
-  ;; there the folder it is checked out in.
-  (define (submodule-folder common)
-    (let ([named (guard (c [(i/o-error? c) #f])
-                   (call-with-input-file (string-append common "config")
-                     (lambda (p)
-                       (let loop ()
-                         (let ([line (get-line p)])
-                           (and (string? line) (or (setting line "worktree") (loop))))))))])
-      (and named
-           (let ([folder (without-dots (folder-named-in named common))])
-             (and (file-directory? folder) folder)))))
-
-  (define (main-folder common)
-    (let ([common (without-dots common)])
-      (if (string=? (folder-name common) ".git") (parent common) (submodule-folder common))))
-
-  (define (linked-worktree-of folder)
-    (let* ([top (walk folder (lambda (dir) (holds? dir ".git")))]
-           [git (and top (git-folder top))]
-           [common (and git (common-folder git))]
-           [main (and common (main-folder common))])
-      (if main (values top main) (values #f #f))))
+(module %internals (check-lister git-listing find-listing)
 
   (define-record-type run (fields program arguments directory path-of))
 
@@ -297,31 +113,27 @@
       (assertion-violation who "not a procedure" on-files)))
 
   ;; A merged submodule's program lists paths from its own folder, so it
-  ;; is given the patterns as they apply under its prefix.
-  (define (git-runs folder prefix merge? arguments-for)
-    (let* ([arguments (arguments-for prefix)]
-           [submodules (if arguments (gitmodule-paths folder) '())]
-           [left-out (let ([t (make-hashtable string-hash string=?)])
-                       (for-each (lambda (path) (hashtable-set! t path #t)) submodules)
-                       t)])
-      (if (not arguments)
+  ;; is given the patterns as they apply under its prefix, and none runs in
+  ;; a repository they leave out, nor in those under it.
+  (define (git-runs folder repositories arguments-for)
+    (let loop ([left repositories] [excluded '()])
+      (if (null? left)
           '()
-      (cons (make-run "git" arguments folder
-              (lambda (path)
-                (let ([n (string-length path)])
-                  (and (fx> n 0)
-                       (not (char=? (string-ref path (fx- n 1)) #\/))
-                       (not (hashtable-contains? left-out path))
-                       (if (string=? prefix "") path (string-append prefix path))))))
-            (if merge?
-                (fold-right
-                  (lambda (path acc)
-                    (let ([sub (string-append folder path "/")] [sub-prefix (string-append prefix path "/")])
-                      (if (file-directory? sub)
-                          (append (git-runs sub sub-prefix merge? arguments-for) acc)
-                          acc)))
-                  '() submodules)
-                '())))))
+          (let* ([prefix (caar left)] [submodules (cdar left)]
+                 [arguments (and (not (exists (lambda (above) (starts-with? prefix above 0)) excluded)) (arguments-for prefix))]
+                 [left-out (let ([t (make-hashtable string-hash string=?)])
+                             (for-each (lambda (path) (hashtable-set! t path #t)) submodules)
+                             t)])
+            (if arguments
+                (cons (make-run "git" arguments (string-append folder prefix)
+                        (lambda (path)
+                          (let ([n (string-length path)])
+                            (and (fx> n 0)
+                                 (not (char=? (string-ref path (fx- n 1)) #\/))
+                                 (not (hashtable-contains? left-out path))
+                                 (if (string=? prefix "") path (string-append prefix path))))))
+                      (loop (cdr left) excluded))
+                (loop (cdr left) (cons prefix excluded)))))))
 
   (define (version-numbers line)
     (let ([at (index-of line "git version " 0)])
@@ -510,34 +322,43 @@
   (define git-version #f)
 
   (define (git-listing folder merge? untracked? ignores on-files)
-    (define (start-listing)
-      (listing (git-runs folder "" merge?
-                 (lambda (prefix)
-                   (let ([specs (pathspecs (map find-pattern ignores) prefix)])
-                     (and specs (ls-files-arguments git-version untracked? specs)))))
-               on-files))
-    (if git-version
-        (start-listing)
-        (let* ([stopped? #f] [stop-listing #f] [line #f]
-               [probe (processes:start "git" '("version")
-                        (processes:line-receiver
-                          (lambda (text end)
-                            (unless (or line (eof-object? text))
-                              (set! line text))))
-                        (lambda (status)
-                          (unless stopped?
-                            (cond
-                              [(fixnum? status)
-                               (unless git-version
-                                 (set! git-version (version-numbers (or line ""))))
-                               (set! stop-listing (start-listing))]
-                              [else (on-files (eof-object))])))
-                        (processes:options [query-on-exit #f]))])
-          (processes:close-input! probe)
-          (lambda ()
-            (unless stopped?
-              (set! stopped? #t)
-              (if stop-listing (stop-listing) (processes:stop! probe)))))))
+    (define stopped? #f)
+    (define stop-step void)
+    (define (list-in repositories)
+      (set! stop-step
+        (listing (git-runs folder repositories
+                   (lambda (prefix)
+                     (let ([specs (pathspecs (map find-pattern ignores) prefix)])
+                       (and specs (ls-files-arguments git-version untracked? specs)))))
+                 on-files)))
+    (define (find-repositories)
+      (let ([job (jobs:start %repository-finder folder merge?
+                   (lambda (repositories) (unless stopped? (list-in repositories)))
+                   (lambda (ended) (when (and (condition? ended) (not stopped?)) (on-files (eof-object)))))])
+        (set! stop-step (lambda () (jobs:stop! job)))))
+    (define (find-version)
+      (let* ([line #f]
+             [probe (processes:start "git" '("version")
+                      (processes:line-receiver
+                        (lambda (text end)
+                          (unless (or line (eof-object? text))
+                            (set! line text))))
+                      (lambda (status)
+                        (unless stopped?
+                          (cond
+                            [(fixnum? status)
+                             (unless git-version
+                               (set! git-version (version-numbers (or line ""))))
+                             (find-repositories)]
+                            [else (on-files (eof-object))])))
+                      (processes:options [query-on-exit #f]))])
+        (processes:close-input! probe)
+        (set! stop-step (lambda () (processes:stop! probe)))))
+    (if git-version (find-repositories) (find-version))
+    (lambda ()
+      (unless stopped?
+        (set! stopped? #t)
+        (stop-step))))
 
   (define (find-pattern ignore)
     (let ([pattern (if (char=? (string-ref ignore (fx- (string-length ignore) 1)) #\/) (string-append ignore "*") ignore)])
@@ -567,45 +388,187 @@
 
 (import %internals)
 
+(jobs:define-disk-worker (%root-finder folders input emit)
+  (may-run-late)
+  (import (projects walking))
+  (emit (find-roots folders (car input) (cadr input))))
+
+(jobs:define-disk-worker (%marked-finder folders markers emit)
+  (may-run-late)
+  (import (projects walking))
+  (emit (find-marked-folders folders markers)))
+
+(jobs:define-disk-worker (%worktree-finder folders input emit)
+  (may-run-late)
+  (import (projects walking))
+  (emit (find-linked-worktrees folders)))
+
+(jobs:define-disk-worker (%presence-finder folders input emit)
+  (may-run-late)
+  (import (projects walking))
+  (emit (present-folders folders)))
+
+(define-record-type %search
+  (sealed #t)
+  (fields question started (mutable answer) (mutable wake)))
+
+(define (%now) (current-time 'time-monotonic))
+
+(define (%older? time seconds) (time>? (time-difference (%now) time) (make-time 'time-duration 0 seconds)))
+
+;; Searches whose user gave up, by C-g or at the limit of a wait. On a disk
+;; slower than that limit no command would ever get its answer, so a command
+;; that asks the same again takes over the search that went on. An answer is
+;; taken once, and no search is after a minute, since a project may be made
+;; meanwhile and a search may hang for good.
+(define %left-searches '())
+
+(define (%recent-left-searches) (remp (lambda (s) (%older? (%search-started s) 60)) %left-searches))
+
+(define (%leave-search! search) (set! %left-searches (cons search (%recent-left-searches))))
+
+(define (%take-left-search! question)
+  (let-values ([(same others) (partition (lambda (s) (equal? (%search-question s) question)) (%recent-left-searches))])
+    (set! %left-searches others)
+    (and (pair? same) (car same))))
+
+;; A job runs on one computer, so there is one for each.
+(define (%start-search worker folders input)
+  (let ([search (make-%search (list worker folders input) (%now) #f void)]
+        [by-computer (make-hashtable string-hash string=?)] [answers (make-hashtable string-hash string=?)] [raised #f])
+    (for-each (lambda (folder) (hashtable-update! by-computer (paths:computer folder) (lambda (others) (cons folder others)) '())) folders)
+    (let* ([groups (vector->list (hashtable-values by-computer))] [left (length groups)])
+      (for-each
+        (lambda (group)
+          (jobs:start worker group input
+            (lambda (found) (for-each (lambda (folder answer) (hashtable-set! answers folder answer)) group found))
+            (lambda (ended)
+              (set! left (fx- left 1))
+              (when (condition? ended) (set! raised ended))
+              (when (fx= left 0)
+                (%search-answer-set! search
+                  (lambda ()
+                    (when raised (raise raised))
+                    (map (lambda (folder) (hashtable-ref answers folder #f)) folders)))
+                ((%search-wake search))))))
+        groups))
+    search))
+
+(define (%ask-disks worker folders input)
+  (if (null? folders)
+      '()
+      (let ([search (or (and (web:current-client) (%take-left-search! (list worker folders input))) (%start-search worker folders input))])
+        (unless (%search-answer search)
+          (guard (c [(and (cancelled? c) (web:current-client))
+                     (%search-wake-set! search void)
+                     (%leave-search! search)
+                     (raise c)])
+            (suspend (lambda (resume) (%search-wake-set! search (lambda () (resume void)))))))
+        ((%search-answer search)))))
+
+;; ANSWER-ALL gives an answer for each of a list of folders, each ending
+;; in / and named once; so FOLDER, one or a list, gets its answer or a list.
+(define (%answer-for who folder answer-all)
+  (cond
+    [(absolute? folder) (car (answer-all (list (with-slash folder))))]
+    [(and (list? folder) (for-all absolute? folder))
+     (let ([folders (map with-slash folder)] [answers (make-hashtable string-hash string=?)])
+       (for-each (lambda (f) (hashtable-set! answers f #f)) folders)
+       (let ([asked (vector->list (hashtable-keys answers))])
+         (unless (null? asked)
+           (for-each (lambda (f answer) (hashtable-set! answers f answer)) asked (answer-all asked))))
+       (map (lambda (f) (hashtable-ref answers f #f)) folders))]
+    [(list? folder) (assertion-violation who "not a list of absolute paths" folder)]
+    [else (assertion-violation who "not an absolute path" folder)]))
+
+(define (%projects-of folders)
+  (let ([found (make-hashtable string-hash string=?)])
+    (let loop ([entries (hooks:entries finders)] [left folders])
+      (unless (or (null? entries) (null? left))
+        (let ([answer ((car entries) left)])
+          (unless (and (list? answer) (fx= (length answer) (length left)) (for-all (lambda (p) (or (not p) (project? p))) answer))
+            (assertion-violation 'projects:find "a finder returned no list with a project or #f for each folder"
+              (hooks:entry-procedure (car entries)) answer))
+          (for-each (lambda (folder project) (when project (hashtable-set! found folder project))) left answer)
+          (loop (cdr entries) (remp (lambda (folder) (hashtable-contains? found folder)) left)))))
+    (map (lambda (folder) (hashtable-ref found folder #f)) folders)))
+
 (define (find folder)
-  (unless (absolute? folder)
-    (assertion-violation 'projects:find "not an absolute path" folder))
-  (let ([folder (with-slash folder)])
-    (exists (lambda (entry)
-              (let ([answer (entry folder)])
-                (unless (or (not answer) (project? answer))
-                  (assertion-violation 'projects:find "a finder answered neither a project nor #f" answer))
-                answer))
-            (hooks:entries finders))))
+  (%answer-for 'projects:find folder
+    (lambda (folders)
+      (let ([projects (web:holding-input 'projects:find (lambda () (%projects-of folders)))])
+        (for-each %keep-answer! folders projects)
+        projects))))
+
+(define-record-type %answer
+  (sealed #t)
+  (fields project time asking? failed?))
+
+;; What find last answered for a folder, for a draw, which cannot wait. It
+;; is asked again and again while a draw needs it, so a folder that raises
+;; each time is reported once.
+(define %answers (make-hashtable string-hash string=?))
+
+(define %most-answers 1000)
+
+(define (%keep-answer! folder project)
+  (when (fx>= (hashtable-size %answers) %most-answers)
+    (vector-for-each (lambda (f) (let ([kept (hashtable-ref %answers f #f)])
+                                    (unless (or (%answer-asking? kept) (not (%older? (%answer-time kept) 60))) (hashtable-delete! %answers f))))
+                     (hashtable-keys %answers)))
+  (hashtable-set! %answers folder (make-%answer project (%now) #f #f)))
+
+(define (%mark-answer! folder asking? failed?)
+  (let ([kept (hashtable-ref %answers folder #f)])
+    (hashtable-set! %answers folder (make-%answer (and kept (%answer-project kept)) (%now) asking? failed?))))
+
+(define (%ask-again! folders)
+  (let ([told? (for-all (lambda (folder) (let ([kept (hashtable-ref %answers folder #f)]) (and kept (%answer-failed? kept)))) folders)])
+    (for-each (lambda (folder) (%mark-answer! folder #t #f)) folders)
+    (call-as-owner %self
+      (lambda ()
+        (spawn-task
+          (lambda (restore)
+            (guard (c [(not (warning-only? c))
+                       (for-each (lambda (folder) (%mark-answer! folder #f #t)) folders)
+                       (unless told? (raise c))])
+              (find folders))))))))
+
+(define (found folder)
+  (%answer-for 'projects:found folder
+    (lambda (folders)
+      (let* ([kept (map (lambda (f) (hashtable-ref %answers f #f)) folders)]
+             [old (fold-right (lambda (f k rest) (if (and k (or (%answer-asking? k) (not (%older? (%answer-time k) 5)))) rest (cons f rest)))
+                              '() folders kept)])
+        (unless (null? old) (%ask-again! old))
+        (map (lambda (k) (and k (%answer-project k))) kept)))))
 
 (define (linked-worktree folder)
-  (unless (absolute? folder)
-    (assertion-violation 'projects:linked-worktree "not an absolute path" folder))
-  (linked-worktree-of (with-slash folder)))
+  (%answer-for 'projects:linked-worktree folder
+    (lambda (folders)
+      (map (lambda (folder answer)
+             (and answer (cons (paths:name->path (car answer) folder) (paths:name->path (cdr answer) folder))))
+           folders
+           (web:holding-input 'projects:linked-worktree (lambda () (%ask-disks %worktree-finder folders #f)))))))
 
 (define (find-marked folder names)
-  (unless (absolute? folder)
-    (assertion-violation 'projects:find-marked "not an absolute path" folder))
   (unless (and (list? names) (for-all (lambda (n) (and (string? n) (fx> (string-length n) 0) (not (memv #\/ (string->list n))))) names))
     (assertion-violation 'projects:find-marked "not a list of file names" names))
-  (search (with-slash folder) names))
+  (%answer-for 'projects:find-marked folder
+    (lambda (folders)
+      (map (lambda (folder name) (and name (paths:name->path name folder)))
+           folders
+           (web:holding-input 'projects:find-marked (lambda () (%ask-disks %marked-finder folders names)))))))
 
-(define (try-vc folder)
-  (unless (absolute? folder)
-    (assertion-violation 'projects:try-vc "not an absolute path" folder))
-  (let* ([merge? (merge-submodules?)]
-         [top (find-marked folder (append version-control-markers (extra-root-markers)))]
-         [vc (and top (backend top))])
-    (cond
-      [(not top) #f]
-      [(not vc)
-       (let* ([vc-top (search top version-control-markers)]
-              [vc (and vc-top (backend vc-top))])
-         (make-project top (if (and (equal? vc ".git") (merged vc-top merge?)) list-with-git list-with-find)))]
-      [(string=? vc ".git")
-       (let ([top (merged top merge?)])
-         (and top (make-project top list-with-git)))]
-      [else (make-project top list-with-find)])))
+(define (try-vc folders)
+  (unless (and (list? folders) (for-all absolute? folders))
+    (assertion-violation 'projects:try-vc "not a list of absolute paths" folders))
+  (let ([folders (map with-slash folders)])
+    (map (lambda (folder found)
+           (and found
+                (make-project (paths:name->path (car found) folder) (if (eq? (cdr found) 'git) list-with-git list-with-find))))
+         folders
+         (%ask-disks %root-finder folders (list (extra-root-markers) (merge-submodules?))))))
 
 (define make-project
   (case-lambda
@@ -665,7 +628,7 @@
     [else
      (let* ([folder (with-slash folder)]
             [chosen (files:expanded-path (ask:file-name "Project folder: " folder) folder)])
-       (unless (file-directory? chosen)
+       (unless (web:holding-input 'projects:find-or-ask (lambda () (car (%ask-disks %presence-finder (list chosen) #f))))
          (errorf 'projects:find-or-ask "~a is not a folder" (files:abbreviated-path chosen)))
        (cond
          [(find chosen) => %remembered]
@@ -686,18 +649,15 @@
     (assertion-violation 'projects:forget-project "not an absolute path" root))
   (%forget-known! (with-slash root)))
 
-(define %self (current-owner))
-
-(jobs:define-worker (%missing-folders roots emit)
-  (emit (remp file-directory? roots)))
-
 (commands:define-command (cleanup-known)
   "Removes the roots of projects:known-roots that a job finds are no longer folders, saying so for each."
   (call-as-owner %self
     (lambda ()
-      (jobs:start %missing-folders (known-roots)
-        (lambda (gone)
-          (for-each %forget-known! gone)))))
+      (spawn-task
+        (lambda (restore)
+          (let ([roots (known-roots)])
+            (for-each (lambda (root there?) (unless there? (%forget-known! root)))
+                      roots (%ask-disks %presence-finder roots #f)))))))
   (void))
 
 (define (make-folder-collector)
@@ -725,23 +685,25 @@
     (assertion-violation 'projects:name "not a project" project))
   (%project-name project))
 
-(define (%holds-folder? project folder)
-  (let ([root (%project-root project)] [folder (with-slash folder)])
-    (and (starts-with? folder root 0)
-         (let ([found (find folder)])
-           (or (not found) (string=? (%project-root found) root))))))
-
 (define (holds-folder? project folder)
   (unless (project? project)
     (assertion-violation 'projects:holds-folder? "not a project" project))
-  (unless (absolute? folder)
-    (assertion-violation 'projects:holds-folder? "not an absolute path" folder))
-  (%holds-folder? project folder))
+  (let ([root (%project-root project)])
+    (define (under? folder) (starts-with? folder root 0))
+    (%answer-for 'projects:holds-folder? folder
+      (lambda (folders)
+        (let ([others (let ([under (filter under? folders)])
+                        (filter values
+                          (map (lambda (folder found) (and found (not (string=? (%project-root found) root)) folder))
+                               under (find under))))])
+          (map (lambda (folder) (and (under? folder) (not (memq folder others)))) folders))))))
 
 (define (buffers project)
   (unless (project? project)
     (assertion-violation 'projects:buffers "not a project" project))
-  (filter (lambda (b) (%holds-folder? project (files:directory b))) (buffers:all)))
+  (let ([all (buffers:all)])
+    (fold-right (lambda (b in? rest) (if (and in? (buffers:live? b)) (cons b rest) rest))
+                '() all (holds-folder? project (map files:directory all)))))
 
 (define (list-files project on-files)
   (unless (project? project)

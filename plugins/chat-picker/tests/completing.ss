@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-user) (test-runner) (buffers) (views) (layout) (completion) (completion-list) (pi) (chat)
-        (pi-chat) (chat-picker) (test-pi) (chat-picker-test picking))
+        (pi-chat) (chat-picker) (test-pi) (chat-picker-test picking) (projects) (projects-test trees) (timers))
 
 (define project (string-append (getenv "HOME") "/src/tuna"))
 
@@ -40,6 +40,21 @@
   (test-runner:wait-until (lambda () (not (chat-picker-test/picking:session))))
   (check-equal? "see @lib/deep/b.txt" (chat-picker-test/picking:prompt-text chat))
   (clear!))
+
+(test "C-g while the project is found lists none of its files"
+  (let ([listed 0])
+    (define (count next . arguments) (set! listed (+ listed 1)) (apply next arguments))
+    (advice-add! projects:list-files count)
+    (projects-test/trees:finding-slowly
+      (lambda ()
+        (test-user:type! "see @")
+        (test-user:press! "TAB")
+        (check (chat-picker-test/picking:session))
+        (test-user:press! "C-g")
+        (timers:sleep .6)))
+    (advice-remove! projects:list-files count)
+    (check-equal? '(0 #f) (list listed (chat-picker-test/picking:session)))
+    (clear!)))
 
 (test "an @ inside a word starts nothing"
   (test-user:type! "x@de")

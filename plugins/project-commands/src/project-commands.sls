@@ -65,23 +65,33 @@
   (buffer-picker:buffers display-view (projects:buffers project)))
 
 ;; C-x b makes its sources before its read starts, so asking for a
-;; project there would put a question before the one the user asked for.
-(define (%current-project-without-asking) (projects:find (files:directory)))
+;; project there would put a question before the one the user asked for,
+;; and waiting for one would keep C-x b from opening on a slow disk.
+(define (%known-project) (projects:found (files:directory)))
+
+;; Those of ITEMS that projects:holds-folder? would place in PROJECT, as far
+;; as is known: a folder not found yet counts by the root alone.
+(define (%known-in project items folder-of)
+  (let* ([root (projects:root project)] [n (string-length root)]
+         [under (filter (lambda (item) (let ([folder (folder-of item)]) (and (fx<= n (string-length folder)) (string=? root (substring folder 0 n))))) items)])
+    (fold-right (lambda (item found rest) (if (or (not found) (string=? root (projects:root found))) (cons item rest) rest))
+                '() under (projects:found (map folder-of under)))))
+
+(define (%file-folder path) (let ([folder (path-parent path)]) (if (string=? folder "/") folder (string-append folder "/"))))
 
 (define (current-project-buffers display-view)
   (%check-display-view 'project-commands:current-project-buffers display-view)
-  (let ([project (%current-project-without-asking)])
-    (completion:hidden-source (buffer-picker:buffers display-view (if project (projects:buffers project) '()))
-                              #\p "Project")))
+  (let ([project (%known-project)])
+    (completion:hidden-source
+      (buffer-picker:buffers display-view (if project (%known-in project (buffers:all) files:directory) '()))
+      #\p "Project")))
 
 (define (current-project-recent-files display-view)
   (%check-display-view 'project-commands:current-project-recent-files display-view)
-  (let ([project (%current-project-without-asking)])
+  (let ([project (%known-project)])
     (completion:hidden-source
       (if project
-          (file-picker:recent-files display-view
-            (filter (lambda (path) (projects:holds-folder? project (path-parent path))) (files:recent-files))
-            (projects:root project))
+          (file-picker:recent-files display-view (%known-in project (files:recent-files) %file-folder) (projects:root project))
           (file-picker:recent-files display-view '()))
       #\p "Project")))
 
@@ -198,7 +208,7 @@
 (define (show-project-path view)
   (unless (views:view? view)
     (assertion-violation 'project-commands:show-project-path "not a view" view))
-  (let* ([b (views:buffer view)] [project (and b (projects:find (files:directory b)))])
+  (let* ([b (views:buffer view)] [project (and b (projects:found (files:directory b)))])
     (and project
          (let ([root (projects:root project)] [path (files:path b)])
            (if (and path (fx> (string-length path) (string-length root))

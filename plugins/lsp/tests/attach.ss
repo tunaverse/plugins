@@ -93,7 +93,7 @@
     (buffers:with-buffer a (modes:set-major-mode modes:fundamental a))
     (check (not (memq c (lsp:buffer-connections a))))
     (buffers:with-buffer a (modes:set-major-mode lsp-test/servers:fake-mode a))
-    (check-equal? (list listed) (servers-of a))
+    (test-runner:wait-for-value (list listed) (lambda () (servers-of a)))
     (lsp:disconnect c)
     (lsp-test/servers:said!)))
 
@@ -136,9 +136,9 @@
   (let ([c (lsp:attach! a extra)])
     (test-runner:wait-until (lambda () (equal? (list listed extra) (servers-of a))))
     (buffers:with-buffer a (modes:set-major-mode other-mode a))
-    (check-equal? (list extra) (servers-of a))
+    (test-runner:wait-for-value (list extra) (lambda () (servers-of a)))
     (buffers:with-buffer a (modes:set-major-mode lsp-test/servers:fake-mode a))
-    (check-equal? (list listed) (servers-of a))
+    (test-runner:wait-for-value (list listed) (lambda () (servers-of a)))
     (lsp:disconnect c)
     (lsp-test/servers:said!)))
 

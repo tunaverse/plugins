@@ -12,7 +12,7 @@
    refresh-upload-handlers! post-start! release-first-screens! relative-path split-path home-path? action-name?
    on-main-thread? open-code-client! post-code-input! post-code-report! close-code-client! wait-until-applied
    add-publication! drop-publication! published-path?
-   listening-url as-page-would suspend-for-client-input suspend-holding-client)
+   listening-url as-page-would suspend-for-client-input suspend-holding-client call-holding-client command-waiting?)
 
   (define main-thread (get-thread-id))
   (define lock (make-mutex))
@@ -47,7 +47,8 @@
   ;; reported once the page can be drawn the failure, and then the number
   ;; of the first screen sent since: an input from a page that had not
   ;; applied that screen was typed before the failure showed. FENCED
-  ;; counts those.
+  ;; counts those. HELD counts what holds the input back, and OWN-WAITS
+  ;; those of it that are not questions to the page.
   (define-record-type (client make-client client-record?)
     (sealed #t)
     (fields id number code
@@ -58,7 +59,7 @@
             (mutable last) (mutable count) (mutable in-flight) (mutable sent-at) (mutable unconfirmed)
             (mutable waiting) (mutable waiting-timer) (mutable calls) (mutable call-count)
             (mutable links) (mutable scripts-version) (mutable title) (mutable first)
-            (mutable held) (mutable deferred) (mutable item-tasks) (mutable quit-cancelled)
+            (mutable held) (mutable own-waits) (mutable deferred) (mutable item-tasks) (mutable quit-cancelled)
             (mutable quit-tests) (mutable question) (mutable wait) (mutable resumed) (mutable fence) (mutable fenced)
             (mutable held-shown?) (mutable input-readers) (mutable applied-waiters))
     (protocol
@@ -68,7 +69,12 @@
                (make-eqv-hashtable) 1 0 #f 0 0
                (make-eqv-hashtable) 1 0 #f '()
                #f #f 0 #f #f 0 #f 0 '() #f #f '() 0
-               links scripts-version "Tuna" #f 0 '() '() #f '() 0 #f #f #f 0 #f '() '())))))
+               links scripts-version "Tuna" #f 0 '() '() '() #f '() 0 #f #f #f 0 #f '() '())))))
+
+  (define-record-type own-wait
+    (sealed #t)
+    (fields task who (mutable held?))
+    (protocol (lambda (new) (lambda (task who) (new task who #f)))))
 
   (define-record-type page-call
     (sealed #t)
@@ -215,7 +221,8 @@
               (stop-task t)
               (begin
                 (client-quit-cancelled-set! c t)
-                (quit-wait! c t n)
+                (let ([w (client-wait c)])
+                  (if (and w (eq? (page-wait-task w) t)) (quit-wait! c w n) (quit-own-wait! c t n)))
                 (cancel-task t 'quit)))))))
 
   ;; LEFT runs under the lock. A stop passes every handler, so a wind sees
@@ -253,11 +260,71 @@
   ;; Unlike a reader, a waiter holds its client from the start of its
   ;; pause, since a key typed before it continues must act on what it does.
   (define (suspend-holding-client c receiver)
-    (holding c
-      (lambda (hold!)
-        (hold!)
-        (suspend receiver))
-      void))
+    (holding-for (make-own-wait (current-task) 'web) c (lambda () (suspend receiver))))
+
+  ;; A guard around the command leaves its body to try a warning against its
+  ;; clauses and comes back to go on, so coming back holds again.
+  (define (holding-for wait c thunk)
+    (let ([t (own-wait-task wait)])
+      (dynamic-wind
+        (lambda ()
+          (with-lock
+            (unless (own-wait-held? wait)
+              (own-wait-held?-set! wait #t)
+              (client-held-set! c (fx+ (client-held c) 1))
+              (client-own-waits-set! c (cons wait (client-own-waits c))))))
+        thunk
+        (lambda ()
+          (unless (memq (task-state t) '(paused woken))
+            (with-lock
+              (own-wait-held?-set! wait #f)
+              (client-own-waits-set! c (remq wait (client-own-waits c)))
+              (release-held! c)))))))
+
+  (define (command-waiting? c) (with-lock (pair? (client-own-waits c))))
+
+  (define too-late (string->uninterned-symbol "too-late"))
+
+  ;; A handler, unlike a guard, leaves the wait only at the limit. The
+  ;; limit can pass after the answer has come and before the task runs
+  ;; again; the pause then lets that cancel land here rather than in the
+  ;; command.
+  (define (call-holding-client c who thunk)
+    (let* ([task (current-task)] [wait (make-own-wait task who)] [seconds (answer-seconds)] [late? #f]
+           [timer (run-after-as-web seconds
+                    (lambda ()
+                      (when (own-wait-held? wait)
+                        (set! late? #t)
+                        (cancel-task task too-late))))])
+      ((call/cc
+         (lambda (k)
+           (with-exception-handler
+             (lambda (e)
+               (if (and (cancelled? e) (eq? (cancelled-reason e) too-late))
+                   (k (lambda () (fail-held c who (format "no answer in ~a s" seconds))))
+                   (raise-continuable e)))
+             (lambda ()
+               (let-values ([results
+                             (holding-for wait c
+                               (lambda ()
+                                 (let-values ([results (thunk)])
+                                   (when late? (suspend (lambda (resume) (resume void))))
+                                   (apply values results))))])
+                 (timers:cancel! timer)
+                 (lambda () (apply values results))))))))))
+
+  ;; What was typed behind the command was meant for what its answer would
+  ;; have made. A cancel between the discard and the raise would leave the
+  ;; discard unsaid.
+  (define (fail-held c who why)
+    (call-with-cancellation-masked
+      (lambda (restore)
+        (let ([count (with-lock
+                       (let ([count (discard-unrun! c)])
+                         (show-fence! c)
+                         (advance! c)
+                         count))])
+          (error who (failure-text why count))))))
 
   (define (post-item c procedure)
     (let ([t (spawn-as-web procedure)])
@@ -561,7 +628,7 @@
       (client-discards-set! c (fx+ (client-discards c) 1))
       (fx+ deferred (client-posted c))))
 
-  ;; Caller holds the lock. T is the task the quit numbered N cancels.
+  ;; Caller holds the lock. W is the wait of the task the quit numbered N cancels.
   ;; Its wait ends here and not when the task next runs, so a second quit
   ;; finds no wait to end again. What came from the page before the quit
   ;; and has not run is discarded, as Emacs discards what was typed ahead
@@ -572,19 +639,34 @@
   ;; A quit that comes once the answer has finds no wait, though its
   ;; command may not have run again: what is held behind the command then
   ;; runs after it, as it would had the quit come a moment later.
-  (define (quit-wait! c t n)
-    (let ([w (client-wait c)])
-      (when (and w (eq? (page-wait-task w) t))
-        (client-wait-set! c #f)
-        (cancel-limit! w)
-        (leave-answers! c w)
-        (let* ([inputs (client-inputs c)]
-               [before (filter (lambda (k) (fx< k n)) (vector->list (hashtable-keys inputs)))]
-               [count (fx+ (discard-held! c) (length before))])
-          (for-each (lambda (k) (hashtable-delete! inputs k)) before)
-          (client-next-input-set! c (fxmax (client-next-input c) n))
+  (define (quit-wait! c w n)
+    (client-wait-set! c #f)
+    (cancel-limit! w)
+    (leave-answers! c w)
+    (let ([count (discard-before! c n)])
+      (when (fx> count 0)
+        (page-wait-failure-set! w (failure-text "a quit ended it" count)))))
+
+  ;; Caller holds the lock.
+  (define (discard-before! c n)
+    (let* ([inputs (client-inputs c)]
+           [before (filter (lambda (k) (fx< k n)) (vector->list (hashtable-keys inputs)))]
+           [count (fx+ (discard-held! c) (length before))])
+      (for-each (lambda (k) (hashtable-delete! inputs k)) before)
+      (client-next-input-set! c (fxmax (client-next-input c) n))
+      count))
+
+  ;; Caller holds the lock. As quit-wait!, for a command that waits for
+  ;; something other than its page.
+  (define (quit-own-wait! c t n)
+    (let ([wait (find (lambda (w) (eq? (own-wait-task w) t)) (client-own-waits c))])
+      (when wait
+        (let ([count (discard-before! c n)])
           (when (fx> count 0)
-            (page-wait-failure-set! w (failure-text "a quit ended it" count)))))))
+            (enqueue!
+              (lambda ()
+                (post-as-web
+                  (lambda () (report (failure-condition (own-wait-who wait) (failure-text "a quit ended it" count))))))))))))
 
   ;; Caller holds the lock. From here the next screen given to the page
   ;; is drawn with the failure reported.
@@ -2039,7 +2121,7 @@
   (lambda (v) (restart-server!)))
 
 (options:define-option answer-seconds 5 (lambda (v) (and (real? v) (< 0 v 3600)))
-  "The seconds a command waits for its page to answer a question it drew for it; then the command fails and the page's input typed since is not run.")
+  "The seconds a command waits, with the page's input held, for its page to answer a question or for web:holding-input's procedure to return; then the command fails and the input typed since is not run.")
 
 (hooks:define-hook client-added "Called with a client when its page is served or it is opened.")
 
@@ -2083,6 +2165,27 @@
     (assertion-violation 'web:suspend-holding-input "not a procedure" receiver))
   (let ([c (current-client)])
     (if c (suspend-holding-client c receiver) (suspend receiver))))
+
+;; A command run for no client holds nobody's input, so nothing limits
+;; its wait.
+(define (holding-input who thunk)
+  (unless (symbol? who)
+    (assertion-violation 'web:holding-input "not a name" who))
+  (unless (procedure? thunk)
+    (assertion-violation 'web:holding-input "not a procedure" thunk))
+  (unless (current-task)
+    (assertion-violation 'web:holding-input "not in a task"))
+  (let ([c (current-client)])
+    (if c (call-holding-client c who thunk) (thunk))))
+
+;; Whether a command of the client waits in holding-input or
+;; suspend-holding-input. A question to the page holds its input too, but
+;; is the page's to end, so it does not count, nor does the command's way
+;; on once the page has answered.
+(define (command-waits? client)
+  (unless (client-record? client)
+    (assertion-violation 'web:command-waits? "not a client" client))
+  (command-waiting? client))
 
 (define (clients) (connected-clients))
 

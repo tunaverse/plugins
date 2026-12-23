@@ -1,0 +1,84 @@
+(import (tuna) (test) (test-runner) (jobs) (tables) (test-remote))
+
+(jobs:define-disk-worker (names-of name input emit)
+  (may-run-late)
+  (emit (list name input)))
+
+(jobs:define-disk-worker (echo name input emit receive)
+  (emit (receive)))
+
+(jobs:define-disk-worker (counted name input emit)
+  (import (only (chezscheme) iota))
+  (for-each emit (iota input)))
+
+(jobs:define-disk-worker (opened name input emit)
+  (call-with-input-file name get-line))
+
+(jobs:define-worker (plain input emit) (emit input))
+
+(define (raised thunk)
+  (guard (c [(message-condition? c) (list (condition-who c) (condition-message c))]) (thunk)))
+
+(define (finished worker path input)
+  (let ([values '()])
+    (suspend
+      (lambda (resume)
+        (jobs:start worker path input
+          (lambda (v) (set! values (cons (list v (current-owner)) values)))
+          (lambda (ended) (resume (lambda () (cons ended (reverse values))))))))))
+
+(for-each
+  (lambda (path-of where)
+    (test (string-append "a disk worker is given the names of a path or of several, " where)
+      (check-equal? '("/src/a.c" 1) (jobs:call names-of (path-of "/src/a.c") 1))
+      (check-equal? '(("/a" "/b") 1) (jobs:call names-of (map path-of '("/a" "/b")) 1)))
+
+    (test (string-append "its values come in order, as the owner that started it, then its end, " where)
+      (let ([me (current-owner)])
+        (check-equal? (cons #f (map (lambda (i) (list i me)) (iota 200))) (finished counted (path-of "/") 200))))
+
+    (test (string-append "it is sent values, and a stop ends it, " where)
+      (let* ([told '()] [note! (lambda (v) (set! told (cons v told)))]
+             [first (jobs:start echo (path-of "/") #f note! note!)] [second (jobs:start echo (path-of "/") #f note! note!)])
+        (check-equal? '(#t "#<job echo>") (list (jobs:job? first) (format "~s" first)))
+        (jobs:send! first 'hello)
+        (test-runner:wait-until (lambda () (= 2 (length told))))
+        (check-equal? '(#f hello) told)
+        (jobs:stop! second)
+        (test-runner:wait-until (lambda () (= 3 (length told))))
+        (check-equal? 'stopped (car told))
+        (jobs:send! second 'late)
+        (jobs:stop! second)))
+
+    (test (string-append "what it raises is reported and raised again in the task that waits, " where)
+      (let* ([caught #f]
+             [reports (test-runner:reports-during
+                        (lambda () (guard (c [(i/o-file-does-not-exist-error? c) (set! caught c)]) (jobs:call opened (path-of "/no/such") #f))))])
+        (check-equal? (list caught) reports)
+        (check-equal? (if (string=? where "here") "failed for ~a: ~(~a~)" "on test:self: failed for ~a: ~(~a~)") (condition-message caught))
+        (check-equal? "/no/such" (car (condition-irritants caught))))))
+  (list values test-remote:there)
+  '("here" "on another computer"))
+
+(test "the table of computers gets a job as plain data"
+  (let ([job #f])
+    (tables:set! jobs:computers "pretend"
+      (lambda (name j on-value on-end)
+        (set! job (cons name (vector->list j)))
+        (spawn-task (lambda (restore) (on-value 'there) (on-end #f)))
+        (values void void)))
+    (check-equal? 'there (jobs:call names-of "/pretend:box:/src/a.c" 1))
+    (check-equal? '("box" () (lambda (name input emit) (emit (list name input))) "/src/a.c" 1 #t) job)
+    (jobs:call counted "/pretend:box:" 0)
+    (check-equal? '("box" ((only (chezscheme) iota)) (lambda (name input emit) (for-each emit (iota input))) "/" 0 #f) job)
+    (tables:remove! jobs:computers "pretend")))
+
+(test "a missing path, a needless one, what is no path, two computers and one no plugin reaches raise"
+  (check-equal? '(jobs:call "a worker for a disk takes a path, then its input") (raised (lambda () (jobs:call names-of 1))))
+  (check-equal? '(jobs:start "a worker for a disk takes a path, then its input") (raised (lambda () (jobs:start names-of 1 void))))
+  (check-equal? '(jobs:call "a worker made with jobs:define-worker takes no path") (raised (lambda () (jobs:call plain "/a" 1))))
+  (check-equal? '(jobs:start "a worker made with jobs:define-worker takes no path") (raised (lambda () (jobs:start plain "/a" 1 void void))))
+  (check-equal? '(jobs:call "not a path or a list of paths") (raised (lambda () (jobs:call names-of "a.c" 1))))
+  (check-equal? '(jobs:call "not a path or a list of paths") (raised (lambda () (jobs:call names-of '() 1))))
+  (check-equal? '(jobs:call "paths on several computers") (raised (lambda () (jobs:call names-of '("/a" "/test:self:/b") 1))))
+  (check-equal? '(jobs:call "no plugin reaches this computer") (raised (lambda () (jobs:call names-of "/no:box:/b" 1)))))

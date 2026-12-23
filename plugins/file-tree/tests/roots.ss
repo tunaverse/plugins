@@ -35,7 +35,7 @@
     (check (eq? b (file-tree:buffer "Files")))
     (show-beside! b)
     (wait-roots b '("~"))
-    (check-equal? (path-last (getenv "HOME")) (layout:part-title (layout:view-node beside)))))
+    (test-runner:wait-for-value (path-last (getenv "HOME")) (lambda () (layout:part-title (layout:view-node beside))))))
 
 (test "it turns to the project of the file the user turns to, and keeps its folder outside one"
   (let ([b (file-tree:buffer)])
@@ -243,6 +243,30 @@
   (views:set-buffer! user scratch)
   (quiet!)
   (check-equal? '(("*nothing*" "*nothing*" ("~/notes"))) (take-asked!)))
+
+(define waiting '())
+
+(define (answer-ask! folder)
+  (let ([resume (car waiting)])
+    (set! waiting (cdr waiting))
+    (resume (lambda () (list folder)))))
+
+(test "a procedure may wait: the user goes on meanwhile, only what is asked last counts, and the file turned to shows once its root is known"
+  (let ([b (file-tree:buffer "Waiting")])
+    (show-beside! b)
+    (set-roots! b '("~/notes"))
+    (wait-roots b '("~/notes"))
+    (set-roots! b (lambda (view roots) (suspend (lambda (resume) (set! waiting (cons resume waiting))))))
+    (test-runner:wait-until (lambda () (= 1 (length waiting))))
+    (file-tree-test:visit! "~/app/a.txt")
+    (test-runner:wait-until (lambda () (= 2 (length waiting))))
+    (check-equal? "a.txt" (path-last (files:path (views:buffer user))))
+    (check-equal? '("~/notes") (roots b))
+    (answer-ask! "~/app")
+    (wait-roots b '("~/app"))
+    (answer-ask! "~/lib")
+    (quiet!)
+    (check-equal? '(("~/app") "~/app/a.txt") (list (roots b) (file-tree-test:at beside)))))
 
 (test "a procedure that raises, or returns no list of folders, is reported once and the roots stay"
   (let ([b (file-tree:buffer "Asked")])

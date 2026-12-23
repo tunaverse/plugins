@@ -24,37 +24,32 @@
   (import (markdown-completion destination))
   (emit (apply file-anchors request)))
 
-;; A newer prefix stops the job still answering an older one, and an
-;; answer counts only from the newest job, since one already sent may
-;; still be waiting for the main thread.
+;; ANSWER may wait, which a receiver may not, so it runs in a task. A newer
+;; prefix stops the job still answering an older one, and an answer counts
+;; only for the newest prefix, since one already sent may still be waiting
+;; for the main thread.
 (define (%stream answer)
   (lambda (emit)
-    (let ([current #f])
-      (define (stop!)
-        (when current
-          (let ([job current])
-            (set! current #f)
-            (jobs:stop! job))))
+    (let ([stop void] [newest 0])
+      (define (answer! prefix number)
+        (define (newest?) (fx= number newest))
+        (let ([a (guard (c [(not (warning-only? c)) (when (newest?) (emit 'done)) (raise c)]) (answer prefix))])
+          (when (newest?)
+            (cond
+              [(vector? a) (emit a) (emit 'done)]
+              [a (let ([job (jobs:start (car a) (cdr a)
+                              (lambda (v) (when (newest?) (emit v)))
+                              (lambda (ended) (when (newest?) (emit 'done))))])
+                   (set! stop (lambda () (jobs:stop! job))))]
+              [else (emit 'done)]))))
       (lambda (prefix)
-        (stop!)
+        (stop)
+        (set! stop void)
+        (set! newest (fx+ newest 1))
         (unless (eof-object? prefix)
           (emit 'clear)
-          (let ([a (answer prefix)])
-            (if (vector? a)
-                (begin (emit a) (emit 'done))
-                (if a
-                    (let ([job #f])
-                      (set! job
-                        (call-as-owner %self
-                          (lambda ()
-                            (jobs:start (car a) (cdr a)
-                              (lambda (v) (when (eq? job current) (emit v)))
-                              (lambda (ended)
-                                (when (eq? job current)
-                                  (set! current #f)
-                                  (emit 'done)))))))
-                      (set! current job))
-                    (emit 'done)))))))))
+          (let ([number newest])
+            (call-as-owner %self (lambda () (spawn-task (lambda (restore) (answer! prefix number)))))))))))
 
 (define (%link-parts prefix)
   (address-parts (link-text prefix)))

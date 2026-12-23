@@ -34,15 +34,15 @@
 (test "a server none of whose programs is found is reported once per buffer, though the mode's hooks run again after each module loads"
   (tables:set! lsp:language-servers "fakelang" (list alpha missing))
   (lsp-test/servers:said!)
-  (buffers:with-buffer a (lsp:ensure))
-  (buffers:with-buffer a (lsp:ensure))
+  (buffers:with-buffer a (lsp:ensure-now))
+  (buffers:with-buffer a (lsp:ensure-now))
   (check-equal? (list (format "lsp: no server of (~a) is installed" missing)) (lsp-test/servers:said!)))
 
 (test "a mode with no language gets no server, which lsp:ensure reports once"
   (lsp-test/servers:write-file! (string-append lsp-test/servers:project "/plain.txt") "x\n")
   (let ([plain (lsp-test/servers:visit! (string-append lsp-test/servers:project "/plain.txt"))])
-    (buffers:with-buffer plain (lsp:ensure))
-    (buffers:with-buffer plain (lsp:ensure))
+    (buffers:with-buffer plain (lsp:ensure-now))
+    (buffers:with-buffer plain (lsp:ensure-now))
     (check-equal? '("lsp: modes:fundamental has no language") (lsp-test/servers:said!))))
 
 (tables:define-table other-keymap)
@@ -86,7 +86,7 @@
 
 (test "a name removed from a language's list releases its buffers at their next lsp:ensure, closing them on the server"
   (tables:set! lsp:language-servers "otherlang" '())
-  (buffers:with-buffer b (lsp:ensure))
+  (buffers:with-buffer b (lsp:ensure-now))
   (check-equal? '(#f #t) (list (lsp:managed? b) (lsp:managed? a)))
   (lsp-test/servers:wait-for "alpha" "textDocument/didClose")
   (check-equal? (lsp:path->uri (string-append lsp-test/servers:project "/b.ot"))

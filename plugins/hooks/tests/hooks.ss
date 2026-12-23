@@ -93,6 +93,12 @@
       (check-equal? (list o) seen)
       (check-raises error? ((cadr entries) (box '()))))))
 
+(test "hooks:entry-procedure gives the procedure an entry was added as"
+  (let ([procedures (list (lambda (calls) 1) (lambda (calls) 2))])
+    (for-each (lambda (p) (call-as-owner '(named) (lambda () (hooks:add! changed-6 p 5)))) procedures)
+    (check-equal? procedures (map hooks:entry-procedure (list-tail (hooks:entries changed-6) 2)))
+    (check-raises assertion-violation? (hooks:entry-procedure (car procedures)))))
+
 (test "an entry added under another owner's advice on hooks:add! is the caller's"
   (let ([adviser '(hook adviser)] [caller '(hook caller)] [p (lambda (calls) (set-box! calls (cons (current-owner) (unbox calls))))]
         [through (lambda (next . arguments) (apply next arguments))])

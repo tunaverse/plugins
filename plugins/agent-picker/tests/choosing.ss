@@ -30,6 +30,8 @@
 (agent! "Retry payments" "Claude" retry [activity working] [questions (list (agents:question 1 "May I?"))])
 (agents:set-aside (agent! "Later" "Pi" shop [activity working] [questions (list (agents:question 1 "Which?"))]))
 
+(test-runner:wait-for-value "retry" (lambda () (exists agents:worktree (agents:all))))
+
 (define (session) (completion-test/picking:session))
 
 (define (matches)

@@ -1,6 +1,6 @@
-(import (tuna) (test) (test-runner) (test-user) (options) (keys) (commands) (buffers) (views) (layout) (files)
+(import (tuna) (test) (test-runner) (test-user) (options) (keys) (commands) (web) (buffers) (document) (views) (layout) (files)
         (completion) (completion-list) (file-picker) (buffer-picker) (command-picker) (dired) (runs) (shell-commands)
-        (projects) (project-commands) (completion-test sessions) (completion-test picking) (shell-commands-test) (projects-test trees))
+        (projects) (jobs) (project-commands) (completion-test sessions) (completion-test picking) (shell-commands-test) (projects-test trees))
 
 (define (remove-duplicates xs) (fold-right (lambda (x kept) (if (member x kept) kept (cons x kept))) '() xs))
 
@@ -39,6 +39,33 @@
   (check-equal? '("lib/deep/b.ss") (completion-test/picking:choices))
   (completion-test/picking:press-until-ended! "RET" project-commands:find-file)
   (check-equal? (path "src/app/lib/deep/b.ss") (shown-path)))
+
+(test "keys typed at once after C-x p f reach its prompt while the project is found"
+  (visit! "src/app/lib/a.ss")
+  (projects-test/trees:finding-slowly
+    (lambda ()
+      (test-user:press-together! "C-x p f d e e p / b")
+      (test-runner:wait-until completion-test/picking:session)
+      (test-runner:wait-for-value '("lib/deep/b.ss") completion-test/picking:choices)))
+  (check-equal? '() (completion-test/picking:quit!))
+  (check (not (buffers:modified? (shown)))))
+
+(test "C-g while the project is found drops the keys typed for the prompt, and a key after it acts in the file"
+  (visit! "src/app/lib/a.ss")
+  (let* ([b (shown)] [text (lambda () (buffers:text-between (buffers:document b) 0 (document:length (buffers:document b))))] [before (text)])
+    (check-equal? '("a quit ended it, so 4 inputs typed after it were not run")
+      (map condition-message
+        (test-runner:reports-during
+          (lambda ()
+            (projects-test/trees:finding-slowly
+              (lambda ()
+                (test-user:press-together! "C-x p f d e e p")
+                (test-runner:wait-until (lambda () (web:command-waits? (test-user:client))))
+                (test-user:press-together! "C-g z")
+                (test-runner:wait-until (lambda () (not (string=? before (text)))))
+                (test-runner:wait-for-batch)))))))
+    (check-equal? (string-append "z" before) (text))
+    (buffers:kill! b)))
 
 (test "C-x p f matches as its category's default styles say, substring, until the user chooses styles"
   (visit! "src/app/lib/a.ss")
@@ -152,12 +179,43 @@
         (check (member '("Recent files" . "libs/lib/lib.ss") rows))
         (check (member '("Buffers" . "inner.ss") rows)))
       (options:set! projects:merge-submodules? #f)
+      (projects:find (map path-parent (list inner open (path "src/app/lib/a.ss"))))
       (let ([rows (p-rows)])
         (check (not (member '("Recent files" . "libs/lib/lib.ss") rows)))
         (check (not (member '("Buffers" . "inner.ss") rows))))
       (options:unset! projects:merge-submodules?))
     (options:unset! buffer-picker:sources)
     (buffers:kill! (files:buffer-visiting open))))
+
+(test "C-x b opens at once while finding is slow, with what is known, and starts no search beside one that runs"
+  (for-each (lambda (name) (projects-test/trees:write-file! name "x\n")) '("fresh/.hg/store" "fresh/one.txt" "fresh/in/.hg/store" "fresh/in/deep/b.txt"))
+  (buffers:kill! (files:visit (path "fresh/in/deep/b.txt")))
+  (visit! "fresh/one.txt")
+  (options:set! buffer-picker:sources
+    (list buffer-picker:buffers project-commands:current-project-buffers project-commands:current-project-recent-files))
+  (let* ([searches 0] [longest 0]
+         [count (lambda (next . arguments) (when (= 5 (length arguments)) (set! searches (+ searches 1))) (apply next arguments))]
+         [p-rows (lambda ()
+                   (let ([start (real-time)])
+                     (test-user:press-together! "C-x b")
+                     (test-runner:wait-until completion-test/picking:session)
+                     (set! longest (max longest (- (real-time) start))))
+                   (test-user:type! "p ")
+                   (let ([rows (map cdr (titled-choices))])
+                     (check-equal? '() (completion-test/picking:quit!))
+                     rows))])
+    (projects-test/trees:finding-slowly .8
+      (lambda ()
+        (advice-add! jobs:start count)
+        (check-equal? '(() () 1) (let* ([first (p-rows)] [second (p-rows)]) (list first second searches)))
+        (test-runner:wait-until (lambda () (projects:found (path "fresh/"))))
+        (check-equal? '(("in/deep/b.txt" "one.txt") ("in/deep/b.txt" "one.txt") 2)
+          (let* ([first (p-rows)] [second (p-rows)]) (list (list-sort string<? first) (list-sort string<? second) searches)))
+        (test-runner:wait-until (lambda () (projects:found (path "fresh/in/deep/"))))
+        (check-equal? '("one.txt") (p-rows))
+        (advice-remove! jobs:start count)
+        (check (< longest 500)))))
+  (options:unset! buffer-picker:sources))
 
 (define (compile-pwd! keys)
   (visit! "src/app/lib/a.ss")

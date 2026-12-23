@@ -1,11 +1,11 @@
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (timers) (modes) (buffers) (document) (views)
-        (layout) (files) (lsp) (lsp-test servers))
+        (layout) (files) (lsp) (lsp-test servers) (projects-test trees))
 
 (options:set! lsp:send-changes-delay 0.05)
 
 ;; The claims are that nothing more is said or started, so the check
 ;; waits a while first.
-(define (a-while) (timers:sleep 0.2))
+(define (a-while) (projects-test/trees:wait-for-finding) (timers:sleep 0.2))
 
 (lsp:define-server alpha (lsp-test/servers:fake-command "alpha"))
 
@@ -120,6 +120,30 @@
                             (check-equal? '(() #f) (list (lsp:connections) (lsp:managed? c)))
                             (test-runner:wait-for-batch))))
       (check-equal? (format "Asking ~a politely to terminate" title) (car (lsp-test/servers:said!))))))
+
+(test "a server shut down while a root is looked for does not come back when it is found; a buffer asked for since gets one"
+  (lsp-test/servers:configure! "alpha" '(capabilities ("textDocumentSync" . 2)))
+  (lsp-test/servers:write-file! (string-append lsp-test/servers:project "/e.fk") "e\n")
+  (let ([e (lsp-test/servers:visit! (string-append lsp-test/servers:project "/e.fk"))])
+    (define (check-gone! shut-down!)
+      (projects-test/trees:finding-slowly
+        (lambda ()
+          (buffers:with-buffer c (lsp:ensure))
+          (test-user:settle)
+          (shut-down!)
+          (a-while)
+          (check-equal? '(() #f) (list (lsp:connections) (lsp:managed? c))))))
+    (layout:switch-to-buffer c)
+    (a-while)
+    (check-gone! lsp:shutdown-all)
+    (buffers:with-buffer e (lsp:ensure-now))
+    (check-gone! (lambda () (lsp:shutdown (car (lsp:connections)))))
+    (buffers:with-buffer e (lsp:ensure-now))
+    (check-gone! (lambda () (lsp:disconnect (car (lsp:connections)))))
+    (buffers:with-buffer c (lsp:ensure))
+    (test-runner:wait-until (lambda () (lsp:managed? c)))
+    (lsp:shutdown-all)
+    (buffers:kill! e)))
 
 (lsp-test/servers:configure! "crashing" '(capabilities ("textDocumentSync" . 2)) '(name . "crashing"))
 

@@ -84,19 +84,20 @@
 ;; what the tree is called once it shows their rows. links are the
 ;; folders read whose true path is another, as below a link, each with
 ;; it, and told those whose failure has been told of. missed is a file
-;; still to be revealed. keep-in-sight? is true while folders still to be
-;; read may push a file revealed out of sight.
+;; still to be revealed, and asking the task that asks for the roots.
+;; keep-in-sight? is true while folders still to be read may push a file
+;; revealed out of sight.
 (define-record-type %state
   (sealed #t)
   (fields tree name watches links told initial-folds (mutable roots) (mutable root-paths) (mutable new-roots) (mutable title)
           (mutable shown-title) (mutable drop-in-root?) (mutable missed) (mutable reveal) (mutable keep-in-sight?)
-          (mutable reads) (mutable reveals) (mutable roots-failed?) (mutable decorator-failed?))
+          (mutable reads) (mutable reveals) (mutable asking) (mutable roots-failed?) (mutable decorator-failed?))
   (protocol
     (lambda (new)
       (lambda (tree name folds)
         (let ([initial (%path-table)])
           (for-each (lambda (f) (hashtable-set! initial (car f) (cdr f))) folds)
-          (new tree name (%path-table) (%path-table) (%path-table) initial '() '() '() name name #f #f #f #f 0 0 #f #f))))))
+          (new tree name (%path-table) (%path-table) (%path-table) initial '() '() '() name name #f #f #f #f 0 0 #f #f #f))))))
 
 (define %states '())
 
@@ -134,6 +135,7 @@
     (when s
       (set! %states (remq s %states))
       (%cancel-reveal! s)
+      (%cancel-asking! s)
       (%unwatch-all! s))))
 
 (define (%check-tree who b)
@@ -162,7 +164,7 @@
   (if (null? (pinned-folders)) (project-root view roots) (pinned-folders)))
 
 (options:define-option roots pinned-roots (lambda (v) (or (procedure? v) (%folders? v)))
-  "The top folders of a file tree: a list of paths, each alone or in a pair after a name, or a procedure of the view the user works in and the list shown that returns such a list."
+  "The top folders of a file tree: a list of paths, each alone or in a pair after a name, or a procedure of the view the user works in and the list shown that returns such a list, and may wait."
   (lambda (v)
     (for-each (lambda (s) (%state-roots-failed?-set! s #f)) %states)
     (%ask-every-tree!)))
@@ -199,20 +201,44 @@
       (%state-roots-failed?-set! s #f)
       folders)))
 
+(define (%cancel-asking! s)
+  (when (%state-asking s)
+    (cancel-task (%state-asking s) 'superseded)
+    (%state-asking-set! s #f)))
+
+;; A procedure may wait, as it does for a project, and this runs at a
+;; batch's end too, so it is asked in a task. Only the new roots may hold
+;; the file missed, so it is revealed once they are known.
+(define (%ask-roots! s view)
+  (let ([choice (buffers:with-buffer (%state-tree s) (roots))])
+    (%cancel-asking! s)
+    (if (procedure? choice)
+        (%state-asking-set! s
+          (call-as-owner %self
+            (lambda ()
+              (spawn-task
+                (lambda (restore)
+                  (let ([folders (%chosen-roots s choice view)])
+                    (when (%state-of (%state-tree s))
+                      (%state-asking-set! s #f)
+                      (%take-roots! s folders))))))))
+        (%take-roots! s choice))))
+
 ;; With no view of the user's to ask about, as when a tree is in the only
 ;; one, the folders pinned are still known.
-(define (%ask-roots! s view)
-  (let* ([choice (buffers:with-buffer (%state-tree s) (roots))]
-         [folders (cond
-                    [(not (procedure? choice)) choice]
-                    [view (%answer s choice view)]
-                    [(and (eq? choice pinned-roots) (pair? (pinned-folders))) (pinned-folders)]
-                    [else (%state-roots s)])])
-    (unless (equal? folders (%state-roots s))
-      (%state-roots-set! s folders)
-      (unless (views:drawn? (%state-tree s))
-        (%name-from-roots! s))
-      (ui:refresh-tree! (%state-tree s) #f))))
+(define (%chosen-roots s choice view)
+  (cond
+    [(and view (layout:view-node view) (views:buffer view) (not (%state-of (views:buffer view)))) (%answer s choice view)]
+    [(and (eq? choice pinned-roots) (pair? (pinned-folders))) (pinned-folders)]
+    [else (%state-roots s)]))
+
+(define (%take-roots! s folders)
+  (unless (equal? folders (%state-roots s))
+    (%state-roots-set! s folders)
+    (unless (views:drawn? (%state-tree s))
+      (%name-from-roots! s))
+    (ui:refresh-tree! (%state-tree s) #f))
+  (%reveal-missed! s))
 
 (commands:define-command (refresh [tree (buffers:current)])
   "Asks for the top folders of TREE again and reads every open folder again."
@@ -558,7 +584,7 @@
 
 (define (%reveal-missed! s)
   (let ([path (%state-missed s)] [tree (%state-tree s)])
-    (when (and path (views:drawn? tree))
+    (when (and path (views:drawn? tree) (not (%state-asking s)))
       (%state-missed-set! s #f)
       (%cancel-reveal! s)
       (%state-reveal-set! s

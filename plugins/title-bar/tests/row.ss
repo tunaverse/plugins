@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (web) (layout) (layout-split) (layout-float) (minibuffer) (views) (buffers) (files) (keys) (commands)
-        (ask) (ui) (options) (tables) (native) (title-bar))
+        (ask) (ui) (options) (tables) (native) (title-bar) (projects-test trees))
 
 (define laptop (test-user:client))
 
@@ -59,8 +59,9 @@
     (test-user:element-attribute (car (rows laptop)) "style")))
 
 (test "it shows the project and the buffer's name, and in no project the name alone"
-  (check-equal? '("tuna-app" "notes.org") (texts "center"))
+  (test-runner:wait-for-value '("tuna-app" "notes.org") (lambda () (texts "center")))
   (layout:switch-to-buffer plain)
+  (projects-test/trees:wait-for-finding)
   (check-equal? '("" "list.txt") (texts "center"))
   (layout:switch-to-buffer notes))
 

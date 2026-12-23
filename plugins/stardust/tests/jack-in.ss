@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (buffers) (document) (views) (layout) (modes) (files)
-        (timers) (ending) (runs) (lsp) (dust) (stardust) (stardust-test server))
+        (timers) (ending) (runs) (lsp) (dust) (stardust) (stardust-test server) (projects-test trees))
 
 (options:set! lsp:send-changes-delay 0.05)
 
@@ -100,7 +100,7 @@
   (check-equal? '() (stardust-test/server:run-signals root))
   (write-file! (stardust-test/server:in-project "namespaces/live/alone.dust") "(double 5)\n")
   (let ([alone (visit! (stardust-test/server:in-project "namespaces/live/alone.dust"))])
-    (test-user:settle)
+    (projects-test/trees:wait-for-finding)
     (check-equal? '() (lsp:buffer-connections alone))
     (layout:switch-to-buffer alone)
     (test-user:settle)
@@ -173,6 +173,22 @@
   (stardust-test/server:press-until-ended! "C-c C-k" stardust:stop-server)
   (check-equal? 0 (runs:status (log-of root)))
   (check-equal? #f (connection-of demo))
+  (forget-log! root))
+
+(test "a server stopped while the buffers it is to serve are looked for gets none, and no connection to it is tried"
+  (stardust-test/server:said!)
+  (projects-test/trees:finding-slowly 1
+    (lambda ()
+      (layout:switch-to-buffer demo)
+      (test-user:settle)
+      (test-user:press! "C-c M-j")
+      (test-runner:wait-until (lambda () (let ([log (log-of root)]) (and log (contains? (log-text root) "listens on 127.0.0.1:")))))
+      (layout:switch-to-buffer (log-of root))
+      (test-user:settle)
+      (stardust-test/server:press-until-ended! "C-c C-k" stardust:stop-server)
+      (projects-test/trees:wait-for-finding)))
+  (check-equal? '(0 #f ()) (list (runs:status (log-of root)) (connection-of demo) (lsp:connections)))
+  (check-equal? '("Starting stardust run in ~/proj/…" "*stardust run: ~/proj/* finished") (stardust-test/server:said!))
   (forget-log! root))
 
 (test "a server that says no port in stardust:jack-in-timeout seconds is stopped with SIGTERM and its log shown"

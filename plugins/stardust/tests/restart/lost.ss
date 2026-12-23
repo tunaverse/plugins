@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (buffers) (document) (layout) (runs) (lsp) (stardust)
-        (stardust-test server))
+        (stardust-test server) (projects-test trees))
 
 (define root (string-append stardust-test/server:project "/"))
 
@@ -8,7 +8,7 @@
   (let ([log (buffers:find "*stardust run: ~/proj/*")]
         [b (stardust-test/server:visit! (stardust-test/server:in-project "namespaces/live/demo.dust"))])
     (layout:switch-to-buffer b)
-    (test-user:settle)
+    (projects-test/trees:wait-for-finding)
     (check-equal? '() (lsp:buffer-connections b))
     (check-equal? '("Stardust running, port unknown")
                   (map test-user:element-text

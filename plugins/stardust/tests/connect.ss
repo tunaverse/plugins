@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (buffers) (files) (layout) (lsp) (dust) (stardust)
-        (stardust-test server))
+        (stardust-test server) (projects-test trees))
 
 (options:set! lsp:send-changes-delay 0.05)
 
@@ -181,6 +181,7 @@
   (check-equal? (list (format "stardust disconnected from 127.0.0.1:~a" port)) (stardust-test/server:said!))
   (stardust-test/server:write-file! (in-project "namespaces/live/after.dust") "(double 4)\n")
   (let ([after (stardust-test/server:visit! (in-project "namespaces/live/after.dust"))])
+    (projects-test/trees:wait-for-finding)
     (check-equal? '() (lsp:buffer-connections after)))
   (check-equal? '((stardust:disconnect "Not connected to Stardust; C-c M-c connects"))
                 (reports-of (lambda () (test-user:press! "C-c C-q") (test-user:settle)))))
@@ -198,6 +199,21 @@
     (test-runner:wait-until (lambda () (not (connection-of demo))))
     (stardust-test/server:write-file! (in-project "namespaces/live/lost.dust") "(double 5)\n")
     (let ([lost (stardust-test/server:visit! (in-project "namespaces/live/lost.dust"))])
-      (test-user:settle)
+      (projects-test/trees:wait-for-finding)
       (check-equal? '() (lsp:buffer-connections lost)))
+    (check-equal? made (stardust-test/server:connections-made))))
+
+(test "every DUST buffer of the project is served at once however slow the disk, so a connection lost then is not made again for the rest"
+  (let ([made (+ (stardust-test/server:connections-made) 1)] [user (files:buffer-visiting (in-project "namespaces/live/user.dust"))])
+    (layout:switch-to-buffer demo)
+    (projects-test/trees:finding-slowly
+      (lambda ()
+        (stardust-test/server:answer! 'default)
+        (test-user:press! "C-c M-c")
+        (test-runner:wait-until (lambda () (connection-of demo)))
+        (check (eq? (connection-of demo) (connection-of user)))
+        (stardust-test/server:wait-for-connections made)
+        (lsp:notify (connection-of demo) "exit" 'null)
+        (test-runner:wait-until (lambda () (not (connection-of demo))))
+        (projects-test/trees:wait-for-finding)))
     (check-equal? made (stardust-test/server:connections-made))))

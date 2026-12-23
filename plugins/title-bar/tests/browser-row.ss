@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp) (cdp page) (design-tokens) (web) (layout) (layout-split) (views) (buffers)
-        (files) (editing) (keys) (commands) (ui) (tables) (native) (title-bar))
+        (files) (editing) (keys) (commands) (ui) (tables) (native) (title-bar) (projects))
 
 (define app
   "window.tunaApp = Object.assign(new EventTarget(), {
@@ -46,6 +46,8 @@
     (test-runner:wait-until (lambda () (native:buttons (test-browser:client page))))
     (test-browser:wait-for-applied page)
     page))
+
+(test-runner:wait-until (lambda () (projects:found (home "a-project/"))))
 
 (define page (open-app 1200))
 

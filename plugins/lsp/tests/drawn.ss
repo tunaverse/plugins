@@ -1,11 +1,11 @@
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (timers) (modes) (buffers) (views) (layout)
-        (files) (minibuffer) (lsp) (lsp-test servers))
+        (files) (minibuffer) (lsp) (lsp-test servers) (projects-test trees))
 
 (options:set! lsp:send-changes-delay 0.05)
 
 ;; The claims are that nothing is started or said, so the check waits a
 ;; while first.
-(define (a-while) (test-user:settle) (timers:sleep 0.2) (test-user:settle))
+(define (a-while) (projects-test/trees:wait-for-finding) (timers:sleep 0.2) (test-user:settle))
 
 (lsp:define-server alpha (lsp-test/servers:fake-command "alpha"))
 
@@ -34,13 +34,59 @@
   (lsp-test/servers:wait-for "alpha" "textDocument/didOpen")
   (check (lsp:managed? a)))
 
-(test "lsp:ensure in a buffer a view draws manages it at once"
+(define (servers-of b) (map lsp:connection-server (lsp:buffer-connections b)))
+
+(test "lsp:ensure in a buffer a view draws manages it once its project is found"
   (tables:set! lsp:language-servers "fakelang" (list alpha beta))
   (buffers:with-buffer a (lsp:ensure))
-  (check-equal? (list alpha beta) (map lsp:connection-server (lsp:buffer-connections a)))
+  (test-runner:wait-for-value (list alpha beta) (lambda () (servers-of a)))
   (tables:set! lsp:language-servers "fakelang" (list alpha))
   (buffers:with-buffer a (lsp:ensure))
-  (check-equal? (list alpha) (map lsp:connection-server (lsp:buffer-connections a))))
+  (test-runner:wait-for-value (list alpha) (lambda () (servers-of a))))
+
+(define resumes '())
+
+(lsp:define-server waiting (lsp-test/servers:fake-command "alpha")
+  (root (lambda (folder) (suspend (lambda (resume) (set! resumes (cons resume resumes)))))))
+
+(define (find-root!) (let ([resume (car resumes)]) (set! resumes (cdr resumes)) (resume (lambda () #f))))
+
+(test "a buffer that changed while its root was looked for is left alone, and the last of two that look serves it, once"
+  (let* ([b (files:visit (path "waiting.fk"))] [count (length (lsp:connections))])
+    (tables:set! lsp:language-servers "fakelang" (list waiting))
+    (layout:switch-to-buffer b)
+    (test-runner:wait-until (lambda () (= 1 (length resumes))))
+    (modes:set-major-mode modes:fundamental b)
+    (find-root!)
+    (a-while)
+    (check-equal? (list '() count) (list (servers-of b) (length (lsp:connections))))
+    (modes:set-major-mode lsp-test/servers:fake-mode b)
+    (test-runner:wait-until (lambda () (= 1 (length resumes))))
+    (buffers:with-buffer b (lsp:ensure))
+    (test-runner:wait-until (lambda () (= 2 (length resumes))))
+    (find-root!)
+    (test-runner:wait-for-value (list waiting) (lambda () (servers-of b)))
+    (find-root!)
+    (a-while)
+    (check-equal? (list (list waiting) (+ count 1)) (list (servers-of b) (length (lsp:connections))))
+    (buffers:kill! b)
+    (tables:set! lsp:language-servers "fakelang" (list alpha))
+    (layout:switch-to-buffer a)))
+
+(test "a file renamed while its root was looked for is served under its new name"
+  (lsp-test/servers:write-file! (path "old.fk") "one\n")
+  (tables:set! lsp:language-servers "fakelang" (list waiting))
+  (let ([b (files:visit (path "old.fk"))])
+    (layout:switch-to-buffer b)
+    (test-runner:wait-until (lambda () (= 1 (length resumes))))
+    (files:rename-file (path "old.fk") (path "new.fk"))
+    (find-root!)
+    (test-runner:wait-until (lambda () (= 1 (length resumes))))
+    (find-root!)
+    (test-runner:wait-for-value (list waiting) (lambda () (servers-of b)))
+    (buffers:kill! b)
+    (tables:set! lsp:language-servers "fakelang" (list alpha))
+    (layout:switch-to-buffer a)))
 
 (test "a buffer whose mode changes before a view draws it is not managed when drawn, and nothing is said"
   (let ([c (files:visit (path "c.fk"))])
@@ -60,7 +106,7 @@
     (a-while)
     (check (not (lsp:managed? d)))))
 
-(test "lsp:ensure-now manages a buffer no view draws at once, and asks nothing when the buffer has connections"
+(test "lsp:ensure-now manages a buffer no view draws before it returns, and asks nothing when the buffer has connections"
   (let ([e (files:visit (path "e.fk"))])
     (buffers:with-buffer e (lsp:ensure-now))
     (check (lsp:managed? e))

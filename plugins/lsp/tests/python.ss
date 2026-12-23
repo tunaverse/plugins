@@ -50,6 +50,7 @@
 
 (test "completion of a name another module defines adds its import"
   (let ([main (lsp-test/servers:visit! (string-append shop "/main.py"))])
+    (test-runner:wait-until (lambda () (= 2 (length (lsp:buffer-connections main)))))
     (views:set-point! (lsp-test/servers:view) (- (document:length (buffers:document main)) 2))
     (test-user:press! "C-M-i")
     (test-runner:wait-until (lambda () (and (session) (not (completion:session-busy? (session))) (member "total" (texts)))))

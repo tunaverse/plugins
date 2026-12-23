@@ -368,7 +368,7 @@
     (check-raises (lambda (e) (and (who-condition? e) (eq? 'web:suspend-holding-input (condition-who e))))
       (web:suspend-holding-input 'receiver))))
 
-(test "a quit during web:suspend-holding-input cancels the task and discards nothing: the input held before it, its own and one after run in order"
+(test "a quit during web:suspend-holding-input cancels the task and discards what was typed before it, saying how many: its own and one after run"
   (let ([c (open-noting 'a)])
     (tables:set! web:input-handlers "wait"
       (lambda (client item)
@@ -377,11 +377,15 @@
     (tables:set! web:input-handlers "note" (lambda (client item) (note! (cdr (assoc "n" item)))))
     (web:post-input! c '(("type" . "wait")))
     (test-runner:wait-for-batch)
-    (web:post-input! c '(("type" . "note") ("n" . 1)))
-    (web:post-input! c '(("type" . "note") ("n" . 2) ("quit" . #t)))
-    (web:post-input! c '(("type" . "note") ("n" . 3)))
-    (wait-for-notes 4)
-    (check-equal? '(cancelled 1 2 3) (taken!))
+    (check-equal? '("a quit ended it, so 1 input typed after it was not run")
+      (map condition-message
+        (test-runner:reports-during
+          (lambda ()
+            (web:post-input! c '(("type" . "note") ("n" . 1)))
+            (web:post-input! c '(("type" . "note") ("n" . 2) ("quit" . #t)))
+            (web:post-input! c '(("type" . "note") ("n" . 3)))
+            (wait-for-notes 3)))))
+    (check-equal? '(cancelled 2 3) (taken!))
     (for-each (lambda (type) (tables:remove! web:input-handlers type)) '("wait" "note"))
     (web:close-client! c)))
 

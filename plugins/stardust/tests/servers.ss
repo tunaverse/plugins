@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (options) (buffers) (document) (views) (layout) (files) (ui) (runs) (lsp)
-        (stardust) (stardust-test server))
+        (stardust) (projects) (stardust-test server))
 
 (options:set! lsp:send-changes-delay 0.05)
 
@@ -60,6 +60,15 @@
   (stardust-test/server:press-until-ended! "C-c M-j" stardust:jack-in)
   (test-runner:wait-until (lambda () (connection-of demo)))
   (stardust-test/server:said!))
+
+(test "a draw of the status line looks for no config.dust"
+  (let ([looked 0])
+    (define (count next . arguments) (set! looked (+ looked 1)) (apply next arguments))
+    (show! demo)
+    (advice-add! projects:find-marked count)
+    (test-user:press! "<right> <left> <right>")
+    (advice-remove! projects:find-marked count)
+    (check-equal? 0 looked)))
 
 (define (rows)
   (test-user:settle)

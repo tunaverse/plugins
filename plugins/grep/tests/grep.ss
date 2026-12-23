@@ -37,6 +37,15 @@
   (completion-test/picking:press-until-ended! "RET" grep:grep)
   (check-equal? '("text.txt" 3) (here)))
 
+(test "keys typed at once after M-s r reach its prompt while the project is found"
+  (visit! "src/text.txt")
+  (projects-test/trees:finding-slowly
+    (lambda ()
+      (test-user:press-together! "M-s r n e e d l e")
+      (test-runner:wait-until (lambda () (and (session) (string=? "needle" (minibuffer-test/reading:input)))))))
+  (quit!)
+  (check (not (buffers:modified? (views:buffer (view))))))
+
 (define (clear-input!)
   (unless (string=? "" (minibuffer-test/reading:input))
     (test-user:press! "C-a C-k")))

@@ -1,6 +1,6 @@
 (import (tuna) (test) (test-runner) (test-user) (options) (hooks) (timers) (modes) (buffers) (document) (views) (layout)
         (files) (auto-mode) (projects) (completion) (completion-popup) (markdown) (markdown-completion) (completion-test picking)
-        (markdown-test source))
+        (markdown-test source) (projects-test trees))
 
 (define (view) (layout:selected-view))
 
@@ -103,6 +103,20 @@
     (check-equal? '("docs/" "top.md") (completed))
     (buffers:with-buffer (views:buffer (view)) (options:set-local! markdown:project-root-links #f))
     (check-equal? #t (and (member "tmp/" (completed)) #t))
+    (options:unset! projects:extra-root-markers)))
+
+(test "an answer for the folder typed before counts no more once the next is typed"
+  (let ([f (folder! ".project" "top.md" "docs/inner.md")])
+    (options:set! projects:extra-root-markers (list ".project"))
+    (page! (string-append f "docs/") "page.md" "[a](/|)\n")
+    (projects-test/trees:finding-slowly
+      (lambda ()
+        (test-user:press-together! "C-M-i d o c s /")
+        (test-runner:wait-until (lambda () (string=? "[a](/docs/|)\n" (test-user:text))))
+        (timers:sleep 1)
+        (test-runner:wait-until (lambda () (let ([s (completion-test/picking:session)]) (and s (not (completion:session-busy? s))))))
+        (check-equal? '("inner.md" "page.md") (completion-test/picking:choices))))
+    (test-user:press! "C-g")
     (options:unset! projects:extra-root-markers)))
 
 (test "after # the buffer's GitHub anchors, numbered when repeated"

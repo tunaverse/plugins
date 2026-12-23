@@ -60,9 +60,7 @@
 
 (lsp:define-server server %contact-for (root '("config.dust")))
 
-(define (%project-root path)
-  (let ([root (projects:find-marked (%folder path) '("config.dust"))])
-    (and root (%with-slash root))))
+(define (%project-root path) (projects:find-marked (%folder path) '("config.dust")))
 
 (define (%visited-path who b)
   (or (and b (files:path b)) (error who "The buffer visits no file")))
@@ -75,11 +73,18 @@
   (find (lambda (c) (and (eq? (lsp:connection-server c) server) (equal? (lsp:connection-root c) root)))
         (lsp:connections)))
 
+(define %roots (make-weak-eq-hashtable))
+
+(define (%keep-root! b path root) (eq-hashtable-set! %roots b (cons path root)))
+
 (define (%dust-buffers root)
-  (filter (lambda (b)
-            (let ([path (files:path b)])
-              (and path (modes:derived? (modes:major-mode b) dust:mode) (equal? (%project-root path) root))))
-          (buffers:all)))
+  (let* ([all (filter (lambda (b) (and (files:path b) (modes:derived? (modes:major-mode b) dust:mode))) (buffers:all))]
+         [paths (map files:path all)])
+    (fold-right
+      (lambda (b path found rest)
+        (%keep-root! b path found)
+        (if (and (equal? found root) (buffers:live? b)) (cons b rest) rest))
+      '() all paths (projects:find-marked (map %folder paths) '("config.dust")))))
 
 (define (%port-number text)
   (and (fx<= 1 (string-length text) 5) (for-all (lambda (c) (char<=? #\0 c #\9)) (string->list text))
@@ -149,8 +154,11 @@
                  (lsp:disconnect running)
                  #t]
                 [else #f])
-          (hashtable-set! %endpoints root contact)
-          (for-each (lambda (d) (lsp:attach! d server)) (%dust-buffers root)))))))
+          (let ([buffers (%dust-buffers root)])
+            (hashtable-set! %endpoints root contact)
+            (%attach-all! root buffers)))))))
+
+(define (%attach-all! root buffers) (for-each (lambda (b) (lsp:attach! b server root)) buffers))
 
 (define (%say-connected c)
   (when (eq? (lsp:connection-server c) server)
@@ -163,14 +171,22 @@
 ;; came from that server's own output while it runs, so no other program
 ;; can hold it.
 (define (%join-connection)
-  (let* ([b (buffers:current)] [path (and b (files:path b))] [root (and path (%project-root path))])
-    (when root
+  (let* ([b (buffers:current)] [path (and b (files:path b))])
+    (when path
+      (call-as-owner %self (lambda () (spawn-task (lambda (restore) (%join! b path))))))))
+
+(define (%join! b path)
+  (let ([root (%project-root path)])
+    (%keep-root! b path root)
+    (when (and (buffers:live? b) (files:path b) (modes:derived? (modes:major-mode b) dust:mode))
       (cond
-        [(%connection root) (lsp:attach! b server)]
+        [(not (equal? path (files:path b))) (%join! b (files:path b))]
+        [(not root) (void)]
+        [(%connection root) (lsp:attach! b server root)]
         [(%joinable-own root)
          => (lambda (own)
               (hashtable-set! %endpoints root (%own-contact own))
-              (lsp:attach! b server))]))))
+              (lsp:attach! b server root))]))))
 
 (define (%connection-of who b)
   (or (and b (find (lambda (c) (eq? (lsp:connection-server c) server)) (lsp:buffer-connections b)))
@@ -633,14 +649,15 @@
   (%refresh-lists!))
 
 ;; A project connected elsewhere meanwhile stays so; C-c C-q, then
-;; C-c M-j, moves it.
+;; C-c M-j, moves it. The server may end too while the buffers are looked
+;; for.
 (define (%serve! o say?)
-  (let* ([root (%own-root o)] [c (%connection root)])
+  (let* ([root (%own-root o)] [buffers (%dust-buffers root)] [c (%connection root)])
     (when (and (%going? o) (%own-contact o)
                (or (not c) (%same-contact? (lsp:connection-contact c) (%own-contact o))))
       (%own-left?-set! o #f)
       (hashtable-set! %endpoints root (%own-contact o))
-      (for-each (lambda (d) (lsp:attach! d server)) (%dust-buffers root))
+      (%attach-all! root buffers)
       (when (and c say?) (%say-connected c))
       (%refresh-lists!))))
 
@@ -763,10 +780,10 @@
 
 (commands:define-command (jack-in-temporary [b (buffers:current)])
   "Starts stardust run for B's project on a temporary database, which the server deletes when it stops, with every capability granted and the project's namespaces folder, as stardust:jack-in does; disconnecting stops it."
-  (let ([path (%visited-path 'stardust:jack-in-temporary b)])
-    (unless (%project-root path)
+  (let* ([path (%visited-path 'stardust:jack-in-temporary b)] [root (%project-root path)])
+    (unless root
       (error 'stardust:jack-in-temporary (format "No config.dust above ~a; a temporary database needs a project" path)))
-    (%jack-in! (%project-root path) 'temporary)))
+    (%jack-in! root 'temporary)))
 
 (define (%server-root who)
   (let ([b (buffers:current)])
@@ -840,11 +857,18 @@
     (%stop-all! (filter %going? %owns)))
   #f)
 
-;; The status line is drawn often, and finding a root reads the file
-;; system, so only a file under a server's root looks for one.
+;; Finding a root waits, which a draw cannot, so the status line goes by
+;; the one last found.
 (define (%status-root b)
   (let ([path (and b (pair? %owns) (modes:derived? (modes:major-mode b) dust:mode) (files:path b))])
-    (and path (exists (lambda (o) (%prefix? (%own-root o) path)) %owns) (%project-root path))))
+    (and path (exists (lambda (o) (%prefix? (%own-root o) path)) %owns)
+         (let ([kept (eq-hashtable-ref %roots b #f)])
+           (cond
+             [(and kept (string=? (car kept) path)) (cdr kept)]
+             [else
+              (%keep-root! b path #f)
+              (call-as-owner %self (lambda () (spawn-task (lambda (restore) (%keep-root! b path (%project-root path))))))
+              #f])))))
 
 (define (show-server-status view)
   (let* ([root (%status-root (views:buffer view))] [o (and root (%own-for root))])

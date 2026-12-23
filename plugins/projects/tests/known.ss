@@ -63,14 +63,19 @@
                 (test-runner:shown-reports-during (lambda () (commands:run projects:forget-project)))))
 
 (test "projects:cleanup-known forgets, once its job ends, the roots that are no longer folders, saying so for each"
-  (saved:set! projects:known-roots (list (root "one/") (root "gone/") (root "nowhere/")))
+  (projects-test/trees:write-file! "file" "")
+  (projects-test/trees:run! "" "ln" "-s" "one" "link")
+  (projects-test/trees:run! "" "mkdir" "-m" "0" "closed")
+  (saved:set! projects:known-roots (list (root "one/") (root "gone/") (root "link/") (root "file/") (root "closed/") (root "nowhere/")))
   (projects-test/trees:run! "" "rm" "-r" (root "gone"))
   (let ([said '()])
     (options:set! ask:message-writer (lambda (text) (set! said (cons text said))))
     (projects:cleanup-known)
-    (test-runner:wait-until (lambda () (equal? (list (root "one/")) (projects:known-roots))))
+    (test-runner:wait-until (lambda () (equal? (list (root "one/") (root "link/") (root "closed/")) (projects:known-roots))))
     (options:unset! ask:message-writer)
-    (check-equal? '("Project ~/gone/ removed from known projects" "Project ~/nowhere/ removed from known projects") (reverse said))))
+    (projects-test/trees:run! "" "rmdir" "closed")
+    (check-equal? '("Project ~/gone/ removed from known projects" "Project ~/file/ removed from known projects" "Project ~/nowhere/ removed from known projects")
+                  (reverse said))))
 
 (test "projects:known-roots is saved data of a list of absolute folders ending in /; remember! and forget! check their arguments"
   (check (saved:saved? projects:known-roots))

@@ -1143,10 +1143,8 @@
     (when (and b (buffers:live? b) d)
       (%put-back! b (cdr d)))))
 
-(define (%project-folder folder)
-  (cond
-    [(projects:find folder) => projects:root]
-    [else (%with-slash folder)]))
+(define (%project-folders folders)
+  (map (lambda (folder project) (if project (projects:root project) (%with-slash folder))) folders (projects:find folders)))
 
 (define (%chat-buffer-directory b)
   (let ([c (conversation-of b)])
@@ -1155,27 +1153,29 @@
 (define (folder-for b)
   (unless (buffers:buffer? b)
     (assertion-violation 'chat:folder-for "not a buffer" b))
-  (or (%chat-buffer-directory b) (%project-folder (files:directory b))))
-
-(define (%project-of b)
-  (%project-folder (files:directory b)))
-
-(define (%in-project? project)
-  (lambda (p) (string=? (%project-folder (%directory (car p) (cdr p))) project)))
+  (or (%chat-buffer-directory b) (car (%project-folders (list (files:directory b))))))
 
 (define (%check-source-name who v)
   (unless (and (symbol? v) (tables:ref sources v #f))
     (assertion-violation who "not a loaded source" v))
   v)
 
-(define (%ordered-for b name)
+(define (%ordered name)
   (let* ([live (filter (lambda (p) (or (not name) (eq? (car (car p)) name))) (%live-entries))]
-         [used (filter values (map (lambda (c) (find (lambda (p) (eq? (cdr p) c)) live)) %used))]
-         [ordered (append used (reverse (filter (lambda (p) (not (memq (cdr p) %used))) live)))])
-    (if b
-        (let-values ([(in out) (partition (%in-project? (%project-of b)) ordered)])
-          (append in out))
-        ordered)))
+         [used (filter values (map (lambda (c) (find (lambda (p) (eq? (cdr p) c)) live)) %used))])
+    (append used (reverse (filter (lambda (p) (not (memq (cdr p) %used))) live)))))
+
+;; A chat may end while the projects are found.
+(define (%by-project b name)
+  (let* ([asked (%ordered name)]
+         [projects (%project-folders (cons (files:directory b) (map (lambda (p) (%directory (car p) (cdr p))) asked)))]
+         [in (fold-right (lambda (p project in) (if (string=? project (car projects)) (cons (cdr p) in) in)) '() asked (cdr projects))])
+    (partition (lambda (p) (memq (cdr p) in)) (%ordered name))))
+
+(define (%ordered-for b name)
+  (if b
+      (let-values ([(in out) (%by-project b name)]) (append in out))
+      (%ordered name)))
 
 (define chats-for
   (case-lambda
@@ -1186,7 +1186,7 @@
      (map cdr (%ordered-for b (and name (%check-source-name 'chat:chats-for name))))]))
 
 (define (%last-in b name)
-  (find (%in-project? (%project-of b)) (%ordered-for b name)))
+  (let-values ([(in out) (%by-project b name)]) (and (pair? in) (car in))))
 
 (define (show! c)
   (let* ([entry (%check-conversation 'chat:show! c)] [b (%buffer-of entry c)])

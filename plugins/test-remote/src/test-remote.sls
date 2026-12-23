@@ -1,0 +1,53 @@
+#!tuna
+(import (jobs) (paths) (tables))
+
+(define (%start-job name job on-value on-end)
+  (unless (string=? name "self")
+    (error 'test-remote (format "no pretend computer is called ~a; use ~a" name (there "/"))))
+  (let-values ([(imports source names input may-run-late?) (apply values (vector->list job))])
+    (let ([run (eval (if (null? imports) source `(let () (import ,@imports) ,source)) (scheme-environment))]
+          [inputs '()] [mutex (make-mutex)] [wake (make-condition)])
+      (define (emit v) (spawn-task (lambda (restore) (on-value v))))
+      (define receive
+        (case-lambda
+          [() (receive-until #f)]
+          [(seconds)
+           (let ([ns (exact (round (* seconds 1000000000)))])
+             (receive-until (add-duration (current-time 'time-utc)
+                              (make-time 'time-duration (remainder ns 1000000000) (quotient ns 1000000000)))))]))
+      (define (receive-until until)
+        (with-mutex mutex
+          (let wait ()
+            (cond
+              [(pair? inputs)
+               (let ([v (car inputs)])
+                 (set! inputs (cdr inputs))
+                 v)]
+              [(condition-wait wake mutex until) (wait)]
+              [else (eof-object)]))))
+      (define (run-to-end)
+        (guard (c [#t c])
+          (if (fxlogbit? 4 (procedure-arity-mask run))
+              (run names input emit receive)
+              (run names input emit))
+          #f))
+      (let ([task (fork-task
+                    (lambda (restore)
+                      (let ([ended 'stopped])
+                        (dynamic-wind
+                          void
+                          (lambda () (set! ended (run-to-end)))
+                          (lambda () (spawn-task (lambda (restore) (on-end ended))))))))])
+        (values
+          (lambda (v)
+            (with-mutex mutex
+              (set! inputs (append inputs (list v)))
+              (condition-signal wake)))
+          (lambda () (stop-task task)))))))
+
+(define (there path)
+  (unless (string=? (paths:computer path) "/")
+    (assertion-violation 'test-remote:there "not a path on this computer" path))
+  (string-append "/test:self:" path))
+
+(tables:set! jobs:computers "test" %start-job)

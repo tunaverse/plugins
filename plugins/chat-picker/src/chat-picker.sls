@@ -92,17 +92,22 @@
 
 (define (%mention-stream folder)
   (lambda (emit)
-    (let ([stop #f])
+    (let ([asking #f] [stop void])
+      (define (stop!)
+        (when asking (cancel-task asking))
+        (set! asking #f)
+        (stop)
+        (set! stop void))
+      (define (list-files!)
+        (let ([project (guard (c [(not (or (cancelled? c) (warning-only? c))) (emit 'done) (raise c)]) (projects:find folder))])
+          (set! asking #f)
+          (if project
+              (set! stop (projects:list-files project (%mention-receiver emit (projects:root project) folder)))
+              (emit 'done))))
       (lambda (prefix)
-        (cond
-          [(eof-object? prefix) (when stop (stop))]
-          [(projects:find folder)
-           => (lambda (project)
-                (set! stop
-                  (call-as-owner %self
-                    (lambda ()
-                      (projects:list-files project (%mention-receiver emit (projects:root project) folder))))))]
-          [else (emit 'done)])))))
+        (stop!)
+        (unless (eof-object? prefix)
+          (set! asking (call-as-owner %self (lambda () (spawn-task (lambda (restore) (list-files!)))))))))))
 
 (define (%point-in-prompt c)
   (let ([point (views:point (views:current))])

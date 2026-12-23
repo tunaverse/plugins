@@ -67,7 +67,7 @@
                    groups))))))
 
 (define (%show-project view)
-  (let* ([b (views:buffer view)] [project (and b (projects:find (files:directory b)))])
+  (let* ([b (views:buffer view)] [project (and b (projects:found (files:directory b)))])
     (and project (projects:name project))))
 
 (define (%show-buffer-name view)

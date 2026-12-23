@@ -136,7 +136,9 @@
 
 (tables:set! auto-mode:file-names "ot" other-mode)
 
-(lsp:define-server shared (lsp:make-tcp-contact "127.0.0.1" port))
+;; Its root is known without a search, in which the first buffer's
+;; connection would be made.
+(lsp:define-server shared (lsp:make-tcp-contact "127.0.0.1" port) (root (lambda (folder) (in-project ""))))
 
 (test "two languages that list one server share its connection while it is still connecting, which is initialized once"
   (tables:set! lsp:language-servers "fakelang" (list shared))
@@ -204,10 +206,10 @@
           [endings (map (lambda (m) (length (lsp-test/servers:of-method "tcp" m))) '("shutdown" "exit"))])
       (set! target second-port)
       (lsp-test/servers:said!)
-      (let ([m2 (lsp-test/servers:visit! (in-project "m2.fk"))])
-        (check-equal? (list (format "lsp: ~a's connection for ~a is to ~a, but the server now names ~a; lsp:reconnect connects there"
-                                    moving (in-project "") (endpoint port) (endpoint second-port)))
-                      (lsp-test/servers:said!))
+      (let ([m2 (lsp-test/servers:visit! (in-project "m2.fk"))] [said '()])
+        (test-runner:wait-for-value (list (format "lsp: ~a's connection for ~a is to ~a, but the server now names ~a; lsp:reconnect connects there"
+                                                  moving (in-project "") (endpoint port) (endpoint second-port)))
+          (lambda () (set! said (append said (lsp-test/servers:said!))) said))
         (check-equal? (list '() (list old)) (list (lsp:buffer-connections m2) (lsp:buffer-connections m1)))
         (lsp-test/servers:press-until-ended! "C-c r" lsp:reconnect)
         (check-equal? (list (format "listener disconnected from ~a" (endpoint port)) "Reconnected!") (lsp-test/servers:said!))

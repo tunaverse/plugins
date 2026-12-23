@@ -45,7 +45,7 @@
 
 ;; In a module, so Chez may inline these calls, as it never does a call of
 ;; a changeable procedure: a call of a hook makes several.
-(module %internals (%runner-of %refresh! %changed! %hook-of %entries-now %run)
+(module %internals (%runner-of %procedure-of %refresh! %changed! %hook-of %entries-now %run)
   (define (%runner-of e)
     (or (%entry-runner e)
         (let ([runner (%runner (%entry-owner e) (%entry-procedure e))])
@@ -53,6 +53,7 @@
           runner)))
 
   (define %runners (make-ephemeron-eq-hashtable))
+  (define %procedures (make-ephemeron-eq-hashtable))
   (define %runners-mutex (make-mutex))
 
   ;; hooks:entries may be called on any thread.
@@ -64,7 +65,10 @@
           [else
            (let ([runner (lambda arguments (call-as-owner owner (lambda () (apply procedure arguments))))])
              (hashtable-set! %runners procedure (cons (cons owner runner) known))
+             (hashtable-set! %procedures runner procedure)
              runner)]))))
+
+  (define (%procedure-of runner) (with-mutex %runners-mutex (hashtable-ref %procedures runner #f)))
 
   (define (%depth<? a b) (< (%entry-depth a) (%entry-depth b)))
 
@@ -256,6 +260,12 @@
 
 (define (entries h)
   (map %runner-of (%entries-now (%hook-of 'hooks:entries h))))
+
+;; What an error names: the entry itself prints as a procedure of this
+;; file, whichever hook and plugin it is of.
+(define (entry-procedure entry)
+  (or (and (procedure? entry) (%procedure-of entry))
+      (assertion-violation 'hooks:entry-procedure "not one of hooks:entries" entry)))
 
 (define (documentation h)
   (%hook-doc (%hook-of 'hooks:documentation h)))

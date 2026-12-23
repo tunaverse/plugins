@@ -32,11 +32,11 @@
 
 (test "those that need you are on top, the longest wait first; below, each agent keeps its place in its project, worktrees and all"
   (some!)
-  (check-equal?
+  (test-runner:wait-for-value
     '(needs (needs "Drop a table") (needs "Payments") (needs "Bump TLS")
       ("api") "Drop a table" "Payments" "Bump TLS"
       ("shop") "Read the docs" "Images" "Changelog")
-    (rows))
+    rows)
   (check-equal? '("Needs you" "3" "3") (list (text 'needs "agent-list-group") (text 'needs "agent-list-count") (agent-list-test:badge))))
 
 (test "a row on top says where, since when and what; the one in the project shrinks to its mark, which still says how the agent is, and its title"

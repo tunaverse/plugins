@@ -42,16 +42,33 @@
 
 (define every-agent (scope "every project" (lambda (agent view) #t)))
 
-(define %known-project #f)
+;; For each folder its project's root, #f until it is found, and the turn
+;; it was last looked for in.
+(define %projects (make-hashtable string-hash string=?))
+(define %turn 0)
+(define %last-project #f)
 
-;; Finding a project reads the disk, and a scope asks for each agent.
+(define (%window-folder view) (files:directory (views:buffer view)))
+
+;; Rows are made at a batch's end, which cannot wait for a disk, so a
+;; folder goes by what was found before. Until a new one's project is
+;; known the last shown stays, or each move within a project would empty
+;; the list for a moment.
 (define (%project-of view)
-  (let ([folder (files:directory (views:buffer view))])
-    (unless (and %known-project (string=? (car %known-project) folder))
-      (set! %known-project
-        (cons folder (guard (c [(%failure? c) (report c) folder])
-                       (let-values ([(root worktree) (agents:project-of folder)]) root)))))
-    (cdr %known-project)))
+  (let* ([folder (%window-folder view)] [known (hashtable-ref %projects folder #f)] [root (and known (car known))])
+    (unless (and known (fx= (cdr known) %turn))
+      (hashtable-set! %projects folder (cons root %turn))
+      (call-as-owner %self (lambda () (spawn-task (lambda (restore) (%find-project! folder))))))
+    (when root (set! %last-project root))
+    (or root %last-project folder)))
+
+(define (%find-project! folder)
+  (let* ([found (guard (c [(%failure? c) (report c) #f]) (%project-root folder))]
+         [known (hashtable-ref %projects folder #f)] [root (or found (car known) folder)])
+    (hashtable-set! %projects folder (cons root (cdr known)))
+    (unless (equal? root (car known)) (%make-stale!))))
+
+(define (%project-root folder) (let-values ([(root worktree) (agents:project-of folder)]) root))
 
 (define this-project
   (scope (lambda (view) (agents:project-name (%project-of view)))
@@ -349,6 +366,7 @@
     (and now (not (equal? now (%list-turned-to l)))
          (begin
            (%list-turned-to-set! l now)
+           (set! %turn (fx+ %turn 1))
            (%list-stale?-set! l #t)
            b))))
 
@@ -586,7 +604,7 @@
 (commands:define-command (refresh)
   "Finds the current project again and makes the list's rows anew."
   (let ([l (%list-here 'agent-list:refresh)])
-    (set! %known-project #f)
+    (set! %turn (fx+ %turn 1))
     (%list-rows-set! l #f)
     (%list-stale?-set! l #t)))
 
@@ -601,7 +619,7 @@
       [(%scope-of-menu) => %menu-scope-folder]
       [a (agents:folder a)]
       [(and row (%project-of-row row))]
-      [else (%project-of (%window (%list-here who)))])))
+      [else (%project-root (%window-folder (%window (%list-here who))))])))
 
 (commands:define-command (start [folder (%folder-here 'agent-list:start)])
   "Reads which agent to start and starts it in FOLDER, by default the folder of the row's agent or project, else the current project."
