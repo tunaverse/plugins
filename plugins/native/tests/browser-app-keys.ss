@@ -195,3 +195,11 @@
   (set! presses (+ presses 1))
   (type! "x")
   (check-after '("C-w" "M-x") "" (list (- presses 1) presses)))
+
+(test "asked for the keyboard, the page focuses its text anew before the app's message is done, and the caret stays"
+  (reset!)
+  (type! "ab")
+  (evaluate "window.focused = []; for (const t of ['focusout', 'focusin']) window.addEventListener(t, (e) => focused.push(t)), 0")
+  (check-equal? "focusout focusin" (evaluate "window.tunaApp.say({ type: 'open-keyboard' }), focused.join(' ')"))
+  (type! "c")
+  (check-after '() "abc" '()))
