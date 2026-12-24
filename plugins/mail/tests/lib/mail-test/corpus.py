@@ -446,7 +446,8 @@ def odd(corpus):
     put(headers(b"wrong-boundary") + b"Content-Type: multipart/mixed; boundary=WRONG\n\n--RIGHT\n" + text + b"lost text\n--RIGHT--\n")
     put(headers(b"related") + parts(b"alternative", text + b"see the chart", parts(
         b"related", html + b"<p>the chart: <img src='cid:chart' alt='chart'></p>",
-        b"Content-Type: image/png\nContent-ID: <chart>\nContent-Disposition: inline; filename=chart.png\n\nPNG", boundary=b"c")))
+        b"Content-Type: image/png\nContent-ID: <chart>\nContent-Disposition: inline; filename=chart.png\nContent-Transfer-Encoding: base64\n\n"
+        b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==", boundary=b"c")))
     put(headers(b"three-forms") + parts(b"alternative", text + b"the plain form", html + b"<p>an earlier page</p>",
                                         html + b"<p>the last page</p>"))
 

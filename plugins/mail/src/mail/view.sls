@@ -39,6 +39,8 @@
 (define %most-pictures-read 200)
 (define %largest-picture 10000000)
 (define %largest-published 100000000)
+(define %most-points 50000000)
+(define %most-points-published 300000000)
 
 (define-record-type (%published %make-published %published?)
   (sealed #t)
@@ -482,22 +484,32 @@
 
 (define (%withdraw! published) (for-each (lambda (p) (web:withdraw! (%published-path p))) published))
 
+(define (%published-points p) (* (%published-width p) (%published-height p)))
+
 (define (%room-for? t size)
   (and (> size 0)
        (<= size %largest-picture)
        (<= (+ size (%sum %published-size (%thread-published t))) %largest-published)))
 
+;; A browser takes four bytes for each point it draws, and a file of 50 kB
+;; can hold 400 million of them.
+(define (%points-fit? t points)
+  (and (<= points %most-points)
+       (<= (+ points (%sum %published-points (%thread-published t))) %most-points-published)))
+
 ;; A picture that cannot be read shows its description, and the rest of
 ;; its message is still to be read. A page can name any file sent with
 ;; it, and one that is no picture would show as a broken one and lose its
-;; button.
+;; button. One whose size its bytes do not tell, such as an SVG, which can
+;; hold other pictures, could be of any size.
 (define (%read-picture! t message part)
   (let ([bytes (guard (c [(mail/store:failed-condition? c) #f]) (mail/store:part-bytes message part))])
     (and bytes
          (%room-for? t (bytevector-length bytes))
          (let-values ([(type width height) (picture-facts bytes)])
-           (and (or type (mail/parts:image? part))
-                (let ([p (%publish (mail/store:message-id message) part bytes (or type (%published-type part)) width height)])
+           (and width
+                (%points-fit? t (* width height))
+                (let ([p (%publish (mail/store:message-id message) part bytes type width height)])
                   (%thread-published-set! t (cons p (%thread-published t)))
                   p))))))
 

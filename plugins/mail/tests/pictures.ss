@@ -125,10 +125,10 @@
 
 (mail/store:index!)
 
-(test "an attached picture shows above the buttons and is one, and a damaged one is left to the browser, with its name"
+(test "an attached picture shows above the buttons and is one, and one whose bytes do not tell its size is a button alone"
   (let ([b (open! "attached")])
-    (check-equal? '(("sunday.jpg" 4000 3000) ("broken.png" #f #f)) (look b))
-    (check-equal? 2 (length (paths b)))
+    (check-equal? '(("sunday.jpg" 4000 3000)) (look b))
+    (check-equal? 1 (length (paths b)))
     (check-equal? '("sunday.jpg  100 B" "a.pdf  4 B" "broken.png  17 B") (buttons))))
 
 (test "a message inside a message shows its own pictures, whatever ids the one around it has given"
@@ -228,6 +228,21 @@
         (check-equal? 11 (length kept))
         ;; The last picture read can still be held by the task that read it.
         (check (<= (length (filter (lambda (p) (not (bwp-object? (car p)))) kept)) 1))))))
+
+(add! "points" 1 "S"
+  (apply multipart "related"
+    (page "<p><img src='cid:vast' alt='the vast'> <img src='cid:drawn' alt='the drawn'></p>"
+          (apply string-append (map (lambda (i) (format "<p><img src='cid:n~a' alt='~a'></p>" i i)) (iota 7))))
+    (part "image/png" (png 10000 5001 100) "Content-ID: <vast>" "Content-Disposition: inline; filename=vast.png")
+    (part "image/svg+xml" "<svg xmlns='http://www.w3.org/2000/svg' width='7' height='5'/>" "Content-ID: <drawn>" "Content-Disposition: inline; filename=drawn.svg")
+    (map (lambda (i) (part "image/png" (png 10000 5000 100) (format "Content-ID: <n~a>" i) (format "Content-Disposition: inline; filename=n~a.png" i))) (iota 7))))
+
+(mail/store:index!)
+
+(test "a picture of over 50 million points, one of a size unknown and those past a thread's 300 million are their descriptions and buttons"
+  (let ([b (open! "points")])
+    (check-equal? 6 (length (paths b)))
+    (check-equal? '("vast.png  100 B" "drawn.svg  62 B" "n6.png  100 B") (buttons))))
 
 (define (picture-message id flags . headers)
   (apply add! id 1 flags (multipart "mixed" (part "text/plain" (string-append "text of " id)) (part "image/png" (png 10 10 50) (format "Content-Disposition: inline; filename=~a.png" id)))
