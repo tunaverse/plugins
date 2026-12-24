@@ -478,8 +478,12 @@
   (define (write-by-rename! path bytes)
     (let* ([folder (path-parent path)]
            [temporary (join folder (format ".~a.tuna-~a-~a" (path-last path) (get-process-id) (get-thread-id)))]
-           [port (guard (c [(i/o-file-protection-error? c) #f])
-                   (open-file-output-port temporary (file-options no-fail)))])
+           ;; Asked first, since a system may let one file be written and
+           ;; nothing beside it, as iOS does with a file of another app, and
+           ;; then refuses with an errno Chez does not call protection.
+           [port (and (writable? folder)
+                      (guard (c [(i/o-file-protection-error? c) #f])
+                        (open-file-output-port temporary (file-options no-fail))))])
       (and port
            (begin
              ;; The mode is set before any byte is written, so a private
