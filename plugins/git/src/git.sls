@@ -1,5 +1,5 @@
 #!tuna
-(import (processes) (diff) (file-watch) (hooks) (options) (only (host) host-open-regular-file))
+(import (processes) (diff) (file-watch) (hooks) (options) (only (host) host-open-regular-file) (only (process) spawn-error?))
 
 (options:define-option program "git" string? "The git program run.")
 
@@ -469,6 +469,12 @@
               (let ([ls (lines out)])
                 (and (fx= (length ls) 2)
                      (repository-vector (with-slash (car ls)) (with-slash (cadr ls)))))))))
+
+;; What looks by itself, such as at every file visited, asks here: a system
+;; that cannot start git has nothing to be told each time.
+(define (find-repository-if-git-runs folder)
+  (guard (c [(spawn-error? c) #f])
+    (find-repository folder)))
 
 (define (repository? v)
   (and (vector? v) (fx= (vector-length v) 3) (eq? (vector-ref v 0) 'git-repository)))

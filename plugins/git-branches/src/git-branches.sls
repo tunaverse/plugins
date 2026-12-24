@@ -1019,7 +1019,7 @@
   (let ([path (files:path b)])
     (when path
       (let* ([slash (let loop ([i (fx- (string-length path) 1)]) (if (char=? (string-ref path i) #\/) i (loop (fx- i 1))))]
-             [repository (git:find-repository (substring path 0 (fxmax 1 slash)))])
+             [repository (git:find-repository-if-git-runs (substring path 0 (fxmax 1 slash)))])
         (if repository
             (let ([root (git:repository-root repository)])
               (eq-hashtable-set! %file-of b (cons repository (strip-prefix path root)))

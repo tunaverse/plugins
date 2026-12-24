@@ -50,7 +50,7 @@
                       (eq-hashtable-delete! %marking b))))))))))
 
 (define (%mark! b)
-  (let* ([folder (and (buffers:live? b) (dired:folder b))] [repository (and folder (git:find-repository folder))])
+  (let* ([folder (and (buffers:live? b) (dired:folder b))] [repository (and folder (git:find-repository-if-git-runs folder))])
     (cond
       [(not folder) (void)]
       [(not (and repository (buffers:with-buffer b (mode)))) (%clear! b)]
