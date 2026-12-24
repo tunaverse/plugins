@@ -38,17 +38,9 @@
 
   (define (set-poster! post) (set! poster post))
 
-  ;; The watcher starts as the library loads, before a reporter is handed
-  ;; over, so what is reported until then waits for it.
-  (define early-reports '())
+  (define reporter (lambda (c) (void)))
 
-  (define reporter (lambda (c) (set! early-reports (cons c early-reports))))
-
-  (define (set-reporter! report)
-    (set! reporter report)
-    (let ([early (reverse early-reports)])
-      (set! early-reports '())
-      (for-each report early)))
+  (define (set-reporter! report) (set! reporter report))
 
   (define main-thread (get-thread-id))
 
@@ -287,16 +279,22 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
     (warn! "cannot start the watcher; programs on pipes outlive Tuna")
     #f)
 
+  ;; A configuration may change the PATH after this library loads, which
+  ;; must not keep the watcher from finding sh and sleep.
+  (define load-environment (native-environment-variables))
+
   (define (start-watcher)
     (or (guard (c [(native-system-error? c) #f])
           (native-process-stdin
             (native-spawn-process "sh" watcher-arguments
-              (native-process-options [stdin 'pipe] [stdout 'null] [stderr 'null] [process-group 'new]))))
+              (native-process-options [environment load-environment]
+                [stdin 'pipe] [stdout 'null] [stderr 'null] [process-group 'new]))))
         (watcher-failed!)))
 
-  ;; Held for as long as Tuna runs, since the watcher's input closes when
-  ;; its port is collected.
-  (define watcher-input (start-watcher))
+  ;; Started with the first program on pipes, so that a system which starts
+  ;; none is not told of a watcher it has no use for. Held from then on,
+  ;; since the watcher's input closes when its port is collected.
+  (define watcher-input 'unstarted)
 
   ;; Taken before a process's mutex, never while one is held. The list is
   ;; replaced, never changed, so it can be read without the mutex.
@@ -326,8 +324,11 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
                         (apply string-append (map (lambda (p) (format "+~a\n" (process-pid p))) watched)))))
         (set! watcher-input (watcher-failed!)))))
 
+  ;; The watcher runs before p is marked watched, or an exit during its
+  ;; start would leave p's group to nobody.
   (define (watch! p)
     (with-mutex watch-mutex
+      (when (eq? watcher-input 'unstarted) (set! watcher-input (start-watcher)))
       (set! watched (cons p watched))
       (with-mutex (process-mutex p) (process-watched?-set! p #t))
       (tell-watcher! (format "+~a\n" (process-pid p)))))
