@@ -1,5 +1,5 @@
 #!tuna
-(import (plugins) (files) (layout) (views) (editing))
+(import (plugins) (files) (layout) (views) (editing) (hooks) (native))
 
 (define (%starts-with? prefix argument)
   (let ([n (string-length prefix)])
@@ -52,5 +52,11 @@
       [else
        (let ([b (%visit (car arguments))])
          (loop (cdr arguments) #f (if b (cons b line) shown)))])))
+
+(define (%open-files client paths)
+  (let ([visited (filter values (map %visit paths))])
+    (unless (null? visited) (%show! (car (reverse visited)) #f))))
+
+(hooks:add! native:open-files %open-files)
 
 (spawn-task (lambda (restore) (%handle-arguments! (command-line-arguments))))
