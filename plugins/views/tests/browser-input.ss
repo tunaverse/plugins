@@ -325,6 +325,19 @@
   (settle!)
   (check-equal? '((pointer) (pointer)) (inputs-of '(key edit select pointer))))
 
+(test "a touch beside the text gives the text the focus at once, which a phone needs to open its keyboard"
+  (set-text! "hello world\n")
+  (check-equal? '#(#f #t)
+    (evaluate
+      (string-append
+        "(() => { const lines = document.querySelector('.view-lines[contenteditable=\"true\"]'); lines.blur();"
+        " const was = document.activeElement === lines; const box = lines.parentElement, r = box.getBoundingClientRect();"
+        " const at = { bubbles: true, cancelable: true, clientX: r.left + 12, clientY: r.bottom - 12, button: 0, buttons: 1 };"
+        " box.dispatchEvent(new PointerEvent('pointerdown', { ...at, pointerType: 'touch' })); box.dispatchEvent(new MouseEvent('mousedown', at));"
+        " const now = document.activeElement === lines; box.dispatchEvent(new MouseEvent('mouseup', { ...at, buttons: 0 })); return [was, now]; })()")))
+  (settle!)
+  (posted!))
+
 (define (lines n) (apply string-append (map (lambda (i) (format "line ~a\n" (+ i 1))) (iota n))))
 
 (define view-js (format "document.getElementById('view-~a')" (views:id v)))

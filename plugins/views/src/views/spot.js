@@ -190,6 +190,9 @@ action({
         const found = spotUnder(e.target, e.clientX, e.clientY)
         if (found === null) return
         const { mark, spot } = found
+        // iOS opens the keyboard only for a focus made while a touch is
+        // handled, which the next screen's is not.
+        if (touching && editable()?.parentElement.contains(e.target) && !editable().contains(e.target)) editable().focus({ preventScroll: true })
         // Taking the press keeps the browser from selecting text.
         e.preventDefault()
         press = { x: e.clientX, y: e.clientY, at: e.timeStamp, button, mask: masks[e.button], clicks: e.detail, drag: false, marked: markedFrom(mark), told: '' }
