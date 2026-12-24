@@ -1,8 +1,8 @@
 (import (tuna) (test) (tables) (icons) (codicons) (material-icons) (auto-mode) (mode-icons) (file-icons)
-        (c) (chez-scheme) (clojure) (cpp) (css) (dockerfile) (dotenv) (dust) (gitattributes) (gitignore) (go)
-        (hcl) (html) (ini) (javascript) (json-language) (kdl) (lua) (makefile) (markdown) (nix) (python) (ron)
-        (rust) (sh-script) (sql) (ssh-config) (templ) (text) (toml) (typescript) (typst) (xml) (yaml)
-        (diff-mode))
+        (c) (chez-scheme) (clojure) (cpp) (css) (d2) (dingo) (djot) (dockerfile) (dotenv) (dust) (emacs-lisp) (fish)
+        (gitattributes) (gitignore) (go) (hcl) (html) (ini) (javascript) (json-language) (kdl) (lua) (makefile)
+        (markdown) (nix) (python) (racket) (ron) (rust) (scribble) (sh-script) (sql) (ssh-config) (swift) (templ) (text)
+        (toml) (typescript) (typst) (xml) (yaml) (zig) (diff-mode))
 
 (define shipped (tables:entries file-icons:names))
 

@@ -1,6 +1,7 @@
 #!tuna
 (import (ui) (prog) (modes) (languages) (buffers) (document) (files) (jobs) (faces) (syntax)
-        (syntax-highlighting) (indentation) (outline) (comment-syntax) (chez-scheme highlight) (hooks) (options) (tables))
+        (syntax-highlighting) (indentation) (lisp-indentation) (outline) (comment-syntax) (chez-scheme highlight) (hooks)
+        (options) (tables))
 
 (define %self (current-owner))
 
@@ -443,44 +444,10 @@
 
 (define (%class? lexeme class) (eq? (syntax:lexeme-class lexeme) class))
 
-(define-record-type (%sexp %make-sexp %sexp?)
-  (sealed #t)
-  (fields (immutable start %sexp-start) (immutable first %sexp-first)))
-
-(define (%children buffer from to)
-  (let loop ([ls (syntax:lexemes buffer from to)] [nest 0] [prefix #f] [acc '()])
-    (if (null? ls)
-        (reverse acc)
-        (let ([l (car ls)])
-          (cond
-            [(%class? l (syntax:class comment)) (loop (cdr ls) nest prefix acc)]
-            [(fx> nest 0)
-             (loop (cdr ls)
-                   (cond [(%class? l (syntax:class open)) (fx+ nest 1)] [(%class? l (syntax:class close)) (fx- nest 1)] [else nest])
-                   prefix acc)]
-            [(%class? l (syntax:class prefix)) (loop (cdr ls) 0 (or prefix (syntax:lexeme-start l)) acc)]
-            [(%class? l (syntax:class close)) (loop (cdr ls) 0 #f acc)]
-            [else
-             (loop (cdr ls) (if (%class? l (syntax:class open)) 1 0) #f
-                   (cons (%make-sexp (or prefix (syntax:lexeme-start l)) l) acc))])))))
-
 (define (%line-end doc line)
   (if (fx< line (document:line doc (document:length doc)))
       (fx- (document:line-start doc (fx+ line 1)) 1)
       (document:length doc)))
-
-;; As Emacs, the first sexp on a line is read from the line's start
-;; whatever list holds it.
-(define (%first-sexp-column buffer doc p)
-  (let* ([line (document:line doc p)] [start (document:line-start doc line)])
-    (let loop ([ls (syntax:lexemes buffer start (fx+ p 1))])
-      (cond
-        [(null? ls) (indentation:column buffer p)]
-        [(or (fx< (syntax:lexeme-start (car ls)) start)
-             (%class? (car ls) (syntax:class comment))
-             (%class? (car ls) (syntax:class close)))
-         (loop (cdr ls))]
-        [else (indentation:column buffer (syntax:lexeme-start (car ls)))]))))
 
 (define (%def-name? name)
   (and (fx> (string-length name) 3) (string=? (substring name 0 3) "def")))
@@ -504,74 +471,19 @@
           n)
         rule)))
 
-;; Emacs's lisp-indent-specform: the first two distinguished arguments go
-;; two steps in, so they stand apart from the body at one.
-(define (%special-column count bracket-column k normal step)
-  (let ([body (fx+ bracket-column step)])
-    (cond
-      [(fx< k count) (if (fx<= k 1) (fx+ bracket-column (fx* 2 step)) normal)]
-      [(and (fx= count 0) (fx= k 0)) body]
-      [(and (fx= k count) (fx<= body normal)) body]
-      [else normal])))
-
-(define (%list-column buffer doc open children)
-  (let* ([bracket (fx- (syntax:lexeme-end open) 1)]
-         [head (car children)]
-         [last-start (%sexp-start (car (last-pair children)))]
-         [later-line? (fx> (document:line doc last-start) (document:line doc (%sexp-start head)))]
-         [normal (cond
-                   [later-line? (%first-sexp-column buffer doc last-start)]
-                   [(or (null? (cdr children)) (indentation:blank? (document:token doc (syntax:lexeme-end open))))
-                    (indentation:column buffer (%sexp-start head))]
-                   [else (indentation:column buffer (%sexp-start (cadr children)))])])
-    (if (%class? (%sexp-first head) (syntax:class atom))
-        (let* ([l (%sexp-first head)]
-               [rule (%rule buffer (document:text doc (syntax:lexeme-start l) (syntax:lexeme-end l)) bracket)])
-          (cond
-            [(eq? rule (indent-method defun))
-             (if (fx= (document:line doc last-start) (document:line doc bracket))
-                 (fx+ (indentation:column buffer bracket) (buffers:with-buffer buffer (indentation:step)))
-                 normal)]
-            [rule (%special-column rule (indentation:column buffer bracket) (fx- (length children) 1) normal
-                    (buffers:with-buffer buffer (indentation:step)))]
-            [else normal]))
-        (if later-line? normal (indentation:column buffer (%sexp-start head))))))
-
-(define (%semicolons doc position)
-  (let ([n (document:length doc)])
-    (let skip ([p position])
-      (if (and (fx< p n) (indentation:blank? (document:token doc p)))
-          (skip (fx+ p 1))
-          (let count ([p p] [k 0])
-            (if (and (fx< p n) (eqv? (document:token doc p) #\;)) (count (fx+ p 1) (fx+ k 1)) k))))))
+(define (%list-column buffer open children)
+  (let ([name (lisp-indentation:name buffer (car children))])
+    (if name
+        (or (lisp-indentation:method-column buffer open children (%rule buffer name (fx- (syntax:lexeme-end open) 1)))
+            (lisp-indentation:normal-column buffer open children))
+        (lisp-indentation:data-column buffer open children))))
 
 (define (indenter buffer position)
   (unless (buffers:buffer? buffer)
     (assertion-violation 'chez-scheme:indenter "not a buffer" buffer))
-  (let ([doc (buffers:document buffer)])
-    (unless (and (fixnum? position) (fx<= 0 position (document:length doc)))
-      (assertion-violation 'chez-scheme:indenter "not a position in the buffer" position))
-    (let ([within (syntax:lexeme-at buffer position)])
-      (if (and within (or (%class? within (syntax:class string)) (%class? within (syntax:class comment))))
-          #f
-          ;; Outside a string or comment, a ; after the blanks starts a
-          ;; comment, so the line is read as text: a question about the
-          ;; lexemes after the position would read the whole form that a
-          ;; line starting with an opening bracket starts, as the line
-          ;; break before a list makes until the line is indented.
-          (let ([semicolons (%semicolons doc position)])
-            (cond
-              [(fx>= semicolons 3) #f]
-              [(fx= semicolons 1) (buffers:with-buffer buffer (comment-syntax:column))]
-              [else
-               (let ([openings (syntax:openings buffer position)])
-                 (if (null? openings)
-                     0
-                     (let* ([open (car (last-pair openings))]
-                            [children (%children buffer (syntax:lexeme-end open) position)])
-                       (if (null? children)
-                           (indentation:column buffer (syntax:lexeme-end open))
-                           (%list-column buffer doc open children)))))]))))))
+  (unless (and (fixnum? position) (fx<= 0 position (document:length (buffers:document buffer))))
+    (assertion-violation 'chez-scheme:indenter "not a position in the buffer" position))
+  (lisp-indentation:line buffer position (lambda (open children) (%list-column buffer open children))))
 
 ;; Emacs's scheme-let-indent: a name right after let on its line makes
 ;; the let named, with its bindings a second argument before the body.
