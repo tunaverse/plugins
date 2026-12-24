@@ -96,6 +96,10 @@
     min-block-size: 1px;
   }
 
+  :where(.view span.line) {
+    display: block;
+  }
+
   /* Margins would fall outside what the page measures of a line. */
   .view .line {
     margin-block: 0;
@@ -195,11 +199,13 @@
 
   /* A node's own element draws nothing, so the outline goes on what its
      kind drew; drawn inside the edge, it is never clipped by the view. */
+  .view .at-cursor:not(.node),
   .view .node.at-cursor > * {
     outline: var(--tuna-border-width-2, 2px) solid var(--views-cursor-other-background, var(--tuna-text-muted));
     outline-offset: calc(-1 * var(--tuna-border-width-2, 2px));
   }
 
+  .view .at-cursor.primary:not(.node),
   .view .node.at-cursor.primary > * {
     outline-color: var(--tuna-cursor, CanvasText);
   }
@@ -244,6 +250,7 @@
 
   /* An atom has no characters, so one the region holds whole is filled;
      a picture shows the fill around it. */
+  .view [data-region]:not(.node),
   .view .node[data-region] > * {
     background-color: var(--tuna-region, Highlight);
   }
@@ -308,11 +315,13 @@
   @media (forced-colors: active) {
     /* The whole outline, so a mark a plugin's own forced-colours rule
        puts on the item, such as a selected list row's, does not thin it. */
+    .view .at-cursor:not(.node),
     .view .node.at-cursor > * {
       outline: var(--tuna-border-width-2, 2px) solid CanvasText;
       outline-offset: calc(-1 * var(--tuna-border-width-2, 2px));
     }
 
+    .view [data-region]:not(.node),
     .view .node[data-region] > * {
       forced-color-adjust: none;
       background-color: Highlight;

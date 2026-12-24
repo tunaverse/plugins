@@ -22,6 +22,9 @@ const bars = /^stops-(none|children)$/
 // own text does, or one that bars all it holds.
 const [open, own, all] = [0, 1, 2]
 const inLine = /^(inline|contents|ruby)/
+// A node's own element: a kind may draw it, so no class tells it from a
+// fold or a datum.
+const aNode = '[data-tuna-at^="n"][data-to]:not(.fold, .datum)'
 
 // A walk that finds no new row after this many probes is in a layout
 // this reader cannot follow.
@@ -236,7 +239,7 @@ export function read(roots, left, foreign, shift) {
               line.runs.push({ el: child, start: place.at, end: to, gaps, offers: bar === all ? 0 : bar === own ? start : 2 })
               // A node with nothing in it only opens and closes, so where
               // it starts, holds nothing and ends are one place.
-              if (child.matches('.node') && to === place.at + 2) line.joins.set(place.at, 1).set(place.at + 1, -1)
+              if (child.matches(aNode) && to === place.at + 2) line.joins.set(place.at, 1).set(place.at + 1, -1)
               owner.held = true
             } else {
               aloneBlock(child).runs.push({ el: child, start: place.at, end: to, gaps, offers: bar === all ? 0 : start })
@@ -458,6 +461,64 @@ export function read(roots, left, foreign, shift) {
   }
 
   const apart = (a, b) => a.top >= b.bottom - near || b.top >= a.bottom - near
+  const level = (a, b) => Math.abs(a.top - b.top) < near && Math.abs(a.bottom - b.bottom) < near
+  const middle = (r) => (r.top + r.bottom) / 2
+
+  // A float stands at the edge of the box, beside however many rows, so
+  // it says nothing of where a row starts.
+  function floats(u) {
+    if (u.el === undefined) return false
+    if (u.floats === undefined) {
+      let el = u.el
+      while (el !== null && getComputedStyle(el).display === 'contents') el = el.firstElementChild
+      u.floats = el !== null && getComputedStyle(el).float !== 'none'
+    }
+    return u.floats
+  }
+
+  // Whether the unit laid at F, the next in the text after the one laid at
+  // L, starts a row: it starts back, before L's middle, and lower. Where a
+  // row's start is set in, F may lie past L and under it; so does the text
+  // after a small picture at the top of its row, but that row's own height
+  // holds the picture.
+  function startsRow(l, f, u) {
+    if (middle(f) <= middle(l)) return false
+    if (f.left < (l.left + l.right) / 2) return true
+    if (f.top < l.bottom - near) return false
+    const high = parseFloat(getComputedStyle(u.el ?? u.node.parentElement).lineHeight) || f.bottom - f.top
+    return middle(l) < middle(f) - high / 2
+  }
+
+  // Whether unit J of B is laid on a later row than unit I, which comes
+  // before it: G is the box of I that J's follows. Boxes that overlap may
+  // be on one row, as a picture, a badge or a raised letter and the text
+  // beside them are, or on two, set closer than their letters are tall,
+  // and how far they overlap does not tell which: a small raised letter
+  // may lie deep in the row above. The order of the text does. In text
+  // that runs both ways units start back within a row, so there it is told
+  // by their middles, each past the other's edge.
+  function later(b, i, j, g = boxOf(unitsOf(b)[i])) {
+    const units = unitsOf(b)
+    let r = boxOf(units[j])
+    const below = r.top >= g.bottom - near
+    if (b.mixed) return below || (middle(r) >= g.bottom && middle(g) <= r.top)
+    if (below && units[i].node !== undefined && units[i].node === units[j].node) return true
+    const laid = (n) => boxOf(units[n]) !== null && !floats(units[n])
+    while (j > i && !laid(j)) j--
+    if (j === i) return false
+    r = boxOf(units[j])
+    while (!level(r, g)) {
+      // Units level with R before it are on its row.
+      const k = firstFrom(j, -1, i, (n) => laid(n) && !level(boxOf(units[n]), r))
+      let first = k + 1
+      while (!laid(first)) first++
+      if (k === i) return !floats(units[i]) && startsRow(g, boxOf(units[first]), units[first])
+      if (startsRow(boxOf(units[k]), boxOf(units[first]), units[first])) return true
+      r = boxOf(units[k])
+      j = k
+    }
+    return false
+  }
 
   // Where POS is laid in B: at the edges of the units that start and
   // end at it. A place of several positions is laid where what comes
@@ -475,7 +536,7 @@ export function read(roots, left, foreign, shift) {
     const up = edgesAt(b, lo).trail
     const down = edgesAt(b, hi).lead
     if (at.lead === null && at.trail === null) return { lead: down, trail: up }
-    if (up === null || down === null || !apart(up, down)) return at
+    if (up === null || down === null || !(apart(up, down) || later(b, up.i, down.i, b.units[up.i].last))) return at
     return { lead: at.lead ?? down, trail: at.trail ?? up }
   }
 
@@ -503,7 +564,7 @@ export function read(roots, left, foreign, shift) {
     if (b.plain !== undefined) return b.plain
     b.plain = false
     if (b.runs.length === 0) return (b.plain = b.emptyOffers)
-    const counted = (r) => (r.node !== undefined ? r.per === 1 : r.el.matches('.node') && r.end - r.start <= 2)
+    const counted = (r) => (r.node !== undefined ? r.per === 1 : r.el.matches(aNode) && r.end - r.start <= 2)
     if (!b.runs.every((r) => r.offers === 2 && counted(r))) return false
     const units = unitsOf(b)
     if (b.runs.length > 1) {
@@ -610,10 +671,16 @@ export function read(roots, left, foreign, shift) {
   function rowOf(b, i) {
     if (i < 0) return emptyRow(b)
     const units = unitsOf(b)
+    if (boxOf(units[i]) === null) return null
+    if (floats(units[i])) {
+      const laid = (u) => boxOf(u) !== null && !floats(u)
+      const after = units.findIndex((u, n) => n > i && laid(u))
+      const before = units.findLastIndex((u, n) => n < i && laid(u))
+      i = after >= 0 ? after : before >= 0 ? before : i
+    }
     const g = boxOf(units[i])
-    if (g === null) return null
-    const hi = firstFrom(i, 1, units.length, (j) => { const r = boxOf(units[j]); return r !== null && r.top >= g.bottom - near })
-    const lo = firstFrom(i, -1, -1, (j) => { const r = boxOf(units[j]); return r !== null && r.bottom <= g.top + near }) + 1
+    const hi = firstFrom(i, 1, units.length, (j) => boxOf(units[j]) !== null && later(b, i, j))
+    const lo = firstFrom(i, -1, -1, (j) => boxOf(units[j]) !== null && later(b, j, i)) + 1
     return { b, lo, hi, top: g.top, bottom: g.bottom }
   }
 
@@ -667,10 +734,10 @@ export function read(roots, left, foreign, shift) {
     if (units.length === 0) return emptyRow(b)
     let k
     if (way > 0) {
-      k = firstFrom(-1, 1, units.length, (j) => { const r = boxOf(units[j]); return r !== null && r.bottom > y })
+      k = firstFrom(-1, 1, units.length, (j) => { const r = boxOf(units[j]); return r !== null && !floats(units[j]) && r.bottom > y })
       if (k >= units.length) k = units.length - 1
     } else {
-      k = firstFrom(units.length, -1, -1, (j) => { const r = boxOf(units[j]); return r !== null && r.top < y })
+      k = firstFrom(units.length, -1, -1, (j) => { const r = boxOf(units[j]); return r !== null && !floats(units[j]) && r.top < y })
       if (k < 0) k = 0
     }
     while (k < units.length - 1 && boxOf(units[k]) === null) k++
@@ -678,14 +745,24 @@ export function read(roots, left, foreign, shift) {
     return rowOf(b, k)
   }
 
-  const same = (a, b) => a.b === b.b && a.lo === b.lo
+  // The row next to ROW the way the walk goes: the one of its own block,
+  // whose rows come in the order of its text, unless NEXT, of another
+  // block, is nearer. A float or a tall letter may reach past rows, and
+  // what is found past it is past them too.
+  function nearer(row, next, way) {
+    const units = unitsOf(row.b)
+    let i = way > 0 ? row.hi : row.lo - 1
+    while (i >= 0 && i < units.length && boxOf(units[i]) === null) i += way
+    if (i < 0 || i >= units.length) return next
+    const beside = rowOf(row.b, i)
+    return next !== null && next.b !== row.b && (middle(beside) - middle(next)) * way >= 0 ? next : beside
+  }
 
   function rowPast(row, way, x) {
     let y = way > 0 ? row.bottom + 0.5 : row.top - 0.5
     for (let probes = 0; probes < mostProbes; probes++) {
       const next = rowAt(y, x, way, row)
-      if (next === null) return null
-      if (!same(next, row)) return next
+      if (next === null || next.b !== row.b || (next.lo - row.lo) * way > 0) return nearer(row, next, way)
       y = way > 0 ? Math.max(y, next.bottom) + 0.5 : Math.min(y, next.top) - 0.5
     }
     throw new Unreadable('no row past a row')
@@ -709,10 +786,10 @@ export function read(roots, left, foreign, shift) {
         offer(j, false)
       }
     } else {
-      const none = (i) => units[i].offers === 0 || boxOf(units[i]) === null
+      const none = (i) => units[i].offers === 0 || boxOf(units[i]) === null || floats(units[i])
       const back = (i) => { while (i >= row.lo && none(i)) i--; return i }
       const on = (i) => { while (i < row.hi && none(i)) i++; return i }
-      const j = firstFrom(row.lo - 1, 1, row.hi, (i) => { const r = boxOf(units[i]); return r !== null && r.left >= x })
+      const j = firstFrom(row.lo - 1, 1, row.hi, (i) => { const r = boxOf(units[i]); return r !== null && !floats(units[i]) && r.left >= x })
       const p = back(j - 1)
       const q = on(j)
       const e = back(row.hi - 1)
@@ -732,6 +809,12 @@ export function read(roots, left, foreign, shift) {
       for (let i = p; i >= row.lo && nothing(i); ) {
         i = back(i - 1)
         if (i >= row.lo) offer(i, false)
+      }
+      // Nor does a float lie across where the text puts it.
+      for (let i = row.lo; i < row.hi; i++) {
+        if (!floats(units[i])) continue
+        offer(i, true)
+        offer(i, false)
       }
     }
     let best = null

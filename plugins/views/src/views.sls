@@ -109,7 +109,7 @@
    spot-position point-of mark-of set-cursor-spots! move-point! add-cursor-at! primary-moved! mark-dirty!
    bounds-of live-folds folds-holding open-folds! change-folds! tell-opened! add-fold! narrow-view! widen-view! stop-after stop-before
    set-view-option! remove-view-option! own-option? replace-own-option! state-entry view-record-states view-record-states-set!
-   place-view! draw-view current-context context-view context-client in-line? make-context children-html drawing?
+   place-view! draw-view current-context context-view context-client in-line? make-context children-html drawing? own-element
    claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill after-batch view-facts pointer-item posn-of-item listed-preview-kind input-endpoint note-receipt posn-keymaps forget-client!
    posn-record? make-posn-record posn-record-view posn-record-point posn-record-node posn-record-keymaps
    posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state token-mark view-mark-text
@@ -2963,6 +2963,7 @@
   ;; Inside a whole node no row is a block of the view's, so none has a
   ;; number.
   (define in-whole? (make-thread-parameter #f))
+  (define in-element (make-thread-parameter #f))
   (define drawing (make-thread-parameter '()))
 
   (define (drawing? v) (memq v (drawing)))
@@ -3088,6 +3089,119 @@
             (put-char p #\")))
         others)
       (put-char p #\>)))
+
+  (define-record-type element
+    (sealed #t)
+    (fields tag classes attributes content))
+
+  (define void-tags '("area" "br" "col" "hr" "img" "source" "track" "wbr"))
+
+  ;; HTML's parser reads what these hold as text or drops it, takes them
+  ;; for a part of the document or another element, or a browser runs,
+  ;; frames or sends what they name or gives them the keys pressed.
+  (define refused-tags
+    '("applet" "base" "basefont" "bgsound" "body" "embed" "form" "frame" "frameset" "head" "html" "iframe" "image" "input" "link"
+      "math" "meta" "noembed" "noframes" "noscript" "object" "optgroup" "option" "param" "plaintext" "script" "select" "style" "svg"
+      "template" "textarea" "title" "xmp"))
+
+  ;; The classes this plugin's scripts and stylesheet know its own
+  ;; elements by.
+  (define refused-classes
+    '("at-cursor" "datum" "fold" "line" "node" "piece" "primary" "undefined-kind" "view" "view-anchor" "view-gutter" "view-gutter-cell"
+      "view-gutter-cells" "view-gutter-gap" "view-lines" "view-spacer" "whole"))
+
+  (define (lower? c) (char<=? #\a c #\z))
+
+  (define (digit? c) (char<=? #\0 c #\9))
+
+  ;; No hyphen: Datastar searches all that an element with a hyphenated
+  ;; name no script defined holds, again for each element added to it, and
+  ;; one a script did define, as a view's, is that script's.
+  (define (own-tag? s)
+    (and (string? s) (fx> (string-length s) 0) (lower? (string-ref s 0))
+         (for-all (lambda (c) (or (lower? c) (digit? c))) (string->list s))
+         (not (member s refused-tags))))
+
+  (define (string-starts? s prefix)
+    (let ([n (string-length prefix)])
+      (and (fx>= (string-length s) n) (string=? (substring s 0 n) prefix))))
+
+  ;; An id, or a name, is also a property of the page's document, where a
+  ;; picture named body hides the body from every script. Of the data
+  ;; attributes some are marks, and Datastar runs others as code.
+  (define (own-attribute-name? s)
+    (and (string? s) (fx> (string-length s) 0) (lower? (string-ref s 0))
+         (for-all (lambda (c) (or (lower? c) (digit? c) (char=? c #\-))) (string->list s))
+         (not (member s '("contenteditable" "id" "name")))
+         (not (string-starts? s "on"))
+         (not (string-starts? s "data-"))))
+
+  ;; A browser passes over blanks and controls before an address's scheme,
+  ;; and line breaks and tabs in it.
+  (define (runs-code? address)
+    (string-starts? (string-downcase (list->string (filter (lambda (c) (char<? #\space c)) (string->list address)))) "javascript:"))
+
+  (define (words s)
+    (let loop ([cs (string->list s)] [word '()] [found '()])
+      (define (ended) (if (null? word) found (cons (list->string (reverse word)) found)))
+      (cond
+        [(null? cs) (reverse (ended))]
+        [(char<=? (car cs) #\space) (loop (cdr cs) '() (ended))]
+        [else (loop (cdr cs) (cons (car cs) word) found)])))
+
+  (define (own-attributes attributes)
+    (define (refuse message . irritants) (apply assertion-violation 'views:draw-element message irritants))
+    (unless (list? attributes) (refuse "not a list of attributes" attributes))
+    (let loop ([as attributes] [classes '()] [others '()])
+      (if (null? as)
+          (values classes (reverse others))
+          (let ([a (car as)])
+            (unless (and (pair? a) (own-attribute-name? (car a))) (refuse "not an attribute a kind may give" a))
+            (let* ([name (car a)] [class? (string=? name "class")]
+                   [value (or (attribute-text (cdr a)) (and (eq? (cdr a) #t) (not class?)))])
+              (when (assoc name others) (refuse "an attribute given twice" name))
+              (cond
+                [(not (cdr a)) (loop (cdr as) classes others)]
+                [(not value) (refuse "not an attribute's value" a)]
+                [class?
+                 (let ([names (words value)])
+                   (for-each (lambda (c) (when (member c refused-classes) (refuse "a class only views gives" c))) names)
+                   (loop (cdr as) (append classes names) others))]
+                [(and (string=? name "href") (string? value) (runs-code? value)) (refuse "an address that runs code" value)]
+                [else (loop (cdr as) classes (cons (cons name value) others))]))))))
+
+  (define (own-element node tag attributes draw-content)
+    (unless (own-tag? tag) (assertion-violation 'views:draw-element "not a tag a kind may draw" tag))
+    (when (and (member tag void-tags) (not (document:atom? node)))
+      (assertion-violation 'views:draw-element "an element that holds nothing, for a node that is no atom" tag node))
+    (let-values ([(classes others) (own-attributes attributes)])
+      (make-element tag classes others
+        (if (member tag void-tags) '() (checked-markup (parameterize ([in-element (cons node tag)]) (draw-content)))))))
+
+  ;; Only the element a draw returns gets the node's marks, and as part of
+  ;; other markup it is no HTML: found once the screen is put together, it
+  ;; would fail the whole screen.
+  (define (checked-markup html)
+    (when (let holds? ([h html]) (or (element? h) (and (pair? h) (or (holds? (car h)) (holds? (cdr h))))))
+      (assertion-violation 'views:draw-element "an element of a kind's own inside other markup"))
+    html)
+
+  ;; COVERING are the spans whose classes and attributes the element
+  ;; carries, the innermost last: of two attributes of one name its own
+  ;; stands, but for a style, which adds to the kind's.
+  (define (element-html e classes marks covering)
+    (let* ([tag (element-tag e)] [style (assoc "style" (element-attributes e))]
+           [others (covering-attributes covering)] [over (assoc "style" others)]
+           [others (if (and style over (string? (cdr style)) (string? (cdr over)))
+                       (cons (cons "style" (string-append (cdr style) "; " (cdr over))) (remq over others))
+                       others)])
+      (list (raw-html
+              (call-with-string-output-port
+                (lambda (p)
+                  (put-element p tag (append classes (element-classes e)) (append marks (element-attributes e))
+                    (covering-classes covering) others))))
+            (element-content e)
+            (if (member tag void-tags) '() (raw-html (string-append "</" tag ">"))))))
 
   ;; A list of faces is drawn as nested elements, the first innermost, so
   ;; its rules win, as Emacs gives a list's earlier faces priority.
@@ -3359,7 +3473,7 @@
                    (let* ([ws (row-position v doc lo)] [to (fxmax hi (row-after v doc ws))] [we (row-position v doc to)]
                           [measured (run-context v b doc client ws we lo to #t)] [met (box #f)]
                           [html (parameterize ([current-context measured] [in-line? #f] [in-whole? #f] [measuring met])
-                                  (node-html measured (context-root measured) #f))])
+                                  (root-html measured))])
                      (if (unbox met)
                          (haml (:div.view-lines ([slot "measure"])))
                          (haml (:div.view-lines ([slot "measure"] [data-tuna-from lo] [data-tuna-to to]) html)))))))
@@ -3875,7 +3989,8 @@
   (define (mark-node ctx node inline? html cursor)
     (let ([start (document:node-start node)])
       (cond
-        [(not (context-marks? ctx)) html]
+        [(not (context-marks? ctx)) (if (element? html) (element-html html '() '() '()) html)]
+        [(and inline? (element? html)) (element-html html '() (inline-marks ctx node start) '())]
         [inline? (haml (:span.node ([contenteditable (and (document:atom? node) "false")] [data-to (node-end ctx node)] [data-tuna-at (node-mark node start)]
                                     [data-region (atom-in-region? ctx node)]
                                     [data-click (node-click ctx node)])
@@ -3892,22 +4007,24 @@
            (when cursor (context-outlined-set! ctx (cons start (context-outlined ctx))))
            (when (eq? cursor 'primary) (context-point-set! ctx (item-id ctx start)))
            (when whole? (note-point-row! ctx (item-id ctx start) start (fx- end 1)))
-           (list (raw-html
-                   (call-with-string-output-port
-                     (lambda (p)
-                       (put-element p "div"
-                         (append (if whole? '("node" "whole") '("node"))
-                                 (case cursor [(primary) '("at-cursor" "primary")] [(other) '("at-cursor")] [else '()]))
-                         own
-                         (apply append (map span-entry-classes covering))
-                         (fold-left (lambda (others s)
-                                      (append (remp (lambda (o) (assoc (car o) (span-entry-attributes s))) others)
-                                              (span-entry-attributes s)))
-                                    '() covering)))))
-                 html
-                 node-close))])))
+           (let ([classes (append (if whole? '("whole") '())
+                                  (case cursor [(primary) '("at-cursor" "primary")] [(other) '("at-cursor")] [else '()]))])
+             (if (element? html)
+                 (element-html html classes own covering)
+                 (list (raw-html
+                         (call-with-string-output-port
+                           (lambda (p)
+                             (put-element p "div" (cons "node" classes) own (covering-classes covering) (covering-attributes covering)))))
+                       html
+                       node-close))))])))
 
   (define node-close (raw-html "</div>"))
+
+  (define (inline-marks ctx node start)
+    (filter cdr
+      (list (cons "contenteditable" (and (document:atom? node) "false"))
+            (cons "data-to" (number->string (node-end ctx node))) (cons "data-tuna-at" (node-mark node start))
+            (cons "data-region" (atom-in-region? ctx node)) (cons "data-click" (node-click ctx node)))))
 
   ;; The place a click on the node's own element names, as item-place
   ;; maps it, so the look and the click agree.
@@ -3933,9 +4050,17 @@
                               (fx<= (span-entry-start s) start) (fx<= end (span-entry-end s))))
                        (spans-near ctx start end))))
 
+  (define (covering-classes covering) (apply append (map span-entry-classes covering)))
+
+  (define (covering-attributes covering)
+    (fold-left (lambda (others s)
+                 (append (remp (lambda (o) (assoc (car o) (span-entry-attributes s))) others)
+                         (span-entry-attributes s)))
+               '() covering))
+
   (define (no-element? html)
     (cond
-      [(html? html) #f]
+      [(or (html? html) (element? html)) #f]
       [(pair? html) (for-all no-element? html)]
       [else #t]))
 
@@ -3952,10 +4077,11 @@
                 [html (guard (c [(not (cancelled? c))
                                  (report-as (buffers:kind-owner kind) c)
                                  failed])
-                        (if (eq? (in-line?) inline?)
-                            (draw node (context-view ctx))
-                            (parameterize ([in-line? inline?])
-                              (draw node (context-view ctx)))))])
+                        (let ([html (if (eq? (in-line?) inline?)
+                                        (draw node (context-view ctx))
+                                        (parameterize ([in-line? inline?])
+                                          (draw node (context-view ctx))))])
+                          (if (pair? html) (checked-markup html) html)))])
            ;; A draw that failed after drawing rows took their numbers,
            ;; which the rows drawn in its place take again.
            (cond
@@ -3964,6 +4090,11 @@
         [(eq? (document:node-kind node) 'document:raw-byte) (raw-byte-html node)]
         [kind (if (document:atom? node) '() (children-html ctx node inline? #f))]
         [else (undefined-html ctx node inline?)])))
+
+  ;; The root has no marks, so an element its kind draws carries none.
+  (define (root-html ctx)
+    (let ([html (node-html ctx (context-root ctx) #f)])
+      (if (element? html) (element-html html '() '() '()) html)))
 
   ;; Buffers defines this kind, but a draw procedure there would make
   ;; buffers, a model, import faces and so the web plugin.
@@ -4246,20 +4377,37 @@
            (context-row-set! ctx (fx+ n count))
            n)))
 
+  ;; HTML's parser moves out, before the table, what is in a table, a
+  ;; section or a row and is no part of one, as a fold's line, a cursor's
+  ;; line, an anchor or a node of another kind may be, so it gets a row
+  ;; and a cell of its own. Where NODE's element is none of the three, #f;
+  ;; else a procedure of what is drawn in it and that one's tag, #f for
+  ;; what no kind drew as its own element.
+  (define (table-fit node)
+    (let* ([own (in-element)] [tag (and own (eq? (car own) node) (cdr own))])
+      (cond
+        [(not tag) #f]
+        [(string=? tag "table")
+         (lambda (html own) (if (member own '("caption" "col" "colgroup" "tbody" "tfoot" "thead" "tr")) html (haml (:tr (:td html)))))]
+        [(member tag '("tbody" "tfoot" "thead")) (lambda (html own) (if (equal? own "tr") html (haml (:tr (:td html)))))]
+        [(string=? tag "tr") (lambda (html own) (if (member own '("td" "th")) html (haml (:td html))))]
+        [else #f])))
+
   (define (block-html ctx node s e ce wrap)
-    (let ([acc '()])
-      (define (wrapped child html) (if wrap (wrap child html) html))
+    (let ([acc '()] [fit (table-fit node)])
+      (define (wrapped child html tag)
+        (cond [wrap (wrap child html)] [fit (fit html tag)] [else html]))
       (for-each-frame-row ctx node s e ce
         (lambda (items rs re line at-start? newline?)
-          (set! acc (cons (wrapped rs (row-html ctx items rs re line newline?)) acc)))
+          (set! acc (cons (wrapped rs (row-html ctx items rs re line newline?) #f) acc)))
         (lambda (items rs re)
-          (set! acc (append (reverse (block-items ctx items rs re wrapped)) acc)))
+          (set! acc (append (reverse (block-items ctx items rs re wrapped fit)) acc)))
         ;; A cursor or an anchor resting where no row is gets one to show
         ;; in, which is no row of the view's and has no number.
         (lambda (at)
           (when (and (fx= at ce) (or (pair? (cursors-in ctx at at)) (pair? (anchors-in ctx at at))))
             (let ([line (document:line (context-doc ctx) at)])
-              (set! acc (cons (wrapped at (line-html ctx at (line-content ctx '() at at (line-gutter-html ctx line at #f)) #f #f))
+              (set! acc (cons (wrapped at (line-html ctx at (line-content ctx '() at at (line-gutter-html ctx line at #f)) #f #f) #f)
                               acc))))))
       (reverse acc)))
 
@@ -4274,7 +4422,7 @@
            ;; A line the rows drawn end inside runs on to its own end.
            [cut (cut-line-of ctx (if (first-row? ctx) (context-first-start ctx) rs)
                              (cond [newline? (fx+ re 1)] [(fx= re (context-we ctx)) (context-hi ctx)] [else re]))]
-           [text? (exists text-piece? items)])
+           [text? (or (exists text-piece? items) (and (in-element) (exists (lambda (item) (fills-line? doc item)) items)))])
       (define (whole)
         (let ([start (if (pair? items) (item-start (car items)) rs)] [row (take-rows! ctx 1)])
           (when (context-marks? ctx) (note-point-row! ctx (item-id ctx start) start re))
@@ -4309,6 +4457,16 @@
                 (line-html ctx rs
                            (sideways-content ctx items re cut pieces (line-gutter-html ctx line rs #f)) text? row)))]
         [else (whole)])))
+
+  ;; An element of a kind's own may be a block, as a picture is in many
+  ;; pages, and a break after a block is a row of its own.
+  (define (fills-line? doc item)
+    (or (not (document:node? item))
+        (let ([end (document:node-end item)])
+          (let loop ([p (document:node-start item)])
+            (and (fx< p end)
+                 (let ([t (document:token doc p)])
+                   (or (char? t) (and (document:node? t) (document:atom? t)) (loop (fx+ p 1)))))))))
 
   ;; ITEMS, drawn from S to E, hold text only, all of it, with no newline
   ;; but at E, and so are one row as the row splitter cuts them: a node
@@ -4416,14 +4574,22 @@
                                             (line-content ctx before a end gutter))
                                 acc)))))))))
 
+  ;; HTML's parser ends a p, and what else holds only text, at a div.
   (define (line-html ctx rs content text? row)
-    (if (context-marks? ctx)
-        (haml (:div.line ([id (item-id ctx rs)] [data-tuna-row row] [data-tuna-at "t" rs])
-                content
-                (unless text? (:br))))
-        (haml (:div.line ([data-tuna-row row])
-                content
-                (unless text? (:br))))))
+    (cond
+      [(in-element)
+       (let ([marks? (context-marks? ctx)])
+         (haml (:span.line ([id (and marks? (item-id ctx rs))] [data-tuna-row row] [data-tuna-at (and marks? (text-mark rs))])
+                 content
+                 (unless text? (:br)))))]
+      [(context-marks? ctx)
+       (haml (:div.line ([id (item-id ctx rs)] [data-tuna-row row] [data-tuna-at "t" rs])
+               content
+               (unless text? (:br))))]
+      [else
+       (haml (:div.line ([data-tuna-row row])
+               content
+               (unless text? (:br))))]))
 
   (define (anchor-html a)
     (haml (:span.view-anchor ([style "--views-anchor-name:--view-anchor-" (anchor-record-id a)]))))
@@ -4433,11 +4599,11 @@
         (haml (:span.fold ([contenteditable "false"] [data-to (fold-mark-to f)] [data-tuna-at "n" (fold-mark-at f)]) "…"))
         (haml (:span.fold "…"))))
 
-  (define (block-items ctx run rs re wrapped)
+  (define (block-items ctx run rs re wrapped fit)
     (let loop ([items run] [cursors (cursors-in ctx rs re)] [anchors (anchors-in ctx rs re)] [acc '()])
       (define (before q acc anchors)
         (if (and (pair? anchors) (fx<= (caar anchors) q))
-            (before q (cons (cdar anchors) acc) (cdr anchors))
+            (before q (cons (if fit (fit (cdar anchors) #f) (cdar anchors)) acc) (cdr anchors))
             (values acc anchors)))
       (define (cursor-at p cursors cursor)
         (if (and (pair? cursors) (fx= (caar cursors) p))
@@ -4453,7 +4619,8 @@
                              [(row) (take-rows! ctx 1)])
                   (loop (cdr items) cursors anchors
                         (cons (wrapped (fold-mark-at item)
-                                       (line-html ctx (fold-mark-at item) (fold-html ctx item) #t row))
+                                       (line-html ctx (fold-mark-at item) (fold-html ctx item) #t row)
+                                       #f)
                               acc)))
                 (let*-values ([(start) (document:node-start item)]
                               [(acc anchors) (before start acc anchors)]
@@ -4463,7 +4630,7 @@
                                    (node-html ctx item #f))]
                          [on-item? (and cursor (not (no-element? html)))] [end (node-end ctx item)])
                     (loop (cdr items) (past end cursors) (past end anchors)
-                          (cons (wrapped item (mark-node ctx item #f html (and on-item? cursor))) acc)))))))))
+                          (cons (wrapped item (mark-node ctx item #f html (and on-item? cursor)) (and (element? html) (element-tag html))) acc)))))))))
 
   (define (cursors-in ctx lo hi)
     (filter (lambda (m) (fx<= lo (car m) hi)) (context-cursors ctx)))
@@ -4877,14 +5044,14 @@
                 (let ([ctx (make-context v b doc client)])
                   ;; A view drawn inside another's whole node numbers its
                   ;; own rows.
-                  (parameterize ([current-context ctx] [in-line? #f] [in-whole? #f] [drawing (cons v (drawing))])
+                  (parameterize ([current-context ctx] [in-line? #f] [in-whole? #f] [in-element #f] [drawing (cons v (drawing))])
                     (let ([cs (view-client v client)])
                       (client-view-drawn-batch-set! cs batches)
                       (client-view-gutter-size-set! cs (let ([g (context-gutter ctx)]) (if g (gutter-size g) 0)))
                       (when (and client (not (client-view-range-buffer cs)))
                         (client-view-range-buffer-set! cs b)
                         (ranges-changed! v b))
-                      (view-html v doc ctx cs (node-html ctx (context-root ctx) #f) (routes-html v b doc client ctx cs)
+                      (view-html v doc ctx cs (root-html ctx) (routes-html v b doc client ctx cs)
                                  (context-first-row ctx) (context-end-row ctx)))))))))))
 
   ;; What a page last told of a view: the starts of the rows at its two
@@ -6885,6 +7052,16 @@
              (if b
                  (children-html (make-context view b (buffers:document b) (%drawn-for)) node #f wrap)
                  '()))))]))
+
+(define draw-element
+  (case-lambda
+    [(view node tag attributes) (draw-element view node tag attributes (lambda () (draw-children view node)))]
+    [(view node tag attributes draw-content)
+     (check-view 'views:draw-element view)
+     (check-node 'views:draw-element node)
+     (unless (procedure? draw-content)
+       (assertion-violation 'views:draw-element "not a procedure" draw-content))
+     (own-element node tag attributes draw-content)]))
 
 (define (keymaps view)
   (check-view 'views:keymaps view)
