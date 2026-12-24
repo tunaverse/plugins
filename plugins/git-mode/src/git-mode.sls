@@ -1217,7 +1217,7 @@
 (define (%run-line! line folder)
   (unless (string? line)
     (assertion-violation 'git-mode:run-command "not a string" line))
-  (start-line (current-repository) line folder (runs:shell) (lambda (command) (void)) (with-editor:environment "GIT_EDITOR"))
+  (start-line (current-repository) line folder (runs:shell-in folder) (lambda (command) (void)) (with-editor:environment "GIT_EDITOR"))
   (show-commands))
 
 (commands:define-command (run-command [line (%read-command-line (%line-folder (commands:prefix-argument)) "git ")]

@@ -38,7 +38,7 @@
 (define (kill-watcher!)
   (let ([watcher (exists (lambda (line)
                            (and (eqv? (cadr line) %own-pid) (string? (caddr line))
-                                (%ends-with? (caddr line) "/watcher.sh")
+                                (%ends-with? (caddr line) " tuna-watcher")
                                 (car line)))
                          (%process-lines))])
     (unless watcher (error 'quitting:kill-watcher! "no watcher found"))

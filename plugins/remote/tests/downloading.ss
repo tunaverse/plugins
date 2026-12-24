@@ -21,7 +21,7 @@
            "tuna-remote-server")]))
 
 (define (fetches) (downloads-test:requests "moved" released))
-(define (kept) (let ([folder (string-append remote-test:box "/.cache/tuna-remote-server")]) (if (file-exists? folder) (directory-list folder) '())))
+(define (kept) (if (file-exists? (string-append remote-test:box "/.cache/tuna-remote-server")) (remote-test:programs) '()))
 
 (define (refusal thunk)
   (let ([message #f])

@@ -1,13 +1,17 @@
 #!tuna
-(import (jobs) (paths) (tables))
+(import (jobs) (paths) (tables) (plugins) (only (plugins files) runtime-folder make-folders!))
 
+;; What a program that has a holder there keeps in /tmp on a real one.
+(define %sockets (string-append (runtime-folder) "/" (plugins:instance-key)))
 (define (%start-job name job on-value on-end)
   (unless (string=? name "self")
     (error 'test-remote (format "no pretend computer is called ~a; use ~a" name (there "/"))))
   (let-values ([(imports source names input may-run-late?) (apply values (vector->list job))])
     (let ([run (eval (if (null? imports) source `(let () (import ,@imports) ,source)) (scheme-environment))]
           [inputs '()] [mutex (make-mutex)] [wake (make-condition)])
-      (define (emit v) (spawn-task (lambda (restore) (on-value v))))
+      (define owner (current-owner))
+      ;; A body may emit from a thread of its own, which has no owner.
+      (define (emit v) (call-as-owner owner (lambda () (spawn-task (lambda (restore) (on-value v))))))
       (define receive
         (case-lambda
           [() (receive-until #f)]
@@ -50,4 +54,9 @@
     (assertion-violation 'test-remote:there "not a path on this computer" path))
   (string-append "/test:self:" path))
 
+(make-folders! %sockets #o700)
+(putenv "TUNA_TMPDIR" %sockets)
+
 (tables:set! jobs:computers "test" %start-job)
+;; A holder whose folder is gone ends.
+(on-exit (lambda () (system (format "rm -rf '~a'" %sockets))))

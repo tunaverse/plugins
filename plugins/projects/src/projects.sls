@@ -83,23 +83,29 @@
                                (let ([path (path-of line)])
                                  (when path (set! found (cons path found))))))
                            (char->integer #\nul))])
-          (set! process
-            (processes:start (run-program run) (run-arguments run)
-              (lambda (bytes end)
-                (unless stopped?
-                  (receive! bytes end)
-                  (unless (null? found)
-                    (let ([files (list->vector (reverse found))])
-                      (set! found '())
-                      (on-files files)))))
-              (lambda (status)
-                (unless stopped?
-                  (when (fixnum? status) (processes:report-error-output process 'projects:list-files))
-                  (set! left (fx- left 1))
-                  (when (fx= left 0) (on-files (eof-object)))))
-              (processes:options [directory (run-directory run)] [separate-stderr #t] [query-on-exit #f])))
-          (processes:close-input! process)
-          (set! started (cons process started))))
+          (define (ended!)
+            (unless stopped?
+              (set! left (fx- left 1))
+              (when (fx= left 0) (on-files (eof-object)))))
+          (guard (c [(not (cancelled? c))
+                     (report c)
+                     (spawn-task (lambda (restore) (ended!)))])
+            (set! process
+              (processes:start (run-program run) (run-arguments run)
+                (lambda (bytes end)
+                  (unless stopped?
+                    (receive! bytes end)
+                    (unless (null? found)
+                      (let ([files (list->vector (reverse found))])
+                        (set! found '())
+                        (on-files files)))))
+                (lambda (status)
+                  (unless stopped?
+                    (when (fixnum? status) (processes:report-error-output process 'projects:list-files))
+                    (ended!)))
+                (processes:options [directory (run-directory run)] [separate-stderr #t] [query-on-exit #f])))
+            (processes:close-input! process)
+            (set! started (cons process started)))))
       (for-each start! runs)
       (lambda ()
         (unless stopped?

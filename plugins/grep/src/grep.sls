@@ -163,23 +163,24 @@
                  (unless cleared?
                    (set! cleared? #t)
                    (emit 'clear)))
-               (set! process
-                 (processes:start (car command) arguments
-                   (lambda (bytes end)
-                     (receive-line! bytes end)
-                     (unless (null? found)
-                       (clear!)
-                       (emit (list->vector (reverse found)))
-                       (set! found '())))
-                   (lambda (status)
-                     (when (eq? process running)
-                       (set! running #f)
-                       (when (fixnum? status) (processes:report-error-output process 'grep:grep))
-                       (clear!)
-                       (emit 'done)))
-                   (processes:options [directory directory] [separate-stderr #t] [query-on-exit #f])))
-               (set! running process)
-               (processes:close-input! process))]
+               (guard (c [(not (cancelled? c)) (report c) (clear!) (emit 'done)])
+                 (set! process
+                   (processes:start (car command) arguments
+                     (lambda (bytes end)
+                       (receive-line! bytes end)
+                       (unless (null? found)
+                         (clear!)
+                         (emit (list->vector (reverse found)))
+                         (set! found '())))
+                     (lambda (status)
+                       (when (eq? process running)
+                         (set! running #f)
+                         (when (fixnum? status) (processes:report-error-output process 'grep:grep))
+                         (clear!)
+                         (emit 'done)))
+                     (processes:options [directory directory] [separate-stderr #t] [query-on-exit #f])))
+                 (set! running process)
+                 (processes:close-input! process)))]
             [else
              (emit 'clear)
              (emit 'done)])))

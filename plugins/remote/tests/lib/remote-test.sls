@@ -1,23 +1,81 @@
 #!tuna
-(import (options) (ask) (processes) (remote))
+(import (options) (ask) (processes) (remote) (only (plugins files) runtime-folder make-folders!) (plugins) (processes-test holding))
 
 ;; An ssh that reaches a folder of the test's home in place of another
-;; computer, and there a server that speaks through its input and output,
-;; so it ends as the connection does.
+;; computer, and there a program that does in Scheme what the released one
+;; does in C, on systems that one does not run on too.
 (define box (string-append (getenv "HOME") "/box"))
 
 (define %bin (string-append (getenv "HOME") "/bin"))
 
-(define %serve
+;; Where the pretended computer has its sockets, whose paths are limited.
+;; Two Tunas reach one such computer when REMOTE_TEST_SOCKETS names it.
+(define sockets (or (getenv "REMOTE_TEST_SOCKETS") (string-append (runtime-folder) "/" (plugins:instance-key))))
+
+(define %program
   '(begin
-     (import (chezscheme) (remote-server serving))
-     (let ([in (standard-input-port)] [out (standard-output-port)])
-       (put-bytevector out (string->utf8 "ready\n"))
-       (flush-output-port out)
-       (serve-connection! (make-server (lambda () (exit 0)))
-         (lambda () (get-bytevector-some in))
-         (lambda (bytes) (put-bytevector out bytes) (flush-output-port out))
-         void))))
+     (import (chezscheme) (net) (net unix) (only (process) spawn-process process-options) (only (remote-server main) serve-forever))
+     (define program (car (command-line-arguments)))
+     (define what (cadr (command-line-arguments)))
+     (define arguments (cddr (command-line-arguments)))
+     (define (path id ending) (string-append (getenv "TUNA_TMPDIR") "/" id ending))
+     (define (connected id) (guard (c [#t #f]) (unix-connect (path id ".socket"))))
+     (define (beside-home id ending) (string-append (path-parent (getenv "HOME")) "/" id ending))
+     (define (pid-of id) (call-with-input-file (beside-home id ".pid") get-line))
+     (define (say line) (display line) (newline) (flush-output-port (current-output-port)))
+     (define (started id)
+       (when (file-exists? (path id ".socket")) (delete-file (path id ".socket")))
+       (unless (file-directory? (getenv "TUNA_TMPDIR")) (mkdir (getenv "TUNA_TMPDIR") #o700))
+       ;; The runner deletes a test's home when its file has ended, also when
+       ;; that failed or ran out of time, so this ends what the test left. A
+       ;; holder ends once its folder is gone.
+       (spawn-process "sh"
+         (list "-c"
+           (format "'~a' --serve ~a 2>>'~a' & echo $! > '~a'; while [ -e '~a' ]; do sleep 1; done; rm -rf '~a'; pkill -KILL -f 'serve ~a'"
+             program id (beside-home id ".log") (beside-home id ".pid") program (getenv "TUNA_TMPDIR") id))
+         (process-options [stdin 'null] [stdout 'null] [stderr 'null] [new-session #t]))
+       (let wait ([n 0])
+         (or (connected id)
+             (begin
+               (when (> n 1000) (error 'connect "the server did not start"))
+               (sleep (make-time 'time-duration 10000000 0))
+               (wait (+ n 1))))))
+     ;; Chez's own exit waits for a thread that reads.
+     (define leave (begin (load-shared-object #f) (foreign-procedure "_exit" (int) void)))
+     (define (relay s)
+       (let ([in (standard-input-port)] [out (standard-output-port)])
+         (fork-thread
+           (lambda ()
+             (let loop ()
+               (let ([bytes (get-bytevector-some in)])
+                 (when (or (eof-object? bytes) (guard (c [#t #t]) (socket-send s bytes) #f)) (leave 0))
+                 (loop)))))
+         (let loop ()
+           (let ([bytes (guard (c [#t (eof-object)]) (socket-receive s 65536))])
+             (when (eof-object? bytes) (leave 0))
+             (put-bytevector out bytes)
+             (flush-output-port out)
+             (loop)))))
+     (define (end! id)
+       (let ([s (connected id)])
+         (when s
+           (socket-send s #vu8(0 0 0 8 #x81 #xd9 1 #x18 #x63 101 110 100))
+           (unless (socket-wait-input s 5)
+             (say (string-append "stuck " id))
+             (cond
+               [(equal? "end" (get-line (current-input-port)))
+                (system (string-append "kill -KILL " (pid-of id)))
+                (say (string-append "ended " id))]
+               [else (say (string-append "stays " id))])))))
+     (cond
+       [(string=? what "--serve")
+        (command-line (list program))
+        (serve-forever program (path (car arguments) ".socket"))]
+       [(string=? what "end") (for-each end! arguments)]
+       [else
+        (let ([s (or (connected (car arguments)) (started (car arguments)))])
+          (say "ready")
+          (relay s))])))
 
 (define (write-text! path text) (call-with-output-file path (lambda (p) (put-string p text)) 'replace))
 
@@ -36,11 +94,15 @@
 
 (define program (string-append (getenv "HOME") "/server"))
 
+;; The programs put on the pretended computer.
+(define (programs)
+  (filter (lambda (name) (fx= 64 (string-length name))) (directory-list (string-append box "/.cache/tuna-remote-server"))))
+
 (define (ssh-first! shell-line)
   (%write-program! (string-append %bin "/ssh")
     (string-append "#!/bin/sh\necho login >> \"$HOME/logins\"; echo \"$*\" | grep -o 'connect [0-9a-f]*' >> \"$HOME/ids\"\nPATH=" %linux ":$PATH\n" shell-line "\n"
       "while [ \"$1\" != -- ]; do shift; done\n"
-      "export HOME=" box "; cd; echo $$ > ../server-pid; exec sh -c \"$3\"\n")))
+      "export HOME=" box " SHELL=/bin/sh TUNA_TMPDIR=" sockets "; cd; echo $$ > ../line-pid; exec sh -c \"$3\"\n")))
 
 (define (logins)
   (let ([file (string-append (getenv "HOME") "/logins")])
@@ -48,12 +110,27 @@
 
 (define (ids)
   (call-with-input-file (string-append (getenv "HOME") "/ids")
-    (lambda (p) (let loop () (let ([line (get-line p)]) (if (eof-object? line) '() (cons line (loop))))))))
+    (lambda (p) (let loop () (let ([line (get-line p)]) (if (eof-object? line) '() (cons (substring line 8 (string-length line)) (loop))))))))
 
-(define (signal-server! signal)
-  (processes:run "kill" (list signal (let ([pid (read-text (string-append (getenv "HOME") "/server-pid"))]) (substring pid 0 (- (string-length pid) 1))))))
+(define (last-id) (car (reverse (ids))))
+
+(define (%signal! signal pid-file)
+  (let* ([text (read-text pid-file)] [pid (substring text 0 (- (string-length text) 1))])
+    (if (string=? signal "-STOP")
+        (processes-test/holding:stop-until-continued! (string->number pid))
+        (processes:run "kill" (list signal pid)))))
+
+(define (signal-server! signal) (%signal! signal (string-append (getenv "HOME") "/" (last-id) ".pid")))
 
 (define (kill-server!) (signal-server! "-KILL"))
+
+;; What the connection holds is lost, or, with -STOP, it says nothing
+;; more; the server lives.
+(define (signal-line! signal) (%signal! signal (string-append (getenv "HOME") "/line-pid")))
+
+(define %kill (foreign-procedure "kill" (int int) int))
+
+(define (kill-self!) (%kill ((foreign-procedure "getpid" () int)) 9))
 
 ;; As macOS refuses a signal to a program that is ending; the program ends
 ;; here all the same. No winder takes the advice off, since one also runs
@@ -73,16 +150,23 @@
 
 (define (take-asked!) (let ([questions (reverse %asked)]) (set! %asked '()) questions))
 
+;; Ends what a Tuna whose home was HOME left on the pretended computer: a
+;; holder whose folder is gone ends.
+(define (clean-up! home)
+  (processes:run "sh"
+    (list "-c" "for f in \"$1\"/*.pid; do kill -KILL $(cat \"$f\"); done; rm -rf \"$(cat \"$1/sockets\")\"" "sh" home)))
+
 (define (set-up!)
-  (mkdir box)
-  (mkdir %bin)
-  (mkdir %linux)
+  (write-text! (string-append (getenv "HOME") "/sockets") sockets)
+  (for-each (lambda (folder) (unless (file-directory? folder) (mkdir folder))) (list box %bin %linux))
+  (make-folders! sockets #o700)
   (%write-program! (string-append %linux "/uname") "#!/bin/sh\ncase $1 in -s) echo Linux;; -m) echo x86_64;; esac\n")
   (putenv "PATH" (string-append %bin ":" (getenv "PATH")))
   (ssh-first! ":")
-  (let ([script (string-append (getenv "HOME") "/serve.ss")])
-    (write-text! script (format "(library-directories '~s)\n~s\n" (library-directories) %serve))
-    (%write-program! program (format "#!/bin/sh\nexec '~a' --script '~a'\n" (car (command-line)) script)))
+  (let ([script (string-append (getenv "HOME") "/program.ss")] [tuna (car (command-line))])
+    (write-text! script (format "(library-directories '~s)\n~s\n" (library-directories) %program))
+    (%write-program! program
+      (format "#!/bin/sh\ncase $1 in --script) exec '~a' \"$@\";; esac\nexec '~a' --script '~a' \"$0\" \"$@\"\n" tuna tuna script)))
   (options:set! remote:server-program (cons program (sha256 program))))
 
 (options:set! ask:message-writer (lambda (text) (void)))

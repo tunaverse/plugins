@@ -185,6 +185,17 @@
   (check-raises assertion-violation? (compilation-errors:make-pattern "x" 0 2 #f 'error))
   (check-raises assertion-violation? (compilation-errors:make-pattern "x" 1 2 #f 'fatal)))
 
+(test "a match that names no file is no error, and the others of its output are"
+  (let ([p (compilation-errors:make-pattern "^NOFILE([^ ]*) ([0-9]+)$" 1 2 #f (compilation-errors:severity error))])
+    (tables:set! compilation-errors:patterns p 0)
+    (let ([b (compilation-errors-test:build! "*no-file*" '("NOFILE 3" "a.c:2:1: error: one"))])
+      (layout:select! bv)
+      (layout:switch-to-buffer b)
+      (views:set-point! bv 1)
+      (test-user:press! "M-n")
+      (check-equal? "a.c:2:1: error: one" (line-at bv)))
+    (tables:remove! compilation-errors:patterns p)))
+
 (test "an error whose file does not exist says so, and the next M-g n goes past it"
   (let ([b (compilation-errors-test:build! "*gone*" '("a.c:2:1: error: one" "gone.c:2:1: error: two" "sub/b.c:3:1: error: three"))])
     (layout:select! bv)
@@ -194,7 +205,8 @@
     (check-equal? '("a.c" 2 0) (visited '("a.c" 2 0)))
     (check-equal? (list (list 'compilation-errors:next-error-function
                               (string-append (compilation-errors-test:abbreviated "proj/gone.c") " does not exist")))
-                  (test-runner:shown-reports-during (lambda () (test-user:press! "M-g n"))))
+                  (map (lambda (c) (list (condition-who c) (condition-message c)))
+                       (test-runner:reports-during (lambda () (test-user:press! "M-g n")) 1)))
     (test-user:press! "M-g n")
     (check-equal? '("b.c" 3 0) (visited '("b.c" 3 0)))
     (T)))

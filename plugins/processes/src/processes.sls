@@ -1,5 +1,6 @@
 #!tuna
-(import (buffers) (hooks) (options) (plugins) (commands) (ask) (ending) (prefix (processes running) running:)
+(import (paths) (jobs) (tables) (timers) (saved) (buffers) (hooks) (options) (plugins) (commands) (ask) (ending)
+        (prefix (paths text) text:) (prefix (processes running) running:) (only (host) host-name)
         (only (plugins files) make-folders! runtime-folder string-prefix?)
         (rename (only (chezscheme) command-line) (command-line chez:command-line)))
 
@@ -70,7 +71,7 @@
   (filter values
     (map (lambda (file)
            (find (lambda (pair) (file-regular? (string-append (car pair) "/" file))) (library-directories)))
-         '("processes/running.sls" "host.sls" "process.sls" "net.sls"))))
+         '("processes/running.sls" "host.sls" "process.sls" "net.sls" "remote-server/job.sls"))))
 
 ;; A configuration may change the PATH that programs are found on, which
 ;; must not keep the holder from starting.
@@ -119,6 +120,351 @@
     [else
      (%refuse-holding! (format "cannot make ~a" %held-folder))
      #f]))
+
+;;; Programs on other computers
+
+(jobs:define-disk-worker (%runner folder input emit receive)
+  (import (processes there))
+  (run-there folder input emit receive))
+
+(jobs:define-disk-worker (%holder folder input emit receive)
+  (import (processes there))
+  (hold-there folder input emit receive))
+
+(jobs:define-disk-worker (%joiner top input emit receive)
+  (may-run-late)
+  (import (processes there))
+  (join-there (vector-ref input 0) (vector-ref input 1) (vector-ref input 2) (vector-ref input 3) emit receive))
+
+;; A stop is as right an hour later.
+(jobs:define-disk-worker (%stopper top input emit)
+  (may-run-late)
+  (import (processes there))
+  (emit (stop-there (car input) (cdr input))))
+
+(jobs:define-disk-worker (%lister top input emit)
+  (may-run-late)
+  (import (processes there))
+  (emit (list-there)))
+
+(jobs:define-disk-worker (%logout-asker top input emit)
+  (may-run-late)
+  (import (processes there))
+  (emit (logout-ends-programs?)))
+
+(define (%elsewhere? folder)
+  (and folder (fx> (text:computer-length folder) 0) (not (string=? (paths:computer folder) "/"))))
+
+(define (%computer-label path)
+  (let ([computer (paths:computer path)]) (substring computer 1 (fx- (string-length computer) 2))))
+
+(define (%computer-name path)
+  (let ([label (%computer-label path)])
+    (let loop ([i 0]) (if (char=? (string-ref label i) #\:) (substring label (fx+ i 1) (string-length label)) (loop (fx+ i 1))))))
+
+(define (%holds? text part)
+  (let ([n (string-length part)])
+    (let loop ([i 0])
+      (and (fx<= (fx+ i n) (string-length text))
+           (or (string=? (substring text i (fx+ i n)) part) (loop (fx+ i 1)))))))
+
+;; What a program on COMPUTER is given for S: the name, when S is a path
+;; there. A path inside S would reach the program with its computer, which
+;; many programs pass over without a word.
+(define (%name-for who computer s)
+  (let ([given (cond
+                 [(or (not (text:path? s)) (string=? (paths:computer s) "/")) s]
+                 [(string=? (paths:computer s) computer) (paths:path->name s)]
+                 [else (assertion-violation who "a path on another computer than the program's folder" s)])])
+    (when (%holds? given computer)
+      (assertion-violation who "a path inside a text; put its name there with paths:path->name" s))
+    given))
+
+(define (%environment-for who computer changes)
+  (and changes (map (lambda (change) (cons (car change) (and (cdr change) (%name-for who computer (cdr change))))) changes)))
+
+;; The programs on other computers that Tuna has yet to see the end of:
+;; each its id, that computer's own id of its start, or #f, and whether it
+;; is to end, as the user stopped it or its starter was told of its end.
+;; That is kept until the computer has answered, or its holder would stay
+;; for ever.
+(saved:define-saved %known '()
+  (lambda (v)
+    (and (list? v)
+         (for-all (lambda (e) (and (vector? e) (fx= (vector-length e) 3) (string? (vector-ref e 0)) (or (not (vector-ref e 1)) (string? (vector-ref e 1)))
+                                   (boolean? (vector-ref e 2))))
+                  v))))
+
+(define (%known-of id) (find (lambda (e) (string=? id (vector-ref e 0))) (%known)))
+
+(define (%forget-known! id) (when (%known-of id) (saved:set! %known (remp (lambda (e) (string=? id (vector-ref e 0))) (%known)))))
+
+(define (%note-known! id boot stopped?)
+  (let ([e (vector id boot stopped?)])
+    (unless (equal? e (%known-of id))
+      (saved:set! %known (cons e (remp (lambda (e) (string=? id (vector-ref e 0))) (%known)))))))
+
+(define (%note-stopped! id) (let ([e (%known-of id)]) (%note-known! id (and e (vector-ref e 1)) #t)))
+
+;; A held program on another computer. PROCESS is #f until it is joined,
+;; when a reattach waits for it, whose ANSWER is called once, with the
+;; process or what is known in place of it. UNSETTLED? says that whether its
+;; holder ever started is not known.
+(define-record-type %away
+  (sealed #t)
+  (fields id (mutable process) (mutable job) make-process (mutable answer) (mutable from) (mutable unsettled?) (mutable tried?) (mutable over?) (mutable exited?)))
+
+(define %aways '())
+
+(define (%away-of process) (find (lambda (a) (eq? process (%away-process a))) %aways))
+
+(define (%tell a) (lambda (frame) (jobs:send! (%away-job a) frame)))
+
+(define (%answer! a v)
+  (let ([answer (%away-answer a)])
+    (when answer
+      (%away-answer-set! a #f)
+      (answer v))))
+
+(define (%over! a)
+  (%away-over?-set! a #t)
+  (set! %aways (remq a %aways))
+  (when (%away-job a) (jobs:stop! (%away-job a))))
+
+(define-condition-type &program-gone &error %make-program-gone program-gone?)
+
+(define (%failure message) (condition (make-error) (make-who-condition 'processes) (make-message-condition message)))
+
+(define (%on a message) (string-append "on " (%computer-label (%away-id a)) ": " message))
+
+;; What became of the program is not known here, though it may go on there.
+(define (%lost a message) (condition (jobs:make-unanswered) (%failure (%on a message))))
+
+(define %end-away!
+  (case-lambda
+    [(a ending) (%end-away! a ending #f)]
+    [(a ending reported?)
+     (%over! a)
+     (if (%away-process a)
+         (running:there-ended! (%away-process a) ending reported?)
+         (%answer! a ending))]))
+
+(define (%start-job! a worker path input)
+  (define job #f)
+  (%away-tried?-set! a #f)
+  (set! job
+    (call-as-owner %self
+      (lambda ()
+        (jobs:start worker path input
+          (lambda (v) (when (and (eq? job (%away-job a)) (not (%away-over? a))) (%hear-away! a v)))
+          (lambda (ended) (when (and (eq? job (%away-job a)) (not (%away-over? a))) (%job-ended! a ended)))))))
+  (%away-job-set! a job))
+
+(define (%join! a)
+  (let ([p (%away-process a)] [id (%away-id a)])
+    (%start-job! a %joiner (paths:computer id)
+      (vector (path-last id) (if p (running:output-end p) (%away-from a)) (if p (running:errors-end p) 0) (%away-unsettled? a)))))
+
+;; A login that was refused is not tried again by itself; once the user has
+;; seen to it, the computer's state says so.
+(define (%join-when-reachable! a)
+  (timers:run-after 5
+    (lambda ()
+      (cond
+        [(%away-over? a) (void)]
+        [(or (jobs:computer-state (%away-id a)) (jobs:needed-consent (%away-id a))) (%join-when-reachable! a)]
+        [else (%join! a) (%away-tried?-set! a #t)]))))
+
+(define (%job-ended! a ended)
+  (cond
+    [(jobs:unanswered? ended)
+     (when (%away-process a) (running:there-interrupted! (%away-process a)))
+     (if (%away-tried? a)
+         (%join-when-reachable! a)
+         (begin (%join! a) (%away-tried?-set! a #t)))]
+    [(condition? ended)
+     (unless (%away-joined? a) (%forget-known! (%away-id a)))
+     (%end-away! a (if (%away-joined? a) (condition (jobs:make-unanswered) ended) ended) #t)]
+    [else (%end-away! a (%lost a "the program was lost from sight"))]))
+
+(define (%away-joined? a) (let ([p (%away-process a)]) (and p (running:process-pid p) #t)))
+
+(define (%fields? v type . checks)
+  (and (eq? (vector-ref v 0) type) (fx= (vector-length v) (fx+ 1 (length checks)))
+       (let loop ([i 1] [checks checks]) (or (null? checks) (and ((car checks) (vector-ref v i)) (loop (fx+ i 1) (cdr checks)))))))
+
+(define (%group? v) (or (not v) (and (fixnum? v) (fx< 0 v #x80000000))))
+(define (%offset? v) (and (fixnum? v) (fx<= 0 v #x1FFFFFFFFFFFFF)))
+(define (%exit? v)
+  (or (and (fixnum? v) (fx<= -255 v 255))
+      (and (list? v) (fx= (length v) 3) (eq? (car v) 'failed) (string? (caddr v)))))
+
+;; What comes is from a computer that is not trusted with this one, so each
+;; value is looked at before anything is done with it.
+(define (%hear-away! a v)
+  (define p (%away-process a))
+  (cond
+    [(not (and (vector? v) (fx> (vector-length v) 0) (symbol? (vector-ref v 0)))) (%nonsense! a)]
+    [(%fields? v 'joined string? %group? %offset? command-line-strings? boolean?)
+     (let-values ([(type boot pid seen command separate-stderr?) (apply values (vector->list v))])
+       (%away-unsettled?-set! a #f)
+       (%away-tried?-set! a #f)
+       (unless p (%away-process-set! a ((%away-make-process a) command separate-stderr? (%tell a))))
+       (let ([p (%away-process a)])
+         (%note-known! (%away-id a) boot
+           (or (running:process-stopped? p) (let ([e (%known-of (%away-id a))]) (and e (vector-ref e 2)))))
+         (running:there-joined! p pid seen)
+         (%answer! a p)))]
+    [(and p (%fields? v 'output values values)) (unless (running:there-output! p (vector-ref v 1) (vector-ref v 2)) (%nonsense! a))]
+    [(and p (%fields? v 'errors values values)) (unless (running:there-errors! p (vector-ref v 1) (vector-ref v 2)) (%nonsense! a))]
+    [(and p (%fields? v 'exit %exit?))
+     (%away-exited?-set! a #t)
+     (running:there-ended! p (running:decode-status (vector-ref v 1)) #f)]
+    [(%fields? v 'closed)
+     (%forget-known! (%away-id a))
+     (%over! a)
+     (when p (running:there-lost! p))]
+    [(%fields? v 'gone string?) (%gone! a (vector-ref v 1))]
+    [(%fields? v 'elsewhere)
+     (%end-away! a (%lost a "another Tuna has the program, or its holder does not answer"))]
+    [(%fields? v 'older)
+     (%end-away! a (%lost a "the program was started by an older Tuna and goes on; processes:stop-held ends it"))]
+    [else (%nonsense! a)]))
+
+(define (%nonsense! a) (%end-away! a (%lost a "what it says of the program makes no sense")))
+
+;; Only the computer that ran the program, and that has run since, can say
+;; that it ended.
+(define (%gone! a boot)
+  (let* ([known (%known-of (%away-id a))] [started (and known (vector-ref known 1))])
+    (%forget-known! (%away-id a))
+    (cond
+      [(and started (not (string=? started boot)))
+       (%end-away! a (condition (%make-program-gone) (%lost a "it was restarted, or is another computer now, so the program is gone")))]
+      [(%away-process a)
+       (%end-away! a (if (%away-unsettled? a) (%failure (%on a "not done: the program never started")) running:lost-status))]
+      [else (%end-away! a #f)])))
+
+;; That the program ended is noted only now: a Tuna that dies before it has
+;; shown the end leaves the holder, which has it, to the next one.
+(define (%noting-end a on-exit)
+  (lambda (status)
+    (on-exit status)
+    (when (%away-exited? a) (%note-stopped! (%away-id a)))))
+
+(define (%follow! id make-process answer from)
+  (let ([a (make-%away id #f #f make-process answer from #f #f #f #f)])
+    (set! %aways (cons a %aways))
+    a))
+
+(define (%refuse-elsewhere who what folder)
+  (error who (format "~a, not yet on another computer: ~a" what folder)))
+
+(define %asked-about-logout '())
+
+(define (%warn-of-logout! folder)
+  (let ([computer (paths:computer folder)])
+    (unless (member computer %asked-about-logout)
+      (set! %asked-about-logout (cons computer %asked-about-logout))
+      (call-as-owner %self
+        (lambda ()
+          (jobs:start %logout-asker computer #f
+            (lambda (ends?) (when (eq? ends? #t) (report-warning 'processes "~a ends your programs when you log out, and each time the connection to it is lost" (%computer-name computer))))
+            (lambda (ended) (void))))))))
+
+(define (%start-elsewhere program arguments options call-back on-output on-exit on-errors)
+  (define who 'processes:start)
+  (let* ([folder (running:options-directory options)] [computer (paths:computer folder)])
+    (define (name s) (%name-for who computer s))
+    (unless (running:options-held options) (%refuse-elsewhere who "A program that is not held" folder))
+    (when (running:options-terminal options) (%refuse-elsewhere who "A program with a terminal" folder))
+    (let* ([key (running:new-id)] [id (string-append computer key)] [owner (current-owner)]
+           [input (vector key (name program) (map name arguments) (%environment-for who computer (running:options-environment options))
+                    (running:options-separate-stderr options) owner (plugins:module-source owner) (host-name)
+                    (running:options-held options) (log-size) (call-with-input-file running:holder-script get-string-all))]
+           [a (%follow! id #f #f 0)])
+      (guard (c [#t (set! %aways (remq a %aways)) (raise c)])
+        (%start-job! a %holder folder input))
+      (%away-unsettled?-set! a #t)
+      (%away-process-set! a
+        (running:start-there! id (cons program arguments) options call-back owner on-output (%noting-end a on-exit) on-errors 0 0 (%tell a)))
+      (%warn-of-logout! folder)
+      (%away-process a))))
+
+(define (%run-elsewhere program arguments bytes options)
+  (define who 'processes:run)
+  (let* ([folder (running:options-directory options)] [computer (paths:computer folder)])
+    (define (name s) (%name-for who computer s))
+    (let ([job #f] [result #f]
+          [input (vector (name program) (map name arguments) (%environment-for who computer (running:options-environment options))
+                   bytes (running:options-separate-stderr options))])
+      (with-exception-handler
+        (lambda (c)
+          (when job (jobs:stop! job))
+          (raise-continuable c))
+        (lambda ()
+          (suspend
+            (lambda (resume)
+              (define (told v)
+                (unless result
+                  (set! result #t)
+                  (jobs:stop! job)
+                  (resume
+                    (lambda ()
+                      (if (and (vector? v) (fx> (vector-length v) 0) (%fields? v 'result fixnum? bytevector? bytevector?) (%exit? (vector-ref v 1)))
+                          (values (vector-ref v 1) (vector-ref v 2) (vector-ref v 3))
+                          (error who (format "on ~a: what it says of the program makes no sense" (%computer-label folder))))))))
+              (set! job
+                (call-as-owner %self
+                  (lambda ()
+                    (jobs:start %runner folder input told
+                      (lambda (ended)
+                        (unless result
+                          (set! result #t)
+                          (resume (lambda () (raise (if (condition? ended) ended (make-cancelled 'stopped))))))))))))))))))
+
+;; As running:connect-started, for a stop: whatever becomes of the
+;; connection, the computer is asked again until it has answered.
+(define (%stop-elsewhere! id)
+  (let again ()
+    (call-as-owner %self
+      (lambda ()
+        (jobs:start %stopper (paths:computer id) (cons (path-last id) #f)
+          (lambda (ended?) (when (eq? ended? #t) (%forget-known! id)))
+          (lambda (ended)
+            (when (jobs:unanswered? ended)
+              (let wait ()
+                (timers:run-after 5
+                  (lambda ()
+                    (if (or (jobs:computer-state id) (jobs:needed-consent id)) (wait) (again))))))))))))
+
+(define (%reattach-elsewhere id call-back on-output on-exit from on-errors)
+  (let* ([owner (current-owner)] [a #f]
+         [answer (guard (c [#t (when a (%over! a)) (raise c)])
+                   (suspend
+                     (lambda (resume)
+                       (set! a
+                         (%follow! id
+                           (lambda (command separate-stderr? tell)
+                             (running:start-there! id command (running:make-options #f #f #f separate-stderr? #t 'drop) call-back owner
+                               on-output (%noting-end a on-exit) (and separate-stderr? (or on-errors void)) from 0 tell))
+                           (lambda (v) (resume (lambda () v))) from))
+                       (%join! a))))])
+    (if (condition? answer) (raise answer) answer)))
+
+(define (computer process)
+  (check-process 'processes:computer process)
+  (let ([id (running:process-id process)])
+    (if (text:path? id) (paths:computer id) "/")))
+
+(define (command-shell folder)
+  (unless (text:path? folder)
+    (assertion-violation 'processes:command-shell "not a path" folder))
+  (if (string=? (paths:computer folder) "/")
+      (list (let ([s (getenv "SHELL")]) (if (and s (fx> (string-length s) 0)) s "/bin/sh")) "-c")
+      ;; This computer's shell need not be there, nor the account's take a
+      ;; line of sh, as Emacs has it for a shell command there.
+      (list "/bin/sh" "-c")))
 
 (module %internals
   (check-main-thread check-process check-signal check-procedure input-bytes environment-changes? command-line-strings? make-checked-options no-options
@@ -231,14 +577,16 @@
         (assertion-violation 'processes:start "a terminal joins standard error to the output" options)))
     (without-cancels
       (lambda ()
-        (let ([options (if on-error-output (running:options-with-separate-stderr options) options)]
-              [place (and (running:options-held options) (hold?) (%place))])
-          (if place
-              (running:start-held! program arguments options (call-back) (current-owner)
-                (plugins:module-source (current-owner)) (running:options-held options) place
-                (reporting on-output) (reporting on-exit) (and on-error-output (reporting on-error-output)))
-              (running:start! program arguments options (call-back)
-                (reporting on-output) (reporting on-exit) (and on-error-output (reporting on-error-output))))))))
+        (let* ([options (if on-error-output (running:options-with-separate-stderr options) options)]
+               [away? (%elsewhere? (running:options-directory options))]
+               [place (and (not away?) (running:options-held options) (hold?) (%place))]
+               [on-output (reporting on-output)] [on-exit (reporting on-exit)] [on-errors (and on-error-output (reporting on-error-output))])
+          (cond
+            [away? (%start-elsewhere program arguments options (call-back) on-output on-exit on-errors)]
+            [place
+             (running:start-held! program arguments options (call-back) (current-owner)
+               (plugins:module-source (current-owner)) (running:options-held options) place on-output on-exit on-errors)]
+            [else (running:start! program arguments options (call-back) on-output on-exit on-errors)])))))
 
   (define (call-back)
     (let ([owner (current-owner)])
@@ -252,7 +600,13 @@
     (check-options 'processes:run options)
     (when (running:options-terminal options)
       (assertion-violation 'processes:run "a program run to its end has no terminal" options))
-    (let ([bytes (and input (input-bytes 'processes:run input))] [process #f])
+    (let ([bytes (and input (input-bytes 'processes:run input))])
+      (if (%elsewhere? (running:options-directory options))
+          (%run-elsewhere program arguments bytes options)
+          (run-here program arguments bytes options))))
+
+  (define (run-here program arguments bytes options)
+    (let ([process #f])
       (with-exception-handler
         (lambda (c)
           (when process (running:stop! process))
@@ -467,9 +821,14 @@
              (on-text (utf8->string (if (fx= cut (bytevector-length joined)) joined (slice joined 0 cut)))
                       (- end (bytevector-length held)))))]))))
 
+;; Until terminals run on other computers.
+(define (%check-here who process)
+  (when (%away-of process) (%refuse-elsewhere who "Input or a signal to a program" (running:process-id process))))
+
 (define (send! process input)
   (check-main-thread 'processes:send!)
   (check-process 'processes:send! process)
+  (%check-here 'processes:send! process)
   (let ([bytes (input-bytes 'processes:send! input)])
     (when (running:process-input-ended? process)
       (assertion-violation 'processes:send! "the input was closed" process))
@@ -485,6 +844,7 @@
 (define (resize! process rows columns)
   (check-main-thread 'processes:resize!)
   (check-process 'processes:resize! process)
+  (%check-here 'processes:resize! process)
   (unless (running:process-terminal process)
     (assertion-violation 'processes:resize! "not a process with a terminal" process))
   (unless (and (fixnum? rows) (fx<= 0 rows 65535))
@@ -497,12 +857,14 @@
 (define (stop! process)
   (check-main-thread 'processes:stop!)
   (check-process 'processes:stop! process)
+  (let ([a (%away-of process)]) (when (and a (not (running:process-status process))) (%note-stopped! (%away-id a))))
   (without-cancels (lambda () (running:stop! process)))
   (void))
 
 (define (signal! process name)
   (check-main-thread 'processes:signal!)
   (check-process 'processes:signal! process)
+  (%check-here 'processes:signal! process)
   (check-signal 'processes:signal! name)
   (running:signal! process name)
   (void))
@@ -512,6 +874,7 @@
 (define (signal-foreground! process name)
   (check-main-thread 'processes:signal-foreground!)
   (check-process 'processes:signal-foreground! process)
+  (%check-here 'processes:signal-foreground! process)
   (check-signal 'processes:signal-foreground! name)
   (unless (running:process-terminal process)
     (assertion-violation 'processes:signal-foreground! "not a process with a terminal" process))
@@ -547,6 +910,7 @@
     [(eqv? status 0) "finished"]
     [(and (fixnum? status) (fx> status 0)) (format "exited with code ~a" status)]
     [(fixnum? status) (format "ended by signal ~a" (fx- 0 status))]
+    [(jobs:unanswered? status) "was lost from sight"]
     [(condition? status) "could not start"]
     [else (assertion-violation 'processes:status-text "not an exit status" status)]))
 
@@ -762,27 +1126,43 @@
     [(id on-output on-exit from) (reattach id on-output on-exit from #f)]
     [(id on-output on-exit from on-error-output)
      (check-main-thread 'processes:reattach)
-     (unless (%id? id) (assertion-violation 'processes:reattach "not a held program's id" id))
+     (unless (or (%id? id) (%id-elsewhere? id)) (assertion-violation 'processes:reattach "not a held program's id" id))
      (check-procedure 'processes:reattach on-output)
      (check-procedure 'processes:reattach on-exit)
      (unless (or (not on-error-output) (procedure? on-error-output))
        (assertion-violation 'processes:reattach "not a procedure or #f" on-error-output))
      (unless (and (integer? from) (exact? from) (>= from 0))
        (assertion-violation 'processes:reattach "not an offset" from))
-     (%await-scan)
-     (let ([path (string-append %held-folder "/" id)])
-       (and (not (exists (lambda (p) (string=? (running:process-id p) id)) (running:all-processes)))
-            (file-exists? path)
-            (let ([c (%on-thread (lambda () (running:connect-held path)))])
-              (cond
-                [(not (pair? c)) #f]
-                [(not (%current? (cdr c))) (running:close-connection! c) #f]
-                [else
-                 (without-cancels
-                   (lambda ()
-                     (%account! id)
-                     (running:reattach! c from (call-back) (reporting on-output) (reporting on-exit)
-                       (and on-error-output (reporting on-error-output)))))]))))]))
+     (cond
+       [(exists (lambda (p) (string=? (running:process-id p) id)) (running:all-processes)) #f]
+       [(%id? id) (%reattach-here id on-output on-exit from on-error-output)]
+       [else
+        (%reattach-elsewhere id (call-back) (reporting on-output) (reporting on-exit) from (and on-error-output (reporting on-error-output)))])]))
+
+(define (%id-elsewhere? id) (and (text:path? id) (%elsewhere? id) (%id? (path-last id)) (string=? id (string-append (paths:computer id) (path-last id)))))
+
+(define (%reattach-here id on-output on-exit from on-error-output)
+  (%await-scan)
+  (let ([path (string-append %held-folder "/" id)])
+    (and (not (exists (lambda (p) (string=? (running:process-id p) id)) (running:all-processes)))
+         (file-exists? path)
+         (let ([c (%on-thread (lambda () (running:connect-held path)))])
+           (cond
+             [(not (pair? c)) #f]
+             [(not (%current? (cdr c))) (running:close-connection! c) #f]
+             [else
+              (without-cancels
+                (lambda ()
+                  (%account! id)
+                  (running:reattach! c from (call-back) (reporting on-output) (reporting on-exit)
+                    (and on-error-output (reporting on-error-output)))))])))))
+
+;; For one no reattach has taken back, wherever its computer is now.
+(define (stop-by-id! id)
+  (check-main-thread 'processes:stop-by-id!)
+  (unless (%id-elsewhere? id) (assertion-violation 'processes:stop-by-id! "not the id of a program on another computer" id))
+  (%note-stopped! id)
+  (%stop-elsewhere! id))
 
 (define (held? process)
   (check-process 'processes:held? process)
@@ -805,45 +1185,102 @@
                  infos)))]))
 
 (define (%described info)
-  (let ([command (running:holder-info-command-line info)])
-    (string-append
-      (if (and (list? command) (for-all string? command))
-          (apply string-append (car command) (map (lambda (a) (string-append " " a)) (cdr command)))
-          "an unknown program")
-      (cond
-        [(not (%current? info)) " (of another Tuna version)"]
-        [(running:holder-info-status info) => (lambda (status) (string-append " (" (status-text status) ")"))]
-        [else ""]))))
+  (string-append (%command-text (running:holder-info-command-line info))
+    (cond
+      [(not (%current? info)) " (of another Tuna version)"]
+      [(running:holder-info-status info) => (lambda (status) (string-append " (" (status-text status) ")"))]
+      [else ""])))
 
-(define (%stop-unattached! infos)
+(define (%stop-unattached! ids)
   (%on-thread
     (lambda ()
       (for-each
-        (lambda (info)
-          (let ([c (running:connect-held (string-append %held-folder "/" (running:holder-info-id info)))])
+        (lambda (id)
+          (let ([c (running:connect-held (string-append %held-folder "/" id))])
             (when (pair? c) (running:stop-connection! c))))
-        infos))))
+        ids))))
 
-(commands:define-command (stop-held)
-  "Ends every held program of this Tuna's data folder, after asking, as tmux's kill-server ends every pane."
-  (let* ([attached (filter (lambda (p) (and (running:process-held? p) (not (running:process-status p)))) (all))]
-         [unattached (filter (lambda (info) (not (or (%attached? info) (running:holder-info-refused? info)))) (%holders))]
-         [names (append (map (lambda (p) (apply string-append (car (command-line p))
-                                           (map (lambda (a) (string-append " " a)) (cdr (command-line p)))))
-                             attached)
-                        (map %described unattached))])
-    (cond
-      [(null? names) (ask:message "No held programs")]
-      [(ask:yes-or-no? (format "End ~a held program~a: ~{~a~^, ~}? " (length names) (if (null? (cdr names)) "" "s") names))
-       (for-each stop! attached)
-       (%stop-unattached! unattached)])))
+(define (%command-text command)
+  (if (command-line-strings? command)
+      (apply string-append (car command) (map (lambda (a) (string-append " " a)) (cdr command)))
+      "an unknown program"))
+
+(define (%date-text seconds)
+  (let ([d (time-utc->date (make-time 'time-utc 0 seconds))])
+    (define (two n) (if (< n 10) (format "0~a" n) (format "~a" n)))
+    (format "~a-~a-~a ~a:~a" (date-year d) (two (date-month d)) (two (date-day d)) (two (date-hour d)) (two (date-minute d)))))
+
+;; What was told of a holder may be another computer's word.
+(define (%held-label command directory started status computer)
+  (string-append (%command-text command)
+    (if (string? directory) (string-append ", in " directory) "")
+    (if (and (fixnum? started) (fx<= 0 started #xFFFFFFFFFF)) (string-append ", started " (%date-text started)) "")
+    (if (string? computer) (string-append " from " computer) "")
+    (if (and status (%exit? status)) (string-append ", " (status-text (running:decode-status status))) "")))
+
+(define (%held-on computer)
+  (cond
+    [(string=? computer "/")
+     (append
+       (map (lambda (p) (cons (string-append (%command-text (command-line p)) ", of this Tuna") (id p)))
+            (filter (lambda (p) (and (running:process-held? p) (not (%away-of p)) (not (running:process-status p)))) (all)))
+       (map (lambda (info)
+              (cons (%held-label (running:holder-info-command-line info) (running:holder-info-directory info) (running:holder-info-started info)
+                      (running:encode-status (running:holder-info-status info)) (running:holder-info-computer info))
+                    (running:holder-info-id info)))
+            (filter (lambda (info) (not (or (%attached? info) (running:holder-info-refused? info)))) (%holders))))]
+    [else
+     (let ([told (jobs:call %lister computer #f)])
+       (if (list? told)
+           (filter values
+             (map (lambda (v)
+                    (and (vector? v) (fx= (vector-length v) 6) (%id? (vector-ref v 0))
+                         (cons (apply %held-label (cdr (vector->list v))) (string-append computer (vector-ref v 0)))))
+                  told))
+           '()))]))
+
+(define (%allowed-computers)
+  (filter (lambda (computer) (not (jobs:needed-consent computer)))
+    (apply append
+      (map (lambda (entry) (map (lambda (name) (string-append "/" (car entry) ":" name ":/")) ((cdr entry))))
+           (tables:entries jobs:computer-names)))))
+
+(define (%read-held)
+  (let* ([others (%allowed-computers)]
+         [computer (if (null? others)
+                       "/"
+                       (ask:choice "Held programs on: "
+                         (cons (cons "this computer" "/") (map (lambda (computer) (cons (%computer-name computer) computer)) others))))]
+         [held (%held-on computer)])
+    (values computer
+      (cond
+        [(null? held) '()]
+        [else
+         (ask:choice "End: "
+           (append
+             (map (lambda (h) (cons (car h) (list (cdr h)))) held)
+             (if (null? (cdr held)) '() (list (cons (format "all ~a" (length held)) (map cdr held))))))]))))
+
+(commands:define-command (stop-held [(computer ids) (%read-held)])
+  "Ends the held programs that IDS name on COMPUTER, a top folder such as / or /ssh:box:/, whichever Tuna started them; asks which, one or all, as tmux's choose-tree does."
+  (let-values ([(attached others) (partition (lambda (id) (find (lambda (p) (string=? id (running:process-id p))) (all))) ids)])
+    (for-each (lambda (id) (stop! (find (lambda (p) (string=? id (running:process-id p))) (all)))) attached)
+    (if (string=? computer "/")
+        (%stop-unattached! others)
+        (for-each
+          (lambda (id)
+            (if (eq? #t (jobs:call %stopper computer (cons (path-last id) #t)))
+                (%forget-known! id)
+                (report-warning 'processes "on ~a, ~a does not end" (%computer-name computer) id)))
+          others))
+    (ask:message (if (null? ids) "No held programs" (format "Ended ~a held program~a" (length ids) (if (null? (cdr ids)) "" "s"))))))
 
 (commands:define-command (stop-unclaimed)
   "Ends the held programs that no plugin took back, which Tuna reports at its start."
   (let ([unclaimed (%unclaimed)])
     (if (null? unclaimed)
         (ask:message "No unclaimed held programs")
-        (%stop-unattached! unclaimed))))
+        (%stop-unattached! (map running:holder-info-id unclaimed)))))
 
 ;; A plugin that asked takes back every program its saved data names, so an
 ;; ended one it left would be shown by no later Tuna either. Saved data is
@@ -861,13 +1298,15 @@
 ;; nobody took back keeps running.
 (define (%report-unclaimed next)
   (next)
+  ;; Asked for before Tuna last ended.
+  (for-each (lambda (e) (when (vector-ref e 2) (guard (c [#t (report c)]) (%stop-elsewhere! (vector-ref e 0))))) (%known))
   (when (file-directory? %held-folder)
     (spawn-task
       (lambda (restore)
         (let-values ([(forgotten kept) (partition %forgotten? (%unclaimed))])
           (unless (null? forgotten)
             (report-warning 'processes "held programs that no plugin took back had ended: ~{~a~^, ~}" (map %described forgotten))
-            (%stop-unattached! forgotten))
+            (%stop-unattached! (map running:holder-info-id forgotten)))
           (unless (null? kept)
             (report-warning 'processes
               "held programs that no plugin took back are kept: ~{~a~^, ~}; processes:stop-unclaimed ends them"

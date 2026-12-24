@@ -1,5 +1,5 @@
 #!tuna
-(import (buffers) (document) (views) (keys) (commands) (modes) (editing) (kill-ring) (clipboard)
+(import (paths) (buffers) (document) (views) (keys) (commands) (modes) (editing) (kill-ring) (clipboard)
         (files) (projects) (layout) (web) (haml) (ask) (processes) (browse-url) (ansi-colors)
         (prefix (ghostty) ghostty:) (hooks) (options) (tables) (saved) (timers) (only (host) host-name))
 
@@ -1352,6 +1352,8 @@
      (let ([directory (files:expanded-path (or (and options (processes:options-directory options)) (files:directory)))]
            [changes (or (and options (processes:options-environment options)) '())]
            [query? (or (not options) (processes:options-query-on-exit options))])
+       (unless (string=? (paths:computer directory) "/")
+         (error 'terminal:start (string-append "A terminal, not yet on another computer: " directory)))
        (%begin! command directory changes query?
          (or name (if command (string-append "*" (%program-name command) "*") "*terminal*"))
          (web:current-client)))]))

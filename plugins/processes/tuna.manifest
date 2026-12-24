@@ -1,6 +1,6 @@
 (library chez-process
   (git "https://github.com/jaybonthius/chez-process.git")
-  (commit "83c90dfabd5f9deab323478f41eb830f592a4e54")
+  (commit "4b34f1949ca95e1b4df591222bbb268e93679526")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "OBJ=." "src/process/libchez-process.so"))
 (library chez-net
@@ -13,3 +13,8 @@
   (commit "ead147b259339a2652c8be69e8106c33d3f6b0e9")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "-s" "layout" "LAYOUT=src/build/host/layout.ss"))
+(library tuna-remote-server
+  (git "https://github.com/tunaverse/remote-server.git")
+  (commit "6b14c25c0b9030d29ca1f808be697679a76e171f")
+  (library-directories ("src" . "build/obj/src"))
+  (build))

@@ -149,7 +149,10 @@
 (define %tuna-pid (get-process-id))
 
 (define (%started-pids)
-  (fold-left (lambda (acc p) (let ([pid (processes:pid p)]) (if pid (cons (cons pid p) acc) acc))) '() (processes:all)))
+  (fold-left
+    (lambda (acc p)
+      (let ([pid (processes:pid p)]) (if (and pid (string=? (processes:computer p) "/")) (cons (cons pid p) acc) acc)))
+    '() (processes:all)))
 
 (define (%ancestry row)
   (let loop ([row row] [acc '()] [seen '()])

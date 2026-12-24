@@ -1,6 +1,7 @@
 #!tuna
-(import (paths) (jobs) (tables) (processes) (program-requests) (askpass) (ask) (commands) (options) (saved) (files) (views) (ui) (status-line) (downloads) (echo-area)
-        (only (remote-server link) frame))
+(import (paths) (jobs) (tables) (processes) (program-requests) (askpass) (ask) (commands) (options) (saved) (files) (views) (ui) (status-line) (downloads) (echo-area) (plugins)
+        (only (plugins files) make-folders!) (only (plugins locks) try-lock-file! unlock-file!) (only (host) host-name)
+        (only (remote-server link) frame) (only (remote-server job) clock-with-sleep))
 
 (define %self (current-owner))
 
@@ -9,9 +10,9 @@
                                (for-all (lambda (c) (or (char<=? #\0 c #\9) (char<=? #\a c #\f))) (string->list (cdr v))))))
   "The program that is put on another computer in place of the released one, which is downloaded: a pair of its file here and its SHA-256, in lower case.")
 
-(downloads:define-artifact server "Tuna's remote server" "0.1.0"
-  [any (downloads:file "https://github.com/tunaverse/remote-server/releases/download/v0.1.0/tuna-remote-server-linux-x86_64"
-         "0ee23c4c291a62269d4149e227ccf9eed02000ec74de34cd3b8a24455984f775" 4892456 "tuna-remote-server")])
+(downloads:define-artifact server "Tuna's remote server" "0.2.0"
+  [any (downloads:file "https://github.com/tunaverse/remote-server/releases/download/v0.2.0/tuna-remote-server-linux-x86_64"
+         "6bae8a9b832977da521fbe9da1e58b7cd0eccd7efc54f55b00e4fbec478921b7" 5072936 "tuna-remote-server")])
 
 (saved:define-saved %answers '()
   (lambda (v) (and (list? v) (for-all (lambda (a) (and (pair? a) (string? (car a)) (boolean? (cdr a)))) v))))
@@ -26,14 +27,42 @@
   (format "~(~x~)" (bytevector-uint-ref (call-with-port (open-file-input-port "/dev/urandom") (lambda (p) (get-bytevector-n p 16)))
                      0 (endianness big) 16)))
 
+;;; Servers of runs that ended
+
+;; A Tuna that dies, or that quits while the connection is down, says no
+;; goodbye, and its server goes on holding the programs it had joined, so
+;; the next run ends it. Each server has a file named by its id, locked for
+;; as long as the run that started it may use it. A lock may not reach
+;; over a shared home, so the file names the computer the run was on.
+(define %servers-folder (string-append (plugins:data-folder) "/remote-servers"))
+
+(define (%server-file id) (string-append %servers-folder "/" id))
+
+(define (%lock-server! id name)
+  (make-folders! %servers-folder #o700)
+  (let ([lock (try-lock-file! (%server-file id) 'exclusive)])
+    (call-with-output-file (%server-file id) (lambda (p) (write (list (host-name) name) p)) 'truncate)
+    lock))
+
+(define (%left-servers name)
+  (let ([mine (list (host-name) name)])
+    (fold-left
+      (lambda (found id)
+        (let ([lock (try-lock-file! (%server-file id) 'exclusive)])
+          (cond
+            [(not lock) found]
+            [(equal? mine (guard (c [#t #f]) (call-with-input-file (%server-file id) read))) (cons (cons id lock) found)]
+            [else (unlock-file! lock) found])))
+      '() (if (file-directory? %servers-folder) (directory-list %servers-folder) '()))))
+
 (define-record-type %computer
   (sealed #t)
-  (fields name id jobs (mutable line) (mutable process) (mutable last-job) (mutable state) (mutable asking?)
+  (fields name id lock jobs (mutable left) (mutable line) (mutable process) (mutable last-job) (mutable state) (mutable asking?)
           (mutable held) (mutable reason)))
 
 (define-record-type %job
   (sealed #t)
-  (fields number on-message on-end))
+  (fields number may-run-late? on-message on-end))
 
 (define %computers (make-hashtable string-hash string=?))
 
@@ -41,9 +70,9 @@
 ;; and puts together what comes, so a large file holds up no key. Events
 ;; name the login they are of, since one that was closed may yet speak.
 (jobs:define-worker (%line input emit receive)
-  (import (remote-server calling) (remote sources))
+  (import (remote-server calling) (only (remote-server job) clock-with-sleep) (remote sources))
   (let ([caller (make-caller)] [sent '()] [login 0] [last-job 0])
-    (define (now) (let ([t (current-time 'time-monotonic)]) (+ (time-second t) (/ (time-nanosecond t) 1e9))))
+    (define now clock-with-sleep)
     ;; Each value a job gives costs the main thread a turn of its loop.
     (define (with-writes-joined actions)
       (let-values ([(writes rest) (partition (lambda (action) (eq? (car action) 'write)) actions)])
@@ -58,26 +87,26 @@
           (case (car action)
             [(dial) (set! login (+ login 1)) (emit (cons 'dial login))]
             ;; The main thread may have started others since.
-            [(new-server failed) (set! sent '()) (emit (cons (car action) last-job))]
+            [(new-server failed) (set! sent '()) (emit (cons* (car action) last-job (cdr action)))]
             [else (emit action)]))
         (with-writes-joined actions)))
-    (define (say! message folders)
+    (define (say! message folders asked)
       (guard (c [#t (emit (vector 'unsent (vector-ref message 1)
                             (call-with-string-output-port (lambda (p) (display-condition c p)))))])
         (cond
           [(eq? (vector-ref message 0) 'start)
            (let* ([sources (library-sources (vector-ref message 3) sent folders)] [message (vector-copy message)])
              (vector-set! message 2 (map cdr sources))
-             (let ([actions (caller-say! caller (now) message)])
+             (let ([actions (caller-say! caller (now) message asked)])
                (set! sent (append (map car sources) sent))
                (set! last-job (vector-ref message 1))
                (do! actions)))]
-          [else (do! (caller-say! caller (now) message))])))
+          [else (do! (caller-say! caller (now) message asked))])))
     (let loop ()
       (let* ([wait (caller-wait caller (now))] [event (if wait (receive wait) (receive))])
         (cond
           [(eof-object? event) (void)]
-          [(eq? (vector-ref event 0) 'say) (say! (vector-ref event 1) (vector-ref event 2))]
+          [(eq? (vector-ref event 0) 'say) (say! (vector-ref event 1) (vector-ref event 2) (vector-ref event 3))]
           [(not (eqv? login (vector-ref event 1))) (void)]
           [else
            (do! (case (vector-ref event 0)
@@ -90,6 +119,8 @@
 
 (define (%failure message) (condition (make-error) (make-who-condition 'remote) (make-message-condition message)))
 
+(define (%unanswered message) (condition (jobs:make-unanswered) (%failure message)))
+
 (define (%text-of c)
   (cond
     [(not (message-condition? c)) (format "~s" c)]
@@ -98,7 +129,8 @@
 
 (define (%computer-of name)
   (or (hashtable-ref %computers name #f)
-      (let ([c (make-%computer name (%new-id) (make-eqv-hashtable) #f #f 0 'idle #f '() "")])
+      (let* ([left (%left-servers name)] [id (%new-id)]
+             [c (make-%computer name id (%lock-server! id name) (make-eqv-hashtable) left #f #f 0 'idle #f '() "")])
         (hashtable-set! %computers name c)
         (%computer-line-set! c
           (call-as-owner %self
@@ -107,7 +139,8 @@
                 ;; As when what came from there made no sense.
                 (lambda (ended)
                   (hashtable-delete! %computers name)
-                  (%end-all! c "the connection to it failed")
+                  (for-each unlock-file! (cons (%computer-lock c) (map cdr (%computer-left c))))
+                  (%end-all! c (%computer-last-job c) (lambda (j) (%failure "the connection to it failed")))
                   (%end-login! c))))))
         c)))
 
@@ -115,12 +148,9 @@
   (hashtable-delete! (%computer-jobs c) (%job-number j))
   ((%job-on-end j) ended))
 
-(define %end-all!
-  (case-lambda
-    [(c message) (%end-all! c message (%computer-last-job c))]
-    [(c message last)
-     (vector-for-each (lambda (j) (when (<= (%job-number j) last) (%end! c j (%failure message))))
-       (hashtable-values (%computer-jobs c)))]))
+(define (%end-all! c last ended)
+  (vector-for-each (lambda (j) (when (<= (%job-number j) last) (%end! c j (ended j))))
+    (hashtable-values (%computer-jobs c))))
 
 (define (%refused-text c)
   (string-append "not connected: " (cdr (%computer-state c)) " (M-x remote:connect tries again)"))
@@ -142,11 +172,25 @@
      (unless (member (%computer-name c) (%logged-in))
        (saved:set! %logged-in (cons (%computer-name c) (%logged-in))))]
     [(message) (%hear! c (cdr action))]
-    [(new-server) (%end-all! c "Tuna's remote server there ended while this ran" (cdr action))]
+    [(nonsense)
+     (let ([j (hashtable-ref (%computer-jobs c) (cdr action) #f)])
+       (when j
+         (%send! c (vector 'stop (%job-number j)) #f)
+         (%end! c j (%failure %no-sense))))]
+    [(late)
+     (let ([j (hashtable-ref (%computer-jobs c) (vector-ref (cdr action) 1) #f)])
+       (when j (%end! c j (%failure "not done: it did not answer within 10 seconds"))))]
+    [(new-server)
+     (%end-all! c (cadr action)
+       (lambda (j)
+         (cond
+           [(%job-may-run-late? j) (%unanswered "Tuna's remote server there ended while this ran")]
+           [(memv (%job-number j) (cddr action)) (%failure "not done: Tuna's remote server there had ended")]
+           [else (%unanswered "Tuna's remote server there ended, and whether this was done is not known")])))]
     [(failed)
      (%end-login! c)
      (%computer-state-set! c (cons 'refused (%computer-reason c)))
-     (%end-all! c (%refused-text c) (cdr action))]
+     (%end-all! c (cadr action) (%refused c (cddr action)))]
     [(unsent)
      (let ([j (hashtable-ref (%computer-jobs c) (vector-ref action 1) #f)])
        (when j (%end! c j (%failure (vector-ref action 2)))))]))
@@ -156,30 +200,53 @@
     (when j
       (case (vector-ref message 0)
         [(result) ((%job-on-message j) (vector-ref message 2))]
-        [(end)
-         (let ([ended (vector-ref message 2)])
-           (%end! c j (if (vector? ended) (%failure (vector-ref ended 1)) ended)))]))))
+        [(end) (%end! c j (%ending (vector-ref message 2)))])))
+  (when (and (eq? 'notice (vector-ref message 0)) (string? (vector-ref message 2)))
+    (report-warning 'remote "~a: ~a" (%computer-name c) (%first-of-line (vector-ref message 2)))))
+
+(define (%first-of-line text)
+  (car (%lines (substring text 0 (fxmin 400 (string-length text))))))
+
+(define %no-sense "what it sent makes no sense")
+
+(define (%ending v)
+  (cond
+    [(memv v '(#f stopped)) v]
+    [(eq? v 'not-done) (%failure "not done: it could not start within 10 seconds")]
+    [(and (vector? v) (fx= (vector-length v) 2) (string? (vector-ref v 1))) (%failure (vector-ref v 1))]
+    [else (%failure %no-sense)]))
+
+;; A procedure of a job that gives its end when no login came about. No
+;; connection took the jobs of UNWRITTEN.
+(define (%refused c unwritten)
+  (let ([text (%refused-text c)])
+    (lambda (j)
+      (if (and (memv (%job-number j) unwritten) (not (%job-may-run-late? j)))
+          (%failure (string-append "not done: " text))
+          (%unanswered text)))))
 
 ;;; Logging in
 
 ;; One login finds the program or takes it, and becomes the line to it.
 ;; The user's shell there reads this, so it is one line with no quote of
 ;; its kind inside; a shell's own files may print before it.
-(define (%script id hash)
+(define (%script id hash left)
   (string-append
     "exec sh -c 'echo; p=\"$HOME/.cache/tuna-remote-server/" hash "\"; "
     "[ -x \"$p\" ] || (echo \"need $(uname -s) $(uname -m)\"; read -r n || exit 1; umask 077; "
-    "mkdir -p \"${p%/*}\" && head -c \"$n\" > \"$p.$$\" && [ \"$(sha256sum < \"$p.$$\" | cut -c1-64)\" = " hash " ] "
-    "&& chmod 700 \"$p.$$\" && mv \"$p.$$\" \"$p\" || { rm -f \"$p.$$\"; echo \"failed copying to $p\"; exit 1; }) || exit 1; "
+    "e=$({ mkdir -p \"${p%/*}\" && LC_ALL=C head -c \"$n\" > \"$p.$$\"; } 2>&1) && [ \"$(sha256sum < \"$p.$$\" | cut -c1-64)\" = " hash " ] "
+    "&& chmod 700 \"$p.$$\" && mv \"$p.$$\" \"$p\" || { rm -f \"$p.$$\"; "
+    "case $e in *\"o space left\"*|*\"uota exceeded\"*) echo \"failed copying to $p: disk full\";; *) echo \"failed copying to $p\";; esac; exit 1; }) || exit 1; "
+    (if (null? left) "" (string-append "\"$p\" end" (apply string-append (map (lambda (id) (string-append " " id)) left)) "; "))
     "exec \"$p\" connect " id "'"))
 
 ;; A shared login would go down the connection that is dead, and the
 ;; user's forwarded ports would be asked for at each login.
-(define (%ssh-arguments name id hash)
+(define (%ssh-arguments name id hash left)
   (list "-T" "-S" "none" "-o" "ClearAllForwardings=yes" "-o" "RemoteCommand=none"
         ;; For the time in which the program is copied, when nothing comes back.
         "-o" "ServerAliveInterval=5" "-o" "ServerAliveCountMax=2"
-        "--" name (%script id hash)))
+        "--" name (%script id hash left)))
 
 (define (%starts-with? text start)
   (and (fx>= (string-length text) (string-length start)) (string=? start (substring text 0 (string-length start)))))
@@ -235,6 +302,7 @@
 (define (%start-ssh! c login find-file hash)
   (define process #f)
   (define ready? #f)
+  (define staying '())
   (define errors "")
   (define requests (program-requests:output-wrapper))
   (define (heed-line line end)
@@ -244,11 +312,19 @@
          (%tell! c 'asked login)
          (%copy-program! c login process find-file hash (substring line 5 (string-length line)))]
         [(%starts-with? line "failed ") (%give-up! c login line)]
-        [(string=? line "ready") (set! ready? #t) (%end-copying! c) (%tell! c 'connected login)])))
+        [(%starts-with? line "stuck ")
+         (%tell! c 'asked login)
+         (%ask-to-end-server! c process)]
+        [(%starts-with? line "stays ") (set! staying (cons (substring line 6 (string-length line)) staying))]
+        [(string=? line "ready")
+         (set! ready? #t)
+         (%end-copying! c)
+         (%forget-left! c staying)
+         (%tell! c 'connected login)])))
   (define heed (processes:line-receiver heed-line))
   (define (current?) (eq? process (%computer-process c)))
   (set! process
-    (processes:start "ssh" (%ssh-arguments (%computer-name c) (%computer-id c) hash)
+    (processes:start "ssh" (%ssh-arguments (%computer-name c) (%computer-id c) hash (map car (%computer-left c)))
       (lambda (bytes end)
         (when (current?)
           (if ready? (when (bytevector? bytes) (%tell! c 'heard login bytes)) (heed bytes end))))
@@ -268,6 +344,25 @@
               (set! errors (string-append errors text))
               (when (program-requests:open? requests) (%tell! c 'asked login))))))))
   (%computer-process-set! c process))
+
+;; The one that stays is asked about again at the next start.
+(define (%forget-left! c staying)
+  (for-each
+    (lambda (left)
+      (unless (member (car left) staying) (delete-file (%server-file (car left))))
+      (unlock-file! (cdr left)))
+    (%computer-left c))
+  (%computer-left-set! c '()))
+
+(define (%ask-to-end-server! c process)
+  (spawn-task
+    (lambda (restore)
+      (let ([yes? (guard (c [(cancelled? c) #f])
+                    (ask:yes-or-no?
+                      (format "On ~a, the remote server of a Tuna that has ended does not answer, and holds your programs. End it? A file it is writing could be cut short. "
+                        (%computer-name c))))])
+        (when (eq? process (%computer-process c))
+          (processes:send! process (if yes? "end\n" "no\n")))))))
 
 (define %systems '("Linux x86_64"))
 
@@ -298,12 +393,15 @@
 
 ;;; Jobs
 
-(define (%say! c message) (jobs:send! (%computer-line c) (vector 'say message (map car (library-directories)))))
+(define (%say! c message asked) (jobs:send! (%computer-line c) (vector 'say message (map car (library-directories)) asked)))
 
-(define (%send! c message)
+;; ASKED is when the user asked for what must not be done late, or #f. It
+;; is taken on the main thread, since this computer may sleep before
+;; another has the message.
+(define (%send! c message asked)
   (if (%computer-asking? c)
-      (%computer-held-set! c (cons message (%computer-held c)))
-      (%say! c message)))
+      (%computer-held-set! c (cons (cons message (and asked #t)) (%computer-held c)))
+      (%say! c message asked)))
 
 ;; The user may be typing, so the answer is a word and no single key.
 (define (%ask-to-log-in name)
@@ -323,9 +421,13 @@
             (%computer-asking?-set! c #f)
             (%computer-held-set! c '())
             (case answer
-              [(#t) (for-each (lambda (message) (%say! c message)) held)]
-              [(#f) (%end-all! c %not-allowed)]
-              [else (%end-all! c "canceled")])))))))
+              [(#t) (for-each (lambda (held) (%say! c (car held) (and (cdr held) (clock-with-sleep)))) held)]
+              [else
+               (let ([text (if answer "canceled" %not-allowed)])
+                 (%end-all! c (%computer-last-job c) (%unasked text)))])))))))
+
+;; A procedure of a job that never left this computer.
+(define (%unasked text) (lambda (j) (if (%job-may-run-late? j) (%unanswered text) (%failure text))))
 
 (define %not-allowed "not connected: you chose not to log in there (M-x remote:connect asks again)")
 
@@ -334,26 +436,24 @@
 
 (define (%start-job name job on-message on-end)
   (let*-values ([(imports source names input may-run-late?) (apply values (vector->list job))]
-                [(c) (%computer-of name)] [(n) (+ 1 (%computer-last-job c))] [(j) (make-%job n on-message on-end)])
+                [(c) (%computer-of name)] [(n) (+ 1 (%computer-last-job c))] [(j) (make-%job n may-run-late? on-message on-end)])
     (define (running?) (eq? j (hashtable-ref (%computer-jobs c) n #f)))
     (define (end-soon! ended) (spawn-task (lambda (restore) (when (running?) (%end! c j ended)))))
     (%computer-last-job-set! c n)
     (hashtable-set! (%computer-jobs c) n j)
     (cond
-      [(not may-run-late?)
-       (end-soon! (%failure "Tuna can open and save files on another computer, and does nothing yet there that must not run late"))]
-      [(pair? (%computer-state c)) (end-soon! (%failure (%refused-text c)))]
+      [(pair? (%computer-state c)) (end-soon! ((%refused c (list n)) j))]
       [else
        (let ([answer (assoc name (%answers))])
          (cond
-           [(and answer (not (cdr answer))) (end-soon! (%failure %not-allowed))]
+           [(and answer (not (cdr answer))) (end-soon! ((%unasked %not-allowed) j))]
            [else
             (unless (or answer (%computer-asking? c)) (%ask! c))
-            (%send! c (vector 'start n '() imports source names input))]))])
+            (%send! c (vector 'start n '() imports source names input) (and (not may-run-late?) (clock-with-sleep)))]))])
     (values
-      (lambda (v) (%send! c (vector 'send n v)))
+      (lambda (v) (%send! c (vector 'send n v) #f))
       (lambda ()
-        (%send! c (vector 'stop n))
+        (%send! c (vector 'stop n) #f)
         (end-soon! 'stopped)))))
 
 (jobs:define-disk-worker (%greeter name input emit)

@@ -8,12 +8,12 @@
           contents-folder-missing? contents-write-protected?
           disk-fingerprint read-file
           open-raw raw-true-name raw-folder? raw-missing? raw-size raw-binary? raw-bytes raw-unread? raw->contents raw-changes save-raw
-          kind-on-disk
+          kind-on-disk kind-of-path
           decode-bytes encode-document line-hunks new-line plain-text-format text-format? text-format-bom? text-format-crlf?
           text-format-literal?)
   (import (chezscheme) (document) (sequence-diff) (files attributes) (files system) (files paths) (files mac-trash)
           (only (host) host-sync-file! host-set-modified-time! host-open-regular-file host-open-new-file
-                host-file-device-and-inode host-path-owner-and-mode enotdir eisdir exdev enotempty))
+                host-file-device-and-inode host-path-owner-and-mode host-path-missing? enotdir eisdir exdev enotempty))
 
   ;; Each call that can wait on a slow or network file system lets other
   ;; threads collect meanwhile, so it takes no Scheme string: memory it
@@ -581,6 +581,14 @@
       [(folder? path) 'folder]
       [(host-path-owner-and-mode path) 'file]
       [else #f]))
+
+  (define (kind-of-path path)
+    (let* ([path (true-path path)] [found (host-path-owner-and-mode path)])
+      (cond
+        [(folder? path) 'folder]
+        [found (if (fx= (fxand (cdr found) #o170000) #o100000) 'file 'other)]
+        [(host-path-missing? path) #f]
+        [else 'unknown])))
 
   (define (inside? path folder)
     (let ([n (string-length folder)])

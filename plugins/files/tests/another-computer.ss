@@ -61,3 +61,15 @@
 (test "a failure there names the file by its path there"
   (check-equal? (there "~/src/none") (named-in-failure (lambda () (files:delete-file (there "~/src/none")))))
   (check-equal? (there "~/src") (named-in-failure (lambda () (files:visit-temporarily (there "~/src"))))))
+
+(test "files:kind tells what paths are, through links, here and there, for one path or a list in its order"
+  (let ([pipe (files-test:expand "~/pipe")])
+    (test-runner:join (fork-task (lambda (restore) (system (string-append "mkfifo '" pipe "'")))))
+    (for-each
+      (lambda (path-of)
+        (check-equal? '(file folder file #f other)
+          (files:kind (map path-of '("~/src/a.c" "~/src" "~/link.c" "~/none" "~/pipe"))))
+        (check-equal? 'folder (files:kind (path-of "~/src"))))
+      (list there files-test:expand)))
+  (check-equal? '(folder unknown) (files:kind '("/dev/fd/" "/dev/null/below")))
+  (check-equal? '() (files:kind '())))

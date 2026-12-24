@@ -1,5 +1,5 @@
 #!tuna
-(import (processes) (jobs) (json) (files) (hooks) (options) (timers) (saved)
+(import (paths) (processes) (jobs) (json) (files) (hooks) (options) (timers) (saved)
         (only (datetime) rfc3339->instant instant->time-utc))
 
 (define %self (current-owner))
@@ -1344,6 +1344,8 @@
        (assertion-violation 'pi:start "not a session id" session-id))
      (when %version-refusal
        (error 'pi:start %version-refusal))
+     (unless (string=? (paths:computer directory) "/")
+       (error 'pi:start (string-append "Pi, not yet on another computer: " directory)))
      (or (and session-id
               (find (lambda (c) (equal? (%chat-session-id c) session-id)) %live-chats))
          (let* ([directory (files:expanded-path directory)] [chat (make-chat directory (or session-id (make-session-id)))])

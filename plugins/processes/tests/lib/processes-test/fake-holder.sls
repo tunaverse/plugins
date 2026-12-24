@@ -42,7 +42,7 @@
           (let ([s (socket-accept listener)])
             (when (eqv? (%read-type s) 1)
               (%fake-hellos-set! fake (+ 1 (%fake-hellos fake)))
-              (socket-send s (%frame 1 '(tuna-held 999 pid 1 command ("fake-holder") starter (fake)))))
+              (socket-send s (%frame 1 '(tuna-held 999 pid 1 command ("fake-holder") directory "/fake" starter (fake) started 1000000000 computer "laptop"))))
             (let ([next (%read-type s)])
               (socket-close! s)
               (cond

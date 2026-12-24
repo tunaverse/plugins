@@ -362,6 +362,10 @@
   (record-writer (record-type-descriptor job)
     (lambda (j p wr) (fprintf p "#<job ~a>" (worker-name (job-worker j))))))
 
+;; Of a condition that a job on another computer ended with when that
+;; computer never said how the job went, so its work may have been done.
+(define-condition-type &unanswered &error make-unanswered unanswered?)
+
 ;; The job's message calls a file by its name there, which the user would
 ;; look for here.
 (define (%naming-computer computer c)
@@ -376,7 +380,7 @@
       c))
 
 (tables:define-table computers
-  "The kinds of computers a path may name beside this one: a kind, such as \"ssh\" for /ssh:NAME:, and a procedure that starts a job there. It is called on the main thread with NAME, the job, and two procedures to call on the main thread, one with each value the job emits and then one with its end, which is #f, stopped or what the job raised. It returns two procedures: one of a value, which sends it to the job, and one of nothing, which stops the job. The job is #(IMPORTS SOURCE NAMES INPUT MAY-RUN-LATE?), plain data: SOURCE is a lambda of NAMES, INPUT, an emit and, when it takes four arguments, a receive.")
+  "The kinds of computers a path may name beside this one: a kind, such as \"ssh\" for /ssh:NAME:, and a procedure that starts a job there. It is called on the main thread with NAME, the job, and two procedures to call on the main thread, one with each value the job emits and then one with its end, which is #f, stopped or what the job raised, or a condition of jobs:make-unanswered when the computer did not say how it went. A job that may not run late begins within ten seconds of its start or never, and ends with not done. It returns two procedures: one of a value, which sends it to the job, and one of nothing, which stops the job. The job is #(IMPORTS SOURCE NAMES INPUT MAY-RUN-LATE?), plain data: SOURCE is a lambda of NAMES, INPUT, an emit and, when it takes four arguments, a receive.")
 
 (tables:define-table computer-names
   "Maps a kind of jobs:computers to a procedure that returns the names of the computers of that kind the user may mean, which a prompt offers. It is called in a task, may wait, and connects to none of them.")

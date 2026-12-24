@@ -1,5 +1,5 @@
 #!tuna
-(import (runs) (next-error) (search) (processes) (buffers) (document) (views) (layout) (files) (editing) (modes) (commands) (keys) (faces) (hooks) (options) (tables))
+(import (paths) (runs) (next-error) (search) (processes) (buffers) (document) (views) (layout) (files) (editing) (modes) (commands) (keys) (faces) (hooks) (options) (tables))
 
 (define-enumeration severity (error warning info) %severities)
 
@@ -114,6 +114,16 @@
   (let ([d (processes:options-directory (runs:options b))])
     (if (char=? (string-ref d (fx- (string-length d) 1)) #\/) d (string-append d "/"))))
 
+;; The path of the file that a program run in FOLDER calls NAME, or #f:
+;; ~ is a home folder of the program's computer, which only that computer
+;; knows.
+(define (%path-of name folder)
+  (cond
+    [(string=? name "") #f]
+    [(not (char=? #\~ (string-ref name 0))) (paths:name->path name folder)]
+    [(string=? (paths:computer folder) "/") (files:expanded-path name folder)]
+    [else #f]))
+
 (define (%claimed? found start end)
   (exists (lambda (f) (and (fx< (%found-start f) end) (fx< start (%found-end f)))) found))
 
@@ -139,13 +149,16 @@
                         (if (or (fx= end start) (%claimed? found start end))
                             found
                             (let-values ([(file-start file-end) (search:match-group m (%pattern-file p))])
-                              (let ([column (and (%pattern-column p) (%group-text b m (%pattern-column p)))])
-                                (cons (make-%found start end file-start file-end
-                                            (make-%locus (files:expanded-path (%group-text b m (%pattern-file p)) folder)
-                                                         (string->number (%group-text b m (%pattern-line p)))
-                                                         (and column (fxmax 0 (fx- (string->number column) 1)))
-                                                         (%severity-of b m (%pattern-severity p))))
-                                      found))))))))))
+                              (let ([column (and (%pattern-column p) (%group-text b m (%pattern-column p)))]
+                                    [path (%path-of (%group-text b m (%pattern-file p)) folder)])
+                                (if path
+                                    (cons (make-%found start end file-start file-end
+                                                (make-%locus path
+                                                             (string->number (%group-text b m (%pattern-line p)))
+                                                             (and column (fxmax 0 (fx- (string->number column) 1)))
+                                                             (%severity-of b m (%pattern-severity p))))
+                                          found)
+                                    found))))))))))
       '() (%ordered-patterns))))
 
 (define (%parse! b from to)
@@ -206,7 +219,7 @@
 (define (%go! who view span go)
   (let* ([b (views:buffer view)] [locus (%span-locus span)] [path (%locus-path locus)])
     (eq-hashtable-set! %current-errors b (buffers:anchor b (car span)))
-    (unless (file-exists? path)
+    (unless (files:kind path)
       (error who (format "~a does not exist" (files:abbreviated-path path))))
     (let* ([target (files:visit path)]
            [at (editing:line-position target (%locus-line locus) (or (%locus-column locus) 0))]

@@ -8,25 +8,31 @@
    options-query-on-exit options-held options-with-separate-stderr
    process? process-id process-pid process-command-line
    process-status process-terminal process-buffer process-buffer-set! process-input-ended?
-   process-query-on-exit? process-query-on-exit?-set! process-held? process-held-seen
-   output-end error-output foreground-group on-main-thread?
+   process-stopped? process-query-on-exit? process-query-on-exit?-set! process-held? process-held-seen
+   output-end errors-end lost-status error-output foreground-group on-main-thread?
    start! start-run! send! close-input! resize! stop! signal! deliver!
    all-processes set-log-limit! set-poster! set-reporter!
-   watched-groups spawn-wait wait-for-spawns! flush-held!
-   new-id make-place start-held! connect-held connect-started spec-deadline reattach! close-connection! stop-connection!
+   watched-groups watcher-arguments spawn-wait wait-for-spawns! flush-held!
+   new-id make-place start-held! launch-holder! connect-held connect-started spec-deadline reattach! close-connection! stop-connection!
    holder-info? holder-info-id holder-info-version holder-info-pid holder-info-command-line holder-info-directory
    holder-info-starter holder-info-source holder-info-started holder-info-status holder-info-refused?
-   protocol-version holder-script safe-folder? path-limit hold!)
+   holder-info-computer holder-info-seen holder-info-separate-stderr? encode-status
+   protocol-version holder-script safe-folder? path-limit hold!
+   resolve-environment start-apart finish-run!
+   start-there! there-joined! there-interrupted! there-output! there-errors! there-ended! there-lost! forget-process!
+   attach! read-frame send-frame! offset-payload bytes->datum decode-status
+   frame-output frame-errors frame-exit)
   (import (rnrs)
           (only (chezscheme) add-duration bytevector chmod clear-output-port condition-broadcast condition-signal
                 condition-wait console-error-port current-directory current-time default-library-search-handler
                 delete-directory display-condition file-modification-time file-regular? foreign-procedure fork-thread format fprintf
-                fx< fx= fx> fxlogand get-bytevector-some! get-thread-id getenv library-directories
+                fx< fx<= fx= fx> fxlogand get-bytevector-some! get-thread-id getenv library-directories
                 library-extensions make-condition make-mutex make-time mutex-acquire
                 mutex-release path-parent record-writer rename-file set-car! set-cdr! sleep time-difference time-nanosecond
                 time-second time<? time>=? void
                 with-interrupts-disabled with-mutex)
-          (prefix (process) native-) (net) (net unix) (only (host) host-path-owner-and-mode host-path-missing? host-user-home))
+          (prefix (process) native-) (net) (net unix) (only (host) host-name host-path-owner-and-mode host-path-missing? host-user-home)
+          (only (remote-server job) clock-with-sleep))
 
   (define poster #f)
 
@@ -196,16 +202,18 @@
                #f #f)))))
 
   ;; Frames are written by a thread of their own, since a holder that is
-  ;; stopped would otherwise make the main thread wait.
+  ;; stopped would otherwise make the main thread wait. A link to a holder
+  ;; on another computer has no socket; TELL, a procedure of a frame, sends
+  ;; it one.
   (define-record-type link
     (sealed #t)
-    (fields starter mode
+    (fields starter mode tell
             (mutable socket) (mutable frames) (mutable ready?) (mutable writing?) (mutable finishing?)
             (mutable closed?) (mutable waiters) (mutable seen-sent) (mutable held-seen))
     (protocol
       (lambda (new)
-        (lambda (starter mode)
-          (new starter mode #f '() #f #f #f #f '() #f #f)))))
+        (lambda (starter mode tell)
+          (new starter mode tell #f '() #f #f #f #f '() #f #f)))))
 
   (define (process-held? p) (and (process-link p) #t))
 
@@ -247,7 +255,28 @@
   ;; reaches, so a watcher outside Tuna ends the groups it holds when Tuna
   ;; ends, however it ends. A group is held until it is empty, not until
   ;; its leader ends, since the leader's children may stay in it.
-  (define watcher-script (library-file "watcher.sh"))
+  ;; Its standard input closes however Tuna ends, a SIGKILL or a crash
+  ;; included. The script is no file, since this library alone is sent to
+  ;; another computer.
+  (define watcher-arguments
+    (list "-c"
+      "groups=' '
+while read -r line; do
+  case $line in
+    +*) groups=\"$groups${line#+} \" ;;
+    -*)
+      group=${line#-}
+      case $groups in
+        *\" $group \"*) groups=\"${groups%% \"$group\" *} ${groups#* \"$group\" }\" ;;
+      esac
+      ;;
+  esac
+done
+[ \"$groups\" = ' ' ] && exit 0
+for group in $groups; do kill -s HUP -- \"-$group\" 2>/dev/null; done
+sleep 1
+for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
+      "tuna-watcher"))
 
   (define holder-script (library-file "holder.ss"))
 
@@ -259,12 +288,10 @@
     #f)
 
   (define (start-watcher)
-    (or (and watcher-script
-             (file-regular? watcher-script)
-             (guard (c [(native-system-error? c) #f])
-               (native-process-stdin
-                 (native-spawn-process "sh" (list watcher-script)
-                   (native-process-options [stdin 'pipe] [stdout 'null] [stderr 'null] [process-group 'new])))))
+    (or (guard (c [(native-system-error? c) #f])
+          (native-process-stdin
+            (native-spawn-process "sh" watcher-arguments
+              (native-process-options [stdin 'pipe] [stdout 'null] [stderr 'null] [process-group 'new]))))
         (watcher-failed!)))
 
   ;; Held for as long as Tuna runs, since the watcher's input closes when
@@ -367,12 +394,12 @@
   (define (forget-process! p)
     (set! registry (remq p registry)))
 
-  (define (resolve-environment changes)
+  (define (resolve-environment changes base)
     (and changes
          (let loop ([changes changes] [seen '()] [added '()])
            (cond
              [(null? changes)
-              (append (remp (lambda (binding) (member (car binding) seen)) (native-environment-variables))
+              (append (remp (lambda (binding) (member (car binding) seen)) base)
                       (reverse added))]
              [(member (caar changes) seen) (loop (cdr changes) seen added)]
              [else
@@ -425,7 +452,7 @@
     count)
 
   (define (start! program arguments options call-back on-output on-exit on-errors)
-    (start-with-environment! program arguments options (resolve-environment (options-environment options))
+    (start-with-environment! program arguments options (resolve-environment (options-environment options) (native-environment-variables))
       call-back on-output on-exit on-errors))
 
   (define (start-with-environment! program arguments options environment call-back on-output on-exit on-errors)
@@ -439,7 +466,7 @@
   (define (start-run! program arguments input options call-back resume)
     (let* ([p (make-process (new-id) (next-number!) (cons program arguments) #t call-back #f #f #f #f #f #f #f 0 0)]
            [directory (options-directory options)]
-           [environment (resolve-environment (options-environment options))])
+           [environment (resolve-environment (options-environment options) (native-environment-variables))])
       (set! registry (cons p registry))
       (fork-thread
         (lambda ()
@@ -548,37 +575,50 @@
             (claim-delivery! p))
       (post-delivery! p)))
 
+  (define (begin-run! p program arguments directory environment separate-stderr)
+    (let ([native (let ([directory (expand-home directory)])
+                    (native-spawn-process program arguments
+                      (native-process-options [directory directory]
+                        [environment (with-working-folder environment directory)]
+                        [stderr (if separate-stderr 'pipe 'stdout)] [process-group 'new])))])
+      (when (with-mutex (process-mutex p)
+              (process-native-set! p native)
+              (process-pid-set! p (native-process-id native))
+              (process-stopped? p))
+        (hang-up! p))
+      (watch! p)))
+
+  (define (finish-run! p input)
+    (let* ([r (native-process-communicate (process-native p) input)]
+           [status (status-of (native-process-result-status r))])
+      (let-go-if-empty! p)
+      (with-mutex (process-mutex p)
+        (process-status-set! p status)
+        (process-eof?-set! p #t))
+      (values status (native-process-result-stdout r) (or (native-process-result-stderr r) (bytevector)))))
+
   (define (run-to-end! p program arguments directory environment separate-stderr input resume)
     (let ([result
            (guard (c [#t (with-mutex (process-mutex p)
                            (process-status-set! p c)
                            (process-eof?-set! p #t))
                          (lambda () (raise c))])
-             (let ([native (let ([directory (expand-home directory)])
-                             (native-spawn-process program arguments
-                               (native-process-options [directory directory]
-                                 [environment (with-working-folder environment directory)]
-                                 [stderr (if separate-stderr 'pipe 'stdout)] [process-group 'new])))])
-               (when (with-mutex (process-mutex p)
-                       (process-native-set! p native)
-                       (process-pid-set! p (native-process-id native))
-                       (process-stopped? p))
-                 (hang-up! p))
-               (watch! p)
-               (let* ([r (native-process-communicate native input)]
-                      [status (status-of (native-process-result-status r))]
-                      [out (native-process-result-stdout r)]
-                      [err (or (native-process-result-stderr r) (bytevector))])
-                 (let-go-if-empty! p)
-                 (with-mutex (process-mutex p)
-                   (process-status-set! p status)
-                   (process-eof?-set! p #t))
-                 (lambda () (values status out err)))))])
+             (begin-run! p program arguments directory environment separate-stderr)
+             (let-values ([(status out err) (finish-run! p input)])
+               (lambda () (values status out err))))])
       ;; The delivery, which takes the process out of the list, is posted
       ;; first, so it runs before the caller resumes.
       (when (with-mutex (process-mutex p) (claim-delivery! p))
         (post-delivery! p))
       (resume result)))
+
+  ;; For a job on another computer, which waits for the program itself and
+  ;; delivers nothing: a process that ends with this one, whose result
+  ;; finish-run! waits for on any thread and which stop! ends.
+  (define (start-apart program arguments directory environment separate-stderr)
+    (let ([p (make-process (new-id) (next-number!) (cons program arguments) #t #f #f #f #f #f #f #f #f 0 0)])
+      (begin-run! p program arguments directory environment separate-stderr)
+      p))
 
   ;; Called with the mutex held. In a holder, output Tuna has not
   ;; processed is what the log's size bounds, unless the program may not
@@ -590,16 +630,31 @@
         [else
          (max 0 (min read-size (- limit (- (byte-log-end output) (or (process-seen p) (byte-log-start output))))))])))
 
+  ;; In a holder whose program may not wait for a Tuna that is away: when
+  ;; that last said anything. Its connection may stand though it is away,
+  ;; since on another computer a job stands between.
+  (define reader-heard #f)
+
+  (define (away-after began) (add-duration (if (time<? began reader-heard) reader-heard began) (make-time 'time-duration 0 10)))
+
+  ;; Called with the mutex held; BEGAN is when the program began to wait.
+  (define (wait-for-room! p began)
+    (cond
+      [(not reader-heard) (condition-wait (process-room p) (process-mutex p))]
+      [(time>=? (current-time 'time-utc) (away-after began)) (process-dropping?-set! p #t)]
+      [else (condition-wait (process-room p) (process-mutex p) (away-after began))]))
+
   (define (read-stream! p port output?)
     (let ([buffer (make-bytevector read-size)])
       (let loop ()
         (let* ([wanted (if output?
                           (with-mutex (process-mutex p)
-                            (let wait ()
-                              (let ([n (room p)])
-                                (cond
-                                  [(fx> n 0) n]
-                                  [else (condition-wait (process-room p) (process-mutex p)) (wait)]))))
+                            (let ([began (current-time 'time-utc)])
+                              (let wait ()
+                                (let ([n (room p)])
+                                  (cond
+                                    [(fx> n 0) n]
+                                    [else (wait-for-room! p began) (wait)])))))
                           read-size)]
                [n (guard (c [#t (with-mutex (process-mutex p)
                                   (unless (process-stopped? p) (process-failure-set! p c)))
@@ -831,6 +886,8 @@
 
   (define (output-end p) (byte-log-end (process-output p)))
 
+  (define (errors-end p) (let ([errors (process-errors p)]) (if errors (byte-log-end errors) 0)))
+
   (define (error-output p)
     (let ([errors (process-errors p)])
       (and errors
@@ -896,6 +953,10 @@
   ;; Each side sends at most read-size bytes of a stream in a frame,
   ;; however much its log holds, so a longer frame is a broken peer's.
   (define frame-limit (* 16 1024 1024))
+
+  ;; What a holder has sent that its reader has not said it has. More would
+  ;; lie in the connection to another computer, before a key's echo.
+  (define window 262144)
 
   (define path-limit (unix-socket-path-limit))
 
@@ -1067,7 +1128,8 @@
   (define (holder-info-source info) (info-field info 'source))
   (define (holder-info-started info) (info-field info 'started))
   (define (holder-info-status info) (decode-status (info-field info 'status)))
-  (define (holder-info-kept info) (info-field info 'kept))
+  (define (holder-info-computer info) (info-field info 'computer))
+  (define (holder-info-separate-stderr? info) (and (info-field info 'separate-stderr) #t))
   (define (holder-info-seen info) (info-field info 'seen))
 
   (define (encode-status status)
@@ -1093,18 +1155,24 @@
     (send-frame! (car connection) (frame frame-stop (bytevector)))
     (close-socket! (car connection)))
 
-  ;; Called on the main thread.
+  ;; Called on the main thread. What another computer is told while the
+  ;; program is not joined there is told again as it is.
   (define (queue-frame! p type payload)
     (let ([link (process-link p)])
-      (when (with-process-mutex p
-              (and (not (link-closed? link))
-                   (begin
-                     (link-frames-set! link (cons (frame type payload) (link-frames link)))
-                     (condition-signal (process-input-ready p))
-                     (and (link-ready? link)
-                          (not (link-writing? link))
-                          (begin (link-writing?-set! link #t) #t)))))
-        (fork-thread (lambda () (write-frames! p))))))
+      (cond
+        [(link-tell link) => (lambda (tell) (when (link-ready? link) (tell (frame type payload))))]
+        [else (queue-socket-frame! p link type payload)])))
+
+  (define (queue-socket-frame! p link type payload)
+    (when (with-process-mutex p
+            (and (not (link-closed? link))
+                 (begin
+                   (link-frames-set! link (cons (frame type payload) (link-frames link)))
+                   (condition-signal (process-input-ready p))
+                   (and (link-ready? link)
+                        (not (link-writing? link))
+                        (begin (link-writing?-set! link #t) #t)))))
+      (fork-thread (lambda () (write-frames! p)))))
 
   (define (write-frames! p)
     (let ([link (process-link p)])
@@ -1145,23 +1213,17 @@
   ;; another thread reads it may have its number reused at once.
   (define (link-lost! p)
     (let ([link (process-link p)])
-      (let-values ([(socket waiters post?)
-                    (with-mutex (process-mutex p)
-                      (let ([socket (and (not (link-closed? link)) (link-socket link))] [waiters (link-waiters link)])
-                        (link-closed?-set! link #t)
-                        (link-waiters-set! link '())
-                        (condition-broadcast (process-input-ready p))
-                        (values socket waiters
-                          (and (not (process-status p))
-                               (begin
-                                 (process-status-set! p lost-status)
-                                 (process-eof?-set! p #t)
-                                 (process-errors-eof?-set! p #t)
-                                 (process-readers-set! p 0)
-                                 (claim-delivery! p))))))])
+      (let-values ([(socket waiters)
+                    (apply values
+                      (with-process-mutex p
+                        (let ([socket (and (not (link-closed? link)) (link-socket link))] [waiters (link-waiters link)])
+                          (link-closed?-set! link #t)
+                          (link-waiters-set! link '())
+                          (condition-broadcast (process-input-ready p))
+                          (list socket waiters))))])
         (when socket (close-socket! socket))
         (for-each (lambda (answer) (answer #f)) waiters)
-        (when post? (post-delivery! p)))))
+        (unless (process-status p) (take-exit! p lost-status)))))
 
   (define (add-held-bytes! p log offset bytes)
     (let ([end (byte-log-end log)] [n (bytevector-length bytes)])
@@ -1172,6 +1234,31 @@
         [(< (+ offset n) end) (void)]
         [else (byte-log-append! log (bytevector-part bytes (- end offset) n))])))
 
+  (define (take-output! p offset bytes)
+    (when (with-process-mutex p
+            (add-held-bytes! p (process-output p) offset bytes)
+            (claim-delivery! p))
+      (post-delivery! p)))
+
+  (define (take-errors! p offset bytes)
+    (when (with-process-mutex p
+            (let ([errors (process-errors p)])
+              (and errors
+                   (begin
+                     (add-held-bytes! p errors offset bytes)
+                     (byte-log-drop-before! errors (- (byte-log-end errors) limit))
+                     (claim-delivery! p)))))
+      (post-delivery! p)))
+
+  (define (take-exit! p status)
+    (when (with-process-mutex p
+            (process-status-set! p status)
+            (process-eof?-set! p #t)
+            (process-errors-eof?-set! p #t)
+            (process-readers-set! p 0)
+            (claim-delivery! p))
+      (post-delivery! p)))
+
   (define (read-frames! p)
     (let ([link (process-link p)])
       (let loop ()
@@ -1179,31 +1266,13 @@
           (cond
             [(eof-object? f) (link-lost! p)]
             [(fx= (car f) frame-output)
-             (let-values ([(offset bytes) (offset-payload (cdr f))])
-               (when (with-mutex (process-mutex p)
-                       (add-held-bytes! p (process-output p) offset bytes)
-                       (claim-delivery! p))
-                 (post-delivery! p)))
+             (let-values ([(offset bytes) (offset-payload (cdr f))]) (take-output! p offset bytes))
              (loop)]
             [(fx= (car f) frame-errors)
-             (let-values ([(offset bytes) (offset-payload (cdr f))])
-               (when (with-mutex (process-mutex p)
-                       (let ([errors (process-errors p)])
-                         (and errors
-                              (begin
-                                (add-held-bytes! p errors offset bytes)
-                                (byte-log-drop-before! errors (- (byte-log-end errors) limit))
-                                (claim-delivery! p)))))
-                 (post-delivery! p)))
+             (let-values ([(offset bytes) (offset-payload (cdr f))]) (take-errors! p offset bytes))
              (loop)]
             [(fx= (car f) frame-exit)
-             (when (with-mutex (process-mutex p)
-                     (process-status-set! p (or (decode-status (bytes->datum (cdr f))) lost-status))
-                     (process-eof?-set! p #t)
-                     (process-errors-eof?-set! p #t)
-                     (process-readers-set! p 0)
-                     (claim-delivery! p))
-               (post-delivery! p))
+             (take-exit! p (or (decode-status (bytes->datum (cdr f))) lost-status))
              (loop)]
             [(fx= (car f) frame-foreground)
              (let ([answer (with-mutex (process-mutex p)
@@ -1215,6 +1284,53 @@
              (loop)]
             [else (loop)])))))
 
+  ;;; Programs on other computers
+
+  ;; ID names the computer too. TELL sends a frame to the program's holder,
+  ;; for as long as it is joined.
+  (define (start-there! id command options call-back starter on-output on-exit on-errors from errors-from tell)
+    (let ([p (make-process id (next-number!) command #f call-back
+               #f (options-separate-stderr options) (options-query-on-exit options)
+               on-output on-exit on-errors (make-link starter (options-held options) tell) from errors-from)])
+      (set! registry (cons p registry))
+      p))
+
+  (define (there-joined! p pid seen)
+    (let ([link (process-link p)])
+      (with-process-mutex p
+        (process-pid-set! p pid)
+        (link-ready?-set! link #t)
+        (link-held-seen-set! link seen))
+      (link-seen-sent-set! link #f)
+      (when (process-input-closed? p) (queue-frame! p frame-end-input (bytevector)))
+      (when (process-stopped? p) (queue-frame! p frame-stop (bytevector)))
+      (when (process-exit-sent? p) (queue-frame! p frame-exit-seen (bytevector)))))
+
+  (define (there-interrupted! p) (link-ready?-set! (process-link p) #f))
+
+  ;; What is taken must not go back, nor so far on that no program wrote it.
+  (define (next-offset? log offset) (and (fixnum? offset) (fx<= (byte-log-end log) offset #x1FFFFFFFFFFFFF)))
+
+  (define (chunk? bytes) (and (bytevector? bytes) (fx<= (bytevector-length bytes) read-size)))
+
+  (define (there-output! p offset bytes)
+    (and (chunk? bytes) (next-offset? (process-output p) offset)
+         (begin
+           ;; The log holds no gap, so what came before one is shown first.
+           (when (> offset (byte-log-end (process-output p))) (deliver! p))
+           (take-output! p offset bytes)
+           #t)))
+
+  (define (there-errors! p offset bytes)
+    (and (chunk? bytes) (process-errors p) (next-offset? (process-errors p) offset) (begin (take-errors! p offset bytes) #t)))
+
+  ;; REPORTED? says that the user has been told of STATUS, a condition.
+  (define (there-ended! p status reported?)
+    (when reported? (process-start-reported?-set! p #t))
+    (unless (process-status p) (take-exit! p status)))
+
+  (define (there-lost! p) (link-lost! p))
+
   ;; Called on a thread of its own: the frames queued meanwhile follow the
   ;; attach, which tells the holder where to replay from.
   (define (connected! p connection from errors-from)
@@ -1223,32 +1339,40 @@
         (link-socket-set! link s)
         (link-held-seen-set! link (let ([seen (holder-info-seen info)]) (and (pair? seen) (car seen))))
         (process-pid-set! p (holder-info-pid info))
-        (link-frames-set! link
-          (append (link-frames link) (list (frame frame-attach (datum->bytes (list from errors-from))))))
+        (link-frames-set! link (append (link-frames link) (list (attach from errors-from))))
         (link-ready?-set! link #t)
         (link-writing?-set! link #t))
       (fork-thread (lambda () (read-frames! p)))
       (fork-thread (lambda () (write-frames! p)))))
 
-  (define (link-failed! p message)
+  (define (attach from errors-from) (frame frame-attach (datum->bytes (list from errors-from))))
+
+  (define (attach! connection from errors-from) (send-frame! (car connection) (attach from errors-from)))
+
+  ;; C is the program's status as it is, since a caller may tell a system
+  ;; that starts no programs from a holder that failed.
+  (define (link-failed! p c)
     (let ([link (process-link p)])
       (with-mutex (process-mutex p) (link-closed?-set! link #t))
-      (end-unstarted! p (condition (make-error) (make-who-condition 'processes) (make-message-condition message)))))
+      (end-unstarted! p c)))
 
   ;; A held program starts as its holder starts, so a start that fails is
   ;; reported as the process's start.
   (define (start-held! program arguments options call-back starter source mode place on-output on-exit on-errors)
     (let* ([id (new-id)]
-           [link (make-link starter mode)]
+           [link (make-link starter mode #f)]
            [p (make-process id (next-number!) (cons program arguments) #f call-back
                 (options-terminal options) (options-separate-stderr options) (options-query-on-exit options)
                 on-output on-exit on-errors link 0 0)]
-           [environment (or (resolve-environment (options-environment options)) (native-environment-variables))])
+           [environment (or (resolve-environment (options-environment options) (native-environment-variables)) (native-environment-variables))])
       (set! registry (cons p registry))
       (fork-thread
         (lambda ()
-          (guard (c [#t (link-failed! p (if (message-condition? c) (condition-message c) "its holder did not start"))])
-            (launch-holder! p program arguments options environment starter source mode place))))
+          (guard (c [#t (link-failed! p c)])
+            (connected! p
+              (launch-holder! place id program arguments options environment (with-mutex (process-mutex p) (process-size p))
+                starter source (host-name) mode #f)
+              0 0))))
       p))
 
   (define-record-type place
@@ -1257,33 +1381,32 @@
 
   (define start-limit (make-time 'time-duration 0 10))
 
-  (define (launch-holder! p program arguments options environment starter source mode place)
-    (let* ([id (process-id p)]
-           [folder (place-socket-folder place)]
+  ;; Returns a connection to the holder it starts, which begins the
+  ;; program by START-BY, on clock-with-sleep, or never.
+  (define (launch-holder! place id program arguments options environment size starter source computer mode start-by)
+    (let* ([folder (place-socket-folder place)]
            [socket (string-append folder "/" id)]
            [spec (string-append folder "/" id ".spec")]
            [log (string-append (place-log-folder place) "/" id ".log")])
       (write-spec! spec
-        `((id . ,id) (starter . ,starter) (source . ,source) (program . ,program) (arguments . ,arguments)
+        `((id . ,id) (starter . ,starter) (source . ,source) (computer . ,computer) (program . ,program) (arguments . ,arguments)
           (directory . ,(or (expand-home (options-directory options)) (current-directory))) (environment . ,environment)
-          (terminal . ,(with-mutex (process-mutex p) (process-size p)))
-          (separate-stderr . ,(and (process-errors p) #t)) (mode . ,mode) (log-size . ,limit)
+          (terminal . ,size)
+          (separate-stderr . ,(options-separate-stderr options)) (mode . ,mode) (log-size . ,limit) (start-by . ,start-by)
           (instance . ,(place-instance-key place)) (data . ,(place-data-folder place)) (socket . ,socket) (log . ,log)
           (started . ,(time-second (current-time 'time-utc)))))
       ;; The spec holds the program's environment, which may hold secrets,
       ;; and only a holder that starts deletes it.
       (guard (c [#t (guard (e [#t (void)]) (delete-file spec)) (raise c)])
         (spawn-holder! place id spec log))
-      (let* ([deadline (add-duration (current-time 'time-utc) start-limit)]
-             [connection (let retry ()
-                           (let ([c (connect-started socket deadline)])
-                             (cond
-                               [(or (not c) (pair? c)) c]
-                               [(time>=? (current-time 'time-utc) deadline) #f]
-                               [else (sleep (make-time 'time-duration 10000000 0)) (retry)])))])
-        (if connection
-            (connected! p connection 0 0)
-            (link-failed! p (holder-failure log))))))
+      (let ([deadline (add-duration (current-time 'time-utc) start-limit)])
+        (or (let retry ()
+              (let ([c (connect-started socket deadline)])
+                (cond
+                  [(or (not c) (pair? c)) c]
+                  [(time>=? (current-time 'time-utc) deadline) #f]
+                  [else (sleep (make-time 'time-duration 10000000 0)) (retry)])))
+            (error 'processes (holder-failure log))))))
 
   (define (holder-failure log)
     (let ([line (guard (c [#t #f]) (call-with-input-file log get-line))])
@@ -1311,10 +1434,11 @@
                         (place-directories place) spec)]
           [systemd-run (place-systemd-run place)])
       (unless (and systemd-run
-                   (eqv? 0 (run-quietly systemd-run
-                             (append (list "--user" "--scope" "--quiet" "--collect" (string-append "--unit=tuna-held-" id) "--")
-                                     holder)
-                             log)))
+                   (eqv? 0 (guard (c [(native-system-error? c) #f])
+                             (run-quietly systemd-run
+                               (append (list "--user" "--scope" "--quiet" "--collect" (string-append "--unit=tuna-held-" id) "--")
+                                       holder)
+                               log))))
         (when (and systemd-run (not warned-unit?))
           (set! warned-unit? #t)
           (warn! "systemd-run failed, so held programs end when Tuna's unit stops"))
@@ -1322,12 +1446,12 @@
           (error 'processes "cannot start a holder")))))
 
   (define (run-quietly program arguments log)
-    (guard (c [(native-system-error? c) #f])
-      (let ([port (open-file-output-port log (file-options no-fail append))])
-        (chmod log #o600)
-        (let ([status (native-process-wait
-                        (native-spawn-process program arguments
-                          (native-process-options [stdin 'null] [stdout 'null] [stderr port] [new-session #t])))])
+    (let ([port (open-file-output-port log (file-options no-fail append))])
+      (chmod log #o600)
+      (let ([native (guard (c [#t (close-port port) (raise c)])
+                      (native-spawn-process program arguments
+                        (native-process-options [stdin 'null] [stdout 'null] [stderr port] [new-session #t])))])
+        (let ([status (native-process-wait native)])
           (close-port port)
           (native-exit-status-code status)))))
 
@@ -1337,7 +1461,7 @@
     (let* ([info (cdr connection)]
            [seen (holder-info-seen info)]
            [errors-from (if (pair? seen) (cdr seen) 0)]
-           [link (make-link (holder-info-starter info) #f)]
+           [link (make-link (holder-info-starter info) #f #f)]
            [command (holder-info-command-line info)]
            [p (make-process (holder-info-id info) (next-number!) command #f call-back
                 (let ([size (info-field info 'size)]) (and (pair? size) size))
@@ -1378,7 +1502,7 @@
            [write-mutex (make-mutex)]
            [wake (make-condition)]
            [connection #f]
-           [sent 0] [errors-sent 0] [errors-seen 0] [exit-sent? #f] [exit-seen? #f] [stopping? #f] [ending? #f])
+           [sent 0] [acknowledged 0] [on-the-way '()] [errors-sent 0] [errors-seen 0] [exit-sent? #f] [exit-seen? #f] [stopping? #f] [ending? #f])
       (set! limit (spec-ref spec 'log-size))
       (set-reporter!
         (lambda (c)
@@ -1398,18 +1522,28 @@
           (socket-close! listener)
           (guard (c [#t (void)]) (delete-file socket-path))
           (guard (c [#t (void)]) (delete-file (spec-ref spec 'log))))
+        (define (in-time?) (let ([by (spec-ref spec 'start-by)]) (or (not by) (<= (clock-with-sleep) by))))
+        ;; It tells its Tuna so, as of a program that could not start.
+        (define (never-started)
+          (let ([p (make-process (spec-ref spec 'id) (next-number!) (cons (spec-ref spec 'program) (spec-ref spec 'arguments)) #f
+                     (lambda (thunk) (thunk)) #f (spec-ref spec 'separate-stderr) #t void void void #f 0 0)])
+            (end-unstarted! p
+              (condition (make-error) (make-who-condition 'processes)
+                (make-message-condition "not done: it could not start within 10 seconds")))
+            p))
         (define p
           (cond
-            [(deleted? spec-path)
+            [(not (deleted? spec-path)) (close-listener!) (exit 0)]
+            [(in-time?)
              (start-with-environment! (spec-ref spec 'program) (spec-ref spec 'arguments)
                (make-options (spec-ref spec 'directory) #f (spec-ref spec 'terminal) (spec-ref spec 'separate-stderr) #t #f)
                (spec-ref spec 'environment)
                (lambda (thunk) (thunk)) void void (and (spec-ref spec 'separate-stderr) void))]
-            [else (close-listener!) (exit 0)]))
+            [else (never-started)]))
         (define (hello)
           (with-mutex (process-mutex p)
             (let ([output (process-output p)] [errors (process-errors p)])
-              (list 'tuna-held protocol-version
+              (list 'tuna-held protocol-version 'computer (spec-ref spec 'computer)
                 'pid (process-pid p) 'command (process-command-line p) 'directory (spec-ref spec 'directory)
                 'starter (spec-ref spec 'starter) 'source (spec-ref spec 'source) 'instance (spec-ref spec 'instance)
                 'started (spec-ref spec 'started)
@@ -1417,6 +1551,19 @@
                 'kept (cons (byte-log-start output) (byte-log-end output))
                 'seen (cons (process-seen p) (if errors (max errors-seen (byte-log-start errors)) 0))
                 'status (encode-status (and (ended? p) (process-status p)))))))
+        ;; Bytes sent that the reader has not said it has. After output was
+        ;; dropped, what is on its way is in pieces.
+        (define (unacknowledged)
+          (fold-left (lambda (n piece) (+ n (max 0 (- (cdr piece) (max (car piece) acknowledged))))) 0 on-the-way))
+        (define (note-sent! from to)
+          (set! sent to)
+          (set! on-the-way
+            (if (and (pair? on-the-way) (= (cdar on-the-way) from))
+                (cons (cons (caar on-the-way) to) (cdr on-the-way))
+                (cons (cons from to) on-the-way))))
+        (define (acknowledge! to)
+          (set! acknowledged (max acknowledged to))
+          (set! on-the-way (filter (lambda (piece) (> (cdr piece) acknowledged)) on-the-way)))
         (define (detach! s)
           (with-mutex (process-mutex p)
             (when (eq? connection s)
@@ -1436,7 +1583,7 @@
                             (process-posted-set! p #f)
                             (let* ([output (process-output p)] [errors (process-errors p)]
                                    [out-from (max sent (byte-log-start output))]
-                                   [out-end (min (byte-log-end output) (+ out-from read-size))]
+                                   [out-end (min (byte-log-end output) (+ out-from (max 0 (min read-size (- window (unacknowledged))))))]
                                    [err-from (if errors (max errors-sent (byte-log-start errors)) 0)]
                                    [err-end (if errors (min (byte-log-end errors) (+ err-from read-size)) 0)])
                               (cond
@@ -1444,14 +1591,14 @@
                                       (or exit-seen? (and (or stopping? ending?) (or exit-sent? (not connection)))))
                                  'end]
                                 [(and connection (not (process-stopped? p)) (or (< out-from out-end) (< err-from err-end)))
-                                 (set! sent out-end)
+                                 (when (< out-from out-end) (note-sent! out-from out-end))
                                  (set! errors-sent err-end)
                                  (list connection
                                    (and (< out-from out-end)
                                         (offset-frame frame-output out-from (byte-log-bytes! output out-from out-end)))
                                    (and (< err-from err-end)
                                         (offset-frame frame-errors err-from (byte-log-bytes! errors err-from err-end))))]
-                                [(and connection (ended? p) (not exit-sent?))
+                                [(and connection (ended? p) (not exit-sent?) (or (process-stopped? p) (= out-from (byte-log-end output))))
                                  (set! exit-sent? #t)
                                  (list connection (frame frame-exit (datum->bytes (encode-status (process-status p)))))]
                                 [else (condition-wait wake (process-mutex p)) (wait)]))))])
@@ -1469,6 +1616,7 @@
                 [(eof-object? f) (detach! s) (with-mutex write-mutex (socket-close! s))]
                 [else
                  (let ([type (car f)] [payload (cdr f)])
+                   (when reader-heard (set! reader-heard (current-time 'time-utc)))
                    (cond
                      [(fx= type frame-input) (send! p payload)]
                      [(fx= type frame-end-input) (close-input! p)]
@@ -1485,6 +1633,9 @@
                       (let ([seen (bytes->datum payload)])
                         (when (and (list? seen) (fx= (length seen) 2) (for-all integer? seen))
                           (with-mutex (process-mutex p)
+                            (process-dropping?-set! p #f)
+                            (acknowledge! (car seen))
+                            (condition-broadcast wake)
                             (set! errors-seen (max errors-seen (cadr seen)))
                             (when (> (car seen) (process-seen p))
                               (process-seen-set! p (car seen))
@@ -1528,6 +1679,8 @@
                         (set! connection s)
                         (set! exit-sent? #f)
                         (set! sent (if (and (list? from) (pair? from) (integer? (car from))) (car from) 0))
+                        (set! acknowledged sent)
+                        (set! on-the-way '())
                         (set! errors-sent (if (and (list? from) (fx= (length from) 2) (integer? (cadr from))) (cadr from) 0))
                         (process-dropping?-set! p #f)
                         (condition-broadcast wake))
@@ -1547,8 +1700,10 @@
           (guard (c [(i/o-error? c) #f])
             (fx= (unix-credentials-uid (unix-socket-peer-credentials s)) (user-id))))
         (with-mutex (process-mutex p)
-          (process-seen-set! p 0)
-          (process-dropping?-set! p (eq? mode 'drop)))
+          (process-seen-set! p 0))
+        ;; Its first reader is on the way, and has as long as one that has
+        ;; fallen silent.
+        (when (eq? mode 'drop) (set! reader-heard (current-time 'time-utc)))
         (fork-thread sender)
         (fork-thread watch-instance)
         ;; The hello tells the program's process id.

@@ -2,7 +2,7 @@
   (export library-sources)
   (import (chezscheme))
 
-  (define built-in '((host) (cbor) (net) (net private) (net unix)))
+  (define built-in '((host) (cbor) (net) (net private) (net unix) (process) (remote-server job)))
 
   (define (built-in? name) (or (member name built-in) (memq (car name) '(chezscheme rnrs scheme))))
 

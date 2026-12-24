@@ -1,14 +1,14 @@
 #!tuna
-(import (processes) (buffers) (document) (views) (modes) (keys) (commands) (faces) (ask) (files)
+(import (paths) (plugins) (processes) (buffers) (document) (views) (modes) (keys) (commands) (faces) (ask) (files)
         (ansi-colors) (hooks) (options) (tables) (saved)
         (only (datetime) format-date-time instant->zoned-date-time make-instant local-time-zone))
 
 (define %self (current-owner))
 
 (options:define-option shell
-  (list (let ([s (getenv "SHELL")]) (if (and s (fx> (string-length s) 0)) s "/bin/sh")) "-c")
+  (processes:command-shell "/")
   (lambda (v) (and (list? v) (pair? v) (for-all string? v)))
-  "The shell's program and its switches, which a command line follows as the last argument.")
+  "The shell's program and its switches, which a command line follows as the last argument. A command line in a folder on another computer runs in that computer's shell, as runs:shell-in tells.")
 
 (options:define-option environment '(("TERM" . "dumb") ("PAGER" . "")) processes:environment?
   "Variables a run's program gets over Tuna's environment: names and values, where #f removes a variable.")
@@ -21,6 +21,10 @@
 
 (options:define-option always-stop? #f boolean?
   "Whether runs:start stops the going run in its buffer without asking.")
+
+;; The shell a line runs in, which is one the user has on this computer.
+(define (shell-in folder)
+  (if (string=? (paths:computer folder) "/") (shell) (processes:command-shell folder)))
 
 (hooks:define-hook started
   "Called with a run's buffer once its header is written and its program is starting.")
@@ -73,7 +77,7 @@
 (module %internals
   (check-main-thread check-command start-folder check-run-buffer run-of start-run! stop-run! run-process run-command quoted-line run-mode
    run-directory run-environment run-query-on-exit? run-end run-killed? going?
-   forget-killed! end-words save-runs! remake-run! reattach-run!)
+   forget-killed! end-words save-runs! remake-run! reattach-run! reattach-elsewhere! await-entries! entry-answered!)
 
   (define main-thread (get-thread-id))
 
@@ -91,7 +95,8 @@
     (sealed #t)
     (fields number (mutable process) command mode directory environment query-on-exit? started
             (mutable offset) (mutable end) (mutable ended-at) (mutable line-start) (mutable cr?)
-            (mutable filter) (mutable stretches) (mutable killed?)))
+            (mutable filter) (mutable stretches) (mutable killed?)
+            (mutable awaited)))                 ; the id of the program while its computer has yet to answer
 
   (define runs (make-weak-eq-hashtable))
 
@@ -278,8 +283,9 @@
               (ended b end))))))
 
   (define (stop-run! b r footer?)
-    (let ([p (run-process r)])
-      (when p (processes:stop! p)))
+    (cond
+      [(run-process r) => processes:stop!]
+      [(run-awaited r) => processes:stop-by-id!])
     (end-run! b r 'stopped footer?))
 
   (define (merged-environment given)
@@ -287,8 +293,8 @@
       (lambda (acc change) (append (remp (lambda (e) (string=? (car e) (car change))) acc) (list change)))
       '() (append (environment) (or given '()))))
 
-  (define (program-line command)
-    (if (string? command) (append (shell) (list command)) command))
+  (define (program-line command directory)
+    (if (string? command) (append (shell-in directory) (list command)) command))
 
   ;; files:directory gives a run's folder to projects:find, which walks it
   ;; upward as text, so it is recorded absolute with no . or .. in it.
@@ -309,10 +315,10 @@
            [program-options (processes:options [directory directory] [environment (merged-environment given)]
                               [query-on-exit query?] [held (processes:held-mode drop)])])
       (set! last-number (fx+ last-number 1))
-      (let* ([r (make-run last-number #f command major-mode directory given query? (now) 0 #f #f #f #f #f '() #f)]
+      (let* ([r (make-run last-number #f command major-mode directory given query? (now) 0 #f #f #f #f #f '() #f #f)]
              [b (prepared-buffer! b name r)])
         (when (going? r)
-          (let* ([line (program-line command)]
+          (let* ([line (program-line command directory)]
                  [p (call-as-owner %self
                       (lambda ()
                         (processes:start (car line) (cdr line)
@@ -325,9 +331,21 @@
             (save-runs!)))
         b)))
 
+  ;; A holder drops the oldest output it kept when Tuna is away for long.
   (define (receiver b r)
-    (processes:text-receiver
-      (lambda (text end) (unless (eof-object? text) (receive! b r text end)))))
+    (let ([last-end 0]
+          [receive (processes:text-receiver (lambda (text end) (unless (eof-object? text) (receive! b r text end))))])
+      (lambda (bytes end)
+        (unless (eof-object? bytes)
+          (when (> (- end (bytevector-length bytes)) last-end)
+            (append-text! b
+              (cond
+                [(= last-end 0) "[Earlier output was not kept.]\n"]
+                [else (string-append (if (ends-line? b) "" "\n") "[Some output here was not kept.]\n")])
+              '())
+            (run-line-start-set! r (buffers:anchor b (end-position b))))
+          (set! last-end end))
+        (receive bytes end))))
 
   (define (prepared-buffer! b name r)
     (let ([b (if b
@@ -347,14 +365,21 @@
 
   (define (save-runs!)
     (saved:set! %runs
-      (filter values
-        (map (lambda (entry)
-               (let ([b (car entry)] [r (cdr entry)])
-                 (and (going? r) (run-process r) (processes:held? (run-process r)) (buffers:live? b)
-                      (vector (buffers:name b) (processes:id (run-process r)) (run-command r) (run-directory r)
-                              (run-environment r) (run-query-on-exit? r) (run-mode r) (run-started r)))))
-             (let-values ([(bs rs) (hashtable-entries runs)])
-               (map cons (vector->list bs) (vector->list rs)))))))
+      (append awaited-entries
+        (filter values
+          (map (lambda (entry)
+                 (let ([b (car entry)] [r (cdr entry)])
+                   (and (going? r) (run-process r) (processes:held? (run-process r)) (buffers:live? b)
+                        (vector (buffers:name b) (processes:id (run-process r)) (run-command r) (run-directory r)
+                                (run-environment r) (run-query-on-exit? r) (run-mode r) (run-started r)))))
+               (let-values ([(bs rs) (hashtable-entries runs)])
+                 (map cons (vector->list bs) (vector->list rs))))))))
+
+  ;; Those of the last Tuna whose computers have yet to say whether they
+  ;; still run.
+  (define awaited-entries '())
+  (define (await-entries! entries) (set! awaited-entries (append awaited-entries entries)))
+  (define (entry-answered! entry) (set! awaited-entries (remq entry awaited-entries)))
 
   ;; A run's mode may belong to a plugin no longer loaded.
   (define (remake-run! entry)
@@ -363,33 +388,33 @@
         (set! last-number (fx+ last-number 1))
         (let* ([kept-mode (let ([m (%entry-mode entry)]) (if (modes:derived? m mode) m mode))]
                [r (make-run last-number #f (%entry-command entry) kept-mode (%entry-directory entry)
-                    (%entry-environment entry) (%entry-query-on-exit? entry) (%entry-started entry) 0 #f #f #f #f #f '() #f)])
+                    (%entry-environment entry) (%entry-query-on-exit? entry) (%entry-started entry) 0 #f #f #f #f #f '() #f #f)])
           (cons (prepared-buffer! (buffers:find (%entry-name entry)) (%entry-name entry) r) r)))))
 
-  ;; The holder kept the newest output, so a run whose first output kept
-  ;; comes after its start says that earlier output was not kept.
   (define (reattach-run! b r id)
-    (let* ([told? #f]
-           [receive (receiver b r)]
-           [p (call-as-owner %self
-                (lambda ()
-                  (processes:reattach id
-                    (lambda (bytes end)
-                      (unless (or told? (eof-object? bytes))
-                        (set! told? #t)
-                        (when (> (- end (bytevector-length bytes)) 0)
-                          (append-text! b "[Earlier output was not kept.]\n" '())
-                          (run-line-start-set! r (buffers:anchor b (end-position b)))))
-                      (receive bytes end))
-                    (lambda (status) (end-run! b r status #t))
-                    0)))])
+    (let ([p (call-as-owner %self
+               (lambda ()
+                 (processes:reattach id (receiver b r) (lambda (status) (end-run! b r status #t)) 0)))])
       (cond
+        ;; Stopped, or its buffer killed, while its computer was asked.
+        [(not (going? r)) (when p (processes:stop! p))]
         [p (run-process-set! r p)
            (processes:set-buffer! p b)]
         [else
          (run-end-set! r 'stopped)
          (buffers:kill! b)])
       p))
+
+  ;; The run is shown at once, though its computer may be long in saying
+  ;; what became of it.
+  (define (reattach-elsewhere! entry)
+    (let* ([remade (remake-run! entry)] [b (car remade)] [r (cdr remade)])
+      (run-awaited-set! r (%entry-id entry))
+      (buffers:with-buffer b (started b))
+      (let ([p (guard (c [(not (cancelled? c)) (run-awaited-set! r #f) (end-run! b r c #t) (raise c)])
+                 (reattach-run! b r (%entry-id entry)))])
+        (run-awaited-set! r #f)
+        p)))
 
   (define (forget-killed! b)
     (let ([r (run-of b)])
@@ -514,7 +539,15 @@
 ;; run a compilation again, a run whose holder is gone is told and
 ;; forgotten.
 (define (%restore!)
-  (let ([entries (%runs)])
+  (let-values ([(elsewhere here) (partition (lambda (entry) (char=? #\/ (string-ref (%entry-id entry) 0))) (%runs))])
+    (await-entries! elsewhere)
+    ;; By then the plugin that reaches the computers has loaded and has its
+    ;; options, though the configuration paused on the way.
+    (advice-add! plugins:configuration-loaded
+      (lambda (next)
+        (next)
+        (call-as-owner %self
+          (lambda () (for-each (lambda (entry) (spawn-task (lambda (restore) (%restore-elsewhere! entry)))) elsewhere)))))
     (spawn-task
       (lambda (restore)
         (let ([held (map processes:held-id (processes:held))])
@@ -525,11 +558,23 @@
                   (cond
                     [(and remade (reattach-run! (car remade) (cdr remade) (%entry-id entry)))
                      (buffers:with-buffer (car remade) (started (car remade)))]
-                    [else
-                     (report-warning 'runs "the run in ~a ended while Tuna was away, and how it ended was not kept"
-                       (%entry-name entry))]))))
-            entries)
+                    [else (%tell-gone entry)]))))
+            here)
           (save-runs!))))))
+
+(define (%tell-gone entry)
+  (report-warning 'runs "the run in ~a ended while Tuna was away, and how it ended was not kept" (%entry-name entry)))
+
+;; A run whose computer did not say what became of it is asked about again
+;; at the next start.
+(define (%restore-elsewhere! entry)
+  (guard (c [(not (cancelled? c))
+             (when (processes:program-gone? c) (entry-answered! entry))
+             (report c)])
+    (let ([p (reattach-elsewhere! entry)])
+      (entry-answered! entry)
+      (unless p (%tell-gone entry))))
+  (save-runs!))
 
 (hooks:add! mode-hook %set-local-options)
 (hooks:add! ended tell-end)

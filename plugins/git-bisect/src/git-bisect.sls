@@ -132,7 +132,7 @@
           (%check-start! 'git-bisect:run repository bad good arguments)
           (%write-output! repository (utf8->string (git-mode:run repository (append '("bisect" "start") (list bad good) arguments)))))
         (%assert-bisecting! 'git-bisect:run)
-        (%bisect! "run" (append (runs:shell) (list line)))))))
+        (%bisect! "run" (append (runs:shell-in (git:repository-root repository)) (list line)))))))
 
 (commands:define-command (show-menu)
   "Shows the bisect menu."

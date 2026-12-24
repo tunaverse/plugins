@@ -3,7 +3,9 @@
 
 (define asked '())
 
-(options:set! ask:yes-or-no-reader (lambda (question) (set! asked (cons question asked)) #t))
+(options:set! ask:message-writer (lambda (text) (void)))
+(options:set! ask:choice-reader
+  (lambda (question choices) (set! asked (cons (cons question (map car choices)) asked)) (cdr (car (reverse choices)))))
 
 (test "past processes:log-size with no Tuna attached, wait mode waits and loses nothing, drop mode loses the oldest and never waits"
   (let ([home (string-append (getenv "HOME") "/flooded")])
@@ -35,7 +37,7 @@
     (check (processes-test/holding:ended-within? pids 3))
     (test-runner:wait-until (lambda () (processes-test/fake-holder:stopped? fake)))))
 
-(test "stop-held asks once, naming the held programs, then ends them, attached or not"
+(test "stop-held asks once, naming the held programs, then ends all that are chosen, attached or not"
   (processes-test/held:passes "held/starting.ss" (getenv "HOME"))
   (let* ([started (processes-test/holding:kept (processes-test/held:in-home (getenv "HOME") "started-program"))]
          [p (processes-test/holding:start (processes-test/holding:make-recorder) '("sleep" "601") 'wait)])
@@ -43,7 +45,9 @@
     (let ([pids (list (processes:pid p) (processes-test/holding:parent (processes:pid p)) (cadr started) (caddr started))])
       (set! asked '())
       (commands:run processes:stop-held)
-      (check-equal? '("End 2 held programs: sleep 601, sleep 600? ") asked)
+      (check-equal? 1 (length asked))
+      (check-equal? '("End: " "sleep 601, of this Tuna" "all 2") (list (caar asked) (cadar asked) (cadddr (car asked))))
+      (check (processes-test/holding:contains? (caddar asked) (string-append "sleep 600, in " (getenv "HOME"))))
       (check (processes-test/holding:ended-within? pids 3)))))
 
 (test "the holders of a data folder that is deleted end within 10 s"
@@ -53,3 +57,14 @@
       (check (for-all processes-test/holding:running? pids))
       (processes-test/holding:remove-tree! (string-append home "/.local/share/tuna"))
       (check (processes-test/holding:ended-within? pids 12)))))
+
+(test "a program stopped while it writes without end ends, in both modes"
+  (for-each
+    (lambda (mode)
+      (let* ([ended #f] [count 0]
+             [p (processes:start "yes" '() (lambda (bytes end) (set! count end)) (lambda (status) (set! ended status)) (processes:options [held mode]))])
+        (test-runner:wait-until (lambda () (> count 3000000)))
+        (processes:stop! p)
+        (test-runner:wait-until (lambda () ended))
+        (check-equal? #f (and (memq p (processes:all)) #t))))
+    (list (processes:held-mode wait) (processes:held-mode drop))))

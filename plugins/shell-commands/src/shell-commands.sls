@@ -164,7 +164,7 @@
       [else (layout:display-buffer b)])))
 
 (define (%run-line line input)
-  (let ([shell (runs:shell)])
+  (let ([shell (runs:shell-in (files:directory))])
     (let-values ([(status out err)
                   (processes:run (car shell) (append (cdr shell) (list line)) input
                     (processes:options [directory (files:directory)] [environment (runs:environment)]))])

@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (processes) (processes-test recorder) (processes-test family))
+(import (only (processes running) watcher-arguments) (tuna) (test) (test-runner) (processes) (processes-test recorder) (processes-test family))
 
 (define (file name) (string-append (getenv "HOME") "/" name))
 
@@ -69,17 +69,12 @@
       (test-runner:wait-until (lambda () (not (watched? (car pids)))))
       (check (<= (- (real-time) from) 10500)))))
 
-(define watcher-script
-  (let-values ([(source object found?)
-                (default-library-search-handler 'groups '(processes) (library-directories) (library-extensions))])
-    (string-append (path-parent source) "/processes/watcher.sh")))
-
 (test "the watcher ends the groups it still holds at the end of its input, and leaves one it was told is gone"
   (let* ([dropped (processes:start "sh" (processes-test/family:staying (file "dropped")) (lambda (bytes end) (void)))]
          [held (processes:start "sh" (processes-test/family:staying (file "held")) (lambda (bytes end) (void)))]
          [dropped-pids (processes-test/family:wait-for-pids (file "dropped"))]
          [held-pids (processes-test/family:wait-for-pids (file "held"))]
-         [watcher (processes:start "sh" (list watcher-script) (lambda (bytes end) (void)))])
+         [watcher (processes:start "sh" watcher-arguments (lambda (bytes end) (void)))])
     (processes:send! watcher (format "+~a\n+~a\n-~a\n" (car dropped-pids) (car held-pids) (car dropped-pids)))
     (processes:close-input! watcher)
     (test-runner:wait-until (lambda () (not (exists processes-test/family:running? held-pids))))

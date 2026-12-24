@@ -1,5 +1,5 @@
 #!tuna
-(import (jsonrpc) (processes) (downloads) (json-rpc) (files) (hooks) (tables) (saved)
+(import (paths) (jsonrpc) (processes) (downloads) (json-rpc) (files) (hooks) (tables) (saved)
         (only (datetime) rfc3339->instant instant->time-utc))
 
 (define %self (current-owner))
@@ -1125,6 +1125,8 @@
      (%check-directory 'acp:start directory)
      (unless (or (not session-id) (string? session-id))
        (assertion-violation 'acp:start "not a session id" session-id))
+     (unless (string=? (paths:computer directory) "/")
+       (error 'acp:start (string-append "An agent, not yet on another computer: " directory)))
      (or (and session-id
               (find (lambda (s) (and (equal? (%session-id s) session-id) (not (%session-exited? s)))) %sessions))
          (let ([s (%make-session! agent-name (files:expanded-path directory) session-id)])

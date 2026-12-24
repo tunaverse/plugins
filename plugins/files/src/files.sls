@@ -347,6 +347,11 @@
   (import (files disk))
   (emit (kind-on-disk name)))
 
+(jobs:define-disk-worker (%kinds-finder names input emit)
+  (may-run-late)
+  (import (files disk))
+  (emit (map kind-of-path names)))
+
 (jobs:define-disk-worker (%resolver name input emit)
   (may-run-late)
   (import (files disk) (files paths))
@@ -1191,6 +1196,16 @@
 ;; A key typed while the disk is asked is for the question that may follow.
 (define (%before-question who worker path)
   (web:holding-input who (lambda () (run-operation who worker path #f))))
+
+;; What PATH, or each of a list of paths on one computer, is now: file,
+;; folder, other, #f when there is nothing, or unknown when that cannot be
+;; told.
+(define (kind paths)
+  (check-task 'files:kind)
+  (cond
+    [(string? paths) (check-path 'files:kind paths) (car (disk-job 'files:kind %kinds-finder (list paths) #f #f))]
+    [(null? paths) '()]
+    [else (for-each (lambda (path) (check-path 'files:kind path)) paths) (disk-job 'files:kind %kinds-finder paths #f #f)]))
 
 (define (%confirm-overwrite who path)
   (when (and (%before-question who %kind-finder path) (not (ask:y-or-n? (format "File ~a exists; overwrite? " (abbreviated-path path)))))

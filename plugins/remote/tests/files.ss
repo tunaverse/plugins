@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (options) (jobs) (files) (buffers) (document) (views) (layout) (remote) (remote-test))
+(import (tuna) (test) (test-runner) (options) (jobs) (files) (buffers) (document) (views) (layout) (processes) (remote) (remote-test))
 
 (remote-test:set-up!)
 
@@ -20,7 +20,7 @@
   (set! b (files:visit (path "a name.txt")))
   (check-equal? (list (path "a name.txt") "one\n") (list (files:path b) (text b)))
   (check-equal? '("Log in to box, and put Tuna's remote server there? ") (remote-test:take-asked!))
-  (check-equal? (list (cdr (remote:server-program))) (directory-list (there ".cache/tuna-remote-server")))
+  (check-equal? (list (cdr (remote:server-program))) (remote-test:programs))
   (files:visit (path "missing.txt"))
   (check-equal? '(() 1) (list (remote-test:take-asked!) (remote-test:logins))))
 
@@ -81,9 +81,39 @@
     (test-runner:wait-until (lambda () (pair? (cdr told))))
     (check-equal? '(stopped (a "b" #\c 1/2 #vu8(1))) told)))
 
-(test "a job that must not run late is refused"
+;; Named by the test, so that nothing the disk holds decides.
+(jobs:define-disk-worker (noter name input emit)
+  (call-with-output-file name (lambda (p) (put-string p input)) 'append)
+  (emit 'noted))
+
+(jobs:define-disk-worker (slow-noter name input emit)
+  (call-with-output-file name (lambda (p) (put-string p input)) 'append)
+  (sleep (make-time 'time-duration 0 30)))
+
+(define (outcome-of thunk)
   (let ([message #f])
-    (test-runner:reports-during
-      (lambda () (guard (c [#t (set! message (condition-message c))]) (files:make-folder (path "folder")))))
-    (check-equal? "on ssh:box: Tuna can open and save files on another computer, and does nothing yet there that must not run late"
-      message)))
+    (test-runner:reports-during (lambda () (guard (c [#t (set! message (list (condition-message c) (jobs:unanswered? c)))]) (thunk))))
+    message))
+
+(define (noted) (if (file-exists? (there "notes")) (remote-test:read-text (there "notes")) ""))
+
+(test "a job that must not run late runs; asked while the computer is away, it says after 10 seconds that it was not done, and it never is"
+  (check-equal? 'noted (jobs:call noter (path "notes") "a"))
+  (remote-test:signal-line! "-KILL")
+  (remote-test:ssh-first! "sleep 13")
+  (check-equal? '("on ssh:box: not done: it did not answer within 10 seconds" #f) (outcome-of (lambda () (jobs:call noter (path "notes") "b"))))
+  (remote-test:ssh-first! ":")
+  (files:visit (path "a fourth.txt"))
+  (check-equal? 'noted (jobs:call noter (path "notes") "c"))
+  (check-equal? "ac" (noted)))
+
+(test "a server that ends with a job leaves it not known, and one asked of the server that ended is not done"
+  (let ([outcome (outcome-of
+                   (lambda ()
+                     (spawn-task (lambda (restore) (test-runner:wait-until (lambda () (string=? "acd" (noted)))) (remote-test:kill-server!)))
+                     (jobs:call slow-noter (path "notes") "d")))])
+    (check-equal? '("on ssh:box: Tuna's remote server there ended, and whether this was done is not known" #t) outcome))
+  (remote-test:kill-server!)
+  (test-runner:wait-until (lambda () (not (exists (lambda (p) (string=? "ssh" (car (processes:command-line p)))) (processes:all)))))
+  (check-equal? '("on ssh:box: not done: Tuna's remote server there had ended" #f) (outcome-of (lambda () (jobs:call noter (path "notes") "e"))))
+  (check-equal? "acd" (noted)))
