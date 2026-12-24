@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (web) (native))
+(import (tuna) (test) (test-runner) (test-user) (web) (native) (hooks))
 
 (define laptop (test-user:client))
 
@@ -60,6 +60,21 @@
     (check-equal? (map (lambda (message) 'native) wrong)
       (map condition-who (test-runner:reports-during (lambda () (for-each (lambda (message) (answer! laptop message)) wrong)))))
     (check-equal? '(#f #t (52 0 21.3)) (known laptop))))
+
+(define opened '())
+(hooks:add! native:open-files
+  (lambda (client paths) (set! opened (cons (list client (web:current-client) paths) opened))))
+
+(define (open-files paths) (list (cons "type" "open-files") (cons "paths" paths)))
+
+(test "files opened with an app are told with its client, and only once the app has said what it is"
+  (answer! laptop (open-files '#("/a b/c.txt" "/--eval=x")))
+  (check-equal? (list (list laptop laptop '("/a b/c.txt" "/--eval=x"))) opened)
+  (let ([wrong (list (open-files '#("a.txt")) (open-files '#("~/a.txt")) (open-files '#(1)) (open-files "/a.txt") '(("type" . "open-files")))])
+    (check-equal? (map (lambda (message) 'native) wrong)
+      (map condition-who (test-runner:reports-during (lambda () (for-each (lambda (message) (answer! laptop message)) wrong))))))
+  (check-equal? 1 (length (test-runner:reports-during (lambda () (answer! phone (open-files '#("/a.txt")))))))
+  (check-equal? 1 (length opened)))
 
 (test "the procedures refuse what is not a client, an ability or fields"
   (check-raises (test-runner:raised-with 'native:can? "not a client") (native:can? 'laptop open-url))

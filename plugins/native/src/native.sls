@@ -44,6 +44,9 @@
     (assertion-violation 'native:tell! "not an association list with string keys" fields))
   (%tell-page! client (cons (cons "type" (symbol->string ability)) fields)))
 
+(hooks:define-hook open-files
+  "Called with a client and a list of absolute paths when the user has opened files with the app that shows the client's page.")
+
 (define (%tell-page! client message) (web:call-page! client "tunaTellApp" message))
 
 ;; Weak, as %apps is.
@@ -60,10 +63,16 @@
   (define (field alist name) (cond [(assoc name alist) => cdr] [else #f]))
   (define (object? v) (and (list? v) (for-all pair? v)))
   (define (length? v) (and (real? v) (finite? v) (>= v 0)))
+  (define (path? v) (and (string? v) (> (string-length v) 0) (char=? (string-ref v 0) #\/)))
   (define (malformed) (assertion-violation 'native "not a message of an app" item))
   (let ([message (field item "message")])
     (unless (and (object? message) (string? (field message "type")))
       (malformed))
+    (when (string=? (field message "type") "open-files")
+      (let ([paths (field message "paths")])
+        (unless (and (%app-of 'native client) (vector? paths) (for-all path? (vector->list paths)))
+          (malformed))
+        (parameterize ([web:current-client client]) (open-files client (vector->list paths)))))
     (when (string=? (field message "type") "app")
       (let ([system (field message "system")] [abilities (field message "abilities")] [buttons (field message "buttons")])
         (unless (and (string? system)
