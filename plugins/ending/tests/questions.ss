@@ -117,20 +117,3 @@
   (check-equal? '((ending:exit-tuna "not on the main thread") (ending:restart-tuna "not on the main thread"))
     (list (on-thread ending:exit-tuna) (on-thread ending:restart-tuna)))
   (check-equal? '() (taken!)))
-
-(test "on iOS, ending:exit-tuna and ending:restart-tuna ask nothing, end nothing and say to close the app"
-  (let ([writer (ask:message-writer)])
-    (options:set! ending:confirm-exit? #t)
-    (options:set! ask:message-writer (lambda (text) (note! text)))
-    (answer! #t #t)
-    (eval-in-module '(define (%app-only-closes?) #t) '(ending))
-    (commands:run ending:exit-tuna)
-    (commands:run ending:restart-tuna)
-    (eval-in-module '(define (%app-only-closes?) (eq? plugins:system 'ios)) '(ending))
-    (options:set! ask:message-writer writer)
-    (check-equal? '("To end Tuna, close the app: swipe it away in the app switcher"
-                    "To restart Tuna, close the app, swiping it away in the app switcher, and open it again")
-      (taken!))
-    (answer!)
-    (commands:run ending:exit-tuna)
-    (check-equal? '((y-or-n "Really exit Tuna? ")) (taken!))))

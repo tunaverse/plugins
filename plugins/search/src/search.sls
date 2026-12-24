@@ -1,5 +1,5 @@
 #!tuna
-(import (buffers) (document) (jobs) (syntax) (modes) (views) (faces) (web) (pcre2) (search scanning) (options) (tables) (saved) (plugins))
+(import (buffers) (document) (jobs) (syntax) (modes) (views) (faces) (web) (pcre2) (search scanning) (options) (tables) (saved))
 
 (define %self (current-owner))
 
@@ -21,9 +21,8 @@
 (options:define-option whitespace "[ \\t]+" string?
   "The pattern a run of spaces matches under a lax whitespace rule; it must hold no capturing group.")
 
-;; PCRE2's own limit is 20 GB, and iOS ends an app that takes a few.
-(options:define-option memory-limit (and (eq? plugins:system 'ios) (* 256 1024 1024)) (lambda (v) (or (not v) (and (fixnum? v) (fx<= 1 v (expt 2 41)))))
-  "The most memory, in bytes, that finding one match of a regexp may take before the search ends with \"pattern too complex\"; #f, the default but on iOS, for PCRE2's own limit, 20 GB. (.|\\n)*$ takes about 290 bytes a character.")
+(options:define-option memory-limit #f (lambda (v) (or (not v) (and (fixnum? v) (fx<= 1 v (expt 2 41)))))
+  "The most memory, in bytes, that finding one match of a regexp may take before the search ends with \"pattern too complex\"; #f, the default, for PCRE2's own limit, 20 GB. (.|\\n)*$ takes about 290 bytes a character.")
 
 (options:define-option history-length 16 (lambda (v) (and (fixnum? v) (fx>= v 0)))
   "How many texts search:history and search:regexp-history each keep.")

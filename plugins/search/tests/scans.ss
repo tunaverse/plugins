@@ -103,7 +103,7 @@
         (check-equal? '(2 #f) (list (search:scan-count s) (search:scan-error s)))
         (search:stop-scan! s)))))
 
-(test "search:memory-limit is a number of bytes, or #f, as it is but on iOS"
+(test "search:memory-limit is a number of bytes, or #f, the default"
   (check-equal? #f (search:memory-limit))
   (for-each (lambda (v) (check-raises (lambda (c) #t) (options:set! search:memory-limit v))) (list 0 1.5 "1" (expt 2 50)))
   (check (search:find (search-test:text-buffer "any" "ab") remembering 0 search-test:forward)))
