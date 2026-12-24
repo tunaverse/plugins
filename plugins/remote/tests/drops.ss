@@ -77,7 +77,8 @@
     (messages-during
       (lambda ()
         (remote-test:kill-server!)
-        (guard (c [#t (set! message (condition-message c))]) (files:visit (path "b.txt")))))
+        (guard (c [#t (set! message (condition-message c))])
+          (remote-test:refusing-kills (lambda () (files:visit (path "b.txt")))))))
     (check-equal? "on ssh:box: the connection to it failed" message)
     (remote-test:ssh-first! ":")
     (check-equal? (path "b.txt") (files:path (files:visit (path "b.txt"))))

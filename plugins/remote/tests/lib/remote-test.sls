@@ -55,6 +55,17 @@
 
 (define (kill-server!) (signal-server! "-KILL"))
 
+;; As macOS refuses a signal to a program that is ending; the program ends
+;; here all the same. No winder takes the advice off, since one also runs
+;; at each pause of THUNK.
+(define (refusing-kills thunk)
+  (define (refuse next process name) (next process name) (error 'processes:signal! "not permitted"))
+  (advice-add! processes:signal! refuse)
+  (guard (c [#t (advice-remove! processes:signal! refuse) (raise c)])
+    (let ([result (thunk)])
+      (advice-remove! processes:signal! refuse)
+      result)))
+
 (define %asked '())
 
 (define (answer! reply)

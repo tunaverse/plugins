@@ -46,6 +46,13 @@
       (check-equal? denied (refusal (lambda () (files:visit (path "a.txt")))))
       (check-equal? logins (remote-test:logins)))))
 
+(test "a login whose ssh cannot be killed is given up all the same, and the next one is made"
+  (define gone "on ssh:box: not connected: failed copying to there (M-x remote:connect tries again)")
+  (remote-test:ssh-first! "echo 'failed copying to there'; exec sleep 100")
+  (check-equal? gone (refusal (lambda () (remote-test:refusing-kills (lambda () (remote:connect "box"))))))
+  (remote-test:ssh-first! "echo 'failed copying to there'; exit 1")
+  (check-equal? gone (refusal (lambda () (remote:connect "box")))))
+
 (test "a program damaged on its way is neither run nor kept there"
   (let ([broken (string-append (getenv "HOME") "/broken")] [hash (cdr (remote:server-program))] [cache (string-append remote-test:box "/.cache/tuna-remote-server")])
     (mkdir broken)

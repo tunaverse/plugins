@@ -106,9 +106,9 @@
               (jobs:start %line #f (lambda (action) (%act! c action))
                 ;; As when what came from there made no sense.
                 (lambda (ended)
-                  (%end-login! c)
                   (hashtable-delete! %computers name)
-                  (%end-all! c "the connection to it failed"))))))
+                  (%end-all! c "the connection to it failed")
+                  (%end-login! c))))))
         c)))
 
 (define (%end! c j ended)
@@ -225,10 +225,12 @@
 
 (define (%tell! c event login . rest) (jobs:send! (%computer-line c) (apply vector event login rest)))
 
+;; The line is told first, since the kill can be refused, as macOS refuses
+;; one while ssh is ending, and only what the line is told ends the jobs.
 (define (%give-up! c login reason)
-  (%end-login! c)
   (%computer-reason-set! c reason)
-  (%tell! c 'lost login #t))
+  (%tell! c 'lost login #t)
+  (%end-login! c))
 
 (define (%start-ssh! c login find-file hash)
   (define process #f)
