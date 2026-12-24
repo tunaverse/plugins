@@ -1,4 +1,4 @@
 #!tuna
-(import (pi))
+(import (pi client))
 
-(define activity (pi:activity idel))
+(define activity (pi/client:activity idel))

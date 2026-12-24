@@ -1,12 +1,12 @@
 (import (tuna) (test) (modes) (buffers) (hooks) (tables) (completion) (completion rows) (completion-list) (completion-popup) (diagnostics-list)
-        (docs-at-point-display) (echo-area) (dired) (help) (jsonrpc) (minibuffer) (occur) (pi-chat) (runs) (shell-commands)
+        (docs-at-point-display) (echo-area) (dired) (help) (jsonrpc) (minibuffer) (occur) (pi) (runs) (shell-commands)
         (terminal) (ui) (lsp) (syntax-highlighting) (rainbow-delimiters) (diagnostics) (docs-at-point) (editing))
 
 (test "the plugins whose major modes serve only their own buffers mark them plugin-only"
   (for-each
     (lambda (mode) (check-equal? (list mode #t) (list mode (tables:ref modes:plugin-only mode #f))))
     (list completion/rows:mode completion-list:mode completion-popup:mode diagnostics-list:mode docs-at-point-display:docs-mode
-          echo-area:messages-mode dired:mode help:mode jsonrpc:events-mode minibuffer:mode occur:mode occur:edit-mode pi-chat:mode
+          echo-area:messages-mode dired:mode help:mode jsonrpc:events-mode minibuffer:mode occur:mode occur:edit-mode pi:mode
           runs:mode shell-commands:compilation-mode terminal:mode ui:showcase-mode)))
 
 (tables:define-table derived-keymap)

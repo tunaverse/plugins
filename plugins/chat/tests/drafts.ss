@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (options) (keys) (commands) (buffers) (views) (ask) (files) (chat) (chat-test fake-talks) (chat-test fake-agents)
+(import (tuna) (test) (test-user) (options) (keys) (commands) (buffers) (views) (ask) (files) (chat) (chat conversation) (chat-test fake-talks) (chat-test fake-agents)
         (chat-test))
 
 (define home (getenv "HOME"))
@@ -14,12 +14,12 @@
 (keys:bind! keys:global "C-c k" kill-chat)
 
 (test "an unsent prompt is saved data, by the chat's session"
-  (chat:show! e)
+  (chat/conversation:show! e)
   (test-user:type! "unsent")
   (check-equal? (list (cons e-session "unsent")) (drafts)))
 
 (test "killing a chat with an unsent prompt asks nothing: the draft is kept, then the source's kill runs"
-  (let ([asked '()] [b (chat:buffer e)])
+  (let ([asked '()] [b (chat/conversation:buffer e)])
     (options:set! ask:y-or-n-reader (lambda (question) (set! asked (cons question asked)) #f))
     (check-equal? #t (buffers:modified? b))
     (test-user:press! "C-c k")
@@ -30,9 +30,9 @@
     (options:unset! ask:y-or-n-reader)))
 
 (test "killing a chat whose agent works asks first, and keeps the chat on no"
-  (let* ([t (chat-test/fake-talks:start 'echo home)] [asked '()] [answer #f] [b (chat:buffer t)])
+  (let* ([t (chat-test/fake-talks:start 'echo home)] [asked '()] [answer #f] [b (chat/conversation:buffer t)])
     (options:set! ask:y-or-n-reader (lambda (question) (set! asked (cons question asked)) answer))
-    (chat:show! t)
+    (chat/conversation:show! t)
     (chat-test/fake-talks:working! t #t)
     (test-user:press! "C-c k")
     (check-equal? '("Echo is working; stop it and kill the chat? ") asked)
@@ -46,7 +46,7 @@
     (options:unset! ask:y-or-n-reader)))
 
 (test "a chat its source ends while the agent works goes without a question"
-  (let* ([t (chat-test/fake-talks:start 'echo home)] [asked '()] [b (chat:buffer t)])
+  (let* ([t (chat-test/fake-talks:start 'echo home)] [asked '()] [b (chat/conversation:buffer t)])
     (options:set! ask:y-or-n-reader (lambda (question) (set! asked (cons question asked)) #f))
     (chat-test/fake-talks:working! t #t)
     (test-user:settle)
@@ -59,7 +59,7 @@
 (define other (chat-test/fake-talks:start 'echo home))
 
 (test "a draft is its session's, so it outlives its chat: another chat's prompt edits leave it"
-  (chat:show! other)
+  (chat/conversation:show! other)
   (test-user:type! "x")
   (check-equal? '("x" "unsent") (map cdr (drafts))))
 
@@ -69,19 +69,19 @@
     (test-user:settle)
     (check-equal? "x\n" (chat-test:shown other))
     (check-equal? '(#f ("s-new" . "x")) (list (assoc left (drafts)) (assoc "s-new" (drafts))))
-    (chat:set-prompt! other "")
+    (chat/conversation:set-prompt! other "")
     (test-user:settle)
     (check-equal? '("unsent") (map cdr (drafts)))))
 
 (test "a draft moves with its chat to the chat's next session"
-  (chat:show! other)
+  (chat/conversation:show! other)
   (test-user:type! "kept")
   (chat-test/fake-talks:move! other "s-after")
   (test-user:settle)
   (check-equal? '(#f ("s-after" . "kept")) (list (assoc "s-new" (drafts)) (assoc "s-after" (drafts)))))
 
 (test "a chat killed in the batch it moves into a session that keeps a draft saves that draft before its own prompt's text"
-  (let ([b (chat:buffer other)])
+  (let ([b (chat/conversation:buffer other)])
     (chat-test/fake-talks:move! other e-session)
     (buffers:kill! b)
     (test-user:settle)
@@ -89,7 +89,7 @@
 
 (test "opening a session again puts its draft back in the prompt, before the text there"
   (let ([third (chat-test/fake-talks:start 'echo home)])
-    (chat:show! third)
+    (chat/conversation:show! third)
     (test-user:type! "typed")
     (chat-test/fake-talks:move! third e-session)
     (test-user:settle)

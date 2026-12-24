@@ -8,3 +8,8 @@
   (commit "844d5df519c3eff41cd05422b0eb7ef0343e0c9f")
   (library-directories ("src" . "build/obj/src"))
   (build))
+(library chez-base64
+  (git "https://github.com/jaybonthius/chez-base64.git")
+  (commit "240370b7544372a8a7f3d5757f6b3e95071f27ec")
+  (library-directories ("src" . "build/obj/src"))
+  (build))

@@ -1,27 +1,27 @@
 #!tuna
-(import (tuna) (acp) (jsonrpc) (processes) (hooks) (tables) (acp-test fake) (test-runner))
+(import (tuna) (acp client) (jsonrpc) (processes) (hooks) (tables) (acp-test fake) (test-runner))
 
 (define (use-fake! . environment)
-  (tables:set! acp:agents 'fake
-    (acp:agent "Fake" (acp-test/fake:command) [environment environment])))
+  (tables:set! acp/client:agents 'fake
+    (acp/client:agent "Fake" (acp-test/fake:command) [environment environment])))
 
 (define (describe item)
   (cond
-    [(acp:user-message? item) (list 'user (acp:user-message-text item))]
-    [(acp:reply? item) (list 'reply (acp:reply-text item))]
-    [(acp:thought? item) (list 'thought (acp:thought-text item))]
-    [(acp:tool-call? item) (list 'tool (acp:tool-call-id item) (acp:tool-call-status item))]
-    [(acp:notice? item) (list 'notice (acp:notice-level item) (acp:notice-text item))]
+    [(acp/client:user-message? item) (list 'user (acp/client:user-message-text item))]
+    [(acp/client:reply? item) (list 'reply (acp/client:reply-text item))]
+    [(acp/client:thought? item) (list 'thought (acp/client:thought-text item))]
+    [(acp/client:tool-call? item) (list 'tool (acp/client:tool-call-id item) (acp/client:tool-call-status item))]
+    [(acp/client:notice? item) (list 'notice (acp/client:notice-level item) (acp/client:notice-text item))]
     [else item]))
 
-(define (transcript s) (map describe (acp:session-transcript s)))
+(define (transcript s) (map describe (acp/client:session-transcript s)))
 
-(define (activity-is? s activity) (lambda () (eq? (acp:session-activity s) activity)))
+(define (activity-is? s activity) (lambda () (eq? (acp/client:session-activity s) activity)))
 
 (define (idle s) (test-runner:wait-until (activity-is? s 'idle)))
 
 (define (started directory)
-  (let ([s (acp:start 'fake directory)])
+  (let ([s (acp/client:start 'fake directory)])
     (idle s)
     s))
 
@@ -32,25 +32,25 @@
 (define (in-task thunk)
   (spawn-task
     (lambda (restore)
-      (guard (c [(acp:refused? c) (list 'refused (condition-message c))])
+      (guard (c [(acp/client:refused? c) (list 'refused (condition-message c))])
         (thunk)))))
 
 (define (outcome t) (test-runner:join t))
 
 (define (turn! s text)
-  (acp:send! s text)
-  (test-runner:wait-until (lambda () (not (eq? (acp:session-activity s) 'idle))))
+  (acp/client:send! s text)
+  (test-runner:wait-until (lambda () (not (eq? (acp/client:session-activity s) 'idle))))
   (idle s))
 
 (define (permission s tool-id)
   (test-runner:wait-until
-    (lambda () (find (lambda (p) (equal? tool-id (acp:tool-call-id (acp:permission-tool-call p)))) (acp:session-permissions s))))
-  (find (lambda (p) (equal? tool-id (acp:tool-call-id (acp:permission-tool-call p)))) (acp:session-permissions s)))
+    (lambda () (find (lambda (p) (equal? tool-id (acp/client:tool-call-id (acp/client:permission-tool-call p)))) (acp/client:session-questions s))))
+  (find (lambda (p) (equal? tool-id (acp/client:tool-call-id (acp/client:permission-tool-call p)))) (acp/client:session-questions s)))
 
 (define (option-of p kind)
-  (find (lambda (o) (eq? (acp:permission-option-kind o) kind)) (acp:permission-options p)))
+  (find (lambda (o) (eq? (acp/client:permission-option-kind o) kind)) (acp/client:permission-options p)))
 
-(define (agent-pid s) (processes:pid (jsonrpc:connection-process (acp:session-connection s))))
+(define (agent-pid s) (processes:pid (jsonrpc:connection-process (acp/client:session-connection s))))
 
 (define (child-pids s)
-  (map cdr (filter (lambda (child) (equal? (car child) (acp:session-id s))) (acp-test/fake:children (agent-pid s)))))
+  (map cdr (filter (lambda (child) (equal? (car child) (acp/client:session-id s))) (acp-test/fake:children (agent-pid s)))))

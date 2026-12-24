@@ -19,13 +19,11 @@
     (passes "restart/first.ss" home)
     home))
 
-(define unclaimed "! (start) processes: held programs that no plugin took back are kept: pi --mode rpc --session-id kept-session; processes:stop-unclaimed ends them\n")
-
 (define (passes-reporting file home)
   (test-runner:make-home! home "restart/unnamed-init.ss")
   (let-values ([(status errors) (test-runner:run-file file home)])
     (check-equal? 0 status)
-    (check-equal? unclaimed errors)))
+    (check-equal? (pi-test/reopening:unclaimed) errors)))
 
 (test "a Tuna that quits before its chats have their Pis back leaves them as it read them, and the next takes the Pis back"
   (let ([home (home-with-held-pi "quit")])

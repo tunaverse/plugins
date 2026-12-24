@@ -1,2 +1,2 @@
-(import (test-pi) (pi) (options))
-(options:set! pi:command '("pi" "--from-init"))
+(import (test-pi) (pi client) (options))
+(options:set! pi/client:command '("pi" "--from-init"))

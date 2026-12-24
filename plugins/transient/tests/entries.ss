@@ -103,6 +103,24 @@
   (check (transient-test:menu))
   (test-user:press! "C-g"))
 
+(transient:define-menu gm "Computed groups.")
+
+(test "groups whose headings are known only as the menu is drawn come from one procedure, and one of a heading the menu has joins it"
+  (let ([groups '()])
+    (transient:add! gm "Actions" (transient:command "a" "A" note 'a))
+    (transient:add-computed-groups! gm (lambda () groups))
+    (transient:add! gm "Last" (transient:command "z" "Z" note 'z))
+    (transient:show! gm)
+    (test-user:settle)
+    (check-equal? '(("Actions" ("a" "A")) ("Last" ("z" "Z"))) (transient-test:menu))
+    (set! groups (list (list "Model" (transient:command "m" "Opus" note 'm)) (list "Actions" (transient:command "b" "B" note 'b))))
+    (test-user:settle)
+    (check-equal? '(("Actions" ("a" "A") ("b" "B")) ("Model" ("m" "Opus")) ("Last" ("z" "Z"))) (transient-test:menu))
+    (set! groups '(("Model" . opus)))
+    (check-equal? '(("computed groups that are not lists of a heading and entries" (("Model" . opus)))) (report-messages test-user:settle))
+    (check-equal? '(("Actions" ("a" "A")) ("Last" ("z" "Z"))) (transient-test:menu))
+    (test-user:press! "C-g")))
+
 (transient:define-menu hm "Headings.")
 
 (test "a heading that is not a string is reported, named by the procedure given it"
@@ -119,6 +137,7 @@
   (check-raises (test-runner:raised-with 'transient:add! "not an entry") (transient:add! m #f 'entry))
   (check-raises (test-runner:raised-with 'keys:bind! "not a valid key sequence") (transient:add! m #f (transient:command "C-" "Bad" note)))
   (check-raises (test-runner:raised-with 'transient:add-computed! "not a procedure") (transient:add-computed! m #f 'entries))
+  (check-raises (test-runner:raised-with 'transient:add-computed-groups! "not a procedure") (transient:add-computed-groups! m '()))
   (check-raises (test-runner:raised-with 'transient:remove! "not a string") (transient:remove! m 'x))
   (check-raises (test-runner:raised-with 'transient:command "not a string") (transient:command 'k "K" note))
   (check-raises (test-runner:raised-with 'transient:command "neither a string nor a procedure") (transient:command "k" 'k note))

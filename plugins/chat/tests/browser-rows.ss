@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-browser) (cdp page) (views) (buffers) (document) (editing) (chat)
+(import (tuna) (test) (test-runner) (test-browser) (cdp page) (views) (buffers) (document) (editing) (chat) (chat conversation)
         (chat-test fake-talks) (chat-test fake-agents) (chat-test) (views-test settled) (views-test box) (views-test reader)
         (views-test carets) (views-test stops))
 
@@ -12,9 +12,9 @@
 
 (define e (chat-test/fake-talks:start 'echo (getenv "HOME")))
 
-(chat:show! e)
+(chat/conversation:show! e)
 
-(define b (chat:buffer e))
+(define b (chat/conversation:buffer e))
 
 (chat-test/fake-talks:add! e 'user "A question")
 (chat-test/fake-talks:reply! e "An answer of one line.\n\n")
@@ -29,7 +29,7 @@
 
 ;; The reader tells a drawn line by its text, and a chat holds more
 ;; than one empty line, so the prompt is given some.
-(views:set-point! v (chat:prompt-start e))
+(views:set-point! v (chat/conversation:prompt-start e))
 (test-browser:type! page "a draft of some words")
 (settle!)
 
@@ -63,7 +63,7 @@
   (check-equal? 1 (length (test-browser:call (lambda () (page-query page ".node[data-tuna-at~=\"stops-children\"] > .chat-actions")))))
   (for-each
     (lambda (x)
-      (views:set-point! v (chat:prompt-start e))
+      (views:set-point! v (chat/conversation:prompt-start e))
       (test-browser:wait-for-applied page)
       (settle!)
       (set! goal #f)

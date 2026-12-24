@@ -1,7 +1,7 @@
 #!tuna
 (import (buffers) (document) (views) (modes) (layout) (files) (ui) (commands) (keys) (hooks) (options) (tables) (web) (haml) (ask)
         (rich-text) (browse-url) (mail store) (mail list) (mail refresher) (mail cleanup) (mail holding)
-        (mail html) (mail picture) (mail address) (mail parts))
+        (mail html) (rich-text picture) (mail address) (mail parts))
 
 (define %self (current-owner))
 
@@ -39,8 +39,6 @@
 (define %most-pictures-read 200)
 (define %largest-picture 10000000)
 (define %largest-published 100000000)
-(define %most-points 50000000)
-(define %most-points-published 300000000)
 
 (define-record-type (%published %make-published %published?)
   (sealed #t)
@@ -491,11 +489,7 @@
        (<= size %largest-picture)
        (<= (+ size (%sum %published-size (%thread-published t))) %largest-published)))
 
-;; A browser takes four bytes for each point it draws, and a file of 50 kB
-;; can hold 400 million of them.
-(define (%points-fit? t points)
-  (and (<= points %most-points)
-       (<= (+ points (%sum %published-points (%thread-published t))) %most-points-published)))
+(define (%points-fit? t points) (picture-points-fit? points (%sum %published-points (%thread-published t))))
 
 ;; A picture that cannot be read shows its description, and the rest of
 ;; its message is still to be read. A page can name any file sent with

@@ -15,14 +15,19 @@
     (passes "restart/first.ss" home)
     (passes "restart/second.ss" home)))
 
-(test "a chat whose Pi's holder is gone starts Pi again on its session, with pi:command as the configuration sets it"
+(test "a shell command that runs in a held Pi, and what waits in its queue, are known to the next Tuna"
+  (let ([home (made-home "shell")])
+    (passes "restart/shell.ss" home)
+    (passes "restart/shell-again.ss" home)))
+
+(test "a chat whose Pi's holder is gone starts Pi again on its session, with pi/client:command as the configuration sets it"
   (let ([home (made-home "relaunched")])
     (passes "restart/first.ss" home)
     (let* ([pi (call-with-input-file (string-append home "/pi-pid") read)]
            [holder (processes-test/holding:parent pi)])
       (processes-test/holding:kill! holder 9)
       (check (processes-test/holding:ended-within? (list pi holder) 3)))
-    ;; The configuration sets pi:command, as it runs before pi starts the
+    ;; The configuration sets pi/client:command, as it runs before pi starts the
     ;; chats it saved; a test file's form could run after.
     (test-runner:make-home! home "restart/relaunched-init.ss")
     (passes "restart/relaunched.ss" home)))

@@ -131,6 +131,12 @@
   (check-raises (raised? 'ask:multiple-choice "not a non-empty list of ask:option values") (ask:multiple-choice "Q? " '()))
   (check-raises (raised? 'ask:password "not a string") (ask:password 'pw)))
 
+(test "a one-key choice's default is one of its options, and its reader gets it when one is given"
+  (let ([options (list (ask:option "s" "stop" 'stop) (ask:option "l" "leave" 'leave))])
+    (options:with ([ask:multiple-choice-reader (case-lambda [(question options) 'none] [(question options default) (ask:option-value default)])])
+      (check-equal? '(none leave) (list (ask:multiple-choice "Q? " options) (ask:multiple-choice "Q? " options (cadr options))))
+      (check-raises (raised? 'ask:multiple-choice "not one of the options") (ask:multiple-choice "Q? " options (ask:option "s" "stop" 'stop))))))
+
 (saved:define-saved %answers '() (lambda (v) (and (list? v) (for-all string? v))))
 
 (test "a line with a history: its reader gets the question, the text the answer starts as or #f, and the saved data of earlier answers; anything else raises"

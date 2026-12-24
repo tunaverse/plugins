@@ -1,7 +1,7 @@
-(import (tuna) (test-runner) (processes) (pi) (pi-test))
+(import (tuna) (test-runner) (processes) (pi client) (pi-test))
 
 (define chat (pi-test:started (getenv "HOME") "kept-session"))
-(define old (pi:chat-process chat))
-(pi-test:in-task (lambda () (pi:restart! chat)))
+(define old (pi/client:chat-process chat))
+(pi-test:in-task (lambda () (pi/client:restart! chat)))
 (test-runner:wait-until
   (lambda () (exists (lambda (p) (and (processes:held? p) (not (eq? p old)))) (processes:all))))

@@ -36,7 +36,15 @@
     (test-user:press! "y")
     (check-equal? #t (minibuffer-test/reading:result r))))
 
+(test "with a default, the question says which key RET stands for, and RET gives its value"
+  (let ([r (minibuffer-test/reading:start! (lambda () (ask:multiple-choice "Checked out.  " options (cadr options))))])
+    (check-equal? '("Checked out.  [d]etach HEAD & delete, [c]heckout main & delete, or [a]bort (RET for c) ") (minibuffer-test/screen:questions))
+    (test-user:press! "RET")
+    (check-equal? "main" (minibuffer-test/reading:result r))))
+
 (test "minibuffer:read-multiple-choice checks its arguments"
+  (check-raises (test-runner:raised-with 'minibuffer:read-multiple-choice "neither one of the options nor #f")
+    (minibuffer:read-multiple-choice "Q? " options "d"))
   (check-raises (test-runner:raised-with 'minibuffer:read-multiple-choice "not a string") (minibuffer:read-multiple-choice 'q options))
   (check-raises (test-runner:raised-with 'minibuffer:read-multiple-choice "not a non-empty list of ask:option values")
     (minibuffer:read-multiple-choice "Q? " '())))

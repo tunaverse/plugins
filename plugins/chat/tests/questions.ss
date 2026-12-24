@@ -1,17 +1,17 @@
-(import (tuna) (test) (test-user) (buffers) (document) (views) (layout) (chat) (chat-test fake-talks) (chat-test fake-agents) (chat-test))
+(import (tuna) (test) (test-user) (buffers) (document) (views) (layout) (chat) (chat conversation) (chat questions) (chat-test fake-talks) (chat-test fake-agents) (chat-test))
 
 (define e (chat-test/fake-talks:start 'echo (getenv "HOME")))
 
-(chat:show! e)
+(chat/conversation:show! e)
 
-(define b (chat:buffer e))
+(define b (chat/conversation:buffer e))
 
 (define (answered) (chat-test/fake-talks:talk-answered e))
 
 (define (questions) (test-user:elements (test-user:screen) "chat-question"))
 
 (define (in-prompt?)
-  (let ([p (views:point (chat-test:view))]) (and (>= p (chat:prompt-start e)) (<= p (chat:prompt-end e)))))
+  (let ([p (views:point (chat-test:view))]) (and (>= p (chat/conversation:prompt-start e)) (<= p (chat/conversation:prompt-end e)))))
 
 (test "a question is drawn above the prompt, and point stays in the prompt"
   (test-user:type! "draft")
@@ -88,16 +88,16 @@
     (check-equal? '() (questions))
     (check-equal? before (length (answered))))
   (chat-test/fake-talks:queue! e '() '("queued"))
-  (views:set-point! (chat-test:view) (chat:prompt-start e))
+  (views:set-point! (chat-test:view) (chat/conversation:prompt-start e))
   (test-user:press! "C-c C-k")
   (check-equal? "queued\ndraft!" (chat-test:prompt-text e)))
 
 (test "RET where no question is raises, and so does an answers list with no row at point"
-  (chat:set-prompt! e "")
+  (chat/conversation:set-prompt! e "")
   (chat-test/fake-talks:reply! e "Said")
   (test-user:settle)
-  (check-equal? '("no question is at point") (chat-test:reports-during (lambda () (chat-test:at! b "Said") (chat-test:run! chat:answer))))
-  (check-equal? '("no question is at point") (chat-test:reports-during (lambda () (chat-test:run! chat:go-to-answer)))))
+  (check-equal? '("no question is at point") (chat-test:reports-during (lambda () (chat-test:at! b "Said") (chat-test:run! chat/questions:answer))))
+  (check-equal? '("no question is at point") (chat-test:reports-during (lambda () (chat-test:run! chat/questions:go-to-answer)))))
 
 ;; Each with the message a RET off the answers gives, and what TAB, then
 ;; typing or nothing, then RET answers.

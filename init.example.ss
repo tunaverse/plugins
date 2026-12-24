@@ -232,19 +232,12 @@
 ;;; Chats
 (use-plugin pi)
 (use-plugin chat)
-(use-plugin pi-chat)
-(use-plugin pi-picker)
-(use-plugin chat-picker)
 (use-plugin terminal-agents)
 (use-plugin agent-picker)
 (use-plugin agent-list
   (config
     (sidebar:add! "Agents" 'robot agent-list:buffer)))
-(use-plugin pi-menu)
 (use-plugin acp)
-(use-plugin acp-chat)
-(use-plugin acp-picker)
-(use-plugin acp-menu)
 
 ;;; Voice
 (use-plugin voice)

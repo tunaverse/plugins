@@ -751,6 +751,8 @@
 
 (define %choices (make-weak-eq-hashtable))
 
+(define %default-choices (make-weak-eq-hashtable))
+
 (modes:define-minor-mode multiple-choice-mode
   "Whether point is in a prompt that waits for a one-key choice."
   (state ()
@@ -797,26 +799,34 @@
   "Answers the one-key choice with the option of the key typed, or says which keys answer."
   (let* ([p (%choice-prompt 'minibuffer:answer-multiple-choice)] [options (eq-hashtable-ref %choices p '())]
          [typed (keys:command-keys)]
-         [chosen (find (lambda (o) (equal? (ask:option-key o) typed)) options)])
+         [chosen (or (find (lambda (o) (equal? (ask:option-key o) typed)) options)
+                     (and (equal? typed "RET") (eq-hashtable-ref %default-choices p #f)))])
     (if chosen
         (exit! p chosen)
         (message! p (string-append "Please answer " (%keys-text options))))))
 
-(define (read-multiple-choice question options)
-  (unless (string? question)
-    (assertion-violation 'minibuffer:read-multiple-choice "not a string" question))
-  (unless (and (list? options) (pair? options) (for-all ask:option? options))
-    (assertion-violation 'minibuffer:read-multiple-choice "not a non-empty list of ask:option values" options))
-  (let* ([full (string-append question (%choices-text options) " ")]
-         [chosen (call-with-setup
-                   (lambda (p)
-                     (eq-hashtable-set! %choices p options)
-                     (add-keymap! p multiple-choice-keymap))
-                   (lambda () (%read full #f #f)))])
-    (unless (ask:option? chosen)
-      (assertion-violation 'minibuffer:read-multiple-choice "the choice was answered with no option" chosen))
-    (echo-area:message! "~a~a" full (ask:option-key chosen))
-    (ask:option-value chosen)))
+(define read-multiple-choice
+  (case-lambda
+    [(question options) (read-multiple-choice question options #f)]
+    [(question options default)
+     (unless (string? question)
+       (assertion-violation 'minibuffer:read-multiple-choice "not a string" question))
+     (unless (and (list? options) (pair? options) (for-all ask:option? options))
+       (assertion-violation 'minibuffer:read-multiple-choice "not a non-empty list of ask:option values" options))
+     (unless (or (not default) (memq default options))
+       (assertion-violation 'minibuffer:read-multiple-choice "neither one of the options nor #f" default))
+     (let* ([full (string-append question (%choices-text options)
+                    (if default (string-append " (RET for " (ask:option-key default) ") ") " "))]
+            [chosen (call-with-setup
+                      (lambda (p)
+                        (eq-hashtable-set! %choices p options)
+                        (eq-hashtable-set! %default-choices p default)
+                        (add-keymap! p multiple-choice-keymap))
+                      (lambda () (%read full #f #f)))])
+       (unless (ask:option? chosen)
+         (assertion-violation 'minibuffer:read-multiple-choice "the choice was answered with no option" chosen))
+       (echo-area:message! "~a~a" full (ask:option-key chosen))
+       (ask:option-value chosen))]))
 
 (define (%input-edited b e)
   (when (and (eq? b buffer) (not (buffers:edit-silent? e)))

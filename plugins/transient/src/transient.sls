@@ -226,6 +226,10 @@
   (sealed #t)
   (fields heading procedure order))
 
+(define-record-type (%computed-headings %make-computed-headings %computed-headings?)
+  (sealed #t)
+  (fields procedure order))
+
 (tables:define-table %entries)
 
 (tables:define-table %computed-groups)
@@ -256,6 +260,13 @@
   (unless (procedure? entries)
     (assertion-violation 'transient:add-computed! "not a procedure" entries))
   (tables:set! %computed-groups (cons menu heading) (%make-computed heading entries (%next-order!))))
+
+(define (add-computed-groups! menu groups)
+  (%check-main-thread 'transient:add-computed-groups!)
+  (%check-menu 'transient:add-computed-groups! menu)
+  (unless (procedure? groups)
+    (assertion-violation 'transient:add-computed-groups! "not a procedure" groups))
+  (tables:set! %computed-groups (cons menu groups) (%make-computed-headings groups (%next-order!))))
 
 (define (set-group-depth! menu heading depth)
   (%check-main-thread 'transient:set-group-depth!)
@@ -472,7 +483,10 @@
   (and (fx= (string-length key) 1) (keys:printing-char? (string-ref key 0))))
 
 (define (%item-order item)
-  (if (%placed? item) (%placed-order item) (%computed-order item)))
+  (cond
+    [(%placed? item) (%placed-order item)]
+    [(%computed? item) (%computed-order item)]
+    [else (%computed-headings-order item)]))
 
 (define (%item-heading item)
   (if (%placed? item) (%placed-heading item) (%computed-heading item)))
@@ -491,6 +505,18 @@
       (fold-left
         (lambda (acc e) (if (eq? (car (car e)) menu) (cons (cdr e) acc) acc))
         '() (tables:entries %computed-groups)))))
+
+(define (%with-computed-headings s items)
+  (apply append
+    (map (lambda (item)
+           (if (%computed-headings? item)
+               (map (lambda (group) (%make-computed (car group) (lambda () (cdr group)) (%computed-headings-order item)))
+                    (or (%call s 'transient:add-computed-groups! (%computed-headings-procedure item)
+                               (lambda (v) (and (list? v) (for-all (lambda (group) (and (pair? group) (string? (car group)) (list? (cdr group)) (for-all entry? (cdr group)))) v)))
+                               "computed groups that are not lists of a heading and entries")
+                        '()))
+               (list item)))
+         items)))
 
 (define (%grouped menu items)
   (define (depth g) (tables:ref %group-depths (cons menu (car g)) 0))
@@ -549,7 +575,7 @@
                  (loop (cdr items) acc)
                  (let ([d (computed-datum (car es))])
                    (each (cdr es) (if d (cons d acc) acc)))))])))
-    (let loop ([groups (%grouped menu (%items menu))] [acc '()])
+    (let loop ([groups (%grouped menu (%with-computed-headings s (%items menu)))] [acc '()])
       (if (pair? groups)
           (let* ([g (car groups)]
                  [heading (and (car g)

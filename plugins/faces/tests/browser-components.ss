@@ -1,6 +1,6 @@
 (import (tuna) (test) (test-browser) (cdp page) (design-tokens) (faces) (buffers) (views) (layout) (layout-split) (editing)
         (echo-area) (status-line) (minibuffer) (completion) (completion-list) (completion-annotations) (files) (file-picker)
-        (command-picker) (transient) (chat) (dired) (faces-test))
+        (command-picker) (transient) (chat) (chat drawing) (dired) (faces-test))
 
 (define page (test-browser:open (page-options [width 1400] [height 1000] [color-scheme (color-scheme light)])))
 
@@ -55,7 +55,7 @@
 (test "a chat notice draws in the interface font and size, and an added line in diff.plus's background"
   (layout:switch-to-buffer
     (buffers:make "*chat-fixture*"
-      '(chat:transcript () (chat:notice ((level . error)) "Failed") (chat:diff () (chat:removed () "old") (chat:added () "new")))))
+      '(chat/drawing:transcript () (chat/drawing:notice ((level . error)) "Failed") (chat/drawing:diff () (chat/drawing:removed () "old") (chat/drawing:added () "new")))))
   (faces-test:set-case! page #f ":root { --tuna-font-size-ui: 13px; --faces-diff-plus-background: rgb(1, 2, 3); }")
   (let* ([shot (faces-test:snapshot page)] [notice (classed shot "chat-notice")])
     (check-equal? '("system-ui" "13px" "rgb(1, 2, 3)")

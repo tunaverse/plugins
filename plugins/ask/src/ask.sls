@@ -35,7 +35,7 @@
   "A procedure of a question that reads a secret and returns it, showing no character typed, keeping it in no history and letting no key typed reach a key record, as Emacs's read-passwd.")
 
 (options:define-option multiple-choice-reader (%no-reader 'ask:multiple-choice-reader) procedure?
-  "A procedure of a question and a list of ask:option values that reads one key and returns the value of its option, as Emacs's read-multiple-choice.")
+  "A procedure of a question, a list of ask:option values, and optionally the one of them that RET gives, that reads one key and returns the value of its option, as Emacs's read-multiple-choice.")
 
 (options:define-option message-writer
   (lambda (text)
@@ -166,7 +166,7 @@
     (assertion-violation 'ask:option-value "not an ask:option" option))
   (%option-value option))
 
-(define (multiple-choice question options)
+(define (%check-options question options)
   (%check-question 'ask:multiple-choice question)
   (unless (and (list? options) (pair? options) (for-all option? options))
     (assertion-violation 'ask:multiple-choice "not a non-empty list of ask:option values" options))
@@ -174,8 +174,18 @@
     (when (pair? keys)
       (when (member (car keys) (cdr keys))
         (assertion-violation 'ask:multiple-choice "two options share a key" (car keys)))
-      (loop (cdr keys))))
-  ((multiple-choice-reader) question options))
+      (loop (cdr keys)))))
+
+(define multiple-choice
+  (case-lambda
+    [(question options)
+     (%check-options question options)
+     ((multiple-choice-reader) question options)]
+    [(question options default)
+     (%check-options question options)
+     (unless (memq default options)
+       (assertion-violation 'ask:multiple-choice "not one of the options" default))
+     ((multiple-choice-reader) question options default)]))
 
 (define (message text)
   (unless (string? text)

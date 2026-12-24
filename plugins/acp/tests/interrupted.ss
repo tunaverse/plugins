@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (acp))
+(import (tuna) (test) (test-runner) (acp client))
 
 (define (at name) (string-append (getenv "HOME") "/" name))
 

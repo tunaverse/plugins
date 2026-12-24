@@ -281,7 +281,7 @@
   (check-raises (syntax-error? "unknown clause") (load-module! '(downloads-test bad-platform)))
   (check-raises (syntax-error? "clause given twice") (load-module! '(downloads-test platform-twice))))
 
-(test "a version or a name that is empty, holds a /, or starts with a . is refused"
+(test "a version that is empty, holds a / or starts with a ., and a name that is empty or starts with a ., is refused"
   (for-each
     (lambda (version)
       (check-raises (test-runner:raised-with 'downloads:artifact "not a version: empty, holding a /, or starting with .")
@@ -294,8 +294,15 @@
         (downloads:fetch! name))
       (check-raises (test-runner:raised-with 'downloads:path "not an artifact's name in downloads:artifacts")
         (downloads:path name)))
-    '(.. |a/b| |.hidden|))
+    '(.. || |.hidden|))
   (check-raises (test-runner:raised-with 'downloads:file "not a file name") (downloads-test:file-entry model "../x")))
+
+(test "an artifact of a module inside a plugin, whose name holds a /, is one folder on disk"
+  (tables:set! downloads:artifacts 'test/inside:model
+    (downloads:artifact "the inner model" "1" [any (downloads-test:file-entry model "model.bin")]))
+  (options:with ([downloads:when-missing (downloads:missing always)])
+    (check-equal? (string-append (downloads-test:version-folder "test%2Finside:model" "1") "/model.bin") (downloads-test:fetch 'test/inside:model)))
+  (check (file-exists? (string-append (downloads-test:downloads-folder) "/test%2Finside:model.log"))))
 
 (test "an address that is not https or http, or names no host, is refused"
   (for-each

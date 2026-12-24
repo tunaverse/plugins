@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test-runner) (processes) (saved) (pi) (test-pi) (pi-test) (hooks) (processes-test holding))
+(import (tuna) (test-runner) (processes) (saved) (pi client) (test-pi) (pi-test) (hooks) (processes-test holding))
 
 (define unreachable
   "Pi may still run on this session where this Tuna cannot take it back, as in another Tuna of this data folder; no second Pi is started here.")
@@ -7,10 +7,14 @@
 (define (unanswered id)
   (format "Pi may still run on this session: held program ~a does not answer, so what it runs is not known; no second Pi is started here." id))
 
-(define (chat-on session-id) (find (lambda (c) (equal? session-id (pi:chat-session-id c))) (pi:chats)))
+(define (unclaimed)
+  (string-append "! (start) processes: held programs that no plugin took back are kept: pi --mode rpc --session-id kept-session --extension "
+    (path-parent (path-parent (path-parent (module-file '(pi client))))) "/extension/tuna-tree.js; processes:stop-unclaimed ends them\n"))
+
+(define (chat-on session-id) (find (lambda (c) (equal? session-id (pi/client:chat-session-id c))) (pi/client:chats)))
 
 (define (saved-file home)
-  (string-append home "/.local/share/tuna/saved/" (saved:relative-file '(pi) '%chats)))
+  (string-append home "/.local/share/tuna/saved/" (saved:relative-file '(pi client) '%chats)))
 
 (define (saved-chats)
   (let ([file (saved-file (getenv "HOME"))])
@@ -19,7 +23,7 @@
 (define (saved-held-id session-id)
   (exists (lambda (e) (and (equal? session-id (vector-ref e 0)) (vector-ref e 2))) (saved-chats)))
 
-(define (pid-of chat) (let ([p (pi:chat-process chat)]) (and p (processes:pid p))))
+(define (pid-of chat) (let ([p (pi/client:chat-process chat)]) (and p (processes:pid p))))
 
 (define (signal-holder! home name)
   (processes:run "kill" (list name (number->string (processes-test/holding:kept (string-append home "/holder-pid"))))))
@@ -43,7 +47,7 @@
   (let ([new #f])
     (define (hold f) (test-pi:hold! f "get_state") (set! new f))
     (hooks:add! test-pi:fake-started hold)
-    (let ([task (pi-test:in-task (lambda () (pi:restart! chat)))])
+    (let ([task (pi-test:in-task (lambda () (pi/client:restart! chat)))])
       (test-runner:wait-until (lambda () (and new (member "get_state" (test-pi:request-types new)))))
       (hooks:remove! test-pi:fake-started hold)
       (values task new))))
@@ -52,8 +56,8 @@
 ;; start.
 (define (start-slowly! session-id)
   (processes-test/holding:slow-holders! 3)
-  (let ([chat (pi:start (getenv "HOME") session-id)])
-    (processes-test/holding:keep! "held-id" (processes:id (pi:chat-process chat)))
+  (let ([chat (pi/client:start (getenv "HOME") session-id)])
+    (processes-test/holding:keep! "held-id" (processes:id (pi/client:chat-process chat)))
     (test-runner:wait-until
       (lambda ()
-        (and (saved-held-id session-id) (processes-test/holding:starting? (processes:id (pi:chat-process chat))))))))
+        (and (saved-held-id session-id) (processes-test/holding:starting? (processes:id (pi/client:chat-process chat))))))))

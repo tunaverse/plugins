@@ -1,4 +1,4 @@
-(import (tuna) (test-runner) (pi) (test-pi) (pi-test) (pi-test reopening) (processes-test holding))
+(import (tuna) (test-runner) (pi client) (test-pi) (pi-test) (pi-test reopening) (processes-test holding))
 
 (define chat (pi-test:started (getenv "HOME") "kept-session"))
 
@@ -6,6 +6,6 @@
 
 (test-pi:say! (pi-test:fake chat) (test-pi:ui-request "q1" "confirm" '("title" . "Sure?")))
 (test-runner:wait-until (lambda () (equal? '(1) (saved-dialogs))))
-(pi:answer! chat (car (pi:chat-dialogs chat)) #t)
+(pi/client:answer! chat (car (pi/client:chat-dialogs chat)) #t)
 (test-runner:wait-until (lambda () (equal? '(0) (saved-dialogs))))
 (processes-test/holding:kill-self!)

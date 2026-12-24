@@ -1,0 +1,10 @@
+@layer defaults, themes, preferences;
+
+/* In a buffer, views wraps each child node in a .node element, drawn as
+   its contents, so spacing goes on the element inside it. */
+@layer defaults {
+  .pi-summary > .node + .node > *,
+  .pi-extension-message > .node + .node > * {
+    margin-block-start: var(--tuna-space-4);
+  }
+}

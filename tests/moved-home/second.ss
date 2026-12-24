@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (test-user) (commands) (buffers) (document) (views) (layout) (files) (files-test) (save-place) (persist-text-scale)
-        (undo) (undo-log) (projects) (scratch) (dired) (file-tree) (file-tree-test) (terminal) (terminal-test) (pi) (pi-test) (acp) (acp-test)
+        (undo) (undo-log) (projects) (scratch) (dired) (file-tree) (file-tree-test) (terminal) (terminal-test) (pi client) (pi-test) (acp client) (acp-test)
         (agents) (agents-test) (sidebar) (git-commit) (git-changes) (git-changes-test) (git-test repositories))
 
 (define expand files-test:expand)
@@ -39,10 +39,10 @@
     (terminal-test:wait-for t "in work/app")))
 
 (test "chats and agents are in their folders"
-  (check-equal? (list (expand "~/work/app")) (map pi:chat-directory (pi:chats)))
-  (pi-test:idle (car (pi:chats)))
-  (check-equal? (list (expand "~/work/app")) (map acp:session-directory (acp:sessions)))
-  (acp-test:idle (car (acp:sessions)))
+  (check-equal? (list (expand "~/work/app")) (map pi/client:chat-directory (pi/client:chats)))
+  (pi-test:idle (car (pi/client:chats)))
+  (check-equal? (list (expand "~/work/app")) (map acp/client:session-directory (acp/client:sessions)))
+  (acp-test:idle (car (acp/client:sessions)))
   (let ([gone (find (lambda (a) (equal? "Gone" (agents:title a))) (agents:all))])
     (check-equal? (list (expand "~/work/app/src/") (expand "~/work/app/")) (list (agents:folder gone) (agents:project gone)))
     (check-equal? (list (expand "~/work/app/~x/")) (map agents:folder (agents:children gone)))))

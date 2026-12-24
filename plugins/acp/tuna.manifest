@@ -13,3 +13,13 @@
   (commit "0d9a09c8c1bd0c4395b7529d2d42d600a40177d0")
   (library-directories ("src" . "build/obj/src"))
   (build))
+(library chez-haml
+  (git "https://github.com/jaybonthius/chez-haml.git")
+  (commit "ec84c27bc73ce1b5972279c54def256e15d86ea8")
+  (library-directories ("src" . "build/obj/src"))
+  (build))
+(library chez-html
+  (git "https://github.com/jaybonthius/chez-html.git")
+  (commit "844d5df519c3eff41cd05422b0eb7ef0343e0c9f")
+  (library-directories ("src" . "build/obj/src"))
+  (build))

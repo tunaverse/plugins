@@ -1,11 +1,11 @@
-(import (test) (acp) (acp-test))
+(import (test) (acp client) (acp-test))
 
 (acp-test:use-fake!)
 
 (define s (acp-test:started (getenv "HOME")))
 
-(acp:set-config-option! s (acp:session-model s) "haiku")
+(acp/client:set-config-option! s (acp/client:session-model s) "haiku")
 
-(call-with-output-file (string-append (getenv "HOME") "/closed-id") (lambda (p) (write (acp:session-id s) p)))
+(call-with-output-file (string-append (getenv "HOME") "/closed-id") (lambda (p) (write (acp/client:session-id s) p)))
 
-(acp:close! s)
+(acp/client:close! s)

@@ -1,4 +1,4 @@
-(import (tuna) (test) (acp) (acp-test) (acp-test fake))
+(import (tuna) (test) (acp client) (acp-test) (acp-test fake))
 
 ;; 02:30 on 8 March 2026, the first time below as a wall time, is in this
 ;; zone's spring-forward gap.
@@ -10,8 +10,8 @@
 
 (define cwd
   (let ([s (acp-test:started home)])
-    (acp:close! s)
-    (car (call-with-input-file (format "~a/sessions/~a.meta" (acp-test/fake:folder) (acp:session-id s)) read))))
+    (acp/client:close! s)
+    (car (call-with-input-file (format "~a/sessions/~a.meta" (acp-test/fake:folder) (acp/client:session-id s)) read))))
 
 ;; The stand-in agent gives the third item of a session's meta file as its
 ;; updatedAt.
@@ -20,7 +20,7 @@
     (lambda (p) (write (list cwd #f text) p))))
 
 (define (updated id)
-  (let ([t (acp:saved-session-updated (find (lambda (v) (equal? id (acp:saved-session-id v))) (acp:saved-sessions 'fake home)))])
+  (let ([t (acp/client:saved-session-updated (find (lambda (v) (equal? id (acp/client:saved-session-id v))) (acp/client:saved-sessions 'fake home)))])
     (and t (list (time-second t) (time-nanosecond t)))))
 
 (updated! "zulu-in-gap" "2026-03-08T02:30:00Z")

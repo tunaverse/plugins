@@ -1,5 +1,5 @@
 #!tuna
-(import (chat-test fake-talks) (agents) (chat) (buffers) (document) (views) (modes) (hooks) (tables) (saved) (haml))
+(import (chat-test fake-talks) (agents) (chat) (chat conversation) (chat drawing) (chat pictures) (chat questions) (chat source) (buffers) (document) (views) (modes) (hooks) (tables) (saved) (haml))
 
 (saved:define-saved echo-history '() list?)
 
@@ -20,38 +20,44 @@
 (define (%draw-item t item open?)
   (let ([key (vector-ref item 0)] [text (vector-ref item 2)])
     (case (vector-ref item 1)
-      [(reply) (apply chat:reply (list (cons 'key key)) (chat:markdown-blocks text (chat:text-state live) 0))]
-      [(history) (apply chat:reply (list (cons 'key key)) (chat:markdown-blocks text (chat:text-state history) 0))]
-      [(notice) (chat:notice (list (cons 'key key) '(level . error)) text "\n")]
+      [(reply) (apply chat/drawing:reply (list (cons 'key key)) (chat/drawing:markdown-blocks text (chat/drawing:text-state live) 0))]
+      [(history) (apply chat/drawing:reply (list (cons 'key key)) (chat/drawing:markdown-blocks text (chat/drawing:text-state history) 0))]
+      [(notice) (chat/drawing:notice (list (cons 'key key) '(level . error)) text "\n")]
       [(thinking)
-       (let ([unfolded? (open? 0 (chat:thinking-shown?))])
-         (chat:reply (list (cons 'key key))
-           (apply chat:thinking (list (cons 'key 0) (cons 'open unfolded?))
-             (chat:header '() "Thinking\n")
-             (if unfolded? (chat:markdown-blocks text (chat:text-state live) 0) '()))))]
-      [else (apply chat:user-message (list (cons 'key key)) (chat:markdown-blocks text (chat:text-state live) 0))])))
+       (let ([unfolded? (open? 0 (chat/drawing:thinking-shown?))])
+         (chat/drawing:reply (list (cons 'key key))
+           (apply chat/drawing:thinking (list (cons 'key 0) (cons 'open unfolded?))
+             (chat/drawing:header '() "Thinking\n")
+             (if unfolded? (chat/drawing:markdown-blocks text (chat/drawing:text-state live) 0) '()))))]
+      [(pictures) (chat/drawing:reply (list (cons 'key key)) (chat/pictures:figures t 'pictures text))]
+      [else (apply chat/drawing:user-message (list (cons 'key key)) (chat/drawing:markdown-blocks text (chat/drawing:text-state live) 0))])))
 
 (define (%draw-question t q)
   (let ([answers (caddr q)])
-    (apply chat:question '()
-      (chat:header '() (cadr q) "\n")
+    (apply chat/drawing:question '()
+      (chat/drawing:header '() (cadr q) "\n")
       (cond
-        [(eq? answers 'field) (list (chat:field '((key . field)) "\n") (chat:actions '() (chat:answer-button '((value . field)) "Answer") "\n"))]
+        [(eq? answers 'field) (list (chat/drawing:field '((key . field)) "\n") (chat/drawing:actions '() (chat/questions:answer-button '((value . field)) "Answer") "\n"))]
         [(eq? answers 'lines)
-         (list (chat:field '((key . field) (lines . #t)) "\n") (chat:actions '() (chat:answer-button '((value . field)) "Answer") "\n"))]
+         (list (chat/drawing:field '((key . field) (lines . #t)) "\n") (chat/drawing:actions '() (chat/questions:answer-button '((value . field)) "Answer") "\n"))]
         [(eq? answers 'buttons)
-         (list (chat:actions '() (chat:answer-button '((value . #t)) "Yes") " " (chat:answer-button '((value . #f)) "No") "\n"))]
-        [else (list (chat:answers (list (cons 'answers answers))) (chat:actions '() (chat:cancel-button '() "Cancel") "\n"))]))))
+         (list (chat/drawing:actions '() (chat/questions:answer-button '((value . #t)) "Yes") " " (chat/questions:answer-button '((value . #f)) "No") "\n"))]
+        [else (list (chat/drawing:answers (list (cons 'answers answers))) (chat/drawing:actions '() (chat/questions:cancel-button '() "Cancel") "\n"))]))))
+
+(define takes-pictures (make-parameter #t))
+
+(define holds (make-parameter (quote ())))
 
 (define (%sender how)
-  (lambda (t text)
+  (lambda (t content)
     (cond
-      [(string=? text "busy") (raise (condition (%make-busy) (make-message-condition "it is busy")))]
-      [(string=? text "refuse") (chat:refuse "Echo refuses that")]
-      [else (chat-test/fake-talks:talk-sent-set! t (cons (cons how text) (chat-test/fake-talks:talk-sent t)))])))
+      [(equal? content "busy") (raise (condition (%make-busy) (make-message-condition "it is busy")))]
+      [(equal? (chat/source:content-text content) "refuse") (chat/source:refuse "Echo refuses that")]
+      [else (chat-test/fake-talks:talk-sent-set! t (cons (cons how content) (chat-test/fake-talks:talk-sent t)))])))
 
 (define (%fork t item)
-  (chat-test/fake-talks:talk-sent-set! t (cons (cons 'fork (vector-ref item 0)) (chat-test/fake-talks:talk-sent t))))
+  (chat-test/fake-talks:talk-sent-set! t (cons (cons 'fork (vector-ref item 0)) (chat-test/fake-talks:talk-sent t)))
+  (values t (vector-ref item 2)))
 
 (define (%answer t q value)
   (chat-test/fake-talks:talk-answered-set! t (cons (cons (car q) value) (chat-test/fake-talks:talk-answered t)))
@@ -59,9 +65,7 @@
 
 (define (%drop-question t q)
   (chat-test/fake-talks:talk-questions-set! t (remq q (chat-test/fake-talks:talk-questions t)))
-  (chat:changed! t))
-
-(define (%activity t) (if (chat-test/fake-talks:talk-working? t) "running" "idle"))
+  (chat/conversation:changed! t))
 
 (define (%state t)
   (cond
@@ -83,7 +87,8 @@
 
 (define (%queue t)
   (let ([q (chat-test/fake-talks:talk-queue t)])
-    (values (car q) (cdr q))))
+    (append (map (lambda (text) (chat/source:queued (chat/source:delivery next-step) text)) (car q))
+            (map (lambda (text) (chat/source:queued (chat/source:delivery turn-end) text)) (cdr q)))))
 
 (define (%refuse-edits node edit) #f)
 
@@ -97,82 +102,99 @@
 (define (panel open?)
   (let ([open (open? 'panel #f)])
     (apply %panel (list (cons 'key 'panel) (cons 'open open))
-      (chat:header '() "Panel\n")
-      (if open (list (chat:message '() "Inside\n")) '()))))
+      (chat/drawing:header '() "Panel\n")
+      (if open (list (chat/drawing:message '() "Inside\n")) '()))))
 
 (define (%parts parts)
   (lambda (t open?) (map (lambda (d) (if (procedure? d) (d open?) d)) (parts t))))
 
-(define (%restart t)
+(define (settle! t choice)
+  (chat-test/fake-talks:talk-answered-set! t (cons (cons 'trouble choice) (chat-test/fake-talks:talk-answered t)))
   (chat-test/fake-talks:talk-restarts-set! t (+ 1 (chat-test/fake-talks:talk-restarts t)))
   (chat-test/fake-talks:exited! t #f))
 
-(chat:define-source echo
-  (conversation? (chat-test/fake-talks:of-kind 'echo))
-  (conversations (chat-test/fake-talks:live 'echo))
-  (title "Echo")
-  (mode mode)
-  (directory chat-test/fake-talks:talk-directory)
-  (session chat-test/fake-talks:talk-session)
-  (start (lambda (folder) (chat-test/fake-talks:start 'echo folder)))
-  (items chat-test/fake-talks:talk-items)
-  (item-key (lambda (item) (vector-ref item 0)))
-  (draw-item %draw-item)
-  (activity %activity)
-  (state %state)
-  (history echo-history)
-  (drafts echo-drafts)
-  (send (%sender 'send))
-  (send-now (%sender 'send-now))
-  (follow-up (%sender 'follow-up))
-  (cancel %take-queue)
-  (take-queue %take-queue)
-  (queue %queue)
-  (refused? busy?)
-  (item-text (lambda (item) (vector-ref item 2)))
-  (questions chat-test/fake-talks:talk-questions)
-  (question-id car)
-  (draw-question %draw-question)
-  (answer %answer)
-  (cancel-question %drop-question)
-  (above (%parts chat-test/fake-talks:talk-above))
-  (below (%parts chat-test/fake-talks:talk-below))
-  (restart %restart)
-  (restartable? chat-test/fake-talks:talk-exited?)
-  (commands (lambda (t) '(("echo" . "Says it again") ("plain" . #f))))
-  (kill chat-test/fake-talks:end!)
-  (fork %fork)
-  (name chat-test/fake-talks:talk-name)
-  (doing %doing)
-  (last-turn chat-test/fake-talks:talk-turn)
-  (subagents %subagents))
+(define (%trouble t)
+  (let ([exited? (chat-test/fake-talks:talk-exited? t)])
+    (cond
+      [(chat/source:trouble? exited?) exited?]
+      [exited? (chat/source:trouble #f "Restart Echo" (lambda () (settle! t 'restart)))]
+      [else #f])))
 
-(chat:define-source parrot
-  (conversation? (chat-test/fake-talks:of-kind 'parrot))
-  (conversations (chat-test/fake-talks:live 'parrot))
-  (title "Parrot")
-  (mode mode)
-  (directory chat-test/fake-talks:talk-directory)
-  (session chat-test/fake-talks:talk-session)
-  (start (lambda (folder) (chat-test/fake-talks:start 'parrot folder)))
-  (items chat-test/fake-talks:talk-items)
-  (item-key (lambda (item) (vector-ref item 0)))
-  (draw-item %draw-item)
-  (activity %activity)
-  (state %state)
-  (history parrot-history)
-  (drafts parrot-drafts)
-  (send (%sender 'send))
-  (cancel (lambda (t) '()))
-  (questions chat-test/fake-talks:talk-questions)
-  (question-id car)
-  (draw-question %draw-question)
-  (answer %answer)
-  (cancel-question %drop-question)
-  (queue %queue)
-  (status (lambda (t) (list "Parrot" #f (%activity t))))
-  (kill chat-test/fake-talks:end!))
+(chat/source:define-source echo
+  (session
+    [title "Echo"]
+    [mode mode]
+    [conversation? (chat-test/fake-talks:of-kind 'echo)]
+    [conversations (chat-test/fake-talks:live 'echo)]
+    [start (lambda (folder) (chat-test/fake-talks:start 'echo folder))]
+    [id chat-test/fake-talks:talk-session]
+    [folder chat-test/fake-talks:talk-directory]
+    [state %state]
+    [close! chat-test/fake-talks:end!]
+    [name chat-test/fake-talks:talk-name]
+    [fork-here! %fork])
+  (transcript
+    [items chat-test/fake-talks:talk-items]
+    [item-key (lambda (item) (vector-ref item 0))]
+    [draw %draw-item]
+    [text (lambda (item) (vector-ref item 2))])
+  (prompt
+    [history echo-history]
+    [drafts echo-drafts]
+    [send! (%sender 'send)]
+    [send-now! (%sender 'send-now)]
+    [follow-up! (%sender 'follow-up)]
+    [cancel! %take-queue]
+    [take-queue! %take-queue]
+    [queue %queue]
+    [refused? busy?]
+    [takes-pictures (lambda (t pictures) (takes-pictures))]
+    [holds (lambda () (holds))]
+    [commands (lambda (t) (list (chat/source:slash-command "echo" "Says it again") (chat/source:slash-command "plain" #f)))])
+  (questions
+    [waiting chat-test/fake-talks:talk-questions]
+    [id car]
+    [draw %draw-question]
+    [answer! %answer]
+    [cancel! %drop-question])
+  (status
+    [above (%parts chat-test/fake-talks:talk-above)]
+    [below (%parts chat-test/fake-talks:talk-below)]
+    [trouble %trouble]
+    [doing %doing]
+    [last-turn chat-test/fake-talks:talk-turn]
+    [subagents %subagents]))
 
-(hooks:add! chat-test/fake-talks:changed chat:changed!)
+(chat/source:define-source parrot
+  (session
+    [title "Parrot"]
+    [mode mode]
+    [conversation? (chat-test/fake-talks:of-kind 'parrot)]
+    [conversations (chat-test/fake-talks:live 'parrot)]
+    [start (lambda (folder) (chat-test/fake-talks:start 'parrot folder))]
+    [id chat-test/fake-talks:talk-session]
+    [folder chat-test/fake-talks:talk-directory]
+    [state %state]
+    [close! chat-test/fake-talks:end!])
+  (transcript
+    [items chat-test/fake-talks:talk-items]
+    [item-key (lambda (item) (vector-ref item 0))]
+    [draw %draw-item])
+  (prompt
+    [history parrot-history]
+    [drafts parrot-drafts]
+    [send! (%sender 'send)]
+    [cancel! (lambda (t) '())]
+    [queue %queue])
+  (questions
+    [waiting chat-test/fake-talks:talk-questions]
+    [id car]
+    [draw %draw-question]
+    [answer! %answer]
+    [cancel! %drop-question])
+  (status
+    [fields (lambda (t) (list "Parrot" #f (chat/conversation:idle-text t)))]))
 
-(tables:set! chat:block-kinds %panel)
+(hooks:add! chat-test/fake-talks:changed chat/conversation:changed!)
+
+(tables:set! chat/drawing:block-kinds %panel)

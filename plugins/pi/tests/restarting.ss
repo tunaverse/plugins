@@ -25,7 +25,7 @@
 (define (after-kill name file)
   (let ([home (new-home name "restart/unnamed-init.ss")])
     (check-equal? 137 (car (run "restart/restarting-killed.ss" home)))
-    (check-equal? '(0 . "! (start) processes: held programs that no plugin took back are kept: pi --mode rpc --session-id kept-session; processes:stop-unclaimed ends them\n")
+    (check-equal? (cons 0 (pi-test/reopening:unclaimed))
       (run file home))))
 
 (test "a Tuna killed before a restart's new Pi answers leaves the old Pi to the chat, and the new one to be reported"

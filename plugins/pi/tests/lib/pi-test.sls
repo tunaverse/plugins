@@ -1,35 +1,35 @@
 #!tuna
-(import (tuna) (pi) (hooks) (test-pi) (test-runner))
+(import (tuna) (pi client) (hooks) (test-pi) (test-runner))
 
 (define (describe item)
   (cond
-    [(pi:user-message? item) (list 'user (pi:item-key item) (pi:item-entry-id item) (pi:user-message-text item))]
-    [(pi:reply? item)
-     (list 'reply (pi:item-key item) (pi:item-entry-id item) (pi:reply-stop item)
+    [(pi/client:user-message? item) (list 'user (pi/client:item-key item) (pi/client:item-entry-id item) (pi/client:user-message-text item))]
+    [(pi/client:reply? item)
+     (list 'reply (pi/client:item-key item) (pi/client:item-entry-id item) (pi/client:reply-stop item)
            (map (lambda (p)
                   (cond
-                    [(pi:text? p) (list 'text (pi:text-string p))]
-                    [(pi:thinking? p) (list 'thinking (pi:thinking-string p))]
-                    [else (list 'tool (pi:tool-call-name p) (pi:tool-call-state p) (pi:tool-call-output p))]))
-                (pi:reply-parts item)))]
-    [(pi:notice? item) (list 'notice (pi:notice-level item) (pi:notice-text item))]
-    [(pi:summary? item) (list 'summary (pi:summary-kind item) (pi:summary-text item))]
-    [(pi:extension-message? item) (list 'extension (pi:extension-message-type item) (pi:extension-message-text item))]
-    [(pi:shell-command? item) (list 'shell (pi:shell-command-line item))]
+                    [(pi/client:text? p) (list 'text (pi/client:text-string p))]
+                    [(pi/client:thinking? p) (list 'thinking (pi/client:thinking-string p))]
+                    [else (list 'tool (pi/client:tool-call-name p) (pi/client:tool-call-state p) (pi/client:tool-call-output p))]))
+                (pi/client:reply-parts item)))]
+    [(pi/client:notice? item) (list 'notice (pi/client:notice-level item) (pi/client:notice-text item))]
+    [(pi/client:summary? item) (list 'summary (pi/client:summary-kind item) (pi/client:summary-text item))]
+    [(pi/client:extension-message? item) (list 'extension (pi/client:extension-message-type item) (pi/client:extension-message-text item))]
+    [(pi/client:shell-command? item) (list 'shell (pi/client:shell-command-line item))]
     [else item]))
 
-(define (fake chat) (test-pi:fake (pi:chat-process chat)))
+(define (fake chat) (test-pi:fake (pi/client:chat-process chat)))
 
-(define (transcript chat) (map describe (pi:chat-transcript chat)))
+(define (transcript chat) (map describe (pi/client:chat-transcript chat)))
 
-(define (saved-items chat) (filter pi:item-entry-id (pi:chat-transcript chat)))
+(define (saved-items chat) (filter pi/client:item-entry-id (pi/client:chat-transcript chat)))
 
-(define (idle chat) (test-runner:wait-for-value 'idle (lambda () (pi:chat-activity chat))))
+(define (idle chat) (test-runner:wait-for-value 'idle (lambda () (pi/client:chat-activity chat))))
 
 ;; A chat asks Pi four things as it starts, and a test speaks for Pi only
 ;; once their answers are taken in.
 (define (started directory . session-id)
-  (let ([chat (apply pi:start directory session-id)])
+  (let ([chat (apply pi/client:start directory session-id)])
     (answered (fake chat) 4)
     (idle chat)
     chat))
@@ -40,7 +40,7 @@
 (define (in-task thunk)
   (spawn-task
     (lambda (restore)
-      (guard (c [(pi:refused? c) (list 'refused (condition-message c))])
+      (guard (c [(pi/client:refused? c) (list 'refused (condition-message c))])
         (thunk)))))
 
 (define (done? t) (eq? (task-state t) 'done))
@@ -99,6 +99,6 @@
     (set! %activities '())
     seen))
 
-(hooks:add! pi:activity-changed (lambda (chat old new) (set! %activities (cons new %activities))))
+(hooks:add! pi/client:activity-changed (lambda (chat old new) (set! %activities (cons new %activities))))
 
-(hooks:add! pi:editor-text-requested (lambda (chat text) (set! %editor-texts (cons text %editor-texts))))
+(hooks:add! pi/client:editor-text-requested (lambda (chat text) (set! %editor-texts (cons text %editor-texts))))

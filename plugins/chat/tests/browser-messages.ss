@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-browser) (cdp) (cdp page) (design-tokens) (views) (chat) (chat-test fake-talks) (chat-test fake-agents) (chat-test)
+(import (tuna) (test) (test-browser) (cdp) (cdp page) (design-tokens) (views) (chat) (chat conversation) (chat-test fake-talks) (chat-test fake-agents) (chat-test)
         (views-test settled))
 
 (define page (test-browser:open (page-options [width 1200] [height 600] [color-scheme (color-scheme light)])))
@@ -13,7 +13,7 @@
 
 (define e (chat-test/fake-talks:start 'echo (getenv "HOME")))
 
-(define b (chat:buffer e))
+(define b (chat/conversation:buffer e))
 
 ;; A view scrolls no further than its content ends, so the messages after
 ;; the one put on the top line fill the view whatever the text size.
@@ -43,7 +43,7 @@
                  (<= (rectangle-y box) top (+ (rectangle-y box) (rectangle-height box))))))))))
 
 (test "n and p put your message on the view's top line, from a message above it on screen or below it"
-  (chat:show! e)
+  (chat/conversation:show! e)
   (test-browser:wait-for-applied page)
   (chat-test:at! b "Question 3")
   (test-browser:press! page "n")

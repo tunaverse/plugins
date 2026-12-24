@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (hooks) (pi) (test-pi) (pi-test))
+(import (tuna) (test) (test-runner) (hooks) (pi client) (test-pi) (pi-test))
 
 (define chat (pi-test:started (getenv "HOME")))
 
@@ -6,7 +6,7 @@
 
 (define (ref object key) (let ([pair (assoc key object)]) (and pair (cdr pair))))
 
-(define (wait-for-items n) (test-runner:wait-until (lambda () (= n (length (pi:chat-transcript chat))))))
+(define (wait-for-items n) (test-runner:wait-until (lambda () (= n (length (pi/client:chat-transcript chat))))))
 
 (define (wait-for-saved n) (test-runner:wait-until (lambda () (= n (length (pi-test:saved-items chat))))))
 
@@ -40,25 +40,25 @@
   (test-pi:say! f (test-pi:event "message_end" (cons "message" (test-pi:assistant-message "stop" (test-pi:text-block "Hello **there**"))))
                 (test-pi:event "agent_end"))
   (pi-test:barrier f)
-  (check-equal? 'replying (pi:chat-activity chat))
+  (check-equal? 'replying (pi/client:chat-activity chat))
   (settle!)
   (wait-for-saved 2)
   (check-equal? '((user 0 "u1" "Hi") (reply 1 "a1" stop ((text "Hello **there**")))) (pi-test:transcript chat))
-  (let ([reply (cadr (pi:chat-transcript chat))])
-    (check-equal? '(idle "fake-model" #f) (list (pi:chat-activity chat) (pi:reply-model reply) (pi:reply-error reply)))))
+  (let ([reply (cadr (pi/client:chat-transcript chat))])
+    (check-equal? '(idle "fake-model" #f) (list (pi/client:chat-activity chat) (pi/client:reply-model reply) (pi/client:reply-error reply)))))
 
-(test "pi:item-time is when Pi saved the item"
-  (let ([time (pi:item-time chat (cadr (pi:chat-transcript chat)))])
+(test "pi/client:item-time is when Pi saved the item"
+  (let ([time (pi/client:item-time chat (cadr (pi/client:chat-transcript chat)))])
     (check-equal? '(time-utc 1794916800 0) (list (time-type time) (time-second time) (time-nanosecond time))))
-  (check-equal? '(pi:item-time "not an item of a transcript") (pi-test:violation (lambda () (pi:item-time chat "a1")))))
+  (check-equal? '(pi/client:item-time "not an item of a transcript") (pi-test:violation (lambda () (pi/client:item-time chat "a1")))))
 
 (test "a message of yours counts the images it carries, and has no time while Pi has not saved it"
   (let ([with-image '(("role" . "user") ("timestamp" . 1)
                       ("content" . #((("type" . "text") ("text" . "Look")) (("type" . "image") ("data" . "") ("mimeType" . "image/png")))))])
     (test-pi:say! f (test-pi:event "message_start" (cons "message" with-image)) (test-pi:event "message_end" (cons "message" with-image)))
     (wait-for-items 3)
-    (let ([m (list-ref (pi:chat-transcript chat) 2)])
-      (check-equal? '("Look" 1 #f) (list (pi:user-message-text m) (pi:user-message-images m) (pi:item-time chat m))))))
+    (let ([m (list-ref (pi/client:chat-transcript chat) 2)])
+      (check-equal? '("Look" 1 #f) (list (pi/client:user-message-text m) (length (pi/client:user-message-images m)) (pi/client:item-time chat m))))))
 
 (test "after a settle pi reads only the entries since the last it saw"
   (pi-test:activities!)
@@ -70,7 +70,7 @@
   (check-equal? '((user 2 "u2" "Again") (reply 3 "a2" stop ((text "Once more")))) (list-tail (pi-test:transcript chat) 2))
   (check-equal? '(thinking replying idle) (pi-test:activities!)))
 
-(define (call-of n) (cadr (pi:reply-parts (list-ref (pi:chat-transcript chat) n))))
+(define (call-of n) (cadr (pi/client:reply-parts (list-ref (pi/client:chat-transcript chat) n))))
 
 (test "a tool call is called, then running with its output so far, then done with how long it took; its arguments are kept from the start of its run"
   (test-pi:say! f (test-pi:event "agent_start")
@@ -89,17 +89,17 @@
                   (test-pi:event "tool_execution_start" '("toolCallId" . "t1") '("toolName" . "bash") '("args" . (("command" . "ls"))))
                   (test-pi:event "tool_execution_update" '("toolCallId" . "t1") '("toolName" . "bash")
                     '("partialResult" . (("content" . #((("type" . "text") ("text" . "a.txt\n")))))))))
-  (test-runner:wait-until (lambda () (eq? (pi:chat-activity chat) 'running)))
+  (test-runner:wait-until (lambda () (eq? (pi/client:chat-activity chat) 'running)))
   (check-equal? '(reply 4 #f tool-use ((thinking "Let me look") (tool "bash" running "a.txt\n"))) (list-ref (pi-test:transcript chat) 4))
   (check-equal? '("t1" (("command" . "ls")) #f)
-    (list (pi:tool-call-id (call-of 4)) (pi:tool-call-arguments (call-of 4)) (pi:tool-call-duration (call-of 4))))
+    (list (pi/client:tool-call-id (call-of 4)) (pi/client:tool-call-arguments (call-of 4)) (pi/client:tool-call-duration (call-of 4))))
   (test-pi:say! f (test-pi:event "tool_execution_end" '("toolCallId" . "t1") '("toolName" . "bash") '("isError" . #f) '("durationMs" . 1500)
                     '("result" . (("content" . #((("type" . "text") ("text" . "a.txt\nb.txt\n"))
                                                  (("type" . "image") ("data" . "") ("mimeType" . "image/png"))))))))
-  (test-runner:wait-until (lambda () (eq? (pi:chat-activity chat) 'thinking)))
+  (test-runner:wait-until (lambda () (eq? (pi/client:chat-activity chat) 'thinking)))
   (check-equal? '(done "a.txt\nb.txt\n" 1 3/2)
-    (list (pi:tool-call-state (call-of 4)) (pi:tool-call-output (call-of 4)) (pi:tool-call-images (call-of 4))
-          (pi:tool-call-duration (call-of 4)))))
+    (list (pi/client:tool-call-state (call-of 4)) (pi/client:tool-call-output (call-of 4)) (length (pi/client:tool-call-images (call-of 4)))
+          (pi/client:tool-call-duration (call-of 4)))))
 
 (test "a reply that failed keeps its stop reason and Pi's message"
   (let ([failed (append (test-pi:assistant-message "error" (test-pi:text-block "Partial")) '(("errorMessage" . "529 overloaded")))])
@@ -108,26 +108,26 @@
     (test-pi:say! f (test-pi:event "message_start" (cons "message" (test-pi:assistant-message "pending")))
                   (test-pi:event "message_end" (cons "message" failed))))
   (wait-for-items 6)
-  (let ([r (list-ref (pi:chat-transcript chat) 5)])
-    (check-equal? '(error "529 overloaded") (list (pi:reply-stop r) (pi:reply-error r)))))
+  (let ([r (list-ref (pi/client:chat-transcript chat) 5)])
+    (check-equal? '(error "529 overloaded") (list (pi/client:reply-stop r) (pi/client:reply-error r)))))
 
 (test "Pi's failures that are not replies become notices: a failed compaction or retry, an extension's failure or notify"
   (pi-test:activities!)
   (test-pi:say! f (test-pi:event "compaction_start" '("reason" . "threshold")))
-  (test-runner:wait-until (lambda () (eq? (pi:chat-activity chat) 'compacting)))
+  (test-runner:wait-until (lambda () (eq? (pi/client:chat-activity chat) 'compacting)))
   (test-pi:say! f (test-pi:event "compaction_end" '("reason" . "threshold") '("aborted" . #f) '("willRetry" . #f) '("errorMessage" . "too long"))
                 (test-pi:event "auto_retry_start" '("attempt" . 1) '("maxAttempts" . 3) '("delayMs" . 10) '("errorMessage" . "overloaded")))
-  (test-runner:wait-until (lambda () (eq? (pi:chat-activity chat) 'retrying)))
+  (test-runner:wait-until (lambda () (eq? (pi/client:chat-activity chat) 'retrying)))
   (test-pi:say! f (test-pi:event "auto_retry_end" '("success" . #f) '("attempt" . 3) '("finalError" . "still overloaded"))
                 (test-pi:event "extension_error" '("extensionPath" . "/x/guard.ts") '("event" . "tool_call") '("error" . "boom"))
                 (test-pi:ui-request "n1" "notify" '("message" . "Blocked rm") '("notifyType" . "warning")))
-  (test-runner:wait-until (lambda () (= 4 (length (filter pi:notice? (pi:chat-transcript chat))))))
-  (let ([notices (filter pi:notice? (pi:chat-transcript chat))])
+  (test-runner:wait-until (lambda () (= 4 (length (filter pi/client:notice? (pi/client:chat-transcript chat))))))
+  (let ([notices (filter pi/client:notice? (pi/client:chat-transcript chat))])
     (check-equal? '((notice error "Compaction failed: too long") (notice error "Retrying failed: still overloaded")
                     (notice error "Extension /x/guard.ts: boom") (notice warning "Blocked rm"))
                   (map pi-test:describe notices))
-    (check-equal? '((6 . 0) (6 . 1) (6 . 2) (6 . 3)) (map pi:item-key notices))
-    (check-equal? '(#f #f #f #f) (map pi:item-entry-id notices)))
+    (check-equal? '((6 . 0) (6 . 1) (6 . 2) (6 . 3)) (map pi/client:item-key notices))
+    (check-equal? '(#f #f #f #f) (map pi/client:item-entry-id notices)))
   (check-equal? '(compacting thinking retrying thinking) (pi-test:activities!)))
 
 (test "once the run settles, the entries hold its messages, tool results complete their calls, and notices stay after what they followed"
@@ -138,7 +138,7 @@
                   (notice error "Compaction failed: too long") (notice error "Retrying failed: still overloaded")
                   (notice error "Extension /x/guard.ts: boom") (notice warning "Blocked rm"))
                 (list-tail (pi-test:transcript chat) 4))
-  (check-equal? 3/2 (pi:tool-call-duration (call-of 4))))
+  (check-equal? 3/2 (pi/client:tool-call-duration (call-of 4))))
 
 (test "an extension's message shows when it says so, as do Pi's summaries and a command run with !; an appended entry is read at once"
   (test-pi:append-entry! f '(("type" . "custom_message") ("id" . "c1") ("parentId" . "a4") ("customType" . "subagent-notify")
@@ -157,17 +157,17 @@
                     (shell "make"))
                   (map pi-test:describe (list-tail items 6)))
     (check-equal? '(150000 #f "ok\n" 2)
-      (list (pi:summary-tokens-before (list-ref items 7)) (pi:summary-tokens-before (list-ref items 8))
-            (pi:shell-command-output (list-ref items 9)) (pi:shell-command-exit (list-ref items 9))))))
+      (list (pi/client:summary-tokens-before (list-ref items 7)) (pi/client:summary-tokens-before (list-ref items 8))
+            (pi/client:shell-command-output (list-ref items 9)) (pi/client:shell-command-exit (list-ref items 9))))))
 
-(test "the session's name and thinking level are as Pi announces them, and each change calls pi:chat-changed"
+(test "the session's name and thinking level are as Pi announces them, and each change calls pi/client:chat-changed"
   (let* ([changes 0] [count (lambda (c) (when (eq? c chat) (set! changes (+ changes 1))))])
-    (hooks:add! pi:chat-changed count)
+    (hooks:add! pi/client:chat-changed count)
     (test-pi:say! f (test-pi:event "session_info_changed" '("name" . "Refactor"))
                   (test-pi:event "thinking_level_changed" '("level" . "high")))
-    (test-runner:wait-until (lambda () (equal? "high" (pi:chat-thinking-level chat))))
-    (hooks:remove! pi:chat-changed count)
-    (check-equal? '("Refactor" "high") (list (pi:chat-session-name chat) (pi:chat-thinking-level chat)))
+    (test-runner:wait-until (lambda () (equal? "high" (pi/client:chat-thinking-level chat))))
+    (hooks:remove! pi/client:chat-changed count)
+    (check-equal? '("Refactor" "high") (list (pi/client:chat-session-name chat) (pi/client:chat-thinking-level chat)))
     (check (>= changes 2))))
 
 (test "when an extension moves Pi to another session, Pi refuses the old cursor, and pi reads the whole session and takes its id from Pi's state"
@@ -176,4 +176,4 @@
   (test-pi:append-entry! f (test-pi:entry "n1" #f (test-pi:user-message "Elsewhere")))
   (settle!)
   (test-runner:wait-until (lambda () (equal? (pi-test:transcript chat) '((user 0 "n1" "Elsewhere")))))
-  (check-equal? "other-session" (pi:chat-session-id chat)))
+  (check-equal? "other-session" (pi/client:chat-session-id chat)))

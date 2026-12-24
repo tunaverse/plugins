@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (options) (tables) (processes) (ask) (downloads) (acp) (acp-test) (acp-test fake)
+(import (tuna) (test) (test-runner) (options) (tables) (processes) (ask) (downloads) (acp client) (acp-test) (acp-test fake)
         (downloads-test server))
 
 (define home (getenv "HOME"))
@@ -32,8 +32,8 @@
 
 (define downloaded (string-append home "/.cache/tuna/downloads/test:fake-adapter/1/fake-acp"))
 
-(tables:set! acp:agents 'fake
-  (acp:agent "Fake" (cons "fake-acp" (cdddr fake)) [download 'test:fake-adapter]))
+(tables:set! acp/client:agents 'fake
+  (acp/client:agent "Fake" (cons "fake-acp" (cdddr fake)) [download 'test:fake-adapter]))
 
 (define asked '())
 (define told '())
@@ -50,25 +50,25 @@
 
 (define (take-told!) (let ([t told]) (set! told '()) t))
 
-(define (exited s) (test-runner:wait-until (lambda () (eq? (acp:session-activity s) 'exited))))
+(define (exited s) (test-runner:wait-until (lambda () (eq? (acp/client:session-activity s) 'exited))))
 
-(test "acp:claude runs claude-agent-acp, from the PATH or else from the artifact acp:claude-adapter, Claude's adapter and Claude Code"
-  (check-equal? '("claude-agent-acp") (acp:agent-command 'acp:claude))
-  (check-equal? 'acp:claude-adapter acp:claude-adapter)
+(test "acp/client:claude runs claude-agent-acp, from the PATH or else from the artifact acp/client:claude-adapter, Claude's adapter and Claude Code"
+  (check-equal? '("claude-agent-acp") (acp/client:agent-command 'acp/client:claude))
+  (check-equal? 'acp/client:claude-adapter acp/client:claude-adapter)
   (check-equal? '("Claude's ACP adapter and Claude Code" "0.114.0" "claude-agent-acp")
-    (list (downloads:artifact-title acp:claude-adapter) (downloads:artifact-version acp:claude-adapter)
-          (downloads:artifact-program acp:claude-adapter))))
+    (list (downloads:artifact-title acp/client:claude-adapter) (downloads:artifact-version acp/client:claude-adapter)
+          (downloads:artifact-program acp/client:claude-adapter))))
 
-(test "acp:agent raises when the command's program is not the artifact's program"
-  (check-raises (test-runner:raised-with 'acp:agent "the command's program is not the artifact's program")
-    (acp:agent "Fake" '("other-program") [download 'test:fake-adapter])))
+(test "acp/client:agent raises when the command's program is not the artifact's program"
+  (check-raises (test-runner:raised-with 'acp/client:agent "the command's program is not the artifact's program")
+    (acp/client:agent "Fake" '("other-program") [download 'test:fake-adapter])))
 
 (test "an adapter not downloaded is asked about while its sessions stay starting; a refusal ends them with its sentence"
   (set! answer 'wait)
-  (let ([s (acp:start 'fake home)])
+  (let ([s (acp/client:start 'fake home)])
     (test-runner:wait-until (lambda () (pair? waiting)))
-    (check-equal? 'starting (acp:session-activity s))
-    (check-equal? '(refused "Fake is running") (acp-test:outcome (acp-test:in-task (lambda () (acp:restart! s)))))
+    (check-equal? 'starting (acp/client:session-activity s))
+    (check-equal? '(refused "Fake is running") (acp-test:outcome (acp-test:in-task (lambda () (acp/client:restart! s)))))
     (let ([resume (car waiting)]) (set! waiting '()) (resume (lambda () #f)))
     (exited s)
     (check-equal? '((notice error "Fake could not start: the fake adapter was not downloaded")) (acp-test:transcript s))
@@ -77,11 +77,11 @@
 
 (test "a link whose sessions all closed while its adapter downloaded starts no program"
   (tables:set! downloads:artifacts 'test:other-adapter (fake-adapter "2"))
-  (tables:set! acp:agents 'other (acp:agent "Other" (cons "fake-acp" (cdddr fake)) [download 'test:other-adapter]))
+  (tables:set! acp/client:agents 'other (acp/client:agent "Other" (cons "fake-acp" (cdddr fake)) [download 'test:other-adapter]))
   (set! answer 'wait)
-  (let ([s (acp:start 'other home)])
+  (let ([s (acp/client:start 'other home)])
     (test-runner:wait-until (lambda () (pair? waiting)))
-    (acp:close! s)
+    (acp/client:close! s)
     (let ([resume (car waiting)]) (set! waiting '()) (resume (lambda () #t)))
     (test-runner:wait-until (lambda () (member "Downloaded the fake adapter 2" told)))
     (test-runner:wait-for-batch)
@@ -90,12 +90,12 @@
 
 (test "a yes downloads the adapter, and the sessions start from the program downloaded, with the command's arguments"
   (set! answer #t)
-  (let ([s (acp:start 'fake home)])
+  (let ([s (acp/client:start 'fake home)])
     (acp-test:idle s)
     (check-equal? '("Downloading the fake adapter 1…" "Downloaded the fake adapter 1") (take-told!))
     (check-equal? 1 (length (acp-test/fake:started)))
-    (check-equal? '("fake-acp") (list (car (acp:agent-command 'fake))))
-    (acp:send! s "(exit 1 \"last line\\n\")")
+    (check-equal? '("fake-acp") (list (car (acp/client:agent-command 'fake))))
+    (acp/client:send! s "(exit 1 \"last line\\n\")")
     (exited s)
     (check-equal? (list 'notice 'error (format "Fake exited with status 1. It ran ~a.\nlast line" downloaded))
       (car (reverse (acp-test:transcript s))))))
@@ -104,9 +104,9 @@
   (set! asked '())
   (let ([before (getenv "PATH")])
     (putenv "PATH" (string-append packed ":" before))
-    (let ([s (acp:start 'fake home)])
+    (let ([s (acp/client:start 'fake home)])
       (acp-test:idle s)
-      (acp:send! s "(exit 1 \"\")")
+      (acp/client:send! s "(exit 1 \"\")")
       (exited s)
       (check-equal? '(notice error "Fake exited with status 1.") (car (reverse (acp-test:transcript s)))))
     (putenv "PATH" before))

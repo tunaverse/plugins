@@ -82,6 +82,34 @@
         (let ([tail (memp (lambda (e) (equal? (%ref e "id") since)) all)])
           (and tail (cdr tail))))))
 
+(define %tree-command "/tuna-tree ")
+
+(define (%entry-of f id) (find (lambda (e) (equal? (%ref e "id") id)) (%fake-entries f)))
+
+;; As pi/extension/tuna-tree.js does it in a real Pi.
+(define (%run-tree-command! f request)
+  (let* ([given (lambda (key) (let ([v (%ref request key)]) (if (eq? v 'null) #f v)))] [id (given "id")] [target (%entry-of f id)]
+         [note! (lambda (type parent . fields)
+                  (append-entry! f
+                    (append `(("type" . ,type) ("id" . ,(format "~a-~a" type (length (%fake-entries f)))) ("parentId" . ,parent)
+                              ("timestamp" . "2026-11-17T12:30:00.000Z"))
+                            fields)))])
+    (cond
+      [(equal? (given "action") "label")
+       (note! "label" (%fake-leaf f) (cons "targetId" id) (cons "label" (or (given "label") 'null)))]
+      [(not (equal? (or (given "from") 'null) (%fake-leaf f)))
+       (say! f (event "extension_error" '("extensionPath" . "command:tuna-tree") '("event" . "command") '("error" . "the session has gone on since")))]
+      [else
+       (let* ([said-again? (equal? (%ref target "type") "custom_message")]
+              [place (if (or said-again? (equal? (%ref (%ref target "message") "role") "user")) (%ref target "parentId") id)])
+         (%fake-leaf-set! f place)
+         (when (given "summarize")
+           (note! "branch_summary" place '("summary" . "what was left")))
+         (when said-again?
+           (note! "custom_message" (%fake-leaf f) (assoc "customType" target) (assoc "content" target) (assoc "display" target)))
+         (when (and (given "note") (not said-again?))
+           (note! "custom" place '("customType" . "tuna-tree"))))])))
+
 (define (%default-answer f request)
   (let ([type (%ref request "type")])
     (cond
@@ -91,11 +119,17 @@
          (if entries
              `(("entries" . ,(list->vector entries)) ("leafId" . ,(%fake-leaf f)))
              'unknown))]
-      [(string=? type "get_commands") '(("commands" . #()))]
+      [(string=? type "get_commands") '(("commands" . #((("name" . "tuna-tree") ("source" . "extension")))))]
       [(string=? type "get_session_stats")
        '(("tokens" . (("total" . 1234))) ("cost" . 0.41)
          ("contextUsage" . (("tokens" . 46000) ("contextWindow" . 200000) ("percent" . 23))))]
-      [(string=? type "prompt") '(("disposition" . "started"))]
+      [(string=? type "prompt")
+       (let* ([message (%ref request "message")] [n (string-length %tree-command)])
+         (cond
+           [(and (> (string-length message) n) (string=? (substring message 0 n) %tree-command))
+            (%run-tree-command! f (string->json (substring message n (string-length message))))
+            '(("disposition" . "handled"))]
+           [else '(("disposition" . "started"))]))]
       [else 'none])))
 
 (define (say! f . records)

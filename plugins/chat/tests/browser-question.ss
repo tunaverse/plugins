@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (test-browser) (cdp) (cdp page) (design-tokens) (buffers) (layout) (views) (chat) (chat-test fake-talks) (chat-test fake-agents)
+(import (tuna) (test) (test-user) (test-browser) (cdp) (cdp page) (design-tokens) (buffers) (layout) (views) (chat) (chat conversation) (chat-test fake-talks) (chat-test fake-agents)
         (chat-test) (views-test settled))
 
 (define page (test-browser:open (page-options [width 900] [height 500] [color-scheme (color-scheme light)])))
@@ -20,7 +20,7 @@
 (define (question! id lines)
   (chat-test/fake-talks:ask! e id
     (apply string-append (map (lambda (i) (format "Line ~a of the plan\n" i)) (iota lines))) 'buttons)
-  (chat:show! e)
+  (chat/conversation:show! e)
   (views:set-point! (chat-test:view) 1)
   (test-browser:wait-for-applied page)
   (layout:switch-to-buffer elsewhere)
@@ -44,7 +44,7 @@
     (for-each (lambda (i) (chat-test/fake-talks:reply! t (format "Reply ~a.\n\nIts second paragraph.\n" i))) (iota 40))
     (chat-test/fake-talks:ask! t "q" "Drop it?" 'buttons)
     (test-user:settle)
-    (views:preview-buffer! view (chat:buffer t))
+    (views:preview-buffer! view (chat/conversation:buffer t))
     (test-browser:wait-for-applied page)
     (views-test/settled:settle! page (views:id view))
     (let ([window (box (format "[data-view=\"~a\"]" (views:id view)))] [question (box ".chat-question")])

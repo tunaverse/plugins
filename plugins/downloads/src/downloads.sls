@@ -118,10 +118,18 @@
        #'(define-public id (%define-artifact! 'id (artifact title version clause ...)))]
       [_ (syntax-violation 'downloads:define-artifact "expected (downloads:define-artifact id title-expr version-expr clause ...)" x)])))
 
-;; The name is a folder's, so one that is empty, holds a / or starts with
-;; a . would name a folder outside the artifact's own.
+;; A module inside a plugin has a / in its name, which a folder's cannot
+;; hold.
+(define (%artifact-folder name)
+  (apply string-append
+    (map (lambda (c) (case c [(#\/) "%2F"] [(#\%) "%25"] [else (string c)])) (string->list (symbol->string name)))))
+
+;; One that is empty or starts with a . would name a folder outside the
+;; artifact's own.
+(define (%artifact-name? v) (and (symbol? v) (install-id? (string->symbol (%artifact-folder v)))))
+
 (define (%artifact-of who name)
-  (let ([a (and (install-id? name) (tables:ref artifacts name #f))])
+  (let ([a (and (%artifact-name? name) (tables:ref artifacts name #f))])
     (unless (artifact? a)
       (assertion-violation who "not an artifact's name in downloads:artifacts" name))
     a))
@@ -162,11 +170,11 @@
         (string-append "~" (substring path (string-length home) (string-length path)))
         path)))
 
-(define (%version-folder name a) (format "~a/~a/~a" (%downloads-folder) name (%artifact-version a)))
+(define (%version-folder name a) (format "~a/~a/~a" (%downloads-folder) (%artifact-folder name) (%artifact-version a)))
 
 (define (%part folder) (string-append folder ".part"))
 
-(define (%log-file name) (format "~a/~a.log" (%downloads-folder) name))
+(define (%log-file name) (format "~a/~a.log" (%downloads-folder) (%artifact-folder name)))
 
 (define (%file-in folder entry)
   (string-append folder "/" (if (%archive? entry) (%archive-path entry) (%file-name entry))))
@@ -175,8 +183,8 @@
 
 ;; A version is its folder, its mark and its partial download; its lock
 ;; files outlive it, as the store keeps them.
-(define (%versions name)
-  (let ([folder (format "~a/~a" (%downloads-folder) name)])
+(define (%versions artifact-folder)
+  (let ([folder (format "~a/~a" (%downloads-folder) artifact-folder)])
     (if (file-directory? folder)
         (fold-left
           (lambda (versions entry)
@@ -190,8 +198,8 @@
         '())))
 
 (define (%other-folders name a)
-  (map (lambda (version) (format "~a/~a/~a" (%downloads-folder) name version))
-       (remp (lambda (version) (string=? version (%artifact-version a))) (%versions name))))
+  (map (lambda (version) (format "~a/~a/~a" (%downloads-folder) (%artifact-folder name) version))
+       (remp (lambda (version) (string=? version (%artifact-version a))) (%versions (%artifact-folder name)))))
 
 ;; Each use lock is kept until Tuna exits, so no Tuna prunes a version a
 ;; program of this one runs from.
@@ -430,7 +438,7 @@
       [else (format "~a, ~a MB to fetch" version (%megabytes (%entry-size entry)))])))
 
 (define (%defined)
-  (filter (lambda (pair) (and (install-id? (car pair)) (artifact? (cdr pair)))) (tables:entries artifacts)))
+  (filter (lambda (pair) (and (%artifact-name? (car pair)) (artifact? (cdr pair)))) (tables:entries artifacts)))
 
 (define (%read-artifact question keep?)
   (ask:choice question
@@ -470,10 +478,10 @@
 (define (%remove-unused! kept)
   (let ([root (%downloads-folder)])
     (fold-left
-      (lambda (removed name)
+      (lambda (removed artifact-folder)
         (fold-left
           (lambda (removed version)
-            (let ([folder (format "~a/~a/~a" root name version)])
+            (let ([folder (format "~a/~a/~a" root artifact-folder version)])
               (if (member folder kept)
                   removed
                   (let ([size (+ (%size folder) (%size (%part folder)))])
@@ -481,7 +489,7 @@
                         (cons (fx+ (car removed) 1) (+ (cdr removed) size))
                         removed)))))
           removed
-          (%versions name)))
+          (%versions artifact-folder)))
       (cons 0 0)
       (if (file-directory? root)
           (filter (lambda (entry) (file-directory? (string-append root "/" entry) #f)) (directory-list root))

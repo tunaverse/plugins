@@ -1,4 +1,4 @@
-(import (tuna) (options) (test-pi) (pi) (acp-test) (undo-log))
+(import (tuna) (options) (test-pi) (pi client) (acp-test) (undo-log))
 
 (acp-test:use-fake!)
 (use-plugin terminal

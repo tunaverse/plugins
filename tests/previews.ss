@@ -1,9 +1,10 @@
 (import (tuna) (test) (test-runner)
-        (acp) (acp-chat) (acp-menu) (acp-picker) (actions) (agent-list) (agent-picker) (agents) (ansi-colors) (ask)
-        (askpass) (at-syntax) (auto-mode) (auto-revert) (breadcrumb) (browse-url) (buffer-picker) (buffers) (c) (chat)
-        (chat-picker) (chez-scheme) (chez-scheme-completion) (clipboard) (clojure) (codicons) (command-line)
-        (command-picker) (commands) (comment) (comment-syntax) (commit-graph) (compilation-errors) (completion)
-        (completion-annotations) (completion-list) (completion-popup) (conflicts) (cpp) (css) (d2) (dabbrev)
+        (acp) (actions) (agent-list) (agent-picker) (agents) (ansi-colors) (ask)
+        (askpass) (at-syntax) (auto-mode) (auto-revert) (breadcrumb) (browse-url) (buffer-picker) (buffers) (c)
+        (chat) (chez-scheme) (chez-scheme-completion)
+        (clipboard) (clojure) (codicons) (command-line) (command-picker) (commands) (comment) (comment-syntax)
+        (commit-graph) (compilation-errors) (completion) (completion-annotations) (completion-list)
+        (completion-popup) (conflicts) (cpp) (css) (d2) (dabbrev)
         (design-tokens) (diagnostic-picker) (diagnostics) (diagnostics-list) (diff) (diff-gutter) (diff-mode)
         (diff-sections) (difftastic) (dingo) (dired) (djot) (dockerfile) (docs-at-point) (docs-at-point-display) (document) (dotenv)
         (downloads) (dust) (echo-area) (editing) (editorconfig) (electric-pair) (emacs-lisp) (ending) (eval) (exit-errors) (faces)
@@ -17,7 +18,7 @@
         (languages) (layout) (layout-float) (layout-split) (layout-tabs) (layout-tree) (lilex) (line-picker) (lisp-indentation) (lossage)
         (lsp) (lua) (lucide) (machine) (mail) (makefile) (markdown) (markdown-completion) (material-icons) (metrics)
         (minibuffer) (mode-icons) (modes) (modus) (native) (next-error) (nix) (occur) (options) (outline)
-        (outline-list) (outline-picker) (owned) (paths) (persist-text-scale) (pi) (pi-chat) (pi-menu) (pi-picker) (plain-data)
+        (outline-list) (outline-picker) (owned) (paths) (persist-text-scale) (pi) (plain-data)
         (plex-sans) (plugin-commands) (proced) (processes) (profiler) (profiler-commands) (profiler-report) (prog)
         (program-requests) (project-commands) (projects) (pulse) (python) (racket) (rainbow-delimiters) (recent-views) (remote)
         (repeat) (replace) (rich-text) (ron) (runs) (rust) (sampler) (save-place) (saved) (scopes) (scratch) (scribble) (search)
@@ -63,8 +64,8 @@
 
 (define waiting
   '(("It answers, picks or searches: the character typed is no text."
-     minibuffer:%reject-y-or-n-answer minibuffer:answer-no minibuffer:answer-multiple-choice chat:answer-by-key transient:press
-     isearch:printing-char isearch:delete-char flash:type flash:delete-char completion:narrow completion:widen replace:skip)
+     minibuffer:%reject-y-or-n-answer minibuffer:answer-no minibuffer:answer-multiple-choice chat/questions:answer-by-key transient:press
+     chat/tree:search-typed isearch:printing-char isearch:delete-char flash:type flash:delete-char completion:narrow completion:widen replace:skip)
     ("It asks a question."
      mail:change-password)
     ("The program in the terminal shows what it makes of the key."

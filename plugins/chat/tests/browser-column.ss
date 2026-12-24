@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-browser) (cdp page) (design-tokens) (views) (chat) (chat-test fake-talks) (chat-test fake-agents) (chat-test))
+(import (tuna) (test) (test-browser) (cdp page) (design-tokens) (views) (chat) (chat conversation) (chat-test fake-talks) (chat-test fake-agents) (chat-test))
 
 (define page (test-browser:open (page-options [width 1600] [height 900] [color-scheme (color-scheme light)])))
 
@@ -9,7 +9,7 @@
 (define (right-edge r) (+ (rectangle-x r) (rectangle-width r)))
 
 (test "a chat's text is a column narrower than a wide view, centred in it"
-  (chat:show! e)
+  (chat/conversation:show! e)
   (chat-test/fake-talks:reply! e "Hello")
   (test-browser:wait-for-applied page)
   (let* ([in-view (format "[data-view=\"~a\"] .view-lines" (views:id (chat-test:view)))]

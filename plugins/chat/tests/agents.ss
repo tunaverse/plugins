@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (test-runner) (agents) (ask) (options) (hooks) (buffers) (views) (layout) (commands) (keys) (chat)
+(import (tuna) (test) (test-user) (test-runner) (agents) (ask) (options) (hooks) (buffers) (views) (layout) (commands) (keys) (chat) (chat conversation)
         (chat-test fake-talks) (chat-test fake-agents) (chat-test))
 
 (define home (getenv "HOME"))
@@ -14,7 +14,7 @@
     (test-user:settle)
     t))
 
-(define (agent t) (car (agents:in-buffer (chat:buffer t))))
+(define (agent t) (car (agents:in-buffer (chat/conversation:buffer t))))
 
 (define (state t) (let ([a (agent t)]) (list (agents:status a) (agents:description a))))
 
@@ -41,7 +41,7 @@
 
 (define (take-statuses!) (let ([all (reverse statuses)]) (set! statuses '()) all))
 
-(define (kill! t) (buffers:kill! (chat:buffer t)) (test-user:settle))
+(define (kill! t) (buffers:kill! (chat/conversation:buffer t)) (test-user:settle))
 
 (commands:define-command (kill-chat) "Kills the current buffer." (buffers:kill! (buffers:current)))
 
@@ -50,7 +50,7 @@
 (test "a chat is an agent: its session's name, else your first message, its folder, its buffer, what it does and what it asks"
   (let* ([t (started)] [a (agent t)])
     (check-equal? '("Echo" "Echo" (idle "Idle")) (list (agents:title a) (agents:program a) (state t)))
-    (check-equal? (list (string-append home "/") (chat:buffer t)) (list (agents:folder a) (agents:buffer a)))
+    (check-equal? (list (string-append home "/") (chat/conversation:buffer t)) (list (agents:folder a) (agents:buffer a)))
     (chat-test/fake-talks:add! t 'user "Fix the parser\nIt fails on #!eof")
     (chat-test/fake-talks:works-on! t "bash: make test")
     (test-user:settle)
@@ -110,7 +110,7 @@
 
 (test "a chat watched until it finished is not marked when left; one that finished elsewhere is, and C-x a goes there"
   (let ([t (started)])
-    (chat:show! t)
+    (chat/conversation:show! t)
     (chat-test/fake-talks:working! t #t)
     (ends! t (finished "Watched"))
     (check-equal? 'finished (agents:status (agent t)))
@@ -127,20 +127,20 @@
 (test "opening goes to the question to answer first: past one set aside, and to the one left when another is answered elsewhere"
   (let ([t (started)])
     (define (point-text)
-      (let* ([b (chat:buffer t)] [p (views:point (chat-test:view))]) (buffers:text-between (buffers:document b) p (+ p 7))))
+      (let* ([b (chat/conversation:buffer t)] [p (views:point (chat-test:view))]) (buffers:text-between (buffers:document b) p (+ p 7))))
     (asks! t "1st" 'buttons)
     (agents:set-aside (agent t))
     (asks! t "2nd" 'field)
     (test-user:press! "C-x a")
     (check-equal? "Allow 2" (point-text))
     (elsewhere!)
-    (chat:answer-question! t "2nd" "text")
+    (chat/conversation:answer-question! t "2nd" "text")
     (test-user:settle)
     (check-equal? '(#t (waiting "Asks: Allow 1st?")) (list (agents:aside? (agent t)) (state t)))
     (agents:open (agent t))
     (check-equal? "Allow 1" (point-text))
     (check-equal? '(("2nd" . "text")) (chat-test/fake-talks:talk-answered t))
-    (check-equal? "the question has been answered" (chat-test:raised (lambda () (chat:answer-question! t "2nd" "again"))))
+    (check-equal? "the question has been answered" (chat-test:raised (lambda () (chat/conversation:answer-question! t "2nd" "again"))))
     (elsewhere!)
     (chat-test/fake-talks:end! t)
     (test-user:settle)))
@@ -168,7 +168,7 @@
         (asks! t id answers)
         (answer!)
         (check-equal? (list #f t) (list shown (chat-test:current)))
-        (chat:answer-question! t id "x")
+        (chat/conversation:answer-question! t id "x")
         (test-user:settle))
       (list "name" "a\nb" "same" "many")
       (list 'field 'buttons '(((label . "One\nline") (key . #f) (value . 1)))
@@ -195,7 +195,7 @@
       (test-user:settle)
       (check-equal? '(1 working) (list asked (agents:status (agent t))))
       (set! answer #t)
-      (let ([b (chat:buffer t)])
+      (let ([b (chat/conversation:buffer t)])
         (agents:end (agent t))
         (test-user:settle)
         (check-equal? '(2 #f ()) (list asked (buffers:live? b) (agents:all)))))))
@@ -235,7 +235,7 @@
     (test-user:settle)
     (check-equal? '(failed "Failed: Echo exited with status 1.") (state t))
     (agents:mark-seen! (agent t))
-    (chat:changed! t)
+    (chat/conversation:changed! t)
     (test-user:settle)
     (check-equal? '(stopped "Stopped") (state t))
     (chat-test/fake-talks:working! t #f)
@@ -273,7 +273,7 @@
       asked)
     (keys:bind! keys:global "C-c k" kill-chat)
     (options:set! ask:y-or-n-reader (lambda (question) (set! asked (cons question asked)) answer))
-    (chat:show! t)
+    (chat/conversation:show! t)
     (test-user:settle)
     (check-equal? "idle" (chat:show-status (chat-test:view)))
     (chat-test/fake-talks:subagents! t (subagent))
@@ -322,7 +322,7 @@
       (answer! a)
       (check-equal? '("q1" "Review") (asker))
       (check-equal? "Review asks: Review" (agents:description a))
-      (chat:show! t)
+      (chat/conversation:show! t)
       (test-user:settle)
       (check-equal? 1 (length (test-user:elements (test-user:screen) "chat-question")))
       (elsewhere!)

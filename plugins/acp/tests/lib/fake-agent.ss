@@ -43,6 +43,8 @@
 
 (define chunk-pause 0.02)
 
+(define takes-images? (not (getenv "ACP_FAKE_BLIND")))
+
 (define queues-and-steers? (not (getenv "ACP_FAKE_PLAIN")))
 
 ;; A gate a new session waits for, so a client can be seen while its
@@ -258,6 +260,51 @@
     (tool-update! s t (list '("sessionUpdate" . "tool_call_update") (cons "toolCallId" id)
                             (cons "status" (if (member chosen '("allow-once" "allow-always")) "completed" "failed"))))))
 
+;; As src/elicitation.ts of Claude's adapter writes the questions of one
+;; AskUserQuestion: each a question, a header, whether it takes several
+;; answers, and its options, each a label and maybe a description and a
+;; preview.
+(define (questions-form questions)
+  (let ([single? (null? (cdr questions))])
+    (define (option o)
+      (append (list (cons "const" (car o)) (cons "title" (car o)))
+        (if (and (pair? (cdr o)) (cadr o)) (list (cons "description" (cadr o))) '())
+        (if (and (pair? (cdr o)) (pair? (cddr o))) (list (cons "_meta" (list (cons "_claude/askUserQuestionOption" (list (cons "preview" (caddr o))))))) '())))
+    (list '("mode" . "form") (cons "message" (if single? (car (car questions)) "Please answer the following questions."))
+      (cons "requestedSchema"
+        (list '("type" . "object")
+              (cons "properties"
+                (apply append
+                  (map (lambda (q n)
+                         (let* ([name (format "question_~a" n)] [options (list->vector (map option (cdddr q)))]
+                                [about (cons (cons "title" (cadr q)) (if single? '() (list (cons "description" (car q)))))])
+                           (list
+                             (cons name
+                               (if (caddr q)
+                                   (append '(("type" . "array")) about (list (cons "items" (list (cons "anyOf" options)))))
+                                   (append '(("type" . "string")) about (list (cons "oneOf" options)))))
+                             (cons (string-append name "_custom") '(("type" . "string") ("title" . "Other") ("description" . "Type your own answer"))))))
+                       questions (iota (length questions))))))))))
+
+(define (elicit id asker params taken-back-at)
+  (let ([request-id (format "elicitation-~a" (next!))])
+    (send! (make-json-rpc-request request-id "elicitation/create" (cons (cons "sessionId" asker) params)))
+    (when taken-back-at
+      (fork-thread
+        (lambda ()
+          (let wait () (unless (file-exists? (path "gates" taken-back-at)) (pause! 0.02) (wait)))
+          (send! (make-json-rpc-notification "$/cancel_request" (list (cons "requestId" request-id)))))))
+    (let ([answer (with-mutex lock
+                    (let wait ()
+                      (cond
+                        [(hashtable-ref answers request-id #f)]
+                        [else (condition-wait changed lock) (wait)])))])
+      (append-line! (path (number->string pid) "answers")
+        (string-append id " "
+          (if (json-rpc-response-error answer)
+              (format "error ~a" (json-rpc-error-code (json-rpc-response-error answer)))
+              (json->string (json-rpc-response-result answer))))))))
+
 (define (answer-to id asker call)
   (let ([request-id (format "permission-~a" (next!))])
     (send! (make-json-rpc-request request-id "session/request_permission"
@@ -293,6 +340,7 @@
       [(subagent-asks)
        (when subagents?
          (fork-thread (lambda () (answer-to (caddr step) (cadr step) (apply execution (cdddr step))))))]
+      [(subagent-questions) (when subagents? (fork-thread (lambda () (elicit (caddr step) (cadr step) (questions-form (cdddr step)) #f))))]
       [(later)
        (fork-thread
          (lambda ()
@@ -344,8 +392,11 @@
             (tool-update! s t (list '("sessionUpdate" . "tool_call_update") (cons "toolCallId" (cadr step))
                                     (cons "status" (case (car step) [(running) "in_progress"] [(done) "completed"] [else "failed"]))))
             (loop (cdr steps))]
+           [(update) (tool-update! s t (cadr step)) (loop (cdr steps))]
            [(ask) (ask! s t (cadr step) notes-edit) (loop (cdr steps))]
            [(ask-to-run) (ask! s t (cadr step) (apply execution (cddr step))) (loop (cdr steps))]
+           [(questions) (elicit (cadr step) (session-id s) (questions-form (cddr step)) #f) (loop (cdr steps))]
+           [(elicit) (elicit (cadr step) (session-id s) (caddr step) (and (pair? (cdddr step)) (cadddr step))) (loop (cdr steps))]
            [(gate) (wait-for-gate! t (cadr step)) (loop (cdr steps))]
            [(pause) (pause! (cadr step)) (loop (cdr steps))]
            [(plan)
@@ -373,7 +424,7 @@
            [(unknown)
             (update! (session-id s) '(("sessionUpdate" . "prompt_suggestions_update") ("suggestions" . #("next"))))
             (loop (cdr steps))]
-           [(tell present subagent-asks later) (subagent-step! s step) (loop (cdr steps))]
+           [(tell present subagent-asks subagent-questions later) (subagent-step! s step) (loop (cdr steps))]
            [(stop) (cadr step)]
            [(fail) (list 'error (cadr step) (caddr step))]
            [(exit)
@@ -397,11 +448,18 @@
         (make-json-rpc-error-response id (make-json-rpc-error (cadr ending) (caddr ending)))
         (make-json-rpc-response id (list (cons "stopReason" ending))))))
 
+(define prompt-blocks (make-hashtable equal-hash equal?))
+
 (define (take-in! s prompt)
   (let ([anchor (last-entity s)] [message-id (format "user-~a" (next!))])
     (history! s (list '("sessionUpdate" . "user_message_chunk")
                       (cons "content" (list '("type" . "text") (cons "text" (cdr prompt))))
                       (cons "messageId" message-id)))
+    (vector-for-each
+      (lambda (block)
+        (when (equal? (ref block "type") "image")
+          (history! s (list '("sessionUpdate" . "user_message_chunk") (cons "content" block) (cons "messageId" message-id)))))
+      (hashtable-ref prompt-blocks (car prompt) '#()))
     (when anchor (cursor! s message-id anchor))))
 
 ;; As Claude's adapter, a prompt sent while a turn runs is taken in, and
@@ -442,7 +500,8 @@
        (answer! id
          (list '("protocolVersion" . 1)
                (cons "agentCapabilities"
-                 (cons* '("loadSession" . #t) '("sessionCapabilities" . (("close" . ()) ("fork" . ()) ("list" . ())))
+                 (cons* '("loadSession" . #t) (cons "promptCapabilities" (list (cons "image" takes-images?)))
+                        '("sessionCapabilities" . (("close" . ()) ("fork" . ()) ("list" . ())))
                         (if queues-and-steers? '(("_meta" . (("claudeCode" . (("promptQueueing" . #t)))))) '())))
                '("authMethods" . #((("id" . "fake-login") ("name" . "Log in") ("description" . "Run 'fake /login' in the terminal"))))
                '("agentInfo" . (("name" . "fake-agent") ("version" . "1")))
@@ -482,6 +541,7 @@
        (let ([s (session-of params)]
              [text (apply string-append
                      (map (lambda (block) (or (ref block "text") "")) (vector->list (ref params "prompt"))))])
+         (hashtable-set! prompt-blocks id (ref params "prompt"))
          (cond
            [(not s) (refuse! id -32002 "no such session")]
            [else

@@ -1,1 +1,1 @@
-(import (test-pi) (pi))
+(import (test-pi) (pi client))

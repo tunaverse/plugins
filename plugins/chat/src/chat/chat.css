@@ -65,7 +65,7 @@
     font-size: var(--tuna-font-size-ui);
   }
 
-  /* Every kind in chat:block-kinds draws the class chat-block, so a
+  /* Every kind in chat/drawing:block-kinds draws the class chat-block, so a
      source's own blocks show the marker too. */
   .chat-block > .node:first-child > .chat-header::before {
     content: "▸";
@@ -156,7 +156,7 @@
     color: var(--chat-question-title-color, var(--tuna-info));
   }
 
-  .chat-message {
+  .chat-message:not([data-code]) {
     font-family: var(--tuna-font-ui);
   }
 
@@ -182,6 +182,42 @@
     min-block-size: calc(3lh + 2 * var(--tuna-space-1));
   }
 
+  .chat-question > .node + .node > .chat-entry {
+    margin-block-start: var(--tuna-space-5);
+  }
+
+  .chat-entry > .node + .node > * {
+    margin-block-start: var(--tuna-space-1);
+  }
+
+  .chat-option {
+    display: flex;
+    gap: var(--tuna-space-2);
+    font-family: var(--tuna-font-ui);
+  }
+
+  .chat-option::before {
+    content: "○";
+    color: var(--tuna-text-faint);
+  }
+
+  .chat-option[data-chosen] {
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .chat-option[data-chosen]::before {
+    content: "●";
+    color: var(--tuna-accent);
+  }
+
+  .chat-option[data-several]::before {
+    content: "☐";
+  }
+
+  .chat-option[data-several][data-chosen]::before {
+    content: "☑";
+  }
+
   .chat-actions {
     font-family: var(--tuna-font-ui);
   }
@@ -204,6 +240,119 @@
     font-size: var(--tuna-font-size-ui-tiny);
     font-weight: var(--tuna-font-weight-semibold);
     color: var(--tuna-text-faint);
+  }
+
+  /* What Tuna says of a message, close under what was said, whose last
+     block keeps the space it leaves before another. */
+  .chat-foot {
+    margin-block-start: calc(var(--tuna-space-1) - var(--tuna-space-5));
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui-small);
+    color: var(--tuna-text-muted);
+  }
+
+  .chat-turn {
+    padding-inline: var(--tuna-space-1);
+    border-radius: var(--tuna-control-radius);
+  }
+
+  .chat-label {
+    padding-inline: var(--tuna-space-1);
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui-small);
+    color: var(--tuna-accent);
+    border: var(--tuna-border-width) solid var(--tuna-border);
+    border-radius: var(--tuna-control-radius);
+  }
+
+  .chat-place {
+    margin-block-start: var(--tuna-space-4);
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    color: var(--tuna-text-muted);
+  }
+
+  /* As wide as its own pixels, the column, or the greatest height allow.
+     The width is reckoned from the ratio, so that a picture still to come
+     keeps its place. */
+  .chat-pictures .rich-text-image,
+  .chat-attachment .rich-text-image {
+    box-sizing: border-box;
+    max-inline-size: min(100%, calc(var(--chat-picture-height) * (var(--rich-text-image-ratio, 1))));
+    border: var(--tuna-border-width) solid var(--tuna-border);
+    border-radius: var(--tuna-control-radius);
+    vertical-align: middle;
+  }
+
+  .chat-pictures {
+    --chat-picture-height: 28rem;
+    margin-block-start: var(--tuna-space-2);
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    cursor: default;
+  }
+
+  .chat-attachments {
+    --chat-picture-height: 4.5rem;
+    margin-block-start: var(--tuna-space-4);
+  }
+
+  .chat-attachment {
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    margin-block-end: var(--tuna-space-2);
+  }
+
+  .chat-tree-row {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    gap: var(--tuna-space-2);
+    min-inline-size: 0;
+    color: var(--tuna-text);
+  }
+
+  .chat-tree-row > .ui-tree-label {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .chat-tree-who {
+    flex: none;
+    min-inline-size: 5ch;
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui-small);
+    color: var(--tuna-text-muted);
+  }
+
+  .chat-tree-row[data-kind="message"] {
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .chat-tree-row:not([data-kind="message"], [data-kind="reply"]) {
+    color: var(--tuna-text-muted);
+  }
+
+  .chat-tree-here {
+    color: var(--tuna-accent);
+  }
+
+  .chat-tree-here::before {
+    content: "●";
+  }
+
+  .chat-tree-note {
+    flex: none;
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui-small);
+    font-weight: normal;
+    color: var(--tuna-text-faint);
+  }
+
+  .chat-tree-row > .chat-label {
+    flex: none;
   }
 
   .chat-source-parts {

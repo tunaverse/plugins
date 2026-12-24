@@ -1,4 +1,4 @@
 #!tuna
-(import (chat))
+(import (chat) (chat source))
 
-(define level (chat:level loud))
+(define level (chat/source:level loud))
