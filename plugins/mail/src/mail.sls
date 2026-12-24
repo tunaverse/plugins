@@ -1,7 +1,7 @@
 #!tuna
 (import (buffers) (modes) (views) (editing) (undo) (keys) (commands) (layout) (hooks) (options) (tables) (saved) (ask) (files)
         (document) (rich-text) (browse-url)
-        (mail store) (mail sync) (mail send) (mail list) (mail view) (mail compose) (mail setup) (mail folders) (mail cleanup) (mail holding)
+        (mail store) (mail sync) (mail send) (mail list) (mail view) (mail compose) (mail accounts) (mail setup) (mail questions) (mail folders) (mail cleanup) (mail holding)
         (only (mail html) clean-text) (only (mail draft) mailto-fields))
 
 (define %self (current-owner))
@@ -17,12 +17,11 @@
 
 (define %set-up-lines '())
 
-(define (%problem-lines checks)
-  (let ([n (mail/setup:problems checks)])
+(define (%problem-lines)
+  (let ([n (mail/setup:problems)])
     (if (fx= n 0)
         '()
-        (list (mail/list:problem-line (format "Mail set-up: ~a problem~a" n (if (fx= n 1) "" "s"))
-                (lambda () (mail/setup:show! (mail/setup:checks))))))))
+        (list (mail/list:problem-line (format "Mail set-up: ~a problem~a" n (if (fx= n 1) "" "s")) mail/setup:show!)))))
 
 (define (%draft-of item)
   (let ([draft (mail/send:item-draft item)]) (and draft (file-directory? draft) draft)))
@@ -95,9 +94,9 @@
     (when drafts
       (mail/list:set-lines! drafts (append (map %outbox-line (mail/send:items)) (%draft-lines))))))
 
-(define (%tell-of-checks! checks)
-  (mail/setup:update! checks)
-  (set! %set-up-lines (%problem-lines checks))
+(define (%tell-of-problems!)
+  (mail/setup:refresh!)
+  (set! %set-up-lines (%problem-lines))
   (%tell-of-writing!))
 
 ;; The draft wanted is most often the one written last, which is the first
@@ -112,20 +111,26 @@
 ;; A Tuna that ended between a move of mail and its index left notmuch
 ;; behind the files, so the inbox is indexed as well as shown.
 (commands:define-command (mail)
-  "Shows the inbox of every account, or, when there is no mail to read and something in its set-up is wrong, what that is."
-  (if (%has-mail?)
-      (begin
+  "Shows the inbox of every account, or, when there is no mail to read, the accounts: to add one, to see what is wrong, or how far the first fetch is."
+  (cond
+    [(%has-mail?)
+     (%show-search! mail/list:inbox)
+     (%tell-of-problems!)
+     (unless (mail/accounts:missing-folder) (mail/store:index!))]
+    [(null? (tables:entries mail/store:accounts)) (mail/setup:show!)]
+    [else
+     (mail/setup:refresh!)
+     (cond
+       [(or (> (mail/setup:problems) 0) (exists mail/accounts:expected (mail/accounts:in-use))) (mail/setup:show!)]
+       [else
+        (mail/store:index!)
         (%show-search! mail/list:inbox)
-        (%tell-of-checks! (mail/setup:checks))
-        (mail/store:index!))
-      (let ([checks (mail/setup:checks)])
-        (if (fx= (mail/setup:problems checks) 0)
-            (begin
-              (mail/store:index!)
-              (%show-search! mail/list:inbox)
-              (%tell-of-checks! checks))
-            (mail/setup:show! checks))))
+        (%tell-of-problems!)])])
   (void))
+
+(commands:define-command (accounts)
+  "Shows the mail accounts, what is wrong with them, and the mail folder, to add, change or remove them there."
+  (mail/setup:show!))
 
 (define (%current-in? mode) (let ([b (buffers:current)]) (and b (eq? (modes:major-mode b) mode))))
 
@@ -138,9 +143,9 @@
   (buffers:current))
 
 (commands:define-command (refresh)
-  "In a list or a thread, indexes the mail that has arrived and reads it again; in the set-up, checks it again."
+  "In a list or a thread, indexes the mail that has arrived and reads it again; in the accounts, checks them again."
   (cond
-    [(%current-in? mail/setup:mode) (%tell-of-checks! (mail/setup:checks))]
+    [(%current-in? mail/setup:mode) (mail/accounts:prepare!) (%tell-of-problems!)]
     [(%current-in? mail/view:mode)
      (let ([b (buffers:current)])
        (mail/store:index!)
@@ -165,7 +170,7 @@
   (void))
 
 (hooks:define-hook entered
-  "Called with no arguments when the selected view turns to mail, a list, a thread, a message as it was sent, a draft or the set-up, from another buffer. A prompt or another locked view, the panel of lists, and any view of a dedicated region, as a sidebar's panels are, count as neither. An entry must not pause.")
+  "Called with no arguments when the selected view turns to mail, a list, a thread, a message as it was sent, a draft or the accounts, from another buffer. A prompt or another locked view, the panel of lists, and any view of a dedicated region, as a sidebar's panels are, count as neither. An entry must not pause.")
 
 (define %mail-modes (list mail/list:mode mail/view:mode mail/view:raw-mode mail/setup:mode mail/compose:mode))
 
@@ -391,7 +396,7 @@
         (%start-draft! (lambda () (mail/compose:new! (cdar accounts) to cc subject body))))))
 
 (commands:define-command (compose)
-  "Starts a message from the first account, with point in To; with no account, shows what is missing in the set-up."
+  "Starts a message from the first account, with point in To; with no account, shows the accounts, to add one."
   (%compose! "" "" "" ""))
 
 (define (%follow-mailto url client)
@@ -590,7 +595,67 @@
 
 (define (%follow-sync result)
   (when (or (mail/setup:open?) (mail/list:open-buffer mail/list:inbox))
-    (%tell-of-checks! (mail/setup:checks))))
+    (%tell-of-problems!)))
+
+;;; Accounts
+
+(define (%check-in-accounts who) (unless (%current-in? mail/setup:mode) (error who "Not the mail accounts")))
+
+;; An account of init.ss is changed there.
+(define (%added-account who)
+  (%check-in-accounts who)
+  (let ([name (mail/setup:account-here)])
+    (or (find (lambda (a) (string=? name (mail/accounts:address a))) (mail/accounts:in-use))
+        (error who (format "init.ss names ~a, so it is changed there" name)))))
+
+(commands:define-command (open-account)
+  "Shows the inbox of the account at point."
+  (%check-in-accounts 'mail:open-account)
+  (let* ([name (mail/setup:account-here)] [account (tables:ref mail/store:accounts name)])
+    (mail/list:show! (string-append name " inbox") (mail/store:role-query (mail/store:role inbox) account) #f)
+    (void)))
+
+(define %adding #f)
+
+(commands:define-command (add-account)
+  "Asks for an address and what else a mail account needs, finds its servers, signs in to both and starts to fetch its mail. Nothing is kept before the last answer."
+  (unless (%current-in? mail/setup:mode) (mail/setup:show!))
+  (set! %adding (mail/questions:add!))
+  (void))
+
+(commands:define-command (change-password)
+  "Asks for a new password of the account at point, tries it at both servers, and keeps it."
+  (mail/questions:change-password! (%added-account 'mail:change-password)))
+
+(commands:define-command (toggle-two-way)
+  "Has what is read, starred, archived and deleted in the account at point go back to its server, once told how much that is, or only copies its mail here again."
+  (mail/questions:toggle-two-way! (%added-account 'mail:toggle-two-way)))
+
+(commands:define-command (change-account)
+  "Asks what to change of the account at point, its name, other addresses or servers."
+  (mail/questions:change! (%added-account 'mail:change-account)))
+
+(commands:define-command (remove-account)
+  "Removes the account at point and its password, and keeps or deletes the mail fetched. The server is not touched."
+  (mail/questions:remove! (%added-account 'mail:remove-account)))
+
+(commands:define-command (move-folder)
+  "Moves the folder that holds the mail of every account, to another drive too."
+  (%check-in-accounts 'mail:move-folder)
+  (mail/questions:move-folder!))
+
+;; The user who added an account and waits where it stands sees its inbox;
+;; one who has gone on with something else is left there.
+(define (%show-first-inbox! accounts)
+  (when (and %adding (exists (lambda (a) (string=? (mail/accounts:address a) (mail/accounts:address %adding))) accounts))
+    (set! %adding #f)
+    (when (and (mail/setup:shown?) (not (mail/setup:busy?)))
+      (%in-own-task (lambda () (%show-search! mail/list:inbox))))))
+
+(hooks:add! mail/sync:inbox-here %show-first-inbox!)
+(for-each (lambda (key command) (keys:bind! mail/setup:keymap key command))
+  '("RET" "a" "p" "t" "c" "D" "f")
+  (list open-account add-account change-password toggle-two-way change-account remove-account move-folder))
 
 (hooks:add! mail/sync:finished %follow-sync)
 (for-each (lambda (key) (keys:bind! mail/folders:row-keymap key open-folder)) '("RET" "<mouse-1>"))
@@ -635,11 +700,12 @@
 (for-each
   (lambda (modes commands)
     (for-each (lambda (command) (tables:set! commands:command-modes command modes)) commands))
-  (list (list mail/list:mode) (list mail/view:mode) (list mail/list:mode mail/view:mode) (list mail/list:mode mail/view:mode mail/setup:mode)
+  (list (list mail/list:mode) (list mail/view:mode) (list mail/list:mode mail/view:mode) (list mail/setup:mode) (list mail/list:mode mail/view:mode mail/setup:mode)
         (list mail/list:mode mail/view:mode mail/view:raw-mode mail/setup:mode) (list mail/compose:mode))
   (list (list open open-in-other-view display change-search)
         (list next-message previous-message next-thread previous-thread toggle-form show-raw follow-link
               save-attachments load-pictures open-in-browser delete-message reply reply-all forward edit-draft)
         (list archive delete mark-spam toggle-unread toggle-star add-tag remove-tag)
+        (list open-account change-password toggle-two-way change-account remove-account move-folder)
         (list refresh)
         (list quit undo) (list send-draft put-draft-away discard-draft attach-file)))

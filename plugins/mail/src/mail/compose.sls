@@ -715,11 +715,22 @@
       ;; A restart opens drafts before init.ss has named the accounts.
       (when (pair? (tables:entries mail/store:accounts)) (%read-addresses! b)))))
 
-;; A save can make again the folder of a draft another Tuna has sent.
-(define (%renew-gone! b)
-  (let ([folder (folder b)]) (when (and folder (not (%there? folder))) (mail/send:renew-message-name! folder))))
+;; A save can make again the folder of a draft another Tuna has sent, once
+;; the user has said so, and only then is there a folder for the name.
+(define %gone-at-save (make-weak-eq-hashtable))
 
-(define (%note-saved b) (when (and (eq? (modes:major-mode b) mode) (folder b)) (%name! b) (changed)))
+(define (%note-gone! b)
+  (let ([folder (folder b)])
+    (if (and folder (not (%there? folder))) (eq-hashtable-set! %gone-at-save b #t) (eq-hashtable-delete! %gone-at-save b))))
+
+(define (%note-saved b)
+  (let ([folder (folder b)])
+    (when (and folder (eq-hashtable-contains? %gone-at-save b))
+      (eq-hashtable-delete! %gone-at-save b)
+      (mail/send:renew-message-name! folder))
+    (when (and folder (eq? (modes:major-mode b) mode))
+      (%name! b)
+      (changed))))
 
 ;; A restart opens the drafts that were open, before or after this module is
 ;; there.
@@ -729,7 +740,7 @@
 
 (hooks:add! mode-hook %set-up!)
 (hooks:add! files:after-visit %take-up! 10)
-(hooks:add! files:before-save %renew-gone!)
+(hooks:add! files:before-save %note-gone!)
 (hooks:add! files:after-save %note-saved)
 (hooks:add! files:recent-excluded %draft-path?)
 (hooks:add! buffers:kill-queries %keep-on-disk -10)

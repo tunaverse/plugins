@@ -1,7 +1,7 @@
 #!tuna
-(import (mail store) (mail on-thread) (processes) (timers) (options) (hooks) (tables) (ask) (plugins)
+(import (mail store) (mail accounts) (mail sign-in) (mail on-thread) (mail disk) (processes) (timers) (options) (hooks) (tables) (ask) (plugins)
         (only (plugins locks) try-lock-file! unlock-file!)
-        (only (host) host-sync-file!) (only (mail html) clean-text)
+        (only (mail html) clean-text)
         (only (mail address) sendable-address?))
 
 (define %self (current-owner))
@@ -133,51 +133,9 @@
                        (and id (string=? name (string-append id ".ss")) (member (string-append id ".eml") names) id)))
                    names))))
 
-(define %c-open
-  (begin
-    (load-shared-object #f)
-    (foreign-procedure (__varargs_after 2) "open" (string int int) int)))
-
-(define %c-close (foreign-procedure "close" (int) int))
-
-;; Some file systems cannot flush a folder; the files are flushed anyway.
-(define (%sync-folder! folder)
-  (let ([fd (%c-open folder 0 0)])
-    (when (fx>= fd 0)
-      (host-sync-file! fd)
-      (%c-close fd))))
-
-;; A new folder is a new entry in its parent, which is lost with the
-;; folder's files unless the parent is flushed too.
-(define (%make-folder! folder)
-  (unless (file-directory? folder)
-    (%make-folder! (path-parent folder))
-    (guard (c [(file-directory? folder) (void)])
-      (mkdir folder #o700))
-    (%sync-folder! (path-parent folder))))
-
-;; The file is flushed before the rename, or the rename can reach the
-;; disk before the data it names; the folder is flushed after it, or the
-;; rename itself can be lost.
-(define (%write-file! path bytes)
-  (let ([temporary (format "~a.~a.~a.new" path (get-process-id) (get-thread-id))])
-    (guard (c [#t (delete-file temporary #f) (raise c)])
-      (let ([port (open-file-output-port temporary
-                    (file-options no-fail perm-no-group-read perm-no-group-write perm-no-other-read perm-no-other-write))])
-        (dynamic-wind
-          void
-          (lambda ()
-            (put-bytevector port bytes)
-            (flush-output-port port)
-            (unless (fx= (host-sync-file! (port-file-descriptor port)) 0)
-              (error 'mail/send (format "cannot write ~a to disk" path))))
-          (lambda () (close-port port))))
-      (rename-file temporary path))
-    (%sync-folder! (path-parent path))))
-
 (define (%save-as! item state error filed?)
   (let ([bytes (%item->bytes item state error filed?)])
-    (mail/on-thread:call (lambda () (%write-file! (%path item ".ss") bytes)))
+    (mail/on-thread:call (lambda () (mail/disk:write-file! (%path item ".ss") bytes)))
     (%item-stored-set! item (list state error filed? (%item-draft-name item)))))
 
 (define (%save! item) (%save-as! item (%item-state item) (%item-error item) (%item-filed? item)))
@@ -195,14 +153,7 @@
     (lambda ()
       (when (file-exists? (%path item ".eml")) (delete-file (%path item ".eml") #t))
       (for-each (lambda (extension) (delete-file (%path item extension) #f)) '(".ss" ".lock"))
-      (%sync-folder! %folder))))
-
-(define (%delete-tree! path)
-  (cond
-    [(file-directory? path #f)
-     (for-each (lambda (name) (%delete-tree! (string-append path "/" name))) (directory-list path))
-     (delete-directory path #t)]
-    [else (delete-file path #t)]))
+      (mail/disk:sync-folder! %folder))))
 
 ;; The user's alone, since a draft can hold what its file's own folder
 ;; keeps from others.
@@ -211,9 +162,9 @@
   (let ([folder (string-append drafts-folder "/" name)])
     (mail/on-thread:call
       (lambda ()
-        (%make-folder! drafts-folder)
+        (mail/disk:make-folder! drafts-folder)
         (mkdir folder #o700)
-        (%sync-folder! drafts-folder)))
+        (mail/disk:sync-folder! drafts-folder)))
     folder))
 
 ;; The deletion is flushed, or a power cut could bring back a draft whose
@@ -223,8 +174,8 @@
   (mail/on-thread:call
     (lambda ()
       (when (file-exists? draft #f)
-        (%delete-tree! draft)
-        (%sync-folder! drafts-folder)))))
+        (mail/disk:delete-tree! draft)
+        (mail/disk:sync-folder! drafts-folder)))))
 
 (define (draft-saved draft)
   (let ([path (string-append drafts-folder "/" (%draft-name 'mail/send:draft-saved draft) "/" draft-file-name)])
@@ -251,7 +202,7 @@
 (define (renew-message-name! draft)
   (let* ([now (current-time)] [part (lambda (n) (string-downcase (number->string n 36)))]
          [name (string-append (%draft-name 'mail/send:renew-message-name! draft) "." (part (time-second now)) (part (time-nanosecond now)))])
-    (mail/on-thread:call (lambda () (%write-file! (%message-name-file draft) (string->utf8 name))))))
+    (mail/on-thread:call (lambda () (mail/disk:write-file! (%message-name-file draft) (string->utf8 name))))))
 
 (define (%failure-of thunk) (guard (c [(error? c) (clean-text (%condition-text c))]) (thunk) #f))
 
@@ -426,11 +377,11 @@
          (lambda ()
            (let ([item (%make-item (%new-id) name sender recipients replying-to draft-name saved
                          (time-second (current-time)) (state queued) #f #f #f)])
-             (mail/on-thread:call (lambda () (%make-folder! %folder)))
+             (mail/on-thread:call (lambda () (mail/disk:make-folder! %folder)))
              (let ([lock (%try-lock (%item-id item))])
                (unless lock (error who "a new message's lock is held"))
                (guard (c [#t (guard (c [(error? c) (report c)]) (%delete-files! item)) (unlock-file! lock) (raise c)])
-                 (mail/on-thread:call (lambda () (%write-file! (%path item ".eml") bytes)))
+                 (mail/on-thread:call (lambda () (mail/disk:write-file! (%path item ".eml") bytes)))
                  (%save! item))
                (set! %items (append %items (list item)))
                (%release! item lock))
@@ -605,10 +556,17 @@
           #t)
     (ask:message "Sending mail…")
     (changed)
-    (let-values ([(outcome reason) (call-with-values (lambda () (%run-program item)) %outcome)])
+    (let-values ([(outcome reason) (call-with-values (lambda () (%run-program item account)) %outcome)])
       (if (eq? outcome (state accepted))
           (%accepted! item account)
-          (%end! item outcome reason)))))
+          (%end! item outcome (%without-secrets reason account))))))
+
+;; A server refuses a sign-in in words of its own, which can hold what it
+;; was sent.
+(define (%without-secrets reason account)
+  (if (mail/sign-in:holds-secret? reason (mail/accounts:secrets (car (mail/store:account-addresses account))))
+      (format "~a failed, and what the server said held the password" (car (program)))
+      reason))
 
 ;; A disk that cannot take submitting cannot take failed either, and the
 ;; files would still say queued: the next start would send, unasked, what
@@ -621,8 +579,9 @@
         (%delete-files! item)
         (set! %items (remq item %items))))))
 
-(define (%arguments item seconds)
+(define (%arguments item account seconds)
   (append (cdr (program))
+          (let ([settings (mail/store:account-settings-folder account)]) (if settings (list (string-append "--file=" settings "/msmtprc")) '()))
           (list (format "--timeout=~a" seconds) "--logfile=-" (string-append "--from=" (%item-sender item))
                 "--remove-bcc-headers=on")
           (let ([recipients (%item-recipients item)])
@@ -644,7 +603,7 @@
 ;; message as the whole, so its input is the file.
 (define %from-file "message=$1; shift; exec \"$@\" <\"$message\"")
 
-(define (%run-program item)
+(define (%run-program item account)
   (let ([line (program)] [seconds (timeout)] [output '()] [errors '()] [ended? #f] [overdue? #f])
     (let ([status
            (suspend
@@ -653,7 +612,7 @@
                  (lambda ()
                    (let* ([deadline #f]
                           [process
-                           (processes:start "sh" (cons* "-c" %from-file "sh" (%path item ".eml") (car line) (%arguments item seconds))
+                           (processes:start "sh" (cons* "-c" %from-file "sh" (%path item ".eml") (car line) (%arguments item account seconds))
                              (lambda (piece end) (unless (eof-object? piece) (set! output (cons piece output))))
                              (lambda (status)
                                (set! ended? #t)
@@ -852,11 +811,11 @@
 (define (%program-check)
   (let ([name (car (program))])
     (if (not (processes:program-path name))
-        (mail/store:make-check #f (format "~a is not installed; install your system's msmtp package, which sends mail" name) #f)
+        (mail/store:make-check #f (mail/store:not-installed-text name "msmtp" "sends mail"))
         (let-values ([(status output errors) (%run-check '("--version"))])
           (if (eqv? status 0)
-              (mail/store:make-check #t (format "~a is installed" (or (%first-line output) name)) #f)
-              (mail/store:make-check #f (format "~a does not run: ~a" name (or (%first-line errors) (processes:status-text status))) #f))))))
+              (mail/store:make-check #t (format "~a is installed" (or (%first-line output) name)))
+              (mail/store:make-check #f (format "~a does not run: ~a" name (or (%first-line errors) (processes:status-text status)))))))))
 
 (define (%names-file?)
   (exists (lambda (a) (or (%prefix? "-C" a) (%prefix? "--file" a))) (cdr (program))))
@@ -876,28 +835,28 @@
       [else (or (%first-line errors) (processes:status-text status))])))
 
 (define (%sender-checks file)
-  (let loop ([addresses (apply append (map (lambda (e) (mail/store:account-addresses (cdr e))) (tables:entries mail/store:accounts)))] [without '()])
+  (let loop ([addresses (apply append (map mail/store:account-addresses (mail/store:written-accounts)))] [without '()])
     (if (null? addresses)
         (if (null? without)
-            (list (mail/store:make-check #t (format "~a has an account for each of your addresses" file) #f))
+            (list (mail/store:make-check #t (format "~a has an account for each of your addresses" file)))
             (map (lambda (address)
                    (mail/store:make-check #f
-                     (format "~a has no account that sends from ~a; add one with the line: from ~a" file address address) "msmtprc"))
+                     (format "~a has no account that sends from ~a; add one with the line: from ~a" file address address)))
                  (reverse without)))
         (let ([problem (%sender-problem (car addresses))])
           (cond
             [(not problem) (loop (cdr addresses) without)]
             [(eq? problem 'no-account) (loop (cdr addresses) (cons (car addresses) without))]
-            [else (list (mail/store:make-check #f (format "msmtp cannot read its settings: ~a" problem) #f))])))))
+            [else (list (mail/store:make-check #f (format "msmtp cannot read its settings: ~a" problem)))])))))
 
 (define (checks)
   (let ([installed (%program-check)] [file (%configuration-file)])
     (cons installed
       (cond
-        [(not (mail/store:check-ok? installed)) '()]
+        [(or (not (mail/store:check-ok? installed)) (null? (mail/store:written-accounts))) '()]
         [(%names-file?) (%sender-checks "msmtp")]
         [(file-exists? file) (%sender-checks (%short-path file))]
-        [else (list (mail/store:make-check #f (format "~a is missing" (%short-path file)) "msmtprc"))]))))
+        [else (list (mail/store:make-check #f (format "~a is missing" (%short-path file))))]))))
 
 ;; A crash can leave a temporary, or a message without its state; the
 ;; Tuna that takes an item's lock deletes them, listing the item's files
@@ -914,7 +873,7 @@
                        [complete? (and (member (string-append id ".eml") own) (member (string-append id ".ss") own) #t)])
                   (for-each (lambda (name) (delete-file (string-append %folder "/" name) #f))
                             (if complete? (filter (lambda (name) (%suffix? ".new" name)) own) own))
-                  (%sync-folder! %folder)))))
+                  (mail/disk:sync-folder! %folder)))))
           (unlock-file! lock))))
     (let ([names (%folder-names)])
       (%unique

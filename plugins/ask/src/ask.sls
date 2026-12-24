@@ -14,7 +14,7 @@
   "A procedure of a question and a default or #f that reads a line of text and returns it, as Emacs's read-string.")
 
 (options:define-option line-with-history-reader (%no-reader 'ask:line-with-history-reader) procedure?
-  "A procedure of a question, the text the answer starts as or #f, and saved data holding earlier answers, newest first, that reads a line of text, offering those answers, adds it to them, and returns it, as Emacs's read-string with initial input and a history.")
+  "A procedure of a question, the text the answer starts as or #f, and saved data holding earlier answers, newest first, or #f, that reads a line of text, offering those answers, adds it to them, and returns it, as Emacs's read-string with initial input and a history. With #f it keeps the answer nowhere.")
 
 (options:define-option choice-reader (%no-reader 'ask:choice-reader) procedure?
   "A procedure of a question and a list of choices, each a pair of a label and a value or a vector of a label, a value and an annotation, that returns the value of the choice picked, as Emacs's completing-read with a required match.")
@@ -84,8 +84,8 @@
   (%check-question 'ask:line-with-history question)
   (unless (or (not initial) (string? initial))
     (assertion-violation 'ask:line-with-history "neither a string nor #f" initial))
-  (unless (saved:saved? history)
-    (assertion-violation 'ask:line-with-history "not saved data" history))
+  (unless (or (not history) (saved:saved? history))
+    (assertion-violation 'ask:line-with-history "neither saved data nor #f" history))
   ((line-with-history-reader) question initial history))
 
 (define (%choice? c)

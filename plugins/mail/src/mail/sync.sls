@@ -1,5 +1,5 @@
 #!tuna
-(import (mail store) (only (mail html) clean-text) (processes) (timers) (options) (scopes) (hooks) (ask) (buffers) (document))
+(import (mail store) (mail servers) (mail accounts) (mail sign-in) (mail drives) (mail cleanup) (only (mail html) clean-text) (processes) (timers) (options) (scopes) (hooks) (tables) (ask) (buffers) (document) (plugins))
 
 (define %self (current-owner))
 
@@ -13,14 +13,16 @@
       (timers:cancel! %timer)
       (set! %timer #f))
     (when value
-      (set! %timer (call-as-owner %self (lambda () (timers:run-after 0 (lambda () (%start! #t)) value)))))))
+      (set! %timer (call-as-owner %self (lambda () (timers:run-after 0 (lambda () (when (%any-account?) (%start! #t))) value)))))))
+
+(define (%any-account?) (pair? (tables:entries mail/store:accounts)))
 
 ;; -V names each channel above its errors, which name no account.
 (options:define-option command '("mbsync" "-V" "--all") (lambda (v) (or (not v) (processes:command-line? v)))
   "The sync program and its arguments, run with no shell, or #f for a run that only indexes.")
 
-(options:define-option interval #f (lambda (v) (or (not v) (and (real? v) (positive? v) (not (infinite? v)))))
-  "Seconds between syncs while Tuna runs, or #f for none; setting a number starts a sync at once."
+(options:define-option interval 300 (lambda (v) (or (not v) (and (real? v) (positive? v) (not (infinite? v)))))
+  "Seconds between syncs while Tuna runs and there is an account, or #f for none; setting a number starts a sync at once."
   %interval-changed)
 
 (hooks:define-hook finished "Called with a sync's result once its index has ended.")
@@ -47,6 +49,65 @@
 (define %minutes 0)
 (define %minute-timer #f)
 (define %said-failure #f)
+(define %for-change? #f)
+(define %no-room #f)
+
+;;; The accounts added on the screen
+
+(hooks:define-hook account-changed "Called with no arguments when the stage, the last fetch or the failure of an account added on the screen has changed. An entry must not pause.")
+
+(hooks:define-hook inbox-here "Called with the accounts added on the screen whose inboxes were fetched for the first time and are indexed.")
+
+(define-record-type (%state %make-state account-state?)
+  (sealed #t)
+  (fields (mutable stage) (mutable fetched) (mutable failure) (mutable held?))
+  (protocol (lambda (new) (lambda () (new #f #f #f #f)))))
+
+(define-record-type (%failure %make-failure failure?)
+  (sealed #t)
+  (fields password? text time))
+
+(define %states (make-hashtable string-hash string=?))
+
+(define (%state-of a) (%state-at (mail/accounts:address a)))
+
+(define (%state-at address)
+  (or (hashtable-ref %states address #f)
+      (let ([state (%make-state)]) (hashtable-set! %states address state) state)))
+
+(define (account-stage a) (and (running?) (%state-stage (%state-of a))))
+(define (account-fetched a) (%state-fetched (%state-of a)))
+(define (account-failure a) (%state-failure (%state-of a)))
+(define (account-held? a) (%state-held? (%state-of a)))
+
+(define (%check-failure who v) (unless (failure? v) (assertion-violation who "not a failure" v)))
+(define (failure-password? v) (%check-failure 'mail/sync:failure-password? v) (%failure-password? v))
+(define (failure-text v) (%check-failure 'mail/sync:failure-text v) (%failure-text v))
+(define (failure-time v) (%check-failure 'mail/sync:failure-time v) (%failure-time v))
+
+(define (%now) (time-second (current-time)))
+
+(define (%stage! a stage)
+  (%state-stage-set! (%state-of a) stage)
+  (account-changed))
+
+;; Some providers lock an account after a number of refused passwords, so
+;; one is not sent again unasked.
+(define (%fail! a password? text)
+  (when password? (%state-held?-set! (%state-of a) #t))
+  (%state-failure-set! (%state-of a) (%make-failure password? (clean-text text) (%now)))
+  (%stage! a #f))
+
+(define (%note-fetched! a)
+  (%state-failure-set! (%state-of a) #f)
+  (%state-fetched-set! (%state-of a) (%now))
+  (mail/accounts:note-fetched! a)
+  (account-changed))
+
+;; An account added again starts with nothing known of it.
+(define (%forget-removed!)
+  (let ([kept (map mail/accounts:address (mail/accounts:all))])
+    (vector-for-each (lambda (address) (unless (member address kept) (hashtable-delete! %states address))) (hashtable-keys %states))))
 
 ;; A stop skips the handler that ends a run, so a run whose task has
 ;; ended is over.
@@ -80,10 +141,11 @@
       (when (fx> extra 0)
         (buffers:splice! b 1 (%next-line b (fx+ extra 1)) (document:from-datum ""))))))
 
+(define (%clear-log!) (let ([b (%log-buffer)]) (buffers:splice! b 1 (%log-end b) (document:from-datum ""))))
+
 (define (%begin-log! line)
-  (let ([b (%log-buffer)])
-    (buffers:splice! b 1 (%log-end b) (document:from-datum ""))
-    (%log! (if line (%join line " ") "notmuch new"))))
+  (%clear-log!)
+  (%log! (if line (%join line " ") "notmuch new")))
 
 ;; mbsync's errors go to standard error and the channels' names to
 ;; standard output. Read from two pipes, an error can land below the next
@@ -101,20 +163,47 @@
 
 (define (%progress? line) (exists (lambda (start) (%starts-with? line start)) %progress-starts))
 
+;; Told in one line with the address it tries, when mbsync 1.5 writes both
+;; at once.
+(define %no-connection "Cannot connect to ")
+
+;; A host has several addresses, and mbsync tells of each it cannot reach,
+;; also when the next one answers: what went wrong after that is the reason.
+(define (%only-an-address? line) (%starts-with? line %no-connection))
+
 (define (%note-error! line)
   (cond
     [(and (%starts-with? line "Error: channel ") (%contains? line " is locked")) (set! %locked #t)]
+    [(and %error-line (%only-an-address? %error-line) (not (%only-an-address? line)) (not (%starts-with? line "No working address found")))
+     (set! %error-line line)]
     ;; isync writes its notices to standard error too, with no common
     ;; prefix for its warnings, so only a notice is passed over.
     [(or %error-line (string=? (%trim line) "") (%contains? (string-downcase line) "notice:")) (void)]
     [else (set! %error-line line)]))
 
+;; What the server of the channel being fetched is told in secret.
+(define %secrets '())
+
+(define %refusal "returned an error: ")
+
+;; What mbsync says before the server's own words tells a refused password
+;; from another failure.
+(define (%without-secrets line)
+  (define (secret? text) (mail/sign-in:holds-secret? text %secrets))
+  (cond
+    [(not (secret? line)) line]
+    [else
+     (let ([mbsyncs (%through line %refusal)])
+       (if (and mbsyncs (not (secret? mbsyncs))) mbsyncs "A line that held the password is left out"))]))
+
+;; note! is given the line as it was written, and as it may be shown.
 (define (%receiver note!)
   (processes:line-receiver
     (lambda (line end)
       (unless (eof-object? line)
-        (%log! line)
-        (note! line)))))
+        (let ([shown (%without-secrets line)])
+          (%log! shown)
+          (note! line shown))))))
 
 (define (%say-running)
   (ask:message
@@ -133,28 +222,46 @@
             (when (fx= %minutes 60) (%say-running)))
           60)))))
 
+;; The user's program fetches for the accounts of init.ss. With no account
+;; at all it runs as it did for a user whose mail it fetches alone.
+(define (%users-line) (and (or (pair? (mail/store:written-accounts)) (null? (mail/accounts:in-use))) (command)))
+
 (define (%start! quiet?)
-  (if (running?)
-      (unless quiet? (%say-running))
-      (let ([line (command)])
-        (%begin-log! line)
-        (set! %indexing (not line))
+  (cond
+    [(running?) (unless quiet? (%say-running))]
+    [(mail/accounts:changing?) (unless quiet? (ask:message "Mail is fetched once the accounts are changed"))]
+    [else
+      (let ([line (%users-line)] [added? (pair? (mail/accounts:in-use))])
+        (if (and added? (not line)) (%clear-log!) (%begin-log! line))
+        (set! %indexing (not (or line added?)))
         (set! %stopped #f)
+        (set! %for-change? #f)
+        (set! %no-room #f)
         (set! %process #f)
         (set! %error-line #f)
         (set! %locked #f)
         (set! %minutes 0)
         (unless quiet? (ask:message "Syncing mail…"))
         (set! %runner (call-as-owner %self (lambda () (spawn-task (lambda (restore) (%run! quiet? line))))))
-        (set! %running #t))))
+        (set! %running #t))]))
+
+;; The accounts of init.ss have their mail in the same folder.
+(define (%folder-gone)
+  (and (pair? (mail/accounts:in-use))
+       (begin (mail/accounts:prepared!) (mail/accounts:missing-folder))))
 
 (define (%start-program! line on-exit)
   (if (%names-channels? line)
       (processes:start (car line) (cdr line)
-        (%receiver (lambda (line) (unless (%progress? line) (%note-error! line))))
+        (%receiver
+          (lambda (line shown)
+            (cond
+              [(not (%progress? line)) (%note-error! shown)]
+              [(and (%starts-with? line "Connecting to ") (%after shown %no-connection))
+               => (lambda (rest) (%note-error! (string-append %no-connection rest)))])))
         on-exit (processes:options [query-on-exit #f]))
-      (processes:start (car line) (cdr line) (%receiver (lambda (line) (void))) on-exit
-        (processes:options [query-on-exit #f]) (%receiver %note-error!))))
+      (processes:start (car line) (cdr line) (%receiver (lambda (line shown) (void))) on-exit
+        (processes:options [query-on-exit #f]) (%receiver (lambda (line shown) (%note-error! shown))))))
 
 (define (%program-status line)
   (suspend
@@ -195,7 +302,10 @@
 (define (%run! quiet? line)
   (guard (c [else (set! %running #f) (raise c)])
     (let* ([at-start (%inbox-unread)]
-           [failure (and line (not %stopped) (%fetch! line))]
+           [failure (and line (not %stopped)
+                         (cond [(%folder-gone) => mail/store:not-there-text] [else (%fetch! line)]))]
+           [added-failure (%fetch-added!)]
+           [failure (or failure added-failure)]
            [before-index (begin (set! %indexing #t) (%inbox-unread))]
            [index-failure #f]
            [added (guard (c [(error? c)
@@ -219,7 +329,7 @@
     [(ok)
      (set! %said-failure #f)
      (when (or rose? (not quiet?)) (say-synced))]
-    [(stopped) (ask:message "Mail sync stopped")]
+    [(stopped) (unless %for-change? (ask:message "Mail sync stopped"))]
     [(locked) (unless quiet? (ask:message "Another sync is running"))]
     [else
      (cond
@@ -228,7 +338,131 @@
         (ask:message (format "Mail sync failed: ~a" (clean-text message)))]
        [rose? (say-synced)])]))
 
-(define (run) (%start! #f))
+;;; Fetching for the accounts added on the screen
+
+(define (%end-of s part)
+  (let ([n (string-length s)] [m (string-length part)])
+    (let loop ([i 0]) (cond [(fx> (fx+ i m) n) #f] [(string=? (substring s i (fx+ i m)) part) (fx+ i m)] [else (loop (fx+ i 1))]))))
+
+(define (%after s part) (let ([end (%end-of s part)]) (and end (substring s end (string-length s)))))
+
+(define (%through s part) (let ([end (%end-of s part)]) (and end (substring s 0 end))))
+
+;; A server also answers a sign-in with a fault of its own: with one of RFC
+;; 5530's codes for it, or in words alone.
+(define (%passing-fault? said)
+  (let ([said (string-downcase said)])
+    (exists (lambda (part) (%contains? said part))
+      '("[unavailable]" "[serverbug]" "[inuse]" "[limit]" "temporar" "unavailable" "too many simultaneous" "too many connections"))))
+
+;; IMAP command 'AUTHENTICATE PLAIN <authdata>' returned an error: NO
+;; [AUTHENTICATIONFAILED] Authentication failed. The NO is isync 1.4's.
+(define (%refused-text line)
+  (and (or (%contains? line "'AUTHENTICATE ") (%contains? line "'LOGIN "))
+       (let ([said (%after line %refusal)])
+         (and said (not (%passing-fault? said))
+              (let* ([said (if (%starts-with? said "NO ") (substring said 3 (string-length said)) said)])
+                (%trim (or (and (%starts-with? said "[") (%after said "]")) said)))))))
+
+;; A channel another program is fetching is neither fetched whole nor a
+;; failure.
+(define (%fetch-channel! a stage channel)
+  (%stage! a stage)
+  (let ([line (list "mbsync" "-V" "-c" mail/accounts:mbsync-file channel)] [locked-before %locked])
+    (set! %error-line #f)
+    (set! %locked #f)
+    (set! %secrets (mail/accounts:secrets (mail/accounts:address a)))
+    (%log! (%join line " "))
+    (let* ([failure (%fetch! line)] [locked %locked])
+      (set! %secrets '())
+      (set! %locked (or locked locked-before))
+      (cond
+        [%no-room (%fail! a #f %no-room) (values #f %no-room)]
+        [failure
+         (let ([refused (%refused-text failure)])
+           (%fail! a (and refused #t) (or refused failure))
+           (values #f
+             (string-append (mail/accounts:address a) ": "
+               (if refused (mail/sign-in:refused-text (server-host (mail/accounts:receiving a)) refused) failure))))]
+        [else
+         (%stage! a #f)
+         (values (not (or locked %stopped)) #f)]))))
+
+(define %megabyte 1000000)
+
+(define (%room-problem)
+  (let ([folder (mail/accounts:folder)])
+    (guard (c [(i/o-error? c) #f])
+      (and (< (mail/drives:room folder) mail/accounts:least-room)
+           (format "less than ~a MB is free on the drive of ~a, so no mail is fetched" (quotient mail/accounts:least-room %megabyte) (%short-path folder))))))
+
+(define %seconds-between-looks 5)
+
+(define (%while-room thunk)
+  (let ([timer (timers:run-after %seconds-between-looks
+                 (lambda ()
+                   (let ([problem (and %process (%room-problem))])
+                     (when (and problem %process)
+                       (set! %no-room problem)
+                       (processes:stop! %process))))
+                 %seconds-between-looks)])
+    (mail/cleanup:after thunk (lambda () (timers:cancel! timer)))))
+
+(define (%index-now!)
+  (set! %indexing #t)
+  (guard (c [(mail/store:failed-condition? c) (void)]) (mail/store:index!))
+  (set! %indexing #f))
+
+(define (%fetch-all! accounts)
+  (define failure #f)
+  (define (fail! why) (unless failure (set! failure why)))
+  ;; A channel can take hours, and a drive go meanwhile.
+  (define (fetch accounts stage channel-of)
+    (filter
+      (lambda (a)
+        (cond
+          [(or %stopped %no-room) #f]
+          [(mail/accounts:missing-folder) => (lambda (folder) (fail! (mail/store:not-there-text folder)) #f)]
+          [else
+           (let-values ([(whole? why) (%fetch-channel! a stage (channel-of a))])
+             (fail! why)
+             whole?)]))
+      accounts))
+  (let* ([with-inbox (fetch accounts 'inbox mail/accounts:inbox-channel)] [new (filter mail/accounts:expected with-inbox)])
+    (unless (null? with-inbox) (%index-now!))
+    (unless (null? new)
+      (ask:message "The inbox is here")
+      (inbox-here new))
+    (for-each %note-fetched! (fetch with-inbox 'rest mail/accounts:folders-channel)))
+  failure)
+
+(define (%fetch-added!)
+  (mail/accounts:prepared!)
+  (%forget-removed!)
+  (let ([accounts (remp account-held? (mail/accounts:in-use))])
+    (cond
+      [(or (null? accounts) %stopped) #f]
+      [(mail/accounts:missing-folder) => mail/store:not-there-text]
+      [(or (mail/accounts:isync-problem) (%room-problem))
+       => (lambda (problem) (for-each (lambda (a) (%fail! a #f problem)) accounts) problem)]
+      [else (%while-room (lambda () (%fetch-all! accounts)))])))
+
+;; An index cannot be stopped, but nothing is fetched after it.
+(define (%end-for-change!)
+  (when (running?)
+    (set! %for-change? #t)
+    (set! %stopped #t)
+    (when %process (processes:stop! %process))
+    (join-task %runner)
+    (void)))
+
+(define (%fetch-changed!)
+  (account-changed)
+  (when (pair? (mail/accounts:in-use)) (%start! #t)))
+
+(define (run)
+  (for-each (lambda (a) (%state-held?-set! (%state-of a) #f)) (mail/accounts:in-use))
+  (%start! #f))
 
 (define (stop)
   (cond
@@ -247,17 +481,15 @@
     (cond
       [(not (processes:program-path program))
        (mail/store:make-check #f
-         (format (if (%mbsync? line) "~a is not installed; install your system's isync package, which has it" "~a is not installed")
-           program)
-         #f)]
-      [(not (%mbsync? line)) (mail/store:make-check #t (format "~a is installed" program) #f)]
+         (if (%mbsync? line) (mail/store:not-installed-text program "isync" "fetches mail") (format "~a is not installed" program)))]
+      [(not (%mbsync? line)) (mail/store:make-check #t (format "~a is installed" program))]
       [else
        (let-values ([(status output errors)
                      (guard (c [(error? c) (values c #f #f)])
                        (processes:run program '("--version") #f (processes:options [separate-stderr #t])))])
          (if (eqv? status 0)
-             (mail/store:make-check #t (format "~a is installed" (%trim (utf8->string output))) #f)
-             (mail/store:make-check #f (format "~a does not run: it ~a" program (processes:status-text status)) #f)))])))
+             (mail/store:make-check #t (format "~a is installed" (%trim (utf8->string output))))
+             (mail/store:make-check #f (format "~a does not run: it ~a" program (processes:status-text status)))))])))
 
 ;; isync 1.5 looks for isyncrc before .mbsyncrc.
 (define (%configuration-check)
@@ -265,17 +497,22 @@
          [file (find file-exists?
                  (list (string-append (or (getenv "XDG_CONFIG_HOME") (string-append home "/.config")) "/isyncrc") own))])
     (if file
-        (mail/store:make-check #t (format "~a is there" (%short-path file)) #f)
-        (mail/store:make-check #f (format "~a is missing" (%short-path own)) "mbsyncrc"))))
+        (mail/store:make-check #t (format "~a is there" (%short-path file)))
+        (mail/store:make-check #f (format "~a is missing" (%short-path own))))))
+
+(define (%users-checks line)
+  (cond
+    [(not line) '()]
+    [(and (%mbsync? line)
+          (not (exists (lambda (a) (or (%starts-with? a "-c") (%starts-with? a "--config"))) (cdr line))))
+     (list (%program-check line) (%configuration-check))]
+    [else (list (%program-check line))]))
 
 (define (checks)
-  (let ([line (command)])
-    (cond
-      [(not line) '()]
-      [(and (%mbsync? line)
-            (not (exists (lambda (a) (or (%starts-with? a "-c") (%starts-with? a "--config"))) (cdr line))))
-       (list (%program-check line) (%configuration-check))]
-      [else (list (%program-check line))])))
+  (let ([written? (pair? (mail/store:written-accounts))] [problem (mail/accounts:isync-problem)])
+    (append
+      (if written? (%users-checks (command)) (list (%program-check '("mbsync"))))
+      (if problem (list (mail/store:make-check #f problem)) '()))))
 
 (define (%join strings separator)
   (if (null? strings)
@@ -295,3 +532,13 @@
   (let ([n (string-length s)] [m (string-length part)])
     (let loop ([i 0])
       (cond [(fx> (fx+ i m) n) #f] [(string=? (substring s i (fx+ i m)) part) #t] [else (loop (fx+ i 1))]))))
+
+(hooks:add! mail/accounts:changing %end-for-change!)
+(hooks:add! mail/accounts:changed %fetch-changed!)
+(hooks:add! mail/accounts:password-kept (lambda (address) (%state-held?-set! (%state-at address) #f)))
+
+;; A user's own interval has made a timer already.
+(advice-add! plugins:configuration-loaded
+  (lambda (next)
+    (next)
+    (unless %timer (%interval-changed (interval)))))

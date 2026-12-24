@@ -21,7 +21,7 @@
 
 (define-record-type (%account %make-account account?)
   (sealed #t)
-  (fields maildir addresses from-name signature folders))
+  (fields maildir addresses from-name signature folders settings-folder))
 
 (define %presets
   '((plain (inbox . "INBOX") (sent . "Sent") (drafts . "Drafts") (trash . "Trash") (spam . "Junk") (archive . "Archive"))
@@ -50,7 +50,17 @@
     folders)
   (%make-account (%without-final-slash maildir) addresses from-name signature
     (map (lambda (preset-folder) (or (assq (car preset-folder) folders) preset-folder))
-         (cdr (assq preset %presets)))))
+         (cdr (assq preset %presets)))
+    #f))
+
+;; For an account the user did not write, whose programs read their
+;; settings from files in settings-folder and not from the user's.
+(define (make-account maildir addresses from-name folders settings-folder)
+  (define who 'mail/store:make-account)
+  (unless (string? settings-folder) (assertion-violation who "not a folder" settings-folder))
+  (for-each (lambda (folder) (%check-role who (car folder))) folders)
+  (let ([a (%make-checked-account maildir addresses from-name #f 'plain folders)])
+    (%make-account (%account-maildir a) addresses from-name #f (%account-folders a) settings-folder)))
 
 (define-syntax account
   (lambda (x)
@@ -141,12 +151,21 @@
   (%check-account 'mail/store:account-signature account)
   (%account-signature account))
 
+(define (account-settings-folder account)
+  (%check-account 'mail/store:account-settings-folder account)
+  (%account-settings-folder account))
+
 (define (account-folder account role)
   (%check-account 'mail/store:account-folder account)
   (%check-role 'mail/store:account-folder role)
   (cdr (assq role (%account-folders account))))
 
 (define (%account-entries) (tables:entries accounts))
+
+(define (%written-entries) (remp (lambda (e) (%account-settings-folder (cdr e))) (%account-entries)))
+
+;; Those whose programs read the user's own files.
+(define (written-accounts) (map cdr (%written-entries)))
 
 (define (%account-name account)
   (let ([entry (find (lambda (e) (eq? (cdr e) account)) (%account-entries))])
@@ -169,11 +188,17 @@
 (define (%no-account-error who)
   (error who "No mail account is defined; add one to mail/store:accounts"))
 
-(define (role-query role)
-  (%check-role 'mail/store:role-query role)
-  (let ([entries (%account-entries)])
-    (when (null? entries) (%no-account-error 'mail/store:role-query))
-    (%join (map (lambda (e) (%account-role-query (cdr e) role)) entries) " or ")))
+(define role-query
+  (case-lambda
+    [(role)
+     (%check-role 'mail/store:role-query role)
+     (let ([entries (%account-entries)])
+       (when (null? entries) (%no-account-error 'mail/store:role-query))
+       (%join (map (lambda (e) (%account-role-query (cdr e) role)) entries) " or "))]
+    [(role account)
+     (%check-role 'mail/store:role-query role)
+     (%check-account 'mail/store:role-query account)
+     (%account-role-query account role)]))
 
 (define (%account-role-query a role)
   (let ([folder (cdr (assq role (%account-folders a)))]
@@ -220,7 +245,27 @@
 
 ;; Without it Xapian indexes and searches a run of Chinese, Japanese or
 ;; Korean text as one word.
-(define %environment '(("XAPIAN_CJK_NGRAM" . "1")))
+(define %cjk '("XAPIAN_CJK_NGRAM" . "1"))
+
+(define %own-configuration #f)
+
+(define %missing-folder (lambda () #f))
+
+(define (%environment)
+  (if %own-configuration (list (cons "NOTMUCH_CONFIG" %own-configuration) %cjk) (list %cjk)))
+
+;; notmuch new takes a folder that is not there, as on a drive that is not
+;; connected, for one whose mail was all deleted, and makes an empty index
+;; where the drive would be.
+(define (use-configuration! file missing-folder)
+  (define who 'mail/store:use-configuration!)
+  (unless (or (not file) (string? file)) (assertion-violation who "not a file or #f" file))
+  (unless (procedure? missing-folder) (assertion-violation who "not a procedure" missing-folder))
+  (set! %own-configuration file)
+  (set! %missing-folder missing-folder)
+  (set! %settings #f))
+
+(define (not-there-text folder) (format "The mail folder ~a is not there. Is its drive connected?" (%short-path folder)))
 
 (define (%not-started program c)
   (%failed (if (and (processes:program-path program) (message-condition? c))
@@ -231,7 +276,7 @@
   (let ([program (notmuch-program)])
     (guard (c [(error? c) (raise (%not-started program c))])
       (processes:run program arguments input
-        (processes:options [separate-stderr #t] [environment %environment])))))
+        (processes:options [separate-stderr #t] [environment (%environment)])))))
 
 (define (%notmuch-within limit arguments)
   (let ([program (notmuch-program)] [process #f] [output '()] [errors '()] [size 0])
@@ -251,7 +296,7 @@
                              (processes:stop! process)
                              (set! output (cons bytes output)))))
                      (lambda (status) (resume (lambda () status)))
-                     (processes:options [environment %environment] [query-on-exit #f])
+                     (processes:options [environment (%environment)] [query-on-exit #f])
                      (lambda (bytes end) (unless (eof-object? bytes) (set! errors (cons bytes errors))))))
                  (processes:close-input! process))))])
       (cond
@@ -835,6 +880,11 @@
         (error who (format "not a tag change: ~a" c))))
     changes))
 
+;; For what must find no file moved by a change made meanwhile.
+(define (alone thunk)
+  (unless (procedure? thunk) (assertion-violation 'mail/store:alone "not a procedure" thunk))
+  (%serially thunk))
+
 (define (%tag-lines! lines)
   (unless (null? lines)
     (%notmuch '("tag" "--batch" "--query=sexp") (apply string-append lines))))
@@ -867,6 +917,7 @@
         [else (loop (cdr ws))]))))
 
 (define (%index! hooks?)
+  (cond [(%missing-folder) => (lambda (folder) (raise (%failed (not-there-text folder))))])
   (%index-count (utf8->string (%notmuch (if hooks? '("new") '("new" "--no-hooks")) #f))))
 
 (define (index!)
@@ -1417,28 +1468,27 @@
 
 (define-record-type (%check %make-check check?)
   (sealed #t)
-  (fields ok? text example))
+  (fields ok? text))
 
-(define (make-check ok? text example)
+(define (make-check ok? text)
   (define who 'mail/store:make-check)
   (unless (boolean? ok?) (assertion-violation who "not a boolean" ok?))
   (unless (string? text) (assertion-violation who "not a string" text))
-  (unless (or (not example) (string? example)) (assertion-violation who "not an example file's name or #f" example))
-  (%make-check ok? text example))
+  (%make-check ok? text))
 
 (define (%check-check who v) (unless (check? v) (assertion-violation who "not a check" v)))
 (define (check-ok? v) (%check-check 'mail/store:check-ok? v) (%check-ok? v))
 (define (check-text v) (%check-check 'mail/store:check-text v) (%check-text v))
-(define (check-example v) (%check-check 'mail/store:check-example v) (%check-example v))
 
-(define (%right text) (%make-check #t text #f))
-(define (%wrong text) (%make-check #f text #f))
+(define (%right text) (%make-check #t text))
+(define (%wrong text) (%make-check #f text))
 
 (define (checks synced?)
   (let ([program (%program-check)])
     (cons program
-      (append (%accounts-checks)
-              (if (%check-ok? program) (%configuration-checks synced?) '())))))
+      (if (null? (%written-entries))
+          '()
+          (append (%accounts-checks) (if (%check-ok? program) (%configuration-checks synced?) '()))))))
 
 (define (%program-check)
   (let ([program (notmuch-program)])
@@ -1448,28 +1498,29 @@
             (if (and (assoc "database.path" settings) (not (member '("built_with.sexp_queries" . "true") settings)))
                 (%wrong %sexp-refusal)
                 (%right (format "~a is installed" version)))))
-        (%wrong (format "~a is not installed; install your system's notmuch package" program)))))
+        (%wrong (not-installed-text program "notmuch" "finds mail")))))
+
+(define (not-installed-text program package does)
+  (format "~a is not installed. It ~a; your system's ~a package has it" program does package))
 
 (define (%accounts-checks)
-  (let* ([entries (%account-entries)] [names (map car entries)])
-    (if (null? entries)
-        (list (%make-check #f "init.ss names no mail account" "init.ss"))
-        (cons
-          (%right (if (null? (cdr names))
-                      (format "init.ss names one account, ~a" (car names))
-                      (format "init.ss names ~a accounts, ~a" (length names) (%join names ", "))))
-          (let loop ([es entries])
-            (if (null? es)
-                '()
-                (append
-                  (%filter-map
-                    (lambda (address)
-                      (let ([other (find (lambda (e) (exists (lambda (a) (string-ci=? a address)) (%account-addresses (cdr e))))
-                                         (cdr es))])
-                        (and other
-                             (%wrong (format "~a and ~a both have ~a; leave it in one of them" (car (car es)) (car other) address)))))
-                    (%account-addresses (cdr (car es))))
-                  (loop (cdr es)))))))))
+  (let* ([entries (%written-entries)] [names (map car entries)])
+    (cons
+      (%right (if (null? (cdr names))
+                  (format "init.ss names one account, ~a" (car names))
+                  (format "init.ss names ~a accounts, ~a" (length names) (%join names ", "))))
+      (let loop ([es entries])
+        (if (null? es)
+            '()
+            (append
+              (%filter-map
+                (lambda (address)
+                  (let ([other (find (lambda (e) (exists (lambda (a) (string-ci=? a address)) (%account-addresses (cdr e))))
+                                     (cdr es))])
+                    (and other
+                         (%wrong (format "~a and ~a both have ~a; leave it in one of them" (car (car es)) (car other) address)))))
+                (%account-addresses (cdr (car es))))
+              (loop (cdr es))))))))
 
 (define (%short-path path)
   (let ([home (string-append (or (getenv "HOME") "") "/")])
@@ -1487,6 +1538,7 @@
         path
         (string-append home "'" (%replace-all rest "'" "'\\''") "'"))))
 
+;; The user's, whichever file notmuch is given.
 (define (configuration-file)
   (let* ([home (or (getenv "HOME") "")]
          [profile (getenv "NOTMUCH_PROFILE")]
@@ -1503,7 +1555,7 @@
 
 (define (%configuration-checks synced?)
   (if (not (%setting "database.path"))
-      (list (%make-check #f (%no-configuration) "notmuch-config"))
+      (list (%wrong (%no-configuration)))
       (let ([file (%short-path (configuration-file))]
             [known (append (%setting-list "user.primary_email") (%setting-list "user.other_email"))])
         (append
@@ -1513,12 +1565,12 @@
               (and (not (exists (lambda (k) (string-ci=? k address)) known))
                    (%wrong (format "notmuch does not know ~a as yours, so a reply to mail sent there is not from it; add it to user.other_email in ~a"
                              address file))))
-            (%all-addresses))
+            (apply append (map (lambda (e) (%account-addresses (cdr e))) (%written-entries))))
           (if (equal? (%setting "maildir.synchronize_flags") "true")
               '()
               (list (%wrong (format "notmuch's maildir.synchronize_flags is false, so read marks and stars never reach the server; set it to true in ~a"
                               file))))
-          (apply append (map (lambda (e) (%folder-checks (car e) (cdr e) synced?)) (%account-entries)))))))
+          (apply append (map (lambda (e) (%folder-checks (car e) (cdr e) synced?)) (%written-entries)))))))
 
 (define (%folder-checks name account synced?)
   (let* ([maildir (%account-maildir account)] [folder (string-append (%mail-root) "/" maildir)] [short (%short-path folder)])
@@ -1557,7 +1609,7 @@
            (directory-list path)))))
 
 (define (%warn-of-checks)
-  (unless (null? (%account-entries))
+  (unless (null? (%written-entries))
     (for-each (lambda (c) (unless (%check-ok? c) (report-warning 'mail "~a" (%check-text c)))) (checks #f))))
 
 (define (%setting-list name)

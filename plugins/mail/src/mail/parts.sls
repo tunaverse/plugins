@@ -7,10 +7,11 @@
     [(< n 1000) (format "~a B" n)]
     [(< n 999500) (format "~a kB" (round (/ n 1000)))]
     [else
-     (let ([tenths (round (/ n 100000))])
-       (if (or (>= tenths 100) (= 0 (mod tenths 10)))
-           (format "~a MB" (round (/ tenths 10)))
-           (format "~a.~a MB" (div tenths 10) (mod tenths 10))))]))
+     (let next ([units '("MB" "GB" "TB")] [tenths (round (/ n 100000))])
+       (cond
+         [(and (>= tenths 9995) (pair? (cdr units))) (next (cdr units) (round (/ tenths 1000)))]
+         [(or (>= tenths 100) (= 0 (mod tenths 10))) (format "~a ~a" (round (/ tenths 10)) (car units))]
+         [else (format "~a.~a ~a" (div tenths 10) (mod tenths 10) (car units))]))]))
 
 (define (%prefix-ci? prefix s)
   (let ([n (string-length prefix)]) (and (fx<= n (string-length s)) (string-ci=? prefix (substring s 0 n)))))

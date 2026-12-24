@@ -1,4 +1,4 @@
-(import (tuna) (test-runner) (test-user) (options) (buffers) (document) (views) (ask) (mail) (mail store) (mail send) (mail sync) (mail compose)
+(import (tuna) (test-runner) (test-user) (options) (buffers) (document) (views) (ask) (mail) (mail store) (mail disk) (mail send) (mail sync) (mail compose)
         (mail-test maildir) (mail-test sending) (mail-test screens) (mail-test writing))
 
 (mail-test/maildir:sample!)
@@ -20,7 +20,7 @@
     (lambda (next . arguments) (at! "before the copy is written") (let ([id (apply next arguments)]) (at! "once the copy is written") id)))
   (advice-add! mail/store:remove-from-folder! (lambda (next . arguments) (at! "before the copy in Drafts goes") (apply next arguments)))
   (advice-add! mail/send:delete-draft! (lambda (next draft) (at! "before the draft goes") (next draft)))
-  (advice-add! mail/send:%delete-tree!
+  (advice-add! mail/disk:delete-tree!
     (lambda (next path) (next path) (when (mail-test/maildir:contains? path "draft.tunamail") (at! "with its text deleted"))))
   (advice-add! mail/compose:%write-new!
     (lambda (next folder name bytes) (let ([written (next folder name bytes)]) (at! (if (string=? name "draft.tunamail") "once its text is written" "with a file written")) written))))

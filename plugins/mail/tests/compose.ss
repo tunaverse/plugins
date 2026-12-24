@@ -367,4 +367,4 @@
   (for-each (lambda (e) (tables:remove! mail/store:accounts (car e))) (tables:entries mail/store:accounts))
   (mail:compose)
   (test-user:settle)
-  (check-equal? "*mail set-up*" (shown-name)))
+  (check-equal? "*mail accounts*" (shown-name)))

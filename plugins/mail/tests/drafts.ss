@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (tables) (options) (processes) (only (plugins locks) try-lock-file! unlock-file!)
-        (mail store) (mail send) (mail-test maildir) (mail-test sending))
+        (mail store) (mail disk) (mail send) (mail-test maildir) (mail-test sending))
 
 (mail-test/maildir:require-programs! '("msmtp" "python3" "notmuch"))
 (mail-test/maildir:sample!)
@@ -191,7 +191,7 @@
   (let ([draft (mail-test/sending:make-draft! "no-room")])
     (check (i/o-error? (with-no-room (lambda () (send draft (message "no-room"))))))
     (check-equal? '(() ()) (list (mail/send:items) (outbox-files)))
-    (with-advice mail/send:%write-file!
+    (with-advice mail/disk:write-file!
       (lambda (next path bytes) (if (string=? (path-extension path) "ss") (error 'test "no room") (next path bytes)))
       (lambda () (check-equal? "no room" (raised-message (lambda () (send draft (message "no-room")))))))
     (check-equal? '(() ()) (list (mail/send:items) (outbox-files)))
@@ -201,7 +201,7 @@
 
 (define (with-no-room-after state-text thunk)
   (let ([full? #f])
-    (with-advice mail/send:%write-file!
+    (with-advice mail/disk:write-file!
       (lambda (next path bytes)
         (when (mail-test/maildir:contains? (utf8->string bytes) state-text) (set! full? #t))
         (if full? (error 'test "no room") (next path bytes)))

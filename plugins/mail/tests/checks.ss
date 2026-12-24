@@ -4,7 +4,7 @@
 (mail-test/maildir:sample!)
 
 (define (seen checks)
-  (map (lambda (c) (list (mail/store:check-ok? c) (mail/store:check-text c) (mail/store:check-example c))) checks))
+  (map (lambda (c) (list (mail/store:check-ok? c) (mail/store:check-text c))) checks))
 
 (define (wrong checks) (filter (lambda (c) (not (car c))) (seen checks)))
 
@@ -23,24 +23,24 @@
 (test "with everything right each check says what is right, and no folder of a role is looked for before a sync"
   (mail-test/maildir:run! "rm" "-r" (string-append (mail-test/maildir:mail-root) "/purelymail/Junk"))
   (check-equal?
-    (list (list #t (string-append version " is installed") #f)
-          '(#t "init.ss names 2 accounts, personal-gmail, purelymail" #f)
-          '(#t "~/.notmuch-config: mail is under ~/Mail" #f)
-          '(#t "personal-gmail: its folder ~/Mail/personal-gmail is there" #f)
-          '(#t "purelymail: its folder ~/Mail/purelymail is there" #f))
+    (list (list #t (string-append version " is installed"))
+          '(#t "init.ss names 2 accounts, personal-gmail, purelymail")
+          '(#t "~/.notmuch-config: mail is under ~/Mail")
+          '(#t "personal-gmail: its folder ~/Mail/personal-gmail is there")
+          '(#t "purelymail: its folder ~/Mail/purelymail is there"))
     (seen (mail/store:checks #f))))
 
 (test "after a sync, a role whose folder does not exist is wrong, naming the folders that do"
   (check-equal?
-    '((#f "purelymail: it has no folder Junk for spam. Name the right one in init.ss, as [folders [spam \"NAME\"]]. It has Archive, Drafts, INBOX, Sent, Trash" #f))
+    '((#f "purelymail: it has no folder Junk for spam. Name the right one in init.ss, as [folders [spam \"NAME\"]]. It has Archive, Drafts, INBOX, Sent, Trash"))
     (wrong (mail/store:checks #t)))
-  (check (member '(#t "personal-gmail: each of its folders is there" #f) (seen (mail/store:checks #t)))))
+  (check (member '(#t "personal-gmail: each of its folders is there") (seen (mail/store:checks #t)))))
 
 (test "folders inside folders are named with their path"
   (tables:set! mail/store:accounts "personal-gmail"
     (mail/store:account [maildir "personal-gmail"] [addresses "me@gmail.com"] [preset gmail] [folders [trash "[Gmail]/Bin"]]))
   (check-equal?
-    '((#f "personal-gmail: it has no folder [Gmail]/Bin for trash. Name the right one in init.ss, as [folders [trash \"NAME\"]]. It has INBOX, [Gmail]/All Mail, [Gmail]/Drafts, [Gmail]/Spam, [Gmail]/Trash" #f))
+    '((#f "personal-gmail: it has no folder [Gmail]/Bin for trash. Name the right one in init.ss, as [folders [trash \"NAME\"]]. It has INBOX, [Gmail]/All Mail, [Gmail]/Drafts, [Gmail]/Spam, [Gmail]/Trash"))
     (filter (lambda (c) (mail-test/maildir:contains? (cadr c) "gmail")) (wrong (mail/store:checks #t))))
   (mail-test/maildir:use-accounts!))
 
@@ -76,33 +76,33 @@
   (tables:set! mail/store:accounts "purelymail"
     (mail/store:account [maildir "~/Mail/purelymail"] [addresses "jay@example.org"]))
   (check-equal?
-    '((#f "purelymail: its maildir ~/Mail/purelymail starts with ~; name the folder under ~/Mail alone, as \"purelymail\"" #f))
+    '((#f "purelymail: its maildir ~/Mail/purelymail starts with ~; name the folder under ~/Mail alone, as \"purelymail\""))
     (wrong (mail/store:checks #f)))
   (mail-test/maildir:use-accounts!))
 
 (test "with no notmuch configuration one check is wrong, a read says the same, and the file is seen once it is there"
   (let ([path (mail-test/maildir:home ".notmuch-config")])
     (delete-file path)
-    (check-equal? '((#f "~/.notmuch-config is missing" "notmuch-config")) (wrong (mail/store:checks #t)))
+    (check-equal? '((#f "~/.notmuch-config is missing")) (wrong (mail/store:checks #t)))
     (check-equal? "~/.notmuch-config is missing" (failure-message (lambda () (mail/store:search "*" 10 #f))))
     (mail-test/maildir:write-file! path "path=/nowhere\n")
-    (check-equal? '((#f "notmuch cannot read ~/.notmuch-config" "notmuch-config")) (wrong (mail/store:checks #f)))
+    (check-equal? '((#f "notmuch cannot read ~/.notmuch-config")) (wrong (mail/store:checks #f)))
     (mail-test/maildir:notmuch-config!)
     (check (pair? (mail/store:search "*" 10 #f)))
     (check-equal? '() (wrong (mail/store:checks #f)))))
 
-(test "with no account the example for init.ss is offered"
+(test "with no account of init.ss's only the program is checked"
   (tables:remove! mail/store:accounts "personal-gmail")
   (tables:remove! mail/store:accounts "purelymail")
-  (check-equal? '((#f "init.ss names no mail account" "init.ss")) (wrong (mail/store:checks #f)))
+  (check-equal? (list (list #t (string-append version " is installed"))) (seen (mail/store:checks #f)))
   (mail-test/maildir:use-accounts!))
 
 (test "a notmuch that is missing, or that does not run, is a wrong check and nothing raises"
   (options:set! mail/store:notmuch-program "no-such-notmuch")
-  (check-equal? '((#f "no-such-notmuch is not installed; install your system's notmuch package" #f)) (wrong (mail/store:checks #t)))
+  (check-equal? '((#f "no-such-notmuch is not installed. It finds mail; your system's notmuch package has it")) (wrong (mail/store:checks #t)))
   (let ([path (stub! "notmuch-dead" "echo 'libtalloc.so.2: cannot open shared object file' >&2\nexit 127\n")])
     (options:set! mail/store:notmuch-program path)
-    (check-equal? (list (list #f (format "~a does not run: libtalloc.so.2: cannot open shared object file" path) #f))
+    (check-equal? (list (list #f (format "~a does not run: libtalloc.so.2: cannot open shared object file" path)))
       (wrong (mail/store:checks #t))))
   (let ([path (stub! "notmuch-other" "")])
     (mail-test/maildir:write-file! path "\x7f;not a program")
@@ -116,14 +116,14 @@
 
 (test "mbsync's program and file are checked by the module that runs them"
   (options:set! mail/sync:command (list (stub! "mbsync" "echo 'isync 1.5.1'\n") "--all"))
-  (check-equal? '((#t "isync 1.5.1 is installed" #f) (#f "~/.mbsyncrc is missing" "mbsyncrc")) (seen (mail/sync:checks)))
+  (check-equal? '((#t "isync 1.5.1 is installed") (#f "~/.mbsyncrc is missing")) (seen (mail/sync:checks)))
   (mail-test/maildir:write-file! (mail-test/maildir:home ".mbsyncrc") "")
-  (check-equal? '(#t "~/.mbsyncrc is there" #f) (cadr (seen (mail/sync:checks))))
+  (check-equal? '(#t "~/.mbsyncrc is there") (cadr (seen (mail/sync:checks))))
   (options:set! mail/sync:command (list (stub! "mbsync" "echo oops >&2\nexit 127\n") "--config" "/etc/mbsyncrc" "--all"))
-  (check-equal? (list (list #f (format "~a does not run: it exited with code 127" (mail-test/maildir:home "bin" "mbsync")) #f))
+  (check-equal? (list (list #f (format "~a does not run: it exited with code 127" (mail-test/maildir:home "bin" "mbsync"))))
     (seen (mail/sync:checks)))
   (options:set! mail/sync:command '("no-such-sync"))
-  (check-equal? '((#f "no-such-sync is not installed" #f)) (seen (mail/sync:checks)))
+  (check-equal? '((#f "no-such-sync is not installed")) (seen (mail/sync:checks)))
   (options:set! mail/sync:command #f)
   (check-equal? '() (mail/sync:checks))
   (options:unset! mail/sync:command))
@@ -132,11 +132,11 @@
 (test "the notmuch configuration named is the one notmuch looks for, its profile's when one is set"
   (let ([own (mail-test/maildir:home ".notmuch-config")])
     (putenv "NOTMUCH_PROFILE" "travel")
-    (check-equal? '((#f "~/.notmuch-config.travel is missing" "notmuch-config")) (wrong (mail/store:checks #f)))
+    (check-equal? '((#f "~/.notmuch-config.travel is missing")) (wrong (mail/store:checks #f)))
     (rename-file own (string-append own ".travel"))
-    (check (member '(#t "~/.notmuch-config.travel: mail is under ~/Mail" #f) (seen (mail/store:checks #f))))
+    (check (member '(#t "~/.notmuch-config.travel: mail is under ~/Mail") (seen (mail/store:checks #f))))
     (let ([xdg (mail-test/maildir:home ".config" "notmuch" "travel" "config")])
       (mail-test/maildir:run! "mkdir" "-p" (path-parent xdg))
       (rename-file (string-append own ".travel") xdg)
-      (check (member '(#t "~/.config/notmuch/travel/config: mail is under ~/Mail" #f) (seen (mail/store:checks #f))))
+      (check (member '(#t "~/.config/notmuch/travel/config: mail is under ~/Mail") (seen (mail/store:checks #f))))
       (rename-file xdg own))))

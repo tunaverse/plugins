@@ -107,16 +107,3 @@
   (check (for-all values (rows "of('subject').top >= of('senders').bottom - 1 && of('subject').left === of('senders').left")))
   (check (for-all values (rows "of('subject').right <= of('end').left + 1 && of('date').right <= box.right && box.right <= 390")))
   (check-equal? 390 (evaluate "document.documentElement.scrollWidth")))
-
-(test "in the set-up each check has its mark before it, in the colour of right or of wrong"
-  (mail/setup:show! (list (mail/store:make-check #t "right" #f) (mail/store:make-check #f "wrong" "mbsyncrc")))
-  (settle!)
-  (let ([marks (vector->list
-                 (evaluate
-                   (string-append "[...document.querySelectorAll('.mail-setup-check')].map((c) => { const mark = c.querySelector('.mail-setup-mark');"
-                     " const text = document.createRange(); text.selectNodeContents(c.querySelector('.line'));"
-                     " return [mark.textContent, mark.getBoundingClientRect().right < text.getBoundingClientRect().left,"
-                     " getComputedStyle(mark).color]; })")))])
-    (check-equal? '("✓" "✗") (map (lambda (m) (vector-ref m 0)) marks))
-    (check (for-all (lambda (m) (vector-ref m 1)) marks))
-    (check-equal? #f (equal? (vector-ref (car marks) 2) (vector-ref (cadr marks) 2)))))

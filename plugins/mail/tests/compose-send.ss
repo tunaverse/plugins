@@ -1,6 +1,6 @@
 (import (tuna) (test) (eval-test caught-reports) (test-user) (test-runner) (buffers) (document) (views) (files) (options) (tables) (echo-area)
         (undo-log) (processes) (only (plugins locks) try-lock-file! unlock-file!) (only (plugins) plugins:data-folder)
-        (mail) (mail store) (mail sync) (mail send) (mail list) (mail compose) (mail-test maildir) (mail-test sending) (mail-test screens) (mail-test writing))
+        (mail) (mail store) (mail sync) (mail disk) (mail send) (mail list) (mail compose) (mail-test maildir) (mail-test sending) (mail-test screens) (mail-test writing))
 
 (mail-test/maildir:require-programs! '("notmuch" "msmtp" "python3"))
 (mail-test/maildir:sample!)
@@ -292,7 +292,7 @@
       (lambda ()
         (check-equal? "no room" (send-refused))
         (check-kept)))
-    (with-advice mail/send:%write-file! full-disk
+    (with-advice mail/disk:write-file! full-disk
       (lambda ()
         (eval-test/caught-reports:awaited 1 (lambda () (test-user:press! "C-c C-c")))
         (mail-test/screens:wait-until (lambda () (equal? "no room" (echo-area:current-message))))
@@ -353,8 +353,9 @@
     (mail-test/maildir:run! "rm" "-r" folder)
     (mail-test/writing:replace! "\nx\n" "\ny\n")
     (mail-test/writing:press-until-asked! "C-x C-s" (format "Folder ~a does not exist; create? " (files:abbreviated-path folder)))
-    (mail-test/screens:press-until! "y" (lambda () (not (buffers:modified? (mail-test/screens:shown)))))
-    (check (mail-test/maildir:starts-with? (mail/send:message-name folder) (string-append (path-last folder) ".")))
+    (mail-test/screens:press-until! "y"
+      (lambda () (mail-test/maildir:starts-with? (mail/send:message-name folder) (string-append (path-last folder) "."))))
+    (check-equal? #f (buffers:modified? (mail-test/screens:shown)))
     (mail-test/writing:press-until-asked! "C-c C-k" "Throw this draft away? ")
     (mail-test/writing:press-until-closed! "y")))
 

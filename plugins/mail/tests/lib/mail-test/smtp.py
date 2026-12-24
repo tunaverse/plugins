@@ -8,7 +8,8 @@ import threading
 
 arguments = sys.argv[1:]
 context = None
-if arguments[0] == "--tls":
+late = arguments[0] == "--starttls"
+if arguments[0] in ("--tls", "--starttls"):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(arguments[1], arguments[2])
     arguments = arguments[3:]
@@ -39,7 +40,7 @@ class Session(socketserver.StreamRequestHandler):
         record(number, "start", b"")
         envelope = []
         try:
-            if context:
+            if context and not late:
                 self.request = context.wrap_socket(self.request, server_side=True)
                 self.setup()
             self.converse(number, mode, envelope)
@@ -61,6 +62,7 @@ class Session(socketserver.StreamRequestHandler):
             pass
 
     def converse(self, number, mode, envelope):
+        secured = not late
         if mode == "greet554":
             self.reply("554 no service here")
             return
@@ -79,12 +81,31 @@ class Session(socketserver.StreamRequestHandler):
                     self.drain()
                     return
                 self.reply("250-fake")
-                self.reply("250-AUTH PLAIN" if mode in ("auth535", "authok") else "250-8BITMIME")
+                if not secured:
+                    self.reply("250-STARTTLS")
+                self.reply({"authbrowser": "250-AUTH XOAUTH2"}.get(mode) or
+                           ("250-AUTH PLAIN" if mode.startswith("auth") and secured else "250-8BITMIME"))
                 self.reply("250 PIPELINING")
+            elif upper == "STARTTLS":
+                self.reply("220 go on")
+                self.request = context.wrap_socket(self.request, server_side=True)
+                self.setup()
+                secured = True
             elif upper.startswith("AUTH PLAIN"):
-                given = base64.b64decode(command.split()[2]).split(b"\0")
+                words = command.split()
+                if len(words) < 3:
+                    self.reply("334 ")
+                    words.append(self.rfile.readline().decode().strip())
+                encoded = words[2]
+                given = base64.b64decode(encoded).split(b"\0")
                 envelope.append("AUTH " + b" ".join(given[1:]).decode())
-                self.reply("535 5.7.8 authentication credentials invalid" if mode == "auth535" else "235 2.7.0 ok")
+                if mode == "authecho":
+                    self.reply("535 5.7.8 you sent " + given[2].decode())
+                elif mode == "authlong":
+                    self.reply("535-5.7.8 Not accepted. Learn more at")
+                    self.reply("535 5.7.8 https://help.example")
+                else:
+                    self.reply("535 5.7.8 authentication credentials invalid" if mode == "auth535" else "235 2.7.0 ok")
             elif upper.startswith("MAIL FROM:"):
                 envelope.append(command)
                 if mode == "silentmail":

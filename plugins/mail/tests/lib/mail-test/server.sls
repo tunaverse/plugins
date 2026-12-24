@@ -28,11 +28,21 @@
 
 ;; dovecot 2.4 refuses 2.3's settings and 2.3 refuses 2.4's, and Ubuntu
 ;; 24.04 ships 2.3 while Homebrew ships 2.4.
-(define (%configuration version port user group)
+(define (%configuration version port user group options)
   (let ([common
          (lambda (lines) (apply string-append (map (lambda (l) (string-append l "\n")) lines)))]
         [mailboxes
-         "namespace inbox {\n  inbox = yes\n  separator = /\n  mailbox Drafts {\n    special_use = \\Drafts\n    auto = create\n  }\n  mailbox Sent {\n    special_use = \\Sent\n    auto = create\n  }\n  mailbox Trash {\n    special_use = \\Trash\n    auto = create\n  }\n  mailbox Junk {\n    special_use = \\Junk\n    auto = create\n  }\n  mailbox Archive {\n    special_use = \\Archive\n    auto = create\n  }\n}\n"]
+         (string-append
+           (if (memq 'labels options)
+               (if (%starts-with? version "2.3") "imap_capability = +X-GM-EXT-1\n" "imap_capability {\n  X-GM-EXT-1 = yes\n}\n")
+               "")
+           "namespace inbox {\n  inbox = yes\n"
+           (if (memq 'inside-inbox options) "  separator = .\n  prefix = INBOX.\n" "  separator = /\n")
+           (if (memq 'labels options)
+               "  mailbox \"[Mail]/All\" {\n    special_use = \\All\n    auto = create\n  }\n  mailbox Label {\n    auto = create\n  }\n"
+               "")
+           (if (memq 'no-archive options) "" "  mailbox Archive {\n    special_use = \\Archive\n    auto = create\n  }\n")
+           "  mailbox Drafts {\n    special_use = \\Drafts\n    auto = create\n  }\n  mailbox Sent {\n    special_use = \\Sent\n    auto = create\n  }\n  mailbox Trash {\n    special_use = \\Trash\n    auto = create\n  }\n  mailbox Junk {\n    special_use = \\Junk\n    auto = create\n  }\n}\n")]
         [services
          (format "service imap-login {\n  chroot =\n  inet_listener imap {\n    port = 0\n  }\n  inet_listener imaps {\n    port = ~a\n  }\n}\nservice anvil {\n  chroot =\n}\n" port)])
     (if (%starts-with? version "2.3")
@@ -81,13 +91,15 @@
 ;; The certificate names 127.0.0.1, which mbsync connects to and checks.
 (define (%make-certificate!)
   (mail-test/maildir:write-file! (folder "openssl.cnf")
-    "[req]\ndistinguished_name = dn\nx509_extensions = v3\nprompt = no\n[dn]\nCN = 127.0.0.1\n[v3]\nbasicConstraints = critical,CA:true\nsubjectAltName = IP:127.0.0.1\n")
+    "[req]\ndistinguished_name = dn\nx509_extensions = v3\nprompt = no\n[dn]\nCN = 127.0.0.1\n[v3]\nbasicConstraints = critical,CA:true\nsubjectAltName = IP:127.0.0.1,DNS:imap.localhost\n")
   (mail-test/maildir:run! "openssl" "req" "-x509" "-newkey" "rsa:2048" "-nodes" "-days" "2" "-config" (folder "openssl.cnf")
     "-keyout" (folder "key.pem") "-out" (folder "cert.pem")))
 
 ;; A port another program holds makes dovecot end with "Address already
 ;; in use", so the next is tried.
-(define (start! users)
+;; Options are of inside-inbox, whose folders all start INBOX., no-archive,
+;; and labels, which announces copies under labels and names a folder of all.
+(define (start! users . options)
   (set! %folder (%text "mktemp" "-d" "/tmp/tuna-mail-XXXXXX"))
   (for-each (lambda (f) (mail-test/maildir:run! "mkdir" "-p" (folder f))) '("run" "state" "home" "mail"))
   (%make-certificate!)
@@ -97,7 +109,7 @@
   (let ([version (%text "dovecot" "--version")] [user (%text "id" "-un")] [group (%text "id" "-gn")])
     (let try ([port (fx+ 20000 (random 30000))] [tries 0])
       (when (fx= tries 20) (error 'mail-test/server:start! "no port found for dovecot"))
-      (mail-test/maildir:write-file! (folder "dovecot.conf") (%configuration version port user group))
+      (mail-test/maildir:write-file! (folder "dovecot.conf") (%configuration version port user group options))
       (let* ([ended #f]
              [p (processes:start "dovecot" (list "-F" "-c" (folder "dovecot.conf"))
                   (lambda (bytes end) (unless (eof-object? bytes) (set! %output (cons (utf8->string (bytevector-copy bytes)) %output))))
@@ -135,6 +147,8 @@
 ;; isync 1.4 spells TLSType as SSLType.
 (define (%tls-keyword)
   (if (%starts-with? (%text "mbsync" "--version") "isync 1.4") "SSLType" "TLSType"))
+
+(define (certificate) (folder "cert.pem"))
 
 (define (tls-lines) (format "~a IMAPS\nCertificateFile ~a" (%tls-keyword) (folder "cert.pem")))
 

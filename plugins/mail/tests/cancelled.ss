@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (tables) (plugins) (mail store) (mail send) (mail-test maildir) (mail-test sending))
+(import (tuna) (test) (test-runner) (tables) (plugins) (mail store) (mail disk) (mail send) (mail-test maildir) (mail-test sending))
 
 (mail-test/maildir:require-programs! '("msmtp" "python3"))
 (mail-test/maildir:hear!)
@@ -15,7 +15,7 @@
 (define held? #f)
 (define open? #f)
 
-(advice-add! mail/send:%write-file!
+(advice-add! mail/disk:write-file!
   (lambda (next path bytes)
     (when (mail-test/maildir:contains? path ".eml")
       (with-mutex gate

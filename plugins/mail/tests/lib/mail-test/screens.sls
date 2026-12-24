@@ -55,13 +55,14 @@
   (press-until! keys (lambda () (equal? message (echo-area:current-message)))))
 
 ;; A command's raise is reported, which would fail the test file, and the
-;; echo area shows it.
+;; echo area shows it, after the question the keys answered.
 (define (refused-by keys)
   (let ([said #f])
     (eval-test/caught-reports:during
       (lambda ()
         (echo-area:message! "")
-        (press-until! keys echo-area:current-message)
+        (press-until! keys
+          (lambda () (let ([said (echo-area:current-message)]) (and said (not (mail-test/maildir:contains? said "(y or n) "))))))
         (set! said (echo-area:current-message))))
     said))
 

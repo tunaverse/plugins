@@ -13,15 +13,20 @@
 
 ;; The server speaks TLS from the connection on, as SMTPS does, with a
 ;; certificate for 127.0.0.1 that only a client given it trusts.
-(define (start-tls! name . modes)
+(define (start-tls! name . modes) (%start-certified! "--tls" name modes))
+
+;; As at port 587: the client asks for TLS once it is connected.
+(define (start-starttls! name . modes) (%start-certified! "--starttls" name modes))
+
+(define (%start-certified! option name modes)
   (let ([folder (mail-test/maildir:home "smtp-certificate")])
     (unless (file-exists? (string-append folder "/cert.pem"))
       (mail-test/maildir:write-file! (string-append folder "/openssl.cnf")
-        "[req]\ndistinguished_name = dn\nx509_extensions = v3\nprompt = no\n[dn]\nCN = 127.0.0.1\n[v3]\nbasicConstraints = critical,CA:true\nsubjectAltName = IP:127.0.0.1\n")
+        "[req]\ndistinguished_name = dn\nx509_extensions = v3\nprompt = no\n[dn]\nCN = 127.0.0.1\n[v3]\nbasicConstraints = critical,CA:true\nsubjectAltName = IP:127.0.0.1,DNS:smtp.localhost\n")
       (mail-test/maildir:run! "openssl" "req" "-x509" "-newkey" "rsa:2048" "-nodes" "-days" "2"
         "-config" (string-append folder "/openssl.cnf")
         "-keyout" (string-append folder "/key.pem") "-out" (string-append folder "/cert.pem")))
-    (%start! name (list "--tls" (string-append folder "/cert.pem") (string-append folder "/key.pem")) modes)))
+    (%start! name (list option (string-append folder "/cert.pem") (string-append folder "/key.pem")) modes)))
 
 (define (certificate) (mail-test/maildir:home "smtp-certificate" "cert.pem"))
 

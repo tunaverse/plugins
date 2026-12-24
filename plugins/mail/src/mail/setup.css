@@ -1,36 +1,120 @@
 @layer defaults, themes, preferences;
 
 @layer defaults {
-  .mail-setup {
+  .mail-accounts {
     font-family: var(--tuna-font-ui);
+    padding-inline-start: 1.5rem;
+    max-inline-size: 60rem;
   }
 
-  .mail-setup-title {
+  .mail-accounts-title {
     margin: 0;
     line-height: inherit;
     padding-block: var(--tuna-space-3);
-    padding-inline-start: 1.5rem;
     font-size: calc(var(--tuna-font-size-prose) * 1.25);
     font-weight: var(--tuna-font-weight-semibold);
   }
 
-  .mail-setup-check,
-  .mail-setup-hint {
-    padding-inline-start: 3rem;
+  .mail-account {
+    margin-block: 0 var(--tuna-space-3);
+    padding-block: var(--tuna-space-2);
+    border-block-start: var(--tuna-border-width) solid var(--tuna-border);
+  }
+
+  .mail-account-name {
+    margin: 0;
+    line-height: inherit;
+    font-size: inherit;
+    font-weight: var(--tuna-font-weight-semibold);
+    overflow-wrap: anywhere;
+  }
+
+  .mail-account-about,
+  .mail-account-label {
+    color: var(--tuna-text-muted);
+    font-weight: var(--tuna-font-weight-regular);
+  }
+
+  .mail-account-about {
+    margin-inline-start: var(--tuna-space-2);
+  }
+
+  .mail-account-field > .line {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .mail-account-label {
+    flex: 0 0 7rem;
+  }
+
+  .mail-account-value {
+    flex: 1 1 10rem;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .mail-accounts-text,
+  .mail-account-line,
+  .mail-account-buttons,
+  .mail-accounts-hint {
     padding-block: var(--tuna-space-1);
   }
 
-  .mail-setup-check {
+  .mail-account-line {
     position: relative;
+    padding-inline-start: 1.5rem;
   }
 
-  .mail-setup-mark {
+  .mail-account-line::before {
     position: absolute;
-    inset-inline-start: 1.5rem;
+    inset-inline-start: 0;
+  }
+
+  .mail-account-line[data-tone="ok"]::before {
+    content: "✓";
+    color: var(--tuna-success);
+  }
+
+  .mail-account-line[data-tone="bad"]::before {
+    content: "✗";
     color: var(--tuna-error);
   }
 
-  .mail-setup-check[data-ok="true"] > .mail-setup-mark {
-    color: var(--tuna-success);
+  .mail-account-line[data-tone="check"]::before {
+    content: "!";
+    color: var(--tuna-warning);
+    font-weight: var(--tuna-font-weight-bold);
+  }
+
+  .mail-account-line[data-tone="wait"]::before {
+    content: "…";
+    color: var(--tuna-info);
+  }
+
+  .mail-account-line[data-tone="hint"],
+  .mail-accounts-hint {
+    color: var(--tuna-text-muted);
+  }
+
+  .mail-account-progress {
+    display: block;
+    inline-size: min(24rem, 100% - 1.5rem);
+    block-size: var(--tuna-space-2);
+    margin-inline-start: 1.5rem;
+    accent-color: var(--tuna-accent);
+  }
+
+  .mail-account-buttons > .line {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--tuna-space-2);
+  }
+
+  /* The space between two labels, for what lists lines as text, takes no
+     room and so begins no row. */
+  .mail-account-buttons > .line > span:not(.node) {
+    inline-size: 0;
+    margin-inline-end: calc(-1 * var(--tuna-space-2));
   }
 }

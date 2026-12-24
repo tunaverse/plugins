@@ -138,8 +138,9 @@
   (options:with ([ask:line-with-history-reader (lambda (question initial history) (list question initial (eq? history %answers)))])
     (check-equal? '("Run: " "git " #t) (ask:line-with-history "Run: " "git " %answers))
     (check-equal? '("Run: " #f #t) (ask:line-with-history "Run: " #f %answers))
+    (check-equal? '("Run: " "git " #f) (ask:line-with-history "Run: " "git " #f))
     (check-raises (raised? 'ask:line-with-history "neither a string nor #f") (ask:line-with-history "Run: " 'git %answers))
-    (check-raises (raised? 'ask:line-with-history "not saved data") (ask:line-with-history "Run: " "git " '("a")))))
+    (check-raises (raised? 'ask:line-with-history "neither saved data nor #f") (ask:line-with-history "Run: " "git " '("a")))))
 
 (test "a file name's reader gets the folder and the name to fill in when they are given, and nothing else is a name"
   (options:with ([ask:file-name-reader (case-lambda [(question) (list question)] [(question folder) (list question folder)]

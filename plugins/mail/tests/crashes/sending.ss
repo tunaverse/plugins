@@ -1,4 +1,4 @@
-(import (tuna) (test-runner) (tables) (options) (ask) (mail store) (mail send) (mail-test maildir) (mail-test sending))
+(import (tuna) (test-runner) (tables) (options) (ask) (mail store) (mail disk) (mail send) (mail-test maildir) (mail-test sending))
 
 (options:set! ask:message-writer (lambda (text) (void)))
 (mail-test/maildir:notmuch-config!)
@@ -13,7 +13,7 @@
 
 (define accepted-written? #f)
 
-(advice-add! mail/send:%write-file!
+(advice-add! mail/disk:write-file!
   (lambda (next path bytes)
     (let ([has? (lambda (text) (mail-test/maildir:contains? (utf8->string bytes) text))])
       (cond
@@ -27,7 +27,7 @@
          (next path bytes)
          (at! "once that is written")]))))
 
-(advice-add! mail/send:%delete-tree!
+(advice-add! mail/disk:delete-tree!
   (lambda (next path)
     (next path)
     (at! "with half its draft deleted")))

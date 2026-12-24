@@ -65,6 +65,8 @@
   '(("It answers, picks or searches: the character typed is no text."
      minibuffer:%reject-y-or-n-answer minibuffer:answer-no minibuffer:answer-multiple-choice chat:answer-by-key transient:press
      isearch:printing-char isearch:delete-char flash:type flash:delete-char completion:narrow completion:widen replace:skip)
+    ("It asks a question."
+     mail:change-password)
     ("The program in the terminal shows what it makes of the key."
      terminal:send-key)
     ("It changes which buffer or part is shown or selected."

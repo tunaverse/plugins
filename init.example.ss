@@ -224,8 +224,7 @@
 ;;; Mail
 (use-plugin mail
   (config
-    ;; (tables:set! mail/store:accounts "purelymail"
-    ;;   (mail/store:account [maildir "purelymail"] [addresses "jay@example.org"]))
+    ;; M-x mail, then a, adds an account.
     (sidebar:add! "Mail" 'mail mail/folders:buffer)
     ;; Turning to a mail buffer from another opens the panel.
     (hooks:add! mail:entered mail:show-folders)))

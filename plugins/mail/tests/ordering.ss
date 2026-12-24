@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (tables) (plugins) (mail store) (mail send) (mail-test maildir) (mail-test sending))
+(import (tuna) (test) (test-runner) (tables) (plugins) (mail store) (mail disk) (mail send) (mail-test maildir) (mail-test sending))
 
 (mail-test/maildir:require-programs! '("msmtp" "python3"))
 (mail-test/maildir:hear!)
@@ -21,7 +21,7 @@
   (find (lambda (s) (mail-test/maildir:contains? (utf8->string bytes) (format "(state . ~a)" s)))
         '(queued submitting accepted failed unknown)))
 
-(advice-add! mail/send:%write-file!
+(advice-add! mail/disk:write-file!
   (lambda (next path bytes)
     (let ([mine? (and watched (string=? path watched))])
       (when (and mine? (eq? (written-state bytes) 'queued))
