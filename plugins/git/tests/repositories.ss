@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (git) (plain-data) (git-test repositories))
+(import (tuna) (test) (options) (git) (plain-data) (git-test repositories))
 
 (define (violation thunk)
   (guard (c [(assertion-violation? c) (list (condition-who c) (condition-message c))])
@@ -22,6 +22,16 @@
   (mkdir (git-test/repositories:path "plain"))
   (check-equal? #f (git:find-repository (git-test/repositories:path "plain")))
   (check-equal? '(git:find-repository "not an absolute path") (violation (lambda () (git:find-repository "repo")))))
+
+(test "with a git that cannot start, git:find-repository says why and git:find-repository-if-git-runs gives #f"
+  (git-test/repositories:sample! "unstartable")
+  (let ([folder (git-test/repositories:path "unstartable")] [program (git:program)])
+    (check-equal? (git:find-repository folder) (git:find-repository-if-git-runs folder))
+    (options:set! git:program "no-such-git")
+    (check-equal? "cannot run no-such-git: No such file or directory"
+      (guard (c [(error? c) (condition-message c)]) (git:find-repository folder) 'no-failure))
+    (check-equal? #f (git:find-repository-if-git-runs folder))
+    (options:set! git:program program)))
 
 (test "a repository is plain data"
   (git-test/repositories:sample! "data")

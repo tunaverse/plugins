@@ -90,14 +90,22 @@
     '("git" "env"))
   folder)
 
-(test "when sh cannot start the watcher, processes warns and programs still start"
-  (let ([home (string-append (getenv "HOME") "/no-shell")])
-    (test-runner:make-home! home "quitting/no-shell.ss")
+(define (run-without-sh name configuration)
+  (let ([home (string-append (getenv "HOME") "/" name)])
+    (test-runner:make-home! home configuration)
     (let-values ([(status output errors)
                   (processes:run (car (command-line)) '() ""
                     (processes:options [directory home] [separate-stderr #t]
                       [environment (cons (cons "PATH" (path-without-sh (string-append home "/tmp")))
                                          (test-runner:home-environment home))]))])
       (check-equal? 0 status)
-      (check-equal? "! (processes) processes: cannot start the watcher; programs on pipes outlive Tuna\n" (utf8->string errors))
-      (check-equal? 0 (call-with-input-file (string-append home "/status") read)))))
+      (values home (utf8->string errors)))))
+
+(test "when sh cannot start the watcher, processes warns once and programs still start"
+  (let-values ([(home errors) (run-without-sh "no-shell" "quitting/no-shell.ss")])
+    (check-equal? "! (processes) processes: cannot start the watcher; programs on pipes outlive Tuna\n" errors)
+    (check-equal? '(0 0) (call-with-input-file (string-append home "/status") read))))
+
+(test "with no program started, nothing is said of a watcher that could not start"
+  (let-values ([(home errors) (run-without-sh "idle" "quitting/idle.ss")])
+    (check-equal? "" errors)))

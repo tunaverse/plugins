@@ -115,7 +115,7 @@
 (define (%base b)
   (let ([p (files:path b)])
     (and p (not (file-symbolic-link? p))
-         (let ([repository (git:find-repository (path-parent p))])
+         (let ([repository (git:find-repository-if-git-runs (path-parent p))])
            (and repository
                 (let ([file (%relative repository p)])
                   (and file (%tracked? repository file) (not (%conflicted? repository file))
@@ -125,7 +125,7 @@
 (define (%worktree-file b)
   (let ([p (files:path b)])
     (and p (not (%blob? b))
-         (let ([repository (git:find-repository (path-parent p))])
+         (let ([repository (git:find-repository-if-git-runs (path-parent p))])
            (and repository
                 (let ([file (%relative repository p)])
                   (and file (cons repository file))))))))

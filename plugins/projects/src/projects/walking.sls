@@ -1,6 +1,6 @@
 (library (projects walking)
-  (export find-roots find-marked-folders find-linked-worktrees present-folders repositories-under)
-  (import (chezscheme) (projects text) (only (host) host-path-owner-and-mode host-open-regular-file))
+  (export find-roots find-marked-folders find-linked-worktrees present-folders repositories-under walk-files)
+  (import (chezscheme) (projects text) (projects globs) (only (host) host-path-owner-and-mode host-open-regular-file))
 
   ;; Folders asked about together share the folders above them, and each
   ;; look at a disk may be slow, so a job looks at a path once.
@@ -219,4 +219,33 @@
                   (map (lambda (path)
                          (let ([sub (string-append folder path "/")])
                            (if (and nested? (folder? disk sub)) (loop sub (string-append prefix path "/")) '())))
-                       submodules))))))))
+                       submodules)))))))
+
+  ;; What projects:list-with-find's find gives, for where find cannot
+  ;; start: a link is followed to a file but never into a folder.
+  (define (walk-files folder patterns emit)
+    (let ([globs (map glob-tokens patterns)] [found '()] [count 0])
+      (define (left-out? path) (exists (lambda (glob) (glob-matches? glob path)) globs))
+      (define (flush!)
+        (unless (null? found)
+          (emit (list->vector (reverse found)))
+          (set! found '())
+          (set! count 0)))
+      (define (failed c)
+        (emit (call-with-string-output-port (lambda (port) (display-condition c port)))))
+      (define (visit under)
+        (for-each
+          (lambda (name)
+            (let* ([path (string-append under name)] [full (string-append folder path)])
+              (unless (left-out? (string-append "./" path))
+                (cond
+                  [(and (not (file-symbolic-link? full)) (file-directory? full))
+                   (visit (string-append path "/"))]
+                  [(file-regular? full)
+                   (set! found (cons path found))
+                   (set! count (fx+ count 1))
+                   (when (fx= count 512) (flush!))]))))
+          (guard (c [(i/o-error? c) (failed c) '()])
+            (directory-list (string-append folder under)))))
+      (unless (left-out? ".") (visit ""))
+      (flush!))))
