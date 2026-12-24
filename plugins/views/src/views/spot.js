@@ -1,7 +1,7 @@
 import { action } from 'datastar'
 import { event } from 'tuna'
 import { MARKS, namesOf, marksFrom, boxOf } from 'views-marks'
-import { caretName, editable } from 'views-layer'
+import { caretName, editable, focusText } from 'views-layer'
 
 // The marked elements from EL outwards, each once for every mark it is
 // named by, so they stand in the order of the marks.
@@ -190,6 +190,9 @@ action({
         const found = spotUnder(e.target, e.clientX, e.clientY)
         if (found === null) return
         const { mark, spot } = found
+        // iOS opens the keyboard only for a focus made while a touch is
+        // handled, which the next screen's is not.
+        if (touching && editable()?.parentElement.contains(e.target) && !editable().contains(e.target)) focusText()
         // Taking the press keeps the browser from selecting text.
         e.preventDefault()
         press = { x: e.clientX, y: e.clientY, at: e.timeStamp, button, mask: masks[e.button], clicks: e.detail, drag: false, marked: markedFrom(mark), told: '' }

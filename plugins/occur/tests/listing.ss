@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (hooks) (options) (saved) (buffers) (document) (views) (layout) (layout-split) (minibuffer)
+(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (saved) (buffers) (document) (views) (layout) (layout-split) (minibuffer)
         (completion) (jump-history) (search) (occur) (isearch-test) (occur-test) (minibuffer-test screen))
 
 (define listed occur-test:listed)
@@ -172,3 +172,25 @@
   (occur-test:src! "one foo\n")
   (occur! (rx (string-append "foo|" (make-string 200 #\z))) 0 #f)
   (check-equal? (string-append "Searched 1 buffer; 1 match for \"foo|" (make-string 200 #\z) "\"") (occur-test:last-message)))
+
+(test "a regexp whose matches take too much memory lists nothing and says so, and g leaves the listing made before as it was"
+  (options:set! search:memory-limit 1000000)
+  (let ([b (occur-test:src! (string-append "ab\n" (make-string 20000 #\a) "\n"))] [old (buffers:find "*Occur*")])
+    (define (said-during thunk)
+      (occur-test:clear-messages!)
+      (check-equal? '()
+        (test-runner:reports-during
+          (lambda () (thunk) (test-runner:wait-until (lambda () (occur-test:last-message))) (test-user:settle))))
+      (occur-test:last-message))
+    (define message "No lines listed for \"^(a|b)+$\": pattern too complex")
+    (when old (buffers:kill! old))
+    (check-equal? message (said-during (lambda () (views:with-view (isearch-test:view) (occur:occur (rx "^(a|b)+$") 0 #f)))))
+    (check-equal? #f (buffers:find "*Occur*"))
+    (options:unset! search:memory-limit)
+    (occur! (rx "^(a|b)+$") 0 #f)
+    (let ([before (listed)])
+      (options:set! search:memory-limit 1000000)
+      (occur-test:in-occur!)
+      (check-equal? message (said-during (lambda () (test-user:press! "g"))))
+      (check-equal? before (listed))))
+  (options:unset! search:memory-limit))

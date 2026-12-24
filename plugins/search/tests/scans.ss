@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (buffers) (document) (search) (search-test))
+(import (tuna) (test) (test-runner) (buffers) (document) (options) (search) (search-test))
 
 (define needle (search:make-query "needle"))
 
@@ -69,3 +69,41 @@
 (test "a scan raises at once for a pattern PCRE2 refuses"
   (let ([e (search-test:text-buffer "refused" "x\n")])
     (check-raises search:pattern-error? (search:scan e (search:make-query "(x" search:regexp) 0 2 0 (lambda (s) (void))))))
+
+;; Line 1 matches within the limit, and line 2 outgrows it.
+(define long-line (string-append "ab\n" (make-string 20000 #\a) "\n"))
+(define remembering (search:make-query "^(a|b)+$" search:regexp))
+
+(test "a match that takes more than search:memory-limit ends a find with \"pattern too complex\", and a scan too, which keeps what it found before"
+  (let ([b (search-test:text-buffer "long" long-line)])
+    (options:with ([search:memory-limit 1000000])
+      (check-equal? 1 (search:match-start (search:find b remembering 0 search-test:forward)))
+      (let ([c (guard (c [(search:pattern-error? c) c]) (search:find b remembering 4 search-test:forward))])
+        (check-equal? '(#f "pattern too complex" "pattern too complex")
+          (list (search:pattern-error-offset c) (condition-message c) (search:pattern-error-description c "^(a|b)+$"))))
+      (check-equal? '()
+        (test-runner:reports-during
+          (lambda ()
+            (let ([s (search-test:scanned b remembering)])
+              (check-equal? '(#t 1 "pattern too complex") (list (search:scan-done? s) (search:scan-count s) (search:scan-error s)))
+              (search:stop-scan! s))
+            (test-runner:wait-for-batch)))))
+    (let ([s (search-test:scanned b remembering)])
+      (check-equal? '(2 #f) (list (search:scan-count s) (search:scan-error s)))
+      (search:stop-scan! s))))
+
+(test "a scan that failed starts again once the text is edited"
+  (let ([b (search-test:text-buffer "mended" long-line)])
+    (options:with ([search:memory-limit 1000000])
+      (let ([s (search-test:scanned b remembering)])
+        (check-equal? "pattern too complex" (search:scan-error s))
+        (buffers:replace! b 4 20004 "b")
+        (search-test:end-batch)
+        (test-runner:wait-until (lambda () (search:scan-done? s)))
+        (check-equal? '(2 #f) (list (search:scan-count s) (search:scan-error s)))
+        (search:stop-scan! s)))))
+
+(test "search:memory-limit is a number of bytes, or #f, as it is but on iOS"
+  (check-equal? #f (search:memory-limit))
+  (for-each (lambda (v) (check-raises (lambda (c) #t) (options:set! search:memory-limit v))) (list 0 1.5 "1" (expt 2 50)))
+  (check (search:find (search-test:text-buffer "any" "ab") remembering 0 search-test:forward)))

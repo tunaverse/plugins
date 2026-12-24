@@ -11,7 +11,7 @@
   (build "make" "-s" "layout" "LAYOUT=src/build/host/layout.ss"))
 (library chez-process
   (git "https://github.com/jaybonthius/chez-process.git")
-  (commit "cdaf66c480b7237243366d0ae1c3d1b815d5776f")
+  (commit "83c90dfabd5f9deab323478f41eb830f592a4e54")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "OBJ=." "src/process/libchez-process.so"))
 (library chez-timeseries

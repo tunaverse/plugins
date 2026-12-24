@@ -1,5 +1,5 @@
 #!tuna
-(import (web) (hooks) (tables))
+(import (web) (keys) (views) (hooks) (tables))
 
 (define-enumeration ability (open-url) %abilities)
 

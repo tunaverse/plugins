@@ -210,3 +210,17 @@
   (test-user:press! "C-M-s a \\ |")
   (check-equal? '(10 "Regexp I-search: a\\|" "a|") (here))
   (test-user:press! "RET"))
+
+(test "a regexp whose far matches take too much memory finds the near one, and the prompt says pattern too complex once its scan ends"
+  (options:set! search:memory-limit 1000000)
+  (options:set! isearch:lazy-count #t)
+  (isearch-test:show! "far" (string-append "ab\n" (make-string 20000 #\a) "\n"))
+  (test-user:press! "C-M-s")
+  (test-user:type! "^(a|b)+$")
+  (isearch-test:wait-scan)
+  (check-equal? '(3 "?/? Regexp I-search: ^(a|b)+$ [pattern too complex]" "ab") (here))
+  (test-user:press! "C-s")
+  (check-equal? '(1 "?/? Regexp I-search: {^(a|b)+$} [pattern too complex]" #f) (here))
+  (test-user:press! "C-g")
+  (options:unset! isearch:lazy-count)
+  (options:unset! search:memory-limit))

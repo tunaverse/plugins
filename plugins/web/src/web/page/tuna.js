@@ -33,11 +33,13 @@ action({ name: "tunaReport", apply: (ctx, item) => report(item) });
 
 // An upload's body is bytes, which a Datastar post cannot carry, so it
 // names its page by what the server drew on the body. It is not sent
-// again: a stream's data, such as audio, is better lost than late.
-export function upload(name, bytes) {
+// again: a stream's data, such as audio, is better lost than late. From a
+// page at an app's own scheme, WebKit sends no body at all when a Blob or
+// a File is any part of it, so what is given is read into memory first.
+export async function upload(name, bytes) {
   return fetch(`/upload/${name}`, {
     method: "POST",
     headers: { "Content-Type": "application/octet-stream", "Tuna-Client": document.body.getAttribute("data-tuna-client") },
-    body: bytes,
+    body: await new Response(bytes).arrayBuffer(),
   });
 }

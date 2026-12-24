@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (web) (native))
+(import (tuna) (test) (test-runner) (test-user) (web) (native) (hooks))
 
 (define laptop (test-user:client))
 
