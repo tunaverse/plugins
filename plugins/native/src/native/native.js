@@ -9,10 +9,19 @@ export const tell = (message) => app?.postMessage(JSON.stringify(message));
 // What the app's last key took, which it keeps while it repeats.
 let taken = [];
 
+// WebKit opens a phone's keyboard for a focus made while the app's
+// message is handled, and for none that a later screen makes.
+function openKeyboard() {
+  const text = document.querySelector('[contenteditable="true"]');
+  text?.blur();
+  text?.focus({ preventScroll: true });
+}
+
 app?.addEventListener("message", (e) => {
   const message = JSON.parse(e.data);
   if (message.type === "key") inTurn(() => { taken = press(message.key, "", message.repeat ? taken : message.modifiers); });
   else if (message.type === "modifiers") inTurn(() => hold(message.held, (used) => tell({ type: "modifiers-used", press: used })));
+  else if (message.type === "open-keyboard") openKeyboard();
   else report({ type: "native", message });
 });
 
