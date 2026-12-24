@@ -1,5 +1,5 @@
 (library chez-file-notify
   (git "https://github.com/jaybonthius/chez-file-notify.git")
-  (commit "c8fef6365d0a9f848f11ecf6b8eb6363d05f7f71")
+  (commit "b9fe702653ae5af36f24025d572a4734c631e15f")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "OBJ=." "src/file-notify/libchez-file-notify.so"))
