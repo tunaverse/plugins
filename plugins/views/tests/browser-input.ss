@@ -325,16 +325,20 @@
   (settle!)
   (check-equal? '((pointer) (pointer)) (inputs-of '(key edit select pointer))))
 
+;; Whether the text had the focus before a touch beside it, with none
+;; left to it, and at once after.
+(define (touch-beside!)
+  (evaluate
+    (string-append
+      "(() => { const lines = document.querySelector('.view-lines[contenteditable=\"true\"]'); lines.blur();"
+      " const was = document.activeElement === lines; const box = lines.parentElement, r = box.getBoundingClientRect();"
+      " const at = { bubbles: true, cancelable: true, clientX: r.left + 12, clientY: r.bottom - 12, button: 0, buttons: 1 };"
+      " box.dispatchEvent(new PointerEvent('pointerdown', { ...at, pointerType: 'touch' })); box.dispatchEvent(new MouseEvent('mousedown', at));"
+      " const now = document.activeElement === lines; box.dispatchEvent(new MouseEvent('mouseup', { ...at, buttons: 0 })); return [was, now]; })()")))
+
 (test "a touch beside the text gives the text the focus at once, which a phone needs to open its keyboard"
   (set-text! "hello world\n")
-  (check-equal? '#(#f #t)
-    (evaluate
-      (string-append
-        "(() => { const lines = document.querySelector('.view-lines[contenteditable=\"true\"]'); lines.blur();"
-        " const was = document.activeElement === lines; const box = lines.parentElement, r = box.getBoundingClientRect();"
-        " const at = { bubbles: true, cancelable: true, clientX: r.left + 12, clientY: r.bottom - 12, button: 0, buttons: 1 };"
-        " box.dispatchEvent(new PointerEvent('pointerdown', { ...at, pointerType: 'touch' })); box.dispatchEvent(new MouseEvent('mousedown', at));"
-        " const now = document.activeElement === lines; box.dispatchEvent(new MouseEvent('mouseup', { ...at, buttons: 0 })); return [was, now]; })()")))
+  (check-equal? '#(#f #t) (touch-beside!))
   (settle!)
   (posted!))
 
@@ -378,3 +382,23 @@
     (settle!)
     (check-equal? (list (+ far 2) 1) (list (point) (views:mark v)))
     (check-equal? '(#("t1" 0)) (map cadr (inputs-of '(select))))))
+
+;; Point far above the rows held, so the page has no selection to show.
+(define (scroll-from-point!)
+  (options:set! views:hand-scroll-moves-point #f)
+  (set-text! (lines 3000))
+  (evaluate (format "window.__settled(~a)" (views:id v)))
+  (evaluate (format "(() => { const box = scrollBox(~a); box.scrollTop = box.scrollHeight; return true; })()" view-js))
+  (test-runner:wait-until (lambda () (not (first-line-held?))))
+  (evaluate (format "window.__settled(~a)" (views:id v)))
+  (settle!)
+  (check-equal? 0 (evaluate "document.getSelection().rangeCount"))
+  (posted!))
+
+(test "a focus the page gives the text itself, with point out of the rows held, is told as no move of the cursor"
+  (scroll-from-point!)
+  (check-equal? '#(#f #t) (touch-beside!))
+  (evaluate "new Promise((done) => setTimeout(done, 200, true))")
+  (settle!)
+  (check-equal? '() (inputs-of '(edit select)))
+  (options:set! views:hand-scroll-moves-point #t))
