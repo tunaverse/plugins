@@ -185,7 +185,16 @@
 
 (define (settled-places) (settle!) (places))
 
+(define (page-height! n)
+  (test-browser:call
+    (lambda ()
+      (cdp-call (page-session page) "Emulation.setDeviceMetricsOverride"
+        (list (cons "width" 1000) (cons "height" n) (cons "deviceScaleFactor" 1) (cons "mobile" #f))))))
+
 (test "a jump, M-s l, a search and the region leave the pictures and the text around them where they stand"
+  ;; Tall enough that the matching line stays in the window over M-s l's
+  ;; prompt.
+  (page-height! 620)
   (let ([before (settled-places)])
     (check-equal? (cons before 1)
       (mail-test/marked:during-jump! page "f i x" "fix" 1 (lambda () (cons (places) (evaluate "document.querySelectorAll('.mail-message-body [data-flash-label]').length")))))
@@ -198,7 +207,8 @@
     (settle!)
     (test-browser:press! page "M-< C-SPC M->")
     (check-equal? before (settled-places))
-    (test-browser:press! page "C-g")))
+    (test-browser:press! page "C-g"))
+  (page-height! 600))
 
 (test "a click on a picture puts point at it, so v opens it, the one clicked of two side by side"
   (evaluate "window.__opened = []; window.open = (url) => { window.__opened.push(url); return {}; }; true")

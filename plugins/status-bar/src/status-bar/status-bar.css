@@ -1,0 +1,77 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  /* The start is as wide as its message would be on one line, so where
+     the segments leave less, they wrap to a row of their own under it
+     and the message has the whole width. */
+  .status-bar {
+    --status-bar-row-size: calc(1lh + 2 * var(--tuna-space-2));
+    --status-bar-side-size: 50cqi;
+    --echo-area-background: transparent;
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: flex-end;
+    background-color: var(--status-bar-background, var(--tuna-chrome));
+    color: var(--status-bar-text, var(--tuna-on-bar));
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    line-height: round(up, 1.5em, 1px);
+    font-variant-numeric: tabular-nums;
+    cursor: default;
+  }
+
+  .status-bar-two-sided {
+    --status-bar-side-size: 25cqi;
+  }
+
+  .status-bar-start {
+    flex: 1 1 max-content;
+    display: flex;
+    align-items: flex-end;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  /* Its own rule, for the foot of the page, is of a column. */
+  .status-bar-start > .echo-area {
+    flex: 1 1 max-content;
+  }
+
+  /* One row high: the segments that do not fit wrap to a row that is not
+     seen, those with the greatest numbers first. */
+  .status-bar-segments {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-content: flex-start;
+    box-sizing: border-box;
+    block-size: var(--status-bar-row-size);
+    max-inline-size: var(--status-bar-side-size);
+    padding-inline: var(--tuna-space-2);
+    overflow: clip;
+  }
+
+  .status-bar-start > .status-bar-segments {
+    justify-content: flex-start;
+  }
+
+  .status-bar-segment {
+    flex: 0 1 auto;
+    box-sizing: border-box;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    block-size: var(--status-bar-row-size);
+    margin: 0;
+    padding: var(--tuna-space-2) var(--status-bar-segment-padding, var(--tuna-space-4));
+    border: 0;
+    font: inherit;
+    color: inherit;
+    background-color: transparent;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

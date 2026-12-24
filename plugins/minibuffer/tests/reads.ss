@@ -46,17 +46,15 @@
     (test-user:press! "RET")
     (check-equal? 'large (minibuffer-test/reading:result r))))
 
-(test "a read shows its question with an empty input, selects the prompt's view with point in the input, and clears the echo area"
+(test "a read shows its question with an empty input, and selects the prompt's view with point in the input"
   (test-user:show! "one\n|two")
   (let ([before (layout:selected-view)])
-    (echo-area:message! "Saved")
     (let ([r (minibuffer-test/reading:start! (lambda () (minibuffer:read "Name: ")))])
       (check-equal? '("Name: ") (minibuffer-test/screen:questions))
       (check-equal? "" (minibuffer-test/reading:input))
       (check (eq? (layout:selected-view) (prompt-view)))
       (check (eq? before (minibuffer:prompt-selected-view (minibuffer-test/reading:prompt))))
       (check-equal? 0 (point-in-input))
-      (check-equal? #f (echo-area:current-message))
       (test-user:type! "abc")
       (test-user:press! "RET")
       (check-equal? "abc" (minibuffer-test/reading:result r))

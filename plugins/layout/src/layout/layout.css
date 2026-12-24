@@ -38,10 +38,10 @@
     container: layout-page / size;
   }
 
-  /* A size container, so what sizes itself by the screen, as the echo
-     area's height does, counts the room left by what is drawn above and
-     below. Layout containment makes it the box fixed elements, popups
-     among them, are placed in, so they stay clear of both. */
+  /* A size container, so what sizes itself by the screen counts the room
+     left by what is drawn above and below. Layout containment makes it
+     the box fixed elements, popups among them, are placed in, so they
+     stay clear of both. */
   .layout-page-screen {
     flex: 1 1 0;
     min-block-size: 0;
@@ -94,7 +94,7 @@
     min-block-size: 0;
   }
 
-  /* A locked part, such as the echo area, sits on the chrome and spaces
+  /* A locked part, such as the prompts', sits on the chrome and spaces
      what it draws itself. The space above the text is padding on the
      part, outside the view's scrolling box, so the view's measurements
      count only its lines. */

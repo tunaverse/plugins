@@ -248,8 +248,8 @@
 
 (define (%reveal! tree-view v) (ui:reveal-tree-row! tree-view (cons 'view (views:id v))))
 
-;; A locked part is its plugin's, as a prompt or the echo area is, so the
-;; user's selection never lands there.
+;; A locked part is its plugin's, as the prompts' is, so the user's
+;; selection never lands there.
 (define (%locked-view? v)
   (let ([atom (or (layout:view-node v) (layout:popup-node v))]) (and atom (layout:locked? atom))))
 

@@ -1,14 +1,24 @@
 @layer defaults, themes, preferences;
 
 @layer defaults {
-  /* The message's font, so a height in lines counts its lines. */
+  /* The message's font, so a height in lines counts its lines. The view
+     and a client's echo take their font from the tokens set here. */
   .echo-area {
+    --tuna-font-size-code: var(--tuna-font-size-ui);
+    /* Whole pixels, or the text of the row is drawn between two. */
+    --tuna-line-height-code: round(up, 1.5em, 1px);
+    --views-scroll-bar-gutter: auto;
     display: flex;
-    flex: 1 1 auto;
+    flex: none;
     flex-direction: column;
     min-inline-size: 0;
-    min-block-size: 0;
+    /* A line's height with no message, so the page does not move when one
+       comes. */
+    min-block-size: 1lh;
     max-block-size: var(--echo-area-max-height, 25cqb);
+    padding-block: var(--tuna-space-2);
+    background-color: var(--echo-area-background, var(--tuna-chrome));
+    color: var(--tuna-text);
     font-size: var(--tuna-font-size-code);
     line-height: var(--tuna-line-height-code);
   }
@@ -24,17 +34,10 @@
     overflow-y: auto;
   }
 
-  /* An empty echo area keeps a bar's height, so the layout does not move
-     when a message comes. Its part is locked and sits on the chrome; its
-     text lines up with the text of the islands beside it, which sits
-     inside their border. */
+  /* Its text lines up with the text of the islands above it, which sits
+     inside their border and the page's edge. */
   .echo-area-message {
-    display: flex;
-    flex-direction: column;
-    /* Safe, so a message taller than the area scrolls from its first line. */
-    justify-content: safe center;
-    min-block-size: var(--tuna-bar-size);
-    padding-inline: calc(var(--tuna-panel-inset) + var(--tuna-border-width));
+    padding-inline: calc(var(--tuna-space-2) + var(--tuna-border-width) + var(--tuna-panel-inset));
     /* A client's echo is drawn in place of the area's view, outside it,
        so it takes the view's font here. */
     font-family: var(--tuna-font-code);

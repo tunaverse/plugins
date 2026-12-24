@@ -293,12 +293,15 @@
             (let loop ([cs children] [before '()])
               (if (null? cs)
                   '()
-                  (let* ([c (car cs)] [section (find (lambda (s) (memq c s)) sections)] [headed? (and section (eq? c (car section)))])
+                  (let* ([c (car cs)] [section (find (lambda (s) (memq c s)) sections)] [headed? (and section (eq? c (car section)))]
+                         [drawn (if (and section (marked-collapsed? (car section))) '() (draw-child c))])
                     (cons (haml (:div.split-child ([class (and (column? node) (eq? (document:node-attribute c 'size #f) 'content) "split-content-block-size")]
                                                    [class (and section (not headed?) "split-same-section")]
+                                                   [class (and (not headed?) (eq? (document:node-attribute c 'size #f) 'content) (layout:drew-nothing? c)
+                                                               "split-child-empty")]
                                                    [style "--layout-split-flex:" (flex-text node c least (%shows-content? c))])
                                   (when headed? (%draw-header c section))
-                                  (unless (and section (marked-collapsed? (car section))) (draw-child c))
+                                  drawn
                                   (when (pair? (cdr cs))
                                     (%draw-divider node (cadr cs) (if (%movable? node (cons c before) (cdr cs)) divider-keymap fixed-divider-keymap)))))
                           (loop (cdr cs) (cons c before))))))))))

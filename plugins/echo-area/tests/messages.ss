@@ -101,19 +101,6 @@
     (advice-remove! batch-ended late))
   (check-equal? (list "Late\n" #t) (list (messages) (buffers:silent? (buffers:find "*Messages*")))))
 
-(test "advised to return #t, hidden? makes the echo area draw nothing, while messages show, are logged and are cleared as before"
-  (check-equal? #f (echo-area:hidden?))
-  (let ([hide (lambda (hidden?) #t)])
-    (advice-add! echo-area:hidden? hide)
-    (echo-area:message! "Hidden")
-    (test-user:settle)
-    (check-equal? (list "Hidden" #f "Late\nHidden\n") (list (echo-area:current-message) (echo-area-test:element) (messages)))
-    (test-user:press! "C-a")
-    (check-equal? #f (echo-area:current-message))
-    (advice-remove! echo-area:hidden? hide))
-  (test-user:settle)
-  (check (echo-area-test:element)))
-
 (test "current-face is the face the message was shown in, or #f, and the element carries it"
   (echo-area:message! "Plain")
   (check-equal? #f (echo-area:current-face))
@@ -124,7 +111,7 @@
   (echo-area:message! "")
   (check-equal? #f (echo-area:current-face)))
 
-(test "the documented examples of message!, face, current-face, hidden? and log-max hold"
+(test "the documented examples of message!, face, current-face and log-max hold"
   (echo-area:message! "Wrote ~a" "/home/jay/notes.org")
   (check-equal? "Wrote /home/jay/notes.org" (echo-area:current-message))
   (echo-area:message! "")

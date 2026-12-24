@@ -30,14 +30,8 @@
   }
 
   .minibuffer-depth,
-  .minibuffer-message:not([data-face]) {
+  .minibuffer-message {
     color: var(--tuna-text-muted);
-  }
-
-  /* A message from the echo area keeps its face; the weight marks a
-     problem where colour is not seen. */
-  .minibuffer-message:is([data-face="error"], [data-face="warning"]) {
-    font-weight: var(--tuna-font-weight-semibold);
   }
 }
 

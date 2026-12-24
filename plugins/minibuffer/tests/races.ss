@@ -52,14 +52,15 @@
     (check-equal? '() (prompts-drawn))
     (check-equal? before (layout-datums))))
 
-(test "quits landing while prompts start, show messages and end leave the echo area shown and working"
+(test "quits landing while prompts start, show messages and end leave the echo area working"
   (storm! (lambda (i)
             (minibuffer:call-with-setup
               (lambda (p) (echo-area:message! "Setup ~a" i) (minibuffer:message! p "Own"))
               (lambda () (minibuffer:read "Storm: ")))))
-  (check-equal? (list #f #f #t) (list (minibuffer:current-prompt) (echo-area:hidden?) (minibuffer-test/screen:echo-drawn?)))
+  (check-equal? #f (minibuffer:current-prompt))
   (echo-area:message! "Calm")
-  (check-equal? "Calm" (echo-area:current-message)))
+  (test-user:settle)
+  (check-equal? "Calm" (minibuffer-test/screen:echo (test-user:client))))
 
 (define (lines-logged-from-threads)
   (let loop ([chars (string->list (minibuffer-test/reading:buffer-text (buffers:find "*Messages*")))] [line '()] [n 0])
@@ -69,7 +70,7 @@
        (loop (cdr chars) '() (if (and (pair? line) (char=? (car (last-pair line)) #\t)) (+ n 1) n))]
       [else (loop (cdr chars) (cons (car chars) line) n)])))
 
-(test "reports from four threads while a prompt waits are all logged, and the last shown is drawn after the input in its face"
+(test "reports from four threads while a prompt waits are all logged, and the last shown is drawn in the echo area"
   (options:set! echo-area:log-max 16384)
   (let ([r (minibuffer-test/reading:start! (lambda () (minibuffer:read "Name: ")))] [done 0] [done-mutex (make-mutex)])
     (echo-area-test/beneath:reports-during
@@ -85,10 +86,7 @@
         (test-runner:wait-until (lambda () (with-mutex done-mutex (= done 4))))
         (test-user:settle)
         (check-equal? 400 (lines-logged-from-threads))
-        (check-equal? #t (echo-area:hidden?))
-        (check-equal? (list (string-append " [" (echo-area:current-message) "]")
-                            (let ([face (echo-area:current-face)]) (and face (symbol->string face))))
-          (list (minibuffer-test/screen:bracket) (minibuffer-test/screen:bracket-face)))
+        (check-equal? (echo-area:current-message) (minibuffer-test/screen:echo (test-user:client)))
         (let* ([reported #f]
                [report-late
                 (lambda (p)
@@ -105,8 +103,7 @@
           (test-user:press! "RET")
           (hooks:remove! minibuffer:prompt-ended report-late)
           (check-equal? "" (minibuffer-test/reading:result r))
-          (check-equal? (list #f #f #t "late" faces:error)
-            (list (minibuffer:current-prompt) (echo-area:hidden?) (minibuffer-test/screen:echo-drawn?) (echo-area:current-message)
-                  (echo-area:current-face)))))))
+          (check-equal? (list #f "late" faces:error)
+            (list (minibuffer:current-prompt) (minibuffer-test/screen:echo (test-user:client)) (echo-area:current-face)))))))
   (options:unset! echo-area:log-max))
 

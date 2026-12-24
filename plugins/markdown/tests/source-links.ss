@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (options) (modes) (buffers) (document) (views) (layout) (files)
+(import (tuna) (test) (test-runner) (test-user) (options) (modes) (buffers) (document) (views) (layout) (layout-split) (files)
         (jump-history) (auto-mode) (commands) (echo-area) (undo) (projects) (buffers-test) (markdown) (markdown anchors) (markdown-test source))
 
 (define settled markdown-test/source:settled)

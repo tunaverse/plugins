@@ -30,7 +30,7 @@
    locked-node? locked-in? title-of shown-buffer-name draw-layout draw-popups neighbour-of remove-part! check-removable removed-part removal-refusal node-datum
    note-batch save-now! selected-keymaps enclosing-keymaps most-recent-atom atoms-in order-views
    enclosing-region reference-atom other-view-in? deselect-id! same-node? same-region? visible-atoms index-atoms
-   in-part-mode? enter-part-mode! leave-part-mode! selection-in choose-part! drawn-part-class
+   in-part-mode? enter-part-mode! leave-part-mode! selection-in choose-part! drawn-part-class drawn-empty?
    choose-datum! parent-part child-part sibling-part end-part shift-part! lift-part! lower-part! raise-part!
    splice-part! wrap-part! deletion-successor check-unlocked check-holds-no-locked mode-key? beside-in! part-datum? container-entry
    note-before! note-after! note-displayed! history-step! kids-of parent-in drawn-in? holds-range? popups-index index-atom-list datum-attributes with-attributes
@@ -804,19 +804,31 @@
   ;; ids, so without one this element could take the view's place when
   ;; the parts around it change.
   (define (draw-atom atom selected client marks?)
-    (let ([v (view-of atom)] [part (drawn-part-class atom)])
+    (let* ([v (view-of atom)] [part (drawn-part-class atom)] [content (draw-view-atom atom v client)])
+      (when (nothing? content) (set! drawn-empty-starts (cons (document:node-start atom) drawn-empty-starts)))
       (haml (:div.layout-view ([id (let ([n (atom-id atom)]) (and n (string-append "layout-view-" (number->string n))))]
                                [class (if (eqv? (atom-id atom) selected) (if part (string-append "selected " part) "selected") part)]
                                [data-at (and marks? (document:node-start atom))]
                                [data-tuna-at (and marks? (views:position-mark (document:node-start atom)))]
                                [data-to (and marks? (document:node-end atom))])
-              (draw-view-atom atom v client)))))
+              content))))
+
+  ;; Advice on draw-view-atom puts what it adds in a list with the view.
+  (define (nothing? content)
+    (or (not content) (null? content) (and (list? content) (for-all nothing? content))))
+
+  (define drawn-empty-starts '())
+
+  (define (drawn-empty? node)
+    (and drawn-index
+         (let ([atoms (atoms-in drawn-index node)])
+           (and (pair? atoms) (for-all (lambda (a) (memv (document:node-start a) drawn-empty-starts)) atoms) #t))))
 
   (define (draw-plain shown draw-child)
     (haml (:div.layout-part (map draw-child shown))))
 
   (define (draw-tree ix root zp client)
-    (fluid-let ([drawn-index ix] [drawn-focus (focus-path ix)])
+    (fluid-let ([drawn-index ix] [drawn-focus (focus-path ix)] [drawn-empty-starts '()])
       (draw-nodes ix root zp client)))
 
   (define (focus-path ix)
@@ -2808,6 +2820,12 @@
     (assertion-violation 'layout:part-class "not a node" node))
   (drawn-part-class node))
 
+;; For a container's draw, of a child it has drawn.
+(define (drew-nothing? node)
+  (unless (document:node? node)
+    (assertion-violation 'layout:drew-nothing? "not a node" node))
+  (drawn-empty? node))
+
 (define (wrap! make)
   (unless (procedure? make)
     (assertion-violation 'layout:wrap! "not a procedure" make))
@@ -2993,10 +3011,11 @@
 ;; The column is drawn with no entry too, so an entry that comes or goes
 ;; morphs only itself.
 (define (%page client screen-html)
-  (haml (:div.layout-page
-          (%entries-html above-screen client)
-          (:div.layout-page-screen screen-html)
-          (%entries-html below-screen client))))
+  (let ([above (%entries-html above-screen client)] [below (%entries-html below-screen client)])
+    (haml (:div.layout-page ([class (and (pair? above) "layout-page-above")] [class (and (pair? below) "layout-page-below")])
+            above
+            (:div.layout-page-screen screen-html)
+            below))))
 
 (define (%entries-html table client)
   (filter values (map (lambda (e) (%entry-html table client (car e) (cdr e))) (tables:entries table))))

@@ -45,13 +45,13 @@
 
 (test "a page in a browser, and one whose app has no buttons over it, have no row"
   (in-app! phone "macos" #f)
-  (check-equal? '("layout-page-screen") (page-classes laptop))
-  (check-equal? '("layout-page-screen") (page-classes phone)))
+  (check-equal? '("layout-page-screen" "echo-area") (page-classes laptop))
+  (check-equal? '("layout-page-screen" "echo-area") (page-classes phone)))
 
 (test "a page with the buttons over it has a row above its screen with their room, which follows them as they change, and another page has none"
   (in-app! laptop "macos" '(78 0 32))
-  (check-equal? '("title-bar" "layout-page-screen") (page-classes laptop))
-  (check-equal? '("layout-page-screen") (page-classes phone))
+  (check-equal? '("title-bar" "layout-page-screen" "echo-area") (page-classes laptop))
+  (check-equal? '("layout-page-screen" "echo-area") (page-classes phone))
   (check-equal? "--title-bar-left: 78px; --title-bar-right: 0px; --title-bar-height: 32px"
     (test-user:element-attribute (car (rows laptop)) "style"))
   (in-app! laptop "macos" '(52 0 21.3))

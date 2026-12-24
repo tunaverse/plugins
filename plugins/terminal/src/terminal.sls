@@ -1197,6 +1197,11 @@
             (map (lambda (name) (haml (:span ([data-face (string-append "ansi-colors." name)]) " ")))
                  (append %color-names (map (lambda (name) (string-append "bright-" name)) %color-names)))))))
 
+;; Within the screen rather than below it, where it would count as
+;; something drawn beside the screen.
+(define (%add-colors-probe screen client)
+  (haml (:div.terminal-colors-screen (screen client) %colors-probe)))
+
 (define (%program-name command)
   (let* ([program (car command)]
          [slash (let loop ([i (fx- (string-length program) 1)])
@@ -2235,11 +2240,11 @@
 (tables:set! views:span-properties 'terminal-link %link-attributes)
 (tables:set! web:stylesheets 'terminal "terminal/terminal.css")
 (tables:set! web:scripts 'terminal "terminal/terminal.js")
-(tables:set! layout:below-screen 'terminal (lambda (client) %colors-probe))
 (tables:set! web:input-handlers "terminal-colors" %colors-item)
 (hooks:add! buffers:kill-queries kill-query)
 (hooks:add! files:directory-finders %terminal-buffer-directory)
 (hooks:add! commands:after-command %region-to-copy-mode)
+(advice-add! layout:screen %add-colors-probe)
 (advice-add! batch-ended
   (lambda (ended)
     (guard (c [#t (report c)]) (call-as-owner %self (lambda () (%after-batch))))

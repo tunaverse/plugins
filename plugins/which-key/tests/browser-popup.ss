@@ -58,15 +58,14 @@
     (check-equal? '(#f "default") (list (test-browser:call (lambda () (element-attribute mouse "data-key"))) (style mouse "cursor"))))
   (test-browser:press! page "z"))
 
-(test "a popup taller than the page is the page's height, over the bottom of the screen and the echo area, and the wheel scrolls it"
-  (echo-area:message! "Under the popup")
+(test "a popup taller than the screen is the screen's height, above the echo area, and the wheel scrolls it"
+  (echo-area:message! "Below the popup")
   (open-popup! "C-c m")
   (let* ([popup (car (query ".which-key"))] [r (box popup)] [echo (box (car (query ".echo-area-message")))]
          [last-entry (lambda () (rectangle-y (box (car (last-pair (query ".which-key-entry"))))))]
          [before (last-entry)])
-    (check-equal? '(0 800 "auto") (list (rectangle-y r) (rectangle-height r) (style popup "overflow-y")))
-    (check (<= (rectangle-y r) (rectangle-y echo)))
-    (check (>= (+ (rectangle-y r) (rectangle-height r)) (+ (rectangle-y echo) (rectangle-height echo))))
+    (check-equal? '(0 772 "auto") (list (rectangle-y r) (rectangle-height r) (style popup "overflow-y")))
+    (check (<= (+ (rectangle-y r) (rectangle-height r)) (rectangle-y echo)))
     (check (> before 800))
     (test-browser:call (lambda () (page-wheel! page (make-point 600 400) 0 1000)))
     (test-runner:wait-until (lambda () (< (last-entry) before))))

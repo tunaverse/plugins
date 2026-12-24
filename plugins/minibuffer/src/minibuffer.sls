@@ -37,11 +37,15 @@
   (let ([input (%input-of node)])
     (and input (%input-edit? input edit))))
 
-;; A view narrowed to nothing draws no line, so the idle part takes no
-;; room.
 (define (%draw-prompts node view)
-  (let-values ([(start end) (views:bounds view)])
-    (haml (:div.minibuffer-prompts (unless (fx= start end) (views:draw-children view node))))))
+  (haml (:div.minibuffer-prompts (views:draw-children view node))))
+
+;; A view narrowed to nothing shows no prompt, and a part that draws
+;; nothing takes no room.
+(define (%draw-prompt-view draw-view-atom part view client)
+  (if (and (eq? (views:buffer view) buffer) (let-values ([(start end) (views:bounds view)]) (fx= start end)))
+      '()
+      (draw-view-atom part view client)))
 
 (define (%draw-prompt node view)
   (let ([depth (document:node-attribute node 'depth 1)])
@@ -52,31 +56,11 @@
 (define (%draw-question node view)
   (haml (:span.minibuffer-question (views:draw-children view node))))
 
-(define (%with-faces text ranges)
-  (let loop ([at 0] [ranges (list-sort (lambda (a b) (fx< (car a) (car b))) ranges)] [acc '()])
-    (cond
-      [(null? ranges) (reverse (cons (substring text at (string-length text)) acc))]
-      [(fx< (caar ranges) at) (loop at (cdr ranges) acc)]
-      [else
-       (let ([r (car ranges)])
-         (loop (cadr r) (cdr ranges)
-               (cons* (haml (:span ([data-face (symbol->string (caddr r))]) (substring text (car r) (cadr r))))
-                      (substring text at (car r))
-                      acc)))])))
-
-(define (%draw-message text face ranges)
-  (haml (:span.minibuffer-message ([role "status"] [data-face (and face (symbol->string face))])
-          " [" (%with-faces text ranges) "]")))
-
-;; The prompt's own message is about its input, so it wins over the echo
-;; area's.
 (define (%message-html p)
-  (cond
-    [(not p) '()]
-    [(prompt-message p) => (lambda (text) (%draw-message text #f '()))]
-    [(and (eq? p (bottom-prompt)) (echo-area:hidden?) (echo-area:current-message))
-     => (lambda (text) (%draw-message text (echo-area:current-face) (echo-area:current-spans)))]
-    [else '()]))
+  (let ([text (and p (prompt-message p))])
+    (if text
+        (haml (:span.minibuffer-message ([role "status"]) " [" text "]"))
+        '())))
 
 (define (%draw-input node view)
   (haml (:span.minibuffer-input (views:draw-children view node) (%message-html (prompt-of node view)))))
@@ -100,7 +84,7 @@
    prompt-recalled prompt-recalled-set! prompt-typed prompt-typed-set! prompt-ended? prompt-node prompt-parts
    input-range input-text prompt-holding prompt-at start-prompt! end-prompt! answer! prompt-of
    prompt-secret keep-secret! prompt-shown-to prompt-shown-to-set! hide-typed! typed-char
-   setups prompt-keymaps-at quit-condition without-cancels bar-view narrow-views! at-bottom bottom-prompt
+   setups prompt-keymaps-at quit-condition without-cancels bar-view narrow-views! at-bottom
    write-content! write-question! prompt-answer prompt-resume-set! clear-messages! prompt-before-id live-view)
 
   (define main-thread (get-thread-id))
@@ -289,29 +273,13 @@
               (views:narrow! view 1 1)))
         (views:showing buffer))))
 
-  ;; Only a prompt in the part at the bottom takes the echo area's place;
-  ;; a display rule may show one elsewhere, as in a palette.
-  (define bottom-id #f)
-
-  (define (at-bottom b)
-    (let ([v ((layout-split:display-at-side (layout:direction down) 100 'content '((locked . #t))) b)])
-      (set! bottom-id (views:id v))
-      v))
-
-  (define (bottom-prompt)
-    (and (pair? prompts)
-         (let ([p (car prompts)])
-           (and (eqv? (shown-id p) bottom-id) (live-view bottom-id) p))))
+  (define at-bottom (layout-split:display-at-side (layout:direction down) 100 'content '((locked . #t))))
 
   ;; A view of a part that went is dropped, and a dropped view raises;
   ;; its number, unique while Tuna runs, finds it only while it lives.
   (define (live-view id) (and id (views:find id)))
 
-  ;; As Emacs does, a prompt starts with an empty echo area. Clearing it
-  ;; shows any queued reports first and so erases them unseen; clear only
-  ;; a message that shows, and let a queued report show after the input.
   (define (start-prompt! p text)
-    (when (echo-area:current-message) (echo-area:message! ""))
     (without-cancels
       (lambda ()
         (let ([outer (and (pair? prompts) (car prompts))] [end (fx- (document:length (buffers:document buffer)) 1)])
@@ -479,7 +447,6 @@
   (check-live 'minibuffer:message! p)
   (unless (string? text)
     (assertion-violation 'minibuffer:message! "not a string" text))
-  (when (echo-area:current-message) (echo-area:message! ""))
   (prompt-message-set! p text))
 
 ;; The read's own entry the input was last recalled from, edited or not,
@@ -856,12 +823,15 @@
          [text (input-text p)] [default (default-of p)])
     (exit! p (if (and default (string=? text "")) default text))))
 
+(define (quit! p)
+  (check-live 'minibuffer:quit! p)
+  (end-prompt! p)
+  (cancel-task (prompt-task p)))
+
 (commands:define-command (abort)
   "Quits the innermost prompt: its read raises a quit, and the echo area says Quit."
-  (let ([p (%innermost 'minibuffer:abort)])
-    (end-prompt! p)
-    (cancel-task (prompt-task p))
-    (echo-area:message! "Quit")))
+  (quit! (%innermost 'minibuffer:abort))
+  (echo-area:message! "Quit"))
 
 (define (%recall! p n who)
   (let* ([h (history-of p)] [entries (append (entries-of p) (if h (h) '()))] [k (+ (prompt-recalled p) n)] [default (default-of p)])
@@ -894,20 +864,6 @@
   (layout:select! (shown-in (%innermost 'minibuffer:select-prompt))))
 
 (define (%keep-buffer b) (not (eq? b buffer)))
-
-(define (%hide-echo-area hidden?)
-  (or (and (bottom-prompt) #t) (hidden?)))
-
-;; A key read's prompt is the reading client's, and the echo area that
-;; would show it is hidden while a prompt takes its place; Embark adds its
-;; indicator to the minibuffer's prompt for the same reason.
-(define (%keys-prompt-spans view client start end)
-  (let ([p (bottom-prompt)] [prompt (keys:reading-prompt client)])
-    (if (and p prompt (eq? view (shown-in p)) (echo-area:hidden?))
-        (let ([q (car (prompt-parts (prompt-node p)))])
-          (list (list (fx+ (document:node-start q) 1) (fx- (document:node-end q) 1)
-                      (list (cons 'before (keys:prompt-text prompt))))))
-        '())))
 
 ;; Cleared before the key's command runs, as the echo area's message is,
 ;; so a message from that command shows.
@@ -952,9 +908,8 @@
 (keys:remap! multiple-choice-keymap exit answer-multiple-choice)
 (tables:set! web:stylesheets 'minibuffer "minibuffer/minibuffer.css")
 (tables:set! views:span-sources %password-spans 0)
-(tables:set! views:span-sources %keys-prompt-spans 0)
 (hooks:add! buffers:after-edit %input-edited)
 (hooks:add! commands:after-command %hide-left-typed -100)
 (hooks:add! buffers:kill-queries %keep-buffer)
-(advice-add! echo-area:hidden? %hide-echo-area)
+(advice-add! layout:draw-view-atom %draw-prompt-view)
 (advice-add! keys:press! %clear-on-key)

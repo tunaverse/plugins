@@ -1,5 +1,5 @@
 #!tuna
-(import (buffers) (document) (views) (layout) (layout-split) (keys) (commands) (modes) (faces) (web) (haml) (ask) (hooks) (options) (tables) (timers))
+(import (buffers) (document) (views) (layout) (keys) (commands) (modes) (faces) (web) (haml) (ask) (hooks) (options) (tables) (timers))
 
 (define %self (current-owner))
 
@@ -44,15 +44,10 @@
 ;; their kinds refuse every other edit.
 (define (%refuse-edits node edit) #f)
 
-(define (hidden?) #f)
-
-;; Drawing nothing, rather than an empty line, lets the part take no room.
 (define (%draw-area node view)
-  (if (hidden?)
-      '()
-      (let ([f (document:node-attribute node 'face #f)])
-        (haml (:div.echo-area-message ([role "status"] [data-face (and (symbol? f) (symbol->string f))])
-                (views:draw-children view node))))))
+  (let ([f (document:node-attribute node 'face #f)])
+    (haml (:div.echo-area-message ([role "status"] [data-face (and (symbol? f) (symbol->string f))])
+            (views:draw-children view node)))))
 
 (define (%max-height-style)
   (let ([v (max-height)])
@@ -532,6 +527,10 @@
   (let* ([text (shown-echo client)] [keys (and text (echo-text-keys text))])
     (and keys (if (echo-text-waiting? text) (string-append keys "-") keys))))
 
+;; In no part of the layout, so no arrangement of windows hides it and no
+;; command selects it.
+(define %view (views:make echo-buffer))
+
 ;; A view draws the same for every client, so a client's echo is drawn
 ;; here, where the client is known, in place of the echo area's view.
 ;; The height is bounded around the view, not on the message it draws:
@@ -539,18 +538,19 @@
 ;; shows, so a bounded box among its rows would hold them where the view
 ;; does not measure them, and the area's height would change with the
 ;; rows drawn, which change with its height.
-(define (%draw-echo-area draw-view-atom node view client)
-  (if (and view (eq? (views:buffer view) echo-buffer))
-      (let ([text (and (not (hidden?)) (shown-echo client))])
-        (list (haml (:div.echo-area ([style (%max-height-style)])
-                      (if text
-                          (let ([prompt (echo-text-prompt text)] [keys (keys-text client)])
-                            (haml (:div.echo-area-message ([role "status"] [data-tuna-at (views:keymap-mark keymap)])
-                                    (:div.echo-area-echo
-                                      (when prompt (%prompt-html prompt))
-                                      (when keys keys)))))
-                          (draw-view-atom node view client))))))
-      (draw-view-atom node view client)))
+(define (draw client)
+  (unless (web:client? client)
+    (assertion-violation 'echo-area:draw "not a client" client))
+  (check-main-thread 'echo-area:draw)
+  (let ([text (shown-echo client)])
+    (haml (:div.echo-area ([style (%max-height-style)] [data-tuna-at (views:view-mark %view)])
+            (if text
+                (let ([prompt (echo-text-prompt text)] [keys (keys-text client)])
+                  (haml (:div.echo-area-message ([role "status"] [data-tuna-at (views:keymap-mark keymap)])
+                          (:div.echo-area-echo
+                            (when prompt (%prompt-html prompt))
+                            (when keys keys)))))
+                (views:draw %view client))))))
 
 (define (%control-char? c)
   (let ([n (char->integer c)])
@@ -640,11 +640,11 @@
 (hooks:add! messages-mode-hook %follow-messages)
 (keys:bind! messages-keymap "g" keys:undefined)
 (messages-buffer)
-(layout:display-buffer echo-buffer (layout-split:display-at-side (layout:direction down) 90 'content '((locked . #t))))
 (keys:bind! keymap "<mouse-1>" show-messages)
 (keys:bind! keymap "<down-mouse-1>" keys:ignore)
 (keys:bind! keys:global "C-h e" show-messages)
 (tables:set! web:stylesheets 'echo-area "echo-area/echo-area.css")
+(tables:set! layout:below-screen 'echo-area draw)
 (options:set! ask:message-writer (lambda (text) (message! "~a" text)))
 (hooks:add! buffers:kill-queries %keep-echo-area)
 (hooks:add! commands:after-command %show-command-reports -100)
@@ -655,10 +655,6 @@
 (advice-add! keys:read-key %show-prompt)
 (advice-add! keys:push-keymap! %show-keymap-prompt)
 (advice-add! keys:read-key-sequence %show-prompt)
-(advice-add! layout:draw-view-atom %draw-echo-area)
 (advice-add! batch-ended %show-reports)
 (advice-add! batch-ended %follow-echoes)
 (hooks:add! web:client-removed %forget-echo)
-;; The layout is saved at exit, after this, and a restart adds the echo
-;; area's part again.
-(on-exit (lambda () (let ([v (layout:find-view echo-buffer)]) (when v (layout:delete-part! (layout:view-node v))))))

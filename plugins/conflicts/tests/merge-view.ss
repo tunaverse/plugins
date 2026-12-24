@@ -8,8 +8,8 @@
 
 (define (named name) (or (buffers:find name) (buffers:make name (string-append name "\n"))))
 
-;; The owner's arrangement: a sidebar at the left, the echo area below,
-;; and two views side by side in the user's region.
+;; A sidebar at the left and
+;; two views side by side in the user's region.
 (layout:display-buffer (named "*explorer*") (layout-split:display-at-side (layout:direction left) 50 '(columns 30) '((unsplittable . #t) (dedicated . #t))))
 
 (define %files 0)
@@ -39,7 +39,7 @@
 (define %answers '())
 (options:set! ask:y-or-n-reader (lambda (q) (set! %answers (cons q %answers)) #f))
 
-(test "the merge view zooms the file's view, puts the sides side by side in a region above it and the base in a region right of it, the sidebar and echo area staying; q gives back the layout"
+(test "the merge view zooms the file's view, puts the sides side by side in a region above it and the base in a region right of it, the sidebar staying; q gives back the layout"
   (let* ([f (fresh! diff3)] [name (car f)] [b (cdr f)])
     (layout-split:split-view! (layout:selected-view) 'row (named "notes"))
     (layout:select! (view-of b))
@@ -50,12 +50,10 @@
       (check-equal? (list name "HEAD" "other" "be86ecd")
                     (list (buffers:name b) (and (side name "HEAD") "HEAD") (and (side name "other") "other") (and (side name "be86ecd") "be86ecd")))
       (check-equal? `(layout:region
-                       (column
-                         (row (layout:region "*explorer*")
-                              (column (layout:region (row ,(string-append "*merge: " name " HEAD*") ,(string-append "*merge: " name " other*")))
-                                      (row (layout:region (row ,name "notes"))
-                                           (layout:region ,(string-append "*merge: " name " be86ecd*")))))
-                         (layout:region " *Echo Area*")))
+                       (row (layout:region "*explorer*")
+                            (column (layout:region (row ,(string-append "*merge: " name " HEAD*") ,(string-append "*merge: " name " other*")))
+                                    (row (layout:region (row ,name "notes"))
+                                         (layout:region ,(string-append "*merge: " name " be86ecd*"))))))
                     (shape))
       (check-equal? "1\ntwo-mine\n3\n4\nfive-mine\n6\n" (side-text name "HEAD"))
       (check-equal? "1\ntwo-other\n3\n4\nfive-other\n6\n" (side-text name "other"))
@@ -66,7 +64,7 @@
         (test-user:press! "C-c ^ |")
         (check-equal? file-view (layout:zoomed-view))
         (check-equal? `(layout:region (column ,(string-append "*merge: " name " HEAD*") ,(string-append "*merge: " name " other*")))
-                      (cadr (caddr (cadr (cadr (shape))))))
+                      (cadr (caddr (cadr (shape)))))
         (test-user:press! "C-c ^ |")
         (check-equal? during (shape))
         (test-user:press! "C-c ^ /")

@@ -17,12 +17,12 @@
                            (number->string ms) ")); return window.__activity() - a; })()")))
 
 (define (area-height)
-  (evaluate "Math.round(document.querySelector('.echo-area-message').closest('.layout-view').getBoundingClientRect().height)"))
+  (evaluate "Math.round(document.querySelector('.echo-area').getBoundingClientRect().height)"))
 
 (define (first-line-shown?)
   (evaluate
     (string-append
-      "(() => { const part = document.querySelector('.echo-area-message').closest('.layout-view').getBoundingClientRect();"
+      "(() => { const part = document.querySelector('.echo-area').getBoundingClientRect();"
       " const line = document.querySelector('.echo-area-message .line').getBoundingClientRect();"
       " return line.height > 0 && line.top >= part.top && line.bottom <= part.bottom; })()")))
 

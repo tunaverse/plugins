@@ -1,6 +1,10 @@
 @layer defaults, themes, preferences;
 
 @layer defaults {
+  .terminal-colors-screen {
+    display: contents;
+  }
+
   .terminal-colors {
     position: fixed;
     inset-block-start: -100vh;

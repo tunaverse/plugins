@@ -14,7 +14,7 @@
 (test "with no prompt waiting the prompts' part draws nothing"
   (test-user:settle)
   (check-equal? '() (prompt-elements))
-  (check-equal? "" (test-user:element-text (car (test-user:elements (test-user:screen) "minibuffer-prompts")))))
+  (check-equal? '() (test-user:elements (test-user:screen) "minibuffer-prompts")))
 
 (test "the prompts' part is a region at the bottom of the layout, locked, which C-x o enters only while a prompt waits"
   (let ([r (minibuffer-test/reading:start! (lambda () (minibuffer:read "Name: ")))])
@@ -210,7 +210,7 @@
     (check-equal? name (selected-buffer-name)))
   (tables:remove! layout:display-rules minibuffer:buffer?))
 
-(test "a prompt quit from its keys says Quit, after the outer prompt's input when one waits, which goes on waiting"
+(test "a prompt quit from its keys says Quit in the echo area, and the outer prompt goes on waiting"
   (let* ([outcomes '()]
          [ask (lambda (question)
                 (spawn-task
@@ -225,7 +225,7 @@
     (test-user:press! "C-g")
     (check-equal? '(("Inner: " quit)) outcomes)
     (check-equal? '("Outer: ") (minibuffer-test/screen:questions))
-    (check-equal? " [Quit]" (minibuffer-test/screen:bracket))
+    (check-equal? "Quit" (minibuffer-test/screen:echo (test-user:client)))
     (test-user:press! "ESC")
     (check-equal? '(("Outer: " quit) ("Inner: " quit)) outcomes)
     (check-equal? "Quit" (echo-area:current-message))))

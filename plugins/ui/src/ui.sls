@@ -2764,31 +2764,32 @@
                 content))
         (haml (:span ([class class] [data-segment (symbol->string segment)]) content)))))
 
-;; A show procedure that raises is reported once for its view, until it
-;; shows again without raising, rather than at every draw.
+;; A show procedure that raises is reported once for its view or client,
+;; until it shows again without raising, rather than at every draw.
 (define %failing (make-weak-eq-hashtable))
 
-(define (%segment-failed! name view c)
-  (let ([names (eq-hashtable-ref %failing view '())])
+(define (%segment-failed! name place c)
+  (let ([names (eq-hashtable-ref %failing place '())])
     (unless (memq name names)
-      (eq-hashtable-set! %failing view (cons name names))
+      (eq-hashtable-set! %failing place (cons name names))
       (report c)))
   #f)
 
-(define (segment-content segment view)
+(define (segment-content segment place)
   (%check-segment 'ui:segment-content segment)
-  (unless (views:view? view)
-    (assertion-violation 'ui:segment-content "not a view" view))
-  (guard (c [(not (cancelled? c)) (%segment-failed! segment view c)])
-    (let ([r (views:with-view view ((tables:ref %segment-shows segment #f) view))])
+  (unless (or (views:view? place) (web:client? place))
+    (assertion-violation 'ui:segment-content "not a view or a client" place))
+  (guard (c [(not (cancelled? c)) (%segment-failed! segment place c)])
+    (let* ([show (tables:ref %segment-shows segment #f)]
+           [r (if (views:view? place) (views:with-view place (show place)) (show place))])
       (cond
         [(or (not r) (string? r) (html? r))
-         (let ([names (eq-hashtable-ref %failing view '())])
+         (let ([names (eq-hashtable-ref %failing place '())])
            (when (memq segment names)
-             (eq-hashtable-set! %failing view (remq segment names))))
+             (eq-hashtable-set! %failing place (remq segment names))))
          r]
         [else
-         (%segment-failed! segment view
+         (%segment-failed! segment place
            (condition (make-assertion-violation) (make-who-condition segment)
              (make-message-condition "a show procedure returned what is not HTML, a string or #f")
              (make-irritants-condition (cons r '()))))]))))

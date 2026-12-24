@@ -226,20 +226,6 @@
   (check-equal? '(echo-area:keys-text "not on the main thread")
     (echo-area-test:on-thread (lambda () (echo-area:keys-text (test-user:client))))))
 
-(test "while the echo area is hidden it shows no keys either"
-  (timers:hold-clock!)
-  (let ([hide (lambda (hidden?) #t)])
-    (advice-add! echo-area:hidden? hide)
-    (test-user:press! "C-x")
-    (timers:advance! 0.6)
-    (test-user:settle)
-    (check-equal? #f (echo))
-    (advice-remove! echo-area:hidden? hide))
-  (test-user:settle)
-  (check-equal? "C-x-" (echo))
-  (test-user:press! "n")
-  (timers:release-clock!))
-
 (test "at 0, no keys show, but a prompt still does; a negative pause is refused"
   (timers:hold-clock!)
   (options:set! echo-area:echo-keystrokes 0)

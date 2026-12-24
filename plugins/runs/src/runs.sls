@@ -1,6 +1,6 @@
 #!tuna
-(import (paths) (plugins) (processes) (buffers) (document) (views) (modes) (keys) (commands) (faces) (ask) (files)
-        (ansi-colors) (hooks) (options) (tables) (saved)
+(import (paths) (plugins) (processes) (buffers) (document) (views) (layout) (ui) (modes) (keys) (commands) (faces) (ask) (files)
+        (timers) (ansi-colors) (hooks) (options) (tables) (saved)
         (only (datetime) format-date-time instant->zoned-date-time make-instant local-time-zone))
 
 (define %self (current-owner))
@@ -36,6 +36,8 @@
   "Called once per run with its buffer and its end: 0, stopped, an exit code, -n for signal n, or the condition that kept the program from starting.")
 
 (tables:define-table keymap "Keys in a run's buffer.")
+
+(tables:define-table going-keymap "Clicks on runs:going.")
 
 (hooks:define-hook mode-hook
   "Called in each buffer that turns on runs:mode or a mode derived from it.")
@@ -77,7 +79,8 @@
 (module %internals
   (check-main-thread check-command start-folder check-run-buffer run-of start-run! stop-run! run-process run-command quoted-line run-mode
    run-directory run-environment run-query-on-exit? run-end run-killed? going?
-   forget-killed! end-words save-runs! remake-run! reattach-run! reattach-elsewhere! await-entries! entry-answered!)
+   forget-killed! end-words save-runs! remake-run! reattach-run! reattach-elsewhere! await-entries! entry-answered!
+   going-buffers seconds-going)
 
   (define main-thread (get-thread-id))
 
@@ -117,6 +120,14 @@
            (let ([root (document:token doc 0)])
              (and (document:node? root) (eq? (document:node-kind root) %output-kind)
                   (document:node-attribute root 'run #f))))))
+
+  (define (going-buffers)
+    (let-values ([(bs rs) (hashtable-entries runs)])
+      (map car
+        (list-sort (lambda (a b) (fx> (run-number (cdr a)) (run-number (cdr b))))
+                   (filter (lambda (e) (going? (cdr e))) (map cons (vector->list bs) (vector->list rs)))))))
+
+  (define (seconds-going b) (- (now) (run-started (run-of b))))
 
   (define (now) (let ([t (current-time 'time-utc)]) (+ (time-second t) (/ (time-nanosecond t) 1e9))))
 
@@ -527,6 +538,40 @@
   (unless (run-killed? (check-run-buffer 'runs:tell-end buffer))
     (ask:message (string-append (buffers:name buffer) " " (end-words end)))))
 
+;; What a clock shows, so the text keeps its width from one second to the
+;; next.
+(define (%clock-text seconds)
+  (let* ([s (max 0 (exact (floor seconds)))] [h (quotient s 3600)] [m (quotient (remainder s 3600) 60)] [s (remainder s 60)])
+    (if (> h 0) (format "~a:~2,'0d:~2,'0d" h m s) (format "~a:~2,'0d" m s))))
+
+(define %ticking #f)
+
+;; The timer's own batch draws the time again, which starts the next, so
+;; it goes on only while the time is drawn.
+(define (%tick-while-drawn! seconds)
+  (unless %ticking
+    (set! %ticking
+      (call-as-owner %self
+        (lambda () (timers:run-after (- 1 (- seconds (floor seconds))) (lambda () (set! %ticking #f))))))))
+
+(define (show-going place)
+  (let ([bs (going-buffers)])
+    (cond
+      [(null? bs) #f]
+      [(pair? (cdr bs)) (format "~a running" (length bs))]
+      [else
+       (let ([seconds (seconds-going (car bs))])
+         (%tick-while-drawn! seconds)
+         (format "~a ~a" (buffers:name (car bs)) (%clock-text seconds)))])))
+
+(ui:define-segment going (show show-going) (keymap going-keymap))
+
+(commands:define-command (show-going-run)
+  "Shows the newest going run that no view shows, or the newest."
+  (let ([bs (going-buffers)])
+    (when (null? bs) (error 'runs:show-going-run "No run is going"))
+    (layout:display-buffer (or (find (lambda (b) (not (layout:find-view b))) bs) (car bs)))))
+
 (define (%run-directory b)
   (let ([r (run-of b)])
     (and r (run-directory r))))
@@ -581,5 +626,7 @@
 (hooks:add! buffers:killed forget-killed!)
 (hooks:add! files:directory-finders %run-directory)
 (keys:bind! keymap "C-c C-k" stop)
+(keys:bind! going-keymap "<mouse-1>" show-going-run)
+(keys:bind! going-keymap "<down-mouse-1>" keys:ignore)
 (%restore!)
 (tables:set! commands:command-modes run-again (list mode))

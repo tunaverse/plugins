@@ -44,12 +44,14 @@
 
 (define (cursor-box) (views-test/box:caret page (views:id v)))
 
-(define (row-of-point)
+(define (rows-above-point)
   (test-browser:call
     (lambda ()
       (let* ([view (view-element)]
              [top (+ (rectangle-y (element-box view)) (px (element-style view "padding-top")))])
-        (exact (round (/ (- (rectangle-y (cursor-box)) top) (px (element-style view "--views-line-height")))))))))
+        (/ (- (rectangle-y (cursor-box)) top) (px (element-style view "--views-line-height")))))))
+
+(define (row-of-point) (exact (round (rows-above-point))))
 
 ;; A scroll command asks the page and waits for its answer, which the
 ;; key's request does not.
@@ -60,11 +62,13 @@
 
 (define (column-start line) (+ (document:line-start (buffers:document b) line) 3))
 
-(test "with views:page-scroll-keeps-row off, point that C-v leaves above the view goes to the first row"
+(test "with views:page-scroll-keeps-row off, point that C-v leaves above the view goes to the first whole row"
   (views:set-point! v (column-start 10))
   (test-browser:wait-for-applied page)
   (scroll! "C-v" views:scroll-up)
-  (check-equal? 0 (row-of-point))
+  ;; A view whose height is no count of rows is scrolled to within a row.
+  (check (<= 0 (rows-above-point)))
+  (check (< (rows-above-point) 1))
   (test-browser:press! page "M-<")
   (test-browser:wait-for-applied page))
 

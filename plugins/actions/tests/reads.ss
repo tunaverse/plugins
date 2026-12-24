@@ -149,16 +149,16 @@
   (check (actions-test/acting:prompt))
   (check-equal? '() (actions-test/acting:quit-read! "C-g")))
 
-(test "while C-. reads the action in a read, the prompt's line shows the action's prompt before its question, to the client reading only"
+(test "while C-. reads the action in a read, the reading client's echo area shows the action's prompt, and the read's own stays"
   (let ([other (test-user:open-client)])
     (buffers:make "bar.scm" "")
     (switching-to "bar")
     (test-user:press! "C-.")
     (check-equal? "Act on bar.scm: " (actions-test/acting:action-prompt))
-    (check-equal? "Act on bar.scm: Switch to buffer: bar" (minibuffer-test/screen:prompt-line (test-user:client)))
-    (check-equal? "Switch to buffer: bar" (minibuffer-test/screen:prompt-line other))
+    (check-equal? '("Act on bar.scm: " "") (map minibuffer-test/screen:echo (list (test-user:client) other)))
+    (check-equal? '("Switch to buffer: ") (minibuffer-test/screen:questions))
     (check-equal? '() (actions-test/acting:quit-action-read! "C-g"))
-    (check-equal? "Switch to buffer: bar [Quit]" (minibuffer-test/screen:prompt-line (test-user:client)))
+    (check-equal? "Quit" (minibuffer-test/screen:echo (test-user:client)))
     (check-equal? '() (actions-test/acting:quit-read! "C-g"))))
 
 (define (action-popup)

@@ -28,6 +28,7 @@
 (use-plugin layout-tabs)
 (use-plugin layout-float)
 (use-plugin echo-area)
+(use-plugin status-bar)
 (use-plugin mode-icons)
 (use-plugin status-line)
 (use-plugin title-bar)
@@ -98,7 +99,9 @@
 
 ;;; Processes
 (use-plugin ansi-colors)
-(use-plugin runs)
+(use-plugin runs
+  (config
+    (tables:set! status-bar:segments runs:going (status-bar:right 20))))
 (use-plugin shell-commands)
 (use-plugin terminal)
 (use-plugin project-commands)
@@ -236,7 +239,8 @@
 (use-plugin agent-picker)
 (use-plugin agent-list
   (config
-    (sidebar:add! "Agents" 'robot agent-list:buffer)))
+    (sidebar:add! "Agents" 'robot agent-list:buffer)
+    (tables:set! status-bar:segments agent-list:attention (status-bar:right 10))))
 (use-plugin acp)
 
 ;;; Voice

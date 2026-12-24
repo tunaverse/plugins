@@ -753,7 +753,7 @@
 (keys:bind! %elsewhere-keymap "<mouse-1>" show-every-agent)
 (keys:bind! %start-keymap "RET" %start-row)
 (keys:bind! %start-keymap "<mouse-1>" %start-row)
-(keys:bind! attention-keymap "<mouse-1>" agents:next)
+(keys:bind! attention-keymap "<mouse-1>" show)
 (for-each (lambda (key) (keys:bind! attention-keymap key keys:ignore)) '("<down-mouse-1>" "<drag-mouse-1>"))
 (keys:bind! keys:global "C-x w a" show)
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))

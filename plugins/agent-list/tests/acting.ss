@@ -245,7 +245,7 @@
 
 (define (count) (map test-user:element-text (agent-list-test:elements "agent-list-attention")))
 
-(test "agent-list:attention counts those that need you, says nothing when none does, and a click goes to the next"
+(test "agent-list:attention counts those that need you, says nothing when none does, and a click shows the list"
   (tables:set! status-line:segments agent-list:attention (status-line:left 60))
   (start!)
   (desk!)
@@ -253,7 +253,7 @@
   (agent-list-test:asks "D" shop "two")
   (check-equal? '("2 agents need you") (count))
   (click! (car (agent-list-test:elements "agent-list-attention")))
-  (check-equal? '((open "A")) (take-done!))
+  (check (eq? (agent-list:buffer) (views:buffer (layout:selected-view))))
   (agent-list-test:forget-all!)
   (check-equal? '() (count))
   (tables:remove! status-line:segments agent-list:attention))

@@ -229,7 +229,7 @@
       (when (and (eq? (minibuffer:current-prompt) prompt) (or (layout:view-node back) (layout:popup-node back)))
         (layout:select! back)))
     (cond
-      [quit? (minibuffer:abort) (%run-action! command target prefix view)]
+      [quit? (minibuffer:quit! prompt) (%run-action! command target prefix view)]
       [else
        (layout:select! view)
        (guard (c [(not (warning-only? c)) (reselect!) (raise c)])

@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (views) (buffers) (keys) (tables) (haml) (ui))
+(import (tuna) (test) (test-runner) (test-user) (views) (buffers) (keys) (tables) (haml) (ui))
 
 (define (raised? who message)
   (lambda (c) (and (who-condition? c) (eq? who (condition-who c)) (equal? message (condition-message c)))))
@@ -29,6 +29,10 @@
   (check-equal? "hi notes" (ui:segment-content greeting v))
   (check-equal? '() (reports (lambda () (ui:segment-content greeting w))))
   (check-equal? "hi other" (ui:segment-content greeting w)))
+
+(test "given a client, segment-content calls the show procedure with it"
+  (ui:define-segment whose (show (lambda (client) (and (eq? client (test-user:client)) "yours"))))
+  (check-equal? "yours" (ui:segment-content whose (test-user:client))))
 
 (define failing? #t)
 
@@ -86,4 +90,4 @@
   (check-raises (raised? 'ui:define-segment "not a procedure") (load-module! '(ui-test segment-show-number)))
   (check-raises (raised? 'ui:define-segment "not a keymap or #f") (load-module! '(ui-test segment-keymap-symbol)))
   (check-raises (raised? 'ui:segment-content "not a segment") (ui:segment-content 'nothing v))
-  (check-raises (raised? 'ui:segment-content "not a view") (ui:segment-content greeting 'v)))
+  (check-raises (raised? 'ui:segment-content "not a view or a client") (ui:segment-content greeting 'v)))
