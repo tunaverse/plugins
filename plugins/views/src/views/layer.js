@@ -372,6 +372,15 @@ export const selectionShown = (ends) => ends !== null && shown !== null && same(
 export const selectionTold = (ends) => {
   shown = ends.map((end) => shown?.find((was) => was.pos !== undefined && same(was, end)) ?? end)
 }
+// Where the text shows no selection, the browser gives a focused one a
+// caret at its start, which is no place the user chose.
+export function focusText() {
+  host.focus({ preventScroll: true })
+  const s = document.getSelection()
+  if (shown === null && s !== null && s.rangeCount > 0) {
+    selectionTold([{ node: s.anchorNode, offset: s.anchorOffset }, { node: s.focusNode, offset: s.focusOffset }])
+  }
+}
 export const quiet = () => reverted || count === null || composing !== null
 
 // A view closed while an input method composes in it tells of no end.

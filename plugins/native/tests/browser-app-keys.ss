@@ -1,4 +1,5 @@
-(import (tuna) (hooks) (tables) (test) (test-runner) (test-browser) (cdp) (cdp page) (web) (native) (buffers) (document) (layout) (views) (editing) (keys) (commands))
+(import (tuna) (hooks) (tables) (options) (test) (test-runner) (test-browser) (cdp) (cdp page) (web) (native) (buffers) (document) (layout) (views) (editing) (keys) (commands)
+        (views-test box) (views-test settled))
 
 (define app
   "window.tunaApp = Object.assign(new EventTarget(), {
@@ -45,7 +46,12 @@
 (hooks:add! keys:find-keymaps (lambda (client posn) (list noted)) -200)
 
 (define ran '())
-(commands:define-command (note-keys) "Keeps the keys that ran it." (set! ran (cons (keys:command-keys) ran)))
+;; The text each of them found.
+(define found '())
+(commands:define-command (note-keys)
+  "Keeps the keys that ran it, and the text there was."
+  (set! ran (cons (keys:command-keys) ran))
+  (set! found (cons (text) found)))
 (for-each (lambda (k) (keys:bind! noted k note-keys))
   '("C-w" "C-SPC" "C-RET" "C-DEL" "C-<delete>" "M-<" "M-x" "s-e" "C-M-e" "C-é" "ESC" "<left>" "C-<left>" "C-x C-s" "C-x s" "TAB"))
 
@@ -54,7 +60,8 @@
   (buffers:replace! b 1 (- (document:length (buffers:document b)) 1) "")
   (test-browser:wait-for-applied page)
   (used!)
-  (set! ran '()))
+  (set! ran '())
+  (set! found '()))
 
 ;; Text a browser inserts may reach Tuna after the call that inserted it
 ;; has answered.
@@ -121,7 +128,8 @@
   (press! "ArrowLeft")
   (send-event! "InputEvent" "beforeinput" "inputType: 'insertText', data: 'a'")
   (send-event! "KeyboardEvent" "keyup" "key: 'a', code: 'KeyA'")
-  (check-after '("C-<left>") "a" (list presses)))
+  (check-after '("C-<left>") "a" (list presses))
+  (check-equal? '("a") found))
 
 (test "a key pressed after a keydown whose text never comes waits for no more than its keyup"
   (reset!)
@@ -129,6 +137,49 @@
   (press! "ArrowLeft")
   (send-event! "KeyboardEvent" "keyup" "key: 'a', code: 'KeyA'")
   (check-after '("<left>") "" '()))
+
+;; As a terminal's view, or any after C-x, where text comes as keys.
+(define (take-keys!)
+  (evaluate "document.querySelector('.view-lines[contenteditable=\"true\"]').setAttribute('data-input', 'keys'), 0"))
+
+(test "in a view that takes keys, a word is plain keys whatever is held, and a lock stays"
+  (for-each
+    (lambda (arrive)
+      (reset!)
+      (take-keys!)
+      (lock! "control")
+      (arrive "wxs")
+      (check-after '() "wxs" (list presses))
+      (press! "ArrowLeft")
+      (check-after '("C-<left>") "wxs" (list presses)))
+    (list insert! compose! replace!)))
+
+(test "in a view that takes keys, a swiped word with the iPhone's space before it is plain keys"
+  (reset!)
+  (take-keys!)
+  (hold! "control")
+  (insert! " ")
+  (take-keys!)
+  (insert! "wxs")
+  (check-after '() " wxs" (list presses)))
+
+(define (type-emoji! s)
+  (send-event! "KeyboardEvent" "keydown" (format "key: '~a', code: ''" s))
+  (send-event! "InputEvent" "beforeinput" (format "inputType: 'insertText', data: '~a'" s))
+  (send-event! "KeyboardEvent" "keyup" (format "key: '~a', code: ''" s)))
+
+(test "an emoji is text, whatever is held, and a lock stays"
+  (for-each
+    (lambda (arrive)
+      (reset!)
+      (hold! "control")
+      (arrive "👍")
+      (check-after '() "👍" (list presses))
+      (lock! "control")
+      (arrive "👍")
+      (type! "w")
+      (check-after '("C-w") "👍👍" (list presses presses)))
+    (list insert! compose! type-emoji!)))
 
 (test "keys that are no characters take a held modifier"
   (reset!)
@@ -203,3 +254,22 @@
   (check-equal? "focusout focusin" (evaluate "window.tunaApp.say({ type: 'open-keyboard' }), focused.join(' ')"))
   (type! "c")
   (check-after '() "abc" '()))
+
+(test "asked for the keyboard with point out of the rows held, the page tells no move of the cursor"
+  (views-test/box:install! page)
+  (views-test/settled:evaluate page views-test/settled:install-js)
+  (options:set! views:hand-scroll-moves-point #f)
+  (buffers:replace! b 1 (- (document:length (buffers:document b)) 1) (apply string-append (map (lambda (i) (format "line ~a\n" i)) (iota 3000))))
+  (views:set-cursor! (car (views:cursors v)) 1 #f)
+  (test-browser:wait-for-applied page)
+  (let ([element (format "document.getElementById('view-~a')" (views:id v))])
+    (views-test/settled:evaluate page (format "window.__settled(~a)" (views:id v)))
+    (evaluate (format "(() => { const box = scrollBox(~a); box.scrollTop = box.scrollHeight; return true; })()" element))
+    (test-runner:wait-until (lambda () (evaluate (format "~a.querySelector('[data-tuna-at=\"t1\"]') === null && getSelection().rangeCount === 0" element)))))
+  (views-test/settled:evaluate page (format "window.__settled(~a)" (views:id v)))
+  (say! "{ type: 'open-keyboard' }")
+  (check (evaluate "document.activeElement.isContentEditable"))
+  ;; The browser tells of the caret it gave only later.
+  (views-test/settled:evaluate page "new Promise((done) => setTimeout(done, 200, true))")
+  (test-browser:wait-for-applied page)
+  (check-equal? 1 (views:point v)))

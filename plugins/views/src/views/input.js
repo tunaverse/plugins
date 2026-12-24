@@ -1,6 +1,6 @@
 import { action } from 'datastar'
 import { event } from 'tuna'
-import { holding, press as pressKey, release } from 'keys'
+import { holding, press as pressKey, release, takesHeld } from 'keys'
 import { codePoints } from 'views-marks'
 import { editable, rangeNames, pointName, selectionShown, selectionTold, quiet, compose, startWrite, readWrite, undoWrite, wrote, patching, note } from 'views-layer'
 
@@ -53,11 +53,12 @@ const keyOf = (c) => (c === '\n' || c === '\r' ? 'Enter' : c === '\t' ? 'Tab' : 
 // A held modifier takes one character. Text that is no one character goes
 // in as it is, and lets the modifier go. So does a space no key typed,
 // which an iPhone puts before a word swiped.
-const fitsHeld = (text) => holding() && text !== ' ' && codePoints(text) === 1
+const fitsHeld = (text) => holding() && text !== ' ' && codePoints(text) === 1 && takesHeld(text)
 
 function keys(text) {
-  if (codePoints(text) !== 1) release()
-  for (const c of text) pressKey(keyOf(c))
+  const fits = fitsHeld(text)
+  const names = release()
+  for (const c of text) event({ type: 'key', key: keyOf(c), code: '', modifiers: fits ? names : [] })
 }
 
 // An iPhone's dictation sends some words with no text to read.
@@ -96,6 +97,7 @@ function beforeInput(e) {
   if (pressed !== null) press = null
   if (ends !== null) selectionTold(ends)
   if (pressed !== null) {
+    release()
     event(pressed)
   } else if (takesKeys || fitsHeld(text) || (deletion && holding())) {
     if (deletion) pressKey(backward ? 'Backspace' : 'Delete')
@@ -151,10 +153,10 @@ function compositionEnd(e) {
   const takesKeys = host.getAttribute('data-input') === 'keys'
   const step = text !== '' && range !== null && !takesKeys && !fitsHeld(text) ? written(range) : null
   if (step !== null) {
-    release()
     wrote(step, () => {
-      if (c.collapsed && codePoints(step.text) === 1) keys(step.text)
-      else post({ type: 'edit', text: step.text, range: range.names })
+      if (c.collapsed && codePoints(step.text) === 1) return keys(step.text)
+      release()
+      post({ type: 'edit', text: step.text, range: range.names })
     })
     return
   }

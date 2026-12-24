@@ -54,8 +54,10 @@
          (loop (cdr arguments) #f (if b (cons b line) shown)))])))
 
 (define (%open-files client paths)
-  (let ([visited (filter values (map %visit paths))])
-    (unless (null? visited) (%show! (car (reverse visited)) #f))))
+  (let loop ([paths paths] [shown #f])
+    (cond
+      [(pair? paths) (loop (cdr paths) (or (%visit (car paths)) shown))]
+      [shown (%show! shown #f)])))
 
 (hooks:add! native:open-files %open-files)
 

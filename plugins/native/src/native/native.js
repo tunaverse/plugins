@@ -1,6 +1,7 @@
 import { action } from "datastar";
 import { report } from "tuna";
 import { hold, inTurn, press } from "keys";
+import { editable, focusText } from "views-layer";
 
 const app = globalThis.tunaApp;
 
@@ -12,9 +13,9 @@ let taken = [];
 // WebKit opens a phone's keyboard for a focus made while the app's
 // message is handled, and for none that a later screen makes.
 function openKeyboard() {
-  const text = document.querySelector('[contenteditable="true"]');
-  text?.blur();
-  text?.focus({ preventScroll: true });
+  if (editable() === null) return;
+  editable().blur();
+  focusText();
 }
 
 app?.addEventListener("message", (e) => {

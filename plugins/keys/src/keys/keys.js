@@ -38,7 +38,6 @@ export function hold(modifiers, tellUse) {
 
 export const holding = () => held.length > 0;
 
-// Takes the held modifiers' names, and lets go those not locked.
 export function release() {
   const names = held.map((m) => m.name);
   if (held.length > 0) {
@@ -49,8 +48,12 @@ export function release() {
   return names;
 }
 
+// An emoji a modifier took would be a key nothing is bound to, and lost.
+export const takesHeld = (key) => !/\p{Extended_Pictographic}/u.test(key);
+
 export function press(key, code = "", names = []) {
-  const all = [...new Set([...names, ...release()])];
+  const taken = release();
+  const all = takesHeld(key) ? [...new Set([...names, ...taken])] : names;
   event({ type: "key", key, code, modifiers: all });
   return all;
 }
@@ -108,7 +111,7 @@ function typed(e) {
   if (e.key === "Dead" && !(mac && e.altKey)) return;
   if ([...e.key].length !== 1 && !/^[A-Za-z0-9]+$/.test(e.key)) return;
   if (pasteKey(e)) return;
-  if (!holding() && typedNatively(e)) {
+  if (!(holding() && takesHeld(e.key)) && typedNatively(e)) {
     coming = { key: e.key, code: e.code };
     return;
   }
