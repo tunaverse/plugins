@@ -24,7 +24,8 @@ let made = new WeakMap()
 let shown = null
 let composing = null
 let reverted = false
-let count = null
+// Undefined, as the screen a page comes with has no count and is taken too.
+let count
 let browserWrite = null
 let preview = null
 let drag = null
