@@ -1,4 +1,5 @@
 #!tuna
+(plugin web)
 (import (except (h2o) files) (datastar) (json) (haml) (hooks) (options) (tables) (timers) (plugins))
 
 (define %self (current-owner))
@@ -269,9 +270,9 @@
   ;; is given the time a connection takes to send a post again.
   (define input-gap-wait 1)
 
-  (define late-events 0)
-  (define ignored-answers 0)
-  (define refused-posts 0)
+  (define late-total 0)
+  (define ignored-total 0)
+  (define refused-total 0)
 
   ;; What the stream library holds for a page that has not read it yet,
   ;; at most; past it the library fails the stream.
@@ -472,7 +473,7 @@
     (cond
       [(client-removed? c) #f]
       [(fx< n (client-next-input c))
-       (set! late-events (fx+ late-events 1))
+       (set! late-total (fx+ late-total 1))
        #f]
       [(hashtable-contains? (client-inputs c) n) #f]
       [else
@@ -491,14 +492,14 @@
   (define (admit-report! c r after item)
     (let ([q (field item "q")])
       (define (ignore!)
-        (when q (set! ignored-answers (fx+ ignored-answers 1)))
+        (when q (set! ignored-total (fx+ ignored-total 1)))
         #f)
       (cond
         [(client-removed? c) #f]
         [(or (hashtable-contains? (client-reports c) r) (memv r (client-answered c))) (ignore!)]
         [(and q (answers? c q))
          (if (fx< r (client-next-report c))
-             (set! late-events (fx+ late-events 1))
+             (set! late-total (fx+ late-total 1))
              (client-answered-set! c (cons r (client-answered c))))
          (client-seen-report-set! c (fxmax r (client-seen-report c)))
          (client-seen-input-set! c (fxmax after (client-seen-input c)))
@@ -506,7 +507,7 @@
          (advance! c)
          #f]
         [(fx< r (client-next-report c))
-         (set! late-events (fx+ late-events 1))
+         (set! late-total (fx+ late-total 1))
          (when q (post-unclaimed! c item))
          (ignore!)]
         [else
@@ -588,7 +589,7 @@
             (cond
               [(answers? c q) (take-wait! c item)]
               [else
-               (set! ignored-answers (fx+ ignored-answers 1))
+               (set! ignored-total (fx+ ignored-total 1))
                (post-unclaimed! c item)]))]
       [else
        (set! queued (fx+ queued 1))
@@ -637,7 +638,7 @@
       (client-report-gap-set! c #f)
       (when (hashtable-contains? reports next)
         (hashtable-delete! reports next)
-        (set! late-events (fx+ late-events 1)))
+        (set! late-total (fx+ late-total 1)))
       (client-next-report-set! c (fxmax to (fx+ next 1)))
       (client-answered-set! c (filter (lambda (r) (fx>= r (client-next-report c))) (client-answered c)))
       (advance! c)))
@@ -962,11 +963,11 @@
       (and (answers? c q)
            (begin (close-question! c q #f) #t))))
 
-  (define (late-event-count) (with-lock late-events))
+  (define (late-event-count) (with-lock late-total))
 
-  (define (ignored-answer-count) (with-lock ignored-answers))
+  (define (ignored-answer-count) (with-lock ignored-total))
 
-  (define (refused-post-count) (with-lock refused-posts))
+  (define (refused-post-count) (with-lock refused-total))
 
   ;; A code page's items come in the order posted, each after all before
   ;; it.
@@ -1150,9 +1151,9 @@
                       (let* ([c (and kind (client-with-id (field post "client")))]
                              [applied (and c (field post "applied"))])
                         (cond
-                          [(not kind) (set! refused-posts (fx+ refused-posts 1)) (values #f #f)]
+                          [(not kind) (set! refused-total (fx+ refused-total 1)) (values #f #f)]
                           [(not c) (values #f #f)]
-                          [(fx> applied (client-count c)) (set! refused-posts (fx+ refused-posts 1)) (values #f #f)]
+                          [(fx> applied (client-count c)) (set! refused-total (fx+ refused-total 1)) (values #f #f)]
                           [else
                            (take-applied! c applied)
                            (values c (admit-post! c kind post))])))])

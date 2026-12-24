@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (timers) (buffers) (buffers-test))
 
 (buffers-test:make-all! '("a" "b"))

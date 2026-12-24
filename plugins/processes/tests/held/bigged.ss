@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes) (processes-test holding))
 
 (test "output kept past 16 MiB, under a log-size that allows it, is replayed whole once reattached"

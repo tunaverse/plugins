@@ -1,4 +1,5 @@
 #!tuna
+(plugin status-line-test)
 (import (buffers) (document) (views) (layout) (web) (test-user) (status-line))
 
 (define (view) (layout:selected-view))

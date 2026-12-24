@@ -1,4 +1,5 @@
 #!tuna
+(plugin (processes-test agent-chat))
 (import (processes) (buffers) (document))
 
 (define %self (current-owner))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (buffers) (document) (views) (layout) (hooks) (options) (languages) (modes)
         (syntax) (treesit) (python) (rainbow-delimiters) (layout-test parts) (treesit-test grammar))
 

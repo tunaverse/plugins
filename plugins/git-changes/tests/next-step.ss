@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (sidebar) (ask) (buffers) (views) (layout) (git) (git-mode) (git-commit) (git-changes) (git-status-test) (git-test repositories)
         (git-changes-test))
 

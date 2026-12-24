@@ -1,4 +1,5 @@
 #!tuna
+(plugin sampler-test)
 (import (test-runner) (sampler) (only (host) host-read-link))
 
 ;; An earlier want may have left a last time, so the first reading for

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (hooks) (options) (keys) (commands) (buffers) (document) (views) (undo) (undo-test edits))
 
 (define (silently b start end text) (buffers:with-silent-edits b (buffers:replace! b start end text)))

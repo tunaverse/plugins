@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes) (mail servers) (mail-test maildir))
 
 (mail-test/maildir:require-programs! '("openssl" "python3"))

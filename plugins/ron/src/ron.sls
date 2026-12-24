@@ -1,4 +1,5 @@
 #!tuna
+(plugin ron)
 (import (languages) (modes) (prog) (hooks) (tables) (document) (syntax) (ron lexer))
 
 (tables:define-table keymap "Keys in RON buffers.")

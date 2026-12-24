@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-mode)
 (import (git) (diff) (diff-sections) (processes) (runs) (with-editor) (ui) (buffers) (document) (views) (layout) (modes) (keys)
         (commands) (transient) (files) (browse-url) (web) (haml) (ask) (status-line) (program-requests) (askpass) (hooks)
         (options) (tables) (saved) (only (datetime) format-date-time instant->zoned-date-time make-instant local-time-zone))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (options) (ask) (views) (ui) (git) (git-changes) (git-status-test) (git-test repositories) (git-changes-test))
 
 (define edit! git-changes-test:edit!)

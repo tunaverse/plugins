@@ -1,4 +1,5 @@
 #!tuna
+(plugin clojure)
 (import (languages) (modes) (prog) (hooks) (tables))
 
 (tables:define-table keymap "Keys in Clojure buffers.")

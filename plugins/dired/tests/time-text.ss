@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (dired))
 
 ;; A zone with daylight saving, for the whole process: libc reads TZ again

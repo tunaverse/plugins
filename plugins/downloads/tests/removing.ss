@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (tables) (downloads) (downloads-test))
 
 (define home (getenv "HOME"))

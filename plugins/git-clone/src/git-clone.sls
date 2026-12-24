@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-clone)
 (import (git) (git-mode) (git-status) (files) (transient) (ask) (keys) (commands) (hooks) (options) (tables))
 
 (define-enumeration push-default (ask yes no) %push-defaults)

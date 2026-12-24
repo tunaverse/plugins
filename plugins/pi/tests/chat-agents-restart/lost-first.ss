@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-user) (test-runner) (processes) (pi client) (pi) (test-pi) (pi-test chat) (pi-test turns) (pi-test kept)
         (processes-test holding))
 

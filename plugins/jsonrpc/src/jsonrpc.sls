@@ -1,4 +1,5 @@
 #!tuna
+(plugin jsonrpc)
 (import (processes) (jobs) (buffers) (document) (modes) (json-rpc framing) (json-rpc) (jsonrpc log-lines) (hooks) (options) (tables) (timers))
 
 (define %self (current-owner))

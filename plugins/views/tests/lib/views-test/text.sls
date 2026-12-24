@@ -1,4 +1,5 @@
 #!tuna
+(plugin (views-test text))
 (import (buffers) (document) (views))
 
 (define (lines n)

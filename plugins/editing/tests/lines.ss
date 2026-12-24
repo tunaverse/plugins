@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (commands) (views) (buffers) (editing) (editing-test scene) (editing-test md))
 
 (test "M-m goes past the line's indentation, and from there to the line's start; shifted, it selects"

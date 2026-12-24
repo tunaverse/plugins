@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (hcl) (treesit-install-test installed))
 
 (test "HCL is coloured by nvim-treesitter's queries once its grammar is built"

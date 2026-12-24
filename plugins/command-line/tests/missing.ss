@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (document) (files) (command-line-test))
 
 (command-line-arguments (list "+2" "c.txt"))

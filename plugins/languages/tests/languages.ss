@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (languages) (modes) (prog) (hooks) (tables) (buffers-test) (languages-test shellish) (languages-test envish))
 
 (define shellish languages-test/shellish:mode)

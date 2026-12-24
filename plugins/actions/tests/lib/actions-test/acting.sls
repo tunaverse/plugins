@@ -1,4 +1,5 @@
 #!tuna
+(plugin (actions-test acting))
 (import (tuna) (completion) (minibuffer) (files) (echo-area) (buffer-picker) (commands) (keys) (layout) (views)
         (buffers) (document) (test-user) (test-runner))
 

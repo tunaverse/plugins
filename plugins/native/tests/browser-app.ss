@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp) (cdp page) (web) (hooks) (native))
 
 (define app

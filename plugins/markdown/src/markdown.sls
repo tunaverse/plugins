@@ -1,4 +1,5 @@
 #!tuna
+(plugin markdown)
 (import (buffers) (document) (views) (ui) (commands) (keys) (editing) (faces) (web) (haml) (browse-url) (modes)
         (languages) (text) (syntax) (comment-syntax) (indentation) (jobs) (syntax-highlighting) (outline) (files)
         (layout) (jump-history) (hooks) (options) (md4c) (markdown unfinished) (markdown anchors) (markdown table) (tables)

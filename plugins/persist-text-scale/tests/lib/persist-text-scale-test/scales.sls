@@ -1,4 +1,5 @@
 #!tuna
+(plugin (persist-text-scale-test scales))
 (import (buffers) (files) (views) (modes) (options))
 
 (define (home-file name) (string-append (getenv "HOME") "/" name))

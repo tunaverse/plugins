@@ -1,4 +1,5 @@
 #!tuna
+(plugin (acp drawing))
 (import (acp client) (browse-url) (buffers) (document) (views) (web) (haml) (hooks) (tables) (only (json) json->string) (chat drawing) (chat pictures) (chat questions) (chat text))
 
 (define (%refuse-edits node edit) #f)

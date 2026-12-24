@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (buffers) (processes) (runs) (runs-test))
 
 (define b (runs:start "*run*" "echo one; sleep 3; echo two" runs-test:home))

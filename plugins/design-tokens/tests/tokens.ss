@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (design-tokens-test css) (design-tokens-test colours) (design-tokens-test token-file))
 
 (define token design-tokens-test/token-file:token)

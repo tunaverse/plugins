@@ -1,4 +1,5 @@
 #!tuna
+(plugin (chez-scheme-test scheme-buffers))
 (import (buffers) (document) (modes) (syntax) (syntax-highlighting) (chez-scheme))
 
 (define (text b) (document:text (buffers:document b)))
@@ -37,5 +38,5 @@
 
 (define (write-lib-modules!)
   (write-text! ".config/tuna/lib/zeppo.sls"
-    "#!tuna\n(import (buffers))\n\n(define (%tune n) n)\n\n(define (sing n) (%tune n))\n\n(define volume 3)\n")
-  (write-text! ".config/tuna/lib/tunes.sls" "#!tuna\n(define (hum) (%note 1))\n\n(define (%note n) n)\n"))
+    "#!tuna\n(plugin zeppo)\n(import (buffers))\n\n(define (%tune n) n)\n\n(define (sing n) (%tune n))\n\n(define volume 3)\n")
+  (write-text! ".config/tuna/lib/tunes.sls" "#!tuna\n(plugin tunes)\n(define (hum) (%note 1))\n\n(define (%note n) n)\n"))

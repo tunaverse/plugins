@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (tables) (search) (search-test))
 
 (define b (search-test:text-buffer "f" "aaaa one two one two\n"))

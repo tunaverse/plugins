@@ -1,4 +1,5 @@
 #!tuna
+(plugin (transient-test plain))
 (import (keys) (commands) (tables))
 
 (tables:define-table keymap "Plain keys.")

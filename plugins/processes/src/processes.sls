@@ -1,4 +1,5 @@
 #!tuna
+(plugin processes)
 (import (paths) (jobs) (tables) (timers) (saved) (buffers) (hooks) (options) (plugins) (commands) (ask) (ending)
         (prefix (paths text) text:) (prefix (processes running) running:) (only (host) host-name)
         (only (plugins files) make-folders! runtime-folder string-prefix?)
@@ -717,7 +718,7 @@
      (check-procedure 'processes:line-receiver on-line)
      (unless (and (fixnum? separator) (fx<= 0 separator 255))
        (assertion-violation 'processes:line-receiver "not a byte" separator))
-     (let ([held '()] [skipping? #f] [last-end 0] [trim? (fx= separator 10)])
+     (let ([kept '()] [skipping? #f] [last-end 0] [trim? (fx= separator 10)])
        (define (line-text parts)
          (let* ([bytes (cond
                          [(null? (cdr parts)) (car parts)]
@@ -745,14 +746,14 @@
        (lambda (bytes end)
          (cond
            [(eof-object? bytes)
-            (unless (or skipping? (null? held))
-              (on-line (line-text (reverse held)) end))
-            (set! held '())
+            (unless (or skipping? (null? kept))
+              (on-line (line-text (reverse kept)) end))
+            (set! kept '())
             (on-line bytes end)]
            [else
             (let ([start (- end (bytevector-length bytes))] [n (bytevector-length bytes)])
               (when (> start last-end)
-                (set! held '())
+                (set! kept '())
                 (set! skipping? #t))
               (set! last-end end)
               (let loop ([i 0])
@@ -760,20 +761,20 @@
                   (cond
                     [(fx= j n)
                      (unless (or skipping? (fx= i n))
-                       (set! held (cons (part bytes i n) held)))]
+                       (set! kept (cons (part bytes i n) kept)))]
                     [(fx= (bytevector-u8-ref bytes j) separator)
                      (cond
                        [skipping? (set! skipping? #f)]
                        [else
-                        (let ([line (line-text (reverse (cons (part bytes i j) held)))])
-                          (set! held '())
+                        (let ([line (line-text (reverse (cons (part bytes i j) kept)))])
+                          (set! kept '())
                           (on-line line (+ start j 1)))])
                      (loop (fx+ j 1))]
                     [else (scan (fx+ j 1))]))))])))]))
 
 (define (text-receiver on-text)
   (check-procedure 'processes:text-receiver on-text)
-  (let ([held #vu8()] [last-end 0])
+  (let ([kept #vu8()] [last-end 0])
     (define (continuation? b) (fx= (fxand b #xC0) #x80))
     (define (sequence-length lead)
       (cond [(fx>= lead #xF0) 4] [(fx>= lead #xE0) 3] [(fx>= lead #xC0) 2] [else 1]))
@@ -798,28 +799,28 @@
     (lambda (bytes end)
       (cond
         [(eof-object? bytes)
-         (when (fx> (bytevector-length held) 0)
-           (let ([rest held])
-             (set! held #vu8())
+         (when (fx> (bytevector-length kept) 0)
+           (let ([rest kept])
+             (set! kept #vu8())
              (on-text (utf8->string rest) end)))
          (on-text bytes end)]
         [else
          (let* ([gap? (> (- end (bytevector-length bytes)) last-end)]
-                [skip (cond [gap? (set! held #vu8()) (skip-cut-start bytes)] [else 0])]
-                [joined (if (and (fx= skip 0) (fx= (bytevector-length held) 0))
+                [skip (cond [gap? (set! kept #vu8()) (skip-cut-start bytes)] [else 0])]
+                [joined (if (and (fx= skip 0) (fx= (bytevector-length kept) 0))
                             bytes
                             (let* ([n (fx- (bytevector-length bytes) skip)]
-                                   [h (bytevector-length held)]
+                                   [h (bytevector-length kept)]
                                    [all (make-bytevector (fx+ h n))])
-                              (bytevector-copy! held 0 all 0 h)
+                              (bytevector-copy! kept 0 all 0 h)
                               (bytevector-copy! bytes skip all h n)
                               all))]
                 [cut (cut-at joined)])
            (set! last-end end)
-           (set! held (slice joined cut (bytevector-length joined)))
+           (set! kept (slice joined cut (bytevector-length joined)))
            (when (fx> cut 0)
              (on-text (utf8->string (if (fx= cut (bytevector-length joined)) joined (slice joined 0 cut)))
-                      (- end (bytevector-length held)))))]))))
+                      (- end (bytevector-length kept)))))]))))
 
 ;; Until terminals run on other computers.
 (define (%check-here who process)

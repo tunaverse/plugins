@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (timers) (options) (jobs) (file-watch) (file-watch-test) (file-watch-test descriptors))
 
 (define (home name) (file-watch-test:home name))

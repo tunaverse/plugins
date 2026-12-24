@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (timers) (projects) (projects-test trees) (projects-test fake-git))
 
 (projects-test/trees:make!)

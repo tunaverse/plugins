@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-submodules)
 (import (git) (git-mode) (git-status) (git-remotes) (dired) (files) (transient) (ask) (buffers) (document) (layout) (keys)
         (commands) (modes) (ui) (faces) (hooks) (options) (tables) (only (datetime) format-date-time current-zoned-date-time))
 

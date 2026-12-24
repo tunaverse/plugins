@@ -1,4 +1,5 @@
 #!tuna
+(plugin system-processes)
 (import (sampler) (jobs) (hooks) (options) (only (procfs) make-procfs procfs-process-stat proc-stat-start-time)
         (only (process) pid-signal! pid-set-priority!) (rename (system-processes rows) (row? %row?)))
 

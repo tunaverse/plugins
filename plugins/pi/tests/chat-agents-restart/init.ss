@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (hooks) (test-pi))
 (define (on-session? f session) (member session (test-pi:arguments f)))
 ;; What each Pi went on to do while no Tuna ran.

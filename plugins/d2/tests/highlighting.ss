@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (d2) (treesit-install-test installed))
 
 (test "D2 is coloured by its grammar's queries once it is built"

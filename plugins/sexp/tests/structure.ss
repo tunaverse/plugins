@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (views) (sexp) (editing-test scene) (sexp-test scene))
 
 (define (after-command marked command . args)

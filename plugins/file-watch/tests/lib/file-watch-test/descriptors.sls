@@ -1,4 +1,5 @@
 #!tuna
+(plugin (file-watch-test descriptors))
 (define %fcntl (begin (load-shared-object #f) (foreign-procedure (__varargs_after 2) "fcntl" (int int int) int)))
 
 ;; F_GETFD is 1 on every system Tuna runs on.

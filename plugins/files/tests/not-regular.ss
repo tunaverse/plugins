@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (eval-test caught-reports) (test-runner) (test-user) (options) (ask) (commands) (keys) (buffers)
         (layout) (echo-area) (files) (files-test))
 

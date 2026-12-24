@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (modes) (text) (markdown) (languages) (auto-mode) (buffers) (layout) (views) (files)
         (lsp) (comment) (tables) (hooks) (echo-area))
 

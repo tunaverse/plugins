@@ -1,4 +1,5 @@
 #!tuna
+(plugin (layout-test model))
 (import (layout) (layout-split) (layout-tabs) (layout-float) (buffers) (document) (views)
         (commands) (minibuffer) (web) (keys) (status-line) (recent-views) (test-user) (test-runner))
 

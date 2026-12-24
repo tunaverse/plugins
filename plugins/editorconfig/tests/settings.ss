@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (options) (ask) (document) (buffers) (commands) (plugins) (modes) (auto-mode) (files) (views) (indentation)
         (go) (python) (chez-scheme) (editorconfig) (editorconfig-test project))
 

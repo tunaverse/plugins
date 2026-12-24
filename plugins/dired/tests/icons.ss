@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (tables) (buffers) (document) (views) (layout) (kill-ring) (isearch)
         (icons) (mode-icons) (codicons) (material-icons) (file-icons) (python) (dired) (dired-test))
 

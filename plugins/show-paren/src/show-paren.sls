@@ -1,4 +1,5 @@
 #!tuna
+(plugin show-paren)
 (import (syntax) (buffers) (document) (views) (layout) (modes) (web) (ask) (commands) (keys) (hooks) (options) (tables))
 
 (define %self (current-owner))

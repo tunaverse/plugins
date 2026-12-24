@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (plain-data))
 
 (define (cpu-seconds thunk)

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (timers) (jobs) (tables) (processes) (processes-test recorder) (test-remote))
 
 ;; A computer whose jobs say what the test gives them to say, once the

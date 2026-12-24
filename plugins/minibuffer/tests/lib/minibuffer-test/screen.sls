@@ -1,4 +1,5 @@
 #!tuna
+(plugin (minibuffer-test screen))
 (import (tuna) (test-runner) (test-user))
 
 (define (first-element class)

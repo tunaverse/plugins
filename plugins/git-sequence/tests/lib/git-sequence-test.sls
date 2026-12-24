@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-sequence-test)
 (import (options) (ask) (commands) (document) (buffers) (views) (layout) (ui) (git) (git-mode) (git-status) (git-status-test) (git-test repositories))
 
 (define (git! . arguments) (apply git-test/repositories:git! "repo" arguments))

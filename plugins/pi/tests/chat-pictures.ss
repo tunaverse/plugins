@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (buffers) (document) (views) (base64) (pi client) (chat) (chat conversation) (chat looking) (chat source) (pi)
         (test-pi) (chat-test pictures) (pi-test chat))
 

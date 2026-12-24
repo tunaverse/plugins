@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test))
 
 ;; A form of its own, so it loads before echo-area.

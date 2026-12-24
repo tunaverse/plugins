@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (dust lexer))
 
 (define (lex-all text)

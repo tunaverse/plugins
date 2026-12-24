@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (web) (haml))
 
 (define (raised-by who)

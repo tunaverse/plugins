@@ -1,4 +1,5 @@
 #!tuna
+(plugin (chat moves))
 (import (hooks) (saved) (chat source))
 
 (hooks:define-hook changed "Called with a conversation when a move of its agent begins, goes on or ends.")

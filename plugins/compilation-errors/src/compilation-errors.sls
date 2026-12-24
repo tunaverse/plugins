@@ -1,4 +1,5 @@
 #!tuna
+(plugin compilation-errors)
 (import (paths) (runs) (next-error) (search) (processes) (buffers) (document) (views) (layout) (files) (editing) (modes) (commands) (keys) (faces) (hooks) (options) (tables))
 
 (define-enumeration severity (error warning info) %severities)

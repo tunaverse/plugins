@@ -1,4 +1,5 @@
 #!tuna
+(plugin (processes-test searcher))
 (import (processes))
 
 (define %self (current-owner))

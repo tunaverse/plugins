@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (hooks) (faces) (buffers) (views) (layout) (files-test) (ui) (file-tree) (file-tree-test))
 
 (file-tree-test:make! "~/d/dir/" "~/d/a.txt" "~/d/b.txt")

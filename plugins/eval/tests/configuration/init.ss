@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (eval-test caught-reports))
 (use-plugin layout)
 (use-plugin layout-split)

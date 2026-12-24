@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-remote) (options) (ask) (commands) (jobs) (files-test) (file-operations))
 
 (files-test:folder! "~/d")

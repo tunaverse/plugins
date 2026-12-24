@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (hooks) (buffers) (files) (files-test))
 
 (define %rename (begin (load-shared-object #f) (foreign-procedure "rename" (string string) int)))

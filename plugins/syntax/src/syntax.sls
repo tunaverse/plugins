@@ -1,4 +1,5 @@
 #!tuna
+(plugin syntax)
 (import (buffers) (document) (languages) (modes) (syntax characters) (hooks) (tables))
 
 (tables:define-table lexers

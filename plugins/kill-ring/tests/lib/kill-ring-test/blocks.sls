@@ -1,4 +1,5 @@
 #!tuna
+(plugin (kill-ring-test blocks))
 (import (buffers))
 
 (buffers:define-kind block)

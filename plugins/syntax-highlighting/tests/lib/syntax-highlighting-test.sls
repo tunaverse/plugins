@@ -1,4 +1,5 @@
 #!tuna
+(plugin syntax-highlighting-test)
 (import (buffers) (document) (jobs) (modes) (test-runner))
 
 (define (marked name content mode)

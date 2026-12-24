@@ -1,4 +1,5 @@
 #!tuna
+(plugin (ui-test bookmarks))
 (import (ui) (buffers) (document) (views) (layout) (files) (ask) (commands) (keys) (tables) (saved))
 
 (tables:define-table keymap "Keys on a bookmark's row.")

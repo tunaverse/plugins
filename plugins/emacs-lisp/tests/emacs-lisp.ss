@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (emacs-lisp) (languages) (modes) (prog) (auto-mode) (syntax) (buffers) (document) (tables)
         (comment) (sexp) (lsp) (syntax-test) (sexp-test scene))
 

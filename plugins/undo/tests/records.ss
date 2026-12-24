@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (commands) (buffers) (document) (views) (undo) (undo-test edits))
 
 (define (shapes records) (map (lambda (x) (list (car x) (cadr x))) records))

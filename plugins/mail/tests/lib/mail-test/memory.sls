@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail-test memory))
 (import (rename (only (chezscheme) collect-request-handler) (collect-request-handler chez:collect-request-handler)))
 
 ;; collect refuses while another thread runs, and a rendezvous waits for

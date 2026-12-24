@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (server-test))
 
 ;; A zone with daylight saving, for the whole process and the clients it

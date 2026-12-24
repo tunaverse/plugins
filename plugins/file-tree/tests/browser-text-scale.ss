@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (layout) (design-tokens) (inter) (codicons) (material-icons) (file-tree) (file-tree-test) (icons-test scaled))
 
 (file-tree-test:make! "~/p/src/" "~/p/src/b.txt" "~/p/a.unknown")

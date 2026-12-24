@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (agents) (agents looking) (buffers) (views) (layout) (layout-split) (editing)
         (commands) (ui) (agents-test))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (mail html))
 
 (test "a text is put on one line, its white space as single spaces and none at its ends"

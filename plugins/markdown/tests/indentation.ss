@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (markdown) (markdown-test commands))
 
 (test "tab 1, as markdown-mode"

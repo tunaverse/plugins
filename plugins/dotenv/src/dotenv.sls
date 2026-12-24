@@ -1,4 +1,5 @@
 #!tuna
+(plugin dotenv)
 (import (languages) (modes) (prog) (sh-script) (hooks) (tables))
 
 (tables:define-table keymap "Keys in .env buffers.")

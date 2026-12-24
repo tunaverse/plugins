@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (options) (views) (editing) (strict-balance) (javascript) (sh-script) (editing-test scene) (sexp-test scene))
 
 (define after sexp-test/scene:after)

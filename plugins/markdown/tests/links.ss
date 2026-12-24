@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (markdown) (markdown-test commands))
 
 (test "link on a text region, as markdown-mode"

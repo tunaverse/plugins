@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (jsonrpc) (json-rpc) (jsonrpc-test servers))
 
 (define notified '())

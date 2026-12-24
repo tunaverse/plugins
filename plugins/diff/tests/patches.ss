@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (diff))
 
 (define (parse . lines) (diff:parse (string->utf8 (apply string-append lines))))

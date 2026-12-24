@@ -1,4 +1,5 @@
 #!tuna
+(plugin views)
 (import (buffers) (document) (web) (haml) (keys) (commands) (faces) (hooks) (options) (tables) (timers) (saved) (plain-data)
         (plugins) (ask) (views rows))
 

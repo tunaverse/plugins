@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (views) (buffers) (document) (options) (undo) (test-user) (views rows) (views-test page) (views-test text))
 
 (options:set! views:scroll-margin 0 views:wrap-lines #t)

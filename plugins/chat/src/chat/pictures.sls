@@ -1,4 +1,5 @@
 #!tuna
+(plugin (chat pictures))
 (import (commands) (files) (hooks) (rich-text) (rich-text picture) (ui) (web) (saved) (base64) (plugins) (only (plugins files) make-folders!)
         (chat source) (chat looking) (chat moves) (chat drawing) (chat text))
 

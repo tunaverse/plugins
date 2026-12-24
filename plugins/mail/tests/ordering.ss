@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (tables) (plugins) (mail store) (mail disk) (mail send) (mail-test maildir) (mail-test sending))
 
 (mail-test/maildir:require-programs! '("msmtp" "python3"))

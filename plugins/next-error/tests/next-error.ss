@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (buffers) (views) (layout) (options) (keys) (ask) (command-picker) (next-error) (echo-area))
 
 (define moves '())

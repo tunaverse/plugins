@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (views) (buffers) (layout))
 
 (define notes (buffers:make (buffers:free-name "notes") "one two three\nfour five six\nseven\n"))

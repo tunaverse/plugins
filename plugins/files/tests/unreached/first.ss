@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (files) (files-test session) (test-remote))
 
 (test-runner:join

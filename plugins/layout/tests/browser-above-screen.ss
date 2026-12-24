@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (cdp page) (layout) (layout-float) (buffers) (haml) (tables))
 
 (define page (test-browser:open (page-options [width 800] [height 500])))

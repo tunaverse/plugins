@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (files) (command-line) (files-test session))
 
 (test-runner:wait-until (lambda () (= 3 (length (files:buffers)))))

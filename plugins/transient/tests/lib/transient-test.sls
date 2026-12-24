@@ -1,4 +1,5 @@
 #!tuna
+(plugin transient-test)
 (import (views) (buffers) (test-user))
 
 (define (%first element class)

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (web) (hooks) (options) (tables) (timers) (keys) (layout) (which-key) (which-key-test))
 
 (keys:bind! keys:global "C-c w z" which-key-test:honk)

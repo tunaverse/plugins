@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (buffers) (document) (files) (layout) (views) (options) (editing) (repeat)
         (diff-gutter) (diff-gutter-test))
 

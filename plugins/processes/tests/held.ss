@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (ask) (commands) (buffers) (timers) (processes)
         (processes-test holding) (processes-test held) (processes-test fake-holder) (only (plugins files) runtime-folder string-prefix?))
 

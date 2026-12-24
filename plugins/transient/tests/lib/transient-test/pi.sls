@@ -1,4 +1,5 @@
 #!tuna
+(plugin (transient-test pi))
 (import (transient) (commands) (keys) (tables))
 
 (define-record-type chat (fields name (mutable model)))

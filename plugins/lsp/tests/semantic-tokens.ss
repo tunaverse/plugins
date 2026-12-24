@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (jsonrpc) (buffers) (document) (views) (layout) (modes)
         (faces) (lsp) (lsp-test servers))
 

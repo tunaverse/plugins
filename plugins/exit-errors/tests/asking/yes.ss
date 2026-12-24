@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-user) (minibuffer) (exit-errors) (exit-errors-test log) (exit-errors-test user))
 
 (on-exit (lambda () (exit-errors-test/log:note! "configuration exiting")))

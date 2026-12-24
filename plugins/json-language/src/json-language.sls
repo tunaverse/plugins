@@ -1,4 +1,5 @@
 #!tuna
+(plugin json-language)
 (import (languages) (modes) (prog) (hooks) (tables))
 
 (tables:define-table keymap "Keys in JSON buffers.")

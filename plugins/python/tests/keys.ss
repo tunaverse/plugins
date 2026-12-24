@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (ask) (tables) (keys) (repeat) (views) (layout) (buffers) (document) (commands)
         (indentation) (editing) (python) (python-test scene))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (typescript) (treesit-install-test installed))
 
 (test "TypeScript is coloured by nvim-treesitter's queries once its grammar is built"

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes) (options) (net) (net unix) (server-test) (server client)
         (only (host) host-path-owner-and-mode))
 

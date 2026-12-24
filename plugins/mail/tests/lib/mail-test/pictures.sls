@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail-test pictures))
 (import (processes) (test-runner) (mail-test maildir))
 
 (define %folder (mail-test/maildir:home "picture-server"))

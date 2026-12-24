@@ -1,4 +1,5 @@
 #!tuna
+(plugin (syntax-tree-panel-test toy))
 (import (buffers) (document) (modes) (hooks) (tables) (test-user) (syntax-tree))
 
 (tables:define-table keymap "Keys in toy buffers.")

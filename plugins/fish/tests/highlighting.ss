@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (fish) (treesit-install-test installed))
 
 (test "fish is coloured by nvim-treesitter's queries once its grammar is built"

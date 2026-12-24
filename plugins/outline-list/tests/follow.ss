@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (modes) (buffers) (document) (views) (layout) (layout-split)
         (layout-tabs) (editing) (ui) (ask) (minibuffer) (timers) (outline) (outline-list) (outline-test toy) (ui-test forest))
 

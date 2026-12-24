@@ -1,9 +1,10 @@
 #!tuna
+(plugin eval)
 (import (hooks) (options) (tables) (saved))
 ;; The plugin's options take the names of Chez's printer parameters, so
 ;; Chez's go by others.
-(import (plugins) (chez-scheme) (chez-scheme-completion) (buffers) (document) (views) (files) (commands) (keys)
-        (editing) (echo-area) (minibuffer) (completion) (ask)
+(import (plugins) (plugins scripts) (chez-scheme) (chez-scheme-completion) (buffers) (document) (views) (files) (commands) (keys)
+        (editing) (syntax) (echo-area) (minibuffer) (completion) (ask)
         (rename (only (chezscheme) print-length print-level)
                 (print-length chez-print-length) (print-level chez-print-level)))
 
@@ -22,11 +23,7 @@
 (hooks:define-hook expression-prompt-started
   "Called with the prompt of eval:expression in its setup, before minibuffer:prompt-started.")
 
-(define (%read-all text)
-  (let ([p (open-input-string text)])
-    (let loop ([forms '()])
-      (let ([form (read p)])
-        (if (eof-object? form) (reverse forms) (loop (cons form forms)))))))
+(define (%datum form) (if (annotation? form) (annotation-stripped form) form))
 
 (define (%starts-with? prefix s)
   (let ([n (string-length prefix)])
@@ -80,14 +77,39 @@
                    [else #f]))))))
     (filter (lambda (root) (string? (car root))) (library-directories))))
 
-(define (%evaluator path)
-  (let* ([path (and path (%normal-path path))]
-         [module (and path (%path-module 'eval:eval-text path))])
+;; where is a path, #f, or the name of a loaded plugin.
+(define (%evaluator where)
+  (let* ([path (and (string? where) (%normal-path where))]
+         [module (if (pair? where) where (and path (%path-module 'eval:eval-text path)))])
     (cond
-      [module (lambda (form) (eval-in-module form module))]
-      [(and path (string=? path (plugins:configuration-file)))
-       (lambda (form) (call-as-owner (plugins:configuration-owner) (lambda () (plugins:eval-form form))))]
-      [else (lambda (form) (call-as-owner (plugins:repl-owner) (lambda () (plugins:eval-form form))))])))
+      [module
+       (lambda (form)
+         (let ([datum (%datum form)])
+           (unless (plugin-heading? datum)
+             (eval-in-module datum module))))]
+      [else
+       (let ([owner (%script-owner path)])
+         (lambda (form) (call-as-owner owner (lambda () (plugins:eval-form form)))))])))
+
+(define (%script-owner path)
+  (if (and path (%configuration? (%normal-path path))) (plugins:configuration-owner) (plugins:repl-owner)))
+
+(define (%evaluate-forms next evaluate)
+  (let loop ([results (list (void))])
+    (let ([form (next)])
+      (if (eof-object? form)
+          (apply values results)
+          (loop (call-with-values (lambda () (evaluate form)) list))))))
+
+(define (%configuration? path) (string=? path (plugins:configuration-file)))
+
+;; Only a whole text that is no plugin's file, and not the configuration's,
+;; can be made a plugin by its first form.
+(define (%whole-reader text path)
+  (let ([path (and path (%normal-path path))])
+    (if (and path (or (%configuration? path) (%path-module 'eval:eval-text path)))
+        (form-reader text path)
+        (script-reader text (or path "text")))))
 
 (define eval-text
   (case-lambda
@@ -95,11 +117,7 @@
     [(text path)
      (unless (string? text) (assertion-violation 'eval:eval-text "not a string" text))
      (unless (or (not path) (string? path)) (assertion-violation 'eval:eval-text "not a path" path))
-     (let ([evaluate (%evaluator path)])
-       (let loop ([forms (%read-all text)] [results (list (void))])
-         (if (null? forms)
-             (apply values results)
-             (loop (cdr forms) (call-with-values (lambda () (evaluate (car forms))) list)))))]))
+     (%evaluate-forms (%whole-reader text path) (%evaluator path))]))
 
 (define (%procedure-definition? form defined)
   (and (pair? form) (eq? (car form) 'define) (pair? (cdr form))
@@ -111,8 +129,12 @@
                         (and (pair? expr) (memq (car expr) '(lambda case-lambda))))))))))
 
 (define (%module-forms path)
-  (let ([text (call-with-input-file path get-string-all)])
-    (%read-all (if (%starts-with? "#!tuna" text) (substring text 6 (string-length text)) text))))
+  (let ([next (form-reader (call-with-input-file path get-string-all) path)])
+    (let loop ([forms '()])
+      (let ([form (next)])
+        (if (eof-object? form)
+            (remp plugin-heading? (reverse forms))
+            (loop (cons (%datum form) forms)))))))
 
 ;; Chez's own definition forms define syntax, record types or values, which
 ;; the module's compiled code used as it compiled.
@@ -180,19 +202,21 @@
        (let-values ([(evaluated added skipped) (%eval-module-file path module)])
          (%module-file-message module evaluated added skipped))]
       [module (load-module! module) #f]
-      ;; The configuration's forms run as at start: each one that raises is
-      ;; reported and the next runs.
-      [(string=? path (plugins:configuration-file))
-       (for-each
-         (lambda (form)
-           (call-as-owner (plugins:configuration-owner)
-             (lambda () (plugins:call-reporting form (lambda () (plugins:eval-form form)) void))))
-         (plugins:file-forms path))
-       #f]
       [else
-       (for-each (lambda (form) (call-as-owner (plugins:repl-owner) (lambda () (plugins:eval-form form))))
-                 (plugins:file-forms path))
-       #f])))
+       (%run-script (call-with-input-file path get-string-all) path)])))
+
+;; The forms run as the configuration's do at start: each one that raises is
+;; reported and the next runs, up to one that does not read.
+(define (%run-script text path)
+  (let ([next (%whole-reader text path)] [owner (%script-owner path)])
+    (let loop ([forms '()])
+      (let ([form (guard (c [(lexical-violation? c) (report c) (eof-object)]) (next))])
+        (cond
+          [(eof-object? form) (%made-text (reverse forms))]
+          [else
+           (call-as-owner owner
+             (lambda () (plugins:call-reporting form (lambda () (plugins:eval-form form)) void)))
+           (loop (cons (%datum form) forms))])))))
 
 (define (eval-file path)
   (unless (string? path) (assertion-violation 'eval:eval-file "not a path" path))
@@ -237,10 +261,10 @@
 
 ;; Only text that eval-text has read already comes here, so it reads.
 (define (%last-form text)
-  (let ([p (open-input-string text)])
+  (let ([next (form-reader text "text")])
     (let loop ([last #f])
-      (let ([form (read p)])
-        (if (eof-object? form) last (loop form))))))
+      (let ([form (next)])
+        (if (eof-object? form) (%datum last) (loop form))))))
 
 ;; A definition's value is void, where Emacs's defun returns the symbol
 ;; it defines, which M-: shows; so a definition shows its name.
@@ -263,12 +287,26 @@
     (let ([text (%written vs #f #f)])
       (views:set-point! view (buffers:insert! (views:buffer view) (views:point view) text)))))
 
-(define (%show-or-insert who text path prefix)
-  (let-values ([(port results) (%evaluate (lambda () (eval-text text path)))])
-    (let ([shown (%shown text results)])
-      (if (and prefix (not (eq? prefix '-)))
-          (%insert! who shown)
-          (show-result port shown)))))
+;; A warning counts as a report, since what is shown after it would replace
+;; it on the echo area's one line.
+(define %reports 0)
+
+;; Unlike a definition, a plugin form does nothing that shows until its
+;; plugin is imported.
+(define (%made-text forms)
+  (let ([names (remp (lambda (name) (member name (loaded-modules))) (map plugin-form-name (filter plugin-form? forms)))])
+    (and (pair? names)
+         (format "Made ~{~s~^ and ~}; (import~{ ~s~}) runs ~a" names names (if (null? (cdr names)) "it" "them")))))
+
+(define (%show-or-insert who text evaluate prefix)
+  (let ([reports %reports])
+    (let-values ([(port results) (%evaluate evaluate)])
+      (let ([shown (%shown text results)])
+        (cond
+          [(%made-text (list (%last-form text))) => (lambda (made) (display made port))]
+          [(and prefix (not (eq? prefix '-))) (%insert! who shown)]
+          ;; "No value" would replace what was reported on the way.
+          [(or (= reports %reports) (pair? (remq (void) shown))) (show-result port shown)])))))
 
 (define %expression-prompts (make-weak-eq-hashtable))
 
@@ -284,7 +322,7 @@
   "Evaluates TEXT as (repl) and shows its values, or with a PREFIX other than - inserts them at point."
   (unless (string? text)
     (assertion-violation 'eval:expression "not a string" text))
-  (%show-or-insert 'eval:expression text #f prefix))
+  (%show-or-insert 'eval:expression text (lambda () (eval-text text)) prefix))
 
 ;; Chez's reader ends its message with the position, in a format of its
 ;; own; the prompt shows the position by moving point there.
@@ -345,6 +383,39 @@
     (let ([p (views:point view)] [m (views:mark view)])
       (values (views:buffer view) (fxmin p m) (fxmax p m)))))
 
+;; A read error's or a syntax error's place is in the text of this name.
+(define (%source buffer) (or (files:path buffer) (buffers:name buffer)))
+
+(define (%first-form text path start)
+  (let ([form (guard (c [(lexical-violation? c) #f]) ((form-reader text path start)))])
+    (and (annotation? form) form)))
+
+;; The plugin form position is inside of, if there is one.
+(define (%plugin-form-around buffer position)
+  (let-values ([(start end) (syntax:top-level-form buffer position)])
+    (and start (fx< start position)
+         (let* ([doc (buffers:document buffer)]
+                [form (%first-form (document:text doc 0 end) (%source buffer) (string-length (document:text doc 0 start)))])
+           (and form (plugin-form? (%datum form)) form)))))
+
+;; The name of the plugin whose text position is in, by the form around it
+;; or by the buffer's first form. A plugin's file has its plugin by its
+;; path.
+(define (%plugin-around buffer position)
+  (cond
+    [(%plugin-form-around buffer position)
+     => (lambda (form)
+          (let ([name (plugin-form-name (%datum form))]) (and (member name (loaded-modules)) name)))]
+    [(and (files:path buffer) (%path-module 'eval:region (%normal-path (files:path buffer)))) #f]
+    [(%first-form (document:text (buffers:document buffer) 0 (document:length (buffers:document buffer))) (%source buffer) 0)
+     => (lambda (form)
+          (and (plugin-heading? (%datum form))
+               (let ([name (plugin-form-name (%datum form))])
+                 (unless (member name (loaded-modules))
+                   (error 'eval:region "the plugin this buffer makes has not run; evaluate the buffer and import it first" name))
+                 name)))]
+    [else #f]))
+
 (commands:define-command (region [(buffer start end) (%current-region 'eval:region)])
   "Evaluates the forms of BUFFER's text from START to END, in order, and shows the output and the last form's values."
   (unless (buffers:buffer? buffer)
@@ -352,11 +423,43 @@
   (let ([doc (buffers:document buffer)])
     (unless (and (fixnum? start) (fixnum? end) (fx<= 0 start end (document:length doc)))
       (assertion-violation 'eval:region "not a range of the buffer" (list start end)))
-    (%show-or-insert 'eval:region (document:text doc start end) (files:path buffer) #f)))
+    (let* ([from (string-length (document:text doc 0 start))] [text (document:text doc 0 end)] [plugin (%plugin-around buffer start)])
+      (%show-or-insert 'eval:region (substring text from (string-length text))
+        (lambda ()
+          (%evaluate-forms (form-reader text (%source buffer) from) (%evaluator (or plugin (files:path buffer)))))
+        #f))))
 
-;; A warning counts as a failure, since the confirmation would replace it
-;; on the echo area's one line.
-(define %reports 0)
+(define (%definition-at-point)
+  (let ([view (views:current)])
+    (unless view
+      (error 'eval:definition "no view"))
+    (let*-values ([(buffer point) (values (views:buffer view) (views:point view))]
+                  [(start end) (syntax:top-level-form buffer point)])
+      (unless start
+        (error 'eval:definition "no form at point"))
+      (let ([own (%own-form buffer point)])
+        (if own
+            (let ([position (lambda (i) (document:position (buffers:document buffer) i (document:unit characters)))])
+              (values buffer (position (source-object-bfp own)) (position (source-object-efp own))))
+            (values buffer start end))))))
+
+;; The place of the form at point among those of a plugin form around it.
+;; One whose plugin has not run is evaluated whole, since there is nothing
+;; in the plugin to change.
+(define (%own-form buffer point)
+  (let ([form (%plugin-form-around buffer point)])
+    (and form (member (plugin-form-name (%datum form)) (loaded-modules))
+         (let ([at (string-length (document:text (buffers:document buffer) 0 point))])
+           (exists
+             (lambda (part)
+               (and (annotation? part)
+                    (let ([source (annotation-source part)])
+                      (and (fx<= (source-object-bfp source) at (source-object-efp source)) source))))
+             (cddr (annotation-expression form)))))))
+
+(commands:define-command (definition [(buffer start end) (%definition-at-point)])
+  "Evaluates the top-level form at point, or the next one, as eval:region does the region's. Inside the form of a plugin that has run, it is the plugin's own form at point."
+  (region buffer start end))
 
 (define (%note-report report c)
   (set! %reports (+ %reports 1))
@@ -374,7 +477,10 @@
                     (lambda ()
                       (if file?
                           (%eval-file path)
-                          (begin (eval-text (document:text (buffers:document buffer)) path) #f))))])
+                          (let ([text (document:text (buffers:document buffer))])
+                            (if (and path (%path-module 'eval:buffer (%normal-path path)))
+                                (begin (eval-text text path) #f)
+                                (%run-script text (%source buffer)))))))])
       (when (= reports %reports)
         (let ([told (car results)])
           (if told
@@ -382,6 +488,7 @@
               (echo-area:message! "Evaluated the ~a buffer" (buffers:name buffer))))))))
 
 (keys:bind! keys:global "M-:" expression)
+(keys:bind! chez-scheme:keymap "C-M-x" definition)
 (keys:bind! chez-scheme:keymap "C-c C-r" region)
 (keys:bind! chez-scheme:keymap "C-c C-k" buffer)
 (keys:bind! expression-keymap "RET" exit-expression)

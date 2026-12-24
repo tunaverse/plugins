@@ -1,4 +1,5 @@
 #!tuna
+(plugin (syntax-highlighting-test late))
 (import (jobs) (syntax-highlighting) (syntax-highlighting-test embedding) (syntax-highlighting-test marks) (tables))
 
 (jobs:define-worker (%late input emit receive)

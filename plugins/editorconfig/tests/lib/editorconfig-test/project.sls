@@ -1,4 +1,5 @@
 #!tuna
+(plugin (editorconfig-test project))
 
 (define (home-file name) (string-append (getenv "HOME") "/" name))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (commands) (buffers) (document) (views) (layout) (files) (files-test) (save-place) (persist-text-scale)
         (undo) (undo-log) (projects) (scratch) (dired) (file-tree) (file-tree-test) (terminal) (terminal-test) (pi client) (pi-test) (acp client) (acp-test)
         (agents) (agents-test) (sidebar) (git-commit) (git-changes) (git-changes-test) (git-test repositories))

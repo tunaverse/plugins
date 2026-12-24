@@ -1,4 +1,5 @@
 #!tuna
+(plugin ask)
 (import (options) (saved))
 
 (define (%no-reader who)

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (eval-test caught-reports) (test-runner) (test-browser) (cdp) (cdp page) (design-tokens) (options) (views) (layout) (echo-area) (commands)
         (mail) (mail store) (mail sync) (mail list) (mail setup) (mail-test maildir) (mail-test screens) (mail-test marked) (views-test settled))
 

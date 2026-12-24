@@ -1,4 +1,5 @@
 #!tuna
+(plugin agents)
 (import (projects) (files) (buffers) (commands) (keys) (ask) (saved) (hooks) (tables) (plain-data))
 
 (define-enumeration activity (unknown starting idle working stopped) %activities)

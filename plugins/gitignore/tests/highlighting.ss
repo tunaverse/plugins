@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (gitignore) (treesit-install-test installed))
 
 (test "gitignore files are coloured by nvim-treesitter's queries once their grammar is built"

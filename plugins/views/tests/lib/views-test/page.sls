@@ -1,4 +1,5 @@
 #!tuna
+(plugin (views-test page))
 (import (views) (web) (buffers) (document) (test-user) (views-test text))
 
 (define-record-type %page

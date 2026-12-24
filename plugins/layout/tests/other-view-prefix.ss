@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (keys) (commands) (buffers) (views) (layout) (layout-split) (web) (editing) (minibuffer)
         (completion-list) (buffer-picker) (file-picker) (command-picker) (completion-test picking)
         (file-picker-test tree))

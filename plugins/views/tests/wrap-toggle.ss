@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (layout) (views) (buffers) (options) (keys) (commands) (echo-area) (dired))
 
 (define (shown-buffer) (views:buffer (layout:selected-view)))

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (processes-test holding))
 (import (processes) (timers) (test-runner) (only (plugins files) runtime-folder)
         (only (chezscheme) command-line))
 

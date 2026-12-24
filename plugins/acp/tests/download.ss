@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (tables) (processes) (ask) (downloads) (acp client) (acp-test) (acp-test fake)
         (downloads-test server))
 

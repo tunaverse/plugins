@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (tables) (commands) (transient) (transient-test) (echo-area) (chat) (chat conversation) (chat-test)
         (chat-test picking) (pi client) (pi) (test-pi) (pi-test chat))
 

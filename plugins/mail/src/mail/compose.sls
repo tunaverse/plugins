@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail compose))
 (import (buffers) (document) (views) (modes) (text) (layout) (files) (undo) (editing) (completion) (commands) (faces) (web)
         (hooks) (options) (tables) (ask) (only (plugins locks) try-lock-file! unlock-file!) (only (files paths) true-path)
         (only (mime) make-message-id)

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp) (cdp page) (native) (web) (keys) (commands) (browse-url))
 
 (define page (test-browser:open))

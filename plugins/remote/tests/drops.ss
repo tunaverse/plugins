@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (ask) (jobs) (timers) (files) (buffers) (document) (remote) (remote-test))
 
 (remote-test:set-up!)

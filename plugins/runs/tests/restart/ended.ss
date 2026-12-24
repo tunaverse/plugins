@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (timers) (buffers) (runs) (runs-test))
 
 (timers:sleep 2)

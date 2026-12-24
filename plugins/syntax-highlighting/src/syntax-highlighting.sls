@@ -1,4 +1,5 @@
 #!tuna
+(plugin syntax-highlighting)
 (import (buffers) (document) (jobs) (languages) (modes) (hooks) (tables))
 
 (define %self (current-owner))

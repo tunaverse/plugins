@@ -1,4 +1,5 @@
 #!tuna
+(plugin buffers)
 (import (document) (jobs) (commands) (buffers spans) (buffers key-hash) (hooks) (options) (tables) (timers) (scopes) (saved))
 
 (module %records

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (modes) (text) (buffers) (layout) (keys) (hooks) (options) (tables) (files) (editing)
         (views) (echo-area))
 

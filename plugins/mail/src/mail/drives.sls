@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail drives))
 (import (mail on-thread) (processes)
         (only (host) host-file-system-space file-system-space-available host-user-name))
 

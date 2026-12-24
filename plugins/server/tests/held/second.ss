@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes) (server) (processes-test holding))
 
 (define kept (processes-test/holding:kept "held"))

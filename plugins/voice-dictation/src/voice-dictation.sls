@@ -1,4 +1,5 @@
 #!tuna
+(plugin voice-dictation)
 (import (voice) (editing) (keys) (layout) (views) (buffers) (modes) (timers) (web) (ask) (commands) (options))
 
 (options:define-option silence-stop 30 (lambda (v) (or (not v) (and (real? v) (positive? v) (finite? v))))

@@ -1,4 +1,5 @@
 #!tuna
+(plugin acp)
 (import (agents) (browse-url) (completion) (layout) (keys) (commands) (modes) (faces) (jsonrpc) (web) (hooks) (options) (tables) (saved)
         (chat) (chat source) (chat conversation) (chat drawing) (chat pictures) (chat text) (acp client) (acp drawing))
 

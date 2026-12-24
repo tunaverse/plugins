@@ -1,4 +1,5 @@
 #!tuna
+(plugin diff-sections)
 (import (diff) (ui) (buffers) (document) (views) (faces) (web) (haml) (hooks) (options) (tables))
 
 (options:define-option line-numbers? #f boolean?

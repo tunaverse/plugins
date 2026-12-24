@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (views) (buffers) (document) (options) (views-test page) (views-test text))
 
 (options:set! views:scroll-margin 2 views:wrap-lines #f)

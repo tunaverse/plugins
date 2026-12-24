@@ -1,4 +1,5 @@
 #!tuna
+(plugin (layout-float-test asker))
 (import (layout) (buffers))
 
 (define (ask!)

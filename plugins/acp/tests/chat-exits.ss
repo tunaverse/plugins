@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (keys) (chat) (acp client) (acp) (acp-test) (acp-test fake) (chat-test) (acp-test chat))
 
 (define s (acp-test/chat:shown (getenv "HOME")))

@@ -1,4 +1,5 @@
 #!tuna
+(plugin modes)
 (import (buffers) (views) (keys) (commands) (ask) (hooks) (options) (tables) (plugins))
 
 (tables:define-table hooks

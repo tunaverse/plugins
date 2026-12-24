@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-browser) (cdp page) (design-tokens) (inter) (views) (options) (buffers)
         (diff-gutter) (git-blame) (git-test repositories) (git-status-test) (git-file-test) (views-test box) (views-test settled) (views-test pixels))
 

@@ -1,4 +1,5 @@
 #!tuna
+(plugin console)
 (import (plugins))
 
 ;; The console offers no names, so nothing here is a changeable

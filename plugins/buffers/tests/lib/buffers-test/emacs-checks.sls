@@ -1,4 +1,5 @@
 #!tuna
+(plugin (buffers-test emacs-checks))
 (import (test-runner) (buffers) (document))
 
 (buffers:define-layer before (sticky before))

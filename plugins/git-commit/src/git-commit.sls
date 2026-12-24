@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-commit)
 (import (git-mode) (git-diff) (git-log) (git) (with-editor) (transient) (modes) (text) (auto-mode) (keys) (commands) (buffers) (document) (views)
         (layout) (files) (faces) (ask) (web) (hooks) (options) (tables) (saved))
 

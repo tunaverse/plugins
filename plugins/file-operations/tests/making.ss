@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (options) (ask) (files) (files-test) (file-operations) (file-operations-test))
 
 (define (made keys path)

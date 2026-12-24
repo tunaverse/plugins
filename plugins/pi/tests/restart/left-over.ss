@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (commands) (processes) (pi client) (pi-test) (pi-test reopening) (processes-test holding))
 
 (test "after a Tuna killed before a restart's new Pi answered, the chat has its old Pi, and the new one is reported and ended by stop-unclaimed"

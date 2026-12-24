@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (cdp) (cdp page) (design-tokens) (views) (chat) (chat conversation) (chat-test fake-talks) (chat-test fake-agents) (chat-test)
         (views-test settled))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (haml) (tables) (web) (icons) (material-icons))
 
 (define (drawn icon)

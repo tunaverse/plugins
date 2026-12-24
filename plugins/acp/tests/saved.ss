@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (acp client) (acp-test) (acp-test fake))
 
 (acp-test:use-fake!)

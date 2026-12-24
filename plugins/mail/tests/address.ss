@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (mail address))
 
 (define (read person) (call-with-values (lambda () (name-and-address person)) list))

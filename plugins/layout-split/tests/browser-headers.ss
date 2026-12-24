@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (cdp) (cdp page) (design-tokens) (layout) (layout-split) (views) (document) (layout-split-test parts))
 
 (define atom layout-split-test/parts:atom)

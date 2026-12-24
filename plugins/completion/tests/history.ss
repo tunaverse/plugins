@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (saved) (minibuffer) (completion) (completion-list) (editing) (completion-test sessions) (minibuffer-test reading))
 
 (saved:define-saved h '() list?)

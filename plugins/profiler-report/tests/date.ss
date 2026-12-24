@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (profiler recording) (profiler-report))
 
 ;; The pinned dates fall on this zone's daylight-saving days.

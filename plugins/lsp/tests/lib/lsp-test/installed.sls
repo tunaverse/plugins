@@ -1,4 +1,5 @@
 #!tuna
+(plugin (lsp-test installed))
 (import (processes) (test-runner))
 
 ;; A server is not Tuna's to ship, so a machine missing one skips the file,

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (agents) (chat source) (chat rows))
 
 ;; A node as (id parent kind text ended label).

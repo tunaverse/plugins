@@ -1,4 +1,5 @@
 #!tuna
+(plugin transient)
 (import (keys) (commands) (views) (buffers) (document) (layout) (layout-float) (ui) (ask) (faces) (web) (haml) (saved) (hooks) (options)
         (tables))
 

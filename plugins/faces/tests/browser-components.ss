@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (cdp page) (design-tokens) (faces) (buffers) (views) (layout) (layout-split) (editing)
         (echo-area) (status-line) (minibuffer) (completion) (completion-list) (completion-annotations) (files) (file-picker)
         (command-picker) (transient) (chat) (chat drawing) (dired) (faces-test))

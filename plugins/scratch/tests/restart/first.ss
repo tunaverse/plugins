@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (tables) (buffers) (views) (layout) (layout-split) (modes) (scratch))
 
 (tables:define-table keymap "Keys.")

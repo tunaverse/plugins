@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (options) (layout) (layout-split) (layout-tabs) (views) (buffers) (layout-tabs-test parts))
 
 (define set-parts! layout-tabs-test/parts:set-parts!)

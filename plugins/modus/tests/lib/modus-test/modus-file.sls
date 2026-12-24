@@ -1,4 +1,5 @@
 #!tuna
+(plugin (modus-test modus-file))
 (import (design-tokens-test css) (design-tokens-test colours) (design-tokens-test token-file))
 
 (define text (design-tokens-test/css:file-text "modus/modus.css"))

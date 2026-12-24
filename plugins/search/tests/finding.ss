@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner)
         (buffers) (search) (search-test))
 

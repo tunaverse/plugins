@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (modes) (markdown) (buffers) (document) (syntax-highlighting) (options))
 
 (define sample

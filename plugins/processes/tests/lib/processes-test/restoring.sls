@@ -1,4 +1,5 @@
 #!tuna
+(plugin (processes-test restoring))
 (import (processes))
 
 ;; A test's file runs once the configuration has loaded, later than a

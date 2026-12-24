@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (tables) (processes) (ask) (downloads) (voice) (voice-test)
         (downloads-test server))
 

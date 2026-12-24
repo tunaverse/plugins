@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (web) (tables) (design-tokens-test css) (plex-sans))
 
 (define rules (design-tokens-test/css:file-rules "plex-sans/plex-sans.css"))

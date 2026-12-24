@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (layout) (design-tokens) (inter) (codicons) (material-icons) (git-changes) (git-changes-test) (icons-test scaled))
 
 (git-changes-test:init! "scaled" "a.txt")

@@ -1,4 +1,5 @@
 #!tuna
+(plugin sidebar)
 (import (layout) (layout-split) (layout-tabs) (status-line) (views) (buffers) (document) (commands) (keys) (options) (tables))
 
 (options:define-option side (layout:direction left)

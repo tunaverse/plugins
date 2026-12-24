@@ -1,4 +1,5 @@
 #!tuna
+(plugin editorconfig)
 (import (buffers) (files) (modes) (indentation) (views) (jobs) (commands) (hooks) (options))
 
 (define %self (current-owner))

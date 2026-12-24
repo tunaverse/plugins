@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (buffers) (document) (buffers-test) (only (chezscheme) bytes-allocated))
 
 (buffers:define-layer hl)

@@ -1,4 +1,5 @@
 #!tuna
+(plugin commands)
 (import (hooks) (tables) (plugins))
 
 (hooks:define-hook before-command

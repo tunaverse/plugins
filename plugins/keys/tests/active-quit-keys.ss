@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (keys) (commands) (options))
 
 (define read-key #f)

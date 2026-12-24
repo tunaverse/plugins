@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp page) (commands) (keys) (views) (layout) (buffers) (editing) (minibuffer)
         (completion) (completion-list) (views-test settled) (views-test previews))
 

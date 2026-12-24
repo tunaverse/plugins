@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (options) (keys) (commands) (modes) (buffers) (views) (layout) (editing) (echo-area) (ask) (minibuffer) (minibuffer-test reading) (minibuffer-test screen))
 
 (define (asking) (minibuffer-test/reading:start! (lambda () (minibuffer:ask-y-or-n "Save it? "))))

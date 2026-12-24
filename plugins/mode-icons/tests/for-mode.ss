@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (haml) (tables) (buffers) (views) (modes) (ui) (icons) (codicons) (mode-icons)
         (mode-icons-test marks) (mode-icons-test modes))
 

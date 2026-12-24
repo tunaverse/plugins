@@ -1,4 +1,5 @@
 #!tuna
+(plugin docs-at-point-display)
 (import (docs-at-point) (echo-area) (layout) (markdown) (rich-text) (buffers) (document) (views) (modes) (commands) (keys) (haml) (hooks) (options) (tables))
 
 (options:define-option echo-lines #f (lambda (v) (or (not v) (and (fixnum? v) (fx> v 0))))

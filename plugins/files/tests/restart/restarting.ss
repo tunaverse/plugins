@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (commands) (ending) (buffers) (files) (files-test session))
 
 (define marker (files-test/session:home-path "restarted"))

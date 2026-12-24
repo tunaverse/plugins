@@ -1,4 +1,5 @@
 #!tuna
+(plugin (markdown-test source))
 (import (buffers) (document) (modes) (test-runner) (syntax-highlighting) (markdown) (markdown highlight))
 
 (define (markdown-buffer name text)

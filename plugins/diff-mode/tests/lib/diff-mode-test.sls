@@ -1,4 +1,5 @@
 #!tuna
+(plugin diff-mode-test)
 (import (options) (hooks) (commands) (ask) (buffers) (document) (views) (layout) (files) (test-runner) (test-user)
         (eval-test caught-reports))
 

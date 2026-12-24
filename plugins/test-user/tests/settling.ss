@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (web) (commands) (keys) (buffers) (layout) (views))
 
 (define left #f)

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (pi client) (pi-test reopening) (processes-test holding))
 
 ;; The new chat's start saves every chat, the one with no Pi yet too.

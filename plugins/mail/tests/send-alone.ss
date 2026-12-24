@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (mail send))
 
 (test "(mail send) loads with (mail store) and no user-interface module, and without (mail sync)"

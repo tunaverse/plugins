@@ -1,4 +1,5 @@
 #!tuna
+(plugin undo)
 (import (buffers) (document) (views) (commands) (keys) (ask) (hooks) (options))
 
 (define %self (current-owner))

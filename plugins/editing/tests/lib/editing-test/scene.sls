@@ -1,4 +1,5 @@
 #!tuna
+(plugin (editing-test scene))
 (import (test-runner) (options) (ask) (commands) (test-user) (layout) (views) (buffers) (document) (kill-ring) (editing-test md))
 
 (define (view) (layout:selected-view))

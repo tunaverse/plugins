@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (timers) (processes) (runs) (remote-test) (processes-test family))
 
 (define pids-file (string-append (getenv "HOME") "/pids"))

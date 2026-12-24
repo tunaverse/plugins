@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (cdp) (cdp page) (design-tokens) (options) (tables) (views) (layout) (minibuffer) (icons)
         (mail) (mail store) (mail accounts) (mail setup) (mail sync) (mail-test maildir) (mail-test screens) (mail-test kept) (mail-test marked)
         (views-test settled))

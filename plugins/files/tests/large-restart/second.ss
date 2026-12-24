@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (options) (ask) (document) (buffers) (files) (files disk) (files-test session))
 
 (define said '())

@@ -1,4 +1,5 @@
 #!tuna
+(plugin lossage)
 (import (keys) (commands) (hooks) (options) (scopes))
 
 ;; One record serves every client, so only the setting bounds it, not a

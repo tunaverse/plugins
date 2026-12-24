@@ -1,4 +1,5 @@
 #!tuna
+(plugin auto-revert-test)
 ;; files-test keeps the messages, which ask's own writer would report as
 ;; warnings.
 (import (test-runner) (document) (buffers) (views) (layout) (modes) (files-test) (file-watch) (file-watch-test))

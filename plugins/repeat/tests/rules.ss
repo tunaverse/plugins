@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (web) (buffers) (document) (faces) (tables) (commands) (keys) (echo-area) (layout) (repeat)
         (repeat-test))
 

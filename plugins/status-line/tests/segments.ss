@@ -1,3 +1,4 @@
+#!tuna
 (import (ui) (tuna) (test) (test-runner) (test-user) (layout) (views) (buffers) (document) (options) (tables) (modes)
         (status-line) (mode-icons) (status-line-test lighters) (status-line-test cards) (status-line-test))
 

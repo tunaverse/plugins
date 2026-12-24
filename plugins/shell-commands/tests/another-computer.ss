@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-remote) (options) (ask) (buffers) (document) (files) (runs) (processes) (shell-commands))
 
 (define home (getenv "HOME"))

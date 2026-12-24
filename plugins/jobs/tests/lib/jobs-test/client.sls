@@ -1,4 +1,5 @@
 #!tuna
+(plugin (jobs-test client))
 (import (jobs))
 
 (jobs:define-worker (echo x emit) (emit x))

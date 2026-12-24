@@ -1,4 +1,5 @@
 #!tuna
+(plugin (web-test handlers))
 (import (web) (tables))
 
 (define %owner #f)

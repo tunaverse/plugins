@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers) (layout) (options) (shell-commands) (shell-commands-test))
 
 (define run shell-commands-test:run)

@@ -1,4 +1,5 @@
 #!tuna
+(plugin makefile)
 (import (languages) (modes) (prog) (indentation) (editing) (hooks) (keys) (options) (tables))
 
 (tables:define-table keymap "Keys in Makefile buffers.")

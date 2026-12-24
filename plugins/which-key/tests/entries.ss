@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (hooks) (options) (tables) (keys) (layout) (which-key) (which-key-test))
 
 (options:set! which-key:delay 0)

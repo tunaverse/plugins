@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (modes) (buffers) (views) (layout) (web) (haml) (options) (syntax-highlighting)
         (syntax-highlighting-test) (syntax-highlighting-test marks))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (processes) (agents) (agents-test))
 
 (define (at name) (string-append agents-test:home "/" name))

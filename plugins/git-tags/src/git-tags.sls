@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-tags)
 (import (git-mode) (git) (with-editor) (transient) (ask) (keys) (commands) (options) (tables))
 
 (options:define-option arguments '() (lambda (v) (and (list? v) (for-all string? v))) "The arguments the tag menu starts with.")

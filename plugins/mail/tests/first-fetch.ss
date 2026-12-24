@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (eval-test caught-reports) (test-runner) (test-user) (tables) (options) (buffers) (views) (echo-area) (timers) (processes) (plugins)
         (mail) (mail store) (mail servers) (mail sign-in) (mail accounts) (mail setup) (mail sync) (mail list) (mail drives) (mail-test maildir) (mail-test screens) (mail-test adding))
 

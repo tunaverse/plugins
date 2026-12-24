@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (layout) (tables) (ui) (minibuffer) (echo-area) (status-bar))
 
 (define laptop (test-user:client))

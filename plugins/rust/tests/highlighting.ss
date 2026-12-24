@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (rust) (treesit-install-test installed))
 
 (test "Rust is coloured by nvim-treesitter's queries once its grammar is built"

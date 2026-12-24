@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna))
 
 (call-with-output-file (string-append (getenv "HOME") "/inherited")

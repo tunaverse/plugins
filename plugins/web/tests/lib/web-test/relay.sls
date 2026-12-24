@@ -1,4 +1,5 @@
 #!tuna
+(plugin (web-test relay))
 (import (tuna))
 
 ;; A page's posts and its stream cross the network, which a test cannot

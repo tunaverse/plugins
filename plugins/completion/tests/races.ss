@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (jobs) (buffers) (minibuffer) (completion) (editing) (completion-test sessions) (minibuffer-test reading))
 
 (import (completion-list))

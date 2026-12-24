@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (layout) (layout-float) (views) (layout-float-test session))
 
 (layout-float-test/session:make-buffers!)

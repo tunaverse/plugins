@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (buffers) (document) (views) (layout) (keys) (kill-ring) (outline) (diff-mode) (diff-mode-test))
 
 (define text

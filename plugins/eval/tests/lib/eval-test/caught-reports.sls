@@ -1,4 +1,5 @@
 #!tuna
+(plugin (eval-test caught-reports))
 (import (test-runner))
 
 (define %caught #f)

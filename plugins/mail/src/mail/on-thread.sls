@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail on-thread))
 
 ;; A raise in a task is reported where it ends, and again by whoever
 ;; handles it, so a task's raise is carried back to the caller as a value.

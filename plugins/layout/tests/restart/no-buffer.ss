@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (layout) (buffers) (views) (document))
 
 (test "with no buffer at all, the layout starts as the screen's region holding the user's region, whose one view waits for *scratch* and shows no buffer"

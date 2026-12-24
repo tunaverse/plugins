@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (keys))
 
 (define (raised-by-sequence-keys? e)

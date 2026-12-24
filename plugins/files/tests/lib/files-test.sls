@@ -1,4 +1,5 @@
 #!tuna
+(plugin files-test)
 (import (options) (ask) (jobs) (document) (buffers) (files) (files attributes))
 
 (define (expand path)

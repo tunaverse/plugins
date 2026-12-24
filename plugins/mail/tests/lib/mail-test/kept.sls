@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail-test kept))
 (import (processes) (tables) (options) (ask) (test-runner) (mail store) (mail servers) (mail sign-in) (mail accounts) (mail sync) (mail-test maildir) (mail-test sending))
 
 (define addresses '("robin@work.example" "dee@home.example"))

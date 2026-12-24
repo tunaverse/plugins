@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (options) (jobs) (timers) (document) (buffers) (files) (files-test)
         (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 

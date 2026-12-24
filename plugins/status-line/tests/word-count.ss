@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (layout) (views) (buffers) (tables) (modes) (status-line) (status-line-test) (text))
 
 (define (view) (layout:selected-view))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (completion) (views) (buffers) (layout) (modes) (hooks) (options) (tables) (saved) (commands) (keys)
         (editing) (help) (help-test) (help-test harpo) (completion-test picking))
 

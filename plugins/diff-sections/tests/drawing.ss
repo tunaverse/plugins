@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (options) (tables) (web) (diff) (diff-sections) (diff-sections-test))
 
 (define files

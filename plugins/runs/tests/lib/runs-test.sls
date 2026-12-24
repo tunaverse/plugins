@@ -1,4 +1,5 @@
 #!tuna
+(plugin runs-test)
 (import (test-runner) (options) (ask) (buffers) (document) (processes) (runs))
 
 (define home (processes:options [directory "~/"]))

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (diagnostics-test reporter))
 (import (buffers) (document) (diagnostics))
 
 (define %source (diagnostics:make-source))

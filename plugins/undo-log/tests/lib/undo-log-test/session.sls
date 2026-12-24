@@ -1,4 +1,5 @@
 #!tuna
+(plugin (undo-log-test session))
 (import (test-runner) (options) (ask) (document) (buffers) (files) (layout) (views) (undo-log))
 
 (define (home-path name) (string-append (getenv "HOME") "/" name))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (web) (views) (buffers) (document) (layout) (layout-split) (modes) (hooks) (options)
         (tables) (commands) (keys) (editing) (help) (help-test) (help-test harpo))
 

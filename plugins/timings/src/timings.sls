@@ -1,4 +1,5 @@
 #!tuna
+(plugin timings)
 
 (define-record-type (timing %make-timing timing?)
   (nongenerative)

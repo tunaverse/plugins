@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (modes) (buffers) (document) (views) (layout) (files)
         (projects) (markdown) (markdown highlight) (markdown-test source))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (eval-test caught-reports) (test-user) (test-runner) (buffers) (document) (views) (files) (options) (tables) (echo-area)
         (undo-log) (processes) (only (plugins locks) try-lock-file! unlock-file!) (only (plugins) plugins:data-folder)
         (mail) (mail store) (mail sync) (mail disk) (mail send) (mail list) (mail compose) (mail-test maildir) (mail-test sending) (mail-test screens) (mail-test writing))

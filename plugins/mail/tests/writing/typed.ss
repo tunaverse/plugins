@@ -1,3 +1,4 @@
+#!tuna
 ;; A test's home is in a temporary folder, whose files keep no log, and the
 ;; files of the last session open as soon as files loads.
 (import (tuna) (options))

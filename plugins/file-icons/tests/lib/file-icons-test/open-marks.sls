@@ -1,4 +1,5 @@
 #!tuna
+(plugin (file-icons-test open-marks))
 (import (icons))
 
 (icons:define-set open-marks

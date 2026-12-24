@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (files) (files-test session))
 
 (define (home-paths . names) (map files-test/session:home-path names))

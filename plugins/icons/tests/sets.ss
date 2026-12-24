@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (haml) (tables) (web) (icons)
         (icons-test glyphs) (icons-test more-glyphs) (icons-test pictures) (icons-test more-pictures))
 

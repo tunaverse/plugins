@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (git) (git-test repositories))
 
 (git-test/repositories:sample! "repo")

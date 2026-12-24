@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (modes) (buffers) (hooks) (tables) (modes-test text) (modes-test fill))
 
 (define (column b) (buffers:with-buffer b (modes-test/fill:column)))

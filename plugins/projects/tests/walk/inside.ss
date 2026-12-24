@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (projects) (projects-test trees))
 
 (define above (path-parent (getenv "HOME")))

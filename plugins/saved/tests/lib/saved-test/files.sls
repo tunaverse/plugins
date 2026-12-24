@@ -1,4 +1,5 @@
 #!tuna
+(plugin (saved-test files))
 ;; saved offers no wait until its writer is done, so tests wait for the
 ;; file to hold what they set.
 (import (test-runner) (saved))

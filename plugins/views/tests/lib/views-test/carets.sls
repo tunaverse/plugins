@@ -1,4 +1,5 @@
 #!tuna
+(plugin (views-test carets))
 (import (tuna) (test-browser) (cdp page) (views) (views-test settled) (views-test box) (views-test reader))
 
 ;; How the carets a page paints in VIEW differ from the view's cursors

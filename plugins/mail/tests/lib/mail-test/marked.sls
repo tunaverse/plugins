@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail-test marked))
 (import (tuna) (test-browser) (cdp page) (test-runner) (layout) (views) (line-picker) (flash-test) (views-test settled))
 
 (define (%during! page keys ready? look)

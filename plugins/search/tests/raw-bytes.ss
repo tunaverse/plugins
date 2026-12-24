@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers) (document) (search) (search-test))
 
 (define forward search-test:forward)

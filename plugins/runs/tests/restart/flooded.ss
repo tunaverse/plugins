@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (runs) (runs-test))
 
 (test "a run whose oldest output its holder dropped while no Tuna was attached says so, and shows what was kept"

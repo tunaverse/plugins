@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-clone-test)
 (import (options) (ask) (git) (git-status) (git-status-test) (git-test repositories))
 
 (define (repository!)

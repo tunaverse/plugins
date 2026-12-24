@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (views) (layout) (options) (hooks) (tables) (keys) (languages) (modes) (auto-mode) (prog) (buffers) (document) (files) (editing)
         (syntax) (syntax-highlighting) (ask) (chez-scheme) (chez-scheme-test scheme-buffers))
 

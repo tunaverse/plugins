@@ -1,4 +1,5 @@
 #!tuna
+(plugin (exit-errors-test user))
 (import (test-runner) (test-user) (exit-errors-test log))
 
 (define (%questions)

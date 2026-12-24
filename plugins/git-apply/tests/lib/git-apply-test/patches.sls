@@ -1,4 +1,5 @@
 #!tuna
+(plugin (git-apply-test patches))
 (import (processes) (diff) (git) (git-test repositories))
 
 (define (home-path name) (git-test/repositories:path name))

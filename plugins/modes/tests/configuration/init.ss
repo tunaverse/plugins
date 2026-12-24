@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (modes) (hooks) (options) (tables) (modes-test text) (modes-test fill))
 
 (tables:define-table notes-keymap)

@@ -1,3 +1,4 @@
+#!tuna
 (import (test-runner) (tuna) (test) (design-tokens-test css))
 
 ;; No name of the plugin lists its faces, so they are read from its

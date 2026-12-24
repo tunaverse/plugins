@@ -1,3 +1,4 @@
+#!tuna
 (import (buffers) (kill-ring))
 
 (define b (buffers:make "b" "Hello world\n"))

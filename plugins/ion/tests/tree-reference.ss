@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (files) (auto-mode) (buffers) (document) (lsp) (syntax-tree) (ion))
 
 ;; Ion's own server, over its own examples: every node must begin with the

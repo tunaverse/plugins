@@ -1,4 +1,5 @@
 #!tuna
+(plugin ini)
 (import (languages) (modes) (prog) (hooks) (tables))
 
 (tables:define-table keymap "Keys in INI buffers.")

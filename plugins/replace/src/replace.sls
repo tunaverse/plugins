@@ -1,4 +1,5 @@
 #!tuna
+(plugin replace)
 (import (editing) (search) (isearch) (buffers) (document) (views) (layout) (files) (keys) (commands) (minibuffer) (ask)
         (jump-history) (faces) (web) (hooks) (options) (tables) (saved) (timers))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (options) (tables) (files) (files-test trash) (lsp) (lsp-test servers))
 
 (lsp:define-server types (lsp-test/servers:fake-command "types"))

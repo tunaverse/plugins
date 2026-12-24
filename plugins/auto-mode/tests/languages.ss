@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (auto-mode) (languages) (modes) (python) (files) (buffers) (hooks) (tables) (auto-mode-test declared))
 
 (define make auto-mode-test/declared:make)

@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-sequence)
 (import (git) (git-mode) (git-log) (git-diff) (git-status) (git-commit) (git-branches) (git-file) (with-editor) (transient)
         (auto-mode) (files) (undo) (editing) (buffers) (document) (views) (layout) (keys) (commands) (modes) (ask) (faces) (hooks) (options) (tables)
         (ui) (web) (haml))

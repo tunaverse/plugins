@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-user) (buffers) (document) (views) (layout) (files) (command-line-test))
 
 (command-line-test:lines-file! "g.txt" 300 "line")

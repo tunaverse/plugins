@@ -1,4 +1,5 @@
 #!tuna
+(plugin jump-history)
 (import (buffers) (document) (views) (layout) (commands) (keys) (pulse) (hooks) (options))
 
 (hooks:define-hook after-return "Called with the view after jump-history:go-back and jump-history:go-forward.")

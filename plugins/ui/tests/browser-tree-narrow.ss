@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp page) (layout) (views) (haml) (isearch) (ui) (ui-test forest))
 
 (define page (test-browser:open (page-options [width 310] [height 800])))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (options) (buffers) (document) (views) (layout) (layout-split) (files) (undo) (diff-mode) (diff-mode-test) (files-test trash))
 
 (define before "zero\none\ntwo\nthree\nfour\nfive\nsix\n")

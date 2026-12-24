@@ -1,4 +1,5 @@
 #!tuna
+(plugin browse-url)
 (import (web) (native) (commands) (ask) (buffers) (document) (views) (tables)
         (prefix (only (url) string->url url-scheme url-host host->string) url:))
 

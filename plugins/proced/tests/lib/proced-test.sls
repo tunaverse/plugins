@@ -1,4 +1,5 @@
 #!tuna
+(plugin proced-test)
 (import (tuna) (test-runner) (test-user) (proced) (system-processes) (processes) (sampler) (buffers) (document)
         (views) (layout) (hooks) (options))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (test-runner) (cdp) (cdp page) (keys) (views) (layout) (layout-split) (buffers)
         (document) (web) (flash) (flash-test) (web-test relay) (views-test page) (views-test settled) (views-test box))
 

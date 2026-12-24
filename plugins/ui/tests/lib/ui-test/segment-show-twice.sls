@@ -1,4 +1,5 @@
 #!tuna
+(plugin (ui-test segment-show-twice))
 (import (ui))
 
 (define (show-a view) "a")

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (json) (processes) (chat source) (pi client) (pi))
 
 ;; Pi itself runs the extension here, on a session written for it. No

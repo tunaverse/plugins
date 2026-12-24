@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (buffers) (files) (views) (layout) (ui) (codicons) (material-icons) (python) (git) (git-changes) (git-status-test)
         (git-test repositories) (git-changes-test))
 

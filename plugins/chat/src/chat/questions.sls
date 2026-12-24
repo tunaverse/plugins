@@ -1,4 +1,5 @@
 #!tuna
+(plugin (chat questions))
 (import (buffers) (document) (views) (editing) (ui) (keys) (commands) (chat source) (chat drawing) (chat conversation) (chat text))
 
 (define (%nodes-of-kind node kind)

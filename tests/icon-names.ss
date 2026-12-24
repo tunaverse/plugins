@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (haml) (tables) (icons) (codicons) (lucide) (material-icons))
 
 (define (sources folder)

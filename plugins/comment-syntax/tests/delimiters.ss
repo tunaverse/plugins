@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (options) (buffers) (languages) (modes) (hooks) (tables) (comment-syntax) (buffers-test))
 
 (tables:define-table keymap "Keys.")

@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-branches-test)
 (import (options) (ask) (processes) (buffers) (views) (layout) (ui) (git) (git-mode) (git-status-test) (git-test repositories))
 
 (define git! git-test/repositories:git!)

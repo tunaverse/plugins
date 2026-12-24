@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (keys) (buffers) (views) (layout) (layout-split) (files) (search) (occur) (isearch-test) (occur-test))
 
 (define wins occur-test:wins)

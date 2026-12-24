@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (web) (haml) (hooks) (tables))
 
 (define seen '())

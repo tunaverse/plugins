@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (web) (tables) (design-tokens) (terminal))
 
 ;; A terminal's colours differ between light and dark only through

@@ -1,4 +1,5 @@
 #!tuna
+(plugin downloads-test)
 (import (options) (tables) (ask) (processes) (test-runner) (downloads) (downloads-test server))
 
 ;; A test file another test launches has a home of its own two folders

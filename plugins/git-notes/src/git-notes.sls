@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-notes)
 (import (git) (git-mode) (git-diff) (with-editor) (transient) (ask) (buffers) (keys) (commands) (ui) (hooks) (tables))
 
 (define %self (current-owner))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (jobs) (jobs-test))
 
 (define (raised? who message irritants)

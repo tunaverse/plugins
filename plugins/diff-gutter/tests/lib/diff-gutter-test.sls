@@ -1,4 +1,5 @@
 #!tuna
+(plugin diff-gutter-test)
 (import (buffers) (document) (files) (layout) (views) (hooks) (commands) (diff-gutter) (test-user) (test-runner))
 
 ;; A base for each visited path the test names: fixed committed and

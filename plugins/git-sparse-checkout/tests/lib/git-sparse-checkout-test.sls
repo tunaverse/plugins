@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-sparse-checkout-test)
 (import (git) (git-status) (git-status-test) (git-test repositories))
 
 (define (git! . arguments) (apply git-test/repositories:git! "repo" arguments))

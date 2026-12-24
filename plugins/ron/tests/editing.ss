@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (options) (ron) (strict-balance) (sexp) (comment) (editing-test scene) (sexp-test scene))
 
 (define (after marked keys)

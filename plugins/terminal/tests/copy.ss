@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (buffers) (views) (commands) (editing) (buffers-test) (terminal) (terminal-test))
 
 (define t (terminal-test:shell!))

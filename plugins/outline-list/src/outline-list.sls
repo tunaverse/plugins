@@ -1,4 +1,5 @@
 #!tuna
+(plugin outline-list)
 (import (outline) (ui) (icons) (jump-history) (pulse) (files) (buffers) (views) (layout) (modes) (commands) (keys) (hooks)
         (options) (tables) (web) (haml))
 

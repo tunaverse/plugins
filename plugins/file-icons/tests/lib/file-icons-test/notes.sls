@@ -1,4 +1,5 @@
 #!tuna
+(plugin (file-icons-test notes))
 (import (modes) (languages) (file-icons) (hooks) (tables))
 
 (tables:define-table keymap)

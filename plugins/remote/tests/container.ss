@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (files) (buffers) (document) (views) (layout) (layout-split) (processes) (runs) (shell-commands) (compilation-errors)
         (options) (ask) (timers) (remote) (remote-test container))
 

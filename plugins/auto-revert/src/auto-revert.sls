@@ -1,4 +1,5 @@
 #!tuna
+(plugin auto-revert)
 (import (paths) (files) (file-watch) (jobs) (buffers) (document) (views) (modes) (hooks) (options) (timers) (ask))
 
 (modes:define-minor-mode mode

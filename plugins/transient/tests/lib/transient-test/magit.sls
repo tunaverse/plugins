@@ -1,4 +1,5 @@
 #!tuna
+(plugin (transient-test magit))
 (import (transient) (commands) (keys) (minibuffer) (options))
 
 (options:define-option merge-arguments '() (lambda (v) (and (list? v) (for-all string? v)))

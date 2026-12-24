@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (jobs) (timers) (hooks) (sampler) (sampler-test idle))
 
 (jobs:define-worker (counting input emit receive)

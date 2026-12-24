@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (buffers) (views) (layout) (modes) (folding) (folding-test))
 
 (test "cycle once, as outline-minor-mode"

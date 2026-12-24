@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (saved) (keys) (views) (editing) (minibuffer) (search) (isearch) (isearch-test) (minibuffer-test screen))
 
 (define here isearch-test:here)

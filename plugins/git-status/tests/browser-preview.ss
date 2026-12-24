@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (cdp page) (views) (layout) (buffers) (git) (git-mode) (git-log) (git-branches) (git-status) (git-status-test)
         (git-test repositories) (views-test settled) (views-test previews) (views-test stops))
 

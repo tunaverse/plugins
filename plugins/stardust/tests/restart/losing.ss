@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (test-user) (stardust) (stardust-test server))
 
 (define root (string-append stardust-test/server:project "/"))

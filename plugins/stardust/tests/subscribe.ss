@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (keys) (buffers) (document) (views) (layout) (modes) (commands) (lsp) (stardust)
         (stardust-test server))
 

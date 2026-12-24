@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (options) (buffers) (document) (modes) (syntax) (chez-scheme) (electric-pair) (sexp-test scene))
 
 (define after sexp-test/scene:after)

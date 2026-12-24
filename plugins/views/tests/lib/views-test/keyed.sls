@@ -1,4 +1,5 @@
 #!tuna
+(plugin (views-test keyed))
 ;; Kinds and a layer type that carry keymaps as plain values: views only
 ;; gathers them.
 (import (buffers))

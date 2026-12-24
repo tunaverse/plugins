@@ -1,4 +1,5 @@
 #!tuna
+(plugin (processes-test quitting))
 (import (timers) (processes) (processes-test family) (prefix (processes running) running:))
 
 (define spawn-wait running:spawn-wait)

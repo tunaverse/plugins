@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (views) (buffers) (document) (layout) (layout-split) (keys)
         (commands) (search) (jump-history) (flash) (flash-test))
 

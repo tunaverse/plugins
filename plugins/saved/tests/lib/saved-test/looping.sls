@@ -1,4 +1,5 @@
 #!tuna
+(plugin (saved-test looping))
 (import (saved))
 ;; The property says the check has begun, so the test cancels inside it.
 (saved:define-saved x 0

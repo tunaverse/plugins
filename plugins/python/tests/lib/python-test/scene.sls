@@ -1,4 +1,5 @@
 #!tuna
+(plugin (python-test scene))
 (import (test-user) (layout) (views) (buffers) (document) (modes) (python))
 
 ;; Python's text holds | and @, so cursors and the mark are marked with

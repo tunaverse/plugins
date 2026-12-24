@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (markdown) (ion describe))
 
 ;; Answers in the shapes ion/describe gives, with text of the tests' own.

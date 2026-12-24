@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes))
 ;; The files this one runs import them, so a system that does not load
 ;; them skips this file too.

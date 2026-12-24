@@ -1,4 +1,5 @@
 #!tuna
+(plugin ansi-colors)
 (import (views) (web) (prefix (ghostty) ghostty:) (tables))
 
 (define black 'ansi-colors.black)

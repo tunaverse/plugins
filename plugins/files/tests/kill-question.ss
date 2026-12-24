@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (buffers) (layout) (files) (minibuffer) (completion) (completion-list)
         (buffer-picker) (minibuffer-test screen) (files-test))
 

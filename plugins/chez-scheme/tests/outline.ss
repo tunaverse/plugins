@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (tables) (buffers) (document) (syntax-highlighting) (outline) (chez-scheme)
         (chez-scheme-test scheme-buffers))
 

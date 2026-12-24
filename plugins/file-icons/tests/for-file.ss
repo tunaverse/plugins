@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (tables) (auto-mode) (file-icons) (file-icons-test marks) (file-icons-test notes))
 
 (define-syntax with-entries

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (ui-test staging))
 (import (commands) (hooks) (modes) (tables) (views) (ui) (haml) (test-user) (ui-test))
 
 (tables:define-table keymap "Keys in the tree.")

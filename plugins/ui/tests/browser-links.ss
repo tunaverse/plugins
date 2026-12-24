@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (hooks) (commands) (options) (buffers) (views) (layout) (editing) (ui))
 
 (define ended '())

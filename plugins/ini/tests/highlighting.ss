@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (ini) (treesit-install-test installed))
 
 (test "INI is coloured by nvim-treesitter's queries once its grammar is built"

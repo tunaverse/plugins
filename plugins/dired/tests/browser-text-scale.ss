@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (layout) (design-tokens) (jetbrains-mono) (codicons) (material-icons) (dired) (dired-test) (icons-test scaled))
 
 (dired-test:touch! "d/a.unknown" "x\n")

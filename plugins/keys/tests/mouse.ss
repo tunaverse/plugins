@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (views) (layout) (hooks) (tables) (commands) (keys) (keys-test))
 
 ;; A release is a click, or a drag's end when the pointer moved.

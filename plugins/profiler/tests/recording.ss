@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (options) (plain-data) (jobs) (timings) (profiler) (profiler recording) (profiler-test))
 
 (define (timings-of r) (vector->list (recording-timings r)))

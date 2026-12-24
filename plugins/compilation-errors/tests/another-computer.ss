@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (test-remote) (buffers) (views) (layout) (layout-split) (files) (processes) (runs) (compilation-errors) (compilation-errors-test))
 
 (define (home-path name) (compilation-errors-test:home-path name))

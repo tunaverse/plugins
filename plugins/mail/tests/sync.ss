@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (tables) (hooks) (options) (processes) (buffers) (document)
         (mail store) (mail sync) (mail-test maildir) (mail-test server))
 

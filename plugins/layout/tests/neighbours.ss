@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (layout) (layout-split) (views) (buffers) (document) (haml) (test-user))
 
 (define (atom view . attributes)

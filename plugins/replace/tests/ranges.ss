@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (saved) (keys) (views) (search) (replace) (isearch-test) (replace-test) (minibuffer-test screen))
 
 (define asked replace-test:asked)

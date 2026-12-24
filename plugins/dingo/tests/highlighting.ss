@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (modes) (buffers) (document) (tables) (syntax) (syntax-highlighting) (dingo))
 
 (define (faces b)

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (timers) (processes) (processes-test holding) (processes-test held))
 
 (define (new-home name init)

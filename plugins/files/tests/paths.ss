@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (files) (files paths) (files-test))
 
 (define home (getenv "HOME"))

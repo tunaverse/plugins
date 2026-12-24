@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (remote-test) (remote-test building))
 
 (test "a computer started again says so, not that the build ended"

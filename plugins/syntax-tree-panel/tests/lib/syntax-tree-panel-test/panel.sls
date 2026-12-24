@@ -1,4 +1,5 @@
 #!tuna
+(plugin (syntax-tree-panel-test panel))
 (import (test-runner) (test-user) (buffers) (document) (views) (layout) (layout-tabs) (syntax-tree-panel) (syntax-tree-panel-test toy))
 
 (define user (layout:selected-view))

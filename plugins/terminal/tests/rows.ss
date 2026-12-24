@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (buffers) (document) (views) (terminal) (terminal-test))
 
 (define (edits b version)

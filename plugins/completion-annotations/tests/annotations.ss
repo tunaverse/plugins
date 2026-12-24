@@ -1,3 +1,4 @@
+#!tuna
 (import (layout) (views) (modes) (tuna) (test) (test-user) (tables) (commands) (keys) (buffers) (files) (faces) (completion) (completion-list)
         (completion-annotations) (completion-test sessions) (minibuffer-test reading) (completion-annotations-test gestures))
 

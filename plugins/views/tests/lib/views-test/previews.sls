@@ -1,4 +1,5 @@
 #!tuna
+(plugin (views-test previews))
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (views) (web-test relay) (views-test settled))
 
 ;; A character goes as the browser sends one typed into text it edits: a

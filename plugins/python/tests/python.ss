@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (python) (prog) (languages) (modes) (auto-mode) (syntax) (buffers) (layout) (tables) (editing))
 
 (test "python:mode derives from prog:mode, with its keymap, hook and lighter Python, and edits the language python"

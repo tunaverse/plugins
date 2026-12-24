@@ -1,4 +1,5 @@
 #!tuna
+(plugin (projects-test fake-git))
 (import (projects-test trees))
 
 ;; projects runs the git it finds on the PATH, and asks its version once

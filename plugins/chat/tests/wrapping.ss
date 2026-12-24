@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers) (modes) (views) (hooks) (options) (chat) (chat conversation) (chat-test fake-talks) (chat-test fake-agents))
 
 (options:set! views:wrap-lines #f)

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (hooks) (options) (buffers) (files) (files-test))
 
 (define (raised-by who) (lambda (c) (and (who-condition? c) (eq? who (condition-who c)))))

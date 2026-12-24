@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (test-runner) (cdp page) (options) (buffers) (document) (views) (layout) (layout-split) (editing)
         (echo-area) (status-line) (minibuffer) (ui) (diff) (diff-sections) (diff-sections-test) (views-test box))
 

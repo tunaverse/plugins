@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test))
 
 ;; A form of its own, so it loads before echo-area.
@@ -33,6 +34,17 @@
            (condition (make-warning) (make-who-condition 'spell:check) (make-message-condition "slow"))
            (condition (make-error) (make-who-condition 'g) (make-irritants-condition '(1 2)))
            42))))
+
+(test "a syntax error about one name shows the name, which Chez keeps out of the message, and one about a longer form shows the message alone"
+  (define (shown form subform)
+    (car (shown-during
+           (lambda () (report (condition (make-syntax-violation form subform) (make-message-condition "invalid use of")))))))
+  (check-equal? "attempt to reference unbound identifier nowhere"
+    (car (shown-during
+           (lambda ()
+             (report (guard (c [(syntax-violation? c) c])
+                       (eval '(let () (import-only (only (chezscheme) list)) (list nowhere)) (scheme-environment))))))))
+  (check-equal? '("invalid use of x" "invalid use of" "invalid use of") (list (shown #'x #f) (shown #'(x y) #f) (shown #'(x y) #'x))))
 
 (test "a warning shows in the warning face, and a warning that is also serious in the error face, echo-area:face left unbound"
   (check-equal? '("aspell is slow" "warning" "spell:check: aspell is slow")

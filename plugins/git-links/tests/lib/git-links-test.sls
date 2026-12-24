@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-links-test)
 (import (keys) (buffers) (document) (views) (layout) (files) (kill-ring) (git) (git-links) (test-user) (git-status-test)
         (git-test repositories))
 

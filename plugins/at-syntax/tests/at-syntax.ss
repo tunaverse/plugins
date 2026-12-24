@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (at-syntax lexer) (racket lexer))
 
 (define plain (make-header #\@ #t '()))

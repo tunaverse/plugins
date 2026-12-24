@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (views) (search) (isearch) (occur) (isearch-test) (occur-test))
 
 (define here isearch-test:here)

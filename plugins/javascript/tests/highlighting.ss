@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (javascript) (treesit-install-test installed))
 
 (test "JavaScript and JSX are coloured by nvim-treesitter's queries once the grammar is built"

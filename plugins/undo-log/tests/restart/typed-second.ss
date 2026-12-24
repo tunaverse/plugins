@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (buffers) (document) (files) (undo-log-test session))
 
 (define b (files:visit (undo-log-test/session:home-path "e.txt")))

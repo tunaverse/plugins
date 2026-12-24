@@ -1,4 +1,5 @@
 #!tuna
+(plugin (sidebar-test panels))
 (import (buffers) (options) (layout) (layout-tabs) (layout-split) (document) (views))
 
 (define (%panel name title)

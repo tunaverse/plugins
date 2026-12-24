@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (ask) (buffers) (paths) (files) (files-test) (test-remote))
 
 (define (there name) (test-remote:there (files-test:expand name)))

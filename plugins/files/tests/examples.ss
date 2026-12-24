@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (options) (ask) (commands) (keys) (tables) (timers) (document) (buffers)
         (files) (ending) (files-test))
 

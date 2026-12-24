@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (clojure) (treesit-install-test installed))
 
 (test "Clojure is coloured by nvim-treesitter's queries once its grammar is built"

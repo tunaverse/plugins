@@ -1,4 +1,5 @@
 #!tuna
+(plugin (files-test autosave))
 (import (buffers) (files) (timers))
 
 (define (save-modified)

@@ -1,3 +1,4 @@
+#!tuna
 (import (modes) (tuna) (test) (test-runner) (test-user) (views) (buffers) (options) (tables) (commands) (ui) (ui-test) (ui-test forest))
 
 (define press! test-user:press!)

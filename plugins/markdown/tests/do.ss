@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (markdown) (markdown-test commands))
 
 (test "do checks a box, as markdown-mode"

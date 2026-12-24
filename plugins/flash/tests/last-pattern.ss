@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (flash) (flash-test))
 
 (define start "foo fob for\nbar |foo\nfox\nFoo\n")

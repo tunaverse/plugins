@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (options) (ask) (buffers) (views) (layout) (markdown) (markdown-test page))
 
 (define (view) (layout:selected-view))

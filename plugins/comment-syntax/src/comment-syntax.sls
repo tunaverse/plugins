@@ -1,4 +1,5 @@
 #!tuna
+(plugin comment-syntax)
 (import (buffers) (languages) (modes) (options))
 
 (options:define-option start #f (lambda (v) (or (not v) (and (string? v) (fx> (string-length v) 0))))

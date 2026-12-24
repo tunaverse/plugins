@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp page) (json) (proced) (proced-test) (system-processes) (views-test text)
         (processes) (buffers) (document) (views) (layout) (options) (echo-area) (minibuffer) (completion)
         (command-picker) (header-line) (design-tokens))

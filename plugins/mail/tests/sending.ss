@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (tables) (options) (hooks) (plugins)
         (mail store) (mail send) (only (mail html) clean-text) (mail-test maildir) (mail-test sending))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (options) (codicons) (git) (git-changes) (git-changes-test))
 
 (git-changes-test:init! "plain" "a.txt")

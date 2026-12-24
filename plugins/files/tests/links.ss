@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (files) (files-test))
 
 (test "saving a file that became a symbolic link after it was visited writes the link's target and keeps the link"

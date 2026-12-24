@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (timers))
 
 (define (record! name datum)

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (chat-test bad-source unknown-clause))
 (import (chat) (chat source) (chat-test fake-agents))
 
 (chat/source:define-source source

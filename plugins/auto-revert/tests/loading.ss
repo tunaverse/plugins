@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (views) (layout) (files) (file-watch-test) (auto-revert-test))
 
 ;; This file loads and unloads auto-revert itself, so it imports neither

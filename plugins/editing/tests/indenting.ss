@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (options) (hooks) (tables) (commands) (modes) (views) (buffers) (indentation)
         (editing) (editing-test scene) (indentation-test nesting))
 

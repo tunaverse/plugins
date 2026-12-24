@@ -1,4 +1,5 @@
 #!tuna
+(plugin (acp client))
 (import (paths) (jsonrpc) (processes) (downloads) (json-rpc) (files) (hooks) (tables) (saved)
         (only (datetime) rfc3339->instant instant->time-utc))
 

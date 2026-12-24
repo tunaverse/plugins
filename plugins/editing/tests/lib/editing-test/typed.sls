@@ -1,4 +1,5 @@
 #!tuna
+(plugin (editing-test typed))
 (import (editing))
 
 (define %typed 0)

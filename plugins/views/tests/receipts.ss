@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (tables) (web) (layout) (views) (buffers) (document) (editing-test scene))
 
 (define client (test-user:client))

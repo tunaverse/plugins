@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (tables) (keys) (echo-area) (layout-split) (repeat))
 
 (test "layout-split's resizing repeats: after C-x }, each }, {, ^ or v goes on resizing, named in the order of Emacs's resize-window-repeat-map, and any other key ends it"

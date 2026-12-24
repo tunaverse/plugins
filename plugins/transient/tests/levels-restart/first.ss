@@ -1,3 +1,4 @@
+#!tuna
 (import (saved) (tuna) (test) (test-user) (test-runner) (minibuffer) (completion) (transient) (transient-test) (transient-test levels))
 
 (test-user:show! "|one\n")

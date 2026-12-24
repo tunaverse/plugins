@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (markdown) (markdown-test commands))
 
 (test "item after bullet, as markdown-mode"

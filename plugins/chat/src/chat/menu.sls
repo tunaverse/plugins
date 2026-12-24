@@ -1,4 +1,5 @@
 #!tuna
+(plugin (chat menu))
 (import (transient) (commands) (files) (chat source) (chat drawing) (chat conversation) (chat picker))
 
 (define (%here)

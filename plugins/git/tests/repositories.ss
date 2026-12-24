@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (git) (plain-data) (git-test repositories))
 
 (define (violation thunk)

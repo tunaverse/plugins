@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (processes) (processes-test holding))
 
 (define p (processes-test/holding:start (processes-test/holding:make-recorder) '("sleep" "600") 'wait))

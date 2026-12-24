@@ -1,4 +1,5 @@
 #!tuna
+(plugin (diagnostics-test marks))
 (import (buffers) (document) (options) (diagnostics))
 
 (define (text b) (document:text (buffers:document b)))

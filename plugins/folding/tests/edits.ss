@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (buffers) (views) (layout) (keys) (editing) (folding) (folding-test))
 
 (define (view) (folding-test:view))

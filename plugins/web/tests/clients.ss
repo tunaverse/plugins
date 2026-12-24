@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (web) (haml) (hooks) (timers) (web-test http))
 
 (web-test/http:use-url! (lambda () (web:url)))

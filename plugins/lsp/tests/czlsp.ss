@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (buffers) (document) (views) (layout) (files)
         (chez-scheme) (lsp) (lsp-test servers) (lsp-test installed))
 
@@ -5,11 +6,13 @@
 
 (options:set! lsp:send-changes-delay 0.05)
 
-(lsp:define-server czlsp '("czlsp" "--stdio"))
-
-(tables:set! lsp:language-servers "scheme" (list czlsp))
-
 (hooks:add! chez-scheme:mode-hook lsp:ensure)
+
+(define ready? #f)
+
+;; A connection has its capabilities before it is ready, which for czlsp is
+;; once its library folders are found.
+(hooks:add! lsp:connected (lambda (connection) (set! ready? #t)))
 
 (define code (string-append lsp-test/servers:home "/code"))
 
@@ -23,8 +26,7 @@
   (let ([doc (buffers:document f)] [p (views:point (lsp-test/servers:view))])
     (list (document:text doc 0 p) (document:text doc p (document:length doc)))))
 
-(test-runner:wait-until
-  (lambda () (let ([cs (lsp:buffer-connections f)]) (and (pair? cs) (lsp:connection-capability (car cs) "documentFormattingProvider")))))
+(test-runner:wait-until (lambda () ready?))
 
 (test "RET indents a Scheme buffer in its own command and asks czlsp nothing; czlsp formats the buffer on request"
   (views:set-point! (lsp-test/servers:view) (+ 1 (string-length "(define (f x)")))

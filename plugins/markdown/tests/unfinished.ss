@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (markdown))
 
 (define reply "## Plan\n\nFirst, **read** the *guide* at [the site](https://tuna.example \"Tuna\") and run `make check`.\nThen ~~skip~~ go on, as https://tuna.example/_docs/read_me says.\n\n- one\n- two, with **bold**\n  - nested *item*\n\n1. Build\n2. Test\n\n> Quoted **text**\n> - and a list\n\n| a | b |\n|---|---|\n| 1 | **2** |\n\n```scheme\n(define (f x) (* x 2))\n```\n\nDone.\n")

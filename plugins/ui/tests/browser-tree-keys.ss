@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp page) (layout) (views) (editing) (ui) (ui-test forest) (views-test settled) (views-test previews))
 
 (define page (test-browser:open (page-options [width 900] [height 500]) views-test/previews:script))

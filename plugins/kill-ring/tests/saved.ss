@@ -1,3 +1,4 @@
+#!tuna
 (import (saved) (tuna) (test) (test-runner) (hooks) (options) (document) (buffers) (kill-ring))
 
 (define saved-file (string-append (getenv "HOME") "/.local/share/tuna/saved/" (saved:relative-file '(kill-ring) 'texts)))

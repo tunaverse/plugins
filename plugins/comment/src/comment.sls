@@ -1,4 +1,5 @@
 #!tuna
+(plugin comment)
 (import (comment-syntax) (indentation) (syntax) (editing) (buffers) (document) (views) (modes) (commands) (keys)
         (options) (tables))
 

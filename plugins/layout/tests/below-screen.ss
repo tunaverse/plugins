@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (layout) (keys) (commands) (web) (haml) (tables))
 
 (define phone (test-user:client))

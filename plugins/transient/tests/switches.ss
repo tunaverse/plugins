@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (commands) (keys) (transient) (transient-test))
 
 (define ran '())

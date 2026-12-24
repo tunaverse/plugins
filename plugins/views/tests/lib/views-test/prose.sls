@@ -1,4 +1,5 @@
 #!tuna
+(plugin (views-test prose))
 (import (tuna))
 
 ;; Lines no two of which are alike: most of words of many lengths, long

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (ask) (buffers) (document) (files) (views) (ui) (transient) (git) (git-mode)
         (git-status) (git-ignore) (transient-test) (git-status-test) (git-ignore-test) (git-test repositories))
 

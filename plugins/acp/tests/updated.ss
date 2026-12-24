@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (acp client) (acp-test) (acp-test fake))
 
 ;; 02:30 on 8 March 2026, the first time below as a wall time, is in this

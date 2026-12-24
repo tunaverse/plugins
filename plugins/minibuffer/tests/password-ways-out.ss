@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (hooks) (tables) (keys) (web) (buffers) (views) (editing) (kill-ring) (clipboard) (undo) (lossage)
         (echo-area) (ask) (saved) (isearch) (line-picker) (occur) (help) (dabbrev) (completion) (completion-popup) (actions) (flash)
         (minibuffer) (minibuffer-test reading))

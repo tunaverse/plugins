@@ -1,4 +1,5 @@
 #!tuna
+(plugin diagnostics)
 (import (buffers) (document) (files) (modes) (syntax) (views) (commands) (faces) (ask) (docs-at-point) (hooks) (options) (tables) (timers))
 
 (define %self (current-owner))

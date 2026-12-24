@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (layout) (views) (design-tokens) (inter) (codicons) (agent-list) (agent-list-test) (icons-test scaled) (views-test settled))
 
 (agent-list-test:make-projects!)

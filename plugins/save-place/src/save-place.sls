@@ -1,4 +1,5 @@
 #!tuna
+(plugin save-place)
 (import (files) (buffers) (document) (views) (hooks) (options) (saved))
 
 (define (%ends-with? s suffix)

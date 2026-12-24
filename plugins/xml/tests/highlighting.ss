@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (xml) (treesit-install-test installed))
 
 (test "XML is coloured by nvim-treesitter's queries once its grammar is built"

@@ -1,3 +1,4 @@
+#!tuna
 (import (saved) (test-runner) (processes) (terminal) (terminal-test) (terminal-test told) (processes-test holding))
 
 (define shell (terminal:start #f))

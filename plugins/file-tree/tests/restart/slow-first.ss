@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (buffers) (views) (layout) (files-test) (ui) (file-tree) (file-tree-test))
 
 (file-tree-test:make! "~/app/src/x.txt" "~/app/shut/z.txt" "~/notes/n.txt")

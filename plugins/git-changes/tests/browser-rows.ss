@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (test-user) (cdp) (cdp page) (options) (layout) (layout-split) (sidebar) (outline-list) (views) (ui) (design-tokens) (inter) (jetbrains-mono)
         (git-mode) (git-changes) (git-changes-test))
 

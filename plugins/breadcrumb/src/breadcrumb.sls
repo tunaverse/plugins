@@ -1,4 +1,5 @@
 #!tuna
+(plugin breadcrumb)
 (import (ui) (outline) (jump-history) (views) (layout) (commands) (keys) (options) (tables) (haml))
 
 (options:define-option depth #f (lambda (v) (or (not v) (and (fixnum? v) (fx> v 0))))

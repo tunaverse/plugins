@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (test-runner) (cdp page) (design-tokens) (faces) (buffers) (document) (views) (layout)
         (layout-split) (editing) (echo-area) (status-line) (minibuffer) (files) (auto-mode) (file-picker) (options) (modes) (prog)
         (syntax) (chez-scheme) (python) (languages) (treesit) (tables) (treesit-test grammar) (faces-test))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers) (document))
 
 (define (raised? who message)

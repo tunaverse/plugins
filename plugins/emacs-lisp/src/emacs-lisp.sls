@@ -1,4 +1,5 @@
 #!tuna
+(plugin emacs-lisp)
 (import (languages) (modes) (prog) (hooks) (options) (tables) (buffers) (document) (syntax) (indentation) (lisp-indentation)
         (comment-syntax) (only (syntax-highlighting job) position-mapping) (emacs-lisp lexer))
 

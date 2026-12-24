@@ -1,4 +1,5 @@
 #!tuna
+(plugin (stardust-test server))
 (import (buffers) (document) (layout) (files) (auto-mode) (hooks) (options) (commands) (ask) (processes) (test-runner) (test-user)
         (lsp) (stardust))
 

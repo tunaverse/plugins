@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (git-mode))
 
 ;; The pinned dates fall on this zone's daylight-saving days.

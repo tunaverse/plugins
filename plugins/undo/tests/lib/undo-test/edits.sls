@@ -1,4 +1,5 @@
 #!tuna
+(plugin (undo-test edits))
 (import (test-runner) (options) (ask) (timers) (commands) (buffers) (document) (undo))
 
 (define (end b) (fx- (document:length (buffers:document b)) 1))

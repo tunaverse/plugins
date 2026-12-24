@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (timers) (processes) (processes-test family) (processes-test quitting))
 
 (define (file name) (string-append (getenv "HOME") "/" name))

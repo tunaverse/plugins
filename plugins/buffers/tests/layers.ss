@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers) (document) (buffers-test marks) (buffers-test))
 
 (buffers:define-layer hl (priority 10))

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (projects-test trees))
 (import (processes) (projects) (jobs) (timers) (test-runner))
 
 (define (path name) (string-append (getenv "HOME") "/" name))

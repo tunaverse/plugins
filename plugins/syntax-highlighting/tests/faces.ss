@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (modes) (buffers) (files) (auto-mode) (hooks) (options) (tables)
         (syntax-highlighting) (syntax-highlighting-test) (syntax-highlighting-test marks))
 

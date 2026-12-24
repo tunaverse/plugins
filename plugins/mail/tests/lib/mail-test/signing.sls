@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail-test signing))
 (import (processes) (test-runner) (mail servers) (mail-test maildir) (mail-test server) (mail-test sending))
 
 (define password "pa ss\"w\\rd")

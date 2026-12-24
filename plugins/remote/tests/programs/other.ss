@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (runs) (processes) (remote-test) (processes-test family))
 
 (define b

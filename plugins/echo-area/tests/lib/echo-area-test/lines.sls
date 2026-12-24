@@ -1,4 +1,5 @@
 #!tuna
+(plugin (echo-area-test lines))
 (import (echo-area) (buffers) (document) (views) (commands))
 
 (commands:define-command (what-line)

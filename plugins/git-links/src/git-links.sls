@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-links)
 (import (forges) (git) (git-mode) (git-diff) (git-file) (diff) (diff-sections) (ui) (files) (browse-url) (web) (kill-ring)
         (buffers) (document) (views) (keys) (commands) (ask) (options) (tables))
 

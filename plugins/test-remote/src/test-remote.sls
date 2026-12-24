@@ -1,4 +1,5 @@
 #!tuna
+(plugin test-remote)
 (import (jobs) (paths) (tables) (plugins) (only (plugins files) runtime-folder make-folders!))
 
 ;; What a program that has a holder there keeps in /tmp on a real one.

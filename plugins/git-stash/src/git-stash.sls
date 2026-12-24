@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-stash)
 (import (git-mode) (git) (git-branches) (git-diff) (diff) (diff-sections) (transient) (ask) (status-line) (ui) (buffers) (document) (views)
         (layout) (keys) (commands) (modes) (hooks) (options) (tables))
 

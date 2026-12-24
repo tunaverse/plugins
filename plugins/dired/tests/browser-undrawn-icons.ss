@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (cdp page) (icons) (material-icons) (layout) (views) (dired) (dired-test) (views-test settled))
 
 (dired-test:touch! "d/plain" "x\n")

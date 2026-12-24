@@ -1,4 +1,5 @@
 #!tuna
+(plugin (save-place-test visits))
 (import (buffers) (files) (views))
 
 (define (home-file name) (string-append (getenv "HOME") "/" name))

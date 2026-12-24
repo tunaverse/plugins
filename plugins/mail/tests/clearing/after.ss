@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (options) (mail) (mail store) (mail sync) (mail-test maildir) (mail-test screens))
 
 (mail-test/maildir:use-accounts!)

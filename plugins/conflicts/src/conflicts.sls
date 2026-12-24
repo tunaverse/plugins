@@ -1,4 +1,5 @@
 #!tuna
+(plugin conflicts)
 (import (buffers) (document) (views) (layout) (layout-split) (files) (keys) (commands) (modes) (hooks) (options) (tables)
         (faces) (ask) (ui) (web))
 

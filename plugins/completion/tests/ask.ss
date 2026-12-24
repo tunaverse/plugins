@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (timers) (faces) (ask) (minibuffer) (completion) (completion-list) (editing) (completion-test sessions) (minibuffer-test reading) (saved) (options))
 
 (define (quit! r)

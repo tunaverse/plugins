@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (options) (ask) (files attributes) (views) (buffers) (layout) (dired) (dired-test))
 
 (for-each (lambda (name) (dired-test:touch! (string-append "l/" name) "x\n")) '("a.txt" "b.txt" "to/c.txt"))

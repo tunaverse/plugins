@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (buffers) (views) (layout) (options) (tables) (hooks) (keys) (commands) (outline) (editing) (folding) (folding-test)
         (markdown) (markdown-test commands) (markdown-test source))
 

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (docs-at-point-display-test signatures))
 (import (tuna) (buffers) (document) (views) (editing) (faces) (commands) (keys) (test-user) (docs-at-point))
 
 (define %asked '())

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (web) (hooks) (tables) (keys) (commands) (buffers) (document) (views)
         (layout) (files) (auto-mode) (modes) (prog) (syntax) (kill-ring) (editing) (ask) (minibuffer) (completion)
         (completion-list) (completion-popup) (layout-float) (help) (file-picker) (browse-url) (chez-scheme)

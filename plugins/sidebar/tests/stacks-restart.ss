@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (test-runner))
 
 (define home (string-append (getenv "HOME") "/stacks"))

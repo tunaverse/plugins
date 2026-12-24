@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-log-test)
 (import (options) (ask) (buffers) (document) (views) (layout) (ui) (git) (git-mode) (git-log) (commit-graph) (git-status-test) (git-test repositories))
 
 (define git! git-test/repositories:git!)

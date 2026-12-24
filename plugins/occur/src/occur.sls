@@ -1,4 +1,5 @@
 #!tuna
+(plugin occur)
 (import (search) (isearch) (files) (buffers) (document) (jobs) (views) (layout) (keys) (commands) (modes) (minibuffer)
         (next-error) (ask) (faces) (web) (haml) (hooks) (options) (tables) (saved))
 

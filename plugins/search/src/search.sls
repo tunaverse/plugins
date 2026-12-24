@@ -1,4 +1,5 @@
 #!tuna
+(plugin search)
 (import (buffers) (document) (jobs) (syntax) (modes) (views) (faces) (web) (pcre2) (search scanning) (options) (tables) (saved))
 
 (define %self (current-owner))

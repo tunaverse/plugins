@@ -1,4 +1,5 @@
 #!tuna
+(plugin (icons-test pictures))
 (import (icons))
 
 (icons:define-set pictures

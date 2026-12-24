@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (codicons) (file-tree) (file-tree-test))
 
 (file-tree-test:make! "~/p/folder/" "~/p/a.txt")

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes) (pi-test reopening) (processes-test holding))
 
 (define (passes file home)

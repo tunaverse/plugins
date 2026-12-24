@@ -1,4 +1,5 @@
 #!tuna
+(plugin command-line)
 (import (plugins) (files) (layout) (views) (editing))
 
 (define (%starts-with? prefix argument)

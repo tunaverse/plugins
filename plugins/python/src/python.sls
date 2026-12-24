@@ -1,4 +1,5 @@
 #!tuna
+(plugin python)
 (import (languages) (modes) (prog) (indentation) (editing) (syntax) (buffers) (document) (keys)
         (hooks) (options) (tables))
 

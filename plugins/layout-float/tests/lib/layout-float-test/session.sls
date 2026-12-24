@@ -1,4 +1,5 @@
 #!tuna
+(plugin (layout-float-test session))
 ;; Each start makes the buffers again, as a configuration would, since a
 ;; saved layout's views wait for buffers of their names.
 (import (tuna) (buffers) (document) (layout))

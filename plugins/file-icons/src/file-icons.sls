@@ -1,4 +1,5 @@
 #!tuna
+(plugin file-icons)
 (import (icons) (mode-icons) (auto-mode) (auto-mode globs) (tables))
 
 (tables:define-table names

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (hooks) (views) (layout) (editing) (completion)
         (file-picker) (completion-test picking) (file-picker-test tree))
 

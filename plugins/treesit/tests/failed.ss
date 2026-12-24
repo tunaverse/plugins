@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (tables) (options) (buffers) (views) (web) (layout) (modes)
         (syntax-highlighting) (languages) (treesit) (python) (views-test page) (buffers-test) (syntax-highlighting-test) (treesit-test) (treesit-test grammar))
 

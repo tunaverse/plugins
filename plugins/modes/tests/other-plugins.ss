@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (modes) (buffers) (hooks) (tables) (completion) (completion rows) (completion-list) (completion-popup) (diagnostics-list)
         (docs-at-point-display) (echo-area) (dired) (help) (jsonrpc) (minibuffer) (occur) (pi) (runs) (shell-commands)
         (terminal) (ui) (lsp) (syntax-highlighting) (rainbow-delimiters) (diagnostics) (docs-at-point) (editing))

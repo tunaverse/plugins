@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (tables) (forges))
 
 (define (remote url) (forges:parse-remote url))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (acp))
 
 (test "after a restart a chat whose turn was cut off has failed, and the others are as they were"

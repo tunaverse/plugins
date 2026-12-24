@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (modes) (prog) (buffers) (views) (layout) (keys) (options) (tables) (editing)
         (modes-test text) (modes-test fill) (modes-test code) (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 

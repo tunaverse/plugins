@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (test-pi) (agents) (pi client) (pi) (chat conversation) (chat source) (tables) (json) (pi-test))
 
 (define home (getenv "HOME"))

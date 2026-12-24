@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (server))
 
 ;; A test may read the file while a restart writes it again, so the

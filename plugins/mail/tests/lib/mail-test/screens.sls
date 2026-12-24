@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail-test screens))
 (import (eval-test caught-reports) (buffers) (document) (views) (layout) (layout-split) (editing) (echo-area) (minibuffer) (command-picker) (test-runner) (test-user)
         (modes) (ui) (mail) (mail store) (mail view) (mail-test maildir))
 

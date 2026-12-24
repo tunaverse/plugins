@@ -1,4 +1,5 @@
 #!tuna
+(plugin projects)
 (import (paths) (processes) (buffers) (files) (ask) (commands) (jobs) (hooks) (options) (saved) (web) (projects text))
 
 (define %self (current-owner))

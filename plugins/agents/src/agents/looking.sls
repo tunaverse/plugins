@@ -1,4 +1,5 @@
 #!tuna
+(plugin (agents looking))
 (import (agents) (layout) (views) (buffers) (commands) (hooks))
 
 ;; Whoever runs a command was looking at the window selected before it, and

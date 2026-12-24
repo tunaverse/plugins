@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (buffers) (layout) (files) (echo-area) (git-commit) (git-test repositories))
 
 (git-test/repositories:git! "" "init" "-q" "repo")

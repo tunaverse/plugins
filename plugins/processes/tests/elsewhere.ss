@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (ask) (commands) (jobs) (tables) (processes) (processes-test recorder) (processes-test family) (test-remote))
 
 (define home (getenv "HOME"))

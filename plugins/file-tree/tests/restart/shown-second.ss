@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (jobs) (buffers) (views) (layout) (files-test) (file-tree) (file-tree-test) (file-tree-test sight))
 
 (define tree (file-tree:buffer))

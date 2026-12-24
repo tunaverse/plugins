@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (timers) (document) (buffers) (files) (files-test))
 
 (define a #f)

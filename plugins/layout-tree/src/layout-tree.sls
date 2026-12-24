@@ -1,4 +1,5 @@
 #!tuna
+(plugin layout-tree)
 (import (layout) (layout-split) (layout-tabs) (layout-float) (status-line) (icons) (ui) (views) (buffers) (document) (modes)
         (commands) (keys) (hooks) (options) (web) (haml) (tables))
 

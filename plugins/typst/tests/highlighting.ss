@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (typst) (treesit-install-test installed))
 
 (test "Typst is coloured by nvim-treesitter's queries once its grammar is built"

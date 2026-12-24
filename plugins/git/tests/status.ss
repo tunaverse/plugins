@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (git) (git-test repositories))
 
 (define (entries s)

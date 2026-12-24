@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (hooks) (buffers) (layout) (processes) (terminal) (terminal-test) (terminal-test reporting))
 
 (define-syntax test-speaker

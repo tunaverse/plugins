@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (agents) (agents-test) (options) (agent-list) (agent-list-test))
 
 (define (scope-shown) (test-user:element-text (car (agent-list-test:elements "agent-list-scope"))))

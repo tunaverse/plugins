@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (timers) (buffers) (document) (undo) (undo-log disk) (scratch) (scratch-test kept))
 
 (define (text b) (document:text (buffers:document b)))

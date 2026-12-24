@@ -1,4 +1,5 @@
 #!tuna
+(plugin keys)
 (import (commands) (web) (hooks) (options) (tables) (timers))
 
 (define %self (current-owner))

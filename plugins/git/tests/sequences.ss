@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (git) (git-test repositories) (git-test pipes)
         (rename (only (chezscheme) fork-thread thread-join) (fork-thread chez:fork-thread) (thread-join chez:thread-join)))
 

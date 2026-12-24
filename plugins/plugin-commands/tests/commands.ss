@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (plugins) (options) (ask) (commands) (buffers) (document) (plugin-commands) (plugins-test))
 
 (define (who-plugin name who) (plugins-test:plugin-file name `((define (who) ,who))))

@@ -1,4 +1,5 @@
 #!tuna
+(plugin eval-test)
 (import (eval-test caught-reports) (test-runner) (test-user) (echo-area) (document) (buffers) (views) (layout) (modes) (chez-scheme) (minibuffer) (completion))
 
 (define (home-path name) (string-append (getenv "HOME") "/" name))
@@ -14,7 +15,7 @@
   (call-with-output-file (home-path name) (lambda (p) (put-string p text)) 'replace))
 
 (define (write-greet!)
-  (write-file! ".config/tuna/lib/greet.sls" "#!tuna\n(define (text n) (string-append \"Hello, \" n \"!\"))\n"))
+  (write-file! ".config/tuna/lib/greet.sls" "#!tuna\n(plugin greet)\n(define (text n) (string-append \"Hello, \" n \"!\"))\n"))
 
 (define (view) (layout:selected-view))
 
@@ -35,6 +36,9 @@
           (loop (+ i 1))))))
 
 (define (at! b string offset) (views:set-point! (view) (position-of b string offset)))
+
+(define (replace! b string new)
+  (buffers:replace! b (position-of b string 0) (position-of b string (string-length string)) new))
 
 (define (mark-at! b string offset) (views:set-mark! (view) (position-of b string offset)))
 

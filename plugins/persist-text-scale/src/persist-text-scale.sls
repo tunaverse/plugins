@@ -1,4 +1,5 @@
 #!tuna
+(plugin persist-text-scale)
 (import (views) (buffers) (files) (modes) (commands) (ask) (hooks) (options) (saved) (plain-data))
 
 (define (%default-category buffer)

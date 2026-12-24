@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (saved) (saved-test util) (saved-test kept) (saved-test files))
 
 (test "values set before an exit, on any thread and however large, are read after a restart"

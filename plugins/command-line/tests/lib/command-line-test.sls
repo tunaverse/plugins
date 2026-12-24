@@ -1,4 +1,5 @@
 #!tuna
+(plugin command-line-test)
 (import (options) (document) (buffers) (layout) (views))
 
 (options:define-option level 0 fixnum? "A setting that the tests' configurations and command lines both make.")

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (nix) (treesit-install-test installed))
 
 (test "Nix is coloured by nvim-treesitter's queries once its grammar is built"

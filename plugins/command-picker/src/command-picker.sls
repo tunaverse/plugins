@@ -1,4 +1,5 @@
 #!tuna
+(plugin command-picker)
 (import (completion) (commands) (keys) (modes) (views) (options) (tables) (saved))
 
 (saved:define-saved command-history '() (lambda (v) (and (list? v) (for-all string? v))))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (processes) (server) (processes-test holding))
 
 (test-runner:wait-until (lambda () (server:address)))

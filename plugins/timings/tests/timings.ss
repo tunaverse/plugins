@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (timings) (timings-test))
 
 (define (allocated) (+ (bytes-allocated) (bytes-deallocated)))
@@ -69,7 +70,7 @@
     (advice-add! timings:opened keep)
     (observing (lambda () (check-equal? 3 (timings-test:summed))))
     (advice-remove! timings:opened keep)
-    (let* ([source (timings:timing-source seen)] [end "/timings-test.sls:4"]
+    (let* ([source (timings:timing-source seen)] [end "/timings-test.sls:5"]
            [n (string-length source)] [m (string-length end)])
       (check (and (> n m) (string=? end (substring source (- n m) n)))))))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp) (cdp page) (design-tokens) (agents) (agents-test) (layout) (views) (agent-list) (agent-list-test)
         (views-test settled))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (emacs-lisp) (treesit-install-test installed))
 
 (test "Emacs Lisp is coloured by tree-sitter-elisp's queries once its grammar is built"

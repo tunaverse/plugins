@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (views) (buffers) (views-test session))
 
 (define gone (buffers:make "*gone*<7>" "gone\n"))

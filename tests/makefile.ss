@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (plugins process))
 
 ;; A copy of the Makefile in a repository of its own, with a tuna that

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (modes) (buffers) (document) (views) (layout) (layout-split) (ui) (timers)
         (editing) (keys) (hooks) (kill-ring) (jump-history) (echo-area) (files) (syntax-tree) (syntax-tree-panel) (syntax-tree-panel-test toy)
         (syntax-tree-panel-test panel))

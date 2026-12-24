@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (commands) (buffers) (layout) (terminal) (terminal-test))
 
 (commands:run terminal:open)

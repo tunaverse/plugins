@@ -1,4 +1,5 @@
 #!tuna
+(plugin (design-tokens-test colours))
 (import (design-tokens-test css))
 
 (define (split-words s)

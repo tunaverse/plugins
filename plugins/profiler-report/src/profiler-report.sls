@@ -1,4 +1,5 @@
 #!tuna
+(plugin profiler-report)
 (import (profiler) (profiler recording) (buffers) (document) (layout) (modes) (commands) (ask) (options) (tables) (hooks)
         (only (datetime) format-date-time instant->zoned-date-time make-instant local-time-zone))
 

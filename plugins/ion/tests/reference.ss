@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (files) (buffers) (document) (syntax) (lsp) (ion))
 
 ;; Ion's own server is the reference for where strings, comments and

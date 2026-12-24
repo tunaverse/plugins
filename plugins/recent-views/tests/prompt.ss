@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (layout) (layout-split) (recent-views) (minibuffer) (echo-area)
         (commands) (views) (buffers) (document) (keys) (options) (timers))
 

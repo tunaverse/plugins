@@ -1,4 +1,5 @@
 #!tuna
+(plugin saved)
 (import (plugins) (plain-data) (only (host) host-sync-file!))
 
 ;; stored is value as written when it was set, and initial-copy initial as

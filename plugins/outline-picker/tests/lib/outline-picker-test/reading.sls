@@ -1,4 +1,5 @@
 #!tuna
+(plugin (outline-picker-test reading))
 (import (buffers) (document) (views) (layout) (editing) (completion) (test-user) (test-runner)
         (completion-test sessions) (completion-test picking))
 

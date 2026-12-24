@@ -1,4 +1,5 @@
 #!tuna
+(plugin sensors)
 (import (sampler) (metrics) (jobs) (options) (sensors data))
 
 (define (%restart-sources root)

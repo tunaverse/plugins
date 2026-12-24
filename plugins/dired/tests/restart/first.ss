@@ -1,3 +1,4 @@
+#!tuna
 (import (dired-test) (buffers) (dired))
 
 (dired-test:folder! "killed")

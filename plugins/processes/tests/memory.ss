@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (timers) (processes))
 
 (define own-pid (number->string (get-process-id)))

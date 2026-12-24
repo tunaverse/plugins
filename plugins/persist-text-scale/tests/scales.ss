@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (buffers) (views) (files) (modes) (auto-mode) (persist-text-scale) (persist-text-scale-test scales))
 
 (define own-scale persist-text-scale-test/scales:own-scale)

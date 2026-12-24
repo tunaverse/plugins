@@ -1,4 +1,5 @@
 #!tuna
+(plugin syntax-test)
 (import (buffers) (document) (syntax))
 
 (define (lexeme->list l) (list (syntax:lexeme-class l) (syntax:lexeme-start l) (syntax:lexeme-end l) (syntax:lexeme-depth l)))

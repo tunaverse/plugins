@@ -1,4 +1,5 @@
 #!tuna
+(plugin go)
 (import (languages) (modes) (prog) (indentation) (hooks) (options) (tables))
 
 (tables:define-table keymap "Keys in Go buffers.")

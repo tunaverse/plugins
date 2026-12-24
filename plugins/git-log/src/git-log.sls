@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-log)
 (import (git-mode) (git) (git-diff) (commit-graph) (diff-sections) (transient) (ask) (ui) (buffers) (document) (views)
         (layout) (keys) (commands) (modes) (status-line) (timers) (web) (haml) (hooks) (options) (tables))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp page) (design-tokens) (options) (commands) (keys) (layout) (echo-area)
         (which-key) (which-key-test))
 

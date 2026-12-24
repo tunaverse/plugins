@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (remote-test) (remote-test building))
 
 (test "the next Tuna shows every line once and how the build ended"

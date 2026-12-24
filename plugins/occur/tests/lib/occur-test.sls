@@ -1,4 +1,5 @@
 #!tuna
+(plugin occur-test)
 (import (test-runner) (layout) (views) (buffers) (document) (search) (occur) (test-user) (isearch-test))
 
 (define (view) (layout:selected-view))

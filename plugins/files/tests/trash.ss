@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (buffers) (files) (files-test) (files-test trash))
 
 (define c-geteuid (begin (load-shared-object #f) (foreign-procedure "geteuid" () unsigned-32)))

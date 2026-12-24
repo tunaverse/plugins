@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (start-test))
 ;; The idle Tuna's plugins, so the run's install builds their libraries
 ;; and compiles them before the test waits on that Tuna; it leaves out

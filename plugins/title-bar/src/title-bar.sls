@@ -1,4 +1,5 @@
 #!tuna
+(plugin title-bar)
 (import (native) (layout) (layout-split) (views) (ui) (web) (haml) (buffers) (document) (files) (projects) (options) (tables))
 
 (options:define-option show? 'auto (lambda (v) (or (eq? v 'auto) (procedure? v)))

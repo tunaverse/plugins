@@ -1,4 +1,5 @@
 #!tuna
+(plugin (ui-test segment-keymap-symbol))
 (import (ui))
 
 (define (show-a view) "a")

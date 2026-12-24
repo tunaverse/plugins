@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (jobs) (tables) (document) (buffers) (processes) (runs) (runs-test))
 
 ;; A computer whose holder dropped output while the connection was down.

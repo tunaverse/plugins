@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (hooks) (commands))
 
 (use-plugin commands

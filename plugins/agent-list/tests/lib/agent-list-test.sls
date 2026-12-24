@@ -1,4 +1,5 @@
 #!tuna
+(plugin agent-list-test)
 (import (test-user) (agents) (agents-test) (ask) (sidebar) (agent-list) (ui) (layout) (layout-tabs) (views) (buffers))
 
 (define shop (string-append agents-test:home "/shop/"))

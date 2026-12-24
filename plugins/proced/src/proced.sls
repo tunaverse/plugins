@@ -1,4 +1,5 @@
 #!tuna
+(plugin proced)
 (import (ui) (system-processes) (processes) (sampler) (header-line) (buffers) (document) (views) (layout) (editing)
         (keys) (commands) (modes) (ask) (help) (web) (haml) (hooks) (options) (tables))
 ;; The options proced:filter and proced:format take these names, so

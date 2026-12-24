@@ -1,4 +1,5 @@
 #!tuna
+(plugin echo-area)
 (import (buffers) (document) (views) (layout) (keys) (commands) (modes) (faces) (web) (haml) (ask) (hooks) (options) (tables) (timers))
 
 (define %self (current-owner))
@@ -408,8 +409,15 @@
             (list (format "with irritants ~s" (condition-irritants c)))
             '()))))
 
+  ;; Chez leaves the name out of an error such as an unbound identifier's
+  ;; message, since the form is printed after it.
+  (define (name-text c)
+    (let ([name (and (syntax-violation? c) (not (syntax-violation-subform c)) (syntax->datum (syntax-violation-form c)))])
+      (if (symbol? name) (format " ~s" name) "")))
+
   ;; The same text as report's line after the module, less the source
-  ;; form, which belongs to standard error rather than the user's screen.
+  ;; form, which belongs to standard error rather than the user's screen,
+  ;; but for a form that is one name.
   ;; A condition's irritants or a record's writer can raise.
   (define (report-text c)
     (guard (e [(not (cancelled? e)) (values "" "condition that cannot be printed")])
@@ -417,7 +425,7 @@
         [(not (condition? c)) (values "" (format "non-condition value ~s" c))]
         [else
          (values (if (who-condition? c) (format "~a: " (condition-who c)) "")
-                 (if (message-condition? c) (message-text c) (types-text c)))]))))
+                 (if (message-condition? c) (string-append (message-text c) (name-text c)) (types-text c)))]))))
 
 (import %internals)
 

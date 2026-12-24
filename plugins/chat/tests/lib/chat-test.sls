@@ -1,4 +1,5 @@
 #!tuna
+(plugin chat-test)
 (import (tuna) (chat) (chat conversation) (commands) (keys) (layout) (views) (buffers) (document) (test-user) (test-runner) (options) (ask))
 
 (define %self (current-owner))

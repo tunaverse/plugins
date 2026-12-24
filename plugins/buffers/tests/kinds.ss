@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers) (document) (buffers-test md) (buffers-test))
 
 (define (syntax-message name)

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (treesit-test grammars missing))
 (import (languages))
 
 (languages:define-grammar python

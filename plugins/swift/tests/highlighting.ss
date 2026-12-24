@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (swift) (treesit-install-test installed))
 
 (test "Swift is coloured by nvim-treesitter's queries once its grammar is built"

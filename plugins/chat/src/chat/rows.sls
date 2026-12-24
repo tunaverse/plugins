@@ -1,4 +1,5 @@
 #!tuna
+(plugin (chat rows))
 (import (agents) (chat source) (chat text))
 
 (define-record-type (%tree %make-tree tree?)

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (ask) (commands) (buffers) (document) (views) (layout)
         (modes) (files) (undo-log) (hooks) (tables) (buffer-picker) (scratch) (scratch-test kept))
 

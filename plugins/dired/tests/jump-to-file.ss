@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (ask) (keys) (buffers) (views) (layout) (files) (completion) (dired) (dired-test))
 
 (dired-test:touch! "names/d.txt" "d\n")

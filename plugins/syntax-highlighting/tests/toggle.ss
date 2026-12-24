@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (modes) (buffers) (views) (layout) (options) (echo-area) (minibuffer) (completion)
         (command-picker) (syntax-highlighting) (chez-scheme) (rainbow-delimiters) (chez-scheme-test scheme-buffers)
         (minibuffer-test reading))

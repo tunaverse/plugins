@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (buffers) (undo) (undo-test edits))
 
 (test "a group is one command's edits to a buffer, and the edits of one batch outside a command; undo and redo move by groups"

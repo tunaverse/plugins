@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (mail-test kept))
 
 (mail-test/kept:stub-mbsync!)

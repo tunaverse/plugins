@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (test-user) (test-runner) (web) (tables))
 
 (define (home-file path) (string-append (getenv "HOME") "/.config/tuna/" path))

@@ -1,4 +1,5 @@
 #!tuna
+(plugin next-error)
 (import (buffers) (views) (layout) (jump-history) (pulse) (ask) (commands) (keys) (options) (tables))
 
 (define-enumeration from (point start) %froms)

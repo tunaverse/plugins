@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (sampler) (metrics) (sensors) (sampler-test) (metrics-test latest))
 
 (define (fixture name)

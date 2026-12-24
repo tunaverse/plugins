@@ -1,4 +1,5 @@
 #!tuna
+(plugin (completion rows))
 (import (completion) (minibuffer) (ui) (buffers) (document) (views) (commands) (modes) (web) (haml) (hooks) (options) (tables))
 
 (define %list-kind (buffers:kind-name (buffers:constructor-kind ui:list)))

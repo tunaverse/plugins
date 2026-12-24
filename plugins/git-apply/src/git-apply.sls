@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-apply)
 (import (editing) (git-mode) (git) (diff) (diff-sections) (conflicts) (ui) (buffers) (document) (views) (layout) (modes) (keys) (commands) (files)
         (ask) (transient) (web) (haml) (options) (tables) (hooks) (only (host) host-open-regular-file))
 

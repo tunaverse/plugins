@@ -1,4 +1,5 @@
 #!tuna
+(plugin (layout-tabs-test panels))
 (import (tuna) (layout) (layout-tabs) (buffers) (document) (views) (commands) (options) (modes) (ui))
 
 (define placement

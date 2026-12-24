@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (web) (options) (voice) (voice-test))
 
 (override-set! voice:%start-recognizer voice-test:start-scripted)

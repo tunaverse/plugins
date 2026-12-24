@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (hooks) (git) (git-mode) (git-status) (git-branches) (editing) (git-status-test) (git-branches-test)
         (git-test repositories))
 

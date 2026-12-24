@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (go) (treesit-install-test installed))
 
 (test "Go is coloured by nvim-treesitter's queries once its grammar is built"

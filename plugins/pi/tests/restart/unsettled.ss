@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (pi client) (pi-test) (pi-test reopening) (processes-test holding))
 
 (test "a Pi taken back that has yet to answer may be at work, so it is not ended for a restart"

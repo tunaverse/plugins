@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (hooks) (timers) (buffers) (views) (layout) (files) (processes) (git) (program-requests) (with-editor)
         (with-editor-test))
 

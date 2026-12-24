@@ -1,4 +1,5 @@
 #!tuna
+(plugin completion)
 (import (hooks) (options) (tables) (timers) (saved))
 ;; This plugin's substring is a style, so Chez's goes by another name.
 (import (minibuffer) (buffers) (document) (views) (layout) (keys) (commands) (jobs) (web) (ask) (editing) (kill-ring) (faces)
@@ -18,6 +19,9 @@
 
 (hooks:define-hook find-region
   "Its entries take no arguments and return a region for point in the current view, or #f.")
+
+(hooks:define-hook joining-sources
+  "Its entries take the region completion:find-region gave at the start of a session at point and return a list of sources to offer along with the region's own.")
 
 (hooks:define-hook target-finders
   "Its entries take a view and return a completion:target for what is at its point, or #f.")
@@ -480,7 +484,8 @@
     (fields view (mutable states) width bounds accept preselect history default prompt
             (mutable input) (mutable matches) (mutable selected) (mutable locked?) (mutable ended?)
             (mutable inline?) (mutable annotators) (mutable next-id) history-ranks (mutable dirty?)
-            (mutable finding) (mutable narrowed) (mutable previewed) (mutable chosen) (mutable preview-timer)))
+            (mutable finding) (mutable narrowed) (mutable previewed) (mutable chosen) (mutable preview-timer)
+            (mutable joined?)))
 
   ;; A source's candidates are numbered on through those it dropped, and
   ;; a match interleaves the numbers of a session's sources, so a match
@@ -1003,8 +1008,9 @@
                      [new-prefix? (not (equal? prefix (state-prefix st)))] [source (state-source st)])
                 (when new-prefix? (state-prefix-set! st prefix))
                 (update-query! s st)
-                (when new-prefix?
+                (guard (c [(and (session-record-joined? s) (not (cancelled? c))) (report c) (state-done?-set! st #t)])
                   (cond
+                    [(not new-prefix?)]
                     [(%source-stream source)
                      (state-done?-set! st #f)
                      (set! refreshed? #t)
@@ -1121,6 +1127,23 @@
                               sts))])
       (if holder (cons holder (remq holder sts)) sts)))
 
+  ;; The texts that start with the input come first, since one source's
+  ;; many looser matches would bury another's.
+  (define (joined-matches s matches)
+    (let ([seen (make-hashtable string-hash string=?)] [input (session-record-input s)])
+      (define (first-to-have-text? m)
+        (let* ([text (match-text s m)] [first (hashtable-ref seen text m)])
+          (hashtable-set! seen text first)
+          (or (eq? (owner-of s first) (owner-of s m))
+              ;; A source that answers late may have the selected row's text.
+              (begin (when (eqv? m (session-record-selected s)) (set-selected! s first)) #f))))
+      (define (starts-with-input? m)
+        (let ([text (match-text s m)] [n (string-length input)])
+          (and (fx<= n (string-length text)) (same-chars? input 0 text 0 n))))
+      (let*-values ([(kept) (fold-left (lambda (acc m) (if (first-to-have-text? m) (cons m acc) acc)) '() (vector->list matches))]
+                    [(starting others) (partition starts-with-input? (reverse kept))])
+        (make-match-list (list->vector (append starting others)) (length kept)))))
+
   ;; Only new matches set the session's matches and select again, so a
   ;; selection cleared while a job matches stays clear until they come.
   (define (combine! s)
@@ -1136,7 +1159,7 @@
                                             (vector-copy! (match-list-vector m) 0 v at (match-list-count m))
                                             (fx+ at (match-list-count m))))
                                         0 sts)
-                             (make-match-list v n))))])
+                             (if (session-record-joined? s) (joined-matches s v) (make-match-list v n)))))])
         (session-record-matches-set! s matches)
         (let ([sel (session-record-selected s)])
           (unless (and sel (session-record-locked? s) (match-list-index matches sel))
@@ -1167,7 +1190,7 @@
 
   (define (open-session! view sources bounds accept preselect h default prompt)
     (let ([s (make-session view '() (length sources) bounds accept preselect h default prompt
-                           #f #f #f #f #f #t '() 0 (history-ranks h default) #t #f #f #f #f #f)])
+                           #f #f #f #f #f #t '() 0 (history-ranks h default) #t #f #f #f #f #f #f)])
       (session-record-states-set! s
         (let loop ([sources sources] [index 0])
           (if (null? sources)
@@ -1198,8 +1221,9 @@
       (started s)
       s))
 
-  (define (start-session! view sources bounds accept preselect)
-    (let ([s (open-session! view sources bounds accept preselect #f #f #f)])
+  (define (start-session! view sources joined bounds accept preselect)
+    (let ([s (open-session! view (append sources joined) bounds accept preselect #f #f #f)])
+      (session-record-joined?-set! s (pair? joined))
       ;; The caller gets no session to end when the start raises, such as
       ;; when a source's procedure fails.
       (guard (e [#t (end-session! s) (raise e)])
@@ -1455,7 +1479,7 @@
     (assertion-violation 'completion:start "not a procedure" accept))
   (unless (memq preselect '(first none))
     (assertion-violation 'completion:start "neither first nor none" preselect))
-  (start-session! view sources bounds accept preselect))
+  (start-session! view sources '() bounds accept preselect))
 
 (define (session? v) (session-record? v))
 
@@ -1900,7 +1924,16 @@
             (views:call-with-view (session-record-view s)
               (lambda () ((%first-answer-found-matches first-answer) s))))))))
 
-(define (%start-from-entries view client entries minimum first-answer)
+(define (%joined-sources r joining)
+  (fold-left
+    (lambda (acc entry)
+      (guard (c [(not (cancelled? c)) (report c) acc])
+        (let ([sources (entry r)])
+          (%check-sources 'completion:joining-sources sources)
+          (append acc (remp (lambda (source) (memq source (region-sources r))) sources)))))
+    '() joining))
+
+(define (%start-from-entries view client entries joining minimum first-answer)
   (let-values ([(r entry rest) (%find-region entries)])
     (and r
          (let ([point (views:point view)])
@@ -1915,13 +1948,13 @@
              (lambda ()
                (let* ([b (views:buffer view)] [start (buffers:anchor b (region-start r))]
                       [end (buffers:anchor-after b (region-end r))]
-                      [s (start-session! view (region-sources r)
+                      [s (start-session! view (region-sources r) (%joined-sources r joining)
                            (lambda () (values (buffers:anchor-position start) (buffers:anchor-position end)))
                            (lambda (s m) (end-session! s))
                            (point-preselect))]
                       [give-way (and (not (%region-exclusive? r))
                                      (lambda (first-answer)
-                                       (unless (%start-from-entries view client rest minimum first-answer)
+                                       (unless (%start-from-entries view client rest joining minimum first-answer)
                                          (when first-answer ((%first-answer-found-nothing first-answer))))))])
                  (if (and give-way (%found-nothing? s))
                      (begin (end-session! s) (give-way first-answer))
@@ -1937,7 +1970,8 @@
 
 (define (%start-at-point minimum first-answer)
   (let ([view (views:current)] [client (web:current-client)])
-    (and view client (%start-from-entries view client (hooks:entries find-region) minimum first-answer))))
+    (and view client
+         (%start-from-entries view client (hooks:entries find-region) (hooks:entries joining-sources) minimum first-answer))))
 
 (define (%leave-matches s) (void))
 
@@ -1963,7 +1997,7 @@
        (assertion-violation 'completion:complete-from-entry "not a procedure" found-nothing))
      (let ([view (views:current)] [client (web:current-client)])
        (and view client
-            (%start-from-entries view client (list entry) 0 (make-%first-answer found-nothing %complete-first-answer!))))]))
+            (%start-from-entries view client (list entry) '() 0 (make-%first-answer found-nothing %complete-first-answer!))))]))
 
 (define (%after-update s)
   (let ([p (%point-of s)])

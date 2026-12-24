@@ -1,4 +1,5 @@
 #!tuna
+(plugin (runs-test starter))
 (import (runs) (processes))
 
 (define %self (current-owner))

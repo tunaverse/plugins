@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (options) (keys) (buffers) (views) (layout) (editing) (strict-balance) (sexp-test scene))
 
 (test "with the mode on, every one of editing's typing, deleting and killing commands runs strict balance's own, and no key is bound"

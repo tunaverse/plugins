@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (layout) (files) (completion) (completion-list) (project-commands)
         (completion-test picking) (projects-test trees))
 

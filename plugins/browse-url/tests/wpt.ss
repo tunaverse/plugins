@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (browse-url))
 
 ;; Every input of web-platform-tests' url/resources/urltestdata.json, at

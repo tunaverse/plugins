@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (buffers) (document) (modes) (options) (tables) (languages) (views) (layout)
         (echo-area) (syntax-highlighting) (markdown) (chez-scheme) (chez-scheme-test scheme-buffers)
         (markdown-test source) (markdown-test commands) (syntax-highlighting-test embedding))

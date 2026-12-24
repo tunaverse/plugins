@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (pi client) (pi-test) (pi-test reopening) (processes-test holding))
 
 (test "a chat started on a session whose Pi another Tuna has, which no saved chat names, starts no second Pi"

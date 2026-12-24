@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (modes) (buffers) (syntax-highlighting) (buffers-test) (syntax-highlighting-test marks))
 
 (define c (buffers:make "c.mk" "#a b"))

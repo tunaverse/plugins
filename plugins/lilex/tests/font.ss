@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (web) (tables) (design-tokens-test css) (lilex))
 
 (define rules (design-tokens-test/css:file-rules "lilex/lilex.css"))

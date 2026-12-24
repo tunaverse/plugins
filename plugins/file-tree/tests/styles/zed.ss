@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (options) (keys))
 
 (use-plugin file-tree

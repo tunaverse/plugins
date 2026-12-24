@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (hooks) (buffers) (files) (processes) (minibuffer) (echo-area)
         (file-picker) (shell-commands) (grep) (terminal) (terminal-test) (completion-test sessions) (completion-test picking) (shell-commands-test))
 

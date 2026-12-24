@@ -1,4 +1,5 @@
 #!tuna
+(plugin (outline-test toy))
 (import (buffers) (document) (modes) (hooks) (tables) (outline))
 
 (tables:define-table keymap "Keys in toy buffers.")

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (views) (buffers) (document) (options) (tables) (haml) (test-user)
         (views-test page) (views-test md) (views-test lists) (views-test magit))
 

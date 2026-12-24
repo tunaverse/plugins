@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes) (remote-test) (remote-test building))
 
 (define (home name)

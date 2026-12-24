@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (options) (processes) (git) (git-test repositories))
 
 (define (log-lines repository)

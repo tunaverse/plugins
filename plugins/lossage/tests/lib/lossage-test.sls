@@ -1,4 +1,5 @@
 #!tuna
+(plugin lossage-test)
 (import (commands))
 
 (commands:define-command (honk)

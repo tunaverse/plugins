@@ -1,4 +1,5 @@
 #!tuna
+(plugin plain-data)
 (define (%plain-atom? v)
   (or (number? v) (char? v) (string? v) (symbol? v) (boolean? v) (bytevector? v) (null? v)))
 

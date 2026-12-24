@@ -1,4 +1,5 @@
 #!tuna
+(plugin file-watch-test)
 (import (test-runner) (options) (file-watch))
 
 (define (home name) (string-append (getenv "HOME") "/" name))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (options) (tables) (buffers) (languages) (modes) (treesit)
         (treesit-install) (treesit-install-test) (syntax-highlighting-test marks) (syntax-highlighting-test embedding))
 

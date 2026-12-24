@@ -1,4 +1,5 @@
 #!tuna
+(plugin (treesit-test pieces))
 (import (options) (languages) (treesit) (python) (treesit highlight) (treesit-test) (treesit-test session))
 
 (define grammar (treesit:grammar-file python:python))

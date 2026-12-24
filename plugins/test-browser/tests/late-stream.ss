@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (test-runner) (web) (tables) (cdp page) (layout) (echo-area))
 
 ;; Datastar opens the stream with the global fetch, which a script run

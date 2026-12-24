@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (web) (options) (tables) (timers) (commands) (keys) (echo-area) (layout) (which-key)
         (which-key-test))
 

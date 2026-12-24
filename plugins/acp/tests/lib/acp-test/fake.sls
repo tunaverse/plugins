@@ -1,4 +1,5 @@
 #!tuna
+(plugin (acp-test fake))
 (import (processes) (json) (timers) (test-runner))
 
 (define folder

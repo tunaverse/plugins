@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (layout) (layout-float) (views) (buffers) (document) (test-user))
 
 (define (atom view . attributes)

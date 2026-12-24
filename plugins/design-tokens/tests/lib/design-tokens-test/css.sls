@@ -1,4 +1,5 @@
 #!tuna
+(plugin (design-tokens-test css))
 (import (test-runner))
 ;; Tuna's own stylesheets hold no string or comment with a brace or a
 ;; semicolon in it, so the reader does not look for them.

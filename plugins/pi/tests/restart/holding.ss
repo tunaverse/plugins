@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (timers) (pi client))
 
 (test-runner:wait-until (lambda () (and (pair? (pi/client:chats)) (pi/client:chat-process (car (pi/client:chats))))))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (projects) (options) (timers) (web) (completion) (layout) (views) (buffers) (files) (hooks) (tables) (status-line) (status-line-test) (project-commands)
         (projects-test trees))
 

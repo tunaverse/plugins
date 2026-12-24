@@ -1,4 +1,5 @@
 #!tuna
+(plugin diagnostic-picker)
 (import (diagnostics) (completion) (jump-history) (projects) (files) (buffers) (document) (layout) (commands) (keys))
 
 (define (%line-and-column d)

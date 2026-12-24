@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-ignore)
 (import (git) (git-mode) (files) (buffers) (transient) (ask) (keys) (commands) (tables))
 
 (transient:define-menu menu "Writing ignore rules, and the index's skip-worktree and assume-unchanged flags." (title "Gitignore"))

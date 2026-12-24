@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (jobs) (buffers) (views) (layout) (files-test) (file-tree) (file-tree-test))
 
 (define held? #f)

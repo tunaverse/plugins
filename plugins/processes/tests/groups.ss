@@ -1,3 +1,4 @@
+#!tuna
 (import (only (processes running) watcher-arguments) (tuna) (test) (test-runner) (processes) (processes-test recorder) (processes-test family))
 
 (define (file name) (string-append (getenv "HOME") "/" name))

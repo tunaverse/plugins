@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (timers) (agents) (sidebar) (views) (layout) (agent-list) (agent-list-test))
 
 (agent-list-test:make-projects!)

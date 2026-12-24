@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (layout) (layout-split) (layout-float) (views) (buffers) (document) (commands) (tables) (undo)
         (keys) (web) (test-user) (layout-float-test popper) (layout-float-test asker))
 

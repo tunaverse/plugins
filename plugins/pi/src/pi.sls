@@ -1,4 +1,5 @@
 #!tuna
+(plugin pi)
 (import (agents) (processes) (ask) (buffers) (views) (keys) (files) (commands) (modes) (hooks) (tables) (saved) (chat) (chat source) (chat conversation)
         (chat drawing) (chat pictures) (chat text) (pi client) (pi drawing))
 

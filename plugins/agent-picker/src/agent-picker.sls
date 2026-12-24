@@ -1,4 +1,5 @@
 #!tuna
+(plugin agent-picker)
 (import (agents) (agents acting) (completion) (layout) (views) (commands) (keys) (faces) (saved) (tables))
 
 (saved:define-saved history '() (lambda (v) (and (list? v) (for-all string? v))))

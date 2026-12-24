@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (views) (buffers) (keys) (tables) (haml) (ui))
 
 (define (raised? who message)

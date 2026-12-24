@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (ask) (commands) (processes) (remote) (remote-test) (processes-test family) (processes-test fake-holder))
 
 (remote-test:set-up!)

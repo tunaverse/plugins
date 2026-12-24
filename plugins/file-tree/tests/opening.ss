@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (hooks) (buffers) (document) (views) (layout) (layout-split) (files) (files-test) (dired) (ui)
         (completion) (sidebar) (file-tree) (file-tree-test))
 

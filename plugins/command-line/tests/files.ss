@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (buffers) (files) (command-line-test))
 
 (define visited-before #f)

@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (layout) (layout-split) (layout-tabs) (views) (buffers) (document) (timers) (layout-test parts))
 
 (define a (layout-test/parts:view-named "a"))

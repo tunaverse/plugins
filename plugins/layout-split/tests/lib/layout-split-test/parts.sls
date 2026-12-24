@@ -1,4 +1,5 @@
 #!tuna
+(plugin (layout-split-test parts))
 (import (layout) (buffers) (document) (views))
 
 (define (tree) (car (document:datums (buffers:document layout:buffer))))

@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (sidebar) (layout) (layout-tabs) (layout-tree) (buffers) (views) (timers)
         (sidebar-test items))
 

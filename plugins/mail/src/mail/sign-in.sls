@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail sign-in))
 (import (mail servers) (mail imap) (mail cleanup) (processes) (timers) (only (base64) bytevector->base64) (only (mail html) clean-text))
 
 (define-record-type (%refusal %make-refusal refusal?)

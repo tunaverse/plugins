@@ -1,4 +1,5 @@
 #!tuna
+(plugin (chat-test pictures))
 (import (editing) (keys) (views) (layout) (test-user) (chat-test))
 
 ;; The beginning of a PNG, which says its size, as long as is wanted.

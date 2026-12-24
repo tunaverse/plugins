@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (files paths) (files attributes) (files reading) (files order) (files-test))
 
 (define (in-order before? . names) (list-sort before? names))

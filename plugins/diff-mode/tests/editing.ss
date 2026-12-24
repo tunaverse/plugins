@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (options) (buffers) (document) (views) (layout) (files) (editing) (undo) (diff-mode) (diff-mode-test))
 
 (define patch

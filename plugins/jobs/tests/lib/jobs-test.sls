@@ -1,4 +1,5 @@
 #!tuna
+(plugin jobs-test)
 (import (jobs) (test-runner))
 
 (define (finished worker input)

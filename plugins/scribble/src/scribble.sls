@@ -1,4 +1,5 @@
 #!tuna
+(plugin scribble)
 (import (languages) (modes) (prog) (hooks) (tables) (jobs) (lsp) (sexp) (at-syntax) (scribble lexer) (racket lexer))
 
 (tables:define-table keymap "Keys in Scribble buffers.")

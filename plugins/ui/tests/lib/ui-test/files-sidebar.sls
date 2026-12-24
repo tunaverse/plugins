@@ -1,4 +1,5 @@
 #!tuna
+(plugin (ui-test files-sidebar))
 (import (ui) (buffers) (document) (commands) (files) (layout))
 
 (define sidebar

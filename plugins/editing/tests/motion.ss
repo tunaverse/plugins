@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (options) (tables) (commands) (keys) (modes) (syntax) (layout) (layout-split)
         (views) (buffers) (document) (editing) (editing-test scene) (editing-test md))
 

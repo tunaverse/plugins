@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (web) (tables) (web-test http))
 
 (tables:set! web:stylesheets "mine" "mine.css")

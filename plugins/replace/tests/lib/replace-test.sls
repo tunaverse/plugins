@@ -1,4 +1,5 @@
 #!tuna
+(plugin replace-test)
 (import (layout) (views) (buffers) (document) (search) (replace) (test-user) (isearch-test))
 
 (define (text)

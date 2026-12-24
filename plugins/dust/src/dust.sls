@@ -1,4 +1,5 @@
 #!tuna
+(plugin dust)
 (import (languages) (modes) (prog) (hooks) (tables) (document) (syntax) (icons) (mode-icons) (dust lexer))
 
 (tables:define-table keymap "Keys in DUST buffers.")

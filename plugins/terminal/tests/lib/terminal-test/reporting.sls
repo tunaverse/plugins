@@ -1,4 +1,5 @@
 #!tuna
+(plugin (terminal-test reporting))
 (import (test-runner) (buffers) (terminal) (terminal-test))
 
 (define %digits "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")

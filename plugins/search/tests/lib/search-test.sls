@@ -1,4 +1,5 @@
 #!tuna
+(plugin search-test)
 (import (test-runner) (buffers) (document) (search))
 
 (define forward (search:direction forward))

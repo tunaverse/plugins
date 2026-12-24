@@ -1,4 +1,5 @@
 #!tuna
+(plugin (jobs-test searcher))
 (import (jobs))
 
 ;; The critical wind's out, which a stop cannot skip, writes the file a

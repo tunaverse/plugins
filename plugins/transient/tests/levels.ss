@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (commands) (keys) (minibuffer) (completion) (transient) (transient-test) (minibuffer-test screen) (completion-test picking))
 
 (define ran '())

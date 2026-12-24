@@ -1,4 +1,5 @@
 #!tuna
+(plugin compilation-errors-test)
 (import (test-runner) (test-user) (options) (ask) (buffers) (document) (views) (layout) (processes) (runs)
         (compilation-errors))
 

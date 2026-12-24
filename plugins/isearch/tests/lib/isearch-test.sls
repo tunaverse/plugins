@@ -1,4 +1,5 @@
 #!tuna
+(plugin isearch-test)
 (import (test-runner) (options) (ask) (keys) (layout) (views) (buffers) (document) (search) (isearch) (test-user))
 
 (define (view) (layout:selected-view))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (web) (keys) (commands) (editing) (layout) (options) (views) (buffers) (hooks) (minibuffer))
 
 (define (raised-by who)

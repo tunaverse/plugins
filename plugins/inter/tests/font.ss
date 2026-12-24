@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (web) (tables) (design-tokens-test css) (inter))
 
 (define rules (design-tokens-test/css:file-rules "inter/inter.css"))

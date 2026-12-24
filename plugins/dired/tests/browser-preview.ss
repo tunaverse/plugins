@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (editing) (dired) (dired-test) (views-test settled) (views-test previews) (views-test stops))
 
 (for-each (lambda (name) (dired-test:touch! (string-append "d/" name) "x\n")) '("alpha.txt" "beta.txt" "gamma.txt" "delta.txt"))

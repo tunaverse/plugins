@@ -1,4 +1,5 @@
 #!tuna
+(plugin (terminal-agents-test restarting))
 (import (test) (test-runner) (saved) (buffers) (hooks) (processes) (terminal) (terminal-test) (terminal-test told) (agents) (terminal-agents-test))
 
 (define state terminal-agents-test:state)

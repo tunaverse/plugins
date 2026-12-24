@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (plugins) (processes) (options) (timers) (buffers) (document) (ask) (net) (net unix)
         (server-test) (server client))
 

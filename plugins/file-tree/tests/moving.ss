@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (ask) (kill-ring) (buffers) (document) (views) (layout) (files) (ui) (file-operations)
         (file-tree) (files-test) (file-tree-test))
 

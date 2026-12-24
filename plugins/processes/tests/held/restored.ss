@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (commands) (processes) (processes-test holding) (processes-test restoring))
 
 (define (event! e) (putprop 'processes-test 'events (cons e (getprop 'processes-test 'events))))

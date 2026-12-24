@@ -1,4 +1,5 @@
 #!tuna
+(plugin ui)
 (import (buffers) (document) (views) (keys) (commands) (modes) (icons) (web) (haml) (hooks) (options) (tables) (plain-data)
         (buffers key-hash) (prefix (ui tree) tree:))
 

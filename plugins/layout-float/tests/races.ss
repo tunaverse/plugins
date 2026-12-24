@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (layout) (layout-split) (layout-float) (views) (buffers) (document) (plugins)
         (test-user) (test-runner) (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 

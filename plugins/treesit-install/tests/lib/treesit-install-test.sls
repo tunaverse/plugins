@@ -1,4 +1,5 @@
 #!tuna
+(plugin treesit-install-test)
 (import (test-runner) (test-user) (options) (buffers) (modes) (ask) (processes) (treesit-test))
 
 (define home (getenv "HOME"))

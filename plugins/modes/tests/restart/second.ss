@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers))
 
 (define notes (buffers:make "notes" "Buy milk.\n"))

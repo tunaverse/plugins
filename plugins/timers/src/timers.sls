@@ -1,4 +1,5 @@
 #!tuna
+(plugin timers)
 ;; A timer is a task of the owner that made it, paused until it is due; the
 ;; clock thread resumes it.
 (define-record-type (%timer %make-timer timer?)

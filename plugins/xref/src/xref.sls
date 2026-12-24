@@ -1,4 +1,5 @@
 #!tuna
+(plugin xref)
 (import (buffers) (document) (views) (layout) (editing) (files) (commands) (keys) (ask) (jump-history) (hooks) (options))
 
 (define-record-type (%backend %make-backend %backend?)

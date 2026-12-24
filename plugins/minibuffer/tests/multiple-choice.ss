@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (echo-area) (ask) (minibuffer) (minibuffer-test reading) (minibuffer-test screen))
 
 (define options

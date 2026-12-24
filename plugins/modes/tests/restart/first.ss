@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (buffers) (files) (modes) (auto-mode) (python) (modes-test text))
 
 (define (home-file name) (string-append (getenv "HOME") "/" name))

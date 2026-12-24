@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (hooks) (scopes) (plugins) (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 
 (define (sleep-ms ms)
@@ -96,7 +97,7 @@
     (check-equal? (list (list width-4 80) (list width-4 90)) (reverse told))))
 
 (test "a default that fails the check is refused"
-  (write-module! "odd-default" "#!tuna\n(import (options))\n(options:define-option odd-default 'x fixnum?)\n")
+  (write-module! "odd-default" "#!tuna\n(plugin odd-default)\n(import (options))\n(options:define-option odd-default 'x fixnum?)\n")
   (check-raises assertion-violation? (load-module! '(odd-default))))
 
 (test "options:with checks its values, survives a pause, and parameterize refuses an option"
@@ -246,8 +247,8 @@
         (check-equal? 0 (level-10))))))
 
 (test "a file-local value beats the local value of a module that ranks above its owner and of an owner made after it"
-  (write-module! "file-source" "#!tuna\n(import (options))\n(define %self (current-owner))\n(define (set-file! o v) (call-as-owner %self (lambda () (options:set-file-local! o v))))\n")
-  (write-module! "above-file-source" "#!tuna\n(import (options) (file-source))\n(define %self (current-owner))\n(define (set-local! o v) (call-as-owner %self (lambda () (options:set-local! o v))))\n")
+  (write-module! "file-source" "#!tuna\n(plugin file-source)\n(import (options))\n(define %self (current-owner))\n(define (set-file! o v) (call-as-owner %self (lambda () (options:set-file-local! o v))))\n")
+  (write-module! "above-file-source" "#!tuna\n(plugin above-file-source)\n(import (options) (file-source))\n(define %self (current-owner))\n(define (set-local! o v) (call-as-owner %self (lambda () (options:set-local! o v))))\n")
   (load-module! '(above-file-source))
   (check (owner<? '(file-source) '(above-file-source)))
   (let ([s (scopes:make)] [later '(made after the file)])

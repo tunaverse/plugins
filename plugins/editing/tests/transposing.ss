@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (commands) (views) (editing) (editing-test scene))
 
 (test "C-t swaps the characters around point and moves past both; at a line's end, the two before it; at the start it raises"

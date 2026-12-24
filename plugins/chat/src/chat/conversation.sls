@@ -1,4 +1,5 @@
 #!tuna
+(plugin (chat conversation))
 (import (agents) (agents looking) (projects) (ask) (buffers) (document) (views) (layout) (files) (modes) (ui) (commands) (keys)
         (hooks) (tables) (saved) (chat source) (chat looking) (chat moves) (chat rows) (chat drawing) (chat pictures) (chat text))
 

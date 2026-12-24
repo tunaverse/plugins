@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (treesit) (dust lexer) (tree-sitter))
 
 ;; Stardust's tree-sitter grammar is the reference for where strings,

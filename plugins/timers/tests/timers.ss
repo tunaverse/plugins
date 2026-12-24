@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (timers) (rename (only (chezscheme) sleep fork-thread thread-join) (sleep chez:sleep) (fork-thread chez:fork-thread) (thread-join chez:thread-join)))
 
 (define (sleep-ms ms)

@@ -1,4 +1,5 @@
 #!tuna
+(plugin material-icons)
 (import (icons) (tables))
 
 (icons:define-set material

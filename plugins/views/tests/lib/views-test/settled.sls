@@ -1,4 +1,5 @@
 #!tuna
+(plugin (views-test settled))
 (import (tuna) (test-browser) (cdp) (cdp page))
 
 ;; A check made while the page's facts are on their way would see a

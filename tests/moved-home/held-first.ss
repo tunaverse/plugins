@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (buffers) (files) (files-test) (undo-log) (scratch) (processes) (terminal) (runs))
 
 (define folder (files-test:expand "~/work"))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (agents) (terminal-agents-test restarting))
 
 (define (by-title facts) (list-sort (lambda (a b) (string<? (car a) (car b))) facts))

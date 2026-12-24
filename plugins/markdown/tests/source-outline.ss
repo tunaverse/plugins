@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (tables) (keys) (modes) (buffers) (document) (views) (layout)
         (editing) (ui) (syntax-highlighting) (outline) (outline-picker) (outline-list) (breadcrumb) (status-line) (markdown)
         (markdown-test source) (outline-picker-test reading) (status-line-test))

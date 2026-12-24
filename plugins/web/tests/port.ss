@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (web) (options) (web-test http))
 
 ;; The server starts in a task queued at the end of the batch web loads

@@ -1,3 +1,4 @@
+#!tuna
 (import (test-runner) (tuna) (test) (hooks) (tables) (commands)
         (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 
@@ -5,10 +6,11 @@
 
 (call-with-output-file (demo-file)
   (lambda (p)
+    (put-string p "#!tuna\n(plugin demo)\n")
     (put-string p
       (call-with-input-file
         (format "~a/commands/tests/lib/commands-test/demo.sls" (test-runner:plugins-folder))
-        get-string-all))))
+        (lambda (source) (get-line source) (get-line source) (get-string-all source))))))
 
 (import (demo))
 

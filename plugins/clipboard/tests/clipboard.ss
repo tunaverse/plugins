@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (web) (keys) (tables) (commands) (editing) (kill-ring)
         (echo-area) (clipboard))
 

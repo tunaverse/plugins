@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (hooks) (buffers) (files) (files-test))
 
 (define (numbered-lines n) (apply string-append (map (lambda (i) (format "line ~a\n" i)) (iota n))))

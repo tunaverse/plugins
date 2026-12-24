@@ -1,4 +1,5 @@
 #!tuna
+(plugin indentation)
 (import (buffers) (document) (modes) (views) (commands) (hooks) (options) (tables))
 
 (tables:define-table indenters

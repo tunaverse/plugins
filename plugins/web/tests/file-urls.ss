@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (web) (tables) (web-test http))
 
 (web-test/http:use-url! (lambda () (web:url)))
@@ -15,7 +16,7 @@
 (write-file! "lib/secret.txt" "secret")
 (write-file! "lib/logo.png" "PNG")
 (write-file! "lib/painter.sls"
-  "#!tuna\n(import (web) (tables))\n\n(tables:set! web:files 'painter-pictures \"pictures\")\n(tables:set! web:files 'painter-logo \"logo.png\")\n")
+  "#!tuna\n(plugin painter)\n(import (web) (tables))\n\n(tables:set! web:files 'painter-pictures \"pictures\")\n(tables:set! web:files 'painter-logo \"logo.png\")\n")
 (write-file! "notes.txt" "notes")
 (system (format "ln -s ~a ~a" (home-file "lib/secret.txt") (home-file "lib/pictures/linked.txt")))
 

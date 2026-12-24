@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (processes) (processes-test holding))
 
 (define p (processes:start "sleep" '("600") (lambda (bytes end) (void)) (lambda (status) (void))

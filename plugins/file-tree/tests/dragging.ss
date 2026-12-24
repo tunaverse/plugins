@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (ask) (buffers) (views) (layout) (keys) (files) (ui) (file-tree) (files-test) (file-tree-test))
 
 (define make! file-tree-test:make!)

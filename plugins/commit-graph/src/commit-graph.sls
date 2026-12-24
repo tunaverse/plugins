@@ -1,4 +1,5 @@
 #!tuna
+(plugin commit-graph)
 (import (buffers) (document) (views) (web) (haml) (tables))
 
 (define-enumeration edge-kind (direct indirect missing) %edge-kinds)

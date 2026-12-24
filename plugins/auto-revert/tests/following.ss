@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (hooks) (tables) (modes) (auto-mode) (document) (buffers)
         (views) (layout) (layout-split) (files) (auto-revert) (files-test) (file-watch-test) (auto-revert-test))
 

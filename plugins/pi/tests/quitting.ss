@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (ask) (commands) (processes) (ending) (pi client) (test-pi) (pi-test))
 
 (define asked '())

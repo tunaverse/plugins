@@ -1,4 +1,5 @@
 #!tuna
+(plugin (git-test repositories))
 (import (processes))
 
 (define (path name) (string-append (getenv "HOME") "/" name))

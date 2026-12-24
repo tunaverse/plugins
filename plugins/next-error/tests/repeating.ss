@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (buffers) (layout) (options) (keys) (tables) (repeat) (next-error))
 
 (define moves '())

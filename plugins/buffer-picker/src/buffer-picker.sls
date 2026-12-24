@@ -1,4 +1,5 @@
 #!tuna
+(plugin buffer-picker)
 (import (completion) (buffers) (commands) (editing) (keys) (views) (layout) (files) (ask) (hooks) (options) (saved))
 
 (saved:define-saved buffer-history '() (lambda (v) (and (list? v) (for-all string? v))))

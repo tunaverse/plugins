@@ -1,4 +1,5 @@
 #!tuna
+(plugin jump-history-test)
 (import (hooks) (commands) (buffers) (document) (views) (layout) (completion) (jump-history) (test-runner) (test-user))
 
 (define (view) (layout:selected-view))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (keys) (options) (commands) (layout) (modes) (echo-area) (minibuffer)
         (file-picker) (isearch) (flash) (transient) (voice) (voice-test) (voice-dictation))
 

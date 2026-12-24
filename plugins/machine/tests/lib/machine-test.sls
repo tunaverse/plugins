@@ -1,4 +1,5 @@
 #!tuna
+(plugin machine-test)
 (import (test-runner) (sampler-test))
 
 (define (fixture name)

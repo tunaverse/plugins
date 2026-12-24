@@ -1,4 +1,5 @@
 #!tuna
+(plugin (terminal-agents shell-line))
 
 (define (%check-line who line)
   (unless (string? line)

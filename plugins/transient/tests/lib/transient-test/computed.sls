@@ -1,4 +1,5 @@
 #!tuna
+(plugin (transient-test computed))
 (import (transient) (commands))
 
 (transient:define-menu menu "A menu with a computed group.")

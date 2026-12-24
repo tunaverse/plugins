@@ -23,3 +23,8 @@
   (commit "c72ab5df0f71de8a6f8c0be08e9fcfe96ac7cb81")
   (library-directories ("src" . "build/obj/src"))
   (build "make" "-s" "layout" "LAYOUT=src/net/build/net/layout.ss"))
+(library chez-host
+  (git "https://github.com/jaybonthius/chez-host.git")
+  (commit "ead147b259339a2652c8be69e8106c33d3f6b0e9")
+  (library-directories ("src" . "build/obj/src"))
+  (build "make" "-s" "layout" "LAYOUT=src/build/host/layout.ss"))

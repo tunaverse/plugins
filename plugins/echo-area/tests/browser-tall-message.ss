@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (cdp page) (layout) (layout-split) (echo-area) (status-line) (views-test settled))
 
 (define page (test-browser:open (page-options [width 700] [height 860])))

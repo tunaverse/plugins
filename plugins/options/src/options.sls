@@ -1,4 +1,5 @@
 #!tuna
+(plugin options)
 (import (scopes) (owned) (hooks))
 
 ;; Settings live in owned's set of the option's full name, one per owner,

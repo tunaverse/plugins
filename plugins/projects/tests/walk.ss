@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (projects-test trees))
 
 ;; The walk's stop is the home folder, so a child Tuna whose home is a

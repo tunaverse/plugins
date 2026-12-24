@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (views) (buffers) (views-test session) (views-test page) (views-test md))
 
 (define (row name) (views-test/md:para '() (string-append name "\n")))

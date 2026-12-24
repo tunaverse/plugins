@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (tables) (buffers) (views) (layout) (files) (echo-area) (minibuffer) (chat) (chat conversation)
         (acp client) (acp) (acp-test) (acp-test fake) (chat-test) (acp-test chat))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (test-runner) (cdp page) (web) (tables) (haml) (views) (buffers) (layout) (flash) (flash-test) (views-test settled))
 
 (call-with-output-file (string-append (getenv "HOME") "/.config/tuna/columns.css")

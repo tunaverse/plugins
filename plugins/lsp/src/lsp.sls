@@ -1,9 +1,10 @@
 #!tuna
-(import (ui) (jsonrpc) (projects) (files) (indentation) (buffers) (document) (views) (layout) (languages) (modes) (commands) (keys) (ask) (faces)
+(plugin lsp)
+(import (plugins) (ui) (jsonrpc) (projects) (files) (indentation) (buffers) (document) (views) (layout) (languages) (modes) (commands) (keys) (ask) (faces)
         (completion) (xref) (diagnostics) (docs-at-point) (status-line) (web) (syntax) (outline) (jobs) (processes) (haml)
         (json-rpc) (rename (only (chezscheme) format) (format %fmt)) (hooks) (options) (tables) (timers)
         (only (net) socket? socket-receive socket-send socket-shutdown! socket-close! make-socket-cancellation socket-cancel!)
-        (only (net tcp) tcp-connect))
+        (only (net tcp) tcp-connect) (only (host) host-real-path))
 
 (define %self (current-owner))
 
@@ -3340,6 +3341,46 @@
 (define-server tinymist '("tinymist"))
 (define-server templ '("templ" "lsp"))
 
+;; czlsp asks for each project's library folders. A folder of plugins is
+;; asked about in a Tuna of its own, since its files stand in for the
+;; plugins this one runs and its tests use libraries this one lacks. In a
+;; folder that is neither that nor the configuration's, only a file that
+;; names a language is known to be for Tuna, and an import Chez would
+;; refuse in any other file must stay an error.
+(define (%scheme-folders folder)
+  (define (holds-configuration?)
+    (let* ([file (host-real-path (plugins:configuration-file))] [prefix (%with-slash folder)] [n (string-length prefix)])
+      (and file (fx> (string-length file) n) (string=? (substring file 0 n) prefix))))
+  (define (for-every-file folders) `(("libraryDirectories" . ,(list->vector folders))))
+  (define (for-files-in-a-language folders) `(("languageLibraryDirectories" . ,(list->vector folders))))
+  (cond
+    [(not (and folder (projects:find folder))) (for-files-in-a-language (plugins:library-folders))]
+    [(%printed-folders folder) => for-every-file]
+    [(holds-configuration?) (for-every-file (plugins:library-folders))]
+    [else (for-files-in-a-language (plugins:library-folders))]))
+
+(define (%printed-folders folder)
+  (let-values ([(status output errors)
+                (processes:run (car (command-line)) (list "--library-directories" (string-append "--config=" (plugins:configuration-file)))
+                  "" (processes:options [directory folder] [separate-stderr #t]))])
+    (and (eqv? status 0) (cdr (read (open-string-input-port (utf8->string output)))))))
+
+(define-server czlsp '("czlsp" "--stdio")
+  (configuration (lambda (folder) `(("czlsp" ,@(%scheme-folders folder))))))
+
+;; A module loaded later can bring folders that czlsp has already asked
+;; about.
+(define %library-directories (library-directories))
+(define (%module-loaded loaded name)
+  (loaded name)
+  (unless (eq? (library-directories) %library-directories)
+    (set! %library-directories (library-directories))
+    (spawn-task
+      (lambda (restore)
+        (for-each (lambda (conn) (when (and (eq? (%conn-name conn) czlsp) (%conn-ready? conn)) (%send-configuration! conn)))
+          %connections)))))
+(advice-add! module-loaded %module-loaded)
+
 (for-each
   (lambda (entry) (tables:set! language-servers (car entry) (cdr entry)))
   `(("rust" ,rust-analyzer)
@@ -3376,6 +3417,7 @@
     ("gpr" ,ada-language-server-gpr)
     ("scala" (,metals ,metals-emacs))
     ("racket" ,racket-langserver)
+    ("scheme" ,czlsp)
     ("latex" (,digestif ,texlab))
     ("tex" (,digestif ,texlab))
     ("context" (,digestif ,texlab))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (options) (keys) (buffers) (document) (views) (layout) (modes) (files)
         (processes) (kill-ring) (editing) (timers) (runs) (test-user) (runs-test))
 

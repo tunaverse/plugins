@@ -1,4 +1,5 @@
 #!tuna
+(plugin chez-scheme)
 (import (ui) (prog) (modes) (languages) (buffers) (document) (files) (jobs) (faces) (syntax)
         (syntax-highlighting) (indentation) (lisp-indentation) (outline) (comment-syntax) (chez-scheme highlight) (hooks)
         (options) (tables))
@@ -51,7 +52,7 @@
 
 (module %internals
   (open-ended-marks mismatched-marks no-marks lexeme-class note-changed! drop-stale-names!
-   check-main-thread repl-libraries repl-names-and-table buffer-names-and-table name-pairs)
+   check-main-thread repl-libraries repl-names-and-table buffer-names-and-table known-names scope-names-scope name-pairs)
 
   (define main-thread (get-thread-id))
 
@@ -319,9 +320,11 @@
   (define (name-pairs buffer scope)
     (scope-names-pairs (names-of buffer scope)))
 
+  (define (known-names buffer)
+    (and (modes:derived? (modes:major-mode buffer) mode) (eq-hashtable-ref buffer-names buffer #f)))
+
   (define (buffer-names-and-table buffer)
-    (let ([found (and (modes:derived? (modes:major-mode buffer) mode)
-                      (eq-hashtable-ref buffer-names buffer #f))])
+    (let ([found (known-names buffer)])
       (if found
           (cons (scope-names-names found) (scope-names-table found))
           (repl-names-and-table))))
@@ -373,6 +376,13 @@
   (unless (buffers:buffer? buffer)
     (assertion-violation 'chez-scheme:names "not a buffer" buffer))
   (car (buffer-names-and-table buffer)))
+
+(define (top-level? buffer)
+  (check-main-thread 'chez-scheme:top-level?)
+  (unless (buffers:buffer? buffer)
+    (assertion-violation 'chez-scheme:top-level? "not a buffer" buffer))
+  (let ([found (known-names buffer)])
+    (and found (memq 'repl (car (scope-names-scope found))) #t)))
 
 (define (find-name buffer spelling)
   (check-main-thread 'chez-scheme:find-name)

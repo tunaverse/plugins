@@ -1,4 +1,5 @@
 #!tuna
+(plugin (completion-test picking))
 (import (tuna) (completion) (commands) (hooks) (layout) (views) (minibuffer) (test-user) (test-runner))
 
 (define (session) (views:call-with-view (layout:selected-view) completion:current-session))

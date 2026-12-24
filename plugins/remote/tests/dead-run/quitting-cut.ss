@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (remote-test) (remote-test building))
 
 (remote-test/building:start!)

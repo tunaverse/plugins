@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (agents) (ask) (buffers) (commands) (keys) (hooks) (options) (tables) (agents-test))
 
 (define (question id) (agents:question id (string-append "May I " id "?") agents-test:yes-or-no))

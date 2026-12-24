@@ -1,4 +1,5 @@
 #!tuna
+(plugin (remote-test container))
 (import (options) (ask) (processes) (timers) (test-runner) (downloads) (remote) (only (host) host-user-home))
 
 ;; Another computer in a container of podman, reached as box: its user, user

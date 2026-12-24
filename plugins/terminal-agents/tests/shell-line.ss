@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (terminal-agents) (terminal-agents shell-line))
 
 (define commands terminal-agents/shell-line:commands)

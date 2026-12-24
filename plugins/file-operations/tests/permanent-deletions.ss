@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (ask) (document) (buffers) (files) (files-test) (files-test trash) (file-operations) (file-operations-test))
 
 (define asked-and-said file-operations-test:asked-and-said)

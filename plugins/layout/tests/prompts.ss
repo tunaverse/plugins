@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (layout) (layout-split) (layout-tabs) (layout-float) (editing) (echo-area) (minibuffer)
         (completion) (buffer-picker) (help) (status-line) (views) (buffers) (options) (tables) (commands) (keys)
         (layout-test parts) (layout-test focus))

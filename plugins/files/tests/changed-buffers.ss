@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (options) (ask) (commands) (buffers) (files) (files-test))
 
 (options:set! files:require-final-newline #t)

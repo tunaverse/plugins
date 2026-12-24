@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (hooks) (tables) (modes) (ask) (buffers) (views) (layout)
         (echo-area) (minibuffer) (completion) (files) (files attributes) (dired) (dired-test))
 

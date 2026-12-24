@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (options) (buffers) (document) (buffers-test md) (buffers-test lists) (buffers-test form) (buffers-test cards) (buffers-test))
 
 (define at buffers-test:at)

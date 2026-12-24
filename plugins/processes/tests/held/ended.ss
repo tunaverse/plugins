@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (processes) (processes-test holding))
 
 ;; The program ends once its Tuna has, so its exit reaches no Tuna.

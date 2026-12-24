@@ -1,4 +1,5 @@
 #!tuna
+(plugin shell-commands-test)
 (import (test-runner) (options) (commands) (layout) (views) (buffers) (document) (minibuffer) (echo-area) (runs))
 
 (define (view) (layout:selected-view))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (timers) (buffers) (document) (views) (layout) (layout-split) (scratch))
 
 (define (shown v) (let ([b (views:buffer v)]) (and b (buffers:name b))))

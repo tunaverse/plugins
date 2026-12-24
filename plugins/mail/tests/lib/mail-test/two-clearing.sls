@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail-test two-clearing))
 (import (test) (test-runner) (mail store) (mail-test maildir))
 
 (define ids (map (lambda (n) (format "both~a@x" n)) (iota 40)))

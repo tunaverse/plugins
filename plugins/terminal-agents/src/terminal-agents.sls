@@ -1,4 +1,5 @@
 #!tuna
+(plugin terminal-agents)
 (import (agents) (agents looking) (terminal) (processes) (layout) (buffers) (ask) (saved) (hooks) (tables) (timers)
         (terminal-agents shell-line))
 

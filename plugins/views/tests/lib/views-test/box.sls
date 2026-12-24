@@ -1,4 +1,5 @@
 #!tuna
+(plugin (views-test box))
 (import (tuna) (test-browser) (cdp) (cdp page))
 
 ;; A view's scrolling box is in the shadow root of the view's element,

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (modes) (prog) (python) (auto-mode) (files) (buffers) (views) (layout) (keys) (commands) (hooks) (options)
         (tables) (editing) (help) (lsp) (test-user) (buffers-test) (modes-test text) (modes-test fill) (modes-test view))
 

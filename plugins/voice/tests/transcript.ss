@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (voice transcript))
 
 (define (clean text last?) (call-with-values (lambda () (clean-text text last?)) list))

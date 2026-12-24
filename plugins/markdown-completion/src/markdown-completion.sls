@@ -1,4 +1,5 @@
 #!tuna
+(plugin markdown-completion)
 (import (markdown) (completion) (files) (languages) (buffers) (document) (views) (modes) (jobs) (hooks) (options)
         (only (markdown anchors) address-parts) (markdown-completion destination))
 

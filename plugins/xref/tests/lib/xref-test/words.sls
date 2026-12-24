@@ -1,4 +1,5 @@
 #!tuna
+(plugin (xref-test words))
 (import (buffers) (document) (views) (files) (syntax) (hooks) (xref))
 
 (define code (string-append (getenv "HOME") "/code"))

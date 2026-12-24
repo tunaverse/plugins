@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (test-runner) (acp-test fake))
 ;; The files this one runs import it, so a system that does not load it
 ;; skips this file too.

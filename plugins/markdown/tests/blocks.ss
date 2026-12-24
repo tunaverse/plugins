@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (markdown) (buffers-test))
 
 (define sample

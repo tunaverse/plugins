@@ -1,4 +1,5 @@
 #!tuna
+(plugin paths)
 (import (prefix (paths text) text:))
 
 (define (%check who v)

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (jsonrpc-test servers))
 (import (buffers) (document) (processes) (jsonrpc) (json-rpc) (test-runner))
 
 (define %records 0)

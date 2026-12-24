@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (commit-graph))
 
 (define (direct id) (commit-graph:edge id (commit-graph:edge-kind direct)))

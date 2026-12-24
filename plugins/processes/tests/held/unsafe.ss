@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (processes))
 
 (test "a held start where a folder on the way to the sockets is not the user's alone runs the program unheld"

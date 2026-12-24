@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (undo) (buffers) (document) (files) (undo-log-test session))
 
 (define reports '())

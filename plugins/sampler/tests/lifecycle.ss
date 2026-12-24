@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (jobs) (timers) (hooks) (timeseries) (sampler))
 
 (jobs:define-worker (scripted input emit receive)

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail-test sending))
 (import (processes) (hooks) (test-runner) (mail send) (mail-test maildir))
 
 (define-record-type (%server %make-server server?)

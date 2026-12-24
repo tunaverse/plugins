@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (ask) (files) (ui) (git) (git-mode) (git-changes) (git-status-test) (git-test repositories) (git-changes-test))
 
 (define write! git-changes-test:write!)

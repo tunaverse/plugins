@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test)
         (only (completion matcher) pattern? pattern-matcher make-store store-add! store-clear! store-sort! store-matches pattern-spans group-order))
 

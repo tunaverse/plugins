@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (processes) (processes-test holding))
 
 (test "a plugin that asks for its programs is told of one whose holder still starts, once it has"

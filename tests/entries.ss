@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (hooks) (tables) (entries target) (entries helper))
 
 (define (shouted) (let ([names (getprop 'entries 'shouted '())]) (putprop 'entries 'shouted '()) (reverse names)))

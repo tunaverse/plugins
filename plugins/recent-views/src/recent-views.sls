@@ -1,4 +1,5 @@
 #!tuna
+(plugin recent-views)
 (import (layout) (commands) (hooks) (options) (timers))
 
 (options:define-option delay 1.5 (lambda (v) (and (real? v) (finite? v) (not (negative? v))))

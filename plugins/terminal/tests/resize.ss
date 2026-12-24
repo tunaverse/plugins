@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (views) (terminal) (terminal-test) (views-test page))
 
 (define desktop (views-test/page:open 200))

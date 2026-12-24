@@ -1,4 +1,5 @@
 #!tuna
+(plugin (modes-test view))
 (import (buffers) (modes))
 
 (define %viewing (make-weak-eq-hashtable))

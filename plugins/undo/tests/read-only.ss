@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (views) (layout) (buffers) (files) (undo) (editing) (undo-test edits) (files-test))
 
 (buffers:define-layer fence (read-only))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (ask) (commands) (profiler) (profiler recording) (profiler-commands))
 
 (define said '())

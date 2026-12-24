@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (design-tokens) (options) (views) (layout) (files) (files-test) (ui) (file-tree) (file-tree-test))
 
 (define names (map (lambda (n) (format "~~/app/f~a.txt" n)) (iota 100)))

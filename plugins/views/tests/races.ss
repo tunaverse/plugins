@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (views) (buffers) (document) (options) (tables) (web) (plugins) (test-user)
         (views-test page) (views-test text) (views-test md) (test-runner)
         (rename (only (chezscheme) sleep) (sleep chez:sleep)))

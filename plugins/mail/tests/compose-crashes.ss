@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (mail-test maildir) (mail-test sending))
 
 (mail-test/maildir:require-programs! '("notmuch" "msmtp" "python3"))

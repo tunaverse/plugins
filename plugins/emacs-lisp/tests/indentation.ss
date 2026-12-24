@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (emacs-lisp) (buffers) (document) (modes) (tables) (indentation) (editing) (sexp-test scene))
 
 (define (indented marked)

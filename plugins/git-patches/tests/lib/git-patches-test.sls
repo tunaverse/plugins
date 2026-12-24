@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-patches-test)
 (import (options) (ask) (git) (git-mode) (git-status-test) (git-test repositories))
 
 (define (git! . arguments) (apply git-test/repositories:git! "repo" arguments))

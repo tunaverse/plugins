@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (ask) (options) (hooks) (buffers) (processes) (terminal))
 
 (define marks '())

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (haml) (commands) (keys) (layout) (tables) (views) (buffers) (document) (ui) (ui-test) (ui-test forest)
         (ui-test staging))
 

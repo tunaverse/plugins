@@ -1,4 +1,5 @@
 #!tuna
+(plugin layout-float)
 (import (layout) (layout-split) (buffers) (document) (views) (keys) (commands) (web) (haml) (tables))
 
 (define %self (current-owner))

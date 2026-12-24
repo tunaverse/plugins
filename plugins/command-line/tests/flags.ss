@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (plugins) (command-line-test))
 
 (define evaluated '())

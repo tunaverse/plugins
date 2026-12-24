@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes) (json) (test-pi))
 
 (define (ref object key) (let ([pair (assoc key object)]) (and pair (cdr pair))))

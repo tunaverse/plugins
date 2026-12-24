@@ -1,3 +1,4 @@
+#!tuna
 (import (buffers))
 
 (buffers:make "notes" "one\ntwo\nthree\n")

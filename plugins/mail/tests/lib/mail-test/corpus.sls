@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail-test corpus))
 (import (tables) (mail store) (mail-test maildir))
 
 (define (make!)

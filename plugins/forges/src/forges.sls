@@ -1,4 +1,5 @@
 #!tuna
+(plugin forges)
 (import (tables))
 
 (define-enumeration kind (github gitlab forgejo gitea sourcehut bitbucket) %kinds)

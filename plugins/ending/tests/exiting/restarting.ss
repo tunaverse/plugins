@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (hooks) (options) (ask) (commands) (ending) (ending-test session))
 
 (define marker (string-append (getenv "HOME") "/restarted"))

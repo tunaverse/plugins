@@ -1,4 +1,5 @@
 #!tuna
+(plugin chez-scheme-completion)
 (import (completion) (chez-scheme) (syntax) (buffers) (document) (views) (modes) (prog) (hooks))
 
 ;; The entry runs after every command while its session lives, so the
@@ -85,7 +86,16 @@
                          (completion:region start end
                            (%sources-for buffer (%head? buffer (buffers:document buffer) start)))))))))))
 
-(define (%add-name-region) (hooks:add-local! completion:find-region name-region))
+;; A language server does not know the names at the top level.
+(define (top-level-sources region)
+  (let ([own (and (chez-scheme:top-level? (views:buffer (views:current))) (name-region))])
+    (if (and own (fx= (completion:region-start own) (completion:region-start region)))
+        (completion:region-sources own)
+        '())))
+
+(define (%add-name-region)
+  (hooks:add-local! completion:find-region name-region)
+  (hooks:add-local! completion:joining-sources top-level-sources))
 
 ;; Any buffer may mention a Tuna name, as *Help* or a chat does, but in
 ;; another language's program a symbol is that language's, as Embark

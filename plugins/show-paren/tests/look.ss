@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (show-paren) (design-tokens-test css) (sexp-test scene))
 
 (define rules (design-tokens-test/css:file-rules "show-paren/show-paren.css"))

@@ -1,3 +1,4 @@
+#!tuna
 (import (saved) (tuna) (test) (test-runner) (processes))
 
 ;; The shell that waits for the Tuna says how it ended: dash "Killed",

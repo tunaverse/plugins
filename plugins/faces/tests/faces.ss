@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (web) (tables) (buffers) (views) (faces))
 
 (buffers:define-layer highlights)

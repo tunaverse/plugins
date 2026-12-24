@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (mail imap))
 
 (define (shown folders) (map (lambda (b) (list (server-folder-name b) (server-folder-path b))) folders))

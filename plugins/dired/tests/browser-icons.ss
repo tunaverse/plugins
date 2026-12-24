@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp page) (options) (buffers) (views) (layout)
         (codicons) (material-icons) (python) (dired) (dired-test) (views-test settled) (views-test box))
 

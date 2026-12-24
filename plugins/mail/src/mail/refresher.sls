@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail refresher))
 (import (mail cleanup))
 
 (define-record-type (%refresher %make-refresher refresher?)

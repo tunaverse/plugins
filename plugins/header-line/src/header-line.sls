@@ -1,4 +1,5 @@
 #!tuna
+(plugin header-line)
 (import (views) (layout) (ui) (web) (haml) (tables))
 
 (tables:define-table segments

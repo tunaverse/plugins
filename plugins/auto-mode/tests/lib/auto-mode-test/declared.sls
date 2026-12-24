@@ -1,4 +1,5 @@
 #!tuna
+(plugin (auto-mode-test declared))
 (import (languages) (modes) (hooks) (tables))
 
 (tables:define-table keymap "Keys.")

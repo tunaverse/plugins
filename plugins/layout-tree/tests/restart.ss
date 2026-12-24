@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (test-runner))
 
 (test "a saved layout that holds a tree of each name shows both again after a restart"

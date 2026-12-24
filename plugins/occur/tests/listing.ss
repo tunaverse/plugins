@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (saved) (buffers) (document) (views) (layout) (layout-split) (minibuffer)
         (completion) (jump-history) (search) (occur) (isearch-test) (occur-test) (minibuffer-test screen))
 

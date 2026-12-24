@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (web) (tables) (design-tokens-test css) (jetbrains-mono))
 
 (define rules (design-tokens-test/css:file-rules "jetbrains-mono/jetbrains-mono.css"))

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (status-line-test lighters))
 (import (modes) (hooks) (tables))
 
 (tables:define-table wrap-keys "Keys while wrap mode is on.")

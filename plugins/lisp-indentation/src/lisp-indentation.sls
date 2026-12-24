@@ -1,4 +1,5 @@
 #!tuna
+(plugin lisp-indentation)
 (import (buffers) (document) (syntax) (indentation) (comment-syntax))
 
 (define-record-type (sexp %make-sexp sexp?)

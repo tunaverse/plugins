@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (git) (git-test repositories))
 
 (define (file i) (string-append "f" (number->string (+ 1 (mod i 300))) ".txt"))

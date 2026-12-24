@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (timers) (buffers) (document) (files) (hooks) (undo) (undo-log disk)
         (undo-log-test session) (undo-log-test logs))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-remote) (options) (buffers) (document) (files) (auto-revert) (file-watch-test) (auto-revert-test))
 
 (define (home name) (file-watch-test:home name))

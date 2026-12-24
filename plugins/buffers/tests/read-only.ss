@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (document) (buffers) (buffers-test))
 
 (buffers:define-layer kept (read-only))

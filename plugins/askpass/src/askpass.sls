@@ -1,4 +1,5 @@
 #!tuna
+(plugin askpass)
 (import (program-requests) (ask) (hooks))
 
 (hooks:define-hook askers

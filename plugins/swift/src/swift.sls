@@ -1,4 +1,5 @@
 #!tuna
+(plugin swift)
 (import (lsp) (languages) (modes) (prog) (indentation) (hooks) (options) (tables))
 
 (tables:define-table keymap "Keys in Swift buffers.")

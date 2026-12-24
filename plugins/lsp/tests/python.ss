@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (buffers) (document) (views) (layout)
         (files) (xref) (completion) (completion-list) (layout-float) (completion-popup) (diagnostics) (python) (lsp) (lsp-test servers)
         (lsp-test installed))

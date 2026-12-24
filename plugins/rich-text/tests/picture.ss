@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (rich-text picture))
 
 (define (bytes . hex)

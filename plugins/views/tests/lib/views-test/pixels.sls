@@ -1,4 +1,5 @@
 #!tuna
+(plugin (views-test pixels))
 (import (tuna) (test-browser) (cdp) (cdp page) (views-test settled))
 
 (define install-js

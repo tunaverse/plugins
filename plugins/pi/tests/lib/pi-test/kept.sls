@@ -1,4 +1,5 @@
 #!tuna
+(plugin (pi-test kept))
 (import (tuna) (agents) (pi client) (chat) (pi) (saved) (test-pi) (test-user) (test-runner) (pi-test chat) (pi-test turns))
 
 (define sessions '("working" "asks" "aside" "finished" "seen" "failed" "below" "meanwhile"))

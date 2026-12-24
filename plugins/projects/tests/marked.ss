@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-remote) (projects) (projects-test trees))
 
 (define (violation thunk)

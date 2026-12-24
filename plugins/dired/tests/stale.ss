@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers) (dired) (dired-test))
 
 (dired-test:touch! "s/f.txt" "f\n")

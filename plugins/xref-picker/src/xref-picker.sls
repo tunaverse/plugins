@@ -1,4 +1,5 @@
 #!tuna
+(plugin xref-picker)
 (import (xref) (jump-history) (completion) (files) (projects) (buffers) (document) (views) (layout) (commands) (keys) (faces) (options) (tables)
         (timers) (saved))
 

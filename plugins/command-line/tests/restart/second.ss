@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (buffers) (document) (views) (layout) (files) (command-line-test))
 
 (test-runner:wait-until (lambda () (command-line-test:showing? "g.txt")))

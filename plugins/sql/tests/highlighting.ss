@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (sql) (treesit-install-test installed))
 
 (test "SQL is coloured by nvim-treesitter's queries once its grammar is built"

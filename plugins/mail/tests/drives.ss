@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (mail drives) (mail questions) (mail-test maildir))
 
 (define (folder! name mode)

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (diff) (git) (git-test repositories) (git-apply-test patches))
 
 (define (raised-message thunk)

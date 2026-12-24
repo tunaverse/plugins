@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-changes)
 (import (git) (git-mode) (git-apply) (git-diff) (git-commit) (git-branches) (git-remotes) (git-stash) (git-tags) (git-log) (git-sequence)
         (git-status) (ui) (file-icons) (icons) (files) (file-watch) (layout) (layout-split) (layout-tabs) (status-line) (views) (buffers) (modes) (text) (undo)
         (commands) (keys) (transient) (ask) (editing) (completion) (document) (haml) (web) (hooks) (options) (tables) (saved) (git-changes paths)

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (document) (buffers) (files) (command-line) (files-test session))
 
 (test-runner:wait-until (lambda () (and (= 2 (length (files:buffers))) (files-test/session:showing? "b.txt"))))

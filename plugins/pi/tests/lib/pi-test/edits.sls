@@ -1,4 +1,5 @@
 #!tuna
+(plugin (pi-test edits))
 (import (test-pi))
 
 ;; The second message's turn was stopped, so leaving it asks nothing.

@@ -1,3 +1,4 @@
+#!tuna
 (source plugins (git "https://github.com/tunaverse/plugins"))
 (import (tuna) (tables))
 

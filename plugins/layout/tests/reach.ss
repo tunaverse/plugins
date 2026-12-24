@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (layout) (layout-split) (layout-tabs) (layout-float) (echo-area) (minibuffer)
         (status-line) (views) (buffers) (document)
         (layout-test parts) (layout-test focus) (views-test page))

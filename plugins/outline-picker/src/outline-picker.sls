@@ -1,4 +1,5 @@
 #!tuna
+(plugin outline-picker)
 (import (outline) (completion) (jump-history) (buffers) (views) (layout) (files) (projects) (modes) (commands) (keys)
         (syntax) (saved) (tables))
 

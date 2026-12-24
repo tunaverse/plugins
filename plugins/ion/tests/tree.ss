@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (buffers) (document) (hooks) (lsp) (syntax-tree) (ion) (ion-test server))
 
 (define path (ion-test/server:in-project "tree.ion"))

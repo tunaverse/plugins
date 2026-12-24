@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (saved) (plugins) (saved-test files)
         (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 
@@ -72,7 +73,7 @@
 (test "the initial value must be plain data that passes the check"
   (for-each
     (lambda (name definition)
-      (write-module! name (string-append "#!tuna\n(import (saved))\n" definition "\n"))
+      (write-module! name (string-append "#!tuna\n(plugin " name ")\n(import (saved))\n" definition "\n"))
       (check-raises assertion-violation? (load-module! (list (string->symbol name)))))
     '("wrong-value" "not-plain" "no-check")
     '("(saved:define-saved wrong 'x list?)" "(saved:define-saved wrong (vector car) vector?)"
@@ -135,7 +136,7 @@
 (test "a converter must be a procedure"
   (for-each
     (lambda (name converters)
-      (write-module! name (string-append "#!tuna\n(import (saved))\n(saved:define-saved wrong '() list? " converters ")\n"))
+      (write-module! name (string-append "#!tuna\n(plugin " name ")\n(import (saved))\n(saved:define-saved wrong '() list? " converters ")\n"))
       (check-raises assertion-violation? (load-module! (list (string->symbol name)))))
     '("no-writer" "no-reader") '("'x values" "values 'x")))
 

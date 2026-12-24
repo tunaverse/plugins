@@ -1,4 +1,5 @@
 #!tuna
+(plugin (icons-test scaled))
 (import (tuna) (test-browser) (cdp page) (views) (views-test settled))
 
 (define (open!) (test-browser:open (page-options [width 1200] [height 1000])))

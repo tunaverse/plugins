@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (design-tokens) (buffers) (layout) (editing) (echo-area) (web) (rich-text) (rich-text-test page))
 
 (define page (test-browser:open (page-options [width 600] [height 500] [color-scheme (color-scheme light)])))

@@ -1,4 +1,5 @@
 #!tuna
+(plugin editing)
 (import (document) (buffers) (views) (commands) (keys) (modes) (kill-ring) (undo) (layout) (web) (syntax)
         (syntax characters) (ask) (jump-history) (indentation) (hooks) (options) (tables))
 

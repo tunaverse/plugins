@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (hooks) (processes) (runs) (remote-test))
 
 (hooks:add! runs:ended (lambda (b end) (spawn-task (lambda (restore) (exit 0)))))

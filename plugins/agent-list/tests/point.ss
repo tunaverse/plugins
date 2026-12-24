@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (agents) (agents-test) (options) (buffers) (views) (layout) (agent-list) (agent-list-test))
 
 (define shop agent-list-test:shop)

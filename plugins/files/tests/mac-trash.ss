@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (files) (files attributes) (files-test))
 
 (unless (memq (machine-type) '(ta6osx tarm64osx))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (tables) (options) (document) (languages) (treesit) (python) (treesit highlight) (treesit-test grammar) (treesit-test session))
 
 (define python python:python)

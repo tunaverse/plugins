@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (lisp-indentation) (chez-scheme) (buffers) (document) (modes) (indentation) (options))
 
 (define (buffer-of text)

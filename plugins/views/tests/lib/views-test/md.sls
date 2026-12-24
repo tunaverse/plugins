@@ -1,4 +1,5 @@
 #!tuna
+(plugin (views-test md))
 (import (buffers) (document) (views) (haml))
 
 (define (draw-doc node view) (haml (:article.md-doc (views:draw-children view node))))

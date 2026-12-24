@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (test-user) (sidebar) (layout) (timers) (sidebar-test panels))
 
 (define outline sidebar-test/panels:outline)

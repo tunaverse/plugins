@@ -1,4 +1,5 @@
 #!tuna
+(plugin voice)
 (import (web) (jobs) (downloads) (ask) (hooks) (options) (tables))
 
 (define %self (current-owner))

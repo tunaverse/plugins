@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (markdown) (markdown-test commands))
 
 (test "atx 1 on a line, as markdown-mode"

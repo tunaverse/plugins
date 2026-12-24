@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (faces) (docs-at-point))
 
 (define (raised? who message)

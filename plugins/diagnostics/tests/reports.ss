@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (buffers) (document) (files) (views) (layout)
         (docs-at-point) (diagnostics) (diagnostics-test marks) (diagnostics-test reporter))
 

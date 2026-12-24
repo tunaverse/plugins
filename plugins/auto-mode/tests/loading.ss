@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (modes) (files) (buffers) (tables))
 
 (define (home-file name) (string-append (getenv "HOME") "/" name))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (cdp) (cdp page) (design-tokens) (options) (buffers) (views) (layout) (ui) (git) (git-mode)
         (git-diff) (git-status) (git-log) (git-log-test) (git-status-test) (git-test repositories))
 

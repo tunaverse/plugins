@@ -1,4 +1,5 @@
 #!tuna
+(plugin prog)
 (import (modes) (files) (hooks) (options) (tables))
 
 (tables:define-table keymap

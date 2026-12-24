@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp page) (json) (hooks) (keys) (commands) (views) (layout) (buffers) (document) (editing)
         (markdown) (markdown-test page) (dired) (dired-test) (git) (git-status) (git-status-test) (views-test settled))
 

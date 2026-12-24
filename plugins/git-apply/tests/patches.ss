@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (git-apply-test patches))
 
 (test "bytes that are not UTF-8 stay as they were, and a user's apply.whitespace neither fixes nor refuses the selection"

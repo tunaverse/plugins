@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (test-runner))
 
 (test "commands the configuration defines, and its hook entries, as a module's code sees them"

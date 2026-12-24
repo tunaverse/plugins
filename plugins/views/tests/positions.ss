@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (views) (buffers) (document) (options) (tables) (views-test md))
 
 (define (root-of v) (document:token (buffers:document (views:buffer v)) 0))

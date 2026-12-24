@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (agents) (pi client) (pi-test kept))
 
 (test "after a restart every chat's state is as it was, but for the turn that ended meanwhile"

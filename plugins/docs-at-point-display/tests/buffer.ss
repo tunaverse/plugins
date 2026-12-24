@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (timers) (buffers) (document) (views) (modes)
         (layout) (layout-split) (editing) (faces) (echo-area) (markdown) (docs-at-point) (docs-at-point-display) (docs-at-point-display-test signatures))
 

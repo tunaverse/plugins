@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (eval-test caught-reports) (test-runner) (test-user) (hooks) (tables) (saved) (commands) (keys) (buffers) (views) (layout) (layout-split)
         (editing) (echo-area) (undo) (minibuffer) (completion) (files) (chez-scheme) (chez-scheme-completion) (eval)
         (eval-test) (completion-test picking))

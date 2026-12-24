@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (ask) (hooks) (commands) (modes) (syntax) (jobs) (layout)
         (views) (buffers) (document) (completion) (completion-popup) (chez-scheme) (editing) (undo) (dabbrev))
 

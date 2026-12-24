@@ -1,4 +1,5 @@
 #!tuna
+(plugin diff-sections-test)
 (import (diff) (ui) (buffers) (document) (views) (layout) (modes) (test-user))
 
 (define (parse . parts)

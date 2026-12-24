@@ -1,4 +1,5 @@
 #!tuna
+(plugin (help-test harpo))
 (import (commands) (keys) (modes) (hooks) (options) (tables) (saved))
 
 (commands:define-command (honk)

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (options) (keys) (buffers) (views) (layout) (layout-split) (files) (echo-area)
         (next-error) (diagnostics) (diagnostics-list) (diagnostics-list-test lists))
 

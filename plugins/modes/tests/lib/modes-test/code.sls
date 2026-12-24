@@ -1,4 +1,5 @@
 #!tuna
+(plugin (modes-test code))
 (import (modes) (prog) (modes-test fill) (hooks) (options) (tables))
 
 (tables:define-table keymap "Keys in code buffers.")

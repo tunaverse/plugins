@@ -1,4 +1,5 @@
 #!tuna
+(plugin (status-line-test cursors))
 (import (ui) (status-line) (layout) (views) (keys) (commands) (haml) (tables))
 
 (define (show-cursor-count view)

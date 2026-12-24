@@ -1,4 +1,5 @@
 #!tuna
+(plugin program-requests)
 (import (tables))
 
 (define %request-token

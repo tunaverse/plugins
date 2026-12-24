@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mode-icons-test marks))
 (import (icons))
 
 (icons:define-set marks

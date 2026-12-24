@@ -1,4 +1,5 @@
 #!tuna
+(plugin diff-mode)
 (import (files) (processes) (buffers) (document) (views) (layout) (auto-mode) (modes) (keys) (commands) (ask) (next-error) (outline)
         (faces) (kill-ring) (web) (hooks) (options) (tables))
 

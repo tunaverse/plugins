@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (test-user) (layout) (layout-tree) (buffers) (views) (layout-tree-test) (layout-tree-test windows))
 
 (test "after a restart the views hold the same trees, each drawn from the layout of now and open again"

@@ -1,4 +1,5 @@
 #!tuna
+(plugin lua)
 (import (languages) (modes) (prog) (hooks) (tables))
 
 (tables:define-table keymap "Keys in Lua buffers.")

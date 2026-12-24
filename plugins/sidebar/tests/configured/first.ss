@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (sidebar) (layout) (layout-tabs) (buffers) (document) (views))
 
 (define (tab-names tabs) (map (lambda (c) (buffers:name (views:buffer (layout:part-view c)))) (layout-tabs:tabs tabs)))

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail cleanup))
 
 ;; A stop runs winders and no handler. A winder also runs at each pause of
 ;; a main-thread task, after which the task goes on, and once more when a

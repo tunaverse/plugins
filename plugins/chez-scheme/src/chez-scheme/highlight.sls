@@ -93,28 +93,25 @@
     (if (list? clause) (filter spec-datum? (cdr clause)) '()))
 
   ;; A scope lists its sources in the order that resolves a name. A
-  ;; module's body imports (tuna replaced) inside its first line's
-  ;; libraries and outside its own imports, and a configuration loads
-  ;; into the REPL's environment, the only file with use-plugin lines.
+  ;; plugin's body imports (tuna replaced) inside its first line's
+  ;; libraries and outside its own imports, and a file that is no plugin's
+  ;; or library's is evaluated in the REPL's environment, as a
+  ;; configuration is, which is the only file with use-plugin lines.
   (define (scope-of items)
     (let* ([first-line (and (pair? items) (eq? (caar items) 'line) (cdar items))]
-           [line-specs (cond
-                         [(equal? first-line "#!tuna") '((tuna replaced) (chezscheme) (tuna))]
-                         [else '()])]
-           [module-file? (pair? line-specs)])
-      (let loop ([items items] [specs '()] [own #f] [found? module-file?] [configuration? #f])
+           [tuna? (equal? first-line "#!tuna")]
+           [module-file? (and tuna? (assq 'plugin items) #t)]
+           [line-specs (if module-file? '((tuna replaced) (chezscheme) (tuna)) '())])
+      (let loop ([items items] [specs '()] [own #f] [library? module-file?] [configuration? (and tuna? (not module-file?))])
         (if (null? items)
-            (list (cond
-                    [(not found?) '(repl)]
-                    [configuration? (append (reverse specs) '(repl))]
-                    [else (append (reverse specs) line-specs)])
+            (list (append (reverse specs) (if (and library? (not configuration?)) line-specs '(repl)))
                   own module-file?)
             (let ([item (car items)])
               (case (car item)
-                [(import) (loop (cdr items) (append (reverse (cdr item)) specs) own #t configuration?)]
-                [(use-plugin) (loop (cdr items) (if (cdr item) (cons (list (cdr item)) specs) specs) own #t #t)]
+                [(import) (loop (cdr items) (append (reverse (cdr item)) specs) own library? configuration?)]
+                [(use-plugin) (loop (cdr items) (if (cdr item) (cons (list (cdr item)) specs) specs) own library? #t)]
                 [(library) (loop (cdr items) (append (reverse (cadr item)) specs) (caddr item) #t configuration?)]
-                [else (loop (cdr items) specs own found? configuration?)]))))))
+                [else (loop (cdr items) specs own library? configuration?)]))))))
 
   (define (names-table pairs)
     (let ([names (make-hashtable string-hash string=?)])
@@ -263,7 +260,7 @@
                  [else
                   (let ([parent (and (eq? (frame-place f) 'body) (cadr frames))])
                     (cond
-                      [(and (eq? (frame-place f) 'top) (member word '("import" "use-plugin")))
+                      [(and (eq? (frame-place f) 'top) (member word '("import" "use-plugin" "plugin")))
                        (frame-scope-set! f (string->symbol word))]
                       [(and parent (eq? (frame-kind parent) 'library) (string=? word "import") (not (frame-specs parent)))
                        (frame-scope-set! f 'import-clause)]))
@@ -339,6 +336,15 @@
                 [(import) (set! items (cons (cons 'import (clause-specs datum)) items))]
                 [(use-plugin)
                  (set! items (cons (cons 'use-plugin (and (pair? (cdr datum)) (symbol? (cadr datum)) (cadr datum))) items))]
+                [(plugin)
+                 (when (and (list? datum) (pair? (cdr datum)))
+                   (if (null? (cddr datum))
+                       (set! items (cons '(plugin) items))
+                       (for-each
+                         (lambda (form)
+                           (when (and (pair? form) (eq? (car form) 'import))
+                             (set! items (cons (cons 'import (clause-specs form)) items))))
+                         (cddr datum))))]
                 [(import-clause) (frame-specs-set! (car frames) (clause-specs datum))])))
           (when (eq? (frame-kind f) 'library)
             (set! items (cons (list 'library (or (frame-specs f) '()) (frame-library-name f)) items))))

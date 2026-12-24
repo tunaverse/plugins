@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp) (cdp page) (clipboard) (echo-area))
 
 (define page (test-browser:open (page-options [width 800] [height 500])))

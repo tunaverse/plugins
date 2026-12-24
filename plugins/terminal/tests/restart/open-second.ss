@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (commands) (buffers) (views) (layout) (terminal))
 
 (test "after a restart plain terminal:open returns to the shell used last, and C-u 1 to *terminal*"

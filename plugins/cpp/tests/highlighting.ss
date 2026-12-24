@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (cpp) (treesit-install-test installed))
 
 (test "C++ is coloured by nvim-treesitter's queries, which extend C's, once its grammar is built"

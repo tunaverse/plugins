@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (test-runner) (cdp page) (haml) (tables) (web) (buffers) (document) (views) (layout) (icons)
         (icons-test glyphs) (icons-test more-glyphs) (icons-test pictures) (views-test settled) (views-test pixels))
 

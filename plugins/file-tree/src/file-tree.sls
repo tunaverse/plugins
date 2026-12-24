@@ -1,4 +1,5 @@
 #!tuna
+(plugin file-tree)
 (import (ui) (layout-split) (file-operations) (shell-commands) (file-watch) (file-icons) (icons) (projects) (files) (files attributes) (files reading)
         (buffers key-hash) (completion) (ask) (layout) (views) (buffers) (document) (modes) (mode-icons) (commands) (keys) (jobs)
         (saved) (web) (haml) (hooks) (options) (tables))

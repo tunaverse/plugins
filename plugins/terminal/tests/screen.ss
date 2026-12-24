@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (ask) (buffers) (document) (views) (files) (files disk) (terminal) (terminal-test))
 
 ;; macOS's clear, ncurses 5.7's, leaves the scrollback, where ncurses 6's

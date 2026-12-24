@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (hooks) (runs) (remote-test) (remote-test building))
 
 (define (hang! ms)

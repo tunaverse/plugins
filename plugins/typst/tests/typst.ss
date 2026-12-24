@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (typst) (languages) (modes) (prog) (auto-mode) (syntax) (buffers) (document) (tables) (comment)
         (lsp) (treesit-test) (sexp-test scene))
 

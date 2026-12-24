@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes) (processes-test holding))
 (import (terminal-agents) (terminal-test))
 

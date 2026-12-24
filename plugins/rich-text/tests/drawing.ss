@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (buffers) (document) (views) (layout) (tables) (web) (undo) (kill-ring) (echo-area) (rich-text) (rich-text-test page))
 
 (define (view) (layout:selected-view))

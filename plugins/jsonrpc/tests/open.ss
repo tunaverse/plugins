@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (timers) (buffers) (json) (json-rpc) (jsonrpc) (jsonrpc-test servers))
 
 (define (stream-connection name handlers . events)

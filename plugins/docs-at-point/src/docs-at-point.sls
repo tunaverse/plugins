@@ -1,4 +1,5 @@
 #!tuna
+(plugin docs-at-point)
 (import (buffers) (views) (layout) (commands) (modes) (hooks) (options) (timers) (scopes))
 
 (define %self (current-owner))

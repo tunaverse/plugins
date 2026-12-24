@@ -1,4 +1,5 @@
 #!tuna
+(plugin (scratch-test kept))
 (import (saved) (test-runner) (undo-log disk))
 
 (define (folder) (string-append (getenv "HOME") "/.local/share/tuna/scratch"))

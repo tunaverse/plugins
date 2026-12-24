@@ -1,4 +1,5 @@
 #!tuna
+(plugin (processes-test held))
 (import (test) (test-runner))
 
 (define (passes file home)

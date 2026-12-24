@@ -1,3 +1,4 @@
+#!tuna
 (import (saved) (tuna) (test) (test-runner) (options) (kill-ring)
         (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 

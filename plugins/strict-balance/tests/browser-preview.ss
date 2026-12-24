@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp page) (options) (modes) (views) (layout) (buffers) (document)
         (chez-scheme) (ion) (strict-balance) (web-test relay) (views-test previews) (views-test settled))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (options) (buffers) (search) (search-test) (pcre2))
 
 (define b (search-test:text-buffer "q" "Vector vector-ref  vector\tref (car x)\n"))

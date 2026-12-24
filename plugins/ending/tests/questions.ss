@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (options) (ask) (commands) (keys) (tables) (ending))
 
 ;; Every reader refuses unless a test queues a yes, so no test ends this

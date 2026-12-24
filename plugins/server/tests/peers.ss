@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes) (options) (json) (net) (net unix) (server-test))
 
 (unless (and (server-test:another-user?) (processes:program-path "socat"))

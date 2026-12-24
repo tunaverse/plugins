@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (kill-ring))
 
 (test "after a restart the ring holds the saved texts, newest first, the yank pointer at the newest"

@@ -1,4 +1,5 @@
 #!tuna
+(plugin connection)
 (import (ui) (web) (icons) (haml) (tables))
 
 ;; Only the page can time its own trip, and only the page is there to say

@@ -1,4 +1,5 @@
 #!tuna
+(plugin diagnostics-list)
 (import (diagnostics) (next-error) (status-line) (ui) (projects) (files) (buffers) (document) (views)
         (layout) (editing) (modes) (commands) (keys) (faces) (haml) (hooks) (options) (tables))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (commands) (processes) (pi client) (pi-test reopening) (processes-test holding))
 
 (test "stop-unclaimed ends no program a plugin asked for but could not reach"

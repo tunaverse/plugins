@@ -1,4 +1,5 @@
 #!tuna
+(plugin profiler)
 (import (timings) (jobs) (hooks) (options) (plain-data)
         (only (profiler recording) make-recording make-track make-timing make-run make-sample run-batch)
         (rename (only (profiler recording) write-recording read-recording)

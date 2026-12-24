@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (views) (layout) (buffers) (saved) (commands) (agents) (ui) (kill-ring) (ask) (timers)
         (chat) (chat branches) (chat tree) (chat looking) (chat moves) (chat conversation) (chat source) (chat-test fake-trees) (chat-test) (chat-test picking))
 

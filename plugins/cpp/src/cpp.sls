@@ -1,4 +1,5 @@
 #!tuna
+(plugin cpp)
 (import (languages) (modes) (prog) (hooks) (tables))
 
 (tables:define-table keymap "Keys in C++ buffers.")

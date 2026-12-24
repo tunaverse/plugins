@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (layout) (layout-split) (layout-tabs) (layout-float) (layout-tree)
         (views) (buffers) (document) (ui) (keys) (options) (tables) (web)
         (layout-tabs-test parts) (layout-test focus) (layout-tree-test))

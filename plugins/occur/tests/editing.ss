@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (hooks) (modes) (buffers) (document) (views) (layout) (layout-split) (editing) (undo)
         (search) (occur) (isearch-test) (occur-test))
 

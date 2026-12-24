@@ -1,4 +1,5 @@
 #!tuna
+(plugin (keys-test pusher))
 (import (keys) (tables) (test-user))
 
 (tables:define-table keymap "Pushed while the module is loaded.")

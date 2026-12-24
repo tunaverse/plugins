@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (files system))
 
 ;; A guard with no clause for a condition re-enters the body that raised

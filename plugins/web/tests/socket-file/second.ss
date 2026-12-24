@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (web) (options) (web-test http))
 
 (define first-socket (call-with-input-file (string-append (getenv "HOME") "/first-socket") read))

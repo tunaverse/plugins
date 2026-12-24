@@ -1,4 +1,5 @@
 #!tuna
+(plugin mail)
 (import (buffers) (modes) (views) (editing) (undo) (keys) (commands) (layout) (hooks) (options) (tables) (saved) (ask) (files)
         (document) (rich-text) (browse-url)
         (mail store) (mail sync) (mail send) (mail list) (mail view) (mail compose) (mail accounts) (mail setup) (mail questions) (mail folders) (mail cleanup) (mail holding)

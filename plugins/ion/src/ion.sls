@@ -1,4 +1,5 @@
 #!tuna
+(plugin ion)
 (import (lsp) (languages) (modes) (prog) (projects) (files) (buffers) (document) (views) (commands) (keys) (ask) (faces)
         (undo) (docs-at-point) (sexp) (jsonrpc) (syntax) (syntax-tree) (haml) (hooks) (options) (tables)
         (only (json-rpc) json-rpc-error? json-rpc-error-code json-rpc-error-data) (only (json) json->string) (ion describe))

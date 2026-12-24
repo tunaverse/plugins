@@ -1,4 +1,5 @@
 #!tuna
+(plugin actions)
 (import (completion) (minibuffer) (keys) (commands) (views) (layout) (editing) (sexp) (comment) (kill-ring) (web) (ask)
         (buffers) (ui) (browse-url) (faces) (hooks) (options) (tables))
 

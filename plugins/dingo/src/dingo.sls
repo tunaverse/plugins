@@ -1,4 +1,5 @@
 #!tuna
+(plugin dingo)
 (import (languages) (modes) (prog) (hooks) (tables) (options) (jobs) (buffers) (document) (auto-mode) (comment-syntax)
         (sexp) (at-syntax) (only (at-syntax lexer) header-command) (dingo lexer))
 

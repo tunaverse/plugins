@@ -1,4 +1,5 @@
 #!tuna
+(plugin rainbow-delimiters)
 (import (syntax) (syntax-highlighting) (buffers) (views) (modes) (web) (options) (tables))
 
 (modes:define-minor-mode mode

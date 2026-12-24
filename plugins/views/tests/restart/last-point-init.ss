@@ -1,3 +1,4 @@
+#!tuna
 (import (buffers) (views) (test-runner))
 
 ;; A batch's end binds every view to the buffer of its name, the restored

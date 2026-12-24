@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (keys) (buffers) (document) (views) (layout) (commands) (files) (undo)
         (docs-at-point-display) (lsp) (ion) (ion-test server))
 

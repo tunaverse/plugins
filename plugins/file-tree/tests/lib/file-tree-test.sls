@@ -1,4 +1,5 @@
 #!tuna
+(plugin file-tree-test)
 (import (test-runner) (test-user) (eval-test caught-reports) (files-test) (files-test trash) (options) (hooks) (files) (layout) (views) (buffers) (document) (ui)
         (file-watch) (file-tree))
 

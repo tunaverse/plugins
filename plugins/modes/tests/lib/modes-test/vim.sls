@@ -1,4 +1,5 @@
 #!tuna
+(plugin (modes-test vim))
 (import (keys) (views) (modes) (commands) (hooks) (tables))
 
 (tables:define-table normal-keymap "Keys in normal state, where typing inserts nothing.")

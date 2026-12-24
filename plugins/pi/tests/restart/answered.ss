@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (pi client) (pi-test) (pi-test reopening))
 
 (test "the chat has its Pi back and no question"

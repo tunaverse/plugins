@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (tables) (views) (web) (ansi-colors) (prefix (ghostty) ghostty:))
 
 (define (read-stretches . texts)

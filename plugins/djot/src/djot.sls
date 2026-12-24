@@ -1,4 +1,5 @@
 #!tuna
+(plugin djot)
 (import (languages) (modes) (text) (hooks) (tables))
 
 (tables:define-table keymap "Keys in Djot buffers.")

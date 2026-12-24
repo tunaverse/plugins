@@ -1,4 +1,5 @@
 #!tuna
+(plugin (ask-test scratch))
 (import (buffers) (commands) (ask))
 
 (commands:define-command (kill-scratch)

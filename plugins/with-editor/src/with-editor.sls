@@ -1,4 +1,5 @@
 #!tuna
+(plugin with-editor)
 (import (files) (buffers) (layout) (modes) (keys) (commands) (ask) (program-requests) (hooks) (options) (tables))
 
 (define-record-type (%edit %make-edit %edit?)

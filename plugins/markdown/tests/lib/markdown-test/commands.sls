@@ -1,4 +1,5 @@
 #!tuna
+(plugin (markdown-test commands))
 (import (tuna) (test-user) (test-runner) (buffers) (document) (views) (layout) (modes) (options) (minibuffer) (kill-ring) (keys) (hooks)
         (commands) (completion) (markdown) (markdown-test source))
 

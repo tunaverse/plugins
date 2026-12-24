@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (terminal) (terminal-test))
 
 (test "after a SIGKILL with no screen saved, the terminal replays the shell's kept output: its screen is as an uninterrupted run's, and each title change, bell and reply happens once"

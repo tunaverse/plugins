@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (options) (commands) (keys) (modes) (buffers) (document) (views) (layout) (layout-split) (files) (diff-mode) (diff-mode-test))
 
 (define path diff-mode-test:path)

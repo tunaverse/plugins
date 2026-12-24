@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (tables) (file-icons) (file-icons-test marks) (file-icons-test open-marks) (file-icons-test notes))
 
 (define (closed name) (file-icons:for-folder name #f))

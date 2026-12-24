@@ -1,4 +1,5 @@
 #!tuna
+(plugin clipboard)
 (import (web) (views) (layout) (keys) (editing) (kill-ring) (ask) (hooks) (options) (tables))
 
 ;; A paste puts its text on the kill ring, where this plugin would copy

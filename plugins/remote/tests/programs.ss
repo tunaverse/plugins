@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (timers) (jobs) (processes) (runs) (buffers) (remote) (remote-test) (processes-test recorder) (processes-test family))
 
 (remote-test:set-up!)

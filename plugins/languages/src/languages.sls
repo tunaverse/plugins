@@ -1,4 +1,5 @@
 #!tuna
+(plugin languages)
 (import (modes) (tables))
 
 (tables:define-table mode

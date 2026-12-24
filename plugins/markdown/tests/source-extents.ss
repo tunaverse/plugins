@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers) (document) (syntax-highlighting) (markdown-test source))
 
 (define spans markdown-test/source:spans)

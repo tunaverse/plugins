@@ -1,4 +1,5 @@
 #!tuna
+(plugin (transient-test extra))
 (import (transient) (transient-test magit) (commands))
 
 (define %squashes '())

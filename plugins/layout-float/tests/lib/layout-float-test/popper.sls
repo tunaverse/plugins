@@ -1,4 +1,5 @@
 #!tuna
+(plugin (layout-float-test popper))
 (import (layout-float) (buffers))
 
 (define (show! view)

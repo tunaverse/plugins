@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (pi-test reopening) (processes-test holding))
 
 (define (new-home name init)

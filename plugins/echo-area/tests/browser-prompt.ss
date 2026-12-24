@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (cdp page) (design-tokens) (faces) (tables) (keys) (layout) (echo-area) (buffers))
 
 (buffers:make "*scratch*" "")

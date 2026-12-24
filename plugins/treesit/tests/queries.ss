@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (tables) (options) (hooks) (ask) (modes) (syntax-highlighting)
         (languages) (treesit) (python) (syntax-highlighting-test) (treesit-test) (treesit-test grammar))
 
@@ -13,7 +14,7 @@
 (define pyish-queries (treesit-test:home-file ".config/tuna/lib/pyish/queries/python/highlights.scm"))
 
 (treesit-test:write-file! (treesit-test:home-file ".config/tuna/lib/pyish.sls")
-  "#!tuna\n(import (languages) (modes) (python) (hooks) (tables))\n(tables:define-table keymap \"Keys.\")\n(hooks:define-hook mode-hook \"Setup.\")\n(modes:define-major-mode mode (keymap keymap) (hook mode-hook))\n(languages:define-language \"pyish\" (mode mode) (grammar python:python))\n")
+  "#!tuna\n(plugin pyish)\n(import (languages) (modes) (python) (hooks) (tables))\n(tables:define-table keymap \"Keys.\")\n(hooks:define-hook mode-hook \"Setup.\")\n(modes:define-major-mode mode (keymap keymap) (hook mode-hook))\n(languages:define-language \"pyish\" (mode mode) (grammar python:python))\n")
 (import (pyish))
 
 (test "Python's own query file sits in the python plugin's folder, which treesit searches as it searches every loaded plugin's: an assignment's target is a definition"

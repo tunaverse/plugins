@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (haml) (design-tokens) (views) (layout) (buffers) (document) (editing) (isearch)
         (flash) (flash-test) (line-picker) (views-test settled) (views-test box) (views-test own))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (cdp) (cdp page) (buffers) (layout) (rich-text) (rich-text-test page))
 
 (define page (test-browser:open (page-options [width 390] [height 700])))

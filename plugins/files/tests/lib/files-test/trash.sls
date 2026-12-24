@@ -1,4 +1,5 @@
 #!tuna
+(plugin (files-test trash))
 (import (files) (jobs)
         (only (files disk) true-folders-path failure? failure-message failure-irritants failure-base-condition))
 

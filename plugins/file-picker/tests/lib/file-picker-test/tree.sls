@@ -1,4 +1,5 @@
 #!tuna
+(plugin (file-picker-test tree))
 
 (define (path name) (string-append (getenv "HOME") "/" name))
 

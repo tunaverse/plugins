@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers) (views) (layout) (file-tree) (file-tree-test))
 
 (test "the folders open below it are open at the next start"

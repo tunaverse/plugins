@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (tables) (hooks) (keys) (modes) (buffers) (document) (views) (layout)
         (layout-split) (editing) (files) (jump-history) (ui) (outline) (outline-list) (outline-test toy) (ui-test forest))
 

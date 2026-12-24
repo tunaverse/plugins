@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (file-tree-test) (git-file-tree-test) (git-test repositories))
 
 ;; Not imported here, so that the tree is there before it is loaded.

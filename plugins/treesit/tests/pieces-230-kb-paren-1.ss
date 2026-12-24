@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (languages) (treesit) (python) (treesit-test) (treesit-test grammar)
         (treesit-test pieces))
 

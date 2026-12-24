@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail-test maildir))
 (import (processes) (options) (tables) (ask) (test-runner) (mail store) (mail send))
 
 (define (require-programs! programs)

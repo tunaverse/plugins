@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (tables) (commands) (keys) (views) (buffers) (kill-ring) (editing) (editing-test scene))
 
 (editing-test/scene:take-said!)

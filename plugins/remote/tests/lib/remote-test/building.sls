@@ -1,4 +1,5 @@
 #!tuna
+(plugin (remote-test building))
 (import (test-runner) (buffers) (document) (processes) (runs) (remote-test))
 
 ;; A build of some seconds on the pretended computer.

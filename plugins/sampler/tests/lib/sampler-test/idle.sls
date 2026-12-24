@@ -1,4 +1,5 @@
 #!tuna
+(plugin (sampler-test idle))
 (import (jobs) (sampler))
 
 (jobs:define-worker (%quiet input emit receive)

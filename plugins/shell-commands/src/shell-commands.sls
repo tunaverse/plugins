@@ -1,4 +1,5 @@
 #!tuna
+(plugin shell-commands)
 (import (runs) (compilation-errors) (processes) (minibuffer) (ask) (files) (file-operations) (layout) (views) (editing) (kill-ring) (buffers) (document)
         (modes) (commands) (keys) (completion) (hooks) (options) (tables) (saved))
 

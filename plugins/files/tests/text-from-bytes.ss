@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers) (document) (files) (files disk) (files-test))
 
 (define (joined . parts)

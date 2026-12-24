@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (processes) (agents) (agents-test) (agents-test kept))
 
 (agents-test/kept:tell-all!)

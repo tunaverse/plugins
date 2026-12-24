@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (haml) (views) (buffers) (document) (options) (tables) (keys) (commands) (test-user)
         (views rows) (views-test page) (views-test text))
 

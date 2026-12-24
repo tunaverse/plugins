@@ -1,4 +1,5 @@
 #!tuna
+(plugin sampler)
 (import (jobs) (timers) (owned) (hooks) (timeseries))
 
 (hooks:define-hook sampled "Called with a source and the time of its reading, after its on-sample procedure returned.")

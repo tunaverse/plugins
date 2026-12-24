@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (web) (commands) (keys) (views) (buffers) (kill-ring) (undo)
         (editing) (editing-test scene)
         (rename (only (chezscheme) sleep) (sleep chez:sleep)))

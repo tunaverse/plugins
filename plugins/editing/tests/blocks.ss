@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (commands) (views) (kill-ring) (editing) (editing-test scene) (editing-test md))
 
 (define (notes)

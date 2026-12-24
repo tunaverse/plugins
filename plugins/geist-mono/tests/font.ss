@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (web) (tables) (design-tokens-test css) (geist-mono))
 
 (define rules (design-tokens-test/css:file-rules "geist-mono/geist-mono.css"))

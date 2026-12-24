@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (paths))
 
 (test "a name becomes a path on its folder's computer"

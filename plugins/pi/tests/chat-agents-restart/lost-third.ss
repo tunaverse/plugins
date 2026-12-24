@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (agents) (pi client) (pi-test chat) (pi-test turns) (pi-test kept))
 
 (test "the start after that says the same and tells nothing, until the chat works again"

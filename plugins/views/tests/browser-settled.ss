@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (views-test settled))
 
 ;; Run before the page's own scripts: while __slow is set, the facts the

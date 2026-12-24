@@ -1,4 +1,5 @@
-(import (tuna) (test) (test-runner) (test-user) (hooks) (commands) (keys) (buffers) (document) (views) (modes) (layout) (editing) (auto-mode)
+#!tuna
+(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (commands) (keys) (buffers) (document) (views) (modes) (layout) (editing) (auto-mode)
         (files) (prog) (minibuffer) (completion) (layout-float) (completion-popup) (completion-annotations)
         (chez-scheme) (chez-scheme-completion) (chez-scheme-test scheme-buffers))
 
@@ -151,6 +152,50 @@
     (check-equal? '("zeppo:%tune") (texts))
     (quit!)))
 
+(define (complete-beside! content typed)
+  (let ([b (buffers:make "beside.ss" content)]
+        [other (lambda ()
+                 (completion:region (- (views:point (view)) (string-length typed)) (views:point (view))
+                   (list (completion:source (candidates (vector (cons "zeppo:sing" 'other) (cons "zeppo:mine" 'other)))))))])
+    (modes:set-major-mode chez-scheme:mode b)
+    (show! b)
+    (wait-for-names b)
+    (hooks:add! completion:find-region other)
+    (complete! typed)
+    (let ([found (map (lambda (row) (list (car row) (cadr row))) (rows))])
+      (quit!)
+      (hooks:remove! completion:find-region other)
+      (buffers:kill! b)
+      found)))
+
+(test "in a script that imports, the running Tuna's names join another entry's, each once; in a module's or a library's file the other entry's stand alone"
+  (check-equal? '(("zeppo:mine" other) ("zeppo:sing" other) ("zeppo:%tune" zeppo:%tune) ("zeppo:volume" zeppo:volume))
+                (complete-beside! "(import (buffers))\n\n" "zeppo:"))
+  (for-each
+    (lambda (content)
+      (check-equal? '(("zeppo:mine" other) ("zeppo:sing" other)) (complete-beside! content "zeppo:")))
+    '("#!tuna\n(plugin beside)\n(import (zeppo))\n\n" "(library (beside) (export) (import (zeppo)))\n\n")))
+
+(test "beside another entry's in a script, the names that start with the text come first, and completion:styles still finds the rest; alone they keep the usual order"
+  (options:set! completion:styles (list completion:any-order))
+  (let* ([starting? (lambda (row) (and (>= (string-length (car row)) 4) (string=? "view" (substring (car row) 0 4))))]
+         [found (complete-beside! "(import (buffers))\n\n" "view")]
+         [after (memp (lambda (row) (not (starting? row))) found)])
+    (check (starting? (car found)))
+    (check (pair? after))
+    (check (not (exists starting? after))))
+  (let ([b (buffers:make "alone.ss" "(import (buffers))\n\n")])
+    (modes:set-major-mode chez-scheme:mode b)
+    (show! b)
+    (wait-for-names b)
+    (complete! "view")
+    (let ([lengths (map (lambda (row) (string-length (car row)))
+                        (filter (lambda (row) (eq? completion:name-category (caddr row))) (rows)))])
+      (check-equal? (list-sort < lengths) lengths))
+    (quit!)
+    (buffers:kill! b))
+  (options:unset! completion:styles))
+
 (define read-outcome #f)
 
 (commands:define-command (read-scheme) "Reads a line, keeping whether it was quit."
@@ -194,7 +239,7 @@
 
 (test "a plain library's name, or a name the buffer does not have, gives no target"
   (check-equal? #f (target-at bs (end-of bs "document:text")))
-  (check-equal? #f (target-at user (end-of user "(import"))))
+  (check-equal? #f (target-at user (end-of user "(zeppo"))))
 
 (test "a buffer with no Scheme scope gets the REPL's names, but a program in another language has no Scheme names"
   (let ([prose (buffers:make "prose" "see buffers:insert! here\n")])

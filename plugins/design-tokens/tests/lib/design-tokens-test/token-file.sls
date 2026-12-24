@@ -1,4 +1,5 @@
 #!tuna
+(plugin (design-tokens-test token-file))
 (import (design-tokens-test css) (design-tokens-test colours))
 
 (define text (design-tokens-test/css:file-text "design-tokens/design-tokens.css"))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (plugins) (options) (hooks) (tables) (scopes) (plugins-test))
 
 (define (at-repl form) (plugins-test:at-repl form))

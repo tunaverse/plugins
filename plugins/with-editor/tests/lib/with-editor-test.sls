@@ -1,4 +1,5 @@
 #!tuna
+(plugin with-editor-test)
 (import (options) (ask) (buffers) (views) (layout) (processes) (git) (program-requests) (with-editor) (test-runner))
 
 (define (home-path name) (string-append (getenv "HOME") "/" name))

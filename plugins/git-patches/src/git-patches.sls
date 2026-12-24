@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-patches)
 (import (git) (git-mode) (git-diff) (with-editor) (files) (transient) (ask) (buffers) (layout) (modes) (keys) (commands)
         (options) (tables))
 

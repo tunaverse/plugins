@@ -1,4 +1,5 @@
 #!tuna
+(plugin conflicts-test)
 (import (options) (hooks) (commands) (ask) (buffers) (document) (files) (views) (layout) (conflicts) (test-user) (test-runner))
 
 ;; The files a test's check calls conflicted, by path, and how often the

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (web) (tables) (timers))
 
 (tables:set! web:page-attributes "data-on:web-test-note__window" "@tunaEvent({type: 'note', text: evt.detail})")

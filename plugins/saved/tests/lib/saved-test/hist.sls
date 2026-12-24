@@ -1,4 +1,5 @@
 #!tuna
+(plugin (saved-test hist))
 (import (saved))
 (saved:define-saved entries '() list?)
 (saved:define-saved stored 0 fixnum?)

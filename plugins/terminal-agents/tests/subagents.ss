@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (terminal) (terminal-test reporting) (agents) (terminal-agents) (terminal-agents-test))
 
 (define state terminal-agents-test:state)

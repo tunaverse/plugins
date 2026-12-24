@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail accounts))
 (import (mail store) (mail servers) (mail imap) (mail sign-in) (mail disk) (mail drives) (mail on-thread) (mail refresher) (mail cleanup)
         (processes) (saved) (tables) (hooks) (files) (plugins)
         (only (host) host-real-path) (only (mail html) clean-text))

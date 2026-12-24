@@ -1,4 +1,5 @@
 #!tuna
+(plugin (flash-test rainbow))
 (import (test) (test-browser) (test-runner) (cdp page) (keys) (views) (layout) (buffers) (options) (flash))
 
 ;; A label is drawn as its element's ::before, so its colours are the

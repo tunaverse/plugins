@@ -1,4 +1,5 @@
 #!tuna
+(plugin hooks)
 (import (scopes) (owned))
 
 ;; A hook's global entries live in owned's set of its full name, so its

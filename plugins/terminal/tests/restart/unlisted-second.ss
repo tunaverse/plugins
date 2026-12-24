@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (terminal) (terminal-test))
 
 (test "a shell taken back without its saved entry tells its commands by its marks; another program is its terminal's own"

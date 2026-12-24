@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (hooks) (timers) (modes) (buffers) (document) (views) (layout)
         (files) (auto-mode) (projects) (completion) (completion-popup) (markdown) (markdown-completion) (completion-test picking)
         (markdown-test source) (projects-test trees))

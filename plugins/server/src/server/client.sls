@@ -1,4 +1,5 @@
 #!tuna
+(plugin (server client))
 (import (json) (json-rpc) (json-rpc framing) (net) (net unix) (only (tuna version) tuna-version)
         (only (plugins files) runtime-folder) (only (host) host-path-owner-and-mode) (only (process) pid-alive?)
         (only (datetime) format-date-time instant->zoned-date-time make-instant local-time-zone))

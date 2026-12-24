@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (commit-graph) (git-test repositories))
 
 (define git! git-test/repositories:git!)

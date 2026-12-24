@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (options) (ask) (downloads) (downloads-test))
 
 (downloads-test:launched!)

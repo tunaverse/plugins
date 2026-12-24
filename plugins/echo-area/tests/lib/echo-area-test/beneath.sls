@@ -1,4 +1,5 @@
 #!tuna
+(plugin (echo-area-test beneath))
 ;; Loaded before echo-area, so its advice on report is beneath the
 ;; plugin's: it keeps a report the test causes off standard error while the
 ;; plugin's advice still shows and logs it. Threads report too, so the

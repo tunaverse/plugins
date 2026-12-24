@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail store))
 (import (processes) (jobs) (options) (hooks) (tables) (ask) (plugins) (json) (mail cleanup)
         (only (mail html) clean-text))
 

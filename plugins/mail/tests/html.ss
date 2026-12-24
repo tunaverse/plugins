@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (mail html))
 
 (define asked '())

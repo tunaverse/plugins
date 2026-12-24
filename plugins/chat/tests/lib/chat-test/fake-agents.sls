@@ -1,4 +1,5 @@
 #!tuna
+(plugin (chat-test fake-agents))
 (import (chat-test fake-talks) (agents) (chat) (chat conversation) (chat drawing) (chat pictures) (chat questions) (chat source) (buffers) (document) (views) (modes) (hooks) (tables) (saved) (haml))
 
 (saved:define-saved echo-history '() list?)

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (buffers) (views) (layout) (layout-split) (layout-tabs) (minibuffer) (files) (files-test)
         (ui) (file-tree) (file-tree-test))
 

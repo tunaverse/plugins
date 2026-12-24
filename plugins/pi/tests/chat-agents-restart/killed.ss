@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (pi-test kept) (processes-test holding))
 
 (pi-test/kept:make-all!)

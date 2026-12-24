@@ -1,4 +1,5 @@
 #!tuna
+(plugin difftastic-test)
 (import (test-runner) (test-user) (buffers) (views) (layout) (ui) (git) (git-mode) (git-status) (git-status-test) (git-test repositories))
 
 ;; A rewrapped call and an edit of a number, as difftastic tells them

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (options) (ask) (files) (files-test session))
 
 (define keys '("y" "l" "n" "l"))

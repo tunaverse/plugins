@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (hooks) (options) (tables) (commands) (keys))
 
 (commands:define-command (first-command) "Does nothing." (void))

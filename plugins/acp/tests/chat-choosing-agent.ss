@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (keys) (options) (tables) (buffers) (views) (layout) (files) (chat) (acp client) (acp)
         (acp-test) (acp-test fake) (chat-test) (chat-test picking) (acp-test chat))
 

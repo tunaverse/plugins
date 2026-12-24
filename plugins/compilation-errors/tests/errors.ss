@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (tables) (options) (buffers) (views) (layout) (layout-split) (processes) (runs) (next-error)
         (compilation-errors) (compilation-errors-test))
 

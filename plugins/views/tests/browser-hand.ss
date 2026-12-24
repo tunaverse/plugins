@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (cdp) (cdp page) (haml) (views) (layout) (buffers) (document) (views-test md) (views-test settled) (views-test box))
 
 ;; Blocks whose heights differ a hundredfold, as a chat's or a mixed

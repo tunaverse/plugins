@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (eval-test caught-reports) (options) (buffers) (files) (files-test))
 
 (define (joined parts separator)

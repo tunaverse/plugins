@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (ask) (search) (saved) (buffers) (minibuffer) (files) (files-test) (files-test trash) (file-operations)
         (file-operations-test))
 

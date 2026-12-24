@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (timers) (processes) (processes-test holding))
 
 (define ids (processes-test/holding:kept "flood-programs"))

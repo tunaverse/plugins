@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (undo) (buffers) (commands) (document) (files) (undo-log-test session))
 
 (define path (undo-log-test/session:home-path "c.txt"))

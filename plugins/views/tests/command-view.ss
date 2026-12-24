@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (commands) (layout) (buffers) (views) (kill-ring))
 
 (define (raised? who text)

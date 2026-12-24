@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (racket) (treesit-install-test installed))
 
 (test "Racket is coloured by nvim-treesitter's queries once its grammar is built"

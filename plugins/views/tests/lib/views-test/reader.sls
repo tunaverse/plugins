@@ -1,4 +1,5 @@
 #!tuna
+(plugin (views-test reader))
 (import (tuna) (buffers) (document) (json))
 
 ;; A reading of what a view's own lines show that shares nothing with

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (pi drawing))
 (import (pi client) (buffers) (document) (views) (web) (haml) (tables) (chat drawing) (chat pictures) (chat questions) (chat text))
 
 (define (%refuse-edits node edit) #f)

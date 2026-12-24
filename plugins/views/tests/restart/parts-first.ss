@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (layout) (views) (buffers) (views-test session))
 
 (define v (layout:selected-view))

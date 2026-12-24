@@ -1,4 +1,5 @@
 #!tuna
+(plugin (processes-test fake-holder))
 (import (net) (net unix) (rename (only (chezscheme) fork-thread) (fork-thread chez:fork-thread)))
 
 ;; A holder of a later protocol version: it answers hello, which keeps its

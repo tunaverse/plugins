@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (options) (hooks) (web) (layout) (test-runner))
 
 (define (home-file name) (string-append (getenv "HOME") "/" name))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (buffers) (files) (files-test session))
 
 ;; Killed, so the next start does not visit them again.

@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-bisect)
 (import (git) (git-mode) (git-status) (git-log) (runs) (transient) (ask) (ui) (keys) (commands) (web) (hooks) (options)
         (tables))
 

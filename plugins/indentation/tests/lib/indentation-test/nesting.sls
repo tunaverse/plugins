@@ -1,4 +1,5 @@
 #!tuna
+(plugin (indentation-test nesting))
 (import (modes) (hooks) (tables) (buffers) (document) (indentation))
 
 (tables:define-table keymap)

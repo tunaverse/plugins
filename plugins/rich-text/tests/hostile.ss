@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (buffers) (document) (views) (layout) (haml) (rich-text) (rich-text-test page))
 
 (define (view) (layout:selected-view))

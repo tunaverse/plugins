@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (keys) (completion) (editing) (sexp) (comment) (actions))
 
 (define (bound keymap key) (cdr (assoc key (keys:bindings keymap))))

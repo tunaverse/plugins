@@ -1,4 +1,5 @@
 #!tuna
+(plugin test-user)
 (import (web) (keys) (layout) (views) (buffers) (document) (haml) (json) (test-runner))
 
 (define-record-type %page

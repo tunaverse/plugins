@@ -1,4 +1,5 @@
 #!tuna
+(plugin help)
 (import (keys) (commands) (lossage) (buffers) (document) (views) (layout) (modes) (completion)
         (echo-area) (ui) (web) (haml) (syntax) (chez-scheme) (hooks) (options) (tables) (saved))
 

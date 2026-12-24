@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (pi client) (test-pi) (pi-test))
 
 (define chat (pi-test:started (getenv "HOME")))

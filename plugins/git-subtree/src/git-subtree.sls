@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-subtree)
 (import (git) (git-mode) (transient) (ask) (keys) (commands) (tables))
 
 (transient:define-menu menu "Importing another repository's history under a folder, and exporting a folder's history." (title "Subtree"))

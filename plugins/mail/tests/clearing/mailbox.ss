@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (mail store) (mail-test maildir) (mail-test two-clearing))
 
 (mail-test/maildir:sample!)

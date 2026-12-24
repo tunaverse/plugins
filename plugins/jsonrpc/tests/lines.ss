@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes) (jsonrpc) (jsonrpc-test servers))
 
 (define (starts? prefix line)

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (terminal) (terminal-test))
 
 (test "a terminal whose saved offset its holder no longer keeps starts again from the oldest output kept, saying that earlier output was not kept"

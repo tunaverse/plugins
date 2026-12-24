@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (icons) (codicons) (file-icons) (file-icons-test open-marks))
 
 (test "where no set of file icons has a plain folder there is none, though a set of interface icons has one"

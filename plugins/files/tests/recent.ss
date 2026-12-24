@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (options) (commands) (buffers) (files) (files-test))
 
 (define (home name) (files-test:expand (string-append "~/" name)))

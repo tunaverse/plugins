@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (editing) (comment) (editing-test scene) (sexp-test scene))
 
 (test "comment:region comments the region's lines"

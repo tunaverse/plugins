@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail questions))
 (import (ask) (files) (paths) (tables)
         (mail store) (mail servers) (mail accounts) (mail sign-in) (mail drives) (mail send) (mail parts) (mail setup) (mail cleanup)
         (only (mail html) clean-text))

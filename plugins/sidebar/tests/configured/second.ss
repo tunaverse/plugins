@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (sidebar) (layout) (layout-tabs) (layout-tree) (buffers) (document) (views))
 
 (test "after a restart the saved tabs hold the buffers the configuration registered, and nothing was placed again"

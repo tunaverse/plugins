@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (views) (buffers) (views-test session) (views-test fill))
 
 (define todo (buffers:make "todo" "one\n"))

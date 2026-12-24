@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (c) (treesit-install-test installed))
 
 (test "C is coloured by nvim-treesitter's queries once its grammar is built"

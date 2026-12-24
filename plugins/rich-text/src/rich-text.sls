@@ -1,4 +1,5 @@
 #!tuna
+(plugin rich-text)
 (import (buffers) (document) (views) (ui) (commands) (keys) (editing) (faces) (web) (haml) (browse-url) (ask) (tables)
         (prefix (only (url) string->url url-username url-password) url:))
 

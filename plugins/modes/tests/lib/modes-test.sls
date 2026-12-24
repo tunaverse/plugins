@@ -1,4 +1,5 @@
 #!tuna
+(plugin modes-test)
 (import (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 
 ;; Chez finds a module stale when its source is newer than its object, and

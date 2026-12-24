@@ -1,4 +1,5 @@
 #!tuna
+(plugin (views-test session))
 ;; Each start makes the buffer and the atom again, as a configuration
 ;; would, since a saved view waits for a buffer of its name.
 (import (saved) (tuna) (buffers) (document) (views) (views-test md))

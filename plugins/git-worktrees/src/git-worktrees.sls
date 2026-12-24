@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-worktrees)
 (import (git) (git-mode) (git-status) (git-branches) (dired) (files) (transient) (ask) (buffers) (ui) (keys) (commands)
         (options) (tables))
 

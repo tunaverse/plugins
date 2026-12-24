@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (timers) (jobs) (processes) (test-remote) (prefix (processes running) running:) (only (process) spawn-error?) (only (remote-server job) clock-with-sleep)
         (rename (only (chezscheme) fork-thread) (fork-thread chez:fork-thread)))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (options) (views) (editing) (electric-pair) (sexp-test scene))
 
 (define after sexp-test/scene:after)

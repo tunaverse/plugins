@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (web) (keys) (options) (tables) (buffers) (document) (ask) (editing) (minibuffer)
         (browse-url) (native) (minibuffer-test screen))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner))
 
 ;; A form of its own, so it loads before layout.

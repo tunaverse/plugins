@@ -1,4 +1,5 @@
 #!tuna
+(plugin mode-icons)
 (import (buffers) (views) (modes) (languages) (icons) (ui) (tables))
 
 (tables:define-table icons

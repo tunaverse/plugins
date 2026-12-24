@@ -1,4 +1,5 @@
 #!tuna
+(plugin lucide)
 (import (icons))
 
 (icons:define-set lucide

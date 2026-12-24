@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (buffers) (terminal) (processes-test holding))
 
 ;; The kill question is the user's to remove, as Emacs's

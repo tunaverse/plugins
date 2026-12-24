@@ -1,4 +1,5 @@
 #!tuna
+(plugin file-picker)
 (import (paths) (completion) (minibuffer) (files) (file-operations) (projects) (jobs) (ask) (layout) (commands) (keys) (buffers) (document) (views) (faces)
         (only (file-picker folders) name-starts restarted-name) (prefix (paths text) text:) (hooks) (options) (tables) (saved))
 

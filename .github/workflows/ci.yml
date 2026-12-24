@@ -160,7 +160,7 @@ jobs:
           # czlsp's process library, chez-analysis's (analysis posix), is
           # Linux's alone, so lsp's czlsp test is skipped on macOS.
           [ "$RUNNER_OS" = Linux ] || exit 0
-          for r in chez-lsp:de24c13138dc63ebd7161200c7e6c17ccab93ee2 chez-analysis:db0fec705e582ae97db35504e8f880b6edf32995 chez-fmt:b86fbe7f3e721f3eba17fe96931be4bdeebdbf98; do
+          for r in chez-lsp:61a44edf563181da35c8a443c785fd37e82723cc chez-analysis:45448817beff39426443f726bb5cea22a2219d61 chez-fmt:b86fbe7f3e721f3eba17fe96931be4bdeebdbf98; do
             git init -q ~/czlsp/"${r%%:*}"
             git -C ~/czlsp/"${r%%:*}" fetch -q --depth 1 "https://github.com/jaybonthius/${r%%:*}.git" "${r#*:}"
             git -C ~/czlsp/"${r%%:*}" checkout -q FETCH_HEAD

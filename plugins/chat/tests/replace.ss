@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (buffers) (views) (chat) (chat conversation) (chat-test fake-talks) (chat-test fake-agents) (chat-test))
 
 (define home (getenv "HOME"))

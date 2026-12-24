@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail send))
 (import (mail store) (mail accounts) (mail sign-in) (mail on-thread) (mail disk) (processes) (timers) (options) (hooks) (tables) (ask) (plugins)
         (only (plugins locks) try-lock-file! unlock-file!)
         (only (mail html) clean-text)

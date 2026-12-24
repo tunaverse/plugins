@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers) (processes) (terminal) (test-remote))
 
 (test "a terminal in a folder on another computer is refused and leaves no buffer"

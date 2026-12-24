@@ -1,4 +1,5 @@
 #!tuna
+(plugin (ui-test status))
 (import (ui) (buffers))
 
 (buffers:define-kind header)

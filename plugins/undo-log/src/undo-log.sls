@@ -1,4 +1,5 @@
 #!tuna
+(plugin undo-log)
 (import (buffers) (files) (undo) (undo-log disk) (undo-log writer) (ask) (hooks) (options) (scopes) (saved) (plugins)
         (only (host) host-real-path))
 

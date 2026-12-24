@@ -1,4 +1,5 @@
 #!tuna
+(plugin layout-tree-test)
 (import (buffers) (document) (views) (layout) (ui) (test-user) (ui-test forest))
 
 (define (view tree) (layout:find-view tree))

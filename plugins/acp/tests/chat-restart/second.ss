@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (test-runner) (test-user) (buffers) (chat) (chat conversation) (acp client) (acp) (acp-test) (chat-test) (acp-test chat))
 
 (test "the chat open at quit opens again on its session, its conversation drawn and its unsent prompt kept"

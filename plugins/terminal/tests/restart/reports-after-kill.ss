@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (terminal) (terminal-test) (terminal-test reporting) (terminal-test told))
 
 (test "after a SIGKILL every terminal has what was saved, with its times"

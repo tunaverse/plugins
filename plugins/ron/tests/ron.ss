@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (ron) (languages) (modes) (prog) (tables)
         (files) (auto-mode) (buffers) (layout) (editing) (treesit) (treesit highlight) (treesit-test) (ask) (options))
 

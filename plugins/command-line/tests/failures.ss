@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (files) (command-line-test))
 
 (command-line-test:write-file! "e.txt" "1\n2\n3\n")

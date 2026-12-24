@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers) (document) (buffers-test md) (buffers-test))
 
 (test "an anchor stays before text inserted at it, an anchor-after moves after it, and set-anchor! moves either"

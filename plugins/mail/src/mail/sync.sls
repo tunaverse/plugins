@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail sync))
 (import (mail store) (mail servers) (mail accounts) (mail sign-in) (mail drives) (mail cleanup) (only (mail html) clean-text) (processes) (timers) (options) (scopes) (hooks) (tables) (ask) (buffers) (document) (plugins))
 
 (define %self (current-owner))

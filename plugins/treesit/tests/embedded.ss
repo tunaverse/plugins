@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (document) (modes) (languages) (syntax-highlighting) (treesit) (python) (treesit highlight)
         (treesit-test grammar) (treesit-test session) (syntax-highlighting-test marks) (syntax-highlighting-test embedding))
 

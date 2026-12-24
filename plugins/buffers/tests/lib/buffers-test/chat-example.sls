@@ -1,4 +1,5 @@
 #!tuna
+(plugin (buffers-test chat-example))
 (import (buffers) (document) (views) (haml) (saved))
 
 (define (draw-transcript node view) (haml (:div.chat (views:draw-children view node))))

@@ -1,4 +1,5 @@
 #!tuna
+(plugin scopes)
 ;; A scope's values are a vector indexed by key, so a read costs the same
 ;; however many options and hooks the scope sets. Other threads read it
 ;; while the main thread changes it: vector-set! is safe for that, and a

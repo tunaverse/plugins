@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (processes) (buffers-test))
 
 (define home (getenv "HOME"))

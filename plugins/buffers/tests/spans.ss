@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers-test span-checks) (buffers-test emacs-checks))
 
 (test "the span store agrees with a plain list on random adds, maps by stickiness, splits, takes and queries, small and large"

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (buffers) (terminal) (terminal-test))
 
 (define (fake-bash version)

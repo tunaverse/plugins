@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (hooks) (buffers) (commands) (processes) (terminal) (terminal-test) (terminal-test reporting))
 
 (define now terminal-test/reporting:now)

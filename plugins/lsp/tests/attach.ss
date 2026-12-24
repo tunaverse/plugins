@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (buffers) (modes) (languages) (files) (layout) (lsp) (lsp-test servers))
 
 (options:set! lsp:send-changes-delay 0.05)

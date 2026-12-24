@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes) (mail-test maildir) (mail-test server))
 
 (mail-test/maildir:require-programs! '("notmuch" "mbsync" "dovecot" "openssl" "python3"))

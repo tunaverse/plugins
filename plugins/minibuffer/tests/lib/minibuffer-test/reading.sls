@@ -1,4 +1,5 @@
 #!tuna
+(plugin (minibuffer-test reading))
 (import (tuna) (minibuffer) (commands) (keys) (buffers) (document) (test-user))
 
 (define-record-type (%reading %make-reading reading?)

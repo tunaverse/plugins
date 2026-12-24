@@ -1,4 +1,5 @@
 #!tuna
+(plugin (processes-test recorder))
 (import (test-runner))
 
 (define-record-type (%recorder make recorder?)

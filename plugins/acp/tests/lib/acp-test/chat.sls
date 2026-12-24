@@ -1,4 +1,5 @@
 #!tuna
+(plugin (acp-test chat))
 (import (tuna) (options) (tables) (keys) (buffers) (document) (views) (chat) (chat conversation) (acp client) (acp) (test-user) (test-runner) (acp-test)
         (acp-test fake) (chat-test))
 

@@ -1,4 +1,5 @@
 #!tuna
+(plugin diff)
 (import (jobs) (prefix (diff parse) parsed:))
 
 (define %self (current-owner))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (processes) (projects) (projects-test trees))
 
 (projects-test/trees:make!)

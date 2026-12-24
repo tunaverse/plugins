@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (views) (buffers) (document) (test-user) (views rows) (views-test page) (views-test md) (views-test text))
 
 (define seed 1)

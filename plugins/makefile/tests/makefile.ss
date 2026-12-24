@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (makefile) (languages) (modes) (prog) (auto-mode) (syntax) (buffers) (document) (comment) (options) (editing) (hooks) (keys)
         (treesit-test) (editing-test scene) (sexp-test scene))
 

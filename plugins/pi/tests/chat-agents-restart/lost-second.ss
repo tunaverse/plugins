@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (pi-test kept))
 
 (define cut-off "Failed: Pi ended in the middle of its turn")

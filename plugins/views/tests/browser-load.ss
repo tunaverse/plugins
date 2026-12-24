@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (layout) (buffers) (editing) (views-test settled))
 
 (define early

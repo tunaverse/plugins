@@ -1,4 +1,5 @@
 #!tuna
+(plugin (pi-test reopening))
 (import (tuna) (test-runner) (processes) (saved) (pi client) (test-pi) (pi-test) (hooks) (processes-test holding))
 
 (define unreachable

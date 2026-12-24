@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (views) (buffers) (views-test session))
 
 (test-runner:wait-for-batch)

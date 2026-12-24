@@ -1,4 +1,5 @@
 #!tuna
+(plugin (modes-test bound))
 (import (commands) (keys) (hooks) (modes) (tables))
 
 (tables:define-table keymap "Keys in bound buffers.")

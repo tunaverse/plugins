@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (cdp page) (options) (codicons) (layout) (views) (dired) (dired-test) (views-test settled))
 
 (dired-test:folder! "d")

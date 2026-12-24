@@ -1,4 +1,5 @@
 #!tuna
+(plugin (buffers-test md))
 (import (buffers))
 
 (buffers:define-kind doc (content nodes))

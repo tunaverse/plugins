@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (dotenv) (sh-script) (languages) (modes) (prog) (auto-mode) (syntax) (buffers) (document) (tables)
         (comment) (sexp-test scene))
 

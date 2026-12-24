@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail-test writing))
 (import (tables) (buffers) (views) (layout) (files) (test-runner) (test-user) (minibuffer) (buffer-picker) (mail) (mail store) (mail send) (mail compose)
         (mail-test maildir) (mail-test sending) (mail-test screens))
 

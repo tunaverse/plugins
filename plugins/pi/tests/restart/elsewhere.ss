@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (pi client) (pi-test))
 
 (test "a second Tuna of the data folder finds the chat's Pi held by the first: the chat says so and starts no second Pi"

@@ -1,4 +1,5 @@
 #!tuna
+(plugin layout)
 (import (buffers) (document) (views) (keys) (commands) (modes) (web) (haml) (ask) (hooks) (options) (tables) (saved) (plain-data))
 ;; This plugin's raise is a command, so Chez's goes by another name.
 (import (rename (only (chezscheme) raise) (raise raise-object)))
@@ -178,14 +179,14 @@
   (define (current-order) (current-index) view-order)
 
   (define layout-buffer #f)
-  (define popups-buffer #f)
+  (define opened-buffer #f)
   (define saved-key #f)
   (define selection-dirty? #f)
   (define known-ids '())
 
   (define (layout-doc) (buffers:document layout-buffer))
 
-  (define (popups-doc) (buffers:document popups-buffer))
+  (define (popups-doc) (buffers:document opened-buffer))
 
   ;; Each node is known by its start, which no other node of a document
   ;; shares.
@@ -970,7 +971,7 @@
       (when refusal
         (assertion-violation 'layout:delete-part! refusal node))
       (let* ([p (parent-in ix n)] [s (document:node-start n)] [e (document:node-end n)]
-             [b (if (eq? ix (current-index)) layout-buffer popups-buffer)]
+             [b (if (eq? ix (current-index)) layout-buffer opened-buffer)]
              [others (remp (lambda (c) (fx= (document:node-start c) s)) (kids-of ix p))]
              [entry (kind-entry p)] [grand (parent-in ix p)])
         (if (and grand entry (container-collapse? entry) (fx= (length others) 1))
@@ -1098,7 +1099,7 @@
                   (vector 'views:view (list (cons 'view (if b (views:id (views:make b)) (free-view-id)))
                                             (cons 'buffer (if b (buffers:name b) "*scratch*"))))))))
 
-  (define (opened-popups) popups-buffer)
+  (define (opened-popups) opened-buffer)
 
   (define (open-layout! popups-root)
     (set! layout-buffer
@@ -1106,7 +1107,7 @@
           (begin
             (set! restoring? #t)
             (buffers:make " *layout*" (or (saved-layout) (default-datum))))))
-    (set! popups-buffer (or (buffers:find " *popups*") (buffers:make " *popups*" popups-root)))
+    (set! opened-buffer (or (buffers:find " *popups*") (buffers:make " *popups*" popups-root)))
     (set! known-ids (map atom-id (append (index-atoms) (index-atom-list (popups-index)))))
     layout-buffer)
 

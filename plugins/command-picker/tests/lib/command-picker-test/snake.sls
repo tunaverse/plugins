@@ -1,4 +1,5 @@
 #!tuna
+(plugin (command-picker-test snake))
 (import (modes) (commands) (keys) (tables) (hooks))
 
 (tables:define-table keymap "Keys in snake buffers.")

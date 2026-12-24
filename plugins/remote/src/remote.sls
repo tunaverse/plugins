@@ -1,4 +1,5 @@
 #!tuna
+(plugin remote)
 (import (paths) (jobs) (tables) (processes) (program-requests) (askpass) (ask) (commands) (options) (saved) (files) (views) (ui) (status-line) (downloads) (echo-area) (plugins)
         (only (plugins files) make-folders!) (only (plugins locks) try-lock-file! unlock-file!) (only (host) host-name)
         (only (remote-server link) frame) (only (remote-server job) clock-with-sleep))

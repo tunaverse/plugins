@@ -1,4 +1,5 @@
 #!tuna
+(plugin (languages-test shellish))
 (import (languages) (modes) (hooks) (tables))
 
 (tables:define-table keymap "Keys.")

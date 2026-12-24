@@ -1,7 +1,8 @@
 #!tuna
+(plugin downloads)
 (import (ask) (processes) (commands) (options) (tables) (libcurl)
         (only (plugins store) use-entry! try-use-entry entry-built? prune-entry!)
-        (only (plugins installs) call-off-main install-id?)
+        (only (plugins installs) call-off-main) (only (plugins lines) install-id?)
         (only (plugins files) make-folders! string-prefix?) (only (host) host-open-regular-file))
 
 (define %self (current-owner))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (options) (keys) (commands) (modes) (buffers) (document) (views) (layout) (web) (editing)
         (minibuffer) (completion) (completion-list) (command-picker) (buffer-picker)
         (minibuffer-test reading) (completion-test picking) (command-picker-test snake))

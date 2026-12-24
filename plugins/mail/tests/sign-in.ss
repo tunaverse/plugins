@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes) (timers) (mail servers) (mail sign-in) (mail-test maildir) (mail-test server) (mail-test sending) (mail-test signing))
 
 (mail-test/maildir:require-programs! '("curl" "dovecot" "openssl" "python3"))

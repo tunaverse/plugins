@@ -1,4 +1,5 @@
 #!tuna
+(plugin status-line)
 (import (buffers) (document) (views) (layout) (keys) (commands) (modes) (mode-icons) (ui) (web) (haml) (editing) (syntax)
         (options) (tables))
 

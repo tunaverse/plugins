@@ -1,4 +1,5 @@
 #!tuna
+(plugin faces-test)
 (import (plugins) (tables) (web) (buffers) (document) (views) (layout) (commands) (faces) (rich-text) (dired) (haml) (minibuffer)
         (test-browser) (test-runner) (cdp) (cdp page))
 

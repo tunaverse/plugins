@@ -1,4 +1,5 @@
 #!tuna
+(plugin (completion-annotations-test gestures))
 (import (commands) (keys) (hooks) (modes) (tables))
 
 (commands:define-command (wave)

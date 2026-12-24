@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (tables) (modes) (buffers) (document) (syntax) (syntax-highlighting)
         (chez-scheme) (chez-scheme-test scheme-buffers))
 
@@ -60,9 +61,9 @@
     (tables:remove! syntax:bracket-users 'test)
     (syntax-highlighting:update!)))
 
-(test "a program's import is a keyword, as a library's is, though (rnrs) binds no such name; a list headed import elsewhere is a call"
-  (let ([p (chez-scheme-test/scheme-buffers:scheme-buffer "p.sps" "(import (rnrs))\n(f (import x))\n")])
-    (faces-become p '(("import" keyword)))))
+(test "a library's import is a keyword, though (rnrs) binds no such name; a list headed import elsewhere in it is a call"
+  (let ([p (chez-scheme-test/scheme-buffers:scheme-buffer "p.sls" "(library (p) (export) (import (rnrs)) (f (import x)))\n")])
+    (faces-become p '(("library" keyword) ("p" module) ("export" keyword) ("import" keyword)))))
 
 (test "a bracket span covers the bracket alone, without a prefix such as #( or #vu8( holds"
   (let ([v (chez-scheme-test/scheme-buffers:scheme-buffer "v.ss" "(a #(b) #vu8(1) '(c))")])

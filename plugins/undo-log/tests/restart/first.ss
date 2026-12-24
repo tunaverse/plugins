@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (buffers) (files) (layout) (views) (document) (undo-log-test session))
 
 (call-with-output-file (undo-log-test/session:home-path "a.txt") (lambda (p) (put-string p "one\ntwo\nthree\n")))

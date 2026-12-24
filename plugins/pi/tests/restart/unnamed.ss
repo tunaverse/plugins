@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (pi client) (pi-test) (pi-test reopening) (processes-test holding))
 
 (test "a chat started on the session of a held Pi that no saved chat names takes that Pi back"

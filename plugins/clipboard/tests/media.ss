@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (hooks) (commands) (web) (tables) (buffers) (document) (views) (layout) (minibuffer) (layout-split)
         (file-picker) (files) (auto-mode) (editing) (markdown) (markdown-test source) (files-test) (clipboard))
 

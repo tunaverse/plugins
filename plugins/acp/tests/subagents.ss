@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (tables) (ask) (options) (ending) (commands) (hooks) (processes) (jsonrpc) (acp client) (acp-test) (acp-test fake))
 
 (acp-test:use-fake!)

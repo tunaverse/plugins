@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (html) (treesit-install-test installed))
 
 (test "HTML is coloured by nvim-treesitter's queries once its grammar is built"

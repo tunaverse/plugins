@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (haml) (commands) (options) (keys) (layout) (layout-split) (layout-tabs) (views) (buffers) (document) (ui)
         (layout-split-test parts))
 

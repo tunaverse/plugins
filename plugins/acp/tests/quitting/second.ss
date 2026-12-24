@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (test-runner) (acp client) (acp-test) (acp-test fake))
 
 ;; acp starts the sessions it saved in a task, which runs after this form.

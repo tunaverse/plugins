@@ -1,4 +1,5 @@
 #!tuna
+(plugin (diagnostics-test linter))
 (import (buffers) (document) (diagnostics) (hooks))
 
 (define (check b)

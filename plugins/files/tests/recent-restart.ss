@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes))
 
 (define (start-with home configuration)

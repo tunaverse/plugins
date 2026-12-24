@@ -1,4 +1,5 @@
 #!tuna
+(plugin (agents acting))
 (import (agents) (actions) (completion) (hooks) (tables))
 
 (define (%acted-on) (actions:acted-on completion:agent-category))

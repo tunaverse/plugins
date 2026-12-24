@@ -1,3 +1,4 @@
+#!tuna
 (import (saved) (test) (test-runner))
 
 (define home (string-append (getenv "HOME") "/restarted"))

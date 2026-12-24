@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (buffers) (document) (files) (hooks) (undo) (undo-log-test session) (undo-log-test logs))
 
 (define names 0)

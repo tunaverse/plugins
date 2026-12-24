@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (projects) (test-remote))
 
 (define said "A program that is not held, not yet on another computer: ")

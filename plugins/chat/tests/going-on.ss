@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (hooks) (options) (ask) (buffers) (views) (chat) (chat conversation) (chat-test) (chat-test picking)
         (chat-test fake-talks) (chat-test fake-agents) (chat-test fake-workers))
 

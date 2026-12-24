@@ -1,4 +1,5 @@
 #!tuna
+(plugin text)
 (import (modes) (files) (views) (languages) (syntax) (hooks) (options) (tables))
 
 (tables:define-table keymap

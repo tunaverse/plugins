@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (options) (ask) (commands) (ending) (ending-test session))
 
 (options:set! ending:confirm-exit? #t)

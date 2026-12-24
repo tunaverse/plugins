@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (views) (buffers) (views-test session) (views-test page) (views-test text) (views-test md))
 
 (define long (buffers:make "long" (views-test/text:lines 300)))

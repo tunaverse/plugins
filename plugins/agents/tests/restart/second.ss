@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (agents) (agents-test) (agents-test kept))
 
 (test "one that had gone is there at once; the others come back with their source's first word, which says nothing yet"

@@ -1,4 +1,5 @@
 #!tuna
+(plugin completion-popup)
 (import (completion) (completion rows) (buffers) (views) (keys) (commands) (editing) (modes) (layout) (layout-float) (web) (haml) (hooks) (options) (tables) (timers))
 
 (define %self (current-owner))

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (markdown-test chat))
 (import (buffers) (document) (views) (haml) (markdown))
 
 (define (draw-reply node view) (haml (:div.reply (views:draw-children view node))))

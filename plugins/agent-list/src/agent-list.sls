@@ -1,4 +1,5 @@
 #!tuna
+(plugin agent-list)
 (import (agents) (agents looking) (agents acting) (ui) (icons) (layout) (layout-split) (layout-tabs) (transient) (completion) (files) (views)
         (buffers) (document) (modes) (commands) (keys) (timers) (saved) (web) (haml) (hooks) (options) (tables))
 

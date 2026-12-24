@@ -1,4 +1,5 @@
 #!tuna
+(plugin (ui-test maker-command))
 (import (ui) (buffers) (document) (commands) (keys))
 
 (define made (buffers:make "*made2*" (ui:list '())))

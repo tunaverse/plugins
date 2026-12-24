@@ -1,4 +1,5 @@
 #!tuna
+(plugin (file-tree-test sight))
 (import (test-browser) (cdp page) (design-tokens) (views))
 
 (define %page #f)

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (diff) (git) (git-apply-test patches))
 
 (test "lines and hunks of renamed, new and intent-to-add files"

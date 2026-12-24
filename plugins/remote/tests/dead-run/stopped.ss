@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (remote-test) (processes-test family))
 
 (test "a stop that its computer never heard of is given by the next Tuna, which shows no such build"

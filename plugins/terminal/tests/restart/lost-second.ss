@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (terminal) (terminal-test) (terminal-test reporting))
 
 (test "where output was lost, what a running program told is dropped, and the shell tells no command until its next mark"

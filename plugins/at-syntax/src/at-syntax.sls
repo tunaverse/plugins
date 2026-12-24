@@ -1,4 +1,5 @@
 #!tuna
+(plugin at-syntax)
 (import (buffers) (document) (syntax) (syntax-highlighting) (only (syntax-highlighting job) position-mapping) (faces) (tables)
         (at-syntax lexer))
 

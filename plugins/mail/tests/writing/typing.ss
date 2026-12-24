@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (test-user) (options) (buffers) (undo-log) (mail) (mail store) (mail sync) (mail compose)
         (mail-test maildir) (mail-test sending) (mail-test screens) (mail-test writing))
 

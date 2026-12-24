@@ -1,4 +1,5 @@
 #!tuna
+(plugin (chat-test fake-talks))
 (import (hooks))
 
 (hooks:define-hook changed "Called with a talk whenever it changes.")

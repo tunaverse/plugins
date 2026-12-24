@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (tables) (ask) (echo-area) (jobs) (files) (buffers) (document) (downloads) (remote) (remote-test) (downloads-test))
 
 (remote-test:set-up!)

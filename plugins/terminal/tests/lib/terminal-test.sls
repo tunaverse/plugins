@@ -1,4 +1,5 @@
 #!tuna
+(plugin terminal-test)
 (import (test-runner) (test-user) (options) (buffers) (document) (views) (layout) (web) (processes) (terminal))
 
 (define (home-file name) (string-append (getenv "HOME") "/" name))

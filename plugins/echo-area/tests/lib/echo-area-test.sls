@@ -1,4 +1,5 @@
 #!tuna
+(plugin echo-area-test)
 (import (buffers) (document) (views) (layout) (web) (test-user) (echo-area-test beneath))
 
 (define (echo-buffer) (buffers:find " *Echo Area*"))

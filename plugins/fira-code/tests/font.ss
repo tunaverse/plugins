@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (web) (tables) (design-tokens-test css) (fira-code))
 
 (define rules (design-tokens-test/css:file-rules "fira-code/fira-code.css"))

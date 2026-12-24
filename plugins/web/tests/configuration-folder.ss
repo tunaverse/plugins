@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (web) (processes))
 
 (test "a style file init.ss names by a relative path is found beside init.ss where XDG_CONFIG_HOME puts it"

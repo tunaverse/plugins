@@ -1,4 +1,5 @@
 #!tuna
+(plugin (entries target))
 (import (hooks) (tables))
 (hooks:define-hook greeted)
 (tables:define-table names)

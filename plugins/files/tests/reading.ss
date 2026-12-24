@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (files paths) (files attributes) (files reading) (files-test))
 
 (files-test:folder! "~/d")

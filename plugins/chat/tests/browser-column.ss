@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (cdp page) (design-tokens) (views) (chat) (chat conversation) (chat-test fake-talks) (chat-test fake-agents) (chat-test))
 
 (define page (test-browser:open (page-options [width 1600] [height 900] [color-scheme (color-scheme light)])))

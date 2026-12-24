@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp page) (keys) (commands) (editing) (kill-ring) (clipboard) (ask) (minibuffer) (views-test settled))
 
 ;; Keeps every text the prompt's input held on the page, a key's preview

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (plugins) (plugins-test))
 
 (define stubs
@@ -55,7 +56,7 @@
 (plugins-test:write-lib-module! '(gui-presentation) '((import (fill) (options)) (define (start!) (options:set! fill:column 100) 'presenting)))
 
 (plugins-test:commit! "vertico"
-  (list (cons "src/vertico.sls" (plugins-test:module-text '((import (options)) (options:define-option count 10 fixnum?))))))
+  (list (cons "src/vertico.sls" (plugins-test:module-text 'vertico '((import (options)) (options:define-option count 10 fixnum?))))))
 
 (define reports
   (test-runner:reports-during

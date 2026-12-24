@@ -1,3 +1,4 @@
+#!tuna
 (import (echo-area-test beneath) (tuna) (test) (test-user) (test-runner) (options) (keys) (commands)
         (timers) (editing) (echo-area) (minibuffer) (minibuffer-test reading) (minibuffer-test screen))
 

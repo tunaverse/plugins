@@ -1,3 +1,4 @@
+#!tuna
 (import (options) (persist-text-scale-test scales) (persist-text-scale))
 
 (options:set! persist-text-scale:fallback-to-previous? #f)

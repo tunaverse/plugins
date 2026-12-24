@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (web) (hooks) (options) (tables) (commands) (keys) (keys-test)
         (rename (only (chezscheme) sleep) (sleep chez:sleep)))
 

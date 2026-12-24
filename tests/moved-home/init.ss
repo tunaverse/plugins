@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (options) (test-pi) (pi client) (acp-test) (undo-log))
 
 (acp-test:use-fake!)

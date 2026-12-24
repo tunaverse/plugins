@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail-test server))
 (import (processes) (test-runner) (mail-test maildir))
 
 (define %folder #f)

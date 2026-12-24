@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (processes) (processes-test holding))
 
 (processes-test/holding:slow-holders! 3)

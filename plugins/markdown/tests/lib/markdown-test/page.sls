@@ -1,4 +1,5 @@
 #!tuna
+(plugin (markdown-test page))
 (import (buffers) (markdown))
 
 (buffers:define-kind page (content nodes))

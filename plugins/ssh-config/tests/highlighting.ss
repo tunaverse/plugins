@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (ssh-config) (treesit-install-test installed))
 
 (test "the SSH configuration is coloured by nvim-treesitter's queries once its grammar is built"

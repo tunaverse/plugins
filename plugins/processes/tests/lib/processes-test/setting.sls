@@ -1,4 +1,5 @@
 #!tuna
+(plugin (processes-test setting))
 (import (options))
 
 ;; An option such as processes:log-size reaches the threads that read

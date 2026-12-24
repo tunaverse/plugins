@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (modes) (prog) (buffers) (views) (layout) (keys) (hooks) (options) (tables) (test-user) (buffers-test) (modes-test)
         (modes-test text) (modes-test fill) (modes-test code))
 

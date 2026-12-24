@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (test-runner))
 
 (test "the configuration's modes, lighters and hook entries"

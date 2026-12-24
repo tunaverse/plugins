@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (tables) (hooks) (buffers) (terminal) (terminal-test) (terminal-test reporting) (agents) (terminal-agents) (terminal-agents-test))
 
 (define (child-reports state message)

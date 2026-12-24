@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (processes) (terminal) (terminal-test))
 
 (test "after a restart the shell's terminal comes back with its screen and scrollback and the same shell, which goes on in its folder; what it wrote meanwhile appears once"

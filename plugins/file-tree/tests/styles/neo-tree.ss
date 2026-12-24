@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (options) (hooks) (keys) (commands) (buffers) (views) (layout) (layout-float) (files) (ui) (file-operations))
 
 (use-plugin file-tree)

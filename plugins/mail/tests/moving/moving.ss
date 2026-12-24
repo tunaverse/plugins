@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (mail store) (mail accounts) (mail disk) (mail drives) (mail-test maildir) (mail-test sending) (mail-test kept))
 
 (define point (utf8->string (mail-test/maildir:read-file (mail-test/maildir:home "point"))))

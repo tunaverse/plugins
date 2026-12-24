@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (tables) (mail-test maildir) (options) (hooks) (ask) (mail store) (mail send) (mail-test sending))
 
 (define said '())

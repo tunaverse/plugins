@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (views) (layout) (buffers) (editing) (keys) (commands)
         (timers) (web-test relay) (views-test settled) (views-test box))
 (define page (test-browser:open (page-options [width 1000] [height 700]) web-test/relay:script))

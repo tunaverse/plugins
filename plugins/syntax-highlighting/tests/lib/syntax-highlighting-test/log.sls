@@ -1,4 +1,5 @@
 #!tuna
+(plugin (syntax-highlighting-test log))
 (import (modes) (auto-mode) (jobs) (faces) (syntax-highlighting) (hooks) (tables))
 
 (tables:define-table keymap "Keys in log buffers.")

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (options) (buffers) (comment-syntax))
 
 (test "with no mode setting them, a buffer has no comment syntax and the comment column is 32"

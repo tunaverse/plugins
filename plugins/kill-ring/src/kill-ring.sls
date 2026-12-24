@@ -1,4 +1,5 @@
 #!tuna
+(plugin kill-ring)
 (import (document) (buffers) (hooks) (options) (tables) (saved))
 
 (options:define-option max 120

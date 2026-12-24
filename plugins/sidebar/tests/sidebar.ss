@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (sidebar) (layout) (layout-split) (layout-tabs) (layout-tree)
         (buffers) (document) (views) (keys) (modes) (options) (status-line) (timers) (codicons))
 

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (chat-test fake-trees))
 (import (agents) (chat) (chat conversation) (chat drawing) (chat pictures) (chat source) (hooks) (modes) (saved) (tables))
 
 ;; A source whose agent keeps its conversations as a tree on its own side

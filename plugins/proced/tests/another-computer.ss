@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (proced) (proced-test) (system-processes) (processes) (buffers) (layout) (minibuffer) (completion) (command-picker) (test-remote))
 
 ;; The pretended computer is this one, so the number of a program there is

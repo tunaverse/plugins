@@ -1,4 +1,5 @@
 #!tuna
+(plugin (ending-test session))
 ;; A file, since what is noted as Tuna ends must outlive the process.
 (define (note! text)
   (call-with-output-file (string-append (getenv "HOME") "/events")

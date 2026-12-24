@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (tables) (options) (ask) (buffers) (syntax-highlighting) (languages) (treesit) (python)
         (buffers-test) (syntax-highlighting-test) (treesit-test) (treesit-test grammar) (treesit-test grammars missing)
         (treesit-test grammars elsewhere) (treesit-test grammars nowhere) (treesit-test grammars damaged)

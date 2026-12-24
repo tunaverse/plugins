@@ -1,4 +1,5 @@
 #!tuna
+(plugin syntax-tree-panel)
 (import (syntax-tree) (ui) (buffers) (document) (views) (layout) (modes) (commands) (keys) (hooks) (options) (tables) (timers)
         (files) (jump-history) (kill-ring) (ask) (web) (haml))
 

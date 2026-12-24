@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (layout) (layout-split) (views) (search) (isearch) (isearch-test))
 
 (define here isearch-test:here)

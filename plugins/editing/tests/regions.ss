@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (views) (buffers) (kill-ring) (editing) (editing-test scene) (editing-test column-region))
 
 (define box "abcdefghij\nab\nabcdefghij\nabcdef")

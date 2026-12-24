@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (acp client) (acp-test))
 
 (acp-test:use-fake! '("ACP_FAKE_LOGIN" . "unauthenticated"))

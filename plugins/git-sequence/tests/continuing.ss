@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (git) (git-mode) (git-sequence) (git-status-test) (git-sequence-test) (git-test repositories))
 
 (define repo (git-sequence-test:repository!))

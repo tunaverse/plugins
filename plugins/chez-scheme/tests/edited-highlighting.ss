@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (document) (syntax-highlighting) (outline) (chez-scheme)
         (chez-scheme-test scheme-buffers))
 
@@ -91,7 +92,7 @@
       (buffers:kill! b))))
 
 (test "a line inserted at the start of a #!tuna file leaves it without a module's scope, as in a fresh buffer"
-  (for-each (lambda (inserted) (inserted-at-start "#!tuna\n(define-public (y) (module-definitions 1))\n(buffers:make)\n" inserted))
+  (for-each (lambda (inserted) (inserted-at-start "#!tuna\n(plugin x)\n(define-public (y) (module-definitions 1))\n(buffers:make)\n" inserted))
             '("\n" "; c\n")))
 
 (test "a line inserted at the start of a #! file ends its whole-line directive, as in a fresh buffer"

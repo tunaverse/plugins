@@ -1,4 +1,5 @@
 #!tuna
+(plugin project-commands)
 (import (ui) (projects) (shell-commands) (command-picker) (buffer-picker) (file-picker) (replace) (search) (completion) (files)
         (buffers) (views) (layout) (web) (commands) (keys) (options) (tables) (saved))
 

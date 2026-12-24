@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (views) (editing) (jump-history) (isearch) (isearch-test))
 
 (define b (isearch-test:show! "j" "foo bar foo bar foo\n"))

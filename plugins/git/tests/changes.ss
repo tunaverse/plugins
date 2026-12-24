@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (options) (diff) (git) (git-test repositories))
 
 (define (repository name) (git:find-repository (git-test/repositories:path name)))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (views) (buffers) (document) (tables) (keys) (commands) (haml) (test-user) (views-test page) (views-test own))
 
 (define of views-test/own:of)

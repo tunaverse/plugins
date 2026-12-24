@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (hooks) (options) (buffers) (document) (buffers-test md) (buffers-test lists) (buffers-test))
 
 (options:define-option width 70 fixnum?)

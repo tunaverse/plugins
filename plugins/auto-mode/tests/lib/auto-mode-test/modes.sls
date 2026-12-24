@@ -1,4 +1,5 @@
 #!tuna
+(plugin (auto-mode-test modes))
 (import (modes) (hooks) (tables))
 
 (tables:define-table archive-keymap "Keys in archive listings.")

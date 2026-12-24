@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (hooks) (options) (ask) (commands) (ending-test session))
 (use-plugin ending
   (config

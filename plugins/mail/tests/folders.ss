@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (plugins) (test) (eval-test caught-reports) (test-user) (test-runner) (buffers) (views) (layout) (layout-tabs) (sidebar) (options) (tables) (hooks) (timers)
         (mail) (mail store) (mail sync) (mail list) (mail folders) (mail-test maildir) (mail-test screens) (mail-test panel))
 

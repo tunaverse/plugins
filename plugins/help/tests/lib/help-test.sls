@@ -1,4 +1,5 @@
 #!tuna
+(plugin help-test)
 (import (views) (buffers) (test-user))
 
 (define (%help-element)

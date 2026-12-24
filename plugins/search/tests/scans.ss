@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (document) (options) (search) (search-test))
 
 (define needle (search:make-query "needle"))

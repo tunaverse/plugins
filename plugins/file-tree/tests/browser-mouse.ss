@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp page) (design-tokens) (options) (buffers) (views) (layout) (sidebar) (files) (files-test) (ui) (file-tree) (file-tree-test))
 
 (define long "a file whose name is much too long for a panel of forty columns.txt")

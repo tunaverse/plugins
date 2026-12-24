@@ -1,4 +1,5 @@
 #!tuna
+(plugin dired)
 (import (paths) (buffers) (document) (views) (keys) (commands) (modes) (editing) (layout) (ui)
         (files) (file-operations) (shell-commands) (diff-mode) (file-icons) (icons) (mode-icons) (jobs) (ask) (web) (haml) (completion) (files attributes)
         (files reading) (files order)

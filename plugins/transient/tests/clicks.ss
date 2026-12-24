@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (commands) (hooks) (keys) (views) (layout) (buffers) (transient) (transient-test) (timers) (show-paren))
 
 (define ran '())

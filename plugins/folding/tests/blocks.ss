@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (buffers) (views) (layout) (folding) (folding-test))
 
 (define text "* A\nbegin\nx|\n  begin\n  y\n  end\nend\n\nz\n")

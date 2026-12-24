@@ -1,4 +1,5 @@
 #!tuna
+(plugin (downloads-test platform-twice))
 (import (downloads))
 
 (define twice

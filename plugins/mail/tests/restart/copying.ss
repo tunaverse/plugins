@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (tables) (options) (ask) (processes) (mail store) (mail send) (mail-test maildir) (mail-test sending))
 
 (options:set! ask:message-writer (lambda (text) (void)))

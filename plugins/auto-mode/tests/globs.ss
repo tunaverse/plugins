@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (auto-mode globs))
 
 (test "a pattern with *, ? or / is a glob"

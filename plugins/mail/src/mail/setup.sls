@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail setup))
 (import (buffers) (document) (views) (modes) (layout) (files) (commands) (keys) (hooks) (options) (tables) (timers) (web) (haml) (ui) (processes)
         (mail store) (mail servers) (mail accounts) (mail drives) (mail sync) (mail send) (mail parts) (mail refresher) (mail cleanup)
         (only (mail html) clean-text))

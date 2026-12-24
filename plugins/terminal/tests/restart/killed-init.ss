@@ -1,3 +1,4 @@
+#!tuna
 (use-plugin terminal
   (config
     (options:set! terminal:shell '("bash" "--norc" "--noprofile"))

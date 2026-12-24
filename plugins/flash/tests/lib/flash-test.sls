@@ -1,4 +1,5 @@
 #!tuna
+(plugin flash-test)
 (import (test-user) (test-runner) (views) (buffers) (document) (layout) (keys) (echo-area) (haml) (web) (flash)
         (views-test page))
 

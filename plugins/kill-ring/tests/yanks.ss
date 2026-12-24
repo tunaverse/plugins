@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (tables) (options) (document) (buffers) (kill-ring-test md) (kill-ring-test blocks) (kill-ring))
 
 (define (raised? who message)

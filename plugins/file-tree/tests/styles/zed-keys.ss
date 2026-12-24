@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (buffers) (views) (layout) (layout-tabs) (sidebar) (files) (file-tree) (files-test) (file-tree-test))
 
 (test "the panel is at the right, and one click opens a file and selects it"

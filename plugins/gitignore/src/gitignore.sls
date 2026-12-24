@@ -1,4 +1,5 @@
 #!tuna
+(plugin gitignore)
 (import (languages) (modes) (prog) (hooks) (tables))
 
 (tables:define-table keymap "Keys in gitignore buffers.")

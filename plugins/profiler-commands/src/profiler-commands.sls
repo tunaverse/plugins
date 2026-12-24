@@ -1,4 +1,5 @@
 #!tuna
+(plugin profiler-commands)
 (import (profiler) (profiler recording) (commands) (ask))
 
 (define (%start-both!)

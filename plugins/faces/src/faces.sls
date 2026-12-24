@@ -1,4 +1,5 @@
 #!tuna
+(plugin faces)
 (import (web) (tables))
 
 (define comment 'comment)

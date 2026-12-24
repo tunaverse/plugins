@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (pi client) (pi-test) (pi-test reopening) (processes-test holding))
 
 (test "a restart asked for by any module, as by a key, takes back a Pi still held on the session once the chat's own has ended"

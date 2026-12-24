@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (document) (files) (auto-mode) (syntax-highlighting) (chez-scheme) (chez-scheme-test scheme-buffers))
 
 (chez-scheme-test/scheme-buffers:write-lib-modules!)
@@ -30,23 +31,29 @@
            (and n (list (chez-scheme:name-export n) (chez-scheme:name-library n) (chez-scheme:name-kind n)))))
        spellings))
 
-(test "#!tuna gives a module's scope, (chezscheme) and (tuna), after its own imports"
+(test "#!tuna and (plugin name) give a module's scope, (chezscheme) and (tuna), after its own imports"
   (check-equal? '(keyword function.builtin #f)
-                (word-faces "#!tuna\n(import (options))\n(options:define-option x 1 number?) (car 1) (buffers:make)"
+                (word-faces "#!tuna\n(plugin x)\n(import (options))\n(options:define-option x 1 number?) (car 1) (buffers:make)"
                             "options:define-option" "car" "buffers:make"))
   (check-equal? '(#f keyword function.builtin)
-                (word-faces "#!tuna\n(options:define-option x 1 number?) (define-public (y) (module-definitions 1))"
+                (word-faces "#!tuna\n(plugin x)\n(options:define-option x 1 number?) (define-public (y) (module-definitions 1))"
                             "options:define-option" "define-public" "module-definitions")))
+
+(test "without (plugin name), #!tuna gives the REPL's scope, which a plugin form's imports add to"
+  (check-equal? '(function.builtin function.builtin)
+                (word-faces "#!tuna\n(car 1) (buffers:make)" "car" "buffers:make"))
+  (check-equal? '(function.builtin function.builtin)
+                (word-faces "#!tuna\n(plugin x (import (prefix (buffers) b/)) (b/buffers:make) (car 1))" "b/buffers:make" "car")))
 
 (test "import forms give their specs, with only, except, prefix, rename, library and for"
   (check-equal? '(function.builtin #f function.builtin function.builtin keyword)
-                (word-faces "(import (only (rnrs) car) (prefix (buffers) b/) (rename (chezscheme) (cdr tail)))\n(car cdr tail b/buffers:make b/buffers:with-buffer)"
+                (word-faces "(library (names) (export) (import (only (rnrs) car) (prefix (buffers) b/) (rename (chezscheme) (cdr tail)))\n(car cdr tail b/buffers:make b/buffers:with-buffer))"
                             "car" "cdr" "tail" "b/buffers:make" "b/buffers:with-buffer"))
   (check-equal? '(#f function.builtin function.builtin #f)
-                (word-faces "(import (except (chezscheme) car) (for (only (modes) modes:ancestry) run))\n(car cdr modes:ancestry modes:lighter)"
+                (word-faces "(library (names) (export) (import (except (chezscheme) car) (for (only (modes) modes:ancestry) run))\n(car cdr modes:ancestry modes:lighter))"
                             "car" "cdr" "modes:ancestry" "modes:lighter"))
   (check-equal? '(function.builtin #f)
-                (word-faces "(import (library (chezscheme)))\n(car buffers:make)" "car" "buffers:make")))
+                (word-faces "(library (names) (export) (import (library (chezscheme)))\n(car buffers:make))" "car" "buffers:make")))
 
 (test "use-plugin lines give the plugin's main module, and a configuration also has the REPL's scope"
   (check-equal? '(function.builtin function.builtin)
@@ -80,10 +87,10 @@
 
 (test "a library form names the file's own library; in another module's file an import's helper is no name"
   (check-equal? '(#f keyword) (word-faces "(library (zeppo) (export sing) (import (chezscheme)))\n(zeppo:sing define-syntax)" "zeppo:sing" "define-syntax"))
-  (check-equal? '(#f function.builtin) (word-faces "#!tuna\n(import (tunes))\n(tunes:%note tunes:hum)" "tunes:%note" "tunes:hum")))
+  (check-equal? '(#f function.builtin) (word-faces "#!tuna\n(plugin x)\n(import (tunes))\n(tunes:%note tunes:hum)" "tunes:%note" "tunes:hum")))
 
 (test "a library the running Tuna has not loaded adds no names"
-  (check-equal? '(#f #f) (word-faces "(import (nowhere))\n(nowhere:thing car)" "nowhere:thing" "car")))
+  (check-equal? '(#f #f) (word-faces "(library (names) (export) (import (nowhere))\n(nowhere:thing car))" "nowhere:thing" "car")))
 
 (define plugins (test-runner:plugins-folder))
 
@@ -126,6 +133,23 @@
 (test "kinds are an enumeration"
   (check-equal? 'variable (chez-scheme:binding-kind variable)))
 
+(test "a script that imports sees its imports' names, then the REPL's, as a file with no import does; a module's file and a library's see no top level"
+  (for-each
+    (lambda (content top-level? names)
+      (let ([b (chez-scheme-test/scheme-buffers:scheme-buffer "scope.ss" content)])
+        (final-faces b)
+        (check-equal? (list content top-level? names)
+                      (list content (chez-scheme:top-level? b) (described b '(cdr buffers:make))))
+        (buffers:kill! b)))
+    '("(import (rename (chezscheme) (car cdr)))\n(cdr 1)\n" "(import (tuna))\n(use-plugin modes)\n"
+      "#!tuna\n(plugin x)\n(import (options))\n" "(library (names) (export) (import (chezscheme)))\n")
+    '(#t #t #f #f)
+    '(((car (chezscheme) procedure) (buffers:make (buffers) procedure))
+      ((cdr (chezscheme) procedure) (buffers:make (buffers) procedure))
+      ((cdr (chezscheme) procedure) #f)
+      ((cdr (chezscheme) procedure) #f))))
+
 (test "arguments are checked"
+  (check-raises (raised? 'chez-scheme:top-level? "not a buffer") (chez-scheme:top-level? 'plain))
   (check-raises (raised? 'chez-scheme:names "not a buffer") (chez-scheme:names 'plain))
   (check-raises (raised? 'chez-scheme:find-name "not a symbol") (chez-scheme:find-name plain "car")))

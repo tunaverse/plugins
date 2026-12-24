@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (views) (layout) (buffers) (files) (files-test) (ui) (git)
         (file-tree) (file-tree-test) (git-file-tree) (git-file-tree-test) (git-test repositories))
 

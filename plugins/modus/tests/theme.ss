@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (web) (tables) (design-tokens-test css) (design-tokens-test colours) (design-tokens-test token-file) (modus-test modus-file) (modus))
 
 (define (named suffix) (filter (lambda (d) (not (design-tokens-test/css:prefix? "--tuna-" (car d)))) (modus-test/modus-file:attributes suffix)))

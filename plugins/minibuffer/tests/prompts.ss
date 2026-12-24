@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (hooks) (tables) (keys) (commands) (buffers) (document) (views) (layout) (layout-float) (web)
         (editing) (undo) (echo-area) (minibuffer) (minibuffer-test reading) (minibuffer-test screen))
 

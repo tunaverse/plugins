@@ -1,4 +1,5 @@
 #!tuna
+(plugin jobs)
 (import (paths) (tables) (prefix (paths text) text:))
 (import (rename (only (chezscheme) enable-interrupts) (enable-interrupts chez:enable-interrupts)))
 

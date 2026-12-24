@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (test-user) (layout) (layout-split) (layout-tree) (buffers) (views) (timers) (layout-tree-test) (layout-tree-test windows))
 
 (define notes (or (buffers:find "*scratch*") (buffers:make "*scratch*" "")))

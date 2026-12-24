@@ -1,4 +1,5 @@
 #!tuna
+(plugin (layout-test drags))
 (import (web) (json) (test-user))
 
 (define (questions client)

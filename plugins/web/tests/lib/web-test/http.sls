@@ -1,4 +1,5 @@
 #!tuna
+(plugin (web-test http))
 (import (json) (haml)
         (only (host) af-inet sock-stream sol-socket so-reuseaddr so-nosigpipe msg-nosignal shut-rdwr eintr
               sockaddr-in-size sockaddr-in-length sockaddr-in-family sockaddr-in-family-size sockaddr-in-port

@@ -1,4 +1,5 @@
 #!tuna
+(plugin icons)
 (import (web) (haml) (tables))
 
 (tables:define-table ranks "Maps a set of icons to its rank: of the sets of one kind that draw a name, the lowest-ranked draws it.")

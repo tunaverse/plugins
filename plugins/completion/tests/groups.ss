@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (tables) (keys) (commands) (layout) (views) (minibuffer) (completion) (completion-list) (editing)
         (completion-test sessions) (minibuffer-test reading))
 

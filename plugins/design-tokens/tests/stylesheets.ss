@@ -1,3 +1,4 @@
+#!tuna
 (import (test-runner) (tuna) (test) (design-tokens-test css) (design-tokens-test token-file))
 
 (define stylesheets (design-tokens-test/css:stylesheets))

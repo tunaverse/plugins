@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (options) (buffers) (document) (views) (layout) (layout-split) (files) (next-error) (diff-mode) (diff-mode-test))
 
 (diff-mode-test:write! "p/src/a.txt" "one\nTWO\nthree\nfour\nfive\nsix\nSEVEN\neight\n")

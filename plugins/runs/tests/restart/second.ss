@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (processes) (runs) (runs-test))
 
 (test "after a restart the run's buffer is made again with its header and output, and the same program goes on"

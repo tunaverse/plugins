@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (test-user) (layout) (layout-split) (layout-tabs) (views) (buffers) (document) (timers)
         (layout-tabs-test panels))
 

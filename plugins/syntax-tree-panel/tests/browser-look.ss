@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp) (cdp page) (views) (layout) (design-tokens) (modus) (keys) (editing) (ui)
         (syntax-tree-panel) (syntax-tree-panel-test toy) (syntax-tree-panel-test panel) (views-test settled))
 

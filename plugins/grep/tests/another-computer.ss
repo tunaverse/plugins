@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (files) (layout) (completion) (minibuffer) (grep) (completion-test sessions) (completion-test picking) (test-remote))
 
 (define file (string-append (getenv "HOME") "/a.txt"))

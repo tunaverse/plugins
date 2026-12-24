@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (tables) (browse-url) (markdown))
 
 ;; A module's entry ranks below the configuration's, as a plugin's does,

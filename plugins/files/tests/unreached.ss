@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes) (saved) (files))
 
 (define home (string-append (getenv "HOME") "/unreached"))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (proced) (proced-test) (system-processes) (buffers) (views) (layout)
         (modes) (options) (echo-area) (minibuffer) (completion) (command-picker))
 

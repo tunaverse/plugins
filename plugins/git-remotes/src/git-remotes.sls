@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-remotes)
 (import (git-mode) (git) (git-branches) (with-editor) (transient) (keys) (commands) (ask) (options) (tables))
 
 (define %self (current-owner))

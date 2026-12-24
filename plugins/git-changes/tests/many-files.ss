@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (ui) (git-status-test) (git-test repositories) (git-changes) (git-changes-test))
 
 (define (count) (length (ui:tree-rows (git-changes-test:panel))))

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (keys-test completions))
 (import (commands) (keys) (tables))
 
 (tables:define-table prefix-map "Completion commands under one prefix.")

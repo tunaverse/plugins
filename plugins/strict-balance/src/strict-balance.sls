@@ -1,4 +1,5 @@
 #!tuna
+(plugin strict-balance)
 (import (syntax) (syntax characters) (sexp) (comment) (indentation) (editing) (buffers) (document) (views) (modes) (commands)
         (keys) (ask) (tables))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (keys) (buffers) (views) (layout) (files) (json) (projects) (chat) (chat conversation) (chat-test)
         (chat-test picking) (pi client) (pi) (test-pi) (pi-test chat) (only (host) host-set-modified-time!))
 

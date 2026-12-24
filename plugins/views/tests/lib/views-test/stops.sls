@@ -1,4 +1,5 @@
 #!tuna
+(plugin (views-test stops))
 (import (tuna) (test) (views) (buffers) (document) (layout) (views-test settled))
 
 ;; The page repeats the rule by which Tuna chooses, of the positions that

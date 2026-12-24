@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (web) (keys) (files) (actions) (git-changes) (git-changes-test))
 
 (define (right-click! element) (test-user:click-element! (git-changes-test:part element "ui-tree-label") "<mouse-3>"))

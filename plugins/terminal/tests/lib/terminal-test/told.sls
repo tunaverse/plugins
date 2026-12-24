@@ -1,4 +1,5 @@
 #!tuna
+(plugin (terminal-test told))
 (import (test) (test-runner) (options) (saved) (buffers) (processes) (terminal) (terminal-test) (terminal-test reporting))
 
 (define %state terminal-test/reporting:state)

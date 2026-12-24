@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (timers) (jobs) (jobs-test) (jobs-test progress))
 
 (define notes '())

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (test-runner) (cdp page) (processes) (buffers) (views) (layout) (layout-split) (editing)
         (echo-area) (status-line) (minibuffer) (files) (ui) (git) (git-mode) (git-status) (git-apply) (git-test repositories))
 

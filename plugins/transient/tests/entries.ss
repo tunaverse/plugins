@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (views) (buffers) (layout) (tables) (commands) (keys) (transient) (transient-test)
         (transient-test magit) (transient-test computed))
 

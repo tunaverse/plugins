@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (views) (buffers) (views-test session) (views-test fill))
 
 (define notes (views-test/session:make-notes!))

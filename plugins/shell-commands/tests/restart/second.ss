@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (editing) (minibuffer) (command-picker) (shell-commands) (shell-commands-test) (completion-test picking))
 
 (test "M-p in M-! offers the line given before the restart"

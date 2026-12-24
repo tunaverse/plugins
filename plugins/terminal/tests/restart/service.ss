@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (timers) (buffers) (processes) (terminal) (terminal-test))
 
 (define (note! entry) (call-with-output-file "service-notes" (lambda (p) (write entry p) (newline p)) 'append))

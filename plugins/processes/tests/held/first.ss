@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (processes) (processes-test holding))
 
 (define r (processes-test/holding:make-recorder))

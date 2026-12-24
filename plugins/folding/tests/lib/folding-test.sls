@@ -1,4 +1,5 @@
 #!tuna
+(plugin folding-test)
 (import (buffers) (document) (modes) (hooks) (tables) (views) (layout) (keys) (commands) (options) (ask) (test-runner) (test-user)
         (outline) (folding))
 

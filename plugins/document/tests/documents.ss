@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (document))
 
 (define (raised? who message irritants)

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (proced) (proced-test) (system-processes) (sampler) (processes)
         (buffers) (document) (views) (layout) (layout-split) (modes) (options) (hooks) (echo-area) (minibuffer)
         (completion) (command-picker) (header-line) (help) (completion-test sessions) (sampler-test) (only (procfs) make-procfs procfs-process-stat))

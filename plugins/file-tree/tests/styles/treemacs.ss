@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (options) (keys) (commands) (views) (layout) (layout-split) (files) (ui) (file-operations))
 
 (use-plugin file-tree

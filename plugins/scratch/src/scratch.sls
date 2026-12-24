@@ -1,4 +1,5 @@
 #!tuna
+(plugin scratch)
 (import (buffers) (document) (modes) (views) (layout) (files) (undo) (undo-log disk) (undo-log writer)
         (commands) (options) (saved) (tables) (hooks) (plugins))
 

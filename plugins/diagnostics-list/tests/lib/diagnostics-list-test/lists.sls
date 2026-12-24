@@ -1,4 +1,5 @@
 #!tuna
+(plugin (diagnostics-list-test lists))
 (import (buffers) (document) (views) (options) (ui) (files) (diagnostics) (test-user))
 
 (define (text b) (document:text (buffers:document b)))

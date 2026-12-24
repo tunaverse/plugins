@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (buffers) (tables) (options) (modes) (folding) (folding-test))
 
 (test "C-c @ holds outline-minor-mode's folding keys and hs-minor-mode's where outline's are not built"

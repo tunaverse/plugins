@@ -1,4 +1,5 @@
 #!tuna
+(plugin (files-test session))
 (import (options) (ask) (document) (buffers) (files) (layout) (views))
 
 (define (home-path name) (string-append (getenv "HOME") "/" name))

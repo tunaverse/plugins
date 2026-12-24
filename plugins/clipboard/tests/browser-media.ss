@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp) (cdp page) (options) (buffers) (document) (views)
         (layout) (files) (auto-mode) (markdown) (markdown-test source) (files-test) (clipboard))
 

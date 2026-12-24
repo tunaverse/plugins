@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (commands) (commands-test demo))
 
 (define (ran) (getprop 'commands-test 'ran '()))

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (layout-test kind-keymap-number))
 (import (layout))
 
 (define keymap-of-nothing 3)

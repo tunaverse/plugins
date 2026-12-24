@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (hooks) (options) (buffers) (document) (buffers-test forms) (buffers-test chat-example))
 
 (define kept-scratch (lambda (buffer) (not (string=? (buffers:name buffer) "*scratch*"))))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (jobs) (buffers) (files) (files-test))
 
 ;; Each write by the path it is for: held ones have written, and their

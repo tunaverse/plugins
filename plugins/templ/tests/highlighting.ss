@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (templ) (treesit-install-test installed))
 
 (test "templ is coloured by nvim-treesitter's queries, which extend Go's, once its grammar is built"

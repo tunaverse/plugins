@@ -1,4 +1,5 @@
 #!tuna
+(plugin (chat-test fake-workers))
 (import (chat-test fake-talks) (agents) (chat) (chat conversation) (chat drawing) (chat questions) (chat source) (commands) (hooks) (modes) (tables) (saved))
 
 (tables:define-table keymap "Keys in a chat with a worker.")

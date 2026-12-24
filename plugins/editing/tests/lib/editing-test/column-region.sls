@@ -1,4 +1,5 @@
 #!tuna
+(plugin (editing-test column-region))
 (import (buffers) (document) (views) (kill-ring))
 
 (define chars (document:unit characters))

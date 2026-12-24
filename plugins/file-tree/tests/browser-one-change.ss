@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (options) (hooks) (buffers) (views) (layout) (sidebar) (files) (files-test) (ui) (file-tree) (file-tree-test))
 
 (define (numbered folder name n) (map (lambda (i) (format "~a/~a~a.txt" folder name (+ 100 i))) (iota n)))

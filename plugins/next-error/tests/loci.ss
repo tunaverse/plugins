@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (echo-area) (hooks) (options) (buffers) (views) (layout) (layout-split) (jump-history) (pulse)
         (next-error))
 

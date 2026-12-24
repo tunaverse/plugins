@@ -1,4 +1,5 @@
 #!tuna
+(plugin (transient-test python))
 (import (keys) (commands) (transient) (tables))
 
 (tables:define-table keymap "Python mode's keys.")

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (saved) (timers) (files) (chat) (chat pictures) (chat source) (chat conversation) (chat-test fake-talks) (chat-test fake-agents) (chat-test pictures))
 
 (define folder (path-parent (chat/pictures:path (chat/source:picture "x.png" 1 1 1))))

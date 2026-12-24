@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (test-runner))
 
 (test "a list keeps its scope over a restart, one that the configuration has no more excepted"

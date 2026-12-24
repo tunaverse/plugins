@@ -1,4 +1,5 @@
 #!tuna
+(plugin (ui-test button-number))
 (import (ui) (commands))
 
 (commands:define-command (hi) "Hi." (void))

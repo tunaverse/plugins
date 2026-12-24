@@ -1,4 +1,5 @@
 #!tuna
+(plugin completion-annotations)
 (import (completion) (minibuffer) (commands) (keys) (views) (buffers) (document) (files) (faces) (web) (tables))
 
 

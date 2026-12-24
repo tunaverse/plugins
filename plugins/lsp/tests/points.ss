@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (buffers) (document) (views) (layout)
         (layout-split) (editing) (indentation) (files) (lsp) (lsp-test servers))
 

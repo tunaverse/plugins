@@ -1,4 +1,5 @@
 #!tuna
+(plugin (views-test magit))
 (import (buffers) (views) (haml))
 
 (define (draw-section node view)

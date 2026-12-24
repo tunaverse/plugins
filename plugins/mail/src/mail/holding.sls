@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail holding))
 (import (web))
 
 ;; What is read may pause more than once, so it is read in a task of its

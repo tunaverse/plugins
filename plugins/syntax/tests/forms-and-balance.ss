@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (modes) (prog) (buffers) (document) (tables) (syntax) (chez-scheme) (syntax-test)
         (chez-scheme-test scheme-buffers))
 

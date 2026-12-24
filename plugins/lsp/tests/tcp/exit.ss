@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (hooks) (tables) (lsp) (lsp-test servers))
 
 (define port (lsp-test/servers:listen! "tcp" "127.0.0.1"))

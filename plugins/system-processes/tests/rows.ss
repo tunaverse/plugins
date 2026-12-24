@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (options) (sampler) (processes) (system-processes) (sampler-test)
         (only (host) host-user-name) (only (procfs) make-procfs procfs-process-stat proc-stat-name procfs-process-command-line)
         (only (process) pid-priority system-error?) (only (system-processes rows) boot-start-field))
@@ -193,7 +194,7 @@
 
 (test "the plugin's module does not import (host), so no account lookup can run on the main thread"
   (let ([source (call-with-input-file (string-append (test-runner:plugins-folder) "/system-processes/src/system-processes.sls")
-                  (lambda (p) (get-line p) (read p)))])
+                  (lambda (p) (get-line p) (get-line p) (read p)))])
     (check-equal? 'import (car source))
     (check (not (member '(host) (cdr source))))
     (check (not (exists (lambda (spec) (and (pair? spec) (member '(host) spec))) (cdr source))))))

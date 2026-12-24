@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (hooks) (buffers) (document) (terminal) (terminal-test)
         (only (chezscheme) bytes-allocated))
 

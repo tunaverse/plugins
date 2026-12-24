@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (web) (command-line) (command-line-test))
 
 (options:set! web:port (call-with-input-file (command-line-test:home-path "configured-port") read))

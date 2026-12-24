@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (views) (layout) (document) (buffers) (echo-area) (editing) (markdown) (markdown-test commands))
 
 (test "M-= counts a Markdown buffer's words by markdown-mode's word characters, as Emacs's count-words-region does there"

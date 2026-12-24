@@ -1,4 +1,5 @@
 #!tuna
+(plugin (chat looking))
 (import (hooks) (saved) (chat source) (chat rows))
 
 (hooks:define-hook changed "Called with a conversation when the place its chat shows, or its tree, changes.")

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (agents-test kept))
 (import (agents) (agents-test) (saved) (test-runner))
 
 (define (question id) (agents:question id (string-append "May I " id "?") agents-test:yes-or-no))

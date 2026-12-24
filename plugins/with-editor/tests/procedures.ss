@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (buffers) (processes) (program-requests) (with-editor) (with-editor-test))
 
 (define (read-file name)

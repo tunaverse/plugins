@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (tables) (sampler) (metrics) (machine) (machine-test) (sampler-test) (metrics-test latest))
 
 (define (prefix? prefix s)

@@ -1,4 +1,5 @@
 #!tuna
+(plugin terminal)
 (import (paths) (buffers) (document) (views) (keys) (commands) (modes) (editing) (kill-ring) (clipboard)
         (files) (projects) (layout) (web) (haml) (ask) (processes) (browse-url) (ansi-colors)
         (prefix (ghostty) ghostty:) (hooks) (options) (tables) (saved) (timers) (only (host) host-name))

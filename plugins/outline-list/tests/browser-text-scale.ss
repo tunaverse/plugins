@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (modes) (buffers) (layout) (design-tokens) (inter) (codicons) (outline) (outline-list) (outline-test toy) (icons-test scaled))
 
 (define cart (buffers:make "cart.toy" "class Cart\n  method total\n"))

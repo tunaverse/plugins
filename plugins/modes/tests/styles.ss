@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (modes) (prog) (buffers) (views) (layout) (keys) (commands) (tables) (editing)
         (completion-test sessions) (modes-test text) (modes-test code) (modes-test vim))
 

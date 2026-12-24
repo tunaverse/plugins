@@ -1,4 +1,5 @@
 #!tuna
+(plugin file-operations-test)
 (import (test-runner) (test-user) (eval-test caught-reports) (hooks) (tables) (keys) (modes) (buffers) (layout) (files) (files-test) (files-test trash)
         (file-operations))
 

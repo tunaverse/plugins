@@ -1,4 +1,5 @@
 #!tuna
+(plugin (ui-test buffer-list))
 (import (ui) (buffers) (document) (layout) (commands))
 
 (define list-buffer

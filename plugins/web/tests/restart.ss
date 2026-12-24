@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes) (web-test http))
 
 (define home (string-append (getenv "HOME") "/restarted"))

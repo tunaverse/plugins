@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (hooks) (commands) (buffers) (views) (undo) (undo-test edits))
 
 (test "an edit after an undo starts a branch; redo follows the child undo last left, else the newest; go-to! moves across branches"

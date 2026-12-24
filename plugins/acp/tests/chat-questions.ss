@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (agents) (browse-url) (json) (views) (chat) (chat conversation) (acp client) (acp) (acp-test) (acp-test fake)
         (chat-test) (acp-test chat))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna))
 
 ;; Reports are kept as data, so a test reads what was reported at start

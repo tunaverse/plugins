@@ -1,4 +1,5 @@
 #!tuna
+(plugin terminal-agents-test)
 (import (test-runner) (ask) (options) (hooks) (buffers) (processes) (terminal) (terminal-test) (terminal-test reporting) (agents))
 
 (define bin (terminal-test:home-file "bin"))

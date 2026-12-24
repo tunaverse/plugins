@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (eval-test caught-reports) (test-runner) (test-browser) (cdp) (cdp page) (design-tokens) (options) (tables) (buffers) (document) (views) (layout) (isearch) (undo) (clipboard)
         (mail) (mail store) (mail sync) (mail send) (mail list) (mail compose) (mail-test maildir) (mail-test screens) (mail-test writing) (mail-test marked) (views-test settled))
 

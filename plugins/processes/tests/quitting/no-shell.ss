@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (timers) (processes))
 
 (define started (processes:start "/usr/bin/true" '() (lambda (bytes end) (void))))

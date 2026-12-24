@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (modes) (prog) (buffers) (layout) (keys) (hooks) (options) (tables) (files) (editing) (echo-area) (views) (chez-scheme) (chez-scheme-test scheme-buffers))
 
 (define (home-file name) (string-append (getenv "HOME") "/" name))

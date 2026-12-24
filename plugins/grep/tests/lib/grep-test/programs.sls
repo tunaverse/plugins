@@ -1,4 +1,5 @@
 #!tuna
+(plugin (grep-test programs))
 
 ;; rg's pace cannot be set, so these stand in for it: each prints as rg
 ;; does with --null, at its own pace, whatever it is asked to search.

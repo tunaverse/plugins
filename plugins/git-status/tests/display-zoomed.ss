@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers) (views) (layout) (layout-split) (tables) (files) (git-status) (git-status-test))
 
 (define repo (git-status-test:sample! "repo"))

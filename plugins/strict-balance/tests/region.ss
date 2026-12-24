@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (options) (views) (kill-ring) (editing) (comment) (electric-pair) (strict-balance) (c)
         (editing-test scene) (sexp-test scene))
 

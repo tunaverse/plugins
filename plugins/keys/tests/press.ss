@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (web) (views) (buffers) (hooks) (options) (tables) (commands) (keys) (keys-test))
 
 (define seen '())

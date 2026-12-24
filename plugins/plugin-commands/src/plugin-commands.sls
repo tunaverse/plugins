@@ -1,4 +1,5 @@
 #!tuna
+(plugin plugin-commands)
 (import (plugins) (commands) (ask) (ending) (buffers) (document) (modes) (layout) (options) (tables) (hooks))
 
 (tables:define-table keymap "Keys in the list of plugins.")

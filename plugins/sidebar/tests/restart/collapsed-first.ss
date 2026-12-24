@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (sidebar) (layout) (layout-tabs) (buffers) (document) (timers) (sidebar-test items))
 
 (buffers:make "*scratch*" "")

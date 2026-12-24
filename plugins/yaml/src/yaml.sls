@@ -1,4 +1,5 @@
 #!tuna
+(plugin yaml)
 (import (languages) (modes) (prog) (hooks) (tables))
 
 (tables:define-table keymap "Keys in YAML buffers.")

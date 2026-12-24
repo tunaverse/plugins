@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (echo-area) (dired))
 
 (define (listings) (list-sort string<? (map buffers:name (filter dired:folder (buffers:all)))))

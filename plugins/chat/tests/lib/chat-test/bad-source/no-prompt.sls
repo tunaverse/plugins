@@ -1,4 +1,5 @@
 #!tuna
+(plugin (chat-test bad-source no-prompt))
 (import (chat) (chat source))
 
 (chat/source:define-source source

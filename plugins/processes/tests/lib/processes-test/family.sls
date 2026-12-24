@@ -1,4 +1,5 @@
 #!tuna
+(plugin (processes-test family))
 (import (timers) (processes))
 
 ;; The pids are renamed into place, so a reader never sees half of them.

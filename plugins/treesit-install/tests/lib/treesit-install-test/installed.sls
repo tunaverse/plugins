@@ -1,4 +1,5 @@
 #!tuna
+(plugin (treesit-install-test installed))
 (import (test-runner) (hooks) (options) (ask) (buffers) (document) (modes) (languages) (runs) (treesit) (treesit-install)
         (treesit-test))
 

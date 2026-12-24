@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail parts))
 (import (files) (mail store) (mail html))
 
 (define (size-text n)

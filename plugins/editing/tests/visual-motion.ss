@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (views) (buffers) (document) (options) (layout) (editing) (undo) (keys) (web) (timers)
         (echo-area) (test-user) (views-test page) (views-test text))
 

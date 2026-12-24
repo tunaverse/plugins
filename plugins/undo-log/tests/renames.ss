@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (options) (document) (buffers) (files) (undo) (undo-log) (undo-log-test edits) (undo-log-test logs))
 
 (options:set! undo-log:keep-log? (lambda (path) #t))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers) (buffers-test))
 
 (test "a new buffer is unmodified, an edit modifies it, and set-modified! marks it either way"

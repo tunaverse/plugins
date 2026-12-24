@@ -1,4 +1,5 @@
 #!tuna
+(plugin repeat-test)
 ;; An override keeps a report from standard error and from the test's
 ;; failure, while advice such as the echo area's still sees it.
 (define (reports-during thunk)

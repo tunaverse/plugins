@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (hooks) (agents))
 
 (define told '())

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (sexp-test scene))
 (import (modes) (test-user) (views) (buffers) (document) (chez-scheme) (editing-test scene))
 
 ;; A user reaches a new buffer by a command, which ends a run of kills or

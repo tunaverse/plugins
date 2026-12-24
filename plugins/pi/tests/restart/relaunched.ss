@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (test-runner) (processes) (pi client) (test-pi) (pi-test))
 
 (test "a saved chat whose Pi's holder is gone is started again on its session, with the configured command"

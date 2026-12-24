@@ -1,4 +1,5 @@
 #!tuna
+(plugin pi-test)
 (import (tuna) (pi client) (hooks) (test-pi) (test-runner))
 
 (define (describe item)

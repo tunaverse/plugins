@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-changes-test)
 (import (buffers) (document) (files) (views) (layout) (ui) (git) (git-mode) (test-runner) (test-user) (git-changes) (git-status-test)
         (git-test repositories) (files-test trash))
 

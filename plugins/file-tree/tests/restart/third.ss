@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers) (views) (layout) (file-tree) (file-tree-test))
 
 (test "what was closed stays closed after the next restart"

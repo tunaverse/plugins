@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (mail draft) (mail html))
 
 (define (refusal thunk) (guard (c [(message-condition? c) (condition-message c)]) (thunk) #f))

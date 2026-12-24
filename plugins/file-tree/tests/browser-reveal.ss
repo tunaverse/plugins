@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (test-runner))
 (import (file-tree) (test-browser))
 

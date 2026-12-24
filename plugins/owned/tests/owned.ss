@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (owned))
 
 (define numbers (owned:make 'owned-test-numbers))

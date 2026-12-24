@@ -1,4 +1,5 @@
 #!tuna
+(plugin electric-pair)
 (import (syntax) (indentation) (editing) (buffers) (document) (views) (modes) (commands) (options))
 
 (modes:define-minor-mode mode

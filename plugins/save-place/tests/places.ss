@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (options) (buffers) (views) (files) (save-place-test visits) (save-place))
 
 (define (place name) (assoc (save-place-test/visits:home-file name) (save-place:places)))

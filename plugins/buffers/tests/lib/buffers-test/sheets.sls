@@ -1,4 +1,5 @@
 #!tuna
+(plugin (buffers-test sheets))
 (import (buffers))
 
 (buffers:define-kind grid (content nodes))

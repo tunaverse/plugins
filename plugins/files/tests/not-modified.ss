@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (buffers) (layout) (files) (files-test))
 
 (files-test:write-text! "~/flag.txt" "flag\n")

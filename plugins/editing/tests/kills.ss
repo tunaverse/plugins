@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (keys) (buffers) (views) (kill-ring) (editing) (minibuffer) (completion)
         (editing-test scene) (editing-test md) (completion-test sessions) (minibuffer-test reading))
 

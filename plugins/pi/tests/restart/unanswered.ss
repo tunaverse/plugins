@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (pi client) (pi-test) (pi-test reopening) (processes-test holding))
 
 (test "a chat whose Pi's holder does not answer starts no second Pi, and a restart takes its Pi back once the holder answers"

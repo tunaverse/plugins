@@ -1,4 +1,5 @@
 #!tuna
+(plugin (rich-text-test page))
 (import (buffers) (rich-text))
 
 (buffers:define-kind page (content nodes))

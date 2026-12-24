@@ -1,4 +1,5 @@
 #!tuna
+(plugin (layout-test focus))
 (import (layout) (layout-split) (buffers) (document) (views) (commands) (keys) (minibuffer) (echo-area) (web) (test-user)
         (layout-test parts))
 

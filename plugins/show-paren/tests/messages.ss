@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (options) (commands) (keys) (buffers) (document) (views) (editing) (show-paren)
         (editing-test scene) (sexp-test scene))
 

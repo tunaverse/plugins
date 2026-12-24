@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (test-runner))
 
 (test "a configuration that sets the sidebar's side and size and adds three items gets one sidebar there, the items in order, and keeps it across a restart"

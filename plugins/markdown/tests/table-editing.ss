@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (buffers) (document) (views) (layout) (keys) (tables)
         (minibuffer) (kill-ring) (commands) (syntax-highlighting) (markdown) (markdown-test commands) (markdown-test source))
 

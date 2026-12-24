@@ -1,4 +1,5 @@
 #!tuna
+(plugin (ui-test gone))
 (import (ui) (commands) (ui-test))
 
 (commands:define-command (hi) "Says hi." (ui-test:say! 'hi))

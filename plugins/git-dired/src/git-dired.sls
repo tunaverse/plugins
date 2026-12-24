@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-dired)
 (import (git) (git-mode) (git-log) (git-status) (git-file) (dired) (transient) (buffers) (document) (views) (keys) (commands)
         (modes) (hooks) (options) (tables) (web))
 

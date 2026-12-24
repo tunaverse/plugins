@@ -1,4 +1,5 @@
 #!tuna
+(plugin buffers-test)
 (import (saved) (buffers) (document))
 
 (define (fresh content) (buffers:make (buffers:free-name "b") content))

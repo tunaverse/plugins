@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (views) (layout) (minibuffer) (line-picker)
         (minibuffer-test reading) (completion-test picking) (minibuffer-test screen))
 

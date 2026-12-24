@@ -1,4 +1,5 @@
 #!tuna
+(plugin sexp)
 (import (syntax) (indentation) (editing) (buffers) (document) (views) (modes) (commands) (keys) (tables) (hooks))
 
 (define (%check-count who n)

@@ -1,4 +1,5 @@
 #!tuna
+(plugin zig)
 (import (languages) (modes) (prog) (hooks) (tables))
 
 (tables:define-table keymap "Keys in Zig buffers.")

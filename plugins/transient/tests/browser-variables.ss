@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (test-runner) (cdp page) (design-tokens) (modus) (commands) (keys) (transient))
 
 (define rebase "true")

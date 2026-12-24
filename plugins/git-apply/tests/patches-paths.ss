@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (git-test repositories) (git-apply-test patches))
 
 (test "paths git quotes and paths holding spaces"

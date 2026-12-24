@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (terminal) (terminal-test))
 
 (test "a terminal's screen is saved every terminal:save-interval seconds while it changes, so a crash loses little of it"

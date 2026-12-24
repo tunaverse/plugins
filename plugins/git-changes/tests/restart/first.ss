@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (sidebar) (layout) (files) (git-commit) (git-test repositories) (git-changes) (git-status-test) (git-changes-test))
 
 (sidebar:add! "Source Control" 'source-control (list git-changes:message git-changes:buffer))

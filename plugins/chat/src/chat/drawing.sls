@@ -1,4 +1,5 @@
 #!tuna
+(plugin (chat drawing))
 (import (buffers) (document) (views) (markdown) (rich-text) (faces) (web) (haml) (options) (tables) (chat text))
 
 (tables:define-table block-kinds "The kinds that fold, each a kind's constructor.")

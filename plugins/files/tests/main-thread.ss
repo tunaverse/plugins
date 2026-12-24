@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (files) (files-test))
 
 (define main-thread (get-thread-id))

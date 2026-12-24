@@ -1,4 +1,5 @@
 #!tuna
+(plugin (ui-test segment-unknown-clause))
 (import (ui))
 
 (define (show-a view) "a")

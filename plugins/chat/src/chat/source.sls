@@ -1,4 +1,5 @@
 #!tuna
+(plugin (chat source))
 (import (agents) (commands) (hooks) (tables) (saved) (chat text))
 
 (tables:define-table sources "Each source's name to its description, from chat/source:define-source.")

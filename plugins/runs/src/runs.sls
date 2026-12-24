@@ -1,4 +1,5 @@
 #!tuna
+(plugin runs)
 (import (paths) (plugins) (processes) (buffers) (document) (views) (layout) (ui) (modes) (keys) (commands) (faces) (ask) (files)
         (timers) (ansi-colors) (hooks) (options) (tables) (saved)
         (only (datetime) format-date-time instant->zoned-date-time make-instant local-time-zone))

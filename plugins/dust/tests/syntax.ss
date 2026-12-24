@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (dust) (buffers) (document) (modes) (syntax) (comment-syntax))
 
 (define (dust-buffer text)

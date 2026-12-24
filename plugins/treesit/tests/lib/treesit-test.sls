@@ -1,4 +1,5 @@
 #!tuna
+(plugin treesit-test)
 (import (test-runner) (buffers) (document) (modes) (jobs) (syntax-highlighting))
 
 (define (home-file name) (string-append (getenv "HOME") "/" name))

@@ -1,4 +1,5 @@
 #!tuna
+(plugin fish)
 (import (lsp) (languages) (modes) (prog) (hooks) (tables))
 
 (tables:define-table keymap "Keys in fish script buffers.")

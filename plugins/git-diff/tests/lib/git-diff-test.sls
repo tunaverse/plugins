@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-diff-test)
 (import (buffers) (layout) (git-status-test))
 
 (define (press! keys) (git-status-test:press! keys))

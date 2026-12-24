@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (modes) (buffers) (document) (views) (layout) (minibuffer)
         (kill-ring) (echo-area) (files) (auto-mode) (markdown) (markdown-test commands) (markdown-test source))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (document-test model))
 
 (test "random documents and edits answer every query as a flat list of their tokens does"

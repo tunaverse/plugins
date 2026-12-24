@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (timers) (buffers) (document) (views) (layout)
         (files) (xref) (processes) (projects) (diagnostics) (python) (lsp) (lsp-test servers) (lsp-test installed))
 

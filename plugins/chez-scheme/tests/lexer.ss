@@ -1,3 +1,4 @@
+#!tuna
 (import (test-runner) (tuna) (test) (chez-scheme-test lexer-check) (chez-scheme lexer))
 
 (define (lexemes text)

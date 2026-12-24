@@ -1,4 +1,5 @@
 #!tuna
+(plugin (lsp-test servers))
 (import (buffers) (document) (views) (layout) (files) (languages) (modes) (tables) (hooks) (options) (commands) (auto-mode) (ask) (minibuffer) (json)
         (processes) (test-runner) (test-user) (lsp))
 

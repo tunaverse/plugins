@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (djot) (treesit-install-test installed))
 
 (test "Djot is coloured by nvim-treesitter's queries once the fork's grammar is built"

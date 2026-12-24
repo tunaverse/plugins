@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (options) (buffers) (document) (syntax) (indentation) (comment-syntax) (chez-scheme)
         (chez-scheme-test scheme-buffers))
 

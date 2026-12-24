@@ -1,4 +1,5 @@
 #!tuna
+(plugin (treesit-test session))
 (import (test-runner) (document) (treesit highlight))
 
 (define (%install) (path-parent (test-runner:plugins-folder)))

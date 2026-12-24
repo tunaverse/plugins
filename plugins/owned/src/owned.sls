@@ -1,4 +1,5 @@
 #!tuna
+(plugin owned)
 ;; Each owner has at most one entry or removal per key. A key's entries are
 ;; kept by owner rank, so the one in effect is found without sorting.
 (define-record-type (%item %make-item %item?)

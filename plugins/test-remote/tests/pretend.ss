@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (jobs) (paths) (test-remote))
 
 (jobs:define-disk-worker (first-line name input emit receive)

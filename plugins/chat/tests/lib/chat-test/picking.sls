@@ -1,4 +1,5 @@
 #!tuna
+(plugin (chat-test picking))
 (import (completion) (completion-list) (minibuffer) (views) (layout) (test-runner) (test-user) (chat-test))
 
 (define (session) (views:call-with-view (layout:selected-view) completion:current-session))

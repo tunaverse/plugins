@@ -1,4 +1,5 @@
 #!tuna
+(plugin file-operations)
 (import (paths) (files) (files paths) (ask) (jobs) (layout) (views) (buffers) (modes) (commands) (kill-ring) (search) (hooks) (options) (tables))
 
 (define %self (current-owner))

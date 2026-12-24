@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (timers) (buffers) (views) (layout) (layout-split) (pulse) (jump-history-test))
 
 (define pulsed jump-history-test:pulsed)

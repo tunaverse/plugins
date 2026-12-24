@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (mail servers))
 
 (define (file-of . servers) (format "<clientConfig version=\"1.1\"><emailProvider id=\"x\">~{~a~}</emailProvider></clientConfig>" servers))

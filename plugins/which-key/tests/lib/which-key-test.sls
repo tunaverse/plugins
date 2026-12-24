@@ -1,4 +1,5 @@
 #!tuna
+(plugin which-key-test)
 (import (commands) (keys) (tables) (test-user))
 
 (tables:define-table keymap "Harpo's horn.")

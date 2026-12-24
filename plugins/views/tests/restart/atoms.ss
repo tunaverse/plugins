@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (views) (buffers) (views-test session) (views-test md))
 
 (define (found) (filter views:find (map (lambda (i) (+ i 1)) (iota 400))))

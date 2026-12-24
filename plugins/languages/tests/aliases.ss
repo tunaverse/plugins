@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (languages) (tables)
         (c) (chez-scheme) (clojure) (cpp) (css) (d2) (dingo) (djot) (dockerfile) (dotenv) (dust) (emacs-lisp) (fish)
         (gitattributes) (gitignore) (go) (hcl) (html) (ini) (javascript) (json-language) (kdl) (lua) (makefile) (markdown)

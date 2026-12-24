@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (plugins-test) (plugins library-lines))
 
 (define plugins (test-runner:plugins-folder))

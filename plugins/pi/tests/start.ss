@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (options) (processes) (json) (pi client) (test-pi) (pi-test))
 
 (define home (getenv "HOME"))

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (transient-test levels))
 (import (commands) (keys) (transient))
 
 (transient:define-menu menu "A menu with an entry at level 7.")

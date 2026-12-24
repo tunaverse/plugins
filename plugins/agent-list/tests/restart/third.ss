@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (agent-list) (agent-list-test))
 
 (agent-list-test:list!)

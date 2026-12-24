@@ -1,4 +1,5 @@
 #!tuna
+(plugin keys-test)
 (import (test-runner) (web) (layout) (keys) (commands) (hooks) (tables) (test-user))
 
 (define (on-thread thunk)

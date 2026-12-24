@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (scopes))
 
 (define (in-thread thunk)

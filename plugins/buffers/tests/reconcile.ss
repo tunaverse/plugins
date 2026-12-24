@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers) (document) (buffers key-hash) (buffers-test md) (buffers-test))
 
 (define (root-node b) (document:token (buffers:document b) 0))

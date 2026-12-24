@@ -1,4 +1,5 @@
 #!tuna
+(plugin (syntax-highlighting-test marks))
 (import (test-runner) (document) (languages) (modes) (auto-mode) (buffers) (views) (jobs) (syntax-highlighting) (syntax-highlighting-test highlight) (hooks) (options) (tables))
 
 (options:define-option mark "#" string? "The character that starts a marked word.")

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (hooks) (options) (timers) (commands) (keys) (buffers) (views) (layout)
         (layout-split) (editing) (minibuffer) (jump-history) (jump-history-test) (completion-test picking))
 

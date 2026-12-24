@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (web) (tables) (design-tokens) (faces))
 
 (define (names) (map car (tables:entries web:stylesheets)))

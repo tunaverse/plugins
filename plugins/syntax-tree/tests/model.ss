@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (hooks) (buffers) (syntax-tree))
 
 (define make-node syntax-tree:make-node)

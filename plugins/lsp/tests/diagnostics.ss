@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (timers) (keys) (jobs) (jsonrpc) (processes) (buffers) (document) (views)
         (layout) (files) (minibuffer) (completion) (completion-list) (diagnostics) (docs-at-point) (lsp) (lsp-test servers) (minibuffer-test screen) (completion-test picking))
 

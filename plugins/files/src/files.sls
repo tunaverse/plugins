@@ -1,4 +1,5 @@
 #!tuna
+(plugin files)
 (import (paths) (buffers) (document) (jobs) (commands) (keys) (ask) (ending) (files disk) (files paths) (hooks) (options) (tables)
         (saved) (web) (prefix (paths text) text:) (only (host) host-real-path))
 

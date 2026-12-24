@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (hooks) (buffers) (views) (layout) (layout-split) (editing) (jump-history) (jump-history-test))
 
 (define first (buffers:make "first" "one\ntwo\nthree\n"))

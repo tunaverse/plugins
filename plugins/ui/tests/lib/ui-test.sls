@@ -1,4 +1,5 @@
 #!tuna
+(plugin ui-test)
 (import (test-runner) (buffers) (document) (views) (layout) (web) (test-user))
 
 (define (view) (layout:selected-view))

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (pi-test turns))
 (import (tuna) (agents) (pi client) (chat) (chat conversation) (test-pi) (test-user) (test-runner) (pi-test chat))
 
 (define (agent chat) (car (agents:in-buffer (chat/conversation:buffer chat))))

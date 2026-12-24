@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (ask) (runs) (buffers) (remote-test) (remote-test building))
 
 (test "a server of a Tuna that died, that does not answer, is asked about, and the build comes back after a yes"

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (hooks) (options) (ask) (buffers) (modes) (files) (files disk) (files-test)
         (rename (only (chezscheme) collect-request-handler) (collect-request-handler chez:collect-request-handler)))
 

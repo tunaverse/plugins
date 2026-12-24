@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (processes))
 
 (use-plugin terminal

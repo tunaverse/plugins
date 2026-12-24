@@ -1,4 +1,5 @@
 #!tuna
+(plugin layout-split)
 (import (layout) (buffers) (document) (views) (keys) (commands) (hooks) (icons) (ui) (web) (haml) (options) (tables))
 
 (define-enumeration direction (row column) directions)

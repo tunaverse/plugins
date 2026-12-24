@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (pi client) (test-pi) (pi-test) (processes) (test-remote))
 
 (define there (test-remote:there (getenv "HOME")))

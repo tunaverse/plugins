@@ -1,4 +1,5 @@
 #!tuna
+(plugin (views-test one-line))
 (import (tuna))
 
 ;; N characters of numbered words with no line break, so that no

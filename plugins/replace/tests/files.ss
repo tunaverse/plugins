@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (commands) (keys) (hooks) (buffers) (document) (views) (layout) (web) (files)
         (search) (saved) (replace) (isearch-test) (replace-test) (completion-test picking) (minibuffer-test screen))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (buffers) (processes) (runs) (runs-test))
 
 (define b (runs:start "*flood*" "echo one; sleep 1; seq 1 20000" runs-test:home))

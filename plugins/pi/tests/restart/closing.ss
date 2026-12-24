@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (pi client) (pi-test reopening) (processes-test holding))
 
 (test "a chat stopped before it has its Pi back still ends it"

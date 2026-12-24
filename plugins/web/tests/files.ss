@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (web) (haml) (tables) (timers) (web-test http))
 
 (web-test/http:use-url! (lambda () (web:url)))
@@ -12,10 +13,10 @@
 ;; a file beside one.
 (mkdir (home-file "lib/fonts"))
 (mkdir (home-file "lib/themes"))
-(write-file! "lib/styler.sls" "#!tuna\n(import (web) (tables))\n\n(tables:set! web:stylesheets 'styler \"styler.css\")\n")
+(write-file! "lib/styler.sls" "#!tuna\n(plugin styler)\n(import (web) (tables))\n\n(tables:set! web:stylesheets 'styler \"styler.css\")\n")
 (write-file! "lib/styler.css" "main { color: black; }\n")
 (write-file! "lib/fonts/mono.woff2" "wOF2")
-(write-file! "lib/dark.sls" "#!tuna\n(import (web) (tables))\n\n(tables:set! web:stylesheets 'styler \"themes/dark.css\")\n")
+(write-file! "lib/dark.sls" "#!tuna\n(plugin dark)\n(import (web) (tables))\n\n(tables:set! web:stylesheets 'styler \"themes/dark.css\")\n")
 (write-file! "lib/themes/dark.css" "main { color: white; }\n")
 (write-file! "extra.css" "p { margin: 0; }\n")
 (write-file! "clipboard.js" "export const loaded = true;\n")

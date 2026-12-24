@@ -1,4 +1,5 @@
 #!tuna
+(plugin layout-tabs)
 (import (layout) (layout-split) (buffers) (document) (views) (keys) (commands) (options) (icons) (web) (haml) (tables))
 
 (define-enumeration strip (up down left right none) strips)

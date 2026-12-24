@@ -1,4 +1,5 @@
 #!tuna
+(plugin outline)
 (import (buffers) (modes) (faces) (hooks) (options) (tables) (timers))
 
 (define %self (current-owner))

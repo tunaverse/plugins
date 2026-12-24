@@ -1,4 +1,5 @@
 #!tuna
+(plugin (pi-test chat))
 (import (tuna) (pi client) (chat) (chat conversation) (pi) (keys) (commands) (layout) (views) (buffers) (document) (test-pi) (test-user) (test-runner))
 
 (define (fake chat) (test-pi:fake (pi/client:chat-process chat)))

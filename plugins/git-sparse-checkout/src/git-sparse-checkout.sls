@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-sparse-checkout)
 (import (git) (git-mode) (git-status) (transient) (ask) (keys) (commands) (hooks) (tables))
 
 (define (%bool-config repository key)

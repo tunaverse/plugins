@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (test-runner) (pi client) (chat) (pi) (test-pi) (pi-test chat))
 
 (test "the chat on the saved session shows the unsent prompt"

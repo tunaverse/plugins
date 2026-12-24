@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (tables) (hooks) (modes) (syntax) (buffers) (search) (search-test))
 
 (define b (search-test:text-buffer "w" "user_id foo$x a-b\n"))

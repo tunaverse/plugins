@@ -1,4 +1,5 @@
 #!tuna
+(plugin (buffers-test form))
 (import (buffers) (document))
 
 (define (plain-line? node edit)

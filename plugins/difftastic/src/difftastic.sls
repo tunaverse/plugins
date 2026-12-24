@@ -1,4 +1,5 @@
 #!tuna
+(plugin difftastic)
 (import (diff-sections) (diff) (jobs) (processes) (options) (tables))
 
 (define %self (current-owner))

@@ -1,4 +1,5 @@
 #!tuna
+(plugin diff-gutter)
 (import (buffers) (document) (views) (files) (jobs) (hooks) (options) (tables) (commands) (keys) (modes) (ask) (faces) (ui) (haml)
         (web) (only (files disk) plain-text-format) (diff-gutter hunks))
 

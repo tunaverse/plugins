@@ -1,4 +1,5 @@
 #!tuna
+(plugin (web-test full-set))
 (import (jobs) (document) (buffers) (commands) (web) (design-tokens) (modus) (faces) (views) (kill-ring) (keys) (ui)
         (layout) (repeat) (layout-split) (layout-tabs) (layout-float) (modes) (auto-mode) (ending) (files) (undo)
         (undo-log) (editing) (clipboard) (echo-area) (status-line) (minibuffer) (completion) (completion-list)

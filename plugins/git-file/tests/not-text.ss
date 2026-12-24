@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (document) (git) (git-file) (git-test repositories))
 
 (define git! git-test/repositories:git!)

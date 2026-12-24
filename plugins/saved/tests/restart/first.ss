@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (saved) (saved-test util) (saved-test kept))
 
 (saved:set! saved-test/kept:answers '("yes"))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (ron) (buffers) (document) (modes) (syntax) (comment-syntax))
 
 (define (ron-buffer text)

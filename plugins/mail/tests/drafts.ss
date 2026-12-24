@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (tables) (options) (processes) (only (plugins locks) try-lock-file! unlock-file!)
         (mail store) (mail disk) (mail send) (mail-test maildir) (mail-test sending))
 

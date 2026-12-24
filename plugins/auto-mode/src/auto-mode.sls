@@ -1,4 +1,5 @@
 #!tuna
+(plugin auto-mode)
 (import (buffers) (document) (files) (languages) (modes) (commands) (hooks) (options) (tables)
         (auto-mode globs))
 

@@ -1,4 +1,5 @@
 #!tuna
+(plugin test-browser)
 (import (web) (keys) (processes) (hooks) (timers) (test-user) (test-runner) (json) (cdp) (cdp page))
 
 (define %browser #f)

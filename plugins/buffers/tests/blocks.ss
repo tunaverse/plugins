@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (timers) (buffers) (document) (buffers-test md) (buffers-test lists) (buffers-test sheets) (buffers-test))
 
 (define (fit b s e) (buffers:fitted-ranges b s e))

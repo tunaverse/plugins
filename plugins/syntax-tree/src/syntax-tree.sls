@@ -1,4 +1,5 @@
 #!tuna
+(plugin syntax-tree)
 (import (buffers) (hooks))
 
 ;; children is a list, a procedure not yet called, or a %reading.

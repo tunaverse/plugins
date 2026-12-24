@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (saved) (options) (tables) (jobs) (layout) (minibuffer) (completion) (completion-list) (editing)
         (only (completion matcher) store-matches make-store pattern-spans)
         (completion-test sessions) (minibuffer-test reading))

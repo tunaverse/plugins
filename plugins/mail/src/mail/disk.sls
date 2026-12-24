@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail disk))
 (import (only (host) host-sync-file!))
 
 (define %c-open

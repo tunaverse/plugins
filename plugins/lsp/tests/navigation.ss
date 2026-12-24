@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (keys) (buffers) (document) (views) (layout)
         (files) (xref) (jump-history) (minibuffer) (completion) (completion-list) (echo-area) (faces) (docs-at-point)
         (docs-at-point-display) (lsp) (lsp-test servers))

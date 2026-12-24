@@ -1,4 +1,5 @@
 #!tuna
+(plugin line-picker)
 (import (minibuffer) (completion) (buffers) (commands) (document) (editing) (faces) (jobs) (jump-history) (keys)
         (views) (search) (isearch) (web) (projects) (files) (line-picker lines) (options) (tables) (saved))
 

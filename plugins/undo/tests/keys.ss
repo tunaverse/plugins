@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (tables) (commands) (keys) (layout) (views) (buffers) (undo) (editing) (undo-test edits))
 
 (define (bound-to key) (commands:command-name (tables:ref keys:global key)))

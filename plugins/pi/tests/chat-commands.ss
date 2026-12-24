@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (tables) (keys) (buffers) (document) (views) (layout) (files)
         (projects) (kill-ring) (echo-area) (minibuffer) (processes) (pi client) (chat) (chat conversation) (chat looking) (pi) (test-pi) (pi-test chat))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (modes) (prog) (buffers) (hooks) (options) (buffers-test) (modes-test fill) (modes-test code))
 
 (define (local option b) (buffers:with-buffer b (option)))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (modes) (buffers) (document) (views) (layout) (ui) (languages) (timers) (editing) (kill-ring) (echo-area)
         (treesit) (python) (syntax-tree-panel) (syntax-tree-panel-test toy) (syntax-tree-panel-test panel) (treesit-test grammar)
         (only (tree-sitter) load-language make-query query-pattern-count))

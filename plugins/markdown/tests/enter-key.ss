@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (modes) (markdown) (buffers) (layout) (views) (options))
 
 (define (after-return text)

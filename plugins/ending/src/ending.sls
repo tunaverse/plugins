@@ -1,4 +1,5 @@
 #!tuna
+(plugin ending)
 (import (commands) (hooks) (options) (keys) (ask))
 
 (options:define-option confirm-exit? #f boolean?

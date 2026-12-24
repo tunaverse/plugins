@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes) (json) (server-test))
 
 (server-test:use-own-runtime-folder!)

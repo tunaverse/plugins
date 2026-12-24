@@ -1,4 +1,5 @@
 #!tuna
+(plugin test-pi)
 (import (processes) (hooks) (json) (test-runner) (only (process) pid-alive?))
 
 (define-record-type (%fake %make-fake fake?)

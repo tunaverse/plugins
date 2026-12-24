@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (processes) (pi client) (test-pi) (pi-test) (processes-test holding))
 
 (define chat (pi-test:started (getenv "HOME") "kept-session"))

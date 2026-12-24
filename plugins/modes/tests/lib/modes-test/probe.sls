@@ -1,4 +1,5 @@
 #!tuna
+(plugin (modes-test probe))
 (import (modes) (ask))
 
 (define %changes '())

@@ -1,4 +1,5 @@
 #!tuna
+(plugin profiler-test)
 (import (jobs) (timings))
 
 (define (work n) (* n 2))

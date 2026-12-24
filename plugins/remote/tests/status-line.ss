@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (files) (buffers) (views) (layout) (layout-split) (status-line) (remote) (remote-test))
 
 (remote-test:set-up!)

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (web) (processes) (jsonrpc) (json-rpc) (jsonrpc-test servers))
 
 (define (message thunk)

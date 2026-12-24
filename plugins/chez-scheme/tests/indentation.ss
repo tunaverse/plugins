@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (options) (ask) (hooks) (tables) (modes) (views) (layout) (buffers) (document) (indentation)
         (editing) (chez-scheme))
 

@@ -1,4 +1,5 @@
 #!tuna
+(plugin server-test)
 (import (processes) (test-runner) (json))
 
 (define (tuna) (car (command-line)))

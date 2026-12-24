@@ -1,4 +1,5 @@
 #!tuna
+(plugin (layout-test beneath))
 ;; Loaded before layout, so layout's advice on batch-ended wraps this.
 (define %batch 0)
 (define %fail? #f)

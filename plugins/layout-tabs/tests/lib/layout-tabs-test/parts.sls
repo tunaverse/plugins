@@ -1,4 +1,5 @@
 #!tuna
+(plugin (layout-tabs-test parts))
 (import (layout) (buffers) (document) (views) (test-user))
 
 (define (tree) (car (document:datums (buffers:document layout:buffer))))

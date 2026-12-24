@@ -1,3 +1,4 @@
+#!tuna
 (import (ui) (tuna) (test) (test-runner) (test-user) (web) (layout) (layout-split) (views) (buffers) (document) (keys)
         (commands) (modes) (options) (tables) (haml) (header-line))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (buffers) (document) (views) (layout) (markdown) (markdown-test chat))
 
 (define (view) (layout:selected-view))

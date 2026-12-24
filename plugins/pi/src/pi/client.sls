@@ -1,4 +1,5 @@
 #!tuna
+(plugin (pi client))
 (import (paths) (processes) (jobs) (json) (files) (hooks) (options) (timers) (saved)
         (only (datetime) rfc3339->instant instant->time-utc))
 

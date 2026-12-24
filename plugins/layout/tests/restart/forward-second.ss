@@ -1,3 +1,4 @@
+#!tuna
 (import (buffers))
 
 (for-each (lambda (name) (buffers:make name (string-append name "\n"))) '("a" "b" "c"))

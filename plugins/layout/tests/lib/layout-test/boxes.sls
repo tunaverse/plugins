@@ -1,4 +1,5 @@
 #!tuna
+(plugin (layout-test boxes))
 (import (layout) (views) (keys) (commands) (document) (haml) (tables))
 
 (tables:define-table box-keys)

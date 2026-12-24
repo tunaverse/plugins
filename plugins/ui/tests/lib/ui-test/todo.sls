@@ -1,4 +1,5 @@
 #!tuna
+(plugin (ui-test todo))
 (import (ui) (buffers) (document) (commands) (saved))
 
 (saved:define-saved todos '("Buy milk" "Write the plan") list?)

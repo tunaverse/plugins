@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers) (document) (syntax) (chez-scheme) (syntax-test) (chez-scheme-test scheme-buffers))
 
 (define s (chez-scheme-test/scheme-buffers:scheme-buffer "classes.ss" "(f 'a-b \"q\" \\x41; .) ; c\n"))

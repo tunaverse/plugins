@@ -1,4 +1,5 @@
 #!tuna
+(plugin voice-test)
 (import (web) (jobs) (tables) (options) (test-runner) (test-user) (voice))
 
 ;; Stands in for the speech model: a chunk's samples are a piece of text,

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (ask) (buffers) (files) (files paths) (files attributes) (files-test))
 
 (define c-umask (begin (load-shared-object #f) (foreign-procedure "umask" (int) int)))

@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (test-runner))
 
 (define (write-file! path text)
@@ -9,7 +10,7 @@
   (let* ([home (string-append (getenv "HOME") "/installed")] [plugin (string-append home "/src/fuzzy/src")])
     (test-runner:make-home! home "local-plugin/init.ss")
     (write-file! (string-append plugin "/fuzzy.sls")
-      "#!tuna\n(import (jobs))\n\n(jobs:define-worker (match-names query emit)\n  (import (fuzzy match))\n  (emit (score query)))\n")
+      "#!tuna\n(plugin fuzzy)\n(import (jobs))\n\n(jobs:define-worker (match-names query emit)\n  (import (fuzzy match))\n  (emit (score query)))\n")
     (write-file! (string-append plugin "/fuzzy/match.sls")
       "(library (fuzzy match)\n  (export score)\n  (import (chezscheme))\n  (define (score s) (string-length s)))\n")
     (let-values ([(status errors) (test-runner:run-file "local-plugin/match.ss" home)])

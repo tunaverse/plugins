@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (hooks) (options) (tables) (modes) (prog) (buffers) (document) (views) (indentation) (indentation-test nesting))
 
 (define (raised? who message)

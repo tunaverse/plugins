@@ -1,4 +1,5 @@
 #!tuna
+(plugin (undo-log writer))
 (import (undo-log disk))
 
 ;; A writer is a thread of its own, not jobs: a log's reads and appends

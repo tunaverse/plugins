@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-file)
 (import (only (files disk) new-line text-format?) (git) (git-mode) (git-diff) (git-log) (git-status) (git-commit) (git-apply) (diff-gutter) (conflicts) (files) (auto-mode) (outline)
         (transient) (syntax) (buffers) (document) (views) (layout) (keys) (commands) (modes) (ask) (jobs) (hooks) (options) (tables))
 

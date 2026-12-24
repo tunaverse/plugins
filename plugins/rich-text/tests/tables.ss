@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (buffers) (document) (views) (layout) (keys) (commands) (options) (editing) (kill-ring)
         (echo-area) (rich-text) (buffers-test) (rich-text-test page))
 

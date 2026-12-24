@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (undo) (buffers) (commands) (ending) (files) (undo-log-test session))
 
 (undo-log-test/session:wait-for-restart!)

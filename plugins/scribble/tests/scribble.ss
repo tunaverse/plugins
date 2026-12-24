@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (scribble) (languages) (modes) (prog) (auto-mode) (syntax) (buffers) (document) (tables)
         (comment) (sexp) (strict-balance) (options) (layout) (views) (lsp) (sexp-test scene))
 

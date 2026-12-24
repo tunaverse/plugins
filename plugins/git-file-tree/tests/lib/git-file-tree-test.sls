@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-file-tree-test)
 (import (test-runner) (test-user) (processes) (files) (file-tree-test) (git-test repositories))
 
 (define git! git-test/repositories:git!)

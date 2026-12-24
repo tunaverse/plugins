@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (hooks) (tables) (modes) (buffers) (document) (views) (web) (ui)
         (minibuffer) (completion) (completion rows) (completion-list) (completion-popup) (editing) (completion-test sessions) (minibuffer-test reading) (views-test page))
 

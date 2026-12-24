@@ -1,3 +1,4 @@
+#!tuna
 ;; Has a program there, and dies as that ends.
 (import (tuna) (test-runner) (hooks) (runs) (processes) (remote-test) (processes-test family))
 

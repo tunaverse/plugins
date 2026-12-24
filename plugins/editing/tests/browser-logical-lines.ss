@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (cdp page) (haml) (views) (layout) (buffers) (document) (options) (keys) (tables) (web) (editing)
         (views-test settled) (views-test previews))
 

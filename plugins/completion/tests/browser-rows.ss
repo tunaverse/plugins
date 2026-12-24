@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (cdp page) (commands) (keys) (options) (design-tokens)
         (completion) (completion-list) (faces-test))
 

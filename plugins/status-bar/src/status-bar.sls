@@ -1,4 +1,5 @@
 #!tuna
+(plugin status-bar)
 (import (echo-area) (layout) (views) (ui) (web) (haml) (tables))
 
 (tables:define-table segments

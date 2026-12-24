@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (git) (git-mode))
 
 (define states

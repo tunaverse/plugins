@@ -1,4 +1,5 @@
 #!tuna
+(plugin machine)
 (import (sampler) (metrics) (jobs) (options) (tables) (machine data))
 
 (define (%restart-proc-sources root)

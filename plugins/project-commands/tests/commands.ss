@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (options) (keys) (commands) (web) (buffers) (document) (views) (layout) (files)
         (completion) (completion-list) (file-picker) (buffer-picker) (command-picker) (dired) (runs) (shell-commands)
         (projects) (jobs) (project-commands) (completion-test sessions) (completion-test picking) (shell-commands-test) (projects-test trees))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (layout) (repeat) (views) (buffers) (options) (hooks) (keys) (tables)
         (views-test page))
 

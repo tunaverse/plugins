@@ -1,4 +1,5 @@
 #!tuna
+(plugin (commands-test demo))
 (import (commands) (timers))
 
 (define %order '())

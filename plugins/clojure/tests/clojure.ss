@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (clojure) (languages) (modes) (prog) (auto-mode) (syntax) (buffers) (document) (tables) (options)
         (comment) (strict-balance) (lsp) (treesit-test) (syntax-test) (sexp-test scene))
 

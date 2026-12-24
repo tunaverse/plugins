@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (sidebar) (buffers) (timers) (sidebar-test panels))
 
 (define files sidebar-test/panels:files)

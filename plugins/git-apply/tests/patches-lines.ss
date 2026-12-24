@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (git-apply-test patches))
 
 (test "every selection at a missing final newline leaves what a line model gives"

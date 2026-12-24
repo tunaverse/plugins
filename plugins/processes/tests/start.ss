@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes) (processes-test recorder) (processes-test setting))
 
 (define (violation thunk)

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (buffers-test cards))
 (import (buffers) (document))
 
 (define (row-text node) (string-append (document:node-attribute node 'label) "\n"))

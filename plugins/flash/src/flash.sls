@@ -1,4 +1,5 @@
 #!tuna
+(plugin flash)
 (import (search) (buffers) (document) (views) (layout) (keys) (commands) (jump-history) (web) (ask) (options)
         (tables))
 

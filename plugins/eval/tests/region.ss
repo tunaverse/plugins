@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (eval-test caught-reports) (test-user) (keys) (document) (buffers) (views) (layout) (layout-split) (editing) (echo-area)
         (undo) (modes) (minibuffer) (completion) (files) (auto-mode) (actions) (chez-scheme) (chez-scheme-completion) (eval)
         (eval-test))
@@ -45,13 +46,15 @@
     (check-equal? "1 is not a pair" (message))
     (check-raises unbound? (eval:eval-text "after-bad"))))
 
-(test "a read error counts its position from the region's start"
-  (let ([open (eval-test:scheme-buffer! "open.ss" "(+ 1")])
-    (views:set-point! (eval-test:view) 1)
+(test "a read error is placed where it is in the buffer's text"
+  (let ([open (eval-test:scheme-buffer! "open.ss" "(f)\n(+ 1")])
+    (eval-test:at! open "(+ 1" 0)
     (eval-test:mark-at! open "1" 1)
     (let ([reports (eval-test/caught-reports:during (lambda () (test-user:press! "C-c C-r")))])
       (check-equal? '(#t) (map lexical-violation? reports))
-      (check-equal? "unexpected end-of-file reading list at char 0 of #<input port string>" (message)))))
+      (check-equal? "Exception in get-datum/annotations: unexpected end-of-file reading list at char 4 of open.ss"
+        (call-with-string-output-port (lambda (p) (display-condition (car reports) p))))
+      (check-equal? "unexpected end-of-file reading list" (message)))))
 
 (test "a definition shows its name, after any plugin's prefix"
   (let ([cmd (eval-test:scheme-buffer! "cmd.ss" "(commands:define-command (say-hello) \"Says hello.\" (echo-area:message! \"Hello\"))\n")])

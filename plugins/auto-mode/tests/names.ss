@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (auto-mode) (modes) (python) (buffers) (hooks) (options) (tables) (modes-test text)
         (auto-mode-test declared) (auto-mode-test modes))
 

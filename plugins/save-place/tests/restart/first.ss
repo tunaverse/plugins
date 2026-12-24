@@ -1,3 +1,4 @@
+#!tuna
 (import (views) (files) (save-place-test visits) (save-place))
 
 (save-place-test/visits:write-file! "a.txt" "one\ntwo\nthree\nfour\nfive\nsix\n")

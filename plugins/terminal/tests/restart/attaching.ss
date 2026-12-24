@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (buffers) (commands) (kill-ring) (terminal) (terminal-test))
 
 (define (release!)

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes) (pi client) (pi-test) (pi-test reopening) (processes-test holding))
 
 (test "the chat has the Pi whose holder was starting, not another"

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (markdown) (markdown-test commands))
 
 (test "C-c C-d aligns a table, as markdown-mode"

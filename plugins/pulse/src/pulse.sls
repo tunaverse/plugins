@@ -1,4 +1,5 @@
 #!tuna
+(plugin pulse)
 (import (buffers) (document) (views) (commands) (web) (hooks) (options) (tables) (timers))
 
 (define %self (current-owner))

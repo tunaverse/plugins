@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (timers) (buffers) (document) (processes) (processes-test recorder) (processes-test setting) (processes-test agent-chat) (processes-test searcher)
         (processes-test family))
 

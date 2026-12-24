@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (json) (options) (tables) (hooks) (commands) (keys) (modes) (layout)
         (views) (buffers) (editing) (editing-test scene))
 

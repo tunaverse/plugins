@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (json) (pi client) (chat) (chat source) (chat branches) (chat conversation) (chat looking) (chat-test picking) (pi) (test-pi) (pi-test chat) (pi-test edits))
 
 (pi-test/edits:save!)

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (modes) (buffers) (document) (views) (layout) (layout-split) (hooks) (options)
         (tables) (web) (syntax) (syntax-highlighting) (chez-scheme) (rainbow-delimiters) (layout-test parts)
         (chez-scheme-test scheme-buffers) (buffers-test))

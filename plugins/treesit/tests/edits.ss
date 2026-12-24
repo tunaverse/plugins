@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (tables) (options) (ask) (buffers) (document) (commands) (modes) (files) (auto-mode) (undo) (kill-ring)
         (languages) (treesit) (python) (treesit-test) (treesit-test grammar) (treesit-test session))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (haml) (modes) (buffers) (layout) (tables) (icons) (faces) (codicons) (lucide) (outline) (outline-list) (outline-test toy))
 
 (define cart (buffers:make "cart.toy" "class Cart\n  method total\nplant fern\ntree oak\n"))

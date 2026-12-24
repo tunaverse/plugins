@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (modes) (buffers) (document) (undo) (undo-test edits))
 
 (test "undo restores the text buffers:document-at gives for the version"

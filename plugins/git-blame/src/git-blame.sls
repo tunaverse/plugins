@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-blame)
 (import (only (files disk) new-line) (git) (git-mode) (git-diff) (git-log) (git-file) (transient) (buffers) (document) (views) (layout) (keys) (commands)
         (modes) (files) (editing) (ask) (kill-ring) (jobs) (timers) (hooks) (options) (tables) (web) (haml))
 ;; The command git-blame:reverse takes Scheme's name.

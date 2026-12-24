@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (files))
 
 (define (safe name) (files:safe-file-name name "attachment"))

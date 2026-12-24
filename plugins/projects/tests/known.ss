@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (hooks) (options) (saved) (ask) (commands) (projects) (projects-test trees))
 
 (for-each (lambda (name) (projects-test/trees:write-file! name ""))

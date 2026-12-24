@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (hooks) (test) (test-runner) (test-user) (ask) (buffers) (document) (files) (layout) (layout-split) (views) (options)
         (editing) (undo) (echo-area) (conflicts) (conflicts-test) (layout-split-test parts))
 

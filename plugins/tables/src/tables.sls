@@ -1,4 +1,5 @@
 #!tuna
+(plugin tables)
 (import (owned))
 
 ;; A table's entries live in owned's set of its full name, so its

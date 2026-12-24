@@ -1,4 +1,5 @@
 #!tuna
+(plugin dabbrev)
 (import (completion) (buffers) (document) (views) (syntax) (syntax characters) (modes) (commands) (keys) (jobs) (ask) (hooks) (options))
 
 (define %self (current-owner))

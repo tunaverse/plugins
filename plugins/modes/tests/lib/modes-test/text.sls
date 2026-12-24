@@ -1,4 +1,5 @@
 #!tuna
+(plugin (modes-test text))
 (import (modes) (hooks) (tables))
 
 (tables:define-table keymap "Keys in buffers of prose.")

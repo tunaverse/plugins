@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner)
         (acp) (actions) (agent-list) (agent-picker) (agents) (ansi-colors) (ask)
         (askpass) (at-syntax) (auto-mode) (auto-revert) (breadcrumb) (browse-url) (buffer-picker) (buffers) (c)
@@ -31,7 +32,8 @@
 
 (test "every plugin is loaded here, but for those that serve tests and console, which reads this Tuna's input"
   (let ([loaded (map car (filter (lambda (spec) (and (pair? spec) (null? (cdr spec))))
-                                 (cdr (call-with-input-file (string-append (path-parent (test-runner:plugins-folder)) "/tests/previews.ss") read))))]
+                                 (cdr (call-with-input-file (string-append (path-parent (test-runner:plugins-folder)) "/tests/previews.ss")
+                                        (lambda (p) (get-line p) (read p))))))]
         [folder (test-runner:plugins-folder)])
     (check-equal? '(console test-browser test-pi test-remote test-user)
       (filter (lambda (plugin) (and (file-exists? (format "~a/~a/src/~a.sls" folder plugin plugin)) (not (memq plugin loaded))))

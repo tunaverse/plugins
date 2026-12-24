@@ -1,4 +1,5 @@
 #!tuna
+(plugin codicons)
 (import (icons))
 
 (icons:define-set codicons

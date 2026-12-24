@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (hooks) (buffers) (files) (files-test))
 
 (define changes '())

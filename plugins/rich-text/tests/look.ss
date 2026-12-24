@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (design-tokens-test css))
 
 (define rules (design-tokens-test/css:file-rules "rich-text/rich-text.css"))

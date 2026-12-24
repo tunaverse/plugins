@@ -1,4 +1,5 @@
 #!tuna
+(plugin file-watch)
 (import (jobs) (options) (file-notify))
 
 (define %self (current-owner))

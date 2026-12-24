@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (tables) (hooks) (options) (processes) (mail store) (mail-test maildir))
 
 (mail-test/maildir:require-programs! '("notmuch"))

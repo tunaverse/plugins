@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (timers) (options) (keys) (tables) (commands) (buffers) (document) (views)
         (layout) (files) (completion) (completion-list) (buffer-picker) (file-picker) (save-place)
         (saved) (completion-test sessions) (completion-test picking))

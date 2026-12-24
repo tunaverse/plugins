@@ -1,4 +1,5 @@
 #!tuna
+(plugin git)
 (import (processes) (diff) (file-watch) (hooks) (options) (only (host) host-open-regular-file))
 
 (options:define-option program "git" string? "The git program run.")

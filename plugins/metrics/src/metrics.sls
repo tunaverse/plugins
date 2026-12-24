@@ -1,4 +1,5 @@
 #!tuna
+(plugin metrics)
 (import (sampler) (hooks) (options) (plain-data) (timeseries))
 
 (define (%level? v)

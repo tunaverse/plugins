@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (layout-split) (views) (editing) (echo-area) (minibuffer) (replace) (isearch-test) (replace-test) (minibuffer-test screen)
         (views-test page))
 

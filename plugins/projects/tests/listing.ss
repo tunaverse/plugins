@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (timers) (options) (processes) (projects) (projects-test trees))
 
 (define (violation thunk)

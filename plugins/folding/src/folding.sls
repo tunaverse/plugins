@@ -1,4 +1,5 @@
 #!tuna
+(plugin folding)
 (import (buffers) (document) (indentation) (views) (outline) (commands) (keys) (modes) (hooks) (tables) (ask) (web))
 
 (tables:define-table keymap "Keys in buffers where folding:mode is on.")

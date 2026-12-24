@@ -1,4 +1,5 @@
 #!tuna
+(plugin exit-errors)
 (import (ask) (timers))
 
 (define %self (current-owner))

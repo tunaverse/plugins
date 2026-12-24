@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (document) (profiler) (profiler recording) (profiler-report))
 
 (define recording

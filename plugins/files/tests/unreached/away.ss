@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (tables) (jobs) (files) (files-test session))
 
 (tables:set! jobs:computers "away" (lambda (name job on-value on-end) (values void void)))

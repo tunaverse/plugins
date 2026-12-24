@@ -1,3 +1,4 @@
+#!tuna
 (import (processes))
 (options:set! processes:log-size 4096)
 (use-plugin terminal

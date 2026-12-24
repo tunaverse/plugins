@@ -1,4 +1,5 @@
 #!tuna
+(plugin (modes-test fill))
 (import (modes) (options) (tables))
 
 (options:define-option column 70 fixnum? "Width of filled lines.")

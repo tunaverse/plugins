@@ -1,4 +1,5 @@
 #!tuna
+(plugin acp-test)
 (import (tuna) (acp client) (jsonrpc) (processes) (hooks) (tables) (acp-test fake) (test-runner))
 
 (define (use-fake! . environment)

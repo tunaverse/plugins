@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (gitattributes) (treesit-install-test installed))
 
 (test "gitattributes files are coloured by nvim-treesitter's queries once their grammar is built"

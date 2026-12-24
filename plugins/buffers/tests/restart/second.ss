@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (buffers) (buffers-test))
 
 (buffers-test:make-all! '("c" "d" "a" "b"))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (saved) (saved-test kept) (saved-test files))
 
 ;; A file where the datum's folder would go makes its write fail.

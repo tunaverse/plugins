@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (tables) (downloads) (downloads-test))
 
 (downloads-test:launched!)

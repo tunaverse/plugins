@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (layout) (layout-split) (views) (buffers) (document) (options) (tables)
         (status-line) (status-line-test))
 

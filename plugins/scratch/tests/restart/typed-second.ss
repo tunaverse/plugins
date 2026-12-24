@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (commands) (document) (scratch) (undo))
 
 (test-runner:wait-until (lambda () (buffers:find "*scratch*")))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (buffers) (views) (layout) (editing) (processes) (runs)
         (tables) (keys) (commands) (completion) (shell-commands) (shell-commands-test) (editing-test column-region))
 

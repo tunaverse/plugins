@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (buffers) (views) (layout) (ui) (commands) (keys) (processes) (runs) (runs-test) (timers) (tables) (status-bar))
 
 (define (shown) (ui:segment-content runs:going (test-user:client)))

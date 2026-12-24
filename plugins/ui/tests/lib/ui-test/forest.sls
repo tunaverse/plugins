@@ -1,4 +1,5 @@
 #!tuna
+(plugin (ui-test forest))
 (import (test-runner) (test-user) (layout) (views) (buffers) (document) (ui))
 
 ;; Rows a test changes, holds and reads the reads of. An item is a key; a

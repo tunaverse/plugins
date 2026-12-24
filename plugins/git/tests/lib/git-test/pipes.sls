@@ -1,4 +1,5 @@
 #!tuna
+(plugin (git-test pipes))
 (import (rename (only (chezscheme) sleep fork-thread thread-join)
                 (sleep chez:sleep) (fork-thread chez:fork-thread) (thread-join chez:thread-join)))
 

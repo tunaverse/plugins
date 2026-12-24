@@ -1,4 +1,5 @@
 #!tuna
+(plugin (chat picker))
 (import (agents) (projects) (completion) (minibuffer) (ask) (commands) (views) (buffers) (document) (faces) (files)
         (hooks) (options) (tables) (saved) (chat source) (chat looking) (chat conversation) (chat text))
 

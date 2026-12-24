@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser) (test-runner) (cdp) (cdp page) (layout) (layout-split) (views) (layout-tabs-test parts) (layout-tree) (buffers) (document) (faces))
 
 (buffers:make "*scratch*" "")

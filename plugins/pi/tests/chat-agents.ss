@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (agents) (ask) (hooks) (buffers) (layout) (pi client) (chat) (pi) (test-pi) (pi-test chat)
         (pi-test turns))
 

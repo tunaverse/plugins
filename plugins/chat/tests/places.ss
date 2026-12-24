@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (buffers) (document) (views) (layout) (layout-split) (files) (projects)
         (minibuffer) (file-picker) (jump-history) (kill-ring) (ask) (echo-area) (hooks) (chat) (chat conversation) (chat-test fake-talks) (chat-test fake-agents) (chat-test) (completion-test picking))
 

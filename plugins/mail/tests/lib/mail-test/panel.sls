@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail-test panel))
 (import (test-runner) (test-user) (buffers) (layout) (layout-tabs) (views) (mail folders) (mail-test screens))
 
 (define (view) (layout:find-view (mail/folders:buffer)))

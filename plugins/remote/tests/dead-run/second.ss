@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (runs) (buffers) (remote-test) (remote-test building))
 
 (test "a second Tuna of the data folder is refused the build of one that runs"

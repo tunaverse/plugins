@@ -1,4 +1,5 @@
 #!tuna
+(plugin (metrics-test latest))
 (import (metrics))
 
 (define (latest-value m labels)

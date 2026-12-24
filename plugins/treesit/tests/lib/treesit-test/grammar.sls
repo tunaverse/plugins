@@ -1,4 +1,5 @@
 #!tuna
+(plugin (treesit-test grammar))
 (import (processes) (plugins))
 
 (define (%run! program . arguments)

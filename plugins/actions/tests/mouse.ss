@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (kill-ring) (buffers) (views) (layout) (ui) (file-tree) (file-tree-test) (files-test) (actions) (actions-test acting))
 
 (define press! actions-test/acting:press!)

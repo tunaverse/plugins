@@ -1,4 +1,5 @@
 #!tuna
+(plugin completion-list)
 (import (completion) (completion rows) (minibuffer) (buffers) (document) (views) (keys) (editing) (modes) (faces) (web) (haml) (hooks) (options) (tables))
 
 (options:define-option lines 10 (lambda (v) (and (fixnum? v) (fx> v 0)))

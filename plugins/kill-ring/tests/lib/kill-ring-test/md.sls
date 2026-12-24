@@ -1,4 +1,5 @@
 #!tuna
+(plugin (kill-ring-test md))
 (import (buffers) (document))
 
 ;; A box, so a test changes what the kind gives after a kill took it.

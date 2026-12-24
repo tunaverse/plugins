@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (ask) (jobs) (document) (buffers) (files) (files-test))
 
 (files-test:write-text! "~/kept.txt" "one\n")

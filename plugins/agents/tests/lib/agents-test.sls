@@ -1,4 +1,5 @@
 #!tuna
+(plugin agents-test)
 (import (agents) (ask) (options) (buffers) (hooks) (files))
 
 (define %done '())

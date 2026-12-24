@@ -1,3 +1,4 @@
+#!tuna
 (import (test) (persist-text-scale-test scales) (persist-text-scale))
 
 (test "after a restart a file and a named buffer get their scales back, and the last scale chosen is kept"

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (layout) (views) (buffers) (document) (modes) (editing) (isearch) (ui) (ui-test))
 
 (define view ui-test:view)

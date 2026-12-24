@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (hooks) (tables) (options) (buffers) (views) (layout) (modes) (commands)
         (files) (processes) (runs) (next-error) (compilation-errors) (command-picker) (shell-commands) (shell-commands-test) (minibuffer-test screen) (completion-test picking))
 

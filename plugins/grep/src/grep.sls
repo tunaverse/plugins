@@ -1,4 +1,5 @@
 #!tuna
+(plugin grep)
 (import (completion) (commands) (editing) (files) (jump-history) (keys) (layout) (processes) (projects) (options) (timers))
 
 (define %self (current-owner))

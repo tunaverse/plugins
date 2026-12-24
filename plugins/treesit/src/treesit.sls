@@ -1,4 +1,5 @@
 #!tuna
+(plugin treesit)
 (import (syntax-highlighting) (syntax) (buffers) (document) (jobs) (languages) (modes) (views) (ask) (treesit highlight) (hooks)
         (options) (tables) (timers) (syntax-tree))
 

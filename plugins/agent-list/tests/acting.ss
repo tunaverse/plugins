@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-user) (agents) (agents-test) (ask) (options) (hooks) (buffers) (views) (layout) (layout-split) (transient) (ui) (modes) (tables)
         (status-line) (minibuffer) (completion) (completion-list) (agent-picker) (which-key) (agent-list) (agent-list-test))
 

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (processes-test restoring))
 
 (test-runner:wait-until processes-test/restoring:restoring?)

@@ -1,4 +1,5 @@
 #!tuna
+(plugin (mail-test adding))
 (import (processes) (options) (test-runner) (test-user) (views) (buffers) (layout) (minibuffer) (file-picker) (echo-area)
         (mail) (mail store) (mail servers) (mail accounts) (mail questions) (mail setup) (mail sync) (mail send)
         (mail-test maildir) (mail-test server) (mail-test sending) (mail-test signing) (mail-test screens))

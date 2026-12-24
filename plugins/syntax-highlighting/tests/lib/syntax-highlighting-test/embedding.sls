@@ -1,4 +1,5 @@
 #!tuna
+(plugin (syntax-highlighting-test embedding))
 (import (test-runner) (document) (languages) (modes) (buffers) (jobs) (syntax-highlighting)
         (syntax-highlighting-test highlight) (syntax-highlighting-test marks) (hooks) (options) (tables))
 

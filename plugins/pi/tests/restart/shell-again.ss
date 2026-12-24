@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (pi client) (test-pi) (pi-test) (pi-test reopening))
 
 (define (shells chat)

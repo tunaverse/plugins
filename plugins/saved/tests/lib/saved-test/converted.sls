@@ -1,4 +1,5 @@
 #!tuna
+(plugin (saved-test converted))
 (import (saved))
 
 (define %converters '())

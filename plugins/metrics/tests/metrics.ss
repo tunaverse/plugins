@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (jobs) (timers) (hooks) (options) (sampler) (metrics) (timeseries)
         (metrics-test first) (metrics-test second)
         (rename (only (chezscheme) fork-thread thread-join) (fork-thread chez:fork-thread) (thread-join chez:thread-join)))

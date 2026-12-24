@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (runs) (remote-test) (remote-test building))
 
 (define file (string-append remote-test:box "/saved"))

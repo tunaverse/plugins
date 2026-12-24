@@ -1,3 +1,4 @@
+#!tuna
 (import (saved) (tuna) (test-runner) (terminal) (terminal-test))
 
 (define t (terminal:start #f))

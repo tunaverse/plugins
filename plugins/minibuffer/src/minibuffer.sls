@@ -1,4 +1,5 @@
 #!tuna
+(plugin minibuffer)
 (import (buffers) (document) (views) (layout) (layout-split) (keys) (commands) (modes) (echo-area) (web) (haml) (ask) (hooks) (options) (tables) (saved))
 
 (saved:define-saved history '() (lambda (v) (and (list? v) (for-all string? v))))

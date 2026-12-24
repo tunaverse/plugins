@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (downloads) (downloads-test))
 
 (downloads-test:serve!)

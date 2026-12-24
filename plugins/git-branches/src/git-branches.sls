@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-branches)
 (import (git-mode) (git) (with-editor) (transient) (ask) (status-line) (files) (icons) (ui) (buffers) (document)
         (views) (layout) (keys) (commands) (modes) (faces) (web) (haml) (hooks) (options) (tables))
 

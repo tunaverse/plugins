@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (editorconfig) (editorconfig-test project))
 
 (define write-file! editorconfig-test/project:write-file!)

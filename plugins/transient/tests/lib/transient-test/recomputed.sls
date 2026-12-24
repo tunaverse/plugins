@@ -1,4 +1,5 @@
 #!tuna
+(plugin (transient-test recomputed))
 (import (transient) (transient-test computed))
 
 (transient:add-computed! transient-test/computed:menu "Computed"

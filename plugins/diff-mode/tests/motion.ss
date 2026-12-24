@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (options) (buffers) (views) (layout) (modes) (files) (diff-mode) (diff-mode-test))
 
 (define two-files

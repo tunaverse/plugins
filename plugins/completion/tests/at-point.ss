@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (test-runner) (hooks) (options) (modes) (buffers) (views) (layout) (echo-area) (minibuffer)
         (completion) (completion-list) (completion-popup) (editing) (completion-test sessions) (minibuffer-test reading)
         (indentation-test nesting))
@@ -450,6 +451,92 @@
   (check-raises (raised? 'completion:complete-from-entry "not a procedure") (completion:complete-from-entry 'greek))
   (check-raises (raised? 'completion:start-at-point "not a procedure") (completion:start-at-point 0 "No match"))
   (check-raises (raised? 'completion:fallback-region "not a start and an end") (completion:fallback-region 3 1 '())))
+
+(define (joining r) (list (completion:source (candidates (vector (cons "beta" 2) (cons "bear" 2) (cons "grizzly bear" 2)))
+                                             (styles (list completion:substring)))))
+
+(define (rows)
+  (let* ([s (session)] [ms (completion:session-matches s)])
+    (map (lambda (k) (let ([m (completion:matches-ref ms k)]) (cons (completion:text s m) (completion:value s m))))
+         (iota (completion:matches-count ms)))))
+
+(define (region-of . sources) (completion:region (word-start) (views:point (views:current)) sources))
+
+(define (pairs value . words) (completion:source (candidates (list->vector (map (lambda (w) (cons w value)) words))) (styles (list completion:substring))))
+
+(define (complete-with entry text)
+  (test-user:show! text)
+  (hooks:add! completion:find-region entry)
+  (let ([reports (test-runner:reports-during (lambda () (test-user:press! "C-M-i")))])
+    (hooks:remove! completion:find-region entry)
+    reports))
+
+(test "with no joining sources, the first region wins alone: no later entry runs, and its sources' matches come in their order, repeats too"
+  (let* ([later-runs 0] [later (lambda () (set! later-runs (+ later-runs 1)) (error 'later "ran"))])
+    (hooks:add! completion:find-region later 10)
+    (check-equal? '() (complete-with (lambda () (region-of (pairs 1 "grizzly bear" "beta") (pairs 2 "beta" "bear"))) "be|"))
+    (check-equal? '(0 (("beta" . 1) ("grizzly bear" . 1) ("bear" . 2) ("beta" . 2))) (list later-runs (rows)))
+    (test-user:press! "C-g")
+    (hooks:remove! completion:find-region later)))
+
+(test "with no joining sources, an entry that raises, or one of its sources that does, ends the command, and no later entry runs"
+  (hooks:add! completion:find-region zeds 10)
+  (for-each
+    (lambda (entry)
+      (check-equal? '(raising) (map condition-who (complete-with entry "ze|")))
+      (check-equal? #f (session)))
+    (list (lambda () (error 'raising "no region"))
+          (lambda () (region-of (completion:source (stream (lambda (emit) (error 'raising "no stream")))) (pairs 2 "zest")))))
+  (hooks:remove! completion:find-region zeds))
+
+(test "joining sources add what the region lacks, each text once, those that start with the input first; complete-from-entry asks for none"
+  (hooks:add! completion:joining-sources joining)
+  (complete-with (lambda () (region-of (pairs 1 "grizzly beta" "beta"))) "be|")
+  (check-equal? '(("beta" . 1) ("bear" . 2) ("grizzly beta" . 1) ("grizzly bear" . 2)) (rows))
+  (test-user:press! "C-g")
+  (test-user:show! "be|")
+  (minibuffer-test/reading:result
+    (minibuffer-test/reading:start! (lambda () (completion:complete-from-entry (lambda () (region-of (pairs 1 "beta" "bell")))))))
+  (check-equal? '(("bell" . 1) ("beta" . 1)) (rows))
+  (test-user:press! "C-g")
+  (hooks:remove! completion:joining-sources joining))
+
+(test "joining sources are asked once a region has won, and one the region already holds is offered once"
+  (let* ([asked '()] [own (pairs 1 "beta" "beta")] [entry (lambda (r) (set! asked (cons (completion:region-start r) asked)) (list own))])
+    (hooks:add! completion:joining-sources entry)
+    (complete-with (lambda () #f) "be|")
+    (check-equal? '() asked)
+    (complete-with (lambda () (region-of own)) "be|")
+    (check-equal? '((1) (("beta" . 1) ("beta" . 1))) (list asked (rows)))
+    (test-user:press! "C-g")
+    (hooks:remove! completion:joining-sources entry)))
+
+(test "joining sources' matches show while the region's own source has not answered; its row then takes the selection of one it repeats"
+  (let ([emit #f])
+    (hooks:add! completion:joining-sources joining)
+    (complete-with (lambda () (region-of (completion:source (stream (lambda (e) (set! emit e) (lambda (prefix) (void))))))) "be|")
+    (test-runner:wait-until (lambda () (= 3 (length (rows)))))
+    (check-equal? #t (completion:session-busy? (session)))
+    (test-user:press! "M-n M-n")
+    (emit (vector (cons "beta" 1) (cons "bend" 1)))
+    (emit 'done)
+    (test-runner:wait-until (lambda () (not (completion:session-busy? (session)))))
+    (check-equal? '(("bend" . 1) ("beta" . 1) ("bear" . 2) ("grizzly bear" . 2)) (rows))
+    (check-equal? 1 (completion:value (session) (completion:selected (session))))
+    (test-user:press! "C-g")
+    (hooks:remove! completion:joining-sources joining)))
+
+(test "a source that raises beside joining ones, or an entry of theirs that does, is reported and hides no other"
+  (let ([raising (lambda (r) (error 'raising "no sources"))])
+    (hooks:add! completion:joining-sources raising)
+    (hooks:add! completion:joining-sources joining)
+    (check-equal? '(raising raising)
+                  (map condition-who
+                       (complete-with (lambda () (region-of (completion:source (stream (lambda (emit) (error 'raising "no stream")))))) "be|")))
+    (test-runner:wait-until (lambda () (equal? '(("bear" . 2) ("beta" . 2) ("grizzly bear" . 2)) (rows))))
+    (test-user:press! "C-g")
+    (hooks:remove! completion:joining-sources raising)
+    (hooks:remove! completion:joining-sources joining)))
 
 (test "a session at point waits for its sources' first answer: busy with no matches at the key, and No match only once they answer"
   (let* ([emit #f]

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (options) (outline) (markdown) (markdown-test source))
 
 (define markdown-buffer markdown-test/source:markdown-buffer)

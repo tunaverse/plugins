@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (eval-test caught-reports) (test-user) (files) (auto-mode) (document) (buffers) (views) (layout) (layout-split)
         (editing) (echo-area) (undo) (modes) (minibuffer) (completion) (chez-scheme) (chez-scheme-completion) (eval)
         (eval-test))
@@ -45,11 +46,11 @@
     (check-equal? (list #t (+ logged 1) "Quit") (list (buffers:modified? notes) (length (eval-test:log-tail 1000)) (message))))
   (files:save-buffer notes))
 
-(test "a raise stops a file that is no module: what it wrote is logged before the report, the forms after it do not run, and no Evaluated line shows"
+(test "a raise costs a script one form: what it wrote is logged before the report, the forms after it run, and no Evaluated line shows"
   (eval-test:write-file! "failing.ss" "(display \"a\")\n(car 1)\n(define after #t)\n")
   (eval-test:show! (files:visit (eval-test:home-path "failing.ss")))
   (check-equal? '("1 is not a pair" ((car "~s is not a pair"))) (shown-after "C-c C-k"))
-  (check-equal? (list '("a" "car: 1 is not a pair") #f) (list (eval-test:log-tail 2) (bound? "after"))))
+  (check-equal? (list '("a" "car: 1 is not a pair") #t) (list (eval-test:log-tail 2) (bound? "after"))))
 
 (eval-test:write-greet!)
 
@@ -64,16 +65,16 @@
 (test "C-c C-k in a loaded module's file evaluates each procedure definition, adding new ones, evaluates nothing else, and names what it did not evaluate"
   (eval-test:show! (files:visit (eval-test:home-path greet-path)))
   (check-equal? '("Evaluated 2 definitions in (greet), 1 of them new; not evaluated: count and 1 other form, which apply when Tuna restarts" ())
-    (greet-evaluated! "#!tuna\n(define (text n) (string-append \"Hi, \" n \"!\"))\n(define (extra) 'new)\n(define count 5)\n(display \"never\")\n"))
+    (greet-evaluated! "#!tuna\n(plugin greet)\n(define (text n) (string-append \"Hi, \" n \"!\"))\n(define (extra) 'new)\n(define count 5)\n(display \"never\")\n"))
   (check-equal? '("Hi, a!" new) (list (greet:text "a") (eval-in-module '(extra) '(greet))))
   (check (not (member "never" (eval-test:log-tail 3)))))
 
 (test "a definition that fails to compile is reported, with no Evaluated line, and those before it are evaluated"
-  (check-equal? "invalid syntax" (car (greet-evaluated! "#!tuna\n(define (text n) n)\n(define (bad) (if))\n")))
+  (check-equal? "invalid syntax" (car (greet-evaluated! "#!tuna\n(plugin greet)\n(define (text n) n)\n(define (bad) (if))\n")))
   (check-equal? "a" (greet:text "a")))
 
 (test "a file of imports and procedure definitions, none of them new, says only how many it evaluated, since an import is no change of its own"
-  (check-equal? '("Evaluated 1 definition in (greet)" ()) (greet-evaluated! "#!tuna\n(import (buffers))\n(define (text n) n)\n")))
+  (check-equal? '("Evaluated 1 definition in (greet)" ()) (greet-evaluated! "#!tuna\n(plugin greet)\n(import (buffers))\n(define (text n) n)\n")))
 
 
 (test "a buffer with no file evaluates its text as the REPL"

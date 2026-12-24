@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes) (processes-test recorder))
 
 (define %path (getenv "HOME"))

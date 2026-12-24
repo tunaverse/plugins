@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-worktrees-test)
 (import (options) (ask) (git) (git-status) (git-status-test) (git-test repositories))
 
 (define (git! . arguments) (apply git-test/repositories:git! "repo" arguments))

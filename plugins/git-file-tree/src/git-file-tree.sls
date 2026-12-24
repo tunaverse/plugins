@@ -1,4 +1,5 @@
 #!tuna
+(plugin git-file-tree)
 (import (git) (git-mode) (file-tree) (file-operations) (ui) (files) (jobs) (views) (buffers) (buffers key-hash) (modes) (hooks))
 
 (define %self (current-owner))

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (agents) (ask) (hooks) (options) (agents-test))
 
 (define (status a) (agents:status a))

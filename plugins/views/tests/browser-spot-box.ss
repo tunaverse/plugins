@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (haml) (keys) (views) (layout) (buffers) (web-test relay))
 
 (keys:bind! keys:global "<drag-mouse-1>" keys:ignore)

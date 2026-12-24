@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-user) (layout) (views) (faces) (search) (search-test))
 
 (define other (test-user:open-client))

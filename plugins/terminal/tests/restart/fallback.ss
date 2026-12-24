@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (buffers) (terminal) (terminal-test))
 
 (test "a shell whose holder is gone, as after a reboot, comes back as its screen and scrollback, a line saying the shell ended, and a new shell in its last folder; the command does not run again"

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (test-remote) (tables) (jobs) (buffers) (dired) (dired-test))
 
 (define reach (tables:ref jobs:computers "test"))

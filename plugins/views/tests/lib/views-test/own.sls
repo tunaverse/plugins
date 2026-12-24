@@ -1,4 +1,5 @@
 #!tuna
+(plugin (views-test own))
 (import (buffers) (document) (views))
 
 ;; Kinds that draw the element their node's attributes name, each of

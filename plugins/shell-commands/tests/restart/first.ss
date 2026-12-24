@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test-runner) (test-user) (buffers) (runs) (editing) (minibuffer) (command-picker) (shell-commands) (shell-commands-test))
 
 (test-user:press! "M-!")

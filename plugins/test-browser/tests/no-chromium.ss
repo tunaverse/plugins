@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-browser))
 
 (test "with no chromium on the PATH open raises"

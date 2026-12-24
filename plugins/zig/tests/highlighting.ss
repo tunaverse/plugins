@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (zig) (treesit-install-test installed))
 
 (test "Zig is coloured by nvim-treesitter's queries once its grammar is built"

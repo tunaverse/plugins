@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (test-runner) (processes) (terminal) (terminal-test) (terminal-test reporting))
 
 (test "a terminal saved as a screen alone comes back with its program, its screen and its title; its program's reports are kept from then on"

@@ -1,3 +1,4 @@
+#!tuna
 (import (tuna) (test) (kdl) (treesit-install-test installed))
 
 (test "KDL is coloured by nvim-treesitter's queries once its grammar is built"
