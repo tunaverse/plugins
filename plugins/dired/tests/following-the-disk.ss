@@ -30,4 +30,4 @@
     (views:set-buffer! elsewhere (buffers:make "plain" ""))
     (check-equal? '(dired:jump dired:jump-to-file dired:open)
       (list-sort (lambda (a b) (string<? (symbol->string a) (symbol->string b))) (offered elsewhere)))
-    (check-equal? own (offered listing))))
+    (check-equal? (remq 'dired:mouse-find-file own) (offered listing))))

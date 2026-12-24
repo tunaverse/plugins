@@ -584,3 +584,5 @@
 (keys:bind! line-keymap "<mouse-1>" mouse-goto-occurrence)
 (keys:bind! line-keymap "<mouse-2>" mouse-goto-occurrence)
 (tables:set! web:stylesheets 'occur "occur/occur.css")
+(tables:set! commands:command-modes refresh (list mode))
+(tables:set! commands:command-modes mouse-goto-occurrence '())

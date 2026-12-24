@@ -1659,3 +1659,6 @@
 (hooks:add! git:command-ended %command-ended)
 (hooks:add! git-mode:after-refresh %after-refresh)
 (tables:set! web:stylesheets 'git-sequence "git-sequence/git-sequence.css")
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list show-merge-menu show-rebase-menu show-cherry-pick-menu show-revert-menu show-reset-menu cherry-apply
+        revert-no-commit reset-quickly))

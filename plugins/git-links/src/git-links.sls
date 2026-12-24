@@ -1,6 +1,6 @@
 #!tuna
 (import (forges) (git) (git-mode) (git-diff) (git-file) (diff) (diff-sections) (ui) (files) (browse-url) (web) (kill-ring)
-        (buffers) (document) (views) (keys) (commands) (ask) (options))
+        (buffers) (document) (views) (keys) (commands) (ask) (options) (tables))
 
 (options:define-option remote #f (lambda (v) (or (not v) (string? v)))
   "The remote whose forge links go to; #f: the current branch's branch.B.remote, else git:current-remote.")
@@ -177,3 +177,5 @@
 (keys:remap! git-diff:revision-keymap git-mode:copy-thing copy-commit-at-point)
 (keys:remap! git-mode:file-section-keys git-mode:browse-thing browse-file-at-point)
 (keys:remap! git-mode:file-section-keys git-mode:copy-thing copy-file-at-point)
+(for-each (lambda (command) (tables:set! commands:command-modes command (list git-mode:mode)))
+  (list browse-commit-at-point copy-commit-at-point browse-file-at-point copy-file-at-point))

@@ -571,3 +571,5 @@
 (hooks:add! files:directory-finders %directory)
 (tables:set! web:stylesheets 'syntax-tree-panel "syntax-tree-panel/syntax-tree-panel.css")
 (advice-add! batch-ended %end-batch)
+(for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
+  (list refresh go-to-node))

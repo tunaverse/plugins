@@ -12,3 +12,7 @@
 (test "folding:mode is off by default, as outline-minor-mode, so C-c @ is unbound"
   (check-equal? #f (folding:mode))
   (check (not (modes:on? folding:mode (folding-test:view)))))
+
+(test "M-x offers the folding commands while folding:mode is off"
+  (check (for-all (lambda (c) (modes:command-for-view? c (folding-test:view)))
+                  (list folding:hide-subtree folding:show-all folding:cycle folding:toggle-block))))

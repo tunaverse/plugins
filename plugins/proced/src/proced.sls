@@ -1464,3 +1464,6 @@
 ;; A list's state starts fresh when the module's body runs again, so the
 ;; lists left from before take theirs again here.
 (for-each %make-state! (keep (lambda (b) (eq? (modes:major-mode b) mode)) (buffers:all)))
+(for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
+  (list refresh toggle-auto-update))
+(tables:set! commands:command-modes sort-by-header '())

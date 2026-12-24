@@ -1,5 +1,5 @@
 #!tuna
-(import (git) (git-mode) (git-status) (transient) (ask) (keys) (commands) (hooks))
+(import (git) (git-mode) (git-status) (transient) (ask) (keys) (commands) (hooks) (tables))
 
 (define (%bool-config repository key)
   (guard (c [(git:failed-condition? c) #f])
@@ -124,3 +124,4 @@
   (transient:command "s" "Set directories" set)
   (transient:command "a" "Add directories" add))
 (keys:bind! git-mode:keymap ">" show-menu)
+(tables:set! commands:command-modes show-menu #t)

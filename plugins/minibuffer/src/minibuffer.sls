@@ -923,11 +923,6 @@
 (keys:bind! y-or-n-keymap "<delete>" answer-no)
 (keys:bind! y-or-n-keymap "<printing-char>" %reject-y-or-n-answer)
 (keys:remap! y-or-n-keymap exit %reject-y-or-n-answer)
-;; select-prompt is of use only outside the prompt, so M-x offers it
-;; everywhere.
-(for-each
-  (lambda (command) (tables:set! commands:command-modes command (list mode)))
-  (list exit abort previous-history next-history mouse-set-point))
 (tables:set! commands:command-modes answer-yes (list y-or-n-mode))
 (for-each (lambda (command) (tables:set! commands:command-modes command (list password-mode)))
           (list toggle-password-shown clear-password))

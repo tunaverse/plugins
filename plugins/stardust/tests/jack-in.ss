@@ -59,6 +59,7 @@
     (check (eq? (connection-of demo) (connection-of user)))
     (check-equal? root (lsp:connection-root (connection-of demo)))
     (check-equal? '() (views:showing log))
+    (check (for-all (lambda (c) (memq stardust:server-mode (modes:command-modes c))) (list stardust:stop-server stardust:restart-server)))
     (check-equal? (list stardust:server-mode #t #f) (list (modes:major-mode log) (buffers:read-only? log) (runs:status log)))
     (check-equal? (list "Starting stardust run in ~/proj/…" (format "Stardust at 127.0.0.1:~a serves ~a" port root))
                   (stardust-test/server:said!))

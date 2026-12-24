@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (views) (buffers) (options) (tables) (commands) (ui) (ui-test) (ui-test forest))
+(import (modes) (tuna) (test) (test-runner) (test-user) (views) (buffers) (options) (tables) (commands) (ui) (ui-test) (ui-test forest))
 
 (define press! test-user:press!)
 (define grow ui-test/forest:grow)
@@ -147,5 +147,5 @@
 
 (test "M-x offers the fold commands only in trees"
   (check-equal? (list ui:tree-mode)
-    (fold-left (lambda (modes command) (let ([m (tables:ref commands:command-modes command #f)]) (if (equal? m modes) modes (list 'differ m))))
+    (fold-left (lambda (modes command) (let ([m (modes:command-modes command)]) (if (equal? m modes) modes (list 'differ m))))
                (list ui:tree-mode) (list ui:tree-cycle-all ui:tree-cycle ui:tree-show-level))))

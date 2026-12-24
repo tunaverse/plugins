@@ -304,3 +304,4 @@
 (keys:bind! keymap "p" show-previous-error)
 (keys:bind! error-keymap "<mouse-1>" mouse-goto-error)
 (keys:bind! error-keymap "<mouse-2>" mouse-goto-error)
+(tables:set! commands:command-modes mouse-goto-error '())

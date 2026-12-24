@@ -11,5 +11,8 @@
 
 (commands:define-command (anywhere) "Runs anywhere." (void))
 
+(commands:define-command (quit) "Quits the snake." (void))
+
 (tables:set! commands:command-modes run (list mode))
 (keys:bind! keymap "C-c C-c" anywhere)
+(keys:remap! keymap keys:keyboard-quit quit)

@@ -2856,9 +2856,7 @@
 (keys:bind! tree-row-keys "S-<mouse-1>" tree-mark)
 (keys:bind! %tree-chevron-keys "<mouse-1>" tree-toggle)
 (for-each (lambda (command) (tables:set! commands:command-modes command (cons tree-mode '())))
-  (cons* tree-next-row tree-previous-row tree-next-sibling tree-previous-sibling tree-up tree-toggle tree-expand tree-collapse
-         tree-collapse-all tree-cycle-all tree-cycle tree-show-level tree-mark tree-unmark tree-unmark-backward tree-unmark-all tree-toggle-marks tree-toggle-mark
-         tree-refresh '()))
+  (cons* tree-collapse-all tree-toggle-mark tree-refresh '()))
 (for-each (lambda (command) (tables:set! commands:region-commands command #t))
   (cons* tree-mark tree-unmark tree-toggle-marks '()))
 (hooks:add! tree-mode-hook %set-up-tree)
@@ -2903,3 +2901,4 @@
 (tables:set! views:previews tree-next-row "landing-down")
 (tables:set! views:previews tree-previous-row "landing-up")
 (hooks:add! buffers:killed forget-buffer!)
+(tables:set! commands:command-modes section-mouse-toggle '())

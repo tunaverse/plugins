@@ -666,3 +666,9 @@
 (hooks:add! chunk-entered %echo-summary)
 (hooks:add! files:after-save (lambda (b) (when (%state-of b) (spawn-task (lambda (restore) (%blame! b))))))
 (hooks:add! files:after-revert (lambda (b) (when (%state-of b) (spawn-task (lambda (restore) (%blame! b))))))
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list addition show-menu))
+;; A blame of an editable buffer has no keys for these.
+(for-each (lambda (command) (tables:set! commands:command-modes command (list blaming?)))
+  (list next-chunk previous-chunk next-chunk-same-commit previous-chunk-same-commit show-commit show-or-scroll-up
+        show-or-scroll-down copy-hash cycle-style))

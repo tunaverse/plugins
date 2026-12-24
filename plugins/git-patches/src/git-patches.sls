@@ -1,6 +1,6 @@
 #!tuna
 (import (git) (git-mode) (git-diff) (with-editor) (files) (transient) (ask) (buffers) (layout) (modes) (keys) (commands)
-        (options))
+        (options) (tables))
 
 (options:define-option am-arguments '("--3way") (lambda (v) (and (list? v) (for-all string? v)))
   "The arguments the menu that applies mailed patches starts with.")
@@ -279,3 +279,5 @@
   (transient:command "W" "Format patches" show-menu))
 (keys:bind! git-mode:keymap "W" show-menu)
 (keys:bind! git-mode:keymap "w" show-am-menu)
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list show-menu show-am-menu))

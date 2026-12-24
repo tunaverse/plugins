@@ -394,3 +394,6 @@
 (tables:set! commands:region-commands region #t)
 (hooks:add! completion:find-region %expression-name-region)
 (advice-add! report %note-report)
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list region buffer))
+(tables:set! commands:command-modes exit-expression (list minibuffer:mode))

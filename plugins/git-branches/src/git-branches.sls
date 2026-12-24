@@ -1111,3 +1111,6 @@
 (hooks:add! git:command-ended %stale!)
 (tables:set! status-line:segments segment (status-line:right 35))
 (tables:set! web:stylesheets 'git-branches "git-branches/git-branches.css")
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list show-menu show-refs))
+(tables:set! commands:command-modes segment-menu '())

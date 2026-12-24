@@ -488,3 +488,4 @@
 (hooks:add! buffers:after-edit %edited!)
 (advice-add! batch-ended %diff-edited)
 (%follow-buffers!)
+(tables:set! commands:command-modes close-hunk (list mode))

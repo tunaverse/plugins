@@ -190,3 +190,4 @@
 (hooks:add! docs-at-point:displays show-in-buffer)
 (hooks:add! commands:after-command %show-again)
 (keys:bind! keys:global "C-h ." show-docs)
+(tables:set! commands:command-modes refresh (list docs-mode))

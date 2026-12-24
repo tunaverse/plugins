@@ -345,3 +345,4 @@
 (keys:bind! completion:expression-action-keymap "u" sexp:backward-up-list)
 (keys:bind! completion:expression-action-keymap "n" sexp:forward-list)
 (keys:bind! completion:expression-action-keymap "p" sexp:backward-list)
+(tables:set! commands:command-modes mouse-act '())

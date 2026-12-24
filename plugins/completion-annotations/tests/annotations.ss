@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (tables) (commands) (keys) (buffers) (files) (faces) (completion) (completion-list)
+(import (layout) (views) (modes) (tuna) (test) (test-user) (tables) (commands) (keys) (buffers) (files) (faces) (completion) (completion-list)
         (completion-annotations) (completion-test sessions) (minibuffer-test reading) (completion-annotations-test gestures))
 
 (define (quit! r)
@@ -27,6 +27,16 @@
     (check-equal? (list (list "C-c w" (symbol->string completion-annotations:key)) (list "Waves a hand." (symbol->string faces:shadow)))
                   (list-head (drawn-annotations) 2))
     (quit! r)))
+
+(test "a command shows the key it has in the buffer the prompt was asked from"
+  (test-user:show! "|")
+  (let ([bow (lambda ()
+               (let* ([r (read-of completion:command-category (vector (cons "bow" completion-annotations-test/gestures:bow)))] [found (annotations)])
+                 (quit! r)
+                 (cdr (assoc completion-annotations:key (cdar found)))))])
+    (check-equal? "" (bow))
+    (modes:set-major-mode completion-annotations-test/gestures:mode (views:buffer (layout:selected-view)))
+    (check-equal? "C-c b" (bow))))
 
 (test "a command's keys are looked up once a session, and only for the rows drawn"
   (let* ([asked '()]

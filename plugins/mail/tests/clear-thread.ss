@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (options) (tables) (buffers) (views) (layout) (layout-split) (commands) (echo-area)
+(import (modes) (tuna) (test) (test-runner) (test-user) (options) (tables) (buffers) (views) (layout) (layout-split) (commands) (echo-area)
         (mail) (mail store) (mail sync) (mail list) (mail view) (mail-test maildir) (mail-test screens))
 
 (mail-test/maildir:require-programs! '("notmuch"))
@@ -187,7 +187,7 @@
   (check-equal? #f (exists (lambda (l) (mail-test/maildir:contains? l "Bill 1")) (inbox-lines))))
 
 (test "M-x offers these commands only where they act"
-  (let ([modes-of (lambda (command) (tables:ref commands:command-modes command #f))])
+  (let ([modes-of (lambda (command) (modes:command-modes command))])
     (check (for-all (lambda (c) (equal? (list mail/list:mode mail/view:mode) (modes-of c)))
                     (list mail:archive mail:delete mail:mark-spam mail:toggle-unread mail:toggle-star mail:add-tag mail:remove-tag)))
     (check-equal? (list mail/view:mode) (modes-of mail:delete-message))

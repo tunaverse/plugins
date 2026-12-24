@@ -983,3 +983,5 @@
 (buffers:with-buffer layout:buffer (hooks:add-local! buffers:after-edit %keep-header 100))
 (tables:set! web:stylesheets 'layout-split "layout-split/layout-split.css")
 (tables:set! web:scripts 'layout-split "layout-split/layout-split.js")
+(for-each (lambda (command) (tables:set! commands:command-modes command '()))
+  (list mouse-drag-divider mouse-balance mouse-toggle-collapsed mouse-run-action))

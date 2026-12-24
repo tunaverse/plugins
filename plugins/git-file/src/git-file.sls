@@ -597,3 +597,5 @@
 (hooks:add! files:directory-finders %blob-directory)
 (hooks:add! files:renamers %rename-tracked)
 (hooks:add! buffers:read-only-changed %blob-read-only-changed)
+;; blob-mode is off in a blob made editable, whose text update-index writes.
+(tables:set! commands:command-modes previous-blob #t)

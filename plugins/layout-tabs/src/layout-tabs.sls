@@ -497,3 +497,5 @@
 (keys:bind! strip-keymap "<mouse-1>" keys:ignore)
 (keys:bind! layout:part-mode-keymap "w t" wrap-in-tabs)
 (tables:set! web:stylesheets 'layout-tabs "layout-tabs/layout-tabs.css")
+(for-each (lambda (command) (tables:set! commands:command-modes command '()))
+  (list mouse-select-tab mouse-close-tab))

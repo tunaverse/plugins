@@ -3481,3 +3481,6 @@
 ;; A connection's reader waits in the system for its server, and exit
 ;; waits for every thread to end.
 (on-exit tcp-abort-all!)
+(for-each (lambda (command) (tables:set! commands:command-modes command (list managed?)))
+  (list rename format format-buffer find-declaration find-implementation find-type-definition organize-imports
+        quickfix code-actions code-lens))

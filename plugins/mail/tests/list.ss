@@ -1,4 +1,4 @@
-(import (tuna) (test) (eval-test caught-reports) (test-runner) (test-user) (buffers) (document) (views) (layout) (options) (tables) (keys) (commands)
+(import (modes) (tuna) (test) (eval-test caught-reports) (test-runner) (test-user) (buffers) (document) (views) (layout) (options) (tables) (keys) (commands)
         (echo-area) (mail) (mail store) (mail sync) (mail list) (mail-test maildir) (mail-test screens))
 
 (mail-test/maildir:require-programs! '("notmuch"))
@@ -155,8 +155,8 @@
   (check-equal? "*mail: inbox*" (mail-test/screens:shown-name)))
 
 (test "M-x offers a list's commands only in a list, and the commands that open one anywhere"
-  (check-equal? (list (list mail/list:mode) (list mail/list:mode) (list mail/list:mode) (list mail/list:mode) #f #f #f #f)
-    (map (lambda (c) (tables:ref commands:command-modes c #f))
+  (check-equal? (list (list mail/list:mode) (list mail/list:mode) (list mail/list:mode) (list mail/list:mode) #t #t #t #t)
+    (map (lambda (c) (modes:command-modes c))
          (list mail:open mail:open-in-other-view mail:display mail:change-search mail:mail mail:search mail:go-to-list mail:sync))))
 
 (test "M-x mail indexes too, so mail moved while no Tuna indexed it is in its place"

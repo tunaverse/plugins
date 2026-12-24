@@ -216,7 +216,7 @@
 (define (%command-body command view)
   (let* ([name (commands:command-name command)] [library (%library-of name)]
          [keys (keys:where-is (web:current-client) command)]
-         [modes (tables:ref commands:command-modes command #f)])
+         [modes (modes:command-modes command)])
     (append
       (list (%text '() (%link-to name)
               (if library
@@ -227,7 +227,7 @@
                   (list "It is on no key; run it with " (%key-datum "M-x") " " (symbol->string name) ".\n")
                   (append (list "It is on ") (%joined (map %key-datum keys) ", ") (list ".\n")))))
       (cond
-        [(not modes) '()]
+        [(eq? modes #t) '()]
         [(null? modes) (list (%text '() "It is for no mode.\n"))]
         [else
          (list (apply %text '()
@@ -593,3 +593,4 @@
 (hooks:add! mode-hook %set-revert)
 (tables:set! web:stylesheets 'help "help/help.css")
 (advice-add! keys:undefined %describe-prefix)
+(tables:set! commands:command-modes refresh (list mode))

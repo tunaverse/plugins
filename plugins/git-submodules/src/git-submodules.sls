@@ -510,3 +510,4 @@
 (keys:bind! module-section-keys "C-j" visit)
 (keys:bind! module-section-keys "C-RET" visit)
 (keys:bind! list-keymap "g" git-mode:refresh)
+(tables:set! commands:command-modes show-menu #t)

@@ -1,5 +1,5 @@
 #!tuna
-(import (completion) (commands) (keys) (buffers) (document) (files) (faces) (web) (tables))
+(import (completion) (minibuffer) (commands) (keys) (views) (buffers) (document) (files) (faces) (web) (tables))
 
 
 ;; A command defined at the top level is a plain procedure, with no
@@ -19,6 +19,14 @@
 ;; marginalia-key; its name makes it take key-binding's look until then.
 (define key 'key-binding.completion)
 
+;; The prompt's own keymaps are the ones active while it reads, so the keys
+;; are those of the view it was asked from, where the command will run.
+(define (%keys-in session client command)
+  (let* ([prompt (completion:session-prompt session)] [view (and prompt (minibuffer:prompt-selected-view prompt))])
+    (if view
+        (views:call-with-view view (lambda () (keys:where-is client command)))
+        (keys:where-is client command))))
+
 ;; keys:where-is walks every keymap, so each command's keys are looked up
 ;; once per session, and only for the rows drawn.
 (define (command session)
@@ -26,7 +34,7 @@
     (lambda (cmd details)
       (let ([keys (or (eq-hashtable-ref found cmd #f)
                       (let ([k (if (commands:command? cmd)
-                                   (let ([all (keys:where-is client cmd)]) (if (pair? all) (car all) ""))
+                                   (let ([all (%keys-in session client cmd)]) (if (pair? all) (car all) ""))
                                    "")])
                         (eq-hashtable-set! found cmd k)
                         k))]

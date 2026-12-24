@@ -1008,3 +1008,6 @@
 (keys:bind! files-keymap "N" skip-file)
 (keys:bind! %paused-keymap "C-M-c" resume)
 (tables:set! web:stylesheets 'replace "replace/replace.css")
+(for-each (lambda (command) (tables:set! commands:command-modes command '()))
+  (list act skip act-and-exit act-and-show act-on-all act-on-all-files skip-file back undo-last undo-all
+        edit-replacement edit-replacement-exact-case edit delete-and-edit exit help))

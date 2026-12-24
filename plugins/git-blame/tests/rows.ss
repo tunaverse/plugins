@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (buffers) (document) (files) (layout) (views) (options) (editing) (undo)
+(import (modes) (tuna) (test) (test-runner) (test-user) (buffers) (document) (files) (layout) (views) (options) (editing) (undo)
         (commands) (git) (git-mode) (git-diff) (git-log) (git-file) (git-blame) (python) (transient-test) (git-status-test)
         (git-file-test) (git-test repositories) (views-test page))
 
@@ -88,6 +88,10 @@
   (check-equal? 4 (git-file-test:point-line))
   (test-runner:wait-until (lambda () (contains? (commit-shown-text) "Bob edits line 5")))
   (check-equal? "lib.py" (git-file-test:shown)))
+
+(test "M-x offers the chunk commands in any blamed buffer, since an editable one has no keys for them"
+  (check (for-all (lambda (c) (equal? (list git-blame:blaming?) (modes:command-modes c)))
+                  (list git-blame:next-chunk git-blame:show-commit git-blame:copy-hash git-blame:cycle-style))))
 
 (test "under the lines style, entering a chunk echoes its summary"
   (git-file-test:press! "c c")

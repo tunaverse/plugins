@@ -262,3 +262,5 @@
 (keys:bind! link-keymap "<mouse-2>" mouse-go-to-diagnostic)
 (keys:bind! %counts-keymap "<mouse-1>" %show-clicked-diagnostics)
 (tables:set! status-line:segments counts (status-line:right 40))
+(tables:set! commands:command-modes refresh (list mode))
+(tables:set! commands:command-modes mouse-go-to-diagnostic '())

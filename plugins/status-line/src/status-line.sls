@@ -194,3 +194,5 @@
 (keys:bind! keymap "<drag-mouse-1>" keys:ignore)
 (tables:set! web:stylesheets 'status-line "status-line/status-line.css")
 (advice-add! layout:draw-view-atom %add-status-line)
+(for-each (lambda (command) (tables:set! commands:command-modes command '()))
+  (list mouse-delete-view mouse-reset-layout))

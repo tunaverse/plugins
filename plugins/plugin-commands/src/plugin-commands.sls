@@ -116,3 +116,4 @@
     (layout:display-buffer b)))
 
 (hooks:add! mode-hook (lambda () (options:set-local! buffers:revert-function refresh)))
+(tables:set! commands:command-modes refresh (list mode))

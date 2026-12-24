@@ -951,3 +951,9 @@
   (lambda (a b equal?) (equal? (%spec-fields a) (%spec-fields b))))
 (record-type-hash-procedure (record-type-descriptor %spec)
   (lambda (spec hash) (hash (%spec-fields spec))))
+(tables:set! commands:command-modes show-menu #t)
+(for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
+  (list flip switch-range-type jump-to-headers jump-to-message jump-to-diffstat jump-to-diff))
+(for-each (lambda (command) (tables:set! commands:command-modes command (list git-mode:mode)))
+  (list visit-commit visit-list refresh set-and-refresh toggle-refiner toggle-diffstat toggle-file-filter
+        read-layout))

@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (test-runner) (tables) (commands) (buffers) (views) (layout) (completion) (completion-list)
+(import (modes) (tuna) (test) (test-user) (test-runner) (tables) (commands) (buffers) (views) (layout) (completion) (completion-list)
         (minibuffer) (pi) (chat) (pi-chat) (pi-picker) (test-pi) (pi-picker-test pi-picking) (completion-test picking))
 
 (define chat (pi-picker-test/pi-picking:started (getenv "HOME")))
@@ -150,5 +150,5 @@
 
 (test "the commands that act on one chat are marked for pi-chat's mode, so M-x offers them only in a chat; resume works anywhere"
   (check-equal? '(#f #t #t #t #t)
-    (map (lambda (c) (and (memq 'pi-chat:mode (or (tables:ref commands:command-modes c #f) '())) #t))
+    (map (lambda (c) (let ([modes (modes:command-modes c)]) (and (pair? modes) (memq 'pi-chat:mode modes) #t)))
          (list pi-picker:resume pi-picker:fork pi-picker:select-model pi-picker:select-thinking-level pi-picker:run-command))))

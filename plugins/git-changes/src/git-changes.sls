@@ -1703,7 +1703,7 @@
         ;; git-mode:keymap leaves it undefined.
         (cons "M-w" editing:kill-ring-save)))
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
-  (list stage unstage discard stage-all unstage-all show-diff find-file toggle-tree sort-by show-menu refresh %initialize))
+  (list show-diff sort-by refresh))
 (keys:bind! message-keymap "C-c C-c" commit)
 (keys:bind! message-keymap "C-RET" commit)
 (keys:bind! message-keymap "C-c C-k" cancel)

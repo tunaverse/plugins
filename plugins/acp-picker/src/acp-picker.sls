@@ -208,3 +208,4 @@
 
 (for-each (lambda (command) (tables:set! commands:command-modes command (list acp-chat:mode)))
   (list select-model select-config-option select-mode run-command))
+(tables:set! commands:command-modes resume #t)

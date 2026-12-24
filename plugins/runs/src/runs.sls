@@ -537,3 +537,4 @@
 (hooks:add! files:directory-finders %run-directory)
 (keys:bind! keymap "C-c C-k" stop)
 (%restore!)
+(tables:set! commands:command-modes run-again (list mode))

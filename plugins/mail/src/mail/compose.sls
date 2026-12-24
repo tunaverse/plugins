@@ -745,7 +745,6 @@
 (hooks:add! files:recent-excluded %draft-path?)
 (hooks:add! buffers:kill-queries %keep-on-disk -10)
 (tables:set! views:span-sources %spans 0)
-(tables:set! commands:command-modes complete (list mode))
 (tables:set! web:stylesheets 'mail-compose "compose.css")
 (%in-own-task %delete-unfinished!)
 (for-each %take-up! (files:buffers))

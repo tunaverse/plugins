@@ -1,5 +1,5 @@
 #!tuna
-(import (git) (git-mode) (files) (buffers) (transient) (ask) (keys) (commands))
+(import (git) (git-mode) (files) (buffers) (transient) (ask) (keys) (commands) (tables))
 
 (transient:define-menu menu "Writing ignore rules, and the index's skip-worktree and assume-unchanged flags." (title "Gitignore"))
 
@@ -213,3 +213,4 @@
   (transient:at-level 7 (transient:command "U" "do not assume unchanged" no-assume-unchanged)))
 (transient:add! git-mode:dispatch-menu #f (transient:command "i" "Ignore" show-menu))
 (keys:bind! git-mode:keymap "i" show-menu)
+(tables:set! commands:command-modes show-menu #t)

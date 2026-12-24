@@ -1,5 +1,5 @@
 #!tuna
-(import (git-mode) (git) (git-branches) (with-editor) (transient) (keys) (commands) (ask) (options))
+(import (git-mode) (git) (git-branches) (with-editor) (transient) (keys) (commands) (ask) (options) (tables))
 
 (define %self (current-owner))
 
@@ -673,3 +673,5 @@
 (keys:bind! git-mode:keymap "M" show-remote-menu)
 (keys:remap! git-mode:remote-section-keys git-mode:delete-thing remove)
 (keys:bind! git-mode:remote-section-keys "R" rename)
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list show-remote-menu push pull fetch))

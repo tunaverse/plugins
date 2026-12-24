@@ -1,5 +1,5 @@
 #!tuna
-(import (git-mode) (git) (with-editor) (transient) (ask) (keys) (commands) (options))
+(import (git-mode) (git) (with-editor) (transient) (ask) (keys) (commands) (options) (tables))
 
 (options:define-option arguments '() (lambda (v) (and (list? v) (for-all string? v))) "The arguments the tag menu starts with.")
 
@@ -92,3 +92,4 @@
 (transient:add! git-mode:dispatch-menu #f (transient:command "t" "Tag" show-menu))
 (keys:bind! git-mode:keymap "t" show-menu)
 (keys:remap! git-mode:tag-section-keys git-mode:delete-thing delete)
+(tables:set! commands:command-modes show-menu #t)

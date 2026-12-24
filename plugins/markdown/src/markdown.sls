@@ -3770,3 +3770,11 @@
 (keys:remap! keymap editing:indent-region indent-lines)
 (keys:remap! keymap editing:paste paste)
 (advice-add! batch-ended %answer-structures)
+(for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
+  (list toggle-gfm-checkbox toggle-gfm-checkbox-button toggle-item cycle-list-marker footnote-goto-text
+        footnote-return footnote-kill reference-goto-definition reference-goto-link table-align
+        table-align-column-left table-align-column-center table-align-column-right table-forward-cell
+        table-backward-cell table-next-row table-move-row-up table-move-row-down table-move-column-left
+        table-move-column-right))
+(for-each (lambda (command) (tables:set! commands:command-modes command `()))
+  (list paste follow-link-at-mouse toggle-gfm-checkbox-at-mouse))

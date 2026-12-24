@@ -879,3 +879,5 @@
 (hooks:add! buffers:killed %result-killed)
 (advice-add! batch-ended %follow-edited)
 (tables:set! web:stylesheets 'conflicts "conflicts/conflicts.css")
+(tables:set! commands:command-modes keep-both (list mode))
+(tables:set! commands:command-modes merge-take-this (list merge-view-mode merge-side-mode))

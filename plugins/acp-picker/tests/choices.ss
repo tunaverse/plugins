@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-user) (test-runner) (tables) (commands) (buffers) (views) (layout) (echo-area) (completion-list) (chat) (acp)
+(import (modes) (tuna) (test) (test-user) (test-runner) (tables) (commands) (buffers) (views) (layout) (echo-area) (completion-list) (chat) (acp)
         (acp-chat) (acp-picker) (acp-test) (acp-test fake) (chat-test) (acp-chat-test) (acp-picker-test picking)
         (completion-test picking))
 
@@ -101,6 +101,6 @@
 
 (test "the commands that act on one chat are marked for acp-chat's mode, so M-x offers them only in a chat; start and resume work anywhere"
   (check-equal? '(#f #f #t #t #t #t)
-    (map (lambda (c) (and (memq 'acp-chat:mode (or (tables:ref commands:command-modes c #f) '())) #t))
+    (map (lambda (c) (let ([modes (modes:command-modes c)]) (and (pair? modes) (memq 'acp-chat:mode modes) #t)))
          (list acp-picker:start acp-picker:resume acp-picker:select-model acp-picker:select-config-option acp-picker:select-mode
                acp-picker:run-command))))

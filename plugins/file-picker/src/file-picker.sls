@@ -463,3 +463,4 @@
 (keys:bind! completion:file-action-keymap "c" file-operations:copy-file)
 (keys:bind! completion:file-action-keymap "+" file-operations:make-folder)
 (hooks:add! completion:target-finders file-name-target -10)
+(tables:set! commands:command-modes switch-folder (list minibuffer:mode))

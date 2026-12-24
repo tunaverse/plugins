@@ -44,7 +44,7 @@
   (check-equal? '() (offered "M-X" ""))
   (modes:set-major-mode command-picker-test/snake:mode (views:buffer (layout:selected-view)))
   (check-equal? (list (name-of command-picker-test/snake:run)) (offered "M-x" (name-of command-picker-test/snake:run)))
-  (check-equal? (list (name-of command-picker-test/snake:run) (name-of command-picker-test/snake:anywhere)) (offered "M-X" "")))
+  (check-equal? (list (name-of command-picker-test/snake:run) (name-of command-picker-test/snake:quit) (name-of command-picker-test/snake:anywhere)) (offered "M-X" "")))
 
 (test "command-picker:command-predicate decides what M-x offers"
   (test-user:show! "|")

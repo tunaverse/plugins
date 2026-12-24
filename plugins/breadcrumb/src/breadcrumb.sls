@@ -52,3 +52,5 @@
 (keys:bind! keymap "<mouse-3>" go-to-entry-end)
 (keys:bind! keymap "<down-mouse-1>" keys:ignore)
 (keys:bind! keymap "<drag-mouse-1>" keys:ignore)
+(for-each (lambda (command) (tables:set! commands:command-modes command '()))
+  (list go-to-entry go-to-entry-end))

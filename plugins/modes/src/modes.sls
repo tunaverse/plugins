@@ -357,14 +357,76 @@
     (or (and b (symbol? mode) (derived? (major-mode b) mode))
         (and (memq mode (minor-modes-on view)) #t))))
 
+;; Only the bindings of a command's own plugin count: another's binding,
+;; such as the configuration's, adds a key and says nothing of where else
+;; the command works.
+(module (modes-binding)
+  (define (own-binding? keymap key command)
+    (let ([name (symbol->string (commands:command-name command))]
+          [plugin (symbol->string (car (tables:owner keymap key)))])
+      (let ([n (string-length plugin)])
+        (and (fx< n (string-length name))
+             (memv (string-ref name n) '(#\: #\/))
+             (string=? plugin (substring name 0 n))))))
+
+  (define (for-each-command proc keymap read!)
+    (let walk ([keymap keymap] [path '()])
+      (unless (memq keymap path)
+        (read! keymap)
+        (for-each
+          (lambda (entry)
+            (let ([v (cdr entry)])
+              (cond
+                [(tables:table? v) (walk v (cons keymap path))]
+                [(commands:command? v) (proc keymap (car entry) v)])))
+          (tables:entries keymap)))))
+
+  (define (find-modes read!)
+    (let ([global (make-eq-hashtable)] [found (make-eq-hashtable)])
+      (for-each-command (lambda (keymap key command) (eq-hashtable-set! global command #t)) keys:global read!)
+      (read! keymaps)
+      (for-each
+        (lambda (entry)
+          (for-each-command
+            (lambda (keymap key command)
+              (when (and (not (eq-hashtable-contains? global command)) (own-binding? keymap key command))
+                (eq-hashtable-update! found command
+                  (lambda (modes) (if (memq (car entry) modes) modes (append modes (list (car entry)))))
+                  '())))
+            (cdr entry) read!))
+        (tables:entries keymaps))
+      found))
+
+  (define versions '())
+  (define found #f)
+
+  ;; M-x asks about every command in turn, and a walk reads every mode's
+  ;; keymap, so one walk answers until a table it read changes.
+  (define (modes-binding command)
+    (unless (and found (for-all (lambda (v) (fx= (tables:version (car v)) (cdr v))) versions))
+      (let ([read (make-eq-hashtable)])
+        (set! found (find-modes (lambda (table) (eq-hashtable-set! read table (tables:version table)))))
+        (let-values ([(tables numbers) (hashtable-entries read)])
+          (set! versions (map cons (vector->list tables) (vector->list numbers))))))
+    (eq-hashtable-ref found command #f)))
+
+(define (command-modes command)
+  (unless (commands:command? command)
+    (assertion-violation 'modes:command-modes "not a command" command))
+  (check-main-thread 'modes:command-modes)
+  (let ([marks (tables:ref commands:command-modes command 'unmarked)])
+    (if (eq? marks 'unmarked)
+        (or (modes-binding command) #t)
+        marks)))
+
 (define (command-for-view? command view)
   (unless (commands:command? command)
     (assertion-violation 'modes:command-for-view? "not a command" command))
   (unless (views:view? view)
     (assertion-violation 'modes:command-for-view? "not a view" view))
   (check-main-thread 'modes:command-for-view?)
-  (let ([marks (tables:ref commands:command-modes command #f)])
-    (or (not marks) (exists (lambda (mode) (on? mode view)) marks))))
+  (let ([modes (command-modes command)])
+    (or (eq? modes #t) (exists (lambda (mode) (on? mode view)) modes))))
 
 (define (active-keymaps client posn)
   (let ([view (if posn (views:posn-view posn) (views:current))])

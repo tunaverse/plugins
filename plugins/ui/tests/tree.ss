@@ -381,7 +381,7 @@
   (for-each (lambda (command) (check-equal? #t (tables:ref commands:region-commands command #f)))
             (list ui:tree-mark ui:tree-unmark ui:tree-toggle-marks))
   (for-each
-    (lambda (command) (check-equal? (list ui:tree-mode) (tables:ref commands:command-modes command)))
+    (lambda (command) (check-equal? (list ui:tree-mode) (modes:command-modes command)))
     (list ui:tree-next-row ui:tree-previous-row ui:tree-next-sibling ui:tree-previous-sibling ui:tree-up ui:tree-toggle ui:tree-expand
           ui:tree-collapse ui:tree-collapse-all ui:tree-mark ui:tree-unmark ui:tree-unmark-backward ui:tree-unmark-all
           ui:tree-toggle-marks ui:tree-toggle-mark ui:tree-refresh)))

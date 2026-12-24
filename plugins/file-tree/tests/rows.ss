@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (options) (hooks) (ask) (tables) (commands) (buffers) (views) (layout) (files) (files attributes) (ui)
+(import (modes) (tuna) (test) (test-runner) (test-user) (options) (hooks) (ask) (tables) (commands) (buffers) (views) (layout) (files) (files attributes) (ui)
         (file-operations) (file-tree) (files-test) (file-tree-test))
 
 (define make! file-tree-test:make!)
@@ -167,9 +167,9 @@
     (check-equal? '(() ("1 executable file unmarked")) (list (file-tree-test:marked b #\*) (files-test:take-said!)))))
 
 (test "each command of a tree is offered by M-x in trees alone, but those that work anywhere"
-  (check (for-all (lambda (command) (equal? (list file-tree:mode) (tables:ref commands:command-modes command #f)))
+  (check (for-all (lambda (command) (equal? (list file-tree:mode) (modes:command-modes command)))
                   (list file-tree:refresh file-tree:find-file file-tree:find-file-other-view file-tree:display-file file-tree:unpin-folder file-tree:sort-by
                         file-tree:toggle-omit file-tree:flag-deletion file-tree:delete-flagged file-tree:mark-folders file-tree:mark-links
                         file-tree:mark-executables)))
-  (check-equal? '(#f #f #f) (map (lambda (command) (tables:ref commands:command-modes command #f))
+  (check-equal? '(#t #t #t) (map modes:command-modes
                                  (list file-tree:show file-tree:reveal-file file-tree:pin-folder))))

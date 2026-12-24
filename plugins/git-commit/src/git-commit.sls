@@ -771,3 +771,4 @@
 (hooks:add! with-editor:canceled %canceled)
 (hooks:add! layout:after-switch-to-buffer %after-switch)
 (tables:set! web:stylesheets 'git-commit "git-commit/git-commit.css")
+(tables:set! commands:command-modes show-menu #t)

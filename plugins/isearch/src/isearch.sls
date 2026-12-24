@@ -1041,3 +1041,8 @@
 (keys:bind! edit-keymap "C-s" edit-forward)
 (keys:bind! edit-keymap "C-r" edit-backward)
 (tables:set! web:stylesheets 'isearch "isearch/isearch.css")
+(for-each (lambda (command) (tables:set! commands:command-modes command '()))
+  (list printing-char quote-char delete-char del-char repeat-forward repeat-backward beginning-of-buffer
+        end-of-buffer cancel abort exit yank-word-or-char yank-symbol-or-char yank-char yank-until-char
+        yank-line yank-kill yank-pop paste ring-retreat ring-advance edit-forward edit-backward edit-string
+        toggle-case-fold toggle-regexp toggle-word toggle-symbol toggle-lax-whitespace toggle-search-folds))

@@ -2477,7 +2477,6 @@
 ;; a session that start runs over a field in any view. M-x cannot reach a
 ;; session at point, since its own prompt ends that session.
 (tables:set! commands:command-modes exit-input (list minibuffer:mode))
-(tables:set! commands:command-modes search-history (list minibuffer:mode))
 (tables:set! commands:command-modes narrow (list minibuffer:mode))
 (tables:set! commands:command-modes narrow-by-input (list minibuffer:mode))
 (tables:set! commands:command-modes widen (list minibuffer:mode))

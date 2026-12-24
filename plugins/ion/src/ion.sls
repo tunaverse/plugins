@@ -376,3 +376,5 @@
 (keys:bind! keymap "C-c C-f" lsp:format-buffer)
 (keys:bind! keymap "C-c M-c" connect)
 (keys:bind! keymap "C-c C-q" disconnect)
+(tables:set! commands:command-modes status (list mode))
+(tables:set! commands:command-modes connect #t)

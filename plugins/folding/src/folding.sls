@@ -475,3 +475,7 @@
   (list (cons "C-d" hide-subtree) (cons "C-s" show-subtree) (cons "C-i" show-children) (cons "TAB" show-children)
         (cons "C-t" hide-body) (cons "C-q" hide-sublevels) (cons "C-a" show-all) (cons "C-h" hide-block)
         (cons "C-c" toggle-block) (cons "C-e" toggle-block) (cons "C-M-h" hide-all-blocks) (cons "C-M-s" show-all-blocks)))
+;; The mode, off by default, only puts these on keys.
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list hide-subtree show-subtree show-children hide-body hide-sublevels show-all hide-block toggle-block hide-all-blocks
+        show-all-blocks))

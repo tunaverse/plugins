@@ -1,4 +1,4 @@
-(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (keys) (commands) (buffers) (document) (views) (layout) (files)
+(import (modes) (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (keys) (commands) (buffers) (document) (views) (layout) (files)
         (lsp) (lsp-test servers) (minibuffer-test screen))
 
 (options:set! lsp:send-changes-delay 0.05)
@@ -166,6 +166,7 @@
     (views:set-point! (lsp-test/servers:view) (document:line-start doc line))))
 
 (test "lsp:code-lens from a key asks for the lenses of point's line: one runs at once"
+  (check (modes:command-for-view? lsp:code-lens (lsp-test/servers:view)))
   (go-to-line! 3)
   (let ([ran (count "workspace/executeCommand")])
     (lsp-test/servers:press-until-ended! "C-c l" lsp:code-lens)

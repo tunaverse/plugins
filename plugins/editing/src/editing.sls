@@ -2796,3 +2796,6 @@
           (list kill-region kill-ring-save upcase-region downcase-region capitalize-region sort-lines duplicate-dwim
                 move-line-down move-line-up delete-trailing-whitespace delete-backward-char delete-forward-char
                 indent-for-tab-command indent-region indent-rigidly shift-right shift-left))
+(for-each (lambda (command) (tables:set! commands:command-modes command '()))
+  (list paste paste-media drop-media input-replace mouse-set-point mouse-set-region mouse-drag-region
+        mouse-drag-movement mouse-save-then-kill mouse-yank-primary))

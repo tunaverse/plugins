@@ -1,5 +1,5 @@
 #!tuna
-(import (git) (git-mode) (transient) (ask) (keys) (commands))
+(import (git) (git-mode) (transient) (ask) (keys) (commands) (tables))
 
 (transient:define-menu menu "Importing another repository's history under a folder, and exporting a folder's history." (title "Subtree"))
 
@@ -131,3 +131,4 @@
   (transient:command "s" "Split" split))
 (transient:add! git-mode:dispatch-menu #f (transient:command "O" "Subtree" show-menu))
 (keys:bind! git-mode:keymap "O" show-menu)
+(tables:set! commands:command-modes show-menu #t)

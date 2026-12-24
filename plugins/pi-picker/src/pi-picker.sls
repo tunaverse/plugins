@@ -206,3 +206,4 @@
 (tables:set! commands:command-modes select-model (list pi-chat:mode))
 (tables:set! commands:command-modes select-thinking-level (list pi-chat:mode))
 (tables:set! commands:command-modes run-command (list pi-chat:mode))
+(tables:set! commands:command-modes resume #t)

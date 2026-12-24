@@ -1,6 +1,6 @@
 #!tuna
 (import (git) (git-mode) (git-status) (git-branches) (dired) (files) (transient) (ask) (buffers) (ui) (keys) (commands)
-        (options))
+        (options) (tables))
 
 (define (%without-slash path)
   (if (and (fx> (string-length path) 1) (char=? (string-ref path (fx- (string-length path) 1)) #\/))
@@ -235,3 +235,4 @@
 (keys:bind! git-mode:keymap "%" show-menu)
 (keys:remap! worktree-section-keys git-mode:delete-thing delete)
 (keys:remap! worktree-section-keys git-mode:visit-thing visit)
+(tables:set! commands:command-modes show-menu #t)

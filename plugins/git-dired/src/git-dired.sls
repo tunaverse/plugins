@@ -119,3 +119,5 @@
 ;; text ends the entry and leaves no place after it to draw into.
 (tables:set! views:span-properties 'git-dired-letter (lambda (letter) (list (cons "data-git-dired-letter" letter))))
 (tables:set! web:stylesheets 'git-dired "git-dired/git-dired.css")
+(for-each (lambda (command) (tables:set! commands:command-modes command (list dired:mode)))
+  (list stage unstage log))

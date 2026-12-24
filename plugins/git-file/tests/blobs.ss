@@ -117,6 +117,7 @@
   (test-user:type! "index ")
   (git-status-test:take-asked!)
   (git-status-test:answer! #t)
+  (check (modes:command-for-view? git-file:update-index (git-file-test:view)))
   (views:call-with-view (git-file-test:view) (lambda () (commands:run git-file:update-index)))
   (git-status-test:settle!)
   (check-equal? '("Update index with contents of lib.py.~{index}~?") (git-status-test:take-asked!))

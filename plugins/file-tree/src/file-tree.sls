@@ -1248,7 +1248,8 @@
         ("<drag-mouse-1>" . ,mouse-move) ("C-<drag-mouse-1>" . ,mouse-copy) ("M-<drag-mouse-1>" . ,mouse-copy))))
   (list file-keymap folder-keymap root-keymap))
 (for-each (lambda (key) (keys:bind! %drag-keymap key %drag-over)) '("<mouse-movement>" "C-<mouse-movement>" "M-<mouse-movement>"))
-(for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
-  (list refresh find-file find-file-other-view display-file unpin-folder sort-by toggle-omit flag-deletion delete-flagged mark-folders
-        mark-links mark-executables mark-matching flag-matching cut-files copy-files paste-files mouse-press mouse-move mouse-copy))
+(tables:set! commands:command-modes refresh (list mode))
+(for-each (lambda (command) (tables:set! commands:command-modes command '()))
+  (list mouse-press mouse-move mouse-copy))
 (tables:set! commands:region-commands flag-deletion #t)
+(tables:set! commands:command-modes pin-folder #t)

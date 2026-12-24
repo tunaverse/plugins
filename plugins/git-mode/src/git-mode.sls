@@ -1856,3 +1856,8 @@
   (transient:staying-command "d" "Toggle details" toggle-margin-details))
 (hooks:add! views:drawn-ranges-changed %read-shortstats)
 (tables:set! web:stylesheets 'git-mode "git-mode/git-mode.css")
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list run-command show-run-menu show-commands refresh-all))
+(for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
+  (list refresh visit-file visit-worktree-file back forward previous-reference toggle-lock toggle-margin
+        cycle-margin-style toggle-margin-details toggle-margin-shortstat show-margin-menu))

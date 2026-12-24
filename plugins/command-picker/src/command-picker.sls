@@ -42,10 +42,9 @@
     found))
 
 (define (%mode-commands view)
-  (let ([marked (filter (lambda (entry)
-                          (and (pair? (cdr entry)) (modes:command-for-view? (car entry) view)))
-                        (tables:entries commands:command-modes))])
-    (let loop ([cs (append (map car marked) (%bound-commands (modes:active-keymaps #f #f)))] [acc '()])
+  (let ([placed (filter (lambda (c) (and (pair? (modes:command-modes c)) (modes:command-for-view? c view)))
+                        (map commands:command-named (commands:public-command-names)))])
+    (let loop ([cs (append placed (%bound-commands (modes:active-keymaps #f #f)))] [acc '()])
       (cond
         [(null? cs) (reverse acc)]
         [(and (%offered? (car cs) view) (not (memq (car cs) acc))) (loop (cdr cs) (cons (car cs) acc))]

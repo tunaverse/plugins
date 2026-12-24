@@ -697,15 +697,5 @@
     (keys:bind! keymap "q" quit)
     (keys:remap! keymap undo:undo undo))
   (list mail/list:keymap mail/view:keymap mail/view:raw-keymap mail/setup:keymap))
-(for-each
-  (lambda (modes commands)
-    (for-each (lambda (command) (tables:set! commands:command-modes command modes)) commands))
-  (list (list mail/list:mode) (list mail/view:mode) (list mail/list:mode mail/view:mode) (list mail/setup:mode) (list mail/list:mode mail/view:mode mail/setup:mode)
-        (list mail/list:mode mail/view:mode mail/view:raw-mode mail/setup:mode) (list mail/compose:mode))
-  (list (list open open-in-other-view display change-search)
-        (list next-message previous-message next-thread previous-thread toggle-form show-raw follow-link
-              save-attachments load-pictures open-in-browser delete-message reply reply-all forward edit-draft)
-        (list archive delete mark-spam toggle-unread toggle-star add-tag remove-tag)
-        (list open-account change-password toggle-two-way change-account remove-account move-folder)
-        (list refresh)
-        (list quit undo) (list send-draft put-draft-away discard-draft attach-file)))
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list sync search go-to-list add-account))

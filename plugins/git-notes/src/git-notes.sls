@@ -1,5 +1,5 @@
 #!tuna
-(import (git) (git-mode) (git-diff) (with-editor) (transient) (ask) (buffers) (keys) (commands) (ui) (hooks))
+(import (git) (git-mode) (git-diff) (with-editor) (transient) (ask) (buffers) (keys) (commands) (ui) (hooks) (tables))
 
 (define %self (current-owner))
 
@@ -257,3 +257,4 @@
 (transient:add! git-mode:dispatch-menu #f (transient:command "T" "Note" show-menu))
 (keys:bind! git-mode:keymap "T" show-menu)
 (hooks:add! git-diff:revision-sections revision-notes 40)
+(tables:set! commands:command-modes show-menu #t)

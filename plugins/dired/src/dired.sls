@@ -1187,7 +1187,5 @@
 (%reopen-saved!)
 (for-each (lambda (command) (tables:set! commands:region-commands command #t))
           (list mark unmark flag-deletion toggle-marks))
-(for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
-          (list refresh up find-file find-file-other-view display-file mouse-find-file next-line previous-line mark unmark unmark-backward
-                flag-deletion unmark-all toggle-marks mark-folders mark-links mark-executables mark-matching flag-matching delete-flagged
-                compare sort-by toggle-details toggle-omit))
+(tables:set! commands:command-modes refresh (list mode))
+(tables:set! commands:command-modes mouse-find-file '())

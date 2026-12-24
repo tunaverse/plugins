@@ -3126,3 +3126,6 @@
 (advice-add! batch-ended %end-batch)
 (advice-add! views:set-buffer! %refuse-dedicated)
 (on-exit save-now!)
+(tables:set! commands:command-modes quit-view #t)
+(for-each (lambda (command) (tables:set! commands:command-modes command '()))
+  (list mouse-select-view part-mode-leave))

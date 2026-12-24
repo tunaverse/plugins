@@ -1,5 +1,5 @@
 (import (tuna) (test) (test-runner) (modes) (prog) (buffers) (views) (layout) (keys) (commands) (hooks) (options) (tables) (test-user)
-        (buffers-test) (modes-test) (modes-test text) (modes-test fill) (modes-test code) (modes-test view))
+        (buffers-test) (modes-test) (modes-test text) (modes-test fill) (modes-test code) (modes-test view) (modes-test bound))
 
 (define (view) (layout:selected-view))
 
@@ -178,6 +178,37 @@
   (check-raises (buffers-test:raised? 'modes:command-for-view? "not a command") (modes:command-for-view? 'anywhere (view)))
   (check-raises (buffers-test:raised? 'modes:command-for-view? "not a view")
                 (modes:command-for-view? anywhere (views:buffer (view)))))
+
+(test "a command with no mark is for the modes whose keymaps its own plugin binds it in, and for every view when it has a global key or a key in no mode's keymap"
+  (check-equal? (list (list modes-test/bound:mode) (list modes-test/bound:mode) (list modes-test/bound:mode)
+                      (list modes-test/bound:mode modes-test/bound:extra) #t #t #t)
+    (map modes:command-modes
+         (list modes-test/bound:on-key modes-test/bound:after-prefix modes-test/bound:in-place modes-test/bound:in-both
+               modes-test/bound:global-too modes-test/bound:elsewhere modes-test/bound:on-no-key)))
+  (show-buffer! "bound")
+  (check-equal? '(#f #f #t) (map (lambda (c) (modes:command-for-view? c (view)))
+                                 (list modes-test/bound:on-key modes-test/bound:in-both modes-test/bound:on-no-key)))
+  (views:set-option! (view) modes-test/bound:extra #t)
+  (check-equal? '(#f #t) (map (lambda (c) (modes:command-for-view? c (view))) (list modes-test/bound:on-key modes-test/bound:in-both)))
+  (views:remove-option! (view) modes-test/bound:extra)
+  (modes:set-major-mode modes-test/bound:mode (views:buffer (view)))
+  (check-equal? '(#t #t) (map (lambda (c) (modes:command-for-view? c (view))) (list modes-test/bound:on-key modes-test/bound:in-both))))
+
+(test "a mark has the last word over a command's keys"
+  (check-equal? '(#t ()) (map modes:command-modes (list modes-test/bound:marked-everywhere modes-test/bound:marked-nowhere)))
+  (tables:set! commands:command-modes modes-test/bound:on-key #t)
+  (check-equal? #t (modes:command-modes modes-test/bound:on-key))
+  (tables:remove! commands:command-modes modes-test/bound:on-key)
+  (check-equal? (list modes-test/bound:mode) (modes:command-modes modes-test/bound:on-key)))
+
+(test "a key another module gives a command in a mode's keymap leaves the command for every view, and a global key frees one bound in a mode"
+  (keys:bind! modes-test/bound:keymap "C-c o" modes-test/bound:bound-by-others)
+  (check-equal? #t (modes:command-modes modes-test/bound:bound-by-others))
+  (keys:bind! keys:global "C-c M-a" modes-test/bound:on-key)
+  (check-equal? #t (modes:command-modes modes-test/bound:on-key))
+  (keys:unbind! keys:global "C-c M-a")
+  (check-equal? (list modes-test/bound:mode) (modes:command-modes modes-test/bound:on-key))
+  (check-raises (buffers-test:raised? 'modes:command-modes "not a command") (modes:command-modes 'on-key)))
 
 (test "modes:on? is true for a major mode the view's buffer derives from, or a minor mode on in the view"
   (show-buffer! "on")

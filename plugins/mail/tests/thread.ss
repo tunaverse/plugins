@@ -1,4 +1,4 @@
-(import (tuna) (test) (eval-test caught-reports) (test-runner) (test-user) (buffers) (document) (views) (layout) (ui) (options) (tables) (keys) (commands)
+(import (modes) (tuna) (test) (eval-test caught-reports) (test-runner) (test-user) (buffers) (document) (views) (layout) (ui) (options) (tables) (keys) (commands)
         (echo-area) (isearch) (mail) (mail store) (mail sync) (mail list) (mail view) (mail-test maildir) (mail-test memory) (mail-test screens))
 
 (mail-test/maildir:require-programs! '("notmuch"))
@@ -348,6 +348,6 @@
 
 (test "M-x offers a thread's commands only in a thread"
   (check-equal? #t
-    (for-all (lambda (c) (equal? (list mail/view:mode) (tables:ref commands:command-modes c #f)))
+    (for-all (lambda (c) (equal? (list mail/view:mode) (modes:command-modes c)))
              (list mail:next-message mail:previous-message mail:next-thread mail:previous-thread mail:toggle-form mail:show-raw mail:follow-link
                    mail:save-attachments mail:load-pictures mail:open-in-browser))))
