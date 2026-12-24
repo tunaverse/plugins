@@ -2952,6 +2952,11 @@
     (assertion-violation 'layout:press-key! "not one key" key))
   (%press-key client key))
 
+(commands:define-command (close-keyboard)
+  "Closes the keyboard on the screen of the phone or tablet the command was run from; a tap on text opens it again."
+  (let ([client (web:current-client)])
+    (when client (web:call-page! client "tunaCloseKeyboard" #t))))
+
 ;; A key item with a name comes from an element the page drew, which
 ;; the pointer pressed.
 (define (%handle-key client item)
@@ -3143,6 +3148,7 @@
 (hooks:add! buffers:killed %forget-displays-of)
 (tables:set! web:input-handlers "key" %handle-key)
 (tables:set! web:stylesheets 'layout "layout/layout.css")
+(tables:set! web:scripts 'layout "layout/layout.js")
 (advice-add! batch-ended %end-batch)
 (advice-add! views:set-buffer! %refuse-dedicated)
 (on-exit save-now!)

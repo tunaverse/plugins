@@ -1,0 +1,47 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .key-bar {
+    display: none;
+  }
+
+  :root[data-on-screen-keyboard] .key-bar {
+    order: 1;
+    flex: none;
+    display: flex;
+    gap: var(--tuna-space-2);
+    padding: var(--tuna-space-2) var(--tuna-space-3);
+    overflow-x: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    touch-action: pan-x;
+    background-color: var(--key-bar-background, var(--tuna-chrome));
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+  }
+
+  .key-bar-segment {
+    flex: 1 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-inline-size: 2.75rem;
+    block-size: 2.75rem;
+  }
+
+  .key-bar-segment > .ui-key {
+    flex: 1;
+    block-size: 100%;
+  }
+
+  /* A segment that runs a command looks like the keys beside it. */
+  button.key-bar-segment {
+    margin: 0;
+    padding: 0 var(--tuna-space-3);
+    border: 0;
+    border-radius: var(--ui-key-radius, var(--tuna-control-radius));
+    background-color: var(--ui-key-background, var(--tuna-surface-raised));
+    color: var(--ui-key-text, var(--tuna-text));
+    font: inherit;
+  }
+}

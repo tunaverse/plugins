@@ -36,6 +36,7 @@
 (use-plugin mode-icons)
 (use-plugin status-line)
 (use-plugin title-bar)
+(use-plugin key-bar)
 (use-plugin repeat)
 (use-plugin transient)
 (use-plugin browse-url)

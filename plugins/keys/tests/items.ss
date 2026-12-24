@@ -122,3 +122,14 @@
   (check-equal? '("C-x ESC C-g is undefined") (keys-test:report-messages (lambda () (test-user:press! "C-g"))))
   (options:unset! keys:quit-keys)
   (keys:bind! keys:global "ESC" keys:keyboard-quit))
+
+(test "a key drawn on the screen takes the modifiers held, each once and in their order, and only those a key there can hold"
+  (define (held name . modifiers)
+    (keys:item-key (list (cons "type" "key") (cons "name" name) (cons "modifiers" (list->vector modifiers)))))
+  (check-equal? '("TAB" "C-TAB" "C-M-s-w" "C-S-<left>" "C-M-x" "C-x")
+    (list (held "TAB") (held "TAB" "control") (held "w" "super" "alt" "control") (held "S-<left>" "control") (held "M-x" "control") (held "C-x" "control")))
+  (for-each
+    (lambda (modifiers)
+      (check-raises (test-runner:raised-with 'keys:item-key "not a key's name")
+        (keys:item-key (list (cons "type" "key") (cons "name" "w") (cons "modifiers" modifiers)))))
+    (list '#("shift") '#(#f) '#(3) "control" 'null)))

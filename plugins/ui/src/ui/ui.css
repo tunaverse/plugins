@@ -100,6 +100,27 @@
     color: var(--ui-button-text, var(--tuna-text));
   }
 
+  .ui-key {
+    margin: 0;
+    padding: 0 var(--tuna-space-3);
+    border: 0;
+    border-radius: var(--ui-key-radius, var(--tuna-control-radius));
+    background-color: var(--ui-key-background, var(--tuna-surface-raised));
+    color: var(--ui-key-text, var(--tuna-text));
+    font: inherit;
+  }
+
+  .ui-key[aria-pressed="true"] {
+    background-color: var(--ui-key-held-background, var(--tuna-text));
+    color: var(--ui-key-held-text, var(--tuna-surface));
+  }
+
+  .ui-key[data-key-locked] {
+    text-decoration: underline;
+    text-decoration-thickness: var(--tuna-border-width-2);
+    text-underline-offset: var(--tuna-space-2);
+  }
+
   .ui-link {
     color: var(--ui-link-text, var(--tuna-link));
     text-decoration: underline;
@@ -514,6 +535,11 @@
     .ui-list-row[aria-current="true"] {
       outline: 1px solid Highlight;
       outline-offset: -1px;
+    }
+
+    .ui-key[aria-pressed="true"] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
     }
 
     /* The fill of the row at point goes with the other backgrounds. */

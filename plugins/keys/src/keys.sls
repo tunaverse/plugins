@@ -710,8 +710,22 @@
         (assertion-violation 'keys:item-key "not a key's name" (field item "name"))))
 
   (define (named-screen-key item)
-    (let ([name (field item "name")])
-      (and (string? name) (valid-key? name 0 (string-length name)) (not (mouse-parts name)) name)))
+    (let ([name (field item "name")] [held (field item "modifiers")])
+      (and (string? name) (valid-key? name 0 (string-length name)) (not (mouse-parts name))
+           (cond
+             [(not held) name]
+             [(and (vector? held) (for-all (lambda (m) (member m '("control" "alt" "super"))) (vector->list held)))
+              (with-modifiers name (vector->list held))]
+             [else #f]))))
+
+  (define (with-modifiers name held)
+    (let* ([n (string-length name)] [base (base-start name 0 n)])
+      (define (prefix letter modifier)
+        (if (or (member modifier held)
+                (let loop ([i 0]) (and (fx< i base) (or (char=? (string-ref name i) letter) (loop (fx+ i 2))))))
+            (string letter #\-)
+            ""))
+      (string-append (prefix #\C "control") (prefix #\M "alt") (prefix #\S #f) (prefix #\s "super") (substring name base n))))
 
   ;; One parameter for what a press binds, since each binding costs a
   ;; dynamic-wind.
@@ -1440,7 +1454,7 @@
 ;; any listener that would take it as a press in a view.
 (for-each
   (lambda (event) (tables:set! web:page-attributes (string-append "data-on:" event "__window__capture") "@tunaKey(evt)"))
-  '("mousedown" "auxclick" "contextmenu" "click"))
+  '("mousedown" "auxclick" "contextmenu" "click" "pointerdown" "pointerup" "pointercancel"))
 
 (advice-add! batch-ended
   (lambda (ended)

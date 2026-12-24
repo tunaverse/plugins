@@ -287,12 +287,15 @@
     cursor: default;
   }
 
-  :where(:is([data-tuna-at~="clickable"],
-             [data-key],
-             [data-click="clickable"]:not(.node, [data-tuna-at~="grid"] *),
-             .node[data-click="clickable"]:not([data-tuna-at~="grid"] *) > *):hover:not(:has([data-tuna-at~="inert"]:hover,
-                                                                                             [data-click="inert"]:hover))) {
-    background-image: linear-gradient(var(--tuna-hover), var(--tuna-hover));
+  /* On a touch screen hover stays on the last thing tapped. */
+  @media (hover: hover) {
+    :where(:is([data-tuna-at~="clickable"],
+               [data-key],
+               [data-click="clickable"]:not(.node, [data-tuna-at~="grid"] *),
+               .node[data-click="clickable"]:not([data-tuna-at~="grid"] *) > *):hover:not(:has([data-tuna-at~="inert"]:hover,
+                                                                                               [data-click="inert"]:hover))) {
+      background-image: linear-gradient(var(--tuna-hover), var(--tuna-hover));
+    }
   }
 
   :where(:is([data-tuna-at~="clickable"],

@@ -24,8 +24,10 @@
   }
 
   :where(body > main) {
+    position: relative;
+    inset-block-start: var(--layout-page-top, 0);
     block-size: 100vh;
-    block-size: 100dvh;
+    block-size: var(--layout-page-height, 100dvh);
     margin: 0;
   }
 

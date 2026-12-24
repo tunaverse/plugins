@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-user) (web) (layout) (views) (buffers) (document) (keys) (commands) (editing) (tables) (ui) (ui-test))
+(import (tuna) (test) (haml) (test-user) (web) (layout) (views) (buffers) (document) (keys) (commands) (editing) (tables) (ui) (ui-test))
 
 (define view ui-test:view)
 
@@ -170,3 +170,15 @@
     (buffers:replace! e 1 (- (document:length (buffers:document e)) 1) "Gone\n")
     (check-equal? '("Stale click: what was clicked is gone") (ui-test:report-messages (lambda () (test-user:release-button! 5))))
     (check-equal? before pushed)))
+
+(test "ui:key draws a key by its name: with the name keyboards print, a label, a title; a modifier can be held, a single key repeats"
+  (define (drawn . arguments) (let ([e (cadr (html->sxml (apply ui:key arguments)))])
+    (cons (test-user:element-text e)
+          (map (lambda (name) (test-user:element-attribute e name)) '("data-key" "aria-label" "aria-pressed" "data-key-repeats")))))
+  (check-equal? '("ctrl" "C-" #f "false" #f) (drawn "C-"))
+  (check-equal? '("←" "<left>" #f #f "") (drawn "<left>"))
+  (check-equal? '("C-g" "C-g" #f #f "") (drawn "C-g"))
+  (check-equal? '("save" "C-x C-s" "Save the file" #f #f) (drawn "C-x C-s" "save" "Save the file"))
+  (check-raises (ui-test:raised? 'keys:sequence-keys "not a valid key sequence") (ui:key "C-xx"))
+  (check-raises (ui-test:raised? 'ui:key "not a string or HTML") (ui:key "ESC" 'esc))
+  (check-raises (ui-test:raised? 'ui:key "not a string or #f") (ui:key "ESC" "esc" 1)))

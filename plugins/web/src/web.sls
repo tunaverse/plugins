@@ -1922,7 +1922,7 @@
           (:meta ([charset "utf-8"]))
           ;; iOS zooms into focused text under 16 px unless a maximum is set,
           ;; and lets a hand pinch all the same.
-          (:meta ([name "viewport"] [content "width=device-width, initial-scale=1, maximum-scale=1"]))
+          (:meta ([name "viewport"] [content "width=device-width, initial-scale=1, maximum-scale=1, interactive-widget=resizes-content"]))
           (:meta ([name "color-scheme"] [content "light dark"]))
           (title-element title-text)
           (:link ([rel "icon"] [href "/web/favicon.ico"]))

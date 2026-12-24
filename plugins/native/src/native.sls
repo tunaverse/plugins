@@ -1,6 +1,6 @@
 #!tuna
 (plugin native)
-(import (web) (keys) (views) (hooks) (tables))
+(import (web) (hooks) (tables))
 
 (define-enumeration ability (open-url) %abilities)
 

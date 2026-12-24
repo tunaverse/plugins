@@ -23,30 +23,39 @@ function pasteKey(e) {
   return (v && e.ctrlKey && e.shiftKey) || (e.key === "Insert" && e.shiftKey && !e.ctrlKey);
 }
 
-// The modifiers held for the next key by an app's own keys. Each has the
-// number of the press that held it, and is LOCKED when it stays held.
-let held = [];
-let used = 0;
-let onUse = null;
+// The modifiers held for the next key by keys drawn on the screen, under
+// the names those keys have: "once" for one key, "locked" until let go.
+const modifierOf = new Map([["C-", "control"], ["M-", "alt"], ["s-", "super"]]);
+const held = new Map();
+const fingers = new Map();
 
-// The app learns of a use after it, so what it tells may still hold a
-// press that is used.
-export function hold(modifiers, tellUse) {
-  held = modifiers.filter((m) => m.locked || m.press > used);
-  onUse = tellUse;
-}
-
-export const holding = () => held.length > 0;
+export const holding = () => held.size > 0;
 
 export function release() {
-  const names = held.map((m) => m.name);
-  if (held.length > 0) {
-    used = Math.max(...held.map((m) => m.press));
-    held = held.filter((m) => m.locked);
-    onUse(used);
-  }
+  const names = [...held.keys()].map((key) => modifierOf.get(key));
+  for (const f of fingers.values()) if (held.has(f.key)) f.used = true;
+  for (const [key, state] of held) if (state === "once") held.delete(key);
+  if (names.length > 0) showHeld();
   return names;
 }
+
+// A modifier whose key is no longer in sight could not be let go.
+function showHeld() {
+  const drawn = [...document.querySelectorAll("[data-key][aria-pressed]")];
+  const nameOn = (el) => el.getAttribute("data-key");
+  for (const key of held.keys()) {
+    if (!drawn.some((el) => nameOn(el) === key && el.checkVisibility())) held.delete(key);
+  }
+  for (const el of drawn) {
+    const down = [...fingers.values()].some((f) => f.key === nameOn(el));
+    el.setAttribute("aria-pressed", String(held.has(nameOn(el))));
+    el.toggleAttribute("data-key-locked", held.get(nameOn(el)) === "locked" && !down);
+  }
+}
+
+// Each screen draws the modifiers let go.
+new MutationObserver(() => { if (holding()) showHeld(); })
+  .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["data-count"] });
 
 // An emoji a modifier took would be a key nothing is bound to, and lost.
 export const takesHeld = (key) => !/\p{Extended_Pictographic}/u.test(key);
@@ -55,16 +64,15 @@ export function press(key, code = "", names = []) {
   const taken = release();
   const all = takesHeld(key) ? [...new Set([...names, ...taken])] : names;
   event({ type: "key", key, code, modifiers: all });
-  return all;
 }
 
 // A character's text comes after its keydown, in Safari on an iPhone
-// milliseconds after, so what an app's own keys do in between waits for
-// it, or it would come before the character.
+// milliseconds after, so what keys drawn on the screen do in between
+// waits for it, or it would come before the character.
 let coming = null;
 let waiting = [];
 
-export function inTurn(act) {
+function inTurn(act) {
   if (coming === null) act();
   else waiting.push(act);
 }
@@ -119,8 +127,81 @@ function typed(e) {
   return press(e.key, e.code, modifiers(e));
 }
 
-function onScreenKey(e) {
-  return e.target instanceof Element ? e.target.closest("[data-key]") : null;
+const onScreenKey = (target) => (target instanceof Element ? target.closest("[data-key]") : null);
+
+const doubleTap = 350;
+const repeatDelay = 400;
+const repeatInterval = 60;
+
+let tapped = { key: "", at: 0 };
+
+function send(keys, names) {
+  keys.split(" ").forEach((name, i) => event({ type: "key", name, modifiers: i === 0 ? names : [] }));
+}
+
+// A screen may draw another key in the element while a finger is on it.
+const isOn = (f, target) => onScreenKey(target) === f.el && f.el.getAttribute("data-key") === f.key;
+
+function repeat(f) {
+  if (!f.el.isConnected || !isOn(f, f.el)) return;
+  if (coming === null) {
+    f.taken ??= release();
+    send(f.key, f.taken);
+  }
+  f.timer = setTimeout(repeat, repeatInterval, f);
+}
+
+function fingerDown(e) {
+  const el = onScreenKey(e.target);
+  if (el === null || e.button !== 0) return;
+  const f = { el, key: el.getAttribute("data-key"), before: undefined, used: false, taken: null, timer: 0 };
+  fingers.set(e.pointerId, f);
+  if (el.hasAttribute("data-key-repeats")) f.timer = setTimeout(repeat, repeatDelay, f);
+  if (!modifierOf.has(f.key)) return;
+  inTurn(() => {
+    f.before = held.get(f.key);
+    held.set(f.key, "locked");
+    showHeld();
+  });
+}
+
+function afterTap(f, at) {
+  if (f.before === undefined) return "once";
+  return f.before === "once" && tapped.key === f.key && at - tapped.at < doubleTap ? "locked" : undefined;
+}
+
+function fingerUp(e) {
+  const f = fingers.get(e.pointerId);
+  if (f === undefined) return;
+  clearTimeout(f.timer);
+  const on = e.type === "pointerup" && isOn(f, document.elementFromPoint(e.clientX, e.clientY));
+  inTurn(() => {
+    fingers.delete(e.pointerId);
+    if (modifierOf.has(f.key)) {
+      const state = f.used ? undefined : on ? afterTap(f, e.timeStamp) : f.before;
+      if (state === undefined) held.delete(f.key);
+      else held.set(f.key, state);
+      tapped = { key: f.key, at: e.timeStamp };
+      showHeld();
+    } else if (on && f.taken === null) {
+      send(f.key, release());
+    }
+  });
+}
+
+// A finger's click comes after its key is typed, and two fingers have one
+// between them; a screen reader's may be all there is.
+function clicked(e) {
+  const el = onScreenKey(e.target);
+  if (el === null || e.button !== 0) return;
+  e.preventDefault();
+  if (e.detail !== 0) return;
+  const key = el.getAttribute("data-key");
+  inTurn(() => {
+    if (!modifierOf.has(key)) return send(key, release());
+    if (!held.delete(key)) held.set(key, "once");
+    showHeld();
+  });
 }
 
 // What the browser does after a press on an on-screen key, a right
@@ -146,9 +227,9 @@ action({
         if (e.type === "keydown" || e.code === coming?.code) came();
         return e.type === "keydown" ? typed(e) : undefined;
       // Stopped at the window, so the press reaches no listener that
-      // would take it as a press in a view.
+      // would take it as a press in a view, one a finger's key uncovered
+      // among them.
       case "mousedown":
-        onScreenKeyPressed = onScreenKey(e) !== null;
         if (onScreenKeyPressed) {
           e.preventDefault();
           e.stopPropagation();
@@ -158,12 +239,14 @@ action({
       case "contextmenu":
         if (onScreenKeyPressed) e.preventDefault();
         return;
-      case "click": {
-        const key = onScreenKey(e);
-        if (key === null || e.button !== 0) return;
-        e.preventDefault();
-        return event({ type: "key", name: key.getAttribute("data-key") });
-      }
+      case "pointerdown":
+        onScreenKeyPressed = onScreenKey(e.target) !== null;
+        return fingerDown(e);
+      case "pointerup":
+      case "pointercancel":
+        return fingerUp(e);
+      case "click":
+        return clicked(e);
     }
   },
 });

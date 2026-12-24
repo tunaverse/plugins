@@ -2484,6 +2484,7 @@
                  (label (%times "Pushed" (document:node-attribute node 'n 0)) "ui-showcase-muted"))]
     [(actions)
      (row (draw-actions view (cons %sample-action '())) (label (%times "Run" (document:node-attribute node 'n 0)) "ui-showcase-muted"))]
+    [(keys) (row (key "C-") (key "ESC") (key "C-x C-s" "save"))]
     [(field) (draw-field (label "Text" "ui-showcase-field-text") #f '())]
     [(empty-field) (draw-field (haml (:br)) "A placeholder" (cons (label "Below the field" "ui-showcase-muted") '()))]))
 
@@ -2639,6 +2640,10 @@
     (%showcase-text '()
       "A click runs its command. In a tree's row they wait for the pointer:\n"
       (%helper-sample '((of . actions) (n . 0))) "\n")
+    (%showcase-heading '() "\nKeys: ui:key\n")
+    (%showcase-text '()
+      "A click types the key; ctrl goes on the next one:\n"
+      (%helper-sample '((of . keys))) "\n")
     (%showcase-heading '() "\nFields: ui:draw-field\n")
     (%showcase-text '()
       (%helper-sample '((of . field))) "\n"
@@ -2699,6 +2704,24 @@
         (views:set-buffer! v b)
         (select-row! (%showcase-list b 'short) v 0)
         (views:place! v 0 (views:edge start))))))
+
+(define %key-labels
+  '(("C-" . "ctrl") ("M-" . "meta") ("s-" . "super") ("ESC" . "esc") ("TAB" . "tab") ("RET" . "return") ("DEL" . "delete")
+    ("SPC" . "space") ("<left>" . "←") ("<down>" . "↓") ("<up>" . "↑") ("<right>" . "→")))
+
+(define key
+  (case-lambda
+    [(name) (key name (cond [(assoc name %key-labels) => cdr] [else name]))]
+    [(name label) (key name label #f)]
+    [(name label title)
+     (unless (or (string? label) (html? label))
+       (assertion-violation 'ui:key "not a string or HTML" label))
+     (unless (or (not title) (string? title))
+       (assertion-violation 'ui:key "not a string or #f" title))
+     (let* ([modifier? (member name '("C-" "M-" "s-"))] [one? (and (not modifier?) (null? (cdr (keys:sequence-keys name))))])
+       (haml (:button.ui-key ([type "button"] [tabindex "-1"] [data-key name] [aria-label title]
+                              [aria-pressed (and modifier? "false")] [data-key-repeats (and one? "")])
+               label)))]))
 
 ;; A segment is a name, as a mode is, so it stays the same key of the
 ;; tables that place it when its definition is evaluated again.
