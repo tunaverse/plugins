@@ -36,8 +36,9 @@ action({ name: "tunaReport", apply: (ctx, item) => report(item) });
 // again: a stream's data, such as audio, is better lost than late. From a
 // page at an app's own scheme, WebKit sends no body at all when a Blob or
 // a File is any part of it, so what is given is read into memory first.
-export async function upload(name, bytes) {
+export async function upload(name, bytes, { signal } = {}) {
   return fetch(`/upload/${name}`, {
+    signal,
     method: "POST",
     headers: { "Content-Type": "application/octet-stream", "Tuna-Client": document.body.getAttribute("data-tuna-client") },
     body: await new Response(bytes).arrayBuffer(),

@@ -4,7 +4,7 @@
         (chat) (chez-scheme) (chez-scheme-completion)
         (clipboard) (clojure) (codicons) (command-line) (command-picker) (commands) (comment) (comment-syntax)
         (commit-graph) (compilation-errors) (completion) (completion-annotations) (completion-list)
-        (completion-popup) (conflicts) (cpp) (css) (d2) (dabbrev)
+        (completion-popup) (conflicts) (connection) (cpp) (css) (d2) (dabbrev)
         (design-tokens) (diagnostic-picker) (diagnostics) (diagnostics-list) (diff) (diff-gutter) (diff-mode)
         (diff-sections) (difftastic) (dingo) (dired) (djot) (dockerfile) (docs-at-point) (docs-at-point-display) (document) (dotenv)
         (downloads) (dust) (echo-area) (editing) (editorconfig) (electric-pair) (emacs-lisp) (ending) (eval) (exit-errors) (faces)

@@ -1838,7 +1838,7 @@
   ;; only when told to retry always. Its signals go in the address, which
   ;; a plugin's signals could make longer than a server takes.
   (define screen-action
-    (get "/screen" (fetch-options [retry (fetch-retry always)] [retry-max-count 1000000000]
+    (get "/screen" (fetch-options [retry (fetch-retry always)] [retry-max-count 1000000000] [retry-max-wait 5000]
                                   [filter-signals-include "^client$"])))
 
   ;; A page kept for the back button may be shown again, and then its
@@ -1893,6 +1893,10 @@
           (cons* (cons "data-signals" (page-signals id))
                  (cons "data-tuna-client" id)
                  (cons "data-init" screen-action)
+                 ;; A wait between tries grows while there is no network, and
+                 ;; the browser says when one is back. A hidden page has no
+                 ;; stream, and Datastar opens it when the page is shown.
+                 (cons "data-on:online__window" (string-append "document.hidden || " screen-action))
                  (cons "data-on:tuna-post__prevent" item-action)
                  (cons "data-on:pagehide__window" goodbye-action)
                  attributes))

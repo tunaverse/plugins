@@ -36,11 +36,12 @@
     (check-equal? '() (test-user:elements (car (test-user:elements page "layout-page-screen")) "status-bar")))
   (check-equal? '() (texts)))
 
-(test "segments stand on their side by number, equal numbers in the order first placed"
+(test "segments stand on their side by number, equal numbers in the order first placed, and the right side is drawn from its outer end"
   (with-placed ([first-placed (status-bar:right 20)] [second-placed (status-bar:right 20)] [earlier (status-bar:right 1.5)])
-    (check-equal? '("earlier" "first" "second") (texts))
+    (check-equal? '("second" "first" "earlier") (texts))
     (tables:set! status-bar:segments second-placed (status-bar:left 30))
-    (check-equal? '("second" "earlier" "first") (texts))))
+    (tables:set! status-bar:segments earlier (status-bar:left 10))
+    (check-equal? '("earlier" "second" "first") (texts))))
 
 (test "a segment is given the client, and one with nothing to say is not drawn"
   (with-placed ([on-phone (status-bar:right 10)])

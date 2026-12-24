@@ -1,0 +1,91 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .connection {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--connection-gap, var(--tuna-space-2));
+    block-size: 1lh;
+    max-inline-size: 100%;
+    vertical-align: top;
+  }
+
+  .connection[data-state="slow"] {
+    color: var(--connection-slow-text, var(--tuna-warning));
+  }
+
+  .connection[data-state="lost"] {
+    color: var(--connection-lost-text, var(--tuna-error));
+  }
+
+  .connection > span {
+    flex: none;
+    display: flex;
+    white-space: pre;
+  }
+
+  /* The icon and the time say the most, so on a side too narrow for the
+     words the word alone is cut. */
+  .connection > .connection-away {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    column-gap: 0.25em;
+  }
+
+  .connection-word {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* An icon's fallback text is in its box even where the icon is drawn,
+     and on the bar's fixed line height it would push the icon up. */
+  .connection > .connection-icon {
+    align-items: center;
+    line-height: 0;
+  }
+
+  /* The room of three digits is held behind the number, which stays by
+     the icon as it changes, and nothing beside the segment moves. */
+  .connection > .connection-trip {
+    display: grid;
+  }
+
+  .connection-trip > * {
+    grid-area: 1 / 1;
+  }
+
+  .connection-room {
+    visibility: hidden;
+  }
+
+  /* An icon with no number says nothing; its room stays, so that nothing
+     moves when the first trip is known. */
+  .connection[data-state="unknown"] > .connection-ok-icon {
+    visibility: hidden;
+  }
+
+  .connection:not([data-state="unknown"], [data-state="ok"]) > .connection-ok-icon,
+  .connection:not([data-state="ok"], [data-state="slow"]) > .connection-trip,
+  .connection:not([data-state="lost"]) > .connection-away {
+    display: none;
+  }
+
+  /* An icon's picture is fetched when it is first drawn, which for these
+     may be when Tuna cannot be asked, so they are drawn from the start,
+     unseen. */
+  .connection:not([data-state="slow"]) > .connection-slow-icon,
+  .connection:not([data-state="lost"]) > .connection-lost-icon {
+    position: absolute;
+    visibility: hidden;
+  }
+
+  .connection .connection-hidden {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}

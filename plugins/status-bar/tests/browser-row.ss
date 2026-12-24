@@ -83,6 +83,9 @@
     (check-equal? 28 (height (box wide ".status-bar")))
     (check (= 1280 (+ (width echo) (width segments))))))
 
+(test "numbers run from left to right on the right side"
+  (check (apply < (map (lambda (text) (car (box wide (format "[data-segment$=\"~a\"]" text)))) '(one two)))))
+
 (test "a click on a segment runs its keymap's command"
   (test-browser:click! wide (test-browser:call (lambda () (car (page-query wide "button.status-bar-segment")))))
   (check-equal? 1 clicked))
@@ -114,13 +117,13 @@
   (check-equal? 48 (height (box narrow ".echo-area")))
   (options:unset! echo-area:max-height))
 
-(test "on a narrow page the echo area keeps half the row, and the segment with the greatest number is the one not seen"
+(test "on a narrow page the echo area keeps half the row, and the segment nearest the middle is the one not seen"
   (echo-area:message! "Hello")
-  (let ([bar (box narrow ".status-bar")] [shown (boxes narrow ".status-bar-segment")])
+  (let ([bar (box narrow ".status-bar")])
     (check-equal? 28 (height bar))
     (check (>= (width (box narrow ".echo-area")) 195))
-    (check (<= (bottom (car shown)) (bottom bar)))
-    (check (>= (top (cadr shown)) (bottom bar)))))
+    (check (<= (bottom (box narrow "[data-segment$=\"two\"]")) (bottom bar)))
+    (check (>= (top (box narrow "[data-segment$=\"one\"]")) (bottom bar)))))
 
 (test "a prompt opens above the bar, which stays, over the page's width"
   (test-browser:press! wide "C-c l")

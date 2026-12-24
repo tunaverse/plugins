@@ -2,7 +2,7 @@
 (import (echo-area) (layout) (views) (ui) (web) (haml) (tables))
 
 (tables:define-table segments
-  "Where segments show: each segment's place, from status-bar:left or status-bar:right. A segment's show procedure is given the client.")
+  "Where segments show: each segment's place, from status-bar:left or status-bar:right. Numbers run from left to right on both sides, and where a side's segments do not all fit, those nearest the middle go first: the left side's greatest numbers and the right side's least. A segment's show procedure is given the client.")
 
 (define-record-type (%place %make-place %place?)
   (nongenerative)
@@ -37,7 +37,10 @@
 
 (define (%add-segments draw-echo-area client)
   (let* ([echo-area (draw-echo-area client)] [entries (ui:placed-segments segments %place?)]
-         [left (%shown 'left entries client)] [right (%shown 'right entries client)])
+         [left (%shown 'left entries client)]
+         ;; A row wraps what comes last in it, so the right side, which is
+         ;; to keep its outer end, is drawn from there.
+         [right (reverse (%shown 'right entries client))])
     (haml (:footer.status-bar ([class (and (pair? left) (pair? right) "status-bar-two-sided")]
                                [data-tuna-at (views:view-mark layout:screen-view)])
             (:div.status-bar-start

@@ -40,12 +40,11 @@
   }
 
   /* One row high: the segments that do not fit wrap to a row that is not
-     seen, those with the greatest numbers first. */
+     seen, those nearest the middle first. */
   .status-bar-segments {
     flex: none;
     display: flex;
     flex-wrap: wrap;
-    justify-content: flex-end;
     align-content: flex-start;
     box-sizing: border-box;
     block-size: var(--status-bar-row-size);
@@ -54,8 +53,8 @@
     overflow: clip;
   }
 
-  .status-bar-start > .status-bar-segments {
-    justify-content: flex-start;
+  .status-bar > .status-bar-segments {
+    flex-direction: row-reverse;
   }
 
   .status-bar-segment {

@@ -53,8 +53,9 @@
     (check-equal? (string-append "@post('/input', {payload: {...evt.detail, client: $client, applied: $applied}, "
                                  "requestCancellation: 'disabled', retry: 'never'})")
                   (body-attribute p "data-on:tuna-post__prevent"))
-    (check-equal? "@get('/screen', {filterSignals: {include: '^client$'}, retry: 'always', retryMaxCount: 1000000000})"
+    (check-equal? "@get('/screen', {filterSignals: {include: '^client$'}, retry: 'always', retryMaxWait: 5000, retryMaxCount: 1000000000})"
                   (body-attribute p "data-init"))
+    (check-equal? (string-append "document.hidden || " (body-attribute p "data-init")) (body-attribute p "data-on:online__window"))
     (check-equal? "evt.persisted || !location.protocol.startsWith('http') || navigator.sendBeacon('/goodbye', JSON.stringify({client: $client}))"
                   (body-attribute p "data-on:pagehide__window"))))
 

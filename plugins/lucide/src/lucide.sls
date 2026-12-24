@@ -13,6 +13,7 @@
     (source-control git-branch) (repo-fetch cloud-download) (repo-push arrow-up-from-line) (repo-pull arrow-down-to-line)
     (diff-multiple file-stack) (filter funnel) (robot bot)
     (question circle-question-mark) (error circle-x) (pass-filled circle-check) (loading loader-circle)
+    (warning triangle-exclamation-point) (pulse activity) (debug-disconnect unplug)
     (circle-large circle) (debug-stop square) (stop-circle circle-stop) (dash minus)
     (symbol-class component) (symbol-structure blocks) (symbol-interface plug) (symbol-enum list-ordered)
     (symbol-namespace braces) (symbol-package package) (symbol-function square-function) (symbol-constructor hammer)
