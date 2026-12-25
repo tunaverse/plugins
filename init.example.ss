@@ -1,5 +1,6 @@
 #!tuna
 (source plugins (git "https://github.com/tunaverse/plugins"))
+(source kernel (git "https://github.com/tunaverse/kernel"))
 (import (tuna) (tables))
 
 ;;; Core

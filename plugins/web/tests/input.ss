@@ -232,7 +232,7 @@
   (check-raises (test-runner:raised-with 'web:set-quit-test! "not a client") (web:set-quit-test! 'nobody quit-event?))
   (check-raises (test-runner:raised-with 'web:set-quit-test! "not a procedure or #f") (web:set-quit-test! c 'quit))
   (check-raises (test-runner:raised-with 'web:set-quit-test! "this code acts for no owner")
-    (call-as-owner '(tuna) (lambda () (web:set-quit-test! c quit-event?)))))
+    (call-as-owner '(kernel) (lambda () (web:set-quit-test! c quit-event?)))))
 
 (define answer #f)
 

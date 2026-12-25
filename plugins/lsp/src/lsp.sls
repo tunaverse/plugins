@@ -168,6 +168,9 @@
       [(_ name) (and (identifier? #'name) (memq (syntax->datum #'name) '(never unvisited always))) #''name]
       [_ (syntax-violation 'lsp:confirmation "not a confirmation" x)])))
 
+(options:define-option scheme-programs '("tuna") (lambda (v) (and (list? v) (for-all string? v)))
+  "The programs that czlsp's library folders are asked of. A plugin file's first line, as #!tuna, names its program; one not listed here is never run.")
+
 (options:define-option confirm-edits 'unvisited (lambda (v) (memq v '(never unvisited always)))
   "When an edit from a server asks first: never, unvisited or always.")
 
@@ -3342,27 +3345,100 @@
 (define-server templ '("templ" "lsp"))
 
 ;; czlsp asks for each project's library folders. A folder of plugins is
-;; asked about in a Tuna of its own, since its files stand in for the
+;; asked about in a process of its own, since its files stand in for the
 ;; plugins this one runs and its tests use libraries this one lacks. In a
 ;; folder that is neither that nor the configuration's, only a file that
-;; names a language is known to be for Tuna, and an import Chez would
-;; refuse in any other file must stay an error.
+;; names a language is known to be for a program, and an import Chez would
+;; refuse in any other file must stay an error. Another program may have
+;; plugins of the same names, so its files never get Tuna's folders.
 (define (%scheme-folders folder)
   (define (holds-configuration?)
     (let* ([file (host-real-path (plugins:configuration-file))] [prefix (%with-slash folder)] [n (string-length prefix)])
       (and file (fx> (string-length file) n) (string=? (substring file 0 n) prefix))))
   (define (for-every-file folders) `(("libraryDirectories" . ,(list->vector folders))))
   (define (for-files-in-a-language folders) `(("languageLibraryDirectories" . ,(list->vector folders))))
+  (define (for-open-files)
+    (for-files-in-a-language
+      (cond
+        [(%other-program (%open-first-lines folder)) => (lambda (program) (%program-folders program (%configuration-folder program) folder))]
+        [else (plugins:library-folders)])))
   (cond
-    [(not (and folder (projects:find folder))) (for-files-in-a-language (plugins:library-folders))]
-    [(%printed-folders folder) => for-every-file]
+    [(not (and folder (projects:find folder))) (for-open-files)]
+    [(%other-program (%plugin-first-lines folder)) => (lambda (program) (for-every-file (%program-folders program folder folder)))]
+    [(and (member "tuna" (scheme-programs))
+          (%printed-folders (car (command-line)) (list (string-append "--config=" (plugins:configuration-file))) folder))
+     => for-every-file]
     [(holds-configuration?) (for-every-file (plugins:library-folders))]
-    [else (for-files-in-a-language (plugins:library-folders))]))
+    [else (for-open-files)]))
 
-(define (%printed-folders folder)
+;; The program the first of the lines names that is neither Tuna nor a
+;; language Tuna knows, unless one is Tuna's.
+(define (%other-program lines)
+  (define (program line)
+    (and (string? line) (fx> (string-length line) 2) (string=? (substring line 0 2) "#!")
+         (let ([name (car (%split-on (substring line 2 (string-length line)) #\space))])
+           (and (not (string=? name ""))
+                (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_)))) (string->list name))
+                name))))
+  (define (known? name)
+    (or (member name '("r6rs" "chezscheme"))
+        (let-values ([(source object found?)
+                      (default-library-search-handler 'lsp (list (string->symbol name) 'lang) (library-directories) (library-extensions))])
+          source)
+        (member (list (string->symbol name) 'lang) (library-list))))
+  (let ([programs (filter values (map program lines))])
+    (and (not (member "tuna" programs)) (find (lambda (name) (not (known? name))) programs))))
+
+(define (%plugin-first-lines folder)
+  (define (entries path) (guard (c [(i/o-error? c) '()]) (sort string<? (directory-list path))))
+  (filter string?
+    (map (lambda (file) (and (file-regular? file) (call-with-input-file file get-line)))
+         (append (map (lambda (id) (%fmt "~a/plugins/~a/src/~a.sls" folder id id)) (entries (string-append folder "/plugins")))
+                 (map (lambda (entry) (%fmt "~a/src/~a" folder entry))
+                      (filter (lambda (entry) (string=? (path-extension entry) "sls")) (entries (string-append folder "/src"))))))))
+
+(define (%open-first-lines folder)
+  (define (first-line b)
+    (let* ([doc (buffers:document b)] [start (document:text doc 0 (fxmin 100 (document:length doc)))])
+      (car (%split-on start #\newline))))
+  (let* ([prefix (if folder (%with-slash folder) "")] [n (string-length prefix)])
+    (fold-left
+      (lambda (lines conn)
+        (if (eq? (%conn-name conn) czlsp)
+            (append lines
+              (filter values
+                (map (lambda (d)
+                       (let* ([b (%doc-buffer d)] [path (and (buffers:live? b) (files:path b))])
+                         (and path (fx>= (string-length path) n) (string=? (substring path 0 n) prefix) (first-line b))))
+                     (%conn-docs conn))))
+            lines))
+      '() %connections)))
+
+(define (%configuration-folder program)
+  (let ([given (getenv "XDG_CONFIG_HOME")])
+    (%fmt "~a/~a" (if (and given (path-absolute? given)) given (string-append (getenv "HOME") "/.config")) program)))
+
+(define %told-of '())
+
+;; What the program says of its library folders, or none, and why once. The
+;; file that names it comes with whatever folder is opened, so only a
+;; program the user listed is run.
+(define (%program-folders program directory folder)
+  (define (tell message . arguments)
+    (let ([key (cons program folder)])
+      (unless (member key %told-of)
+        (set! %told-of (cons key %told-of))
+        (report-warning 'lsp "~a holds files for ~a, so czlsp is given no library folders for it: ~a" (or folder "a file's folder") program
+          (apply %fmt message arguments))))
+    '())
+  (if (member program (scheme-programs))
+      (or (guard (c [(not (cancelled? c)) (tell "~a" (%condition-text c))]) (%printed-folders program '() directory))
+          (tell "~a --library-directories in ~a failed" program directory))
+      (tell "lsp:scheme-programs does not list ~a" program)))
+
+(define (%printed-folders program arguments directory)
   (let-values ([(status output errors)
-                (processes:run (car (command-line)) (list "--library-directories" (string-append "--config=" (plugins:configuration-file)))
-                  "" (processes:options [directory folder] [separate-stderr #t]))])
+                (processes:run program (cons "--library-directories" arguments) "" (processes:options [directory directory] [separate-stderr #t]))])
     (and (eqv? status 0) (cdr (read (open-string-input-port (utf8->string output)))))))
 
 (define-server czlsp '("czlsp" "--stdio")

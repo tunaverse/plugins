@@ -21,7 +21,7 @@
 (languages:define-language "scheme"
   (mode mode)
   (file-names "sls" "ss" "sps" "scm" "sch" "sld")
-  (interpreters "tuna" "scheme" "petite" "scheme-script" "r6rs" "chezscheme")
+  (interpreters "tuna" "kernel" "scheme" "petite" "scheme-script" "r6rs" "chezscheme")
   (line-comments (";"))
   (brackets ("(" ")") ("[" "]"))
   (symbol-characters "!$%&*/:<=>?^_~+-.@"))

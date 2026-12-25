@@ -29,6 +29,8 @@ def options():
     p.add_argument("--runs", type=int, default=2, help="how many times to do it all (2)")
     p.add_argument("--most", type=int, default=200, help="refuse an account with more messages than this (200)")
     p.add_argument("--tuna", default="tuna", help="the program (tuna)")
+    p.add_argument("--kernel-source", default='(source kernel (git "https://github.com/tunaverse/kernel"))',
+                   help="the init.ss line for the kernel's own plugins (their repository's newest)")
     p.add_argument("--host", default="imap.gmail.com")
     p.add_argument("--port", type=int, default=993)
     p.add_argument("--certificate", help="a file with the server's own certificate, for a server that stands in for Gmail")
@@ -104,6 +106,7 @@ class Tuna:
         self.write(".mbsyncrc", mbsyncrc(o))
         self.write(".notmuch-config", replaced(open(os.path.join(example, "notmuch-config")).read(), "robin.vale@gmail.com", o.address))
         self.write(".config/tuna/init.ss", """(source working-tree (local "%s"))
+%s
 (import (tuna) (tables) (options) (ask))
 (options:set! ask:message-writer (lambda (text) (fprintf (console-output-port) "~a\\n" text)))
 (use-plugin server)
@@ -111,7 +114,7 @@ class Tuna:
   (config
     (tables:set! mail/store:accounts "gmail"
       (mail/store:account [maildir "gmail"] [addresses %s] [preset gmail]))))
-""" % (os.path.dirname(os.path.dirname(PLUGIN)), quoted(o.address)))
+""" % (os.path.dirname(os.path.dirname(PLUGIN)), o.kernel_source, quoted(o.address)))
         self.log = open(self.path("tuna.log"), "w")
         self.process = subprocess.Popen([self.program], env=self.environment, cwd=self.home, stdin=subprocess.DEVNULL,
                                         stdout=self.log, stderr=self.log, start_new_session=True)
