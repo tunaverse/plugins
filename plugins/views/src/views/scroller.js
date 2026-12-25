@@ -1986,7 +1986,16 @@ function start(host, root) {
     // What following the layer's caret owes waits for a screen: a held
     // key would post it a frame.
     if (silent || !(due || (owed && displayed(host) === null) || resting || (props.question !== null && props.question.q !== answered))) return
-    if (confirmed(tellAsDrawn)) {
+    // Without the text typed ahead the content may end before the offset,
+    // and the browser then moves the view back and leaves it there.
+    const [along, across] = [offset(), offsetAcross()]
+    const heard = confirmed(tellAsDrawn)
+    if (offset() !== along || offsetAcross() !== across) {
+      scroller.scrollTop = along
+      scroller.scrollLeft = across
+      known = look()
+    }
+    if (heard) {
       due = false
       resting = false
       unheard = 0
