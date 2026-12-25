@@ -17,7 +17,7 @@
         (go) (grep) (hcl) (header-line) (help) (hooks) (html) (icons) (indentation) (ini) (inter) (ion) (isearch)
         (javascript) (jetbrains-mono) (jobs) (json-language) (jsonrpc) (jump-history) (kdl) (key-bar) (keys) (kill-ring)
         (languages) (layout) (layout-float) (layout-split) (layout-tabs) (layout-tree) (lilex) (line-picker) (lisp-indentation) (lossage)
-        (lsp) (lua) (lucide) (machine) (mail) (makefile) (markdown) (markdown-completion) (material-icons) (metrics)
+        (lsp) (lua) (lucide) (machine) (mail) (makefile) (map) (markdown) (markdown-completion) (material-icons) (metrics)
         (minibuffer) (mode-icons) (modes) (modus) (native) (next-error) (nix) (occur) (options) (outline)
         (outline-list) (outline-picker) (owned) (paths) (persist-text-scale) (pi) (plain-data)
         (plex-sans) (plugin-commands) (proced) (processes) (profiler) (profiler-commands) (profiler-report) (prog)

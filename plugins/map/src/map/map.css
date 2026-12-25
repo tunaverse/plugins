@@ -1,0 +1,105 @@
+@layer defaults, themes, preferences;
+@import url("vendor/maplibre-gl.css") layer(defaults);
+
+@layer defaults {
+  tuna-map {
+    display: block;
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+    inline-size: 100%;
+    block-size: var(--map-block-size, 24rem);
+    background-color: var(--map-land, light-dark(oklch(from var(--tuna-gray-9) 0.972 0.004 100), oklch(from var(--tuna-gray-9) 0.225 0.005 260)));
+    font: var(--tuna-font-size-ui-tiny) / 1.4 var(--tuna-font-ui);
+  }
+
+  /* views draws the cursor's outline on the element and fills the region
+     behind it, and MapLibre's canvas covers both. */
+  tuna-map::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    outline: inherit;
+    outline-offset: inherit;
+    pointer-events: none;
+  }
+
+  .view .node[data-region] > tuna-map::after {
+    background-color: color-mix(in oklab, var(--tuna-region) 40%, transparent);
+  }
+
+  /* MapLibre's stylesheet gives its container a position and a font. */
+  tuna-map .map-canvas.maplibregl-map {
+    position: absolute;
+    inset: 0;
+    font: inherit;
+  }
+
+  .map-note {
+    position: relative;
+    inline-size: fit-content;
+    margin: var(--tuna-space-3);
+    padding-block: var(--tuna-space-1);
+    padding-inline: var(--tuna-space-3);
+    border-radius: var(--tuna-control-radius);
+    background-color: var(--tuna-surface-raised);
+    color: var(--tuna-text-muted);
+    pointer-events: none;
+  }
+
+  .map-point {
+    box-sizing: border-box;
+    min-inline-size: 1rem;
+    padding-inline: var(--tuna-space-1);
+    border: var(--tuna-border-width) solid var(--map-track-color, var(--tuna-accent));
+    border-radius: var(--tuna-radius-full);
+    background-color: var(--map-casing-color, var(--tuna-surface));
+    color: var(--tuna-text);
+    font-size: 0.625rem;
+    line-height: 0.875rem;
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .map-point[hidden] {
+    display: none;
+  }
+
+  .map-marker {
+    box-sizing: border-box;
+    inline-size: 0.875rem;
+    block-size: 0.875rem;
+    border: var(--tuna-border-width-2) solid var(--tuna-surface);
+    border-radius: var(--tuna-radius-full);
+    background-color: var(--tuna-text);
+    box-shadow: 0 0 0 var(--tuna-border-width-1) var(--tuna-text);
+    pointer-events: none;
+  }
+
+  /* Where the place is only the last one known. */
+  .map-marker[data-unsure] {
+    border-color: var(--tuna-text);
+    background-color: var(--tuna-surface);
+  }
+
+  tuna-map .maplibregl-ctrl.maplibregl-ctrl-scale {
+    margin: 0 0 var(--tuna-space-3) var(--tuna-space-3);
+    border-color: var(--tuna-text-muted);
+    border-width: 0 var(--tuna-border-width) var(--tuna-border-width);
+    background: none;
+    color: var(--tuna-text-muted);
+    font: inherit;
+  }
+
+  tuna-map .maplibregl-ctrl.maplibregl-ctrl-attrib {
+    margin: 0;
+    padding-inline: var(--tuna-space-2);
+    background-color: color-mix(in oklab, var(--map-land, light-dark(oklch(from var(--tuna-gray-9) 0.972 0.004 100), oklch(from var(--tuna-gray-9) 0.225 0.005 260))) 80%, transparent);
+    color: var(--tuna-text-muted);
+  }
+
+  tuna-map .maplibregl-ctrl.maplibregl-ctrl-attrib a {
+    color: inherit;
+  }
+}

@@ -28,6 +28,7 @@
 (use-plugin layout-split)
 (use-plugin layout-tabs)
 (use-plugin layout-float)
+(use-plugin map)
 (use-plugin echo-area)
 (use-plugin status-bar)
 (use-plugin connection
