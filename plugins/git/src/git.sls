@@ -234,10 +234,14 @@
   ;; index locked.
   (define (call-git root arguments input) (call-git-with root (global-arguments) arguments input))
 
+  ;; A program that cannot start is raised with its whole command line,
+  ;; whose flags for every query would bury what is wrong.
   (define (call-git-with root globals arguments input)
     (let-values ([(status out err)
-                  (processes:run (program) (append '("--no-optional-locks") globals arguments) input
-                    (processes:options [directory root] [environment (environment)] [separate-stderr #t]))])
+                  (guard (c [(spawn-error? c)
+                             (raise (fold-left condition (condition) (remp irritants-condition? (simple-conditions c))))])
+                    (processes:run (program) (append '("--no-optional-locks") globals arguments) input
+                      (processes:options [directory root] [environment (environment)] [separate-stderr #t])))])
       (values status out err)))
 
   (define (state-of repository)

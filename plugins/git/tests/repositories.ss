@@ -28,8 +28,8 @@
   (let ([folder (git-test/repositories:path "unstartable")] [program (git:program)])
     (check-equal? (git:find-repository folder) (git:find-repository-if-git-runs folder))
     (options:set! git:program "no-such-git")
-    (check-equal? "cannot run no-such-git: No such file or directory"
-      (guard (c [(error? c) (condition-message c)]) (git:find-repository folder) 'no-failure))
+    (check-equal? '("cannot run no-such-git: No such file or directory" #f)
+      (guard (c [(error? c) (list (condition-message c) (irritants-condition? c))]) (git:find-repository folder) 'no-failure))
     (check-equal? #f (git:find-repository-if-git-runs folder))
     (options:set! git:program program)))
 
