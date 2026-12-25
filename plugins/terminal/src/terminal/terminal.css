@@ -74,6 +74,11 @@
     visibility: hidden;
   }
 
+  .terminal-lost {
+    color: var(--terminal-lost-text, var(--tuna-warning));
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
   /* A program that takes the mouse receives its clicks, so the screen is
      not a control, though its keymap binds every click. */
   .terminal-screen[data-tuna-at] {

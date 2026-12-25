@@ -25,3 +25,6 @@
   (check-raises assertion-violation? (paths:computer "a.c"))
   (check-raises assertion-violation? (paths:path->name "/ssh:box:~/a"))
   (check-raises assertion-violation? (paths:name->path "a" "~/x")))
+
+(test "a computer has the name the user gives it, and this one has none"
+  (check-equal? '("box" "me@box" #f) (map paths:computer-name '("/ssh:box:/src/a.c" "/ssh:me@box:" "/src/a:b.c"))))

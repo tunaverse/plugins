@@ -9,7 +9,7 @@
     (error 'test-remote (format "no pretend computer is called ~a; use ~a" name (there "/"))))
   (let-values ([(imports source names input may-run-late?) (apply values (vector->list job))])
     (let ([run (eval (if (null? imports) source `(let () (import ,@imports) ,source)) (scheme-environment))]
-          [inputs '()] [mutex (make-mutex)] [wake (make-condition)])
+          [inputs '()] [mutex (make-mutex)] [wake (make-condition)] [refuses? #f])
       (define owner (current-owner))
       ;; A body may emit from a thread of its own, which has no owner.
       (define (emit v) (call-as-owner owner (lambda () (spawn-task (lambda (restore) (on-value v))))))
@@ -44,11 +44,16 @@
                           (lambda () (set! ended (run-to-end)))
                           (lambda () (spawn-task (lambda (restore) (on-end ended))))))))])
         (values
-          (lambda (v)
-            (with-mutex mutex
-              (set! inputs (append inputs (list v)))
-              (condition-signal wake)))
-          (lambda () (stop-task task)))))))
+          (lambda (v age on-lost)
+            (when (and on-lost (>= age jobs:late-after)) (set! refuses? #t))
+            (cond
+              [(and on-lost refuses?) (spawn-task (lambda (restore) (on-lost (jobs:loss not-done))))]
+              [(or (not age) (< age jobs:late-after))
+               (with-mutex mutex
+                 (set! inputs (append inputs (list v)))
+                 (condition-signal wake))]))
+          (lambda () (stop-task task))
+          (lambda () (set! refuses? #f)))))))
 
 (define (there path)
   (unless (string=? (paths:computer path) "/")

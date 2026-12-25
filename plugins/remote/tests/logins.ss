@@ -66,3 +66,22 @@
     (remote-test:ssh-first! ":")
     (remote:connect "box")
     (check-equal? (list hash) (remote-test:programs))))
+
+(jobs:define-disk-worker (echo-there name input emit)
+  (may-run-late)
+  (emit input))
+
+(test "what is asked of a computer while the question about logging in stands is done after the yes"
+  (remote-test:take-asked!)
+  (let ([answer #f] [answers '()])
+    (define (ask-there! i)
+      (jobs:start echo-there "/ssh:asked-meanwhile:/" i (lambda (v) (set! answers (append answers (list v)))) (lambda (ended) (void))))
+    (remote-test:answer! (lambda () (suspend (lambda (resume) (set! answer resume)))))
+    (ask-there! 1)
+    (test-runner:wait-until (lambda () answer))
+    (ask-there! 2)
+    (ask-there! 3)
+    (answer (lambda () #t))
+    (test-runner:wait-until (lambda () (= 3 (length answers))) (lambda () answers))
+    (check-equal? '(1 2 3) (list-sort < answers))
+    (check-equal? 1 (length (remote-test:take-asked!)))))

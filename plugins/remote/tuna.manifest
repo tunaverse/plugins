@@ -1,6 +1,6 @@
 (library tuna-remote-server
   (git "https://github.com/tunaverse/remote-server.git")
-  (commit "6b14c25c0b9030d29ca1f808be697679a76e171f")
+  (commit "55186bc1ca0772df2583bd1cfce0a6198c9caec8")
   (library-directories ("src" . "build/obj/src"))
   (build))
 (library chez-cbor

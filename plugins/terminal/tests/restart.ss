@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (processes) (processes-test holding))
+(import (tuna) (test) (test-runner) (timers) (processes) (processes-test holding) (processes-test fake-holder))
 ;; The files this one runs import it, so a system that does not load it
 ;; skips this file too.
 (import (terminal))
@@ -47,6 +47,34 @@
       (for-each (lambda (holder) (processes-test/holding:kill! holder 9)) holders)
       (check (processes-test/holding:ended-within? (append programs holders) 3)))
     (passes "restart/fallback.ss" home)))
+
+;; Tuna also says at its start that nobody took the program back, when it
+;; runs for long enough.
+(define (run-older home)
+  (let-values ([(status errors) (test-runner:run-file "restart/older.ss" home)])
+    (check-equal? 0 status)
+    (check (member errors '("" "! (start) processes: held programs that no plugin took back are kept: fake-holder (of another Tuna version); processes:stop-unclaimed ends them\n")))))
+
+(test "a shell whose holder is an older Tuna's is shown as it was, with what ends it, at each start, and no second shell starts beside it"
+  (let ([home (made-home "older" "restart/init.ss")])
+    (passes "restart/first.ss" home)
+    (let* ([shell (call-with-input-file (string-append home "/shell-pid") read)]
+           [path (processes-test/holding:socket-of (call-with-input-file (string-append home "/shell-id") read))])
+      (processes-test/holding:kill! (processes-test/holding:parent shell) 9)
+      (check (processes-test/holding:ended-within? (list shell) 3))
+      (when (file-exists? path) (delete-file path))
+      (let ([fake (processes-test/fake-holder:start path '(terminal))])
+        (for-each (lambda (i) (run-older home)) '(1 2))
+        (check-equal? #f (processes-test/fake-holder:stopped? fake))))))
+
+(test "a shell whose holder does not answer is kept, and comes back with the next Tuna that it answers"
+  (let ([home (made-home "unanswered" "restart/init.ss")])
+    (passes "restart/first.ss" home)
+    (let ([holder (processes-test/holding:parent (call-with-input-file (string-append home "/shell-pid") read))])
+      (processes-test/holding:stop-until-continued! holder)
+      (passes "restart/unanswered.ss" home)
+      (processes-test/holding:continue! holder))
+    (passes "restart/second.ss" home)))
 
 (define (run program . arguments)
   (let-values ([(status out err) (processes:run program arguments)])

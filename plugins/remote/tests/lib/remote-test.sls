@@ -44,11 +44,15 @@
      ;; Chez's own exit waits for a thread that reads.
      (define leave (begin (load-shared-object #f) (foreign-procedure "_exit" (int) void)))
      (define (relay s)
-       (let ([in (standard-input-port)] [out (standard-output-port)])
+       (let ([in (standard-input-port)] [out (standard-output-port)]
+             [carries (string->number (or (getenv "REMOTE_TEST_CARRIES") ""))])
          (fork-thread
            (lambda ()
              (let loop ()
                (let ([bytes (get-bytevector-some in)])
+                 (when (and carries (bytevector? bytes))
+                   (when (< carries (bytevector-length bytes)) (sleep (make-time 'time-duration 0 20)) (leave 0))
+                   (set! carries (- carries (bytevector-length bytes))))
                  (when (or (eof-object? bytes) (guard (c [#t #t]) (socket-send s bytes) #f)) (leave 0))
                  (loop)))))
          (let loop ()
@@ -103,7 +107,11 @@
   (%write-program! (string-append %bin "/ssh")
     (string-append "#!/bin/sh\necho login >> \"$HOME/logins\"; echo \"$*\" | grep -o 'connect [0-9a-f]*' >> \"$HOME/ids\"\nPATH=" %linux ":$PATH\n" shell-line "\n"
       "while [ \"$1\" != -- ]; do shift; done\n"
-      "export HOME=" box " SHELL=/bin/sh TUNA_TMPDIR=" sockets "; cd; echo $$ > ../line-pid; exec sh -c \"$3\"\n")))
+      "export HOME=" box " SHELL=/bin/sh ENV=" box "/.shrc TUNA_TMPDIR=" sockets "; cd; echo $$ > ../line-pid; exec sh -c \"$3\"\n")))
+
+;; The next connection carries no more than BYTES to the server and then says
+;; nothing more, as before a cut is seen.
+(define (carry-first! bytes) (ssh-first! (format "export REMOTE_TEST_CARRIES=~a" bytes)))
 
 (define (logins)
   (let ([file (string-append (getenv "HOME") "/logins")])
@@ -161,6 +169,10 @@
   (write-text! (string-append (getenv "HOME") "/sockets") sockets)
   (for-each (lambda (folder) (unless (file-directory? folder) (mkdir folder))) (list box %bin %linux))
   (make-folders! sockets #o700)
+  ;; An interactive sh reads the file that ENV names. macOS's sh is bash,
+  ;; whose prompt is another, and which passes no PS1 on when it runs a
+  ;; script.
+  (write-text! (string-append box "/.shrc") "PS1='$ '\n")
   (%write-program! (string-append %linux "/uname") "#!/bin/sh\ncase $1 in -s) echo Linux;; -m) echo x86_64;; esac\n")
   (putenv "PATH" (string-append %bin ":" (getenv "PATH")))
   (ssh-first! ":")

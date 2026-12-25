@@ -1,7 +1,7 @@
 #!tuna
 (plugin terminal)
-(import (paths) (buffers) (document) (views) (keys) (commands) (modes) (editing) (kill-ring) (clipboard)
-        (files) (projects) (layout) (web) (haml) (ask) (processes) (browse-url) (ansi-colors)
+(import (plugins) (paths) (buffers) (document) (views) (keys) (commands) (modes) (editing) (kill-ring) (clipboard)
+        (files) (projects) (layout) (web) (haml) (ask) (jobs) (processes) (browse-url) (ansi-colors) (ui) (status-line)
         (prefix (ghostty) ghostty:) (hooks) (options) (tables) (saved) (timers) (only (host) host-name))
 
 (define %self (current-owner))
@@ -160,13 +160,13 @@
 (import (prefix %screens screens:))
 
 (options:define-option shell #f (lambda (v) (or (not v) (processes:command-line? v)))
-  "The program and arguments a terminal runs without a command, or #f for the program $SHELL names.")
+  "The program and arguments a terminal runs without a command, or #f for the program $SHELL names. A terminal on another computer runs the account's own shell there.")
 
 (options:define-option environment '()
   (lambda (v)
     (and (list? v)
          (for-all (lambda (e) (and (pair? e) (string? (car e)) (or (not (cdr e)) (string? (cdr e))))) v)))
-  "Variables for new programs, an association list of names and values; #f removes a variable.")
+  "Variables for new programs on this computer, an association list of names and values; #f removes a variable.")
 
 (options:define-option scrollback-lines 10000 (lambda (v) (and (fixnum? v) (fx>= v 0)))
   "How many lines of scrollback a terminal keeps, in its buffer and in libghostty's history."
@@ -182,7 +182,7 @@
   "Whether a program's copy (OSC 52) pushes its text onto the kill ring and the clipboard.")
 
 (hooks:define-hook title-changed "Called with a terminal whose program set its title.")
-(hooks:define-hook directory-changed "Called with a terminal whose program reported a folder that exists here, which terminal:directory now gives.")
+(hooks:define-hook directory-changed "Called with a terminal whose program reported a folder of its own computer, which terminal:directory now gives.")
 (hooks:define-hook bell "Called with a terminal whose program rang the bell.")
 (hooks:define-hook notification "Called with a terminal, a title and a body when its program asks for a desktop notification.")
 (hooks:define-hook progress "Called with a terminal, a state and a percentage or #f when its program reports progress.")
@@ -233,6 +233,21 @@
           (immutable progress report-progress) (immutable app %report-app) (immutable title report-title)
           (immutable message report-message) (immutable since report-since)))
 
+;; STARTING is, until its computer has said what the program there needs, a
+;; list of what goes on then, and #f otherwise. PASTE is what takes the
+;; bytes of a paste while it is encoded, or #f. LOST holds what was typed
+;; and lost, each a pair of what it was and how it was lost, and LOST-AT
+;; when the last of it was; nothing is typed until the user has said that
+;; he knows. AWAITED is the id of a program that may go on, though Tuna
+;; does not follow it: its computer has yet to say what became of it, or,
+;; with a status, another Tuna has it or its holder does not answer.
+;; MEANWHILE is how many bytes the program wrote while no Tuna read them,
+;; until they are shown. UNSEEN? is true of one taken back from another
+;; computer until the user types: its end is then news to him. FILES maps
+;; each path on the screen of one on another computer that names a file
+;; there to that file, as the computer last said, and RESTING is, until it
+;; has been asked again, the offset of the output when a timer began to
+;; wait for the output to rest.
 (define-record-type (%terminal %make-terminal %terminal?)
   (sealed #t)
   (fields buffer (mutable process) (mutable emulator) (mutable render) (mutable key-encoder)
@@ -243,7 +258,9 @@
           (mutable directory) (mutable status) (mutable held?) (mutable events) (mutable changed?)
           (mutable focused?) (mutable sizes) (mutable alternate?) (mutable pressed) (mutable seen-views)
           (mutable size) (mutable replayed-to) (mutable quiet?) (mutable unsaved?)
-          (mutable reports) (mutable reports-changed?) (mutable running) (mutable marked?) (mutable title-time))
+          (mutable reports) (mutable reports-changed?) (mutable running) (mutable marked?) (mutable title-time)
+          (mutable starting) (mutable paste) (mutable lost) (mutable awaited) (mutable meanwhile) (mutable unseen?)
+          (mutable files) (mutable resting) (mutable lost-at))
   (protocol
     (lambda (new)
       (lambda (buffer process emulator command directory input-mode client)
@@ -255,7 +272,9 @@
              #f #f #f #f (make-weak-eq-hashtable)
              (cons (ghostty:terminal-columns emulator) (ghostty:terminal-rows emulator))
              0 #f #f
-             '() #f #f #f #f)))))
+             '() #f #f #f #f
+             #f #f '() #f #f #f
+             (make-hashtable string-hash string=?) #f #f)))))
 
 (define %by-buffer (make-weak-eq-hashtable))
 
@@ -481,7 +500,30 @@
 (define (%digits text i)
   (let loop ([j i]) (if (and (fx< j (string-length text)) (char-numeric? (string-ref text j))) (loop (fx+ j 1)) j)))
 
-(define (%file-reference text i directory)
+(define (%joined-to directory path)
+  (string-append directory
+    (if (and (fx> (string-length directory) 0) (char=? (string-ref directory (fx- (string-length directory) 1)) #\/)) "" "/")
+    path))
+
+(define (%home-path? path)
+  (and (fx> (string-length path) 1) (char=? (string-ref path 0) #\~) (char=? (string-ref path 1) #\/)))
+
+;; What a path in T's output is to be looked up with: a procedure that
+;; returns the file it names, or #f. This computer's disk is asked at
+;; once; of another's, what it last said of the names on the screen
+;; counts, since a draw cannot wait for it.
+(define (%file-finder t)
+  (let ([directory (%terminal-directory t)])
+    (if (%elsewhere? directory)
+        (lambda (path) (hashtable-ref (%terminal-files t) path #f))
+        (lambda (path)
+          (let ([full (cond
+                        [(char=? (string-ref path 0) #\/) path]
+                        [(%home-path? path) (string-append (or (getenv "HOME") "") (substring path 1 (string-length path)))]
+                        [else (%joined-to directory path)])])
+            (and (file-exists? full) (not (file-directory? full)) full))))))
+
+(define (%file-reference text i find-file)
   (let ([path-end (let loop ([j i]) (if (and (fx< j (string-length text)) (%path-char? (string-ref text j))) (loop (fx+ j 1)) j))])
     (and (fx> path-end i)
          (let* ([path (substring text i path-end)]
@@ -489,22 +531,14 @@
                                (let ([e (%digits text (fx+ path-end 1))]) (and (fx> e (fx+ path-end 1)) e)))]
                 [column-end (and line-end (fx< line-end (string-length text)) (char=? (string-ref text line-end) #\:)
                                  (let ([e (%digits text (fx+ line-end 1))]) (and (fx> e (fx+ line-end 1)) e)))]
-                [full (cond
-                        [(char=? (string-ref path 0) #\/) path]
-                        [(and (fx> (string-length path) 1) (char=? (string-ref path 0) #\~) (char=? (string-ref path 1) #\/))
-                         (string-append (or (getenv "HOME") "") (substring path 1 (string-length path)))]
-                        [else (string-append directory (if (and (fx> (string-length directory) 0)
-                                                                (char=? (string-ref directory (fx- (string-length directory) 1)) #\/))
-                                                           "" "/")
-                                             path)])])
-           (and (or line-end (memv #\/ (string->list path)))
-                (file-exists? full) (not (file-directory? full))
+                [full (and (or line-end (memv #\/ (string->list path))) (find-file path))])
+           (and full
                 (list (or column-end line-end path-end)
                       (vector full
                               (and line-end (string->number (substring text (fx+ path-end 1) line-end)))
                               (and column-end (string->number (substring text (fx+ line-end 1) column-end))))))))))
 
-(define (%found-links text directory osc-links)
+(define (%found-links text find-file osc-links)
   (let loop ([i 0] [acc '()])
     (cond
       [(fx>= i (string-length text)) (append osc-links (reverse acc))]
@@ -514,14 +548,14 @@
          (loop e (cons (list i e (list (cons 'terminal-link (substring text i e)))) acc)))]
       [(and (%path-char? (string-ref text i))
             (or (fx= i 0) (not (%path-char? (string-ref text (fx- i 1))))))
-       (let ([found (%file-reference text i directory)])
+       (let ([found (%file-reference text i find-file)])
          (if found
              (loop (car found) (cons (list i (car found) (list (cons 'terminal-link (cadr found)))) acc))
              (loop (fx+ i 1) acc)))]
       [else (loop (fx+ i 1) acc)])))
 
-(define (%with-links row directory)
-  (let ([links (%found-links (%row-text row) directory (%row-links row))])
+(define (%with-links row find-file)
+  (let ([links (%found-links (%row-text row) find-file (%row-links row))])
     (if (equal? links (%row-links row))
         row
         (%make-row (%row-text row) (%row-columns row) (%row-styles row) (%row-cells row) links (%row-inputs row)))))
@@ -637,7 +671,7 @@
 ;; nothing draws it: clients draw the buffer.
 (define (%read-history t from count)
   (let ([emu (%terminal-emulator t)] [rs (%terminal-render t)] [palette (%palette t)]
-        [directory (%terminal-directory t)])
+        [find-file (%file-finder t)])
     (let loop ([from from] [left count] [acc '()])
       (if (fx<= left 0)
           (begin
@@ -651,7 +685,7 @@
                 (if (fx= i k)
                     (loop (fx+ from k) (fx- left k) acc)
                     (take (cdr rows) (fx+ i 1)
-                      (cons (cons (%with-links (%row-from (car rows) palette) directory)
+                      (cons (cons (%with-links (%row-from (car rows) palette) find-file)
                                   (ghostty:render-row-wrap? (car rows)))
                             acc))))))))))
 
@@ -754,14 +788,14 @@
            (%track-newest! t count)))])))
 
 (define (%screen-rows t)
-  (let* ([emu (%terminal-emulator t)] [rs (%terminal-render t)] [palette (%palette t)] [directory (%terminal-directory t)])
+  (let* ([emu (%terminal-emulator t)] [rs (%terminal-render t)] [palette (%palette t)] [find-file (%file-finder t)])
     (ghostty:render-state-update! rs emu)
     (let* ([cursor (ghostty:render-state-cursor rs)]
            [cursor-row (ghostty:render-cursor-row cursor)]
            [cursor-column (ghostty:render-cursor-column cursor)]
            [rows (list->vector
                    (map (lambda (r)
-                          (let ([row (%with-links (%row-from r palette) directory)])
+                          (let ([row (%with-links (%row-from r palette) find-file)])
                             (if (and cursor-row (fx= (ghostty:render-row-y r) cursor-row))
                                 (%pad-row row cursor-column)
                                 row)))
@@ -850,8 +884,47 @@
     (%terminal-applied-set! t end)
     (%terminal-unsaved?-set! t #t)
     (%arm-saving!)
+    (when (%elsewhere? (%terminal-directory t)) (%look-for-files-at-rest! t))
     (%refresh! t following)
     (%run-events! t)))
+
+;;; Files that a screen of another computer names
+
+(define %rest-seconds .3)
+
+(define (%look-for-files-at-rest! t)
+  (unless (%terminal-resting t)
+    (%terminal-resting-set! t (%terminal-applied t))
+    (call-as-owner %self
+      (lambda ()
+        (timers:run-after %rest-seconds
+          (lambda ()
+            (let ([rested? (eqv? (%terminal-resting t) (%terminal-applied t))])
+              (when rested? (guard (c [(jobs:unanswered? c) (void)]) (%look-for-files! t)))
+              (%terminal-resting-set! t #f)
+              (unless (or rested? (not (buffers:live? (%terminal-buffer t)))) (%look-for-files-at-rest! t)))))))))
+
+(define (%screen-paths t)
+  (let ([found '()])
+    (vector-for-each
+      (lambda (row)
+        (%found-links (%row-text row)
+          (lambda (path) (unless (or (%home-path? path) (member path found)) (set! found (cons path found))) #f)
+          '()))
+      (%terminal-rows t))
+    found))
+
+;; One question for all of them, whose answer takes a trip.
+(define (%look-for-files! t)
+  (let* ([folder (%terminal-directory t)] [names (if (%terminal-status t) '() (%screen-paths t))]
+         [paths (map (lambda (name) (paths:name->path name folder)) names)] [kinds (if (null? paths) '() (files:kind paths))]
+         [old (%terminal-files t)] [new (make-hashtable string-hash string=?)])
+    (when (and (buffers:live? (%terminal-buffer t)) (string=? folder (%terminal-directory t)))
+      (for-each (lambda (name path kind) (when (eq? kind 'file) (hashtable-set! new name path))) names paths kinds)
+      (%terminal-files-set! t new)
+      (unless (and (fx= (hashtable-size old) (hashtable-size new))
+                   (for-all (lambda (name) (equal? (hashtable-ref new name #f) (hashtable-ref old name #f))) (vector->list (hashtable-keys old))))
+        (%refresh! t (%following-views t))))))
 
 ;; Output below the offset a reattach gave was processed by an earlier
 ;; Tuna, which answered its queries and ran its hooks, so it only
@@ -888,31 +961,68 @@
         (let* ([n (bytevector-length bytes)] [start (- end n)]
                [quiet (max 0 (min n (- (%terminal-replayed-to t) start)))])
           (when (> start (%terminal-applied t)) (%lost-output! t))
+          (%note-meanwhile! t n)
           (when (fx> quiet 0) (%apply-replayed! t bytes 0 quiet (+ start quiet)))
           (when (fx< quiet n) (%apply-output! t bytes quiet n end)))))))
 
+(define (%note-meanwhile! t n)
+  (let* ([p (%terminal-process t)] [left (if p (processes:unread-size p) 0)])
+    (%terminal-meanwhile-set! t (and (> left 0) (max (+ left n) (or (%terminal-meanwhile t) 0))))))
+
 ;; The line goes through the emulator, as the program's output would, so
 ;; it follows what the screen shows and following views move to it.
-(define (%write-end-line! t status)
+(define (%write-end-line! t text)
   (let* ([cursor (%terminal-cursor t)]
-         [line (string->utf8 (format "~a[The program ~a.]\r\n" (if (and cursor (fx= (cdr cursor) 0)) "" "\r\n")
-                                (processes:status-text status)))])
+         [line (string->utf8 (format "~a[~a]\r\n" (if (and cursor (fx= (cdr cursor) 0)) "" "\r\n") text))])
     (%apply-output! t line 0 (bytevector-length line) (%terminal-applied t))))
+
+(define (%ended-text t status) (format "The program ~a." (processes:status-text status)))
+
+;; Whether STATUS, of a program Tuna followed, says that it follows it no
+;; more, and not that it ended.
+(define (%out-of-sight? status) (and (jobs:unanswered? status) (not (processes:program-gone? status))))
+
+;; T's program may go on, so its entry and its screen stay for the next
+;; Tuna.
+(define (%lose-sight! t status text)
+  (let ([id (%program-id t)])
+    (when (buffers:live? (%terminal-buffer t))
+      (when (%terminal-process t) (%save-screen! t))
+      (%terminal-awaited-set! t id)
+      (%terminal-status-set! t status)
+      (%write-end-line! t text))))
+
+(define (%silence-text c)
+  (string-append (if (message-condition? c) (condition-message c) "The program was lost from sight.") "]\r\n[The next start of Tuna asks again."))
 
 (define (%on-exit t)
   (lambda (status)
-    (%terminal-status-set! t status)
-    (%forget-entry! t)
-    (when (buffers:live? (%terminal-buffer t))
-      (%terminal-running-set! t #f)
-      (%keep-reports! t %outlives-program?)
-      (exited (%terminal-buffer t) status)
-      (when (buffers:live? (%terminal-buffer t))
-        (if (kill-buffer-on-exit?)
-            (buffers:kill! (%terminal-buffer t))
-            (%write-end-line! t status))))))
+    (if (and (%out-of-sight? status) (%program-id t))
+        (begin
+          (%lose-sight! t status (%silence-text status))
+          (when (buffers:live? (%terminal-buffer t))
+            (%terminal-running-set! t #f)
+            (%keep-reports! t %outlives-program?)
+            (exited (%terminal-buffer t) status)))
+        (%end! t status))))
 
-(define (%local-path url)
+(define (%end! t status)
+  (%terminal-status-set! t status)
+  (%forget-entry! t)
+  (when (buffers:live? (%terminal-buffer t))
+    (%terminal-running-set! t #f)
+    (%keep-reports! t %outlives-program?)
+    (exited (%terminal-buffer t) status)
+    (when (buffers:live? (%terminal-buffer t))
+      (cond
+        [(%terminal-unseen? t)
+         (%write-end-line! t (if (%terminal-command t) (%ended-text t status) "The shell ended."))]
+        [(kill-buffer-on-exit?) (buffers:kill! (%terminal-buffer t))]
+        [else (%write-end-line! t (%ended-text t status))]))))
+
+;; The path that URL names on T's computer, or #f when it names another
+;; one's, as after a further ssh.
+(define (%reported-path t url)
   (let ([prefix (find (lambda (p) (%prefix-at? url 0 p)) '("file://" "kitty-shell-cwd://"))])
     (if (not prefix)
         (and (fx> (string-length url) 0) (char=? (string-ref url 0) #\/) url)
@@ -920,9 +1030,12 @@
                [slash (let loop ([i 0]) (cond [(fx= i (string-length rest)) #f] [(char=? (string-ref rest i) #\/) i] [else (loop (fx+ i 1))]))])
           (and slash
                (let ([host (substring rest 0 slash)])
-                 (and (or (string=? host "") (string=? host "localhost") (string=? host (host-name)))
+                 (and (or (string=? host "") (string=? host "localhost") (equal? host (%host-of t)))
                       (let ([path (substring rest slash (string-length rest))])
                         (if (string=? prefix "file://") (%percent-decoded path) path)))))))))
+
+;; What a program in T would call its computer.
+(define (%host-of t) (let ([p (%terminal-process t)]) (if p (processes:own-host-name p) (host-name))))
 
 (define (%percent-decoded s)
   (let loop ([i 0] [acc '()])
@@ -932,6 +1045,13 @@
             (string->number (substring s (fx+ i 1) (fx+ i 3)) 16))
        => (lambda (n) (loop (fx+ i 3) (cons n acc)))]
       [else (loop (fx+ i 1) (append (reverse (bytevector->u8-list (string->utf8 (string (string-ref s i))))) acc))])))
+
+;; Another computer's word is taken for its own folders, since asking it
+;; again would take a trip.
+(define (%folder-taken t path)
+  (if (%elsewhere? (%terminal-directory t))
+      (paths:name->path path (%terminal-directory t))
+      (let ([folder (files:expanded-path path)]) (and (file-directory? folder) folder))))
 
 (define (%semantic-mark kind)
   (case kind
@@ -946,8 +1066,10 @@
     (ghostty:terminal-set-pty-write-handler! emu
       (lambda (bytes)
         (let ([p (%terminal-process t)])
-          (when (and p (not (%terminal-quiet? t)) (not (%terminal-status t)) (not (processes:status p)))
-            (processes:send! p bytes)))))
+          (cond
+            [(%terminal-paste t) => (lambda (take) (take bytes))]
+            [(and p (not (%terminal-quiet? t)) (not (%terminal-status t)) (not (processes:status p)))
+             (processes:send-or-drop! p bytes)]))))
     (ghostty:terminal-set-bell-handler! emu (lambda () (%event! t (lambda () (bell b)))))
     (ghostty:terminal-set-title-changed-handler! emu
       (lambda (title)
@@ -956,10 +1078,10 @@
         (%event! t (lambda () (title-changed b)))))
     (ghostty:terminal-set-pwd-changed-handler! emu
       (lambda (url)
-        (let ([path (%local-path url)])
+        (let ([path (%reported-path t url)])
           (when path
-            (let ([folder (files:expanded-path path)])
-              (when (file-directory? folder)
+            (let ([folder (%folder-taken t path)])
+              (when folder
                 (%terminal-directory-set! t folder)
                 (%event! t (lambda () (directory-changed b)))))))))
     (ghostty:terminal-set-color-scheme-handler! emu (lambda () (%color-scheme t)))
@@ -1166,7 +1288,7 @@
   (let ([scheme (%color-scheme t)])
     (when (and scheme (%terminal-process t) (not (%terminal-status t))
                (ghostty:terminal-mode-enabled? (%terminal-emulator t) 'color-scheme-report))
-      (processes:send! (%terminal-process t) (ghostty:color-scheme-report-encode scheme)))))
+      (processes:send-or-drop! (%terminal-process t) (ghostty:color-scheme-report-encode scheme)))))
 
 (define (%colors-item client item)
   (define (field name) (cdr (or (assoc name item) '(#f . #f))))
@@ -1216,6 +1338,13 @@
 
 (define (%shell-folder) (string-append %plugin-folder "/src/terminal/shell"))
 
+(define %script-names
+  '("tuna.bash" "tuna.zsh" "tuna.fish" "bootstrap/bash/inject.bash" "bootstrap/zsh/.zshenv"
+    "bootstrap/fish/vendor_conf.d/tuna-shell-integration.fish"))
+
+(define (%shell-scripts)
+  (map (lambda (name) (cons name (call-with-input-file (string-append (%shell-folder) "/" name) get-string-all))) %script-names))
+
 ;; Bash before 4, as Apple's /bin/bash 3.2, reads no ENV in POSIX mode, so
 ;; the integration would leave it in POSIX mode with no marks.
 (define %bash-versions (make-hashtable string-hash string=?))
@@ -1237,40 +1366,105 @@
 ;; The shell reads the plugin's integration without changes to its
 ;; startup files: bash in POSIX mode reads ENV, zsh reads ZDOTDIR's
 ;; .zshenv first, and fish reads vendor configuration on XDG_DATA_DIRS.
-(define (%integrated command)
-  (let ([name (%program-name command)] [folder (%shell-folder)] [bootstrap (string-append (%shell-folder) "/bootstrap")])
+;; FOLDER is where the integration is on the shell's computer, and VARIABLE
+;; gives the value a variable has there, or #f.
+(define (%integrated command) (%integrated-in command (%shell-folder) getenv %bash-integrable?))
+
+(define %read-by-integration '("ENV" "HISTFILE" "HOME" "ZDOTDIR" "XDG_DATA_DIRS"))
+
+(define (%integrated-in command folder variable bash-integrable?)
+  (let ([name (%program-name command)] [bootstrap (string-append folder "/bootstrap")])
     (cond
-      [(and (string=? name "bash") (not (%bash-integrable? (car command))))
+      [(and (string=? name "bash") (not (bash-integrable? (car command))))
        (values command '())]
       [(string=? name "bash")
        (values (cons* (car command) "--posix" (cdr command))
                (append
                  (list (cons "ENV" (string-append bootstrap "/bash/inject.bash"))
                        (cons "TUNA_BASH_INJECT" (apply string-append "1" (map (lambda (a) (string-append " " a)) (cdr command)))))
-                 (let ([env (getenv "ENV")]) (if env (list (cons "TUNA_BASH_ENV" env)) '()))
-                 (if (getenv "HISTFILE")
+                 (let ([env (variable "ENV")]) (if env (list (cons "TUNA_BASH_ENV" env)) '()))
+                 (if (variable "HISTFILE")
                      '()
-                     (list (cons "HISTFILE" (string-append (or (getenv "HOME") "") "/.bash_history"))
+                     (list (cons "HISTFILE" (string-append (or (variable "HOME") "") "/.bash_history"))
                            (cons "TUNA_BASH_UNEXPORT_HISTFILE" "1")))
                  (list (cons "TUNA_SHELL_INTEGRATION_DIR" folder))))]
       [(string=? name "zsh")
        (values command
                (append
                  (list (cons "ZDOTDIR" (string-append bootstrap "/zsh")))
-                 (let ([z (getenv "ZDOTDIR")]) (if z (list (cons "TUNA_ZSH_ZDOTDIR" z)) '()))
+                 (let ([z (variable "ZDOTDIR")]) (if z (list (cons "TUNA_ZSH_ZDOTDIR" z)) '()))
                  (list (cons "TUNA_SHELL_INTEGRATION_DIR" folder))))]
       [(string=? name "fish")
        (values command
-               (list (cons "XDG_DATA_DIRS" (string-append bootstrap ":" (or (getenv "XDG_DATA_DIRS") "/usr/local/share:/usr/share")))
+               (list (cons "XDG_DATA_DIRS" (string-append bootstrap ":" (or (variable "XDG_DATA_DIRS") "/usr/local/share:/usr/share")))
                      (cons "TUNA_SHELL_INTEGRATION_XDG_DIR" bootstrap)
                      (cons "TUNA_SHELL_INTEGRATION_DIR" folder)))]
       [else (values command '())])))
 
 (define (%own-environment)
-  (list (cons "TERM" "xterm-ghostty")
-        (cons "TERMINFO_DIRS" (string-append %plugin-folder "/build/terminfo:" (or (getenv "TERMINFO_DIRS") "")))
-        (cons "COLORTERM" "truecolor")
-        (cons "TERM_PROGRAM" "tuna")))
+  (append
+    (%environment-as "xterm-ghostty")
+    (list (cons "TERMINFO_DIRS" (string-append %plugin-folder "/build/terminfo:" (or (getenv "TERMINFO_DIRS") ""))))))
+
+(define (%environment-as term) (list (cons "TERM" term) (cons "COLORTERM" "truecolor") (cons "TERM_PROGRAM" "tuna")))
+
+(define (%elsewhere? path) (not (string=? (paths:computer path) "/")))
+
+;;; Programs on other computers
+
+(jobs:define-disk-worker (%facts-finder folder input emit)
+  (may-run-late)
+  (import (terminal there))
+  (let ([shell (account-shell)])
+    (emit (vector (terminal-known? "xterm-ghostty") shell (variables (car input))
+            (and (cdr input) (string=? "bash" (path-last shell)) (bash-version shell))
+            (and (cdr input) (write-scripts! (cdr input)))))))
+
+(define (%facts? v)
+  (define (variable? v) (and (pair? v) (string? (car v)) (or (not (cdr v)) (string? (cdr v)))))
+  (and (vector? v) (fx= (vector-length v) 5)
+       (let-values ([(known? shell variables bash folder) (apply values (vector->list v))])
+         (and (processes:command-line? (list shell)) (list? variables) (for-all variable? variables)
+              (or (not bash) (fixnum? bash)) (or (not folder) (string? folder))))))
+
+;; Returns the command and the variables to start a program there with: the
+;; account's shell for a COMMAND of #f, since terminal:shell and
+;; terminal:environment are of this computer.
+(define (%command-there command folder)
+  (let ([facts (jobs:call %facts-finder folder (cons %read-by-integration (and (not command) (%shell-scripts))))])
+    (unless (%facts? facts)
+      (error 'terminal (format "what ~a says of its shell makes no sense" (paths:computer-name folder))))
+    (let*-values ([(known? shell variables bash scripts) (apply values (vector->list facts))]
+                  [(program extra)
+                   (cond
+                     [command (values command '())]
+                     [scripts
+                      (%integrated-in (list shell) scripts (lambda (name) (cond [(assoc name variables) => cdr] [else #f]))
+                        (lambda (program) (and bash (fx>= bash 4))))]
+                     [else (values (list shell) '())])])
+      (values program (append extra (%environment-as (if known? "xterm-ghostty" "xterm-256color")))))))
+
+;; The terminal is shown at once, and its program starts when its computer
+;; has answered.
+(define (%start-there! t command environment-changes query?)
+  (define (over!)
+    (let ([waiting (%terminal-starting t)])
+      (%terminal-starting-set! t #f)
+      (for-each (lambda (go-on) (go-on void)) waiting)))
+  (%terminal-starting-set! t '())
+  (call-as-owner %self
+    (lambda ()
+      (spawn-task
+        (lambda (restore)
+          (guard (c [(not (warning-only? c))
+                     (over!)
+                     ((%on-exit t) c)])
+            (let-values ([(command own) (%command-there command (%terminal-directory t))])
+              (when (buffers:live? (%terminal-buffer t))
+                (%run! t command (append environment-changes own) query?)
+                (%save-entries!)
+                (started (%terminal-buffer t))))
+            (over!)))))))
 
 (define (%start-size client)
   (let-values ([(columns rows) (if client
@@ -1293,52 +1487,77 @@
   (eq-hashtable-set! %by-buffer (%terminal-buffer t) t)
   (%configure! t))
 
+(define (%program-id t)
+  (or (%terminal-awaited t) (let ([p (%terminal-process t)]) (and p (processes:id p)))))
+
 (define (%entry t)
-  (vector (buffers:name (%terminal-buffer t)) (processes:id (%terminal-process t)) (%terminal-command t)
+  (vector (buffers:name (%terminal-buffer t)) (%program-id t) (%terminal-command t)
           (%terminal-directory t) (%terminal-input-mode t)))
 
 (define (%save-entries!)
   (saved:set! %terminals
-    (map %entry (filter (lambda (t) (and (%terminal-process t) (not (%terminal-status t)))) (%all)))))
+    (map %entry
+      (filter (lambda (t) (or (%terminal-awaited t) (and (%terminal-process t) (not (%terminal-status t))))) (%all)))))
+
+;; What was lost in each terminal that takes no more until C-g, by its
+;; program's id, so that the half of a command is not typed after a restart
+;; either.
+(saved:define-saved %locks '()
+  (lambda (v)
+    (define (lost? l) (and (pair? l) (memq (car l) '(key paste mouse)) (memq (cdr l) (list (jobs:loss not-done) (jobs:loss not-known)))))
+    (and (list? v) (for-all (lambda (e) (and (pair? e) (string? (car e)) (pair? (cdr e)) (list? (cdr e)) (for-all lost? (cdr e)))) v))))
+
+(define (%save-locks!)
+  (let ([locks (map (lambda (t) (cons (%program-id t) (%terminal-lost t)))
+                 (filter (lambda (t) (and (pair? (%terminal-lost t)) (%program-id t))) (%all)))])
+    (unless (equal? locks (%locks)) (saved:set! %locks locks))))
 
 (define (%forget-entry! t)
-  (let ([p (%terminal-process t)])
-    (when p
-      (saved:set! %terminals (remp (lambda (e) (string=? (%entry-id e) (processes:id p))) (%terminals)))
-      (screens:delete-screen! (%screen-file (processes:id p))))))
+  (let ([id (%program-id t)])
+    (when id
+      (when (assoc id (%locks)) (saved:set! %locks (remp (lambda (e) (string=? (car e) id)) (%locks))))
+      (saved:set! %terminals (remp (lambda (e) (string=? (%entry-id e) id)) (%terminals)))
+      (screens:delete-screen! (%screen-file id)))))
 
 ;; The program starts last, once its terminal exists, since its output is
 ;; delivered as soon as the starting task pauses, as a major-mode hook may
 ;; make it.
 (define (%start-program! t command environment-changes query?)
-  (let-values ([(program extra) (if command (values command '()) (%integrated (%shell-command)))])
-    (let* ([size (%terminal-size t)]
-           [p (call-as-owner %self
-                (lambda ()
-                  (processes:start (car program) (cdr program) (%on-output t) (%on-exit t)
-                    (processes:options
-                      [directory (%terminal-directory t)]
-                      [environment (append environment-changes (environment) extra (%own-environment))]
-                      [terminal (cons (cdr size) (car size))]
-                      [query-on-exit query?]
-                      [held (processes:held-mode wait)]))))])
-      (%terminal-process-set! t p)
-      (%note-program! t (current-time 'time-utc))
-      ;; A program that writes nothing would otherwise have no file, and
-      ;; its start another time after a crash.
-      (%terminal-unsaved?-set! t #t)
-      (%arm-saving!)
-      (processes:set-buffer! p (%terminal-buffer t)))))
+  (%refresh! t (%following-views t))
+  (cond
+    [(%elsewhere? (%terminal-directory t)) (%start-there! t command environment-changes query?)]
+    [else
+     (let-values ([(program extra) (if command (values command '()) (%integrated (%shell-command)))])
+       (%run! t program (append environment-changes (environment) extra (%own-environment)) query?)
+       (%save-entries!)
+       (started (%terminal-buffer t)))]))
+
+(define (%run! t program environment query?)
+  (let* ([size (%terminal-size t)]
+         [p (call-as-owner %self
+              (lambda ()
+                (processes:start (car program) (cdr program) (%on-output t) (%on-exit t)
+                  (processes:options
+                    [directory (%terminal-directory t)]
+                    [environment environment]
+                    [terminal (cons (cdr size) (car size))]
+                    [query-on-exit query?]
+                    [held (processes:held-mode wait)]))))])
+    (%terminal-process-set! t p)
+    (%note-program! t (current-time 'time-utc))
+    ;; A program that writes nothing would otherwise have no file, and its
+    ;; start another time after a crash.
+    (%terminal-unsaved?-set! t #t)
+    (%arm-saving!)
+    (%save-locks!)
+    (processes:set-buffer! p (%terminal-buffer t))))
 
 (define (%begin! command directory environment-changes query? name client)
   (let ([size (%start-size client)] [b (%make-buffer (buffers:free-name name))])
     (when (buffers:live? b)
       (let ([t (%make-terminal b #f (ghostty:make-terminal (car size) (cdr size)) command directory 'semi-char client)])
         (%register! t)
-        (%start-program! t command environment-changes query?)
-        (%refresh! t (%following-views t))
-        (%save-entries!)
-        (started b)))
+        (%start-program! t command environment-changes query?)))
     b))
 
 (define start
@@ -1358,8 +1577,6 @@
      (let ([directory (files:expanded-path (or (and options (processes:options-directory options)) (files:directory)))]
            [changes (or (and options (processes:options-environment options)) '())]
            [query? (or (not options) (processes:options-query-on-exit options))])
-       (unless (string=? (paths:computer directory) "/")
-         (error 'terminal:start (string-append "A terminal, not yet on another computer: " directory)))
        (%begin! command directory changes query?
          (or name (if command (string-append "*" (%program-name command) "*") "*terminal*"))
          (web:current-client)))]))
@@ -1379,18 +1596,22 @@
       (%terminal-scrollback-count-set! new (%terminal-scrollback-count t))
       (%terminal-reports-changed?-set! new (pair? (%terminal-reports t)))
       (%register! new)
-      (%start-program! new #f '() #t)
-      (%refresh! new (%following-views new))
-      (%save-entries!)
-      (started b))))
+      (%start-program! new #f '() #t))))
 
 (define (%shell-to-show listed base directory prefix)
   (define (start-shell name) (start #f (processes:options [directory directory]) name))
+  ;; One that Tuna does not follow would be left behind by a new shell in
+  ;; its buffer.
+  (define (shell-here? b)
+    (and (%shell? b)
+         (let ([t (%of b)])
+           (and (string=? (paths:computer directory) (paths:computer (%terminal-directory t)))
+                (not (and (%terminal-awaited t) (%terminal-status t)))))))
   (cond
-    [(not prefix) (or (find %shell? listed) (start-shell base))]
+    [(not prefix) (or (find shell-here? listed) (start-shell base))]
     [(integer? prefix)
      (let ([name (if (= prefix 1) base (format "~a<~a>" base prefix))])
-       (or (find (lambda (b) (and (%shell? b) (string=? (buffers:name b) name))) listed)
+       (or (find (lambda (b) (and (shell-here? b) (string=? (buffers:name b) name))) listed)
            (start-shell name)))]
     [else (start-shell (buffers:free-name base))]))
 
@@ -1405,7 +1626,7 @@
       (%follow! t (list v)))))
 
 (commands:define-command (open [prefix (commands:prefix-argument)])
-  "Shows the shell used last, starting *terminal* in the current buffer's folder when there is none. With C-u or -, starts a new shell; with a number N, shows the shell named *terminal*<N>, or *terminal* for 1, started when there is none. A shell whose program has ended gets a new one in its buffer."
+  "Shows the shell used last on the computer of the current buffer's folder, starting *terminal* in that folder when there is none. With C-u or -, starts a new shell; with a number N, shows the shell named *terminal*<N>, or *terminal* for 1, started when there is none. A shell whose program has ended gets a new one in its buffer."
   (%show-shell! (%shell-to-show (buffers:all) "*terminal*" (files:directory) prefix)))
 
 (commands:define-command (open-in-project [prefix (commands:prefix-argument)])
@@ -1448,6 +1669,10 @@
       [(char=? (string-ref id i) #\/) (substring id 0 i)]
       [else (loop (fx- i 1))])))
 
+;; Of the program it shows, also while its computer has yet to say what
+;; became of that; #f before the program has started.
+(define (program-id terminal) (%program-id (%check-terminal 'terminal:program-id terminal)))
+
 (define (command terminal)
   (let ([running (%terminal-running (%check-terminal 'terminal:command terminal))])
     (and running (car running))))
@@ -1480,14 +1705,15 @@
 (define (%sendable who t)
   (cond
     [(%ended? t) (assertion-violation who "the program has ended" (%terminal-buffer t))]
-    [(not (%terminal-process t)) (assertion-violation who "the program is not attached yet" (%terminal-buffer t))]))
+    [(not (%terminal-process t)) (assertion-violation who "the program is not attached yet" (%terminal-buffer t))]
+    [(pair? (%terminal-lost t)) (error who (%lost-text t))]))
 
 (define (send! terminal text)
   (let ([t (%check-terminal 'terminal:send! terminal)])
     (unless (string? text)
       (assertion-violation 'terminal:send! "not a string" text))
     (%sendable 'terminal:send! t)
-    (processes:send! (%terminal-process t) text)))
+    (%type! t text 'key)))
 
 (define (fit-size terminal client)
   (%check-terminal 'terminal:fit-size terminal)
@@ -1506,14 +1732,48 @@
     (assertion-violation 'terminal:kill-query "not a buffer" buffer))
   (let ([t (%of buffer)])
     (cond
-      [(or (not t) (%terminal-status t)) #t]
+      [(or (not t) (%terminal-status t) (%terminal-starting t)) #t]
       ;; Whether the program runs a job cannot be told until it is
       ;; attached.
-      [(not (%terminal-process t)) (%warn-unattached) #f]
+      [(and (not (%terminal-process t)) (not (%elsewhere? (%terminal-directory t)))) (%warn-unattached) #f]
       [else
-       (let* ([p (%terminal-process t)] [group (processes:foreground-group p)] [pid (processes:pid p)])
-         (or (not group) (not pid) (= group pid)
-             (ask:y-or-n? (format "~a runs a job; kill it and the job? " (buffers:name buffer)))))])))
+       (let ([group (%group-in-front t)])
+         (cond
+           [(eq? group 'silence)
+            (ask:y-or-n? (format "~a does not answer; kill ~a and what it runs? " (paths:computer-name (%terminal-directory t)) (buffers:name buffer)))]
+           [else
+            (let ([pid (processes:pid (%terminal-process t))])
+              (or (not group) (not pid) (= group pid)
+                  (ask:y-or-n? (format "~a runs a job; kill it and the job? " (buffers:name buffer)))))]))])))
+
+(define %longest-silence 5)
+
+;; The group in front of T's terminal, or silence when its computer does
+;; not answer.
+(define (%group-in-front t)
+  (let ([p (%terminal-process t)] [folder (%terminal-directory t)])
+    (cond
+      [(not (%elsewhere? folder)) (processes:foreground-group p)]
+      [(or (not p) (not (processes:pid p)) (jobs:computer-state folder)) 'silence]
+      [else
+       (web:holding-input 'terminal:kill-query
+         (lambda ()
+           (suspend
+             (lambda (resume)
+               (define told? #f)
+               (define (tell! group)
+                 (unless told?
+                   (set! told? #t)
+                   (resume (lambda () group))))
+               (spawn-task (lambda (restore) (tell! (guard (c [(not (cancelled? c)) 'silence]) (processes:foreground-group p)))))
+               (timers:run-after %longest-silence (lambda () (tell! 'silence)))))))])))
+
+;; No process follows it yet, which a buffer's death would stop.
+(define (%killed buffer)
+  (let ([t (eq-hashtable-ref %by-buffer buffer #f)])
+    (when (and t (%terminal-awaited t))
+      (unless (%terminal-status t) (processes:stop-by-id! (%terminal-awaited t)))
+      (%forget-entry! t))))
 
 (modes:define-minor-mode semi-char-mode?
   "Whether the current terminal is in semi-char mode."
@@ -1660,24 +1920,86 @@
       (%report-scheme! t))
     (when client (%terminal-sizes-set! t #f))))
 
-(define (%warn-ended)
-  (raise-continuable (condition (make-warning) (make-message-condition "the program has ended"))))
+(define (%warn message) (raise-continuable (condition (make-warning) (make-message-condition message))))
 
-(define (%warn-unattached)
-  (raise-continuable (condition (make-warning) (make-message-condition "the program is not attached yet"))))
+(define (%warn-unattached) (%warn "the program is not attached yet"))
+
+;;; What was typed and lost
+
+;; Never what it was, which may be a password.
+(define (%lost-text t)
+  (define (counted what one many)
+    (let ([n (length (filter (lambda (lost) (eq? what (car lost))) (%terminal-lost t)))])
+      (cond [(fx= n 0) #f] [(fx= n 1) (string-append "1 " one)] [else (format "~a ~a" n many)])))
+  (let ([counts (filter values (list (counted 'key "key" "keys") (counted 'paste "paste" "pastes") (counted 'mouse "mouse action" "mouse actions")))])
+    (format "~a~a ~a ~a; C-g to type again"
+      (car counts)
+      (apply string-append (map (lambda (count) (string-append " and " count)) (cdr counts)))
+      (if (for-all (lambda (lost) (eq? (cdr lost) (jobs:loss not-done))) (%terminal-lost t)) "did not reach" "may not have reached")
+      (paths:computer-name (%terminal-directory t)))))
+
+(define (%lose! t what how)
+  (when (and (buffers:live? (%terminal-buffer t)) (not (%terminal-status t)))
+    (%terminal-lost-set! t (cons (cons what how) (%terminal-lost t)))
+    (%terminal-lost-at-set! t (current-time 'time-monotonic))
+    (%save-locks!)
+    (when (pair? (views:showing (%terminal-buffer t))) (ask:message (%lost-text t)))))
+
+;; A C-g pressed sooner after the loss was meant for the program: it takes
+;; that long for the line to be drawn and read.
+(define %seconds-to-read 1)
+
+(define (%heed-quit! t)
+  (let ([since (time-difference (current-time 'time-monotonic) (%terminal-lost-at t))])
+    (cond
+      [(< (- (+ (time-second since) (/ (time-nanosecond since) 1e9)) (web:input-age)) %seconds-to-read) (ask:message (%lost-text t))]
+      [else
+       (%terminal-lost-set! t '())
+       (%save-locks!)
+       (when (%terminal-process t) (processes:take-input-again! (%terminal-process t)))
+       (ask:message "What you type reaches the program again")])))
+
+(define (%type! t input what)
+  (processes:send! (%terminal-process t) input (web:input-age) (lambda (how) (%lose! t what how))))
+
+;; What is typed while the computer has yet to say how to start the program
+;; waits for that, and what is typed after it does too.
+(define (%await-start! t what)
+  (let ([left (- jobs:late-after (web:input-age))])
+    (when (and (%terminal-starting t) (> left 0))
+      (web:suspend-holding-input
+        (lambda (resume)
+          (let* ([over? #f] [go-on (lambda (value) (unless over? (set! over? #t) (resume value)))])
+            (%terminal-starting-set! t (cons go-on (%terminal-starting t)))
+            (timers:run-after left (lambda () (go-on void)))))))
+    (when (%terminal-starting t) (%lose! t what (jobs:loss not-done)))))
+
+;; Whether T's program can be sent WHAT the user types; says why when not.
+(define (%takes-typing? t what)
+  (%await-start! t what)
+  (cond
+    [(%ended? t) (%warn "the program has ended") #f]
+    [(pair? (%terminal-lost t)) (%warn (%lost-text t)) #f]
+    [(%terminal-process t)
+     (%terminal-unseen?-set! t #f)
+     #t]
+    ;; The program could join between two keys, and take a command without
+    ;; its beginning.
+    [(%elsewhere? (%terminal-directory t)) (%lose! t what (jobs:loss not-done)) #f]
+    [else (%warn-unattached) #f]))
 
 ;; Sending brings point back to the program's cursor in the view that
 ;; sent, so the reply shows where the user typed.
-(define (%send-bytes! t bytes)
-  (cond
-    [(%ended? t) (%warn-ended)]
-    [(not (%terminal-process t)) (%warn-unattached)]
-    [else
-     (%note-input! t)
-     (processes:send! (%terminal-process t) bytes)
-     (let ([v (views:current)])
-       (when (and v (eq? (views:buffer v) (%terminal-buffer t)))
-         (%follow! t (list v))))]))
+(define %send-bytes!
+  (case-lambda
+    [(t bytes) (%send-bytes! t bytes 'key)]
+    [(t bytes what)
+     (when (%takes-typing? t what)
+       (%note-input! t)
+       (%type! t bytes what)
+       (let ([v (views:current)])
+         (when (and v (eq? (views:buffer v) (%terminal-buffer t)))
+           (%follow! t (list v)))))]))
 
 (define (%last-key keys)
   (let loop ([i (fx- (string-length keys) 1)])
@@ -1692,8 +2014,10 @@
     (unless (string? keys)
       (assertion-violation 'terminal:send-key "not a key sequence" keys))
     (when (eq? (%terminal-input-mode t) 'copy) (%leave-copy-mode! t))
-    (let ([bytes (%encoded-key t (%last-key keys))])
-      (when bytes (%send-bytes! t bytes)))))
+    (let* ([key (%last-key keys)] [bytes (%encoded-key t key)])
+      (cond
+        [(and (pair? (%terminal-lost t)) (string=? key "C-g")) (%heed-quit! t)]
+        [bytes (%send-bytes! t bytes)]))))
 
 ;; libghostty encodes the text an input method commits as the text
 ;; itself, in every keyboard mode, so the character goes unencoded.
@@ -1716,13 +2040,21 @@
     (when (string? key) (send-key key))))
 
 (define (%paste-text! t text)
-  (cond
-    [(%ended? t) (%warn-ended)]
-    [(not (%terminal-process t)) (%warn-unattached)]
-    [else
-     (%note-input! t)
-     (when (eq? (%terminal-input-mode t) 'copy) (%leave-copy-mode! t))
-     (ghostty:terminal-paste-unsafe! (%terminal-emulator t) text)]))
+  (when (%takes-typing? t 'paste)
+    (%note-input! t)
+    (when (eq? (%terminal-input-mode t) 'copy) (%leave-copy-mode! t))
+    (let ([bytes (%encoded-paste t text)])
+      (when (fx> (bytevector-length bytes) 0) (%type! t bytes 'paste)))))
+
+;; libghostty writes a paste in pieces, and one that lost some would run
+;; the rest.
+(define (%encoded-paste t text)
+  (let-values ([(out extract) (open-bytevector-output-port)])
+    (dynamic-wind
+      (lambda () (%terminal-paste-set! t (lambda (bytes) (put-bytevector out bytes))))
+      (lambda () (ghostty:terminal-paste-unsafe! (%terminal-emulator t) text))
+      (lambda () (%terminal-paste-set! t #f)))
+    (extract)))
 
 (commands:define-command (paste text)
   "Sends TEXT to the program as a paste: bracketed when it asked, otherwise with line breaks as carriage returns."
@@ -1801,7 +2133,7 @@
                          (fx+ (fx* (cdr cell) %cell-height) (fxquotient %cell-height 2))
                          (%modifiers (%mouse-modifiers event))))])
           (when (fx> (bytevector-length bytes) 0)
-            (%send-bytes! t bytes))))
+            (%send-bytes! t bytes 'mouse))))
       (when (eq? action 'release)
         (%terminal-pressed-set! t #f)))))
 
@@ -1813,7 +2145,7 @@
     (let ([key (case (keys:event-basic-type event) [(wheel-up) "<up>"] [(wheel-down) "<down>"] [else #f])])
       (when (and key (%alternate-scroll? t))
         (let ([bytes (%encoded-key t key)])
-          (when bytes (%send-bytes! t bytes)))))))
+          (when bytes (%send-bytes! t bytes 'mouse)))))))
 
 (define (%link-at t position)
   (let ([inside (filter (lambda (s) (and (fx<= (car s) position) (fx< position (cadr s))))
@@ -1840,24 +2172,50 @@
                    (views:posn-point posn))))
         (views:point (views:current)))))
 
+(define (%visit-reference! path line column)
+  (let* ([b (files:visit path)] [v (layout:display-buffer b)] [doc (buffers:document b)])
+    (when line
+      (let* ([lines (document:line doc (document:length doc))]
+             [line (fxmax 1 (fxmin line lines))]
+             [start (fxmax 1 (document:line-start doc line))]
+             [end (if (fx< line lines) (fx- (document:line-start doc (fx+ line 1)) 1) (fx- (document:length doc) 1))])
+        (views:set-point! v (fxmin end (fx+ start (fxmax 0 (fx- (or column 1) 1)))))))))
+
+;; The browser would look for these on its own computer.
+(define (%own-address? url)
+  (let ([host (browse-url:url-host url)]) (and host (member host '("localhost" "127.0.0.1" "0.0.0.0" "[::1]" "::1")) #t)))
+
+(define (%open-address! t url)
+  (let* ([folder (%terminal-directory t)] [path (and (%prefix-at? url 0 "file://") (%reported-path t url))])
+    (cond
+      [path (%visit-reference! (paths:name->path path folder) #f #f)]
+      [(and (%elsewhere? folder) (%own-address? url))
+       (error 'terminal:open-link (format "An address of ~a's own, not yet opened from here: ~a" (paths:computer-name folder) url))]
+      [else (browse-url:open url (web:current-client))])))
+
+;; The path of a program on another computer that POSITION is in, with its
+;; line and column, once that computer has said that it names a file: what
+;; left the screen before the output rested was never asked about.
+(define (%reference-at t position)
+  (let* ([doc (buffers:document (%terminal-buffer t))] [folder (%terminal-directory t)] [line (document:line doc position)]
+         [start (document:line-start doc line)] [last (fx- (document:length doc) 1)]
+         [end (let loop ([p position]) (if (or (fx>= p last) (eqv? #\newline (document:token doc p))) p (loop (fx+ p 1))))]
+         [text (buffers:text-between doc start end)] [at (string-length (buffers:text-between doc start position))])
+    (let* ([link (find (lambda (link) (and (fx<= (car link) at) (fx< at (cadr link))))
+                   (%found-links text (lambda (path) (and (not (%home-path? path)) (paths:name->path path folder))) '()))]
+           [target (and link (cdr (assq 'terminal-link (caddr link))))])
+      (and target (or (string? target) (eq? 'file (files:kind (vector-ref target 0)))) target))))
+
 (commands:define-command (open-link [position (%clicked-or-point)])
-  "Opens the link at POSITION: a web address in a new tab of the browser that ran the command, a file at its line."
+  "Opens the link at POSITION: a web address in a new tab of the browser that ran the command, a file at its line. In a terminal on another computer, a name that is not yet a link is looked for there first."
   (let ([t (%current 'terminal:open-link)])
     (unless (and (fixnum? position) (fx>= position 0))
       (assertion-violation 'terminal:open-link "not a position" position))
-    (let ([target (%link-at t position)])
+    (let ([target (or (%link-at t position) (and (%elsewhere? (%terminal-directory t)) (%reference-at t position)))])
       (cond
         [(not target) (assertion-violation 'terminal:open-link "no link here" position)]
-        [(string? target) (browse-url:open target (web:current-client))]
-        [else
-         (let* ([b (files:visit (vector-ref target 0))] [v (layout:display-buffer b)] [doc (buffers:document b)]
-                [line (vector-ref target 1)] [column (vector-ref target 2)])
-           (when line
-             (let* ([lines (document:line doc (document:length doc))]
-                    [line (fxmax 1 (fxmin line lines))]
-                    [start (fxmax 1 (document:line-start doc line))]
-                    [end (if (fx< line lines) (fx- (document:line-start doc (fx+ line 1)) 1) (fx- (document:length doc) 1))])
-               (views:set-point! v (fxmin end (fx+ start (fxmax 0 (fx- (or column 1) 1))))))))]))))
+        [(string? target) (%open-address! t target)]
+        [else (%visit-reference! (vector-ref target 0) (vector-ref target 1) (vector-ref target 2))]))))
 
 (define (%move-to-span! who layer forward?)
   (let* ([t (%current who)] [v (views:current)] [p (views:point v)] [b (%terminal-buffer t)]
@@ -1921,7 +2279,7 @@
     (unless (or (not (%terminal-process t)) (eq? focused? (%terminal-focused? t)))
       (%terminal-focused?-set! t focused?)
       (when (and (not (%terminal-status t)) (ghostty:terminal-mode-enabled? (%terminal-emulator t) 'focus-event))
-        (processes:send! (%terminal-process t) (ghostty:focus-encode (if focused? 'gained 'lost)))))))
+        (processes:send-or-drop! (%terminal-process t) (ghostty:focus-encode (if focused? 'gained 'lost)))))))
 
 (define (%meet-new-views! t)
   (let ([seen (%terminal-seen-views t)])
@@ -1934,6 +2292,26 @@
               (views:narrow! v (document:node-start node) (document:node-end node))))
           (%follow! t (list v))))
       (views:showing (%terminal-buffer t)))))
+
+;; Always there, unlike the echo area's words, which the next key takes
+;; away.
+(define (show-state view)
+  (unless (views:view? view)
+    (assertion-violation 'terminal:show-state "not a view" view))
+  (let ([t (%of (views:buffer view))])
+    (cond
+      [(or (not t) (%terminal-status t)) #f]
+      [(pair? (%terminal-lost t)) (haml (:span.terminal-lost (%lost-text t)))]
+      [(%terminal-meanwhile t) => (lambda (size) (%meanwhile-text size (processes:unread-size (%terminal-process t))))]
+      [else #f])))
+
+;; What takes a moment to show needs no word.
+(define (%meanwhile-text size left)
+  (define (megabytes n) (quotient n 1048576))
+  (and (> (megabytes size) 0)
+       (format "Showing what came meanwhile: ~a of ~a MB" (megabytes (- size left)) (megabytes size))))
+
+(ui:define-segment state (show show-state))
 
 ;; An entry of either hook may kill this terminal or a later one.
 (define (%after-batch)
@@ -1958,7 +2336,7 @@
         (saved:set! %folder folder)
         folder)))
 
-(define (%screen-file id) (string-append (%screens-folder) "/" id ".screen"))
+(define (%screen-file id) (string-append (%screens-folder) "/" (path-last id) ".screen"))
 
 ;; Output can end within an escape sequence, whose bytes so far go in the
 ;; snapshot, up to this many.
@@ -2040,9 +2418,28 @@
                    [start (fx+ (document:node-start node) 1)] [end (fx- (document:node-end node) 1)])
               (if (fx= start end) 0 (fx- (document:line doc end) (document:line doc start)))))
           (%register! t)
-          (%start-program! t #f '() #t)
-          (%refresh! t (%following-views t))
-          (started b))))))
+          (%start-program! t #f '() #t))))))
+
+;; A terminal as ENTRY left it, with no program yet.
+(define (%restored-terminal entry directory)
+  (let* ([screen (%kept-screen (%entry-id entry))]
+         [emulator (%restored-emulator screen)]
+         [b (%make-buffer (buffers:free-name (%entry-name entry)))]
+         [mode (if (eq? (%entry-input-mode entry) 'copy) 'semi-char (%entry-input-mode entry))]
+         [t (%make-terminal b #f (or emulator (ghostty:make-terminal 80 24)) (%entry-command entry)
+              directory mode #f)])
+    (%register! t)
+    (when emulator
+      (%terminal-applied-set! t (screens:screen-offset screen))
+      (%terminal-title-set! t (ghostty:terminal-title emulator))
+      (when (%told? (screens:screen-told screen)) (%recall! t (screens:screen-told screen)))
+      (%fill-from-emulator! t))
+    (cond
+      [(assoc (%entry-id entry) (%locks))
+       => (lambda (lock)
+            (%terminal-lost-set! t (cdr lock))
+            (%terminal-lost-at-set! t (current-time 'time-monotonic)))])
+    t))
 
 ;; The terminal exists before the reattach, as before a start, so the
 ;; program's output has somewhere to go.
@@ -2058,6 +2455,7 @@
        #t]
       [else
        (%terminal-process-set! t p)
+       (%terminal-awaited-set! t #f)
        (%terminal-replayed-to-set! t (or (processes:seen p) 0))
        (processes:set-buffer! p (%terminal-buffer t))
        (%refresh! t (%following-views t))
@@ -2071,27 +2469,46 @@
 (define (%note-held-program! t held)
   (%note-program! t (make-time 'time-utc 0 (processes:held-started held))))
 
+(define (%entry-folder entry) (let ([d (%entry-directory entry)]) (if (file-directory? d) d (files:directory))))
+
 (define (%reattach! entry held)
-  (let* ([id (%entry-id entry)]
-         [screen (%kept-screen id)]
-         [emulator (%restored-emulator screen)]
-         [b (%make-buffer (buffers:free-name (%entry-name entry)))]
-         [directory (let ([d (%entry-directory entry)]) (if (file-directory? d) d (files:directory)))]
-         [mode (if (eq? (%entry-input-mode entry) 'copy) 'semi-char (%entry-input-mode entry))]
-         [t (%make-terminal b #f (or emulator (ghostty:make-terminal 80 24)) (%entry-command entry)
-              directory mode #f)])
-    (%register! t)
-    (%note-held-program! t held)
-    (when emulator
-      (%terminal-applied-set! t (screens:screen-offset screen))
-      (%terminal-title-set! t (ghostty:terminal-title emulator))
-      (when (%told? (screens:screen-told screen)) (%recall! t (screens:screen-told screen)))
-      (%fill-from-emulator! t))
+  (let ([id (%entry-id entry)] [t (%restored-terminal entry (%entry-folder entry))])
+    (unless (%terminal-running t) (%note-held-program! t held))
     (unless (%attach! t id (%terminal-applied t))
       (%give-up! t)
       (if (%entry-command entry)
           (screens:delete-screen! (%screen-file id))
           (%revive-shell! entry)))))
+
+(define %older-text "Started by an older Tuna; processes:stop-held ends it.")
+
+(define (%show-out-of-sight! t id text)
+  (%terminal-awaited-set! t id)
+  (%lose-sight! t -1 text))
+
+(define (%awaited-terminal entry)
+  (let ([t (%restored-terminal entry (%entry-directory entry))])
+    (%terminal-awaited-set! t (%entry-id entry))
+    (%terminal-unseen?-set! t #t)
+    t))
+
+;; Only an answer says that the program ended.
+(define (%reattach-there! t)
+  (let* ([id (%terminal-awaited t)] [own? (%terminal-command t)])
+    (define (over! status text)
+      (when (buffers:live? (%terminal-buffer t))
+        (%terminal-status-set! t status)
+        (%terminal-running-set! t #f)
+        (%write-end-line! t text)
+        (%forget-entry! t)
+        (exited (%terminal-buffer t) status)
+        (%terminal-awaited-set! t #f)))
+    (guard (c [(processes:older-holder? c) (%lose-sight! t -1 %older-text)]
+              [(processes:program-gone? c)
+               (over! c (format "~a was restarted, or is another computer now, so ~a is gone." (paths:computer-name id) (if own? "the program" "the shell")))]
+              [(not (or (cancelled? c) (warning-only? c))) (%lose-sight! t -1 (%silence-text c))])
+      (unless (%attach! t id (%terminal-applied t))
+        (over! -1 (if own? "The program ended." "The shell ended."))))))
 
 ;; A program held with no entry, as one whose Tuna crashed before saving
 ;; it, is shown from the oldest output its holder kept.
@@ -2109,16 +2526,31 @@
 ;; A shell is revived only once the configuration has set the options it
 ;; starts with, which reach a module after its body has run.
 (define (%restore!)
-  (let ([entries (%terminals)])
+  (let-values ([(far entries) (partition (lambda (entry) (char=? #\/ (string-ref (%entry-id entry) 0))) (%terminals))])
+    ;; The id of a program on another computer is a path. They are asked
+    ;; about once the configuration has loaded, which may pause before the
+    ;; plugin that reaches the computers has, and each in a task of its own,
+    ;; since its computer may be long in answering.
+    (let ([ts (fold-right (lambda (entry ts) (guard (c [(not (cancelled? c)) (report c) ts]) (cons (%awaited-terminal entry) ts))) '() far)])
+      (advice-add! plugins:configuration-loaded
+        (lambda (next)
+          (next)
+          (call-as-owner %self
+            (lambda () (for-each (lambda (t) (when (buffers:live? (%terminal-buffer t)) (spawn-task (lambda (restore) (%reattach-there! t))))) ts))))))
     (spawn-task
       (lambda (restore)
-        (let ([held (guard (c [(not (cancelled? c)) (report c) '()]) (processes:held))])
-          (define (held-by-id id) (find (lambda (h) (string=? id (processes:held-id h))) held))
+        (let*-values ([(all) (guard (c [(not (cancelled? c)) (report c) '()]) (processes:held-anywhere))]
+                      [(held) (remp processes:held-elsewhere? all)])
+          (define (by-id id infos) (find (lambda (h) (string=? id (processes:held-id h))) infos))
           (for-each
             (lambda (entry)
               (guard (c [(not (cancelled? c)) (report c)])
                 (cond
-                  [(held-by-id (%entry-id entry)) => (lambda (h) (%reattach! entry h))]
+                  [(by-id (%entry-id entry) held) => (lambda (h) (%reattach! entry h))]
+                  [(by-id (%entry-id entry) all)
+                   => (lambda (h)
+                        (%show-out-of-sight! (%restored-terminal entry (%entry-folder entry)) (%entry-id entry)
+                          (if (processes:held-by-older? h) %older-text "Another Tuna has it, or its holder does not answer.]\r\n[The next start of Tuna asks again.")))]
                   [(%entry-command entry) (screens:delete-screen! (%screen-file (%entry-id entry)))]
                   [else (%revive-shell! entry)])))
             entries)
@@ -2239,10 +2671,12 @@
 
 (tables:set! views:span-properties 'terminal-cells %cells-attributes)
 (tables:set! views:span-properties 'terminal-link %link-attributes)
+(tables:set! status-line:segments state (status-line:left 25))
 (tables:set! web:stylesheets 'terminal "terminal/terminal.css")
 (tables:set! web:scripts 'terminal "terminal/terminal.js")
 (tables:set! web:input-handlers "terminal-colors" %colors-item)
 (hooks:add! buffers:kill-queries kill-query)
+(hooks:add! buffers:killed %killed)
 (hooks:add! files:directory-finders %terminal-buffer-directory)
 (hooks:add! commands:after-command %region-to-copy-mode)
 (advice-add! layout:screen %add-colors-probe)

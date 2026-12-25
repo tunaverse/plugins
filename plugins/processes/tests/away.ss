@@ -9,11 +9,13 @@
 (processes:run "true" '() #f (processes:options [directory (test-remote:there "/")]))
 (for-each (lambda (folder) (mkdir folder #o700)) (list (path-parent held-folder) held-folder))
 
-(define (launch! id line mode start-by)
+(define (launch! id line mode start-by) (launch-ahead! id line mode 1048576 start-by))
+
+(define (launch-ahead! id line mode ahead start-by)
   (running:set-log-limit! 1048576)
   (running:launch-holder!
     (running:make-place held-folder "" held-folder held-folder (car (command-line)) running:holder-script (format "~s" (library-directories)) #f)
-    id "sh" (list "-c" line) (running:make-options (getenv "HOME") #f #f #f #t mode) (list (cons "PATH" (getenv "PATH"))) #f '(test) #f "here" mode start-by))
+    id "sh" (list "-c" line) (running:make-options (getenv "HOME") #f #f #f #t mode) (list (cons "PATH" (getenv "PATH"))) #f '(test) #f "here" mode ahead start-by))
 
 (define (frame type datum)
   (let* ([payload (string->utf8 (format "~s" datum))] [n (bytevector-length payload)] [bv (make-bytevector (+ 5 n))])
@@ -32,11 +34,14 @@
       (let loop ()
         (let ([f (running:read-frame (car connection))])
           (unless (eof-object? f)
-            (set! heard
-              (append heard
-                (list (if (= (car f) running:frame-output)
-                          (let-values ([(offset bytes) (running:offset-payload (cdr f))]) (cons offset (bytevector-length bytes)))
-                          (running:bytes->datum (cdr f))))))
+            (when (memv (car f) (list running:frame-output running:frame-exit running:frame-unread))
+              (set! heard
+                (append heard
+                  (list (cond
+                          [(= (car f) running:frame-output)
+                           (let-values ([(offset bytes) (running:offset-payload (cdr f))]) (cons offset (bytevector-length bytes)))]
+                          [(= (car f) running:frame-exit) (running:bytes->datum (cdr f))]
+                          [else (vector (running:bytes->datum (cdr f)))])))))
             (loop)))))))
 (define (seen! connection offset) (running:send-frame! (car connection) (frame 8 (list offset 0))))
 (define (bytes-heard) (apply + (map cdr (filter pair? heard))))
@@ -75,6 +80,25 @@
           (loop n))))
     (check (> (- (now) from) 10))
     (check-equal? 3000000 (bytes-heard))
+    (running:stop-connection! c)))
+
+(test "a program that waits is let run 256 KB ahead of its reader, and on to 64 MB once that has said nothing for 10 seconds; the reader that is back is told how much was written"
+  (set! heard '())
+  (let ([c (launch-ahead! "00000000000000dd" (format "for i in 1 2 3 4; do head -c 200000 /dev/zero; echo $i >> '~a'; done; head -c 80000000 /dev/zero" (home-path "written")) 'wait 262144 #f)] [from (now)])
+    (define (written)
+      (if (file-exists? (home-path "written"))
+          (call-with-input-file (home-path "written") (lambda (p) (let loop ([n 0]) (if (eof-object? (read p)) n (loop (+ n 1))))))
+          0))
+    (listen! c)
+    (timers:sleep 3)
+    (check-equal? 1 (written))
+    (test-runner:wait-until (lambda () (= 4 (written))))
+    (check (<= 9.5 (- (now) from) 15))
+    (timers:sleep 3)
+    (check (<= (vector-ref (car (filter vector? heard)) 0) 262144))
+    (seen! c 262144)
+    (test-runner:wait-until (lambda () (= 2 (length (filter vector? heard)))))
+    (check (<= 67108864 (vector-ref (cadr (filter vector? heard)) 0) (+ 67108864 65536)))
     (running:stop-connection! c)))
 
 (test "a holder that comes to its program too late never starts it, and says so"

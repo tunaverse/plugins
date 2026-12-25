@@ -15,6 +15,9 @@
 (jobs:define-disk-worker (opened name input emit)
   (call-with-input-file name get-line))
 
+(jobs:define-disk-worker (collected name input emit receive)
+  (let loop () (emit (receive)) (loop)))
+
 (jobs:define-worker (plain input emit) (emit input))
 
 (define (raised thunk)
@@ -51,6 +54,26 @@
         (jobs:send! second 'late)
         (jobs:stop! second)))
 
+    (test (string-append "a value ten seconds old is lost, which its sender hears, and so is what follows it until jobs:go-on!; one that may be dropped goes alone, and one sent once the job has ended is lost too, " where)
+      (let* ([taken '()] [lost '()] [ended #f] [job (jobs:start collected (path-of "/") #f (lambda (v) (set! taken (append taken (list v)))) (lambda (e) (set! ended #t)))])
+        (define (send! name age) (jobs:send-in-time! job name age (lambda (how) (set! lost (append lost (list (cons name how)))))))
+        (send! 'a 9)
+        (jobs:send-or-drop! job 'b 10)
+        (send! 'c 0)
+        (send! 'd 10)
+        (send! 'e 0)
+        (jobs:send-or-drop! job 'f 0)
+        (jobs:send! job 'g)
+        (jobs:go-on! job)
+        (send! 'h 0)
+        (test-runner:wait-until (lambda () (memq 'h taken)))
+        (jobs:stop! job)
+        (check-equal? '((a c f g h) ((d . not-done) (e . not-done))) (list taken lost))
+        (test-runner:wait-until (lambda () ended))
+        (send! 'i 0)
+        (test-runner:wait-until (lambda () (= 3 (length lost))))
+        (check-equal? '(i . not-done) (car (reverse lost)))))
+
     (test (string-append "what it raises is reported and raised again in the task that waits, " where)
       (let* ([caught #f]
              [reports (test-runner:reports-during
@@ -67,7 +90,7 @@
       (lambda (name j on-value on-end)
         (set! job (cons name (vector->list j)))
         (spawn-task (lambda (restore) (on-value 'there) (on-end #f)))
-        (values void void)))
+        (values (lambda (v age on-lost) (void)) void void)))
     (check-equal? 'there (jobs:call names-of "/pretend:box:/src/a.c" 1))
     (check-equal? '("box" () (lambda (name input emit) (emit (list name input))) "/src/a.c" 1 #t) job)
     (jobs:call counted "/pretend:box:" 0)

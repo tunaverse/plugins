@@ -10,10 +10,10 @@
     (let ([over? #f])
       (define (say v) (spawn-task (lambda (restore) (unless over? (on-value v)))))
       (unless (vector-ref job 4)
-        (say (vector 'joined "a-boot" 100 0 '("true") #f))
+        (say (vector 'joined "a-boot" 100 0 '("true") #f #f "box"))
         (say (vector 'output 0 (string->utf8 "one")))
         (for-each say sayings))
-      (values (lambda (v) (void)) (lambda () (set! over? #t) (spawn-task (lambda (restore) (on-end 'stopped))))))))
+      (values (lambda (v age on-lost) (void)) (lambda () (set! over? #t) (spawn-task (lambda (restore) (on-end 'stopped)))) void))))
 
 (define huge (expt 10 10000000))
 
@@ -45,7 +45,8 @@
         (vector 'exit huge) (vector 'exit 1000) (vector 'exit '(1 2)) (vector 'exit "0") (vector 'exit) (vector 'exit '#(failed x "y"))
         (vector 'output huge nothing) (vector 'output 2 nothing) (vector 'output -1 nothing) (vector 'output '(3) nothing) (vector 'output 3.0 nothing)
         (vector 'output (expt 2 58) nothing) (vector 'output 3 "text") (vector 'output 3 (make-bytevector 100000 65))
-        (vector 'joined "a-boot" huge 0 '("true") #f) (vector 'joined "a-boot" 100 '(0) '("true") #f) (vector 'joined "a-boot" 100 0 huge #f)
+        (vector 'joined "a-boot" huge 0 '("true") #f #f "box") (vector 'joined "a-boot" 100 '(0) '("true") #f #f "box") (vector 'joined "a-boot" 100 0 huge #f #f "box")
+        (vector 'joined "a-boot" 100 0 '("true") #f '(24 . 70000) "box") (vector 'joined "a-boot" 100 0 '("true") #f #f 'box) (vector 'unread huge) (vector 'unread "all")
         (vector 'errors 0 nothing) (vector huge) (vector 'other) (vector) 'word '(a list) huge))
     (check-equal? '(output "one\ntwo\n" 8) (car (processes-test/recorder:wait-for-exit other)))))
 
@@ -53,7 +54,7 @@
   (tables:set! jobs:computers "hostile"
     (lambda (name job on-value on-end)
       (spawn-task (lambda (restore) (on-value (car sayings))))
-      (values (lambda (v) (void)) void)))
+      (values (lambda (v age on-lost) (void)) void void)))
   (for-each
     (lambda (saying)
       (set! sayings (list saying))
@@ -74,12 +75,12 @@
          (spawn-task (lambda (restore) (on-end (condition (jobs:make-unanswered) (make-message-condition "not connected")))))]
         [(and late? (vector? input))
          (set! joins (cons input joins))
-         (say (vector 'joined "a-boot" 100 0 '("true") #f))
+         (say (vector 'joined "a-boot" 100 0 '("true") #f #f "box"))
          (say (vector 'output 0 (string->utf8 "one")))
          (say (vector 'exit 7))
          (say (vector 'closed))]
         [else (spawn-task (lambda (restore) (on-end #f)))])
-      (values (lambda (v) (void)) void))))
+      (values (lambda (v age on-lost) (void)) void void))))
 
 (test "a program whose computer cannot be reached is neither ended nor given up: it is asked about once that can be, at a reattach and after a start"
   (let ([id "/shut:box:/0123456789abcdef"] [r (processes-test/recorder:make)] [started (processes-test/recorder:make)] [taken #f])
@@ -99,7 +100,7 @@
   (tables:set! jobs:computers "older"
     (lambda (name job on-value on-end)
       (spawn-task (lambda (restore) (on-value (vector 'older))))
-      (values (lambda (v) (void)) void)))
+      (values (lambda (v age on-lost) (void)) void void)))
   (let ([c (guard (c [#t c]) (processes:reattach "/older:box:/0123456789abcdef" (lambda (bytes end) (void)) (lambda (status) (void))))])
     (check-equal? "on older:box: the program was started by an older Tuna and goes on; processes:stop-held ends it" (condition-message c))
     (check-equal? #f (processes:program-gone? c))))
@@ -109,7 +110,7 @@
     (lambda (name job on-value on-end)
       ;; Of the jobs that may run late, the one with no input asks this.
       (when (and (vector-ref job 4) (not (vector-ref job 3))) (spawn-task (lambda (restore) (on-value #t))))
-      (values (lambda (v) (void)) void)))
+      (values (lambda (v age on-lost) (void)) void void)))
   (let ([warned '()])
     (define (keep next c)
       (if (warning? c) (set! warned (cons (apply format (condition-message c) (condition-irritants c)) warned)) (next c)))
@@ -119,3 +120,34 @@
     (test-runner:wait-for-batch)
     (advice-remove! report keep)
     (check-equal? '("box ends your programs when you log out, and each time the connection to it is lost") warned)))
+
+(test "a size told for a program that has no terminal is no size of it, and the program goes on"
+  (tables:set! jobs:computers "sized"
+    (lambda (name job on-value on-end)
+      (define (say v) (spawn-task (lambda (restore) (on-value v))))
+      (unless (vector-ref job 4)
+        (for-each say
+          (list (vector 'joined "a-boot" 100 0 '("true") #f '(24 . 80) "box") (vector 'output 0 (string->utf8 "one")) (vector 'exit 0))))
+      (values (lambda (v age on-lost) (void)) void void)))
+  (let ([r (processes-test/recorder:make)])
+    (check-equal? '() (map condition-message (test-runner:reports-during (lambda () (start "/sized:box:/src/" r) (processes-test/recorder:wait-for-exit r)))))
+    (check-equal? '((output "one" 3) (eof 3) (exit 0)) (processes-test/recorder:events r))))
+
+(test "that a computer cannot say what became of a program is no end of it: it is asked again, and what it then says counts"
+  (let ([id "/failing:box:/0123456789abcdef"] [say (vector 'joined "a-boot" 100 0 '("true") #f #f "box")])
+    (define (reattach) (guard (c [#t c]) (processes:reattach id (lambda (bytes end) (void)) (lambda (status) (void)))))
+    (tables:set! jobs:computers "failing"
+      (lambda (name job on-value on-end)
+        (spawn-task (lambda (restore) (if (string? say) (on-end (condition (make-error) (make-message-condition say))) (on-value say))))
+        (values (lambda (v age on-lost) (void)) void void)))
+    (let ([p (reattach)])
+      (test-runner:reports-during
+        (lambda ()
+          (set! say "disk full")
+          ;; Its connection ends, and Tuna follows it no more.
+          ((eval-in-module '(lambda (p) (%job-ended! (%away-of p) (condition (jobs:make-unanswered)))) '(processes)) p)
+          (test-runner:wait-until (lambda () (processes:status p)))
+          (check (jobs:unanswered? (processes:status p)))
+          (check (jobs:unanswered? (reattach)))
+          (set! say (vector 'gone "another-boot"))
+          (check (processes:program-gone? (reattach))))))))

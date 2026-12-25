@@ -6,7 +6,7 @@
 ;; The internals are in a module form, so that they stay private and a
 ;; job's thread runs no changeable definition, which advice could change
 ;; under it.
-(module ((define-worker make-worker) (define-disk-worker make-worker) start-job send-to-job! stop-job! freeze-vector
+(module ((define-worker make-worker) (define-disk-worker make-worker) start-job send-to-job! send-to-job-in-time! job-goes-on! stop-job! freeze-vector
          job-record? worker-record? worker-name worker-imports worker-source worker-disk? worker-may-run-late?
          check-start check-sendable without-cancels)
 
@@ -30,12 +30,12 @@
     (sealed #t)
     (fields worker owner on-result on-end mutex wake
             (mutable inputs-front) (mutable inputs-back) (mutable sent) (mutable delivered)
-            (mutable stop?) (mutable ended?) (mutable task))
+            (mutable stop?) (mutable ended?) (mutable task) (mutable refuses?))
     (protocol
       (lambda (new)
         (lambda (worker owner on-result on-end)
           (new worker owner on-result on-end (make-mutex) (make-condition)
-               '() '() 0 0 #f #f #f)))))
+               '() '() 0 0 #f #f #f #f)))))
 
   ;; A change to a job and its condition-signal must not be split by a
   ;; cancel, which would lose the wake-up.
@@ -348,6 +348,13 @@
         (job-inputs-back-set! j (cons v (job-inputs-back j)))
         (condition-signal (job-wake j)))))
 
+  ;; Returns whether the job was sent it.
+  (define (send-to-job-in-time! j v late?)
+    (when late? (job-refuses?-set! j #t))
+    (and (not (job-refuses? j)) (not (with-job-mutex j (job-ended? j))) (begin (send-to-job! j v) #t)))
+
+  (define (job-goes-on! j) (job-refuses?-set! j #f))
+
   (define (stop-job! j)
     (unless (job-record? j)
       (assertion-violation 'jobs:stop! "not a job" j))
@@ -362,6 +369,12 @@
 
   (record-writer (record-type-descriptor job)
     (lambda (j p wr) (fprintf p "#<job ~a>" (worker-name (job-worker j))))))
+
+;; How long after it was asked for a value may still reach a job that must
+;; not get it late, and a job that must not run late may still begin.
+(define late-after 10)
+
+(define-enumeration loss (not-done not-known) %losses)
 
 ;; Of a condition that a job on another computer ended with when that
 ;; computer never said how the job went, so its work may have been done.
@@ -381,7 +394,7 @@
       c))
 
 (tables:define-table computers
-  "The kinds of computers a path may name beside this one: a kind, such as \"ssh\" for /ssh:NAME:, and a procedure that starts a job there. It is called on the main thread with NAME, the job, and two procedures to call on the main thread, one with each value the job emits and then one with its end, which is #f, stopped or what the job raised, or a condition of jobs:make-unanswered when the computer did not say how it went. A job that may not run late begins within ten seconds of its start or never, and ends with not done. It returns two procedures: one of a value, which sends it to the job, and one of nothing, which stops the job. The job is #(IMPORTS SOURCE NAMES INPUT MAY-RUN-LATE?), plain data: SOURCE is a lambda of NAMES, INPUT, an emit and, when it takes four arguments, a receive.")
+  "The kinds of computers a path may name beside this one: a kind, such as \"ssh\" for /ssh:NAME:, and a procedure that starts a job there. It is called on the main thread with NAME, the job, and two procedures to call on the main thread, one with each value the job emits and then one with its end, which is #f, stopped or what the job raised, or a condition of jobs:make-unanswered when the computer did not say how it went. A job that may not run late begins within ten seconds of its start or never, and ends with not done. It returns three procedures. The first sends the job a value, and is called with the value, how many seconds ago the user asked for it, or #f for one that may come at any time, and a procedure to call on the main thread with a jobs:loss when a value with an age does not reach the job within ten seconds of being asked for, or #f. After such a call it sends the job no other value of its kind until the third procedure, of nothing, is called; a value with an age and no procedure is dropped when it is late, and no more. The second, of nothing, stops the job. The job is #(IMPORTS SOURCE NAMES INPUT MAY-RUN-LATE?), plain data: SOURCE is a lambda of NAMES, INPUT, an emit and, when it takes four arguments, a receive.")
 
 (tables:define-table computer-names
   "Maps a kind of jobs:computers to a procedure that returns the names of the computers of that kind the user may mean, which a prompt offers. It is called in a task, may wait, and connects to none of them.")
@@ -394,7 +407,7 @@
 
 (define-record-type (%job-there %make-job-there %job-there?)
   (sealed #t)
-  (fields worker (mutable send) (mutable stop) (mutable ended?)))
+  (fields worker (mutable send) (mutable stop) (mutable go-on) (mutable ended?)))
 
 (define (%check-worker who w)
   (unless (worker-record? w)
@@ -430,10 +443,10 @@
   (let*-values ([(kind name) (%kind-and-name computer)]
                 [(start-there) (or (tables:ref computers kind #f)
                                    (assertion-violation who "no plugin reaches this computer" computer))]
-                [(j) (%make-job-there w #f #f #f)] [(owner) (current-owner)])
+                [(j) (%make-job-there w #f #f #f #f)] [(owner) (current-owner)])
     (define (as-starter procedure)
       (lambda (v) (without-cancels (lambda () (call-as-owner owner (lambda () (procedure v)))))))
-    (let-values ([(send stop)
+    (let-values ([(send stop go-on)
                   (start-there name
                     (vector (worker-imports w) (worker-source w) names input (worker-may-run-late? w))
                     (as-starter on-result)
@@ -445,6 +458,7 @@
                                   [else (let ([c (%naming-computer computer ended)]) (report c) c)])))))])
       (%job-there-send-set! j send)
       (%job-there-stop-set! j stop)
+      (%job-there-go-on-set! j go-on)
       j)))
 
 (define (%start who w paths input on-result on-end)
@@ -509,8 +523,41 @@
   (cond
     [(%job-there? j)
      (check-sendable 'jobs:send! v)
-     (unless (%job-there-ended? j) ((%job-there-send j) v))]
+     (unless (%job-there-ended? j) ((%job-there-send j) v #f #f))]
     [else (send-to-job! j v)]))
+
+(define (%check-in-time who j v age)
+  (unless (job? j)
+    (assertion-violation who "not a job" j))
+  (check-sendable who v)
+  (unless (and (real? age) (>= age 0))
+    (assertion-violation who "not a number of seconds" age)))
+
+;; What was sent after a value that was lost was meant to come after it.
+(define (send-in-time! j v age on-lost)
+  (%check-in-time 'jobs:send-in-time! j v age)
+  (unless (procedure? on-lost)
+    (assertion-violation 'jobs:send-in-time! "not a procedure" on-lost))
+  (let* ([owner (current-owner)] [on-lost (lambda (how) (without-cancels (lambda () (call-as-owner owner (lambda () (on-lost how))))))])
+    (cond
+      [(and (%job-there? j) (not (%job-there-ended? j))) ((%job-there-send j) v age on-lost)]
+      [(or (%job-there? j) (not (send-to-job-in-time! j v (>= age late-after)))) (spawn-task (lambda (restore) (on-lost (loss not-done))))])))
+
+;; For what the user did not ask for himself, whose loss nobody need hear
+;; of.
+(define (send-or-drop! j v age)
+  (%check-in-time 'jobs:send-or-drop! j v age)
+  (cond
+    [(%job-there? j) (unless (%job-there-ended? j) ((%job-there-send j) v age #f))]
+    [(< age late-after) (send-to-job! j v)]))
+
+;; Once the user knows that a value of jobs:send-in-time! was lost.
+(define (go-on! j)
+  (unless (job? j)
+    (assertion-violation 'jobs:go-on! "not a job" j))
+  (if (%job-there? j)
+      (unless (%job-there-ended? j) ((%job-there-go-on j)))
+      (job-goes-on! j)))
 
 (define (stop! j)
   (if (%job-there? j)

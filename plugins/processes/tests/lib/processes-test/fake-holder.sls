@@ -35,7 +35,12 @@
           (unless (= n 0) (%receive s n))
           (bytevector-u8-ref head 0)))))
 
-(define (start path)
+(define start
+  (case-lambda
+    [(path) (start path '(fake))]
+    [(path starter) (%start path starter)]))
+
+(define (%start path starter)
   (let ([fake (make-fake #f 0)] [listener (unix-listen path)])
     (chez:fork-thread
       (lambda ()
@@ -43,7 +48,7 @@
           (let ([s (socket-accept listener)])
             (when (eqv? (%read-type s) 1)
               (%fake-hellos-set! fake (+ 1 (%fake-hellos fake)))
-              (socket-send s (%frame 1 '(tuna-held 999 pid 1 command ("fake-holder") directory "/fake" starter (fake) started 1000000000 computer "laptop"))))
+              (socket-send s (%frame 1 `(tuna-held 999 pid 1 command ("fake-holder") directory "/fake" starter ,starter started 1000000000 computer "laptop"))))
             (let ([next (%read-type s)])
               (socket-close! s)
               (cond

@@ -11,9 +11,9 @@
                                (for-all (lambda (c) (or (char<=? #\0 c #\9) (char<=? #\a c #\f))) (string->list (cdr v))))))
   "The program that is put on another computer in place of the released one, which is downloaded: a pair of its file here and its SHA-256, in lower case.")
 
-(downloads:define-artifact server "Tuna's remote server" "0.2.0"
-  [any (downloads:file "https://github.com/tunaverse/remote-server/releases/download/v0.2.0/tuna-remote-server-linux-x86_64"
-         "6bae8a9b832977da521fbe9da1e58b7cd0eccd7efc54f55b00e4fbec478921b7" 5072936 "tuna-remote-server")])
+(downloads:define-artifact server "Tuna's remote server" "0.3.0"
+  [any (downloads:file "https://github.com/tunaverse/remote-server/releases/download/v0.3.0/tuna-remote-server-linux-x86_64"
+         "b13301ec46f43793bb8ee940f43a79ad59161d06b4296106d048717d068e43fd" 5081128 "tuna-remote-server")])
 
 (saved:define-saved %answers '()
   (lambda (v) (and (list? v) (for-all (lambda (a) (and (pair? a) (string? (car a)) (boolean? (cdr a)))) v))))
@@ -72,8 +72,17 @@
 ;; name the login they are of, since one that was closed may yet speak.
 (jobs:define-worker (%line input emit receive)
   (import (remote-server calling) (only (remote-server job) clock-with-sleep) (remote sources))
-  (let ([caller (make-caller)] [sent '()] [login 0] [last-job 0])
+  (let ([caller (make-caller)] [there '()] [on-the-way '()] [login 0] [last-job 0])
     (define now clock-with-sleep)
+    ;; A job overtakes a larger one, or one that may run late, and with it
+    ;; the libraries that one brings, and one that is late never comes. So
+    ;; the libraries a job brought count as there once the server has said
+    ;; anything of the job, and until then others bring them too.
+    (define (answered! job)
+      (let ([brought (assv job on-the-way)])
+        (when brought
+          (set! on-the-way (remq brought on-the-way))
+          (set! there (append (cdr brought) there)))))
     ;; Each value a job gives costs the main thread a turn of its loop.
     (define (with-writes-joined actions)
       (let-values ([(writes rest) (partition (lambda (action) (eq? (car action) 'write)) actions)])
@@ -88,7 +97,13 @@
           (case (car action)
             [(dial) (set! login (+ login 1)) (emit (cons 'dial login))]
             ;; The main thread may have started others since.
-            [(new-server failed) (set! sent '()) (emit (cons* (car action) last-job (cdr action)))]
+            [(new-server failed)
+             (set! there '())
+             (set! on-the-way '())
+             (emit (cons* (car action) last-job (cdr action)))]
+            [(message)
+             (answered! (vector-ref (cdr action) 1))
+             (emit action)]
             [else (emit action)]))
         (with-writes-joined actions)))
     (define (say! message folders asked)
@@ -96,10 +111,10 @@
                             (call-with-string-output-port (lambda (p) (display-condition c p)))))])
         (cond
           [(eq? (vector-ref message 0) 'start)
-           (let* ([sources (library-sources (vector-ref message 3) sent folders)] [message (vector-copy message)])
+           (let* ([sources (library-sources (vector-ref message 3) there folders)] [message (vector-copy message)])
              (vector-set! message 2 (map cdr sources))
              (let ([actions (caller-say! caller (now) message asked)])
-               (set! sent (append (map car sources) sent))
+               (unless (null? sources) (set! on-the-way (cons (cons (vector-ref message 1) (map car sources)) on-the-way)))
                (set! last-job (vector-ref message 1))
                (do! actions)))]
           [else (do! (caller-say! caller (now) message asked))])))
@@ -108,6 +123,8 @@
         (cond
           [(eof-object? event) (void)]
           [(eq? (vector-ref event 0) 'say) (say! (vector-ref event 1) (vector-ref event 2) (vector-ref event 3))]
+          [(eq? (vector-ref event 0) 'say-or-drop) (do! (caller-say-or-drop! caller (now) (vector-ref event 1) (vector-ref event 2)))]
+          [(eq? (vector-ref event 0) 'go-on) (do! (caller-go-on! caller (vector-ref event 1)))]
           [(not (eqv? login (vector-ref event 1))) (void)]
           [else
            (do! (case (vector-ref event 0)
@@ -179,8 +196,11 @@
          (%send! c (vector 'stop (%job-number j)) #f)
          (%end! c j (%failure %no-sense))))]
     [(late)
-     (let ([j (hashtable-ref (%computer-jobs c) (vector-ref (cdr action) 1) #f)])
-       (when j (%end! c j (%failure "not done: it did not answer within 10 seconds"))))]
+     (if (eq? 'send (vector-ref (cdr action) 0))
+         (%tell-lost! c (cdr action) (jobs:loss not-done))
+         (let ([j (hashtable-ref (%computer-jobs c) (vector-ref (cdr action) 1) #f)])
+           (when j (%end! c j (%failure "not done: it did not answer within 10 seconds")))))]
+    [(unknown) (%tell-lost! c (cdr action) (jobs:loss not-known))]
     [(new-server)
      (%end-all! c (cadr action)
        (lambda (j)
@@ -195,6 +215,14 @@
     [(unsent)
      (let ([j (hashtable-ref (%computer-jobs c) (vector-ref action 1) #f)])
        (when j (%end! c j (%failure (vector-ref action 2)))))]))
+
+;; What to call when a message that must not come late was lost. The line
+;; gives back the very message it was given, which may be after its job has
+;; ended here: the line hears of a new server before the main thread does.
+(define %on-lost (make-weak-eq-hashtable))
+
+(define (%tell-lost! c message how)
+  (let ([on-lost (eq-hashtable-ref %on-lost message #f)]) (when on-lost (on-lost how))))
 
 (define (%hear! c message)
   (let ([j (hashtable-ref (%computer-jobs c) (vector-ref message 1) #f)])
@@ -396,13 +424,16 @@
 
 (define (%say! c message asked) (jobs:send! (%computer-line c) (vector 'say message (map car (library-directories)) asked)))
 
+;; What the line is told waits for the user's answer about logging in.
+(define (%once-asked! c thunk)
+  (if (%computer-asking? c)
+      (%computer-held-set! c (cons thunk (%computer-held c)))
+      (thunk)))
+
 ;; ASKED is when the user asked for what must not be done late, or #f. It
 ;; is taken on the main thread, since this computer may sleep before
 ;; another has the message.
-(define (%send! c message asked)
-  (if (%computer-asking? c)
-      (%computer-held-set! c (cons (cons message (and asked #t)) (%computer-held c)))
-      (%say! c message asked)))
+(define (%send! c message asked) (%once-asked! c (lambda () (%say! c message asked))))
 
 ;; The user may be typing, so the answer is a word and no single key.
 (define (%ask-to-log-in name)
@@ -416,13 +447,14 @@
     (lambda ()
       (spawn-task
         (lambda (restore)
-          (let ([answer (guard (c [(cancelled? c) 'canceled])
-                          (%ask-to-log-in (%computer-name c)))]
-                [held (reverse (%computer-held c))])
+          ;; More may be held while the question stands.
+          (let* ([answer (guard (c [(cancelled? c) 'canceled])
+                           (%ask-to-log-in (%computer-name c)))]
+                 [held (reverse (%computer-held c))])
             (%computer-asking?-set! c #f)
             (%computer-held-set! c '())
             (case answer
-              [(#t) (for-each (lambda (held) (%say! c (car held) (and (cdr held) (clock-with-sleep)))) held)]
+              [(#t) (for-each (lambda (thunk) (thunk)) held)]
               [else
                (let ([text (if answer "canceled" %not-allowed)])
                  (%end-all! c (%computer-last-job c) (%unasked text)))])))))))
@@ -450,12 +482,20 @@
            [(and answer (not (cdr answer))) (end-soon! ((%unasked %not-allowed) j))]
            [else
             (unless (or answer (%computer-asking? c)) (%ask! c))
-            (%send! c (vector 'start n '() imports source names input) (and (not may-run-late?) (clock-with-sleep)))]))])
+            (%once-asked! c
+              (lambda () (%say! c (vector 'start n '() imports source names input) (and (not may-run-late?) (clock-with-sleep)))))]))])
     (values
-      (lambda (v) (%send! c (vector 'send n v) #f))
+      (lambda (v age on-lost)
+        (let ([message (vector 'send n v)] [asked (and age (- (clock-with-sleep) age))])
+          (cond
+            [(and asked (not on-lost)) (%once-asked! c (lambda () (jobs:send! (%computer-line c) (vector 'say-or-drop message asked))))]
+            [else
+             (when on-lost (eq-hashtable-set! %on-lost message on-lost))
+             (%send! c message asked)])))
       (lambda ()
         (%send! c (vector 'stop n) #f)
-        (end-soon! 'stopped)))))
+        (end-soon! 'stopped))
+      (lambda () (%once-asked! c (lambda () (jobs:send! (%computer-line c) (vector 'go-on n))))))))
 
 (jobs:define-disk-worker (%greeter name input emit)
   (may-run-late)

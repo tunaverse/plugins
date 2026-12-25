@@ -79,11 +79,14 @@
     (cancel-task task 'quit)
     (test-runner:wait-until (lambda () (not (exists processes-test/family:running? pids))))))
 
-(test "what is not yet there raises: a program that is not held, a terminal, and input"
+(test "what is not yet there raises: a program that is not held, and input to one without a terminal"
   (define (says what) (format "~a, not yet on another computer: ~a" what folder))
   (check-equal? (says "A program that is not held") (outcome (lambda () (processes:start "true" '() void void (processes:options [directory folder])))))
-  (check-equal? (says "A program with a terminal")
-    (outcome (lambda () (processes:start "true" '() void void (processes:options [directory folder] [held drop] [terminal '(24 . 80)])))))
+  (let* ([r (processes-test/recorder:make)] [p (start r "exec sleep 600")])
+    (check-equal? (format "Input or a signal to a program without a terminal, not yet on another computer: ~a" (processes:id p))
+      (outcome (lambda () (processes:send! p "x"))))
+    (processes:stop! p)
+    (processes-test/recorder:wait-for-exit r))
   (check-equal? '() (processes:all)))
 
 (test "the shell for a command line is the user's here and sh there"

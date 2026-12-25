@@ -8,7 +8,7 @@
 (options:set! ask:choice-reader
   (lambda (question choices) (set! asked (cons (cons question (map car choices)) asked)) (cdr (car (reverse choices)))))
 
-(test "past processes:log-size with no Tuna attached, wait mode waits and loses nothing, drop mode loses the oldest and never waits"
+(test "with no Tuna attached, wait mode waits at 64 MB and loses nothing, drop mode loses the oldest and never waits"
   (let ([home (string-append (getenv "HOME") "/flooded")])
     (test-runner:make-home! home "held/flood-init.ss")
     (processes-test/held:passes "held/flood.ss" home)

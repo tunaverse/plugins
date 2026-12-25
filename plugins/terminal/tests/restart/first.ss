@@ -2,11 +2,12 @@
 (import (tuna) (test-runner) (processes) (terminal) (terminal-test))
 
 (define t (terminal:start #f))
-(define sleeper (terminal:start '("sleep" "30")))
+(define sleeper (terminal:start '("sleep" "600")))
 (terminal-test:wait-for t "$ ")
 (terminal:send! t "cd /tmp; seq 1 30\r")
 (terminal-test:wait-for t "\n30\n$ ")
 (call-with-output-file "shell-pid" (lambda (p) (write (processes:pid (terminal:process t)) p)))
+(call-with-output-file "shell-id" (lambda (p) (write (terminal:program-id t) p)))
 ;; A held program's pid is known once its holder has started it, which
 ;; nothing above waited for.
 (test-runner:wait-until (lambda () (processes:pid (terminal:process sleeper))))

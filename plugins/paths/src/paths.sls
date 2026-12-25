@@ -35,3 +35,12 @@
 (define (computer path)
   (%check 'paths:computer path)
   (string-append (substring path 0 (text:computer-length path)) "/"))
+
+;; What the user calls PATH's computer, as box for /ssh:box:/src, or #f for
+;; this one.
+(define (computer-name path)
+  (%check 'paths:computer-name path)
+  (let ([n (text:computer-length path)])
+    (and (fx> n 0)
+         (let loop ([i 1])
+           (if (char=? #\: (string-ref path i)) (substring path (fx+ i 1) (fx- n 1)) (loop (fx+ i 1)))))))

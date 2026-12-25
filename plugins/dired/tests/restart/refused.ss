@@ -7,7 +7,7 @@
 (tables:set! jobs:computers "test"
   (lambda (name job on-value on-end)
     (spawn-task (lambda (restore) (on-end (make-message-condition "refused")) (set! refused? #t)))
-    (values void void)))
+    (values (lambda (v age on-lost) (void)) void void)))
 
 (test "a listing refused at the start is opened by hand once its computer is reached, and killed"
   (test-runner:reports-during

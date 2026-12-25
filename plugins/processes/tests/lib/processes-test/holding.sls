@@ -74,6 +74,8 @@
   (processes:run "kill" (list "-STOP" (number->string pid)))
   (test-runner:wait-until (lambda () (char=? (string-ref (%ps-field pid "stat") 0) #\T))))
 
+(define (continue! pid) (processes:run "kill" (list "-CONT" (number->string pid))))
+
 (define (parent pid) (string->number (%ps-field pid "ppid")))
 
 (define (ended-within? pids seconds)

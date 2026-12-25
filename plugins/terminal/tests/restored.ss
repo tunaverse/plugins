@@ -27,9 +27,9 @@
 
 (test "terminal:restored is called once with nothing to take back, with holders that cannot be asked, and after a restore that raised"
   (check-equal? '(1 ()) (calls-of-a-restore!))
-  (advice-add! processes:held refusing)
+  (advice-add! processes:held-anywhere refusing)
   (check-equal? '(1 ("no holders to ask")) (calls-of-a-restore!))
-  (advice-remove! processes:held refusing)
+  (advice-remove! processes:held-anywhere refusing)
   (saved! (list (vector "*broken*" "0123456789abcdef" #f "/tmp" 'semi-char)))
   (advice-add! processes:start refusing-to-start)
   (check-equal? '(1 ("no programs")) (calls-of-a-restore!))

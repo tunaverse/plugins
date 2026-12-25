@@ -18,8 +18,8 @@
   (lambda (name job on-value on-end)
     (define (pass deliver) (lambda (v) (if held? (set! held (cons (lambda () (deliver v)) held)) (deliver v))))
     (set! asked (cons (list (vector-ref job 2) (let ([input (vector-ref job 3)]) (and (pair? input) (car input)))) asked))
-    (let-values ([(send stop) (start-there name job (pass on-value) (pass on-end))])
-      (values send (lambda () (set! stopped (+ stopped 1)) (stop))))))
+    (let-values ([(send stop go-on) (start-there name job (pass on-value) (pass on-end))])
+      (values send (lambda () (set! stopped (+ stopped 1)) (stop)) go-on))))
 
 (define (release!)
   (set! held? #f)

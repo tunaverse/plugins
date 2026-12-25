@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (web) (options) (tables))
+(import (tuna) (test) (test-runner) (web) (options) (tables) (timers))
 
 (define notes '())
 (define (note! x) (set! notes (cons x notes)))
@@ -143,3 +143,24 @@
     (web:post-report! client (list (cons "type" "answer") (cons "q" question) (cons "text" "told")))
     (wait-for-notes 2)
     (check-equal? '("told" "a") (taken!))))
+
+(test "web:input-age is the seconds since the running input came, also when it waited behind a command, and 0 for what no input runs"
+  (handle! "age" (lambda () (note! (web:input-age))))
+  (handle! "reader" (lambda () (web:suspend-for-input (lambda (r) (set! resume r))) (note! (web:input-age))))
+  (post! "ask")
+  (test-runner:wait-for-batch)
+  (post! "age")
+  (timers:sleep .3)
+  (resume (lambda () 'answer))
+  (wait-for-notes 2)
+  (post! "age")
+  (wait-for-notes 3)
+  (post! "reader")
+  (test-runner:wait-for-batch)
+  (timers:sleep .3)
+  (resume void)
+  (wait-for-notes 4)
+  (let-values ([(answered waited prompt read-later) (apply values (taken!))])
+    (check (<= .3 waited))
+    (check (< prompt .3))
+    (check-equal? '(0 0) (list read-later (web:input-age)))))

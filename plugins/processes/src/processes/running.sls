@@ -9,7 +9,7 @@
    process? process-id process-pid process-command-line
    process-status process-terminal process-buffer process-buffer-set! process-input-ended?
    process-stopped? process-query-on-exit? process-query-on-exit?-set! process-held? process-held-seen
-   output-end errors-end lost-status error-output foreground-group on-main-thread?
+   output-end errors-end unread-size window lost-status error-output foreground-group on-main-thread?
    start! start-run! send! close-input! resize! stop! signal! deliver!
    all-processes set-log-limit! set-poster! set-reporter!
    watched-groups watcher-arguments spawn-wait wait-for-spawns! flush-held!
@@ -18,10 +18,10 @@
    holder-info-starter holder-info-source holder-info-started holder-info-status holder-info-refused?
    holder-info-computer holder-info-seen holder-info-separate-stderr? encode-status
    protocol-version holder-script safe-folder? path-limit hold!
-   resolve-environment start-apart finish-run!
-   start-there! there-joined! there-interrupted! there-output! there-errors! there-ended! there-lost! forget-process!
-   attach! read-frame send-frame! offset-payload bytes->datum decode-status
-   frame-output frame-errors frame-exit)
+   resolve-environment path-folders program-in start-apart finish-run!
+   start-there! there-ready? there-joined! there-interrupted! there-output! there-errors! there-unread! there-ended! there-lost! forget-process!
+   attach! read-frame send-frame! offset-payload bytes->datum decode-status holder-info-size
+   frame-limit input-frame foreground-question signal-frame frame-output frame-errors frame-exit frame-foreground frame-unread)
   (import (rnrs)
           (only (chezscheme) add-duration bytevector chmod clear-output-port condition-broadcast condition-signal
                 condition-wait console-error-port current-directory current-time default-library-search-handler
@@ -183,7 +183,7 @@
             (mutable buffer) (mutable input-ended?)
             (mutable start-reported?) (mutable query-on-exit?)
             (mutable errors-next) (mutable errors-eof?) (mutable errors-eof-sent?)
-            (mutable seen) (mutable dropping?))
+            (mutable seen) (mutable dropping?) (mutable unread?) (mutable unread-to))
     (protocol
       (lambda (new)
         (lambda (id number command-line run? call-back terminal separate-stderr query-on-exit? on-output on-exit on-errors
@@ -199,7 +199,7 @@
                #f #f
                #f query-on-exit?
                errors-from #f #f
-               #f #f)))))
+               #f #f #f 0)))))
 
   ;; Frames are written by a thread of their own, since a holder that is
   ;; stopped would otherwise make the main thread wait. A link to a holder
@@ -405,6 +405,22 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
              [else
               (loop (cdr changes) (cons (caar changes) seen)
                 (if (cdar changes) (cons (car changes) added) added))]))))
+
+  (define (path-folders path)
+    (let loop ([i 0] [start 0] [folders '()])
+      (cond
+        [(fx= i (string-length path)) (reverse (cons (substring path start i) folders))]
+        [(char=? (string-ref path i) #\:) (loop (fx+ i 1) (fx+ i 1) (cons (substring path start i) folders))]
+        [else (loop (fx+ i 1) start folders)])))
+
+  (define (program-in name folders)
+    (if (memv #\/ (string->list name))
+        (and (file-regular? name) name)
+        (exists (lambda (folder)
+                  (and (fx> (string-length folder) 0)
+                       (let ([path (string-append folder "/" name)])
+                         (and (file-regular? path) path))))
+                folders)))
 
   (define count 0)
 
@@ -628,20 +644,31 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
       (cond
         [(or (process-stopped? p) (process-dropping? p)) read-size]
         [else
-         (max 0 (min read-size (- limit (- (byte-log-end output) (or (process-seen p) (byte-log-start output))))))])))
+         (let ([most (cond [(process-unread? p) unread-limit] [else (or ahead limit)])])
+           (max 0 (min read-size (- most (- (byte-log-end output) (or (process-seen p) (byte-log-start output)))))))])))
 
-  ;; In a holder whose program may not wait for a Tuna that is away: when
-  ;; that last said anything. Its connection may stand though it is away,
-  ;; since on another computer a job stands between.
+  ;; In a holder: how far its program may run ahead of a Tuna that reads,
+  ;; which is what C-c in a flood waits for, and of none.
+  (define ahead #f)
+  (define unread-limit (* 64 1024 1024))
+
+  ;; In a holder: when Tuna last said anything. Its connection may stand
+  ;; though it is away, since on another computer a job stands between.
   (define reader-heard #f)
+
+  ;; In a holder: whether its program may not wait for a Tuna that is away.
+  (define may-drop? #f)
+
+  ;; Called with the mutex held.
+  (define (left-unread! p) (if may-drop? (process-dropping?-set! p #t) (process-unread?-set! p #t)))
 
   (define (away-after began) (add-duration (if (time<? began reader-heard) reader-heard began) (make-time 'time-duration 0 10)))
 
   ;; Called with the mutex held; BEGAN is when the program began to wait.
   (define (wait-for-room! p began)
     (cond
-      [(not reader-heard) (condition-wait (process-room p) (process-mutex p))]
-      [(time>=? (current-time 'time-utc) (away-after began)) (process-dropping?-set! p #t)]
+      [(or (not reader-heard) (process-unread? p)) (condition-wait (process-room p) (process-mutex p))]
+      [(time>=? (current-time 'time-utc) (away-after began)) (left-unread! p)]
       [else (condition-wait (process-room p) (process-mutex p) (away-after began))]))
 
   (define (read-stream! p port output?)
@@ -886,6 +913,10 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
 
   (define (output-end p) (byte-log-end (process-output p)))
 
+  ;; How much is still to come of what a held program wrote while no Tuna
+  ;; read it.
+  (define (unread-size p) (max 0 (- (process-unread-to p) (process-next p))))
+
   (define (errors-end p) (let ([errors (process-errors p)]) (if errors (byte-log-end errors) 0)))
 
   (define (error-output p)
@@ -949,6 +980,7 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
   (define frame-errors 13)
   (define frame-exit 14)
   (define frame-foreground 15)
+  (define frame-unread 16)
 
   ;; Each side sends at most read-size bytes of a stream in a frame,
   ;; however much its log holds, so a longer frame is a broken peer's.
@@ -979,6 +1011,12 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
       (bytevector-u64-set! payload 0 offset (endianness big))
       (bytevector-copy! bytes 0 payload 8 n)
       (frame type payload)))
+
+  (define (input-frame bytes) (frame frame-input bytes))
+
+  (define foreground-question (frame frame-foreground? (bytevector)))
+
+  (define (signal-frame name) (frame frame-signal (datum->bytes (list name))))
 
   (define (receive-exact s n)
     (let ([bv (make-bytevector n)])
@@ -1131,6 +1169,7 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
   (define (holder-info-computer info) (info-field info 'computer))
   (define (holder-info-separate-stderr? info) (and (info-field info 'separate-stderr) #t))
   (define (holder-info-seen info) (info-field info 'seen))
+  (define (holder-info-size info) (info-field info 'size))
 
   (define (encode-status status)
     (cond
@@ -1282,6 +1321,9 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
                    [group (bytes->datum (cdr f))])
                (when answer (answer (and (fixnum? group) group))))
              (loop)]
+            [(fx= (car f) frame-unread)
+             (let ([to (bytes->datum (cdr f))]) (when (integer? to) (process-unread-to-set! p to)))
+             (loop)]
             [else (loop)])))))
 
   ;;; Programs on other computers
@@ -1290,18 +1332,23 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
   ;; for as long as it is joined.
   (define (start-there! id command options call-back starter on-output on-exit on-errors from errors-from tell)
     (let ([p (make-process id (next-number!) command #f call-back
-               #f (options-separate-stderr options) (options-query-on-exit options)
+               (options-terminal options) (options-separate-stderr options) (options-query-on-exit options)
                on-output on-exit on-errors (make-link starter (options-held options) tell) from errors-from)])
       (set! registry (cons p registry))
       p))
 
-  (define (there-joined! p pid seen)
+  (define (there-ready? p) (link-ready? (process-link p)))
+
+  ;; SIZE is what the program's terminal is known to have there.
+  (define (there-joined! p pid seen size)
     (let ([link (process-link p)])
       (with-process-mutex p
         (process-pid-set! p pid)
         (link-ready?-set! link #t)
         (link-held-seen-set! link seen))
       (link-seen-sent-set! link #f)
+      (let ([newest (process-size p)])
+        (unless (or (not newest) (equal? newest size)) (queue-frame! p frame-resize (datum->bytes (list (car newest) (cdr newest))))))
       (when (process-input-closed? p) (queue-frame! p frame-end-input (bytevector)))
       (when (process-stopped? p) (queue-frame! p frame-stop (bytevector)))
       (when (process-exit-sent? p) (queue-frame! p frame-exit-seen (bytevector)))))
@@ -1323,6 +1370,8 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
 
   (define (there-errors! p offset bytes)
     (and (chunk? bytes) (process-errors p) (next-offset? (process-errors p) offset) (begin (take-errors! p offset bytes) #t)))
+
+  (define (there-unread! p to) (process-unread-to-set! p to))
 
   ;; REPORTED? says that the user has been told of STATUS, a condition.
   (define (there-ended! p status reported?)
@@ -1371,7 +1420,7 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
           (guard (c [#t (link-failed! p c)])
             (connected! p
               (launch-holder! place id program arguments options environment (with-mutex (process-mutex p) (process-size p))
-                starter source (host-name) mode #f)
+                starter source (host-name) mode limit #f)
               0 0))))
       p))
 
@@ -1382,8 +1431,9 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
   (define start-limit (make-time 'time-duration 0 10))
 
   ;; Returns a connection to the holder it starts, which begins the
-  ;; program by START-BY, on clock-with-sleep, or never.
-  (define (launch-holder! place id program arguments options environment size starter source computer mode start-by)
+  ;; program by START-BY, on clock-with-sleep, or never, and lets it run
+  ;; AHEAD bytes ahead of a Tuna that reads.
+  (define (launch-holder! place id program arguments options environment size starter source computer mode ahead start-by)
     (let* ([folder (place-socket-folder place)]
            [socket (string-append folder "/" id)]
            [spec (string-append folder "/" id ".spec")]
@@ -1392,7 +1442,7 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
         `((id . ,id) (starter . ,starter) (source . ,source) (computer . ,computer) (program . ,program) (arguments . ,arguments)
           (directory . ,(or (expand-home (options-directory options)) (current-directory))) (environment . ,environment)
           (terminal . ,size)
-          (separate-stderr . ,(options-separate-stderr options)) (mode . ,mode) (log-size . ,limit) (start-by . ,start-by)
+          (separate-stderr . ,(options-separate-stderr options)) (mode . ,mode) (log-size . ,limit) (ahead . ,ahead) (start-by . ,start-by)
           (instance . ,(place-instance-key place)) (data . ,(place-data-folder place)) (socket . ,socket) (log . ,log)
           (started . ,(time-second (current-time 'time-utc)))))
       ;; The spec holds the program's environment, which may hold secrets,
@@ -1464,7 +1514,7 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
            [link (make-link (holder-info-starter info) #f #f)]
            [command (holder-info-command-line info)]
            [p (make-process (holder-info-id info) (next-number!) command #f call-back
-                (let ([size (info-field info 'size)]) (and (pair? size) size))
+                (let ([size (holder-info-size info)]) (and (pair? size) size))
                 (info-field info 'separate-stderr) #t on-output on-exit on-errors link from errors-from)])
       (set! registry (cons p registry))
       (connected! p connection from errors-from)
@@ -1502,8 +1552,10 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
            [write-mutex (make-mutex)]
            [wake (make-condition)]
            [connection #f]
-           [sent 0] [acknowledged 0] [on-the-way '()] [errors-sent 0] [errors-seen 0] [exit-sent? #f] [exit-seen? #f] [stopping? #f] [ending? #f])
+           [unread-told? #t] [sent 0] [acknowledged 0] [on-the-way '()] [errors-sent 0] [errors-seen 0] [exit-sent? #f] [exit-seen? #f] [stopping? #f] [ending? #f])
       (set! limit (spec-ref spec 'log-size))
+      (set! ahead (spec-ref spec 'ahead))
+      (set! may-drop? (eq? mode 'drop))
       (set-reporter!
         (lambda (c)
           (display-condition c (console-error-port))
@@ -1568,9 +1620,15 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
           (with-mutex (process-mutex p)
             (when (eq? connection s)
               (set! connection #f)
-              (when (eq? mode 'drop) (process-dropping?-set! p #t))
+              (left-unread! p)
               (condition-broadcast (process-room p))
               (condition-broadcast wake))))
+        ;; Called with the mutex held, once a Tuna reads again. It is told
+        ;; how far to read to see what was written meanwhile.
+        (define (read-again!)
+          (process-dropping?-set! p #f)
+          (process-unread?-set! p #f)
+          (set! unread-told? #f))
         (define (stop-program!)
           (with-mutex (process-mutex p)
             (set! stopping? #t)
@@ -1590,6 +1648,9 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
                                 [(and (ended? p)
                                       (or exit-seen? (and (or stopping? ending?) (or exit-sent? (not connection)))))
                                  'end]
+                                [(and connection (not unread-told?))
+                                 (set! unread-told? #t)
+                                 (list connection (frame frame-unread (datum->bytes (byte-log-end output))))]
                                 [(and connection (not (process-stopped? p)) (or (< out-from out-end) (< err-from err-end)))
                                  (when (< out-from out-end) (note-sent! out-from out-end))
                                  (set! errors-sent err-end)
@@ -1616,7 +1677,7 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
                 [(eof-object? f) (detach! s) (with-mutex write-mutex (socket-close! s))]
                 [else
                  (let ([type (car f)] [payload (cdr f)])
-                   (when reader-heard (set! reader-heard (current-time 'time-utc)))
+                   (set! reader-heard (current-time 'time-utc))
                    (cond
                      [(fx= type frame-input) (send! p payload)]
                      [(fx= type frame-end-input) (close-input! p)]
@@ -1633,6 +1694,7 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
                       (let ([seen (bytes->datum payload)])
                         (when (and (list? seen) (fx= (length seen) 2) (for-all integer? seen))
                           (with-mutex (process-mutex p)
+                            (when (process-unread? p) (read-again!))
                             (process-dropping?-set! p #f)
                             (acknowledge! (car seen))
                             (condition-broadcast wake)
@@ -1682,7 +1744,7 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
                         (set! acknowledged sent)
                         (set! on-the-way '())
                         (set! errors-sent (if (and (list? from) (fx= (length from) 2) (integer? (cadr from))) (cadr from) 0))
-                        (process-dropping?-set! p #f)
+                        (read-again!)
                         (condition-broadcast wake))
                       (fork-thread (lambda () (attached-reader s))))]
                    [(and (pair? next) (fx= (car next) frame-stop))
@@ -1703,7 +1765,7 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
           (process-seen-set! p 0))
         ;; Its first reader is on the way, and has as long as one that has
         ;; fallen silent.
-        (when (eq? mode 'drop) (set! reader-heard (current-time 'time-utc)))
+        (set! reader-heard (current-time 'time-utc))
         (fork-thread sender)
         (fork-thread watch-instance)
         ;; The hello tells the program's process id.

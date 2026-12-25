@@ -1,6 +1,6 @@
 #!tuna
 (plugin terminal-agents)
-(import (agents) (agents looking) (terminal) (processes) (layout) (buffers) (ask) (saved) (hooks) (tables) (timers)
+(import (agents) (agents looking) (terminal) (paths) (jobs) (processes) (layout) (buffers) (ask) (saved) (hooks) (tables) (timers)
         (terminal-agents shell-line))
 
 (define %self (current-owner))
@@ -122,13 +122,18 @@
         (assertion-violation 'terminal-agents:programs "a title-of procedure returned neither a string nor #f" title))
       (and title (not (string=? title "")) (not (string-ci=? title (%program-title p))) title))))
 
+;; Its program's title, and the computer it runs on when that is another.
+(define (%program-of b p)
+  (let ([computer (paths:computer-name (terminal:directory b))])
+    (if computer (string-append (%program-title p) " on " computer) (%program-title p))))
+
 ;; Agents that name nothing are told apart as their windows are.
 (define (%numbered p b)
   (let* ([name (buffers:name b)] [n (string-length name)])
     (let loop ([i (fx- n 1)])
       (cond
-        [(or (fx< i 0) (not (%suffix? ">" name))) (%program-title p)]
-        [(char=? (string-ref name i) #\<) (string-append (%program-title p) " " (substring name (fx+ i 1) (fx- n 1)))]
+        [(or (fx< i 0) (not (%suffix? ">" name))) (%program-of b p)]
+        [(char=? (string-ref name i) #\<) (string-append (%program-of b p) " " (substring name (fx+ i 1) (fx- n 1)))]
         [else (loop (fx- i 1))]))))
 
 ;;; The commands of each terminal
@@ -323,7 +328,7 @@
       (agents:tell! %source (%job-key j)
         (agents:facts
           [title (or (%job-title j) (%numbered p b))]
-          [program (%program-title p)]
+          [program (%program-of b p)]
           [folder (terminal:directory b)]
           [started (%time (%job-began j))]
           [activity activity]
@@ -552,9 +557,19 @@
 
 ;;; A terminal's start and end
 
+;; The terminals whose computers have yet to say what became of their
+;; programs, each with its program's id. Their agents stay as they were.
+(define %awaited (make-weak-eq-hashtable))
+
+(define (%awaited? id) (exists (lambda (awaited) (string=? id awaited)) (vector->list (hashtable-values %awaited))))
+
+(define (%awaited-buffer id)
+  (find (lambda (b) (equal? id (hashtable-ref %awaited b #f))) (vector->list (hashtable-keys %awaited))))
+
 ;; Its program may have ended by the time this runs, and terminal:exited
 ;; is still to say how.
 (define (%started b)
+  (hashtable-delete! %awaited b)
   (let ([s (%take-kept! (processes:id (terminal:process b)))])
     (hashtable-set! %shells b s)
     (for-each (lambda (j) (when (%job-key j) (%tell-job! b j '() (agents:activity stopped)))) (%shell-stopped s))
@@ -569,24 +584,47 @@
   (let ([s (%shell-of b)])
     (when s
       (%end-job! b s status)
-      (%forget! b s))))
+      (%forget! b s))
+    (%lose-awaited! b #t)))
 
 (define (%killed b)
   (let ([s (%shell-of b)])
-    (when s (%forget! b s))))
+    (when s (%forget! b s))
+    (%lose-awaited! b #f)))
+
+;; SAID? says that its end is told.
+(define (%lose-kept! e said?)
+  (for-each
+    (lambda (v) (when v (%leave! (%kept->job v #f)
+                          (and said? (eq? v (%kept-current e)) (%job-busy? (%kept->job v #f))
+                               (agents:turn (agents:outcome failed) (current-time 'time-utc) "its terminal ended while no Tuna ran")))))
+    (cons (%kept-current e) (%kept-stopped e))))
+
+(define (%tell-awaited! e)
+  (let ([b (%awaited-buffer (%kept-id e))])
+    (define (tell! v activity) (when (and v (vector-ref v 2)) (%tell-job! b (%kept->job v #f) '() activity)))
+    (tell! (%kept-current e) (agents:activity unknown))
+    (for-each (lambda (v) (tell! v (agents:activity stopped))) (%kept-stopped e))))
+
+(define (%lose-awaited! b said?)
+  (let* ([id (hashtable-ref %awaited b #f)] [e (and id (find (lambda (e) (string=? (%kept-id e) id)) %unreturned))])
+    (hashtable-delete! %awaited b)
+    (when e
+      (set! %unreturned (remq e %unreturned))
+      (%lose-kept! e said?)
+      (%save!))))
 
 ;; A program whose holder went too, as at a reboot, has nobody to say so.
 (define (%restored)
-  (let ([lost %unreturned])
-    (set! %unreturned '())
-    (for-each
-      (lambda (e)
-        (for-each
-          (lambda (v) (when v (%leave! (%kept->job v #f)
-                                (and (eq? v (%kept-current e)) (%job-busy? (%kept->job v #f))
-                                     (agents:turn (agents:outcome failed) (current-time 'time-utc) "its terminal ended while no Tuna ran")))))
-          (cons (%kept-current e) (%kept-stopped e))))
-      lost)
+  (for-each
+    (lambda (b)
+      (when (and (terminal:terminal? b) (not (terminal:process b)) (terminal:program-id b))
+        (hashtable-set! %awaited b (terminal:program-id b))))
+    (buffers:all))
+  (let-values ([(awaited lost) (partition (lambda (e) (%awaited? (%kept-id e))) %unreturned)])
+    (set! %unreturned awaited)
+    (for-each %tell-awaited! awaited)
+    (for-each (lambda (e) (%lose-kept! e #t)) lost)
     (%save!)))
 
 ;;; What waits for the end of the batch
@@ -628,7 +666,8 @@
         [else (loop (fx+ i 1))]))))
 
 (define (%open key)
-  (let*-values ([(b s) (%find-shell key)] [(a) (agents:agent %source key)] [(shown) (or (and a (agents:buffer a)) b)])
+  (let*-values ([(b s) (%find-shell key)] [(a) (agents:agent %source key)]
+                [(shown) (or (and a (agents:buffer a)) b (%awaited-buffer (car key)))])
     (and shown
          (begin
            (layout:switch-to-buffer shown)
@@ -649,11 +688,17 @@
         [else (terminal:send! b (%program-stop p))]))))
 
 (define (%end key)
+  (let ([b (%awaited-buffer (car key))])
+    (when b
+      (error 'agents:end (string-append "Not done: " (paths:computer-name (terminal:directory b)) " has not answered yet"))))
   (let*-values ([(b s) (%find-shell key)] [(stopped) (and s (find (%with-key? key) (%shell-stopped s)))])
     (cond
       [stopped (%take-off-the-list! s stopped)]
       [(not (and s ((%with-key? key) (%shell-job s)))) (error 'agents:end "Its program has ended")]
-      [(not (terminal:shell? b)) (processes:stop! (terminal:process b))]
+      [(not (terminal:shell? b))
+       (processes:stop! (terminal:process b))
+       (when (jobs:computer-state (terminal:directory b))
+         (ask:message (format "Not done yet: ~a does not answer; it ends once that does" (paths:computer-name (terminal:directory b)))))]
       [(not (processes:signal-foreground! (terminal:process b) (processes:signal term)))
        (error 'agents:end "Its program could not be reached; open it to end it")])))
 
@@ -669,17 +714,41 @@
 
 (agents:define-source %source (open %open) (stop %stop) (end %end))
 
-(define (%start-choices folder)
-  (let loop ([entries (tables:entries programs)] [titles '()] [choices '()])
+;; What was last found on each other computer: its top folder and the
+;; names.
+(define %found (make-hashtable string-hash string=?))
+
+(define (%look-there! computer names)
+  (let ([found (fold-right (lambda (name path found) (if path (cons name found) found)) '() names (processes:program-path names computer))])
+    (hashtable-set! %found computer found)
+    found))
+
+;; Asked for with no task to wait in, as by a list that is drawn, it goes
+;; by what was found before, and asks for the next time.
+(define (%startable folder names)
+  (let* ([computer (paths:computer folder)] [known (hashtable-ref %found computer #f)])
     (cond
-      [(null? entries) (list-sort (lambda (a b) (string<? (car a) (car b))) choices)]
-      [(or (member (%program-title (cdar entries)) titles) (not (processes:program-path (caar entries)))) (loop (cdr entries) titles choices)]
+      [(string=? computer "/") (filter processes:program-path names)]
+      [(current-task) (%look-there! computer names)]
+      [known]
       [else
-       (let ([name (caar entries)] [title (%program-title (cdar entries))])
-         (loop (cdr entries) (cons title titles)
-           (cons (cons (string-append title " in a terminal")
-                       (lambda () (layout:switch-to-buffer (terminal:start (list name) (processes:options [directory folder])))))
-                 choices)))])))
+       (hashtable-set! %found computer '())
+       (call-as-owner %self (lambda () (spawn-task (lambda (restore) (%look-there! computer names)))))
+       '()])))
+
+(define (%start-choices folder)
+  (let* ([entries (tables:entries programs)] [startable (%startable folder (map car entries))]
+         [name (paths:computer-name folder)] [where (if name (string-append " in a terminal on " name) " in a terminal")])
+    (let loop ([entries entries] [titles '()] [choices '()])
+      (cond
+        [(null? entries) (list-sort (lambda (a b) (string<? (car a) (car b))) choices)]
+        [(or (member (%program-title (cdar entries)) titles) (not (member (caar entries) startable))) (loop (cdr entries) titles choices)]
+        [else
+         (let ([name (caar entries)] [title (%program-title (cdar entries))])
+           (loop (cdr entries) (cons title titles)
+             (cons (cons (string-append title where)
+                         (lambda () (layout:switch-to-buffer (terminal:start (list name) (processes:options [directory folder])))))
+                   choices)))]))))
 
 (define %escape "\x1b;")
 

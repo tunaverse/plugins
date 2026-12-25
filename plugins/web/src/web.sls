@@ -14,7 +14,7 @@
    on-main-thread? open-code-client! post-code-input! post-code-report! close-code-client! wait-until-applied
    add-publication! drop-publication! published-path?
    listening-url as-page-would suspend-for-client-input suspend-holding-client call-holding-client command-waiting?
-   running-input-number started-input-field)
+   running-input-number running-input-age started-input-field)
 
   (define main-thread (get-thread-id))
   (define lock (make-mutex))
@@ -102,7 +102,7 @@
   ;; inherits the parameter but handles no input, so the task is kept.
   (define-record-type handled-input
     (sealed #t)
-    (fields client number task (mutable ended?)))
+    (fields client number task arrived (mutable ended?)))
 
   (define current-input (make-thread-parameter #f))
 
@@ -113,6 +113,21 @@
   (define (running-input-number)
     (let ([i (handling-input)])
       (and i (handled-input-number i))))
+
+  ;; The monotonic clock may stand still while the computer sleeps, and the
+  ;; other may be set back.
+  (define (seconds-since times)
+    (apply max 0
+      (map (lambda (t)
+             (let ([d (time-difference (current-time (time-type t)) t)]) (+ (time-second d) (/ (time-nanosecond d) 1e9))))
+           times)))
+
+  (define (running-input-age)
+    (let ([i (handling-input)])
+      (if i (seconds-since (handled-input-arrived i)) 0)))
+
+  ;; Maps an input's item to when it came, by two clocks.
+  (define arrivals (make-weak-eq-hashtable))
 
   (define started-items (make-weak-eq-hashtable))
 
@@ -481,6 +496,7 @@
          (quit-item-task! c n)
          (client-quits-set! c (cons n (unrun-quits c))))
        (hashtable-set! (client-inputs c) n (make-parked item after applied))
+       (hashtable-set! arrivals item (map current-time '(time-monotonic time-utc)))
        (client-seen-input-set! c (fxmax n (client-seen-input c)))
        (client-seen-report-set! c (fxmax after (client-seen-report c)))
        (advance! c)
@@ -796,7 +812,7 @@
     (spawn-as-web
       (lambda (restore)
         (with-lock (set! queued (fx- queued 1)))
-        (run-handler c #f restore (lambda () (handle-unclaimed c item))))))
+        (run-handler c #f '() restore (lambda () (handle-unclaimed c item))))))
 
   ;; Caller holds the lock.
   (define (leave-answers! c w)
@@ -1017,14 +1033,16 @@
   ;; a quit would wait for the command it is meant to stop. SEQ is an
   ;; input's number, and #f for a report.
   (define (handle c seq item restore)
-    (when seq (with-lock (hashtable-set! started-items c item)))
-    (run-handler c seq restore (lambda () (handle-item c item))))
+    (let ([arrived (with-lock
+                     (when seq (hashtable-set! started-items c item))
+                     (hashtable-ref arrivals item '()))])
+      (run-handler c seq arrived restore (lambda () (handle-item c item)))))
 
   ;; An input whose handler returns or raises is applied; its wind's
   ;; after thunk runs at each of the task's pauses too, which end
   ;; nothing.
-  (define (run-handler c seq restore run)
-    (let* ([t (current-task)] [i (and seq (make-handled-input c seq t #f))])
+  (define (run-handler c seq arrived restore run)
+    (let* ([t (current-task)] [i (and seq (make-handled-input c seq t arrived #f))])
       (dynamic-wind
         (lambda () (timers:set-idle! #f))
         (lambda ()
@@ -2426,6 +2444,10 @@
   (refuse-resumed client who why))
 
 (define (input-number) (running-input-number))
+
+;; For a command that must do nothing late: its input may have waited
+;; behind another.
+(define (input-age) (running-input-age))
 
 (define (input-field client name)
   (unless (client-record? client)
