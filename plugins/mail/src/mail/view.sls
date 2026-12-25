@@ -2,14 +2,14 @@
 (plugin (mail view))
 (import (buffers) (document) (views) (modes) (layout) (files) (ui) (commands) (keys) (hooks) (options) (tables) (web) (haml) (ask)
         (rich-text) (browse-url) (mail store) (mail list) (mail refresher) (mail cleanup) (mail holding)
-        (mail html) (rich-text picture) (mail address) (mail parts))
+        (mail html) (mail design) (mail original) (rich-text picture) (mail address) (mail parts))
 
 (define %self (current-owner))
 
-(define %forms '(readable plain))
+(define %forms '(readable original plain))
 
 (options:define-option form 'readable (lambda (v) (and (memq v %forms) #t))
-  "The form a message of several is shown in first: readable, its HTML as formatted text, or plain, its plain text.")
+  "The form a message of several is shown in first: readable, its HTML as formatted text, original, its HTML as its sender designed it, or plain, its plain text.")
 
 (options:define-option load-pictures? #f boolean?
   "Whether the pictures a message shows from the network are loaded without asking, which tells its sender that it is read, when and from where.")
@@ -51,17 +51,34 @@
 
 (define-record-type (%entry %make-entry %entry?)
   (sealed #t)
-  (fields message sender (mutable tags) forms form open? body files nodes characters pictures))
+  (fields message sender (mutable tags) forms form open? body files nodes characters pictures designs))
+
+;; The text of the pages shown as their senders designed them is right from
+;; the narrowest width to the widest.
+(define-record-type (%designs %make-designs %designs?)
+  (sealed #t)
+  (fields (mutable names) (mutable narrowest) (mutable widest)))
 
 (define-record-type (%thread %make-thread %thread?)
   (sealed #t)
   (fields id subject (mutable list) found (mutable ids) (mutable entries) (mutable older) (mutable more?) forms loaded opened
-          marking (mutable published) (mutable tabs) (mutable pictures-to-read) (mutable refresher))
+          marking (mutable published) (mutable tabs) (mutable pictures-to-read) (mutable refresher)
+          (mutable width))
   (protocol
     (lambda (new)
       (lambda (id subject list found)
         (define (table) (make-hashtable string-hash string=?))
-        (new id subject list found '() '() 0 #f (table) (table) (table) (table) '() '() 0 #f)))))
+        (new id subject list found '() '() 0 #f (table) (table) (table) (table) '() '() 0 #f %width)))))
+
+;; The width in pixels a page last told of one of these pages, by which a
+;; thread not yet drawn is read.
+(define %width 700)
+
+(define %designs-made 0)
+
+(define (%design-name!)
+  (set! %designs-made (fx+ %designs-made 1))
+  (format "mail~a" %designs-made))
 
 ;; A node's attributes hold only plain data, so a buffer's messages are
 ;; kept here, without their text, and a section holds its message's id. An
@@ -109,7 +126,7 @@
           (exists both? children))))
   (cond
     [(exists both? parts) %forms]
-    [(exists (lambda (part) (mail/parts:holds? part "text/html")) parts) '(readable)]
+    [(exists (lambda (part) (mail/parts:holds? part "text/html")) parts) '(readable original)]
     [else '(plain)]))
 
 (define (%sum count items) (fold-left (lambda (n item) (fx+ n (count item))) 0 items))
@@ -307,9 +324,9 @@
 ;; message of many such parts would take the time each of them takes.
 ;; READ-PICTURE, given a part, returns it published or #f, and is #f while
 ;; the message is folded.
-(define (%message-body message form thread-subject pictures read-picture)
+(define (%message-body message form thread-subject pictures read-picture width designs)
   (let ([nodes %most-nodes] [characters %most-characters] [quotations 0] [all-files '()] [in-place (make-eqv-hashtable)]
-        [id (mail/store:message-id message)])
+        [id (mail/store:message-id message)] [spending (make-design-spending)] [refused? #f])
     (define (picture part)
       (let ([p (read-picture part)] [drawn (%pictures-drawn pictures)])
         (when (and p (not (memq p drawn))) (%pictures-drawn-set! pictures (cons p drawn)))
@@ -358,7 +375,7 @@
     ;; A picture sent in the message is read only once the text has been
     ;; converted, which can be refused, and until then its part's number
     ;; stands for its address.
-    (define (html-blocks part text by-content-id)
+    (define (readable-blocks part text by-content-id)
       (guard (c [(too-much-condition? c)
                  (unless (fx> (string-length text) longest-html) (spent! text '()))
                  (let ([size (mail/parts:size-text (mail/store:part-size part))])
@@ -379,6 +396,41 @@
                [blocks (html->blocks text source link-address nodes)])
           (%pictures-network-blocked-set! pictures (fx+ (%pictures-network-blocked pictures) blocked))
           (spent! text (with-pictures blocks named)))))
+    (define (sent-path part)
+      (cond
+        [(not read-picture) (%pictures-unread-until-open?-set! pictures #t) #f]
+        [(picture part) => (lambda (p) (hashtable-set! in-place (mail/store:part-id part) #t) (%published-path p))]
+        [else #f]))
+    ;; HTML that neither form can show is told of once, by the readable
+    ;; one. After a page past a limit the message's others are readable
+    ;; too: each would else be read as far as its limit.
+    (define (design-blocks part text by-content-id)
+      (guard (c [(too-much-condition? c)
+                 (set! refused? #t)
+                 (let ([blocks (readable-blocks part text by-content-id)])
+                   (if (or (null? blocks) (offer? (car blocks)))
+                       blocks
+                       (cons (%note-line (format "The sender's design is ~a to show, so this is its formatted text" (condition-message c))) blocks)))])
+        (let* ([blocked (make-hashtable string-hash string=?)] [name (%design-name!)]
+               [source (lambda (address)
+                         (cond
+                           [(content-id address)
+                            => (lambda (id) (let ([part (hashtable-ref by-content-id id #f)]) (and part (sent-path part))))]
+                           [(picture-address address)
+                            => (lambda (address)
+                                 (or (and (%pictures-network-loaded? pictures) address) (begin (hashtable-set! blocked address #t) #f)))]
+                           [else #f]))]
+               [page (html->design text name width source link-address nodes spending)])
+          (cond
+            [(not page) (readable-blocks part text by-content-id)]
+            [else
+             (%pictures-network-blocked-set! pictures (fx+ (%pictures-network-blocked pictures) (hashtable-size blocked)))
+             (%designs-names-set! designs (cons name (%designs-names designs)))
+             (%designs-narrowest-set! designs (max (%designs-narrowest designs) (cdr (assq 'narrowest (cadr page)))))
+             (%designs-widest-set! designs (min (%designs-widest designs) (cdr (assq 'widest (cadr page)))))
+             (spent! text (list page))]))))
+    (define (html-blocks part text by-content-id)
+      ((if (and (eq? form 'original) (not refused?)) design-blocks readable-blocks) part text by-content-id))
     (define (plain-blocks part text)
       (let* ([shown (if (fx> (string-length text) characters) (substring text 0 characters) text)]
              [rest (- (mail/store:part-size part) (bytevector-length (string->utf8 shown)))]
@@ -550,13 +602,14 @@
 (define (%make-shown t message open?)
   (let* ([forms (%forms-of (mail/store:message-parts message))] [id (mail/store:message-id message)] [form (%wanted-form t id forms)]
          [pictures (%make-pictures (%loads-pictures? t id) 0 #f 0 '())]
-         [read-picture (and (or open? (hashtable-contains? (%thread-opened t) id)) (%picture-reader t message pictures))])
-    (let-values ([(body files) (%message-body message form (%thread-subject t) pictures read-picture)])
+         [read-picture (and (or open? (hashtable-contains? (%thread-opened t) id)) (%picture-reader t message pictures))]
+         [designs (%make-designs '() 0 +inf.0)])
+    (let-values ([(body files) (%message-body message form (%thread-subject t) pictures read-picture (%thread-width t) designs)])
       ;; Only a message opened once more reads the rest, or each refresh
       ;; would read as many again.
       (when (fx> (%pictures-past-limit pictures) 0) (hashtable-delete! (%thread-opened t) id))
       (%make-entry (mail/store:without-text message) (%sender-of (mail/store:message-header message "From"))
-        (mail/store:message-tags message) forms form open? body files (node-count body) (%sum %text-in body) pictures))))
+        (mail/store:message-tags message) forms form open? body files (node-count body) (%sum %text-in body) pictures designs))))
 
 (define (%starts-open? t message newest-id)
   (let ([id (mail/store:message-id message)])
@@ -567,6 +620,7 @@
 (define (%current? t e)
   (let ([id (%entry-id e)] [pictures (%entry-pictures e)])
     (and (eq? (%entry-form e) (%wanted-form t id (%entry-forms e)))
+         (<= (%designs-narrowest (%entry-designs e)) (%thread-width t) (%designs-widest (%entry-designs e)))
          (or (fx= 0 (%pictures-network-blocked pictures)) (not (%loads-pictures? t id)))
          (not (and (%pictures-unread? pictures) (hashtable-contains? (%thread-opened t) id))))))
 
@@ -775,6 +829,20 @@
     (%thread-more?-set! t #t)
     (guard (c [#t (%thread-more?-set! t #f) (raise c)]) (refresh! buffer))))
 
+;; Text a sender hides at one width and shows at another is in the buffer
+;; at the one alone, so a new width past the next of the sender's bounds
+;; reads the message again.
+(define (%width-told client item)
+  (let* ([field (lambda (name) (cdr (or (assoc name item) '(#f . #f))))] [name (field "name")] [width (field "width")])
+    (when (and (string? name) (real? width) (< 0 width 100000))
+      (set! %width width)
+      (for-each
+        (lambda (t)
+          (when (exists (lambda (e) (member name (%designs-names (%entry-designs e)))) (%thread-entries t))
+            (%thread-width-set! t width)
+            (mail/refresher:request! (%thread-refresher t))))
+        (%open-threads)))))
+
 ;;; What point is in
 
 (define (selection view) (%thread-ids (%check-view 'mail/view:selection view)))
@@ -850,7 +918,7 @@
       (document:for-each-child node (fx+ (document:node-start node) 1) (fx- (document:node-end node) 1)
         (lambda (child at)
           (when (and (document:node? child) (not (document:atom? child)))
-            (if (eq? (document:node-kind child) 'rich-text:link) (set! found (cons child found)) (walk child))))))
+            (if (document:node-attribute child 'href #f) (set! found (cons child found)) (walk child))))))
     (when section (walk section))
     (reverse found)))
 
@@ -867,7 +935,7 @@
       (cond
         [(null? (cdr forms)) (ask:message "This message has one form only")]
         [else
-         (let ([before (hashtable-ref wanted id #f)] [next (memq (%entry-form e) forms)])
+         (let ([before (hashtable-ref wanted id #f)] [next (memq (%wanted-form t id forms) forms)])
            (hashtable-set! wanted id (if (pair? (cdr next)) (cadr next) (car forms)))
            (hashtable-set! (%thread-opened t) id #t)
            (guard (c [#t (if before (hashtable-set! wanted id before) (hashtable-delete! wanted id)) (raise c)])
@@ -972,18 +1040,22 @@
 
 ;; A click leaves point before a picture or after it, and a search that
 ;; finds one after it.
-(define (%picture-at doc point)
+(define (%picture-at t doc point)
+  (define (part-of node)
+    (or (document:node-attribute node 'part #f)
+        (let ([p (find (lambda (p) (equal? (%published-path p) (document:node-attribute node 'src #f))) (%thread-published t))])
+          (and p (%published-part-id p)))))
   (define (picture p)
     (and (fx<= 0 p (fx- (document:length doc) 1))
          (let ([token (document:token doc p)])
-           (and (document:node? token) (eq? (document:node-kind token) 'rich-text:image) (document:node-attribute token 'part #f)))))
+           (and (document:node? token) (document:atom? token) (part-of token)))))
   (or (picture point) (picture (fx- point 1))))
 
 (define (file-at view)
   (let* ([message (message-at view)] [doc (buffers:document (views:buffer view))]
          [number (let loop ([node (document:enclosing doc (views:point view))])
                    (cond
-                     [(not node) (%picture-at doc (views:point view))]
+                     [(not node) (%picture-at (%check-view 'mail/view:file-at view) doc (views:point view))]
                      [(eq? (document:node-kind node) %file-kind) (document:node-attribute node 'part)]
                      [else (loop (document:enclosing doc (document:node-start node)))]))])
     (and message number (%part-with-id (mail/store:message-parts message) number))))
@@ -1137,4 +1209,5 @@
 (hooks:add! buffers:killed %note-killed)
 (keys:bind! offer-keymap "RET" %take-offer)
 (keys:bind! offer-keymap "<mouse-1>" %take-offer)
+(tables:set! web:input-handlers "mail-width" %width-told)
 (tables:set! web:stylesheets 'mail-view "view.css")

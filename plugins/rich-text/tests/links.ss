@@ -132,3 +132,23 @@
                   (map (lambda (c) (list (condition-who c) (condition-message c)))
                        (test-runner:reports-during (lambda () (views:call-with-view (view) (lambda () (commands:run rich-text:follow-link)))))))
     (check-raises (buffers-test:raised? 'rich-text:follow-link "not a link") (rich-text:follow-link (document:token (buffers:document b) 1)))))
+
+;; Of no kind of rich-text's, as a link of a page drawn as its sender
+;; designed it is.
+(buffers:define-kind own-link (inline))
+
+(test "a link of another plugin's kind, a node with an address, is followed with the same question"
+  (let* ([link! (lambda (href text)
+                  (let ([b (rich-text-test/page:make (buffers:free-name "own links")
+                             (rich-text:paragraph '() (own-link (if href (list (cons 'href href)) '()) text) "\n"))])
+                    (views:set-buffer! (view) b)
+                    (document:token (buffers:document b) 2)))]
+         [followed (lambda (href text)
+                     (let ([question #f] [link (link! href text)])
+                       (options:set! ask:y-or-n-reader (lambda (q) (set! question q) #f))
+                       (rich-text:follow-link link)
+                       (options:unset! ask:y-or-n-reader)
+                       question))])
+    (check-equal? "The link says www.yourbank.example but goes to login.attacker.test. Open login.attacker.test? "
+      (followed "https://login.attacker.test/" "www.yourbank.example"))
+    (check-raises (buffers-test:raised? 'rich-text:follow-link "not a link") (rich-text:follow-link (link! #f "no address")))))

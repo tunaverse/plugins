@@ -1,0 +1,159 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  /* As wide as there is room, whatever it holds: what a sender's rules
+     ask of the window's width is asked of this. */
+  .mail-original {
+    container: mail-original / inline-size;
+    padding-inline: 1px;
+  }
+
+  .mail-original > tuna-mail-width {
+    display: block;
+  }
+
+  /* The sender's page starts as a browser's does, white, whatever colours
+     Tuna has. The border is Tuna's: without it, a sender could draw on
+     the white of a light Tuna what looks like another message from
+     someone else. Nothing in the page reaches it, since paint is clipped
+     inside it, and it takes no room from the page, whose width the
+     sender's rules know. One wider than the room there is widens it, so the view
+     scrolls sideways to point as it does to any other text: a box that
+     scrolled by itself would keep point out of sight. */
+  .mail-original-page {
+    contain: layout style paint;
+    overflow: clip;
+    position: relative;
+    box-sizing: content-box;
+    inline-size: max(100cqi, var(--mail-original-inline-size, 0px));
+    margin-inline: -1px;
+    border: 1px solid var(--tuna-border);
+    background-color: #fff;
+  }
+
+  /* WebKit takes text for read-only where user-modify is at its initial
+     value, and then no key reaches the buffer. The caret is Tuna's to
+     draw. */
+  .mail-original-page > mailhtml {
+    all: revert-layer;
+    inline-size: 100cqi;
+    -webkit-user-modify: inherit;
+    caret-color: inherit;
+  }
+
+  /* What Tuna's rules say of a table, a link or a heading by its name is
+     not for the sender's: the sender's own rules, the browser's and those
+     of the attributes stand. Spans are Tuna's. */
+  .mail-original-page > mailhtml :where(:not(span, br, .datum *)) {
+    all: revert-layer;
+  }
+
+  /* WebKit gives an empty cell of text that can be edited a line. */
+  .mail-original .mail-original-empty {
+    line-height: 0;
+  }
+
+  /* In no layer of the sender's, so these win. */
+  .mail-original .mail-original-without-effect,
+  .mail-original .mail-original-without-effect::before,
+  .mail-original .mail-original-without-effect::after {
+    box-shadow: none;
+    opacity: 1;
+    transform: none;
+  }
+
+  .mail-original .mail-original-dashed,
+  .mail-original .mail-original-dashed::before,
+  .mail-original .mail-original-dashed::after {
+    border-radius: 0;
+  }
+
+  .mail-original [data-click="clickable"] {
+    cursor: pointer;
+  }
+}
+
+@layer defaults.mail-original {
+  :where(mailhtml) {
+    all: initial;
+    display: block;
+    color: #000;
+    color-scheme: light;
+    cursor: text;
+    white-space: pre-wrap;
+  }
+
+  :where(mailbody) {
+    display: block;
+    margin: 8px;
+  }
+
+  :where(mailp) {
+    display: block;
+    margin-block: 1em;
+  }
+
+  /* As the browser draws the elements they stand for. */
+  :where(mailli) {
+    display: list-item;
+  }
+
+  :where(maildd, maildt, mailheading) {
+    display: block;
+  }
+
+  :where(maildd) {
+    margin-inline-start: 40px;
+  }
+
+  /* Text beside a block has no box of its own. */
+  :where(mailtext) {
+    display: contents;
+  }
+
+  :where(.mail-original-link) {
+    color: #00e;
+    text-decoration: underline;
+  }
+
+  /* A picture not loaded keeps the room its sender gave it. */
+  :where(.mail-original-unloaded) {
+    display: inline-block;
+    outline: 1px dashed #999;
+    outline-offset: -1px;
+    font: 12px/1.3 sans-serif;
+    color: #555;
+    overflow: hidden;
+  }
+
+  /* The Quirks Standard, 3.3: a line whose text and pictures all stand in
+     elements of a size of their own is as high as those. */
+  :where(.mail-original-close-lines .mail-original-pictures > .line, .mail-original-close-lines .mail-original-sized > .line) {
+    font-size: 0;
+  }
+
+  :where(.mail-original-close-lines .mail-original-pictures > .line) {
+    line-height: 0;
+  }
+
+  /* And 3.9: a table starts its text afresh. */
+  :where(.mail-original-quirks table) {
+    font-size: initial;
+    font-weight: initial;
+    font-style: initial;
+    font-variant: initial;
+    line-height: initial;
+    text-align: initial;
+    white-space: pre-wrap;
+  }
+
+  /* And 3.4: the margin a paragraph has by default is none at the start
+     and the end of a cell or the page. */
+  :where(.mail-original-quirks :is(mailbody, td, th) > :is(mailp, blockquote, dl, h1, h2, h3, h4, h5, h6, ol, ul):first-child) {
+    margin-block-start: 0;
+  }
+
+  :where(.mail-original-quirks :is(mailbody, td, th) > :is(mailp, blockquote, dl, h1, h2, h3, h4, h5, h6, ol, ul):last-child) {
+    margin-block-end: 0;
+  }
+}

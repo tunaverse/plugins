@@ -80,6 +80,7 @@
 
 (test "h shows the message's next form and then the first again, for that message, until its thread closes"
   (open! "apple@odd.example")
+  (test-user:press! "h")
   (mail-test/screens:press-until! "h" (lambda () (shows? "plain version, no files")))
   (check (hides? "before the file"))
   (check-equal? '("contract.pdf  3 B") (buttons))
@@ -88,6 +89,7 @@
   (test-user:settle)
   (check (shows? "plain version, no files"))
   (mail-test/screens:press-until! "h" (lambda () (shows? "before the file")))
+  (test-user:press! "h")
   (mail-test/screens:press-until! "h" (lambda () (shows? "plain version, no files")))
   (buffers:kill! (mail-test/screens:shown))
   (open! "apple@odd.example")
@@ -100,6 +102,7 @@
   (check (shows? "see the chart"))
   (open! "html-only@corpus.example")
   (check (shows? "Your leave from 2 January to 9 January was approved."))
+  (open! "latin")
   (mail-test/screens:press-until-said! "h" "This message has one form only")
   (options:unset! mail/view:form)
   (check-equal? #f (guard (c [#t #f]) (options:set! mail/view:form 'pretty) #t)))
@@ -111,6 +114,7 @@
   (check (mail-test/maildir:contains? (mail-test/screens:refused-by "h") "could not start no-such-notmuch"))
   (options:unset! mail/store:notmuch-program)
   (check (shows? "Everything in the shop is reduced"))
+  (test-user:press! "h")
   (mail-test/screens:press-until! "h" (lambda () (shows? "View this email in your browser."))))
 
 (test "bytes in no encoding, in a text and in a header, are shown as U+FFFD, and control characters not at all"

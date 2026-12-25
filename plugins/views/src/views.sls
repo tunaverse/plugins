@@ -3480,10 +3480,22 @@
                          (haml (:div.view-lines ([slot "measure"] [data-tuna-from lo] [data-tuna-to to]) html)))))))
            (client-view-routes cs))))
 
-  (define (note-point-row! ctx id s e)
-    (when (and id (not (context-point-row ctx)))
+  ;; The row's start, by which its element is given an id.
+  (define (note-point-row! ctx s e)
+    (when (and (context-marks? ctx) (not (context-point-row ctx)))
       (let ([p (point-of (car (view-record-cursors (context-view ctx))))])
-        (when (fx<= s p e) (context-point-row-set! ctx id)))))
+        (when (fx<= s p e) (context-point-row-set! ctx s)))))
+
+  ;; The page's morph pairs a row by its id, since the rows drawn change,
+  ;; or move, as a terminal's do. The elements of a node drawn whole are
+  ;; all in every screen, and the morph climbs from each id to the top of
+  ;; the page, so in a large table the ids cost more than all else: only
+  ;; the row the page keeps in view, which it looks up by its id, has one
+  ;; there.
+  (define (without-ids?) (and (in-whole?) (in-element)))
+
+  (define (row-id ctx s)
+    (and (or (not (without-ids?)) (eqv? s (context-point-row ctx))) (item-id ctx s)))
 
   (define (gutter-entries? entries)
     (and (list? entries)
@@ -3724,7 +3736,8 @@
            [native? (not (eq? state 'off))]
            [primary (car (view-record-cursors v))]
            [carets (carets-of v ctx)]
-           [point (or (context-point ctx) (and (pair? carets) (vector-ref (car carets) 2)) (context-point-row ctx))]
+           [point (or (context-point ctx) (and (pair? carets) (vector-ref (car carets) 2))
+                      (let ([s (context-point-row ctx)]) (and s (item-id ctx s))))]
            [keep (keep-prop v cs point)]
            [scale (and (not (fx= (text-scale) 0)) (number-text (inexact (expt (text-scale-step) (text-scale)))))]
            [gutter (context-gutter ctx)]
@@ -4001,13 +4014,13 @@
                 [covering (if (document:atom? node) (covering-spans ctx start end) '())]
                 [own (filter cdr
                        (list (cons "contenteditable" (and (document:atom? node) "false"))
-                             (cons "id" (item-id ctx start))
+                             (cons "id" (and (or (not (without-ids?)) (eq? cursor 'primary)) (item-id ctx start)))
                              (cons "data-to" (number->string end)) (cons "data-tuna-at" (node-mark node start))
                              (cons "data-tuna-row" (let ([row (and whole? (take-rows! ctx 1))]) (and row (number->string row))))
                              (cons "data-region" (atom-in-region? ctx node)) (cons "data-click" (node-click ctx node))))])
            (when cursor (context-outlined-set! ctx (cons start (context-outlined ctx))))
            (when (eq? cursor 'primary) (context-point-set! ctx (item-id ctx start)))
-           (when whole? (note-point-row! ctx (item-id ctx start) start (fx- end 1)))
+           (when whole? (note-point-row! ctx start (fx- end 1)))
            (let ([classes (append (if whole? '("whole") '())
                                   (case cursor [(primary) '("at-cursor" "primary")] [(other) '("at-cursor")] [else '()]))])
              (if (element? html)
@@ -4426,7 +4439,7 @@
            [text? (or (exists text-piece? items) (and (in-element) (exists (lambda (item) (fills-line? doc item)) items)))])
       (define (whole)
         (let ([start (if (pair? items) (item-start (car items)) rs)] [row (take-rows! ctx 1)])
-          (when (context-marks? ctx) (note-point-row! ctx (item-id ctx start) start re))
+          (note-point-row! ctx start re)
           (line-html ctx start
                      (line-content ctx items rs re (line-gutter-html ctx line rs #f)) text? row)))
       (cond
@@ -4435,7 +4448,7 @@
          (let*-values ([(s) (cut-line-start cut)] [(first) (cut-line-first cut)]
                        [(from upto) (drawn-pieces ctx cut)]
                        [(row) (take-rows! ctx (fx- upto from))])
-           (when (context-marks? ctx) (note-point-row! ctx (item-id ctx s) s re))
+           (note-point-row! ctx s re)
            (let loop ([i from] [run items] [at rs] [gutter (line-gutter-html ctx line rs (cons s from))] [pieces '()])
              (cond
                [(fx>= i upto) (line-html ctx s (reverse pieces) text? (and row (fx- row (fx- from first))))]
@@ -4454,7 +4467,7 @@
         [(and (context-pieces ctx) (hashtable-ref (context-pieces ctx) rs #f))
          => (lambda (pieces)
               (let ([row (take-rows! ctx 1)])
-                (when (context-marks? ctx) (note-point-row! ctx (item-id ctx rs) rs re))
+                (note-point-row! ctx rs re)
                 (line-html ctx rs
                            (sideways-content ctx items re cut pieces (line-gutter-html ctx line rs #f)) text? row)))]
         [else (whole)])))
@@ -4545,7 +4558,7 @@
   ;; A piece's id is its line's and its index, so an edit inside the line
   ;; before it, which moves its text, keeps the element.
   (define (piece-id ctx s i)
-    (let ([id (item-id ctx s)]) (and id (string-append id "-" (number->string i)))))
+    (let ([id (row-id ctx s)]) (and id (string-append id "-" (number->string i)))))
 
   (define (piece-html ctx s i number a z content)
     (if (context-marks? ctx)
@@ -4580,11 +4593,11 @@
     (cond
       [(in-element)
        (let ([marks? (context-marks? ctx)])
-         (haml (:span.line ([id (and marks? (item-id ctx rs))] [data-tuna-row row] [data-tuna-at (and marks? (text-mark rs))])
+         (haml (:span.line ([id (and marks? (row-id ctx rs))] [data-tuna-row row] [data-tuna-at (and marks? (text-mark rs))])
                  content
                  (unless text? (:br)))))]
       [(context-marks? ctx)
-       (haml (:div.line ([id (item-id ctx rs)] [data-tuna-row row] [data-tuna-at "t" rs])
+       (haml (:div.line ([id (row-id ctx rs)] [data-tuna-row row] [data-tuna-at "t" rs])
                content
                (unless text? (:br))))]
       [else

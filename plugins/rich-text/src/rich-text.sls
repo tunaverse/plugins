@@ -177,7 +177,7 @@
 
 (commands:define-command (follow-link [link (ui:pushed-button)])
   "Opens the address of the link pushed in a new tab of the browser whose click or key ran the command, asking first when the link or its address reads as another site."
-  (unless (and (document:node? link) (eq? (document:node-kind link) `rich-text:link))
+  (unless (and (document:node? link) (or (eq? (document:node-kind link) `rich-text:link) (document:node-attribute link `href #f)))
     (assertion-violation `rich-text:follow-link "not a link" link))
   (let* ([client (web:current-client)] [href (document:node-attribute link `href #f)]
          [doc (document:node-document link)] [start (document:node-start link)]

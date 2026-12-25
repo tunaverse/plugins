@@ -60,6 +60,21 @@
     (check-equal? "0" (attribute table "data-tuna-row"))
     (check-equal? '(#f #f) (map (lambda (l) (attribute l "data-tuna-row")) (test-user:elements e "line")))))
 
+(test "among the elements of a node drawn whole nothing has an id but the row point is in, or the atom it is at"
+  (let* ([v (shown (of grid "table" '() (of boxes "tr" '() (of text "td" '() "a\n") (of text "td" '() "b\n") (of text "td" '() (of atom "img" '()) "\n"))
+                       (of boxes "tr" '() (of boxes "td" '() (of atom "img" '())))))]
+         [ids-at (lambda (p)
+                   (views:set-point! v p)
+                   (let ([table (car (test-user:elements (drawn v) "whole"))])
+                     (check (attribute table "id"))
+                     (map (lambda (e) (or (attribute e "class") (attribute e "data-tuna-at")))
+                          (filter (lambda (e) (not (eq? e table))) (test-user:elements-with table "id")))))])
+    (check-equal? '("line") (ids-at 4))
+    (check-equal? '("line") (ids-at 9))
+    (check-equal? (list "whole at-cursor primary") (ids-at 21))
+    (views:set-cursor! (views:add-cursor! v 4) 4 #f)
+    (check-equal? (list "whole at-cursor primary") (ids-at 21))))
+
 (commands:define-command (act) "Does nothing." (void))
 (tables:define-table link-keys)
 (keys:bind! link-keys "<mouse-1>" act)

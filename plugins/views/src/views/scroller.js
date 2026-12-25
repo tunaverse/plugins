@@ -1152,13 +1152,25 @@ function start(host, root) {
 
   // Where the caret of a cursor is painted, against the window: at the
   // edge of the text its side names, as tall as the line of text there.
-  function caretAt(marks, pos, side, shift) {
-    const c = read(rowsNear(marks, pos, shift), 0, foreign, shift).caret(pos, side)
-    if (c === null) return null
-    const line = parseFloat(getComputedStyle(c.el).lineHeight)
-    const tall = line > c.bottom - c.top
-    const middle = (c.top + c.bottom) / 2
-    return { x: c.x, top: tall ? middle - line / 2 : c.top, bottom: tall ? middle + line / 2 : c.bottom }
+  // A row may be a node drawn whole, of thousands of elements, that holds
+  // each line's end of a region, so what is read of it answers for every
+  // place asked in it. The answers are for one layout.
+  function caretsAt(marks, shift) {
+    let rows = null
+    let reader = null
+    return (pos, side) => {
+      const near = rowsNear(marks, pos, shift)
+      if (rows === null || near.length !== rows.length || near.some((row, i) => row !== rows[i])) {
+        rows = near
+        reader = read(near, 0, foreign, shift)
+      }
+      const c = reader.caret(pos, side)
+      if (c === null) return null
+      const line = parseFloat(getComputedStyle(c.el).lineHeight)
+      const tall = line > c.bottom - c.top
+      const middle = (c.top + c.bottom) / 2
+      return { x: c.x, top: tall ? middle - line / 2 : c.top, bottom: tall ? middle + line / 2 : c.bottom }
+    }
   }
 
   function lay(box, marks) {
@@ -1185,15 +1197,15 @@ function start(host, root) {
     if (live()) {
       const o = caretBox.getBoundingClientRect()
       const [left, top] = [o.left, o.top]
-      const own = ownMarks()
       const shown = displayed(host)
+      const caretAt = caretsAt(ownMarks(), shown?.shift)
       const region = shown === null ? null : shownRegion(shown)
       for (const [pos, side, primary] of shown === null ? props.carets : [[shown.cursor.point, shown.cursor.side, true]]) {
-        const c = caretAt(own, pos, side, shown?.shift)
+        const c = caretAt(pos, side)
         if (c !== null) carets.push({ part: primary ? 'caret primary' : 'caret', x: Math.min(c.x - left, caretBox.clientWidth - 2), y: c.top - top, size: c.bottom - c.top })
       }
       for (const pos of region === null ? props.regions.ends : region.ends) {
-        const c = caretAt(own, pos, 1, shown?.shift)
+        const c = caretAt(pos, 1)
         if (c !== null) ends.push({ part: 'region-end', x: c.x - left, y: c.top - top, size: c.bottom - c.top })
       }
     }
@@ -1308,8 +1320,8 @@ function start(host, root) {
     if (to === true) {
       const primary = props.carets.find((c) => c[2])
       const shown = displayed(host)
-      const c = shown !== null ? caretAt(ownMarks(), shown.cursor.point, shown.cursor.side, shown.shift)
-        : primary === undefined ? null : caretAt(ownMarks(), primary[0], primary[1])
+      const c = shown !== null ? caretsAt(ownMarks(), shown.shift)(shown.cursor.point, shown.cursor.side)
+        : primary === undefined ? null : caretsAt(ownMarks())(primary[0], primary[1])
       if (c === null) return null
       const o = corner()
       return { along: [c.top - o.y, c.bottom - o.y], across: [c.x - o.x, c.x - o.x + 2] }

@@ -103,7 +103,7 @@
 (test "in the plain form a picture is above the buttons, and one of no picture's type is a button alone and is no longer served"
   (let ([before (paths (mail-test/screens:shown))])
     (check-equal? '()
-      (published-during (lambda () (mail-test/screens:press-until! "h" (lambda () (shows? "the plain text"))))))
+      (published-during (lambda () (test-user:press! "h") (mail-test/screens:press-until! "h" (lambda () (shows? "the plain text"))))))
     (check-equal? '(("one.png" 60 40)) (look (mail-test/screens:shown)))
     (check-equal? '("one.png  100 B" "two.png  100 B") (buttons))
     (check-equal? '(#t #f) (map web:published? (list (car before) (cadr before))))

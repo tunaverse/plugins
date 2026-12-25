@@ -2,21 +2,10 @@
   (export clean-text clean-body
           html->blocks text->blocks blocks->text node-count link-address picture-address content-id
           &too-much too-much-condition? longest-html)
-  (import (chezscheme) (html read) (html tree)
+  (import (chezscheme) (html tree) (mail elements)
           (only (url) string->url url-scheme url->string percent-decode))
 
-  (define (dropped? c)
-    (or (memv c '(#\xad #\x34f #\x61c #\x180e #\x200b #\x200e #\x200f #\xfeff #\xfffc))
-        (char<=? #\x202a c #\x202e)
-        (char<=? #\x2060 c #\x206f)
-        (char<=? #\xe0000 c #\xe007f)
-        (eq? (char-general-category c) 'Cc)))
-
   (define longest 500)
-
-  ;; A joiner shapes the letters and emoji it stands between, so it goes
-  ;; only where nothing stands before it.
-  (define (joiner? c) (memv c '(#\x200c #\x200d)))
 
   (define clean-text
     (case-lambda
@@ -40,12 +29,6 @@
                     (put-char out c)
                     (loop (fx+ i 1) (fx+ written (if space? 2 1)) #f)])))))]))
 
-  (define-condition-type &too-much &error make-too-much too-much-condition?)
-
-  (define (too-much reason)
-    (raise (condition (make-too-much) (make-who-condition 'html->blocks) (make-message-condition reason))))
-
-  (define longest-html 500000)
   (define most-nodes 20000)
   (define most-cells 500)
   (define longest-cell 200)
@@ -116,14 +99,6 @@
 
   (define (new-sink) (make-sink '() '() 'rich-text:paragraph '()))
 
-  (define (white? c) (memv c '(#\space #\tab #\newline #\return #\page)))
-
-  (define (trimmed s)
-    (let* ([n (string-length s)]
-           [start (let loop ([i 0]) (if (and (fx< i n) (char<=? (string-ref s i) #\space)) (loop (fx+ i 1)) i))]
-           [end (let loop ([i n]) (if (and (fx> i start) (char<=? (string-ref s (fx- i 1)) #\space)) (loop (fx- i 1)) i))])
-      (substring s start end)))
-
   (define (index-of s c start end)
     (let loop ([i start])
       (cond [(fx= i end) #f] [(char=? (string-ref s i) c) i] [else (loop (fx+ i 1))])))
@@ -145,23 +120,7 @@
          (loop (fx- i 1) (fx- i 1) (if (fx= i end) found (cons (substring s i end) found)))]
         [else (loop (fx- i 1) end found)])))
 
-  (define (whole s)
-    (and s
-         (let loop ([i 0] [n 0])
-           (if (and (fx< i (string-length s)) (fx< i 5) (char<=? #\0 (string-ref s i) #\9))
-               (loop (fx+ i 1) (fx+ (fx* n 10) (fx- (char->integer (string-ref s i)) 48)))
-               (and (fx> i 0) (not (and (fx< i (string-length s)) (char=? (string-ref s i) #\%))) n)))))
-
-  ;; A document copies an attribute's string for each node unless it is
-  ;; immutable, and one long address can be the link of 20,000 nodes.
-  (define (shared v) (if (string? v) (string->immutable-string v) v))
-
   (define (link-to link address) (shared (and address (link address))))
-
-  (define (attribute el name)
-    (let ([a (find (lambda (a) (and (not (html-attribute-namespace a)) (string=? (html-attribute-name a) name)))
-                   (html-element-attributes el))])
-      (and a (html-attribute-value a))))
 
   (define (lower-attribute el name) (let ([v (attribute el name)]) (and v (string-downcase v))))
 
@@ -362,20 +321,10 @@
              [more (if (null? rest) '() (cons (car rest) (joined (cdr rest))))])
         (if (string=? text "") more (cons text more)))))
 
-  (define dropped-names
-    '("head" "title" "base" "link" "meta" "style" "script" "template" "iframe" "object" "embed" "svg" "math" "audio" "video"
-      "canvas" "map" "input" "select" "textarea" "datalist" "progress" "meter" "dialog" "rp" "colgroup" "frameset"))
-
   (define block-names
     '("address" "article" "aside" "body" "caption" "dd" "details" "dir" "div" "dl" "dt" "fieldset" "figcaption" "figure"
       "footer" "form" "header" "hgroup" "html" "legend" "li" "main" "nav" "noscript" "section" "summary" "table" "tbody" "td"
       "tfoot" "th" "thead" "tr"))
-
-  (define (html? node) (and (html-element? node) (eq? (html-element-namespace node) 'html)))
-
-  (define (contents el)
-    (let ([children (html-element-children el)])
-      (if (and (pair? children) (html-template-contents? (car children))) '() children)))
 
   (define (named? el . names) (and (member (html-element-name el) names) #t))
 
@@ -729,12 +678,9 @@
       [(html picture link) (html->blocks html picture link most-nodes)]
       [(html picture link most)
        (check-converters 'html->blocks html "not HTML" picture link most)
-       (when (fx> (string-length html) longest-html) (too-much "too large"))
-       (let* ([document (guard (c [(html-nesting-limit-condition? c) (too-much "nested too deeply")]
-                                  [(html-element-limit-condition? c) (too-much "in too many pieces")])
-                          (read-html html))]
-              [blocks (blocks->datums (blocks-in (make-converter picture link) (html-document-children document) plain))])
-         (when (fx> (node-count blocks) (fxmin most most-nodes)) (too-much "in too many pieces"))
+       (let ([blocks (blocks->datums
+                       (blocks-in (make-converter picture link) (html-document-children (read-page 'html->blocks html)) plain))])
+         (when (fx> (node-count blocks) (fxmin most most-nodes)) (too-much 'html->blocks "in too many pieces"))
          blocks)]))
 
   ;; An address ends where browse-url:url-at ends it.

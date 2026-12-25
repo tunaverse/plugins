@@ -171,6 +171,32 @@
     (check-equal? rest (places))
     (press! "C-g")))
 
+(define (rows n)
+  (apply views-test/own:of views-test/own:grid "table" '()
+    (map (lambda (i) (views-test/own:of views-test/own:boxes "tr" '() (views-test/own:of views-test/own:text "td" '() (format "row ~a\n" i)))) (iota n))))
+
+;; What a key costs in styles the page reads, as its reader asks one of
+;; each element once.
+(define (styles-read key)
+  (evaluate "(() => { const own = window.getComputedStyle; window.__read = 0; window.getComputedStyle = (...a) => { window.__read++; return own(...a); }; window.__own = own; })()")
+  (press! key)
+  (let ([n (evaluate "(() => { window.getComputedStyle = window.__own; return window.__read; })()")]) n))
+
+(test "a key with the region over a large table reads the table no more often than one with the region over a line of it"
+  (show! (list (rows 60)))
+  (go! (at "row 58"))
+  (press! "C-SPC")
+  (let ([few (styles-read "C-b")])
+    (press! "C-g")
+    (go! (at "row 58"))
+    (press! "C-SPC")
+    (go! (at "row 2"))
+    (let ([many (styles-read "C-b")])
+      (check (> few 60))
+      (check (< many (* 2 few))))
+    (press! "C-g"))
+  (show! (views-test/own:sample)))
+
 (define (node-around text kind-tag)
   (let ([d (doc)])
     (let loop ([n (document:enclosing d (at text))])

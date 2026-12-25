@@ -54,6 +54,9 @@
                  "/files/1/x.css")))
   (check-equal? "no-store" (web-test/http:header (web-test/http:get "/") "cache-control")))
 
+(test "the page has its browser name Tuna's address to no other server"
+  (check-equal? "same-origin" (web-test/http:header (web-test/http:get "/") "referrer-policy")))
+
 ;; Ports from free-port stay bound by this process and are not in the
 ;; range a default port takes, so no other Tuna listens on one while the
 ;; test looks.

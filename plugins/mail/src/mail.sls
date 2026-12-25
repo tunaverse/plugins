@@ -329,7 +329,7 @@
   (or (mail/view:message-at (views:current)) (error who "No message here")))
 
 (commands:define-command (toggle-form)
-  "Shows the message at point in its next form, formatted text or plain text, until its thread closes."
+  "Shows the message at point in its next form, formatted text, as its sender designed it or plain text, until its thread closes."
   (mail/view:toggle-form! (%message-at-point 'mail:toggle-form))
   (void))
 

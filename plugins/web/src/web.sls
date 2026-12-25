@@ -1936,8 +1936,10 @@
         (body-content first)
         (raw-html "</body>"))))
 
+  ;; A picture may be on a stranger's server, and one a style names can say
+  ;; nothing of its own about telling that server the address of this Tuna.
   (define page-headers
-    '(("content-type" . "text/html; charset=utf-8") ("cache-control" . "no-store")))
+    '(("content-type" . "text/html; charset=utf-8") ("cache-control" . "no-store") ("referrer-policy" . "same-origin")))
 
   (define first-screen-wait 10)
 
