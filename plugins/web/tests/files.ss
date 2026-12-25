@@ -68,16 +68,62 @@
     (tables:remove! web:stylesheets 'extra)
     (check-equal? (list (string-append "#" (car link)) "remove" '()) (head-patch (next)))))
 
+(define (tag path) (web-test/http:header (web-test/http:get path) "etag"))
+
+(define (conditional method path . fields)
+  (let ([r (web-test/http:request method path (map (lambda (field) (cons "if-none-match" field)) fields) #f)])
+    (list (web-test/http:status r) (web-test/http:header r "etag") (web-test/http:header r "cache-control")
+          (web-test/http:body r))))
+
+(test "If-None-Match that names a file's entity tag, weakly, in a list or a second line, or as *, is answered 304 without the file"
+  (for-each
+    (lambda (path)
+      (let* ([t (tag path)] [not-modified (list 304 t "no-cache" "")])
+        (check-equal? (list not-modified not-modified not-modified not-modified not-modified)
+          (list (conditional "GET" path t)
+                (conditional "GET" path (string-append "W/" t))
+                (conditional "GET" path (format "\"other\", W/~a, \"last\"" t))
+                (conditional "GET" path "\"other\"" t)
+                (conditional "GET" path "*")))))
+    (list (at "styler.css") (at "fonts/mono.woff2") "/web/tuna.js")))
+
+(test "If-None-Match that does not name the tag is answered with the file, and a missing file is not found whatever it names"
+  (let* ([path (at "fonts/mono.woff2")] [t (tag path)] [whole (list 200 t "no-cache" "wOF2")])
+    (check-equal? (list whole whole whole)
+      (list (conditional "GET" path "\"other\"")
+            (conditional "GET" path (substring t 1 (- (string-length t) 1)))
+            (conditional "GET" path ""))))
+  (check-equal? 404 (car (conditional "GET" (at "fonts/none.woff2") "*"))))
+
+;; A file's time moves in steps of a few milliseconds.
+(test "a file changed on disk, its length the same, no longer matches its old tag"
+  (let* ([path (at "fonts/mono.woff2")] [old (tag path)])
+    (timers:sleep 0.05)
+    (write-file! "lib/fonts/mono.woff2" "wOF3")
+    (let ([answer (conditional "GET" path old)])
+      (check (not (equal? old (cadr answer))))
+      (check-equal? (list 200 (tag path) "no-cache" "wOF3") answer))))
+
+(test "HEAD is answered as GET is, without the file, and no other method is conditional"
+  (let* ([path (at "styler.css")] [t (tag path)] [r (web-test/http:request "HEAD" path '() #f)])
+    (check-equal? (list 200 t "23" "")
+      (list (web-test/http:status r) (web-test/http:header r "etag") (web-test/http:header r "content-length")
+            (web-test/http:body r)))
+    (check-equal? (list 304 t "no-cache" "") (conditional "HEAD" path t))
+    (check-equal? (list 200 t "no-cache" "main { color: black; }\n") (conditional "POST" path t))))
+
 ;; A file is checked for a change at most once a second, so the test
 ;; waits that long after the last check.
 (test "a file changed on disk is read again when a screen is given, and reaches the page before the screen"
+  (define old (tag (at "styler.css")))
   (write-file! "lib/styler.css" "main { color: blue; }\n")
   (timers:sleep 1.1)
   (web:send-screen! (car (web:clients)) (haml (:p "after")) "Tuna")
   (let ([events (web-test/http:take p 2)])
     (check-equal? (list #f #f (list (list (link-id) (string-append (at "styler.css") "?v=2")))) (head-patch (car events)))
     (check-equal? '(screen 1 0 ((p "after"))) (cadr events)))
-  (check-equal? '(200 "text/css; charset=utf-8" "main { color: blue; }\n") (file (at "styler.css"))))
+  (check-equal? '(200 "text/css; charset=utf-8" "main { color: blue; }\n") (file (at "styler.css")))
+  (check-equal? 200 (car (conditional "GET" (at "styler.css") old))))
 
 (test "an absolute path names the file itself"
   (tables:set! web:stylesheets 'absolute (home-file "extra.css"))

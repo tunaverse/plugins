@@ -192,7 +192,7 @@
             out
             (let ([b (read-u8 c)])
               (if (eof-object? b)
-                  (begin (bytevector-truncate! out i) out)
+                  (bytevector-truncate! out i)
                   (begin (bytevector-u8-set! out i b) (loop (fx+ i 1)))))))))
 
   (define (read-head c)

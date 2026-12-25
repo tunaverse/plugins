@@ -1745,11 +1745,41 @@
 
   (define not-found (response 404 '(("content-type" . "text/plain")) "Not found\n"))
 
-  (define (file-response path bytes)
+  (define (entity-tag time bytes)
+    (format "\"~x-~x-~x\"" (time-second time) (time-nanosecond time) (bytevector-length bytes)))
+
+  ;; A tag is quoted and holds no quote, so a list of tags names TAG
+  ;; exactly when TAG is in its text, whatever W/ stands before it: the
+  ;; weak comparison.
+  (define (names-tag? field tag)
+    (or (string=? field "*")
+        (let ([n (string-length tag)])
+          (let loop ([i 0])
+            (and (fx<= (fx+ i n) (string-length field))
+                 (or (string=? (substring field i (fx+ i n)) tag)
+                     (loop (fx+ i 1))))))))
+
+  (define (not-modified? request tag)
+    (and (member (request-method request) '("GET" "HEAD"))
+         (exists (lambda (header)
+                   (and (string-ci=? (car header) "if-none-match") (names-tag? (cdr header) tag)))
+                 (request-headers request))))
+
+  (define (file-response request path time bytes)
     (if bytes
-        (response 200 (list (cons "content-type" (content-type path)) '("cache-control" . "no-cache"))
-          bytes)
+        (let* ([tag (entity-tag time bytes)]
+               [headers (list (cons "etag" tag) '("cache-control" . "no-cache"))])
+          (if (not-modified? request tag)
+              (response 304 headers "")
+              (response 200 (cons (cons "content-type" (content-type path)) headers) bytes)))
         not-found))
+
+  ;; The time is read before the bytes, so a change between the two gives
+  ;; new bytes an old tag, which the next request replaces, and never old
+  ;; bytes a new tag, which would keep them in the browser.
+  (define (disk-file-response request path)
+    (let* ([time (modification-time path)] [bytes (and time (file-bytes path))])
+      (file-response request path time bytes)))
 
   (define (split-path path)
     (let loop ([i (fx- (string-length path) 1)] [end (string-length path)] [parts '()])
@@ -1777,8 +1807,7 @@
   (define (page-file request)
     (let ([file (relative-path (request-parts request "/web/"))])
       (if file
-          (let ([path (string-append page-folder "/" file)])
-            (file-response path (file-bytes path)))
+          (disk-file-response request (string-append page-folder "/" file))
           not-found)))
 
   (define (served-file request)
@@ -1794,12 +1823,10 @@
           (cond
             [f
              (if (string=? file (path-last (head-file-path f)))
-                 (file-response file (head-file-bytes f))
-                 (let ([path (string-append (path-parent (head-file-path f)) "/" file)])
-                   (file-response path (file-bytes path))))]
+                 (file-response request file (head-file-time f) (head-file-bytes f))
+                 (disk-file-response request (string-append (path-parent (head-file-path f)) "/" file)))]
             [(and e (string=? (cadr parts) (file-entry-last e)))
-             (let ([path (string-append (file-entry-folder e) "/" file)])
-               (file-response path (file-bytes path)))]
+             (disk-file-response request (string-append (file-entry-folder e) "/" file))]
             [else not-found])))))
 
   (define published (make-hashtable string-hash string=?))
