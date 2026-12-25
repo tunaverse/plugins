@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (views) (buffers) (options) (test-user) (views-test page) (views-test text))
+(import (tuna) (test) (test-runner) (views) (buffers) (document) (options) (test-user) (tables) (views-test page) (views-test text) (views-test md))
 
 (options:set! views:scroll-margin 2 views:wrap-lines #f)
 
@@ -31,6 +31,44 @@
     (check-equal? '("view-anchor")
       (remove "line" (map (lambda (x) (test-user:element-attribute x "class")) (test-user:elements-with line "class"))))
     (check-equal? '#(#(9 1 #t)) (views-test/page:prop e "carets"))))
+
+(test "an anchor where a span starts, or inside it, is drawn in the span's element, before the text there; one where the span ends is drawn after the element"
+  (buffers:define-layer cells)
+  (views:remove-anchor! a)
+  (let ([text (buffers:make (buffers:free-name "spanned") "alpha beta gamma\n")])
+    (buffers:add-span! (buffers:layer text cells) 7 11 '((face . match)))
+    (for-each
+      (lambda (position inside before)
+        (let* ([w (views:make text)] [anchor (views:add-anchor! w position)] [e (views-test/page:view-element desktop w)]
+               [span (car (test-user:elements-with e "data-face"))])
+          (check-equal? (list position inside) (list position (length (test-user:elements span "view-anchor"))))
+          (check-equal? before
+            (let loop ([xs (cddr (if (= inside 1) span (car (test-user:elements e "line"))))] [text ""])
+              (if (or (null? xs) (and (pair? (car xs)) (equal? "view-anchor" (test-user:element-attribute (car xs) "class"))))
+                  text
+                  (loop (cdr xs) (string-append text (if (string? (car xs)) (car xs) (if (eq? (caar xs) '@) "" (test-user:element-text (car xs)))))))))))
+      '(7 9 11) '(1 1 0) '("" "be" "alpha beta")))
+  (set! a (views:add-anchor! v 9)))
+
+(test "an anchor where a span starts with no text of the line after it, before a node, a fold or the line's end, adds no element of the span's"
+  (let* ([text (buffers:make (buffers:free-name "noded")
+                 (views-test/md:doc '() (views-test/md:para '() "one " (views-test/md:link '((href . "x")) "two") " three\n")))]
+         [w (views:make text)] [here 0]
+         [cover (lambda (view client start end) (if (eq? view w) (list (list here (+ here 3) '((face . match)))) '()))])
+    (define (faced-around at)
+      (set! here at)
+      (let* ([anchor (views:add-anchor! w at)] [e (views-test/page:view-element desktop w)])
+        (views:remove-anchor! anchor)
+        (check-equal? 1 (length (test-user:elements e "view-anchor")))
+        (map test-user:element-text (test-user:elements-with e "data-face"))))
+    (tables:set! views:span-sources cover 10)
+    (let ([node (document:node-start (document:enclosing (buffers:document text) 8))])
+      (check-equal? '("tw") (faced-around node))
+      (check-equal? '("two") (faced-around (+ node 1)))
+      (check-equal? '() (faced-around (- (document:length (buffers:document text)) 3)))
+      (views:fold! w (- node 3) (- node 1))
+      (check-equal? '(" ") (faced-around (- node 3))))
+    (tables:remove! views:span-sources cover)))
 
 (test "an anchor is drawn for a client when its view was drawn for it in this batch and the lines drawn hold the anchor"
   (test-user:settle)

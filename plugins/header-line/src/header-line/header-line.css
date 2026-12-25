@@ -6,16 +6,19 @@
      page, in the view's own font and size, so names stand over their
      columns. */
   .header-line {
+    --header-line-start: calc(var(--views-padding-inline, 0px) + var(--header-line-gutter, 0ch));
     flex: none;
+    display: flex;
     /* The content is out of the flow, so it gives the line no height:
-       the line is one of its own lines high, and what a segment draws
-       taller than that is cut. */
-    min-block-size: 1lh;
+       the line is as high as its segments' places say, and what a moving
+       segment draws taller than that is cut. */
+    min-block-size: calc(var(--header-line-height, 1) * 1lh);
     overflow: clip;
     /* The content is placed against the part, its containing block, so
        the line's own overflow does not clip it. */
     clip-path: inset(0);
-    padding-inline-start: calc(var(--views-padding-inline, 0px) + var(--header-line-gutter, 0ch));
+    isolation: isolate;
+    padding-inline-start: var(--header-line-start);
     padding-inline-end: var(--views-padding-inline, 0px);
     border-block-end: var(--tuna-border-width) solid var(--tuna-border);
     background-color: var(--header-line-background, var(--tuna-surface));
@@ -34,21 +37,19 @@
     --tuna-text-scale: var(--header-line-text-scale, 1);
   }
 
-  /* The view's lines move with its sideways scroll, which happens inside
-     the view's element where no rule of the page sees it, so the content
-     is anchored to their start: it stands over the rows' first characters
-     however far the view is scrolled, and the line itself never moves.
-     The name is scoped to the part, so a view drawn in the lines of
-     another is not taken for it. The lines drawn may all be scrolled out
-     of the view for a moment, as after a jump, and the content shows all
-     the same. Where a browser has no anchors the content keeps the place
-     the line's padding gives it, and does not follow. */
+  /* The names are scoped to the part, so a view drawn in the lines of
+     another is not taken for it. */
   .layout-view:has(> .header-line) {
     anchor-scope: --header-line-lines;
+    timeline-scope: --header-line-across;
   }
 
   .layout-view:has(> .header-line) > .view > .view-lines {
     anchor-name: --header-line-lines;
+  }
+
+  .layout-view:has(> .header-line) > .view::part(scroller) {
+    scroll-timeline: --header-line-across inline;
   }
 
   .header-line-content {
@@ -56,11 +57,53 @@
     gap: 1ch;
     inline-size: max-content;
     /* As wide as the rows, so that a segment can share out their width. */
-    min-inline-size: anchor-size(inline, 0px);
+    min-inline-size: anchor-size(--header-line-lines inline, 0px);
+    min-block-size: calc(var(--header-line-height, 1) * 1lh);
     position: absolute;
-    position-anchor: --header-line-lines;
-    inset-inline-start: anchor(start);
-    position-visibility: always;
+  }
+
+  /* The view scrolls inside its own element, where no rule of the page
+     sees by how much, so the content follows by the scroll itself: an
+     animation as long as the scroll, a pixel for a pixel. Anchored to the
+     lines instead, in Chromium 146 a line that comes while its view is
+     scrolled down has its content laid out as far below itself as that:
+     it is painted in its place, and no click reaches it. */
+  @supports (timeline-scope: --a) {
+    .header-line-content {
+      animation: header-line-across linear both;
+      animation-timeline: --header-line-across;
+      animation-range: 0 10000000px;
+    }
+  }
+
+  /* Firefox has no such animations, and not that fault. The lines drawn
+     may all be scrolled out of the view for a moment, as after a jump,
+     and the content shows all the same. */
+  @supports not (timeline-scope: --a) {
+    .header-line-content {
+      position-anchor: --header-line-lines;
+      inset-inline-start: anchor(start);
+      position-visibility: always;
+    }
+  }
+
+  /* What stays covers what moves under it, from the part's edge on, so
+     nothing scrolled past the text's start shows beside it. */
+  .header-line-staying {
+    position: relative;
+    z-index: 1;
+    flex: none;
+    display: flex;
+    gap: 1ch;
+    box-sizing: border-box;
+    margin-inline-start: calc(-1 * var(--header-line-start));
+    padding-inline-start: var(--header-line-start);
+    background-color: var(--header-line-background, var(--tuna-surface));
+  }
+
+  .header-line-staying:only-child {
+    flex: 1 1 0;
+    min-inline-size: 0;
   }
 
   button.header-line-segment {
@@ -70,5 +113,11 @@
     font: inherit;
     color: inherit;
     background-color: transparent;
+  }
+}
+
+@keyframes header-line-across {
+  to {
+    translate: -10000000px;
   }
 }

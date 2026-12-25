@@ -15,6 +15,10 @@
   "How many of a client's line heights a view keeps between the primary cursor and its top and bottom edges, at most a quarter of the view's height.")
 (options:define-option sideways-margin 5 (lambda (v) (and (fixnum? v) (fx>= v 0)))
   "How many columns a view whose lines do not wrap keeps between the primary cursor and its left and right edges as it follows point sideways, at most a quarter of the view's width.")
+(options:define-option range-in-view #f (lambda (v) (or (not v) (procedure? v)))
+  "Procedure called with a view whose lines do not wrap that returns the range, a pair of positions in one line, that the view keeps in view sideways as it follows point, as the cell of a table point is in, or #f for the cursor alone; #f for the cursor alone in every case.")
+(options:define-option covered-columns 0 (lambda (v) (and (real? v) (finite? v) (>= v 0)))
+  "How many columns at the start of a view whose lines do not wrap are covered by what stays there while the text scrolls under it, as a table's first columns may; the cursor and the range kept in view are kept past them.")
 (options:define-option page-overlap 2 (lambda (v) (and (fixnum? v) (fx>= v 0)))
   "How many rows in view before a scroll by a page are still in view after it.")
 (options:define-option page-scroll-keeps-row #f boolean?
@@ -2983,11 +2987,11 @@
   ;; standing alone that the span covers takes them on its own element.
   (define-record-type span-entry
     (sealed #t)
-    (fields start end rank open open-text close before after replace classes attributes))
+    (fields start end rank open open-text marked close before after replace classes attributes))
 
   (define-record-type span-style
     (sealed #t)
-    (fields open open-text close before after replace classes attributes))
+    (fields open open-text marked close before after replace classes attributes))
 
   (define-record-type insertion
     (sealed #t)
@@ -3256,14 +3260,14 @@
         (let ([key (cons (cons click marks) value)])
           (or (hashtable-ref styles key #f)
               (let ([style (let-values ([(open n node-classes node-others) (span-open value marks malformed! click)])
-                             (make-span-style (and open (raw-html open)) open (span-closing n)
+                             (make-span-style (and open (raw-html open)) open (and open (own-mark open)) (span-closing n)
                                               (value-ref value 'before) (value-ref value 'after) (value-ref value 'replace)
                                               node-classes node-others))])
                 (hashtable-set! styles key style)
                 style))))))
 
   (define (styled-entry style start end rank)
-    (make-span-entry start end rank (span-style-open style) (span-style-open-text style) (span-style-close style)
+    (make-span-entry start end rank (span-style-open style) (span-style-open-text style) (span-style-marked style) (span-style-close style)
                      (span-style-before style) (span-style-after style) (span-style-replace style)
                      (span-style-classes style) (span-style-attributes style)))
 
@@ -3414,12 +3418,23 @@
       (and (fx< i (vector-length regions))
            (fx< (car (vector-ref regions i)) (fxmax end (fx+ start 1))))))
 
+  (define (own-mark open)
+    (let* ([name " data-tuna-at=\""] [k (string-length name)])
+      (let loop ([i 0])
+        (cond
+          [(char=? (string-ref open i) #\>) #f]
+          [(and (char=? (string-ref open i) #\space) (fx<= (fx+ i k) (string-length open)) (string=? (substring open i (fx+ i k)) name)) (fx+ i k)]
+          [else (loop (fx+ i 1))]))))
+
   ;; A span that holds a stretch of text and no other mark carries the
-  ;; stretch's mark itself, on its outermost element.
+  ;; stretch's mark itself, on its outermost element, in one attribute
+  ;; with the mark it was given: HTML's parser drops a second of one name.
   (define (marked-open s at)
-    (let* ([text (span-entry-open-text s)]
-           [i (let loop ([i 0]) (if (char=? (string-ref text i) #\>) i (loop (fx+ i 1))))])
-      (raw-html (string-append (substring text 0 i) " data-tuna-at=\"" (text-mark at) "\"" (substring text i (string-length text))))))
+    (let* ([text (span-entry-open-text s)] [own (span-entry-marked s)]
+           [i (or own (let loop ([i 0]) (if (char=? (string-ref text i) #\>) i (loop (fx+ i 1)))))])
+      (raw-html (string-append (substring text 0 i)
+                               (if own (string-append (text-mark at) " ") (string-append " data-tuna-at=\"" (text-mark at) "\""))
+                               (substring text i (string-length text))))))
 
   (define (longest-span spans)
     (let loop ([i 0] [longest 0])
@@ -3681,8 +3696,20 @@
   (define (keep-prop v cs point)
     (cond
       [(and (tail) (client-view-tail cs)) => (lambda (n) (list (cons "n" n) (cons "to" "end")))]
-      [(and point (keeps-cursor? v cs)) (list (cons "n" (view-record-follow-number v)) (cons "to" point))]
+      [(and point (keeps-cursor? v cs))
+       (cons* (cons "n" (view-record-follow-number v)) (cons "to" point)
+              (let ([range (range-kept v)]) (if range (list (cons "range" (vector (car range) (cdr range) (point-of (car (view-record-cursors v)))))) '())))]
       [else #f]))
+
+  (define (range-kept v)
+    (let ([proc (range-in-view)])
+      (and proc (not (wrap-lines))
+           (guard (c [(not (cancelled? c)) (report c) #f])
+             (let ([range (proc v)])
+               (unless (or (not range)
+                           (and (pair? range) (fixnum? (car range)) (fixnum? (cdr range)) (fx<= 0 (car range) (cdr range))))
+                 (assertion-violation 'views:range-in-view "the procedure returned what is not a range or #f" range))
+               range)))))
 
   ;; The rows no step has touched since the version of the page's
   ;; previous screen, so the page keeps what it measured of them. Web
@@ -3754,7 +3781,12 @@
                               [data-preserve-attr (and native? "data-ignore-morph")]
                               [class (and (not (wrap-lines)) "nowrap")]
                               [style (format "tab-size: ~a; --views-margin-block: ~a~a~a~a" (tab-width) (scroll-margin)
-                                             (if (wrap-lines) "" (format "; --views-margin-inline: ~a" (sideways-margin)))
+                                             (if (wrap-lines)
+                                                 ""
+                                                 (string-append "; --views-margin-inline: " (number->string (sideways-margin))
+                                                                (if (> (covered-columns) 0)
+                                                                    (string-append "; --views-covered-size: " (ch-text (covered-columns)))
+                                                                    "")))
                                              (if (and gutter (> (columns-size gutter) 0)) (gutter-style gutter) "")
                                              (if scale (string-append "; --tuna-text-scale: " scale) ""))]
                               ["showing" (view-record-shown-count v)]
@@ -4557,16 +4589,20 @@
 
   ;; A piece's id is its line's and its index, so an edit inside the line
   ;; before it, which moves its text, keeps the element.
-  (define (piece-id ctx s i)
-    (let ([id (row-id ctx s)]) (and id (string-append id "-" (number->string i)))))
+  (define (piece-id ctx s i) (in-line-id ctx s (number->string i)))
+
+  (define (in-line-id ctx s name)
+    (let ([id (row-id ctx s)]) (and id (string-append id "-" name))))
 
   (define (piece-html ctx s i number a z content)
     (if (context-marks? ctx)
         (haml (:span.piece ([id (piece-id ctx s i)] [data-tuna-piece number] [data-to z] [data-tuna-at "t" a]) content))
         (haml (:span.piece ([data-tuna-piece number] [data-to z]) content))))
 
-  (define (cut-stand-in count)
-    (haml (:span.view-spacer ([contenteditable "false"] [data-tuna-count count] [data-preserve-attr "style"] [aria-hidden "true"]))))
+  ;; With an id, a stand-in is never given to a piece by the page's
+  ;; morph, which would take contenteditable off it: see marked-datum.
+  (define (cut-stand-in id count)
+    (haml (:span.view-spacer ([id id] [contenteditable "false"] [data-tuna-count count] [data-preserve-attr "style"] [aria-hidden "true"]))))
 
   ;; A cut line that does not wrap holds its own stand-ins, first and last,
   ;; around the pieces drawn. The cells go in the first piece drawn: placed
@@ -4578,7 +4614,8 @@
           (let ([piece (car pieces)])
             (if (cut-mark? piece)
                 (let-values ([(before after) (split-run run (cut-mark-to piece))])
-                  (loop (cdr pieces) after gutter (cons (cut-stand-in (cut-mark-count piece)) acc)))
+                  (loop (cdr pieces) after gutter
+                        (cons (cut-stand-in (in-line-id ctx (cut-line-start cut) (if (null? acc) "before" "after")) (cut-mark-count piece)) acc)))
                 (let* ([i (segment-mark-index piece)] [a (segment-mark-at piece)] [z (segment-mark-to piece)]
                        [next (cadr pieces)]
                        [end (if (and (cut-mark? next) (fx= (cut-mark-count next) 0)) re (fx- z 1))])
@@ -4686,10 +4723,15 @@
                           (loop (document:node-end t) (cons (draw-node sub t #t) acc))
                           (loop (fx+ p 1) acc))))))))))
 
+  ;; Hidden text is drawn as an element with nothing in it, which tells
+  ;; the page the positions left out. It is not closed to editing: the
+  ;; page's morph gives such an element to other text when what is hidden
+  ;; changes, and taking contenteditable off one costs Chromium far more
+  ;; than the rest of the change.
   (define (marked-datum ctx datum at to)
     (let ([html (datum-html ctx datum)])
       (if (context-marks? ctx)
-          (haml (:span.datum ([contenteditable "false"] [data-to to] [data-tuna-at "n" at]) html))
+          (haml (:span.datum ([contenteditable (and (not (equal? datum "")) "false")] [data-to to] [data-tuna-at "n" at]) html))
           html)))
 
   ;; A cursor or span datum inside an inline node is the node's own to
@@ -4698,6 +4740,7 @@
   ;; outside every span, so a span covering the line's start never
   ;; paints it.
   (define gutter-order 1)
+  (define anchor-order 4)
 
   ;; The element around a line's content is marked with RS, so where the
   ;; content is text from RS alone, no other element needs a mark.
@@ -4726,7 +4769,8 @@
                               [(gap-mark? item) '()]
                               [else (fold-html ctx item)])
                             acc)))]))]
-        [(and (null? anchors) (for-all text-piece? items) (flat? spans)) (with-gutter (flat-content ctx items spans plain?))]
+        [(and (null? anchors) (for-all text-piece? items) (flat? spans))
+         (with-gutter (flat-content ctx items spans (and plain? (or (not (context-marks? ctx)) (not (exists span-entry-marked spans))))))]
         [else
           (let ([insertions (list-sort
                                (lambda (a b) (or (fx< (insertion-at a) (insertion-at b))
@@ -4748,7 +4792,7 @@
                                                    acc)))
                                            (if gutter (list (make-insertion rs gutter-order (lambda () gutter) #f #t)) '())
                                            spans)
-                                         (map (lambda (m) (make-insertion (car m) 4 (lambda () (cdr m)) #f #f)) anchors))))]
+                                         (map (lambda (m) (make-insertion (car m) anchor-order (lambda () (cdr m)) #f #f)) anchors))))]
                 [solid (filter (lambda (s) (fx< (span-entry-start s) (span-entry-end s))) spans)]
                 [pieces '()])
             (define shown (by-rank (filter span-entry-open solid)))
@@ -4776,9 +4820,15 @@
             (define (inside p)
               (filter (lambda (s) (fx< (span-entry-start s) p (span-entry-end s))) (candidates p)))
             (define replacing (filter span-entry-replace solid))
-            (define (replaced? p q)
-              (exists (lambda (s) (and (fx<= (span-entry-start s) p) (fx>= (span-entry-end s) q))) replacing))
-            (define (emit-insertions! upto)
+            (define (replacement p q)
+              (find-first (lambda (s) (and (fx<= (span-entry-start s) p) (fx>= (span-entry-end s) q))) replacing))
+            ;; An anchor stands where the text after it does, so it goes in
+            ;; the element that text is in: beside one that a stylesheet
+            ;; lays out, as a table's cell, it would be laid elsewhere.
+            ;; AROUND gives the spans of the text drawn at UPTO; before
+            ;; anything else a span starting there would be drawn empty
+            ;; around the anchor, so AROUND is #f.
+            (define (emit-insertions! upto around)
               (when (and (pair? insertions) (fx<= (insertion-at (car insertions)) upto))
                 (let ([i (car insertions)])
                   (set! insertions (cdr insertions))
@@ -4786,8 +4836,9 @@
                     (cond
                       [s (add! (covering (span-entry-start s) (span-entry-end s)) (span-entry-start s) (span-entry-end s) ((insertion-html i)) kind)]
                       [(fx= (insertion-order i) gutter-order) (add! '() at at ((insertion-html i)) kind)]
+                      [(and around (fx= (insertion-order i) anchor-order) (fx= at upto)) (add! (around) at at ((insertion-html i)) kind)]
                       [else (add! (inside at) at at ((insertion-html i)) kind)]))
-                  (emit-insertions! upto))))
+                  (emit-insertions! upto around))))
             (let ([cuts (list-sort fx< (append (map insertion-at insertions)
                                                (fold-left (lambda (acc s) (cons* (span-entry-start s) (span-entry-end s) acc))
                                                           '() solid)))])
@@ -4796,7 +4847,7 @@
                   (cond
                     [(document:node? item)
                      (let ([ns (document:node-start item)] [ne (node-end ctx item)])
-                       (emit-insertions! ns)
+                       (emit-insertions! ns #f)
                        (set! insertions (remp (lambda (i) (fx< ns (insertion-at i) ne)) insertions))
                        ;; A node with characters draws the spans that cover it on them.
                        ;; Around it too, a face would apply twice, and the node would no
@@ -4806,9 +4857,10 @@
                     [(text-piece? item)
                      (let* ([at (text-piece-at item)] [str (text-piece-string item)] [z (fx+ at (string-length str))])
                        (let loop ([a at] [cuts (filter (lambda (c) (fx< at c z)) cuts)])
-                         (let ([b (if (null? cuts) z (car cuts))])
-                           (emit-insertions! a)
-                           (unless (replaced? a b)
+                         (let* ([b (if (null? cuts) z (car cuts))] [r (replacement a b)])
+                           (emit-insertions! a
+                             (lambda () (if r (covering (span-entry-start r) (span-entry-end r)) (covering a b))))
+                           (unless r
                              (let ([text (substring str (fx- a at) (fx- b at))])
                                (if (plain-text? text)
                                    (add! (covering a b) a b text 'text)
@@ -4816,14 +4868,14 @@
                            (unless (null? cuts)
                              (loop b (let drop ([cs (cdr cuts)]) (if (and (pair? cs) (fx= (car cs) b)) (drop (cdr cs)) cs)))))))]
                     [else
-                     (emit-insertions! (fold-mark-at item))
+                     (emit-insertions! (fold-mark-at item) #f)
                      (add! '() (fold-mark-at item) (fold-mark-to item) (fold-html ctx item) 'marked)]))
                 items))
-            (emit-insertions! re)
+            (emit-insertions! re #f)
             (let ([pieces (reverse pieces)])
               (nest ctx pieces 0
                     (or (not (context-marks? ctx))
-                        (let-values ([(plain? start) (plain-pieces pieces)])
+                        (let-values ([(plain? start) (plain-pieces pieces 0)])
                           (and plain? (or (not start) (fx= start rs))))))))])))
 
   ;; Text that is no buffer's is drawn as a line of its own, with no
@@ -4881,15 +4933,18 @@
   (define span-close (raw-html "</span>"))
 
   ;; Whether PIECES hold nothing marked and their text runs on unbroken,
-  ;; and where that text starts, #f when they hold none.
-  (define (plain-pieces pieces)
+  ;; and where that text starts, #f when they hold none. Text in a span
+  ;; past the first DEPTH around it that has a mark of its own is counted
+  ;; from that mark, so there no element further out can name it.
+  (define (plain-pieces pieces depth)
     (let loop ([pieces pieces] [start #f] [at #f])
       (if (null? pieces)
           (values #t start)
           (let ([p (car pieces)])
             (case (content-piece-kind p)
               [(empty) (loop (cdr pieces) start at)]
-              [(text) (if (or (not at) (fx= at (content-piece-from p)))
+              [(text) (if (and (or (not at) (fx= at (content-piece-from p)))
+                               (not (exists span-entry-marked (list-tail (content-piece-stack p) depth))))
                           (loop (cdr pieces) (or start (content-piece-from p)) (content-piece-to p))
                           (values #f #f))]
               [else (values #f #f)])))))
@@ -4914,7 +4969,7 @@
                              (let ([t (list-tail (content-piece-stack (car rest)) depth)]) (and (pair? t) (eq? (car t) s))))
                         (take (cdr rest) (cons (car rest) run))
                         (let ([from (content-piece-from (car pieces))] [to (content-piece-to (car run))] [run (reverse run)])
-                          (let-values ([(plain? start) (if bare? (values #t #f) (plain-pieces run))])
+                          (let-values ([(plain? start) (if bare? (values #t #f) (plain-pieces run (fx+ depth 1)))])
                             (loop rest (cons (list (if start (marked-open s start) (span-entry-open s))
                                                    (nest ctx run (fx+ depth 1) plain?)
                                                    (span-entry-close s))

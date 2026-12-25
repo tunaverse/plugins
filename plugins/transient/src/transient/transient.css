@@ -75,19 +75,25 @@
   }
 
   /* A menu at a place in a view is as wide as its groups side by side,
-     below the place or above it, to its right or to its left. Where that
-     fits nowhere it moves along the window's edge, and its groups wrap.
-     A menu takes every key, so one for a place drawn past the view's edge
-     is kept in the window. */
+     or as the window, where its groups wrap, and at most as high as the
+     window, where it scrolls. It stands below the place or above it, to
+     its right or to its left, and where it fits nowhere there it moves
+     along the window's edge, or over the place. A menu takes every key,
+     so one for a place drawn past the view's edge is kept in the window.
+     It has one size in every position: a browser lays it out in each in
+     turn, and in Chromium one that needs no scrolling there takes a
+     scrolled menu back to its start. Chromium tries five positions after
+     the first and no more. */
   .float-child.anchored:has(.transient-menu) {
     --views-scroll-bar-gutter: auto;
     inline-size: max-content;
-    max-inline-size: none;
+    max-inline-size: 100cqi;
+    max-block-size: 100cqb;
     position-area: none;
     position-visibility: always;
     inset-block-start: max(0px, anchor(end));
     inset-inline-start: max(0px, anchor(start));
-    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --transient-below, --transient-above, --transient-over;
+    position-try-fallbacks: flip-block, flip-inline, --transient-below, --transient-above, --transient-over;
   }
 
   /* With * here every change in a view would restyle all of it, since a
@@ -110,22 +116,18 @@
   inset-block: max(0px, anchor(end)) auto;
   inset-inline: 0;
   justify-self: anchor-center;
-  inline-size: fit-content;
-  max-inline-size: 100%;
 }
 
 @position-try --transient-above {
   inset-block: auto max(0px, anchor(start));
   inset-inline: 0;
   justify-self: anchor-center;
-  inline-size: fit-content;
-  max-inline-size: 100%;
 }
 
+/* With the margin that keeps a popup from its place, a menu as high as
+   the window would not fit it. */
 @position-try --transient-over {
   inset: 0;
+  margin: 0;
   place-self: anchor-center;
-  inline-size: fit-content;
-  max-inline-size: 100%;
-  max-block-size: 100%;
 }

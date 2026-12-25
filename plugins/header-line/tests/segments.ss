@@ -38,7 +38,7 @@
   (check-equal? #f (line-of (view))))
 
 (test "a placed segment that shows draws a line above the view inside the view atom's element, before the view"
-  (tables:set! header-line:segments columns 10)
+  (tables:set! header-line:segments columns (header-line:moving 10))
   (check-equal? (list (cons columns-name "Name  Size")) (segments-of (view)))
   (let* ([e (window-element (test-user:client) (view))]
          [classes (map (lambda (child) (test-user:element-attribute child "class")) (filter pair? (cddr e)))])
@@ -46,9 +46,9 @@
     (check (member "view" classes))))
 
 (test "two placed segments draw in order of their numbers; removing one's key leaves the other"
-  (tables:set! header-line:segments crumbs 5)
+  (tables:set! header-line:segments crumbs (header-line:moving 5))
   (check-equal? (list crumbs-name columns-name) (map car (segments-of (view))))
-  (tables:set! header-line:segments crumbs 20)
+  (tables:set! header-line:segments crumbs (header-line:moving 20))
   (check-equal? (list columns-name crumbs-name) (map car (segments-of (view))))
   (tables:remove! header-line:segments crumbs)
   (check-equal? (list columns-name) (map car (segments-of (view)))))
@@ -64,7 +64,7 @@
 (ui:define-segment everywhere (show (lambda (v) "all")))
 
 (test "a locked part has no line"
-  (tables:set! header-line:segments everywhere 30)
+  (tables:set! header-line:segments everywhere (header-line:moving 30))
   (let ([bar ((layout-split:display-at-side (layout:direction down) 50 'content '((locked . #t))) (buffers:make "*bar*" ""))])
     (check (layout:locked? (layout:view-node bar)))
     (check-equal? #f (line-of bar))
@@ -84,6 +84,40 @@
       (check-equal? "" (test-user:element-attribute line "data-text-scale")))
     (views:set-option! (view) views:text-scale 0)
     (tables:remove! views:gutter-sources numbers)))
+
+(define (lines-of window)
+  (test-user:settle)
+  (map (lambda (line)
+         (cons (test-user:element-attribute line "style")
+               (map (lambda (part)
+                      (cons (test-user:element-attribute part "class")
+                            (map test-user:element-text (test-user:elements part "header-line-segment"))))
+                    (filter pair? (remp (lambda (c) (and (pair? c) (eq? (car c) '@))) (cdr line))))))
+       (test-user:elements (window-element (test-user:client) window) "header-line")))
+
+(test "segments placed at different lines draw a line each, the smaller number higher, and in one line what stays is apart from what moves"
+  (tables:set! header-line:segments crumbs (header-line:staying 5 -1))
+  (tables:set! header-line:segments columns (header-line:moving 10))
+  (tables:set! header-line:segments everywhere (header-line:staying 1))
+  (check-equal? '(("--header-line-gutter: 0ch" ("header-line-staying" "notes > top"))
+                  ("--header-line-gutter: 0ch" ("header-line-content" "Name  Size") ("header-line-staying" "all")))
+    (lines-of (view)))
+  (tables:remove! header-line:segments everywhere)
+  (tables:remove! header-line:segments crumbs))
+
+(test "a line is as high as the highest of its segments that show"
+  (tables:set! header-line:segments columns (header-line:moving 10 0 2.5))
+  (tables:set! header-line:segments crumbs (header-line:moving 20 0 2))
+  (check-equal? "--header-line-gutter: 0ch; --header-line-height: 2.5" (caar (lines-of (view))))
+  (tables:remove! header-line:segments crumbs)
+  (tables:set! header-line:segments columns (header-line:moving 10)))
+
+(test "a place takes a real order and line and a positive height"
+  (check-raises (test-runner:raised-with 'header-line:moving "not a real number") (header-line:moving 'first))
+  (check-raises (test-runner:raised-with 'header-line:staying "not a real number") (header-line:staying 1 'top))
+  (check-raises (test-runner:raised-with 'header-line:moving "not a real number") (header-line:moving 1 +nan.0))
+  (check-raises (test-runner:raised-with 'header-line:staying "not a real number") (header-line:staying +nan.0))
+  (check-raises (test-runner:raised-with 'header-line:staying "not a positive real number") (header-line:staying 1 0 0)))
 
 (define clicked '())
 
@@ -107,7 +141,7 @@
 
 (test "a click on a marked element of the line runs its keymap's command in layout:screen-view, which finds the view and the part"
   (tables:remove! header-line:segments columns)
-  (tables:set! header-line:segments names 10)
+  (tables:set! header-line:segments names (header-line:moving 10))
   (let ([name (car (test-user:elements-with (line-of (view)) "data-tuna-at"))])
     (test-user:click-element! name)
     (check-equal? (list #t (view) "size") clicked)))
@@ -116,16 +150,16 @@
 (ui:define-segment wrong (show (lambda (v) 42)))
 
 (test "a show procedure that raises, or returns what is not HTML, a string or #f, is reported once for its view and shows nothing"
-  (tables:set! header-line:segments broken 1)
-  (tables:set! header-line:segments wrong 2)
+  (tables:set! header-line:segments broken (header-line:moving 1))
+  (tables:set! header-line:segments wrong (header-line:moving 2))
   (check-equal? '("no header here" "a show procedure returned what is not HTML, a string or #f")
     (map condition-message (test-runner:reports-during (lambda () (line-of (view)) (line-of (view))))))
   (check-equal? (list (symbol->string names)) (map car (segments-of (view))))
   (tables:remove! header-line:segments broken)
   (tables:remove! header-line:segments wrong))
 
-(test "a place that is not a real number is reported once and its segment not shown"
-  (tables:set! header-line:segments columns 'first)
+(test "a place made by neither header-line:moving nor header-line:staying is reported once and its segment not shown"
+  (tables:set! header-line:segments columns 10)
   (check-equal? '("not a place") (map condition-message (test-runner:reports-during (lambda () (line-of (view)) (line-of (view))))))
   (check-equal? (list (symbol->string names)) (map car (segments-of (view))))
   (tables:remove! header-line:segments columns))

@@ -9,5 +9,8 @@
 
   .completion-popup .completion-rows {
     inline-size: calc(var(--completion-popup-width) + 2 * var(--ui-list-row-padding, var(--tuna-row-padding)));
+    /* The popup's view is as wide as its rows ask, whatever the popup is,
+       so a share of its width would limit nothing. */
+    max-inline-size: calc(100cqi - var(--layout-float-frame, 0px));
   }
 }

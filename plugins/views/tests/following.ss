@@ -450,3 +450,29 @@
       (put! (document:node-start row))
       (check-equal? '#(0 0.0) (starts-at)))
     (views:widen! v)))
+
+(define (kept-range page) (field (prop page "keep") "range"))
+
+(test "a keep names the range views:range-in-view gives for a view whose lines do not wrap"
+  (options:set! views:wrap-lines #f)
+  (views:set-buffer! v (buffers:make (buffers:free-name "cells") "alpha beta\n"))
+  (go-to! desktop 3)
+  (check-equal? #f (kept-range desktop))
+  (options:set! views:range-in-view (lambda (view) (and (eq? view v) (< (views:point view) 6) (cons 1 6))))
+  (check-equal? '#(1 6 3) (kept-range desktop))
+  (options:set! views:wrap-lines #t)
+  (check-equal? #f (kept-range desktop))
+  (options:set! views:wrap-lines #f)
+  (go-to! desktop 8)
+  (check-equal? #f (kept-range desktop)))
+
+(test "a procedure of views:range-in-view that raises, or returns what is not a range, is reported and the cursor alone is kept in view"
+  (for-each
+    (lambda (procedure message)
+      (options:set! views:range-in-view procedure)
+      (let ([range 'none])
+        (check-equal? (list message) (map condition-message (test-runner:reports-during (lambda () (set! range (kept-range desktop))))))
+        (check-equal? #f range)))
+    (list (lambda (view) (error 'cells "no cells")) (lambda (view) '(9 . 2)))
+    '("no cells" "the procedure returned what is not a range or #f"))
+  (options:set! views:range-in-view #f))

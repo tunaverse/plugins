@@ -545,7 +545,7 @@
     views:scroll-margin 2))
 
 (hooks:add! mode-hook %set-local-options)
-(tables:set! header-line:segments headings 10)
+(tables:set! header-line:segments headings (header-line:moving 10))
 (tables:set! web:stylesheets 'activities-list "list.css")
 (hooks:add! activities/store:changed %changed)
 (hooks:add! buffers:killed %killed)

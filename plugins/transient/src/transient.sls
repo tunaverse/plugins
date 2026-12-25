@@ -664,8 +664,9 @@
   (let ([v (%popup-view)])
     (set! %popup-id #f)
     (when v
-      (let ([node (or (layout:view-node v) (layout:popup-node v))])
-        (when node (layout:delete-part! node))))))
+      (cond
+        [(layout:view-node v) => layout:delete-part!]
+        [(layout:popup-node v) (layout-float:close! v)]))))
 
 (define (%hide!)
   (%remove-popup!)

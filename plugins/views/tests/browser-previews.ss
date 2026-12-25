@@ -704,3 +704,20 @@
   (check-equal? 1 (evaluate (format "~a.querySelectorAll('.view-gutter-cell [data-tuna-at]').length" view-js)))
   (held-keys "beside a changed empty line" '("End" "ArrowDown" "ArrowDown" "Home" "End" "ArrowUp" "ArrowUp"))
   (tables:remove! views:gutter-sources changed))
+
+(define hidden-end 9)
+
+(define (hidden view client start end)
+  (if (eq? (views:buffer view) b) (list (list 5 hidden-end '((replace . "")))) '()))
+
+(test "typing after text a span hides shows at once where Tuna puts it, in the middle of a line and at its end"
+  (tables:set! views:span-sources hidden 10)
+  (set-text! "one two three\n" 9)
+  (check-equal? "one xthree\n" (held-keys "after hidden text" '("x")))
+  (set! hidden-end 8)
+  (set-text! "one two\nthree\n" 8)
+  (hold!)
+  (press! "x")
+  (check-equal? "one x\nthree\n" (shown-text))
+  (release!)
+  (tables:remove! views:span-sources hidden))

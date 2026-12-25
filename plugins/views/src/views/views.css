@@ -20,6 +20,12 @@
   initial-value: 0px;
 }
 
+@property --views-covered-size {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
 @property --views-gutter-columns {
   syntax: "<length>+";
   inherits: true;
@@ -36,8 +42,10 @@
     font-size: var(--tuna-font-size-code);
     line-height: var(--tuna-line-height-code);
     --views-line-height: 1lh;
-    /* A view drawn in another's lines has a gutter of its own. */
+    /* A view drawn in another's lines has a gutter of its own, and what
+       covers the other's text does not cover its. */
     --views-gutter-size: 0px;
+    --views-covered-size: 0px;
     --views-gutter-gap: var(--views-padding-inline, 0px);
     display: flex;
     flex-direction: column;
@@ -54,11 +62,12 @@
     scrollbar-gutter: var(--views-scroll-bar-gutter, stable);
     scrollbar-color: transparent transparent;
     /* The margins the cursor is kept from the edges, in the view's own
-       lines and cells; across, from the text's edges, inside the padding
-       and the gutter, which is drawn over text scrolled under it. The
-       scrolling box takes these too. */
+       lines and cells; across, from the text's edges, inside the padding,
+       the gutter and what the view says covers the text's start, which
+       are drawn over text scrolled under them. The scrolling box takes
+       these too. */
     scroll-padding-block: calc(var(--views-margin-block, 0) * 1lh);
-    scroll-padding-inline: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size) + var(--views-margin-inline, 0) * 1ch)
+    scroll-padding-inline: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size) + var(--views-covered-size) + var(--views-margin-inline, 0) * 1ch)
                            calc(var(--views-padding-inline, 0px) + var(--views-margin-inline, 0) * 1ch);
     white-space: pre-wrap;
     /* Unlike break-word, anywhere lowers a box's min-content width, so a

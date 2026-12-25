@@ -1,6 +1,6 @@
 #!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp page) (hooks) (views) (layout) (buffers) (document) (editing) (completion)
-        (completion-popup) (web-test relay) (views-test settled) (completion-test sessions))
+        (completion-popup) (design-tokens) (web-test relay) (views-test settled) (completion-test sessions))
 
 (define page (test-browser:open (page-options [width 700] [height 600]) web-test/relay:script))
 
@@ -49,4 +49,21 @@
             (test-browser:press! page "<up>")
             (check-equal? "alpha" (selected)))))
       (check-equal? (list before at) (list (answers) (views:point v))))
+    (test-browser:press! page "C-g")))
+
+(define (rows-in p)
+  (vector->list
+    (views-test/settled:evaluate p
+      "(() => { const r = document.querySelector('.completion-popup .completion-rows').getBoundingClientRect(); return [r.left, r.right, innerWidth]; })()")))
+
+(test "a popup's rows are completion-popup:width wide, and in a window narrower than that as wide as the window"
+  (let ([narrow (test-browser:open (page-options [width 300] [height 600]))])
+    (views:set-point! v (+ (document:line-start (buffers:document b) 3) 2))
+    (test-browser:wait-for-applied page)
+    (test-browser:press! page "C-M-i")
+    (test-browser:wait-for-applied narrow)
+    (let ([wide (rows-in page)] [thin (rows-in narrow)])
+      (check (> (- (cadr wide) (car wide)) 300))
+      (check (<= 0 (car thin) (cadr thin) (caddr thin)))
+      (check (> (- (cadr thin) (car thin)) 250)))
     (test-browser:press! page "C-g")))

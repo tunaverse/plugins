@@ -84,6 +84,18 @@
     position-visibility: anchors-visible;
   }
 
+  /* As wide as its content, or as the window, even where the room beside
+     its anchor is less, or it would be cut there rather than go to the
+     other side. Where it fits on neither side it moves along the window's
+     edge. It has one width in every position, since a browser lays it out
+     in each in turn, and in Chromium one that needs no scrolling there
+     takes a scrolled popup back to its start. No more specific than .float-child.anchored, which transient's menus restyle. */
+  .float-child.anchored:where(.float-content-inline-size) {
+    inline-size: max-content;
+    max-inline-size: 100cqi;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --layout-float-below, --layout-float-above;
+  }
+
   @supports not (position-anchor: --a) {
     .float-child.anchored {
       inset-block-start: 0;
@@ -91,4 +103,12 @@
       translate: -50% 0;
     }
   }
+}
+
+@position-try --layout-float-below {
+  position-area: bottom span-all;
+}
+
+@position-try --layout-float-above {
+  position-area: top span-all;
 }

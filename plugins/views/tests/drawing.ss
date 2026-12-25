@@ -352,6 +352,19 @@
       (views:draw-text v "ab" '((0 3 ((face . keyword))))))
     (check-raises (test-runner:raised-with 'views:draw-text "not a string") (views:draw-text v 'ab '()))))
 
+(tables:define-table no-keys "Binds nothing.")
+
+(test "draw-text writes no position on a span with a mark of its own, since its text is no buffer's"
+  (tables:set! views:span-properties 'part (lambda (part) (list (cons "data-tuna-at" (views:keymap-mark no-keys part)))))
+  (let ([v (views:make (make-buffer "plain" "x"))] [mark (views:keymap-mark no-keys "beta")])
+    (for-each
+      (lambda (more)
+        (check-equal? (list mark)
+          (map (lambda (e) (attribute e "data-tuna-at"))
+               (test-user:elements-with (drawn-text v "alpha beta gamma" (cons '(6 10 ((part . "beta"))) more)) "data-tuna-at"))))
+      '(() ((0 8 ((face . string)))))))
+  (tables:remove! views:span-properties 'part))
+
 (test "draw-text draws with the view's buffer and options current, so a buffer's local values decide how a value looks"
   (let* ([b (make-buffer "plain" "x")] [v (views:make b)])
     (tables:set! views:span-properties 'shade (lambda (v) (list (cons "data-shade" (shade)))))

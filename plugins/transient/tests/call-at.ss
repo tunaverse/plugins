@@ -49,6 +49,23 @@
   (transient-test:click-entry! "s")
   (check-equal? '((stage . list) #f) (list (last-run) (place))))
 
+(define (anchors) (length (test-user:elements (test-user:screen) "view-anchor")))
+
+(test "a menu that closes leaves no anchor at its position, however it closes"
+  (open!)
+  (check-equal? 1 (anchors))
+  (test-user:press! "s")
+  (check-equal? 0 (anchors))
+  (open!)
+  (test-user:press! "C-g")
+  (check-equal? 0 (anchors))
+  (open!)
+  (test-user:press! "m")
+  (check-equal? 1 (anchors))
+  (test-user:press! "s")
+  (check-equal? 0 (anchors))
+  (set! ran '()))
+
 (test "a menu shown from it, by a command or as the keymap a key is bound to, opens there too, for the same view"
   (for-each
     (lambda (choose! key)

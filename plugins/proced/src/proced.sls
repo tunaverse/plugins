@@ -1406,7 +1406,7 @@
 (hooks:add! views:drawn-ranges-changed %drawn-ranges-changed)
 (hooks:add! buffers:killed %killed)
 (hooks:add! system-processes:updated %reading-arrived)
-(tables:set! header-line:segments columns 50)
+(tables:set! header-line:segments columns (header-line:moving 50))
 (tables:set! views:span-properties 'proced-share %share-attributes)
 (tables:set! views:span-properties 'proced-landing (lambda (v) '(("data-landing" . #t))))
 (tables:set! views:previews next-line "landing-down")

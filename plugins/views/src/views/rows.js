@@ -839,6 +839,13 @@ export function read(roots, left, foreign, shift) {
     return found
   }
 
+  function heldBy(run) {
+    if (run.node === undefined) return [run.start, run.end]
+    const count = codePoints(run.node.data)
+    return run.per === 1 ? [run.at + run.from, run.at + run.from + count]
+      : [run.at + Math.floor(run.from / run.per), run.at + Math.ceil((run.from + count) / run.per)]
+  }
+
   function sideAt(pos, edge) {
     const down = caret(pos, 1)
     return down !== null && (apart(down, edge) || Math.abs(down.x - edge.x) > near) ? -1 : 1
@@ -930,9 +937,7 @@ export function read(roots, left, foreign, shift) {
         for (const run of b.runs) {
           if (run.node === undefined) continue
           const text = run.node.data
-          const count = codePoints(text)
-          const [start, end] = run.per === 1 ? [run.at + run.from, run.at + run.from + count]
-            : [run.at + Math.floor(run.from / run.per), run.at + Math.ceil((run.from + count) / run.per)]
+          const [start, end] = heldBy(run)
           if (end <= from || start >= to) continue
           const within = run.per === 1
           first ??= [run.node, within && from > start ? unitsBefore(text, from - start) : 0]
@@ -941,6 +946,34 @@ export function read(roots, left, foreign, shift) {
         if (first !== null) found.push([first, last])
       }
       return found
+    },
+    // How far across the text from FROM to TO reaches, with the elements
+    // around it that hold nothing else, so that a table's cell counts
+    // whole, its padding with it. Null where none of it is laid out.
+    across(from, to) {
+      const runs = blocks.flatMap((b) => b.runs).map((run) => ({ run, el: run.el ?? run.node.parentElement, held: heldBy(run) }))
+      const within = ({ held: [start, end] }) => from <= start && end <= to
+      const others = runs.filter((r) => !within(r))
+      const alone = (el) => !el.matches('.line, [data-tuna-row]') && !others.some((r) => el.contains(r.el))
+      const rects = []
+      for (const { run, el, held: [start, end] } of runs) {
+        if (end <= from || start >= to) continue
+        if (alone(el)) {
+          let around = el
+          while (!roots.includes(around) && alone(around.parentElement)) around = around.parentElement
+          rects.push(...rectsOf(around))
+        } else if (run.node !== undefined) {
+          const text = run.node.data
+          const unit = (pos) => (run.per === 1 ? unitsBefore(text, pos - start) : pos <= start ? 0 : text.length)
+          range.setStart(run.node, unit(Math.max(from, start)))
+          range.setEnd(run.node, unit(Math.min(to, end)))
+          rects.push(...range.getClientRects())
+        } else {
+          rects.push(...rectsOf(el))
+        }
+      }
+      const shown = rects.filter((r) => r.height > 0)
+      return shown.length === 0 ? null : [Math.min(...shown.map((r) => r.left)) - left, Math.max(...shown.map((r) => r.right)) - left]
     },
     // The rows of text that lie wholly between TOP and BOTTOM: where
     // the first of them starts, and where the last starts and ends.

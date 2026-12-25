@@ -120,6 +120,37 @@
         (close!)))
     '(1280 1280 390) '(800 800 844) '(10 135 20)))
 
+(define (entry-of text)
+  (find (lambda (e) (equal? text (test-browser:call (lambda () (element-text e))))) (query ".transient-entry .ui-label")))
+
+(transient:define-menu long "More entries than a small window holds.")
+
+(for-each
+  (lambda (group)
+    (apply transient:add! long (format "Group ~a with a heading of some length" group)
+      (map (lambda (i) (transient:command (format "~a ~a" group i) (format "entry ~a~a" group i) choose)) (iota 8))))
+  '("a" "b" "c" "d"))
+
+(define (last-entry) (box (entry-of "entry d7")))
+
+(test "a menu larger than the window fills it, at any position, and the wheel brings its last entry in, which stays there"
+  (resize! 390 420)
+  (for-each
+    (lambda (row column)
+      (views:set-point! v (+ (document:line-start (buffers:document b) row) column))
+      (transient:call-at v (views:point v) (lambda () (transient:show! long)))
+      (settle!)
+      (let ([r (popup)])
+        (check-equal? (list row #t) (list row (inside? r 390 420)))
+        (check (> (bottom (last-entry)) (bottom r)))
+        (test-browser:call (lambda () (page-wheel! page (make-point 100 200) 0 3000)))
+        (test-runner:wait-until (lambda () (<= (bottom (last-entry)) (bottom r))))
+        (settle!)
+        (settle!)
+        (check-equal? (list row #t) (list row (<= (rectangle-y r) (rectangle-y (last-entry)) (bottom (last-entry)) (bottom r))))
+        (close!)))
+    '(2 14) '(4 36)))
+
 (test "a click elsewhere closes a menu, as one in the middle"
   (resize! 1280 800)
   (open-at! 3 10)

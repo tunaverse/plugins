@@ -34,7 +34,7 @@
 
 (ui:define-segment columns (show show-columns))
 
-(tables:set! header-line:segments columns 10)
+(tables:set! header-line:segments columns (header-line:moving 10))
 
 (layout:switch-to-buffer listing)
 
@@ -111,6 +111,24 @@
       (lambda () (page-wheel! page (make-point (+ (rectangle-x view) 200) (+ (rectangle-y view) 40)) -3000 0)))
     (test-runner:wait-until (lambda () (< (abs (- (rectangle-x (box (name-element))) before)) 0.5)))))
 
+(test "a line that comes while its view is scrolled down has its names in it, where a click reaches them, and keeps them there as the view scrolls"
+  (define (in-line?)
+    (let ([line (box (line-element))] [name (box (name-element))])
+      (<= (rectangle-y line) (rectangle-y name) (+ (rectangle-y name) (rectangle-height name)) (+ (rectangle-y line) (rectangle-height line) 0.5))))
+  (tables:remove! header-line:segments columns)
+  (views:place! v (document:line-start (buffers:document listing) 150) (views:edge start))
+  (test-browser:wait-for-applied page)
+  (test-runner:wait-until (lambda () (> (document:line (buffers:document listing) (views:edges-start (views:edges v (test-browser:client page)))) 100)))
+  (tables:set! header-line:segments columns (header-line:moving 10))
+  (test-browser:wait-for-applied page)
+  (check (in-line?))
+  (set! clicked #f)
+  (test-browser:click! page (name-element))
+  (check-equal? (list "pid" v) clicked)
+  (views:place! v 1 (views:edge start))
+  (test-browser:wait-for-applied page)
+  (check (in-line?)))
+
 (test "a click on a name names its part and the view whose line it is, and leaves point"
   (let ([point (views:point v)])
     (test-browser:click! page (name-element))
@@ -147,6 +165,44 @@
 (commands:define-command (note-key) "Notes that its key ran." (set! key-ran #t))
 
 (keys:bind! keys:global "C-c k" note-key)
+
+(define (part-box class) (box (car (query (format ".layout-view:has(> #view-~a) > .header-line ~a" (views:id v) class)))))
+
+(define (bottom r) (+ (rectangle-y r) (rectangle-height r)))
+(define (right r) (+ (rectangle-x r) (rectangle-width r)))
+
+(define (show-bar v) (and (eq? (views:buffer v) listing) (haml (:span.test-bar "bar"))))
+(define (show-first v) (and (eq? (views:buffer v) listing) (haml (:span.test-first "PID"))))
+
+(ui:define-segment bar (show show-bar))
+(ui:define-segment first-name (show show-first))
+
+(test "a line of what stays is over the line of names, spans the view, and neither it nor a name that stays moves with a sideways scroll, while the names go under the one that stays"
+  (tables:set! header-line:segments bar (header-line:staying 10 -1 1.5))
+  (tables:set! header-line:segments first-name (header-line:staying 10 0 2))
+  (test-browser:wait-for-applied page)
+  (let ([bar (part-box ".test-bar")] [first (part-box ".test-first")] [name (box (name-element))] [line (box (line-element))] [view (box (view-element))])
+    (check (<= (bottom line) (rectangle-y name)))
+    (check (<= (bottom name) (rectangle-y view)))
+    (check (< (abs (- (rectangle-width line) (rectangle-width (part-box ".header-line-staying")))) 20))
+    (check (< (abs (- (rectangle-x first) (rectangle-x name))) 0.5))
+    ;; Two lines of names, less the border at its foot.
+    (check (>= (- (rectangle-y view) (bottom line)) (* 1.3 (rectangle-height line))))
+    (wheel-across! v 300)
+    (test-runner:wait-until (lambda () (< (rectangle-x (box (name-element))) (- (rectangle-x name) 100))))
+    (check-equal? (list (rectangle-x bar) (rectangle-x first)) (list (rectangle-x (part-box ".test-bar")) (rectangle-x (part-box ".test-first"))))
+    (check-equal? "test-first"
+      (test-browser:call
+        (lambda ()
+          (let ([answer (cdp-call (page-session page) "Runtime.evaluate"
+                          (list (cons "expression" (format "document.elementFromPoint(~a, ~a).className" (+ (rectangle-x first) 2) (+ (rectangle-y first) 4)))
+                                (cons "returnByValue" #t)))])
+            (cdr (assoc "value" (cdr (assoc "result" answer))))))))
+    (wheel-across! v -3000)
+    (test-runner:wait-until (lambda () (< (abs (- (rectangle-x (box (name-element))) (rectangle-x name))) 0.5))))
+  (tables:remove! header-line:segments bar)
+  (tables:remove! header-line:segments first-name)
+  (test-browser:wait-for-applied page))
 
 ;; The click is sent with no wait for what Tuna makes of it, and input
 ;; runs in the order sent, so the key that follows it is the wait.

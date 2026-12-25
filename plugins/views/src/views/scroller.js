@@ -368,7 +368,7 @@ function readProps(host) {
     asks: number('asks', (n) => Number.isInteger(n) && n >= 0),
     reach: number('reach', (n) => Number.isFinite(n) && n > 0),
     place: place(),
-    keep: numbered('keep', { n: 0 }),
+    keep: keep(),
     edits: object('edits'),
     question: question(),
     carets: carets(),
@@ -379,6 +379,11 @@ function readProps(host) {
     const value = numbered('place')
     const across = (x) => x === undefined || Number.isFinite(x)
     return across(value.x) && across(value.home) && across(value.from?.x) ? value : fail('place')
+  }
+  function keep() {
+    const value = numbered('keep', { n: 0 })
+    const range = value.range
+    return range === undefined || (Array.isArray(range) && range.length === 3 && range.every(Number.isInteger)) ? value : fail('keep')
   }
   function pin() {
     if (host.getAttribute('pin') === null) return null
@@ -558,6 +563,11 @@ function start(host, root) {
     return { ch: parseFloat(c.inlineSize), lh: parseFloat(c.blockSize) }
   }
 
+  // Where text shows from, across: past the box's own padding, in which
+  // the gutter stands over what is scrolled under it, and past what the
+  // view says covers the text's start.
+  const textEdge = () => (parseFloat(getComputedStyle(scroller).paddingLeft) || 0) + (parseFloat(getComputedStyle(host).getPropertyValue('--views-covered-size')) || 0)
+
   // How far from each edge a followed element is kept: the box's scroll
   // padding, at most a quarter of the box, so that two margins never
   // meet. The room at the text's start shows no text however little is
@@ -565,7 +575,7 @@ function start(host, root) {
   function padding() {
     const c = getComputedStyle(scroller)
     const within = (px, size) => Math.min(parseFloat(px) || 0, size / 4)
-    const strip = parseFloat(c.paddingLeft) || 0
+    const strip = textEdge()
     const room = Math.max(0, scroller.clientWidth - strip)
     return {
       top: within(c.scrollPaddingTop, scroller.clientHeight), bottom: within(c.scrollPaddingBottom, scroller.clientHeight),
@@ -1331,6 +1341,12 @@ function start(host, root) {
   }
   const names = (to) => to === true || typeof to === 'string'
 
+  const caretAcross = (pos) => {
+    const c = caretsAt(ownMarks())(pos, 1)
+    return c === null ? null : [c.x - corner().x, c.x - corner().x + 2]
+  }
+  const spanned = ([from, to]) => read(rowsNear(ownMarks(), from), corner().x, foreign).across(from, to)
+
   // The least move along one axis that brings A to B inside LO to HI,
   // as the browser's own "nearest": nothing when it is inside or covers
   // the range, else the nearer edges meet.
@@ -1376,20 +1392,23 @@ function start(host, root) {
   // reader's place at every rewrite. An offset is kept in whole pixels:
   // the one past the least move leaves the element inside the padding,
   // the nearer one may not.
-  function showAcross([a, b], [lo, hi]) {
+  // What stays in its place while the view scrolls, as a table's first
+  // column does, is no nearer after a move, which would be made again at
+  // every layout: LAID reads where it is then, and the move is taken back.
+  function showAcross([a, b], [lo, hi], laid) {
     const by = least(a, b, lo, hi)
     if (by === 0) return
     const at = offsetAcross()
     const near = by > 0 ? Math.ceil(at + by) : Math.floor(at + by)
-    // Text shows from the box's own padding on: the gutter stands in
-    // it, over what is scrolled under.
-    const edge = parseFloat(getComputedStyle(scroller).paddingLeft) || 0
+    const edge = textEdge()
     const back = by < 0 && at >= placedAcross && a + at - placedAcross >= edge && b + at - placedAcross <= hi
     // The start is as near as a margin past the box's own edge comes.
     const to = back ? placedAcross : Math.max(0, near)
     if (to === at) return
     reach(to + lengthAcross())
     write(undefined, to)
+    const [c, d] = laid()
+    if (Math.abs(least(c, d, lo, hi)) >= Math.abs(by)) return write(undefined, at)
     moved = true
   }
 
@@ -1415,12 +1434,24 @@ function start(host, root) {
   const tailing = () => armed && props.keep.to === 'end'
   function follow(s) {
     if (!armed || hand || tailing()) return false
-    const at = displayed(host) !== null ? named(true) : names(props.keep.to) ? named(props.keep.to) : null
+    const to = displayed(host) !== null ? true : props.keep.to
+    const at = names(to) ? named(to) : null
     if (at === null) return false
     const box = inside()
+    const range = displayed(host) === null ? props.keep.range : undefined
     moved = false
     move(s, least(at.along[0], at.along[1], box.along[0], box.along[1]))
-    showAcross(at.across, box.across)
+    // The cursor too, since a range may be wider than the box. What names
+    // a cursor that is not drawn is its row, which lies the whole way
+    // across.
+    if (range === undefined) {
+      showAcross(at.across, box.across, () => named(to).across)
+    } else {
+      const span = spanned(range)
+      if (span !== null) showAcross(span, box.across, () => spanned(range))
+      const caret = caretAcross(range[2])
+      if (caret !== null) showAcross(caret, box.across, () => caretAcross(range[2]))
+    }
     if (moved) {
       owed = true
       // The page moved the view itself: where the reader had the text
@@ -1504,7 +1535,7 @@ function start(host, root) {
       const box = inside()
       const point = p.at === 'end' ? at.along[1] : p.at === 'center' ? (at.along[0] + at.along[1]) / 2 : at.along[0]
       move(s, point - edge(p.at, p.off, lh, box.along[0], box.along[1]))
-      showAcross(at.across, box.across)
+      showAcross(at.across, box.across, () => named(p.to).across)
     } else if (p.to) {
       laid(p)
     } else if (offset() !== 0) {
@@ -2269,7 +2300,10 @@ customElements.define('tuna-scroller', class extends HTMLElement {
       text.textContent = 'The quick brown fox jumps over the lazy dog 0123456789'
       const measured = document.createElement('slot')
       measured.name = 'measure'
-      root.append(box('scroller', box('content', box('edge', box('strip')), box('text', document.createElement('slot')), box('measure', measured), box('ends'), box('carets'))),
+      const scroller = box('scroller', box('content', box('edge', box('strip')), box('text', document.createElement('slot')), box('measure', measured), box('ends'), box('carets')))
+      // What a plugin draws beside a view follows its scroll by this name.
+      scroller.part.add('scroller')
+      root.append(scroller,
                   box('cell'), box('font', text))
     }
     this.#running = start(this, this.shadowRoot)

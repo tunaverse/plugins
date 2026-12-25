@@ -149,7 +149,7 @@ export function caretName(node, offset) {
 // like any, and what it holds unmarked has no positions to count.
 function closed(el) {
   const place = placeOf(el)
-  return el.getAttribute('contenteditable') === 'false' || (place !== null && !place.token && place.per !== 1)
+  return el.getAttribute('contenteditable') === 'false' || el.matches('.datum') || (place !== null && !place.token && place.per !== 1)
 }
 
 // An empty place for text, such as a prompt's field before anything is
@@ -203,12 +203,21 @@ function lineAt(pos) {
   return pos <= found.end ? found : null
 }
 
+function blockOf(node, line) {
+  let el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node
+  while (el !== line && /^(inline|contents|ruby)/.test(getComputedStyle(el).display)) el = el.parentElement
+  return el
+}
+
 // Inside an element closed to editing, a browser would put typed text at
-// the rows' start.
+// the rows' start. Of two texts that meet at POS the place is in the
+// first, as a browser has it, but where they lie in boxes of their own,
+// as the cells of a table do: there the caret shows in the second.
 function pointAt(pos) {
   const at = lineAt(pos)
   if (at === null) return null
-  const text = at.parts.find((p) => !p.closed && p.start <= pos && pos <= p.end)
+  const texts = at.parts.filter((p) => !p.closed && p.start <= pos && pos <= p.end)
+  const text = texts.length < 2 ? texts[0] : texts.find((p) => blockOf(p.node, at.line) === blockOf(texts[texts.length - 1].node, at.line))
   if (text !== undefined) return { node: text.node, offset: text.start === text.end ? 0 : unitsBefore(text.node.data, pos - text.start), line: at.line }
   if (at.parts.some((p) => p.start < pos && pos < p.end)) return null
   const before = at.parts.findLast((p) => p.end === pos)

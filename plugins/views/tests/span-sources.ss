@@ -75,6 +75,34 @@
     (check-equal? '(("match" "beta") ("match.other" "beta")) (faced e))
     (tables:remove! views:span-sources malformed)))
 
+(define (spans-of-v spans) (lambda (view client start end) (if (eq? view v) spans '())))
+
+(define (drawn-with spans)
+  (let ([these (spans-of-v spans)])
+    (tables:set! views:span-sources these 2000)
+    (let ([e (drawn desktop v)])
+      (tables:remove! views:span-sources these)
+      e)))
+
+(test "text a span hides is an empty element naming the positions left out and open to editing, where text shown instead is closed to it"
+  (define (shown datum)
+    (map (lambda (e) (list (test-user:element-attribute e "data-tuna-at") (test-user:element-attribute e "data-to")
+                           (test-user:element-attribute e "contenteditable") (test-user:element-text e)))
+         (test-user:elements (drawn-with (list (list 7 11 (list (cons 'replace datum))))) "datum")))
+  (check-equal? '(("n7" "11" #f "")) (shown ""))
+  (check-equal? '(("n7" "11" "false" "…")) (shown "…")))
+
+(tables:define-table no-keys "Binds nothing.")
+
+(test "a mark views:span-properties gives a span's element is kept beside the position of the text the element holds"
+  (let ([mark (views:keymap-mark no-keys "column-3")])
+    (tables:set! views:span-properties 'test-cell (lambda (part) (list (cons "class" "test-cell") (cons "data-tuna-at" (views:keymap-mark no-keys part)))))
+    (let ([marks (lambda (spans) (map (lambda (e) (test-user:element-attribute e "data-tuna-at")) (test-user:elements (drawn-with spans) "test-cell")))])
+      (check-equal? (list (string-append "t7 " mark)) (marks '((7 11 ((test-cell . "column-3"))))))
+      ;; Around something else marked, the text inside names its own position.
+      (check-equal? (list mark) (marks '((7 11 ((test-cell . "column-3"))) (8 8 ((before . "+")))))))
+    (tables:remove! views:span-properties 'test-cell)))
+
 (test "a source removed draws nothing more"
   (tables:remove! views:span-sources source)
   (check-equal? '() (faced (drawn desktop v))))

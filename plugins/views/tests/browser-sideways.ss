@@ -99,6 +99,35 @@
     (check (not (shown? x)))
     (wheel! -100000)))
 
+(define (stand-ins view keep?)
+  (vector->list
+    (cdr (assoc "value"
+           (cdr (assoc "result"
+                  (test-browser:call
+                    (lambda ()
+                      (cdp-call (page-session page) "Runtime.evaluate"
+                        (list (cons "expression"
+                                (format (string-append
+                                          "(() => { const l = document.querySelector('#view-~a .line'), now = [l.firstElementChild, l.lastElementChild];"
+                                          " if (~a) window.__held = now; return now.map((e, i) => e === window.__held[i] && e.matches('.view-spacer')); })()")
+                                        (views:id view) (if keep? "true" "false")))
+                              (cons "returnByValue" #t)))))))))))
+
+(test "the elements that stand for the pieces of a long line not drawn stay those as other pieces are drawn"
+  (let ([long (buffers:make (buffers:free-name "pieces") (string-append (make-string 20000 #\x) "\nnext\n"))])
+    (buffers:with-buffer long (options:set-local! views:wrap-lines #f))
+    (layout:switch-to-buffer long)
+    (test-browser:wait-for-applied page)
+    (check-equal? '(#t #t) (stand-ins v #t))
+    (for-each
+      (lambda (key)
+        (test-browser:press! page key)
+        (test-browser:wait-for-applied page)
+        (check-equal? (list key '(#t #t)) (list key (stand-ins v #f))))
+      '("C-e" "C-a"))
+    (layout:switch-to-buffer b)
+    (test-browser:wait-for-applied page)))
+
 ;; A line longer than a segment is drawn in segments near the view's
 ;; columns and a gap for the rest, which the page does not draw.
 (test "a watch leaves out the undrawn rest of a line longer than a segment until the view reaches it"
