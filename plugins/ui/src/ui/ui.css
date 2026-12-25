@@ -299,6 +299,7 @@
   }
 
   .ui-tree-row {
+    --ui-tree-row-size: max(var(--ui-tree-row-height, 1.1 * var(--views-line-height, 1lh)), var(--tuna-target-size, 0rem));
     border-radius: var(--ui-tree-row-radius, var(--tuna-control-radius));
   }
 
@@ -347,7 +348,7 @@
     align-items: center;
     gap: var(--ui-tree-gap);
     box-sizing: border-box;
-    min-block-size: var(--ui-tree-row-height, var(--views-line-height, 1lh));
+    min-block-size: var(--ui-tree-row-size);
     padding-inline-start: calc(var(--tuna-space-1) + var(--ui-tree-depth) * var(--ui-tree-step));
     padding-inline-end: var(--tuna-space-2);
     background-image: none;
@@ -409,7 +410,7 @@
      edge, and one that opened below the row's top would not be at its
      own top, where rows that come in above show. */
   .ui-tree-label > .line {
-    line-height: var(--ui-tree-row-height, var(--views-line-height, 1lh));
+    line-height: var(--ui-tree-row-size);
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -430,8 +431,8 @@
   .ui-action {
     display: inline-grid;
     place-items: center;
-    inline-size: var(--ui-action-size, calc(1.375 * var(--tuna-icon-size, 1rem)));
-    block-size: calc(1.25 * var(--tuna-icon-size, 1rem));
+    inline-size: max(var(--ui-action-size, 1.375 * var(--tuna-icon-size, 1rem)), var(--tuna-target-size, 0rem));
+    block-size: max(1.25 * var(--tuna-icon-size, 1rem), var(--tuna-target-size, 0rem));
     margin: 0;
     padding: 0;
     border: 0;
@@ -449,17 +450,18 @@
   }
 
   .ui-tree-row .ui-action {
-    display: none;
-    block-size: min(1.25 * var(--tuna-icon-size, 1rem), var(--ui-tree-row-height, var(--views-line-height, 1lh)));
+    block-size: max(min(1.25 * var(--tuna-icon-size, 1rem), var(--ui-tree-row-size)), var(--tuna-target-size, 0rem));
   }
 
-  .layout-view.selected .ui-tree-row[aria-current="true"] .ui-action {
-    display: inline-grid;
-  }
-
-  /* On a touch screen hover stays on the last thing tapped, and iOS
-     Safari keeps back the click of a tap whose hover shows something. */
+  /* Only a pointer that hovers can bring them back. On a touch screen
+     hover stays on the last thing tapped, and iOS Safari keeps back the
+     click of a tap whose hover shows something. */
   @media (hover: hover) {
+    .ui-tree-row .ui-action {
+      display: none;
+    }
+
+    .layout-view.selected .ui-tree-row[aria-current="true"] .ui-action,
     .ui-tree-row:hover .ui-action {
       display: inline-grid;
     }

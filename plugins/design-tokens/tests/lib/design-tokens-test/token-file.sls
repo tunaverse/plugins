@@ -33,7 +33,7 @@
     "font-ui" "font-code" "font-size-ui" "font-size-ui-small" "font-size-ui-tiny" "font-size-code" "font-size-prose"
     "font-size-ui-base" "font-size-ui-small-base" "font-size-ui-tiny-base" "font-size-code-base" "font-size-prose-base" "icon-size"
     "line-height-code" "line-height-prose" "panel-inset" "row-padding"
-    "control-radius" "panel-radius" "border-width" "focus-width" "shadow-raised" "bar-size" "control-size"
+    "control-radius" "panel-radius" "border-width" "focus-width" "shadow-raised" "bar-size" "control-size" "target-size"
     "duration" "ease"))
 
 (define (%semantic? name) (member (substring name 7 (string-length name)) semantic-names))

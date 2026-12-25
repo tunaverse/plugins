@@ -407,7 +407,8 @@
 ;; A divider carries the marks of the part after it, as a tab carries its
 ;; child's, so a press on it names that part.
 (define (%draw-divider node next keymap)
-  (haml (:div.split-divider ([role "separator"] [aria-orientation (if (column? node) "horizontal" "vertical")]
+  (haml (:div.split-divider ([role "separator"] [aria-orientation (if (column? node) "horizontal" "vertical")] [aria-label "Resize"]
+                             [data-finger-drags (eq? keymap divider-keymap)]
                              [data-at (document:node-start next)] [data-to (document:node-end next)]
                              [data-tuna-at (views:position-mark (document:node-start next) keymap)]))))
 

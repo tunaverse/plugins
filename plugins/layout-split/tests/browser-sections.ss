@@ -116,17 +116,14 @@
         (list (cons "width" 800) (cons "height" 600) (cons "deviceScaleFactor" 1) (cons "mobile" on?)))
       (cdp-call (page-session page) "Emulation.setTouchEmulationEnabled" (list (cons "enabled" on?))))))
 
-;; Hover stays on what was tapped last, but the browser drops it at some
-;; redraws, so a pointer holds it here.
-(test "on a touch screen a header's actions show while a view of its section is selected, and not for hover resting on it"
+(test "on a touch screen every header shows its actions, whatever is selected"
   (touch! #t)
   (layout:select! changes)
   (settle!)
-  (hover! (line-of changes))
-  (check-equal? '(#t #f) (shown))
+  (check-equal? '(#t #t) (shown))
   (layout:select! user)
   (settle!)
-  (check-equal? '(#f #f) (shown))
+  (check-equal? '(#t #t) (shown))
   (touch! #f))
 
 (test "under forced colours a header's action stands out from its title"

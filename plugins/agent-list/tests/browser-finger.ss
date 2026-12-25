@@ -36,14 +36,14 @@
   (map (lambda (e) (test-browser:call (lambda () (element-attribute e "aria-label"))))
        (filter (lambda (e) (test-browser:call (lambda () (not (equal? "none" (element-style e "display")))))) (query ".ui-tree-row .ui-action"))))
 
-(test "a tap on a row's mark shows its buttons and opens nothing; a tap on one acts; a tap on the row opens its agent"
+(test "every row shows its buttons; a tap on a row's mark opens nothing; a tap on a button acts; a tap on the row opens its agent"
   (settle!)
-  (check-equal? '() (shown-buttons))
+  (check-equal? '("Stop its turn" "Stop its turn") (shown-buttons))
   (tap! (cadr (query ".agent-list-agent > .agent-list-mark")))
   (test-runner:wait-for-value "Tests" agent-list-test:at)
   (settle!)
-  (check-equal? '(("Stop its turn") ()) (list (shown-buttons) (agent-list-test:take-done!)))
-  (tap! (find (lambda (e) (test-browser:call (lambda () (not (equal? "none" (element-style e "display")))))) (query ".ui-tree-row .ui-action")))
+  (check-equal? '() (agent-list-test:take-done!))
+  (tap! (car (query ".ui-tree-row[aria-current=\"true\"] .ui-action")))
   (test-runner:wait-for-value '((stop "Tests")) agent-list-test:take-done!)
   (settle!)
   (tap! (car (query ".agent-list-title")))

@@ -4,12 +4,15 @@
   .git-apply-buttons {
     margin-inline-start: auto;
     padding-inline-start: 1ch;
-    visibility: hidden;
     white-space: nowrap;
   }
 
-  .ui-section-heading:hover > .git-apply-buttons {
-    visibility: visible;
+  /* iOS Safari keeps back the click of a tap whose hover shows
+     something, so a heading would take two taps. */
+  @media (hover: hover) {
+    .ui-section-heading:not(:hover) > .git-apply-buttons {
+      visibility: hidden;
+    }
   }
 
   .git-apply-button {

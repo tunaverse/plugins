@@ -306,7 +306,7 @@
         (list (cons "type" type)
               (cons "touchPoints" (list->vector (map (lambda (at) (list (cons "x" (inexact (point-x at))) (cons "y" (inexact (point-y at))))) points))))))))
 
-(test "a finger's tap on a divider, which the split takes for no press, is asked about and answered at once with no drag, and the next key runs"
+(test "a finger's tap on a divider is asked about and answered at once with no drag, and the next key runs"
   (let ([a (views:make (buffers:make (buffers:free-name "tapped") "one"))] [b (fresh "b")])
     (show! (row (atom a) (atom b)))
     (let ([at (centre (divider-before page b))] [from (posts)])
@@ -317,7 +317,7 @@
       (touch! "touchEnd" '())
       (test-runner:wait-until (lambda () (= 1 (answers-since from "true")))
         (lambda () (relay (format "log.slice(~a).join(' | ')" from))))
-      (check-equal? 1 (answers-since from "b.report.changes === null"))
+      (check-equal? 1 (answers-since from "b.report.changes.length === 0"))
       (test-browser:call
         (lambda ()
           (cdp-call (page-session page) "Emulation.setTouchEmulationEnabled" (list (cons "enabled" #f)))))
@@ -325,6 +325,29 @@
       (test-browser:press! page "x")
       (check-equal? "xone" (text-of a))
       (check-equal? '(() ()) (map attributes-of (list a b))))))
+
+(define (touch-emulation! on?)
+  (test-browser:call
+    (lambda ()
+      (cdp-call (page-session page) "Emulation.setTouchEmulationEnabled" (list (cons "enabled" on?) (cons "maxTouchPoints" 1))))))
+
+(test "on a touch screen a finger drags a divider from its middle and from either edge of its room, as the mouse does"
+  (let ([a (fresh "a")] [b (fresh "b")])
+    (show! (row (atom a) (atom b)))
+    (touch-emulation! #t)
+    (test-browser:wait-for-applied page)
+    (for-each
+      (lambda (off)
+        (let* ([at (centre (divider-before page b))] [before (width page a)] [from (posts)]
+               [to (lambda (n) (make-point (+ (point-x at) off n) (point-y at)))])
+          (touch! "touchStart" (list (to 0)))
+          (for-each (lambda (n) (touch! "touchMove" (list (to n)))) '(10 25 40))
+          (touch! "touchEnd" '())
+          (test-runner:wait-until (lambda () (= 1 (answers-since from "true"))))
+          (settle!)
+          (check-compare near? (+ before 40) (width page a))))
+      '(0 9 -9))
+    (touch-emulation! #f)))
 
 (define (sheet-rules)
   (evaluate page "[...document.querySelectorAll('tuna-split')].reduce((n, s) => n + s.shadowRoot.adoptedStyleSheets[0].cssRules.length, 0)"))

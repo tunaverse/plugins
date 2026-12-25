@@ -82,7 +82,7 @@
       '(tuna-split (\x40; (class "split row focus-path") (data-on:tuna-drag "@tunaReport({type: 'drag', ...evt.detail})"))
          (div (\x40; (class "split-child") (style "--layout-split-flex:1.0 1 0"))
            view
-           (div (\x40; (class "split-divider") (role "separator") (aria-orientation "vertical") (data-at "4") (data-to "5")
+           (div (\x40; (class "split-divider") (role "separator") (aria-orientation "vertical") (aria-label "Resize") (data-finger-drags "") (data-at "4") (data-to "5")
                        (data-tuna-at "k1 clickable n4"))))
          (div (\x40; (class "split-child") (style "--layout-split-flex:1.0 1 0")) view))
       (without-views (car (elements "split"))))))

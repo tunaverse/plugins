@@ -7409,7 +7409,8 @@
 ;; It takes the place of what types, where nothing is typed.
 (tables:set! previews keys:undefined #f)
 (for-each (lambda (event) (tables:set! web:page-attributes (string-append "data-on:" event) "@tunaPointer(evt)"))
-          '("mousedown__window" "mouseup__window" "mousemove__window__throttle.32ms.trailing"))
+          '("mousedown__window" "mouseup__window" "mousemove__window__throttle.32ms.trailing"
+            "pointerdown__window" "pointerup__window" "pointercancel__window"))
 ;; Captured are a key, which keys posts at the window, and an item, which
 ;; the body posts: each has to be seen before that. Datastar documents
 ;; __capture for built-in events alone, and passes it on for an item too.

@@ -57,7 +57,7 @@
     display: flex;
     align-items: center;
     gap: var(--tuna-space-2);
-    min-block-size: var(--layout-split-header-size, var(--tuna-bar-size));
+    min-block-size: max(var(--layout-split-header-size, var(--tuna-bar-size)), var(--tuna-target-size, 0rem));
     padding-inline: var(--layout-split-header-padding, var(--tuna-space-3));
     font-family: var(--tuna-font-ui);
     font-size: var(--tuna-font-size-ui-small);
@@ -95,19 +95,16 @@
     flex: 1 1 auto;
   }
 
-  .split-header .ui-action {
-    display: none;
-  }
-
-  .split-header.current .ui-action {
-    display: inline-grid;
-  }
-
   /* The pointer is over a section while it is over the part under the
      header or a later one of the section, which no header stands before.
      On a touch screen hover stays on the last thing tapped, and iOS
      Safari keeps back the click of a tap whose hover shows something. */
   @media (hover: hover) {
+    .split-header .ui-action {
+      display: none;
+    }
+
+    .split-header.current .ui-action,
     .split-child:hover > .split-header .ui-action,
     .layout-view:hover > .split-header .ui-action,
     .split-child:has(~ .split-same-section:hover):not(:has(~ .split-child:not(.split-same-section) ~ .split-same-section:hover)) > .split-header .ui-action {
@@ -131,9 +128,16 @@
 
   /* Out of the flow, so it changes no part's length, and centred on the
      rule or the gap, with more room for a press than the rule has; it
-     lies over the next part's edge. Its press starts a drag, so the
-     plugin draws its pointer and hover rather than views. */
+     lies over the next part's edge. A finger needs more room than the
+     light takes, so the light is the content and the rest is padding.
+     Its press starts a drag, so the plugin draws its pointer and hover
+     rather than views. */
   .split-divider {
+    --layout-split-divider-light: var(--layout-split-divider-size, var(--tuna-space-2));
+    --layout-split-divider-room: max(var(--layout-split-divider-light), var(--tuna-target-size, 0rem) - var(--tuna-space-4));
+    --layout-split-divider-padding: calc((var(--layout-split-divider-room) - var(--layout-split-divider-light)) / 2);
+    box-sizing: border-box;
+    background-clip: content-box;
     position: absolute;
     z-index: 1;
     background-image: none;
@@ -141,20 +145,26 @@
 
   .split.row > .split-child > .split-divider {
     inset-block: 0;
-    inset-inline-end: calc(-1 * (var(--layout-split-divider-size, var(--tuna-space-2)) + var(--layout-split-rule)) / 2);
-    inline-size: var(--layout-split-divider-size, var(--tuna-space-2));
+    inset-inline-end: calc(-1 * (var(--layout-split-divider-room) + var(--layout-split-rule)) / 2);
+    inline-size: var(--layout-split-divider-room);
+    padding-inline: var(--layout-split-divider-padding);
   }
 
   .split.column > .split-child > .split-divider {
     inset-inline: 0;
-    inset-block-end: calc(-1 * (var(--layout-split-divider-size, var(--tuna-space-2)) + var(--layout-split-rule)) / 2);
-    block-size: var(--layout-split-divider-size, var(--tuna-space-2));
+    inset-block-end: calc(-1 * (var(--layout-split-divider-room) + var(--layout-split-rule)) / 2);
+    block-size: var(--layout-split-divider-room);
+    padding-block: var(--layout-split-divider-padding);
   }
 
   /* A divider that cannot move would only take clicks from what it lies
      over: a header, or what is drawn beside the screen. */
   .split:is(.headers, .frame) > .split-child > .split-divider[data-tuna-at~="inert"] {
     pointer-events: none;
+  }
+
+  .split-divider[data-finger-drags] {
+    touch-action: none;
   }
 
   .split.row > .split-child > .split-divider[data-tuna-at~="clickable"] {

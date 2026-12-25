@@ -150,11 +150,12 @@ customElements.define('tuna-split', class extends HTMLElement {
   }
 
   // A press is the split's when it is on a divider of one of its own
-  // parts: one inside a part is a split's drawn there. A finger scrolls,
-  // so its press is none. The pointer is captured so that the release is
-  // told of the divider, whatever lies under it by then.
+  // parts: one inside a part is a split's drawn there. A finger's press
+  // is one click, since no mousedown comes to count it. The pointer is
+  // captured so that the release is told of the divider, whatever lies
+  // under it by then.
   #pressed(e) {
-    if (e.button !== 0 || e.pointerType === 'touch' || !(e.target instanceof Element)) return
+    if (e.button !== 0 || !e.isPrimary || !(e.target instanceof Element)) return
     const divider = e.target.closest('.split-divider')
     const child = divider?.parentElement
     if (child == null || child.parentElement !== this) return
@@ -165,7 +166,7 @@ customElements.define('tuna-split', class extends HTMLElement {
       if (held.pointer !== e.pointerId) return
       this.#up(held, null)
     }
-    const press = { divider, index: Array.prototype.indexOf.call(this.children, child) + 1, clicks: null, pointer: e.pointerId,
+    const press = { divider, index: Array.prototype.indexOf.call(this.children, child) + 1, clicks: e.pointerType === 'touch' ? 1 : null, pointer: e.pointerId,
                     x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, moved: false, down: true, lost: false,
                     asked: false, listening: new AbortController() }
     this.#press = press

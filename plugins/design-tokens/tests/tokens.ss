@@ -3,8 +3,8 @@
 
 (define token design-tokens-test/token-file:token)
 
-(test "the token file declares 566 custom properties: 499 primitives, 194 of them colours, and 67 semantic tokens"
-  (check-equal? '(566 499 194 67)
+(test "the token file declares 567 custom properties: 499 primitives, 194 of them colours, and 68 semantic tokens"
+  (check-equal? '(567 499 194 68)
     (list (length design-tokens-test/token-file:tokens) (length design-tokens-test/token-file:primitives) (length design-tokens-test/token-file:colour-primitives) (length design-tokens-test/token-file:semantic-names)))
   (check (for-all design-tokens-test/token-file:declared? (map (lambda (n) (string-append "--tuna-" n)) design-tokens-test/token-file:semantic-names))))
 

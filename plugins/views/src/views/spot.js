@@ -170,6 +170,9 @@ function wheel(ctx, e) {
 let touching = false
 window.addEventListener('pointerdown', (e) => { touching = e.pointerType === 'touch' }, { capture: true })
 
+// Elsewhere a finger scrolls, and its tap comes as a mouse's press.
+const fingerDrags = '[data-finger-drags]'
+
 function natively(target) {
   if (!touching) return false
   const host = target.closest('[contenteditable]')
@@ -184,6 +187,19 @@ action({
   name: 'tunaPointer',
   apply(ctx, e) {
     switch (e.type) {
+      case 'pointerdown': {
+        if (e.pointerType !== 'touch' || !e.isPrimary || press !== null || !(e.target instanceof Element) || e.target.closest(fingerDrags) === null) return
+        const found = spotUnder(e.target, e.clientX, e.clientY)
+        if (found === null) return
+        // The browser makes no mouse press of a tap after this.
+        e.preventDefault()
+        press = { finger: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp, button: 1, mask: 1, clicks: 1, drag: false, marked: markedFrom(found.mark), told: '' }
+        return event({ type: 'pointer', action: 'down', button: 1, clicks: 1, mods: mods(e), ...found.spot })
+      }
+      case 'pointerup':
+      case 'pointercancel':
+        if (press !== null && press.finger === e.pointerId) return release(e)
+        return
       case 'mousedown': {
         const button = buttons[e.button]
         if (press !== null || button === undefined || !(e.target instanceof Element) || onBar(e) || natively(e.target)) return
@@ -202,7 +218,7 @@ action({
         const p = press
         // A throttled move arrives late, and one made before the press
         // has no button down.
-        if (p === null || e.timeStamp <= p.at) return
+        if (p === null || p.finger !== undefined || e.timeStamp <= p.at) return
         // A release outside the window sends no mouseup, so a move with
         // the button up ends the press.
         if ((e.buttons & p.mask) === 0) return release(e)
@@ -216,7 +232,7 @@ action({
         return event({ type: 'pointer', action: 'move', mods: mods(e), ...spot, ...out })
       }
       case 'mouseup':
-        if (press !== null && buttons[e.button] === press.button) return release(e)
+        if (press !== null && press.finger === undefined && buttons[e.button] === press.button) return release(e)
         return
       case 'wheel':
         return wheel(ctx, e)

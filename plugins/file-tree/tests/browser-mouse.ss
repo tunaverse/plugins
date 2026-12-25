@@ -45,4 +45,4 @@
                     (query ".file-tree-name"))))
   (let ([lefts (map (lambda (e) (rectangle-x (box e))) (query ".file-tree-icon"))])
     (check-equal? (list-ref lefts 0) (list-ref lefts 2))
-    (check-equal? 8.0 (round (- (list-ref lefts 1) (list-ref lefts 0))))))
+    (check-equal? 8 (exact (round (- (list-ref lefts 1) (list-ref lefts 0)))))))

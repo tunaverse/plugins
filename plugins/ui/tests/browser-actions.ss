@@ -87,20 +87,15 @@
       (cons "touchPoints" (vector (list (cons "x" (+ (rectangle-x r) (/ (rectangle-width r) 2.0))) (cons "y" (+ (rectangle-y r) (/ (rectangle-height r) 2.0)))))))
     (cdp! "Input.dispatchTouchEvent" (cons "type" "touchEnd") (cons "touchPoints" (vector)))))
 
-(test "on a touch screen a tap shows the actions of the row tapped and of no other, and a second tap runs one"
+(test "on a touch screen every row shows its actions, 28 pixels each way, and one tap runs one on a row not at point"
   (ui-test/forest:go! "a")
   (cdp! "Emulation.setDeviceMetricsOverride" (cons "width" 390) (cons "height" 700) (cons "deviceScaleFactor" 1) (cons "mobile" #t))
   (cdp! "Emulation.setTouchEmulationEnabled" (cons "enabled" #t))
-  (tap! (cadr (row-elements v " .ui-tree-label")))
-  (test-runner:wait-until (lambda () (equal? "b" (ui-test/forest:at))))
-  (check-equal? '((0 2 0 0) ()) (list (shown-actions v) (ui-test/staging:ran)))
+  (test-browser:wait-for-applied page)
+  (check-equal? '(2 2 2 2) (shown-actions v))
+  (let ([r (box (cadr (actions v 2)))])
+    (check-equal? '(28 28) (map (lambda (n) (exact (round n))) (list (rectangle-width r) (rectangle-height r)))))
+  (ui-test/staging:ran)
   (tap! (cadr (actions v 2)))
   (test-runner:wait-for-value '(((stage "b"))) (lambda () (let ([ran (ui-test/staging:ran)]) (list ran))))
-  (check-equal? '(0 2 0 0) (shown-actions v)))
-
-;; Hover stays on what was tapped last, but the browser drops it at some
-;; redraws, so a pointer holds it here.
-(test "on a touch screen a row that hover rests on shows no actions for it"
-  (hover! (cadddr (row-elements v "")))
-  (check-equal? 1 (length (row-elements v ":hover")))
-  (check-equal? '(0 2 0 0) (shown-actions v)))
+  (check-equal? "a" (ui-test/forest:at)))

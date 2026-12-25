@@ -68,7 +68,7 @@
     min-inline-size: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    line-height: var(--views-line-height, 1lh);
+    line-height: var(--ui-tree-row-size, 1lh);
   }
 
   /* The label and the folder are one run, cut by one ellipsis. The label

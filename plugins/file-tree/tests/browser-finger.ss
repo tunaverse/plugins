@@ -43,7 +43,7 @@
 (test "a finger that moves over the rows scrolls them, and drags, marks and opens nothing"
   (layout:select! view)
   (views:set-buffer! view tree)
-  (views:set-point! view (file-tree-test:label-start tree "~/app/f16.txt"))
+  (views:set-point! view (file-tree-test:label-start tree "~/app/f10.txt"))
   (file-tree-test:quiet!)
   (test-browser:wait-for-applied page)
   (let* ([before (top)] [at (middle-of 12)] [point (views:point view)])

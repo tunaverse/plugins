@@ -657,8 +657,18 @@
     --tuna-shadow-raised: var(--tuna-shadow-3);
     --tuna-bar-size: 1.5rem;
     --tuna-control-size: 1.625rem;
+    --tuna-target-size: 0rem;
     --tuna-duration: var(--tuna-duration-3);
     --tuna-ease: var(--tuna-ease-out-5);
+  }
+
+  /* The least size of what a finger presses. It follows the pointer and
+     not the window, since a tablet is wide and a laptop's window may be
+     narrow. */
+  @media (pointer: coarse) {
+    :root {
+      --tuna-target-size: 1.75rem;
+    }
   }
 
   /* A var() in a custom property is resolved where it is declared, so a

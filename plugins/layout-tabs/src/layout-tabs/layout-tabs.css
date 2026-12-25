@@ -125,7 +125,7 @@
 
   .tabs[data-labels="icon"] .layout-tabs-label {
     justify-content: center;
-    padding-inline: var(--layout-tabs-tab-padding, var(--tuna-space-3));
+    padding-inline: var(--layout-tabs-tab-padding, 0);
   }
 
   .layout-tabs-title {
@@ -158,9 +158,16 @@
     visibility: hidden;
   }
 
-  .layout-tabs-label[aria-selected="true"] + .layout-tabs-close,
-  .tab:hover > .layout-tabs-close {
+  .layout-tabs-label[aria-selected="true"] + .layout-tabs-close {
     visibility: visible;
+  }
+
+  /* iOS Safari keeps back the click of a tap whose hover shows
+     something, so a tab would take two taps. */
+  @media (hover: hover) {
+    .tab:hover > .layout-tabs-close {
+      visibility: visible;
+    }
   }
 
   .layout-tabs-close:hover {
@@ -231,11 +238,22 @@
      a strip of icons marks the selected tab by its outer edge alone, as
      VS Code's activity bar does. */
   .tabs[data-labels="icon"] > .tabs-strip {
-    padding-inline: 0;
+    --tuna-icon-size: var(--layout-tabs-icon-size, 1.5rem);
+    gap: var(--layout-tabs-strip-gap, 0);
+    padding: var(--layout-tabs-strip-padding, 0);
   }
 
   .tabs[data-labels="icon"] > .tabs-strip > .tab {
+    box-sizing: border-box;
+    min-inline-size: var(--layout-tabs-icon-tab-size, 3rem);
+    min-block-size: var(--layout-tabs-icon-tab-size, 3rem);
+    border: 0;
     border-radius: 0;
+  }
+
+  .tabs[data-labels="icon"] .layout-tabs-icon {
+    inline-size: var(--tuna-icon-size);
+    block-size: var(--tuna-icon-size);
   }
 
   .tabs[data-labels="icon"] > .tabs-strip > .tab:has(> .layout-tabs-label[aria-selected="true"]) {
