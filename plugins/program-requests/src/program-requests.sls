@@ -25,7 +25,10 @@
 (module %internals
   (helper-path helper-script write-executable! shell-quoted filtering write-answer! read-request)
 
-  (define (cache-folder) (string-append (getenv "HOME") "/.cache/tuna"))
+  (define (cache-folder)
+    (let ([cache (getenv "XDG_CACHE_HOME")])
+      (string-append (if (and cache (fx> (string-length cache) 0)) cache (string-append (getenv "HOME") "/.cache"))
+        "/tuna")))
 
   (define (helper-path) (string-append (cache-folder) "/request"))
 
