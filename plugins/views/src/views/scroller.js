@@ -759,7 +759,9 @@ function start(host, root) {
     const holder = guest === null ? -1 : s.els.findIndex((el) => el.contains(guest))
     let lay = null
     if (holder >= 0) lay = { i: s.lo + holder, f: 0, at: s.starts[holder] }
-    else if (hand && atEnd) lay = { i: s.total - 1, f: 1, at: length(), edge: 'end' }
+    // Safari's offset runs past the range while it bounces, and the
+    // content's end is then above the box's by as much.
+    else if (hand && atEnd) lay = { i: s.total - 1, f: 1, at: length() - Math.max(0, offset() - range), edge: 'end' }
     else if (hand && range > 0 && offset() <= 0) lay = { i: 0, f: 0, at: 0, edge: 'start' }
     else if (top.blank) lay = { ...childAt(s, rows, kept.along), at: kept.along }
     const left = new Map()
