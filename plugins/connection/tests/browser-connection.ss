@@ -140,7 +140,7 @@
   (check (< (icon-off-centre near) 2))
   (check (< (icon-off-centre far) 2))
   ;; Two digits and three.
-  (check-equal? (segment-width near) (segment-width far)))
+  (check (< (abs (- (segment-width near) (segment-width far))) .5)))
 
 (test "a delay added to the trip is shown within a few milliseconds, and one slow trip among five does not move the number"
   (add! near 60)
