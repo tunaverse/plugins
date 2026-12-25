@@ -419,7 +419,7 @@
 
 (define %minimum-version '(1 5 0))
 
-(define %version-refusal #f)
+(define %asked #f)
 
 (define (%check-chat who v)
   (unless (chat-record? v)
@@ -459,21 +459,21 @@
     [(> (car version) (car minimum)) #f]
     [else (%older? (cdr version) (cdr minimum))]))
 
-(define (%check-version!)
+;; #f, or why the Pi that pi/client:command starts is not supported. A
+;; program that cannot be run is not an answer: the chat that fails to
+;; start says so, and it is asked again.
+(define (%version-refusal)
   (let ([cmd (command)])
-    (guard (c [(not (cancelled? c))
-               (set! %version-refusal #f)
-               (report-warning #f "Pi's version could not be read: ~a"
-                 (if (message-condition? c) (condition-message c) "it did not run"))])
-      (let-values ([(status out err) (processes:run (car cmd) (append (cdr cmd) '("--version")) #f
-                                                  (processes:options [separate-stderr #t]))])
-        (let ([version (%version-numbers (utf8->string out))])
-          (cond
-            [(and (pair? version) (%older? version %minimum-version))
-             (set! %version-refusal
-               (string-append "Pi " (%trim (utf8->string out)) " is older than 1.5.0, the version pi supports"))
-             (report-warning #f "~a" %version-refusal)]
-            [else (set! %version-refusal #f)]))))))
+    (if (and %asked (equal? (car %asked) cmd))
+        (cdr %asked)
+        (guard (c [(not (cancelled? c)) #f])
+          (let-values ([(status out err) (processes:run (car cmd) (append (cdr cmd) '("--version")) #f
+                                           (processes:options [separate-stderr #t]))])
+            (let* ([version (%version-numbers (utf8->string out))]
+                   [refusal (and (pair? version) (%older? version %minimum-version)
+                                 (string-append "Pi " (%trim (utf8->string out)) " is older than 1.5.0, the version pi supports"))])
+              (set! %asked (cons cmd refusal))
+              refusal))))))
 
 (define (%trim s)
   (let loop ([n (string-length s)])
@@ -1471,9 +1471,10 @@
      (%check-directory 'pi/client:start directory)
      (unless (or (not session-id) (string? session-id))
        (assertion-violation 'pi/client:start "not a session id" session-id))
-     (when %version-refusal
-       (error 'pi/client:start %version-refusal))
      (%check-here 'pi/client:start directory)
+     (let ([refusal (%version-refusal)])
+       (when refusal
+         (error 'pi/client:start refusal)))
      (or (and session-id
               (find (lambda (c) (equal? (%chat-session-id c) session-id)) %live-chats))
          (let* ([directory (files:expanded-path directory)] [chat (make-chat directory (or session-id (make-session-id)))])
@@ -2254,14 +2255,6 @@
                  (%make-session (vector-ref v 0) (vector-ref v 1) (vector-ref v 2) (vector-ref v 3) (vector-ref v 4)
                                 (make-time 'time-utc (cdr (vector-ref v 5)) (car (vector-ref v 5)))))
                found))))
-
-(define (%command-changed option value)
-  (when (eq? option command)
-    (spawn-task (lambda (restore) (%check-version!)))))
-
-(hooks:add! options:changed %command-changed)
-
-(spawn-task (lambda (restore) (%check-version!)))
 
 (for-each %reopen! (%chats))
 (on-exit %save!)

@@ -87,14 +87,13 @@
     (pi/client:start directory)
     #f))
 
-(test "pi refuses a Pi older than 1.5.0, asking its version whenever pi/client:command changes"
+(test "pi asks Pi's version at first use, refuses one older than 1.5.0, and asks again when pi/client:command changes"
   (test-pi:set-version! "1.4.2")
-  (check-equal? '("Pi 1.4.2 is older than 1.5.0, the version pi supports")
-    (pi-test:reports-after (lambda () (options:set! pi/client:command '("pi" "--approve"))) 1))
+  (check-equal? '() (test-runner:reports-during (lambda () (options:set! pi/client:command '("pi" "--approve")))))
   (check-equal? "Pi 1.4.2 is older than 1.5.0, the version pi supports" (start-refusal "/tmp"))
   (test-pi:set-version! "1.5.3")
   (options:set! pi/client:command '("pi"))
-  (test-runner:wait-until (lambda () (not (start-refusal "/tmp"))))
+  (check-equal? #f (start-refusal "/tmp"))
   (for-each pi/client:stop! (pi/client:chats)))
 
 (define (write-lines! path lines)

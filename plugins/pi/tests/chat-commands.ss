@@ -28,6 +28,8 @@
 
 (test "C-c a p shows the Pi chat used last in the buffer's project, starting one in the project's root when there is none"
   (test-user:press! "C-c a p")
+  ;; The first chat of a run waits for Pi to say its version.
+  (test-runner:wait-until (lambda () (pair? (pi/client:chats))))
   (let ([chat (car (pi/client:chats))])
     (check-equal? (list project "*pi: tuna*") (list (pi/client:chat-directory chat) (buffers:name (current-buffer))))
     (pi-test/chat:idle chat)

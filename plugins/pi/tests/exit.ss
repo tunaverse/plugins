@@ -119,9 +119,8 @@
     (pi/client:stop! chat)
     (check-equal? '() (pi/client:chats))))
 
-(test "a Pi whose version cannot be read is reported, and a chat whose Pi cannot start says so, naming pi/client:command"
-  (check-equal? '("Pi's version could not be read: cannot run no-such-pi: No such file or directory")
-    (pi-test:reports-after (lambda () (options:set! pi/client:command '("no-such-pi"))) 1))
+(test "a Pi that cannot be run is told of once, by the chat that fails to start, naming pi/client:command"
+  (check-equal? '() (test-runner:reports-during (lambda () (options:set! pi/client:command '("no-such-pi")))))
   (let ([lost #f])
     (check-equal? '("cannot run no-such-pi: No such file or directory")
       (pi-test:reports-after
