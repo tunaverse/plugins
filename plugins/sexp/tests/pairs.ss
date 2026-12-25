@@ -53,3 +53,27 @@
   (sexp-test/scene:show! "(a [b] \"c\")|")
   (check-equal? '() (editing-test/scene:reports-during (lambda () (editing-test/scene:run sexp:check-parens))))
   (check-equal? "(a [b] \"c\")|" (sexp-test/scene:shown)))
+
+(test "M-( raises inside a character literal"
+  (for-each
+    (lambda (marked keys)
+      (sexp-test/scene:show! marked)
+      (check-equal? '((sexp:insert-pair "in a character literal")) (press-reports! keys))
+      (check-equal? marked (sexp-test/scene:shown)))
+    '("(x #\\| a)" "(x #|\\( a)")
+    '("M-1 M-(" "M-(")))
+
+(test "M-( refuses a region that would leave a bracket without its partner"
+  (for-each
+    (lambda (marked)
+      (sexp-test/scene:show! marked)
+      (check-equal? '((sexp:insert-pair "the region is not balanced")) (press-reports! "M-(")))
+    '("[a |b] (c@ d)" "(a |b) c@")))
+
+(test "M-( puts the closer of a region that ends in a line comment on the next line"
+  (check-equal? "(a (|b ; c\n)\n)" (after "(a |b ; c@\n)" "M-(")))
+
+(test "M-( raises where the pair would turn a block comment's end into a symbol left open"
+  (sexp-test/scene:show! "(#‸| a| |#)" #\‸ #\¦)
+  (check-equal? '((sexp:insert-pair "the brackets would not balance")) (press-reports! "M-("))
+  (check-equal? "(#‸| a| |#)" (sexp-test/scene:shown #\‸)))

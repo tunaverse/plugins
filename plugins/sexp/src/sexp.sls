@@ -23,6 +23,98 @@
   (let ([l (syntax:string-or-comment-at buffer p)])
     (and l (if (%class? l (syntax:class string)) "in a string" "in a comment"))))
 
+(define %unbalancing "the brackets would not balance")
+
+(define %unbalanced-region "the region is not balanced")
+
+(define (%escape-at? buffer escape q) (eqv? (document:token (buffers:document buffer) q) escape))
+
+;; An escaped character, as the ( of #\(, is text only while it follows its
+;; escape, so a bracket put or a kill cut inside the literal frees it.
+(define (%literal-at buffer p)
+  (let ([escape (syntax:mode-escape (modes:major-mode buffer))] [l (syntax:lexeme-at buffer p)])
+    (and escape l (%class? l (syntax:class atom))
+         (let ([start (syntax:lexeme-start l)])
+           (or (and (fx= p (fx+ start 1)) (%escape-at? buffer escape p))
+               (let odd-before? ([q (fx- p 1)] [odd? #f])
+                 (if (and (fx>= q start) (%escape-at? buffer escape q))
+                     (odd-before? (fx- q 1) (not odd?))
+                     odd?))))
+         l)))
+
+(define (%line-comment-at buffer p)
+  (let ([l (syntax:string-or-comment-at buffer p)])
+    (and l (%class? l (syntax:class comment)) (syntax:lexeme-open-ended? l) l)))
+
+(define (%sound? doc lexemes)
+  (define (spans-lines? l)
+    (let loop ([q (syntax:lexeme-start l)])
+      (and (fx< q (syntax:lexeme-end l)) (or (eqv? (document:token doc q) #\newline) (loop (fx+ q 1))))))
+  (let loop ([ls lexemes] [depth 0])
+    (if (null? ls)
+        (fx= depth 0)
+        (let ([l (car ls)])
+          (cond
+            [(%class? l (syntax:class open)) (loop (cdr ls) (fx+ depth 1))]
+            [(%class? l (syntax:class close))
+             (and (fx> depth 0) (not (syntax:lexeme-mismatched? l)) (loop (cdr ls) (fx- depth 1)))]
+            [(and (syntax:lexeme-open-ended? l) (or (not (%class? l (syntax:class comment))) (spans-lines? l))) #f]
+            [else (loop (cdr ls) depth)])))))
+
+;; A lexeme left open on the text's last line takes in what follows the text
+;; there, though the text alone reads as whole.
+(define (%ends-open? doc lexemes)
+  (and (pair? lexemes)
+       (let ([l (car (last-pair lexemes))])
+         (and (syntax:lexeme-open-ended? l)
+              (let loop ([q (syntax:lexeme-end l)])
+                (or (fx>= q (document:length doc))
+                    (and (not (eqv? (document:token doc q) #\newline)) (loop (fx+ q 1)))))))))
+
+(define (%around buffer from to)
+  (let-values ([(start first-end) (syntax:form-range buffer from)]
+               [(last-start end) (syntax:form-range buffer to)])
+    (values (fxmin start from) (fxmax to (fxmin end (fx- (document:length (buffers:document buffer)) 1))))))
+
+(define (%stays-sound buffer doc from to text)
+  (let* ([lex (lambda (doc) (vector->list ((syntax:lexer (modes:major-mode buffer)) doc)))]
+         [old (lex doc)])
+    (if (not (%sound? doc old))
+        'unsound
+        (let* ([new-doc (document:replace doc from to (document:from-datum text))]
+               [new (lex new-doc)])
+          (and (%sound? new-doc new) (or (%ends-open? doc old) (not (%ends-open? new-doc new))))))))
+
+;; The mode's lexer reads the whole of the forms around the edit, since
+;; syntax:balanced? misses an edit that changes where a symbol, comment or
+;; string ends, as one inside \x41; or |a b| does. Where those forms are not
+;; sound alone, the whole text is read, and one already unbalanced is not
+;; held to it.
+(define (%balanced? buffer from to text)
+  (let*-values ([(doc) (buffers:document buffer)]
+                [(start end) (%around buffer from to)]
+                [(around) (%stays-sound buffer (document:slice doc start end) (fx- from start) (fx- to start) text)])
+    (if (eq? around 'unsound)
+        (and (%stays-sound buffer doc from to text) #t)
+        around)))
+
+(define (%edited-text buffer from to edits)
+  (let ([doc (buffers:document buffer)])
+    (let loop ([edits (list-sort (lambda (x y) (fx< (car x) (car y))) edits)] [q from] [parts '()])
+      (if (null? edits)
+          (apply string-append (reverse (cons (buffers:text-between doc q to) parts)))
+          (let ([e (car edits)])
+            (loop (cdr edits) (cadr e) (cons* (caddr e) (buffers:text-between doc q (car e)) parts)))))))
+
+;; `from` to `to` must hold whole every list and string the plan's edits
+;; change, as syntax:balanced? judges a bracket with its partner outside
+;; the range lost.
+(define (%checked buffer from to plan)
+  (let* ([edits (car plan)]
+         [from (fold-left (lambda (q e) (fxmin q (car e))) from edits)]
+         [to (fold-left (lambda (q e) (fxmax q (cadr e))) to edits)])
+    (if (%balanced? buffer from to (%edited-text buffer from to edits)) plan %unbalancing)))
+
 (define (%sexp-start buffer end) (syntax:sexp-before buffer end))
 
 (define (%sexp-head buffer start end)
@@ -208,9 +300,6 @@
           (unless (string? result)
             (act c result)))))))
 
-(define (%sexp-end-plan buffer p n)
-  (or (%inside-message buffer p) (%sexp-end buffer p n) (%next-sexp-message n)))
-
 (commands:define-command (mark [n (commands:prefix-number)])
   "Sets each cursor's mark at the end of the Nth sexp after point, or N sexps past its mark."
   (%check-count 'sexp:mark n)
@@ -260,22 +349,35 @@
           (when e (editing:place-cursor! view c (car e) (cdr e)))))
       (views:cursors view))))
 
+;; A kill that starts inside a character literal would cut its escape from
+;; the character, so it takes the whole literal, as paredit-kill does.
+(define (%kill-plan buffer p n)
+  (or (%inside-message buffer p)
+      (let* ([literal (and (not (= n 0)) (%literal-at buffer p))]
+             [start (cond [(not literal) p] [(> n 0) (syntax:lexeme-start literal)] [else (syntax:lexeme-end literal)])]
+             [end (%sexp-end buffer start n)])
+        (cond
+          [(not end) (%next-sexp-message n)]
+          [(%balanced? buffer (fxmin start end) (fxmax start end) "") (cons start end)]
+          [else %unbalancing]))))
+
 (define (%kill who n)
   (%check-count who n)
   (let* ([view (views:command-view who)] [b (views:buffer view)])
-    (define (plan buffer p m) (%sexp-end-plan buffer p n))
+    (define (plan buffer p m) (%kill-plan buffer p n))
     (%check-lexer who b)
     (%check-primary who view plan)
     (editing:kill-ranges! view
       (lambda (buffer p)
-        (let ([result (plan buffer p #f)]) (values p (if (string? result) p result)))))))
+        (let ([result (plan buffer p #f)])
+          (if (string? result) (values p p) (values (car result) (cdr result))))))))
 
 (commands:define-command (kill [n (commands:prefix-number)])
-  "Kills from each cursor to the end of the Nth sexp after it."
+  "Kills from each cursor to the end of the Nth sexp after it; from inside a character literal, from its start."
   (%kill 'sexp:kill n))
 
 (commands:define-command (backward-kill [n (commands:prefix-number)])
-  "Kills from each cursor back to the start of the Nth sexp before it."
+  "Kills from each cursor back to the start of the Nth sexp before it; from inside a character literal, from its end."
   (%check-count 'sexp:backward-kill n)
   (%kill 'sexp:backward-kill (- n)))
 
@@ -285,7 +387,12 @@
              [e1 (and s1 (syntax:sexp-after buffer s1))]
              [e2 (and e1 (syntax:sexp-after buffer (if (fx< p e1) e1 p)))]
              [s2 (and e2 (syntax:sexp-before buffer e2))])
-        (and s2 (fx<= e1 s2) (list s1 e1 s2 e2)))
+        (and s2 (fx<= e1 s2)
+             (let ([doc (buffers:document buffer)])
+               (if (%balanced? buffer s1 e2
+                     (string-append (buffers:text-between doc s2 e2) (buffers:text-between doc e1 s2) (buffers:text-between doc s1 e1)))
+                   (list s1 e1 s2 e2)
+                   %unbalancing))))
       "no two sexps to swap"))
 
 (commands:define-command (transpose)
@@ -310,11 +417,22 @@
               "at top level"
               (let* ([open (car (last-pair openings))]
                      [start (syntax:lexeme-start open)]
-                     [end (%list-end buffer open)])
-                (if (and m (not (fx= m p)))
-                    (list start end (fxmin p m) (fxmax p m))
-                    (let ([e (%sexp-end buffer p n)])
-                      (if e (list start end (fxmin p e) (fxmax p e)) (%next-sexp-message n))))))))))
+                     [end (%list-end buffer open)]
+                     [keeping (lambda (from to cursor unbalanced)
+                                (if (%balanced? buffer start end (buffers:text-between (buffers:document buffer) from to))
+                                    (list start end from to cursor)
+                                    unbalanced))])
+                (cond
+                  [(and m (not (fx= m p)))
+                   (cond
+                     [(or (%literal-at buffer p) (%literal-at buffer m)) "in a character literal"]
+                     [(not (syntax:balanced? buffer (fxmin p m) (fxmax p m) "")) %unbalanced-region]
+                     [else (keeping (fxmin p m) (fxmax p m) start %unbalanced-region)])]
+                  [else
+                   (let* ([literal (%literal-at buffer p)]
+                          [p (if literal (syntax:lexeme-start literal) p)]
+                          [e (%sexp-end buffer p n)])
+                     (if e (keeping (fxmin p e) (fxmax p e) start %unbalancing) (%next-sexp-message n)))])))))))
 
 (commands:define-command (raise [n (commands:prefix-number)])
   "Replaces the list holding each cursor with the N sexps after the cursor, or with the cursor's region, and puts the cursor before them."
@@ -324,9 +442,9 @@
     (%check-primary 'sexp:raise view plan)
     (%for-each-planned view plan
       (lambda (c found)
-        (apply (lambda (start end from to)
+        (apply (lambda (start end from to cursor)
                  (buffers:replace! b start end (buffers:piece b from to))
-                 (editing:place-cursor! view c start #f))
+                 (editing:place-cursor! view c cursor #f))
                found)))))
 
 ;; An opening bracket typed after # or #vu8 joins them into one lexeme,
@@ -348,19 +466,43 @@
   (let ([l (syntax:lexeme-starting-at buffer p)])
     (and l (or (%class? l (syntax:class atom)) (%class? l (syntax:class open))))))
 
-(define (%pair-plan n)
+(define (%pair-plan n open close)
   (lambda (buffer p m)
+    (define (pair start end spaces? unbalanced)
+      (let ([before (if (and spaces? (%space-before? buffer start open)) (string-append " " open) open)]
+            ;; A closer inside a line comment would leave its list open.
+            [after (let ([comment (and (%has-lexer? buffer) (%line-comment-at buffer end))])
+                     (cond
+                       [(and comment (not (%line-comment-at buffer start))) (string-append "\n" close)]
+                       [(and spaces? (%space-after? buffer end)) (string-append close " ")]
+                       [else close]))])
+        (if (or (not (%has-lexer? buffer))
+                (let ([text (%edited-text buffer start end (list (list start start before) (list end end after)))])
+                  ;; An empty pair typed between lexemes is what every typed
+                  ;; bracket inserts, so it does not read the whole text.
+                  (if (and (fx= start end) (= n 0) (not (syntax:lexeme-at buffer start)))
+                      (syntax:balanced? buffer start end text)
+                      (%balanced? buffer start end text))))
+            (list start end before after)
+            unbalanced)))
+    (define (in-literal? q) (and (%has-lexer? buffer) (%literal-at buffer q)))
     (cond
-      [(and m (not (fx= m p))) (list (fxmin p m) (fxmax p m) #f)]
-      [(not (%has-lexer? buffer)) (if (= n 0) (list p p #f) "the mode has no lexer")]
-      [(= n 0) (list p p #t)]
+      [(or (in-literal? p) (and m (in-literal? m))) "in a character literal"]
+      ;; A region that opens or closes a list it does not hold whole is not
+      ;; wrapped, though the pair around it would balance.
+      [(and m (not (fx= m p)))
+       (if (or (not (%has-lexer? buffer)) (syntax:balanced? buffer (fxmin p m) (fxmax p m) ""))
+           (pair (fxmin p m) (fxmax p m) #f %unbalanced-region)
+           %unbalanced-region)]
+      [(not (%has-lexer? buffer)) (if (= n 0) (pair p p #f %unbalancing) "the mode has no lexer")]
+      [(= n 0) (pair p p #t %unbalancing)]
       [(%inside-message buffer p)]
       [(> n 0)
        (let* ([start (indentation:blanks-end (buffers:document buffer) p (fx- (document:length (buffers:document buffer)) 1))] [end (%sexp-end buffer start n)])
-         (if end (list start end #t) (%next-sexp-message n)))]
+         (if end (pair start end #t %unbalancing) (%next-sexp-message n)))]
       [else
        (let ([start (%sexp-end buffer p n)])
-         (if start (list start p #t) (%next-sexp-message n)))])))
+         (if start (pair start p #t %unbalancing) (%next-sexp-message n)))])))
 
 (define (insert-pair view n open close)
   (unless (views:view? view)
@@ -368,18 +510,16 @@
   (%check-count 'sexp:insert-pair n)
   (unless (and (string? open) (string? close))
     (assertion-violation 'sexp:insert-pair "not two strings" open close))
-  (let ([b (views:buffer view)] [plan (%pair-plan n)])
+  (let ([b (views:buffer view)] [plan (%pair-plan n open close)])
     (unless b
       (assertion-violation 'sexp:insert-pair "the view shows no buffer" view))
     (%check-primary 'sexp:insert-pair view plan)
     (%for-each-planned view plan
       (lambda (c found)
-        (apply (lambda (start end spaces?)
-                 (let ([after? (and spaces? (%space-after? b end))]
-                       [before? (and spaces? (%space-before? b start open))])
-                   (buffers:replace! b end end (if after? (string-append close " ") close))
-                   (buffers:replace! b start start (if before? (string-append " " open) open))
-                   (editing:place-cursor! view c (fx+ start (string-length open) (if before? 1 0)) #f)))
+        (apply (lambda (start end before after)
+                 (buffers:replace! b end end after)
+                 (buffers:replace! b start start before)
+                 (editing:place-cursor! view c (fx+ start (string-length before)) #f))
                found)))))
 
 (commands:define-command (insert-parentheses [n (if (commands:prefix-argument) (commands:prefix-number) 0)])
@@ -392,9 +532,13 @@
         (cond
           [(and l (%class? l (syntax:class open)))
            (let ([close (syntax:match buffer l)])
-             (if (or (not close) (syntax:lexeme-mismatched? close))
-                 "the brackets do not match"
-                 (list (syntax:lexeme-start l) (syntax:lexeme-end l) (syntax:lexeme-start close) (syntax:lexeme-end close))))]
+             (cond
+               [(or (not close) (syntax:lexeme-mismatched? close)) "the brackets do not match"]
+               [(string? (%checked buffer (syntax:lexeme-start l) (syntax:lexeme-end close)
+                           (list (list (list (syntax:lexeme-start l) (syntax:lexeme-end l) "")
+                                       (list (syntax:lexeme-start close) (syntax:lexeme-end close) "")))))
+                %unbalancing]
+               [else (list (syntax:lexeme-start l) (syntax:lexeme-end l) (syntax:lexeme-start close) (syntax:lexeme-end close))]))]
           [(and l (%class? l (syntax:class string)) (not (syntax:lexeme-open-ended? l)))
            (list (syntax:lexeme-start l) (fx+ (syntax:lexeme-start l) 1) (fx- (syntax:lexeme-end l) 1) (syntax:lexeme-end l))]
           [else "not before a list or string"]))))
@@ -439,9 +583,16 @@
 (define (%text-of buffer lexeme)
   (buffers:text-between (buffers:document buffer) (syntax:lexeme-start lexeme) (syntax:lexeme-end lexeme)))
 
+;; A blank inside a lexeme is not layout: the space of #\  is the
+;; literal's, and a line comment holds its line's trailing blanks and ends
+;; at its line break.
 (define (%blanks-back buffer q low)
   (let ([doc (buffers:document buffer)])
-    (let loop ([q q]) (if (and (fx> q low) (memv (document:token doc (fx- q 1)) '(#\space #\tab #\newline))) (loop (fx- q 1)) q))))
+    (let loop ([q q])
+      (if (and (fx> q low) (memv (document:token doc (fx- q 1)) '(#\space #\tab #\newline))
+               (not (syntax:lexeme-at buffer (fx- q 1))))
+          (loop (fx- q 1))
+          q))))
 
 (define (%holding-list buffer p)
   (let ([openings (syntax:openings buffer p)])
@@ -453,7 +604,12 @@
   (lambda (buffer p m)
     (or (%inside-message buffer p)
         (let ([brackets (%holding-list buffer p)])
-          (if brackets (make buffer p (car brackets) (cdr brackets)) "at top level")))))
+          (if brackets
+              (let ([plan (make buffer p (car brackets) (cdr brackets))])
+                (if (string? plan)
+                    plan
+                    (%checked buffer (syntax:lexeme-start (car brackets)) (syntax:lexeme-end (cdr brackets)) plan)))
+              "at top level")))))
 
 (define (%apply-structure! view c plan)
   (let* ([b (views:buffer view)]
@@ -463,7 +619,16 @@
          [to (buffers:anchor-after b (car (cddddr plan)))])
     (for-each (lambda (e) (buffers:replace! b (car e) (cadr e) (caddr e))) edits)
     (indentation:lines! b (buffers:anchor-position from) (buffers:anchor-position to))
-    (editing:place-cursor! view c (fx+ (buffers:anchor-position place) (caddr plan)) #f)))
+    (editing:place-cursor! view c (%past-bracket b (buffers:anchor-position place) (caddr plan)) #f)))
+
+;; Reindenting puts blanks before a bracket that starts its line, which a
+;; count from the line's start would land among.
+(define (%past-bracket buffer q count)
+  (let ([doc (buffers:document buffer)])
+    (fx+ (if (and (fx> count 0) (fx= q (document:line-start doc (document:line doc q))) (not (%inside-message buffer q)))
+             (indentation:blanks-end doc q (fx- (document:length doc) 1))
+             q)
+         count)))
 
 (define (%structure-command who plan)
   (let* ([view (views:command-view who)] [b (views:buffer view)])
@@ -489,8 +654,15 @@
     (lambda (buffer p open close)
       (let ([s (%sexp-end buffer (syntax:lexeme-start close) (- n))])
         (if (and s (fx>= s (syntax:lexeme-end open)))
-            (let ([q (%blanks-back buffer s (syntax:lexeme-end open))])
-              (list (list (list (syntax:lexeme-start close) (syntax:lexeme-end close) "") (list q q (%text-of buffer close)))
+            (let* ([q (%blanks-back buffer s (syntax:lexeme-end open))]
+                   ;; A closer inside a line comment would leave its list
+                   ;; open, so it goes on a line of its own.
+                   [comment (or (%line-comment-at buffer q)
+                                (and (fx> q (syntax:lexeme-end open)) (%line-comment-at buffer (fx- q 1))))]
+                   [closer (if comment
+                               (let ([e (syntax:lexeme-end comment)]) (list e e (string-append "\n" (%text-of buffer close))))
+                               (list q q (%text-of buffer close)))])
+              (list (list (list (syntax:lexeme-start close) (syntax:lexeme-end close) "") closer)
                     p 0 (syntax:lexeme-start open) (syntax:lexeme-end close)))
             "no sexp to give up")))))
 
@@ -552,9 +724,10 @@
       [(%holding-list buffer p)
        => (lambda (brackets)
             (let ([open (car brackets)] [close (cdr brackets)])
-              (list (list (list (syntax:lexeme-start open) (syntax:lexeme-end open) "")
-                          (list (syntax:lexeme-start close) (syntax:lexeme-end close) ""))
-                    p 0 (%outer-start buffer open) (syntax:lexeme-end close))))]
+              (%checked buffer (syntax:lexeme-start open) (syntax:lexeme-end close)
+                (list (list (list (syntax:lexeme-start open) (syntax:lexeme-end open) "")
+                            (list (syntax:lexeme-start close) (syntax:lexeme-end close) ""))
+                      p 0 (%outer-start buffer open) (syntax:lexeme-end close)))))]
       [else "at top level"])))
 
 (commands:define-command (splice)
@@ -565,43 +738,88 @@
   (let ([string (%string-at buffer p)])
     (cond
       [string
-       (let ([mark (buffers:text-between (buffers:document buffer) (fx- (syntax:lexeme-end string) 1) (syntax:lexeme-end string))])
-         (list (list (list p p (string-append mark " " mark))) p (string-length mark) p p))]
+       (let* ([doc (buffers:document buffer)]
+              [s (syntax:lexeme-start string)] [e (syntax:lexeme-end string)]
+              [mark (buffers:text-between doc (fx- e 1) e)]
+              [escape (syntax:mode-escape (modes:major-mode buffer))]
+              ;; A quote between an escape and its character would be the
+              ;; escaped one, so it goes after the character, as
+              ;; paredit-doublequote puts it.
+              [at (if (and escape
+                           (let odd-before? ([q (fx- p 1)] [odd? #f])
+                             (if (and (fx> q s) (%escape-at? buffer escape q)) (odd-before? (fx- q 1) (not odd?)) odd?)))
+                      (fx+ p 1)
+                      p)])
+         (%checked buffer s e
+           (list (list (list at at (string-append mark " " mark))) at (string-length mark) at at)))]
       [(%inside-message buffer p)]
+      [(%literal-at buffer p) "in a character literal"]
       [(%holding-list buffer p)
        => (lambda (brackets)
             (let* ([open (car brackets)] [close (cdr brackets)]
                    [open-text (%text-of buffer open)]
+                   [close-text (%text-of buffer close)]
+                   [opening (substring open-text (fx- (string-length open-text) 1) (string-length open-text))]
                    [start (%after-blanks-and-breaks buffer p (syntax:lexeme-start close))]
                    [at (%blanks-back buffer p (syntax:lexeme-end open))])
-              (list (list (list at at (%text-of buffer close))
-                          (list start start (substring open-text (fx- (string-length open-text) 1) (string-length open-text))))
-                    at (fx- (syntax:lexeme-end close) (syntax:lexeme-start close)) (syntax:lexeme-start open) (syntax:lexeme-end close))))]
+              (%checked buffer (syntax:lexeme-start open) (syntax:lexeme-end close)
+                (list (if (fx= at start)
+                          (list (list at at (string-append close-text " " opening)))
+                          (list (list at at close-text) (list start start opening)))
+                      at (fx- (syntax:lexeme-end close) (syntax:lexeme-start close)) (syntax:lexeme-start open) (syntax:lexeme-end close)))))]
       [else "at top level"])))
 
 (commands:define-command (split)
   "Closes the list or string holding each cursor at the cursor and opens one of the same kind after it, so one becomes two."
   (%structure-command 'sexp:split %split-plan))
 
+;; A join keeps the first's opening bracket and the second's closing one, so
+;; a second that opens with #( or closes with another bracket would not match.
+(define (%one-kind? buffer first-end second-start)
+  (let ([close (syntax:match buffer second-start)])
+    (and close
+         (fx= (fx- (syntax:lexeme-end second-start) (syntax:lexeme-start second-start)) 1)
+         (string=? (%text-of buffer first-end) (%text-of buffer close)))))
+
+(define (%blank-at? buffer q)
+  (and (memv (document:token (buffers:document buffer) q) '(#\space #\tab #\newline)) #t))
+
+(define (%join-lists buffer first-end second-start)
+  (let* ([close-start (syntax:lexeme-start first-end)]
+         ;; As paredit-join-lists-internal, so (a)(b) does not become (ab),
+         ;; nor (#)(|x|) a block comment.
+         [space? (and (fx= (syntax:lexeme-end first-end) (syntax:lexeme-start second-start))
+                      (not (%blank-at? buffer (fx- close-start 1)))
+                      (not (%blank-at? buffer (syntax:lexeme-end second-start))))])
+    (list (list close-start (syntax:lexeme-end first-end) (if space? " " ""))
+          (list (syntax:lexeme-start second-start) (syntax:lexeme-end second-start) ""))))
+
 (define (%join-plan buffer p m)
   (or (%inside-message buffer p)
-      (let* ([before (let ([s (syntax:sexp-before buffer p)]) (and s (syntax:sexp-after buffer s)))]
+      (let* ([first (syntax:sexp-before buffer p)]
+             [before (and first (syntax:sexp-after buffer first))]
              [after (syntax:sexp-after buffer p)]
              [first-end (and before (syntax:lexeme-ending-at buffer before))]
              [second (and after (syntax:sexp-before buffer after))]
              [second-start (and second (syntax:lexeme-starting-at buffer second))])
         (cond
           [(and first-end second-start (%class? first-end (syntax:class close)) (%class? second-start (syntax:class open)))
-           (list (list (list (syntax:lexeme-start first-end) (syntax:lexeme-end first-end) "")
-                       (list (syntax:lexeme-start second-start) (syntax:lexeme-end second-start) ""))
-                 (syntax:lexeme-start first-end) 0 (syntax:lexeme-start first-end) after)]
+           (if (%one-kind? buffer first-end second-start)
+               (%checked buffer first after
+                 (list (%join-lists buffer first-end second-start)
+                       (syntax:lexeme-start first-end) 0 (syntax:lexeme-start first-end) after))
+               "the lists are of different kinds")]
           [(and first-end second-start (%class? first-end (syntax:class string)) (%class? second-start (syntax:class string)))
-           (list (list (list (fx- before 1) (fx+ second 1) ""))
-                 (fx- before 1) 0 (fx- before 1) after)]
+           (if (string=? (buffers:text-between (buffers:document buffer) (fx- before 1) before)
+                         (buffers:text-between (buffers:document buffer) second (fx+ second 1)))
+               (%checked buffer first after
+                 (list (list (list (fx- before 1) (fx+ second 1) ""))
+                       (fx- before 1) 0 (fx- before 1) after))
+               "the strings are of different kinds")]
           [else "no list or string to join"]))))
 
 (commands:define-command (join)
-  "Joins the two lists, or the two strings, on either side of each cursor into one."
+  "Joins the two lists, or the two strings, of one kind on either side of each cursor into one."
   (%structure-command 'sexp:join %join-plan))
 
 (keys:bind! keys:global "C-M-f" forward)

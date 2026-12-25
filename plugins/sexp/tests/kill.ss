@@ -69,3 +69,9 @@
   (check-equal? '((sexp:raise "in a string"))
                 (editing-test/scene:reports-during (lambda () (editing-test/scene:run sexp:raise 1))))
   (check-equal? "(a \"b|c\")" (sexp-test/scene:shown)))
+
+(test "C-M-k and C-M-DEL from inside a character literal kill the whole literal"
+  (for-each
+    (lambda (marked keys) (check-equal? "(a | b)" (after marked keys)))
+    '("(a #|\\( b)" "(a #\\|( b)" "(a #|\\( b)" "(a #\\|) b)")
+    '("C-M-k" "C-M-k" "C-M-DEL" "C-M-DEL")))
