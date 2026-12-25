@@ -65,6 +65,15 @@
   (check-equal? treesit-install-test:pinned (treesit-install-test:run! "git" "-C" vendored "rev-parse" "HEAD"))
   (check-equal? "" (treesit-install-test:run! "git" "-C" vendored "status" "--porcelain")))
 
+(test "the scratch folder is under XDG_CACHE_HOME where it is set"
+  (let ([cache (string-append home "/elsewhere")])
+    (putenv "XDG_CACHE_HOME" cache)
+    (treesit-install:grammar "pyish2")
+    (treesit-install-test:wait-told "Installed the tree-sitter grammar for python")
+    (treesit-install-test:take-told!)
+    (putenv "XDG_CACHE_HOME" "")
+    (check (file-directory? (string-append cache "/tuna/grammars")))))
+
 (test "the command raises for a language whose grammar is not built from source, or that has none"
   (check-raises (buffers-test:raised-with? 'treesit-install:grammar "no grammar built from source for the language" '("djotish"))
                 (treesit-install:grammar "djotish"))

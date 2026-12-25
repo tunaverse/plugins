@@ -20,8 +20,6 @@
 
   (define (handle! grammar) (hashtable-set! handled (treesit:grammar-file grammar) #t))
 
-  (define (home-path path) (string-append (or (getenv "HOME") "") path))
-
   (define (grammars-folder grammar) (path-parent (treesit:grammar-file grammar)))
 
   (define (other-files grammar)
@@ -38,7 +36,9 @@
           '())))
 
   (define (scratch-folder grammar)
-    (home-path (string-append "/.cache/tuna/grammars/" (languages:grammar-name grammar))))
+    (let ([cache (getenv "XDG_CACHE_HOME")])
+      (string-append (if (and cache (fx> (string-length cache) 0)) cache (string-append (or (getenv "HOME") "") "/.cache"))
+        "/tuna/grammars/" (languages:grammar-name grammar))))
 
   (define (cxx-compiler) (exists processes:program-path '("c++" "g++")))
 
