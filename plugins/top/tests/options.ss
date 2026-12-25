@@ -39,5 +39,5 @@
 
 (test "every option is documented"
   (for-each (lambda (option) (check (string? (options:documentation option))))
-    (list top:interval top:sections top:interface top:shared-scale? top:split-traffic? top:motion? top:sort top:reversed? top:tree?
+    (list top:interval top:sections top:interface top:shared-scale? top:split-traffic? top:sort top:reversed? top:tree?
           top:details? top:follow? top:per-core? top:memory-share? top:cpu-window)))

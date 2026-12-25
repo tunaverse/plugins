@@ -9,30 +9,42 @@
 (test "readings an interval apart take a slot each, the newest the last"
   (check-equal? '#(#f 1 2 3) (time-slots (points 10 1 12 2 14 3) '() 14 2 4)))
 
-(test "a reading some milliseconds early or late still takes its own slot"
-  (check-equal? '#(1 2 3 4) (time-slots (points 10.02 1 11.97 2 14.1 3 16.0 4) '() 16.0 2 4)))
+(test "readings up to a quarter of a step closer together or half further apart take a slot each"
+  (check-equal? '#(1 2 3 4) (time-slots (points 10.0 1 12.9 2 14.4 3 16.4 4) '() 16.4 2 4)))
 
-(test "a reading that came late leaves no hole: the slot before it is filled from both sides"
+(test "a missing reading leaves no hole: its slot is filled from both sides"
   (check-equal? '#(1 2 3 5) (time-slots (points 10 1 14 3 16 5) '() 16 2 4)))
 
 (test "slots across a break stay empty"
   (check-equal? '#(1 #f #f 5) (time-slots (points 10 1 16 5) '(15.5) 16 2 4)))
 
-(test "two readings in one slot, taken before the interval was made longer, show the higher"
-  (check-equal? '#(#f 7 3) (time-slots (points 10 7 11 2 14 3) '() 14 4 3)))
+(test "readings closer than the step take a slot for each step of time, which shows its first"
+  (check-equal? '#(#f 1 3 5) (time-slots (points 10 1 11 2 12 3 13 4 14 5) '() 14 2 4)))
 
 (test "a reading older than the graph still draws the line that leaves its left edge"
   (check-equal? '#(3 4 5) (time-slots (points 4 0 14 5) '() 14 2 3)))
 
-(test "after the last reading its value goes on"
-  (check-equal? '#(#f 1 2 2) (time-slots (points 10 1 12 2) '() 14 2 4)))
+(test "nothing is drawn after the last point, as when the source was read without it"
+  (check-equal? '#(1 2 #f #f) (time-slots (points 10 1 12 2) '() 16 2 4)))
 
-(test "a history has the slots of its limit, halved while it fits and fifteen are left"
-  (check-equal? 18 (span-for (points 10 1 12 1 14 1) 14 2 150))
-  (check-equal? 15 (span-for '() 14 2 60))
-  (check-equal? 37 (span-for (points 0 1 36 1) 36 2 150))
-  (check-equal? 150 (span-for (points 0 1 200 1) 200 2 150))
-  (check-equal? 150 (span-for (points 0 1 1000 1) 1000 2 150)))
+(test "readings that drift from the step take a slot each, however long"
+  (check-equal? '#(597 598 599 600)
+    (time-slots (map (lambda (i) (cons (+ 100 (* i 0.1007)) i)) (iota 601)) '() (+ 100 (* 600 0.1007)) 1/10 4)))
+
+;; Whether NEW is OLD moved left by at most five slots, whatever comes in
+;; at its end.
+(define (moved-left? old new)
+  (exists (lambda (k) (for-all (lambda (i) (equal? (vector-ref old (+ i k)) (vector-ref new i))) (iota (- (vector-length old) k))))
+          (iota 6)))
+
+(test "a new reading only ever moves what is drawn left, however early, late or missing readings are"
+  ;; A step of 2: late, early, one and three missed, several in one step,
+  ;; then each a little late.
+  (let ([times '(100.0 102.0 104.9 105.9 108.1 109.2 112.0 116.1 124.0 126.0 126.3 126.5 126.9 128.2 130.4 132.6 134.8)])
+    (define (drawn n)
+      (let ([read (list-head times n)])
+        (time-slots (map cons read (iota n)) '() (car (last-pair read)) 2 12)))
+    (check (for-all (lambda (n) (moved-left? (drawn n) (drawn (+ n 1)))) (cdr (iota (length times)))))))
 
 (test "a linear scale rounds to a height and keeps inside it"
   (check-equal? '(0 0 13 100 100) (map whole '(-5 0 12.6 100 250))))
@@ -46,16 +58,16 @@
   (check-equal? 10 (round-top 10 '(10 25) 1)))
 
 (test "a path starts and ends outside the picture and takes one step a reading"
-  (check-equal? "M-3 109V90h1l1-10 1 5h5V109" (area-path '#(10 20 15) whole 100 #f #f)))
+  (check-equal? "M-1 109V90h1l1-10 1 5h1V109" (area-path '#(10 20 15) whole 100 #f #f)))
 
 (test "a hanging path runs down from the top"
-  (check-equal? "M-3 -9V10h1l1 10 1-5h5V-9" (area-path '#(10 20 15) whole 100 #t #f)))
+  (check-equal? "M-1 -9V10h1l1 10 1-5h1V-9" (area-path '#(10 20 15) whole 100 #t #f)))
 
 (test "a fine path has its heights in tenths"
-  (check-equal? "M-3 109V99.5h1l1-.5 1 1h5V109" (area-path '#(0.5 1 0) (linear-scale 100 1000) 100 #f #t)))
+  (check-equal? "M-1 109V99.5h1l1-.5 1 1h1V109" (area-path '#(0.5 1 0) (linear-scale 100 1000) 100 #f #t)))
 
 (test "a gap parts the path, and nothing read draws nothing"
-  (check-equal? "M-3 109V90h1l1-10V109M1 109V70l1 0h5V109" (area-path '#(10 20 #f 30 30) whole 100 #f #f))
+  (check-equal? "M-1 109V90h1l1-10V109M3 109V70l1 0h1V109" (area-path '#(10 20 #f 30 30) whole 100 #f #f))
   (check-equal? "" (area-path '#(#f #f) whole 100 #f #f)))
 
 (test "a process's bars stand at the newest end, with none for a reading that was not taken or shows nothing"

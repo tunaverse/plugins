@@ -20,19 +20,9 @@
 ;; The heights graphs of load are cut to in this drawing.
 (define %cuts (make-thread-parameter (box '())))
 
-;; How a graph slides: its class and the style that says from where.
-(define %slide (make-thread-parameter #f))
-
-;; What is shown stays this many steps behind, so that the next reading is
-;; there before its place in the graph is.
-(define %behind 3/2)
-
-(define (call-with-page name key-of slide thunk)
-  "Calls THUNK, which draws, with NAME in every id the drawing has, and with KEY-OF giving the key of a button's part, or #f. SLIDE is the number of the reading shown and how many steps it is past its graphs' end, for graphs that slide, or #f."
-  (parameterize ([%page-name name] [%key-of key-of] [%cuts (box '())]
-                 [%slide (and slide
-                              (cons (if (even? (car slide)) "top-slide-even" "top-slide-odd")
-                                    (string-append ";--top-from:" (decimal-text (- %behind (cdr slide)) 2))))])
+(define (call-with-page name key-of thunk)
+  "Calls THUNK, which draws, with NAME in every id the drawing has, and with KEY-OF giving the key of a button's part, or #f."
+  (parameterize ([%page-name name] [%key-of key-of] [%cuts (box '())])
     (thunk)))
 
 (define (%id name) (string-append "top-" (%page-name) "-" name))
@@ -53,13 +43,13 @@
 (define (%cut-paint height)
   (let ([cuts (%cuts)])
     (unless (memv height (unbox cuts)) (set-box! cuts (cons height (unbox cuts))))
-    (format ";--top-paint-fill-up:url(#~a-~a);--top-paint-line-up:url(#~a-~a)" (%id "fill") height (%id "line") height)))
+    (format "--top-paint-fill-up:url(#~a-~a);--top-paint-line-up:url(#~a-~a)" (%id "fill") height (%id "line") height)))
 
 (define (%graph history kind scale hanging?)
-  (let* ([slots (history-slots history)] [steps (- (vector-length slots) lead 1)] [slide (%slide)] [crop (%scale-crop scale)] [fine? (< crop 1/2)]
+  (let* ([slots (history-slots history)] [steps (- (vector-length slots) 1)] [crop (%scale-crop scale)] [fine? (< crop 1/2)]
          [height (* %height crop)])
-    (haml (:svg.top-graph ([class (and slide (car slide))] [viewBox (format "0 0 ~a ~a" steps height)] [preserveAspectRatio "none"] [aria-hidden "true"]
-                           [style (string-append (format "--top-steps:~a" steps) (if slide (cdr slide) "") (if (or hanging? (= crop 1)) "" (%cut-paint height)))])
+    (haml (:svg.top-graph ([viewBox (format "0 0 ~a ~a" steps height)] [preserveAspectRatio "none"] [aria-hidden "true"]
+                           [style (and (not hanging?) (< crop 1) (%cut-paint height))])
             (:path ([class kind]
                     [d (area-path slots (linear-scale (%scale-top scale) (if fine? (* 10 %height) %height)) (if hanging? %height height) hanging? fine?)]))))))
 
@@ -352,9 +342,12 @@
   (list (%plot (%graph (disk-busy-history d) "top-disk-graph" %whole #f))
         (haml (:b.top-number.top-hue-disk ([title "Busy"]) (%shown (disk-busy d) percent-text)))))
 
+;; A disk that did anything in the time shown keeps its graph, so that the
+;; graphs do not change their heights from one reading to the next.
 (define (%still? d)
   (or (not (disk-busy-history d))
-      (not (or (%some? (disk-read d)) (%some? (disk-write d)) (> (history-peak (disk-busy-history d)) 0)))))
+      (not (or (%some? (disk-read d)) (%some? (disk-write d)) (> (history-peak (disk-busy-history d)) 0)
+               (%some? (history-peak (disk-read-history d))) (%some? (history-peak (disk-write-history d)))))))
 
 (define (%disk d apart?)
   (let* ([share (%disk-share d)] [class (%disk-class share)] [still? (%still? d)])
@@ -512,9 +505,10 @@
           (cons "Read" (%shown (detail-read d) bytes-text))
           (cons "Written" (%shown (detail-written d) bytes-text)))))
 
-;; The first size known stands low in the strip, so that growth shows.
+;; A power of two, two to four times the most shown, so that growth shows
+;; and the scale changes only as the most doubles or halves.
 (define (%size-scale sizes)
-  (let ([first (or (find values (vector->list (history-slots sizes))) 1)]) (%to (max (* 5/2 first) (* 11/10 (history-peak sizes))))))
+  (%to (expt 2 (+ 1 (integer-length (exact (round (history-peak sizes))))))))
 
 (define (detail-section d following?)
   (let* ([p (detail-process d)] [scale (%process-crop (detail-shares d))])
@@ -537,10 +531,10 @@
                 (:dl (map (lambda (fact) (haml (:div (:dt (car fact)) (:dd.top-cut (cdr fact))))) (%detail-facts d)))
                 (:p (process-command p))))))))
 
-(define (page step held? controls above upper network main)
-  "The whole screen: ABOVE spans it; UPPER, NETWORK and MAIN, the processes, share the rest, each a list of sections. CONTROLS stand alone when there is none. STEP is the seconds between readings, and the graphs stand still when HELD?."
+(define (page controls above upper network main)
+  "The whole screen: ABOVE spans it; UPPER, NETWORK and MAIN, the processes, share the rest, each a list of sections. CONTROLS stand alone when there is none."
   (let ([side? (or (pair? upper) (pair? network))])
-    (haml (:div.top-page ([class (%classes (and (not side?) "top-wide") (and held? "top-held"))] [style (format "--top-step:~as;~a" (decimal-text step 3) (%fill-properties))])
+    (haml (:div.top-page ([class (and (not side?) "top-wide")] [style (%fill-properties)])
             (%definitions)
             above
             (when (or side? (pair? main))

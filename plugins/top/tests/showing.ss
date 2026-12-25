@@ -110,37 +110,36 @@
     (check (not (top:held?)))
     (processes:stop! p)))
 
-;; A graph's class changes with each reading shown.
-(define (picture) (test-user:element-attribute (car (top-test:elements "top-graph")) "class"))
+(define (wait-for-readings n) (for-each (lambda (i) (top-test:wait-for-reading)) (iota n)))
 
 (test "readings another asks for more often do not change the screen before its time"
   (set-interval! 60)
   (sampler:want system-processes:source 1/5)
-  (let ([before (picture)])
-    (test-user:press! "g")
-    (top-test:wait-for-screen (lambda () (not (equal? before (picture))))))
   (test-user:press! "/")
   (test-user:type! top-test:mark)
   (test-user:press! "RET")
-  (let ([p (top-test:start-sleep!)])
-    (for-each (lambda (i) (top-test:wait-for-reading)) (iota 3))
-    (check (system-processes:row (processes:pid p)))
-    (check-equal? '() (top-test:shown-pids))
+  (let ([shown (top-test:start-sleep!)])
     (test-user:press! "g")
-    (top-test:wait-for-pids (list (processes:pid p)))
-    (processes:stop! p))
+    (top-test:wait-for-pids (list (processes:pid shown)))
+    (let ([p (top-test:start-sleep!)])
+      (wait-for-readings 3)
+      (check (system-processes:row (processes:pid p)))
+      (check-equal? (list (processes:pid shown)) (top-test:shown-pids))
+      (test-user:press! "g")
+      (top-test:wait-for-pids (list (processes:pid shown) (processes:pid p)))
+      (processes:stop! p))
+    (processes:stop! shown))
   (sampler:unwant system-processes:source)
   (test-user:press! "c")
   (set-interval! 1))
 
-(test "a graph slides from reading to reading, holds still with the screen, and stands with motion off"
-  (check (member (picture) '("top-graph top-slide-even" "top-graph top-slide-odd")))
-  (check-equal? '() (top-test:elements "top-held"))
-  (test-user:press! "z")
-  (check-equal? 1 (length (top-test:elements "top-held")))
-  (test-user:press! "z a")
-  (check-equal? "top-graph" (picture))
-  (test-user:press! "a"))
+(define (view-box section)
+  (test-user:element-attribute (car (test-user:elements (car (top-test:elements section)) "top-graph")) "viewBox"))
+
+;; The boxes' widths are a slot less than the slots.
+(test "a graph has its whole span from the start, however short its history"
+  (check-equal? "0 0 149 " (substring (view-box "top-cpu") 0 8))
+  (check-equal? "0 0 89 " (substring (view-box "top-memory") 0 7)))
 
 (test "nothing is read once top is hidden, and it is read again when it shows"
   (test-user:press! "q")

@@ -1,23 +1,6 @@
 (library (top graph)
-  (export time-slots span-for lead tail linear-scale logarithmic-scale round-top area-path bars-path)
+  (export time-slots linear-scale logarithmic-scale round-top area-path bars-path)
   (import (chezscheme))
-
-  (define (slot-of time newest step count)
-    (fx- count 1 (exact (round (/ (- newest time) step)))))
-
-  ;; A graph that slides shows some of what is before its slots, and may
-  ;; for a while show what is after them.
-  (define lead 2)
-
-  (define tail 4)
-
-  ;; LIMIT slots, or half or a quarter as many and so on while the POINTS
-  ;; fit, so that a short history is seen: with a slot more at each reading
-  ;; the whole graph would shrink each time.
-  (define (span-for points newest step limit)
-    (let ([needed (if (null? points) 1 (fx+ 1 (exact (round (/ (- newest (caar points)) step)))))])
-      (let loop ([span limit])
-        (let ([half (fxquotient span 2)]) (if (and (fx>= half needed) (fx>= half 15)) (loop half) span)))))
 
   (define (break-between? breaks after to)
     (exists (lambda (b) (and (< after b) (<= b to))) breaks))
@@ -28,25 +11,35 @@
         (vector-set! slots i (+ va (* (- vb va) (/ (fx- i a) (fx- b a)))))
         (loop (fx+ i 1)))))
 
-  ;; POINTS are pairs of a time and a value, oldest first, and BREAKS the
-  ;; times at which readings stopped. A late reading, or an interval since
-  ;; made shorter, leaves slots between two readings, which are filled
-  ;; from both; slots across a break stay #f, as nothing was read there.
-  ;; Slots after the last reading repeat it.
+  ;; The count comes from the two times alone, so no later reading moves one
+  ;; reading against another. Readings at the step's own pace are counted
+  ;; from one to the next: on a grid, one near a slot's edge, as after the
+  ;; clock drifted from the timer's, would share a slot or skip one.
+  ;; Readings closer than that, as when another has the source read more
+  ;; often, are counted on a fixed grid, so that a slot stays a step long.
+  (define (slots-between before after step)
+    (let ([gap (/ (- after before) step)])
+      (if (< gap 3/4)
+          (exact (- (floor (/ after step)) (floor (/ before step))))
+          (max 1 (exact (round gap))))))
+
+  ;; POINTS are pairs of a time and a value, oldest first, NEWEST the time
+  ;; of the source's last reading, whose slot is the last, and BREAKS the
+  ;; times at which readings stopped. A slot shows the first reading in it,
+  ;; so that a later one changes nothing drawn. Slots between two readings
+  ;; are filled from both; those across a break stay #f, as do those after
+  ;; the last point, as nothing was read there.
   (define (time-slots points breaks newest step count)
     (let ([slots (make-vector count #f)])
-      (let loop ([points points] [before #f] [at #f])
-        (if (null? points)
-            (begin
-              (when (and before (fx<= 0 at)) (fill-between! slots at (cdr before) count (cdr before)))
-              slots)
-            (let* ([point (car points)] [slot (slot-of (car point) newest step count)] [value (cdr point)])
-              (when (fx<= 0 slot (fx- count 1))
-                (let ([old (vector-ref slots slot)])
-                  (vector-set! slots slot (if old (max old value) value)))
-                (when (and before (fx> slot (fx+ at 1)) (not (break-between? breaks (car before) (car point))))
-                  (fill-between! slots at (cdr before) slot value)))
-              (loop (cdr points) point slot))))))
+      (let loop ([points (reverse points)] [later (cons newest #f)] [at (fx- count 1)])
+        (unless (null? points)
+          (let* ([point (car points)] [slot (fx- at (slots-between (car point) (car later) step))])
+            (when (and (cdr later) (fx< (fx+ slot 1) at) (not (break-between? breaks (car point) (car later))))
+              (fill-between! slots slot (cdr point) at (cdr later)))
+            (when (fx>= slot 0)
+              (vector-set! slots slot (cdr point))
+              (loop (cdr points) point slot)))))
+      slots))
 
   (define (within low v high) (max low (min high v)))
 
@@ -96,8 +89,7 @@
   ;; one step outside it, so a stroke draws the readings' line and not
   ;; the area's other sides. The y axis runs down, so a graph that stands
   ;; on its base has its heights taken from HEIGHT. SCALE gives a value's
-  ;; height, in tenths where FINE?. The first LEAD slots are left of the
-  ;; picture, and the last reading's height goes on for the TAIL.
+  ;; height, in tenths where FINE?.
   (define (area-path slots scale height hanging? fine?)
     (let* ([heights (vector-map (lambda (v) (and v (scale v))) slots)] [last (fx- (vector-length heights) 1)]
            [full (if fine? (fx* 10 height) height)] [y (lambda (h) (if hanging? h (fx- full h)))] [base (if hanging? -9 (fx+ height 9))])
@@ -108,11 +100,11 @@
             [(not (vector-ref heights from)) (loop (fx+ from 1))]
             [else
              (let ([to (run-end heights from)])
-               (fprintf p "M~a ~aV" (if (fx= from 0) (fx- -1 lead) (fx- from lead)) base)
+               (fprintf p "M~a ~aV" (if (fx= from 0) -1 from) base)
                (put-height (y (vector-ref heights from)) fine? p)
                (when (fx= from 0) (display "h1" p))
                (put-steps heights from to (if hanging? 1 -1) fine? p)
-               (cond [(fx= to last) (fprintf p "h~a" (fx+ tail 1))] [(fx= from to) (display "h1" p)])
+               (when (or (fx= to last) (fx= from to)) (display "h1" p))
                (fprintf p "V~a" base)
                (loop (fx+ to 1)))]))
         (text))))

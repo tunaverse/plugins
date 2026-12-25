@@ -123,8 +123,8 @@
   .top-number { flex: none; inline-size: 3.1em; text-align: end; }
 
   /* ---- Graphs ---- */
-  .top-plot { position: relative; flex: 1; align-self: stretch; overflow: hidden; }
-  .top-graph { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; display: block; overflow: visible; }
+  .top-plot { position: relative; flex: 1; align-self: stretch; }
+  .top-graph { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; display: block; }
   .top-graph path { vector-effect: non-scaling-stroke; stroke-width: 1.25px; stroke-linejoin: round; }
   .top-load { fill: var(--top-paint-fill-up, none); stroke: var(--top-paint-line-up, none); }
   .top-load-down { fill: var(--top-paint-fill-down, none); stroke: var(--top-paint-line-down, none); }
@@ -380,21 +380,12 @@
     .top-row, .top-as-tree .top-row { grid-template-columns: 4.5em minmax(0, 1fr) 3.5em 3.25em; }
     .top-about dl { grid-template-columns: repeat(2, auto); }
   }
-
-  /* A graph slides one step in the time between readings, and on when the next is late. The next reading's picture starts
-     where this one is then. The two names are one motion: a changed name starts it again. The picture moves and not its
-     path, which a browser would draw again for each frame. */
-  @keyframes top-slide-even { from { transform: translateX(calc(100% * var(--top-from, 0) / var(--top-steps, 1))); } to { transform: translateX(calc(100% * (var(--top-from, 0) - 5) / var(--top-steps, 1))); } }
-  @keyframes top-slide-odd { from { transform: translateX(calc(100% * var(--top-from, 0) / var(--top-steps, 1))); } to { transform: translateX(calc(100% * (var(--top-from, 0) - 5) / var(--top-steps, 1))); } }
 }
 
 @layer preferences {
   @media (prefers-reduced-motion: no-preference) {
     /* A browser takes each new screen for a change of this colour, and would draw a frame after frame for it. */
     .view:has(> .view-lines > .top-screen) { transition: none; }
-    .top-slide-even { animation: top-slide-even calc(5 * var(--top-step, 2s)) linear both; }
-    .top-slide-odd { animation: top-slide-odd calc(5 * var(--top-step, 2s)) linear both; }
-    .top-held .top-graph { animation-play-state: paused; }
   }
   @media (forced-colors: active) {
     .top-table [aria-current="true"] { outline: 1px solid Highlight; outline-offset: -1px; }

@@ -35,12 +35,6 @@
   (check-equal? '(5 5 5) (map sampler:interval (list machine:cpu system-processes:source sensors:hwmon)))
   (top/readings:want! '() 1 void))
 
-(test "a reading a little late moves none before it, and says how far it is past the graph's end"
-  (define (at-time t) (list (cons machine:memory t)))
-  (check-equal? 0.0 (top/readings:past-grid (at-time now) 7))
-  (check-equal? 0.25 (top/readings:past-grid (at-time (+ now 1.75)) 7))
-  (check-equal? -0.25 (top/readings:past-grid (at-time (+ now 5.25)) 7)))
-
 (define (network-of chosen) (top/readings:take-network (moment machine:network) 2 chosen))
 
 (for-each
@@ -80,7 +74,7 @@
 (test "a history has a slot a reading, the figure is the last reading's, and one not read is unknown"
   (let ([m (top/readings:take-memory (moment machine:memory) 2)])
     (check-equal? '#(90.0 80.0 70.0) (slots (top/readings:memory-available-history m)))
-    (check-equal? 42 (top/readings:history-seconds (top/readings:memory-available-history m)))
+    (check-equal? 178 (top/readings:history-seconds (top/readings:memory-available-history m)))
     (check-equal? '(70.0 #f) (list (top/readings:memory-available m) (top/readings:memory-free m)))))
 
 (record-all! machine:cpu-usage '() 0.5)
@@ -93,6 +87,11 @@
 (record-all! sensors:power '("amdgpu" "b" "PPT") 20.0 10.0)
 
 (define (gauge g) (list (top/readings:gauge-value g) (top/readings:gauge-top g)))
+
+(test "a source read less often than the screen is taken has a slot for each of its own readings"
+  (let ([c (top/readings:take-cpu (moment machine:cpu sensors:hwmon) 1/10)])
+    (check-equal? '(149/10 89)
+      (map top/readings:history-seconds (list (top/readings:cpu-history c) (top/readings:gauge-history (top/readings:cpu-temperature c)))))))
 
 (test "a temperature runs to its sensor's limit, or to a usual one when its driver gives none"
   (check-equal? '(60.0 95) (gauge (top/readings:cpu-temperature (top/readings:take-cpu (moment machine:cpu sensors:hwmon) 2)))))
@@ -152,7 +151,7 @@
   (wait-for-readings 2)
   (let* ([taken (top/readings:take-processes 0)]
          [own (find (lambda (p) (= (get-process-id) (process-pid p))) (top/readings:processes-list taken))]
-         [sizes (vector->list (slots (top/readings:memory-history taken own (top/readings:moment) 1/5)))])
+         [sizes (vector->list (slots (top/readings:memory-history taken own 1/5)))])
     (check (car sizes))
     (check (memq #f sizes))
     (check (car (last-pair sizes))))

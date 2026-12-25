@@ -29,9 +29,6 @@
 (options:define-option split-traffic? #f boolean?
   "Whether a disk's graph shows bytes read and written apart, or the share of the time it was busy.")
 
-(options:define-option motion? #t boolean?
-  "Whether graphs slide steadily from reading to reading, or stand still between them.")
-
 (options:define-option sort 'cpu column?
   "The column processes sort by: pid, name, command, threads, user, memory or cpu."
   (lambda (v) (%order-again!)))
@@ -219,7 +216,6 @@
 (define %disks '())
 (define %network #f)
 (define %processes #f)
-(define %readings-taken 0)
 
 (define %new-readings? #f)
 (define %take-once? #f)
@@ -265,8 +261,7 @@
     (unless (and %processes (%shows? 'processes)
                  (or (top/readings:cold?) (not (or once? (top/readings:read-between? before %moment system-processes:source)))))
       (set! %processes (and (%shows? 'processes) (top/readings:take-processes (%here (cpu-window)))))
-      (set! %order-old? #t))
-    (set! %readings-taken (+ %readings-taken 1))))
+      (set! %order-old? #t))))
 
 (define (%descending?) (if (column-descending? (sort)) (not (reversed?)) (reversed?)))
 
@@ -425,7 +420,7 @@
     (top/screen:make-detail %selected %selected-ended? (system-processes:row-state row) (%parent-text)
       (system-processes:row-etime row) (system-processes:row-nice row)
       (and %selected-traffic (car %selected-traffic)) (and %selected-traffic (cdr %selected-traffic))
-      (top/readings:share-history %selected-in %selected %moment (interval)) (top/readings:memory-history %selected-in %selected %moment (interval)))))
+      (top/readings:share-history %selected-in %selected (interval)) (top/readings:memory-history %selected-in %selected (interval)))))
 
 (define (%draw-row place)
   (if (and (< place (vector-length %entries)) (buffer))
@@ -462,13 +457,12 @@
 
 (define (%draw-page node view)
   (top/screen:call-with-page (number->string (views:id view)) %key-of
-    (and (%here (motion?)) (cons %readings-taken (top/readings:past-grid %moment (%here (interval)))))
     (lambda ()
       (%here
         (let* ([controls (top/screen:screen-controls (interval) %held? (eq? (transient:scope) %menu-scope))] [corner (%corner)]
                [controls-in (lambda (s) (if (eq? s corner) controls '()))]
                [section (lambda (s draw) (if (%shows? s) (list (draw (controls-in s))) '()))])
-          (top/screen:page (interval) %held? controls
+          (top/screen:page controls
             (append
               (section 'cpu (lambda (controls) (top/screen:cpu-section %cpu (if (%shows? 'gpu) '() %gpus) controls)))
               (if (%shows? 'gpu)
@@ -528,11 +522,6 @@
 (commands:define-command (toggle-processes) "Shows or hides the processes." (%toggle-section! 'top:toggle-processes 'processes))
 
 (commands:define-command (toggle-gpu) "Shows or hides the graphics cards." (%toggle-section! 'top:toggle-gpu 'gpu))
-
-(commands:define-command (toggle-motion)
-  "Makes graphs move from one reading to the next, or change at once."
-  (%check-buffer 'top:toggle-motion)
-  (%toggle! motion?))
 
 (define (%step-interface! who n)
   (%check-buffer who)
@@ -925,8 +914,7 @@
   (transient:staying-command "+" (lambda () (%with-value "Slower" (%interval-text))) slower)
   (%choice-entry "z" "Hold still" '("on" "off") (lambda () (if %held? "on" "off"))
     (lambda (v) (unless (eq? (string=? v "on") %held?) (toggle-hold))))
-  (transient:staying-command "g" "Refresh" refresh)
-  (%switch-entry "a" "Motion" motion?))
+  (transient:staying-command "g" "Refresh" refresh))
 (transient:add! menu "Show"
   (%section-entry "1" "CPU" 'cpu)
   (%section-entry "2" "Memory" 'memory)
@@ -959,7 +947,6 @@
   (transient:command "r" (lambda () (%with-value "Renice" (%selected-nice))) renice))
 (for-each (lambda (binding) (keys:bind! keymap (car binding) (cdr binding)))
   (list (cons "?" show-menu) (cons "g" refresh) (cons "z" toggle-hold) (cons "-" faster) (cons "+" slower) (cons "=" slower)
-        (cons "a" toggle-motion)
         (cons "1" toggle-cpu) (cons "2" toggle-memory) (cons "3" toggle-disks) (cons "4" toggle-network) (cons "5" toggle-processes)
         (cons "6" toggle-gpu)
         (cons "]" next-interface) (cons "[" previous-interface) (cons "y" toggle-shared-scale) (cons "i" toggle-split-traffic)
@@ -992,7 +979,7 @@
 (%bind-click! list-keymap select-view)
 
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
-  (list refresh toggle-hold faster slower toggle-cpu toggle-memory toggle-disks toggle-network toggle-processes toggle-gpu toggle-motion
+  (list refresh toggle-hold faster slower toggle-cpu toggle-memory toggle-disks toggle-network toggle-processes toggle-gpu
         next-interface previous-interface toggle-shared-scale toggle-split-traffic next-process previous-process next-page previous-page
         first-process last-process toggle-details toggle-follow start-filter clear-filter
         sort-by sort-by-next sort-by-pid sort-by-name sort-by-command sort-by-threads sort-by-user sort-by-memory sort-by-cpu reverse-order

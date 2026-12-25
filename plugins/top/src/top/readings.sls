@@ -78,23 +78,6 @@
 
 (define (%newest moment) (fold-left max 0 (map cdr moment)))
 
-;; Readings take their slots on a grid of times, so that one a little late
-;; does not move those before it.
-(define %origin 0)
-
-(define %origin-step #f)
-
-(define (%grid-end moment step)
-  (let ([now (%newest moment)])
-    (unless (eqv? step %origin-step)
-      (set! %origin now)
-      (set! %origin-step step))
-    (+ %origin (* step (round (/ (- now %origin) step))))))
-
-(define (past-grid moment step)
-  "How far MOMENT is past the end of its histories, in steps: from -1/2 to 1/2."
-  (/ (- (%newest moment) (%grid-end moment step)) step))
-
 (define (%time-of moment source) (let ([e (assq source moment)]) (and e (cdr e))))
 
 (define (%value moment m labels)
@@ -106,18 +89,24 @@
 
 (define-record-type history (sealed #t) (fields slots step))
 
-(define (history-seconds h) (* (history-step h) (- (vector-length (history-slots h)) lead 1)))
+(define (history-seconds h) (* (history-step h) (- (vector-length (history-slots h)) 1)))
 
 (define (history-peak h) (fold-left (lambda (peak v) (if v (max peak v) peak)) 0 (vector->list (history-slots h))))
 
-(define (%history-from points breaks end step limit)
-  (make-history (time-slots points breaks end step (+ lead (span-for points end step limit))) step))
+;; A source read less often than asked for has a slot for each of its own
+;; readings, so that its graph moves a slot at each.
+(define (%step-of source step) (max step (%least-interval source)))
+
+(define (%history-from points breaks newest step limit)
+  (make-history (time-slots points breaks newest step limit) step))
 
 (define (%history moment m labels step limit)
-  (let ([at (%time-of moment (metrics:source m))])
+  (let* ([source (metrics:source m)] [at (%time-of moment source)] [step (%step-of source step)])
     (if at
-        (let ([from (- at (* step (+ limit lead 1)))])
-          (%history-from (metrics:points m labels from at) (metrics:breaks m labels from at) (%grid-end moment step) step limit))
+        ;; Twice the graph's time, since a late reading can take one slot
+        ;; for more than a step.
+        (let ([from (- at (* 2 step limit))])
+          (%history-from (metrics:points m labels from at) (metrics:breaks m labels from at) at step limit))
         (%history-from '() '() 0 step limit))))
 
 (define %long 150)
@@ -375,21 +364,22 @@
   "The last COUNT shares of a core PROCESS used, oldest first, #f where none was read."
   (let ([use (%use-of taken process)]) (if use (reverse (%first count (%use-shares use))) '())))
 
-(define (%process-history taken values moment step)
+(define (%process-history taken values step)
   (let loop ([values values] [times (processes-times taken)] [points '()] [breaks (processes-breaks taken)])
     (cond
       [(or (null? values) (null? times))
-       (%history-from points breaks (%grid-end moment step) step %middle)]
+       (let ([newest (if (pair? (processes-times taken)) (car (processes-times taken)) 0)])
+         (%history-from points breaks newest (%step-of system-processes:source step) %middle))]
       [(car values) (loop (cdr values) (cdr times) (cons (cons (car times) (car values)) points) breaks)]
       [else (loop (cdr values) (cdr times) points (cons (car times) breaks))])))
 
-(define (share-history taken process moment step)
+(define (share-history taken process step)
   "The shares of a core PROCESS used."
-  (let ([use (%use-of taken process)]) (%process-history taken (if use (%use-shares use) '()) moment step)))
+  (let ([use (%use-of taken process)]) (%process-history taken (if use (%use-shares use) '()) step)))
 
-(define (memory-history taken process moment step)
+(define (memory-history taken process step)
   "The bytes of memory PROCESS had."
-  (let ([use (%use-of taken process)]) (%process-history taken (if use (%use-sizes use) '()) moment step)))
+  (let ([use (%use-of taken process)]) (%process-history taken (if use (%use-sizes use) '()) step)))
 
 (hooks:add! sampler:sampled %note-peaks!)
 (hooks:add! sampler:started %note-start!)
