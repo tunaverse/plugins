@@ -27,19 +27,14 @@
       " const line = document.querySelector('.echo-area-message .line').getBoundingClientRect();"
       " return line.height > 0 && line.top >= part.top && line.bottom <= part.bottom; })()")))
 
-;; The echo area's view draws only the rows near what it shows. A bound
-;; on the message inside the view moves rows from where the view
-;; measures them, so the stand-ins for the rows not drawn are sized
-;; wrong and the area's height follows the rows drawn, which follow its
-;; height: the area falls to no height, or flips between no height, the
-;; whole page and its bound at every screen.
-(test "a message of 73 lines is shown at the echo area's greatest height, from its first line, and the page settles"
+(test "a message of 73 lines takes one row, showing its first line, and the page settles"
   (echo-area:message! "{entities {_house #link 264}\n matched 1\n tx 265}")
   (test-browser:wait-for-applied page)
   (posts-and-screens-in 300)
-  (echo-area:message! (lines 36))
-  (test-browser:wait-for-applied page)
-  (posts-and-screens-in 1000)
-  (check-equal? 0 (posts-and-screens-in 1000))
-  (check-equal? 215 (area-height))
+  (let ([height (area-height)])
+    (echo-area:message! (lines 36))
+    (test-browser:wait-for-applied page)
+    (posts-and-screens-in 1000)
+    (check-equal? 0 (posts-and-screens-in 1000))
+    (check-equal? height (area-height)))
   (check (first-line-shown?)))

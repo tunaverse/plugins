@@ -35,10 +35,6 @@
 (options:define-option echo-keystrokes 1 (lambda (v) (and (real? v) (finite? v) (not (negative? v))))
   "Seconds of pause after which the echo area shows a client's unfinished keys; 0 shows none.")
 
-(options:define-option max-height 0.25
-  (lambda (v) (or (and (flonum? v) (fl> v 0.0) (fl<= v 1.0)) (and (fixnum? v) (fx> v 0))))
-  "How tall the echo area grows before its message scrolls: an inexact fraction of the page in (0, 1], or an exact count of lines.")
-
 (tables:define-table keymap "The echo area's keymap, for clicks on it.")
 
 ;; The plugin writes both buffers with splice!, which asks no kind, so
@@ -49,11 +45,6 @@
   (let ([f (document:node-attribute node 'face #f)])
     (haml (:div.echo-area-message ([role "status"] [data-face (and (symbol? f) (symbol->string f))])
             (views:draw-children view node)))))
-
-(define (%max-height-style)
-  (let ([v (max-height)])
-    (string-append "--echo-area-max-height:"
-      (if (fixnum? v) (string-append (number->string v) "lh") (string-append "calc(" (number->string v) " * 100cqb)")))))
 
 (buffers:define-kind area (consent %refuse-edits) (keymap keymap) (draw %draw-area))
 
@@ -87,7 +78,7 @@
 
   (define echo-buffer
     (let ([b (or (buffers:find " *Echo Area*") (buffers:make " *Echo Area*" (area '())))])
-      (buffers:with-buffer b (options:set-local! views:cursor-visible #f))
+      (buffers:with-buffer b (options:set-local! views:cursor-visible #f views:wrap-lines #f))
       b))
 
   (define shown? (fx> (document:length (buffers:document echo-buffer)) 2))
@@ -541,17 +532,12 @@
 
 ;; A view draws the same for every client, so a client's echo is drawn
 ;; here, where the client is known, in place of the echo area's view.
-;; The height is bounded around the view, not on the message it draws:
-;; the view scrolls its own rows and draws only those near what it
-;; shows, so a bounded box among its rows would hold them where the view
-;; does not measure them, and the area's height would change with the
-;; rows drawn, which change with its height.
 (define (draw client)
   (unless (web:client? client)
     (assertion-violation 'echo-area:draw "not a client" client))
   (check-main-thread 'echo-area:draw)
   (let ([text (shown-echo client)])
-    (haml (:div.echo-area ([style (%max-height-style)] [data-tuna-at (views:view-mark %view)])
+    (haml (:div.echo-area ([data-tuna-at (views:view-mark %view)])
             (if text
                 (let ([prompt (echo-text-prompt text)] [keys (keys-text client)])
                   (haml (:div.echo-area-message ([role "status"] [data-tuna-at (views:keymap-mark keymap)])

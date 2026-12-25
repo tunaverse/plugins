@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (test-browser) (cdp page) (options) (design-tokens) (layout) (layout-split) (status-line) (minibuffer)
+(import (tuna) (test) (test-runner) (test-browser) (cdp page) (design-tokens) (layout) (layout-split) (status-line) (minibuffer)
         (editing) (tables) (keys) (commands) (ui) (ask) (echo-area) (status-bar) (views-test settled))
 
 (define wide (test-browser:open (page-options [width 1280] [height 800])))
@@ -91,32 +91,30 @@
   (test-browser:click! wide (test-browser:call (lambda () (car (page-query wide "button.status-bar-segment")))))
   (check-equal? 1 clicked))
 
-(test "a message of several short lines grows up beside the segments, which stay in the bottom row"
-  (echo-area:message! "one~%two~%three")
-  (check-equal? '(68 800) (let ([b (box wide ".status-bar")]) (list (height b) (bottom b))))
-  (check-equal? '(772 772) (map top (boxes wide ".status-bar-segment"))))
-
-(test "beside a message of five lines the segments are in the middle of its last line"
-  (echo-area:message! "one~%two~%three~%four~%five")
+(define (check-one-row message)
+  (echo-area:message! "~a" message)
   (for-each
     (lambda (page)
-      (let ([lines (boxes page ".echo-area-message .line")])
-        (check-equal? 5 (length lines))
-        (when (eq? page wide)
-          (check (<= (abs (- (middle (list-ref lines 4)) (middle (box page ".status-bar-segment")))) 1)))))
+      (let ([bar (box page ".status-bar")])
+        (check-equal? '(772 28) (list (top bar) (height bar)))
+        (check-equal? 28 (height (box page ".echo-area")))
+        (check-equal? 772 (top (box page "[data-segment$=\"two\"]")))))
     (list wide narrow)))
 
-(test "a message too long for the row has the page's width, above the segments"
-  (echo-area:message! "~a" long-message)
-  (let ([echo (box wide ".echo-area")])
-    (check-equal? '(0 1280 772) (list (car echo) (width echo) (bottom echo))))
-  (check-equal? '(772 772) (map top (boxes wide ".status-bar-segment"))))
+(test "a message too long for the row is cut with an ellipsis, and the segments stay beside it"
+  (check-one-row long-message)
+  (for-each
+    (lambda (page)
+      (check-equal? "ellipsis"
+        (views-test/settled:evaluate page
+          "(() => { const line = document.querySelector('.echo-area-message .line'); return line.scrollWidth > line.clientWidth && line.getBoundingClientRect().right <= document.querySelector('.echo-area').getBoundingClientRect().right ? getComputedStyle(line).textOverflow : 'whole' })()")))
+    (list wide narrow)))
 
-(test "a message grows no taller than echo-area:max-height"
-  (options:set! echo-area:max-height 2)
-  (echo-area:message! "~a" long-message)
-  (check-equal? 48 (height (box narrow ".echo-area")))
-  (options:unset! echo-area:max-height))
+(test "a message of several lines shows its first, marked as cut"
+  (check-one-row "one\ntwo\nthree")
+  (check-equal? "one \" …\""
+    (views-test/settled:evaluate wide
+      "(() => { const line = document.querySelector('.echo-area-message .line'); return line.textContent.trim() + ' ' + getComputedStyle(line, '::after').content })()")))
 
 (test "on a narrow page the echo area keeps half the row, and the segment nearest the middle is the one not seen"
   (echo-area:message! "Hello")

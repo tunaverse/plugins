@@ -12,10 +12,9 @@
     flex: none;
     flex-direction: column;
     min-inline-size: 0;
-    /* A line's height with no message, so the page does not move when one
-       comes. */
-    min-block-size: 1lh;
-    max-block-size: var(--echo-area-max-height, 25cqb);
+    /* One line's height whatever the message, so the page never moves. */
+    box-sizing: content-box;
+    block-size: 1lh;
     padding-block: var(--tuna-space-2);
     background-color: var(--echo-area-background, var(--tuna-chrome));
     color: var(--tuna-text);
@@ -29,9 +28,20 @@
     min-block-size: 0;
   }
 
-  /* A client's echo is drawn in place of the view, so it scrolls itself. */
+  .echo-area .line {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .echo-area .line:not(:last-child)::after {
+    content: " …";
+  }
+
+  /* A prompt is in no log that a click could show, so what does not fit
+     is scrolled to. */
   .echo-area > .echo-area-message {
-    overflow-y: auto;
+    overflow: auto hidden;
+    scrollbar-width: none;
   }
 
   /* Its text lines up with the text of the islands above it, which sits
@@ -43,8 +53,7 @@
     font-family: var(--tuna-font-code);
     font-size: var(--tuna-font-size-code);
     line-height: var(--tuna-line-height-code);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
+    white-space: pre;
   }
 
   /* A prompt's words are the program's, as the minibuffer's question is,

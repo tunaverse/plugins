@@ -1,18 +1,12 @@
 @layer defaults, themes, preferences;
 
 @layer defaults {
-  /* The start is as wide as its message would be on one line, so where
-     the segments leave less, they wrap to a row of their own under it
-     and the message has the whole width. */
   .status-bar {
     --status-bar-row-size: calc(1lh + 2 * var(--tuna-space-2));
     --status-bar-side-size: 50cqi;
     --echo-area-background: transparent;
     flex: none;
     display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: flex-end;
     background-color: var(--status-bar-background, var(--tuna-chrome));
     color: var(--status-bar-text, var(--tuna-on-bar));
     font-family: var(--tuna-font-ui);
@@ -27,16 +21,14 @@
   }
 
   .status-bar-start {
-    flex: 1 1 max-content;
+    flex: 1 1 0;
     display: flex;
-    align-items: flex-end;
     min-inline-size: 0;
-    max-inline-size: 100%;
   }
 
   /* Its own rule, for the foot of the page, is of a column. */
   .status-bar-start > .echo-area {
-    flex: 1 1 max-content;
+    flex: 1 1 0;
   }
 
   /* One row high: the segments that do not fit wrap to a row that is not
