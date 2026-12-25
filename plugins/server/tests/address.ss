@@ -124,28 +124,34 @@
       (check-equal? #vu8() (processes:error-output p)))
     (chmod tmpdir #o700)))
 
-(define taken-root-test "without XDG_RUNTIME_DIR, a TUNA_TMPDIR/tuna-UID another user made first is refused, though the folders the server makes inside it are the user's")
+(define (taken-root-test! name runtime mode told)
+  (define described (format "~a, a TUNA_TMPDIR/tuna-UID another user made first is refused, with a report" name))
+  (if (server-test:another-user?)
+      (test described
+        (let* ([home (home-of (string-append "taken-" mode))] [uid (let ([s (my-uid)]) (substring s 0 (- (string-length s) 1)))]
+               [root (format "~a/tmp/tuna-~a" home uid)])
+          (test-runner:make-home! home "server/listening.ss")
+          (chmod (string-append home "/tmp") #o777)
+          (server-test:run-as-another-user "" "mkdir" "-m" mode root)
+          (let ([p (processes:start (server-test:tuna) '() (lambda (bytes end) (void)) (lambda (status) (void))
+                     (processes:options [directory home] [separate-stderr #t]
+                       [environment (cons* (cons "XDG_RUNTIME_DIR" (runtime)) (cons "TUNA_TMPDIR" (string-append home "/tmp"))
+                                           (test-runner:home-environment home))]))])
+            (test-runner:wait-until (lambda () (file-exists? (string-append home "/address"))))
+            (check-equal? #f (server-test:read-file (string-append home "/address")))
+            (test-runner:wait-until (lambda () (let ([e (processes:error-output p)]) (and e (> (bytevector-length e) 0)))))
+            (check (holds? (utf8->string (processes:error-output p)) (told root)))
+            (processes:stop! p))
+          (server-test:run-as-another-user "" "rmdir" root)))
+      (test-runner:skip-test described "acting as another user needs unshare")))
 
-(if (server-test:another-user?)
-    (test taken-root-test
-      (let* ([home (home-of "taken-root")] [uid (let ([s (my-uid)]) (substring s 0 (- (string-length s) 1)))]
-             [root (format "~a/tmp/tuna-~a" home uid)])
-        (test-runner:make-home! home "server/listening.ss")
-        (chmod (string-append home "/tmp") #o777)
-        (server-test:run-as-another-user "" "mkdir" "-m" "777" root)
-        (let ([p (processes:start (server-test:tuna) '() (lambda (bytes end) (void)) (lambda (status) (void))
-                   (processes:options [directory home] [separate-stderr #t]
-                     [environment (cons* '("XDG_RUNTIME_DIR" . #f) (cons "TUNA_TMPDIR" (string-append home "/tmp"))
-                                         (test-runner:home-environment home))]))])
-          (test-runner:wait-until (lambda () (file-exists? (string-append home "/address"))))
-          (check-equal? #f (server-test:read-file (string-append home "/address")))
-          (test-runner:wait-until (lambda () (let ([e (processes:error-output p)]) (and e (> (bytevector-length e) 0)))))
-          (check-equal?
-            (format "! (server) server: not listening at ~a/tuna/server/~a: the folder ~a is not safe: it belongs to user 100000\n"
-              root (fnv-1a (string-append home "/.local/share/tuna")) root)
-            (utf8->string (processes:error-output p)))
-          (processes:stop! p))))
-    (test-runner:skip-test taken-root-test "acting as another user needs unshare"))
+;; Inside a folder that others may write, the server's own are the user's.
+(taken-root-test! "without XDG_RUNTIME_DIR" (lambda () #f) "777"
+  (lambda (root) (format "the folder ~a is not safe: it belongs to user 100000" root)))
+(taken-root-test! "with an XDG_RUNTIME_DIR too long" long-runtime-folder "777"
+  (lambda (root) (format "the folder ~a is not safe: it belongs to user 100000" root)))
+(taken-root-test! "with an XDG_RUNTIME_DIR too long and no way in" long-runtime-folder "700"
+  (lambda (root) root))
 
 (test "(restart) keeps the process and its address; the client says the connection ended, and --wait reaches the Tuna again"
   (let ([home (home-of "restarting")])

@@ -46,9 +46,12 @@
 
 ;; A system that starts no program may let none be made in /tmp either,
 ;; and then has nothing that would connect, so a folder standing in for one
-;; too long is not missed aloud.
+;; too long is not missed aloud. One that is there and cannot be used is
+;; another user's, which is told.
 (define (%make-socket-folder! folder)
-  (guard (e [(and (i/o-filename-error? e) (server/client:stand-in-folder? folder)) #f])
+  (guard (e [(and (i/o-filename-error? e) (server/client:stand-in-folder? folder)
+                  (not (file-exists? (path-parent (path-parent folder)))))
+             #f])
     (make-folders! folder #o700)
     #t))
 
