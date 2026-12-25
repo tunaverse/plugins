@@ -200,7 +200,7 @@
 (define (%read-changes!)
   (let ([folder (%current-folder)] [shown (%repository)])
     (set! %followed-folder folder)
-    (let ([repository (or (and folder (git:find-repository folder)) (and shown (%repository-there? shown) shown))])
+    (let ([repository (or (and folder (git:find-repository-if-git-runs folder)) (and shown (%repository-there? shown) shown))])
       (cond
         [(not (equal? folder %followed-folder)) (%read-changes!)]
         [(or %stale? (not (equal? repository shown)))
