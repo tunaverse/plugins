@@ -238,15 +238,15 @@
      a strip of icons marks the selected tab by its outer edge alone, as
      VS Code's activity bar does. */
   .tabs[data-labels="icon"] > .tabs-strip {
-    --tuna-icon-size: var(--layout-tabs-icon-size, 1.5rem);
+    --tuna-icon-size: var(--layout-tabs-icon-size, 1.25rem);
     gap: var(--layout-tabs-strip-gap, 0);
     padding: var(--layout-tabs-strip-padding, 0);
   }
 
   .tabs[data-labels="icon"] > .tabs-strip > .tab {
     box-sizing: border-box;
-    min-inline-size: var(--layout-tabs-icon-tab-size, 3rem);
-    min-block-size: var(--layout-tabs-icon-tab-size, 3rem);
+    min-inline-size: var(--layout-tabs-icon-tab-size, 2.5rem);
+    min-block-size: var(--layout-tabs-icon-tab-size, 2.5rem);
     border: 0;
     border-radius: 0;
   }
