@@ -1,4 +1,5 @@
 import { action } from "datastar";
+import { editable, focusText } from "views-layer";
 
 // The page ends where the keyboard on a phone's screen begins. Some
 // browsers shrink the page for it and some only what is seen of the page,
@@ -67,8 +68,17 @@ function dragMove(e) {
   if (!drag.across || y > x) e.preventDefault();
 }
 
-// A phone closes its keyboard when nothing edited has the focus.
-action({ name: "tunaCloseKeyboard", apply: () => document.activeElement?.blur() });
+// A phone closes its keyboard when nothing edited has the focus, and iOS
+// opens it only for a focus made while a touch is handled, so no command
+// of Tuna's could. Android closes it and leaves the text its focus, which
+// has to go before a focus opens it again.
+action({
+  name: "tunaToggleKeyboard",
+  apply() {
+    document.activeElement?.blur();
+    if (!open && editable() !== null) focusText();
+  },
+});
 
 seen.addEventListener("resize", fit);
 seen.addEventListener("scroll", fit);

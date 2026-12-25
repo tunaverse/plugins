@@ -1,6 +1,6 @@
 #!tuna
 (plugin key-bar)
-(import (ui) (views) (keys) (layout) (icons) (web) (haml) (tables))
+(import (ui) (views) (layout) (icons) (web) (haml) (tables))
 
 (tables:define-table segments
   "Where segments show: each segment's place, a real number, the lowest first. A segment's show procedure is given the selected view.")
@@ -26,17 +26,20 @@
 (ui:define-segment up (show (lambda (view) (ui:key "<up>" "↑" "Up"))))
 (ui:define-segment right (show (lambda (view) (ui:key "<right>" "→" "Right"))))
 
-(tables:define-table close-keys "The keymap of the segment that closes the keyboard.")
-(ui:define-segment close
-  (show (lambda (view) (haml (:span ([role "img"] [aria-label "Close the keyboard"]) (icons:icon 'chevron-down "▾")))))
-  (keymap close-keys))
+;; The press is kept from the page's other listeners: it would take the
+;; focus from the text, and Tuna's answer to it would give the focus back.
+(ui:define-segment toggle
+  (show
+    (lambda (place)
+      (haml (:button.key-bar-toggle ([type "button"] [tabindex "-1"] [aria-label "Keyboard"]
+                                     [data-on:mousedown "evt.preventDefault(); evt.stopPropagation()"]
+                                     [data-on:click "@tunaToggleKeyboard()"])
+              (icons:icon 'keyboard "⌨"))))))
 
-(keys:bind! close-keys "<mouse-1>" layout:close-keyboard)
 (tables:set! segments escape 10)
 (tables:set! segments tab 20)
 (tables:set! segments control 30)
 (tables:set! segments meta 40)
 (tables:set! segments super 50)
-(tables:set! segments close 90)
 (tables:set! web:stylesheets 'key-bar "key-bar/key-bar.css")
 (tables:set! layout:below-screen 'key-bar %draw)

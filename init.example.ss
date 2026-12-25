@@ -36,7 +36,9 @@
 (use-plugin mode-icons)
 (use-plugin status-line)
 (use-plugin title-bar)
-(use-plugin key-bar)
+(use-plugin key-bar
+  (config
+    (tables:set! status-bar:segments key-bar:toggle (status-bar:right 40))))
 (use-plugin repeat)
 (use-plugin transient)
 (use-plugin browse-url)

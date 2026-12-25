@@ -44,4 +44,35 @@
     color: var(--ui-key-text, var(--tuna-text));
     font: inherit;
   }
+
+  :root [data-segment="key-bar:toggle"] {
+    display: none;
+    flex: none;
+    padding: 0;
+  }
+
+  @media (hover: none) and (pointer: coarse) {
+    :root [data-segment="key-bar:toggle"] {
+      display: block;
+    }
+  }
+
+  /* An icon's fallback text is in its box even where the icon is drawn,
+     and on the bar's fixed line height it would push the icon up. */
+  .key-bar-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-inline-size: 2.75rem;
+    block-size: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background-color: transparent;
+    color: inherit;
+    font: inherit;
+    line-height: 0;
+    touch-action: manipulation;
+  }
 }

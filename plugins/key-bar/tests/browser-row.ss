@@ -1,6 +1,6 @@
 #!tuna
 (import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (web) (haml) (tables) (hooks) (ui) (key-bar) (buffers) (document) (layout) (views) (editing) (keys) (commands)
-        (minibuffer) (command-picker) (echo-area) (status-line) (design-tokens))
+        (minibuffer) (command-picker) (echo-area) (status-bar) (status-line) (design-tokens) (codicons))
 
 (define page (test-browser:open (page-options [width 390] [height 844] [color-scheme (color-scheme light)])))
 
@@ -19,7 +19,7 @@
 
 (define (shown?) (evaluate "getComputedStyle(document.querySelector('.key-bar')).display !== 'none'"))
 (define (edge selector side) (evaluate (format "Math.round(document.querySelector('~a').getBoundingClientRect().~a)" selector side)))
-(define (labels) (evaluate "[...document.querySelectorAll('.key-bar-segment')].map((k) => k.dataset.segment === 'key-bar:close' ? 'close' : k.textContent).join(' ')"))
+(define (labels) (evaluate "[...document.querySelectorAll('.key-bar-segment')].map((k) => k.textContent).join(' ')"))
 (define (centre selector)
   (define (coordinate axis size)
     (evaluate (format "(() => { const r = document.querySelector('~a').getBoundingClientRect(); return r.~a + r.~a / 2 })()" selector axis size)))
@@ -42,11 +42,15 @@
 (define (wait-labels! expected)
   (test-runner:wait-until (lambda () (equal? expected (labels))) labels))
 
-(test "with a mouse the row never shows"
+(tables:set! status-bar:segments key-bar:toggle (status-bar:right 40))
+(test-browser:wait-for-applied page)
+
+(test "with a mouse neither the row nor the toggle shows"
   (height! 508)
   (check (not (shown?)))
   (height! 844)
-  (check (not (shown?))))
+  (check (not (shown?)))
+  (check-equal? 0 (evaluate "document.querySelector('[data-segment=\"key-bar:toggle\"]').getBoundingClientRect().width")))
 
 (test-browser:emulate-touch! page)
 (height! 844)
@@ -60,7 +64,7 @@
   (let ([closed (edge ".beneath" "bottom")])
     (height! 508)
     (test-runner:wait-until shown?)
-    (check-equal? "esc tab ctrl meta super close" (labels))
+    (check-equal? "esc tab ctrl meta super" (labels))
     (check-equal? 508 (edge ".key-bar" "bottom"))
     (check-equal? (edge ".key-bar" "top") (edge ".beneath" "bottom"))
     (check (<= (edge ".layout-page-screen" "bottom") (edge ".beneath" "top")))
@@ -71,12 +75,34 @@
   (height! 508)
   (test-runner:wait-until shown?))
 
-(test "its last key takes the focus from the text, which closes a phone's keyboard, and shows as the others do"
-  (evaluate "window.left = 0; window.addEventListener('focusout', (e) => { if (e.relatedTarget === null) left += 1 }), 0")
-  (tap! "[data-segment=\"key-bar:close\"]")
-  (test-runner:wait-until (lambda () (= 1 (evaluate "left"))))
-  (check (evaluate "(() => { const look = (el) => { const s = getComputedStyle(el); return [s.backgroundColor, s.borderWidth, s.height].join(' ') }; return look(document.querySelector('[data-segment=\"key-bar:close\"]')) === look(document.querySelector('.ui-key')) })()"))
-  (evaluate "document.querySelector('.view-lines[contenteditable=true]').focus(), 0"))
+(define toggle "[data-segment=\"key-bar:toggle\"]")
+
+(test "the toggle takes the focus from the text while the keyboard is open, and gives it back while it is closed"
+  (check (editing?))
+  (evaluate "window.told = 0; window.addEventListener('mousedown', () => { told += 1 }), 0")
+  (tap! toggle)
+  (test-runner:wait-until (lambda () (not (editing?))))
+  (height! 844)
+  (test-runner:wait-until (lambda () (not (shown?))))
+  (tap! toggle)
+  (test-runner:wait-until editing?)
+  (check-equal? 0 (evaluate "told"))
+  (height! 508)
+  (test-runner:wait-until shown?))
+
+(test "the toggle's icon is in the middle of the bar's row"
+  (check (evaluate "(() => { const middle = (el) => { const r = el.getBoundingClientRect(); return r.y + r.height / 2 }; const el = document.querySelector('.key-bar-toggle'); return Math.abs(middle(el) - middle(el.querySelector('[data-icon-set]'))) <= 1 })()")))
+
+(test "the toggle opens a keyboard the phone closed with the text still focused"
+  (height! 844)
+  (test-runner:wait-until (lambda () (not (shown?))))
+  (check (editing?))
+  (evaluate "window.came = 0; window.addEventListener('focusin', () => { came += 1 }), 0")
+  (tap! toggle)
+  (test-runner:wait-until (lambda () (= 1 (evaluate "came"))))
+  (check (editing?))
+  (height! 508)
+  (test-runner:wait-until shown?))
 
 (test "it stays while a prompt takes the focus, and its keys go to the prompt"
   (evaluate "window.hidden = 0; new MutationObserver(() => { if (!document.documentElement.hasAttribute('data-on-screen-keyboard')) hidden += 1 }).observe(document.documentElement, { attributes: true }), 0")
@@ -103,20 +129,20 @@
   (tables:set! key-bar:segments save-button 70)
   (tables:set! key-bar:segments key-bar:meta 25)
   (tables:remove! key-bar:segments key-bar:super)
-  (wait-labels! "done esc tab meta ctrl ← save close")
+  (wait-labels! "done esc tab meta ctrl ← save")
   (tap! "[data-key=\"C-c C-c\"]")
   (check-ran '("C-c C-c"))
   (tap! "[data-segment$=save-button]")
   (test-runner:wait-until (lambda () (= saved 1)))
   (check (editing?))
   (layout:switch-to-buffer other)
-  (wait-labels! "esc tab meta ctrl ← save close")
+  (wait-labels! "esc tab meta ctrl ← save")
   (layout:switch-to-buffer b)
-  (wait-labels! "done esc tab meta ctrl ← save close"))
+  (wait-labels! "done esc tab meta ctrl ← save"))
 
 (test "a row wider than the page scrolls under a finger that starts on a key, and presses nothing"
   (for-each (lambda (i) (tables:set! key-bar:segments (list-ref (list key-bar:down key-bar:up key-bar:right key-bar:super) i) (+ 80 i))) (iota 4))
-  (wait-labels! "done esc tab meta ctrl ← save ↓ ↑ → super close")
+  (wait-labels! "done esc tab meta ctrl ← save ↓ ↑ → super")
   (let ([at (centre "[data-key=\"C-\"]")])
     (test-browser:touch-down! page 1 at)
     (for-each (lambda (i) (test-browser:touch-move! page 1 (make-point (- (point-x at) (* i 15)) (point-y at)))) '(1 2 3 4 5 6))
