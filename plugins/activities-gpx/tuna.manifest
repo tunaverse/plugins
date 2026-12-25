@@ -1,0 +1,10 @@
+(library chez-datetime
+  (git "https://github.com/jaybonthius/chez-datetime.git")
+  (commit "0d9a09c8c1bd0c4395b7529d2d42d600a40177d0")
+  (library-directories ("src" . "build/obj/src"))
+  (build))
+(library chez-xml
+  (git "https://github.com/jaybonthius/chez-xml.git")
+  (commit "57184cb786770766229b1edbdebe7b6f3b53d711")
+  (library-directories ("src" . "build/obj/src"))
+  (build))

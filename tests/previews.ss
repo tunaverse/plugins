@@ -1,6 +1,6 @@
 #!tuna
 (import (tuna) (test) (test-runner)
-        (acp) (actions) (agent-list) (agent-picker) (agents) (ansi-colors) (ask)
+        (acp) (actions) (activities) (activities-fit) (activities-gpx) (activities-tcx) (agent-list) (agent-picker) (agents) (ansi-colors) (ask)
         (askpass) (at-syntax) (auto-mode) (auto-revert) (breadcrumb) (browse-url) (buffer-picker) (buffers) (c)
         (chat) (chez-scheme) (chez-scheme-completion)
         (clipboard) (clojure) (codicons) (command-line) (command-picker) (commands) (comment) (comment-syntax)
@@ -88,7 +88,9 @@
      diff-gutter:revert-hunk editing:indent-rigidly-left editing:indent-rigidly-right
      dired:unmark-backward proced:unmark-backward ui:tree-unmark-backward)
     ("It opens or closes a branch, whose rows only Tuna has, or selects a row of a list, which is no text to put a cursor in."
-     ui:tree-expand ui:tree-collapse ui:next-row ui:previous-row top:next-process top:previous-process top:previous-page)))
+     ui:tree-expand ui:tree-collapse ui:next-row ui:previous-row top:next-process top:previous-process top:previous-page)
+    ("It marks a place on a drawing, which has no text."
+     activities:cursor-forward activities:cursor-backward activities:next-lap activities:previous-lap)))
 
 (define (by-name names) (list-sort (lambda (a b) (string<? (symbol->string a) (symbol->string b))) names))
 

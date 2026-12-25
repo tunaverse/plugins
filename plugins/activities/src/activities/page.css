@@ -1,0 +1,257 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  /* The map stands as high as the view, and what follows the width is asked in the view's own text, so that a page at a
+     larger text scale lays out as in a smaller view. */
+  .view:has(> .view-lines > .node > tuna-activity) {
+    container: activities-page / size;
+    --views-scroll-bar-gutter: auto;
+  }
+
+  /* The map reaches the view's edges. Set on the part, as layout sets its padding there. */
+  .layout-view:not(.locked):has(> .view tuna-activity) {
+    padding-block-start: 0;
+    --views-padding-inline: 0px;
+  }
+
+  .activities-page {
+    --activities-rem: calc(1rem * var(--tuna-text-scale, 1));
+    --activities-speed: var(--activities-speed-color, light-dark(oklch(from var(--tuna-blue-9) 0.55 0.18 h), oklch(from var(--tuna-blue-9) 0.72 0.14 h)));
+    --activities-heart-rate: var(--activities-heart-rate-color, light-dark(oklch(from var(--tuna-red-9) 0.58 0.2 15), oklch(from var(--tuna-red-9) 0.7 0.175 15)));
+    --activities-power: var(--activities-power-color, light-dark(oklch(from var(--tuna-purple-9) 0.54 0.19 h), oklch(from var(--tuna-purple-9) 0.74 0.15 h)));
+    --activities-altitude: var(--activities-altitude-color, light-dark(oklch(from var(--tuna-stone-9) 0.55 0.035 h), oklch(from var(--tuna-stone-9) 0.7 0.035 h)));
+    --activities-cadence: var(--activities-cadence-color, light-dark(oklch(from var(--tuna-teal-9) 0.53 0.095 h), oklch(from var(--tuna-teal-9) 0.75 0.11 h)));
+    --activities-ramp-1: var(--activities-ramp-1-color, light-dark(oklch(from var(--tuna-blue-9) 0.56 0.12 250), oklch(from var(--tuna-blue-9) 0.62 0.13 250)));
+    --activities-ramp-2: var(--activities-ramp-2-color, light-dark(oklch(from var(--tuna-teal-9) 0.65 0.11 195), oklch(from var(--tuna-teal-9) 0.72 0.11 195)));
+    --activities-ramp-3: var(--activities-ramp-3-color, light-dark(oklch(from var(--tuna-green-9) 0.72 0.16 135), oklch(from var(--tuna-green-9) 0.8 0.17 135)));
+    --activities-ramp-4: var(--activities-ramp-4-color, light-dark(oklch(from var(--tuna-amber-9) 0.76 0.16 75), oklch(from var(--tuna-amber-9) 0.82 0.16 80)));
+    --activities-ramp-5: var(--activities-ramp-5-color, light-dark(oklch(from var(--tuna-red-9) 0.58 0.21 25), oklch(from var(--tuna-red-9) 0.66 0.21 25)));
+    --activities-bars: var(--activities-speed);
+    --activities-left: calc(7.25 * var(--activities-rem));
+    --activities-right: calc(2.25 * var(--activities-rem));
+    --activities-edge: 1rem;
+    --tuna-icon-size: calc(0.875 * var(--activities-rem));
+
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    min-block-size: 100cqb;
+    background-color: var(--tuna-surface);
+    color: var(--tuna-text);
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    font-variant-numeric: tabular-nums;
+    line-height: calc(1.25 * var(--activities-rem));
+    white-space: normal;
+    overflow-wrap: normal;
+    cursor: default;
+  }
+
+  .activities-page[data-powered] { --activities-bars: var(--activities-power); }
+
+  .activities-page :where(h1, h2, p, dl, dd) { margin: 0; }
+  .activities-page h2 { font-size: inherit; line-height: inherit; font-weight: var(--tuna-font-weight-semibold); }
+  .activities-page small { font-size: inherit; color: var(--tuna-text-muted); }
+  .activities-page button { margin: 0; padding: 0; border: 0; border-radius: var(--tuna-control-radius); font: inherit; color: inherit; background-color: transparent; }
+  .activities-page [data-icon-set] { line-height: 0; vertical-align: calc(-0.125 * var(--activities-rem)); }
+  .activities-main, .activities-side { min-inline-size: 0; padding-inline: var(--activities-edge); padding-block: 0.875rem 1.5rem; display: flex; flex-direction: column; gap: 1.25rem; }
+
+  .activities-head h1 { font-size: var(--tuna-font-size-6); line-height: 1.2; letter-spacing: var(--tuna-letter-spacing-tight); overflow-wrap: anywhere; }
+  .activities-head p { margin-block-start: var(--tuna-space-1); color: var(--tuna-text-muted); }
+  .activities-kind { margin-inline-end: var(--tuna-space-4); font-weight: var(--tuna-font-weight-semibold); color: color-mix(in oklab, var(--activities-sport, var(--tuna-gray-10)) 82%, var(--tuna-text)); }
+  .activities-figures { display: flex; flex-wrap: wrap; gap: var(--tuna-space-5) calc(2.25 * var(--activities-rem)); }
+  .activities-figures > div { display: flex; flex-direction: column-reverse; }
+  .activities-figures dd { font-size: var(--tuna-font-size-7); line-height: 1.15; letter-spacing: var(--tuna-letter-spacing-tight); white-space: nowrap; }
+  .activities-figures dd small { margin-inline-start: 0.2em; font-size: var(--tuna-font-size-ui); letter-spacing: 0; }
+  :is(.activities-figures, .activities-facts) dt { color: var(--tuna-text-muted); }
+  .activities-page .activities-facts { display: flex; flex-wrap: wrap; gap: var(--tuna-space-1) var(--tuna-space-6); margin-block-start: calc(-1 * var(--tuna-space-4)); }
+  .activities-facts > div { display: flex; gap: 0.4em; white-space: nowrap; }
+  .activities-facts dd small { margin-inline-start: 0.25em; }
+
+  .activities-graphs { touch-action: pan-y; }
+  :is(.activities-strip, .activities-graph, .activities-axis) { display: grid; grid-template-columns: var(--activities-left) minmax(0, 1fr) var(--activities-right); }
+  .activities-plot { position: relative; min-inline-size: 0; }
+  .activities-stack { position: relative; }
+  .activities-graph { block-size: calc(5.25 * var(--activities-size, 1) * var(--activities-rem)); border-block-start: var(--tuna-border-width) solid var(--tuna-border); }
+  .activities-graph > .activities-plot { overflow: clip; overflow-clip-margin: 4px; }
+  .activities-graph svg { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; display: block; }
+  .activities-margin { color: var(--tuna-text-muted); white-space: nowrap; }
+  .activities-graph > .activities-margin { padding-block-start: var(--tuna-space-1); }
+  .activities-graph h2 { display: flex; align-items: center; justify-content: space-between; padding-inline-end: var(--tuna-space-3); color: var(--activities-ink); font-weight: var(--tuna-font-weight-medium); }
+  .activities-value { font-size: var(--tuna-font-size-5); line-height: 1.2; color: var(--tuna-text); letter-spacing: var(--tuna-letter-spacing-tight); }
+  .activities-value b { font-weight: inherit; }
+  .activities-value small { margin-inline-start: 0.25em; font-size: var(--tuna-font-size-ui-small); letter-spacing: 0; }
+  .activities-rest { font-size: var(--tuna-font-size-ui-tiny); line-height: 1.4; }
+  .activities-low .activities-rest { display: none; }
+
+  /* The page's script says where the cursor is and the values there as properties, and with none said the figure rests. */
+  .activities-resting { display: var(--activities-resting, inline); }
+  .activities-at-cursor { display: var(--activities-pointing, none); }
+  .activities-at-cursor::before { content: var(--activities-shown, ""); }
+
+  .activities-page .activities-tint { display: grid; place-items: center; inline-size: calc(1.25 * var(--activities-rem)); block-size: calc(1.125 * var(--activities-rem)); color: var(--tuna-text-faint); }
+  .activities-page .activities-tint[aria-pressed="true"] { color: var(--tuna-text); background-color: var(--tuna-control); box-shadow: inset 0 0 0 var(--tuna-border-width) var(--tuna-border-strong); }
+
+  [data-series] { --activities-hue: var(--tuna-gray-10); --activities-ink: color-mix(in oklab, var(--activities-hue) 80%, var(--tuna-text)); }
+  [data-series="speed"] { --activities-hue: var(--activities-speed); }
+  [data-series="heart-rate"] { --activities-hue: var(--activities-heart-rate); }
+  [data-series="power"] { --activities-hue: var(--activities-power); }
+  [data-series="altitude"] { --activities-hue: var(--activities-altitude); }
+  [data-series="cadence"] { --activities-hue: var(--activities-cadence); }
+  .activities-graph path { vector-effect: non-scaling-stroke; }
+  .activities-line { fill: none; stroke-width: 1.4px; stroke-linejoin: round; }
+  .activities-graph:not([data-tinted]) .activities-line { stroke: var(--activities-hue); }
+  .activities-graph stop { stop-color: var(--activities-hue); }
+  .activities-stop-0 { stop-opacity: 0.42; }
+  .activities-stop-25 { stop-opacity: 0.34; }
+  .activities-stop-50 { stop-opacity: 0.25; }
+  .activities-stop-75 { stop-opacity: 0.16; }
+  .activities-stop-100 { stop-opacity: 0.07; }
+  [data-tinted] stop { stop-opacity: 0.85; }
+  [data-tinted] .activities-stop-0 { stop-color: var(--activities-ramp-5); }
+  [data-tinted] .activities-stop-25 { stop-color: var(--activities-ramp-4); }
+  [data-tinted] .activities-stop-50 { stop-color: var(--activities-ramp-3); }
+  [data-tinted] .activities-stop-75 { stop-color: var(--activities-ramp-2); }
+  [data-tinted] .activities-stop-100 { stop-color: var(--activities-ramp-1); }
+  [data-tinted] .activities-line { stroke: color-mix(in oklab, var(--tuna-text) 55%, transparent); stroke-width: 1px; }
+  .activities-grid { fill: none; stroke: color-mix(in oklab, var(--tuna-text) 9%, transparent); stroke-width: 1px; }
+  .activities-pause { fill: none; stroke: var(--tuna-text-faint); stroke-width: 1px; stroke-dasharray: 2 3; }
+  .activities-break { fill: var(--tuna-surface-subtle); }
+  .activities-levels { position: relative; font-size: var(--tuna-font-size-ui-tiny); color: var(--tuna-text-muted); }
+  .activities-levels > span { position: absolute; inset-inline-end: 0; inset-block-start: var(--activities-at, 0%); transform: translateY(-50%); line-height: 1; }
+  .activities-stack, .activities-axis { --activities-room: calc(100% - var(--activities-left) - var(--activities-right)); }
+  .activities-break-text { position: absolute; z-index: 1; inset-block: 0; inset-inline-start: calc(var(--activities-left) + var(--activities-room) * var(--activities-share, 0)); inline-size: calc(var(--activities-room) * var(--activities-wide, 0%)); display: grid; place-items: center; container-type: inline-size; font-size: var(--tuna-font-size-ui-tiny); color: var(--tuna-text-muted); }
+  @container (max-width: 34px) { .activities-break-text > span { display: none; } }
+
+  .activities-cursor { display: var(--activities-pointing, none); position: absolute; z-index: 2; inset-block: 0; inset-inline-start: calc(var(--activities-left) + var(--activities-room) * var(--activities-cursor, 0)); inline-size: 0; border-inline-start: 1px solid var(--tuna-text); pointer-events: none; }
+  .activities-dot { display: var(--activities-pointing, none); position: absolute; z-index: 3; inset-inline-start: calc(100% * var(--activities-cursor, 0)); inset-block-start: var(--activities-down, 0%); inline-size: 0.5rem; block-size: 0.5rem; transform: translate(-50%, -50%); border-radius: var(--tuna-radius-full); background-color: var(--activities-hue); box-shadow: 0 0 0 1.5px var(--tuna-surface); pointer-events: none; }
+
+  .activities-axis { min-block-size: calc(1.75 * var(--activities-rem)); border-block-start: var(--tuna-border-width) solid var(--tuna-border-strong); font-size: var(--tuna-font-size-ui-tiny); color: var(--tuna-text-muted); }
+  .activities-axis .activities-plot > span { position: absolute; inset-block-start: var(--tuna-space-2); inset-inline-start: var(--activities-at, 0%); transform: translateX(-50%); line-height: var(--activities-rem); white-space: nowrap; }
+  .activities-axis-unit { padding-block-start: var(--tuna-space-2); line-height: var(--activities-rem); text-align: end; }
+  .activities-place { display: var(--activities-pointing, none); position: absolute; z-index: 2; inset-block-start: var(--tuna-space-1); inset-inline-start: calc(100% * var(--activities-cursor, 0)); transform: translateX(calc(-100% * var(--activities-cursor, 0))); padding: 0.0625rem var(--tuna-space-2); border-radius: var(--tuna-control-radius); font-weight: inherit; line-height: var(--activities-rem); white-space: pre; color: var(--tuna-surface); background-color: var(--tuna-text); }
+  .activities-place::before { content: var(--activities-place-text, ""); }
+  .activities-lost { position: absolute; inset-block-start: -1px; inset-inline-start: var(--activities-from, 0%); inline-size: max(2px, var(--activities-wide, 0%)); block-size: 3px; background-color: var(--tuna-warning); }
+  .activities-choice { display: inline-flex; margin-block-start: var(--tuna-space-2); }
+  .activities-page .activities-choice button { padding-inline: var(--tuna-space-2); line-height: var(--activities-rem); }
+  .activities-page .activities-choice [aria-pressed="true"] { color: var(--tuna-text); background-color: var(--tuna-control); }
+  .activities-few { display: none; }
+
+  /* The lap chosen or pointed at is said by its number, and an element whose own number it is has 1 of it. */
+  [data-lap] {
+    --activities-on: max(0, 1 - max(var(--activities-number, -1) - var(--activities-lap, -9), var(--activities-lap, -9) - var(--activities-number, -1)));
+    --activities-under: max(0, 1 - max(var(--activities-number, -1) - var(--activities-here, -9), var(--activities-here, -9) - var(--activities-number, -1)));
+  }
+  .activities-strip { block-size: 2.5rem; padding-block-end: var(--tuna-space-2); }
+  .activities-strip > .activities-margin { align-self: end; }
+  .activities-laps-plot > i { position: absolute; inset-block: 0; inset-inline-start: var(--activities-from, 0%); inline-size: var(--activities-wide, 0%); container-type: inline-size; font-style: normal; }
+  .activities-laps-plot > i::before { content: ""; position: absolute; inset-block-end: 0; inset-inline: 0 1px; block-size: var(--activities-tall, 8%); border-radius: var(--tuna-radius-1) var(--tuna-radius-1) 0 0; background-color: color-mix(in oklab, var(--activities-bars) calc(26% + 74% * var(--activities-on)), var(--tuna-surface)); }
+  .activities-laps-plot span { position: absolute; inset-inline: 0; inset-block-end: 0; text-align: center; font-size: var(--tuna-font-size-ui-tiny); line-height: var(--activities-rem); color: color-mix(in oklab, var(--tuna-surface) calc(100% * var(--activities-on)), var(--tuna-text)); }
+  @container (max-width: 12px) { .activities-laps-plot span { display: none; } }
+  @container (max-width: 22px) { .activities-two-digits > span { display: none; } }
+
+  .activities-page table { inline-size: 100%; margin-block-start: var(--tuna-space-2); border-collapse: collapse; }
+  .activities-page :is(th, td) { padding: 0.0625rem 0 0.0625rem var(--tuna-space-5); border: 0; text-align: end; font-weight: inherit; white-space: nowrap; }
+  .activities-page th { color: var(--tuna-text-muted); font-size: var(--tuna-font-size-ui-small); }
+  .activities-page :is(th, td):first-child { padding-inline: var(--tuna-space-2); inline-size: calc(2.5 * var(--activities-rem)); color: var(--tuna-text-muted); }
+  .activities-page tbody tr { border-block-start: var(--tuna-border-width) solid var(--tuna-border); background-color: color-mix(in oklab, var(--tuna-text) calc(10% * var(--activities-on)), color-mix(in oklab, var(--tuna-surface-subtle) calc(100% * var(--activities-under)), var(--tuna-surface))); }
+  .activities-page .activities-judged { inline-size: 34%; }
+  .activities-judged > div { display: grid; grid-template-columns: calc(5.25 * var(--activities-rem)) minmax(0, 1fr); align-items: center; column-gap: var(--tuna-space-3); }
+  .activities-judged i { block-size: 0.75rem; inline-size: calc(var(--activities-share, 0) * 100%); border-radius: 0 var(--tuna-radius-1) var(--tuna-radius-1) 0; background-color: color-mix(in oklab, var(--activities-bars) 40%, var(--tuna-surface)); }
+
+  .activities-note-text { max-inline-size: 60ch; margin-block-start: var(--tuna-space-2); border-radius: var(--tuna-control-radius); font-size: var(--tuna-font-size-prose); line-height: var(--tuna-line-height-prose); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .activities-notes[data-writing] .activities-note-text { outline: var(--tuna-border-width) solid var(--tuna-focus); outline-offset: var(--tuna-space-2); cursor: text; }
+  .activities-page .activities-note-keys { display: flex; gap: var(--tuna-space-3); margin-block-start: var(--tuna-space-5); }
+  .activities-none { margin-block-start: var(--tuna-space-2); color: var(--tuna-text-muted); }
+  .activities-source { color: var(--tuna-text-muted); }
+  .activities-source h2 { color: var(--tuna-text); }
+  .activities-source dl { margin-block-start: var(--tuna-space-2); }
+  .activities-source dl > div { display: grid; grid-template-columns: calc(5.5 * var(--activities-rem)) minmax(0, 1fr); }
+  .activities-source dd { overflow-wrap: anywhere; }
+  .activities-file { font-family: var(--tuna-font-code); }
+
+  /* In the status line of a narrow view the menu holds the buttons there is no room for. */
+  @container (max-width: 40rem) { .activities-seldom { display: none; } }
+  @container (max-width: 30rem) {
+    .activities-often { display: none; }
+    .status-line:has(.activities-buttons) { --status-line-gap: var(--tuna-space-3); }
+  }
+
+  .activities-map {
+    --map-track-color: var(--activities-sport, var(--tuna-gray-10));
+    --map-ramp-1: var(--activities-ramp-1);
+    --map-ramp-2: var(--activities-ramp-2);
+    --map-ramp-3: var(--activities-ramp-3);
+    --map-ramp-4: var(--activities-ramp-4);
+    --map-ramp-5: var(--activities-ramp-5);
+    --map-block-size: 100%;
+    position: relative;
+    min-block-size: 0;
+    border-inline-start: var(--tuna-border-width) solid var(--tuna-border);
+  }
+  .activities-map-controls { position: absolute; z-index: 2; inset-block-start: var(--tuna-space-4); inset-inline-end: var(--tuna-space-4); border-radius: var(--tuna-control-radius); background-color: var(--tuna-surface-raised); box-shadow: 0 0 0 var(--tuna-border-width) var(--tuna-border); --ui-action-size: calc(1.75 * var(--activities-rem)); --tuna-icon-size: var(--activities-rem); }
+  .activities-map-controls > .ui-actions { display: flex; flex-direction: column; }
+  .activities-page .activities-map-controls .ui-action { block-size: calc(1.75 * var(--activities-rem)); color: var(--tuna-text-muted); }
+
+  /* Wide: the map stands beside what is read, for the whole height of the view, so the cursor shows in both wherever the
+     page is scrolled. */
+  @container activities-page (min-width: 58.29em) {
+    .activities-page[data-mapped] { grid-template-columns: minmax(0, 57fr) minmax(0, 43fr); }
+    .activities-page[data-mapped] { align-content: stretch; }
+    .activities-page[data-mapped] > .activities-map { position: sticky; inset-block-start: 0; block-size: 100cqb; }
+    .activities-page:not([data-mapped]) .activities-graph { block-size: calc(8.5 * var(--activities-size, 1) * var(--activities-rem)); }
+  }
+  /* Without a map the rest stands beside the graphs once a table of laps has room there. */
+  @container activities-page (min-width: 82.29em) {
+    .activities-page:not([data-mapped]) { grid-template-columns: minmax(0, 62fr) minmax(0, 38fr); align-content: stretch; }
+    .activities-side { border-inline-start: var(--tuna-border-width) solid var(--tuna-border); }
+  }
+  @container activities-page (max-width: 82.28em) { .activities-side { padding-block-start: 0; } }
+  @container activities-page (58.29em <= width <= 80em) {
+    .activities-page { --activities-left: calc(6.75 * var(--activities-rem)); }
+    .activities-figures { gap: var(--tuna-space-4) calc(1.5 * var(--activities-rem)); }
+    .activities-figures dd { font-size: var(--tuna-font-size-6); }
+    .activities-page[data-mapped] .activities-judged { inline-size: 28%; }
+  }
+  @container activities-page (58.29em <= width <= 66em) {
+    .activities-page :is(th, td) { padding-inline-start: var(--tuna-space-4); }
+  }
+  /* Narrow: the map comes between the figures and the graphs. */
+  @container activities-page (max-width: 58.28em) {
+    .activities-page { --activities-left: calc(5.875 * var(--activities-rem)); --activities-edge: 0.75rem; }
+    .activities-page[data-mapped] { gap: 0.875rem; padding-block: 0.625rem 1.5rem; }
+    .activities-page[data-mapped] > .activities-main { display: contents; }
+    .activities-page[data-mapped] > .activities-main > *, .activities-page[data-mapped] .activities-notes { margin-inline: var(--activities-edge); }
+    .activities-page > .activities-main > :is(.activities-head, .activities-figures, .activities-facts) { order: -2; }
+    .activities-page > .activities-map { order: -1; block-size: 17rem; border-inline: 0; border-block: var(--tuna-border-width) solid var(--tuna-border); }
+    .activities-page .activities-facts { margin-block-start: 0; }
+    .activities-figures { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: var(--tuna-space-4); }
+    .activities-figures dd { font-size: var(--tuna-font-size-6); }
+    .activities-value { font-size: var(--tuna-font-size-4); }
+    .activities-graph { block-size: calc(5 * var(--activities-size, 1) * var(--activities-rem)); }
+    .activities-head h1 { font-size: var(--tuna-font-size-5); }
+    .activities-page :is(th, td) { padding-inline-start: var(--tuna-space-4); }
+    .activities-page :is(th, td):first-child { inline-size: calc(1.75 * var(--activities-rem)); }
+    .activities-page .activities-judged { inline-size: 40%; }
+    .activities-judged > div { grid-template-columns: calc(3.75 * var(--activities-rem)) minmax(0, 1fr); }
+    :is([data-sport$="rowing"], [data-sport$="swimming"]) .activities-judged > div { grid-template-columns: calc(5.25 * var(--activities-rem)) minmax(0, 1fr); }
+    .activities-page [data-extra="often"] { display: none; }
+  }
+  @container activities-page (max-width: 34.5em) {
+    .activities-many { display: none; }
+    .activities-few { display: inline; }
+  }
+  @container activities-page (max-width: 20em) {
+    .activities-figures { grid-template-columns: repeat(2, auto); }
+    .activities-page :is(th, td) { padding-inline-start: var(--tuna-space-2); }
+    .activities-page .activities-judged { inline-size: auto; }
+    .activities-judged i, .activities-page [data-extra] { display: none; }
+  }
+}
+
+@layer preferences {
+  @media (forced-colors: active) {
+    .activities-page tr[aria-current="true"] { outline: 1px solid Highlight; outline-offset: -1px; }
+    .activities-judged i { background-color: CanvasText; forced-color-adjust: none; }
+  }
+}

@@ -1,6 +1,6 @@
 #!tuna
 (plugin header-line)
-(import (views) (layout) (ui) (web) (haml) (tables))
+(import (views) (layout) (ui) (web) (haml) (options) (tables))
 
 (tables:define-table segments
   "Where segments show: each segment's order number, a real number; smaller numbers draw further left.")
@@ -35,11 +35,20 @@
                                                                 (%number-text (expt step scale))))])
                      (:div.header-line-content shown))))))))
 
+;; Rows that a narrow view draws on two lines have no columns to name.
+(options:define-option least-columns 0 (lambda (v) (and (fixnum? v) (fx>= v 0)))
+  "The columns of text a view must have room for to have a header line, read in the view.")
+
+(define (%room? view client)
+  (let ([least (views:with-view view (least-columns))])
+    (or (fx= least 0) (not client)
+        (let-values ([(columns rows) (views:body-size view client)]) (or (not columns) (fx>= columns least))))))
+
 ;; The view is drawn first, so its gutter for the client is this screen's.
 (define (%add-header-line draw-view-atom node view client)
   (let ([content (draw-view-atom node view client)])
     (if (and (layout:view-node view) (not (layout:locked? node)) (views:buffer view))
-        (let ([line (%line view client)])
+        (let ([line (and (%room? view client) (%line view client))])
           (if line (list line content) content))
         content)))
 

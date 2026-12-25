@@ -55,6 +55,8 @@
     display: flex;
     gap: 1ch;
     inline-size: max-content;
+    /* As wide as the rows, so that a segment can share out their width. */
+    min-inline-size: anchor-size(inline, 0px);
     position: absolute;
     position-anchor: --header-line-lines;
     inset-inline-start: anchor(start);

@@ -13,6 +13,7 @@
     (go-to-file file-symlink) (new-file file-plus) (new-folder folder-plus) (collapse-all copy-minus) (list-flat list)
     (source-control git-branch) (repo-fetch cloud-download) (repo-push arrow-up-from-line) (repo-pull arrow-down-to-line)
     (diff-multiple file-stack) (filter funnel) (robot bot)
+    (note sticky-note) (edit pencil) (screen-full maximize)
     (question circle-question-mark) (error circle-x) (pass-filled circle-check) (loading loader-circle)
     (warning triangle-exclamation-point) (pulse activity) (debug-disconnect unplug)
     (circle-large circle) (debug-stop square) (debug-pause pause) (stop-circle circle-stop) (dash minus)

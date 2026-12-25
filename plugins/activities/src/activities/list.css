@@ -1,0 +1,398 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  /* A list in half a window and one at a larger text scale lay out alike, so what follows the width is asked in the view's
+     own text. */
+  .view:has(> .view-lines > .activities-list) {
+    container: activities-list / inline-size;
+  }
+
+  .activities-list,
+  .activities-page {
+    --activities-run: var(--activities-run-color, light-dark(oklch(from var(--tuna-orange-9) 0.6 0.19 40), oklch(from var(--tuna-orange-9) 0.72 0.17 42)));
+    --activities-ride: var(--activities-ride-color, light-dark(oklch(from var(--tuna-indigo-9) 0.55 0.19 h), oklch(from var(--tuna-indigo-9) 0.72 0.14 h)));
+    --activities-row: var(--activities-row-color, light-dark(oklch(from var(--tuna-cyan-9) 0.57 0.1 h), oklch(from var(--tuna-cyan-9) 0.77 0.115 h)));
+    --activities-hike: var(--activities-hike-color, light-dark(oklch(from var(--tuna-green-9) 0.54 0.15 h), oklch(from var(--tuna-green-9) 0.75 0.16 h)));
+    --activities-other: var(--activities-other-color, var(--tuna-gray-10));
+  }
+
+  [data-sport] {
+    --activities-sport: var(--activities-other);
+  }
+
+  [data-sport$="running"] {
+    --activities-sport: var(--activities-run);
+  }
+
+  :is([data-sport$="cycling"], [data-sport$="biking"]) {
+    --activities-sport: var(--activities-ride);
+  }
+
+  :is([data-sport$="rowing"], [data-sport$="swimming"]) {
+    --activities-sport: var(--activities-row);
+  }
+
+  :is([data-sport="hiking"], [data-sport="walking"]) {
+    --activities-sport: var(--activities-hike);
+  }
+
+  .activities-list,
+  .activities-columns {
+    --activities-rem: calc(1rem * var(--tuna-text-scale, 1));
+    --activities-hour: calc(4.5 * var(--activities-rem));
+    --activities-date-size: calc(5.25 * var(--activities-rem));
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    font-variant-numeric: tabular-nums;
+    line-height: calc(1.25 * var(--activities-rem));
+    white-space: nowrap;
+  }
+
+  .activities-list[data-dated],
+  .activities-columns[data-dated] {
+    --activities-date-size: calc(3 * var(--activities-rem));
+  }
+
+  .activities-columns,
+  .activities-row > .line {
+    display: grid;
+    align-content: center;
+    align-items: center;
+    column-gap: var(--tuna-space-5);
+    grid-template-columns: var(--activities-date-size) calc(3.75 * var(--activities-rem)) calc(2.25 * var(--activities-rem))
+                           minmax(calc(8 * var(--activities-rem)), calc(20 * var(--activities-rem))) calc(5 * var(--activities-rem))
+                           calc(4 * var(--activities-rem)) calc(5.75 * var(--activities-rem)) calc(4.25 * var(--activities-rem))
+                           calc(2.75 * var(--activities-rem));
+  }
+
+  .activities-columns {
+    grid-template-columns: var(--activities-date-size) calc(3.75 * var(--activities-rem)) calc(2.25 * var(--activities-rem))
+                           minmax(calc(8 * var(--activities-rem)), calc(20 * var(--activities-rem))) calc(5 * var(--activities-rem))
+                           calc(4 * var(--activities-rem)) calc(5.75 * var(--activities-rem)) calc(4.25 * var(--activities-rem))
+                           calc(2.75 * var(--activities-rem)) minmax(0, 1fr);
+    padding-inline: var(--tuna-space-3);
+    block-size: 1lh;
+    font-size: var(--tuna-font-size-ui-small);
+  }
+
+  .header-line-segment:has(> .activities-headings) {
+    flex: 1;
+    min-inline-size: 0;
+  }
+
+  .activities-headings {
+    display: block;
+    container: activities-headings / inline-size;
+  }
+
+  .activities-date { grid-area: 1 / 1; }
+  .activities-sport { grid-area: 1 / 2; }
+  .activities-route { grid-area: 1 / 3; }
+  .activities-name { grid-area: 1 / 4; }
+  .activities-distance { grid-area: 1 / 5; }
+  .activities-time { grid-area: 1 / 6; }
+  .activities-pace { grid-area: 1 / 7; }
+  .activities-climb { grid-area: 1 / 8; }
+  .activities-heart { grid-area: 1 / 9; }
+
+  .activities-columns > *,
+  .activities-row > .line > .node > * {
+    min-inline-size: 0;
+    white-space: nowrap;
+  }
+
+  :is(.activities-columns, .activities-list) :is(.activities-distance, .activities-time, .activities-pace, .activities-climb, .activities-heart) {
+    text-align: end;
+  }
+
+  .activities-columns button {
+    display: inline-flex;
+    align-items: center;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--tuna-control-radius);
+    font: inherit;
+    color: inherit;
+    background-color: transparent;
+  }
+
+  .activities-columns [aria-sort] {
+    color: var(--tuna-text);
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .activities-columns [data-icon-set] {
+    --tuna-icon-size: calc(0.75 * var(--activities-rem));
+    line-height: 0;
+    margin-inline-start: var(--tuna-space-1);
+  }
+
+  .activities-row {
+    display: flex;
+    align-items: stretch;
+    block-size: calc(1.75 * var(--activities-rem));
+    padding-inline: var(--tuna-space-3);
+    border-radius: var(--tuna-control-radius);
+    color: var(--tuna-text);
+    background-color: transparent;
+  }
+
+  .activities-row > .line {
+    flex: none;
+    block-size: 100%;
+  }
+
+  /* It would take a row of the grid. */
+  .activities-row > .line > br {
+    display: none;
+  }
+
+  .activities-row[aria-current="true"] {
+    background-color: color-mix(in oklab, var(--tuna-text) 10%, transparent);
+  }
+
+  .activities-list :is(.activities-sport, .activities-climb, .activities-heart, .activities-quiet) {
+    color: var(--tuna-text-muted);
+  }
+
+  .activities-list[data-dated] .activities-date {
+    text-align: end;
+  }
+
+  .activities-list[data-dated] .activities-date .activities-quiet {
+    float: inline-start;
+  }
+
+  /* The headings say the unit. */
+  .activities-distance > small {
+    display: none;
+    font-size: inherit;
+  }
+
+  .activities-route > svg {
+    display: block;
+    inline-size: calc(2.25 * var(--activities-rem));
+    block-size: calc(1.375 * var(--activities-rem));
+  }
+
+  .activities-route path {
+    fill: none;
+    stroke: var(--activities-sport);
+    stroke-width: 13.5;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+
+  .activities-list .activities-name {
+    display: flex;
+    align-items: baseline;
+    gap: var(--tuna-space-3);
+  }
+
+  .activities-title {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    unicode-bidi: isolate;
+  }
+
+  /* A name nobody gave is quieter than one from the file or the reader. */
+  .activities-name[data-made] {
+    color: var(--tuna-text-muted);
+  }
+
+  .activities-tag {
+    flex: none;
+    padding-inline: var(--tuna-space-2);
+    border-radius: var(--tuna-control-radius);
+    font-size: var(--tuna-font-size-ui-tiny);
+    color: var(--tuna-text-muted);
+    background-color: var(--tuna-control);
+  }
+
+  .activities-bar {
+    flex: 1;
+    min-inline-size: 0;
+    margin-inline-start: calc(var(--tuna-space-4) + var(--tuna-space-5));
+    overflow: hidden;
+  }
+
+  .activities-row > .activities-bar {
+    display: flex;
+    align-items: center;
+    background: repeating-linear-gradient(to right, transparent 0 calc(var(--activities-hour) - var(--tuna-border-width)), var(--tuna-border) 0 var(--activities-hour));
+  }
+
+  .activities-columns > .activities-bar {
+    grid-area: 1 / 10;
+    margin-inline-start: var(--tuna-space-4);
+  }
+
+  .activities-hour {
+    display: inline-block;
+    inline-size: var(--activities-hour);
+    text-align: end;
+  }
+
+  .activities-bar > i {
+    flex: none;
+    block-size: 0.375rem;
+    inline-size: calc(var(--activities-hours, 0) * var(--activities-hour));
+    border-radius: 0 var(--tuna-radius-1) var(--tuna-radius-1) 0;
+    background-color: color-mix(in oklab, var(--activities-sport) 65%, var(--tuna-surface));
+  }
+
+  .activities-month {
+    block-size: calc(1.75 * var(--activities-rem));
+    padding-block-start: var(--tuna-space-2);
+  }
+
+  .activities-month > span > .line {
+    display: inline;
+  }
+
+  .activities-note {
+    padding: var(--tuna-space-3);
+    color: var(--tuna-text-muted);
+  }
+
+  .activities-filter {
+    display: flex;
+    align-items: center;
+    block-size: calc(1.75 * var(--activities-rem));
+    margin-block-end: var(--tuna-space-2);
+    padding-inline-end: var(--tuna-space-2);
+    border-radius: var(--tuna-control-radius);
+    background-color: var(--tuna-control);
+  }
+
+  .activities-filter[data-editing] {
+    outline: var(--tuna-border-width) solid var(--tuna-focus);
+    outline-offset: calc(-1 * var(--tuna-border-width));
+  }
+
+  .activities-filter-field {
+    flex: 1;
+    min-inline-size: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--tuna-space-3);
+    padding-inline-start: var(--tuna-space-3);
+  }
+
+  .activities-filter-field > [data-icon-set] {
+    line-height: 0;
+  }
+
+  .activities-filter-field > .line {
+    flex: 1;
+    white-space: pre;
+    overflow: hidden;
+  }
+
+  /* Under these widths the time bars go, then climb and heart rate, and last each row takes two lines, tall enough for a
+     finger. */
+  @container activities-list (max-width: 75.43em) {
+    .activities-row > .line {
+      flex: 1;
+      min-inline-size: 0;
+      grid-template-columns: var(--activities-date-size) calc(3.75 * var(--activities-rem)) calc(2.25 * var(--activities-rem))
+                             minmax(calc(7 * var(--activities-rem)), 1fr) calc(5 * var(--activities-rem)) calc(4 * var(--activities-rem))
+                             calc(5.75 * var(--activities-rem)) calc(4.25 * var(--activities-rem)) calc(2.75 * var(--activities-rem));
+    }
+
+    .activities-row > .activities-bar {
+      display: none;
+    }
+  }
+
+  @container activities-headings (max-width: 73em) {
+    .activities-columns {
+      grid-template-columns: var(--activities-date-size) calc(3.75 * var(--activities-rem)) calc(2.25 * var(--activities-rem))
+                             minmax(calc(7 * var(--activities-rem)), 1fr) calc(5 * var(--activities-rem)) calc(4 * var(--activities-rem))
+                             calc(5.75 * var(--activities-rem)) calc(4.25 * var(--activities-rem)) calc(2.75 * var(--activities-rem));
+    }
+
+    .activities-columns > .activities-bar {
+      display: none;
+    }
+  }
+
+  @container activities-list (max-width: 57.14em) {
+    .activities-row > .line {
+      grid-template-columns: var(--activities-date-size) calc(3.75 * var(--activities-rem)) calc(2.25 * var(--activities-rem))
+                             minmax(calc(7 * var(--activities-rem)), 1fr) calc(5 * var(--activities-rem)) calc(4 * var(--activities-rem))
+                             calc(5.75 * var(--activities-rem));
+    }
+
+    .activities-list :is(.activities-climb, .activities-heart) {
+      display: none;
+    }
+  }
+
+  @container activities-headings (max-width: 55em) {
+    .activities-columns {
+      grid-template-columns: var(--activities-date-size) calc(3.75 * var(--activities-rem)) calc(2.25 * var(--activities-rem))
+                             minmax(calc(7 * var(--activities-rem)), 1fr) calc(5 * var(--activities-rem)) calc(4 * var(--activities-rem))
+                             calc(5.75 * var(--activities-rem));
+    }
+
+    .activities-columns > :is(.activities-climb, .activities-heart) {
+      display: none;
+    }
+  }
+
+  @container activities-list (max-width: 45.71em) {
+    .activities-row {
+      block-size: auto;
+      padding-block: var(--tuna-space-3);
+    }
+
+    .activities-row > .line {
+      block-size: auto;
+      column-gap: var(--tuna-space-4);
+      grid-template-columns: calc(2.25 * var(--activities-rem)) max-content max-content max-content minmax(0, max-content) 1fr;
+    }
+
+    .activities-list .activities-route { grid-area: 1 / 1 / 3 / 2; }
+    .activities-list .activities-name { grid-area: 1 / 2 / 2 / -1; padding-inline-end: calc(var(--activities-date-size) + var(--tuna-space-4)); }
+    .activities-list .activities-date { grid-area: 1 / 2 / 2 / -1; justify-self: end; }
+    .activities-list .activities-sport { grid-area: 2 / 2 / 3 / 3; }
+    .activities-list .activities-distance { grid-area: 2 / 3 / 3 / 4; }
+    .activities-list .activities-time { grid-area: 2 / 4 / 3 / 5; }
+    .activities-list .activities-pace { grid-area: 2 / 5 / 3 / 6; }
+
+    .activities-list[data-dated] .activities-date .activities-quiet {
+      float: none;
+    }
+
+    .activities-list :is(.activities-distance, .activities-time, .activities-pace) {
+      text-align: start;
+      color: var(--tuna-text-muted);
+    }
+
+    .activities-distance > small {
+      display: inline;
+    }
+
+    .activities-list .activities-distance:not(:has(> small)) {
+      display: none;
+    }
+  }
+
+  @container activities-list (max-width: 20em) {
+    .activities-list :is(.activities-pace, .activities-tag) {
+      display: none;
+    }
+  }
+}
+
+@layer preferences {
+  @media (forced-colors: active) {
+    .activities-row[aria-current="true"] {
+      outline: 1px solid Highlight;
+      outline-offset: -1px;
+    }
+  }
+}

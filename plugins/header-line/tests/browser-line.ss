@@ -58,6 +58,24 @@
     (test-runner:wait-until (lambda () (pair? (query selector))))
     (rectangle-x (box (car (query selector))))))
 
+(define (resize! width)
+  (test-browser:call
+    (lambda ()
+      (cdp-call (page-session page) "Emulation.setDeviceMetricsOverride"
+        `(("width" . ,width) ("height" . 600) ("deviceScaleFactor" . 1) ("mobile" . #f))))))
+
+(define (line-shown?) (pair? (query (format ".layout-view:has(> #view-~a) > .header-line" (views:id v)))))
+
+(test "a view with room for fewer columns than header-line:least-columns has no line, and one with room has it again"
+  (buffers:with-buffer listing (options:set-local! header-line:least-columns 60))
+  (test-browser:wait-for-applied page)
+  (check (line-shown?))
+  (resize! 400)
+  (test-runner:wait-until (lambda () (not (line-shown?))))
+  (resize! 1000)
+  (test-runner:wait-until line-shown?)
+  (buffers:with-buffer listing (options:set-local! header-line:least-columns 0)))
+
 (test "the line is drawn above the view and stays put while the view scrolls down"
   (let ([before (rectangle-y (box (line-element)))])
     (check (< before (rectangle-y (box (view-element)))))

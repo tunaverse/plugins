@@ -241,6 +241,12 @@
     ;; Turning to a mail buffer from another opens the panel.
     (hooks:add! mail:entered mail:show-folders)))
 
+;;; Workouts
+(use-plugin activities)
+(use-plugin activities-fit)
+(use-plugin activities-gpx)
+(use-plugin activities-tcx)
+
 ;;; Chats
 (use-plugin pi)
 (use-plugin chat)

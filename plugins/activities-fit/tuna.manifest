@@ -1,0 +1,5 @@
+(library chez-fit
+  (git "https://github.com/jaybonthius/chez-fit.git")
+  (commit "6575f21ff5bc20987e31eda8407a1c20f1f639ae")
+  (library-directories ("src" . "build/obj/src"))
+  (build))
