@@ -381,6 +381,15 @@ export function focusText() {
     selectionTold([{ node: s.anchorNode, offset: s.anchorOffset }, { node: s.focusNode, offset: s.focusOffset }])
   }
 }
+// iOS opens a keyboard the user has closed at the next focus of text,
+// whoever makes it, so a screen gives none until the user has.
+let left = false
+export function leaveText() {
+  left = true
+  document.activeElement?.blur()
+}
+window.addEventListener('focusin', () => { left = false })
+
 export const quiet = () => reverted || count === null || composing !== null
 
 // A view closed while an input method composes in it tells of no end.
@@ -826,6 +835,7 @@ function replay() {
 }
 
 function focusable() {
+  if (left) return false
   const a = document.activeElement
   return a === null || a === document.body || a === host || a.closest('.view-lines') !== null
 }

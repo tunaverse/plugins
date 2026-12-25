@@ -1,5 +1,5 @@
 import { action } from "datastar";
-import { editable, focusText } from "views-layer";
+import { editable, focusText, leaveText } from "views-layer";
 
 // The page ends where the keyboard on a phone's screen begins. Some
 // browsers shrink the page for it and some only what is seen of the page,
@@ -75,7 +75,7 @@ function dragMove(e) {
 action({
   name: "tunaToggleKeyboard",
   apply() {
-    document.activeElement?.blur();
+    leaveText();
     if (!open && editable() !== null) focusText();
   },
 });

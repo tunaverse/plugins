@@ -90,6 +90,24 @@
   (height! 508)
   (test-runner:wait-until shown?))
 
+(test "a keyboard closed stays closed through the screens Tuna sends, until the text is touched"
+  (evaluate "document.querySelector('.view-lines[contenteditable=true]').focus(), 0")
+  (tap! toggle)
+  (check (not (editing?)))
+  (buffers:insert! b 1 "x")
+  (test-browser:wait-for-applied page)
+  (layout:switch-to-buffer other)
+  (test-browser:wait-for-applied page)
+  (check (not (editing?)))
+  (tap! ".view-lines")
+  (test-runner:wait-until editing?)
+  ;; The browser tells where it put the caret only later.
+  (evaluate "new Promise((done) => setTimeout(done, 200, 0))")
+  (test-browser:wait-for-applied page)
+  (layout:switch-to-buffer b)
+  (test-browser:wait-for-applied page)
+  (check (editing?)))
+
 (test "the toggle's icon is in the middle of the bar's row"
   (check (evaluate "(() => { const middle = (el) => { const r = el.getBoundingClientRect(); return r.y + r.height / 2 }; const el = document.querySelector('.key-bar-toggle'); return Math.abs(middle(el) - middle(el.querySelector('[data-icon-set]'))) <= 1 })()")))
 
