@@ -213,7 +213,7 @@
     (check-equal? '(2 "a no break\n" #f) (list (buffers:version final) (files-test:text final) (buffers:modified? final)))
     (check-equal? (list '((buffers:text () "a no break\n")) 11 #t)
       (call-with-values (lambda () (files:read-document "~/final.txt"))
-        (lambda (doc length hash) (list (document:datums doc) length (= hash (files-test:fnv (files-test:read-bytes "~/final.txt")))))))
+        (lambda (doc length hash format) (list (document:datums doc) length (= hash (files-test:fnv (files-test:read-bytes "~/final.txt")))))))
     (buffers:kill! final)
     (check-equal? '(#f #f #f) (list (files:buffer-visiting "~/final.txt") (memq final (files:buffers)) (buffers:modified? final)))))
 

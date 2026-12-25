@@ -6,7 +6,7 @@
           write-new-file permission-mode name-limit file-name-extension-start utf8-prefix
           contents-document contents-length contents-hash contents-format contents-missing?
           contents-folder-missing? contents-write-protected?
-          disk-fingerprint read-file
+          bytes-fingerprint disk-fingerprint read-file
           open-raw raw-true-name raw-folder? raw-missing? raw-size raw-binary? raw-bytes raw-unread? raw->contents raw-changes save-raw
           kind-on-disk kind-of-path
           decode-bytes encode-document line-hunks new-line plain-text-format text-format? text-format-bom? text-format-crlf?

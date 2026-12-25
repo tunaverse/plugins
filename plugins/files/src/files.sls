@@ -954,7 +954,7 @@
     (when (raw-folder? raw) (raise (%folder-condition 'files:read-document path)))
     (let ([read (data-job 'files:read-document %decoder (cons raw #f) #f)])
       (remember-read! read)
-      (values (contents-document read) (contents-length read) (contents-hash read)))))
+      (values (contents-document read) (contents-length read) (contents-hash read) (contents-format read)))))
 
 (define (%visit-folder who path)
   (let ([b (exists (lambda (entry) (entry path)) (hooks:entries folder-visitors))])
@@ -1067,7 +1067,7 @@
 ;; the file's start could tell; then there is no buffer.
 (define (%show-text path raw how)
   (remember-raw! path raw)
-  (let-values ([(doc length hash) (guard (c [(document:not-text-condition? c) (values #f #f #f)]) (read-document path))])
+  (let-values ([(doc length hash format) (guard (c [(document:not-text-condition? c) (values #f #f #f #f)]) (read-document path))])
     (and doc
          (let ([read (take-read!)] [temporarily? (eq? how 'temporarily)])
            (cond

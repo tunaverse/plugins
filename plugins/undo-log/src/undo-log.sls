@@ -1,6 +1,6 @@
 #!tuna
 (plugin undo-log)
-(import (buffers) (files) (undo) (undo-log disk) (undo-log writer) (ask) (hooks) (options) (scopes) (saved) (plugins)
+(import (buffers) (files) (undo) (jobs) (undo-log disk) (undo-log writer) (ask) (hooks) (options) (scopes) (saved) (plugins)
         (only (host) host-real-path))
 
 (define %self (current-owner))
@@ -33,6 +33,11 @@
 ;; Saved data is kept by the plugin's source, so a fork names a folder of
 ;; its own and never reads the original's logs.
 (saved:define-saved %log-folder "" string? files:portable-path files:expanded-path)
+
+;; #f for text the format cannot hold.
+(jobs:define-worker (%fingerprinter input emit)
+  (import (files disk))
+  (emit (guard (c [#t #f]) (bytes-fingerprint (encode-document (car input) (cdr input))))))
 
 (module %internals
   (read-with-log note-visit! note-write! note-saved! note-reverted! note-killed! note-silent-edit! note-rename! flush-logs! logged?
@@ -213,6 +218,51 @@
           (and current (or (null? saves) (not (eqv? (caar saves) current))))
           (loop (cdr rs) (if (memq (caar rs) '(group at)) (cadar rs) current)))))
 
+  (define (last-states records n)
+    (let loop ([rs (reverse records)] [n n])
+      (cond
+        [(or (null? rs) (fx= n 0)) '()]
+        [(memq (caar rs) '(group at)) (cons (cadar rs) (loop (cdr rs) (fx- n 1)))]
+        [else (loop (cdr rs) n)])))
+
+  ;; A kill between a save's write of its file and its record in the log
+  ;; leaves a file no save matches. If the file holds a state, taking back
+  ;; every edit since the last save logged gives that save's text, which
+  ;; a file another program changed does not. A try costs up to 25 ms for
+  ;; 10,000 edits, so only the last states are tried, which a long write or
+  ;; a log with many forks can outrun. A log with no unsaved edits is passed
+  ;; over: a buffer killed during its save leaves one, and showing its text
+  ;; would hide the file's.
+  (define (unlogged-save records saves doc format)
+    (and (pair? saves) (unsaved-edits? records saves)
+         (let-values ([(at-save fits?) (undo:records->history (append records (list (list 'at (caar saves)))))])
+           (define (holds? id)
+             (let ([before (undo:current-document at-save id doc)])
+               (and before (equal? (jobs:call %fingerprinter (cons before format)) (cdar saves)))))
+           (and fits? (find holds? (last-states records 100))))))
+
+  (define-record-type kept-log
+    (sealed #t)
+    (fields records saves history states whole?))
+
+  ;; DOC is the file's text, or #f when only its fingerprint is known. The
+  ;; states are those the file may hold.
+  (define (read-kept-log file doc length hash format)
+    (let-values ([(records torn?) (read-records file)])
+      (and records
+           (let*-values ([(records saves) (split-records records)] [(h fits?) (undo:records->history records)])
+             (let* ([matched (if h (matching saves length hash) '())]
+                    [unlogged (and doc h fits? (null? matched) (unlogged-save records saves doc format))])
+               (make-kept-log records saves h (if unlogged (list unlogged) matched) (and fits? (not torn?))))))))
+
+  ;; The newest save must be the one the file holds, or edits back to an
+  ;; older one would not count as unsaved.
+  (define (prepared-from path log saved length hash)
+    (let* ([saves (kept-log-saves log)] [newest? (or (not saved) (eqv? saved (caar saves)))])
+      (make-prepared path #f (kept-log-history log) saved
+        (if newest? saves (cons (list saved length hash) saves))
+        (not (and newest? (kept-log-whole? log))))))
+
   (define (other-version? records)
     (and (pair? records) (eq? (caar records) 'undo-history) (not (eqv? (cadar records) undo:records-version))))
 
@@ -239,30 +289,28 @@
   ;; The visit makes its buffer with the unsaved edits already in, so
   ;; views restore their cursors on the text they were on.
   (define (read-with-log read path)
-    (let-values ([(doc length hash) (read path)])
+    (let-values ([(doc length hash format) (read path)])
       (let ([file (and (string? path) (current-task) (fx> (parameterize ([scopes:current #f]) (undo:limit)) 0)
                        (keeps-log? path) (log-file path))])
         (if (not file)
-            (values doc length hash)
-            (let-values ([(records torn?) (read-records file)])
-              (if (not records)
+            (values doc length hash format)
+            (let ([log (read-kept-log file doc length hash format)])
+              (define (prepare! prepared) (eq-hashtable-set! prepared-visits (current-task) prepared))
+              (if (not log)
                   (begin
-                    (eq-hashtable-set! prepared-visits (current-task) (make-prepared path #t #f #f '() #f))
-                    (values doc length hash))
-                  (let*-values ([(kept saves) (split-records records)]
-                                [(h fits?) (undo:records->history kept)])
-                    (let loop ([ids (if h (matching saves length hash) '())])
-                      (cond
-                        [(null? ids)
-                         (set-aside! path file kept saves)
-                         (eq-hashtable-set! prepared-visits (current-task) (make-prepared path #f #f #f '() #f))
-                         (values doc length hash)]
-                        [(undo:current-document h (car ids) doc)
-                         => (lambda (shown)
-                              (eq-hashtable-set! prepared-visits (current-task)
-                                (make-prepared path #f h (car ids) saves (or torn? (not fits?))))
-                              (values shown length hash))]
-                        [else (loop (cdr ids))])))))))))
+                    (prepare! (make-prepared path #t #f #f '() #f))
+                    (values doc length hash format))
+                  (let loop ([ids (kept-log-states log)])
+                    (cond
+                      [(null? ids)
+                       (set-aside! path file (kept-log-records log) (kept-log-saves log))
+                       (prepare! (make-prepared path #f #f #f '() #f))
+                       (values doc length hash format)]
+                      [(undo:current-document (kept-log-history log) (car ids) doc)
+                       => (lambda (shown)
+                            (prepare! (prepared-from path log (car ids) length hash))
+                            (values shown length hash format))]
+                      [else (loop (cdr ids))]))))))))
 
   ;; A key typed while the file is written leaves the buffer modified when
   ;; the save ends, so the state that was written is marked as it is taken.
@@ -299,7 +347,7 @@
 
   (define-record-type snapshot
     (sealed #t)
-    (fields path version document modified? length hash))
+    (fields path version document modified? length hash format))
 
   (define attaching '())
 
@@ -315,7 +363,7 @@
         [(undo:attach! b)
          (let-values ([(length hash) (files:fingerprint b)])
            (let ([snapshot (make-snapshot path (buffers:version b) (buffers:document b) (buffers:modified? b)
-                                          length hash)])
+                                          length hash (files:text-format b))])
              (set! attaching (cons (cons b snapshot) attaching))
              (lambda () (finish-attach! b snapshot))))]
         [else
@@ -363,30 +411,29 @@
   (define (finish-attach! b snapshot)
     (let* ([version (snapshot-version snapshot)] [path (snapshot-path snapshot)]
            [file (and (buffers:live? b) (equal? (logged-path b) path) (log-file path))])
-      (let-values ([(records torn?)
-                    (guard (c [#t (when (end-attach! b) (undo:install! b #f version))
-                                  (if (cancelled? c) (values 'stopped #f) (raise c))])
-                      (if file (read-records file) (values #f #f)))])
+      (let ([log (guard (c [#t (when (end-attach! b) (undo:install! b #f version))
+                               (if (cancelled? c) 'stopped (raise c))])
+                   (and file
+                        (read-kept-log file (and (not (snapshot-modified? snapshot)) (snapshot-document snapshot))
+                          (snapshot-length snapshot) (snapshot-hash snapshot) (snapshot-format snapshot))))])
         (end-attach! b)
         (cond
-          [(eq? records 'stopped) (void)]
-          [(not (and records (buffers:live? b) (equal? (files:path b) path)))
+          [(eq? log 'stopped) (void)]
+          [(not (and log (buffers:live? b) (equal? (files:path b) path)))
            (undo:install! b #f version)
-           (when (and file (not records)) (unreadable-log! b path))]
+           (when (and file (not log)) (unreadable-log! b path))]
           [else
-           (let*-values ([(kept saves) (split-records records)]
-                         [(h fits?) (undo:records->history kept)]
-                         [(ids) (if h (matching saves (snapshot-length snapshot) (snapshot-hash snapshot)) '())]
-                         [(saved) (if (snapshot-modified? snapshot)
-                                      (and (pair? ids) (car ids))
-                                      (find (lambda (id) (undo:current-document h id (snapshot-document snapshot))) ids))]
-                         [(unedited?) (fx= (buffers:version b) version)])
+           (let* ([h (kept-log-history log)] [ids (kept-log-states log)]
+                  [saved (if (snapshot-modified? snapshot)
+                             (and (pair? ids) (car ids))
+                             (find (lambda (id) (undo:current-document h id (snapshot-document snapshot))) ids))]
+                  [unedited? (fx= (buffers:version b) version)])
              (cond
                [(not (start! b path version
                        (if (and h (or saved (snapshot-modified? snapshot)))
-                           (make-prepared path #f h saved saves (or torn? (not fits?)))
+                           (prepared-from path log saved (snapshot-length snapshot) (snapshot-hash snapshot))
                            (make-prepared path #f #f #f '() #f))))
-                (set-aside! path file kept saves)]
+                (set-aside! path file (kept-log-records log) (kept-log-saves log))]
                [(and unedited? (not (snapshot-modified? snapshot)) (buffers:modified? b)) (say-restored! b)]))]))))
 
   (define (note-visit! b)

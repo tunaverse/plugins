@@ -5,8 +5,8 @@
 (define b #f)
 
 (define (with-unsaved read path)
-  (let-values ([(doc length hash) (read path)])
-    (values (document:replace doc 1 1 (document:from-datum "restored ")) length hash)))
+  (let-values ([(doc length hash format) (read path)])
+    (values (document:replace doc 1 1 (document:from-datum "restored ")) length hash format)))
 
 (test "advice on files:read-document lets a visit carry edits made before the buffer exists, as undo-log's does; the buffer starts modified"
   (advice-add! files:read-document with-unsaved)
@@ -19,9 +19,9 @@
     (check-equal? '("restored gamma\n" #f) (list (files-test:read-text "~/c.txt") (buffers:modified? c)))))
 
 (define (slow-read read path)
-  (let-values ([(doc length hash) (read path)])
+  (let-values ([(doc length hash format) (read path)])
     (timers:sleep 0.02)
-    (values doc length hash)))
+    (values doc length hash format)))
 
 (test "visits of one file at once keep their reads apart while the advice pauses, so the buffer does not start modified"
   (advice-add! files:read-document slow-read)
