@@ -42,7 +42,7 @@
 
 ;; A holder ends once its Tuna's data folder is gone, so only a data
 ;; folder outside home leaves a held program to find.
-(test "a run and a terminal held while home is renamed go on in the renamed folder, and undo logs and scratch buffers are kept in the data folder"
+(test "a run and a terminal held while home is renamed go on in the renamed folder, and undo logs, scratch buffers and terminal screens are kept in the data folder"
   (let ([before (made-home "held-before")] [after (under "held-after")] [data (under "held-data")])
     (mkdir data)
     (passes "held-first.ss" before data)
@@ -50,6 +50,6 @@
       (lambda (name)
         (check (pair? (files-under (string-append data "/tuna/" name))))
         (check (not (file-exists? (string-append before "/.local/share/tuna/" name)))))
-      '("undo-log" "scratch"))
+      '("undo-log" "scratch" "terminal"))
     (rename-file before after)
     (passes "held-second.ss" after data)))

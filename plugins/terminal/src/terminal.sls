@@ -2331,7 +2331,7 @@
 
 (define (%screens-folder)
   (or (%folder)
-      (let ([folder (format "~a/.local/share/tuna/terminal/~a-~a" (or (getenv "HOME") "")
+      (let ([folder (format "~a/terminal/~a-~a" (plugins:data-folder)
                       (time-second (current-time 'time-utc)) (random 1000000000))])
         (saved:set! %folder folder)
         folder)))
