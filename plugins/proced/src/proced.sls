@@ -354,19 +354,6 @@
 (options:define-option interval 2 (lambda (v) (and (real? v) (finite? v) (positive? v)))
   "Seconds between readings while a proced buffer is drawn." %interval-changed)
 
-(options:define-option signals
-  (list (cons "HUP" "(1.  Hangup)") (cons "INT" "(2.  Terminal interrupt)") (cons "QUIT" "(3.  Terminal quit)")
-        (cons "ABRT" "(6.  Process abort)") (cons "KILL" "(9.  Kill - cannot be caught or ignored)")
-        (cons "ALRM" "(14. Alarm Clock)") (cons "TERM" "(15. Termination)")
-        (cons "CHLD" "(Child process terminated, stopped, or continued)")
-        (cons "CONT" "(Continue executing, if stopped)") (cons "PIPE" "(Write on a pipe with no one to read it)")
-        (cons "SEGV" "(Invalid memory reference)") (cons "STOP" "(Stop executing / pause - cannot be caught or ignored)")
-        (cons "TSTP" "(Terminal stop / pause)") (cons "TTIN" "(Background process attempting read)")
-        (cons "TTOU" "(Background process attempting write)") (cons "USR1" "(User-defined signal 1)")
-        (cons "USR2" "(User-defined signal 2)"))
-  (%labelled? string?)
-  "The signals proced:send-signal offers, pairs of a name and a description.")
-
 (hooks:define-hook updated "Called with a proced buffer after each rewrite of its rows.")
 
 (hooks:define-hook after-signal "Called with no arguments after proced:send-signal and proced:renice.")
@@ -1284,7 +1271,7 @@
                     (lambda ()
                       (ask:line-with-candidates
                         (formatted "Send signal [~a] (default TERM): " (%count-text (length rows)))
-                        (map (lambda (e) (vector (car e) (cdr e))) (signals))
+                        (map (lambda (e) (vector (car e) (cdr e))) (system-processes:signals))
                         "TERM")))])
       (values (%signal-of answer) rows))))
 

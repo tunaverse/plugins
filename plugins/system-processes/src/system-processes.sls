@@ -1,11 +1,29 @@
 #!tuna
 (plugin system-processes)
-(import (sampler) (jobs) (hooks) (options) (only (procfs) make-procfs procfs-process-stat proc-stat-start-time)
+(import (sampler) (jobs) (hooks) (options)
+        (only (procfs) make-procfs procfs-process-stat proc-stat-start-time procfs-process-io proc-io-bytes-read
+              proc-io-bytes-written)
         (only (process) pid-signal! pid-set-priority!) (rename (system-processes rows) (row? %row?)))
 
 (define (%restart-source root) (sampler:restart! source))
 
 (options:define-option proc-root "/proc" string? "Where the kernel's process files are." %restart-source)
+
+(define (%signals? v)
+  (and (list? v) (for-all (lambda (e) (and (pair? e) (string? (car e)) (string? (cdr e)))) v)))
+
+(options:define-option signals
+  (list (cons "HUP" "(1.  Hangup)") (cons "INT" "(2.  Terminal interrupt)") (cons "QUIT" "(3.  Terminal quit)")
+        (cons "ABRT" "(6.  Process abort)") (cons "KILL" "(9.  Kill - cannot be caught or ignored)")
+        (cons "ALRM" "(14. Alarm Clock)") (cons "TERM" "(15. Termination)")
+        (cons "CHLD" "(Child process terminated, stopped, or continued)")
+        (cons "CONT" "(Continue executing, if stopped)") (cons "PIPE" "(Write on a pipe with no one to read it)")
+        (cons "SEGV" "(Invalid memory reference)") (cons "STOP" "(Stop executing / pause - cannot be caught or ignored)")
+        (cons "TSTP" "(Terminal stop / pause)") (cons "TTIN" "(Background process attempting read)")
+        (cons "TTOU" "(Background process attempting write)") (cons "USR1" "(User-defined signal 1)")
+        (cons "USR2" "(User-defined signal 2)"))
+  %signals?
+  "The signals to offer for sending to a process, pairs of a name and a description.")
 
 (hooks:define-hook updated "Called with no arguments after a reading replaced the rows.")
 
@@ -47,12 +65,10 @@
   (unless (and (fixnum? pid) (fx> pid 0)) (assertion-violation 'system-processes:row "not a process id" pid))
   (hashtable-ref %by-pid pid #f))
 
-;; A pid can be reused between the reading and the call, so the process
-;; is read again and its start compared; the window that remains is the
-;; one kill and renice leave. It is read from Tuna's own /proc, the pid
-;; namespace kill acts on, whatever tree the rows came from.
-(define (%same-process? r)
-  (let ([stat (procfs-process-stat (make-procfs) (row-field r pid-field))])
+;; A pid can be reused between the reading and a call, so the process
+;; is read again and its start compared.
+(define (%same-process? fs r)
+  (let ([stat (procfs-process-stat fs (row-field r pid-field))])
     (and stat (= (proc-stat-start-time stat) (row-field r boot-start-field)))))
 
 (define (signal! r signal)
@@ -60,14 +76,26 @@
   (%check-row 'system-processes:signal! r)
   (unless (or (and (fixnum? signal) (fx> signal 0)) (symbol? signal))
     (assertion-violation 'system-processes:signal! "not a signal name or number" signal))
-  (and (%same-process? r) (pid-signal! (row-field r pid-field) signal)))
+  ;; kill and renice act on Tuna's own pid namespace, whatever tree the rows
+  ;; came from; the window after the check is the one they leave themselves.
+  (and (%same-process? (make-procfs) r) (pid-signal! (row-field r pid-field) signal)))
 
 (define (set-priority! r nice)
   (%check-main-thread 'system-processes:set-priority!)
   (%check-row 'system-processes:set-priority! r)
   (unless (and (fixnum? nice) (fx<= -20 nice 19))
     (assertion-violation 'system-processes:set-priority! "not a nice value from -20 to 19" nice))
-  (and (%same-process? r) (pid-set-priority! (row-field r pid-field) nice)))
+  (and (%same-process? (make-procfs) r) (pid-set-priority! (row-field r pid-field) nice)))
+
+;; The process is checked after it is read: a pid reused before the read
+;; then cannot pass.
+(define (io-bytes r)
+  (%check-main-thread 'system-processes:io-bytes)
+  (%check-row 'system-processes:io-bytes r)
+  (let ([fs (make-procfs (proc-root))])
+    (guard (c [(i/o-file-protection-error? c) (and (%same-process? fs r) 'denied)])
+      (let ([io (procfs-process-io fs (row-field r pid-field))])
+        (and io (%same-process? fs r) (cons (proc-io-bytes-read io) (proc-io-bytes-written io)))))))
 
 (define (row-pid r) (%field 'system-processes:row-pid r pid-field))
 (define (row-ppid r) (%field 'system-processes:row-ppid r ppid-field))

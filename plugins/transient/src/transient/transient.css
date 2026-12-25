@@ -90,7 +90,9 @@
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --transient-below, --transient-above, --transient-over;
   }
 
-  .float-child.anchored:has(.transient-menu) > * {
+  /* With * here every change in a view would restyle all of it, since a
+     browser asks :has() of each element around the change. */
+  .float-child.anchored:has(.transient-menu) > .layout-view {
     flex-shrink: 1;
   }
 

@@ -51,6 +51,61 @@
       (check-equal? #f (sampler:failure sensors:batteries))
       (check-equal? '() (metrics:label-sets sensors:battery-charge)))))
 
+;; The label sets recorded at the source's last reading: a series of an
+;; earlier root keeps its points.
+(define (last-reading metric)
+  (let ([time (sampler:last-time sensors:hwmon)])
+    (filter (lambda (labels)
+              (let ([point (metrics:latest metric labels)])
+                (and point (= (car point) time))))
+      (metrics:label-sets metric))))
+
+(if (exists (lambda (name) (member name '("coretemp" "k10temp")))
+            (if (file-directory? "/sys/class/hwmon") (chip-names "/sys") '()))
+    (test "on this machine the processor has a package temperature"
+      (sampler-test:wanting sensors:hwmon 3600
+        (lambda ()
+          (let ([packages (last-reading sensors:cpu-temperature)])
+            (check (pair? packages))
+            (for-each (lambda (labels)
+                        (check (<= -50 (metrics-test/latest:latest-value sensors:cpu-temperature labels) 150)))
+              packages)))))
+    (test-runner:skip-test "on this machine the processor has a package temperature" "no coretemp or k10temp sensor"))
+
+(options:set! sensors:sys-root sys)
+
+(test "a k10temp chip's Tctl is its package's temperature"
+  (sampler-test:wanting sensors:hwmon 3600
+    (lambda ()
+      (let ([tctl '("k10temp" "0000:00:18.3" "Tctl")])
+        (check-equal? (list tctl) (last-reading sensors:cpu-temperature))
+        (check-equal? (metrics-test/latest:latest-value sensors:temperature tctl)
+          (metrics-test/latest:latest-value sensors:cpu-temperature tctl))))))
+
+(test "a k10temp chip's Tdie is taken over its Tctl"
+  (let ([tdie (sampler-test:scratch "sys-tdie")])
+    (sampler-test:copy-tree! sys tdie)
+    (sampler-test:write-text! (string-append tdie "/class/hwmon/hwmon3/temp2_label") "Tdie\n")
+    (sampler-test:write-text! (string-append tdie "/class/hwmon/hwmon3/temp2_input") "41000\n")
+    (options:set! sensors:sys-root tdie)
+    (sampler-test:wanting sensors:hwmon 3600
+      (lambda ()
+        (check-equal? '(("k10temp" "0000:00:18.3" "Tdie")) (last-reading sensors:cpu-temperature))))))
+
+;; Written from Linux's Documentation/hwmon/coretemp.rst, since the
+;; machine has no Intel processor.
+(test "a coretemp chip's package sensor is its package's temperature, and a core's is not"
+  (let ([intel (sampler-test:scratch "sys-intel")])
+    (for-each (lambda (folder) (mkdir (string-append intel folder))) '("" "/class" "/class/hwmon" "/class/hwmon/hwmon0"))
+    (for-each (lambda (file) (sampler-test:write-text! (string-append intel "/class/hwmon/hwmon0/" (car file)) (cdr file)))
+      '(("name" . "coretemp\n") ("temp1_label" . "Package id 0\n") ("temp1_input" . "55000\n")
+        ("temp2_label" . "Core 0\n") ("temp2_input" . "50000\n")))
+    (options:set! sensors:sys-root intel)
+    (sampler-test:wanting sensors:hwmon 3600
+      (lambda ()
+        (check-equal? '(("coretemp" #f "Package id 0")) (last-reading sensors:cpu-temperature))
+        (check-equal? 55.0 (metrics-test/latest:latest-value sensors:cpu-temperature '("coretemp" #f "Package id 0")))))))
+
 (options:set! sensors:sys-root sys)
 
 (test "limits and alarms are recorded with the reading, each limit a metric of its own"

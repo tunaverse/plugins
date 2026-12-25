@@ -34,13 +34,36 @@
            [else #f])]
         [else #f])))
 
+(define (%labels v)
+  (list (sensor-value-chip v) (sensor-value-device v) (sensor-value-sensor v)))
+
+;; coretemp labels a package's sensor by its number. k10temp's Tctl is
+;; offset from the true temperature on some processors, which give Tdie too.
+(define (%cpu-temperature? v data)
+  (define (from? chip) (equal? (sensor-value-chip v) chip))
+  (define (named? name) (equal? (sensor-value-sensor v) name))
+  (and (eq? (sensor-value-attribute v) 'input)
+       (cond
+         [(from? "coretemp")
+          (let ([name (sensor-value-sensor v)])
+            (and (> (string-length name) 11) (string=? "Package id " (substring name 0 11))))]
+         [(from? "k10temp")
+          (or (named? "Tdie")
+              (and (named? "Tctl")
+                   (not (exists (lambda (other)
+                                  (and (equal? (sensor-value-device other) (sensor-value-device v))
+                                       (equal? (sensor-value-sensor other) "Tdie")))
+                                data))))]
+         [else #f])))
+
 (define (%record-hwmon time data)
   (for-each
     (lambda (v)
       (let ([m (%metric-of (sensor-value-kind v) (sensor-value-attribute v))])
         (when m
-          (%record! m (list (sensor-value-chip v) (sensor-value-device v) (sensor-value-sensor v)) (sensor-value-value v)
-                    time))))
+          (%record! m (%labels v) (sensor-value-value v) time)))
+      (when (%cpu-temperature? v data)
+        (%record! cpu-temperature (%labels v) (sensor-value-value v) time)))
     data))
 
 (define (%record-batteries time data)
@@ -76,6 +99,8 @@
   (documentation "A temperature sensor's critical upper limit."))
 (metrics:define-metric temperature-lcrit (unit celsius) (labels chip device sensor) (source hwmon)
   (documentation "A temperature sensor's critical lower limit."))
+(metrics:define-metric cpu-temperature (unit celsius) (labels chip device sensor) (source hwmon)
+  (documentation "A processor package's temperature, one series for each package whose driver measures it."))
 (metrics:define-metric fan-speed (unit rpm) (labels chip device sensor) (source hwmon) (documentation "A fan's speed."))
 (metrics:define-metric fan-min (unit rpm) (labels chip device sensor) (source hwmon) (documentation "A fan's lower limit."))
 (metrics:define-metric fan-max (unit rpm) (labels chip device sensor) (source hwmon) (documentation "A fan's upper limit."))

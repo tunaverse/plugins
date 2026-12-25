@@ -1,0 +1,404 @@
+@layer defaults, themes, preferences;
+
+/* It changes with each reading, and an inherited property that changes makes the browser style every row again. */
+@property --top-count {
+  syntax: "*";
+  inherits: false;
+}
+
+@layer defaults {
+  /* The page fills its view, and is higher where it is narrow, which the view scrolls. The view is a container in the
+     page's own text, so that a larger text scale changes the layout as a smaller view does. */
+  .view:has(> .view-lines > .top-screen) { container: top / size; font-size: var(--tuna-font-size-ui-small); --views-scroll-bar-gutter: auto; --views-padding-inline: 0px; }
+  .top-screen { font: var(--tuna-font-size-ui-small)/1 var(--tuna-font-ui); }
+
+  .top-page {
+    /* Every colour here is data. Load has five, from teal through yellow to red; memory, disk activity and the network's
+       two directions have a hue each, at one lightness and nearly one chroma. A fill, its bright edge and its text are
+       three tokens. Hues come from Tuna's scales; the scales' own steps are too grey to fill a graph. */
+    --top-load-1: var(--top-load-1-color, light-dark(oklch(from var(--tuna-teal-9) 0.74 0.11 h), oklch(from var(--tuna-teal-9) 0.5 0.088 h)));
+    --top-load-1-edge: var(--top-load-1-edge-color, light-dark(oklch(from var(--tuna-teal-9) 0.56 0.1 h), oklch(from var(--tuna-teal-9) 0.76 0.115 h)));
+    --top-load-2: var(--top-load-2-color, light-dark(oklch(from var(--tuna-green-9) 0.78 0.155 h), oklch(from var(--tuna-green-9) 0.62 0.145 h)));
+    --top-load-2-edge: var(--top-load-2-edge-color, light-dark(oklch(from var(--tuna-green-9) 0.57 0.15 h), oklch(from var(--tuna-green-9) 0.81 0.165 h)));
+    --top-load-3: var(--top-load-3-color, light-dark(oklch(from var(--tuna-yellow-9) 0.87 0.16 h), oklch(from var(--tuna-yellow-9) 0.81 0.16 h)));
+    --top-load-3-edge: var(--top-load-3-edge-color, light-dark(oklch(from var(--tuna-yellow-9) 0.64 0.128 h), oklch(from var(--tuna-yellow-9) 0.89 0.155 h)));
+    --top-load-4: var(--top-load-4-color, light-dark(oklch(from var(--tuna-orange-9) 0.76 0.155 h), oklch(from var(--tuna-orange-9) 0.69 0.17 h)));
+    --top-load-4-edge: var(--top-load-4-edge-color, light-dark(oklch(from var(--tuna-orange-9) 0.6 0.16 h), oklch(from var(--tuna-orange-9) 0.8 0.145 h)));
+    --top-load-5: var(--top-load-5-color, light-dark(oklch(from var(--tuna-red-9) 0.64 0.195 h), oklch(from var(--tuna-red-9) 0.58 0.205 h)));
+    --top-load-5-edge: var(--top-load-5-edge-color, light-dark(oklch(from var(--tuna-red-9) 0.53 0.2 h), oklch(from var(--tuna-red-9) 0.72 0.17 h)));
+    --top-memory: var(--top-memory-color, light-dark(oklch(from var(--tuna-pink-9) 0.76 0.13 h), oklch(from var(--tuna-pink-9) 0.57 0.17 h)));
+    --top-memory-edge: var(--top-memory-edge-color, light-dark(oklch(from var(--tuna-pink-9) 0.57 0.19 h), oklch(from var(--tuna-pink-9) 0.8 0.13 h)));
+    --top-disk: var(--top-disk-color, light-dark(oklch(from var(--tuna-cyan-9) 0.79 0.1 h), oklch(from var(--tuna-cyan-9) 0.6 0.105 h)));
+    --top-disk-edge: var(--top-disk-edge-color, light-dark(oklch(from var(--tuna-cyan-9) 0.57 0.098 h), oklch(from var(--tuna-cyan-9) 0.81 0.115 h)));
+    --top-in: var(--top-in-color, light-dark(oklch(from var(--tuna-indigo-9) 0.74 0.12 h), oklch(from var(--tuna-indigo-9) 0.6 0.18 h)));
+    --top-in-edge: var(--top-in-edge-color, light-dark(oklch(from var(--tuna-indigo-9) 0.55 0.19 h), oklch(from var(--tuna-indigo-9) 0.79 0.105 h)));
+    --top-out: var(--top-out-color, light-dark(oklch(from var(--tuna-purple-9) 0.76 0.135 h), oklch(from var(--tuna-purple-9) 0.6 0.18 h)));
+    --top-out-edge: var(--top-out-edge-color, light-dark(oklch(from var(--tuna-purple-9) 0.55 0.19 h), oklch(from var(--tuna-purple-9) 0.8 0.135 h)));
+    --top-ground: var(--tuna-surface-subtle);
+
+    --top-text-size: var(--tuna-font-size-ui-small);
+    --top-row: calc(var(--top-text-size) * 17 / 12);
+    --top-bar-size: calc(var(--top-text-size) * 2);
+    --top-edge: 0.625rem;
+    --top-margin: calc(var(--top-text-size) * 12);
+    --top-large: calc(var(--tuna-font-size-ui) * 3);
+    --top-medium: calc(var(--tuna-font-size-ui) * 1.75);
+    /* Under this height the figures of a section would lie over each other, so the view scrolls. */
+    --top-least: 48em;
+    --tuna-icon-size: calc(var(--top-text-size) * 14 / 12);
+
+    box-sizing: border-box;
+    block-size: max(100cqb, var(--top-least));
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    color: var(--tuna-text-muted);
+    background-color: var(--tuna-surface);
+    font: var(--top-text-size)/var(--top-row) var(--tuna-font-ui);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: default;
+  }
+  @container top (block-size >= 66em) {
+    .top-page { --top-row: calc(var(--top-text-size) * 1.5); --top-large: calc(var(--tuna-font-size-ui) * 3.5); }
+  }
+  @container top (block-size >= 82em) {
+    .top-page { --top-text-size: var(--tuna-font-size-ui); --top-row: calc(var(--top-text-size) * 20 / 13); --top-margin: calc(var(--top-text-size) * 12.3); --top-large: calc(var(--tuna-font-size-ui) * 4); }
+  }
+
+  .top-screen * { box-sizing: border-box; min-inline-size: 0; min-block-size: 0; }
+  .top-screen :where(h2, p, ul, ol, dl, dd) { margin: 0; padding: 0; list-style: none; font: inherit; }
+  .top-screen :where(b, h2) { font-weight: var(--tuna-font-weight-regular); color: var(--tuna-text); }
+  .top-screen button { margin: 0; padding: 0; border: 0; font: inherit; color: inherit; background-color: transparent; }
+  /* An icon's own text has no size, so what is measured from it is measured in the page's text, and it takes no line of the page's height. */
+  .top-screen [data-icon-set] { flex: none; line-height: 0; vertical-align: calc(-0.2 * var(--top-text-size)); }
+  .top-definitions { position: absolute; inline-size: 0; block-size: 0; }
+  .top-cut { overflow: hidden; text-overflow: ellipsis; }
+  .top-end { display: flex; align-items: center; margin-inline-start: auto; }
+
+  /* ---- Sections ---- */
+  .top-screen section { display: flex; flex-direction: column; }
+  .top-screen header { flex: none; display: flex; align-items: center; gap: var(--tuna-space-4); min-block-size: var(--top-bar-size); padding-inline: var(--top-edge); }
+  .top-screen h2 { font-weight: var(--tuna-font-weight-semibold); overflow: hidden; text-overflow: ellipsis; }
+  .top-body { flex: 1; display: flex; }
+  .top-lower { flex: 1; display: flex; border-block-start: var(--tuna-border-width) solid var(--tuna-border); }
+  .top-side { flex: 0 0 45%; display: flex; flex-direction: column; }
+  .top-side:only-child { flex: 1; }
+  .top-upper { flex: 57 1 0; display: flex; }
+  .top-main { flex: 1; display: flex; flex-direction: column; }
+  .top-side + .top-main, .top-disks { border-inline-start: var(--tuna-border-width) solid var(--tuna-border); }
+  .top-upper + .top-network { border-block-start: var(--tuna-border-width) solid var(--tuna-border); }
+
+  /* ---- Controls ---- */
+  .top-action { flex: none; display: inline-grid; place-items: center; inline-size: calc(1.5 * var(--tuna-icon-size)); block-size: calc(1.375 * var(--tuna-icon-size)); border-radius: var(--tuna-control-radius); }
+  /* The icon, not the room around it, ends on the edge. */
+  .top-screen header .top-action:last-child { margin-inline-end: calc(-0.25 * var(--tuna-icon-size)); }
+  .top-screen .top-button { display: inline-flex; align-items: center; padding-inline: var(--tuna-space-3); border-radius: var(--tuna-control-radius); color: var(--tuna-text); background-color: var(--tuna-control); }
+  /* On is a filled key with an edge, so that it does not rest on colour alone. */
+  .top-screen .top-action[aria-pressed="true"] { background-color: var(--tuna-control); color: var(--tuna-text); box-shadow: inset 0 0 0 var(--tuna-border-width) var(--tuna-border-strong); }
+  .top-stepper { display: flex; align-items: center; }
+  .top-stepper > b { min-inline-size: 2em; text-align: center; }
+  .top-screen .top-stepper > .top-button { padding-inline: var(--tuna-space-1); background-color: transparent; }
+  .top-own { flex: none; display: flex; align-items: center; gap: var(--tuna-space-2); }
+  .top-screen section header .top-own .top-action:last-child { margin-inline-end: calc(-0.25 * var(--tuna-icon-size)); }
+  .top-state { padding-inline: var(--tuna-space-2); border-radius: var(--tuna-control-radius); background-color: var(--tuna-selected); }
+  .top-field { display: flex; align-items: center; inline-size: 14.5em; border-radius: var(--tuna-control-radius); background-color: var(--tuna-control); }
+  .top-find { flex: 1; align-self: stretch; display: flex; align-items: center; gap: var(--tuna-space-2); padding-inline: var(--tuna-space-2); }
+  .top-filter { color: var(--tuna-text); white-space: pre; overflow: hidden; }
+  .top-empty .top-filter { display: none; }
+  .top-editing .top-filter { flex: 1; min-block-size: 1lh; cursor: text; }
+  .top-editing { outline: var(--tuna-border-width) solid var(--tuna-focus); }
+
+  /* ---- Figures ---- */
+  .top-margin { position: relative; flex: 0 0 var(--top-margin); display: flex; flex-direction: column; padding-inline: var(--top-edge) var(--tuna-space-4); line-height: 1.3; }
+  .top-figure { font-size: var(--top-medium); line-height: 1.15; font-weight: var(--tuna-font-weight-regular); letter-spacing: var(--tuna-letter-spacing-tight); color: var(--tuna-text); }
+  .top-figure small { margin-inline-start: 0.3em; font-size: var(--top-text-size); letter-spacing: 0; color: var(--tuna-text-muted); }
+  .top-figure .top-percent { margin-inline-start: 0.06em; font-size: 0.6em; }
+  .top-pair { display: flex; align-items: center; gap: var(--tuna-space-2); }
+  .top-margin .top-pair > b { margin-inline-start: auto; }
+  .top-end > .top-pair + .top-pair { margin-inline-start: var(--tuna-space-6); }
+  .top-facts { display: flex; gap: var(--tuna-space-4); }
+  .top-scale { position: absolute; inset-block-start: 0; inset-inline-end: var(--tuna-space-3); font-size: var(--tuna-font-size-ui-tiny); line-height: 1.2; color: var(--tuna-text-faint); }
+  .top-down .top-scale { inset-block: auto 0; }
+  .top-number { flex: none; inline-size: 3.1em; text-align: end; }
+
+  /* ---- Graphs ---- */
+  .top-plot { position: relative; flex: 1; align-self: stretch; overflow: hidden; }
+  .top-graph { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; display: block; overflow: visible; }
+  .top-graph path { vector-effect: non-scaling-stroke; stroke-width: 1.25px; stroke-linejoin: round; }
+  .top-load { fill: var(--top-paint-fill-up, none); stroke: var(--top-paint-line-up, none); }
+  .top-load-down { fill: var(--top-paint-fill-down, none); stroke: var(--top-paint-line-down, none); }
+  .top-memory-graph { fill: var(--top-paint-memory, none); stroke: var(--top-memory-edge); }
+  .top-cache-graph { fill: var(--top-paint-cache, none); stroke: color-mix(in oklab, var(--top-memory-edge) 55%, var(--tuna-surface)); }
+  .top-disk-graph { fill: var(--top-paint-disk-up, none); stroke: var(--top-disk-edge); }
+  .top-disk-down { fill: var(--top-paint-disk-down, none); stroke: var(--top-disk-edge); }
+  .top-in-graph { fill: var(--top-paint-in-up, none); stroke: var(--top-in-edge); }
+  .top-out-graph { fill: var(--top-paint-out-down, none); stroke: var(--top-out-edge); }
+  /* The foot keeps the teal's own colour, so that an idle machine, which shows only this end, is not grey. */
+  .top-fill-0 { stop-color: light-dark(color-mix(in oklab, var(--top-load-1) 55%, var(--tuna-surface)), oklch(from var(--top-load-1) calc(l * 0.62) calc(c * 0.72) h)); }
+  .top-fill-1 { stop-color: light-dark(color-mix(in oklab, var(--top-load-1) 88%, var(--tuna-surface)), oklch(from var(--top-load-1) calc(l * 0.86) calc(c * 0.92) h)); }
+  .top-fill-2 { stop-color: var(--top-load-1); }
+  .top-fill-3 { stop-color: color-mix(in oklch, var(--top-load-1), var(--top-load-2)); }
+  .top-fill-4 { stop-color: var(--top-load-2); }
+  /* Half-way from green to yellow the mix is olive, so this stop is lifted to stay clean. */
+  .top-fill-5 { stop-color: oklch(from color-mix(in oklch, var(--top-load-2), var(--top-load-3)) calc(l + 0.035) calc(c + 0.015) h); }
+  .top-fill-6 { stop-color: var(--top-load-3); }
+  .top-fill-7 { stop-color: color-mix(in oklch, var(--top-load-3), var(--top-load-4)); }
+  .top-fill-8 { stop-color: var(--top-load-4); }
+  .top-fill-9 { stop-color: color-mix(in oklch, var(--top-load-4), var(--top-load-5)); }
+  .top-fill-10 { stop-color: var(--top-load-5); }
+  .top-line-0 { stop-color: var(--top-load-1-edge); }
+  .top-line-1 { stop-color: var(--top-load-1-edge); }
+  .top-line-2 { stop-color: var(--top-load-1-edge); }
+  .top-line-3 { stop-color: color-mix(in oklch, var(--top-load-1-edge), var(--top-load-2-edge)); }
+  .top-line-4 { stop-color: var(--top-load-2-edge); }
+  .top-line-5 { stop-color: color-mix(in oklch, var(--top-load-2-edge), var(--top-load-3-edge)); }
+  .top-line-6 { stop-color: var(--top-load-3-edge); }
+  .top-line-7 { stop-color: color-mix(in oklch, var(--top-load-3-edge), var(--top-load-4-edge)); }
+  .top-line-8 { stop-color: var(--top-load-4-edge); }
+  .top-line-9 { stop-color: color-mix(in oklch, var(--top-load-4-edge), var(--top-load-5-edge)); }
+  .top-line-10 { stop-color: var(--top-load-5-edge); }
+  .top-hue-0 { stop-color: color-mix(in oklab, var(--top-crest, transparent) var(--top-foot, 45%), var(--tuna-surface)); } .top-hue-1 { stop-color: var(--top-crest, transparent); }
+  .top-load-1 { --top-ink: var(--top-load-1-text, light-dark(var(--tuna-teal-11), oklch(from var(--tuna-teal-11) 0.8 0.12 h))); --top-stroke: color-mix(in oklab, var(--top-load-1), var(--top-load-1-edge)); }
+  .top-load-2 { --top-ink: var(--top-load-2-text, light-dark(var(--tuna-green-11), oklch(from var(--tuna-green-11) 0.8 0.14 h))); --top-stroke: color-mix(in oklab, var(--top-load-2), var(--top-load-2-edge)); }
+  .top-load-3 { --top-ink: var(--top-load-3-text, light-dark(var(--tuna-amber-11), oklch(from var(--tuna-yellow-11) 0.84 0.145 h))); --top-stroke: color-mix(in oklab, var(--top-load-3), var(--top-load-3-edge)); }
+  .top-load-4 { --top-ink: var(--top-load-4-text, light-dark(var(--tuna-orange-11), oklch(from var(--tuna-orange-11) 0.8 0.14 h))); --top-stroke: color-mix(in oklab, var(--top-load-4), var(--top-load-4-edge)); }
+  .top-load-5 { --top-ink: var(--top-load-5-text, light-dark(var(--tuna-red-11), oklch(from var(--tuna-red-11) 0.8 0.14 h))); --top-stroke: color-mix(in oklab, var(--top-load-5), var(--top-load-5-edge)); }
+  .top-hue-memory { --top-ink: var(--top-memory-text, var(--tuna-pink-11)); --top-crest: color-mix(in oklab, var(--top-memory) 82%, var(--tuna-surface)); --top-foot: 10%; }
+  .top-hue-disk { --top-ink: var(--top-disk-text, var(--tuna-cyan-11)); --top-crest: var(--top-disk); }
+  .top-hue-in { --top-ink: var(--top-in-text, var(--tuna-indigo-11)); --top-crest: var(--top-in); }
+  .top-hue-out { --top-ink: var(--top-out-text, var(--tuna-purple-11)); --top-crest: var(--top-out); }
+  .top-hue-cache { --top-crest: color-mix(in oklab, var(--top-memory) 34%, var(--tuna-surface)); --top-foot: 35%; }
+  .top-screen :is(b, span)[class*="top-load-"], .top-screen :is(b, span)[class*="top-hue-"] { color: var(--top-ink, inherit); }
+  .top-bar { flex: 1; display: block; overflow: hidden; block-size: 0.375rem; border-radius: var(--tuna-radius-1); background: var(--tuna-control); }
+  .top-bar i { display: block; block-size: 100%; inline-size: var(--top-share, 0%); background: var(--top-memory-edge); }
+  .top-bar.top-filling i { background: var(--top-load-4-edge); } .top-bar.top-full i { background: var(--top-load-5-edge); }
+  .top-screen b.top-filling { color: var(--tuna-warning); } .top-screen b.top-full { color: var(--tuna-error); }
+
+  /* ---- CPU ---- */
+  .top-page > .top-cpu { flex: 0 0 30%; }
+  .top-fields { flex: 1; display: flex; flex-direction: column; }
+  .top-half { flex: 1; display: flex; }
+  .top-cpu .top-up { flex-grow: 1.5; }
+  .top-down { border-block-start: var(--tuna-border-width) solid var(--tuna-border); }
+  .top-cpu .top-up .top-figure { font-size: var(--top-large); line-height: 1; }
+  /* A GPU that has done nothing for the whole time shown keeps two lines and gives its room to the CPU. */
+  .top-cpu .top-quiet { flex: none; }
+  .top-short .top-margin { display: grid; grid-template-columns: auto 1fr; column-gap: var(--tuna-space-3); align-items: baseline; padding-block-end: var(--tuna-space-2); }
+  .top-short :is(.top-facts:nth-of-type(1), .top-scale) { display: none; }
+  .top-short .top-facts { grid-column: 1 / -1; }
+  @container top (55em > block-size) {
+    .top-page > .top-cpu { flex-basis: 33%; }
+    .top-page { --top-large: calc(var(--tuna-font-size-ui) * 2.25); }
+    .top-cpu .top-down .top-margin { display: grid; grid-template-columns: auto 1fr; column-gap: var(--tuna-space-3); align-items: baseline; padding-block-end: var(--tuna-space-2); }
+    .top-cpu .top-down :is(.top-facts:nth-of-type(1), .top-scale) { display: none; }
+    .top-cpu .top-down .top-facts { grid-column: 1 / -1; }
+    .top-memory .top-figure, .top-network .top-pair:nth-of-type(2) { display: none; }
+  }
+  .top-panel { flex: 0 0 44%; display: flex; flex-direction: column; gap: var(--tuna-space-1); padding: 0 var(--top-edge) var(--tuna-space-2); }
+  .top-vitals { flex: 1; display: flex; column-gap: 1.25rem; }
+  .top-vitals > .top-cell { flex: 1; }
+  .top-cores { flex: var(--top-lines, 1); display: grid; grid-auto-flow: column; grid-template: repeat(var(--top-lines, 1), minmax(0, 1fr)) / repeat(var(--top-columns, 1), minmax(0, 1fr)); column-gap: 1.25rem; }
+  .top-cell { display: flex; align-items: center; gap: var(--tuna-space-3); }
+  .top-cores .top-cell > span:first-child { inline-size: 1.25em; text-align: end; }
+  .top-cores.top-dense { font-size: var(--tuna-font-size-ui-tiny); line-height: 1; column-gap: var(--tuna-space-5); }
+  .top-strip { position: relative; flex: 1; align-self: stretch; margin-block: 1.5px; background: var(--top-ground); border-radius: var(--tuna-radius-1); overflow: hidden; }
+  .top-strip path { stroke-width: 1px; }
+  .top-cpu .top-cell .top-number { inline-size: 3.4em; }
+  .top-page > .top-gpu { flex: 0 0 17%; border-block-start: var(--tuna-border-width) solid var(--tuna-border); }
+  .top-gpu .top-vitals { flex-direction: column; row-gap: var(--tuna-space-1); }
+  .top-gpu .top-vitals > .top-cell > span:first-child { inline-size: 6.5em; }
+  .top-gpu .top-vitals .top-number { inline-size: 7em; }
+  .top-page > .top-cpu:has(+ .top-gpu) { flex-basis: 26%; }
+  .top-page.top-wide > .top-cpu { flex-basis: 32%; }
+  .top-page > :is(.top-cpu, .top-gpu):last-child { flex: 1; }
+
+  /* ---- Memory and disks ---- */
+  .top-memory, .top-disks { flex: 1; }
+  .top-memory .top-margin { justify-content: space-between; padding-block-end: var(--tuna-space-2); }
+  .top-memory { flex: 0 0 46%; }
+  .top-memory:only-child { flex: 1; }
+  .top-key { flex: none; inline-size: 0.5rem; block-size: 0.5rem; border-radius: var(--tuna-radius-1); }
+  .top-key-used { background: var(--top-memory-edge); }
+  .top-key-cache { background: color-mix(in oklab, var(--top-memory-edge) 40%, var(--tuna-surface)); }
+  .top-key-free { box-shadow: inset 0 0 0 1px var(--tuna-border-strong); }
+  .top-swap .top-number { inline-size: 3.5em; }
+  .top-swap { flex: none; display: flex; align-items: center;  padding-inline-end: var(--top-edge); }
+  .top-disks > ul { flex-direction: column; padding: 0 var(--top-edge) var(--tuna-space-3); gap: var(--tuna-space-3); }
+  .top-disks li { flex: 1 1 calc(2 * var(--top-row)); display: flex; flex-direction: column; }
+  .top-disks .top-still { flex: none; }
+  .top-line { flex: none; display: flex; align-items: center; gap: var(--tuna-space-3); }
+  .top-line > .top-end { gap: var(--tuna-space-4); }
+  .top-activity { flex: 1; }
+  .top-activity .top-plot { background: var(--top-ground); }
+  .top-apart { flex: 1; align-self: stretch; display: flex; flex-direction: column; gap: 1px; }
+  /* With many disks there is no room for three lines each, and one line holds it all but the sizes. */
+  .top-many li { flex: 1; flex-direction: row; align-items: center; gap: var(--tuna-space-4); }
+  .top-many li > .top-line { flex: 1; align-self: stretch; }
+  .top-many li > .top-line:first-child { flex: 0 0 6em; }
+  .top-many li > .top-line:first-child > :not(:first-child) { display: none; }
+  .top-speed { display: inline-flex; align-items: center; }
+  .top-speed [data-icon-set] { margin-inline: calc(-0.2 * var(--top-text-size)); }
+  .top-network .top-end { gap: var(--tuna-space-4); }
+  .top-network .top-up { flex: 0 0 var(--top-share, 0%); }
+  .top-network .top-minor .top-scale { inset-block: 0 auto; }
+  @container top (block-size < 66em) { .top-minor .top-pair:last-of-type, .top-gpu ~ .top-lower .top-network .top-pair:last-of-type { display: none; } .top-gpu ~ .top-lower .top-network .top-down .top-scale { inset-block: 0 auto; } }
+  @container top (block-size < 55em) { .top-network .top-minor .top-pair { display: none; } }
+  /* Without the network the two stand over each other, since a tall narrow graph shows nothing more. */
+  .top-upper:only-child { flex-direction: column; }
+  .top-upper:only-child > .top-memory { flex: 0 0 36%; }
+  .top-upper:only-child > .top-memory:only-child { flex: 1; }
+  .top-upper:only-child > .top-disks { border-inline-start: 0; border-block-start: var(--tuna-border-width) solid var(--tuna-border); }
+
+  /* ---- Network ---- */
+  .top-network { flex: 43 1 0; }
+  .top-direction { display: flex; align-items: center; }
+  .top-direction [data-icon-set] { margin-inline: calc(-0.25 * var(--top-text-size)) 0; }
+
+  /* ---- Processes ---- */
+  .top-processes { flex: 1; }
+  .top-processes .top-end { gap: var(--tuna-space-2); }
+  .top-row { display: grid; align-items: center; block-size: var(--top-row); column-gap: 0.75rem; padding-inline: var(--top-edge); grid-template-columns: 5em 9em minmax(0, 1fr) 4.5em 5em 4.25em 39px 3em; }
+  .top-as-tree .top-row { grid-template-columns: 5em 15em minmax(0, 1fr) 4.5em 5em 4.25em 39px 3em; }
+  @container top (inline-size < 96em) { .top-as-tree .top-row { grid-template-columns: 5em 12em minmax(0, 1fr) 4.5em 4em 4.25em 39px 3em; } }
+  .top-row > * { overflow: hidden; text-overflow: ellipsis; }
+  .top-row > :is(:nth-child(1), :nth-child(4), :nth-child(6), :nth-child(8)) { text-align: end; justify-content: flex-end; }
+  .top-columns { flex: none; }
+  .top-columns > button { display: flex; align-items: center; overflow: visible; white-space: nowrap; }
+  .top-columns > button:nth-child(3) { overflow: hidden; }
+  /* The arrow stands before a heading set to the right, so that the heading keeps its figures' edge. */
+  .top-columns > :is(:nth-child(1), :nth-child(4), :nth-child(6), :nth-child(8)) { flex-direction: row-reverse; justify-content: flex-start; }
+  .top-columns [data-icon-set] { margin-inline: calc(-0.125 * var(--top-text-size)); }
+  .top-columns [aria-sort] { color: var(--tuna-text); }
+  .top-table { flex: 1; position: relative; display: flex; }
+  /* The list is a view of its own, whose line is a row. A browser gives its scroll bar room of a size it chooses, so a row
+     has the table's width, and the bar stands in the row's own margin. */
+  .top-table { container-type: size; }
+  .top-table .view { flex: 1; font: inherit; line-height: var(--top-row); white-space: nowrap; cursor: default; max-block-size: round(down, 100%, var(--top-row)); scrollbar-width: thin; scrollbar-color: var(--tuna-border-strong) transparent; }
+  .top-rows { position: relative; overflow-x: clip; }
+  .top-rows .top-row { inline-size: 100cqi; }
+  /* A bar drawn here has no arrows and shows where a browser draws one only while the list moves. It stays at the top of
+     what is seen, takes no room, and moves down by the share of the list scrolled past. */
+  @supports (animation-timeline: scroll()) {
+    .top-table .view { scrollbar-width: none; }
+    .top-rows::before {
+      --top-count: inherit;
+      --top-thumb: max(5cqb, 100cqb * min(1, tan(atan2(100cqb, var(--top-count, 1) * var(--top-row)))));
+      content: "";
+      position: sticky;
+      z-index: 1;
+      inset-block-start: 0;
+      display: block;
+      /* None when the whole list is seen. */
+      inline-size: clamp(0px, 999 * (var(--top-count, 1) * var(--top-row) - 100cqb), 0.3125rem);
+      block-size: var(--top-thumb);
+      margin-block-end: calc(-1 * var(--top-thumb));
+      margin-inline-start: calc(100cqi - 0.375rem);
+      border-radius: var(--tuna-radius-full);
+      background-color: var(--tuna-border-strong);
+      pointer-events: none;
+      animation: top-scroll linear both;
+      animation-timeline: scroll();
+    }
+  }
+  @keyframes top-scroll { to { transform: translateY(calc(100cqb - var(--top-thumb))); } }
+  .top-row > i > svg { display: block; inline-size: 39px; block-size: 12px; }
+  .top-row svg path { stroke-width: 3; }
+  .top-row > i > svg > path { stroke: var(--top-stroke, var(--top-load-1)); fill: none; }
+  .top-row > b:last-child { color: var(--top-ink, inherit); }
+  .top-row.top-idle > b { color: var(--tuna-text-muted); }
+  .top-table .top-row > b > [data-icon-set] { margin-inline-end: calc(0.25 * var(--top-text-size)); vertical-align: calc(-0.125 * var(--top-text-size)); }
+  .top-table [aria-current="true"] { --tuna-text: var(--tuna-on-selected); --tuna-text-muted: var(--tuna-on-selected); color: var(--tuna-on-selected); background-color: var(--tuna-selected); }
+  .top-branch { display: inline-flex; align-items: center; vertical-align: top; inline-size: calc(var(--top-depth, 0) * 0.75rem + 1.125rem); block-size: var(--top-row); justify-content: flex-end; }
+
+  /* ---- Details ---- */
+  .top-detail { flex: none; border-block-end: var(--tuna-border-width) solid var(--tuna-border); }
+  .top-detail .top-body { flex: none; block-size: calc(6 * var(--top-row)); }
+  .top-graphs { flex: 0 0 48%; display: flex; flex-direction: column; }
+  .top-graphs .top-half:first-child { flex: 1.4; }
+  .top-detail .top-figure { display: block; }
+  .top-detail .top-end { gap: var(--tuna-space-2); }
+  .top-about { flex: 1; padding-inline: var(--tuna-space-6) var(--top-edge); }
+  .top-about dl { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: var(--tuna-space-2) var(--tuna-space-5); line-height: 1.3; }
+  .top-about dd { color: var(--tuna-text); }
+  .top-about p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; font-family: var(--tuna-font-code); }
+
+  .top-nothing { margin: auto; text-align: center; }
+  .top-table > .top-nothing { position: absolute; inset-inline: 0; inset-block-start: calc(2 * var(--top-row)); }
+
+  /* ---- Half of a wide window: what a glance needs least makes room ---- */
+  @container top (78em <= inline-size < 100em) {
+    .top-row { grid-template-columns: 5em 9em minmax(0, 1fr) 5em 4.25em 39px 3em; } .top-as-tree .top-row { grid-template-columns: 5em 12em minmax(0, 1fr) 5em 4.25em 39px 3em; }
+    .top-row > :nth-child(4) { display: none; }
+    .top-disks .top-line > span:nth-child(2):not(.top-number), .top-swap > .top-number { display: none; }
+  }
+  @container top (78em <= inline-size < 88em) {
+    .top-row { grid-template-columns: 5em 9em minmax(0, 1fr) 4.25em 39px 3em; } .top-as-tree .top-row { grid-template-columns: 5em 12em minmax(0, 1fr) 4.25em 39px 3em; }
+    .top-row > :nth-child(5) { display: none; }
+  }
+
+  /* ---- A narrow view: one column, which scrolls ---- */
+  @container top (inline-size < 78em) {
+    .top-page { block-size: auto; min-block-size: 100cqb; --top-row: calc(var(--top-text-size) * 20 / 12); --top-bar-size: calc(var(--top-text-size) * 32 / 12); --top-margin: calc(var(--top-text-size) * 11.5); }
+    .top-page > .top-cpu, .top-lower, .top-side, .top-main, .top-upper, .top-screen section { flex: none; }
+    .top-screen header { flex-wrap: wrap; }
+    .top-cpu > header .top-end { order: 1; flex: 1 0 100%; flex-wrap: wrap; justify-content: space-between; padding-block-end: var(--tuna-space-3); }
+    .top-cpu > header .top-end > .top-pair { margin-inline-start: 0; }
+    .top-cpu > header .top-own { margin-inline-start: auto; }
+    .top-body, .top-lower, .top-upper { flex-direction: column; }
+    .top-half, .top-memory > .top-body { flex-direction: row; }
+    .top-fields { flex: none; }
+    .top-cpu .top-up { block-size: 12em; } .top-cpu .top-down { block-size: 8.75em; } .top-cpu .top-quiet { block-size: auto; }
+    .top-panel { flex: none; padding-block: var(--tuna-space-3) var(--tuna-space-4); }
+    .top-cores { flex: none; grid-template-rows: repeat(var(--top-lines, 1), 2em); }
+    .top-vitals { flex: none; } .top-vitals > .top-cell { flex: 1; block-size: 2em; }
+    .top-page > .top-gpu { flex: none; } .top-gpu .top-half { block-size: 8.75em; }
+    .top-upper > .top-memory, .top-upper > .top-disks { flex: none; }
+    /* A low view leaves these out for room, which a column has. */
+    .top-memory .top-figure { display: block; } .top-network .top-pair:nth-of-type(2) { display: flex; }
+    .top-memory > .top-body { flex: none; block-size: 13em; }
+    .top-disks { border-inline-start: 0; border-block-start: var(--tuna-border-width) solid var(--tuna-border); }
+    .top-disks > ul { flex: none; } .top-disks li { flex: none; block-size: 6.25em; } .top-disks .top-still { block-size: calc(2 * var(--top-row)); }
+    /* A height for the two together, so that one scale keeps their shares. */
+    .top-network > .top-body { block-size: 20em; } .top-network .top-down .top-scale { inset-block: 0 auto; }
+    .top-side + .top-main { border-inline-start: 0; border-block-start: var(--tuna-border-width) solid var(--tuna-border); }
+    .top-field { inline-size: 11em; }
+    /* A swipe on the list scrolls it alone, so some of the page above it stays in reach. */
+    .top-table { flex: none; block-size: min(30 * var(--top-row), 100cqb - 10 * var(--top-row)); }
+    .top-row, .top-as-tree .top-row { grid-template-columns: 5em minmax(0, 1fr) 4.5em 39px 3.25em; }
+    .top-row > :is(:nth-child(3), :nth-child(4), :nth-child(5)) { display: none; }
+    .top-detail .top-body { flex-direction: row; flex-wrap: wrap; block-size: auto; }
+    .top-graphs { flex: 1 0 100%; }
+    .top-detail .top-half { flex: none; block-size: 7em; } .top-detail .top-half + .top-half { block-size: 4em; }
+    .top-about { flex: 1 0 100%; padding: var(--tuna-space-4) var(--top-edge); }
+    .top-about dl { row-gap: var(--tuna-space-2); }
+    .top-screen .top-action { inline-size: calc(2 * var(--tuna-icon-size)); block-size: calc(2 * var(--tuna-icon-size)); }
+  }
+  @container top (inline-size < 26em) {
+    .top-row > i { display: none; }
+    .top-vitals { flex-direction: column; }
+    .top-row, .top-as-tree .top-row { grid-template-columns: 4.5em minmax(0, 1fr) 3.5em 3.25em; }
+    .top-about dl { grid-template-columns: repeat(2, auto); }
+  }
+
+  /* A graph slides one step in the time between readings, and on when the next is late. The next reading's picture starts
+     where this one is then. The two names are one motion: a changed name starts it again. The picture moves and not its
+     path, which a browser would draw again for each frame. */
+  @keyframes top-slide-even { from { transform: translateX(calc(100% * var(--top-from, 0) / var(--top-steps, 1))); } to { transform: translateX(calc(100% * (var(--top-from, 0) - 5) / var(--top-steps, 1))); } }
+  @keyframes top-slide-odd { from { transform: translateX(calc(100% * var(--top-from, 0) / var(--top-steps, 1))); } to { transform: translateX(calc(100% * (var(--top-from, 0) - 5) / var(--top-steps, 1))); } }
+}
+
+@layer preferences {
+  @media (prefers-reduced-motion: no-preference) {
+    /* A browser takes each new screen for a change of this colour, and would draw a frame after frame for it. */
+    .view:has(> .view-lines > .top-screen) { transition: none; }
+    .top-slide-even { animation: top-slide-even calc(5 * var(--top-step, 2s)) linear both; }
+    .top-slide-odd { animation: top-slide-odd calc(5 * var(--top-step, 2s)) linear both; }
+    .top-held .top-graph { animation-play-state: paused; }
+  }
+  @media (forced-colors: active) {
+    .top-table [aria-current="true"] { outline: 1px solid Highlight; outline-offset: -1px; }
+    .top-bar i { background-color: Highlight; }
+    .top-bar { outline: 1px solid CanvasText; }
+  }
+}

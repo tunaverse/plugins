@@ -1,6 +1,6 @@
 #!tuna
 (import (tuna) (test) (test-runner) (hooks) (options) (sampler) (processes) (system-processes) (sampler-test)
-        (only (host) host-user-name) (only (procfs) make-procfs procfs-process-stat proc-stat-name procfs-process-command-line)
+        (only (host) host-user-name host-path-owner-and-mode) (only (procfs) make-procfs procfs-process-stat proc-stat-name procfs-process-command-line)
         (only (process) pid-priority system-error?) (only (system-processes rows) boot-start-field))
 
 (define (fixture name)
@@ -120,6 +120,39 @@
           (system-processes:row-cpu-average r))
         (check (<= 0 (system-processes:row-memory-share r) 1))))))
 
+(test "a process's read and written bytes are read when asked, and not for a process that has ended"
+  (let ([p (processes:start "sleep" '("60") ignore-output)])
+    (sampler-test:wanting system-processes:source 1
+      (lambda ()
+        (let* ([r (wait-for-row (processes:pid p))]
+               [io (system-processes:io-bytes r)]
+               [copy (let ([v (vector-copy r)])
+                       (vector-set! v boot-start-field (+ (system-processes:row-boot-start r) 1))
+                       (vector->immutable-vector v))])
+          (check (and (exact? (car io)) (>= (car io) 0)))
+          (check (and (exact? (cdr io)) (>= (cdr io) 0)))
+          (check-equal? #f (system-processes:io-bytes copy))
+          (processes:stop! p)
+          (test-runner:wait-until (lambda () (processes:status p)))
+          (check-equal? #f (system-processes:io-bytes r)))))))
+
+(define (owner path) (car (host-path-owner-and-mode path)))
+
+(define as-root? (eqv? 0 (owner (getenv "HOME"))))
+
+(if (or as-root? (eqv? (owner (getenv "HOME")) (owner "/proc/1")))
+    (test-runner:skip-test "a process of another user answers that it cannot be read"
+      "root, or the first process's own user, may read it")
+    (test "a process of another user answers that it cannot be read"
+      (sampler-test:wanting system-processes:source 3600
+        (lambda ()
+          (check-equal? 'denied (system-processes:io-bytes (row-of 1)))))))
+
+(test "the offered signals are pairs of a name and a description"
+  (check (assoc "TERM" (system-processes:signals)))
+  (check (for-all (lambda (s) (and (string? (car s)) (string? (cdr s)))) (system-processes:signals)))
+  (check-raises assertion-violation? (options:set! system-processes:signals '(("TERM" . 15)))))
+
 (define link (string-append (getenv "HOME") "/proc"))
 
 (options:set! system-processes:proc-root link)
@@ -164,6 +197,20 @@
       (check-equal? 0 (system-processes:row-etime (row-of 1483)))
       (check-equal? #f (system-processes:row-cpu-average (row-of 1483)))
       (check (row-of 4242)))))
+
+(test "a process's bytes are read from the tree the rows came from, and a refused file is told apart"
+  (let ([tree (sampler-test:scratch "proc-io")])
+    (sampler-test:copy-tree! (fixture "proc-a") tree)
+    (sampler-test:write-text! (string-append tree "/1483/io")
+      "rchar: 10\nwchar: 20\nsyscr: 1\nsyscw: 2\nread_bytes: 4096\nwrite_bytes: 8192\ncancelled_write_bytes: 0\n")
+    (sampler-test:point! link tree)
+    (sampler-test:wanting system-processes:source 3600
+      (lambda ()
+        (let ([r (row-of 1483)])
+          (check-equal? '(4096 . 8192) (system-processes:io-bytes r))
+          (unless as-root?
+            (chmod (string-append tree "/1483/io") 0)
+            (check-equal? 'denied (system-processes:io-bytes r))))))))
 
 ;; The tree names a process of this machine, a child started here, with a
 ;; start this process never had, as a tree of another pid namespace may.

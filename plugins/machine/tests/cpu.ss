@@ -25,7 +25,59 @@
         (check (<= 0 usage 1)))
       (check-equal? (processors (sampler-test:read-text "/proc/stat")) (length (metrics:label-sets machine:cpu-core-usage))))))
 
+(define model-line
+  (find (lambda (line) (and (> (string-length line) 10) (string=? "model name" (substring line 0 10))))
+        (machine-test:split-lines (sampler-test:read-text "/proc/cpuinfo"))))
+
+(if model-line
+    (test "on this machine the processors' model name labels cpu-model, from the first reading"
+      (sampler-test:wanting machine:cpu 3600
+        (lambda ()
+          (let ([name (car (car (reverse (metrics:label-sets machine:cpu-model))))])
+            (check-equal? name
+              (substring model-line (- (string-length model-line) (string-length name)) (string-length model-line)))
+            (check-equal? 1.0 (metrics-test/latest:latest-value machine:cpu-model (list name)))))))
+    (test-runner:skip-test "on this machine the processors' model name labels cpu-model"
+      "/proc/cpuinfo names no model"))
+
+(test "on this machine the time since boot is the uptime, in seconds"
+  (define (uptime)
+    (string->number (car (machine-test:words (car (machine-test:split-lines (sampler-test:read-text "/proc/uptime")))))))
+  (let ([before (uptime)])
+    (sampler-test:wanting machine:uptime 3600
+      (lambda ()
+        (check (<= before (metrics-test/latest:latest-value machine:time-since-boot '()) (uptime)))))))
+
 (options:set! machine:proc-root link)
+
+(define (with-model name model)
+  (let ([tree (sampler-test:scratch name)])
+    (sampler-test:copy-tree! (machine-test:fixture "proc-1") tree)
+    (sampler-test:write-text! (string-append tree "/cpuinfo")
+      (format "processor\t: 0\nmodel name\t: ~a\n\nprocessor\t: 1\nmodel name\t: ~a\n" model model))
+    tree))
+
+(test "the model name is read once for a job, and labels cpu-model at each reading"
+  (define (recorded? name)
+    (let ([point (metrics:latest machine:cpu-model (list name))])
+      (and point (= (car point) (sampler:last-time machine:cpu)))))
+  (sampler-test:point! link (with-model "proc-model-a" "Example CPU @ 3.00GHz"))
+  (sampler-test:wanting machine:cpu 3600
+    (lambda ()
+      (check (recorded? "Example CPU @ 3.00GHz"))
+      (sampler-test:point! link (with-model "proc-model-b" "Another CPU"))
+      (sampler-test:reading! machine:cpu)
+      (check (recorded? "Example CPU @ 3.00GHz"))
+      (check (not (recorded? "Another CPU"))))))
+
+(test "the time since boot is uptime's first number"
+  (let ([tree (sampler-test:scratch "proc-uptime")])
+    (sampler-test:copy-tree! (machine-test:fixture "proc-1") tree)
+    (sampler-test:write-text! (string-append tree "/uptime") "12345.67 100.00\n")
+    (sampler-test:point! link tree)
+    (sampler-test:wanting machine:uptime 3600
+      (lambda ()
+        (check-equal? 12345.67 (metrics-test/latest:latest-value machine:time-since-boot '()))))))
 
 (test "the mode shares of a real pair of readings sum to 1"
   (pair-of (machine-test:fixture "proc-1") (machine-test:fixture "proc-2"))
@@ -89,7 +141,7 @@
 
 (test "while nobody wants them, no source of the plugin has an interval, and each metric names its source"
   (for-each (lambda (s) (check-equal? #f (sampler:interval s)))
-            (list machine:cpu machine:cpufreq machine:memory machine:load machine:pressure machine:disks
+            (list machine:cpu machine:cpufreq machine:memory machine:load machine:uptime machine:pressure machine:disks
                   machine:file-systems machine:network machine:gpu))
   (check-equal? machine:cpu (metrics:source machine:cpu-usage))
   (check-equal? machine:gpu (metrics:source machine:gpu-busy))

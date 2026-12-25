@@ -32,7 +32,8 @@
 ;; A name that reaches icons:icon through a variable is not found in the
 ;; sources. outline-list tests the icons of outline's kinds.
 (define computed
-  '(check cloud-upload file floats folder region repo-pull repo-push split-horizontal split-vertical sync tabs))
+  '(arrow-small-down arrow-small-up check chevron-left chevron-right close cloud-upload debug-pause
+    file floats folder list-tree menu play region repo-pull repo-push sort-precedence split-horizontal split-vertical sync tabs target))
 
 (define (quoted x) (and (pair? x) (eq? (car x) 'quote) (pair? (cdr x)) (symbol? (cadr x)) (cadr x)))
 

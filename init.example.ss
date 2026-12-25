@@ -114,6 +114,7 @@
 (use-plugin project-commands)
 (use-plugin server)
 (use-plugin proced)
+(use-plugin top)
 
 ;;; Programming
 (use-plugin prog)

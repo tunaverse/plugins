@@ -26,7 +26,7 @@
         (sensors)
         (server) (sexp) (sh-script) (shell-commands) (show-paren) (sidebar) (sql) (ssh-config) (stardust)
         (status-bar) (status-line) (strict-balance) (swift) (syntax) (syntax-highlighting) (syntax-tree) (syntax-tree-panel)
-        (system-processes) (tables) (templ) (terminal) (terminal-agents) (text) (timers) (timings) (title-bar) (toml)
+        (system-processes) (tables) (templ) (terminal) (terminal-agents) (text) (timers) (timings) (title-bar) (toml) (top)
         (transient) (treesit) (treesit-install) (typescript) (typst) (ui) (undo) (undo-log) (views) (voice)
         (voice-dictation) (web) (which-key) (with-editor) (xml) (xref) (xref-picker) (yaml) (zig))
 
@@ -88,7 +88,7 @@
      diff-gutter:revert-hunk editing:indent-rigidly-left editing:indent-rigidly-right
      dired:unmark-backward proced:unmark-backward ui:tree-unmark-backward)
     ("It opens or closes a branch, whose rows only Tuna has, or selects a row of a list, which is no text to put a cursor in."
-     ui:tree-expand ui:tree-collapse ui:next-row ui:previous-row)))
+     ui:tree-expand ui:tree-collapse ui:next-row ui:previous-row top:next-process top:previous-process top:previous-page)))
 
 (define (by-name names) (list-sort (lambda (a b) (string<? (symbol->string a) (symbol->string b))) names))
 
