@@ -2469,7 +2469,7 @@
   (unless (or (not test) (procedure? test))
     (assertion-violation 'web:set-quit-test! "not a procedure or #f" test))
   (let ([owner (current-owner)])
-    (unless (and owner (not (equal? owner '(tuna))))
+    (unless (and owner (not (equal? owner '(kernel))))
       (assertion-violation 'web:set-quit-test! "this code acts for no owner" owner))
     (install-quit-test! client owner test)))
 

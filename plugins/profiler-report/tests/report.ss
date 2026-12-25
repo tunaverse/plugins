@@ -11,7 +11,7 @@
       (make-timing 11 #f 0 'task "web:%handle-item" #f '(web) (list (make-run 10 1000000 1400000 100000 0 0)) '((origin . "web:%handle-item")))
       (make-timing 12 11 0 'call "keys:press!" #f '(web) (list (make-run 10 1100000 1300000 60000 0 0)) '((arguments (record "client") (string 1 "a"))))
       (make-timing 13 12 1 'job "#<job highlight>" #f '(syntax-highlighting) (list (make-run #f 1200000 40000000 0 0 0)) '())
-      (make-timing 14 #f 0 'task "batch-ended" #f '(tuna) (list (make-run 10 1500000 3000000 1800000 1 500000)) '((origin . "batch-ended")))
+      (make-timing 14 #f 0 'task "batch-ended" #f '(kernel) (list (make-run 10 1500000 3000000 1800000 1 500000)) '((origin . "batch-ended")))
       (make-timing 15 14 0 'plugin "views:draw" "views.sls:120" '(layout) (list (make-run 10 1600000 1900000 300000 0 0)) '((lines . 104)))
       (make-timing 16 #f 0 'idle "idle" #f #f (list (make-run #f 3000000 41000000 46000000 2 4000000)) '((jobs 13)))
       (make-timing 17 #f 0 'batch "batch" #f #f (list (make-run 17 41000000 42000000 300000 0 0)) '())

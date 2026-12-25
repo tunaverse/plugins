@@ -12,7 +12,7 @@
 (define (file-data path)
   (let* ([text (call-with-input-file path get-string-all)]
          [p (open-string-input-port text)])
-    (when (and (>= (string-length text) 6) (string=? (substring text 0 6) "#!tuna"))
+    (when (and (>= (string-length text) 2) (string=? (substring text 0 2) "#!"))
       (get-line p))
     (let loop ([forms '()])
       (let ([form (read p)])
@@ -76,3 +76,7 @@
   (let ([markdown (example-line 'markdown)] [lsp (example-line 'lsp)])
     (check-equal? '((config (hooks:add! markdown:mode-hook lsp:ensure))) (cddr (cdr markdown)))
     (check (< (car lsp) (car markdown)))))
+
+(test "the example names both repositories its plugins come from, the kernel's own among them"
+  (check-equal? '((source plugins (git "https://github.com/tunaverse/plugins")) (source kernel (git "https://github.com/tunaverse/kernel")))
+    (filter (lambda (form) (and (pair? form) (eq? (car form) 'source))) (file-data example))))

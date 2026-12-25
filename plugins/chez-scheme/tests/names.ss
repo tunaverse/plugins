@@ -109,6 +109,13 @@
   (check-equal? '((sleep (tuna replaced) procedure) (dynamic-wind (tuna replaced) procedure) (car (chezscheme) procedure))
                 (described zeppo '(sleep dynamic-wind car))))
 
+(define timers-file (files:visit (module-file '(timers))))
+
+(test "a #!kernel module's file sees the kernel's libraries"
+  (final-faces timers-file)
+  (check-equal? '((spawn-task (kernel) procedure) (dynamic-wind (kernel replaced) procedure) (car (chezscheme) procedure) #f)
+                (described timers-file '(spawn-task dynamic-wind car buffers:insert!))))
+
 (define plain (buffers:make "plain" ""))
 
 (test "a buffer with no scope of its own sees the REPL's names: every export of the REPL's libraries, helpers included, the first library's for a name two export, and no module's %scope"

@@ -3,7 +3,7 @@
 (import (hooks) (options) (tables) (saved))
 ;; The plugin's options take the names of Chez's printer parameters, so
 ;; Chez's go by others.
-(import (plugins) (plugins scripts) (chez-scheme) (chez-scheme-completion) (buffers) (document) (views) (files) (commands) (keys)
+(import (plugins) (plugins scripts) (only (kernel program) own-line? line-of) (chez-scheme) (chez-scheme-completion) (buffers) (document) (views) (files) (commands) (keys)
         (editing) (syntax) (echo-area) (minibuffer) (completion) (ask)
         (rename (only (chezscheme) print-length print-level)
                 (print-length chez-print-length) (print-level chez-print-level)))
@@ -55,10 +55,6 @@
         [(string=? (car parts) "..") (loop (cdr parts) (if (null? kept) kept (cdr kept)))]
         [else (loop (cdr parts) (cons (car parts) kept))]))))
 
-(define (%tuna-file? path)
-  (and (file-exists? path)
-       (call-with-input-file path (lambda (p) (equal? (get-string-n p 6) "#!tuna")))))
-
 ;; A file under a library root is the module its path names only if the
 ;; lookup finds that file for the name; an earlier root may hold another.
 (define (%path-module who path)
@@ -73,7 +69,7 @@
                  (cond
                    [(not source) #f]
                    [(string=? (%normal-path source) path) name]
-                   [(%tuna-file? path) (errorf who "~a is not a module: module ~s is ~a" path name source)]
+                   [(own-line? (line-of path)) (errorf who "~a is not a module: module ~s is ~a" path name source)]
                    [else #f]))))))
     (filter (lambda (root) (string? (car root))) (library-directories))))
 

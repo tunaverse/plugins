@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (processes) (mail-test maildir) (mail-test server))
+(import (tuna) (test) (test-runner) (plugins) (processes) (mail-test maildir) (mail-test server))
 
 (mail-test/maildir:require-programs! '("notmuch" "mbsync" "dovecot" "openssl" "python3"))
 (mail-test/server:require-sessions!)
@@ -38,7 +38,7 @@ print(gone({'INBOX': [('a@x', ()), ('new@x', ())], 'Trash': []}), gone({'INBOX':
                 (processes:run "python3"
                   (list (string-append tests "/gmail-account.py")
                     "robin.vale@gmail.com" "--password-command" "echo secret" "--host" "127.0.0.1" "--port" (number->string (mail-test/server:port))
-                    "--certificate" (mail-test/server:folder "cert.pem") "--tuna" (car (command-line)) "--runs" "1")
+                    "--certificate" (mail-test/server:folder "cert.pem") "--tuna" (car (command-line)) "--kernel-source" (format "~s" (plugins:kernel-source)) "--runs" "1")
                   #f (processes:options [separate-stderr #t]))])
     (display (utf8->string output))
     (check-equal? '(0 "") (list status (utf8->string errors)))))

@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (test-user) (hooks) (tables) (files) (plugins) (processes) (chez-scheme) (lsp) (lsp-test servers))
+(import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (files) (plugins) (processes) (chez-scheme) (lsp) (lsp-test servers))
 
 (define (inside . parts) (fold-left (lambda (path part) (string-append path "/" part)) lsp-test/servers:home parts))
 
@@ -9,6 +9,13 @@
 (define other (inside "other"))
 ;; As dotfiles hold one, below their root.
 (define configured (path-parent (path-parent (plugins:configuration-file))))
+
+;; Folders of another program's plugins: one listed, one listed that is not
+;; installed, one not listed.
+(define chai (inside "chai"))
+(define absent (inside "absent"))
+(define stranger (inside "stranger"))
+(define loose-chai (inside "loose-chai"))
 
 ;; Stands in for czlsp on PATH, so the description under test is the
 ;; plugin's own.
@@ -23,6 +30,26 @@
 (lsp-test/servers:write-file! (string-append other "/.git/HEAD") "")
 (lsp-test/servers:write-file! (string-append other "/b.ss") "")
 (lsp-test/servers:write-file! (string-append configured "/.git/HEAD") "")
+
+(lsp-test/servers:write-file! (string-append loose-chai "/c.ss") "#!chai\n")
+(for-each
+  (lambda (folder program)
+    (lsp-test/servers:write-file! (string-append folder "/.git/HEAD") "")
+    (lsp-test/servers:write-file! (string-append folder "/plugins/shared/src/shared.sls") "#!kernel\n(plugin shared)\n")
+    (lsp-test/servers:write-file! (string-append folder "/plugins/beta/src/beta.sls") (format "#!~a\n(plugin beta)\n" program)))
+  (list chai absent stranger) '("chai" "absent-program" "stranger"))
+;; Each prints what it was asked and where, and leaves a mark.
+(for-each
+  (lambda (program)
+    (let ([file (string-append bin "/" program)])
+      (lsp-test/servers:write-file! file
+        (format "#!/bin/sh\ntouch '~a.ran'\nprintf '(library-directories \"/from-~a\" \"%s\" \"%s\")' \"$*\" \"$(pwd)\"\n" file program))
+      (processes:run "chmod" (list "+x" file) "" (processes:options))))
+  '("chai" "stranger"))
+(define chai-configuration (string-append (path-parent (path-parent (plugins:configuration-file))) "/chai"))
+(lsp-test/servers:write-file! (string-append chai-configuration "/init.ss") "")
+
+(options:set! lsp:scheme-programs '("tuna" "chai" "absent-program"))
 
 (hooks:add! chez-scheme:mode-hook lsp:ensure)
 
@@ -48,6 +75,31 @@
     (check-equal? '("libraryDirectories") (map car given))
     (check (member (string-append checkout "/plugins/alpha/src") (cdar given))))
   (check-equal? `(("libraryDirectories" . ,running)) (answer "configured" configured)))
+
+(define (told thunk) (map condition-message (test-runner:reports-during thunk)))
+
+(test "a folder of a listed program's plugins is asked about in that program, found on PATH"
+  (let ([given (answer "chai" chai)])
+    (check-equal? '("libraryDirectories") (map car given))
+    (check-equal? '("/from-chai" "--library-directories") (list-head (cdar given) 2))
+    (check-equal? "chai" (path-last (caddr (cdar given))))))
+
+(test "a loose file in a listed program's language gets the folders that program runs from"
+  (lsp-test/servers:visit! (string-append loose-chai "/c.ss"))
+  (test-runner:wait-until
+    (lambda ()
+      (let ([given (answer (gensym->unique-string (gensym)) loose-chai)])
+        (and (equal? (caar given) "languageLibraryDirectories") (equal? (cadar given) "/from-chai")
+             (string=? (cadddr (car given)) chai-configuration))))))
+
+(test "a program that is not listed is told of once and never run, and without a listed one that is missing the folder gets none"
+  (let ([reports (told (lambda ()
+                         (check-equal? '(("libraryDirectories")) (answer "stranger" stranger))
+                         (check-equal? '(("libraryDirectories")) (answer "stranger again" stranger))
+                         (check-equal? '(("libraryDirectories")) (answer "absent" absent))))])
+    (check-equal? 2 (length reports)))
+  (check (file-exists? (string-append bin "/chai.ran")))
+  (check (not (file-exists? (string-append bin "/stranger.ran")))))
 
 (test "a module loaded from a folder Tuna did not search has czlsp told to ask again"
   (define (told)

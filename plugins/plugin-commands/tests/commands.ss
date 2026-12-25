@@ -38,6 +38,10 @@
 
 (define (labels) (map (lambda (c) (if (vector? c) (vector-ref c 0) (car c))) choices))
 
+;; A test run pins the kernel's plugins to its program's commit where it
+;; takes them from their repository.
+(define left (if (exists (lambda (source) (member '(pin) source)) (plugins-test:run-sources)) "; kernel is pinned" ""))
+
 (test "install offers every plugin the sources hold that Tuna does not run, writes (use-plugin NAME), loads it at once and says so"
   (picking! "alpha")
   (commands:run plugin-commands:install)
@@ -69,7 +73,7 @@
   (let ([before (configuration-forms)])
     (commands:run plugin-commands:update-all)
     (check-equal? before (configuration-forms))
-    (check-equal? '("Nothing to change") (take-said!))))
+    (check-equal? (list (string-append "Nothing to change" left)) (take-said!))))
 
 (test "go-back offers the commits that changed the plugin's folder, newest first, and writes the commit and (pin)"
   (picking! "alpha" (substring c1 0 8))
@@ -82,7 +86,7 @@
 
 (test "update-all leaves a pinned line and says so"
   (commands:run plugin-commands:update-all)
-  (check-equal? '("Nothing to change; alpha is pinned") (take-said!)))
+  (check-equal? (list (format "Nothing to change~a; alpha is pinned" left)) (take-said!)))
 
 (test "list shows each plugin Tuna runs, where it comes from, the commit it runs at and why it loaded"
   (commands:run plugin-commands:list-plugins)

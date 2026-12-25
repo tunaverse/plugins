@@ -93,16 +93,17 @@
     (if (list? clause) (filter spec-datum? (cdr clause)) '()))
 
   ;; A scope lists its sources in the order that resolves a name. A
-  ;; plugin's body imports (tuna replaced) inside its first line's
+  ;; plugin's body imports the kernel's replaced names inside its first line's
   ;; libraries and outside its own imports, and a file that is no plugin's
   ;; or library's is evaluated in the REPL's environment, as a
   ;; configuration is, which is the only file with use-plugin lines.
   (define (scope-of items)
     (let* ([first-line (and (pair? items) (eq? (caar items) 'line) (cdar items))]
-           [tuna? (equal? first-line "#!tuna")]
-           [module-file? (and tuna? (assq 'plugin items) #t)]
-           [line-specs (if module-file? '((tuna replaced) (chezscheme) (tuna)) '())])
-      (let loop ([items items] [specs '()] [own #f] [library? module-file?] [configuration? (and tuna? (not module-file?))])
+           [line-libraries (assoc first-line '(("#!tuna" (tuna replaced) (chezscheme) (tuna))
+                                               ("#!kernel" (kernel replaced) (chezscheme) (kernel))))]
+           [module-file? (and line-libraries (assq 'plugin items) #t)]
+           [line-specs (if module-file? (cdr line-libraries) '())])
+      (let loop ([items items] [specs '()] [own #f] [library? module-file?] [configuration? (and line-libraries (not module-file?))])
         (if (null? items)
             (list (append (reverse specs) (if (and library? (not configuration?)) line-specs '(repl)))
                   own module-file?)
@@ -577,7 +578,7 @@
                                                  (cond
                                                    [(fx= old old-n) k]
                                                    ;; The first chunk was read at the text's start,
-                                                   ;; where a #!tuna or #! line means more than
+                                                   ;; where a #! line means more than
                                                    ;; elsewhere, so it is never kept at another place.
                                                    [(and (fx< 0 j k) (fx= (fxvector-ref starts j) old)
                                                          (state=? (state-of) (chunk-state (vector-ref chunks j))))
