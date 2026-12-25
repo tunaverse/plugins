@@ -2752,6 +2752,25 @@
             (set-zoom! (cons (atom-id a) target))))))
   (void))
 
+;; The size is the browser's own, as its zoom is: one that suits a large
+;; screen does not suit a phone showing the same layout.
+(define (%scale-page! who steps direction)
+  (unless (and (integer? steps) (exact? steps))
+    (assertion-violation who "not a whole number of steps" steps))
+  (web:call-page! (or (web:current-client) (error who "no page ran this command")) "tunaScalePage" (* direction steps)))
+
+(commands:define-command (page-scale-increase [steps (commands:prefix-number)])
+  "Makes everything on the page that ran it STEPS steps of 10 % larger, the prefix argument, or smaller when STEPS is negative, between half and about 3 times the usual size; with 0, the usual size again. The browser keeps its size, and shows its other pages of this Tuna at it too."
+  (%scale-page! 'layout:page-scale-increase steps 1))
+
+(commands:define-command (page-scale-decrease [steps (commands:prefix-number)])
+  "Makes everything on the page that ran it STEPS steps of 10 % smaller, the prefix argument, or larger when STEPS is negative, as layout:page-scale-increase does the other way."
+  (%scale-page! 'layout:page-scale-decrease steps -1))
+
+(commands:define-command (page-scale-reset)
+  "Shows everything on the page that ran it, and on its browser's other pages of this Tuna, at the usual size again."
+  (%scale-page! 'layout:page-scale-reset 0 1))
+
 (commands:define-command (mouse-select-view [event (keys:command-event)])
   "Selects the most recently used view of the part clicked in the layout's drawing, unless it is locked."
   (unless (keys:event? event)
@@ -3101,6 +3120,9 @@
 (keys:bind! keys:global "s-<left>" select-left)
 (keys:bind! keys:global "s-<down>" select-down)
 (keys:bind! keys:global "s-<right>" select-right)
+(for-each (lambda (key) (keys:bind! keys:global key page-scale-increase)) '("s-=" "s-+" "C-x C-M-=" "C-x C-M-+"))
+(for-each (lambda (key) (keys:bind! keys:global key page-scale-decrease)) '("s--" "C-x C-M--"))
+(for-each (lambda (key) (keys:bind! keys:global key page-scale-reset)) '("s-0" "C-x C-M-0"))
 (keys:bind! keys:global "s-'" part-mode)
 (keys:bind! keys:global "C-x w w" part-mode)
 (keys:bind! part-mode-keymap "RET" part-mode-leave)

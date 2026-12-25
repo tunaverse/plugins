@@ -16,6 +16,12 @@ let width = 0;
 let extreme = 0;
 let drag = null;
 
+const scaleKey = "layout-page-scale";
+const scaleStep = 1.1;
+const leastSteps = -7;
+const mostSteps = 11;
+let steps = 0;
+
 function follow(height) {
   const touch = byTouch.matches;
   // The tallest since the keyboard closed, or the shortest since it
@@ -79,6 +85,36 @@ action({
     if (!open && editable() !== null) focusText();
   },
 });
+
+// Every length of the page is a multiple of the root's font size, so all
+// of it scales, where the CSS zoom property would leave elements' boxes
+// and their client sizes in different units. A percentage keeps the size
+// the reader set in the browser as the base.
+function scale(to) {
+  steps = Math.min(Math.max(Math.trunc(to) || 0, leastSteps), mostSteps);
+  root.style.fontSize = steps === 0 ? "" : `${100 * scaleStep ** steps}%`;
+}
+
+action({
+  name: "tunaScalePage",
+  apply(ctx, by) {
+    scale(by === 0 ? 0 : steps + by);
+    // A browser told to store nothing raises.
+    try {
+      localStorage.setItem(scaleKey, steps);
+    } catch {}
+  },
+});
+
+// Raised in the browser's other pages of this Tuna, never in the one that
+// stored it. Its key is null when everything stored was cleared.
+window.addEventListener("storage", (e) => {
+  if (e.key === scaleKey || e.key === null) scale(e.newValue);
+});
+
+try {
+  scale(localStorage.getItem(scaleKey));
+} catch {}
 
 seen.addEventListener("resize", fit);
 seen.addEventListener("scroll", fit);
