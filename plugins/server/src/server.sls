@@ -36,13 +36,21 @@
 ;; below it, as Emacs checks its own folder there.
 (define (%folders-to-check path)
   (let ([folder (path-parent path)] [runtime (getenv "XDG_RUNTIME_DIR")])
-    (if (or (socket-file) (and runtime (fx> (string-length runtime) 0)))
+    (if (or (socket-file) (and runtime (fx> (string-length runtime) 0) (not (server/client:stand-in-folder? folder))))
         (list folder)
         (list (path-parent (path-parent folder)) (path-parent folder) folder))))
 
 (define (%unsafe-folders path)
   (exists (lambda (folder) (let ([why (%unsafe-folder folder)]) (and why (cons folder why))))
           (%folders-to-check path)))
+
+;; A system that starts no program may let none be made in /tmp either,
+;; and then has nothing that would connect, so a folder standing in for one
+;; too long is not missed aloud.
+(define (%make-socket-folder! folder)
+  (guard (e [(and (i/o-filename-error? e) (server/client:stand-in-folder? folder)) #f])
+    (make-folders! folder #o700)
+    #t))
 
 ;; The server's threads run this code, so none of it may be a top-level
 ;; definition, which can change under a running thread.
@@ -80,8 +88,8 @@
 
   (define (listen! path)
     (let ([folder (path-parent path)])
-      (make-folders! folder #o700)
       (cond
+        [(not (%make-socket-folder! folder)) (void)]
         [(%unsafe-folders path)
          => (lambda (found) (report-warning 'server "not listening at ~a: the folder ~a is not safe: ~a" path (car found) (cdr found)))]
         [(and (file-exists? path) (taken? path))

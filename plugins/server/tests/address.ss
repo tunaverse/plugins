@@ -79,6 +79,51 @@
           address)
         (server-test:stop-tuna! p address)))))
 
+(define (long-runtime-folder)
+  (let ([folder (string-append (server-test:short-folder) "/" (make-string 80 #\r))])
+    (unless (file-directory? folder) (mkdir folder #o700))
+    folder))
+
+(define (start-with-long-runtime-folder! home tmpdir)
+  (test-runner:make-home! home "server/listening.ss")
+  (let ([environment (cons* (cons "XDG_RUNTIME_DIR" (long-runtime-folder)) (cons "TUNA_TMPDIR" tmpdir)
+                            (test-runner:home-environment home))])
+    (values
+      (processes:start (server-test:tuna) '() (lambda (bytes end) (void)) (lambda (status) (void))
+        (processes:options [directory home] [separate-stderr #t] [environment environment]))
+      environment)))
+
+(define (holds? text part)
+  (let loop ([i 0])
+    (and (<= (+ i (string-length part)) (string-length text))
+         (or (string=? part (substring text i (+ i (string-length part)))) (loop (+ i 1))))))
+
+(test "an XDG_RUNTIME_DIR too long for a socket's path gives way to TUNA_TMPDIR/tuna-UID, where the client finds the Tuna"
+  (let ([home (home-of "long")] [tmpdir (string-append (server-test:short-folder) "/long")])
+    (mkdir tmpdir)
+    (let-values ([(p environment) (start-with-long-runtime-folder! home tmpdir)])
+      (test-runner:wait-until (lambda () (file-exists? (string-append home "/address"))))
+      (let ([address (server-test:read-file (string-append home "/address"))]
+            [uid (let ([s (my-uid)]) (substring s 0 (- (string-length s) 1)))])
+        (check-equal? (format "~a/tuna-~a/tuna/server/~a" tmpdir uid (fnv-1a (string-append home "/.local/share/tuna")))
+          address)
+        (let-values ([(status output errors) (server-test:remote '("--list") "" environment)])
+          (check-equal? 0 status)
+          (check (holds? output address)))
+        (server-test:stop-tuna! p address)))))
+
+(test "where no folder can stand in for one too long, nothing listens and nothing is reported"
+  (let ([home (home-of "no-stand-in")] [tmpdir (string-append (server-test:short-folder) "/no-stand-in")])
+    (mkdir tmpdir)
+    (chmod tmpdir #o500)
+    (let-values ([(p environment) (start-with-long-runtime-folder! home tmpdir)])
+      (test-runner:wait-until (lambda () (file-exists? (string-append home "/address"))))
+      (check-equal? #f (server-test:read-file (string-append home "/address")))
+      (processes:stop! p)
+      (test-runner:wait-until (lambda () (processes:status p)))
+      (check-equal? #vu8() (processes:error-output p)))
+    (chmod tmpdir #o700)))
+
 (define taken-root-test "without XDG_RUNTIME_DIR, a TUNA_TMPDIR/tuna-UID another user made first is refused, though the folders the server makes inside it are the user's")
 
 (if (server-test:another-user?)

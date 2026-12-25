@@ -10,7 +10,20 @@
 
 (define %uid (begin (load-shared-object #f) (foreign-procedure "getuid" () unsigned-32)))
 
-(define (socket-folder) (string-append (runtime-folder) "/server"))
+(define (%own-folder) (string-append (runtime-folder) "/server"))
+
+;; A socket's path may be at most 103 bytes on macOS, and a name in the
+;; folder is 16 after a slash. Where the runtime folder's path leaves no
+;; room for that, the folder is the one used without XDG_RUNTIME_DIR, which
+;; a client finds from the same environment.
+(define (socket-folder)
+  (let ([own (%own-folder)])
+    (if (fx<= (bytevector-length (string->utf8 own)) (fx- 103 17))
+        own
+        (format "~a/tuna-~a/tuna/server" (or (%variable "TUNA_TMPDIR") "/tmp") (%uid)))))
+
+(define (stand-in-folder? folder)
+  (and (not (string=? folder (%own-folder))) (string=? folder (socket-folder))))
 
 ;; The readers are threads of Chez's own, which no task runs: one waits in
 ;; a read of standard input, where no stop reaches it, so exit must not
