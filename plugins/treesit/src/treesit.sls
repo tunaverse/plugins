@@ -1,7 +1,7 @@
 #!tuna
 (plugin treesit)
 (import (syntax-highlighting) (syntax) (buffers) (document) (jobs) (languages) (modes) (views) (ask) (treesit highlight) (hooks)
-        (options) (tables) (timers) (syntax-tree))
+        (options) (tables) (timers) (syntax-tree) (plugins))
 
 (define %self (current-owner))
 
@@ -24,7 +24,7 @@
   (grammars-folder nvim-treesitter-queries plugin-query-folders stamped expanded tell-once! tell-once-for! problem-text)
 
   (define (grammars-folder)
-    (string-append (or (getenv "HOME") "") "/.local/share/tuna/grammars"))
+    (string-append (plugins:data-folder) "/grammars"))
 
   ;; A plugin's own files sit in its folder beside its module, where Chez
   ;; finds the module's source.

@@ -2,7 +2,7 @@
 (import (tuna) (test) (test-runner) (processes))
 ;; The file this one runs imports them, so a system that does not load them
 ;; skips this file too.
-(import (program-requests))
+(import (program-requests) (treesit))
 
 (define (under name) (string-append (getenv "HOME") "/" name))
 
