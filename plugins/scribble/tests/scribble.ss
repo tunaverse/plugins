@@ -65,35 +65,29 @@
   (map (lambda (l) (list (syntax:lexeme-class l) (syntax:lexeme-start l) (syntax:lexeme-end l) (syntax:lexeme-depth l)))
        (syntax:lexemes b 0 (document:length (buffers:document b)))))
 
-(test "an edit above or on a #lang line that is not the first reads the page from its start"
-  (let ([b (buffers:make (buffers:free-name "h.scrbl") ";; a\n;; b\n#lang scribble/base\nc (d)")])
-    (define (check-as-fresh)
-      (let ([fresh (buffers:make (buffers:free-name "f.scrbl") (document:text (buffers:document b)))])
-        (modes:set-major-mode scribble:mode fresh)
-        (check-equal? (buffer-lexemes fresh) (buffer-lexemes b))))
+(define (read-buffer name text)
+  (let ([b (buffers:make (buffers:free-name name) text)])
     (modes:set-major-mode scribble:mode b)
     (buffer-lexemes b)
+    b))
+
+(define (check-as-fresh b)
+  (check-equal? (buffer-lexemes (read-buffer "f.scrbl" (document:text (buffers:document b)))) (buffer-lexemes b)))
+
+(test "an edit above or on a #lang line that is not the first reads the page from its start"
+  (let ([b (read-buffer "h.scrbl" ";; a\n;; b\n#lang scribble/base\nc (d)")])
     (buffers:replace! b 10 10 "x")
-    (check-as-fresh)
+    (check-as-fresh b)
     ;; The name on the #lang line, scribble/base, after ";; a\n;; bx\n#lang ".
     (buffers:replace! b 18 31 "racket/base")
-    (check-as-fresh)))
+    (check-as-fresh b)
+    (buffers:replace! b 12 13 "")
+    (check-as-fresh b)
+    (buffers:replace! b 12 12 "#")
+    (check-as-fresh b)))
 
-(test "after an edit, the lexemes resumed from the line it touches are those of the text read afresh"
-  (let ([text (string-append "#lang scribble/manual\n@f[\"a\nb\" c]{d\n@;{e\n}\n@g|{h\n|@i{j}}|\n}\n"
-                             "@(k\n #| l\n |# m)\n@\"n\no\"\n")])
-    (for-each
-      (lambda (marker insert)
-        (let ([b (buffers:make (buffers:free-name "r.scrbl") text)])
-          (modes:set-major-mode scribble:mode b)
-          (buffer-lexemes b)
-          (let ([at (let loop ([i 1])
-                      (if (string=? marker (document:text (buffers:document b) i (+ i (string-length marker))))
-                          i
-                          (loop (+ i 1))))])
-            (buffers:replace! b at at insert))
-          (let ([fresh (buffers:make (buffers:free-name "f.scrbl") (document:text (buffers:document b)))])
-            (modes:set-major-mode scribble:mode fresh)
-            (check-equal? (cons marker (buffer-lexemes fresh)) (cons marker (buffer-lexemes b))))))
-      '("b\" c" "e\n}" "j}" "l\n" "o\"" "#lang" "m)")
-      '("x\n" "@;" "{" "|#" "\"" "@" "{\n"))))
+(test "#lang with nothing after it is a header without a name"
+  (let ([b (read-buffer "n.scrbl" "#lang \n")])
+    (check-equal? '((atom 1 6 0)) (buffer-lexemes b))
+    (buffers:replace! b 7 7 "\n")
+    (check-as-fresh b)))

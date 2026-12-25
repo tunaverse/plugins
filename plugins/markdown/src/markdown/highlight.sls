@@ -1101,7 +1101,8 @@
         [(null? b) a]
         [(fx< (car a) (car b)) (cons (car a) (merge-lines (cdr a) b))]
         [(fx< (car b) (car a)) (cons (car b) (merge-lines a (cdr b)))]
-        [else (cons (car a) (merge-lines (cdr a) (cdr b)))]))
+        ;; Two items can start on one line, as in > - - x.
+        [else (merge-lines a (cdr b))]))
 
     (define (front-matter! s1 e1 s2 e2)
       (let ([fm '()])

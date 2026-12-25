@@ -84,14 +84,14 @@
 
   (define-record-type history
     (sealed #t)
-    (fields states (mutable buffer) (mutable root) (mutable current) (mutable stamped) (mutable stamp)
+    (fields states (mutable buffer) (mutable root) (mutable current) (mutable stamped) (mutable stamp) (mutable marked)
             (mutable next-id) (mutable size) (mutable open) (mutable holds) (mutable join)
             (mutable recorded-version) (mutable taken?) (mutable whole?) (mutable pending)
             (mutable dirty?)))
 
   (define (new-history id length time)
     (let ([root (make-state id #f '() 0 time '() '() '() #f length 0 #f #f 0 0 #f)]
-          [h (make-history (make-eqv-hashtable) #f #f #f #f #f (fx+ id 1) 0 #f '() #f 0 #f #f '() #f)])
+          [h (make-history (make-eqv-hashtable) #f #f #f #f #f #f (fx+ id 1) 0 #f '() #f 0 #f #f '() #f)])
       (hashtable-set! (history-states h) id root)
       (history-root-set! h root)
       (history-current-set! h root)
@@ -152,17 +152,17 @@
     (history-size-set! h (- (history-size h) (state-size s)))
     (hashtable-delete! (history-states h) (state-id s)))
 
-  (define (forget-dead-stamp! h)
-    (let ([s (history-stamped h)])
-      (when (and s (not (live? h s)))
-        (history-stamped-set! h #f))))
+  (define (forget-dead-states! h)
+    (define (dead? s) (and s (not (live? h s))))
+    (when (dead? (history-stamped h)) (history-stamped-set! h #f))
+    (when (dead? (history-marked h)) (history-marked-set! h #f)))
 
   (define (prune! h s)
     (let ([p (state-parent s)])
       (state-children-set! p (remq s (state-children p)))
       (when (eq? (state-left p) s) (state-left-set! p #f))
       (drop-subtree! h s)
-      (forget-dead-stamp! h)))
+      (forget-dead-states! h)))
 
   (define (re-root! h s)
     (let loop ([c s])
@@ -178,7 +178,7 @@
     (state-count-set! s 0)
     (state-size-set! s 0)
     (history-root-set! h s)
-    (forget-dead-stamp! h))
+    (forget-dead-states! h))
 
   ;; Records taken cannot be split by records taken later, so the next
   ;; take is whole.
@@ -249,7 +249,11 @@
                           #t))))]
            [(at)
             (let ([s (and (fx= (length r) 2) (state-of h (cadr r)))])
-              (and s (begin (history-current-set! h s) #t)))]
+              (and s
+                   (begin
+                     (for-each (lambda (move) (leave-toward! (cdr move))) (path-moves (history-current h) s))
+                     (history-current-set! h s)
+                     #t)))]
            [(root)
             (let ([s (and (fx= (length r) 2) (state-of h (cadr r)))])
               (and s (descends? (history-current h) s) (begin (re-root! h s) #t)))]
@@ -284,17 +288,22 @@
 
   ;; Records follow the tree, not ids: a state split from a group is its
   ;; parent with a newer id. Children go oldest first, so a replay, which
-  ;; adds each child in front of its siblings, rebuilds them in order.
+  ;; adds each child in front of its siblings, rebuilds them in order. The
+  ;; moves after them leave each fork by the branch redo takes, inner forks
+  ;; first, since the way to a fork leaves every fork above it too.
   (define (history-records h)
     (let ([root (history-root h)])
-      (let loop ([stack (reverse (state-children root))] [groups '()])
+      (let loop ([stack (list root)] [newest-first '()])
         (if (null? stack)
             (append
               (list (list 'undo-history records-version (state-id root) (state-length root) (state-time root)))
-              (reverse groups)
+              (map group-record (cdr (reverse newest-first)))
+              (map (lambda (s) (list 'at (state-id (redo-child s)))) (filter fork? newest-first))
               (list (list 'at (state-id (history-current h)))))
             (let ([s (car stack)])
-              (loop (append (reverse (state-children s)) (cdr stack)) (cons (group-record s) groups)))))))
+              (loop (append (reverse (state-children s)) (cdr stack)) (cons s newest-first)))))))
+
+  (define (fork? s) (and (pair? (state-children s)) (pair? (cdr (state-children s)))))
 
   (define (mark-written! h)
     (vector-for-each
@@ -348,8 +357,13 @@
                  (let ([h (buffer-history b)])
                    (and h (take! h whole?)))))))))
 
+  ;; Without the move to a state since pruned, the records after it would
+  ;; be replayed from the state before, which a prune of it then refuses.
+  (define (move-lost? h)
+    (exists (lambda (item) (and (eq? (car item) 'at) (not (live? h (cadr item))))) (history-pending h)))
+
   (define (take! h whole?)
-    (if (or whole? (not (history-taken? h)) (history-whole? h))
+    (if (or whole? (not (history-taken? h)) (history-whole? h) (move-lost? h))
         (begin
           (history-taken?-set! h #t)
           (history-whole?-set! h #f)
@@ -545,18 +559,22 @@
         (and (not (history-open h))
              (let ([s (history-current h)])
                (state-joins-set! s most-joins)
+               (history-marked-set! h s)
                (cons h s))))))
 
   ;; A history that started again numbers its states from 0 too, so the
   ;; mark holds the state and not its number.
   (define (set-history-saved-state! h mark)
-    (let ([s (cdr mark)])
+    (let* ([s (cdr mark)] [marked? (eq? (history-marked h) s)])
       (and (eq? (car mark) h) (live? h s)
-           (without-cancels
-             (lambda ()
-               (history-stamped-set! h s)
-               (history-stamp-set! h (buffers:save-stamp (history-buffer h)))
-               #t)))))
+           (begin
+             (without-cancels
+               (lambda ()
+                 (history-stamped-set! h s)
+                 (history-stamp-set! h (buffers:save-stamp (history-buffer h)))
+                 (when marked? (history-marked-set! h #f))))
+             (when marked? (mark-if-saved! h (history-buffer h)))
+             #t))))
 
   ;; A group still open when the buffer was marked unmodified goes on to
   ;; hold text the mark never saw, so it is not stamped.
@@ -667,7 +685,8 @@
   ;; it: on the path that group's state becomes the root, and a branch is
   ;; cut there. A group made the root is closed, since undo never takes
   ;; back an edit pushed onto the root. Records already taken name the
-  ;; old positions, so the next take is whole.
+  ;; old positions, so the next take is whole. The marked state no longer
+  ;; has the text it was marked for.
   (define (map-silent! h e)
     (let ([inserted (buffers:piece-length (buffers:edit-inserted e))])
       (let up ([x (history-current h)] [start (buffers:edit-start e)]
@@ -686,6 +705,7 @@
                  (when (eq? (history-open h) x) (history-open-set! h #f))
                  (for-each (lambda (x) (splice-out! h x)) emptied)]))
             (for-each (lambda (x) (splice-out! h x)) emptied)))
+      (history-marked-set! h #f)
       (take-whole! h)))
 
   (define (note-edit-of! h b e version)
@@ -848,7 +868,7 @@
           (let* ([move (car moves)] [s (cdr move)] [undo? (eq? (car move) 'undo)] [n (state-count s)])
             (let-values ([(spliced raised others) (splice-steps! h b (move-steps move))])
               (define (reach! child)
-                (state-left-set! (state-parent child) child)
+                (leave-toward! child)
                 (history-current-set! h (if (and undo? (eq? child s)) (state-parent s) child)))
               (cond
                 [(not spliced) (reach! s) (loop (cdr moves))]
@@ -914,6 +934,8 @@
   (define (mark-if-saved! h b)
     (when (and (eq? (history-current h) (history-stamped h)) (eqv? (history-stamp h) (buffers:save-stamp b)))
       (buffers:set-modified! b #f)))
+
+  (define (leave-toward! child) (state-left-set! (state-parent child) child))
 
   (define (redo-child c)
     (let ([left (state-left c)] [children (state-children c)])
@@ -1043,17 +1065,21 @@
 
   ;; Whoever takes a history's records may rebuild its unsaved edits from
   ;; the saved text, as after a restart, so the path between the two is
-  ;; kept; any other history drops its oldest groups first, as Emacs does.
+  ;; kept, and the one to the marked state, which may be about to be the
+  ;; saved one; any other history drops its oldest groups first, as Emacs
+  ;; does.
   (define (kept-states h)
-    (let ([kept (make-eq-hashtable)] [current (history-current h)]
-          [saved (and (history-taken? h) (saved-state h))])
-      (if saved
-          (let ([up (ancestors current)] [down (ancestors saved)])
-            (let loop ([up up] [down down])
-              (if (and (pair? (cdr up)) (pair? (cdr down)) (eq? (cadr up) (cadr down)))
-                  (loop (cdr up) (cdr down))
-                  (for-each (lambda (s) (eq-hashtable-set! kept s #t)) (append up down)))))
-          (eq-hashtable-set! kept current #t))
+    (let ([kept (make-eq-hashtable)] [current (history-current h)] [marked (history-marked h)])
+      (define (keep-path-to! s)
+        (let loop ([up (ancestors current)] [down (ancestors s)])
+          (if (and (pair? (cdr up)) (pair? (cdr down)) (eq? (cadr up) (cadr down)))
+              (loop (cdr up) (cdr down))
+              (for-each (lambda (s) (eq-hashtable-set! kept s #t)) (append up down)))))
+      (eq-hashtable-set! kept current #t)
+      (when (history-taken? h)
+        (let ([saved (saved-state h)])
+          (when saved (keep-path-to! saved)))
+        (when marked (keep-path-to! marked)))
       kept))
 
   (define (holds-kept? s kept)
@@ -1067,6 +1093,11 @@
           (let* ([root (history-root h)] [children (state-children root)])
             (cond
               [(and (not (eq-hashtable-contains? kept root)) (pair? children) (null? (cdr children)))
+               ;; A root's record holds no edits, so those of the child not
+               ;; yet taken would be lost, and a child never taken has no
+               ;; parent left to name.
+               (unless (eqv? (state-written-count (car children)) (state-count (car children)))
+                 (take-whole! h))
                (re-root! h (car children))
                (queue! h (list 'root (car children)))
                (loop)]
@@ -1091,7 +1122,7 @@
       (state-left-set! c #f)
       (history-root-set! h c)
       (history-size-set! h 0)
-      (forget-dead-stamp! h)
+      (forget-dead-states! h)
       (history-pending-set! h '())
       (take-whole! h)))
 

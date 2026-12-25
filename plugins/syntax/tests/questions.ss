@@ -90,3 +90,10 @@
   (let ([g (scheme-buffer "g.ss" "; head\n(define (a)\n  (b\n(define (c) 1)\n  (d)))\n'(e)\n; tail\n")])
     (check-equal? '("(define (a)\n  (b" "(define (c) 1)" "'(e)" "'(e)" "'(e)") (map (lambda (at) (form g (after g at))) '("(defi" "(c) 1" "(d))" "'(e" "; ta")))
     (check-equal? #f (form (scheme-buffer "empty.ss" "; nothing\n") 3))))
+
+(test "a bracket that a range over several forms gives has its match, though a string's line starting with a bracket is read as a form"
+  (let ([b (scheme-buffer "string-line.ss" "(a \"\n(\")\n")])
+    (check-equal? '((close 8 9 1) (open 1 2 1))
+      (map (lambda (l) (syntax-test:lexeme->list (syntax:match b l)))
+           (filter (lambda (l) (memq (syntax:lexeme-class l) '(open close)))
+                   (syntax:lexemes b 0 (document:length (buffers:document b))))))))

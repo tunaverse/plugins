@@ -52,3 +52,14 @@
                     ("x" variable.definition) ("2" number))
                   (runs s))
     (check-equal? #f (treesit-test/session:fresh-difference s))))
+
+;; A known fault: a match that depends on a node it does not capture, as
+;; a docstring's on being the first statement, is not found again when
+;; only that node changes. When this fails, it is mended.
+(test "known: a statement typed above a module's docstring leaves the docstring its colour"
+  (let ([s (open "# c\n'd'\n")])
+    (settle! s)
+    (check-equal? '(("# c" comment) ("'d'" string.documentation)) (runs s))
+    (replace! s 0 0 "x")
+    (settle! s)
+    (check-equal? '(5 string.documentation string) (treesit-test/session:fresh-difference s))))

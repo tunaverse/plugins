@@ -63,6 +63,45 @@
   (test-user:press! "q")
   (isearch-test:take-said!))
 
+(test ", that deletes a match goes on to the match right after it"
+  (isearch-test:show! "r3" "aaa\n")
+  (replace-test:replace! "M-%" "a" "")
+  (test-user:press! ", !")
+  (check-equal? '("\n" #f) (list (text) (replace-test:session)))
+  (isearch-test:take-said!))
+
+(test "U gives back every one of adjacent deletions, forward and backward"
+  (isearch-test:show! "r4" "aAa\n")
+  (replace-test:replace! "M-%" "a" "")
+  (test-user:press! "y y U")
+  (check-equal? "aAa\n" (text))
+  (test-user:press! "q")
+  (at! 4)
+  (replace-test:replace! "M-- M-%" "a" "")
+  (test-user:press! "y y U")
+  (check-equal? "aAa\n" (text))
+  (test-user:press! "q")
+  (isearch-test:take-said!))
+
+(test "after U takes back deletions that emptied the range, the session asks about every match again"
+  (isearch-test:show! "r5" "aa")
+  (replace-test:replace! "M-%" "a" "")
+  (test-user:press! "y , U y")
+  (check-equal? (list 2 (prompt-for "a" "") "a") (asked))
+  (test-user:press! "!")
+  (check-equal? '("" #f) (list (text) (replace-test:session)))
+  (isearch-test:take-said!))
+
+;; Known: after ^, a replacement can lie before an older one, and taking
+;; back their adjacent deletions then swaps the two texts.
+(test "U after a replacement made behind an adjacent deletion puts their texts back swapped"
+  (isearch-test:show! "r6" "aAa.")
+  (replace-test:replace! "M-%" "a" "")
+  (test-user:press! "n y ^ ^ y U")
+  (check-equal? "Aaa." (text))
+  (test-user:press! "q")
+  (isearch-test:take-said!))
+
 (test "^ goes back to the previous match without undoing it; a replaced one shows its replacement, which the next answer passes"
   (isearch-test:show! "r3" "x1 x2 x3 x4\n")
   (replace-test:replace! "M-%" "x" "y")

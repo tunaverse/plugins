@@ -349,6 +349,29 @@
           (when e (editing:place-cursor! view c (car e) (cdr e)))))
       (views:cursors view))))
 
+;; A string may open with more than its quote, as Racket's #rx"a" does,
+;; and with no quote, as SQL's $$a$$ does, but closes with what it opened.
+(define (%opening-quote buffer string)
+  (let* ([doc (buffers:document buffer)] [mark (document:token doc (fx- (syntax:lexeme-end string) 1))])
+    (let loop ([q (syntax:lexeme-start string)])
+      (if (eqv? (document:token doc q) mark) q (loop (fx+ q 1))))))
+
+(define (%string-at buffer p)
+  (let ([l (syntax:string-or-comment-at buffer p)])
+    (and l (%class? l (syntax:class string)) (not (syntax:lexeme-open-ended? l))
+         (fx< (%opening-quote buffer l) p)
+         l)))
+
+(define (%escaped-in-string? buffer string p)
+  (let ([escape (syntax:mode-escape (modes:major-mode buffer))] [s (syntax:lexeme-start string)])
+    (and escape
+         (let odd-before? ([q (fx- p 1)] [odd? #f])
+           (if (and (fx> q s) (%escape-at? buffer escape q)) (odd-before? (fx- q 1) (not odd?)) odd?)))))
+
+(define (%string-start buffer p)
+  (let ([l (%string-at buffer p)])
+    (and l (syntax:lexeme-start l))))
+
 ;; A kill that starts inside a character literal would cut its escape from
 ;; the character, so it takes the whole literal, as paredit-kill does.
 (define (%kill-plan buffer p n)
@@ -426,7 +449,10 @@
                   [(and m (not (fx= m p)))
                    (cond
                      [(or (%literal-at buffer p) (%literal-at buffer m)) "in a character literal"]
-                     [(not (syntax:balanced? buffer (fxmin p m) (fxmax p m) "")) %unbalanced-region]
+                     ;; A region that ends inside a string can still balance
+                     ;; alone, as a\"b" does, and would turn text into code.
+                     [(or (%string-at buffer m) (not (syntax:balanced? buffer (fxmin p m) (fxmax p m) "")))
+                      %unbalanced-region]
                      [else (keeping (fxmin p m) (fxmax p m) start %unbalanced-region)])]
                   [else
                    (let* ([literal (%literal-at buffer p)]
@@ -485,13 +511,24 @@
                       (%balanced? buffer start end text))))
             (list start end before after)
             unbalanced)))
-    (define (in-literal? q) (and (%has-lexer? buffer) (%literal-at buffer q)))
+    ;; In a string, a bracket put after an escape would free the
+    ;; character it escapes, a quote among them.
+    (define (refusal-at q)
+      (and (%has-lexer? buffer)
+           (cond
+             [(%literal-at buffer q) "in a character literal"]
+             [(%string-at buffer q) => (lambda (string) (and (%escaped-in-string? buffer string q) "in an escape"))]
+             [else #f])))
     (cond
-      [(or (in-literal? p) (and m (in-literal? m))) "in a character literal"]
+      [(or (refusal-at p) (and m (refusal-at m)))]
       ;; A region that opens or closes a list it does not hold whole is not
       ;; wrapped, though the pair around it would balance.
       [(and m (not (fx= m p)))
-       (if (or (not (%has-lexer? buffer)) (syntax:balanced? buffer (fxmin p m) (fxmax p m) ""))
+       ;; Ends in two strings balance alone too, and the pair would turn
+       ;; their text into code.
+       (if (or (not (%has-lexer? buffer))
+               (and (eqv? (%string-start buffer p) (%string-start buffer m))
+                    (syntax:balanced? buffer (fxmin p m) (fxmax p m) "")))
            (pair (fxmin p m) (fxmax p m) #f %unbalanced-region)
            %unbalanced-region)]
       [(not (%has-lexer? buffer)) (if (= n 0) (pair p p #f %unbalancing) "the mode has no lexer")]
@@ -540,7 +577,8 @@
                 %unbalancing]
                [else (list (syntax:lexeme-start l) (syntax:lexeme-end l) (syntax:lexeme-start close) (syntax:lexeme-end close))]))]
           [(and l (%class? l (syntax:class string)) (not (syntax:lexeme-open-ended? l)))
-           (list (syntax:lexeme-start l) (fx+ (syntax:lexeme-start l) 1) (fx- (syntax:lexeme-end l) 1) (syntax:lexeme-end l))]
+           (let ([q (%opening-quote buffer l)])
+             (list q (fx+ q 1) (fx- (syntax:lexeme-end l) 1) (syntax:lexeme-end l)))]
           [else "not before a list or string"]))))
 
 (commands:define-command (delete-pair)
@@ -680,9 +718,14 @@
     (lambda (buffer p open close)
       (let ([e (%sexp-end buffer (syntax:lexeme-end open) n)])
         (if (and e (fx<= e (syntax:lexeme-start close)))
-            (let ([q (%after-blanks-and-breaks buffer e (syntax:lexeme-start close))])
-              (list (list (list (syntax:lexeme-start open) (syntax:lexeme-end open) "") (list q q (%text-of buffer open)))
-                    p (if (fx= q p) (fx- (syntax:lexeme-end open) (syntax:lexeme-start open)) 0)
+            (let* ([q (%after-blanks-and-breaks buffer e (syntax:lexeme-start close))]
+                   [text (%text-of buffer open)]
+                   ;; #( put right after an atom would join it as 1#, and
+                   ;; leave a list where a vector was.
+                   [joined (syntax:inserted-lexeme buffer q text)]
+                   [opener (if (and joined (fx< (syntax:lexeme-start joined) q)) (string-append " " text) text)])
+              (list (list (list (syntax:lexeme-start open) (syntax:lexeme-end open) "") (list q q opener))
+                    p (if (fx= q p) (string-length opener) 0)
                     (syntax:lexeme-start open) (syntax:lexeme-end close)))
             "no sexp to give up")))))
 
@@ -710,16 +753,12 @@
   "Moves the opening bracket of the list holding each cursor forward past its first N sexps."
   (%slurp 'sexp:barf-backward %barf-backward-plan %slurp-backward-plan n))
 
-(define (%string-at buffer p)
-  (let ([l (syntax:string-or-comment-at buffer p)])
-    (and l (%class? l (syntax:class string)) (not (syntax:lexeme-open-ended? l)) l)))
-
 (define (%splice-plan buffer p m)
   (let ([string (%string-at buffer p)])
     (cond
       [string
-       (let ([s (syntax:lexeme-start string)] [e (syntax:lexeme-end string)])
-         (list (list (list s (fx+ s 1) "") (list (fx- e 1) e "")) p 0 s e))]
+       (let ([s (syntax:lexeme-start string)] [e (syntax:lexeme-end string)] [q (%opening-quote buffer string)])
+         (list (list (list q (fx+ q 1) "") (list (fx- e 1) e "")) p 0 s e))]
       [(%inside-message buffer p)]
       [(%holding-list buffer p)
        => (lambda (brackets)
@@ -741,15 +780,10 @@
        (let* ([doc (buffers:document buffer)]
               [s (syntax:lexeme-start string)] [e (syntax:lexeme-end string)]
               [mark (buffers:text-between doc (fx- e 1) e)]
-              [escape (syntax:mode-escape (modes:major-mode buffer))]
               ;; A quote between an escape and its character would be the
               ;; escaped one, so it goes after the character, as
               ;; paredit-doublequote puts it.
-              [at (if (and escape
-                           (let odd-before? ([q (fx- p 1)] [odd? #f])
-                             (if (and (fx> q s) (%escape-at? buffer escape q)) (odd-before? (fx- q 1) (not odd?)) odd?)))
-                      (fx+ p 1)
-                      p)])
+              [at (if (%escaped-in-string? buffer string p) (fx+ p 1) p)])
          (%checked buffer s e
            (list (list (list at at (string-append mark " " mark))) at (string-length mark) at at)))]
       [(%inside-message buffer p)]

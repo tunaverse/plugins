@@ -1,5 +1,6 @@
 #!tuna
-(import (tuna) (test) (test-user) (views) (sexp) (editing-test scene) (sexp-test scene))
+(import (tuna) (test) (test-user) (views) (sql) (racket) (emacs-lisp) (javascript) (chez-scheme) (sexp)
+        (editing-test scene) (sexp-test scene))
 
 (define (after-command marked command . args)
   (sexp-test/scene:show! marked)
@@ -92,3 +93,74 @@
   (check-equal? "(x |y) (a b)" (sexp-test/scene:shown))
   (check-equal? '((sexp:raise "the region is not balanced")) (raised "((x |a ; c@\n) y)" sexp:raise 1))
   (check-equal? "((x |a ; c\n) y)" (sexp-test/scene:shown)))
+
+(test "raise refuses a region that ends inside a string, though its text balances alone"
+  (check-equal? '((sexp:raise "the region is not balanced")) (raised "(\"@a\\\"b\"|)" sexp:raise 1))
+  (check-equal? "(\"a\\\"b\"|)" (sexp-test/scene:shown)))
+
+(test "barf-backward puts a space before a vector's #( where it would join what it passed"
+  (check-equal? "|1 #()" (after-command "#(|1)" sexp:barf-backward 1)))
+
+(test "splice, delete-pair and split take the quote of a string that opens with more, such as Racket's #rx\"a\""
+  (define (after marked command)
+    (sexp-test/scene:show-in! racket:mode marked)
+    (let ([reports (editing-test/scene:reports-during (lambda () (editing-test/scene:run command)))])
+      (list reports (sexp-test/scene:shown))))
+  (check-equal? '(() "#rxa|b") (after "#rx\"a|b\"" sexp:splice))
+  (check-equal? '(() "|#rxab") (after "|#rx\"ab\"" sexp:delete-pair))
+  (check-equal? '(() "#rx\"a\"| \"b\"") (after "#rx\"a|b\"" sexp:split))
+  (check-equal? '(((sexp:split "in a string")) "#r|x\"ab\"") (after "#r|x\"ab\"" sexp:split)))
+
+;; Known: splice, split and join take a string's delimiter for one
+;; character, so half of each $$ stays, and what is split off an E string
+;; has no E, without which its backslash escapes nothing.
+(test "splice and split in a string that opens with no quote act on its delimiters, not on a quote in its text"
+  (sexp-test/scene:show-in! sql:mode "$$ a 'b' |c $$")
+  (editing-test/scene:run sexp:splice)
+  (check-equal? "$ a 'b' |c $" (sexp-test/scene:shown))
+  (sexp-test/scene:show-in! sql:mode "$$ a|b $$")
+  (editing-test/scene:run sexp:split)
+  (check-equal? "$$ a$| $b $$" (sexp-test/scene:shown))
+  (sexp-test/scene:show-in! sql:mode "E'a|b\\n'")
+  (editing-test/scene:run sexp:split)
+  (check-equal? "E'a'| 'b\\n'" (sexp-test/scene:shown)))
+
+;; Known: the lines a command changes are indented by a mode without an
+;; indenter of its own even inside a string, so the string's text changes.
+(test "slurp-forward over a string of several lines in SQL indents the string's lines"
+  (sexp-test/scene:show-in! sql:mode "(|a) 'b\n  c'")
+  (editing-test/scene:run sexp:slurp-forward 1)
+  (check-equal? "(|a 'b\nc')" (sexp-test/scene:shown)))
+
+;; Known: Emacs Lisp's ?( has no backslash, so a cursor between ? and ( is
+;; not taken to be in a character literal, and a kill there takes the (.
+(test "C-M-k between the ? and the ( of Emacs Lisp's ?( kills the ( alone"
+  (sexp-test/scene:show-in! emacs-lisp:mode "?|( a")
+  (test-user:press! "C-M-k")
+  (check-equal? "?| a" (sexp-test/scene:shown)))
+
+(test "M-( refuses a region whose ends are in two strings, though its text balances alone"
+  (sexp-test/scene:show! "\"a\\\"|b\" \"c\\\"@d\"")
+  (check-equal? '((sexp:insert-pair "the region is not balanced")) (editing-test/scene:press-reports! "M-("))
+  (check-equal? "\"a\\\"|b\" \"c\\\"d\"" (sexp-test/scene:shown)))
+
+;; Known: JavaScript's mode names no escape, so split does not step past
+;; the quote a backslash escapes, and the space lands inside the string.
+(test "split after a backslash in a JavaScript string puts the quotes before the escaped one"
+  (sexp-test/scene:show-in! javascript:mode "'\\|''")
+  (editing-test/scene:run sexp:split)
+  (check-equal? "'\\'| '''" (sexp-test/scene:shown)))
+
+;; Known: a |bar| symbol is one atom that split cuts like any other, so
+;; the brackets go inside it and the list stays whole.
+(test "split inside a |bar| symbol writes the brackets into the symbol"
+  (sexp-test/scene:show-in! chez-scheme:mode "(|a‸b|)" #\‸ #\¦)
+  (editing-test/scene:run sexp:split)
+  (check-equal? "(|a)‸ (b|)" (sexp-test/scene:shown #\‸)))
+
+;; Known: a symbol's \x41; escape is cut as any atom's text, and the ; left
+;; of it starts a comment.
+(test "C-M-DEL from inside a symbol's escape leaves its end, which reads as a comment"
+  (sexp-test/scene:show-in! chez-scheme:mode "(x\\x4‸1;\n)" #\‸ #\¦)
+  (test-user:press! "C-M-DEL")
+  (check-equal? "(‸1;\n)" (sexp-test/scene:shown #\‸)))

@@ -1,6 +1,6 @@
 #!tuna
 (import (tuna) (test) (test-user) (sql) (modes) (options) (files) (buffers) (document) (views) (syntax) (outline) (auto-mode) (tables)
-        (editing-test scene) (sexp-test scene))
+        (editing-test scene) (sexp-test scene) (syntax-test edits))
 
 (define (lexemes b)
   (let ([doc (buffers:document b)])
@@ -48,18 +48,13 @@
     (buffers:insert! b (document:line-start (buffers:document b) 43) "' ")
     (check-equal? 'string (class-at b "(1)"))))
 
-(test "after edits, the lexemes are those the mode's lexer reads from the start"
-  (let ([b (sql-buffer "SELECT 'a\n(b)' /* c\n/* d */\ne */ E'x'\n'y\\'z' (f)\n$$\n)\n$$ g\n")])
-    (define (agree)
-      (let ([whole (vector->list ((syntax:lexer sql:mode) (buffers:document b)))]
-            [kept (syntax:lexemes b 0 (document:length (buffers:document b)))])
-        (check-equal? (map (lambda (l) (list (syntax:lexeme-class l) (syntax:lexeme-start l) (syntax:lexeme-end l))) whole)
-          (map (lambda (l) (list (syntax:lexeme-class l) (syntax:lexeme-start l) (syntax:lexeme-end l))) kept))))
-    (agree)
-    (for-each (lambda (line)
-                (buffers:insert! b (document:line-start (buffers:document b) line) "x ")
-                (agree))
-      '(8 2 6 4 5 3 7 2))))
+(define fragments
+  '("SELECT 'a\n(b)' " "/* c\n/* d */\ne */ " "E'x'\n'y\\'z' (f)\n" "$$\n)\n$$ g\n" "$f$ it's\n$f$\n" "-- c (\n" "\\echo it's (\n" "(a[1:n], 'it''s\nb' /*\n*/ 1)\n"))
+
+(define pieces '("x" "'" "''" "\"" "`" "$$" "$f$" "E'" "\\" "--" "/*" "*/" "(" ")" "[" "]" ";" ":" "\n" " " "1" "."))
+
+(test "after any edits, the lexemes and the lexeme an insertion would make are those of the lexer on the new text"
+  (syntax-test/edits:check-lexemes fragments pieces sql-buffer))
 
 (define src
   (string-append "-- about a\nCREATE TABLE a (x int);\n\nSELECT ';' FROM a;\n"

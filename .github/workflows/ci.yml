@@ -22,11 +22,20 @@ on:
       all_plugin_tests:
         type: boolean
         default: false
+  # deep.yml runs these steps with its own tests.
+  workflow_call:
+    inputs:
+      legs:
+        type: string
+      deep:
+        type: boolean
+        default: false
 permissions:
   contents: read
-# A newer run on a ref makes the older one's result moot.
+# A newer run on a ref makes the older one's result moot, of the same
+# workflow: a called workflow takes its caller's name.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 # A container job's steps run in sh otherwise.
 defaults:
@@ -170,10 +179,11 @@ jobs:
           git -C lib/ChezScheme submodule update --init --depth 1 nanopass
           make SCHEME="${{ steps.chez.outputs.prefix }}/bin/scheme" deps install PREFIX="$HOME/.local"
       # Each store is saved under a key of its own and never replaced, so
-      # a push takes the newest and builds only what was pinned since.
+      # a push takes the newest and builds only what was pinned since. The
+      # deep run needs few of the libraries, so it saves none.
       - name: Library store
         id: store
-        if: github.event_name != 'schedule'
+        if: github.event_name != 'schedule' || inputs.deep
         uses: actions/cache/restore@v6
         with:
           path: ~/store
@@ -292,9 +302,9 @@ jobs:
       # Main and the nightly run every plugin test, so what a branch's
       # selection misses fails there.
       - name: Plugin tests
-        run: make ${{ github.ref != 'refs/heads/main' && !inputs.all_plugin_tests && 'test-affected BASE=origin/main' || 'test' }} TUNA="$TUNA"
+        run: make ${{ inputs.deep && 'deep' || github.ref != 'refs/heads/main' && !inputs.all_plugin_tests && 'test-affected BASE=origin/main' || 'test' }} TUNA="$TUNA"
       - name: Save store
-        if: always() && steps.store.outputs.cache-matched-key == ''
+        if: always() && !inputs.deep && steps.store.outputs.cache-matched-key == ''
         uses: actions/cache/save@v6
         with:
           path: ~/store

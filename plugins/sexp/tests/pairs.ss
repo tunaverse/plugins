@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-user) (views) (buffers) (hooks) (sexp) (editing-test scene) (sexp-test scene))
+(import (tuna) (test) (test-user) (views) (buffers) (hooks) (sql) (sexp) (editing-test scene) (sexp-test scene))
 
 (define after sexp-test/scene:after)
 (define press-reports! editing-test/scene:press-reports!)
@@ -77,3 +77,13 @@
   (sexp-test/scene:show! "(#‸| a| |#)" #\‸ #\¦)
   (check-equal? '((sexp:insert-pair "the brackets would not balance")) (press-reports! "M-("))
   (check-equal? "(#‸| a| |#)" (sexp-test/scene:shown #\‸)))
+
+(test "M-( wraps a region inside a string that opens with no quote, whatever quotes its text holds"
+  (sexp-test/scene:show-in! sql:mode "$$ @a 'b' c| $$")
+  (check-equal? '() (press-reports! "M-("))
+  (check-equal? "$$ (|a 'b' c) $$" (sexp-test/scene:shown)))
+
+(test "M-( raises between a string's escape and its character, though a later quote would balance the result"
+  (sexp-test/scene:show! "\"a\\|\"b\" ?\"")
+  (check-equal? '((sexp:insert-pair "in an escape")) (press-reports! "M-("))
+  (check-equal? "\"a\\|\"b\" ?\"" (sexp-test/scene:shown)))

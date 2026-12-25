@@ -90,7 +90,7 @@
   (let ([b-path (undo-log-test/logs:home-path "b.txt")])
     (files:write-file b-path a)
     (check-equal? (list b-path '(3 3 (0 #f) (1 0) (2 1) (3 1))) (list (files:path a) (undo-log-test/edits:tree a)))
-    (check-equal? '(undo-history group group group saved saved at) (undo-log-test/logs:logged-kinds b-path 7))
+    (check-equal? '(undo-history group group group at saved saved at) (undo-log-test/logs:logged-kinds b-path 8))
     (in-a undo:undo 1)
     (check (buffers:modified? a))))
 

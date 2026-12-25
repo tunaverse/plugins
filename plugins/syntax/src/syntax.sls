@@ -6,7 +6,7 @@
   "Maps a major mode to its lexer, a procedure of a document that returns the document's lexemes. A list's text read alone from its opening bracket must lex as it does within the document.")
 
 (tables:define-table resumers
-  "Maps a lexer to the procedure that lexes a document from a line start, given the lexer's state there: called with the document, the line start, the state, #f at the start of the text, and a position, it returns the lexemes up to the first line start at or after the position that no lexeme spans, or the end of the text, the position it stopped at, and a vector of its state at each line start it passed. The plugin keeps a buffer's states and lexes from the last line it holds.")
+  "Maps a lexer to the procedure that lexes a document from a line start, given the lexer's state there: called with the document, the line start, the state, #f at the start of the text, and a position, it returns the lexemes up to the first line start at or after the position that no lexeme spans, or the end of the text, the position it stopped at, and a vector of its state at each line start it passed, #f where the text after the line start decides how the text before it reads. The plugin keeps a buffer's states and lexes from the last line it holds.")
 
 (define %self (current-owner))
 
@@ -43,7 +43,7 @@
    lexeme-record-end lexeme-record-depth lexeme-record-open-ended? lexeme-record-mismatched?
    check-lexeme all-marks lexer-of buffer-mode lexed-of local-lexed-of local-lex-of follow-edit! lexed-lexeme-at lexed-lexemes-between lexed-openings
    lexed-sexp-before lexed-sexp-after lexed-top-level-form lexed-top-level-forms comment-sexp-before
-   partners-touched? seam-balanced? check-question lex-range entry-of lexed-inserted-lexeme lexed-lexeme-starting lexed-lexeme-ending lexed-match
+   partners-touched? seam-balanced? check-question lex-range entry-of lexed-inserted-lexeme lexed-lexeme-starting lexed-lexeme-ending lexed-match range-holding
    resumed-line resumed-inserted-lexeme lexed-until unmatched-opener-touched?)
 
   (define main-thread (get-thread-id))
@@ -401,7 +401,7 @@
   ;; documents an undo history holds keep no lexemes alive.
   (define-record-type known
     (sealed #t)
-    (fields (mutable document) (mutable version) (mutable lexes) (mutable walks) (mutable lines)))
+    (fields (mutable document) (mutable version) (mutable lexes) (mutable walks) (mutable lines) (mutable last-range)))
 
   ;; An edit keeps the lexemes and states above the line it touches, as
   ;; Emacs's syntax-ppss keeps its states above an edit. The lexemes, their
@@ -437,7 +437,7 @@
     (let ([k (eq-hashtable-ref known-by-buffer buffer #f)])
       (if (and k (eq? (known-document k) doc))
           k
-          (let ([k (make-known doc (buffers:version buffer) '() '() #f)])
+          (let ([k (make-known doc (buffers:version buffer) '() '() #f #f)])
             (eq-hashtable-set! known-by-buffer buffer k)
             k))))
 
@@ -460,14 +460,15 @@
           (let-values ([(start end lexed keep?) (make)])
             ;; Lexes of one form start at its first line, so this one, made
             ;; because an older one ended too soon, holds all it did.
-            (when keep?
-              (known-lexes-set! k
-                (cons (make-lex kind lexer start end lexed)
-                      (filter (lambda (l)
-                                (not (and (memq (lex-kind l) '(local outgrown)) (eq? (lex-lexer l) lexer)
-                                          (not (edited? (lex-lexed l)))
-                                          (eq? kind 'local) (fx< (lex-start l) end) (fx< start (lex-end l)))))
-                              (known-lexes k)))))
+            (if keep?
+                (known-lexes-set! k
+                  (cons (make-lex kind lexer start end lexed)
+                        (filter (lambda (l)
+                                  (not (and (memq (lex-kind l) '(local outgrown)) (eq? (lex-lexer l) lexer)
+                                            (not (edited? (lex-lexed l)))
+                                            (eq? kind 'local) (fx< (lex-start l) end) (fx< start (lex-end l)))))
+                                (known-lexes k))))
+                (known-last-range-set! k lexed))
             (values lexed start end)))))
 
   ;; Every line from the one a walk found to the one it started from finds
@@ -581,12 +582,15 @@
                (if (fx< (lexed-last-end lexed) e) (lexed-last-end lexed) (fx+ (lexed-last-end lexed) by))
                #f)))])))
 
+  (define (stated-line ls line)
+    (if (or (fx= line 1) (vector-ref (lines-states ls) line)) line (stated-line ls (fx- line 1))))
+
   ;; The lexemes that end before the start of the edited line stay, with
   ;; the states through that line, whose text before them is unchanged. A
   ;; lexeme that ends at a line start ends there only because the text
   ;; did, so it goes: the text may now go on.
   (define (lines-above! ls doc position)
-    (let ([line (fxmin (lines-line ls) (document:line doc position))])
+    (let ([line (stated-line ls (fxmin (lines-line ls) (document:line doc position)))])
       (unless (and (fx= line (lines-line ls)) (fx= (lines-end ls) (document:line-start doc line)))
         (let* ([end (document:line-start doc line)] [v (lines-lexemes ls)]
                [kept (let loop ([low 0] [high (lines-count ls)])
@@ -685,6 +689,7 @@
              (known-document-set! k doc)
              (known-version-set! k (buffers:edit-version edit))
              (known-walks-set! k '())
+             (known-last-range-set! k #f)
              (known-lexes-set! k
                (filter values
                  (map (lambda (l)
@@ -910,7 +915,8 @@
                   [held (lambda ()
                           (let ([ls (known-lines (known-of buffer doc))])
                             (and ls (eq? (lines-lexer ls) lexer) (fx<= line (lines-line ls)) ls)))]
-                  [ls (or (held) (begin (lexed-from-lines who buffer doc mode lexer position) (held)))])
+                  [ls (or (held) (begin (lexed-from-lines who buffer doc mode lexer position) (held)))]
+                  [line (stated-line ls line)])
              (cons (document:line-start doc line) (vector-ref (lines-states ls) line))))))
 
   (define (resumed-lexemes who mode lexer doc line to)
@@ -1198,6 +1204,15 @@
         (assertion-violation who "not a bracket of the buffer's text" lexeme))
       (let ([m (if (open? (vector-ref v i)) (fxvector-ref (lexed-matches lexed) i) (fxvector-ref (lexed-openers lexed) i))])
         (and (fx>= m 0) (vector-ref v m)))))
+
+  ;; A range over several forms is read as one text, and a form as a
+  ;; text of its own, which differ where a line in a string starts with a
+  ;; bracket, so a bracket the last range gave is matched in that range.
+  (define (range-holding buffer lexeme)
+    (let ([range (known-last-range (known-of buffer (buffers:document buffer)))])
+      (and range
+           (let ([i (fx+ (lexed-last-before range (lexeme-record-start lexeme)) 1)])
+             (and (fx< i (lexed-count range)) (eq? (vector-ref (lexed-lexemes range) i) lexeme) range)))))
 
   ;; Read from the start of the lexeme the position touches, so text that
   ;; joins it, as ( after # does, is read as joined.
@@ -1492,13 +1507,15 @@
   (case-lambda
     [(buffer lexeme) (match buffer lexeme (buffer-mode 'syntax:match buffer))]
     [(buffer lexeme mode)
+     (check-main-thread 'syntax:match)
      (check-lexeme 'syntax:match lexeme)
      (unless (buffers:buffer? buffer)
        (assertion-violation 'syntax:match "not a buffer" buffer))
      ;; The forms around the bracket, as the questions that return brackets
      ;; read them, so a bracket they return is always found here.
      (let* ([start (lexeme-record-start lexeme)]
-            [lexed (local-lexed-of 'syntax:match buffer start (fxmin (fx+ start 1) (document:length (buffers:document buffer))) mode)])
+            [lexed (or (range-holding buffer lexeme)
+                       (local-lexed-of 'syntax:match buffer start (fxmin (fx+ start 1) (document:length (buffers:document buffer))) mode))])
        (lexed-match 'syntax:match
          (if (eq? (lexeme-record-class lexeme) 'open)
              (lexed-until 'syntax:match buffer mode lexed (lambda (lexed) (lexed-match 'syntax:match lexed lexeme)))

@@ -18,7 +18,7 @@
     (cond [open-ended? %open-ended] [mismatched? %mismatched] [else %no-marks])))
 
 (define (%header header doc)
-  (header (document:text doc 0 (fxmin 1000 (document:length doc)))))
+  (header (document:text doc 0 (fxmin header-limit (document:length doc)))))
 
 (define (%plain-header) (make-header #\@ #t '()))
 
@@ -53,11 +53,13 @@
 ;; Lines are read in blocks that double, and a block that ends inside a
 ;; string or comment is read again with the lines after it, so a line
 ;; start inside one has its state too. A lexeme that ends before the line
-;; asked for is one the caller holds.
+;; asked for is one the caller holds. While a text has no header, a line
+;; typed where one is looked for can make the lines above it part of one,
+;; so a line start there has no state, and the lex goes on past them.
 (define (%resumer read-scheme header)
   (lambda (doc start state need)
-    (let ([found (or (%header header doc) (%plain-header))]
-          [size (document:length doc)] [last-line (document:line doc (document:length doc))])
+    (let* ([found (%header header doc)] [stated-from (if found 0 header-limit)] [need (fxmax need stated-from)]
+           [size (document:length doc)] [last-line (document:line doc size)])
       (let loop ([from start] [state state]
                  [lines (fxmax 1 (fx+ 1 (fx- (document:line doc (fxmin need size)) (document:line doc start))))]
                  [lexemes '()] [states '()])
@@ -70,11 +72,13 @@
                [seen lexemes]
                [started states])
           (let-values ([(start-of end-of) (%position-mapping doc text-from to text)])
-            (let ([end (lex text state found read-scheme last? start-of
+            (let ([end (lex text state (or found (%plain-header)) read-scheme last? start-of
                          (lambda (class s e depth open-ended? mismatched? role)
                            (when (fx>= (end-of e) from)
                              (set! seen (cons (%lexeme class (start-of s) (end-of e) depth open-ended? mismatched?) seen))))
-                         (lambda (index state) (when (fx> index skip) (set! started (cons state started)))))])
+                         (lambda (index state)
+                           (when (fx> index skip)
+                             (set! started (cons (and (fx>= (start-of index) stated-from) state) started)))))])
               (cond
                 [(not end) (loop from state (fx* lines 2) lexemes states)]
                 [(or last? (fx>= to need))

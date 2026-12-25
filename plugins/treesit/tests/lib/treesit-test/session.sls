@@ -24,45 +24,46 @@
 (define-record-type %session
   (sealed #t)
   (fields grammar highlight (mutable doc) files (mutable excluded) (mutable drawn) (mutable since) (mutable faces)
-          (mutable data)))
+          pairs (mutable brackets) (mutable data)))
 
-(define (%open grammar text files excluded drawn)
-  (make-%session grammar (make-highlight (make-compiled-queries)) (document:from-utf8 (string->utf8 text)) files excluded drawn '()
-                 (make-vector (string-length text) #f) #f))
+(define (%open grammar text files excluded pairs compiled)
+  (make-%session grammar (make-highlight compiled) (document:from-utf8 (string->utf8 text)) files excluded '() '()
+                 (make-vector (string-length text) #f) pairs (make-vector (string-length text) #f) #f))
 
 (define open
   (case-lambda
-    [(grammar text files excluded) (%open grammar text files excluded '())]
-    [(grammar text files excluded drawn) (%open grammar text files excluded drawn)]))
+    [(grammar text files excluded) (%open grammar text files excluded #f (make-compiled-queries))]
+    [(grammar text files excluded pairs compiled) (%open grammar text files excluded pairs compiled)]))
 
 ;; A job's input gives each query file with its modification time; a
 ;; session never rewrites a file, so it gives none.
 (define (%input s)
   (list (%session-grammar s) "python" (map (lambda (file) (cons file #f)) (%session-files s))
-        (%session-excluded s) (%session-drawn s) #f))
+        (%session-excluded s) (%session-drawn s) (%session-pairs s)))
 
-(define (%paint! s answer)
-  (let ([v (%session-faces s)])
-    (if (vector? answer)
-        (vector-fill! v #f)
-        (begin
-          (do ([i (car answer) (+ i 1)]) ((= i (cadr answer))) (vector-set! v i #f))
-          (vector-for-each
-            (lambda (span)
-              (let ([face (cdr (assq 'face (caddr span)))])
-                (do ([i (car span) (+ i 1)]) ((= i (cadr span))) (vector-set! v i face))))
-            (caddr answer))))))
+(define (%paint! v key answer)
+  (let-values ([(start end spans) (if (vector? answer) (values 0 (vector-length v) answer) (apply values answer))])
+    (do ([i start (+ i 1)]) ((= i end)) (vector-set! v i #f))
+    (vector-for-each
+      (lambda (span)
+        (let ([value (cdr (assq key (caddr span)))])
+          (do ([i (car span) (+ i 1)]) ((= i (cadr span))) (vector-set! v i value))))
+      spans)))
+
+(define (%paint-layers! s layers)
+  (%paint! (%session-faces s) 'face (car layers))
+  (%paint! (%session-brackets s) 'bracket (cadr layers)))
 
 (define (step! s)
   (let ([since (reverse (%session-since s))])
     (%session-since-set! s '())
     (call-with-values (lambda () ((%session-highlight s) (%session-doc s) (%input s) since))
       (case-lambda
-        [(layers data) (%session-data-set! s data) (%paint! s (car layers)) (values #f #f)]
+        [(layers data) (%session-data-set! s data) (%paint-layers! s layers) (values #f #f)]
         [(layers data more)
          (%session-data-set! s data)
          (let ([answer (car layers)])
-           (%paint! s answer)
+           (%paint-layers! s layers)
            (values (and (not (vector? answer)) (< (car answer) (cadr answer)) (list (car answer) (cadr answer)))
                    more))]))))
 
@@ -79,13 +80,17 @@
 (define (set-drawn! s drawn) (%session-drawn-set! s drawn))
 
 (define (replace! s start end new)
-  (let ([n (string-length new)] [v (%session-faces s)])
+  (let* ([n (string-length new)]
+         [spliced (lambda (v)
+                    (list->vector (append (list-head (vector->list v) start) (make-list n #f) (list-tail (vector->list v) end))))])
     (%session-doc-set! s (document:replace (%session-doc s) start end (document:from-utf8 (string->utf8 new))))
     (%session-since-set! s (cons (list start (- end start) n) (%session-since s)))
-    (%session-faces-set! s
-      (list->vector (append (list-head (vector->list v) start) (make-list n #f) (list-tail (vector->list v) end))))))
+    (%session-faces-set! s (spliced (%session-faces s)))
+    (%session-brackets-set! s (spliced (%session-brackets s)))))
 
 (define (faces s) (vector->list (%session-faces s)))
+
+(define (brackets s) (vector->list (%session-brackets s)))
 
 (define (faces-between s from to) (list-head (list-tail (faces s) from) (- to from)))
 
@@ -118,22 +123,3 @@
 
 (define (fresh-difference s)
   (first-difference s (highlighted (%session-grammar s) (text s) (%session-files s) (%session-excluded s))))
-
-(define (random-edits! s seed count)
-  (let ([pieces '("(" ")" "\"\"\"" "'" "#" "\n" "x" " " ":" "[" "f\"{" "}" "\"\"\"\n" "    ")])
-    (define (random-edit!)
-      (let* ([n (string-length (text s))] [start (random (+ n 1))])
-        (if (and (> n 0) (= 0 (random 3)))
-            (replace! s start (min n (+ start 1 (random 8))) "")
-            (replace! s start start (list-ref pieces (random (length pieces)))))))
-    (random-seed seed)
-    (let loop ([k 0] [failures '()])
-      (if (= k count)
-          (reverse failures)
-          (begin
-            (random-edit!)
-            (when (= 0 (random 2)) (random-edit!))
-            (settle! s)
-            (loop (+ k 1)
-                  (let ([d (fresh-difference s)])
-                    (if d (cons (cons k d) failures) failures))))))))

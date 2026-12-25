@@ -13,8 +13,8 @@
     (fields shape slot head? standalone? resume?))
 
   ;; The state at a line start: the frames open there, their bracket
-  ;; depth, and the multiline string or template the line is inside, by
-  ;; the position its text starts, as a resumed lex reads it whole.
+  ;; depth, and the multiline string the line is inside, by the position
+  ;; its text starts, as a resumed lex reads it whole.
   (define-record-type state
     (sealed #t)
     (fields frames depth open open-start))
@@ -44,6 +44,13 @@
     (call/1cc
       (lambda (return)
         (define (more i) (if last? i (return #f)))
+        ;; A template that ends is one string and one that does not is read
+        ;; again as a line's, so its first line reads by all the text up to
+        ;; where that was decided, and no line start before there has a
+        ;; state. A < that a > on a later line may close is alike.
+        (define decided 0)
+        (define (look! i) (when (fx>= i decided) (set! decided (fx+ i 1))))
+        (define (line! i state) (line-started! i (and (fx>= i decided) state)))
         (define (emit class start end depth open-ended? mismatched?)
           (emit! class (start-of start) (end-of end) depth open-ended? mismatched?))
         (define (run-end i c) (let loop ([j i]) (if (at? j c) (loop (fx+ j 1)) j)))
@@ -120,6 +127,7 @@
           (if (and (fx= fence 2) (empty-after-pair? k))
               k
               (let loop ([k k])
+                (look! k)
                 (cond
                   [(fx= k n) (more k) #f]
                   [(char=? (string-ref text k) #\\) (let ([e (escape-end k)]) (and e (loop e)))]
@@ -159,6 +167,7 @@
 
         (define (embedded-form-end k)
           (let loop ([k k] [stack '()] [earlier #\space] [previous #\space] [prefix-boundary? #f])
+            (look! k)
             (if (fx= k n)
                 (begin (more k) #f)
                 (let* ([c (string-ref text k)]
@@ -178,6 +187,7 @@
 
         (define (template-quoted-end k fence)
           (let loop ([k k])
+            (look! k)
             (cond
               [(fx= k n) (more k) #f]
               [(char=? (string-ref text k) #\\) (let ([e (escape-end k)]) (and e (loop e)))]
@@ -215,6 +225,7 @@
           (let ([k (if (at? (fx+ i 1) #\=) (fx+ i 2) (fx+ i 1))])
             (and (or (fx= k n) (let ([c (string-ref text k)]) (or (control? c) (memv c '(#\] #\))))))
                  (let loop ([j k] [quoted? #f] [escaped? #f] [comment? #f] [boundary? #t])
+                   (look! j)
                    (if (fx= j n)
                        (begin (more j) k)
                        (let ([c (string-ref text j)])
@@ -270,17 +281,17 @@
                 (cons (with-slot (car frames) (if (eq? (frame-slot (car frames)) 'key) 'value 'key)) (cdr frames))
                 frames)))
 
-        (define (record-lines! start end frames depth open)
+        (define (record-lines! start end frames depth)
           (let loop ([k start])
             (when (fx< k end)
               (when (char=? (string-ref text k) #\newline)
-                (line-started! (fx+ k 1) (make-state frames depth open (start-of start))))
+                (line! (fx+ k 1) (make-state frames depth 'multiline (start-of start))))
               (loop (fx+ k 1)))))
 
         (define (string! start frames depth)
           (let-values ([(end open?) (string-end start)])
             (emit 'string start end depth open? #f)
-            (record-lines! start end frames depth 'multiline)
+            (record-lines! start end frames depth)
             end))
 
         (define (template! start frames depth)
@@ -288,7 +299,7 @@
             (if end
                 (begin
                   (emit 'string start end depth #f #f)
-                  (record-lines! start end frames depth 'template)
+                  (record-lines! start end frames depth)
                   end)
                 (string! start frames depth))))
 
@@ -386,7 +397,7 @@
                 (cond
                   [(char=? c #\newline)
                    (let ([frames (headless frames)])
-                     (line-started! (fx+ i 1) (make-state frames depth #f #f))
+                     (line! (fx+ i 1) (make-state frames depth #f #f))
                      (scan (fx+ i 1) frames depth))]
                   [(char-whitespace? c) (scan (fx+ i 1) frames depth)]
                   [(char=? c #\;)
@@ -468,7 +479,6 @@
                  (scan e (completed frames) depth))])))
 
         (let ([frames (state-frames state)] [depth (state-depth state)])
-          (case (state-open state)
-            [(multiline) (scan (string! 0 frames depth) (completed frames) depth)]
-            [(template) (scan (template! 0 frames depth) (completed frames) depth)]
-            [else (scan 0 frames depth)]))))))
+          (if (eq? (state-open state) 'multiline)
+              (scan (string! 0 frames depth) (completed frames) depth)
+              (scan 0 frames depth)))))))

@@ -1,6 +1,6 @@
 #!tuna
 (import (tuna) (test) (test-runner) (tables) (buffers) (document) (modes) (languages) (syntax) (syntax-highlighting)
-        (treesit) (treesit highlight) (python) (treesit-test) (treesit-test grammar) (treesit-test session))
+        (treesit) (python) (treesit-test) (treesit-test grammar))
 
 (define python python:python)
 (treesit-test/grammar:build-python! (languages:grammar-commit python) (treesit:grammar-file python))
@@ -94,50 +94,3 @@
     (buffers:insert! b 1 "😀 = 1\n")
     (brackets-become b '(("(" 1) ("[" 2) ("]" 2) (")" 1)))
     (as-fresh b)))
-
-(define shipped (map (lambda (file) (cons file #f)) (treesit-test/session:shipped)))
-
-(define (input pairs) (list (treesit:grammar-file python) "python" shipped '() '() pairs))
-
-(define pairs '((#\( . #\)) (#\[ . #\]) (#\{ . #\})))
-
-;; Each character's bracket value, as a buffer's layer would hold it.
-(define (painted! v answer)
-  (let-values ([(start end spans) (if (vector? answer) (values 0 (vector-length v) answer) (apply values answer))])
-    (do ([i start (+ i 1)]) ((= i end)) (vector-set! v i #f))
-    (vector-for-each (lambda (s) (vector-set! v (car s) (cdr (assq 'bracket (caddr s))))) spans)
-    v))
-
-(define (settled! highlight doc since v)
-  (let loop ([since since])
-    (let-values ([(layers data . more) (highlight doc (input pairs) since)])
-      (painted! v (cadr layers))
-      (if (and (pair? more) (car more)) (loop '()) v))))
-
-(define (fresh-values text)
-  (settled! (make-highlight (make-compiled-queries)) (document:from-utf8 (string->utf8 text)) '() (make-vector (string-length text) #f)))
-
-(define (slice v from to)
-  (let ([out (make-vector (- to from))])
-    (do ([i from (+ i 1)]) ((= i to) out) (vector-set! out (- i from) (vector-ref v i)))))
-
-(define pieces '#("(" ")" "[" "]" "{" "}" "'" "\"" "\"\"\"" "#" "\n" "x" "f(" " " "é" "{a}"))
-
-(test "after any edits, the brackets are those of the text read afresh"
-  (let ([highlight (make-highlight (make-compiled-queries))] [seed 7])
-    (define (random! n) (set! seed (mod (+ (* seed 1103515245) 12345) 2147483648)) (mod (quotient seed 65536) n))
-    (let loop ([round 0] [text (treesit-test:sample "sample")] [v #f])
-      (let ([v (or v (settled! highlight (document:from-utf8 (string->utf8 text)) '() (make-vector (string-length text) #f)))])
-        (check-equal? (fresh-values text) v)
-        (when (< round 60)
-          (let edit ([k (+ 1 (random! 3))] [text text] [v v] [since '()])
-            (if (= k 0)
-                (loop (+ round 1) text (settled! highlight (document:from-utf8 (string->utf8 text)) (reverse since) v))
-                (let* ([at (random! (+ (string-length text) 1))]
-                       [removed (min (random! 4) (- (string-length text) at))]
-                       [piece (vector-ref pieces (random! (vector-length pieces)))])
-                  (edit (- k 1)
-                        (string-append (substring text 0 at) piece (substring text (+ at removed) (string-length text)))
-                        (vector-append (slice v 0 at) (make-vector (string-length piece) #f)
-                                       (slice v (+ at removed) (vector-length v)))
-                        (cons (list at removed (string-length piece)) since))))))))))

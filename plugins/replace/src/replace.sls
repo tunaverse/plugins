@@ -35,14 +35,16 @@
 (define match 'replace.match)
 
 ;; A replacement made is kept as anchors around its text and the text it
-;; replaced, so u and U take it back as new edits.
+;; replaced, so u and U take it back as new edits. Whether the next match
+;; may start where it ends is kept too, since an empty replacement, shown,
+;; cannot tell.
 (define-record-type %replaced
   (sealed #t)
-  (fields start end old))
+  (fields start end old adjacent?))
 
 (define-record-type (%session %new-session session?)
   (sealed #t)
-  (fields view buffer client query text word-regexp? direction origin range-start range-end regexp? run skips-folds?
+  (fields view buffer client query text word-regexp? direction origin range-start (mutable range-end) regexp? run skips-folds?
           (mutable replacement) (mutable match) (mutable count) (mutable scan) (mutable highlight)
           (mutable end-keymap) (mutable shown) (mutable exact-case?) (mutable visited) (mutable replacements)
           (mutable read-only-skipped) (mutable atoms-skipped) (mutable folds-skipped)
@@ -267,13 +269,17 @@
 
 (define (%replace-current! s)
   (let* ([m (%session-match s)] [b (%buffer s)] [a (search:match-start m)] [z (search:match-end m)]
-         [old (%text b a z)] [new (%replacement-text s m)])
+         [old (%text b a z)] [new (%replacement-text s m)] [adjacent? (%adjacent-allowed? s m)])
     (guard (c [(buffers:refused? c)
                (if (skip-read-only)
                    (begin (%session-read-only-skipped-set! s (+ (%session-read-only-skipped s) 1)) 'skipped)
                    (%refusal c))])
       (buffers:replace! b a z new)
-      (let ([r (make-%replaced (buffers:anchor b a) (buffers:anchor-after b (+ a (string-length new))) old)])
+      ;; Taking back a later deletion beside this one inserts text where
+      ;; these anchors may both sit, which must stay outside them: after
+      ;; them going forward, before them going backward.
+      (let* ([anchor (if (eq? (%session-direction s) 'forward) buffers:anchor buffers:anchor-after)]
+             [r (make-%replaced (anchor b a) (anchor b (+ a (string-length new))) old adjacent?)])
         (%session-replacements-set! s (cons r (%session-replacements s)))
         (%session-count-set! s (+ (%session-count s) 1))
         r))))
@@ -286,9 +292,9 @@
 ;; After , or ^ the current match may be a replacement, shown, which the
 ;; next answer passes rather than replacing again.
 (define (%go-on! s)
-  (let ([m (%session-match s)])
-    (%visit! s (%session-shown s))
-    (%next! s (%past s m))))
+  (let ([m (%session-match s)] [r (%session-shown s)])
+    (%visit! s r)
+    (%next! s (if r (%after-replaced s r) (%past s m)))))
 
 (define (%show! s r)
   (%session-match-set! s (%shown-match s r))
@@ -298,14 +304,14 @@
 (define (%act! s then)
   (if (%session-shown s)
       (%go-on! s)
-      (let* ([adjacent? (%adjacent-allowed? s (%session-match s))] [r (%replace-current! s)])
+      (let ([r (%replace-current! s)])
         (cond
           [(string? r) (%finish! s r)]
           [(eq? r 'skipped) (%go-on! s)]
-          [else (then r (%after-replaced s r adjacent?))]))))
+          [else (then r (%after-replaced s r))]))))
 
-(define (%after-replaced s r adjacent?)
-  (%step s (%position (%replaced-start r)) (%position (%replaced-end r)) adjacent?))
+(define (%after-replaced s r)
+  (%step s (%position (%replaced-start r)) (%position (%replaced-end r)) (%replaced-adjacent? r)))
 
 (define (%push-keymap! s)
   (let ([run (%session-run s)])
@@ -658,11 +664,11 @@
         (and m
              (begin
                (%session-match-set! s m)
-               (let* ([adjacent? (%adjacent-allowed? s m)] [r (%replace-current! s)])
+               (let ([r (%replace-current! s)])
                  (cond
                    [(string? r) r]
-                   [(eq? r 'skipped) (loop (%find s (%step s (search:match-start m) (search:match-end m) adjacent?)))]
-                   [else (loop (%find s (%after-replaced s r adjacent?)))]))))))))
+                   [(eq? r 'skipped) (loop (%find s (%past s m)))]
+                   [else (loop (%find s (%after-replaced s r)))]))))))))
 
 (define (%replace-all! view query to direction)
   (let-values ([(start end filter) (%range-of view direction)])
@@ -885,8 +891,13 @@
                   (%ask-at! s (%position entry)))))))))
 
 (define (%take-back! s r)
-  (let* ([b (%buffer s)] [a (%position (%replaced-start r))] [z (%position (%replaced-end r))])
+  (let* ([b (%buffer s)] [a (%position (%replaced-start r))] [z (%position (%replaced-end r))]
+         [end (%position (%session-range-end s))])
     (buffers:replace! b a z (%replaced-old r))
+    ;; The range's end stays before text inserted at it, but a deletion
+    ;; taken back there was inside the range.
+    (when (= a z end)
+      (%session-range-end-set! s (buffers:anchor b (+ a (string-length (%replaced-old r))))))
     (%session-replacements-set! s (remq r (%session-replacements s)))
     (%session-visited-set! s (remq r (%session-visited s)))
     (%session-count-set! s (- (%session-count s) 1))

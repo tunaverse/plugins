@@ -1,6 +1,9 @@
 (library (at-syntax lexer)
-  (export lex state-open-start make-header header-command)
+  (export lex state-open-start header-limit make-header header-command)
   (import (chezscheme))
+
+  ;; How many of a text's first characters its header is looked for in.
+  (define header-limit 1000)
 
   (define-record-type header
     (sealed #t)
@@ -13,9 +16,7 @@
     (fields kind closer opening command then pending))
 
   ;; A lex cannot start inside a string or comment, so a line that is inside
-  ;; one is read again from open-start, where it starts. A line before the
-  ;; end of the header is read again from the text's start and has no
-  ;; frames, as only the whole header says how to read it.
+  ;; one is read again from open-start, where it starts.
   (define-record-type state
     (sealed #t)
     (fields frames depth open-start))
@@ -49,7 +50,9 @@
 
   ;; A chunk that is not last may end inside a token or comment the text
   ;; after it ends, so the lex returns #f and the caller reads more. Text
-  ;; being edited is often broken, so nothing raises.
+  ;; being edited is often broken, so nothing raises. A line start before
+  ;; the end of the header has no state, as the lines after it can make
+  ;; the ones before it no header.
   (define (lex text state header read-scheme last? start-of emit! line-started!)
     (define n (string-length text))
     (define command (header-command header))
@@ -74,7 +77,7 @@
       (unless comment (emit! class start end depth open-ended? mismatched? role)))
 
     (define (newline! i frames depth restart)
-      (line-started! (fx+ i 1) (or comment (make-state frames depth (and restart (start-of restart))))))
+      (line-started! (fx+ i 1) (and frames (or comment (make-state frames depth (and restart (start-of restart)))))))
 
     (define (lines! start end frames depth restart)
       (do ([i start (fx+ i 1)]) ((fx= i end))
@@ -338,7 +341,7 @@
              (if opening
                  (open-body 0 opening 'end 0 '() 0)
                  (scan 0 (list code-frame) 0)))]
-          [(and state (state-frames state)) (scan 0 (state-frames state) (state-depth state))]
+          [state (scan 0 (state-frames state) (state-depth state))]
           [else
            (let ([frames (if (header-page? header) '() (list code-frame))])
              (let pieces ([rest (header-pieces header)] [i 0])
@@ -346,7 +349,7 @@
                  [(pair? rest)
                   (let-values ([(start end role) (apply values (car rest))])
                     (when (fx> end n) (return #f))
-                    (lines! i start #f 0 0)
+                    (lines! i start #f 0 #f)
                     (emit (if (eq? role 'comment) 'comment 'atom) start end 0 (eq? role 'comment) #f role)
                     (pieces (cdr rest) end))]
                  [else (scan i frames 0)])))])))))

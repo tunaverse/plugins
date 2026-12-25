@@ -38,8 +38,7 @@
                   (lambda (i) (if (fx= i 0) from (document:position doc (fx+ base i) unit))))))))
 
 ;; Lines are read in blocks that double, and a block that ends inside a
-;; multiline string or template is read again with the lines after it,
-;; so a line start inside one has its state too.
+;; multiline string or template is read again with the lines after it.
 (define (%lex-from doc from state need)
   (let* ([size (document:length doc)] [last-line (document:line doc size)])
     (let loop ([from from] [state state] [lines (fxmax 1 (fx+ 1 (fx- (document:line doc (fxmin need size)) (document:line doc from))))]

@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-user) (buffers) (document) (files) (hooks) (undo) (undo-log-test session) (undo-log-test logs))
+(import (tuna) (test) (test-user) (options) (buffers) (document) (files) (hooks) (undo) (undo-log-test session) (undo-log-test logs))
 
 (define names 0)
 
@@ -53,6 +53,35 @@
     (type! b "three ")
     (test-user:settle)
     (check-equal? '("three echo\n" #t #t) (list (text b) (kept? b) (rebuilds? b)))))
+
+(test "undo and redo during a write, back to the text written, leave the buffer unmodified"
+  (let ([b (new-file!)])
+    (save-during! b (lambda () (undo:go-to! b 0) (undo:go-to! b 1)))
+    (check-equal? '("one echo\n" #f) (list (text b) (buffers:modified? b)))
+    (type! b "two ")
+    (test-user:settle)
+    (check-equal? '("two one echo\n" #t #t) (list (text b) (kept? b) (rebuilds? b)))))
+
+(test "a silent edit during a write leaves the buffer modified, though its history is where the write began"
+  (define (silently! b text) (buffers:with-silent-edits b (type! b text)))
+  (let ([b (new-file!)])
+    (save-during! b (lambda () (silently! b "S")))
+    (check-equal? '("Sone echo\n" #t) (list (text b) (buffers:modified? b))))
+  (let ([b (new-file!)])
+    (save-during! b (lambda () (type! b "t") (silently! b "S") (undo:go-to! b 1)))
+    (check-equal? '("Sone echo\n" #t) (list (text b) (buffers:modified? b)))))
+
+(test "after a save with nothing typed during it, a history stays within its limit"
+  (let ([b (new-file!)])
+    (buffers:with-buffer b (options:set-local! undo:limit 1000))
+    (save-during! b void)
+    (for-each
+      (lambda (i)
+        (undo-log-test/logs:write-text! (files:path b) (string-append (make-string 100 (integer->char (+ 97 i))) "\n"))
+        (files:revert-from-file b)
+        (test-user:settle))
+      (iota 20))
+    (check (<= (length (cddr (undo:history b))) 6))))
 
 (test "a history that starts again during a write is not said to keep the edits"
   (let ([b (new-file!)])

@@ -102,7 +102,7 @@
                   (iota (+ (string-length sample) 1)))))
 
 ;; The syntax plugin lexes on from any line start it holds the state of.
-(test "lexing from each line start with its state gives the lexemes lexing the whole text gives from there"
+(test "lexing from each line start with its state gives the lexemes lexing the whole text gives from there; a line start in a template has none"
   (let-values ([(all lines) (lex-all sample)])
     (for-each
       (lambda (line)
@@ -112,7 +112,8 @@
               (set! acc (cons (list class start end depth open-ended? mismatched?) acc)))
             (lambda (index state) #f))
           (check-equal? (filter (lambda (l) (>= (cadr l) from)) all) (reverse acc))))
-      lines)
+      (filter cdr lines))
+    (check-equal? '("  1) b'") (map (lambda (line) (substring sample (car line) (+ (car line) 7))) (remp cdr lines)))
     (check-equal? (length lines) (length (filter (lambda (c) (char=? c #\newline)) (string->list sample))))))
 
 (test "text that is not the last and ends inside a multiline string or template lexes to #f"

@@ -279,7 +279,7 @@
       write))
 
   (define (note-pending-save! entry b written)
-    (when (or (not (buffers:modified? b)) (and written (undo:set-saved-state! b written)))
+    (when (or (and written (undo:set-saved-state! b written)) (not (buffers:modified? b)))
       (let-values ([(length hash) (files:fingerprint b)])
         (entry-save-set! entry (list length hash)))))
 

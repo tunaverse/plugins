@@ -68,3 +68,26 @@
     (check (not (eqv? 0 status)))
     (check (contains? output "no-such-base"))
     (check (not (contains? output "tuna --test")))))
+
+(sh! (in-repo "mkdir -p plugins/kept/tests && printf '(import (test)\\n  (property))\\n' > plugins/kept/tests/rules.ss"))
+(sh! (in-repo "printf '(import (test))\\n(map (lambda (property) property) x)\\n' > plugins/kept/tests/examples.ss"))
+
+(sh! (in-repo "mkdir -p plugins/kept/tests/lib/kept-test"))
+(sh! (in-repo "printf '(plugin (kept-test draws))\\n(import (property))\\n' > plugins/kept/tests/lib/kept-test/draws.sls"))
+(sh! (in-repo "printf '(plugin kept-test)\\n(import (kept-test draws))\\n' > plugins/kept/tests/lib/kept-test.sls"))
+(sh! (in-repo "printf '(import (test) (kept-test))\\n' > plugins/kept/tests/shared.ss"))
+
+(test "make deep names each test file that imports (property), itself or through a test library, a hundred times and prints nothing when all pass"
+  (sh! (in-repo "printf '#!/bin/sh\\necho \"$*\" > named\\necho ok\\n' > tuna"))
+  (let-values ([(status output) (make-in-repo "deep")])
+    (check-equal? 0 status)
+    (check-equal? "" output))
+  (let-values ([(status output) (sh (in-repo "tr ' ' '\\n' < named | LC_ALL=C sort | uniq -c | tr -s ' '"))])
+    (check-equal? " 1 --test\n 100 plugins/kept/tests/rules.ss\n 100 plugins/kept/tests/shared.ss\n" output)))
+
+(test "make deep runs with CHECK_SEED=random, and on a failure prints all but the files that passed and fails"
+  (sh! (in-repo "printf '#!/bin/sh\\necho ok a\\necho FAIL b CHECK_SEED=$CHECK_SEED\\nexit 1\\n' > tuna"))
+  (let-values ([(status output) (make-in-repo "deep")])
+    (check (not (eqv? 0 status)))
+    (check (contains? output "FAIL b CHECK_SEED=random\n"))
+    (check (not (contains? output "ok a")))))

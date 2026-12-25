@@ -140,8 +140,16 @@
     (check-equal? '() (spans c syntax-highlighting:faces))
     (check-equal? '(6 2) (map (lambda (layer) (length (spans c layer))) (list markdown:source-links markdown:task-boxes)))))
 
+(define (texts-with-faces text)
+  (let ([c (settled (markdown-buffer text))])
+    (map (lambda (s) (list (document:text (buffers:document c) (car s) (cadr s)) (cdr (assq 'face (caddr s)))))
+         (spans c syntax-highlighting:faces))))
+
 (test "a quote in a list item takes its face from its marker, so the list marker is markup alone"
-  (let ([c (settled (markdown-buffer "- > a\n"))])
-    (check-equal? '(("-" markdown.markup.list) (">" (markdown.markup.quote markup.quote)) (" a" markup.quote))
-                  (map (lambda (s) (list (document:text (buffers:document c) (car s) (cadr s)) (cdr (assq 'face (caddr s)))))
-                       (spans c syntax-highlighting:faces)))))
+  (check-equal? '(("-" markdown.markup.list) (">" (markdown.markup.quote markup.quote)) (" a" markup.quote))
+                (texts-with-faces "- > a\n")))
+
+(test "a quoted list whose first item is itself a list has each marker's face"
+  (check-equal? '((">" (markdown.markup.quote markup.quote)) (" " markup.quote) ("-" (markdown.markup.list markup.quote))
+                  (" " markup.quote) ("*" (markdown.markup.list markup.quote)) (" x" markup.quote))
+                (texts-with-faces "> - * x\n")))

@@ -1,6 +1,6 @@
 #!tuna
 (plugin (scratch-test kept))
-(import (saved) (test-runner) (undo-log disk))
+(import (saved) (test-runner) (undo-log disk) (scratch))
 
 (define (folder) (string-append (getenv "HOME") "/.local/share/tuna/scratch"))
 
@@ -48,3 +48,15 @@
         0)))
 
 (define (settle) (test-runner:wait-for-batch) (test-runner:wait-for-batch))
+
+;; The writer takes what is queued as one round, whose appends may come
+;; last, so the second buffer's text, sent once the first's is written, is
+;; written in a round after every earlier write.
+(define (wait-for-writes)
+  (settle)
+  (for-each
+    (lambda (name)
+      (scratch:make name)
+      (let ([id (id-of name)])
+        (test-runner:wait-until (lambda () (file-of id ".txt")))))
+    '("*written*" "*written after*")))

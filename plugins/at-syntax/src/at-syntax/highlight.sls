@@ -23,7 +23,7 @@
     (lambda (doc input edits)
       (let*-values ([(faces brackets? datum) (apply values input)]
                     [(text) (values (document:text doc))]
-                    [(found) (values (or (header datum (substring text 0 (fxmin 1000 (string-length text))))
+                    [(found) (values (or (header datum (substring text 0 (fxmin header-limit (string-length text))))
                                          (make-header #\@ #t '())))])
         (define values-by-role
           (map (lambda (entry) (cons (car entry) (list (cons 'face (cdr entry))))) faces))

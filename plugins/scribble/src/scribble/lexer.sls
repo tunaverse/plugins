@@ -23,5 +23,8 @@
           [(prefix? "#lang " text i)
            (let* ([name (fx+ i 6)] [end (line-end i)])
              (make-header #\@ (or (prefix? "scribble" text name) (prefix? "2d scribble" text name))
-               (reverse (cons* (list name end 'module) (list i (fx+ i 5) 'keyword) pieces))))]
+               (reverse
+                 (append (if (fx< name end) (list (list name end 'module)) '())
+                         (list (list i (fx+ i 5) 'keyword))
+                         pieces))))]
           [else #f])))))
