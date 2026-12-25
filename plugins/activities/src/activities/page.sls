@@ -20,9 +20,14 @@
 (define-record-type %page
   (sealed #t)
   (fields (mutable activity) (mutable overlaps) (mutable reading) (mutable map) (mutable source)
-          (mutable units) (mutable axis) (mutable tint) (mutable lap) (mutable at) (mutable writing?)))
+          (mutable units-changes) (mutable axis) (mutable tint) (mutable lap) (mutable at) (mutable writing?)))
 
 (define %pages (make-weak-eq-hashtable))
+
+;; A reading is worked out on a thread of its own, so the units may change
+;; before it ends, even back to what they were: a page keeps how many
+;; changes there had been when its reading began, not the units.
+(define %units-changes 0)
 
 (define (page? v) "Returns whether V is a buffer that shows an activity." (and (buffers:buffer? v) (eq-hashtable-contains? %pages v)))
 
@@ -418,10 +423,10 @@
 
 (define (%drop-source! p) (when (%page-source p) (web:withdraw! (%page-source p)) (%page-source-set! p #f)))
 
-(define (%use-reading! b p reading tracks)
+(define (%use-reading! b p reading tracks units-changes)
   (%drop-source! p)
   (%page-reading-set! p reading)
-  (%page-units-set! p (activities/text:units))
+  (%page-units-changes-set! p units-changes)
   (when (reading-data reading) (%page-source-set! p (web:publish! (reading-data reading) "application/json" #f)))
   (unless (exists (lambda (g) (eq? (%page-tint p) (graph-series g))) (reading-graphs reading)) (%page-tint-set! p #f))
   (when (and (%page-lap p) (>= (%page-lap p) (length (reading-laps reading)))) (%page-lap-set! p #f))
@@ -449,11 +454,11 @@
 (define (%by-distance? reading) (and (pair? (reading-graphs reading)) (cdr (assq 'distance (graph-paths (car (reading-graphs reading)))))))
 
 (define (%read-activity a)
-  (let ([series (activities/store:samples a)] [laps (activities/store:laps a)])
+  (let ([series (activities/store:samples a)] [laps (activities/store:laps a)] [units-changes %units-changes])
     (activities/on-thread:call
       (lambda ()
         (let ([reading (work-out a series laps)])
-          (values reading (if (pair? (reading-track reading)) (list (map:track (reading-track reading))) '())))))))
+          (values reading (if (pair? (reading-track reading)) (list (map:track (reading-track reading))) '()) units-changes))))))
 
 (define (%set-local-options)
   (options:set-local! views:cursor-visible #f views:hand-scroll-moves-point #f views:position-description #f
@@ -464,11 +469,11 @@
   "Returns the buffer that shows A, made if there is none, once its samples are read. Pauses, and what the user types meanwhile waits."
   (unless (activities/store:activity? a) (assertion-violation 'activities/page:open! "not an activity" a))
   (or (buffer (activities/store:activity-id a))
-      (let-values ([(reading tracks overlaps)
+      (let-values ([(reading tracks units-changes overlaps)
                     (web:holding-input 'activities
                       (lambda ()
-                        (let-values ([(reading tracks) (%read-activity a)])
-                          (values reading tracks (activities/store:overlapping a)))))])
+                        (let-values ([(reading tracks units-changes) (%read-activity a)])
+                          (values reading tracks units-changes (activities/store:overlapping a)))))])
         (or (buffer (activities/store:activity-id a))
             (call-as-owner %self
               (lambda ()
@@ -478,8 +483,11 @@
                   (eq-hashtable-set! %pages b p)
                   (buffers:set-silent! b #t)
                   (modes:set-major-mode mode b)
-                  (%use-reading! b p reading tracks)
+                  (%use-reading! b p reading tracks units-changes)
                   (buffers:set-read-only! b #t)
+                  ;; A change of units while the first reading was worked
+                  ;; out found no page to follow it.
+                  (unless (= units-changes %units-changes) (%changed))
                   b)))))))
 
 (define (%follow! b)
@@ -488,18 +496,18 @@
       [(not (buffers:live? b)) (void)]
       [(not a) (buffers:kill! b)]
       [else
-       (let ([overlaps (activities/store:overlapping a)] [same? (and (eq? (%page-units p) (activities/text:units)) (%same-figures? before a))])
-         (let-values ([(reading tracks) (if same? (values #f #f) (%read-activity a))])
+       (let ([overlaps (activities/store:overlapping a)] [same? (and (eqv? (%page-units-changes p) %units-changes) (%same-figures? before a))])
+         (let-values ([(reading tracks units-changes) (if same? (values #f #f #f) (%read-activity a))])
            (when (buffers:live? b)
              (%page-activity-set! p a)
              (%page-overlaps-set! p overlaps)
-             (when reading (%use-reading! b p reading tracks))
+             (when reading (%use-reading! b p reading tracks units-changes))
              (unless (%page-writing? p) (%write-notes! b (or (activities/store:activity-notes a) "")))
              (unless (string=? (%buffer-name before) (%buffer-name a)) (buffers:rename! b (buffers:free-name (%buffer-name a)))))))])))
 
 (define (refresh! b)
   "Reads the activity of B again and draws its page anew. Pauses."
-  (%page-units-set! (%page-of 'activities/page:refresh! b) #f)
+  (%page-units-changes-set! (%page-of 'activities/page:refresh! b) #f)
   (%follow! b))
 
 (define (%same-figures? a b)
@@ -522,6 +530,10 @@
               (set! %again? #f)
               (for-each (lambda (b) (when (page? b) (%follow! b))) (%all))
               (loop))))))))
+
+(define (%units-changed)
+  (set! %units-changes (+ %units-changes 1))
+  (%changed))
 
 (define (%killed b)
   (let ([p (eq-hashtable-ref %pages b #f)])
@@ -625,6 +637,6 @@
 (tables:set! web:stylesheets 'activities-page "page.css")
 (tables:set! web:scripts 'activities-page "page.js")
 (hooks:add! activities/store:changed %changed)
-(hooks:add! activities/text:units-changed %changed)
+(hooks:add! activities/text:units-changed %units-changed)
 (hooks:add! buffers:killed %killed)
 (for-each (lambda (key command) (keys:bind! keymap key command)) '("+" "=" "-" "0") (list map:zoom-in map:zoom-in map:zoom-out map:fit))

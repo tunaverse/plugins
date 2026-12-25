@@ -10,7 +10,7 @@
 (define (make-old! name)
   (let ([file (string-append data "/originals/" name)])
     (call-with-output-file file (lambda (p) (put-string p "half")) 'replace)
-    (system (format "touch -d '2 days ago' ~a" file))))
+    (system (format "touch -t 200001010000 ~a" file))))
 
 ;; Made before the first operation, as a crash of an earlier Tuna leaves it.
 (mkdir (string-append (getenv "HOME") "/.local"))

@@ -207,6 +207,9 @@
 ;; The click is sent with no wait for what Tuna makes of it, and input
 ;; runs in the order sent, so the key that follows it is the wait.
 (test "of two views side by side, one's sideways scroll moves its own line alone, and a click where its name has gone, over the other view, is the other view's"
+  ;; A split copies how far across Tuna has been told the view is
+  ;; scrolled, and the page may not have told it of the scroll back yet.
+  (test-runner:wait-until (lambda () (= 0 (views:edges-across (views:edges v (test-browser:client page))))))
   (layout-split:split-view! v (layout-split:direction row))
   (test-browser:wait-for-applied page)
   (let* ([left (car (layout:views))] [right (cadr (layout:views))]

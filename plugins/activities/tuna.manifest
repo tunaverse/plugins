@@ -5,7 +5,7 @@
   (build))
 (library chez-digest
   (git "https://github.com/jaybonthius/chez-digest.git")
-  (commit "e013f7438de39679dffd3fca2e344b9e22ae3b5a")
+  (commit "dc98451cd22fc2fb494e13a976736bc984f28a11")
   (library-directories ("src" . "build/obj/src"))
   (build))
 (library chez-haml

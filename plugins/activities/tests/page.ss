@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (test-user) (activities) (activities store) (activities importing) (activities text) (activities list) (activities page) (activities-test files) (activities-test shown)
+(import (tuna) (test) (test-runner) (test-user) (activities) (activities store) (activities importing) (activities text) (activities list) (activities page) (activities-test files) (activities-test shown) (activities reading)
         (buffers) (views) (layout) (layout-split) (options) (tables) (echo-area) (status-line) (minibuffer) (completion) (command-picker) (transient) (hooks))
 
 (define at activities-test/shown:at)
@@ -249,17 +249,41 @@
   (call-as-owner '(repl) (lambda () (options:set! activities/text:units 'metric)))
   (activities-test/shown:wait-for (lambda () (starts? (figure-text "activities-laps") "Kilometres"))))
 
+(define (lap-count) (activities/page:lap-count (activities-test/shown:page)))
+
+;; The headings are drawn from the option at once, so only the laps tell
+;; that the page has read its samples in the units set.
+(define (read-in! units)
+  (activities-test/shown:wait-for (lambda () (= (if (eq? units 'metric) 4 3) (lap-count)))))
+
+(define (units! units) (call-as-owner '(repl) (lambda () (options:set! activities/text:units units))))
+
 (test "one change after another has a page read its samples one time after another, and ends at the last"
   (let-values ([(reads most)
                 (activities-test/shown:calls-during activities/store:samples
                   (lambda ()
-                    (for-each
-                      (lambda (units) (call-as-owner '(repl) (lambda () (options:set! activities/text:units units))) (test-user:settle))
-                      '(imperial metric imperial metric imperial))
-                    (activities-test/shown:wait-for (lambda () (starts? (figure-text "activities-laps") "MilesMile")))
-                    (call-as-owner '(repl) (lambda () (options:set! activities/text:units 'metric)))
-                    (activities-test/shown:wait-for (lambda () (starts? (figure-text "activities-laps") "Kilometres")))))])
+                    (for-each (lambda (units) (units! units) (test-user:settle)) '(imperial metric imperial metric imperial))
+                    (read-in! 'imperial)
+                    (units! 'metric)
+                    (read-in! 'metric)))])
     (check-equal? 1 most)))
+
+(test "units changed while a page reads its samples have it read them again"
+  (let ([mutex (make-mutex)] [opened (make-condition)] [calls 0] [open? #f])
+    (define (holding next . arguments)
+      (let-values ([results (apply next arguments)])
+        (with-mutex mutex
+          (set! calls (+ calls 1))
+          (let wait () (unless open? (condition-wait opened mutex) (wait))))
+        (apply values results)))
+    (advice-add! activities/reading:work-out holding)
+    (units! 'imperial)
+    (test-runner:wait-until (lambda () (= calls 1)))
+    (units! 'metric)
+    (with-mutex mutex (set! open? #t) (condition-broadcast opened))
+    (test-runner:wait-until (lambda () (= calls 2)))
+    (read-in! 'metric)
+    (advice-remove! activities/reading:work-out holding)))
 
 (test "two views of one activity show the same lap, each on its own map"
   (test-user:press! "C-x 2 n")

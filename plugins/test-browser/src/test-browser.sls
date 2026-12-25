@@ -17,7 +17,9 @@
   (or (processes:program-path "chromium") (errorf 'test-browser:open "no chromium on PATH")))
 
 ;; No test may open the machine's own microphone or camera, and a
-;; headless browser has no one to answer a permission prompt.
+;; headless browser has no one to answer a permission prompt. With no
+;; GPU, Chromium makes no WebGL context unless software WebGL is asked
+;; for by name.
 (define (%browser!)
   (unless %browser
     (let ([program (%chromium)] [home (getenv "HOME")])
@@ -26,7 +28,8 @@
                 (launch-browser program
                   (browser-options [profile (string-append home "/chromium")]
                                    [log (string-append home "/chromium.log")]
-                                   [arguments '("--use-fake-device-for-media-stream" "--use-fake-ui-for-media-stream")])))))))
+                                   [arguments '("--use-fake-device-for-media-stream" "--use-fake-ui-for-media-stream"
+                                                "--enable-unsafe-swiftshader")])))))))
   %browser)
 
 ;; web listens once the batch it loads in has ended.

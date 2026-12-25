@@ -77,6 +77,11 @@
   (let* ([b (buffers:find "*activities import*")] [doc (buffers:document b)])
     (buffers:text-between doc 1 (- (document:length doc) 1))))
 
+;; A run ends on its own thread, so its end may be said before the buffer
+;; is written for the last time.
+(define (wait-until-shown!)
+  (test-runner:wait-until (lambda () (and (pair? said) (string-search (shown) (car said))))))
+
 (test "a folder's import shows *activities import* without selecting it, and says how it ended"
   (let ([folder (activities-test/files:folder! "folder" (list (cons "a.lst" (list (recording (at 8) 600)))
                                                               (cons "new.lst" (list (recording (+ (at 8) 518400) 600)))
@@ -89,7 +94,7 @@
     (check-equal? here (layout:selected-view))
     (check (pair? (views:showing (buffers:find "*activities import*"))))
     (wait!)
-    (test-runner:wait-until (lambda () (pair? said)))
+    (wait-until-shown!)
     (check-equal? "Imported 2; 1 here already, 1 overlap, 1 unread" (car said))
     (check-equal? (format "Imported 2; 1 here already, 1 overlap, 1 unread\n~a/bad.lst cannot be read: cannot make this out\n~a/over.lst overlaps Morning run\n"
                     folder folder)
@@ -150,7 +155,7 @@
     (let ([before (after-point)])
       (set! held? #f)
       (wait!)
-      (test-runner:wait-until (lambda () (pair? said)))
+      (wait-until-shown!)
       (check-equal? before (substring (after-point) 0 (string-length before)))
       (check (string-search (shown) "/point/b.lst")))))
 
