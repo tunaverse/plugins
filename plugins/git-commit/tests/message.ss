@@ -96,6 +96,7 @@
     (views:unfold! (git-status-test:view) (- (document:length (buffers:document m)) 2))
     (check (exists (lambda (f) (equal? "diff.minus" (car f))) (faces)))
     (check (exists (lambda (f) (equal? "diff.plus" (car f))) (faces)))
+    (check (not (exists (lambda (f) (and (member (car f) '("diff.plus" "diff.minus")) (member (substring (cadr f) 0 3) '("+++" "---")))) (faces))))
     (options:unset! git-commit:summary-max-length)
     (buffers:replace! m 1 2 "")))
 

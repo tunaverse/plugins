@@ -1,7 +1,8 @@
 #!tuna
 (plugin diff-mode)
 (import (files) (processes) (buffers) (document) (views) (layout) (auto-mode) (modes) (keys) (commands) (ask) (next-error) (outline)
-        (faces) (kill-ring) (web) (hooks) (options) (tables))
+        (faces) (kill-ring) (web) (hooks) (options) (tables) (languages) (jobs) (syntax-highlighting)
+        (prefix (diff-mode lines) %))
 
 (define %self (current-owner))
 
@@ -177,40 +178,6 @@
           (loop (fx+ line 1)))))))
 
 ;;; Hunk headers, as Emacs's diff-hunk-header-re-unified
-
-(define-record-type (%header %make-header %header?)
-  (sealed #t)
-  (fields old-start old-count new-start new-count tail))
-
-(define (%at-index? s i text)
-  (let ([k (string-length text)])
-    (and (fx<= (fx+ i k) (string-length s))
-         (let loop ([j 0]) (or (fx= j k) (and (char=? (string-ref s (fx+ i j)) (string-ref text j)) (loop (fx+ j 1))))))))
-
-(define (%prefix? prefix s) (%at-index? s 0 prefix))
-
-(define (%digits s i)
-  (let loop ([j i] [v 0])
-    (if (and (fx< j (string-length s)) (char<=? #\0 (string-ref s j) #\9))
-        (loop (fx+ j 1) (+ (* v 10) (fx- (char->integer (string-ref s j)) 48)))
-        (values (and (fx> j i) v) j))))
-
-(define (%range s i)
-  (let-values ([(start j) (%digits s i)])
-    (cond
-      [(not start) (values #f #f i)]
-      [(and (fx< j (string-length s)) (char=? (string-ref s j) #\,))
-       (let-values ([(count k) (%digits s (fx+ j 1))])
-         (if count (values start count k) (values #f #f i)))]
-      [else (values start #f j)])))
-
-(define (%parse-header line)
-  (and (%prefix? "@@ -" line)
-       (let-values ([(old-start old-count i) (%range line 4)])
-         (and old-start (%at-index? line i " +")
-              (let-values ([(new-start new-count j) (%range line (fx+ i 2))])
-                (and new-start (%at-index? line j " @@")
-                     (%make-header old-start old-count new-start new-count (fx+ j 3))))))))
 
 (define (%hunk-header r line) (and (eqv? (%first r line) #\@) (%parse-header (%line r line))))
 
@@ -932,19 +899,20 @@
 
 ;;; Drawing
 
-(define %file-header-prefixes
-  '("diff " "index " "--- " "+++ " "old mode " "new mode " "new file mode " "deleted file mode " "similarity index "
-    "dissimilarity index " "rename from " "rename to " "copy from " "copy to " "Binary files " "Index: " "==="))
-
 ;; Painting starts where no hunk is open, or at a hunk header, since the
 ;; counts that say which lines a hunk holds are read there.
 (define (%restart-line r line)
   (let back ([q line])
     (if (or (fx<= q 1) (%hunk-start? r q) (%at? r q "diff ")) (fxmax q 1) (back (fx- q 1)))))
 
+(define %line-faces
+  `((minus . ,faces:diff.minus) (plus . ,faces:diff.plus) (context . "diff-mode.context")
+    (hunk-header . "diff-mode.hunk-header") (function . "diff-mode.function") (no-newline . "diff-mode.no-newline")
+    (file-header . "diff-mode.file-header") (header . "diff-mode.header")))
+
 (define (%paint! b from to)
   (let* ([r (%read-lines b)] [from (%restart-line r from)] [spans '()] [stop #f])
-    (define (span! a z face) (when (fx< a z) (set! spans (cons (list a z (list (cons 'face face))) spans))))
+    (define (span! a z kind) (when (fx< a z) (set! spans (cons (list a z (list (cons 'face (cdr (assq kind %line-faces))))) spans))))
     (let ([old 0] [new 0])
       (%for-lines r from
         (lambda (line s e c)
@@ -954,28 +922,12 @@
                     (let ([t (text)]) (or (%parse-header t) (%prefix? "diff " t))))
                (set! stop s)
                #f]
-              [(and (eqv? c #\@) (%parse-header (text)))
-               => (lambda (h)
-                    (let ([tail (%place r line (%header-tail h))])
-                      (span! s tail "diff-mode.hunk-header")
-                      (span! tail e "diff-mode.function"))
-                    (set! old (or (%header-old-count h) 1))
-                    (set! new (or (%header-new-count h) 1))
-                    #t)]
-              [(and (or (fx> old 0) (fx> new 0)) (memv c '(#f #\space)))
-               (span! s e "diff-mode.context")
-               (set! old (fxmax 0 (fx- old 1)))
-               (set! new (fxmax 0 (fx- new 1)))
-               #t]
-              [(and (fx> old 0) (eqv? c #\-)) (span! s e faces:diff.minus) (set! old (fx- old 1)) #t]
-              [(and (fx> new 0) (eqv? c #\+)) (span! s e faces:diff.plus) (set! new (fx- new 1)) #t]
-              [(eqv? c #\\) (span! s e "diff-mode.no-newline") #t]
               [else
-               (let ([t (text)])
-                 (span! s e (if (exists (lambda (prefix) (%prefix? prefix t)) %file-header-prefixes) "diff-mode.file-header" "diff-mode.header")))
-               (set! old 0)
-               (set! new 0)
-               #t])))))
+               (let-values ([(kind old-left new-left) (%line-kind old new c text)])
+                 (%paint-line kind s e (lambda (column) (%place r line column)) span!)
+                 (set! old old-left)
+                 (set! new new-left)
+                 #t)])))))
     (buffers:set-spans! (buffers:layer b %faces) (%start r from) (or stop (%reading-end r)) (reverse spans))))
 
 ;;; Following edits
@@ -1049,6 +1001,16 @@
     (hashtable-clear! %command-edits)
     (fluid-let ([%fixing? #t])
       (vector-for-each (lambda (b range) (when (%diff-buffer? b) (%fix-edited! b (car range) (cdr range)))) buffers ranges))))
+
+;;; A diff's text quoted in another buffer
+
+(jobs:define-worker (%highlighter input emit receive)
+  (import (syntax-highlighting job) (diff-mode highlight))
+  (serve input emit receive make-highlight))
+
+;; The language names no mode: a diff buffer paints itself, and would
+;; take the language's highlighter over that.
+(languages:define-language "diff" (aliases "patch"))
 
 ;;; Mode setup
 
@@ -1247,6 +1209,9 @@
     (%paint! b 1 (%reading-last (%read-lines b)))))
 
 (hooks:add! mode-hook %setup)
+(tables:set! syntax-highlighting:highlighters "diff"
+  (syntax-highlighting:make-highlighter %highlighter (list syntax-highlighting:faces)
+    (lambda (buffer language data) %line-faces)))
 (hooks:add! buffers:after-edit %after-edit)
 (hooks:add! buffers:read-only-changed %read-only-changed)
 (hooks:add! commands:after-command %after-command)

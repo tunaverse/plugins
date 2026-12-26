@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (test-user) (buffers) (document) (languages) (chez-scheme) (python) (treesit) (treesit-test grammar) (syntax-highlighting) (chat) (chat conversation) (chat-test fake-talks) (chat-test fake-agents) (chat-test))
+(import (tuna) (test) (test-runner) (test-user) (buffers) (document) (languages) (chez-scheme) (python) (treesit) (treesit-test grammar) (syntax-highlighting) (diff-mode) (chat) (chat conversation) (chat-test fake-talks) (chat-test fake-agents) (chat-test))
 
 (define e (chat-test/fake-talks:start 'echo (getenv "HOME")))
 
@@ -77,3 +77,23 @@
   (chat/conversation:set-prompt! e "```scheme\n(f \"three\")\n```")
   (test-user:settle)
   (check-equal? '("\"one\"" "\"two\"" "\"three\"") (strings)))
+
+(define (diff-lines)
+  (let ([doc (buffers:document b)])
+    (filter values
+      (map (lambda (s)
+             (let ([face (cdr (assq 'face (caddr s)))])
+               (and (memq face '(diff.plus diff.minus)) (cons (buffers:text-between doc (car s) (cadr s)) face))))
+           (buffers:spans (buffers:layer b syntax-highlighting:faces) 0 (document:length doc))))))
+
+(define (diff-becomes expected)
+  (test-runner:wait-until (lambda () (test-user:settle) (equal? expected (diff-lines))) diff-lines))
+
+(test "a fenced diff in a reply is coloured while it streams in, and so is a piece with no header"
+  (nothing!)
+  (streams! "So:\n\n```diff\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n```\n")
+  (diff-becomes '(("-old" . diff.minus) ("+new" . diff.plus)))
+  (says! "So:\n\n```diff\n-gone\n")
+  (diff-becomes '(("-gone" . diff.minus)))
+  (says! "So:\n\n```diff\n-gone\n+come\n```\n")
+  (diff-becomes '(("-gone" . diff.minus) ("+come" . diff.plus))))

@@ -1,7 +1,7 @@
 #!tuna
 (plugin git-commit)
 (import (git-mode) (git-diff) (git-log) (git) (with-editor) (transient) (modes) (text) (auto-mode) (keys) (commands) (buffers) (document) (views)
-        (layout) (files) (faces) (ask) (web) (hooks) (options) (tables) (saved))
+        (layout) (files) (faces) (ask) (web) (hooks) (options) (tables) (saved) (only (diff-mode lines) line-kind))
 
 (define %self (current-owner))
 
@@ -635,7 +635,7 @@
 ;; and an edit above the scissors line repaints only the message: the
 ;; diff --verbose writes below it can be large.
 (define (%paint! b to)
-  (let* ([doc (buffers:document b)] [n (document:length doc)] [end (%message-end b)] [spans '()])
+  (let* ([doc (buffers:document b)] [n (document:length doc)] [end (%message-end b)] [spans '()] [old 0] [new 0])
     (define (span! a z face) (when (fx< a z) (set! spans (cons (list a z (list (cons 'face face))) spans))))
     (let loop ([p 0] [line 1] [scissors? #f])
       (when (fx< p to)
@@ -646,9 +646,13 @@
              (span! p e faces:comment)
              (loop (fx+ e 1) (fx+ line 1) (or scissors? (string=? text %scissors-line)))]
             [scissors?
-             (cond
-               [(and (fx> (string-length text) 0) (char=? (string-ref text 0) #\+)) (span! p e faces:diff.plus)]
-               [(and (fx> (string-length text) 0) (char=? (string-ref text 0) #\-)) (span! p e faces:diff.minus)])
+             (let-values ([(kind old-left new-left)
+                           (line-kind old new (and (fx> (string-length text) 0) (string-ref text 0)) (lambda () text))])
+               (set! old old-left)
+               (set! new new-left)
+               (case kind
+                 [(plus) (span! p e faces:diff.plus)]
+                 [(minus) (span! p e faces:diff.minus)]))
              (loop (fx+ e 1) (fx+ line 1) #t)]
             [(fx>= p end) (loop (fx+ e 1) (fx+ line 1) scissors?)]
             [(fx= line 1)

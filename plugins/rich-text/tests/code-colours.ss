@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (test-user) (buffers) (document) (views) (layout) (modes) (hooks) (tables) (syntax-highlighting) (chez-scheme)
+(import (tuna) (test) (test-runner) (test-user) (buffers) (document) (views) (layout) (modes) (hooks) (tables) (syntax-highlighting) (chez-scheme) (diff-mode) (markdown)
         (rich-text) (rich-text-test page))
 
 (tables:define-table page-keymap)
@@ -72,3 +72,26 @@
       (test-runner:wait-until (lambda () (test-user:settle) (member "(define n299" (seen))) seen)
       (check (< (length (seen)) 60))
       (check (not (member "(define n0 1" (seen)))))))
+
+(define (diff-faces . lines)
+  (map (lambda (line) (cons (car line) (cadr line))) lines))
+
+(define (rendered name source)
+  (apply show! name (markdown:blocks source)))
+
+(test "a fenced diff in rendered Markdown, or a patch, has a diff buffer's faces"
+  (let ([piece "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@ fn\n one\n--- two\n+++ three\n"]
+        [expected (diff-faces
+                    '("diff --git a/x b/x" "diff-mode.file-header") '("--- a/x" "diff-mode.file-header") '("+++ b/x" "diff-mode.file-header")
+                    '("@@ -1,2 +1,2 @@" "diff-mode.hunk-header") '(" fn" "diff-mode.function") '(" one" "diff-mode.context")
+                    '("--- two" diff.minus) '("+++ three" diff.plus))])
+    (check-faces expected (rendered "diff" (string-append "Change:\n\n```diff\n" piece "```\n")))
+    (check-faces expected (rendered "patch" (string-append "```patch\n" piece "```\n")))))
+
+(test "a piece of a diff with no header has its added and removed lines coloured, and keeps them as it streams in"
+  (let ([b (show! "piece" (rich-text:code-block '((language . "diff")) "-old\n"))])
+    (check-faces (diff-faces '("-old" diff.minus)) b)
+    (buffers:insert! b (- (document:length (buffers:document b)) 2) "+new\n kept\n--- a/y\n+++ b/y\n")
+    (check-faces (diff-faces '("-old" diff.minus) '("+new" diff.plus) '(" kept" "diff-mode.context")
+                             '("--- a/y" "diff-mode.file-header") '("+++ b/y" "diff-mode.file-header"))
+                 b)))
