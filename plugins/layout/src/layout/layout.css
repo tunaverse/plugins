@@ -18,6 +18,13 @@
   /* The layout is the whole page: a body margin or a viewport unit that
      counts the area under a phone's toolbar would let the page itself
      scroll behind the views. */
+  /* A phone's browser enlarges the text of a block wider than its screen,
+     such as code that does not wrap, unless told not to. */
+  :where(html) {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
   :where(body) {
     margin: 0;
     overflow: hidden;
