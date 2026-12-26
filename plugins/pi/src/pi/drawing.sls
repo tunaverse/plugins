@@ -45,10 +45,28 @@
     [(< s 10) (string-append (number->string (/ (round (* (inexact s) 10)) 10)) " s")]
     [else (string-append (number->string (exact (round s))) " s")]))
 
+(define (%call-kind tool)
+  (case tool
+    [("bash") (chat/drawing:call-kind command)]
+    [("read") (chat/drawing:call-kind read)]
+    [("edit" "write") (chat/drawing:call-kind edit)]
+    [("grep" "find") (chat/drawing:call-kind search)]
+    [else (chat/drawing:call-kind other)]))
+
+(define (%targets call)
+  (let ([path (and (member (pi/client:tool-call-name call) '("read" "edit" "write")) (argument (pi/client:tool-call-arguments call) "path"))])
+    (if path (list path) '())))
+
+(define (header-subject chat call)
+  (let ([path (argument (pi/client:tool-call-arguments call) "path")] [main (main-argument call)])
+    (if (and path (string=? main path))
+        (chat/drawing:path-subject (chat/drawing:short-path path (pi/client:chat-directory chat)))
+        (first-line main))))
+
 (define (figures chat images)
   (if (null? images) '() (list (chat/pictures:figures chat 'images (map chat/pictures:from-base64 images)))))
 
-(define (%tool-header call)
+(define (%tool-header chat call)
   (let* ([images (length (pi/client:tool-call-images call))]
          [details (filter values
                    (list (and (pi/client:tool-call-duration call) (%seconds (pi/client:tool-call-duration call)))
@@ -58,9 +76,7 @@
                              [(eq? state (pi/client:tool-state failed)) "failed"]
                              [(eq? state (pi/client:tool-state running)) "running"]
                              [else #f]))))])
-    (chat/drawing:header '() (chat/drawing:name '() (pi/client:tool-call-name call)) " " (first-line (main-argument call))
-                          (if (null? details) "" (chat/drawing:detail '() (string-append " · " (joined details " · "))))
-                          "\n")))
+    (chat/drawing:call-header (pi/client:tool-call-name call) (header-subject chat call) details)))
 
 (define (%edit-diff call)
   (let ([edits (let ([a (and (pair? (pi/client:tool-call-arguments call)) (assoc "edits" (pi/client:tool-call-arguments call)))])
@@ -72,14 +88,17 @@
 ;; An image is what a call that gives one was for, so it is not folded.
 (define (%tool-datum chat j call open?)
   (let* ([images (pi/client:tool-call-images call)] [unfolded? (open? j (pair? images))] [output (pi/client:tool-call-output call)]
+         [input (if unfolded? (chat/drawing:call-input (chat/drawing:subject-text (header-subject chat call)) (main-argument call)) '())]
          [body (cond
                  [(and unfolded? (equal? (pi/client:tool-call-name call) "edit")) (list (%edit-diff call))]
                  [(and unfolded? (not (string=? output ""))) (list (chat/drawing:output '((key . output)) (ended-line output)))]
                  [(and (eq? (pi/client:tool-call-state call) (pi/client:tool-state running)) (not (string=? output "")))
                   (list (chat/drawing:output '((key . last)) (ended-line (last-line output))))]
                  [else '()])])
-    (apply chat/drawing:tool-call (list (cons 'key j) (cons 'state (pi/client:tool-call-state call)) (cons 'open unfolded?))
-      (%tool-header call) (append body (if unfolded? (figures chat images) '())))))
+    (apply chat/drawing:tool-call
+      (list (cons 'key j) (cons 'state (pi/client:tool-call-state call)) (cons 'open unfolded?)
+            (cons 'call-kind (%call-kind (pi/client:tool-call-name call))) (cons 'targets (%targets call)) (cons 'pictures (pair? images)))
+      (%tool-header chat call) (append input body (if unfolded? (figures chat images) '())))))
 
 (define (%text-state item)
   (if (pi/client:item-entry-id item) (chat/drawing:text-state history) (chat/drawing:text-state live)))
@@ -101,12 +120,8 @@
                           [(pi/client:thinking? p)
                            (let* ([streaming? (and pending? (eq? p last-part))]
                                   [unfolded? (open? j (or streaming? (chat/drawing:thinking-shown?)))])
-                             (list (apply chat/drawing:thinking (list (cons 'key j) (cons 'open unfolded?))
-                                     (chat/drawing:header '() (if streaming? "Thinking…\n" "Thinking\n"))
-                                     (if unfolded?
-                                         (chat/drawing:markdown-blocks (pi/client:thinking-string p)
-                                           (if streaming? (chat/drawing:text-state streaming) (%text-state item)) j)
-                                         '()))))]
+                             (list (chat/drawing:thought j (pi/client:thinking-string p)
+                                     (if streaming? (chat/drawing:text-state streaming) (%text-state item)) unfolded? streaming?)))]
                           [else (list (%tool-datum chat j p open?))])
                         acc)))))
         (let ([stop (pi/client:reply-stop item)])
@@ -120,7 +135,7 @@
   (cond
     [(pi/client:user-message? item)
      (apply chat/drawing:user-message (list (cons 'key (pi/client:item-key item)))
-       (append (chat/drawing:markdown-blocks (pi/client:user-message-text item) (%text-state item) 0)
+       (append (chat/drawing:message-blocks (pi/client:user-message-text item) (%text-state item) 0)
                (figures chat (pi/client:user-message-images item))))]
     [(pi/client:reply? item) (%reply-datum chat item open?)]
     [(pi/client:shell-command? item)
@@ -132,13 +147,13 @@
                              (and (not (pi/client:shell-command-told? item)) "the model is not told")))])
        (apply chat/drawing:tool-call
          (list (cons 'key (pi/client:item-key item)) (cons 'state (if failed? (pi/client:tool-state failed) state)) (cons 'open unfolded?))
-         (chat/drawing:header '() (chat/drawing:name '() "!") " " (first-line (pi/client:shell-command-line item))
-                               (if (null? details) "" (chat/drawing:detail '() (string-append " · " (joined details " · "))))
-                               "\n")
-         (cond
-           [(string=? output "") '()]
-           [unfolded? (list (chat/drawing:output '((key . output)) (ended-line output)))]
-           [else (list (chat/drawing:output '((key . last)) (ended-line (%end-of-line (last-line output)))))])))]
+         (chat/drawing:call-header "!" (first-line (pi/client:shell-command-line item)) details)
+         (append
+           (if unfolded? (chat/drawing:call-input (first-line (pi/client:shell-command-line item)) (pi/client:shell-command-line item)) '())
+           (cond
+             [(string=? output "") '()]
+             [unfolded? (list (chat/drawing:output '((key . output)) (ended-line output)))]
+             [else (list (chat/drawing:output '((key . last)) (ended-line (%end-of-line (last-line output)))))]))))]
     [(pi/client:summary? item)
      (let ([unfolded? (open? 0 #f)])
        (apply summary (list (cons 'key (pi/client:item-key item)) (cons 'open unfolded?))

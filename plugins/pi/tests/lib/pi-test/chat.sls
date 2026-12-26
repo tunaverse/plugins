@@ -1,6 +1,6 @@
 #!tuna
 (plugin (pi-test chat))
-(import (tuna) (pi client) (chat) (chat conversation) (pi) (keys) (commands) (layout) (views) (buffers) (document) (test-pi) (test-user) (test-runner))
+(import (tuna) (pi client) (chat) (chat conversation) (pi) (keys) (commands) (layout) (views) (buffers) (document) (test-pi) (test-user) (test-runner) (rich-text-test page))
 
 (define (fake chat) (test-pi:fake (pi/client:chat-process chat)))
 
@@ -51,7 +51,7 @@
 
 (define (elements class) (test-user:elements (test-user:screen) class))
 
-(define (texts class) (map test-user:element-text (elements class)))
+(define (texts class) (map rich-text-test/page:text (elements class)))
 
 (define (lines element) (map test-user:element-text (test-user:elements element "line")))
 

@@ -74,17 +74,58 @@
            (if (char=? (string-ref text (fx- (string-length text) 1)) #\newline) 0 1))
       0))
 
-(define (%tool-header call)
+(define (%call-kind call)
+  (let ([kind (acp/client:tool-call-kind call)])
+    (cond
+      [(eq? kind (acp/client:tool-kind execute)) (chat/drawing:call-kind command)]
+      [(eq? kind (acp/client:tool-kind read)) (chat/drawing:call-kind read)]
+      [(eq? kind (acp/client:tool-kind edit)) (chat/drawing:call-kind edit)]
+      [(eq? kind (acp/client:tool-kind search)) (chat/drawing:call-kind search)]
+      [(eq? kind (acp/client:tool-kind fetch)) (chat/drawing:call-kind fetch)]
+      [else (chat/drawing:call-kind other)])))
+
+(define (%targets call)
+  (case (%call-kind call)
+    [(read edit) (append (map acp/client:diff-path (diffs call)) (map car (acp/client:tool-call-locations call)))]
+    [(fetch)
+     (let* ([input (acp/client:tool-call-input call)] [url (and (list? input) (assoc "url" input))])
+       (if (and url (string? (cdr url))) (list (cdr url)) '()))]
+    [else '()]))
+
+(define (%replaced text old new)
+  (let ([n (string-length text)] [m (string-length old)])
+    (let loop ([i 0] [from 0] [acc '()])
+      (cond
+        [(fx> (fx+ i m) n) (apply string-append (reverse (cons (substring text from n) acc)))]
+        [(string=? (substring text i (fx+ i m)) old) (loop (fx+ i m) (fx+ i m) (cons* new (substring text from i) acc))]
+        [else (loop (fx+ i 1) from acc)]))))
+
+;; A command's title is the command, which is shown as it is run. Longer
+;; paths are replaced first, as one path may begin another.
+(define (header-subject s call)
+  (let ([title (first-line (acp/client:tool-call-title call))] [folder (acp/client:session-directory s)])
+    (if (eq? (acp/client:tool-call-kind call) (acp/client:tool-kind execute))
+        title
+        (let* ([paths (list-sort (lambda (a b) (fx> (string-length a) (string-length b)))
+                        (remp (lambda (p) (string=? p ""))
+                          (append (map acp/client:diff-path (diffs call)) (map car (acp/client:tool-call-locations call)))))]
+               [short (fold-left (lambda (title path) (%replaced title path (chat/drawing:short-path path folder))) title paths)])
+          (if (exists (lambda (path) (suffix? (chat/drawing:short-path path folder) short)) paths)
+              (chat/drawing:path-subject short)
+              short)))))
+
+(define (%tool-header s call)
   (let* ([diffs (diffs call)] [status (acp/client:tool-call-status call)]
          [details (filter values
                     (list (and (pair? diffs)
                                (string-append "+" (number->string (apply + (map (lambda (d) (%line-count (acp/client:diff-new-text d))) diffs)))
                                               " -" (number->string (apply + (map (lambda (d) (%line-count (acp/client:diff-old-text d))) diffs)))))
                           (let ([images (length (%images call))]) (and (fx> images 0) (string-append (number->string images) (if (fx= images 1) " image" " images"))))
-                          (and (not (eq? status (acp/client:tool-status done))) (symbol->string status))))])
-    (chat/drawing:header '() (first-line (acp/client:tool-call-title call))
-                          (if (null? details) "" (chat/drawing:detail '() (string-append " · " (joined details " · "))))
-                          "\n")))
+                          (cond
+                            [(eq? status (acp/client:tool-status done)) #f]
+                            [(and (eq? status (acp/client:tool-status failed)) (acp/client:tool-call-declined? call)) "declined"]
+                            [else (symbol->string status)])))])
+    (chat/drawing:call-header #f (header-subject s call) details)))
 
 (define (%diff-datums diffs)
   (let loop ([diffs diffs] [j 0] [acc '()])
@@ -100,42 +141,36 @@
 (define (figures s images)
   (if (null? images) '() (list (chat/pictures:figures s 'images (map (lambda (i) (chat/pictures:from-base64 (acp/client:image-data i))) images)))))
 
-(define (%output call) (joined (filter string? (acp/client:tool-call-content call)) "\n"))
+(define (%backticks line)
+  (let loop ([i 0]) (if (and (fx< i (string-length line)) (char=? (string-ref line i) #\`)) (loop (fx+ i 1)) i)))
 
-(define (%input-text call)
-  (let ([input (acp/client:tool-call-input call)])
-    (and (not (null? input)) (not (eq? input 'null)) (json->string input))))
+;; Claude's adapter gives a tool's output as a fenced block of Markdown,
+;; its fence longer than any in the output.
+(define (%unfenced text)
+  (let* ([all (lines text)] [n (if (null? all) 0 (%backticks (car all)))])
+    (if (and (fx>= n 3) (pair? (cdr all)))
+        (let* ([inner (cdr all)] [last (car (last-pair inner))] [inner (list-head inner (fx- (length inner) 1))])
+          (if (and (fx= (string-length last) n) (fx= (%backticks last) n) (for-all (lambda (line) (fx< (%backticks line) n)) inner))
+              (joined inner "\n")
+              text))
+        text)))
 
-;; An image is what a call that gives one was for, so it is not folded.
-(define (%tool-datum s call open?)
-  (let* ([status (acp/client:tool-call-status call)] [unfolded? (open? 0 (pair? (%images call)))] [output (%output call)] [input (%input-text call)])
-    (apply chat/drawing:tool-call (list (cons 'key (acp/client:item-key call)) (cons 'state status) (cons 'open unfolded?))
-      (%tool-header call)
-      (cond
-        [unfolded?
-         (append (if input (list (chat/drawing:output '((key . input)) (ended-line input))) '())
-                 (if (string=? output "") '() (list (chat/drawing:output '((key . output)) (ended-line output))))
-                 (%diff-datums (diffs call))
-                 (figures s (%images call)))]
-        [(and (eq? status (acp/client:tool-status running)) (not (string=? output "")))
-         (list (chat/drawing:output '((key . last)) (ended-line (last-line output))))]
-        [else '()]))))
+(define (%output call) (joined (map %unfenced (filter string? (acp/client:tool-call-content call))) "\n"))
 
 (define (item s x open?)
   (let* ([item (item-of x)] [k (acp/client:item-key item)] [writing? (and (%decorated? x) (%decorated-writing? x))])
     (cond
       [(acp/client:user-message? item)
        (apply chat/drawing:user-message (list (cons 'key k))
-         (append (chat/drawing:markdown-blocks (acp/client:user-message-text item) (%text-state s item #f) 0) (figures s (acp/client:user-message-images item))))]
+         (append (chat/drawing:message-blocks (acp/client:user-message-text item) (%text-state s item #f) 0) (figures s (acp/client:user-message-images item))))]
       [(acp/client:reply? item)
        (apply chat/drawing:reply (list (cons 'key k) (cons 'stop (and (%decorated? x) (%decorated-stop x))))
          (append (chat/drawing:markdown-blocks (acp/client:reply-text item) (%text-state s item writing?) 0) (figures s (acp/client:reply-images item))))]
       [(acp/client:thought? item)
-       (let ([unfolded? (open? 0 (or writing? (chat/drawing:thinking-shown?)))])
-         (apply chat/drawing:thinking (list (cons 'key k) (cons 'open unfolded?))
-           (chat/drawing:header '() (if writing? "Thinking…\n" "Thinking\n"))
-           (if unfolded? (chat/drawing:markdown-blocks (acp/client:thought-text item) (%text-state s item writing?) 0) '())))]
+       (chat/drawing:thought k (acp/client:thought-text item) (%text-state s item writing?)
+         (open? 0 (or writing? (chat/drawing:thinking-shown?))) writing?)]
       [(acp/client:tool-call? item) (%tool-datum s item open?)]
+      [(acp/client:subagent-call? item) (%subagent-datum item open?)]
       [(acp/client:notice? item)
        (chat/drawing:notice (list (cons 'key k) (cons 'level (acp/client:notice-level item))) (ended-line (acp/client:notice-text item)))]
       [else #f])))
@@ -177,6 +212,63 @@
   (let* ([end (string-length title)] [start (fx- end (string-length path))])
     (and (fx>= start 0) (string=? (substring title start end) path)
          (or (fx= start 0) (char-whitespace? (string-ref title (fx- start 1)))))))
+
+(define (%plan? call)
+  (let ([input (acp/client:tool-call-input call)])
+    (and (eq? (acp/client:tool-call-kind call) (acp/client:tool-kind switch-mode))
+         (list? input) (or (assoc "plan" input) (assoc "planFilePath" input)) #t)))
+
+;; Claude gives the plan it wrote, and the file it keeps it in, as what
+;; its tool is given; the content says the plan.
+(define (%without-plan fields)
+  (remp (lambda (field) (member (car field) '("plan" "planFilePath"))) fields))
+
+(define (%plan-text call)
+  (let ([said (filter string? (acp/client:tool-call-content call))])
+    (if (pair? said)
+        (joined said "\n\n")
+        (let ([plan (assoc "plan" (acp/client:tool-call-input call))])
+          (and plan (string? (cdr plan)) (cdr plan))))))
+
+(define (%input-text call)
+  (let* ([input (let ([input (acp/client:tool-call-input call)]) (if (%plan? call) (%without-plan input) input))]
+         [command (and (list? input) (assoc "command" input))])
+    (cond
+      [command (%field-line (cons #f (cdr command)))]
+      [(eq? input 'null) ""]
+      [(list? input)
+       ;; A diff and the output show these.
+       (let ([shown (append (acp/client:tool-call-content call) (map acp/client:diff-old-text (diffs call)) (map acp/client:diff-new-text (diffs call)))])
+         (joined (map %field-line (remp (lambda (field) (and (string? (cdr field)) (member (cdr field) shown))) input)) "\n"))]
+      [else (%field-line (cons #f input))])))
+
+;; An image is what a call that gives one was for, so it is not folded.
+(define (%tool-datum s call open?)
+  (let* ([status (acp/client:tool-call-status call)] [unfolded? (open? 0 (pair? (%images call)))] [output (%output call)]
+         [title (acp/client:tool-call-title call)])
+    (apply chat/drawing:tool-call
+      (list (cons 'key (acp/client:item-key call)) (cons 'state status) (cons 'open unfolded?)
+            (cons 'call-kind (%call-kind call)) (cons 'targets (%targets call)) (cons 'pictures (pair? (%images call))))
+      (%tool-header s call)
+      (cond
+        [unfolded?
+         (append (let ([input (%input-text call)]) (chat/drawing:call-input (chat/drawing:subject-text (header-subject s call)) (if (string=? input "") title input)))
+                 (if (string=? output "") '() (list (chat/drawing:output '((key . output)) (ended-line output))))
+                 (%diff-datums (diffs call))
+                 (figures s (%images call)))]
+        [(and (eq? status (acp/client:tool-status running)) (not (string=? output "")))
+         (list (chat/drawing:output '((key . last)) (ended-line (last-line output))))]
+        [else '()]))))
+
+(define (%subagent-datum call open?)
+  (let ([unfolded? (open? 0 #f)] [status (acp/client:subagent-call-status call)]
+        [title (acp/client:subagent-call-title call)])
+    (apply chat/drawing:tool-call
+      (list (cons 'key (acp/client:item-key call)) (cons 'state status) (cons 'open unfolded?)
+            (cons 'subagent (acp/client:session-id (acp/client:subagent-call-session call))))
+      (chat/drawing:subagent-call-header "agent" (first-line title)
+        (if (eq? status (acp/client:tool-status done)) '() (list (symbol->string status))))
+      (if unfolded? (chat/drawing:call-input (first-line title) title) '()))))
 
 (define (%path-line path) (string-append "path: " path "\n"))
 
@@ -307,12 +399,14 @@
 ;; command does something else.
 (define (%permission s p)
   (let* ([asker (acp/client:question-session p)] [call (acp/client:permission-tool-call p)] [content (acp/client:tool-call-content call)]
-         [folder (acp/client:session-directory asker)] [fields (%unsaid-fields call)] [diffs (diffs call)] [edited (map acp/client:diff-path diffs)]
+         [folder (acp/client:session-directory asker)] [plan? (%plan? call)]
+         [fields (if plan? (%without-plan (%unsaid-fields call)) (%unsaid-fields call))]
+         [diffs (diffs call)] [edited (map acp/client:diff-path diffs)]
          [said? (lambda (path)
                   (or (string=? path "") (%ends-with-path? (acp/client:tool-call-title call) path)
                       (exists (lambda (field) (equal? (cdr field) path)) fields)))]
          [others (remp (lambda (path) (or (said? path) (member path edited))) (map car (acp/client:tool-call-locations call)))]
-         [lines (append (%unsaid-kind call) (filter string? content) (map %field-line fields)
+         [lines (append (if plan? '() (append (%unsaid-kind call) (filter string? content))) (map %field-line fields)
                         (if (string=? folder (acp/client:session-directory s)) '() (list (string-append "folder: " folder))))]
          [texts (append (map ended-line lines) (map %path-line others))]
          [omissions (map (lambda (o) (%omission-text s o)) (filter (lambda (part) (or (acp/client:omission? part) (acp/client:image? part))) content))])
@@ -320,6 +414,8 @@
       (append
         (%asker s p)
         (list (chat/drawing:header '() (ended-line (acp/client:tool-call-title call))))
+        (let ([text (and plan? (%plan-text call))])
+          (if text (chat/drawing:markdown-blocks text (chat/drawing:text-state live) 'plan) '()))
         (if (null? texts) '() (list (chat/drawing:message '() (apply string-append texts))))
         (if (null? omissions)
             '()

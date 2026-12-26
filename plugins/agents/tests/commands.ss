@@ -61,6 +61,35 @@
     (check-equal? '("cannot open") (map condition-message reports)))
   (agents-test:forget-all!))
 
+(test "a subagent its source can open alone is opened so, else its agent is; opening it sees its failure"
+  (let ([a (agents-test:tell! "a" (agents-test:idle "A" [subagents (list (cons "shown" (agents-test:idle "S" [turn (agents-test:failed)]))
+                                                                      (cons "other" (agents-test:idle "T" [turn (agents-test:failed)])))]))])
+    (let-values ([(s t) (apply values (agents:children a))])
+      (agents:mark-seen! a)
+      (check-equal? '(#t #t) (map agents:unseen? (list s t)))
+      (agents:open s)
+      (check-equal? '(((open-subagent "a" ("shown"))) #f #t) (list (agents-test:take-done!) (agents:unseen? s) (agents:unseen? t)))
+      (agents:open t)
+      (check-equal? '(((open "a")) #f) (list (agents-test:take-done!) (agents:unseen? t)))))
+  (agents-test:forget-all!))
+
+(test "a subagent opened on its own is all that is seen: not its agent's turn, which was not on the screen"
+  (let* ([a (agents-test:tell! "a" (agents-test:idle "A" [turn (agents-test:finished "Over")]
+                                     [subagents (list (cons "shown" (agents-test:idle "S" [turn (agents-test:finished)])))]))]
+         [s (car (agents:children a))])
+    (check-equal? '(#t #t) (map agents:unseen? (list a s)))
+    (agents:open s)
+    (check-equal? '(((open-subagent "a" ("shown"))) #t #f finished)
+      (list (agents-test:take-done!) (agents:unseen? a) (agents:unseen? s) (agents:status a))))
+  (agents-test:forget-all!))
+
+(test "a subagent that asks is opened in its agent, where the question is"
+  (let ([a (agents-test:tell! "a" (agents-test:idle "A"
+                                    [subagents (list (cons "shown" (agents-test:idle "S" [questions (list (agents:question "q" "May I?"))])))]))])
+    (agents:open (car (agents:children a)))
+    (check-equal? '((open "a")) (agents-test:take-done!)))
+  (agents-test:forget-all!))
+
 (test "opening counts as looking; one of which nothing is left says how it ended and leaves"
   (let ([a (agents-test:tell! "a" (agents-test:idle "A" [turn (agents-test:finished)] [subagents (list (cons 1 (agents-test:idle "S")))]))])
     (agents:open (car (agents:children a)))

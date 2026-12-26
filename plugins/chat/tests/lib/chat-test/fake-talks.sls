@@ -7,11 +7,11 @@
 (define-record-type talk
   (fields kind directory (mutable session) (mutable items) (mutable questions) (mutable working?) (mutable sent)
           (mutable answered) (mutable queue) (mutable above) (mutable below) (mutable exited?) (mutable restarts)
-          (mutable name) (mutable doing) (mutable turn) (mutable subagents))
+          (mutable name) (mutable doing) (mutable turn) (mutable subagents) (mutable views))
   (protocol
     (lambda (new)
       (lambda (kind directory session)
-        (new kind directory session '() '() #f '() '() '(() . ()) '() '() #f 0 #f #f #f '())))))
+        (new kind directory session '() '() #f '() '() '(() . ()) '() '() #f 0 #f #f #f '() #f)))))
 
 (define %talks '())
 
@@ -23,6 +23,11 @@
     (set! %talks (append %talks (list t)))
     (changed t)
     t))
+
+;; A talk that is not live, such as a subagent's.
+(define (hidden kind directory)
+  (set! %started (+ %started 1))
+  (make-talk kind directory (string-append (symbol->string kind) "-" (number->string %started))))
 
 (define (of-kind kind) (lambda (v) (and (talk? v) (eq? (talk-kind v) kind))))
 

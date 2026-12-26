@@ -11,8 +11,8 @@
 (define (declaration selector property)
   (fold-left (lambda (found r) (or (and (selects? r selector) (design-tokens-test/css:declaration r property)) found)) #f rules))
 
-(test "every rule is in the layer defaults"
-  (check-equal? '("defaults") (fold-left (lambda (acc r) (if (member (design-tokens-test/css:rule-layer r) acc) acc (cons (design-tokens-test/css:rule-layer r) acc)))
+(test "every rule is in the layer defaults, and those for a pointer that hovers under that condition"
+  (check-equal? '("defaults @media (hover: hover)" "defaults") (fold-left (lambda (acc r) (if (member (design-tokens-test/css:rule-layer r) acc) acc (cons (design-tokens-test/css:rule-layer r) acc)))
                                          '() rules)))
 
 (test "headings are semibold, levels 1 to 3 larger than the prose"

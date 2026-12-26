@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-user) (buffers) (document) (views) (layout) (chat) (chat conversation) (chat questions) (chat-test fake-talks) (chat-test fake-agents) (chat-test))
+(import (tuna) (web) (test) (test-user) (buffers) (document) (views) (layout) (chat) (chat conversation) (chat questions) (chat-test fake-talks) (chat-test fake-agents) (chat-test))
 
 (define e (chat-test/fake-talks:start 'echo (getenv "HOME")))
 
@@ -157,3 +157,21 @@
   (test-user:type! "b")
   (test-user:press! "RET")
   (check-equal? "tab" (car (car (answered)))))
+
+(test "keys typed at once behind an answer go in the prompt, whether a field, a key, a button or a cancel settles the question"
+  (chat/conversation:set-prompt! e "")
+  (for-each
+    (lambda (id answers place keys)
+      (chat-test/fake-talks:ask! e id "Quick" answers)
+      (test-user:settle)
+      (chat-test:at! b place)
+      ;; Nothing settles between them, so one batch runs them all.
+      (for-each (lambda (key) (web:post-input! (test-user:client) (list '("type" . "key") (cons "name" key)))) (append keys '("o" "k")))
+      (test-user:settle)
+      (check-equal? (cons id "ok") (cons id (chat-test:prompt-text e)))
+      (chat/conversation:set-prompt! e "")
+      (test-user:settle))
+    '("quick-1" "quick-2" "quick-3" "quick-4" "quick-5")
+    '(field (((label . "Yes") (key . "y") (value . yes))) (((label . "Yes") (key . "y") (value . yes))) buttons buttons)
+    '("Quick" "Quick" "Quick" "No" "No")
+    '(("TAB" "a" "RET") ("TAB" "y") ("TAB" "RET") ("RET") ("C-c" "C-k"))))

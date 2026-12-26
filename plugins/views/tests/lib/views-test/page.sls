@@ -338,7 +338,8 @@
 
 ;; The page lays out every line 20 px high: TOP is the line at its top
 ;; edge and OFFSET the px of it above the edge. A line not drawn lies in
-;; a stand-in, which names it by its count, a line per row.
+;; a stand-in, which names it by its count, a line per row. The foot's
+;; rows lie below the page's height.
 (define (report! page view top offset settled? . overrides)
   (apply post-report! page view top offset settled? overrides)
   (test-user:settle))
@@ -363,7 +364,8 @@
 
 (define (facts-in page view e top offset settled?)
   (let* ([h (%page-height page)]
-         [total (total-rows e)]
+         [foot (let ([foot (prop e "foot")]) (if foot (field foot "rows") 0))]
+         [total (- (total-rows e) foot)]
          [top-row (row-of-line e top)]
          [end (+ (* 20 (- top 1)) offset h)]
          [bottom-row (row-of-line e (+ (quotient end 20) 1))]
@@ -375,7 +377,7 @@
                   ("ask" . (("rows" . ,(vector (max 0 (- top-row (exact (ceiling reach))))
                                                (+ top-row (quotient h 20) (exact (ceiling reach)) 1)))))
                   ("rest" . ,settled?))])
-    facts))
+    (if (= foot 0) facts (append facts (list (cons "foot" foot))))))
 
 ;; An answer to the question about a step: the page's facts once it
 ;; laid the step, with line TOP at its top edge, read from the screen

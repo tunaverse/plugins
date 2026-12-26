@@ -141,7 +141,9 @@ const within = (at, range) => Math.min(Math.max(at, 0), Math.max(0, range))
 
 const sheet = new CSSStyleSheet()
 sheet.replaceSync(`
-  #scroller {
+  #scroller,
+  #foot {
+    isolation: isolate;
     flex: 1 1 auto;
     min-inline-size: 0;
     min-block-size: 0;
@@ -165,6 +167,25 @@ sheet.replaceSync(`
     padding-inline-end: var(--views-padding-inline, 0px);
   }
 
+  /* What room there is goes to the foot first, up to its share, and then
+     to the part that scrolls; but the part with the cursor keeps a line.
+     Items shrink by their size, and the scrolled content's is many times
+     the foot's, so the foot would all but vanish were it to shrink as
+     fast. */
+  #foot {
+    flex: 0 1 auto;
+    max-block-size: max(var(--views-foot-size, 40%), 1lh);
+  }
+
+  #scroller:has(+ #foot) {
+    flex-shrink: 1000000000;
+  }
+
+  #foot.point,
+  #scroller:has(+ #foot:not(.point)) {
+    min-block-size: 1lh;
+  }
+
   /* The content covers the scrolling box's padding box, its padding where
      that box's was, so a press anywhere but on the box's own scroll bars
      lands on content, and a press on a bar, overlay bars included, is
@@ -173,7 +194,8 @@ sheet.replaceSync(`
      on its own. It is the containing block of a line's gutter cells, so
      they scroll with the text both ways. A view drawn inside another's
      content, such as a prompt's list, keeps a gutter of its own. */
-  #content {
+  #content,
+  #foot-content {
     position: relative;
     display: flow-root;
     --views-scroll-bar-gutter: initial;
@@ -181,7 +203,37 @@ sheet.replaceSync(`
                    calc(-1 * var(--views-padding-inline, 0px));
     padding-inline: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size))
                     var(--views-padding-inline, 0px);
+  }
+
+  #content {
+    isolation: isolate;
     min-block-size: 100%;
+  }
+
+  /* What floats is in the box that scrolls, so a wheel or a finger over
+     it scrolls the text under it, in a box of no height that stays at its
+     edge: each floats from there, over the rows however they stack. */
+  .float {
+    position: sticky;
+    z-index: 1;
+    block-size: 0;
+    inset-inline-start: 0;
+    margin-inline: calc(-1 * (var(--views-padding-inline, 0px) + var(--views-gutter-size)))
+                   calc(-1 * var(--views-padding-inline, 0px));
+  }
+
+  #float-start {
+    inset-block-start: 0;
+  }
+
+  #float-end {
+    inset-block-end: 0;
+  }
+
+  /* All of the foot is drawn, so its lines give its width. */
+  :host(.nowrap) #foot-content {
+    inline-size: max-content;
+    min-inline-size: 100%;
   }
 
   /* The scroll range is at least as wide as the floor, with an empty box
@@ -209,7 +261,9 @@ sheet.replaceSync(`
      so a caret shows as far as the view scrolls sideways, and clips what
      it holds, so no caret widens that range. */
   #carets,
-  #ends {
+  #ends,
+  #foot-carets,
+  #foot-ends {
     position: absolute;
     inset-block: 0;
     inset-inline-start: 0;
@@ -218,20 +272,23 @@ sheet.replaceSync(`
     pointer-events: none;
   }
 
-  #carets > i {
+  #carets > i,
+  #foot-carets > i {
     position: absolute;
     inline-size: var(--tuna-border-width-2, 2px);
     background: var(--views-cursor-other-background, var(--tuna-text-muted));
   }
 
-  #carets > i[part~="primary"] {
+  #carets > i[part~="primary"],
+  #foot-carets > i[part~="primary"] {
     background: var(--tuna-cursor, CanvasText);
   }
 
   /* Where the region goes on past a line's end, its newline shows as
      a box after the line's last character, so an empty line it starts
      in is not lost. */
-  #ends > i {
+  #ends > i,
+  #foot-ends > i {
     position: absolute;
     inline-size: var(--views-region-newline-size, 0.6ch);
     background: var(--tuna-region, Highlight);
@@ -241,7 +298,7 @@ sheet.replaceSync(`
      where it starts: the strip keeps to the view's edge over everything
      the text holds, beside every row and below the last, in the colour
      the view stands on. */
-  #edge {
+  .edge {
     display: none;
     position: absolute;
     inset-block: 0;
@@ -251,11 +308,11 @@ sheet.replaceSync(`
     pointer-events: none;
   }
 
-  :host(.nowrap) #edge {
+  :host(.nowrap) .edge {
     display: block;
   }
 
-  #strip {
+  .strip {
     position: sticky;
     inset-inline-start: calc(-1 * (var(--views-padding-inline, 0px) + var(--views-gutter-size)));
     inline-size: calc(var(--views-padding-inline, 0px) + var(--views-gutter-size));
@@ -270,12 +327,14 @@ sheet.replaceSync(`
 
   /* Forced colours drop backgrounds, which are all a caret shows. */
   @media (forced-colors: active) {
-    #carets > i {
+    #carets > i,
+    #foot-carets > i {
       forced-color-adjust: none;
       background: CanvasText;
     }
 
-    #ends > i {
+    #ends > i,
+    #foot-ends > i {
       forced-color-adjust: none;
       background: Highlight;
     }
@@ -309,7 +368,7 @@ sheet.replaceSync(`
   }
 `)
 
-const propNames = ['showing', 'edits', 'place', 'keep', 'asks', 'reach', 'question', 'carets', 'regions', 'pin']
+const propNames = ['showing', 'edits', 'place', 'keep', 'asks', 'reach', 'question', 'carets', 'regions', 'pin', 'foot']
 
 // A reading of the text in view is kept until the server has given back
 // a later one: it is given back by a screen that may have been drawn
@@ -379,6 +438,11 @@ function readProps(host) {
     carets: carets(),
     regions: regions(),
     pin: pin(),
+    foot: foot(),
+  }
+  function foot() {
+    const value = object('foot', { rows: 0, from: 0, point: false })
+    return Number.isInteger(value.rows) && value.rows >= 0 && Number.isInteger(value.from) && typeof value.point === 'boolean' ? value : fail('foot')
   }
   function place() {
     const value = numbered('place')
@@ -480,6 +544,14 @@ function start(host, root) {
   const ask = () => props.reach
   const near = () => props.reach / 2
   const doc = () => host.children[1]
+  // The rows drawn below the part that scrolls, in a box of their own
+  // while there are any. The page holds all of them, so none of what
+  // sizes, asks for or places rows is told of them but how many they are.
+  const footLines = () => (host.children[3]?.slot === 'foot' ? host.children[3] : null)
+  const parts = () => (footLines() === null ? [doc()] : [doc(), footLines()])
+  let foot = null
+  let footKey = ''
+  let footHand = false
   // The stand-ins and the lines between them are the host's first three
   // children, in that order; what follows them is not the scroller's.
   const live = () => props !== null && host.children.length >= 3
@@ -552,6 +624,7 @@ function start(host, root) {
   const length = () => scroller.clientHeight
   const lengthAcross = () => scroller.clientWidth
   const outer = () => scroller.offsetHeight
+  const footSize = () => foot?.box.offsetHeight ?? 0
 
   // Positions are read against the view's own corner, so they are where
   // the reader sees a thing.
@@ -577,13 +650,13 @@ function start(host, root) {
   // padding, at most a quarter of the box, so that two margins never
   // meet. The room at the text's start shows no text however little is
   // left beside it, so it counts whole.
-  function padding() {
-    const c = getComputedStyle(scroller)
+  function padding(box = scroller) {
+    const c = getComputedStyle(box)
     const within = (px, size) => Math.min(parseFloat(px) || 0, size / 4)
     const strip = textEdge()
-    const room = Math.max(0, scroller.clientWidth - strip)
+    const room = Math.max(0, box.clientWidth - strip)
     return {
-      top: within(c.scrollPaddingTop, scroller.clientHeight), bottom: within(c.scrollPaddingBottom, scroller.clientHeight),
+      top: within(c.scrollPaddingTop, box.clientHeight), bottom: within(c.scrollPaddingBottom, box.clientHeight),
       left: strip + within(parseFloat(c.scrollPaddingLeft) - strip, room), right: within(c.scrollPaddingRight, room),
     }
   }
@@ -787,6 +860,8 @@ function start(host, root) {
       top, left, lay, basis,
       lo: s.lo, starts: s.starts, edits: [],
       size: outer(),
+      foot: footSize(),
+      last: offset() >= range - 1,
       at: top.blank ? 0 : s.starts[top.i - s.lo],
       along: offset(), across: offsetAcross(),
       // At the end of its range a view is at its end though the last
@@ -928,6 +1003,8 @@ function start(host, root) {
       guest = null
       unseen = true
       placedAcross = 0
+      footHand = false
+      foot?.box.scrollTo(0, 0)
     }
   }
 
@@ -1003,9 +1080,11 @@ function start(host, root) {
     }
   }
 
+  const inFoot = (el) => footLines()?.contains(el) === true
+
   const rowTop = (pos, side) => {
     const c = read(rowsNear(ownMarks(), pos), 0, foreign).caret(pos, side)
-    return c === null ? null : c.top - corner().y
+    return c === null || inFoot(c.el) ? null : c.top - corner().y
   }
 
   // The reading the server gave back, where the text has changed since
@@ -1059,6 +1138,13 @@ function start(host, root) {
       const from = offset()
       unpin()
       write(extent(), undefined, from)
+    } else if (held.last && !hand && held.foot !== footSize()) {
+      // The foot takes its room from the end of what is shown, which is
+      // what a reader at the end reads.
+      const from = offset()
+      unpin()
+      write(extent(), undefined, from)
+      moved ||= offset() !== from
     } else if (held.start && !hand) {
       // At offset 0 with nothing undrawn above, nothing above can change.
     } else if (held.end && !hand && !resized && held.size === outer()) {
@@ -1126,10 +1212,12 @@ function start(host, root) {
   const foreign = (el) => el.localName === host.localName
 
   // The marks the view's own lines hold, in the order of their
-  // positions.
+  // positions. A node the foot starts inside is drawn around the foot
+  // again, and its mark there names a position before rows above.
   function ownMarks() {
-    const marks = doc().querySelectorAll('[data-tuna-at]')
-    if (doc().querySelector(host.localName) === null) return marks
+    const marks = parts().length === 1 ? doc().querySelectorAll('[data-tuna-at]')
+      : [...doc().querySelectorAll('[data-tuna-at]'), ...[...footLines().querySelectorAll('[data-tuna-at]')].filter((el) => !(placeOf(el)?.at < props.foot.from))]
+    if (parts().every((lines) => lines.querySelector(host.localName) === null)) return marks
     return [...marks].filter((el) => {
       for (let e = el.parentElement; e !== host; e = e.parentElement) if (foreign(e)) return false
       return true
@@ -1158,7 +1246,7 @@ function start(host, root) {
     }
     const rowOf = (mark) => {
       const row = mark.closest('[data-tuna-row]')
-      return row !== null && row !== doc() && doc().contains(row) ? row : mark
+      return row !== null && parts().some((lines) => row !== lines && lines.contains(row)) ? row : mark
     }
     if (lo === 0) return []
     // A mark that names no position, as a keymap's, holds no row of POS.
@@ -1166,7 +1254,10 @@ function start(host, root) {
     const row = rowOf(marks[lo - 1])
     let next = lo
     while (next < marks.length && row.contains(marks[next])) next++
-    return next < marks.length ? [row, rowOf(marks[next])] : [row]
+    // Between the last row drawn above the foot and the foot itself lie
+    // rows that are not drawn.
+    if (next === marks.length || (inFoot(marks[next]) && !inFoot(row) && +host.children[2].dataset.tunaCount > 0)) return [row]
+    return [row, rowOf(marks[next])]
   }
 
   // Where the caret of a cursor is painted, against the window: at the
@@ -1188,7 +1279,7 @@ function start(host, root) {
       const line = parseFloat(getComputedStyle(c.el).lineHeight)
       const tall = line > c.bottom - c.top
       const middle = (c.top + c.bottom) / 2
-      return { x: c.x, top: tall ? middle - line / 2 : c.top, bottom: tall ? middle + line / 2 : c.bottom }
+      return { x: c.x, top: tall ? middle - line / 2 : c.top, bottom: tall ? middle + line / 2 : c.bottom, el: c.el }
     }
   }
 
@@ -1211,25 +1302,101 @@ function start(host, root) {
   // ends are is the server's to say; where each lies is read again
   // whenever the layout may have changed.
   function paintCarets() {
-    const carets = []
-    const ends = []
+    const above = { box: caretBox, carets: [], ends: [] }
+    const below = foot === null ? null : { box: foot.carets, carets: [], ends: [] }
+    let point = null
     if (live()) {
-      const o = caretBox.getBoundingClientRect()
-      const [left, top] = [o.left, o.top]
+      for (const part of below === null ? [above] : [above, below]) part.corner = part.box.getBoundingClientRect()
+      const partOf = (c) => (below !== null && inFoot(c.el) ? below : above)
       const shown = displayed(host)
       const caretAt = caretsAt(ownMarks(), shown?.shift)
       const region = shown === null ? null : shownRegion(shown)
       for (const [pos, side, primary] of shown === null ? props.carets : [[shown.cursor.point, shown.cursor.side, true]]) {
         const c = caretAt(pos, side)
-        if (c !== null) carets.push({ part: primary ? 'caret primary' : 'caret', x: Math.min(c.x - left, caretBox.clientWidth - 2), y: c.top - top, size: c.bottom - c.top })
+        if (c === null) continue
+        const { box, corner, carets } = partOf(c)
+        carets.push({ part: primary ? 'caret primary' : 'caret', x: Math.min(c.x - corner.left, box.clientWidth - 2), y: c.top - corner.top, size: c.bottom - c.top })
+        if (primary && carets === below?.carets) point = { ...carets[carets.length - 1], wide: 2 }
       }
+      if (point === null && shown === null && props.foot.point) point = outlinedInFoot()
       for (const pos of region === null ? props.regions.ends : region.ends) {
         const c = caretAt(pos, 1)
-        if (c !== null) ends.push({ part: 'region-end', x: c.x - left, y: c.top - top, size: c.bottom - c.top })
+        if (c === null) continue
+        const { corner, ends } = partOf(c)
+        ends.push({ part: 'region-end', x: c.x - corner.left, y: c.top - corner.top, size: c.bottom - c.top })
       }
     }
-    lay(caretBox, carets)
-    lay(endBox, ends)
+    lay(caretBox, above.carets)
+    lay(endBox, above.ends)
+    if (below === null) return
+    lay(foot.carets, below.carets)
+    lay(foot.ends, below.ends)
+    followInFoot(point)
+  }
+
+  // A cursor on an item that stands alone is an outline on the item.
+  function outlinedInFoot() {
+    const el = [...footLines().querySelectorAll('.at-cursor.primary')].find((el) => el.closest(host.localName) === host)
+    if (el === undefined) return null
+    const o = foot.carets.getBoundingClientRect()
+    const { along, across } = spanOf(el, { x: o.left, y: o.top })
+    return { x: across[0], y: along[0], size: along[1] - along[0], wide: across[1] - across[0] }
+  }
+
+  // The foot shows the cursor in it after every paint, until a hand
+  // scrolls it; then again once the cursor or its row has moved, or the
+  // foot has another size. C is the cursor's box from the foot's content.
+  function followInFoot(c) {
+    const { box } = foot
+    const key = c === null ? '' : `${c.x} ${c.y} ${c.size} ${box.clientWidth} ${box.clientHeight}`
+    if (key === footKey && (footHand || c === null)) return
+    footKey = key
+    footHand = false
+    if (c === null) return
+    const pad = padding(box)
+    const [y, x] = [c.y - box.scrollTop, c.x - box.scrollLeft]
+    const down = least(y, y + c.size, pad.top, box.clientHeight - pad.bottom)
+    const over = least(x, x + c.wide, pad.left, box.clientWidth - pad.right)
+    if (down !== 0) box.scrollTop += down > 0 ? Math.ceil(down) : Math.floor(down)
+    if (over !== 0) box.scrollLeft += over > 0 ? Math.ceil(over) : Math.floor(over)
+  }
+
+  function layFoot() {
+    const lines = footLines()
+    if (lines === null && foot !== null) {
+      resized.unobserve(foot.box)
+      foot.box.remove()
+      foot = null
+    } else if (lines !== null && foot === null) {
+      const slot = slotOf('foot')
+      const [ends, carets] = [boxOf('foot-ends'), boxOf('foot-carets')]
+      const content = boxOf('foot-content', edgeBox('foot-edge', 'foot-strip'), slot, ends, carets)
+      foot = { box: boxOf('foot', content), content, ends, carets }
+      // What a plugin draws there may keep the cursor clear of its edges.
+      foot.box.part.add('foot')
+      footHand = false
+      foot.box.addEventListener('wheel', onFootWheel, { passive: true })
+      for (const type of ['pointerdown', 'touchmove']) foot.box.addEventListener(type, onFootHand, { passive: true })
+      scroller.after(foot.box)
+      resized.observe(foot.box)
+    }
+    foot?.box.classList.toggle('point', props.foot.point)
+  }
+  const onFootHand = (e) => {
+    if (e.type !== 'pointerdown' || e.target === foot.box) footHand = true
+  }
+  // A foot with nothing more to scroll the wheel's way passes it to the
+  // part above, as a box inside that part would.
+  const onFootWheel = (e) => {
+    const down = e.deltaY
+    if (e.ctrlKey || down === 0) return
+    const scrolls = (el) => {
+      if (!(el instanceof Element) || el.scrollHeight <= el.clientHeight || !/auto|scroll/.test(getComputedStyle(el).overflowY)) return false
+      return down < 0 ? el.scrollTop > 0 : el.scrollTop + el.clientHeight < el.scrollHeight - 1
+    }
+    const path = e.composedPath()
+    if (path.slice(0, path.indexOf(foot.box) + 1).some(scrolls)) footHand = true
+    else scroller.scrollTop += down * (e.deltaMode === 1 ? cell().lh : e.deltaMode === 2 ? length() : 1)
   }
 
   // The stretches this view has in the shared highlights. A morph puts
@@ -1289,7 +1456,7 @@ function start(host, root) {
     const { point, mark } = shown.cursor
     if (mark === null || mark === point) return { text: [], ends: [] }
     const held = [Math.min(mark, point), Math.max(mark, point)]
-    return { text: [held], ends: read([doc()], 0, foreign, shown.shift).breaks(...held) }
+    return { text: [held], ends: read(parts(), 0, foreign, shown.shift).breaks(...held) }
   }
 
   function colourRegion() {
@@ -1303,10 +1470,10 @@ function start(host, root) {
     }
     uncolour()
     if (text.length === 0) return
-    const reader = read([doc()], 0, foreign, shown?.shift)
+    const reader = read(parts(), 0, foreign, shown?.shift)
     // Of the spans above the region, the outermost: what one holds is
     // above the region with it.
-    const above = [...doc().querySelectorAll(aboveSelector)].filter((el) => el.parentElement.closest(aboveSelector) === null)
+    const above = parts().flatMap((lines) => [...lines.querySelectorAll(aboveSelector)]).filter((el) => el.parentElement.closest(aboveSelector) === null)
     const backed = new Map()
     for (const [from, to] of text) {
       for (const [[first, start], [last, end]] of reader.stretches(from, to)) {
@@ -1334,14 +1501,14 @@ function start(host, root) {
   }
 
   // What a placement or a keep names: an element by its id, or the
-  // primary cursor's caret.
+  // primary cursor's caret, which in the foot is nowhere to scroll to.
   function named(to) {
     if (to === true) {
       const primary = props.carets.find((c) => c[2])
       const shown = displayed(host)
       const c = shown !== null ? caretsAt(ownMarks(), shown.shift)(shown.cursor.point, shown.cursor.side)
         : primary === undefined ? null : caretsAt(ownMarks())(primary[0], primary[1])
-      if (c === null) return null
+      if (c === null || inFoot(c.el)) return null
       const o = corner()
       return { along: [c.top - o.y, c.bottom - o.y], across: [c.x - o.x, c.x - o.x + 2] }
     }
@@ -1491,6 +1658,13 @@ function start(host, root) {
       owed ||= hand
       return true
     }
+    // With every row in the foot there is none to lay a place by.
+    if (s.total === 0) {
+      placed = p.n
+      stepped = p.by || p.cells ? { n: p.n, went: [0, 0] } : null
+      owed = true
+      return true
+    }
     const { ch, lh } = cell()
     if (names(p.to) && named(p.to) === null) return false
     if (Array.isArray(p.to) && box(s, p.to[0]) === null) return false
@@ -1596,13 +1770,14 @@ function start(host, root) {
   // page, not whether that screen arrived.
   function keep(s) {
     const e = props.edits
+    const all = s.total + props.foot.rows
     if (version !== undefined && e.version !== version) {
       // The widest row may be among those an edit took.
       widest = 0
       if (e.kept && e.since === version && total !== null) {
         const [before, after] = e.kept
         const from = total - after
-        const shift = s.total - total
+        const shift = all - total
         const to = (n) => (n < before ? n : n >= from ? n + shift : null)
         rows.renumber(to)
         const cut = lines
@@ -1621,7 +1796,7 @@ function start(host, root) {
       }
     }
     version = e.version
-    total = s.total
+    total = all
   }
 
   // After a screen, a resize or a font: measure, size the stand-ins, and
@@ -1629,6 +1804,7 @@ function start(host, root) {
   function settle() {
     due = true
     changed()
+    if (props !== null) layFoot()
     if (!live()) {
       if (!hand) unpin()
       colourRegion()
@@ -1760,6 +1936,7 @@ function start(host, root) {
     const pin = readPin(s)
     if (pin !== null) facts.pin = pin
     if (placed !== null) facts.placed = placed
+    if (props.foot.rows > 0) facts.foot = props.foot.rows
     if (sized) facts.cells = cells
     if (asking) {
       facts.ask = { rows: [down.lo, down.hi], pieces: across }
@@ -1896,20 +2073,29 @@ function start(host, root) {
     const { rows, cursors } = question
     const cursor = (c) => Array.isArray(c) && Number.isInteger(c[0]) && (c[1] === 1 || c[1] === -1) && (c[2] === null || Number.isFinite(c[2]))
     if (!Number.isInteger(rows) || rows === 0 || !Array.isArray(cursors) || !cursors.every(cursor)) return { state: 'unsupported' }
-    const parts = []
+    const drawn = []
     for (const el of host.children) {
       if (el.slot !== 'measure') continue
       const [lo, hi] = [el.getAttribute('data-tuna-from'), el.getAttribute('data-tuna-to')]
       if (lo === null || hi === null) return { state: 'unsupported' }
-      parts.push({ el, before: +lo !== 0, after: +hi !== s.total })
+      drawn.push({ el, before: +lo !== 0, after: +hi !== s.total + props.foot.rows })
     }
-    parts.push({ el: doc(), before: (s.lo ?? 0) !== 0, after: s.hi !== s.total })
+    const own = { el: doc(), before: (s.lo ?? 0) !== 0, after: s.hi !== s.total }
+    drawn.push(own)
+    if (footLines() !== null) {
+      const below = { el: footLines(), before: s.hi !== s.total, after: false }
+      if (!below.before) {
+        own.below = below
+        below.above = own
+      }
+      drawn.push(below)
+    }
     const to = []
     const short = []
     const ended = []
     const absent = []
     for (let i = 0; i < cursors.length; i++) {
-      const found = landing(parts, cursors[i], rows, foreign)
+      const found = landing(drawn, cursors[i], rows, foreign)
       if (found.state === 'unsupported') return { state: 'unsupported' }
       // No row of the cursor is here to read: the server says which
       // cursors it drew none for.
@@ -1930,7 +2116,7 @@ function start(host, root) {
   function shown() {
     const known = new Map()
     const seen = new Set()
-    for (const mark of doc().querySelectorAll('[data-tuna-range]')) {
+    for (const mark of parts().flatMap((lines) => [...lines.querySelectorAll('[data-tuna-range]')])) {
       const i = Number(mark.getAttribute('data-tuna-range'))
       if (!seen.has(i) && shows(mark, known)) seen.add(i)
     }
@@ -1995,7 +2181,7 @@ function start(host, root) {
     }
     moving = 0
     if (unseen && placed === props.place.n && covered(s)) unseen = false
-    setStyle(content, 'opacity', unseen ? '0' : null)
+    for (const el of foot === null ? [content] : [content, foot.content]) setStyle(el, 'opacity', unseen ? '0' : null)
     due ||= !asked && wanted(s, rows, length()).short
     // Facts kept while nothing posts them stay owed, a rest among them.
     // What following the layer's caret owes waits for a screen: a held
@@ -2101,7 +2287,7 @@ function start(host, root) {
     known = look()
     // A hand's scroll may come and end within one frame, with no
     // capture between: it has left the end, or come to it, by then.
-    if (hand && held !== null) held.end = offset() >= extent() - length() - 1
+    if (hand && held !== null) held.end = held.last = offset() >= extent() - length() - 1
     onFrame()
   }
   const onScrollEnd = () => {
@@ -2126,6 +2312,10 @@ function start(host, root) {
   // element, for as long as a finger is down.
   const lifts = new Set()
   const onTouch = (e) => {
+    // A finger on what floats holds no text. One that goes on to scroll
+    // is known by its scroll, and a tap must leave the view where the
+    // command it runs puts it.
+    if (e.composedPath().some((el) => el.classList?.contains('float'))) return
     touches++
     if (e.target !== scroller) {
       lifts.add(e.target)
@@ -2163,6 +2353,7 @@ function start(host, root) {
   // observer saw is settled at the next frame, which also tells it.
   const seen = new WeakMap()
   let watched = null
+  let watchedFoot = null
   const resized = new ResizeObserver((entries) => {
     for (const entry of entries) {
       const r = entry.target.getBoundingClientRect()
@@ -2180,7 +2371,12 @@ function start(host, root) {
       resized.observe(doc())
       watched = doc()
     }
-    for (const el of [scroller, watched, sample]) {
+    if (footLines() !== watchedFoot) {
+      if (watchedFoot !== null) resized.unobserve(watchedFoot)
+      watchedFoot = footLines()
+      if (watchedFoot !== null) resized.observe(watchedFoot)
+    }
+    for (const el of [scroller, watched, sample, ...(foot === null ? [] : [foot.box, watchedFoot])]) {
       const r = el.getBoundingClientRect()
       seen.set(el, { w: r.width, h: r.height })
     }
@@ -2277,6 +2473,10 @@ function start(host, root) {
       } finally {
         changes.takeRecords()
         watch()
+        // Text taken out of the foot gives its room to the part above, for
+        // as long as it is out, so an offset near the end is moved back
+        // and no later look finds why.
+        if (foot !== null) clamped()
       }
     },
     paint() {
@@ -2285,7 +2485,9 @@ function start(host, root) {
     },
     reveal() {
       if (hand || !live()) return
-      armed = true
+      // The foot shows its cursor as it is painted, and what a move there
+      // brought into view above would be the end a view may be kept at.
+      if (!props.foot.point) armed = true
       onFrame()
     },
     stop() {
@@ -2298,10 +2500,37 @@ function start(host, root) {
       clearTimeout(again)
       unpin()
       uncolour()
+      foot?.box.remove()
       content.style.removeProperty('opacity')
       content.style.removeProperty('--views-floor')
     },
   }
+}
+
+function boxOf(id, ...children) {
+  const el = document.createElement('div')
+  el.id = id
+  el.append(...children)
+  return el
+}
+
+function floatBox(name) {
+  const el = boxOf(name, slotOf(name))
+  el.className = 'float'
+  return el
+}
+
+function slotOf(name) {
+  const el = document.createElement('slot')
+  el.name = name
+  return el
+}
+
+function edgeBox(edge, strip) {
+  const el = boxOf(edge, boxOf(strip))
+  el.className = 'edge'
+  el.firstChild.className = 'strip'
+  return el
 }
 
 // A view's rows are the document's and stay in the page's scope, so the
@@ -2314,23 +2543,17 @@ customElements.define('tuna-scroller', class extends HTMLElement {
 
   connectedCallback() {
     if (this.shadowRoot === null) {
-      const box = (id, ...children) => {
-        const el = document.createElement('div')
-        el.id = id
-        el.append(...children)
-        return el
-      }
       const root = this.attachShadow({ mode: 'open' })
       root.adoptedStyleSheets = [sheet]
-      const text = box('sample')
+      const text = boxOf('sample')
       text.textContent = 'The quick brown fox jumps over the lazy dog 0123456789'
-      const measured = document.createElement('slot')
-      measured.name = 'measure'
-      const scroller = box('scroller', box('content', box('edge', box('strip')), box('text', document.createElement('slot')), box('measure', measured), box('ends'), box('carets')))
+      const scroller = boxOf('scroller', floatBox('float-start'),
+                             boxOf('content', edgeBox('edge', 'strip'), boxOf('text', document.createElement('slot')), boxOf('measure', slotOf('measure')), boxOf('ends'), boxOf('carets')),
+                             floatBox('float-end'))
       // What a plugin draws beside a view follows its scroll by this name.
       scroller.part.add('scroller')
       root.append(scroller,
-                  box('cell'), box('font', text))
+                  boxOf('cell'), boxOf('font', text))
     }
     this.#running = start(this, this.shadowRoot)
   }

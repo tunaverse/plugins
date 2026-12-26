@@ -10,7 +10,9 @@
 ;; This module defines do as a command, so its own code loops with named
 ;; let.
 
-(module %convert (blocks->datums)
+(module %convert (blocks->datums keep-line-breaks?)
+
+  (define keep-line-breaks? (make-thread-parameter #f))
 
   (define (blocks->datums records first)
     (let loop ([records records] [key first] [acc `()])
@@ -75,7 +77,7 @@
   (define (inline->datums x in-link? acc)
     (cond
       [(markdown-text? x) (cons (markdown-text-string x) acc)]
-      [(markdown-line-break? x) (cons (if (markdown-line-break-hard? x) "\n" " ") acc)]
+      [(markdown-line-break? x) (cons (if (or (markdown-line-break-hard? x) (keep-line-breaks?)) "\n" " ") acc)]
       [(markdown-span? x)
        (cons (apply (case (markdown-span-kind x)
                       [(emphasis) rich-text:emphasis]
@@ -121,9 +123,14 @@
   (unless (string? text)
     (assertion-violation who "not a string" text)))
 
-(define (blocks text)
-  (%check-text `markdown:blocks text)
-  (blocks->datums (markdown-parse text) 0))
+(define blocks
+  (case-lambda
+    [(text) (blocks text #f)]
+    ;; As some who write Markdown mean it, such as one who types a message.
+    [(text every-line-break?)
+     (%check-text `markdown:blocks text)
+     (parameterize ([keep-line-breaks? (and every-line-break? #t)])
+       (blocks->datums (markdown-parse text) 0))]))
 
 (define (unfinished-blocks text)
   (%check-text `markdown:unfinished-blocks text)

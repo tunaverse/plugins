@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (json) (hooks) (web) (views) (layout) (buffers) (document)
+(import (tuna) (test) (test-runner) (test-user) (test-browser) (cdp) (cdp page) (json) (hooks) (web) (views) (layout) (buffers) (document)
         (editing) (keys) (commands) (ask) (options) (tables) (haml) (isearch) (modes) (indentation) (web-test relay) (views-test box) (views-test settled))
 
 (define page (test-browser:open (page-options [width 1000] [height 700]) web-test/relay:script))
@@ -16,6 +16,9 @@
 (layout:switch-to-buffer b)
 
 (define v (layout:selected-view))
+
+(commands:define-command (empty-line) "Empties the first line." (buffers:replace! b 1 (- (document:length (buffers:document b)) 2) ""))
+(keys:bind! keys:global "<f5>" empty-line)
 
 (define (text) (document:text (buffers:document b)))
 
@@ -464,7 +467,7 @@
   (dispatch! "insertReplacementText" "Z" '(0 . 1) '(0 . 3))
   (check-equal? '("abcd" "") (lines))
   (check-equal? '((edit "" #(#("t3" 0) #("t4" 0))) (edit "Z" #(null null))) (posted!))
-  (check-equal? '((views:input-position "the page could not name the place in the text it showed"))
+  (check-equal? '((views:typed-position "the page could not name the place in the text it showed"))
     (refusals (lambda () (release!) (quiet!))))
   (check-equal? "abcd\n" (text)))
 
@@ -514,6 +517,20 @@
           (lambda () (select! '(0 . 8) '(0 . 4)))
           (lambda () (dispatch! "insertReplacementText" "Z" '(0 . 4) '(0 . 8)))
           (lambda () (dispatch! "insertText" "Z" '(0 . 4))))))
+
+(test "words typed behind a key that empties the line stay in sight at point once its screen comes, before Tuna has them, and go there"
+  (set-text! "hello world\n" 12)
+  (hold!)
+  (press-held! "F5")
+  (dispatch! "insertText" "some" #f)
+  (dispatch! "insertText" " words" #f)
+  (check-equal? "hello worldsome words" (line 0))
+  (relay "send(0)")
+  (test-runner:wait-until (lambda () (equal? "\n" (text))))
+  (settle!)
+  (check-equal? '("some words" #(0 10)) (list (line 0) (caret-line)))
+  (check-equal? '() (refusals (lambda () (release!) (quiet!))))
+  (check-equal? '("some words\n" 11) (list (text) (views:point v))))
 
 (define (edits-twice buffer e)
   (when (equal? "twice" (buffers:piece-text (buffers:edit-inserted e)))
@@ -720,6 +737,28 @@
   (wait-for-text "say Apple\nanother\n")
   (quiet!)
   (check-equal? '("say Apple" "another" "") (lines)))
+
+(test "a word an input method composes where a tap put the caret, in text that had changed, is refused with the tap, and not put where point was"
+  (set-text! "hello world\nlast\n" 18)
+  (hold!)
+  (relay "holdStream()")
+  (buffers:replace! b 1 12 "HELLO")
+  (views:set-point! v 7)
+  (test-user:settle)
+  (select! '(0 . 4))
+  (test-runner:wait-until (lambda () (= 1 (posted-count))))
+  (compose! "wor")
+  (let ([told (refusals
+                (lambda ()
+                  (relay "send(0)")
+                  (relay "sendStream()")
+                  (settle!)
+                  (compose! "word")
+                  (cdp! "Input.insertText" '("text" . "word"))
+                  (release!)
+                  (quiet!)))])
+    (check-equal? '((views:input-position "the text it names has changed") (editing:edit-input "the text the cursor was put in has changed")) told))
+  (check-equal? "HELLO\nlast\n" (text)))
 
 (test "a screen puts the caret beside an escape in text, never in the escape"
   (for-each

@@ -26,15 +26,22 @@ function caretAt(x, y) {
   return range && within(range.startContainer, range.startOffset)
 }
 
+// The lines of the part of VIEW that X, Y is in. Rows scrolled out of one
+// part lie under the other, so where rows are laid does not tell.
+function linesUnder(view, x, y) {
+  const foot = view.children[3]
+  return foot?.slot === 'foot' && view.shadowRoot.elementFromPoint(x, y)?.closest('#foot') != null ? foot : view.children[1]
+}
+
 // A browser gives a point outside text it edits no place in that text, so
 // one in the view beside the rows is asked about at their edge, and one
 // past them is their end or start.
 function caretUnder(target, x, y) {
-  const host = editable()
-  if (host === null || target !== host.parentElement) return caretAt(x, y)
-  const r = host.getBoundingClientRect()
-  if (y < r.top) return { node: host.firstElementChild ?? host, offset: 0 }
-  const last = host.lastElementChild ?? host
+  if (target !== editable()?.parentElement) return caretAt(x, y)
+  const lines = linesUnder(target, x, y)
+  const r = lines.getBoundingClientRect()
+  if (y < r.top) return { node: lines.firstElementChild ?? lines, offset: 0 }
+  const last = lines.lastElementChild ?? lines
   if (y >= r.bottom) return { node: last, offset: last.childNodes.length }
   return caretAt(Math.min(Math.max(x, r.left), r.right - 1), y)
 }
@@ -57,10 +64,10 @@ function inText(caret, within) {
 
 // The row of the view beside Y, where a press on the strip beside the
 // text is: what is under the strip is hidden, so nothing of it is named.
-function rowBeside(view, y) {
+function rowBeside(view, lines, y) {
   let best = null
   let least = Infinity
-  for (const row of view.querySelectorAll('[data-tuna-row]')) {
+  for (const row of lines.querySelectorAll('[data-tuna-row]')) {
     if (row.parentElement.closest(view.localName) !== view) continue
     const r = boxOf(row)
     const d = Math.max(r.top - y, y - r.bottom, 0)
@@ -80,8 +87,8 @@ export function spotUnder(target, x, y) {
   if (mark === null) return null
   const r = boxOf(mark)
   const spot = { at: marksFrom(mark), in: [share((x - r.left) / r.width), share((y - r.top) / r.height)] }
-  if (target.shadowRoot?.elementFromPoint(x, y)?.id === 'strip') {
-    const row = rowBeside(target, y)
+  if (target.shadowRoot?.elementFromPoint(x, y)?.classList.contains('strip')) {
+    const row = rowBeside(target, linesUnder(target, x, y), y)
     if (row !== null) spot.caret = caretName(row, 0) ?? [row.getAttribute('data-tuna-at'), 0]
     spot.strip = true
     return { mark, spot }
@@ -170,6 +177,13 @@ function wheel(ctx, e) {
 let touching = false
 window.addEventListener('pointerdown', (e) => { touching = e.pointerType === 'touch' }, { capture: true })
 
+function acts(target, host) {
+  for (let e = target; e !== null && e !== host; e = e.parentElement) {
+    if (e.hasAttribute('data-click') || /(^| )k\d/.test(e.getAttribute('data-tuna-at') ?? '')) return true
+  }
+  return false
+}
+
 // Elsewhere a finger scrolls, and its tap comes as a mouse's press.
 const fingerDrags = '[data-finger-drags]'
 
@@ -177,10 +191,12 @@ function natively(target) {
   if (!touching) return false
   const host = target.closest('[contenteditable]')
   if (host === null || host.contentEditable !== 'true') return false
-  for (let e = target; e !== host; e = e.parentElement) {
-    if (e.hasAttribute('data-click') || /(^| )k\d/.test(e.getAttribute('data-tuna-at') ?? '')) return false
-  }
-  return true
+  return !acts(target, host)
+}
+
+// The page cannot tell what no one types in, so a plugin marks it.
+function typeable(target, view) {
+  return !acts(target, view) && target.closest('[data-read-only]') === null
 }
 
 action({
@@ -208,7 +224,8 @@ action({
         const { mark, spot } = found
         // iOS opens the keyboard only for a focus made while a touch is
         // handled, which the next screen's is not.
-        if (touching && editable()?.parentElement.contains(e.target) && !editable().contains(e.target)) focusText()
+        const view = editable()?.parentElement
+        if (touching && view?.contains(e.target) && !editable().contains(e.target) && typeable(e.target, view)) focusText()
         // Taking the press keeps the browser from selecting text.
         e.preventDefault()
         press = { x: e.clientX, y: e.clientY, at: e.timeStamp, button, mask: masks[e.button], clicks: e.detail, drag: false, marked: markedFrom(mark), told: '' }

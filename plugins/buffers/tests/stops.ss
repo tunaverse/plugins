@@ -42,6 +42,17 @@
   (check-equal? '(1 2 3 4) (buffers-test:all-stops (buffers-test:fresh "ab\n")))
   (check-equal? '(2 4 5 6) (buffers-test:all-stops (buffers-test:fresh (buffers-test/md:doc '() (buffers-test/md:para '() "x" (buffers-test/cards:field '() "a\n") "\n"))))))
 
+(buffers:define-layer locked (read-only))
+
+(test "where an empty block nested in read-only text meets one typed in, the cursor stands where typing goes, and read-only text alone keeps its stops"
+  (let* ([b (buffers-test:fresh (buffers-test/md:doc '() (buffers-test/lists:bulleted '() (buffers-test/md:item '() "")) (buffers-test/md:para '() "typed\n")))]
+         [item 3] [typed 6])
+    (check-equal? (list item item) (list (buffers:stop b item) (buffers:stop b typed)))
+    (buffers:set-spans! (buffers:layer b locked) 0 (document:length (buffers:document b)) '((1 5 ())))
+    (check-equal? (list typed typed) (list (buffers:stop b item) (buffers:stop b typed)))
+    (buffers:set-spans! (buffers:layer b locked) 0 (document:length (buffers:document b)) '((1 13 ())))
+    (check-equal? (list item item) (list (buffers:stop b item) (buffers:stop b typed)))))
+
 (test "backspace at the start of a block joins it to the one before, as deleting a newline joins two lines"
   (let ([md (fresh-md)])
     (buffers-test:backspace! md (at md "|Alpha"))

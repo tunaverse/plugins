@@ -25,7 +25,11 @@
          (when (equal? key "broken") (error 'agents-test "cannot end"))
          (when (equal? key "pauses") (suspend (lambda (resume) (set! %resume resume))))
          (unless (equal? key "slow") (agents:gone! source key))))
-  (answer (lambda (key id value) (note! (list 'answer key id value)))))
+  (answer (lambda (key id value) (note! (list 'answer key id value))))
+  ;; The subagent keyed "shown" alone can be opened on its own.
+  (open-subagent (lambda (key keys)
+                   (and (equal? keys '("shown"))
+                        (begin (note! (list 'open-subagent key keys)) #t)))))
 
 (define (time ms) (make-time 'time-utc (* 1000000 (mod ms 1000)) (div ms 1000)))
 
@@ -86,7 +90,14 @@
 (define (take-messages!) (let ([all (reverse %messages)]) (set! %messages '()) all))
 
 (define (forget-all!)
-  (for-each (lambda (a) (agents:mark-seen! a) (agents:gone! source (cadr (agents:id a)))) (agents:all))
+  ;; A subagent's failure stays until it is opened, so what has gone is
+  ;; looked at again.
+  (for-each (lambda (a)
+              (let ([key (cadr (agents:id a))])
+                (agents:mark-seen! a)
+                (agents:gone! source key)
+                (let ([left (agents:agent source key)]) (when left (agents:mark-seen! left)))))
+    (agents:all))
   (take-done!)
   (take-statuses!)
   (take-messages!)

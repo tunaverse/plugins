@@ -6,23 +6,36 @@
 @layer defaults {
   /* Lines across a wide window are too long to read; the column keeps 80
      columns of code inside a code block's padding. */
-  .chat {
+  .chat,
+  .chat-column {
     max-inline-size: calc(var(--tuna-size-content-4) + 2 * var(--tuna-space-5));
     margin-inline: auto;
-    padding-block: var(--tuna-space-4);
     padding-inline: var(--tuna-space-5);
+  }
+
+  .chat {
+    padding-block: var(--tuna-space-4);
+  }
+
+  /* The chat is drawn twice, its conversation and questions in the part
+     that scrolls and the rest in the view's foot, each with the chat
+     around it. */
+  .chat:has(> .node > .chat-transcript) {
+    padding-block-end: var(--tuna-space-3);
+  }
+
+  .chat:has(> .node > .chat-prompt),
+  .chat:has(> .node > .chat-parent-line) {
+    padding-block-start: 0;
   }
 
   .chat-transcript > .node + .node > .node > * {
     margin-block-start: var(--tuna-space-6);
   }
 
-  /* The user's own text keeps the code font, size and line height, as
-     typed, even where it reads as Markdown. */
+  /* Code in it stands out from the message's own background. */
   .chat-user-message {
-    --tuna-font-ui: var(--tuna-font-code);
-    --tuna-font-size-prose: var(--tuna-font-size-code);
-    --tuna-line-height-prose: var(--tuna-line-height-code);
+    --rich-text-code-block-background: var(--tuna-surface);
     padding-block: var(--tuna-space-3);
     padding-inline: var(--tuna-space-4);
     background: var(--chat-user-message-background, var(--tuna-surface-subtle));
@@ -31,6 +44,8 @@
   }
 
   .chat-user-message > .node:last-child > .rich-text-paragraph,
+  .chat-user-message > .node:last-child > .rich-text-list,
+  .chat-user-message > .node:last-child > .rich-text-code-block,
   .chat-reply > .node:last-child > .rich-text-paragraph,
   .chat-reply > .node:last-child > .rich-text-list,
   .chat-reply > .node:last-child > .rich-text-code-block {
@@ -42,6 +57,29 @@
     margin-block-start: var(--tuna-space-4);
   }
 
+  /* Blocks that fold are one list where they follow each other, in one
+     reply or across items. */
+  .chat-reply > .node:has(> .chat-block) + .node > .chat-block,
+  .chat-transcript > .node:has(> .node > .chat-block, > .node > .chat-reply > .node:last-child > .chat-block) + .node > .node > .chat-block,
+  .chat-transcript > .node:has(> .node > .chat-block, > .node > .chat-reply > .node:last-child > .chat-block)
+    + .node > .node > .chat-reply:has(> .node:first-child > .chat-block) {
+    margin-block-start: var(--tuna-space-1);
+  }
+
+  /* The group is indented and not its calls, whose own margins differ
+     with the item that holds them. */
+  .chat-group {
+    padding-inline-start: var(--tuna-space-4);
+  }
+
+  .chat-group > .node:first-child > .chat-header {
+    margin-inline-start: calc(-1 * var(--tuna-space-4));
+  }
+
+  .chat-group > .node + .node > .node > * {
+    margin-block-start: var(--tuna-space-1);
+  }
+
   /* A block that folds shows a marker before its header: the header is
      the line point rests on to fold and unfold it. */
   .chat-header {
@@ -51,6 +89,49 @@
     font-family: var(--tuna-font-ui);
     font-size: var(--tuna-font-size-ui);
     color: var(--tuna-text-muted);
+  }
+
+  .chat-header > .line {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+  }
+
+  /* With wrapping off, a header would else be as wide as its words and
+     widen the view. */
+  .chat-fold-header {
+    contain: inline-size;
+  }
+
+  .chat-fold-header > .line {
+    display: flex;
+    white-space: pre;
+  }
+
+  /* Clipped, not hidden: a hidden box can still be scrolled, as to a
+     cursor in what is cut. */
+  .chat-fold-header .chat-name,
+  .chat-fold-header .chat-subject,
+  .chat-fold-header .chat-subject-end {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    overflow: clip;
+    text-overflow: ellipsis;
+  }
+
+  /* The rest of a subject is cut first, then a path's last name, and a
+     tool's name, as a long one must be, only once both are gone. Each share
+     is so much larger than the next that no part of a pixel falls to what
+     is cut later, for which the browser would cut two letters. */
+  .chat-fold-header .chat-subject {
+    flex-shrink: 1000000000;
+  }
+
+  .chat-fold-header .chat-subject-end {
+    flex-shrink: 1000000;
+  }
+
+  .chat-fold-header .chat-detail {
+    flex: none;
   }
 
   /* A tool and its command are code; the words around them are Tuna's. */
@@ -67,13 +148,14 @@
 
   /* Every kind in chat/drawing:block-kinds draws the class chat-block, so a
      source's own blocks show the marker too. */
-  .chat-block > .node:first-child > .chat-header::before {
+  .chat-block > .node:first-child > .chat-header:not(.chat-empty-header)::before {
     content: "▸";
+    display: inline-block;
     color: var(--tuna-text-faint);
   }
 
   .chat-block[data-open] > .node:first-child > .chat-header::before {
-    content: "▾";
+    rotate: 90deg;
   }
 
   .chat-name {
@@ -89,9 +171,12 @@
     color: var(--tuna-text-muted);
   }
 
+  /* The mark of a call that runs or failed stands in the margin, so calls
+     line up with the text around them whatever their state. */
   .chat-tool-call {
-    padding-inline-start: var(--tuna-space-3);
-    border-inline-start: var(--tuna-border-width) solid var(--chat-tool-call-border, var(--tuna-border));
+    margin-inline-start: calc(-1 * (var(--tuna-space-2) + var(--tuna-border-width)));
+    padding-inline-start: var(--tuna-space-2);
+    border-inline-start: var(--tuna-border-width) solid transparent;
   }
 
   .chat-tool-call[data-state="running"] {
@@ -104,6 +189,11 @@
     border-inline-start-color: var(--chat-tool-call-failed-border, var(--tuna-error));
   }
 
+  .chat-tool-call > .node + .node > .chat-output,
+  .chat-tool-call > .node + .node > .chat-diff {
+    margin-block-start: var(--tuna-space-1);
+  }
+
   .chat-output,
   .chat-diff {
     font-family: var(--tuna-font-code);
@@ -112,6 +202,17 @@
     padding-inline: var(--tuna-space-3);
     background: var(--chat-output-background, var(--tuna-surface-subtle));
     border-radius: var(--tuna-control-radius);
+  }
+
+  .chat-output {
+    position: relative;
+    padding-inline-end: calc(var(--tuna-target-size, 0rem) + var(--tuna-space-2));
+  }
+
+  @media (hover: hover) {
+    .chat-output {
+      padding-inline-end: var(--tuna-space-3);
+    }
   }
 
   .chat-removed .line::before {
@@ -228,7 +329,187 @@
   }
 
   .chat-queue {
-    margin-block-start: var(--tuna-space-4);
+    margin-block-start: var(--tuna-space-3);
+  }
+
+  .chat-subagents {
+    margin-block-start: var(--tuna-space-3);
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    color: var(--tuna-text-muted);
+  }
+
+  .view:has(.chat-subagents) {
+    container: chat-view / size;
+  }
+
+  /* Where the foot has no room for them, the subagents fold to their
+     header, unless you have said otherwise. */
+  @container chat-view (block-size < 22rem) {
+    .chat-subagents:not([data-chosen]) > .node + .node {
+      display: none;
+    }
+
+    .chat-subagents.chat-block:not([data-chosen]) > .node:first-child > .chat-header::before {
+      rotate: none;
+    }
+  }
+
+  .chat-subagent,
+  .chat-more-subagents {
+    padding-inline-start: calc(var(--tuna-space-4) * (1 + var(--chat-subagent-depth, 0)));
+  }
+
+  /* Without containment, with wrapping off a row would be as wide as its
+     words and widen the view. */
+  .chat-subagent {
+    display: flex;
+    align-items: baseline;
+    gap: var(--tuna-space-2);
+    container-type: inline-size;
+  }
+
+  .chat-subagent-mark {
+    flex: none;
+    inline-size: var(--tuna-icon-size, 1rem);
+    text-align: center;
+    color: var(--tuna-text-faint);
+  }
+
+  .chat-subagent > .line {
+    display: flex;
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    white-space: pre;
+  }
+
+  .chat-subagent-title,
+  .chat-subagent-state,
+  .chat-subagent-detail {
+    min-inline-size: 0;
+    overflow: clip;
+    text-overflow: ellipsis;
+  }
+
+  /* What it does is cut first, its title only once that is gone, and its
+     state once no more than the title's first letters are left. Each share
+     is so much larger than the next, as in a call's header. */
+  .chat-subagent-title {
+    flex: 0 1000000 auto;
+    min-inline-size: 4ch;
+    color: var(--tuna-text);
+  }
+
+  .chat-subagent-detail {
+    flex: 0 1000000000000 auto;
+  }
+
+  /* The state's word is told from the title beside it, and from what
+     follows, without its colour. */
+  .chat-subagent-state {
+    flex: 0 1 auto;
+    padding-inline-start: var(--tuna-space-2);
+    font-weight: var(--tuna-font-weight-medium);
+  }
+
+  /* In a narrow row the title stays before the state, up to most of the
+     row, so a long one still leaves the state's first letters. */
+  @container (inline-size < 30rem) {
+    .chat-subagent .chat-subagent-title {
+      flex: none;
+      max-inline-size: 60%;
+    }
+
+    .chat-subagent .chat-subagent-state {
+      flex: 0 1 auto;
+      min-inline-size: 0;
+      overflow: clip;
+      text-overflow: ellipsis;
+    }
+  }
+
+  /* At the row's end, where it does not read as the last of the words. */
+  .chat-subagent-age {
+    flex: none;
+    margin-inline-start: auto;
+    padding-inline-start: var(--tuna-space-2);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .chat-subagent[data-status="working"] > .chat-subagent-mark {
+    color: var(--chat-subagent-working-color, var(--tuna-accent));
+  }
+
+  .chat-subagent[data-status="working"] > .chat-subagent-mark > * {
+    animation: var(--tuna-animation-spin);
+  }
+
+  .chat-subagent[data-status="waiting"] > .chat-subagent-mark {
+    color: var(--chat-subagent-waiting-color, var(--tuna-warning));
+  }
+
+  .chat-subagent[data-status="failed"] > .chat-subagent-mark {
+    color: var(--chat-subagent-failed-color, var(--tuna-error));
+  }
+
+  .chat-subagent[data-status="finished"] > .chat-subagent-mark {
+    color: var(--chat-subagent-finished-color, var(--tuna-success));
+  }
+
+  /* Over the text, so that coming and going it moves nothing. It looks as
+     a header line does, with its words in the conversation's column. */
+  .chat-message-above {
+    display: block;
+    inline-size: 100%;
+    min-block-size: max(1lh, var(--tuna-target-size, 0rem));
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-block-end: var(--tuna-border-width) solid var(--tuna-border);
+    font: inherit;
+    text-align: start;
+    color: var(--header-line-text, var(--tuna-text-muted));
+    background-color: var(--header-line-background, var(--tuna-surface));
+  }
+
+  /* The column's width is in the code font's characters, so the words in
+     it take their font inside. */
+  .chat-column {
+    display: block;
+    padding-inline: calc(var(--views-padding-inline, 0px) + var(--tuna-space-5));
+  }
+
+  .chat-message-above > .chat-column > span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+  }
+
+  .chat-ways {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--tuna-space-2);
+    padding-block: var(--tuna-space-2);
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+  }
+
+  .chat-ways > .ui-button {
+    margin-block: 0;
+    min-block-size: var(--tuna-target-size, 0rem);
+  }
+
+  .chat-parent-line {
+    margin-block-start: var(--tuna-space-3);
+    padding-block: var(--tuna-space-2);
+    border-block-start: var(--tuna-border-width) solid var(--tuna-border);
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    color: var(--tuna-text-muted);
   }
 
   .chat-queued {
@@ -364,11 +645,84 @@
   }
 
   .chat-prompt {
-    margin-block-start: var(--tuna-space-5);
+    margin-block-start: var(--tuna-space-3);
     padding-block: var(--tuna-space-3);
     padding-inline: var(--tuna-space-4);
     background: var(--chat-prompt-background, var(--tuna-surface));
     border: var(--tuna-border-width) solid var(--chat-prompt-border, var(--tuna-border-strong));
     border-radius: var(--tuna-panel-radius);
+  }
+
+  /* A prompt longer than the foot scrolls under its own upper and lower
+     edge, which stay: each lies over the prompt's own until then, and
+     hides what has passed it, outside its corners too. */
+  .chat-prompt::before,
+  .chat-prompt::after {
+    --background: var(--chat-prompt-background, var(--tuna-surface));
+    --edge: calc(var(--tuna-space-3) + var(--tuna-border-width));
+    /* A corner cut short would lie beside the prompt's own. */
+    --corner: max(var(--edge), var(--tuna-panel-radius));
+    content: "";
+    display: block;
+    position: sticky;
+    z-index: 1;
+    box-sizing: border-box;
+    block-size: var(--corner);
+    margin-inline: calc(-1 * (var(--tuna-space-4) + var(--tuna-border-width)));
+    background: linear-gradient(var(--background), var(--background)) border-box no-repeat 0 / 100% var(--edge);
+    border: inherit;
+    box-shadow: 0 0 0 var(--tuna-space-5) var(--tuna-surface);
+    pointer-events: none;
+  }
+
+  .chat-prompt::before {
+    inset-block-start: var(--tuna-space-3);
+    margin-block: calc(-1 * var(--edge)) calc(var(--edge) - var(--corner));
+    background-position-y: 0;
+    border-block-end: none;
+    border-radius: var(--tuna-panel-radius) var(--tuna-panel-radius) 0 0;
+    clip-path: inset(calc(-1 * var(--tuna-space-3)) 0 0);
+  }
+
+  .chat-prompt::after {
+    inset-block-end: var(--tuna-space-4);
+    margin-block: calc(var(--edge) - var(--corner)) calc(-1 * var(--edge));
+    background-position-y: 100%;
+    border-block-start: none;
+    border-radius: 0 0 var(--tuna-panel-radius) var(--tuna-panel-radius);
+    clip-path: inset(0 0 calc(-1 * var(--tuna-space-4)));
+  }
+
+  /* The foot scrolls once it holds more than its share, and its rows are
+     cut at this line then, as the conversation's are above it. */
+  .view:has(.chat-prompt, .chat-parent-line)::part(foot) {
+    border-block-start: var(--tuna-border-width) solid var(--tuna-border);
+  }
+
+  /* The cursor's line rests between the prompt's edges, and what the foot
+     shows between them is whole lines, however much it holds. */
+  .view:has(.chat-prompt)::part(foot) {
+    --above: calc(2 * var(--tuna-space-3) + var(--tuna-border-width));
+    --below: calc(var(--tuna-space-3) + var(--tuna-space-4) + var(--tuna-border-width));
+    --around: calc(var(--above) + var(--below) + var(--tuna-border-width));
+    max-block-size: calc(var(--around) + max(1lh, round(var(--views-foot-size, 40%) - var(--around), 1lh)));
+    scroll-padding-block: calc(var(--views-margin-block, 0) * 1lh + var(--above)) calc(var(--views-margin-block, 0) * 1lh + var(--below));
+  }
+
+  /* No cursor is brought to rest under the message at the top. */
+  .view:has(> .view-floats > .chat-message-above)::part(scroller) {
+    scroll-padding-block-start: calc(var(--views-margin-block, 0) * 1lh + max(1lh, var(--tuna-target-size, 0rem)));
+  }
+}
+
+@layer preferences {
+  @media (prefers-reduced-motion: no-preference) {
+    .chat-block > .node:first-child > .chat-header::before {
+      transition: rotate var(--tuna-duration-3) var(--tuna-ease-1);
+    }
+
+    .chat-tool-call[data-state="running"] > .node:first-child > .chat-header::before {
+      animation: var(--tuna-animation-float);
+    }
   }
 }

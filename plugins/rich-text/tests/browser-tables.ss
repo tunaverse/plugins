@@ -36,3 +36,16 @@
 (test "a cell wider than its table stays in its row, and the rows after it in theirs"
   (check-equal? '(0 0 1 2)
                 (map caddr (places (rich-text:table '((columns . 1)) (row (cell '() "a") (cell '() "b")) (row (cell '((colspan . 1000)) "c")) (row (cell '() "d")))))))
+
+(define (evaluate js)
+  (cdr (assoc "value" (cdr (assoc "result"
+    (test-browser:call (lambda () (cdp-call (page-session page) "Runtime.evaluate" (list (cons "returnByValue" #t) (cons "expression" js)))))))))) 
+
+(test "a table breaks no word and scrolls in its own box when its words do not fit the view; one that fits has no more room than it needs"
+  (let ([wide (map (lambda (w) (cell '() w)) '("extraordinary" "consideration" "international" "configuration" "documentation"))])
+    (places (rich-text:table '((columns . 5)) (apply row wide)))
+    (check-equal? '#(#t #t #t)
+      (evaluate "(() => { const t = document.querySelector('.rich-text-table'); const heights = [...t.querySelectorAll('.line')].map((l) => l.getClientRects().length);
+                          return [t.scrollWidth > t.clientWidth, t.getBoundingClientRect().right <= t.closest('.view-lines').getBoundingClientRect().right + 0.5, heights.every((n) => n === 1)]; })()")))
+  (places (rich-text:table '((columns . 2)) (row (cell '() "a") (cell '() "b"))))
+  (check-equal? #t (evaluate "(() => { const t = document.querySelector('.rich-text-table'); return t.scrollWidth === t.clientWidth && t.clientWidth < 100; })()")))

@@ -31,7 +31,7 @@
   (test-pi:say! f (test-pi:event "compaction_start"))
   (state-is '(working "Working: Compacting its context"))
   (pi-test/turns:turn! f "a1" (reply "stop" "\nAll **pass**.\nMore"))
-  (state-is '(finished "Finished: All **pass**."))
+  (state-is '(finished "Finished: All pass."))
   (check-equal? '(working finished) (take-statuses!)))
 
 (test "a failed turn has Pi's error, one cut at its greatest length failed too, and one you stopped is no news"
@@ -98,6 +98,9 @@
   (check-equal? '(finished "Finished, 1 subagent failed: Started two") (pi-test/turns:state chat))
   (check-equal? '(("scout, worker" finished) ("reviewer" failed)) (map (lambda (b) (list (car b) (caddr b))) (below)))
   (agents:mark-seen! (agent))
+  (check-equal? '(("reviewer" failed)) (map (lambda (b) (list (car b) (caddr b))) (below)))
+  ;; A subagent's failure stays until it is opened.
+  (agents:mark-seen! (car (agents:children (agent))))
   (check-equal? '((idle "Idle: Started two") ()) (list (pi-test/turns:state chat) (below))))
 
 (test "a snapshot of an unknown version, or malformed, gives no subagents and reports nothing"

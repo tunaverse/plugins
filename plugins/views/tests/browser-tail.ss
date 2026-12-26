@@ -79,3 +79,23 @@
   (test-runner:wait-until at-end?)
   (write-lines! 10)
   (check (at-end?)))
+
+(test "a page step leaves the end, and output leaves the view where the step put it"
+  (test-browser:press! page "M-v")
+  (settled!)
+  (check (not (at-end?)))
+  (let ([before (top-line)])
+    (write-lines! 3)
+    (check-equal? (vector-ref before 0) (vector-ref (top-line) 0))))
+
+(test "steps back to the end follow the output again, and so does a view a step finds at its end"
+  (do ([k 0 (+ k 1)]) ((or (at-end?) (= k 5)))
+    (test-browser:press! page "C-v")
+    (settled!))
+  (write-lines! 3)
+  (check (at-end?))
+  (check-equal? '("end of buffer")
+    (map condition-message (test-runner:reports-during (lambda () (test-browser:press! page "C-v")) 1)))
+  (settled!)
+  (write-lines! 3)
+  (check (at-end?)))

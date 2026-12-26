@@ -54,20 +54,67 @@
   }
 
   .rich-text-code-block {
+    --rich-text-copy-size: max(1.375 * var(--tuna-icon-size, 1rem), var(--tuna-target-size, 0rem));
     position: relative;
     line-height: var(--tuna-line-height-code);
     border-radius: var(--rich-text-code-block-radius, var(--tuna-panel-radius));
     padding: var(--tuna-space-4) var(--tuna-space-5);
   }
 
+  /* The language's name has a row to itself, as the code's first line may
+     be as wide as the block. */
+  .rich-text-code-block[data-language] {
+    padding-block-start: var(--tuna-space-2);
+  }
+
   .rich-text-code-block[data-language]::before {
     content: attr(data-language);
-    position: absolute;
-    inset-block-start: var(--tuna-space-2);
-    inset-inline-end: var(--tuna-space-4);
+    display: block;
+    padding-inline-end: calc(var(--rich-text-copy-size) - var(--tuna-space-4));
+    text-align: end;
     color: var(--tuna-text-muted);
     font-family: var(--tuna-font-ui);
     font-size: var(--tuna-font-size-ui-tiny);
+    line-height: max(1.25 * var(--tuna-icon-size, 1rem), var(--tuna-target-size, 0rem));
+  }
+
+  /* Out of the flow, so that a button that comes and goes moves no code. */
+  .rich-text-copy {
+    position: absolute;
+    inset-block-start: var(--tuna-space-2);
+    inset-inline-end: var(--tuna-space-2);
+    display: flex;
+    line-height: normal;
+    white-space: normal;
+    background-color: var(--rich-text-code-block-background, var(--tuna-surface-subtle));
+    border-radius: var(--tuna-control-radius);
+  }
+
+  .rich-text-copy[data-copied] {
+    --ui-action-text: var(--tuna-success);
+  }
+
+  @media (hover: hover) {
+    .rich-text-copy:not([data-copied]) {
+      visibility: hidden;
+    }
+
+    :hover > .rich-text-copy,
+    .layout-view.selected .rich-text-copy[data-at-point] {
+      visibility: visible;
+    }
+  }
+
+  /* With no language's name above it the button stands at the code's first
+     line, so the code ends before it. */
+  .rich-text-code-block:not([data-language]) {
+    padding-inline-end: calc(var(--rich-text-copy-size) + var(--tuna-space-2));
+  }
+
+  @media (hover: hover) {
+    .rich-text-code-block:not([data-language]) {
+      padding-inline-end: var(--tuna-space-5);
+    }
   }
 
   /* Inline code sits in a line of prose, so it takes the prose size, not
@@ -117,6 +164,7 @@
   .rich-text-table {
     display: grid;
     grid-template-columns: repeat(var(--rich-text-table-columns, 1), auto);
+    box-sizing: border-box;
     inline-size: max-content;
     max-inline-size: 100%;
     overflow-x: auto;
@@ -129,8 +177,11 @@
     display: contents;
   }
 
+  /* A column is no narrower than its longest word, and a table wider for
+     it scrolls in its own box. */
   .rich-text-table-cell {
     grid-column-end: span var(--rich-text-table-cell-columns, 1);
+    overflow-wrap: break-word;
     padding: var(--tuna-space-1) var(--tuna-space-3);
     border: var(--tuna-border-width) solid var(--rich-text-table-border, var(--tuna-border));
   }

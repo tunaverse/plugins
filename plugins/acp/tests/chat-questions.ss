@@ -228,7 +228,7 @@
 (test "a subagent's question is in its agent's chat, which says who asks"
   (acp-test:turn! s "(tell #f ((\"sessionUpdate\" . \"subagent_update\") (\"sessionId\" . \"a\") (\"title\" . \"Look around\") (\"state\" . ((\"state\" . \"running\")))))")
   (asked! '(subagent-questions "a" "q7" ("Which folder?" "Folder" #f ("src") ("lib"))))
-  (check-equal? '(("Look around asks") ("Which folder?")) (list (texts "chat-asker") (texts "chat-header")))
+  (check-equal? '(("Look around asks") ("agent Look around · running" "Which folder?" "Subagents · 1 waiting")) (list (texts "chat-asker") (texts "chat-header")))
   (test-user:press! "TAB 2")
   (test-runner:wait-until (lambda () (equal? "q7" (car (last-answer)))))
   (check-equal? (list "q7" (accepted '("question_0" . "lib"))) (last-answer)))

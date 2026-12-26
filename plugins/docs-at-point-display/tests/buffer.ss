@@ -1,6 +1,6 @@
 #!tuna
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (timers) (buffers) (document) (views) (modes)
-        (layout) (layout-split) (editing) (faces) (echo-area) (markdown) (docs-at-point) (docs-at-point-display) (docs-at-point-display-test signatures))
+        (layout) (layout-split) (editing) (faces) (echo-area) (markdown) (docs-at-point) (docs-at-point-display) (docs-at-point-display-test signatures) (rich-text-test page))
 
 (options:set! docs-at-point:delay 0.05)
 
@@ -21,7 +21,7 @@
 
 (define (docs-view) (car (views:showing (docs))))
 
-(define (texts class) (map test-user:element-text (test-user:elements (test-user:screen) class)))
+(define (texts class) (map rich-text-test/page:text (test-user:elements (test-user:screen) class)))
 
 (test-user:show! "|alpha beta\ngamma\n")
 

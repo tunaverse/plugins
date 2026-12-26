@@ -147,7 +147,7 @@
 
 (define (%doing s)
   (let ([call (%last-item s %unfinished?)])
-    (and call (acp/client:tool-call-title call))))
+    (and call (chat/drawing:subject-text (acp/drawing:header-subject s call)))))
 
 (define (%last-turn s)
   (let ([stop (acp/client:session-last-stop s)] [ended (acp/client:session-stopped-at s)])
@@ -156,7 +156,7 @@
       [(not ended) #f]
       [(eq? stop (acp/client:stop end-turn))
        (let ([reply (%last-item s acp/client:reply?)])
-         (agents:turn (agents:outcome finished) ended (and reply (acp/client:reply-text reply))))]
+         (agents:turn (agents:outcome finished) ended (and reply (chat/drawing:plain-first-line (acp/client:reply-text reply)))))]
       [(eq? stop (acp/client:stop cancelled)) (agents:turn (agents:outcome cancelled) ended)]
       [(eq? stop (acp/client:stop refusal)) (failed "The model refused")]
       [(eq? stop (acp/client:stop error))
@@ -177,6 +177,14 @@
              [turn (%last-turn c)]
              [subagents (%subagents c question-for)])))
        (acp/client:session-subagents s)))
+
+;; A subagent is a session with its own transcript, shown as a chat that
+;; takes nothing.
+(define (%subagent-view s keys)
+  (if (null? keys)
+      s
+      (let ([c (acp/client:session-subagent s (car keys))])
+        (and c (%subagent-view c (cdr keys))))))
 
 (define (%chat-of s) (if (acp/client:session-parent s) (%chat-of (acp/client:session-parent s)) s))
 
@@ -319,6 +327,7 @@
     [doing %doing]
     [last-turn %last-turn]
     [subagents %subagents]
+    [subagent %subagent-view]
     [above acp/drawing:above]
     [trouble %trouble]))
 

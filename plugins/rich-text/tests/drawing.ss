@@ -49,7 +49,8 @@
       (rich-text:table-row '() (rich-text:table-cell '((colspan . 2)) "Total\n") (rich-text:table-cell '() "9\n")))
     (rich-text:rule '())))
 
-(define (check-kinds)
+;; BUTTON is what a copy button's icon draws with no icon set loaded.
+(define (check-kinds button)
   (check-equal? '((div "Title" "heading" "2" "center")) (drawn "rich-text-heading" "role" "aria-level" "data-align"))
   (check-equal? '((strong "b") (em "c") (del "d") (u "e") (code "f" "markup.raw"))
                 (append (drawn "rich-text-strong") (drawn "rich-text-emphasis") (drawn "rich-text-strikethrough")
@@ -57,7 +58,7 @@
   (check-equal? '((a "g" "link" "a link")) (filter cadddr (drawn "ui-link" "role" "title")))
   (check-equal? '((img "" "https://p.example/h.png" "h")) (drawn "rich-text-image" "src" "alt"))
   (check-equal? '((div "tight" "" "right")) (filter caddr (drawn "rich-text-paragraph" "data-tight" "data-align")))
-  (check-equal? '((div "(define x 1)" "scheme" "markup.raw") (div "plain" #f "markup.raw"))
+  (check-equal? (list (list 'div (string-append button "(define x 1)") "scheme" #f) (list 'div (string-append button "plain") #f "markup.raw"))
                 (drawn "rich-text-code-block" "data-language" "data-face"))
   (check-equal? '((blockquote "quote")) (drawn "rich-text-quote"))
   (check-equal? '(("list" "") ("list" #f)) (map cddr (drawn "rich-text-list" "role" "data-tight")))
@@ -73,8 +74,8 @@
 
 (define b (show! (apply rich-text-test/page:make "*kinds*" content)))
 
-(test "in a buffer each kind draws its element, with its role and attributes"
-  (check-kinds))
+(test "in a buffer each kind draws its element, with its role and attributes, a code block its copy button too"
+  (check-kinds "⧉"))
 
 (test "a table and a rule are whole, so a view never cuts them; a code block is not"
   (let ([holding (lambda (class) (length (filter (lambda (e) (pair? (test-user:elements e class))) (shown "whole"))))])
@@ -82,7 +83,7 @@
 
 (buffers:define-layer shown-instead)
 
-(test "drawn as the datums of a view's spans, each kind draws the element it draws in a buffer, numbers and header cells with it"
+(test "drawn as the datums of a view's spans, each kind draws the element it draws in a buffer, numbers and header cells with it, and no button, which no click would find"
   (let ([holder (buffers:make "*spans*" (buffers:text '() (make-string (length content) #\x) "\n"))])
     (let loop ([ds content] [p 1])
       (unless (null? ds)
@@ -90,7 +91,7 @@
         (loop (cdr ds) (+ p 1))))
     (show! holder)
     (check-equal? (length content) (length (shown "datum")))
-    (check-kinds)))
+    (check-kinds "")))
 
 (test "a picture draws its address, description and size, asks its server without naming Tuna, and loads as it comes near"
   (show! (rich-text-test/page:make "*picture*"

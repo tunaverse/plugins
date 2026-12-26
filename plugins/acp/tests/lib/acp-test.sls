@@ -12,6 +12,7 @@
     [(acp/client:reply? item) (list 'reply (acp/client:reply-text item))]
     [(acp/client:thought? item) (list 'thought (acp/client:thought-text item))]
     [(acp/client:tool-call? item) (list 'tool (acp/client:tool-call-id item) (acp/client:tool-call-status item))]
+    [(acp/client:subagent-call? item) (list 'subagent (acp/client:subagent-call-title item) (acp/client:subagent-call-status item))]
     [(acp/client:notice? item) (list 'notice (acp/client:notice-level item) (acp/client:notice-text item))]
     [else item]))
 

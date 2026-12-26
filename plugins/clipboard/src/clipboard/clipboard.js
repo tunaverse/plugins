@@ -2,19 +2,60 @@ import { action } from "datastar";
 import { event, report, upload } from "tuna";
 import { spotUnder } from "views-spot";
 
+const refused = (error) => {
+  const name = error?.name;
+  return report({
+    type: "clipboard",
+    outcome: "refused",
+    reason: typeof name === "string" && /^[A-Za-z]{1,64}$/.test(name) ? name : "Error",
+  });
+};
+
+// WebKit lets a page write only in the task of a tap, and Tuna sends the
+// text after it, so a tap on an element marked data-copies begins the
+// write there, with the text still to come. Taps may come faster than
+// their texts, which come in the taps' order.
+const begun = [];
+const mostSeconds = 10;
+
+action({
+  name: "tunaBeginCopy",
+  apply(ctx, e) {
+    if (!(e.target instanceof Element) || e.target.closest("[data-copies]") === null) return;
+    if (navigator.clipboard?.write === undefined || typeof ClipboardItem !== "function") return;
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const copy = {
+      refused: false,
+      give(text) {
+        resolve(new Blob([text], { type: "text/plain" }));
+        return written.catch(refused);
+      },
+      drop() {
+        const i = begun.indexOf(copy);
+        if (i >= 0) begun.splice(i, 1);
+        reject(new Error("nothing was copied"));
+      },
+    };
+    const written = navigator.clipboard.write([new ClipboardItem({ "text/plain": promise })]);
+    begun.push(copy);
+    // WebKit refuses a write under way as the next tap begins its own. The
+    // tap stays in the list, or its text would go to the next one.
+    written.catch(() => { copy.refused = true });
+    promise.catch(() => {});
+    setTimeout(copy.drop, 1000 * mostSeconds);
+  },
+});
+
 action({
   name: "tunaCopy",
   apply(ctx, text) {
     const clipboard = navigator.clipboard;
     if (clipboard === undefined) return report({ type: "clipboard", outcome: "unavailable" });
-    return clipboard.writeText(text).catch((error) => {
-      const name = error?.name;
-      return report({
-        type: "clipboard",
-        outcome: "refused",
-        reason: typeof name === "string" && /^[A-Za-z]{1,64}$/.test(name) ? name : "Error",
-      });
-    });
+    const copy = begun.shift();
+    if (copy !== undefined && !copy.refused) return copy.give(text);
+    // A later tap waits for its own text, which is what is to be copied.
+    if (copy !== undefined && begun.length > 0) return;
+    return clipboard.writeText(text).catch(refused);
   },
 });
 

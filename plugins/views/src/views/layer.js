@@ -504,6 +504,11 @@ function moveNames(moved, told, version) {
 function stepOf(entry) {
   const item = entry.item
   if (entry.hidden || entry.names === undefined) return null
+  // Tuna puts text typed at a place that has gone where point is.
+  if (entry.typed && entry.names[0] === null) {
+    const at = cursorNow()?.point
+    return at === undefined ? null : edited(entry.n, { from: at, to: at, text: item.text })
+  }
   const from = shownEnd(entry.names[0], false)
   const to = shownEnd(entry.names[1], entry.span)
   if (from === null || to === null) return null
@@ -582,7 +587,9 @@ function rowsAsShown() {
   let reader = null
   const r = () => (reader ??= read([host], host.getBoundingClientRect().left, foreign, written.length === 0 ? undefined : shownAt))
   const position = (pos) => Number.isInteger(pos)
-  const more = (way) => Number((way > 0 ? host.nextElementSibling : host.previousElementSibling)?.getAttribute('data-tuna-count')) > 0
+  // Past the rows edited lie the foot's, or before the foot's the others.
+  const beside = (way) => (host.slot === 'foot' ? way < 0 : way > 0 && host.parentElement.children[3]?.slot === 'foot')
+  const more = (way) => beside(way) || Number((way > 0 ? host.nextElementSibling : host.previousElementSibling)?.getAttribute('data-tuna-count')) > 0
   return {
     more,
     text: (from, to) => (position(from) && position(to) && from <= to ? textAsShown(from, to) : null),
@@ -596,7 +603,7 @@ function rowsAsShown() {
       const parts = [...graphemes.segment(text)]
       return (way < 0 ? parts[parts.length - 1] : parts[0])?.segment ?? textAsShown(way < 0 ? pos - 1 : pos, way < 0 ? pos : pos + 1)
     },
-    word: (pos, way, words) => (position(pos) && (way === 1 || way === -1) ? r().word(pos, way, typeof words === 'string' ? words : '') : null),
+    word: (pos, way, words) => (position(pos) && (way === 1 || way === -1) ? r().word(pos, way, typeof words === 'string' ? words : '', beside(way)) : null),
     landing(pos, side, goal, count) {
       const part = { el: host, reader: r(), before: more(-1), after: more(1) }
       const found = position(pos) && position(count) && count !== 0 ? landing([part], [pos, side, goal], count, foreign) : null
@@ -741,6 +748,7 @@ export function note(detail) {
   if (ends !== undefined) {
     entry.names = Array.isArray(ends) && confirmedState !== null ? ends.map(heldName) : undefined
     entry.span = item.type === 'edit' && JSON.stringify(ends?.[0]) !== JSON.stringify(ends?.[1])
+    entry.typed = item.type === 'edit' && !entry.span && typeof item.text === 'string' && entry.names?.[0] != null
   }
   pending.push(entry)
   if (browserWrite !== null) {

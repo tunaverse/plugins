@@ -1,10 +1,14 @@
 #!tuna
 (plugin (chat drawing))
-(import (buffers) (document) (views) (markdown) (rich-text) (faces) (web) (haml) (options) (tables) (chat text))
+(import (agents marks) (buffers) (document) (views) (files) (markdown) (rich-text) (faces) (web) (haml) (options) (tables) (chat text))
 
 (tables:define-table block-kinds "The kinds that fold, each a kind's constructor.")
 
 (options:define-option thinking-shown? #f boolean? "Whether an agent's finished thinking stays unfolded.")
+
+(options:define-option group-calls? #t boolean? "Whether finished tool calls next to each other fold into one row.")
+
+(define-enumeration call-kind (command read edit search fetch other) %call-kinds)
 
 (tables:define-table prompt-keymap "Keys in a chat's prompt.")
 
@@ -15,6 +19,18 @@
 (tables:define-table question-keymap "Keys in one of an agent's questions.")
 
 (tables:define-table answers-keymap "Keys on a question's list of answers.")
+
+(tables:define-table fold-header-keymap "Clicks on the header of a tool call, of a group of calls or of thinking.")
+
+(tables:define-table empty-header-keymap "Clicks on the header of a block that holds nothing.")
+
+(tables:define-table subagent-call-keymap "Keys and clicks on the header of a call that started a subagent.")
+
+(tables:define-table subagent-list-keymap "Keys on the block of a chat's subagents.")
+
+(tables:define-table subagent-keymap "Keys and clicks on a subagent's row.")
+
+(tables:define-table more-subagents-keymap "Keys and clicks on the row that shows the rest of the subagents.")
 
 (tables:define-table option-keymap "Keys on a choice of one entry of a question that asks several things.")
 
@@ -38,7 +54,7 @@
   (haml (:div.chat (views:draw-children view node))))
 
 (define (%draw-transcript node view)
-  (haml (:div.chat-transcript (views:draw-children view node))))
+  (haml (:div.chat-transcript ([data-read-only]) (views:draw-children view node))))
 
 (define (%draw-user-message node view)
   (haml (:div.chat-user-message (views:draw-children view node))))
@@ -52,6 +68,41 @@
 (define (%draw-tool-call node view)
   (haml (:div.chat-tool-call.chat-block ([data-state (%symbol-text (attribute node 'state))] [data-open (attribute node 'open)])
           (views:draw-children view node))))
+
+(define (%draw-group node view)
+  (haml (:div.chat-group.chat-block ([data-open (attribute node 'open)]) (views:draw-children view node))))
+
+(define (%draw-subagent-list node view)
+  (haml (:div.chat-subagent-list (views:draw-children view node))))
+
+(define (%draw-subagents node view)
+  (haml (:div.chat-subagents.chat-block ([data-open (attribute node 'open)] [data-chosen (attribute node 'chosen)])
+          (views:draw-children view node))))
+
+;; The state is said in words beside its mark.
+(define (%draw-subagent node view)
+  (let ([status (attribute node 'status)])
+    (haml (:div.chat-subagent ([data-status (%symbol-text status)] [style "--chat-subagent-depth:" (number->string (attribute node 'depth))])
+            (:span.chat-subagent-mark ([aria-hidden "true"]) (agents/marks:status-icon status))
+            (views:draw-children view node)))))
+
+(define (%draw-subagent-title node view)
+  (haml (:span.chat-subagent-title (views:draw-children view node))))
+
+(define (%draw-subagent-state node view)
+  (haml (:span.chat-subagent-state (views:draw-children view node))))
+
+(define (%draw-subagent-detail node view)
+  (haml (:span.chat-subagent-detail (views:draw-children view node))))
+
+(define (%draw-subagent-age node view)
+  (haml (:span.chat-subagent-age (views:draw-children view node))))
+
+(define (%draw-more-subagents node view)
+  (haml (:div.chat-more-subagents (views:draw-children view node))))
+
+(define (%draw-parent-line node view)
+  (haml (:div.chat-parent-line (views:draw-children view node))))
 
 (define (%level-face level)
   (case level
@@ -67,6 +118,18 @@
 (define (%draw-header node view)
   (haml (:div.chat-header (views:draw-children view node))))
 
+(define (%draw-subject node view)
+  (haml (:span.chat-subject (views:draw-children view node))))
+
+(define (%draw-subject-end node view)
+  (haml (:span.chat-subject-end (views:draw-children view node))))
+
+(define (%draw-fold-header node view)
+  (haml (:div.chat-header.chat-fold-header (views:draw-children view node))))
+
+(define (%draw-empty-header node view)
+  (haml (:div.chat-header.chat-empty-header (views:draw-children view node))))
+
 (define (%draw-name node view)
   (haml (:span.chat-name (views:draw-children view node))))
 
@@ -74,7 +137,7 @@
   (haml (:span.chat-detail (views:draw-children view node))))
 
 (define (%draw-output node view)
-  (haml (:div.chat-output (views:draw-children view node))))
+  (haml (:div.chat-output (rich-text:copy-button node view) (views:draw-children view node))))
 
 (define (%draw-diff node view)
   (haml (:div.chat-diff (views:draw-children view node))))
@@ -167,6 +230,12 @@
 (buffers:define-kind reply (content nodes) (consent %refuse-edits) (draw %draw-reply))
 (buffers:define-kind thinking (content nodes) (consent %refuse-edits) (draw %draw-thinking))
 (buffers:define-kind tool-call (content nodes) (consent %refuse-edits) (draw %draw-tool-call))
+(buffers:define-kind group (content nodes) (consent %refuse-edits) (draw %draw-group))
+(buffers:define-kind fold-header (consent %refuse-edits) (keymap fold-header-keymap) (draw %draw-fold-header))
+(buffers:define-kind %subagent-call-header (consent %refuse-edits) (keymap subagent-call-keymap) (draw %draw-fold-header))
+(buffers:define-kind %empty-header (stops none) (consent %refuse-edits) (keymap empty-header-keymap) (draw %draw-empty-header))
+(buffers:define-kind subject (inline) (consent %refuse-edits) (draw %draw-subject))
+(buffers:define-kind %subject-end (inline) (consent %refuse-edits) (draw %draw-subject-end))
 (buffers:define-kind notice (consent %refuse-edits) (draw %draw-notice))
 (buffers:define-kind header (consent %refuse-edits) (draw %draw-header))
 (buffers:define-kind name (inline) (consent %refuse-edits) (draw %draw-name))
@@ -195,6 +264,15 @@
 (buffers:define-kind %later (inline) (consent %refuse-edits) (keymap later-keymap) (draw %draw-turn))
 (buffers:define-kind label (inline) (consent %refuse-edits) (draw %draw-label))
 (buffers:define-kind places (content nodes) (consent %refuse-edits))
+(buffers:define-kind subagent-list (content nodes) (consent %refuse-edits) (draw %draw-subagent-list))
+(buffers:define-kind subagents (content nodes) (consent %refuse-edits) (keymap subagent-list-keymap) (draw %draw-subagents))
+(buffers:define-kind subagent (consent %refuse-edits) (keymap subagent-keymap) (draw %draw-subagent))
+(buffers:define-kind subagent-title (inline) (consent %refuse-edits) (draw %draw-subagent-title))
+(buffers:define-kind subagent-state (inline) (consent %refuse-edits) (draw %draw-subagent-state))
+(buffers:define-kind subagent-detail (inline) (consent %refuse-edits) (draw %draw-subagent-detail))
+(buffers:define-kind subagent-age (inline) (consent %refuse-edits) (draw %draw-subagent-age))
+(buffers:define-kind more-subagents (consent %refuse-edits) (keymap more-subagents-keymap) (draw %draw-more-subagents))
+(buffers:define-kind parent-line (consent %refuse-edits) (draw %draw-parent-line))
 (buffers:define-kind place (consent %refuse-edits) (draw %draw-place))
 (buffers:define-kind source-parts (content nodes) (consent %refuse-edits) (keymap source-parts-keymap) (draw %draw-source-parts))
 (buffers:define-kind prompt (isolating) (keymap prompt-keymap) (draw %draw-prompt))
@@ -202,24 +280,37 @@
 ;; Finished text is converted once and kept while its string lives. A
 ;; weak table hands its procedures the broken-weak-pair object once a key
 ;; is collected, so they take any value.
-(define %block-cache
-  (make-weak-hashtable (lambda (s) (if (string? s) (string-hash s) 0))
-                       (lambda (a b) (and (string? a) (string? b) (string=? a b)))))
+(define-record-type (%reading %make-reading %reading?)
+  (sealed #t)
+  (fields every-line-break? blocks converting)
+  (protocol
+    (lambda (new)
+      (lambda (every-line-break?)
+        (new every-line-break?
+             (make-weak-hashtable (lambda (s) (if (string? s) (string-hash s) 0))
+                                  (lambda (a b) (and (string? a) (string? b) (string=? a b))))
+             (make-hashtable string-hash string=?))))))
 
-(define %converting (make-hashtable string-hash string=?))
+(define %prose (%make-reading #f))
+
+;; The lines of a message of yours are those you typed.
+(define %typed (%make-reading #t))
 
 (define %waiting-texts '())
 
-(define (%finished-blocks text now?)
-  (or (hashtable-ref %block-cache text #f)
+(define (%converted-blocks reading text)
+  (markdown:blocks text (%reading-every-line-break? reading)))
+
+(define (%finished-blocks reading text now?)
+  (or (hashtable-ref (%reading-blocks reading) text #f)
       (if now?
-          (let ([blocks (markdown:blocks text)])
-            (hashtable-set! %block-cache text blocks)
+          (let ([blocks (%converted-blocks reading text)])
+            (hashtable-set! (%reading-blocks reading) text blocks)
             blocks)
           (begin
-            (unless (hashtable-contains? %converting text)
-              (hashtable-set! %converting text #t)
-              (set! %waiting-texts (cons text %waiting-texts)))
+            (unless (hashtable-contains? (%reading-converting reading) text)
+              (hashtable-set! (%reading-converting reading) text #t)
+              (set! %waiting-texts (cons (cons reading text) %waiting-texts)))
             (%plain-blocks text)))))
 
 (define (%plain-blocks text)
@@ -237,15 +328,16 @@
       (set! %waiting-texts '())
       (fork-task
         (lambda (restore)
-          (let ([results (map (lambda (text)
-                                (guard (c [#t (list text (%plain-blocks text) c)])
-                                  (list text (markdown:blocks text) #f)))
+          (let ([results (map (lambda (waiting)
+                                (guard (c [#t (list waiting (%plain-blocks (cdr waiting)) c)])
+                                  (list waiting (%converted-blocks (car waiting) (cdr waiting)) #f)))
                               texts)])
             (spawn-task
               (lambda (restore)
                 (for-each (lambda (r)
-                            (hashtable-delete! %converting (car r))
-                            (hashtable-set! %block-cache (car r) (cadr r))
+                            (let ([reading (car (car r))] [text (cdr (car r))])
+                              (hashtable-delete! (%reading-converting reading) text)
+                              (hashtable-set! (%reading-blocks reading) text (cadr r)))
                             (when (caddr r) (report (caddr r))))
                           results)
                 (converted!)))))))))
@@ -259,16 +351,48 @@
              b))
        blocks))
 
-(define (markdown-blocks text state key)
+(define (%check-markdown who text state)
   (unless (string? text)
-    (assertion-violation 'chat/drawing:markdown-blocks "not a string" text))
+    (assertion-violation who "not a string" text))
   (unless (enum-set-member? state %text-states-universe)
-    (assertion-violation 'chat/drawing:markdown-blocks "not a text state" state))
+    (assertion-violation who "not a text state" state)))
+
+(define (markdown-blocks text state key)
+  (%check-markdown 'chat/drawing:markdown-blocks text state)
   (%rekey (case state
             [(streaming) (markdown:unfinished-blocks text)]
-            [(live) (%finished-blocks text #t)]
-            [else (%finished-blocks text #f)])
+            [(live) (%finished-blocks %prose text #t)]
+            [else (%finished-blocks %prose text #f)])
           key))
+
+;; A message of yours is finished, so it is never still streaming.
+(define (message-blocks text state key)
+  (%check-markdown 'chat/drawing:message-blocks text state)
+  (%rekey (%finished-blocks %typed text (eq? state (text-state live))) key))
+
+;; An agent may say that it thought and not what, which leaves nothing to
+;; unfold.
+(define (thought key text state open? writing?)
+  (%check-markdown 'chat/drawing:thought text state)
+  (let* ([held? (not (string=? (trimmed text) ""))] [open? (and held? open? #t)])
+    (apply thinking (list (cons 'key key) (cons 'open open?) (cons 'writing (and writing? #t)))
+      ((if held? fold-header %empty-header) '() (if writing? "Thinking…\n" "Thinking\n"))
+      (if open? (markdown-blocks text state 0) '()))))
+
+(define %most-of-a-line 600)
+
+;; A row has room for one line, which reads as words only without
+;; Markdown's marks. A line of marks alone, such as a fence, says nothing.
+(define (plain-first-line text)
+  (unless (string? text)
+    (assertion-violation 'chat/drawing:plain-first-line "not a string" text))
+  (let loop ([rest text])
+    (if (string=? rest "")
+        ""
+        (let* ([line (first-line rest)]
+               [blocks (markdown:unfinished-blocks (if (fx> (string-length line) %most-of-a-line) (substring line 0 %most-of-a-line) line))]
+               [said (trimmed (joined (map (lambda (b) (document:text (document:from-datum b))) blocks) " "))])
+          (if (string=? said "") (loop (after-first-line rest)) said)))))
 
 (define %text-states-universe (enum-set-universe (%text-states streaming)))
 
@@ -279,6 +403,61 @@
     (assertion-violation 'chat/drawing:changed-lines "not a string" new))
   (append (map (lambda (l) (removed '() (ended-line l))) (lines (or old "")))
           (map (lambda (l) (added '() (ended-line l))) (lines new))))
+
+(define (short-path path folder)
+  (unless (and (string? path) (string? folder))
+    (assertion-violation 'chat/drawing:short-path "not strings" path folder))
+  (let ([under (with-slash folder)])
+    (if (and (prefix? under path) (fx> (string-length path) (string-length under)))
+        (substring path (string-length under) (string-length path))
+        (files:abbreviated-path path))))
+
+;; What ends in a path is cut before its last name, which tells more than
+;; the folders before it.
+(define (path-subject text)
+  (unless (string? text)
+    (assertion-violation 'chat/drawing:path-subject "not a string" text))
+  (let loop ([i (fx- (string-length text) 2)])
+    (cond
+      [(fx< i 0) text]
+      [(char=? (string-ref text i) #\/) (cons (substring text 0 (fx+ i 1)) (substring text (fx+ i 1) (string-length text)))]
+      [else (loop (fx- i 1))])))
+
+(define (subject-text s)
+  (if (pair? s) (string-append (car s) (cdr s)) s))
+
+(define (call-header tool title details)
+  (%header fold-header tool title details))
+
+;; A click opens the subagent, so it has a kind of its own.
+(define (subagent-call-header tool title details)
+  (%header %subagent-call-header tool title details))
+
+(define (%header make tool title details)
+  (unless (or (not tool) (string? tool))
+    (assertion-violation 'chat/drawing:call-header "neither a string nor #f" tool))
+  (unless (or (string? title) (and (pair? title) (string? (car title)) (string? (cdr title))))
+    (assertion-violation 'chat/drawing:call-header "neither a string nor a path-subject" title))
+  (unless (and (list? details) (for-all string? details))
+    (assertion-violation 'chat/drawing:call-header "not a list of strings" details))
+  (apply make '()
+    (append
+      (if tool (list (name '() tool) " ") '())
+      (if (pair? title)
+          (list (subject '() (car title)) (%subject-end '() (cdr title)))
+          (list (subject '() title)))
+      (if (null? details) '() (list (detail '() (string-append " · " (joined details " · ")))))
+      '("\n"))))
+
+;; A view 320 px wide shows about this much of a header's subject.
+(define %shown-whole-length 24)
+
+(define (call-input shown whole)
+  (unless (and (string? shown) (string? whole))
+    (assertion-violation 'chat/drawing:call-input "not strings" shown whole))
+  (if (and (string=? shown whole) (fx<= (string-length whole) %shown-whole-length))
+      '()
+      (list (output '((key . input)) (ended-line whole)))))
 
 (define (versions-foot versions label-text)
   (apply foot '((key . foot))
@@ -360,4 +539,7 @@
 
 (tables:set! block-kinds thinking)
 (tables:set! block-kinds tool-call)
+(tables:set! block-kinds group)
+(tables:set! block-kinds subagents)
+(tables:set! rich-text:copied-kinds output)
 (tables:set! web:stylesheets 'chat "chat.css")

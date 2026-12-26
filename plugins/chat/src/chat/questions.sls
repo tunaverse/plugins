@@ -30,6 +30,10 @@
         (append places (list (document:node-start (car buttons))))
         places)))
 
+(define (first-answer-place node)
+  (let ([places (%answer-places node)])
+    (if (pair? places) (car places) (fx+ (document:node-start node) 1))))
+
 (define (%next-place node position)
   (let ([places (%answer-places node)])
     (or (find (lambda (p) (fx> p position)) places)
@@ -139,7 +143,7 @@
 (commands:define-command (answer)
   "Answers the question at point: with its field's text, the answer at point, or the button pushed. Where a question has several entries, chooses the choice at point or goes on to the next entry, and its button answers them all."
   (let-values ([(entry c b v position node q) (%question-at 'chat/questions:answer)])
-    (define (give value) ((chat/source:questions-answer! (cdr entry)) c q value))
+    (define (give value) (chat/conversation:settling-question entry c b (lambda () ((chat/source:questions-answer! (cdr entry)) c q value))))
     (cond
       [(null? (%entries-of node)) (give (%answer-at-point b v position node))]
       [(chat/conversation:enclosing-of b position '(chat/questions:answer-button))
@@ -160,7 +164,7 @@
            [option (%option-by-key b position char)])
       (cond
         [option (%choose! b v position option)]
-        [chosen ((chat/source:questions-answer! (cdr entry)) c q (chat/drawing:answer-field chosen 'value))]
+        [chosen (chat/conversation:settling-question entry c b (lambda () ((chat/source:questions-answer! (cdr entry)) c q (chat/drawing:answer-field chosen 'value))))]
         [else (error 'chat/questions:answer-by-key (string-append "no answer on " (if (eqv? char #\space) "SPC" key)))]))))
 
 (define (%option-by-key b position char)
@@ -176,7 +180,7 @@
 (commands:define-command (cancel-question)
   "Cancels the question at point."
   (let-values ([(entry c b v position node q) (%question-at 'chat/questions:cancel-question)])
-    ((chat/source:questions-cancel! (cdr entry)) c q)))
+    (chat/conversation:settling-question entry c b (lambda () ((chat/source:questions-cancel! (cdr entry)) c q)))))
 
 (ui:define-button answer-button answer)
 

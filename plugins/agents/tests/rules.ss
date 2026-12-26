@@ -99,7 +99,7 @@
     (check-equal? '("Failed: No key" #t) (list (agents:description a) (agents:needs-you? a)))
     (agents-test:forget-all!)))
 
-(test "seen is one time for an agent and all below it"
+(test "seen is one time for an agent and all below it, but a subagent's failure stays news until it is opened; a subagent says how it ended however often it was seen"
   (let ([a (agents-test:tell! "a"
              (agents-test:idle "A" [turn (agents-test:finished)]
                [subagents (list (cons 1 (agents-test:idle "S" [turn (agents-test:failed)]
@@ -107,7 +107,12 @@
     (let* ([s (car (agents:children a))] [t (car (agents:children s))])
       (check-equal? '(finished failed finished) (map status (list a s t)))
       (agents:mark-seen! t)
-      (check-equal? '(idle idle idle) (map status (list a s t)))))
+      (check-equal? '(finished failed finished) (map status (list a s t)))
+      (check-equal? '("1 subagent failed: S" #t #f) (list (agents:description a) (agents:unseen? s) (agents:unseen? t)))
+      (agents:mark-seen! a)
+      (check-equal? '(finished #t) (list (status a) (agents:unseen? s)))
+      (agents:mark-seen! s)
+      (check-equal? '((idle failed finished) "Finished" #f) (list (map status (list a s t)) (agents:status-text t) (agents:unseen? s)))))
   (agents-test:forget-all!))
 
 (test "each question has its own time: setting aside and looking cover the questions there were, never a later one, and each new one is told of"
@@ -279,6 +284,8 @@
     (agents-test:tell! "a" (agents-test:idle "A" [turn (agents-test:finished "Done")]))
     (check-equal? '(("T") "Finished, 1 subagent failed: Done") (list (names (agents:children a)) (agents:description a)))
     (agents:mark-seen! a)
+    (check-equal? '(("T") "1 subagent failed: T") (list (names (agents:children a)) (agents:description a)))
+    (agents:mark-seen! (car (agents:children a)))
     (check-equal? '(() "Idle: Done") (list (agents:children a) (agents:description a))))
   (agents-test:forget-all!))
 

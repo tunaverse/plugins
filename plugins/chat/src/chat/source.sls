@@ -110,7 +110,8 @@
           (immutable status-fields status-fields)
           (immutable status-doing status-doing) (immutable status-last-turn status-last-turn)
           (immutable status-subagents status-subagents) (immutable status-above status-above)
-          (immutable status-below status-below) (immutable status-trouble status-trouble)))
+          (immutable status-below status-below) (immutable status-trouble status-trouble)
+          (immutable status-subagent status-subagent)))
 
 (define (%checked-source s)
   (unless (symbol? (session-mode s))
@@ -145,7 +146,7 @@
         (actions (entries) ())
         (saved-sessions (in-folder resume!) ())
         (tree (nodes items-at node-of send-from! label!) ())
-        (status () (fields doing last-turn subagents above below trouble))))
+        (status () (fields doing last-turn subagents above below trouble subagent))))
     (define (group-of g)
       (syntax-case g ()
         [(name [clause e] ...)
@@ -454,6 +455,16 @@
                                        '(id parent kind text ended time label label-time) '(id parent kind text))])
          #'(%checked-node argument ...))]
       [_ (syntax-violation 'chat/source:node "expected (chat/source:node [clause expression] ...)" x)])))
+
+;; What is known of a subagent whose conversation cannot be shown.
+(define-record-type (%summary %make-summary subagent-summary?)
+  (sealed #t)
+  (fields (immutable task subagent-summary-task) (immutable tools subagent-summary-tools) (immutable output subagent-summary-output)))
+
+(define (subagent-summary task tools output)
+  (unless (and (or (not task) (string? task)) (list? tools) (for-all string? tools) (or (not output) (string? output)))
+    (assertion-violation 'chat/source:subagent-summary "not a task, a list of tools' names and an output" task tools output))
+  (%make-summary task tools output))
 
 (define (pictures-refusal entry c pictures)
   (let* ([takes (prompt-takes-pictures (cdr entry))] [answer (and takes (takes c pictures))])

@@ -74,7 +74,7 @@
       [(eq? activity (pi/client:activity running))
        (let ([call (%running-call chat)])
          (and call
-              (let ([argument (pi/drawing:main-argument call)])
+              (let ([argument (chat/drawing:subject-text (pi/drawing:header-subject chat call))])
                 (if (string=? argument "") (pi/client:tool-call-name call) (string-append (pi/client:tool-call-name call) ": " argument)))))]
       [(eq? activity (pi/client:activity compacting)) "Compacting its context"]
       [(eq? activity (pi/client:activity retrying)) "Trying again after an error"]
@@ -82,7 +82,7 @@
       [else #f])))
 
 (define (%reply-text reply)
-  (let ([text (find pi/client:text? (pi/client:reply-parts reply))]) (and text (pi/client:text-string text))))
+  (let ([text (find pi/client:text? (pi/client:reply-parts reply))]) (and text (chat/drawing:plain-first-line (pi/client:text-string text)))))
 
 ;; Pi's last reply tells how the turn ended only once Pi rests: it may
 ;; try again after an error.
@@ -129,36 +129,190 @@
     [(member state '("complete" "failed" "partial" "rejected" "paused" "stopped")) (agents:activity idle)]
     [else (agents:activity unknown)]))
 
-(define (%run-facts run folder)
-  (let ([state (or (%string run "state") "")])
+(define %longest-task 80)
+
+;; Runs of one agent are told apart by what each was asked.
+(define (%titled name task)
+  (let ([asked (and task (one-line (chat/drawing:plain-first-line task) %longest-task))])
+    (if (or (not asked) (string=? asked "")) name asked)))
+
+;; pi-subagents tells a run's one subagent as a run below it, under the
+;; same name or its task's, which is no subagent of a subagent.
+(define (%itself run tasks)
+  (let ([below (%ref run "children")])
+    (and (vector? below) (fx= (vector-length below) 1)
+         (let ([only (vector-ref below 0)])
+           (and (or (equal? (%string only "label") (%string run "label"))
+                    (and (fx= (length tasks) 1) (equal? (%string only "id") (car (car tasks)))))
+                (not (vector? (%ref only "children")))
+                only)))))
+
+(define (%run-title run tasks)
+  (case (length tasks)
+    [(0) (%string run "label")]
+    [(1) (%titled (%string run "label") (cdr (car tasks)))]
+    [else (format "~a tasks" (length tasks))]))
+
+(define (%run-facts chat run folder title tasks)
+  (let ([state (or (%string run "state") "")] [itself (%itself run tasks)])
     (agents:facts
-      [title (%string run "label")]
+      [title title]
       [program (or (%string run "agent") "Subagent")]
       [folder folder]
       [activity (%run-activity state)]
-      [doing (if (string=? state "queued") "Queued" (%string (%ref run "activity") "currentTool"))]
+      [doing (if (string=? state "queued")
+                 "Queued"
+                 (or (%string (%ref run "activity") "currentTool") (and itself (%string (%ref itself "activity") "currentTool"))))]
       [turn (%run-turn run state)]
       [started (%time run "startedAt")]
-      [subagents (%runs->subagents (%ref run "children") folder)])))
+      [subagents (if itself '() (%steps->subagents chat tasks (%ref run "children") folder))])))
 
-;; Two steps of a workflow may share an id.
-(define (%runs->subagents runs folder)
-  (let loop ([runs (if (vector? runs) (vector->list runs) '())] [subagents '()])
+;; Two steps of a workflow may share an id. Each with its key and the
+;; run as told.
+(define (%keyed-runs runs)
+  (let loop ([runs (if (vector? runs) (vector->list runs) '())] [keyed '()])
     (cond
-      [(null? runs) (reverse subagents)]
+      [(null? runs) (reverse keyed)]
       [(%string (car runs) "id")
        => (lambda (id)
-            (let ([key (let next ([n 1]) (let ([key (if (fx= n 1) id (list id n))]) (if (assoc key subagents) (next (fx+ n 1)) key)))])
-              (loop (cdr runs) (cons (cons key (%run-facts (car runs) folder)) subagents))))]
-      [else (loop (cdr runs) subagents)])))
+            (let ([key (let next ([n 1]) (let ([key (if (fx= n 1) id (list id n))]) (if (assoc key keyed) (next (fx+ n 1)) key)))])
+              (loop (cdr runs) (cons (cons key (car runs)) keyed))))]
+      [else (loop (cdr runs) keyed)])))
+
+(define (%runs->subagents chat runs folder)
+  (map (lambda (keyed)
+         (let* ([run (cdr keyed)] [tasks (pi/client:chat-run-tasks chat (%string run "id"))])
+           (cons (car keyed) (%run-facts chat run folder (%run-title run tasks) tasks))))
+       (%keyed-runs runs)))
+
+(define (%nth-task tasks index) (and (fx< index (length tasks)) (cdr (list-ref tasks index))))
+
+(define (%steps->subagents chat tasks steps folder)
+  (let ([steps (%keyed-runs steps)])
+    (map (lambda (keyed index)
+           (let* ([step (cdr keyed)] [named (assoc (%string step "id") tasks)])
+             (cons (car keyed) (%run-facts chat step folder (%titled (%string step "label") (if named (cdr named) (%nth-task tasks index))) '()))))
+         steps (iota (length steps)))))
 
 ;; pi-subagents writes the state of its background runs for programs, about
 ;; once a second while one runs.
-(define (%subagents chat question-for)
+(define (%background-runs chat)
   (let ([snapshot (pi/client:chat-data chat "PI_SUBAGENT_ASYNC_JSON")])
     (if (and (equal? (%ref snapshot "kind") "pi-subagents.async-status-snapshot") (eqv? (%ref snapshot "version") 1))
-        (%runs->subagents (%ref snapshot "runs") (pi/client:chat-directory chat))
-        '())))
+        (let ([runs (%ref snapshot "runs")]) (if (vector? runs) runs '#()))
+        '#())))
+
+(define (%calls-since-you chat)
+  (let loop ([items (reverse (pi/client:chat-transcript chat))] [ids '()])
+    (cond
+      [(or (null? items) (pi/client:user-message? (car items))) ids]
+      [(pi/client:reply? (car items))
+       (loop (cdr items) (append (map pi/client:tool-call-id (filter pi/client:tool-call? (pi/client:reply-parts (car items)))) ids))]
+      [else (loop (cdr items) ids)])))
+
+;; Two calls may tell of one run, which the agents must hear of once; the
+;; later call tells the newer.
+(define (%newest-runs runs)
+  (let ([newest (make-hashtable equal-hash equal?)])
+    (define (place run) (cons (pi/client:subagent-run-id run) (pi/client:subagent-run-index run)))
+    (for-each (lambda (run) (hashtable-set! newest (place run) run)) runs)
+    (filter (lambda (run) (eq? run (hashtable-ref newest (place run) #f))) runs)))
+
+;; The subagents of calls that wait for them, but those the snapshot also
+;; tells of. A finished one is told while its call follows your last
+;; message, so the agents list does not gather every run of the session.
+(define (%awaited-runs chat)
+  (let ([runs (%newest-runs (pi/client:chat-subagent-runs chat))])
+    (if (null? runs)
+        '()
+        (let ([background (map car (%keyed-runs (%background-runs chat)))] [recent (%calls-since-you chat)])
+          (filter (lambda (run)
+                    (and (not (member (pi/client:subagent-run-id run) background))
+                         (or (memq (pi/client:subagent-run-state run)
+                               (list (pi/client:subagent-state running) (pi/client:subagent-state failed)))
+                             (member (pi/client:subagent-run-call run) recent))))
+            runs)))))
+
+(define (%awaited-key run runs)
+  (let ([id (pi/client:subagent-run-id run)])
+    (if (exists (lambda (other) (and (string=? (pi/client:subagent-run-id other) id)
+                                     (not (fx= (pi/client:subagent-run-index other) (pi/client:subagent-run-index run)))))
+          runs)
+        (list id (pi/client:subagent-run-index run))
+        id)))
+
+(define (%awaited-facts run folder task exited?)
+  (let* ([state (let ([state (pi/client:subagent-run-state run)])
+                  (if (and exited? (eq? state (pi/client:subagent-state running))) (pi/client:subagent-state failed) state))]
+         [ended (or (pi/client:subagent-run-ended run) (pi/client:subagent-run-started run))])
+    (agents:facts
+      [title (%titled (pi/client:subagent-run-agent run) task)]
+      [program (let ([agent (pi/client:subagent-run-agent run)]) (if (string=? (trimmed agent) "") "Subagent" agent))]
+      [folder folder]
+      [activity (cond
+                  [(eq? state (pi/client:subagent-state running)) (agents:activity working)]
+                  [(eq? state (pi/client:subagent-state unknown)) (agents:activity unknown)]
+                  [else (agents:activity idle)])]
+      [doing (and (eq? state (pi/client:subagent-state running)) (pi/client:subagent-run-tool run))]
+      [turn (cond
+              [(eq? state (pi/client:subagent-state completed))
+               (agents:turn (agents:outcome finished) ended (let ([output (pi/client:subagent-run-output run)]) (and output (chat/drawing:plain-first-line output))))]
+              [(eq? state (pi/client:subagent-state failed))
+               (agents:turn (agents:outcome failed) ended (or (pi/client:subagent-run-error run) (and exited? "Pi exited")))]
+              [(eq? state (pi/client:subagent-state stopped)) (agents:turn (agents:outcome cancelled) ended)]
+              [else #f])]
+      [started (pi/client:subagent-run-started run)])))
+
+(define (%subagents chat question-for)
+  (let ([folder (pi/client:chat-directory chat)] [exited? (eq? (pi/client:chat-activity chat) (pi/client:activity exited))]
+        [runs (%awaited-runs chat)])
+    (append (%runs->subagents chat (%background-runs chat) folder)
+            (map (lambda (run)
+                   (let ([task (or (pi/client:subagent-run-task run)
+                                   (%nth-task (pi/client:chat-run-tasks chat (pi/client:subagent-run-id run)) (pi/client:subagent-run-index run)))])
+                     (cons (%awaited-key run runs) (%awaited-facts run folder task exited?))))
+                 runs))))
+
+(define (%shown-session chat id index)
+  (let ([file (pi/client:run-session-file chat id index)]) (and file (pi/client:run-chat chat file))))
+
+(define (%background-view chat run keys)
+  (let ([steps (%keyed-runs (%ref run "children"))])
+    (cond
+      [(null? keys) (and (fx<= (length steps) 1) (%shown-session chat (%string run "id") 0))]
+      [(null? (cdr keys))
+       (let loop ([steps steps] [index 0])
+         (cond
+           [(null? steps) #f]
+           [(equal? (car (car steps)) (car keys)) (%shown-session chat (%string run "id") index)]
+           [else (loop (cdr steps) (fx+ index 1))]))]
+      [else #f])))
+
+(define (%current-tool run)
+  (let ([tool (%string (%ref run "activity") "currentTool")]) (if tool (list tool) '())))
+
+(define (%subagent-view chat keys)
+  (let ([background (assoc (car keys) (%keyed-runs (%background-runs chat)))])
+    (if background
+        (or (%background-view chat (cdr background) (cdr keys))
+            (let ([run (let below ([run (cdr background)] [keys (cdr keys)])
+                         (cond
+                           [(not run) #f]
+                           [(null? keys) run]
+                           [else (below (let ([found (assoc (car keys) (%keyed-runs (%ref run "children")))]) (and found (cdr found)))
+                                        (cdr keys))]))])
+              (and run (chat/source:subagent-summary #f (%current-tool run) #f))))
+        (let* ([runs (%awaited-runs chat)]
+               [run (and (null? (cdr keys)) (find (lambda (run) (equal? (%awaited-key run runs) (car keys))) runs))])
+          (if run
+              (let ([file (pi/client:subagent-run-session-file run)])
+                (or (and file (pi/client:run-chat chat file))
+                    (%shown-session chat (pi/client:subagent-run-id run) (pi/client:subagent-run-index run))
+                    (chat/source:subagent-summary (pi/client:subagent-run-task run) (pi/client:subagent-run-tools run)
+                      (or (pi/client:subagent-run-output run) (pi/client:subagent-run-error run)))))
+              ;; One whose snapshot has gone may still have its session.
+              (or (and (null? (cdr keys)) (%shown-session chat (car keys) 0))
+                  (chat/source:subagent-summary #f '() #f)))))))
 
 ;; What waits in Pi's queue comes with what was sent as it. Where that
 ;; cannot be told apart it comes with the pictures of all it may be.
@@ -320,11 +474,11 @@
 
 (define (%named name text) (string-append "[" name (if (string=? text "") "" ": ") text "]"))
 
-(define (%entry-words e)
+(define (%entry-words chat e)
   (let ([kind (pi/client:entry-kind-of e)] [text (one-line (pi/client:entry-text e) 200)])
     (cond
       [(eq? kind (pi/client:entry-kind tool))
-       (let ([call (pi/client:entry-call e)]) (%named text (if call (pi/drawing:main-argument call) "")))]
+       (let ([call (pi/client:entry-call e)]) (%named text (if call (chat/drawing:subject-text (pi/drawing:header-subject chat call)) "")))]
       [(eq? kind (pi/client:entry-kind shell-command)) (%named "bash" text)]
       [(eq? kind (pi/client:entry-kind compaction)) (string-append "[compaction] " text)]
       [(eq? kind (pi/client:entry-kind branch-summary)) (string-append "[branch summary] " text)]
@@ -347,7 +501,7 @@
                [id (pi/client:entry-id e)]
                [parent (pi/client:entry-parent e)]
                [kind (%entry-kind e)]
-               [text (%entry-words e)]
+               [text (%entry-words chat e)]
                [ended (%entry-outcome e)]
                [time (pi/client:entry-time e)]
                [label (pi/client:entry-label e)]
@@ -462,6 +616,7 @@
     [doing %doing]
     [last-turn %last-turn]
     [subagents %subagents]
+    [subagent %subagent-view]
     [above %above]
     [below pi/drawing:below]
     [trouble %trouble]))

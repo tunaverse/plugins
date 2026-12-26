@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-user) (options) (ask) (buffers) (views) (layout) (markdown) (markdown-test page))
+(import (tuna) (test) (test-user) (options) (ask) (buffers) (views) (layout) (markdown) (markdown-test page) (rich-text-test page))
 
 (define (view) (layout:selected-view))
 
@@ -12,7 +12,7 @@
 
 (define (attributes class name) (map (lambda (e) (test-user:element-attribute e name)) (shown class)))
 
-(define (texts class) (map test-user:element-text (shown class)))
+(define (texts class) (map rich-text-test/page:text (shown class)))
 
 (define (browsed) (map cdr (filter (lambda (call) (equal? "tunaOpen" (car call))) (test-user:take-page-calls!))))
 

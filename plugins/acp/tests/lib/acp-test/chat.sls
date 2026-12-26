@@ -1,7 +1,7 @@
 #!tuna
 (plugin (acp-test chat))
 (import (tuna) (options) (tables) (keys) (buffers) (document) (views) (chat) (chat conversation) (acp client) (acp) (test-user) (test-runner) (acp-test)
-        (acp-test fake) (chat-test))
+        (acp-test fake) (chat-test) (rich-text-test page))
 
 (define (shown directory)
   (let ([s (acp-test:started directory)])
@@ -11,7 +11,7 @@
 
 (define (elements class) (test-user:elements (test-user:screen) class))
 
-(define (texts class) (map test-user:element-text (elements class)))
+(define (texts class) (map rich-text-test/page:text (elements class)))
 
 (define (opens class) (map (lambda (e) (and (test-user:element-attribute e "data-open") #t)) (elements class)))
 

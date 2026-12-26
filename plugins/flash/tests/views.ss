@@ -108,3 +108,16 @@
     (check-equal? '("\t\tfox" "{a}fox" "") (flash-test:lines v))
     (check (flash-test:quitting! "C-g"))
     (flash-test:show-all! v)))
+
+(test "a jump looks through a view's foot as well as the rows above it"
+  (flash-test:show! (string-append "|foo\n" (apply string-append (map (lambda (i) "row\n") (iota 400))) "fob"))
+  (let ([v (flash-test:view)])
+    (buffers:with-buffer (views:buffer v)
+      (options:set-local! views:foot-start (lambda (view) (document:line-start (buffers:document (views:buffer view)) 402))))
+    (test-user:settle)
+    (flash-test:press! "C-c ; f o")
+    (check-equal? "Flash [fo] (2): " (flash-test:prompt))
+    (check-equal? '("foo" "fob") (map (lambda (l) (list->string (filter char-alphabetic? (list-tail (string->list l) 3))))
+                                      (filter (lambda (l) (char=? (string-ref l 0) #\{)) (flash-test:lines))))
+    (flash-test:press! "RET")
+    (check-equal? 402 (document:line (buffers:document (views:buffer v)) (views:point v)))))

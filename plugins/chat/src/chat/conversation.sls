@@ -1,7 +1,7 @@
 #!tuna
 (plugin (chat conversation))
 (import (agents) (agents looking) (projects) (ask) (buffers) (document) (views) (layout) (files) (modes) (ui) (commands) (keys)
-        (hooks) (tables) (saved) (chat source) (chat looking) (chat moves) (chat rows) (chat drawing) (chat pictures) (chat text))
+        (hooks) (options) (timers) (tables) (saved) (chat source) (chat looking) (chat moves) (chat rows) (chat drawing) (chat pictures) (chat text))
 
 (define %self (current-owner))
 
@@ -43,12 +43,39 @@
 ;; began it ends, when it is first told of.
 (define %first-changed (make-weak-eq-hashtable))
 
+(tables:define-table watch-keymap "Keys in a chat that shows a subagent.")
+
+(hooks:define-hook %watch-mode-hook)
+
+(modes:define-major-mode watch-mode (lighter "Subagent") (keymap watch-keymap) (hook %watch-mode-hook))
+
+;; A conversation shown though its source does not count it among its own,
+;; a subagent's, to its parent and the keys of the subagent below that.
+;; Nothing is told of it and nothing of it is saved.
+(define %watched (make-weak-eq-hashtable))
+
+(define (watched? c) (hashtable-contains? %watched c))
+
+(define (%watches-of c)
+  (filter (lambda (w) (eq? (car (hashtable-ref %watched w '(#f))) c)) (vector->list (hashtable-keys %watched))))
+
+;; Those whose blocks of subagents are to be written again, though nothing
+;; else of them changed.
+(define %stale '())
+
+(hooks:define-hook redrawn
+  "Called at each batch's end, once the chats that changed have been written again.")
+
+(define (%mark-stale! c)
+  (unless (memq c %stale)
+    (set! %stale (cons c %stale))))
+
 (define (%now) (current-time 'time-utc))
 
 (define (mark-dirty! c)
   (unless (hashtable-contains? %first-changed c)
     (hashtable-set! %first-changed c (%now)))
-  (%note-activity! c)
+  (unless (watched? c) (%note-activity! c))
   (unless (memq c %dirty)
     (set! %dirty (cons c %dirty))))
 
@@ -68,11 +95,13 @@
 (define (folder entry c)
   (files:expanded-path ((chat/source:session-folder (cdr entry)) c)))
 
+(define (%new-name base)
+  (let loop ([n 1])
+    (let ([name (string-append "*" base "*" (if (fx= n 1) "" (string-append "<" (number->string n) ">")))])
+      (if (buffers:find name) (loop (fx+ n 1)) name))))
+
 (define (%buffer-name entry c)
-  (let ([base (string-append "*" (string-downcase (chat/source:title entry c)) ": " (%folder-name (folder entry c)) "*")])
-    (let loop ([n 1])
-      (let ([name (if (fx= n 1) base (string-append base "<" (number->string n) ">"))])
-        (if (buffers:find name) (loop (fx+ n 1)) name)))))
+  (%new-name (string-append (string-downcase (chat/source:title entry c)) ": " (%folder-name (folder entry c)))))
 
 (define (%drafts entry) ((chat/source:prompt-drafts (cdr entry))))
 
@@ -93,7 +122,8 @@
 
 (define (%make-buffer! entry c)
   (let ([b (buffers:make (%buffer-name entry c)
-             (chat/drawing:conversation (%marks entry c) (chat/drawing:transcript '()) (chat/drawing:questions '()) (chat/drawing:queue '()) (chat/drawing:places '())
+             (chat/drawing:conversation (%marks entry c) (chat/drawing:transcript '()) (chat/drawing:questions '()) (chat/drawing:queue '())
+                                        (chat/drawing:subagent-list '()) (chat/drawing:places '())
                                         (chat/drawing:source-parts '((placement . above))) (chat/drawing:prompt '() (chat/source:content-text (%draft-of entry c)) "\n")
                                         (chat/drawing:source-parts '((placement . below)))))])
     (%take-draft-pictures! entry c b)
@@ -102,6 +132,16 @@
     ;; whose beginning is the least of it.
     (unless (views:last-point b)
       (views:set-last-point! b (buffer-prompt-end b)))
+    b))
+
+(define (%make-watched-buffer! entry c)
+  (let* ([w (hashtable-ref %watched c #f)] [s (%subagent-at (car w) (cdr w))]
+         [name (chat/source:session-name (cdr entry))]
+         [b (buffers:make (%new-name (string-append (string-downcase (chat/source:title entry c)) " subagent: "
+                                                     (cond [s (agents:title s)] [(and name (name c))] [else (%folder-name (folder entry c))])))
+              (chat/drawing:conversation (list (cons 'source (car entry))) (chat/drawing:transcript '()) (chat/drawing:places '())))])
+    (modes:set-major-mode watch-mode b)
+    (buffers:with-buffer b (options:set-local! views:tail #t views:wrap-lines #t views:foot-start foot-position))
     b))
 
 (define (%root b) (document:token (buffers:document b) 0))
@@ -113,7 +153,7 @@
 
 (define (%claimant b)
   (let ([c (hashtable-ref %claims b #f)])
-    (and c (let ([entry (chat/source:entry-of c)]) (and entry (chat/source:live? entry c) c)))))
+    (and c (let ([entry (chat/source:entry-of c)]) (and entry (or (watched? c) (chat/source:live? entry c)) c)))))
 
 (define (%marked-buffer entry c)
   (let ([session (chat/source:id entry c)])
@@ -138,11 +178,16 @@
 
 (define (buffer-of entry c)
   (let ([b (hashtable-ref %buffers c #f)])
-    (if (and b (buffers:live? b))
-        b
-        (let ([b (or (let ([b (%marked-buffer entry c)]) (when b (%take-draft-pictures! entry c b)) b) (%make-buffer! entry c))])
-          (%claim! c b (chat/source:id entry c))
-          b))))
+    (cond
+      [(and b (buffers:live? b)) b]
+      [(watched? c)
+       (let ([b (%make-watched-buffer! entry c)])
+         (%claim! c b #f)
+         b)]
+      [else
+       (let ([b (or (let ([b (%marked-buffer entry c)]) (when b (%take-draft-pictures! entry c b)) b) (%make-buffer! entry c))])
+         (%claim! c b (chat/source:id entry c))
+         b)])))
 
 (define (%take-conversations! name)
   (let ([entry (cons name (tables:ref chat/source:sources name #f))])
@@ -154,18 +199,34 @@
 (define (buffer c)
   (buffer-of (chat/source:check-conversation 'chat/conversation:buffer c) c))
 
+;; The conversation B shows, a subagent's too.
+(define (shown-in b)
+  (unless (buffers:buffer? b)
+    (assertion-violation 'chat/conversation:shown-in "not a buffer" b))
+  (let ([c (%claimant b)])
+    (and c (eq? (hashtable-ref %buffers c #f) b) c)))
+
+;; The chat of B that takes what is typed, which a subagent's does not.
 (define (conversation-of b)
   (unless (buffers:buffer? b)
     (assertion-violation 'chat/conversation:conversation-of "not a buffer" b))
-  (let ([c (%claimant b)])
-    (and c (eq? (hashtable-ref %buffers c #f) b) c)))
+  (let ([c (shown-in b)])
+    (and c (not (watched? c)) c)))
 
 (define (current)
   (let* ([v (views:current)] [b (and v (views:buffer v))])
     (and b (conversation-of b))))
 
+;; For a command that only reads, which a subagent's chat allows too.
+(define (current-shown who)
+  (let* ([v (views:current)] [b (and v (views:buffer v))])
+    (or (and b (shown-in b)) (error who "not in a chat"))))
+
 (define (current-conversation who)
-  (or (current) (error who "not in a chat")))
+  (let ([c (current-shown who)])
+    (when (watched? c)
+      (error who "a subagent takes nothing from you"))
+    c))
 
 (define (children node)
   (let ([acc '()])
@@ -184,9 +245,18 @@
 
 (define (%prompt-node b) (part b 'chat/drawing:prompt))
 
+(define (foot-position view)
+  (let* ([b (views:buffer view)] [node (or (part b 'chat/drawing:queue) (part b 'chat/drawing:places))])
+    (and node (document:node-start node))))
+
 (define (%prompt-start b) (fx+ (document:node-start (%prompt-node b)) 1))
 
 (define (buffer-prompt-end b) (fx- (document:node-end (%prompt-node b)) 2))
+
+(define (point-in-prompt? view)
+  (let ([b (views:buffer view)])
+    (and b (conversation-of b)
+         (<= (%prompt-start b) (views:point view) (buffer-prompt-end b)))))
 
 (define (prompt-text b)
   (document:text (buffers:document b) (%prompt-start b) (buffer-prompt-end b)))
@@ -245,6 +315,7 @@
 
 (define (set-fold! entry c item-key part-key open?)
   (hashtable-set! %folds (%fold-key entry c item-key part-key) open?)
+  (when (eq? item-key '%subagents) (%mark-stale! c))
   (%datums-changed!))
 
 (define (%item-datum entry c item)
@@ -302,7 +373,151 @@
               (list (%settle-button '() (chat/source:trouble-label t)) "\n"))))
         '())))
 
+(define (%of datum name) (cond [(assq name (cadr datum)) => cdr] [else #f]))
+
+;;; Groups of finished calls
+
+;; A source may leave a call out of every group, as one its user typed, by
+;; saying no kind of it.
+(define (%standing-of d)
+  (case (and (pair? d) (car d))
+    [(chat/drawing:tool-call)
+     (if (and (%of d 'call-kind) (eq? (%of d 'state) 'done) (not (%of d 'pictures))) 'call 'other)]
+    [(chat/drawing:thinking)
+     (cond [(%of d 'writing) 'other] [(%of d 'open) 'opened-thought] [else 'thought])]
+    [else 'other]))
+
+;; A run of calls crosses items, so grouping reads a reply's children
+;; where it would else read items.
+(define-record-type (%piece %make-piece %piece?)
+  (sealed #t)
+  (fields item child standing))
+
+(define %pieces (make-ephemeron-eq-hashtable))
+
+(define (%pieces-of d)
+  (or (hashtable-ref %pieces d #f)
+      (let ([pieces (map (lambda (child) (%make-piece d child (%standing-of child)))
+                         (if (and (eq? (car d) 'chat/drawing:reply) (pair? (cddr d))) (cddr d) (list d)))])
+        (hashtable-set! %pieces d pieces)
+        pieces)))
+
+(define (%call-piece? p) (eq? (%piece-standing p) 'call))
+
+;; With finished thinking folded by default, one that is open was opened
+;; here, and ending the run would take the group from under it.
+(define (%member-piece? p)
+  (case (%piece-standing p)
+    [(call thought) #t]
+    [(opened-thought) (not (chat/drawing:thinking-shown?))]
+    [else #f]))
+
+(define (%member-key p)
+  (let ([d (%piece-item p)] [child (%piece-child p)])
+    (cons (%datum-key d) (if (eq? child d) 0 (%datum-key child)))))
+
+;; An item whose pieces all stand together is its own datum again, which
+;; compares at once with the one written.
+(define (%fragments pieces)
+  (if (null? pieces)
+      '()
+      (let ([d (%piece-item (car pieces))])
+        (let loop ([ps pieces] [children '()])
+          (if (and (pair? ps) (eq? (%piece-item (car ps)) d))
+              (loop (cdr ps) (cons (%piece-child (car ps)) children))
+              (cons (cond
+                      [(eq? (car children) d) d]
+                      [(fx= (length children) (length (cddr d))) d]
+                      [else (cons* (car d) (cadr d) (reverse children))])
+                    (%fragments ps)))))))
+
+(define (group-part-key part-key) (list '%group part-key))
+
+;; A fold is told to each member, so the group keeps it as it grows. One
+;; with an open member shows it, or a call opened while it ran would be
+;; hidden as it finishes.
+(define (%group-open? entry c pieces)
+  (let ([chosen (exists (lambda (p)
+                          (let* ([m (%member-key p)]
+                                 [v (hashtable-ref %folds (%fold-key entry c (car m) (group-part-key (cdr m))) 'unset)])
+                            (and (not (eq? v 'unset)) (list v))))
+                        pieces)])
+    (if chosen
+        (car chosen)
+        (and (exists (lambda (p) (%of (%piece-child p) 'open)) pieces) #t))))
+
+(define %call-words
+  '((command "ran" "command" "commands") (read "read" "file" "files") (edit "edited" "file" "files")
+    (search "made" "search" "searches") (fetch "fetched" "page" "pages") (other "used" "tool" "tools")))
+
+(define (%count calls)
+  (let ([targets (make-hashtable string-hash string=?)])
+    (let loop ([calls calls] [untargeted 0])
+      (if (null? calls)
+          (fx+ untargeted (hashtable-size targets))
+          (let ([its (or (%of (car calls) 'targets) '())])
+            (for-each (lambda (t) (hashtable-set! targets t #t)) its)
+            (loop (cdr calls) (if (null? its) (fx+ untargeted 1) untargeted)))))))
+
+(define (%group-words calls)
+  (capitalized
+    (joined
+      (filter values
+        (map (lambda (words)
+               (let ([of-kind (filter (lambda (d) (eq? (%of d 'call-kind) (car words))) calls)])
+                 (and (pair? of-kind)
+                      (let ([n (%count of-kind)])
+                        (format "~a ~a ~a" (cadr words) n (if (fx= n 1) (caddr words) (cadddr words)))))))
+             %call-words))
+      ", ")))
+
+;; A folded group holds its header alone, so a long run costs a batch and
+;; a draw no more than one row.
+(define (%group-datum entry c pieces)
+  (let ([open? (%group-open? entry c pieces)])
+    (apply chat/drawing:group
+      (list (cons 'key (cons 'group (%member-key (car pieces)))) (cons 'open open?) (cons 'members (map %member-key pieces)))
+      (chat/drawing:fold-header '() (chat/drawing:subject '() (%group-words (map %piece-child (filter %call-piece? pieces)))) "\n")
+      (if open? (map %wrap (%fragments pieces)) '()))))
+
+;; A batch makes a long group's datum only when its pieces change. A fold
+;; makes every item's datum anew, so a kept one is current.
+(define %group-datums (make-ephemeron-eq-hashtable))
+
+(define (%group entry c pieces)
+  (let* ([first (%piece-child (car pieces))] [kept (hashtable-ref %group-datums first #f)])
+    (if (and kept (fx= (length (car kept)) (length pieces)) (for-all eq? (car kept) pieces))
+        (cdr kept)
+        (let ([d (%group-datum entry c pieces)])
+          (hashtable-set! %group-datums first (cons pieces d))
+          d))))
+
+;; Thinking after a run's last call is in no group, as no call may follow
+;; it.
+(define (%take-run pieces)
+  (let loop ([ps pieces] [n 0] [upto 0])
+    (if (and (pair? ps) (%member-piece? (car ps)))
+        (loop (cdr ps) (fx+ n 1) (if (%call-piece? (car ps)) (fx+ n 1) upto))
+        (values (list-head pieces upto) (list-tail pieces upto)))))
+
+(define (%grouped entry c datums)
+  (let loop ([pieces (fold-right (lambda (d rest) (append (%pieces-of d) rest)) '() datums)] [loose '()] [rows '()])
+    (define (with-loose) (append (reverse (%fragments (reverse loose))) rows))
+    (cond
+      [(null? pieces) (reverse (with-loose))]
+      [(%call-piece? (car pieces))
+       (let-values ([(run rest) (%take-run pieces)])
+         (if (exists %call-piece? (cdr run))
+             (loop rest '() (cons (%group entry c run) (with-loose)))
+             (loop rest (append (reverse run) loose) rows)))]
+      [else (loop (cdr pieces) (cons (car pieces) loose) rows)])))
+
 (define (%transcript-datums entry c)
+  (if (chat/drawing:group-calls?)
+      (%grouped entry c (%item-datums-of entry c))
+      (%item-datums-of entry c)))
+
+(define (%item-datums-of entry c)
   (let ([own (reverse (hashtable-ref %own-notices c '()))])
     (let loop ([items (chat/looking:items entry c)] [own own] [n 0] [acc '()])
       (cond
@@ -362,7 +577,16 @@
       (let ([answers (list->vector (chat/drawing:attribute answers-node 'answers))])
         (ui:set-rows! b list-node (vector-length answers)
           (lambda (i) (ui:label (%answer-text (vector-ref answers i))))
-          (lambda (i) ((chat/source:questions-answer! (cdr entry)) c q (chat/drawing:answer-field (vector-ref answers i) 'value))))))))
+          (lambda (i)
+            (settling-question entry c b
+              (lambda () ((chat/source:questions-answer! (cdr entry)) c q (chat/drawing:answer-field (vector-ref answers i) 'value))))))))))
+
+;; What is typed behind an answer may come before the batch ends, so the
+;; question goes at once, and point with it, or it would be typed there.
+(define (settling-question entry c b settle!)
+  (settle!)
+  (when (and (buffers:live? b) (chat/source:live? entry c))
+    (rewrite! entry c b)))
 
 ;; A question's node is written once and removed once, never rewritten,
 ;; so what is typed in its field stays.
@@ -520,8 +744,73 @@
         (vector-set! lengths j n)
         (loop (fx+ j 1) (fx+ at n))))))
 
+;; Where a position stands: the key of the item it is in, the nodes below
+;; that item's as their kinds, keys and places among those alike, and how
+;; far into the deepest. #f between rows.
+(define (%node-name doc node)
+  (let ([kind (document:node-kind node)] [key (chat/drawing:attribute node 'key)])
+    (let loop ([alike (children (document:enclosing doc (document:node-start node)))] [n 0])
+      (let ([other (car alike)])
+        (if (fx= (document:node-start other) (document:node-start node))
+            (list kind key n)
+            (loop (cdr alike) (if (and (eq? (document:node-kind other) kind) (equal? (chat/drawing:attribute other 'key) key)) (fx+ n 1) n)))))))
+
+(define (%place-of doc position)
+  (let loop ([node (document:enclosing doc position)] [below '()] [deepest #f])
+    (cond
+      [(or (not node) (eq? (document:node-kind node) 'chat/drawing:transcript)) #f]
+      [(eq? (document:node-kind node) 'chat/drawing:item)
+       (list (chat/drawing:attribute node 'key) below (fx- position (document:node-start (or deepest node))))]
+      [else
+       (loop (document:enclosing doc (document:node-start node)) (cons (%node-name doc node) below) (or deepest node))])))
+
+;; The node of NAMES below NODE, or the deepest of them there is, and how
+;; many were found.
+(define (%descend doc node names)
+  (let loop ([node node] [names names] [found 0])
+    (let ([next (and (pair? names)
+                     (find (lambda (child) (equal? (%node-name doc child) (car names))) (children node)))])
+      (if next
+          (loop next (cdr names) (fx+ found 1))
+          (values node found)))))
+
+;; An item's pieces may stand in several rows and in a group, so the one
+;; that holds most of the way down is taken.
+(define (%items-keyed node key)
+  (apply append
+    (map (lambda (child)
+           (append (if (and (eq? (document:node-kind child) 'chat/drawing:item) (equal? (chat/drawing:attribute child 'key) key)) (list child) '())
+                   (if (memq (document:node-kind child) '(chat/drawing:item chat/drawing:group)) (%items-keyed child key) '())))
+         (children node))))
+
+;; The position of PLACE in the rows DATUMS as written: in the node it was
+;; in, or what is left of the way there, or the header of the group that
+;; folded it away.
+(define (%position-of b datums lengths place)
+  (let* ([doc (buffers:document b)] [t (part b 'chat/drawing:transcript)] [key (car place)])
+    (let-values ([(node depth) (let loop ([items (%items-keyed t key)] [best #f] [depth -1])
+                                 (if (null? items)
+                                     (values best depth)
+                                     (let-values ([(node found) (%descend doc (car items) (cadr place))])
+                                       (if (fx> found depth) (loop (cdr items) node found) (loop (cdr items) best depth)))))])
+      (if node
+          ;; How far into a node that is gone says nothing of one above it.
+          (let ([into (if (fx= depth (length (cadr place))) (caddr place) 1)])
+            (fxmin (fx+ (document:node-start node) into) (fx- (document:node-end node) 1)))
+          (let loop ([j 0] [at (fx+ (document:node-start t) 1)])
+            (cond
+              [(fx= j (vector-length datums)) #f]
+              [(%holds-item? (vector-ref datums j) key) (fx+ at 1)]
+              [else (loop (fx+ j 1) (fx+ at (vector-ref lengths j)))]))))))
+
+(define (%holds-item? datum key)
+  (or (equal? (%datum-key datum) key)
+      (and (eq? (car datum) 'chat/drawing:group) (assoc key (%of datum 'members)) #t)))
+
 ;; Each item sits in an item node whose attributes never change, so one
-;; item is reconciled alone, its own attributes included.
+;; item is reconciled alone, its own attributes included. The rows that
+;; keep their keys at the start and at the end are left in place, so what
+;; points into them stays; a point in what lies between is put back.
 (define (%write-transcript! entry c b)
   (let* ([t (part b 'chat/drawing:transcript)] [first (fx+ (document:node-start t) 1)]
          [new (list->vector (%transcript-datums entry c))] [lengths (make-vector (vector-length new) 0)]
@@ -529,30 +818,57 @@
     (hashtable-delete! %written-transcripts b)
     (if old
         (let* ([old-datums (%written-datums old)] [old-lengths (%written-lengths old)]
+               [old-count (vector-length old-datums)] [count (vector-length new)]
+               [same? (lambda (i j) (equal? (%datum-key (vector-ref old-datums i)) (%datum-key (vector-ref new j))))]
                [shared (let loop ([j 0])
-                         (if (and (fx< j (vector-length old-datums)) (fx< j (vector-length new))
-                                  (equal? (%datum-key (vector-ref old-datums j)) (%datum-key (vector-ref new j))))
-                             (loop (fx+ j 1))
-                             j))]
-               [starts (let ([v (make-vector (fx+ shared 1))])
+                         (if (and (fx< j old-count) (fx< j count) (same? j j)) (loop (fx+ j 1)) j))]
+               [kept (let loop ([n 0])
+                       (if (and (fx< n (fx- old-count shared)) (fx< n (fx- count shared)) (same? (fx- old-count n 1) (fx- count n 1)))
+                           (loop (fx+ n 1))
+                           n))]
+               [starts (let ([v (make-vector (fx+ old-count 1))])
                          (let loop ([j 0] [at first])
                            (vector-set! v j at)
-                           (if (fx= j shared) v (loop (fx+ j 1) (fx+ at (vector-ref old-lengths j))))))])
-          (unless (and (fx= shared (vector-length old-datums)) (fx= shared (vector-length new)))
-            (buffers:splice! b (vector-ref starts shared) (fx- (document:node-end t) 1)
-              (apply document:from-datum
-                (let loop ([j (fx- (vector-length new) 1)] [acc '()])
-                  (if (fx< j shared) acc (loop (fx- j 1) (cons (%wrap (vector-ref new j)) acc))))))
-            (%measure-items! lengths (buffers:document b) shared (vector-ref starts shared)))
+                           (if (fx= j old-count) v (loop (fx+ j 1) (fx+ at (vector-ref old-lengths j))))))]
+               [replaced-start (vector-ref starts shared)] [replaced-end (vector-ref starts (fx- old-count kept))]
+               [moved (if (or (fx< shared (fx- old-count kept)) (fx< shared (fx- count kept)))
+                          (filter values
+                            (map (lambda (v)
+                                   (let ([p (views:point v)])
+                                     (and (eq? (views:buffer v) b) (fx<= replaced-start p) (fx< p replaced-end)
+                                          (let ([place (%place-of (buffers:document b) p)]) (and place (cons v place))))))
+                                 (layout:views)))
+                          '())]
+               [grown 0])
+          (unless (and (fx= shared (fx- old-count kept)) (fx= shared (fx- count kept)))
+            (let ([before (document:length (buffers:document b))])
+              (buffers:splice! b replaced-start replaced-end
+                (apply document:from-datum
+                  (let loop ([j (fx- count kept 1)] [acc '()])
+                    (if (fx< j shared) acc (loop (fx- j 1) (cons (%wrap (vector-ref new j)) acc))))))
+              (set! grown (fx- (document:length (buffers:document b)) before))
+              (let loop ([j shared] [at replaced-start])
+                (when (fx< j (fx- count kept))
+                  (let ([n (%node-length (buffers:document b) at)])
+                    (vector-set! lengths j n)
+                    (loop (fx+ j 1) (fx+ at n)))))))
           ;; From the last, so an item's edits move no item still to come.
-          (do ([j (fx- shared 1) (fx- j 1)]) ((fx< j 0))
-            (let ([at (vector-ref starts j)])
-              (cond
-                [(equal? (vector-ref old-datums j) (vector-ref new j))
-                 (vector-set! lengths j (vector-ref old-lengths j))]
-                [else
-                 (buffers:reconcile! b (document:token (buffers:document b) at) (list (vector-ref new j)))
-                 (vector-set! lengths j (%node-length (buffers:document b) at))]))))
+          (let ([rewrite! (lambda (i j at)
+                            (cond
+                              [(equal? (vector-ref old-datums i) (vector-ref new j))
+                               (vector-set! lengths j (vector-ref old-lengths i))]
+                              [else
+                               (buffers:reconcile! b (document:token (buffers:document b) at) (list (vector-ref new j)))
+                               (vector-set! lengths j (%node-length (buffers:document b) at))]))])
+            (do ([n 0 (fx+ n 1)]) ((fx= n kept))
+              (let ([i (fx- old-count n 1)])
+                (rewrite! i (fx- count n 1) (fx+ (vector-ref starts i) grown))))
+            (do ([j (fx- shared 1) (fx- j 1)]) ((fx< j 0))
+              (rewrite! j j (vector-ref starts j))))
+          (for-each (lambda (m)
+                      (let ([p (%position-of b new lengths (cdr m))])
+                        (when p (views:set-point! (car m) p))))
+            moved))
         (begin
           (buffers:reconcile! b t (map %wrap (vector->list new)))
           (%measure-items! lengths (buffers:document b) 0 first)))
@@ -569,9 +885,45 @@
       (%datums-changed!)
       (buffers:splice! b 0 1 (document:slice (document:from-datum (chat/drawing:conversation marks)) 0 1)))))
 
+(define (%protect-transcript! b)
+  (let ([t (part b 'chat/drawing:transcript)])
+    (buffers:set-spans! (buffers:layer b %read-only) 0 (document:length (buffers:document b))
+      (list (list (document:node-start t) (document:node-end t) '())))))
+
 ;; The conversation is rebuilt from the source's records, so its rewrites
 ;; are no history of the prompt's.
+(define (%rewrite-watched! entry c b)
+  (buffers:with-silent-edits b
+    (%write-transcript! entry c b)
+    (buffers:reconcile! b (part b 'chat/drawing:places) (list (%parent-line c)))
+    ;; All of it, as it has no prompt to type in.
+    (let ([end (document:length (buffers:document b))])
+      (buffers:set-spans! (buffers:layer b %read-only) 0 end (list (list 0 end '()))))))
+
 (define (rewrite! entry c b)
+  (if (watched? c)
+      (%rewrite-watched! entry c b)
+      (%rescuing-cursors b (lambda () (%rewrite-own! entry c b)))))
+
+(define %bare-kinds
+  '(chat/drawing:conversation chat/drawing:questions chat/drawing:queue chat/drawing:subagent-list chat/drawing:places chat/drawing:source-parts))
+
+(define (%between-parts? b p)
+  (let ([n (document:enclosing (buffers:document b) p)])
+    (and n (memq (document:node-kind n) %bare-kinds) #t)))
+
+;; A rewrite may take away what a click put point in, such as a question
+;; once answered, which leaves it where nothing can be typed; it goes back
+;; to the prompt.
+(define (%rescuing-cursors b rewrite)
+  (let ([stood (filter (lambda (v) (and (eq? (views:buffer v) b) (not (%between-parts? b (views:point v))))) (layout:views))])
+    (rewrite)
+    (for-each (lambda (v)
+                (when (%between-parts? b (views:point v))
+                  (views:set-point! v (buffer-prompt-end b))))
+      stood)))
+
+(define (%rewrite-own! entry c b)
   (buffers:with-silent-edits b
     (%write-marks! entry c b)
     (%write-transcript! entry c b)
@@ -583,11 +935,30 @@
       (%let-pictures-go! entry c pictures))
     (buffers:reconcile! b (part b 'chat/drawing:source-parts '(placement . above)) (%parts-datums entry c 'above))
     (buffers:reconcile! b (part b 'chat/drawing:source-parts '(placement . below)) (%parts-datums entry c 'below))
-    (let ([t (part b 'chat/drawing:transcript)])
-      (buffers:set-spans! (buffers:layer b %read-only) 0 (document:length (buffers:document b))
-        (list (list (document:node-start t) (document:node-end t) '()))))))
+    (%protect-transcript! b)))
+
+(define (%forget-watched! w)
+  (let ([b (hashtable-ref %buffers w #f)] [entry (chat/source:entry-of w)])
+    ;; Its source lets go of what it read to show it.
+    (when entry ((chat/source:session-close! (cdr entry)) w))
+    (hashtable-delete! %watched w)
+    (hashtable-delete! %buffers w)
+    (when b (hashtable-delete! %claims b))
+    (chat/pictures:keep-only! w '())))
+
+;; A subagent's chat goes with its parent's.
+(define (%kill-watches! c)
+  (for-each
+    (lambda (w)
+      (let ([b (hashtable-ref %buffers w #f)])
+        (%forget-watched! w)
+        (when (and b (buffers:live? b))
+          (spawn-task (lambda (restore) (when (buffers:live? b) (buffers:kill! b)))))))
+    (%watches-of c)))
 
 (define (%end! c)
+  (%kill-watches! c)
+  (hashtable-delete! %left c)
   (%forget-agent! c)
   (chat/pictures:keep-only! c '())
   (let ([b (hashtable-ref %buffers c #f)])
@@ -646,8 +1017,13 @@
   (let ([p (%chat-of-key key)])
     (and p (begin (%show-question! (car p) (cdr p)) #t))))
 
+(define (%open-subagent! key keys)
+  (let ([p (%chat-of-key key)])
+    (and p (open-subagent! (car p) (cdr p) keys))))
+
 (agents:define-source %agents
   (open %show-agent!)
+  (open-subagent %open-subagent!)
   (stop (lambda (key) (cancel! (cdr (%asking-chat key)))))
   (end %end-conversation!)
   (answer (lambda (key id value) (answer-question! (cdr (%asking-chat key)) id value))))
@@ -837,7 +1213,8 @@
 
 (define (%converted!)
   (%datums-changed!)
-  (for-each (lambda (p) (mark-dirty! (cdr p))) (chat/source:live-entries)))
+  (for-each (lambda (p) (mark-dirty! (cdr p))) (chat/source:live-entries))
+  (vector-for-each mark-dirty! (hashtable-keys %watched)))
 
 ;;; Places and the tree
 
@@ -974,6 +1351,7 @@
         (let ([entry (chat/source:entry-of c)])
           (cond
             [(not entry)]
+            [(watched? c) (reporting (lambda () (rewrite! entry c (buffer-of entry c))))]
             [(chat/source:live? entry c)
              (when (chat/source:tree-nodes (cdr entry))
                (reporting (lambda () (%take-place! entry c) (chat/looking:keep-tree! entry c (%tree-key entry c)))))
@@ -981,9 +1359,16 @@
              (reporting (lambda () (%tell-agent! entry c)))]
             [else (%end! c)])))
       dirty)
+    ;; After the agents are told, as the blocks are drawn from them.
+    (let ([stale (append dirty %stale)])
+      (set! %stale '())
+      (for-each (lambda (c) (reporting (lambda () (%write-beside! c))))
+        (fold-right (lambda (c rest) (if (memq c rest) rest (cons c rest))) '() (remp watched? stale))))
     (%wake-at-rest!)
+    (redrawn)
     (chat/drawing:convert-waiting! %converted!)
     (for-each (lambda (p) (chat/pictures:read-waiting! (cdr p))) (chat/source:live-entries))
+    (vector-for-each chat/pictures:read-waiting! (hashtable-keys %watched))
     (for-each (lambda (p) (%take-draft! (car p) (cdr p))) (chat/source:live-entries))
     (let ([changed? %drafts-changed?])
       (set! %drafts-changed? #f)
@@ -1032,7 +1417,7 @@
   (map (lambda (folder project) (if project (projects:root project) (with-slash folder))) folders (projects:find folders)))
 
 (define (%chat-buffer-directory b)
-  (let ([c (conversation-of b)])
+  (let ([c (shown-in b)])
     (and c (folder (chat/source:entry-of c) c))))
 
 (define (folder-for b)
@@ -1083,6 +1468,262 @@
 (define (changed! c)
   (chat/source:check-conversation 'chat/conversation:changed! c)
   (mark-dirty! c))
+
+;;; Subagents
+
+(define (%subagent-at c keys)
+  (let ([a (agent-of c)])
+    (and a (agents:find (append (agents:id a) keys)))))
+
+(define (%subagent-keys s) (cddr (agents:id s)))
+
+(define (%status-among? s . names) (and (memq (agents:status s) names) #t))
+
+(define (%active? s)
+  (%status-among? s (agents:status-name waiting) (agents:status-name working) (agents:status-name starting)))
+
+;; The ids of those that had ended at your last message, which leave.
+(define %left (make-weak-eq-hashtable))
+
+(define (%all-below s) (cons s (apply append (map %all-below (agents:children s)))))
+
+(define (leave-ended! c)
+  (chat/source:check-conversation 'chat/conversation:leave-ended! c)
+  (let ([a (agent-of c)])
+    (when a
+      (hashtable-set! %left c
+        (map agents:id (remp %active? (apply append (map %all-below (agents:children a))))))
+      (%mark-stale! c))))
+
+(define (%listed? entry c s)
+  (let ([id (agents:id s)] [left (hashtable-ref %left c '())])
+    (cond
+      ;; Opening a failed one in the block is what lets it go.
+      [(%open? entry c '%subagents (%subagent-keys s) #f) #t]
+      [(%active? s)
+       (when (member id left) (hashtable-set! %left c (remove id left)))
+       #t]
+      [(and (%status-among? s (agents:status-name failed)) (agents:unseen? s)) #t]
+      [else (not (member id left))])))
+
+(define (%urgency s)
+  (case (agents:status s)
+    [(waiting) 0]
+    [(failed) 1]
+    [(working starting) 2]
+    [else 3]))
+
+(define-record-type (%shown-subagent %make-shown %shown?)
+  (sealed #t)
+  (fields agent below urgency))
+
+(define (%shown-below entry c subagents)
+  (fold-right
+    (lambda (s rest)
+      (let ([shown (%shown-below entry c (agents:children s))])
+        (if (or (%listed? entry c s) (pair? shown))
+            (cons (%make-shown s shown (fold-left (lambda (u b) (fxmin u (%shown-subagent-urgency b))) (%urgency s) shown)) rest)
+            rest)))
+    '() subagents))
+
+(define (%count-shown shown) (fold-left (lambda (n s) (fx+ n 1 (%count-shown (%shown-subagent-below s)))) 0 shown))
+
+(define (%flattened shown depth sorted?)
+  (apply append
+    (map (lambda (s) (cons (cons (%shown-subagent-agent s) depth) (%flattened (%shown-subagent-below s) (fx+ depth 1) sorted?)))
+         (if sorted? (list-sort (lambda (a b) (fx< (%shown-subagent-urgency a) (%shown-subagent-urgency b))) shown) shown))))
+
+;; One that ran others is not counted beside them, as in the agents list.
+(define (%lowest shown)
+  (apply append
+    (map (lambda (s) (if (null? (%shown-subagent-below s)) (list (%shown-subagent-agent s)) (%lowest (%shown-subagent-below s))))
+         shown)))
+
+(define (%subagents-title shown)
+  (let ([statuses (map agents:status (%lowest shown))])
+    (string-append "Subagents · "
+      (joined
+        (filter values
+          (map (lambda (words)
+                 (let ([n (length (filter (lambda (status) (memq status (cdr words))) statuses))])
+                   (and (fx> n 0) (format "~a ~a" n (car words)))))
+               (list (list "waiting" (agents:status-name waiting))
+                     (list "working" (agents:status-name working) (agents:status-name starting))
+                     (list "failed" (agents:status-name failed))
+                     (list "finished" (agents:status-name finished))
+                     (list "stopped" (agents:status-name idle) (agents:status-name stopped))
+                     (list "unknown" (agents:status-name unknown)))))
+        ", "))))
+
+(define (%summary-of entry c keys)
+  (let* ([clause (chat/source:status-subagent (cdr entry))] [found (and clause (clause c keys))])
+    (and (chat/source:subagent-summary? found) found)))
+
+(define (%summary-text summary)
+  (let ([task (chat/source:subagent-summary-task summary)] [tools (chat/source:subagent-summary-tools summary)]
+        [output (chat/source:subagent-summary-output summary)])
+    (let ([said (filter values (list (and task (string-append "Task: " task))
+                                     (and (pair? tools) (string-append "Last tools: " (joined tools ", ")))
+                                     output))])
+      (if (null? said) "Nothing more is known of it" (joined said "\n\n")))))
+
+(define (%row-datums entry c s depth)
+  (let* ([keys (%subagent-keys s)] [detail (agents:detail s)]
+         [row (apply chat/drawing:subagent (list (cons 'key keys) (cons 'status (agents:status s)) (cons 'depth depth))
+                (chat/drawing:subagent-title '() (agents:title s)) " " (chat/drawing:subagent-state '() (agents:status-text s))
+                (append (if detail (list " " (chat/drawing:subagent-detail '() (string-append "· " detail))) '())
+                        (list " " (chat/drawing:subagent-age '() (agents:age-text s)) "\n")))]
+         [summary (and (%open? entry c '%subagents keys #f) (%summary-of entry c keys))])
+    (if summary
+        (list row (chat/drawing:output (list (cons 'key (cons 'summary keys))) (ended-line (%summary-text summary))))
+        (list row))))
+
+(define %most-rows 5)
+
+(define (%subagent-datums entry c)
+  (let* ([a (agent-of c)] [shown (if a (%shown-below entry c (agents:children a)) '())])
+    (if (null? shown)
+        '()
+        (let* ([open? (%open? entry c '%subagents 'block #t)] [all (%count-shown shown)]
+               [rows (%flattened shown 0 (fx> all %most-rows))]
+               [rest (if (%open? entry c '%subagents 'more #f) 0 (fxmax 0 (fx- all %most-rows)))])
+          (list
+            (apply chat/drawing:subagents
+              (list (cons 'key 'subagents) (cons 'open open?)
+                    (cons 'chosen (hashtable-contains? %folds (%fold-key entry c '%subagents 'block))))
+              (chat/drawing:fold-header '() (chat/drawing:subject '() (%subagents-title shown)) "\n")
+              (if open?
+                  (append
+                    (apply append (map (lambda (row) (%row-datums entry c (car row) (cdr row))) (list-head rows (fx- all rest))))
+                    (if (fx> rest 0) (list (chat/drawing:more-subagents '((key . more)) (format "~a more\n" rest))) '()))
+                  '())))))))
+
+(define %aging #f)
+
+;; An age changes with no change of its subagent. The timer's own batch
+;; writes the blocks again, and starts the next timer.
+(define (%age-while-drawn! b)
+  (when (and (not %aging) (views:drawn? b))
+    (set! %aging (timers:run-after 60 (lambda ()
+                                        (set! %aging #f)
+                                        (for-each (lambda (p) (%mark-stale! (cdr p))) (chat/source:live-entries)))))))
+
+(define (%write-subagents! entry c b)
+  (let ([node (part b 'chat/drawing:subagent-list)])
+    (when node
+      (let ([datums (%subagent-datums entry c)])
+        (%rescuing-cursors b (lambda () (buffers:with-silent-edits b (buffers:reconcile! b node datums))))
+        (unless (null? datums) (%age-while-drawn! b))))))
+
+(define (%subagents-changed a)
+  (let ([p (find (lambda (p) (eq? (agent-of (cdr p)) a)) (chat/source:live-entries))])
+    (when p (%mark-stale! (cdr p)))))
+
+;; What of a chat's agent is drawn outside its transcript: its block of
+;; subagents, and the chats that show one of them, which their source may
+;; read again here.
+(define (%write-beside! c)
+  (let* ([entry (chat/source:entry-of c)] [b (hashtable-ref %buffers c #f)])
+    (when (and entry b (buffers:live? b) (chat/source:live? entry c))
+      (%write-subagents! entry c b)
+      (for-each
+        (lambda (w)
+          (let ([wb (hashtable-ref %buffers w #f)] [clause (chat/source:status-subagent (cdr entry))])
+            (when (and wb (buffers:live? wb))
+              (when clause (clause c (cdr (hashtable-ref %watched w #f))))
+              (rewrite! entry w wb))))
+        (%watches-of c)))))
+
+(define (%parent-line c)
+  (let* ([w (hashtable-ref %watched c #f)] [parent (car w)] [s (%subagent-at parent (cdr w))] [b (hashtable-ref %buffers parent #f)])
+    (chat/drawing:parent-line '((key . parent))
+      (string-append "Subagent of " (if (and b (buffers:live? b)) (buffers:name b) "a chat")
+                     (if s (string-append " · " (agents:status-text s)) "") " ")
+      (%back-button '() "Back") "\n")))
+
+(commands:define-command (back)
+  "Goes from a subagent's chat to its agent's, where point was in it."
+  (let-values ([(v position) (place)])
+    (unless (layout:locked? (layout:view-node v))
+      (layout:select! v))
+    (let ([w (hashtable-ref %watched (current-shown 'chat/conversation:back) #f)])
+      (unless w (error 'chat/conversation:back "this chat shows no subagent"))
+      (let ([b (buffer (car w))])
+        (mark-dirty! (car w))
+        (use! (car w))
+        (layout:switch-to-buffer b)))))
+
+(ui:define-button %back-button back)
+
+(define (%watch! entry parent keys c)
+  (hashtable-set! %watched c (cons parent keys))
+  (let ([b (buffer-of entry c)])
+    (rewrite! entry c b)
+    (layout:switch-to-buffer b)
+    (views:set-point! (layout:selected-view) (fx+ (document:node-start (part b 'chat/drawing:places)) 1))))
+
+(define (%point-on-row! entry c keys)
+  (show! c)
+  (let ([b (buffer-of entry c)])
+    (%write-subagents! entry c b)
+    (let* ([blocks (children (part b 'chat/drawing:subagent-list))]
+           [row (and (pair? blocks)
+                     (find (lambda (n) (and (eq? (document:node-kind n) 'chat/drawing:subagent) (equal? (chat/drawing:attribute n 'key) keys)))
+                           (children (car blocks))))])
+      (when row
+        (views:set-point! (layout:selected-view) (fx+ (document:node-start row) 1))))))
+
+(define (open-subagent! entry c keys)
+  (let* ([clause (chat/source:status-subagent (cdr entry))] [found (and clause (clause c keys))])
+    (cond
+      [(chat/source:subagent-summary? found)
+       (set-fold! entry c '%subagents 'block #t)
+       (set-fold! entry c '%subagents 'more #t)
+       (set-fold! entry c '%subagents keys #t)
+       (%point-on-row! entry c keys)
+       #t]
+      [found (%watch! entry c keys found) #t]
+      [else #f])))
+
+;; A row that shows what is known of its subagent closes; any other opens
+;; its subagent, as the agents list does.
+(define (open-row! c keys)
+  (let* ([entry (chat/source:check-conversation 'chat/conversation:open-row! c)] [s (%subagent-at c keys)]
+         [summary? (and (%summary-of entry c keys) #t)])
+    (cond
+      [(and summary? (%open? entry c '%subagents keys #f))
+       (set-fold! entry c '%subagents keys #f)]
+      [(not s) (error 'chat:open-subagent "the subagent is not told of any more")]
+      ;; agents:open would move point to the row, which is in sight.
+      [summary?
+       (set-fold! entry c '%subagents 'block #t)
+       (set-fold! entry c '%subagents 'more #t)
+       (set-fold! entry c '%subagents keys #t)
+       (agents:mark-seen! s)]
+      [else (%keeping-prompt-point (lambda () (agents:open s)))])))
+
+;; One who opened it by a click keeps the cursor in the prompt, though
+;; what opens may move point, as to a question of the subagent's.
+(define (%keeping-prompt-point open)
+  (let-values ([(v position) (place)])
+    (let* ([b (views:buffer v)]
+           [kept (and (keys:event? (keys:command-event)) (point-in-prompt? v) (buffers:anchor b (views:point v)))])
+      (open)
+      (when (and kept (eq? (views:buffer v) b))
+        (views:set-point! v (buffers:anchor-position kept))))))
+
+;; One that a call started may have left the block and the agents list
+;; since, so its source is asked too.
+(define (open-started! c id)
+  (let* ([w (hashtable-ref %watched c #f)] [parent (if w (car w) c)] [keys (append (if w (cdr w) '()) (list id))]
+         [entry (chat/source:check-conversation 'chat/conversation:open-started! parent)] [told (%subagent-at parent keys)])
+    (cond
+      [told (agents:open told)]
+      [(not (open-subagent! entry parent keys))
+       (error 'chat:open-subagent "the subagent cannot be shown")])))
+
+(define (show-all-subagents! c)
+  (set-fold! (chat/source:check-conversation 'chat/conversation:show-all-subagents! c) c '%subagents 'more #t))
 
 ;; The prompt keeps its text, so its draft leaves the session of the
 ;; conversation replaced, as when a chat moves to another session.
@@ -1192,6 +1833,11 @@
       (assertion-violation 'chat/conversation:region-text "not a start and an end in the buffer" start end))
     (%region-text entry c b start end)))
 
+;; The lines a question stands below a view's top, as the row with a
+;; message of yours floats over the first where there is one above.
+(define (lines-under-message b)
+  (if (pair? (message-starts b (part b 'chat/drawing:transcript))) 2 0))
+
 (define (%question-to-show entry c)
   (let ([questions (questions-of entry c)] [a (agent-of c)])
     (let-values ([(q asker) (if a (agents:first-question a) (values #f #f))])
@@ -1209,7 +1855,7 @@
           (rewrite! entry c b))
         (let ([view (layout:selected-view)] [at (document:node-start (%question-node-of b id))])
           (views:set-point! view (fx+ at 1))
-          (views:place! view at (views:edge start)))))))
+          (views:place! view at (views:edge start) (lines-under-message b)))))))
 
 (define (answer-question! c id value)
   (let* ([entry (chat/source:check-conversation 'chat/conversation:answer-question! c)]
@@ -1258,6 +1904,16 @@
   (let ([node-of (chat/source:tree-node-of (cdr entry))])
     (find (lambda (i) (equal? (node-of c i) id)) (chat/looking:items entry c))))
 
+(define (%start-in datum key doc at)
+  (cond
+    [(equal? (%datum-key datum) key) (fx+ at 1)]
+    [(and (eq? (car datum) 'chat/drawing:group) (assoc key (%of datum 'members)))
+     ;; A folded group's header stands for what it holds.
+     (let ([member (find (lambda (n) (equal? (chat/drawing:attribute n 'key) key))
+                         (filter (lambda (n) (eq? (document:node-kind n) 'chat/drawing:item)) (children (document:token doc (fx+ at 1)))))])
+       (if member (fx+ (document:node-start member) 1) (fx+ at 1)))]
+    [else #f]))
+
 (define (item-start entry c b item)
   (let ([written (hashtable-ref %written-transcripts b #f)] [key ((chat/source:transcript-item-key (cdr entry)) item)])
     (and written
@@ -1265,12 +1921,21 @@
            (let loop ([j 0] [at (fx+ (document:node-start (part b 'chat/drawing:transcript)) 1)])
              (cond
                [(fx= j (vector-length datums)) #f]
-               [(equal? (%datum-key (vector-ref datums j)) key) (fx+ at 1)]
+               [(%start-in (vector-ref datums j) key (buffers:document b) at)]
                [else (loop (fx+ j 1) (fx+ at (vector-ref lengths j)))]))))))
 
 ;; The status line asks on every draw, and reading every item back from
 ;; the document takes a long chat milliseconds; the record of what was
 ;; written gives each item's kind and length.
+;; The first of these changes with the folds, which draw the same items
+;; anew and add nothing.
+(define (contents b)
+  (let ([written (hashtable-ref %written-transcripts b #f)] [questions (part b 'chat/drawing:questions)])
+    (let ([datums (if written (%written-datums written) (vector))])
+      (vector %datums-version (vector-length datums)
+              (if (fx> (vector-length datums) 0) (vector-ref datums (fx- (vector-length datums) 1)) #f)
+              (if questions (length (children questions)) 0)))))
+
 (define (message-starts b transcript)
   (let ([written (hashtable-ref %written-transcripts b #f)])
     (if written
@@ -1326,16 +1991,23 @@
     (%forget-agent! c)))
 
 (define (%chat-buffer-killed b)
-  (let ([c (conversation-of b)])
-    (when c
-      (let* ([entry (chat/source:entry-of c)] [d (%moved-draft entry c)] [content (prompt-content b)])
-        (saved:set! (chat/source:prompt-drafts (cdr entry))
-          (%drafts-updated entry (%drafts entry) c (if d (%put-before (cdr d) content) content)))
-        (chat/pictures:keep-only! c '())
-        (hashtable-delete! %buffers c)
-        (hashtable-delete! %claims b)
-        ((chat/source:session-close! (cdr entry)) c)
-        (%forget-seen-agent! c)))))
+  (let ([c (shown-in b)])
+    (cond
+      [(not c)]
+      [(watched? c) (%forget-watched! c)]
+      [else
+       (%kill-watches! c)
+       (%close-chat! b c)])))
+
+(define (%close-chat! b c)
+  (let* ([entry (chat/source:entry-of c)] [d (%moved-draft entry c)] [content (prompt-content b)])
+    (saved:set! (chat/source:prompt-drafts (cdr entry))
+      (%drafts-updated entry (%drafts entry) c (if d (%put-before (cdr d) content) content)))
+    (chat/pictures:keep-only! c '())
+    (hashtable-delete! %buffers c)
+    (hashtable-delete! %claims b)
+    ((chat/source:session-close! (cdr entry)) c)
+    (%forget-seen-agent! c)))
 
 (define (%look-changed c)
   (unless (chat/looking:look-of c) (%drop-place-notices! c))
@@ -1346,6 +2018,8 @@
     (when (and entry (chat/source:live? entry c))
       (call-as-owner %self (lambda () (spawn-task (lambda (restore) (%show-kept-place! entry c))))))))
 
+(keys:bind! watch-keymap "q" back)
+(hooks:add! agents:changed %subagents-changed)
 (hooks:add! chat/looking:changed %look-changed)
 (hooks:add! chat/looking:tree-read %tree-read)
 (hooks:add! chat/moves:changed mark-dirty!)

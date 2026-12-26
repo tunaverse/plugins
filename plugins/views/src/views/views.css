@@ -76,6 +76,24 @@
     overflow-wrap: anywhere;
   }
 
+  .view > .view-floats {
+    position: absolute;
+    inset-inline: 0;
+    pointer-events: none;
+  }
+
+  .view > .view-floats[slot="float-start"] {
+    inset-block-start: 0;
+  }
+
+  .view > .view-floats[slot="float-end"] {
+    inset-block-end: 0;
+  }
+
+  .view > .view-floats [data-tuna-at] {
+    pointer-events: auto;
+  }
+
   .view:hover {
     scrollbar-color: color-mix(in srgb, var(--views-scroll-bar-thumb-color, var(--tuna-border-strong)) 40%, transparent)
                      transparent;

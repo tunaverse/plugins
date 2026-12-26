@@ -1,12 +1,15 @@
 #!tuna
 (plugin rich-text)
 (import (buffers) (document) (views) (ui) (commands) (keys) (editing) (faces) (web) (haml) (browse-url) (ask) (tables)
+        (kill-ring) (timers) (jobs) (modes) (hooks) (syntax-highlighting)
         (prefix (only (url) string->url url-username url-password) url:))
 
 ;; This module defines quote and list as kind constructors, so its own
 ;; code writes symbols with quasiquote and builds lists with cons.
 
 (tables:define-table table-keymap "Keys in a table of formatted text.")
+
+(tables:define-table copied-kinds "The kinds whose text rich-text:copy-block copies, each a kind's constructor.")
 
 ;; The attributes may be a stranger's, as a message's are, and haml raises
 ;; on a value it cannot write, so each is checked where it is drawn.
@@ -31,6 +34,67 @@
     [(right) "right"]
     [else #f]))
 
+(define %copied #f)
+
+(define %copied-seconds 1.5)
+
+(define (%show-copied! b node)
+  (let ([copied (cons b (buffers:anchor b (document:node-start node)))])
+    (set! %copied copied)
+    (timers:run-after %copied-seconds (lambda () (when (eq? %copied copied) (set! %copied #f))))))
+
+(define (%copied? b node)
+  (and %copied (eq? (car %copied) b) (eqv? (buffers:anchor-position (cdr %copied)) (document:node-start node))))
+
+(define (%copied-kind? node)
+  (exists (lambda (e) (eq? (buffers:kind-name (buffers:constructor-kind (car e))) (document:node-kind node))) (tables:entries copied-kinds)))
+
+(define (%block-from doc node)
+  (cond
+    [(not node) #f]
+    [(%copied-kind? node) node]
+    [else (%block-from doc (%holder doc node))]))
+
+(define (%block-at-command)
+  (let* ([event (keys:command-event)] [posn (and (keys:event? event) (keys:event-start event))]
+         [view (if posn (views:posn-view posn) (views:current))] [b (and view (views:buffer view))])
+    (if b
+        (let ([doc (buffers:document b)])
+          (values b (%block-from doc (document:enclosing doc (if posn (views:posn-point posn) (views:point view))))))
+        (values #f #f))))
+
+;; The line break that ends a block's last line is the buffer's, and one
+;; pasted into a shell would run the command.
+(define (%block-text doc node)
+  (let* ([text (buffers:text-between doc (document:node-start node) (document:node-end node))] [n (string-length text)])
+    (if (and (fx> n 0) (char=? (string-ref text (fx- n 1)) #\newline)) (substring text 0 (fx- n 1)) text)))
+
+(commands:define-command (copy-block)
+  "Copies the code of the block at point, or of the one whose button was pushed, to the kill ring."
+  (let-values ([(b node) (%block-at-command)])
+    (unless node
+      (error `rich-text:copy-block "no block of code is at point"))
+    (kill-ring:push! (cons (%block-text (buffers:document b) node) `()))
+    (%show-copied! b node)))
+
+(ui:define-action %copy-action (title "Copy") (icon `copy "⧉") (command copy-block))
+(ui:define-action %copied-action (title "Copied") (icon `check "✓") (command copy-block))
+
+;; data-copies has the page ask for its clipboard in the tap's own task.
+;; A node drawn from a datum is in no buffer, where no click finds it.
+(define (copy-button node view)
+  (unless (document:node? node)
+    (assertion-violation `rich-text:copy-button "not a node" node))
+  (unless (views:view? view)
+    (assertion-violation `rich-text:copy-button "not a view" view))
+  (let ([b (views:buffer view)])
+    (if (and b (eq? (document:node-document node) (buffers:document b)))
+        (let ([copied? (%copied? b node)] [p (views:point view)])
+          (haml (:span.rich-text-copy ([contenteditable "false"] [data-copies] [data-copied copied?]
+                                       [data-at-point (fx< (document:node-start node) p (document:node-end node))])
+                  (ui:draw-actions view (cons (if copied? %copied-action %copy-action) `())))))
+        `())))
+
 (define (%draw node view)
   (let ([a (lambda (name) (document:node-attribute node name #f))]
         [children (if (document:atom? node) `() (views:draw-children view node))])
@@ -41,7 +105,10 @@
        (haml (:div.rich-text-heading ([role "heading"] [aria-level (or (%whole (a `level) 6) 6)] [data-align (%align (a `align))])
                children))]
       [(rich-text:code-block)
-       (haml (:div.rich-text-code-block ([data-language (%label (a `language))] [data-face (symbol->string faces:markup.raw)])
+       (haml (:div.rich-text-code-block ([data-language (%label (a `language))]
+                                         ;; Code of a language has the language's colours over plain text's.
+                                         [data-face (and (not (%label (a `language))) (symbol->string faces:markup.raw))])
+               (copy-button node view)
                children))]
       [(rich-text:quote) (haml (:blockquote.rich-text-quote children))]
       [(rich-text:list) (haml (:div.rich-text-list ([role "list"] [data-tight (%true? (a `tight))]) children))]
@@ -304,8 +371,35 @@
   (%check-count `rich-text:previous-row n)
   (%move-rows `rich-text:previous-row (- n)))
 
+(jobs:define-worker (%highlighter input emit receive)
+  (import (syntax-highlighting job) (rich-text highlight))
+  (serve input emit receive make-highlight))
+
+;; views gives the clients' ranges in no particular order; sorted, the
+;; same ranges make an equal input, which is not sent again.
+(define (%drawn-ranges buffer language data)
+  (list-sort (lambda (a b) (or (fx< (car a) (car b)) (and (fx= (car a) (car b)) (fx< (cdr a) (cdr b)))))
+    (apply append (map views:drawn-ranges (views:showing buffer)))))
+
+(define highlighter
+  (syntax-highlighting:make-highlighter %highlighter `(,syntax-highlighting:faces ,syntax-highlighting:embedded) %drawn-ranges))
+
+(define (%input-changed! buffer)
+  (when (exists (lambda (mode) (eq? (tables:ref syntax-highlighting:highlighters mode #f) highlighter)) (modes:ancestry (modes:major-mode buffer)))
+    (syntax-highlighting:input-changed! buffer)))
+
+(define (%drawn-ranges-changed view buffer) (%input-changed! buffer))
+
+;; views does not tell of a drawn range that an edit alone moved or made
+;; longer, as text that streams in does, and what it drew past the range
+;; the job has would get no colours.
+(define (%drawn-ranges-moved buffer edit) (%input-changed! buffer))
+
+(hooks:add! views:drawn-ranges-changed %drawn-ranges-changed)
+(hooks:add! buffers:after-edit %drawn-ranges-moved)
 (keys:remap! table-keymap editing:next-line next-row)
 (keys:remap! table-keymap editing:previous-line previous-row)
+(tables:set! copied-kinds code-block)
 (tables:set! views:position-describers code-block views:describe-line)
 (tables:set! views:position-describers table-cell describe-cell)
 (tables:set! web:stylesheets `rich-text "rich-text/rich-text.css")

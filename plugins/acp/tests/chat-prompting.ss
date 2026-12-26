@@ -187,3 +187,11 @@
   (acp-test/fake:open-gate! "plain")
   (test-runner:wait-until (lambda () (member '(reply "Later") (acp-test:transcript p))))
   (acp-test:idle p))
+
+(test "a message of yours to the agent shows the lines you typed"
+  (chat/conversation:show! s)
+  (chat/conversation:set-prompt! s "(say \"m0\" \"typed\")\n(say \"m00\" \"lines\")")
+  (test-user:press! "RET")
+  (idle)
+  (check-equal? '("(say \"m0\" \"typed\")" "(say \"m00\" \"lines\")")
+    (map test-user:element-text (test-user:elements (car (reverse (acp-test/chat:elements "chat-user-message"))) "line"))))

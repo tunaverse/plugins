@@ -23,15 +23,45 @@
     (case (vector-ref item 1)
       [(reply) (apply chat/drawing:reply (list (cons 'key key)) (chat/drawing:markdown-blocks text (chat/drawing:text-state live) 0))]
       [(history) (apply chat/drawing:reply (list (cons 'key key)) (chat/drawing:markdown-blocks text (chat/drawing:text-state history) 0))]
+      [(tool) (%draw-tool key 0 text open?)]
+      [(parts) (%draw-parts key text open?)]
       [(notice) (chat/drawing:notice (list (cons 'key key) '(level . error)) text "\n")]
       [(thinking)
-       (let ([unfolded? (open? 0 (chat/drawing:thinking-shown?))])
-         (chat/drawing:reply (list (cons 'key key))
-           (apply chat/drawing:thinking (list (cons 'key 0) (cons 'open unfolded?))
-             (chat/drawing:header '() "Thinking\n")
-             (if unfolded? (chat/drawing:markdown-blocks text (chat/drawing:text-state live) 0) '()))))]
+       (chat/drawing:reply (list (cons 'key key))
+         (chat/drawing:thought 0 text (chat/drawing:text-state live) (open? 0 (chat/drawing:thinking-shown?)) #f))]
       [(pictures) (chat/drawing:reply (list (cons 'key key)) (chat/pictures:figures t 'pictures text))]
-      [else (apply chat/drawing:user-message (list (cons 'key key)) (chat/drawing:markdown-blocks text (chat/drawing:text-state live) 0))])))
+      [else (apply chat/drawing:user-message (list (cons 'key key)) (chat/drawing:message-blocks text (chat/drawing:text-state live) 0))])))
+
+(define (%field spec name default) (cond [(assq name spec) => cdr] [else default]))
+
+;; SPEC is an alist of what a test wants the call to say of itself.
+(define (%draw-tool key part spec open?)
+  (let ([unfolded? (open? part #f)] [name (%field spec 'name "bash")] [subject (%field spec 'subject "")] [output (%field spec 'output "")])
+    (apply chat/drawing:tool-call
+      (list (cons 'key key) (cons 'state (%field spec 'state 'done)) (cons 'open unfolded?)
+            (cons 'call-kind (%field spec 'call-kind (chat/drawing:call-kind command))) (cons 'targets (%field spec 'targets '()))
+            (cons 'pictures (%field spec 'pictures #f)))
+      (chat/drawing:call-header name subject (%field spec 'details '()))
+      (if unfolded?
+          (append (chat/drawing:call-input (chat/drawing:subject-text subject) (%field spec 'input (chat/drawing:subject-text subject)))
+                  (if (string=? output "") '() (list (chat/drawing:output '((key . output)) (string-append output "\n")))))
+          '()))))
+
+;; A reply of several parts, as an agent that sends each step as one
+;; item: each part a string, a (thinking . text) or a (tool . spec).
+(define (%draw-parts key parts open?)
+  (apply chat/drawing:reply (list (cons 'key key))
+    (let loop ([parts parts] [j 0])
+      (cond
+        [(null? parts) '()]
+        [else
+         (cons
+           (cond
+             [(string? (car parts)) (car (chat/drawing:markdown-blocks (car parts) (chat/drawing:text-state live) j))]
+             [(eq? (caar parts) 'thinking)
+              (chat/drawing:thought j (cdar parts) (chat/drawing:text-state live) (open? j (chat/drawing:thinking-shown?)) #f)]
+             [else (%draw-tool j j (cdar parts) open?)])
+           (loop (cdr parts) (fx+ j 1)))]))))
 
 (define (%draw-question t q)
   (let ([answers (caddr q)])
@@ -80,6 +110,10 @@
 (define (%subagents t question-for)
   (let ([subagents (chat-test/fake-talks:talk-subagents t)])
     (if (procedure? subagents) (subagents question-for) subagents)))
+
+;; A test gives a procedure of a subagent's keys for the clause.
+(define (%subagent-view t keys)
+  (let ([views (chat-test/fake-talks:talk-views t)]) (and views (views keys))))
 
 (define (%take-queue t)
   (let ([q (chat-test/fake-talks:talk-queue t)])
@@ -164,7 +198,8 @@
     [trouble %trouble]
     [doing %doing]
     [last-turn chat-test/fake-talks:talk-turn]
-    [subagents %subagents]))
+    [subagents %subagents]
+    [subagent %subagent-view]))
 
 (chat/source:define-source parrot
   (session

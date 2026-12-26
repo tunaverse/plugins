@@ -1313,18 +1313,21 @@
       (refuse-read-only-text! who b s e inserting?)))
 
   (define (refuse-read-only-text! who b s e inserting?)
-    (for-each
+    (when (read-only-text? b s e inserting?)
+      (refuse who (format "the text of ~a is read-only" (buffer-name b)))))
+
+  (define (read-only-text? b s e inserting?)
+    (exists
       (lambda (l)
         (let ([t (layer-clauses l)] [store (buffer-layer-store l)])
-          (when (and (layer-type-read-only? t) (not (spans-empty? store))
-                     (or (and (fx< s e)
-                              (exists (lambda (sp)
-                                        (let ([a (car sp)] [z (cadr sp)])
-                                          (if (fx< a z) (and (fx< a e) (fx< s z)) (and (fx< s a) (fx< a e)))))
-                                      (spans-overlapping store s e)))
-                         (and inserting?
-                              (pair? (spans-taking store s (fx- e s) (sticks-front? t) (sticks-rear? t) (travelling? l))))))
-            (refuse who (format "the text of ~a is read-only" (buffer-name b))))))
+          (and (layer-type-read-only? t) (not (spans-empty? store))
+               (or (and (fx< s e)
+                        (exists (lambda (sp)
+                                  (let ([a (car sp)] [z (cadr sp)])
+                                    (if (fx< a z) (and (fx< a e) (fx< s z)) (and (fx< s a) (fx< a e)))))
+                                (spans-overlapping store s e)))
+                   (and inserting?
+                        (pair? (spans-taking store s (fx- e s) (sticks-front? t) (sticks-rear? t) (travelling? l))))))))
       (buffer-layers b)))
 
   (define (replace-content! who b start end content carried)
@@ -1651,18 +1654,20 @@
               [end? (and (memq s '(after both)) #t)]
               [else #t])))))
 
-  ;; Consent picks the position; it never decides whether the place is a
-  ;; stop, so read-only text keeps its stops.
+  ;; Consent and read-only layers pick the position; they never decide
+  ;; whether the place is a stop, so read-only text keeps its stops.
   (define (place-stop b doc p)
     (let-values ([(a z) (if (plain-range? doc (fx- p 1) (fx+ p 1)) (values p p) (place-bounds doc p))])
       (values
         (if (fx= a z)
             (and (candidate-depth b doc a) a)
-            (let ([candidates (let loop ([q a] [acc '()])
-                                (if (fx> q z)
-                                    (reverse acc)
-                                    (let ([d (candidate-depth b doc q)])
-                                      (loop (fx+ q 1) (if d (cons (cons q d) acc) acc)))))])
+            (let* ([all (let loop ([q a] [acc '()])
+                          (if (fx> q z)
+                              (reverse acc)
+                              (let ([d (candidate-depth b doc q)])
+                                (loop (fx+ q 1) (if d (cons (cons q d) acc) acc)))))]
+                   [open (remp (lambda (c) (read-only-text? b (car c) (car c) #t)) all)]
+                   [candidates (if (null? open) all open)])
               (define (best ok?)
                 (fold-left (lambda (best c)
                              (if (and (ok? (car c)) (or (not best) (fx>= (cdr c) (cdr best)))) c best))

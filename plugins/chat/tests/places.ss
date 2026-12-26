@@ -68,6 +68,22 @@
   (chat-test:at! b "Hello")
   (check-equal? '("no message of yours is at point") (chat-test:press! "f")))
 
+(test "c copies the code of the block at point, and of an opened call's command or output; elsewhere it copies nothing"
+  (chat-test/fake-talks:reply! e "Run this:\n\n```sh\nmake test\n```\n")
+  (chat-test/fake-talks:add! e 'tool '((state . failed) (name . "copied-from") (subject . "ls") (input . "ls -a &&\n  ls -b") (output . "alpha\nomega")))
+  (test-user:settle)
+  (chat-test:at! b "copied-from")
+  (test-user:press! "TAB")
+  (for-each
+    (lambda (at text)
+      (chat-test:at! b at)
+      (test-user:press! "c")
+      (check-equal? text (kill-ring:text (kill-ring:current))))
+    '("make test" "ls -b" "omega") '("make test" "ls -a &&\n  ls -b" "alpha\nomega"))
+  (chat-test:at! b "Run this:")
+  (check-equal? '("no block of code is at point") (chat-test:press! "c"))
+  (chat-test/fake-talks:forget-items! e (- (length (chat-test/fake-talks:talk-items e)) 2)))
+
 (test "w copies the message at point, as the source's item text"
   (chat-test:at! b "Answer one")
   (test-user:press! "w")

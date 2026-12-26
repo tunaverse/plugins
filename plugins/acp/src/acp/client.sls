@@ -171,7 +171,12 @@
   (parent %item) (sealed #t)
   (fields (immutable id tool-call-id) (immutable title tool-call-title) (immutable kind tool-call-kind)
           (immutable status tool-call-status) (immutable input tool-call-input) (immutable content tool-call-content)
-          (immutable locations tool-call-locations)))
+          (immutable locations tool-call-locations) (immutable declined? tool-call-declined?)))
+
+(define-record-type (%subagent-call %make-subagent-call subagent-call?)
+  (parent %item) (sealed #t)
+  (fields (immutable session subagent-call-session) (immutable title subagent-call-title)
+          (immutable status subagent-call-status)))
 
 (define-record-type (%notice %make-notice notice?)
   (parent %item) (sealed #t)
@@ -607,9 +612,19 @@
       (field "status" (tool-call-status old) %tool-status-of)
       (field "rawInput" (tool-call-input old) values)
       (field "content" (tool-call-content old) %content-of)
-      (field "locations" (tool-call-locations old) %locations-of))))
+      (field "locations" (tool-call-locations old) %locations-of)
+      (tool-call-declined? old))))
 
-(define (%new-tool id) (%make-tool-call id id "" (tool-kind other) (tool-status pending) '() '() '()))
+(define (%new-tool id) (%make-tool-call id id "" (tool-kind other) (tool-status pending) '() '() '() #f))
+
+;; An agent says of a call you declined only that it failed.
+(define (%note-declined! s id)
+  (let* ([e (hashtable-ref (%session-keys s) id #f)] [call (and e (entry-item e))])
+    (when (tool-call? call)
+      (entry-item-set! e
+        (%make-tool-call (item-key call) id (tool-call-title call) (tool-call-kind call) (tool-call-status call) (tool-call-input call)
+          (tool-call-content call) (tool-call-locations call) #t))
+      (%session-cache-set! s #f))))
 
 (define (%tool! s update)
   (let* ([id (or (ref update "toolCallId") "")] [e (hashtable-ref (%session-keys s) id #f)])
@@ -698,6 +713,11 @@
       [(equal? kind "user_message_chunk")
        (when (%session-loading? s)
          (%chunk! s 'user (ref update "messageId") (%piece-of (ref update "content"))))]
+      ;; What an agent tells its subagent is told in both their sessions,
+      ;; and is the subagent's to answer, as your message is the agent's.
+      [(equal? kind "session_message")
+       (when (and (%session-parent s) (equal? (ref update "recipientSessionId") (%session-id s)) (vector? (ref update "content")))
+         (vector-for-each (lambda (content) (%chunk! s 'user (ref update "messageId") (%piece-of content))) (ref update "content")))]
       [(or (equal? kind "tool_call") (equal? kind "tool_call_update")) (%tool! s update)]
       [(equal? kind "plan")
        (%session-plan-set! s
@@ -755,7 +775,31 @@
       (let* ([s (or known (%add-subagent! parent id (%turn-begun? (%root parent))))] [before (%subagent-state s)])
         (%session-announced-set! s (%patched (%session-announced s) fields))
         (unless (equal? before (%subagent-state s))
-          (%subagent-state-changed! s before (%subagent-state s)))))))
+          (%subagent-state-changed! s before (%subagent-state s)))
+        (%note-call! s)))))
+
+;; An agent may keep the call that started a subagent to itself, as Claude
+;; does, so the announcement is what says where it was made.
+(define (%note-call! s)
+  (let* ([parent (%session-parent s)] [key (list 'subagent (%session-id s))]
+         [e (hashtable-ref (%session-keys parent) key #f)] [old (and e (entry-item e))]
+         [title (let ([title (session-title s)]) (or title "Subagent"))]
+         [status (%call-status s)])
+    (cond
+      [(not e)
+       (%add-entry! parent (make-entry 'tool key '() (%make-subagent-call key s title status)))
+       (pass-last-set! (%session-pass parent) key)]
+      [(not (and (string=? title (subagent-call-title old)) (eq? status (subagent-call-status old))))
+       (entry-item-set! e (%make-subagent-call key s title status))
+       (%session-cache-set! parent #f)])))
+
+(define (%call-status s)
+  (let ([state (%subagent-state s)])
+    (cond
+      [(or (%state-is? state "running") (%state-is? state "requires_action"))
+       (if (%session-exited? s) (tool-status failed) (tool-status running))]
+      [(and (%state-is? state "idle") (member (ref state "stopReason") '("error" "cancelled"))) (tool-status failed)]
+      [else (tool-status done)])))
 
 (define (%add-subagent! parent id listed?)
   (let ([s (make-session (%session-agent parent) #f id parent)])
@@ -1032,6 +1076,7 @@
     (when link (%refresh-query! link)))
   (%session-exited?-set! s #t)
   (%session-loading?-set! s #f)
+  (when (%session-parent s) (%note-call! s))
   (%wake! s (let ([c (%refusal 'acp (format "~a has exited" (%title s)))]) (lambda () (raise c)))))
 
 (define (%notified link method params)
@@ -1321,6 +1366,11 @@
 (define (session-subagents s)
   (%check-session 'acp/client:session-subagents s)
   (%listed-subagents s))
+
+;; One no longer listed still has its transcript.
+(define (session-subagent s id)
+  (%check-session 'acp/client:session-subagent s)
+  (find (lambda (c) (equal? (%session-id c) id)) (%session-subagents s)))
 
 (define (session-activity s)
   (%check-session 'acp/client:session-activity s)
@@ -1687,6 +1737,8 @@
   (unless (or (not o) (memq o (permission-options p)))
     (assertion-violation 'acp/client:answer-permission! "not one of the permission's options" o))
   (when (memq p (%session-questions s))
+    (when (and o (memq (permission-option-kind o) (list (permission-kind reject-once) (permission-kind reject-always))))
+      (%note-declined! s (tool-call-id (permission-tool-call p))))
     (%answer! s p (if o (%selected o) %cancelled-outcome))
     (%changed! s)))
 

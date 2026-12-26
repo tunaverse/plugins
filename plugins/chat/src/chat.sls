@@ -1,8 +1,8 @@
 #!tuna
 (plugin chat)
-(import (agents) (ask) (buffers) (document) (views) (layout) (keys) (commands) (modes) (files) (editing) (jump-history) (kill-ring)
+(import (agents) (ask) (buffers) (document) (views) (layout) (keys) (commands) (modes) (files) (editing) (jump-history) (kill-ring) (rich-text) (syntax-highlighting)
         (status-line) (ui) (web) (browse-url) (hooks) (options) (tables) (transient) (completion)
-        (chat source) (chat looking) (chat moves) (chat drawing) (chat pictures) (chat conversation) (chat branches) (chat tree) (chat questions) (chat picker) (chat slash) (chat menu) (chat text))
+        (chat source) (chat looking) (chat moves) (chat drawing) (chat pictures) (chat conversation) (chat branches) (chat tree) (chat questions) (chat picker) (chat slash) (chat menu) (chat scrolled) (chat text))
 
 (define %self (current-owner))
 
@@ -32,7 +32,7 @@
 (define (%media-handler type) (and (prefix? "image/" type) %attach-media!))
 
 (define (%set-up-buffer)
-  (options:set-local! views:tail #t views:wrap-lines #t)
+  (options:set-local! views:tail #t views:wrap-lines #t views:hand-scroll-moves-point #f views:foot-start chat/conversation:foot-position)
   (hooks:add-local! editing:media-handlers %media-handler))
 
 (define %history-place (make-eq-hashtable))
@@ -58,7 +58,7 @@
 (define (%stop-showing! v)
   (if (layout:deletion-refusal (layout:view-node v))
       (let ([skip? (views:skipped-buffer-predicate)])
-        (options:with ([views:skipped-buffer-predicate (lambda (view o reason) (or (skip? view o reason) (chat/conversation:conversation-of o)))])
+        (options:with ([views:skipped-buffer-predicate (lambda (view o reason) (or (skip? view o reason) (chat/conversation:shown-in o)))])
           (views:replace-buffer! v)
           (void)))
       (layout:delete-part! (layout:view-node v))))
@@ -100,6 +100,11 @@
   (let-values ([(b start end) (chat/picker:region 'chat:add-region-to)])
     (%add-region! c b start end)))
 
+(define (%go-to-end! b)
+  (let ([v (views:current)])
+    (when (and v (eq? (views:buffer v) b))
+      (chat/scrolled:show-end! v))))
+
 (define (%condition-text c) (if (message-condition? c) (condition-message c) ""))
 
 (define (%give! entry c content deliver)
@@ -116,10 +121,12 @@
   (let* ([c (chat/conversation:current-conversation who)] [entry (chat/source:entry-of c)] [b (chat/conversation:buffer-of entry c)]
          [text (chat/conversation:prompt-text b)] [content (chat/conversation:prompt-content b)])
     (define (take! left)
+      (chat/conversation:leave-ended! c)
       (unless (string=? (trimmed text) "") (chat/conversation:remember! entry text))
       (hashtable-delete! %history-place b)
       (buffers:with-silent-edits b (chat/conversation:set-prompt-content! b left))
-      (chat/conversation:use! c))
+      (chat/conversation:use! c)
+      (%go-to-end! b))
     (when (chat/conversation:holding? b) (error who "a message waits for its image; C-g gives it back"))
     (unless (or (and (chat/source:empty-content? content) (not (chat/conversation:coming? b))) (%shows-edit-first? who entry c))
       (let ([command (chat/slash:command-in entry c text)])
@@ -268,35 +275,95 @@
       [(eq? item block) (cons (chat/drawing:attribute block 'key) 0)]
       [else (cons (chat/drawing:attribute item 'key) (chat/drawing:attribute block 'key))])))
 
+(define (%group-block? block) (eq? (document:node-kind block) 'chat/drawing:group))
+
+(define (%set-block-fold! entry c b block open?)
+  (for-each (lambda (place) (chat/conversation:set-fold! entry c (car place) (cdr place) open?))
+    (cond
+      [(%group-block? block)
+       (map (lambda (m) (cons (car m) (chat/conversation:group-part-key (cdr m)))) (chat/drawing:attribute block 'members))]
+      [(eq? (document:node-kind block) 'chat/drawing:subagents) (list (cons '%subagents 'block))]
+      [else (list (%fold-place b block))])))
+
+;; A block of subagents nobody has folded or unfolded shows its rows where
+;; its view has the room, which its page alone knows.
+(define (%unfolded? block v)
+  (let ([client (web:current-client)])
+    (if (and client (eq? (document:node-kind block) 'chat/drawing:subagents) (not (chat/drawing:attribute block 'chosen)))
+        (member '("shown" . #t)
+          (web:await client 'chat:toggle-block
+            (lambda (q) (web:call-page! client "tunaSubagentsShown" (list (cons "q" q) (cons "view" (views:id v)))))))
+        (chat/drawing:attribute block 'open))))
+
 (commands:define-command (toggle-block)
-  "Folds or unfolds the block at point."
-  (let* ([c (chat/conversation:current-conversation 'chat:toggle-block)] [entry (chat/source:entry-of c)] [v (views:current)] [b (views:buffer v)]
-         [block (chat/conversation:enclosing-of b (views:point v) (%block-kind-names))])
-    (unless block
-      (error 'chat:toggle-block "no block is at point"))
-    (let ([place (%fold-place b block)])
-      (chat/conversation:set-fold! entry c (car place) (cdr place) (not (chat/drawing:attribute block 'open)))
-      (chat/conversation:rewrite! entry c b))))
+  "Folds or unfolds the block at point, or the one whose header was clicked."
+  (let*-values ([(c) (chat/conversation:current-shown 'chat:toggle-block)] [(entry) (chat/source:entry-of c)] [(v position) (chat/conversation:place)]
+                [(b) (views:buffer v)])
+    (let ([block (chat/conversation:enclosing-of b position (%block-kind-names))])
+      (unless block
+        (error 'chat:toggle-block "no block is at point"))
+      (let ([group (chat/conversation:enclosing-of b (document:node-start block) '(chat/drawing:group))]
+            [open? (not (%unfolded? block v))])
+        ;; The chat may be closed while the page answers.
+        (when (and (buffers:live? b) (chat/conversation:shown-in b))
+          ;; A group open only for a block in it would else close as that
+          ;; block folds.
+          (when group (%set-block-fold! entry c b group #t))
+          (%set-block-fold! entry c b block open?)
+          (chat/conversation:rewrite! entry c b))))))
+
+(define (%children-of-part b . part)
+  (let ([node (apply chat/conversation:part b part)])
+    (if node (chat/conversation:children node) '())))
+
+(define (%blocks b)
+  (let ([kinds (%block-kind-names)])
+    (let walk ([nodes (append (%children-of-part b 'chat/drawing:transcript)
+                              (%children-of-part b 'chat/drawing:source-parts '(placement . above))
+                              (%children-of-part b 'chat/drawing:source-parts '(placement . below))
+                              (%children-of-part b 'chat/drawing:subagent-list))])
+      (apply append
+        (map (lambda (n)
+               (append (if (memq (document:node-kind n) kinds) (list n) '())
+                       (if (document:atom? n) '() (walk (chat/conversation:children n)))))
+             nodes)))))
 
 (commands:define-command (toggle-all-blocks)
   "Folds every block when any is unfolded, else unfolds every one."
-  (let* ([c (chat/conversation:current-conversation 'chat:toggle-all-blocks)] [entry (chat/source:entry-of c)] [b (chat/conversation:buffer-of entry c)]
-         [kinds (%block-kind-names)]
-         [blocks (let walk ([nodes (append (chat/conversation:children (chat/conversation:part b 'chat/drawing:transcript))
-                                           (chat/conversation:children (chat/conversation:part b 'chat/drawing:source-parts '(placement . above)))
-                                           (chat/conversation:children (chat/conversation:part b 'chat/drawing:source-parts '(placement . below))))])
-                   (apply append
-                     (map (lambda (n)
-                            (append (if (memq (document:node-kind n) kinds) (list n) '())
-                                    (if (document:atom? n) '() (walk (chat/conversation:children n)))))
-                          nodes)))]
-         [open? (not (exists (lambda (n) (chat/drawing:attribute n 'open)) blocks))])
-    (for-each
-      (lambda (n)
-        (let ([place (%fold-place b n)])
-          (chat/conversation:set-fold! entry c (car place) (cdr place) open?)))
-      blocks)
-    (chat/conversation:rewrite! entry c b)))
+  (let* ([c (chat/conversation:current-shown 'chat:toggle-all-blocks)] [entry (chat/source:entry-of c)] [b (chat/conversation:buffer-of entry c)]
+         ;; The block of subagents is open unless folded by hand, so it
+         ;; says nothing of the conversation beside it.
+         [told (remp (lambda (n) (eq? (document:node-kind n) 'chat/drawing:subagents)) (%blocks b))]
+         [open? (not (exists (lambda (n) (chat/drawing:attribute n 'open)) (if (null? told) (%blocks b) told)))]
+         [groups (filter %group-block? (%blocks b))])
+    (define (set-folds! blocks open?)
+      (for-each (lambda (block) (%set-block-fold! entry c b block open?)) blocks)
+      (chat/conversation:rewrite! entry c b))
+    ;; A folded group's calls are not in the buffer to be found.
+    (unless (null? groups) (set-folds! groups #t))
+    (set-folds! (%blocks b) open?)))
+
+(commands:define-command (%press [event (keys:command-event)])
+  "Selects the view pressed in and leaves point, as a press on what acts does."
+  (let ([v (views:posn-view (keys:event-start event))])
+    (when (and v (views:buffer v) (not (layout:locked? (layout:view-node v))))
+      (layout:select! v))))
+
+(commands:define-command (open-subagent)
+  "Opens the subagent whose row or call is at point or was clicked; a row that shows what is known of its subagent closes."
+  (let*-values ([(c) (chat/conversation:current-shown 'chat:open-subagent)] [(v position) (chat/conversation:place)])
+    (let* ([b (views:buffer v)]
+           [row (chat/conversation:enclosing-of b position '(chat/drawing:subagent))]
+           [call (and (not row) (chat/conversation:enclosing-of b position '(chat/drawing:tool-call)))]
+           [started (and call (chat/drawing:attribute call 'subagent))])
+      (cond
+        [row (chat/conversation:open-row! c (chat/drawing:attribute row 'key))]
+        [started (chat/conversation:open-started! c started)]
+        [else (error 'chat:open-subagent "no subagent's row is at point")]))))
+
+(commands:define-command (show-all-subagents)
+  "Shows the rest of the subagents."
+  (chat/conversation:show-all-subagents! (chat/conversation:current-conversation 'chat:show-all-subagents)))
 
 (commands:define-command (retry)
   "Does what the chat offers when its agent cannot go on, such as starting it again."
@@ -348,7 +415,7 @@
 
 (commands:define-command (visit [same-view? (and (commands:prefix-argument) #t)])
   "Opens the file of the tool call at point at its line, or the path:line at point, in another view, the chat kept; with C-u, in the chat's view. A picture opens in a tab of the browser."
-  (let*-values ([(c) (chat/conversation:current-conversation 'chat:visit)] [(entry) (chat/source:entry-of c)] [(v position) (chat/conversation:place)]
+  (let*-values ([(c) (chat/conversation:current-shown 'chat:visit)] [(entry) (chat/source:entry-of c)] [(v position) (chat/conversation:place)]
                 [(b) (views:buffer v)])
     (let ([location (chat/source:transcript-location (cdr entry))] [block (chat/conversation:enclosing-of b position (%block-kind-names))])
       (cond
@@ -578,6 +645,8 @@
     (let* ([name (string-append "/" (chat/source:slash-command-name command))]
            [arguments (ask:line (string-append "Arguments for " name " (empty for none): "))])
       (%check-no-edit entry c)
+      (chat/conversation:leave-ended! c)
+      (%go-to-end! (chat/conversation:buffer c))
       (let ([text (if (string=? arguments "") name (string-append name " " arguments))])
         (if (chat/looking:look-of c)
             (chat/branches:send-from-place! 'chat:run-command entry c text void)
@@ -590,7 +659,7 @@
 
 (commands:define-command (copy-message)
   "Copies the message at point, as Markdown, to the kill ring."
-  (let*-values ([(c) (chat/conversation:current-conversation 'chat:copy-message)] [(entry) (chat/source:entry-of c)] [(v position) (chat/conversation:place)])
+  (let*-values ([(c) (chat/conversation:current-shown 'chat:copy-message)] [(entry) (chat/source:entry-of c)] [(v position) (chat/conversation:place)])
     (let ([item-text (chat/source:transcript-text (cdr entry))])
       (unless item-text (error 'chat:copy-message "nothing to copy"))
       (let* ([item (chat/conversation:item-at entry c (views:buffer v) position)] [text (and item (item-text item))])
@@ -607,10 +676,10 @@
 
 (commands:define-command (copy-last-reply)
   "Copies the agent's last reply to the kill ring."
-  (let* ([c (chat/conversation:current-conversation 'chat:copy-last-reply)] [entry (chat/source:entry-of c)]
+  (let* ([c (chat/conversation:current-shown 'chat:copy-last-reply)] [entry (chat/source:entry-of c)]
          [last-reply (chat/source:transcript-last-reply (cdr entry))] [item-text (chat/source:transcript-text (cdr entry))]
          [text (cond
-                 [(and last-reply (not (chat/looking:look-of c))) (last-reply c)]
+                 [(and last-reply (not (chat/looking:look-of c)) (not (chat/conversation:watched? c))) (last-reply c)]
                  [item-text (%last-drawn-reply entry c item-text)]
                  [else (error 'chat:copy-last-reply "nothing to copy")])])
     (unless text (error 'chat:copy-last-reply (string-append (chat/source:title entry c) " has not replied yet")))
@@ -660,7 +729,7 @@
       (chat/conversation:end! c))))
 
 (define (%option-changed option value)
-  (when (eq? option chat/drawing:thinking-shown?)
+  (when (memq option (list chat/drawing:thinking-shown? chat/drawing:group-calls?))
     (for-each (lambda (p) (chat/conversation:mark-dirty! (cdr p))) (chat/source:live-entries))))
 
 (define (%forks? s) (or (chat/source:session-fork! s) (chat/source:session-fork-here! s)))
@@ -732,6 +801,7 @@
 (keys:bind! chat/drawing:transcript-keymap "p" previous-message)
 (keys:bind! chat/drawing:transcript-keymap "f" fork)
 (keys:bind! chat/drawing:transcript-keymap "w" copy-message)
+(keys:bind! chat/drawing:transcript-keymap "c" rich-text:copy-block)
 (keys:bind! chat/drawing:transcript-keymap "e" chat/branches:edit)
 (keys:bind! chat/drawing:transcript-keymap "[" chat/branches:earlier-version)
 (keys:bind! chat/drawing:transcript-keymap "]" chat/branches:later-version)
@@ -744,6 +814,21 @@
     (keys:bind! keymap "<double-down-mouse-1>" keys:ignore)
     (keys:bind! keymap "<drag-mouse-1>" keys:ignore))
   (list chat/drawing:earlier-keymap chat/drawing:later-keymap) (list chat/branches:earlier-version chat/branches:later-version))
+(keys:bind! chat/drawing:subagent-call-keymap "RET" open-subagent)
+(keys:bind! chat/conversation:watch-keymap "C-c C-o" toggle-all-blocks)
+(keys:bind! chat/drawing:subagent-list-keymap "TAB" toggle-block)
+(keys:bind! chat/drawing:subagent-keymap "RET" open-subagent)
+(keys:bind! chat/drawing:more-subagents-keymap "RET" show-all-subagents)
+;; A press moves point to where it lands, which would take the cursor out
+;; of the prompt; a drag from what acts still selects.
+(for-each
+  (lambda (keymap command)
+    (for-each (lambda (key) (keys:bind! keymap key command)) '("<mouse-1>" "<double-mouse-1>"))
+    (for-each (lambda (key) (keys:bind! keymap key %press)) '("<down-mouse-1>" "<double-down-mouse-1>")))
+  (list chat/drawing:fold-header-keymap chat/drawing:subagent-call-keymap chat/drawing:subagent-keymap chat/drawing:more-subagents-keymap)
+  (list toggle-block open-subagent open-subagent show-all-subagents))
+(for-each (lambda (key) (keys:bind! chat/drawing:empty-header-keymap key keys:ignore)) '("<mouse-1>" "<double-mouse-1>"))
+(for-each (lambda (key) (keys:bind! chat/drawing:empty-header-keymap key %press)) '("<down-mouse-1>" "<double-down-mouse-1>"))
 (keys:bind! chat/drawing:pictures-keymap "<mouse-1>" visit)
 (keys:bind! chat/drawing:pictures-keymap "<down-mouse-1>" keys:ignore)
 (keys:bind! chat/drawing:pictures-keymap "<drag-mouse-1>" keys:ignore)
@@ -763,6 +848,9 @@
 (keys:bind! chat/drawing:prompt-keymap "TAB" completion:complete-at-point)
 (keys:bind! chat/picker:session-keymap "C-c C-s" chat/picker:toggle-order)
 (keys:bind! chat/picker:session-keymap "C-c C-n" chat/picker:toggle-named)
+(keys:bind! keymap "M->" chat/scrolled:latest)
+(keys:bind! chat/conversation:watch-keymap "M->" chat/scrolled:latest)
+(keys:bind! keymap "C-c C-q" chat/scrolled:go-to-question)
 (keys:bind! keymap "C-c C-k" cancel)
 (keys:bind! keymap "C-c C-n" new-session)
 (keys:bind! keymap "C-c C-r" resume)
@@ -800,8 +888,15 @@
 (keys:bind! chat/tree:row-keymap "<drag-mouse-1>" keys:ignore)
 
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
-  (list send follow-up send-now remove-picture cancel previous-prompt next-prompt toggle-block toggle-all-blocks toggle-thinking visit next-message
-        previous-message copy-message copy-last-reply stop new-session menu))
+  (list send follow-up send-now remove-picture cancel previous-prompt next-prompt toggle-thinking stop new-session menu show-all-subagents))
+
+(for-each (lambda (command) (tables:set! commands:command-modes command (list mode chat/conversation:watch-mode)))
+  (list toggle-block toggle-all-blocks open-subagent visit next-message previous-message copy-message copy-last-reply
+        chat/scrolled:latest chat/scrolled:go-to-message))
+
+(tables:set! commands:command-modes chat/scrolled:go-to-question (list mode))
+
+(tables:set! commands:command-modes chat/conversation:back (list chat/conversation:watch-mode))
 
 (for-each (lambda (command) (tables:set! commands:command-modes command (list chat/tree:mode)))
   (list chat/tree:default-view chat/tree:without-tools chat/tree:yours chat/tree:labelled chat/tree:everything chat/tree:next-view chat/tree:previous-view
@@ -855,6 +950,8 @@
         (chat/picker:read-session 'chat:resume entry c folder (and (not (string=? argument "")) argument)))))
   chat/source:saved-sessions-in-folder)
 
+(for-each (lambda (m) (tables:set! syntax-highlighting:highlighters m rich-text:highlighter)) (list mode chat/conversation:watch-mode))
+
 (tables:set! views:position-describers chat/drawing:conversation %describe-nothing)
 (tables:set! views:position-describers chat/drawing:transcript describe-message)
 (tables:set! views:position-describers chat/drawing:prompt views:describe-line)
@@ -867,3 +964,4 @@
 
 (tables:set! commands:region-commands add-region #t)
 (tables:set! commands:region-commands add-region-to #t)
+(tables:set! web:scripts 'chat-subagents "chat/subagents.js")

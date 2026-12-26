@@ -25,6 +25,18 @@
 
 (define-enumeration tool-state (called running done failed) %tool-states)
 
+(define-enumeration subagent-state (running completed failed stopped unknown) %subagent-states)
+
+;; A subagent that a subagent tool call runs: CALL the call's id, ID the
+;; run's, INDEX its place among the run's subagents.
+(define-record-type (%subagent-run %make-subagent-run subagent-run?)
+  (sealed #t)
+  (fields (immutable call subagent-run-call) (immutable id subagent-run-id) (immutable index subagent-run-index)
+          (immutable agent subagent-run-agent) (immutable task subagent-run-task) (immutable state subagent-run-state)
+          (immutable tool subagent-run-tool) (immutable tools subagent-run-tools) (immutable output subagent-run-output)
+          (immutable error subagent-run-error) (immutable session-file subagent-run-session-file)
+          (immutable started subagent-run-started) (immutable ended subagent-run-ended)))
+
 (define-condition-type &refused &error %make-refused refused?)
 
 (define (%chats-with change)
@@ -241,6 +253,28 @@
           (directory-list folder))
         '())))
 
+;; A run's session is read off the main thread, as it may be long; only
+;; whole lines are taken, as the run may be writing the last.
+(jobs:define-worker (%entry-reader from emit)
+  (import (json))
+  (define offset (cdr from))
+  (call-with-port (open-file-input-port (car from))
+    (lambda (port)
+      (set-port-position! port offset)
+      (let* ([bytes (get-bytevector-all port)] [n (if (eof-object? bytes) 0 (bytevector-length bytes))])
+        (let loop ([i 0] [start 0] [entries '()])
+          (cond
+            [(fx= i n) (emit (cons (+ offset start) (reverse entries)))]
+            [(fx= (bytevector-u8-ref bytes i) (char->integer #\newline))
+             (let* ([line (let ([line (make-bytevector (fx- i start))]) (bytevector-copy! bytes start line 0 (fx- i start)) line)]
+                    [entry (guard (c [(json-error? c) #f]) (bytevector->json line))])
+               (loop (fx+ i 1) (fx+ i 1)
+                     (if (and (pair? entry) (assoc "id" entry) (string? (cdr (assoc "id" entry)))
+                              (assoc "type" entry) (not (equal? (cdr (assoc "type" entry)) "session")))
+                         (cons entry entries)
+                         entries)))]
+            [else (loop (fx+ i 1) start entries)]))))))
+
 (module %internals
   (make-chat chat-record? %chat-directory %chat-link %chat-link-set! %chat-activity %chat-activity-set!
    %chat-session-id %chat-session-id-set! %chat-session-file %chat-session-file-set! %chat-session-name %chat-session-name-set!
@@ -261,7 +295,7 @@
    live-ended? live-ended?-set!
    make-live-part live-part-type live-part-pieces live-part-id live-part-name live-part-arguments
    make-tool %tool-name %tool-arguments %tool-arguments-set! %tool-state %tool-state-set! %tool-output %tool-output-set!
-   %tool-images %tool-images-set! %tool-duration %tool-duration-set!
+   %tool-images %tool-images-set! %tool-duration %tool-duration-set! %tool-runs %tool-runs-set!
    ref text-of now-ms ms->time make-session-id next-request-id)
 
   (define-record-type (chat-record make-chat chat-record?)
@@ -355,7 +389,8 @@
             (mutable state %tool-state %tool-state-set!)
             (mutable output %tool-output %tool-output-set!)
             (mutable images %tool-images %tool-images-set!)
-            (mutable duration %tool-duration %tool-duration-set!)))
+            (mutable duration %tool-duration %tool-duration-set!)
+            (mutable runs %tool-runs %tool-runs-set!)))
 
   (define (ref obj key)
     (let ([a (and (pair? obj) (assoc key obj))])
@@ -771,11 +806,16 @@
        (%set-activity! chat (activity idle))])
     (%changed! chat)))
 
+;; A session read from a file may name an entry as its own ancestor.
 (define (%branch chat leaf)
-  (let ([entries (%chat-entries chat)])
+  (let ([entries (%chat-entries chat)] [walked (make-hashtable string-hash string=?)])
     (let walk ([id leaf] [acc '()])
-      (let ([e (and id (hashtable-ref entries id #f))])
-        (if e (walk (ref e "parentId") (cons e acc)) acc)))))
+      (let ([e (and (string? id) (not (hashtable-contains? walked id)) (hashtable-ref entries id #f))])
+        (if e
+            (begin
+              (hashtable-set! walked id #t)
+              (walk (ref e "parentId") (cons e acc)))
+            acc)))))
 
 (define (%results-in branch)
   (let ([results (make-hashtable string-hash string=?)])
@@ -862,6 +902,7 @@
          [arguments (or (ref block "arguments") '())]
          [result (hashtable-ref results id #f)]
          [t (hashtable-ref (%chat-tools chat) id #f)])
+    (when result (%note-tasks! chat name arguments (ref result "details")))
     (cond
       [result
        (%make-tool-call id name arguments (if (eq? (ref result "isError") #t) (tool-state failed) (tool-state done))
@@ -1147,6 +1188,123 @@
         (activity running)
         (activity thinking))))
 
+;;; Subagents
+
+;; A background run is told of by its id alone, so what each of its
+;; subagents was asked is kept from the call that started it.
+(define %run-tasks (make-weak-eq-hashtable))
+
+(define (%tasks-of chat)
+  (or (hashtable-ref %run-tasks chat #f)
+      (let ([tasks (make-hashtable string-hash string=?)])
+        (hashtable-set! %run-tasks chat tasks)
+        tasks)))
+
+(define (%note-tasks! chat name arguments details)
+  (when (and (equal? name "subagent") (list? arguments) (list? details))
+    (let ([id (or (%string-field details "asyncId") (%string-field details "runId"))]
+          [tasks (let ([own (%asked-tasks arguments)]) (if (null? own) (%asked-tasks (ref arguments "args")) own))])
+      (when (and id (pair? tasks))
+        (hashtable-set! (%tasks-of chat) id tasks)))))
+
+;; Each task with the name pi-subagents gives its subagent in the run: the
+;; packaged workflows take them as their args.
+(define (%asked-tasks o)
+  (define (numbered name objects)
+    (map (lambda (o n) (cons (string-append name (number->string (fx+ n 1))) (%shortened-to (%string-field o "task") 2000)))
+         objects (iota (length objects))))
+  (cond
+    [(%string-field o "task") => (lambda (task) (list (cons "task-1" (%shortened-to task 2000))))]
+    [(pair? (%objects-field o "tasks")) (numbered "task-" (%objects-field o "tasks"))]
+    [else
+     (apply append
+       (map (lambda (step named)
+              (let ([parallel (%objects-field step "parallel")])
+                (if (null? parallel) (list named) (numbered (string-append (car named) "-") parallel))))
+            (%objects-field o "chain") (numbered "step-" (%objects-field o "chain"))))]))
+
+(define (chat-run-tasks chat id)
+  (%check-chat 'pi/client:chat-run-tasks chat)
+  (or (and id (hashtable-ref (%tasks-of chat) id #f)) '()))
+
+;; pi-subagents tells of the subagents a call waits for in the details of
+;; its results, whose shape another version, or another extension with a
+;; tool of the name, need not keep, so every field is taken only where it
+;; is of the kind it should be.
+(define (%note-subagents! t call details final?)
+  (when (equal? (%tool-name t) "subagent")
+    (let ([runs (%subagent-runs (if (string? call) call "") details (%tool-runs t) final?)])
+      (unless (null? runs) (%tool-runs-set! t runs)))))
+
+(define (%string-field object key) (let ([v (ref object key)]) (and (string? v) v)))
+
+(define (%objects-field object key)
+  (let ([v (ref object key)]) (if (vector? v) (filter pair? (vector->list v)) '())))
+
+(define (%index-of object position)
+  (let ([i (ref object "index")]) (if (and (fixnum? i) (fx>= i 0)) i position)))
+
+(define (%shortened-to text n) (and text (if (fx> (string-length text) n) (substring text 0 n) text)))
+
+(define (%distinct-indexes indexes)
+  (list-sort fx< (fold-left (lambda (seen i) (if (memv i seen) seen (cons i seen))) '() indexes)))
+
+;; A run's id names a folder of its session, so one that could name
+;; another is not taken.
+(define (%plain-id? id)
+  (and (string? id) (fx> (string-length id) 0)
+       (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_)))) (string->list id))))
+
+(define (%subagent-runs call details before final?)
+  (let* ([run-id (let ([id (%string-field details "runId")]) (if (%plain-id? id) id call))]
+         [results (%objects-field details "results")] [progress (%objects-field details "progress")]
+         [indexed (lambda (objects) (map (lambda (o p) (cons (%index-of o p) o)) objects (iota (length objects))))]
+         [results (indexed results)] [progress (indexed progress)])
+    (map (lambda (i)
+           (let* ([r (cond [(assv i results) => cdr] [else '()])]
+                  [p (let ([own (ref r "progress")]) (cond [(pair? own) own] [(assv i progress) => cdr] [else '()]))]
+                  [old (find (lambda (run) (fx= (subagent-run-index run) i)) before)])
+             (%subagent-run-of call run-id i r p old final?)))
+      (%distinct-indexes (append (map car results) (map car progress))))))
+
+(define (%subagent-run-of call run-id i r p old final?)
+  (let* ([status (ref p "status")] [exit (ref r "exitCode")] [failure (or (%string-field r "error") (%string-field p "error"))]
+         [stopped? (or (eq? (ref r "interrupted") #t) (eq? (ref r "stopped") #t))]
+         [by-exit (if (and (eqv? exit 0) (not failure)) (subagent-state completed) (subagent-state failed))]
+         [state (cond
+                  [stopped? (subagent-state stopped)]
+                  [(equal? status "completed") (subagent-state completed)]
+                  [(equal? status "failed") (subagent-state failed)]
+                  [(equal? status "detached") (subagent-state unknown)]
+                  [(member status '("running" "pending")) (if final? by-exit (subagent-state running))]
+                  [final? by-exit]
+                  [else (subagent-state running)])]
+         ;; To the nanosecond, as the order of two calls decides which
+         ;; tells the newer of a run.
+         [now (current-time 'time-utc)]
+         [recent (%objects-field p "recentTools")]
+         [names (filter values (map (lambda (tool) (%string-field tool "tool")) recent))])
+    (%make-subagent-run call run-id i
+      (or (%string-field p "agent") (%string-field r "agent") "Subagent")
+      (%shortened-to (or (%string-field p "task") (%string-field r "task")) 2000)
+      state
+      (%string-field p "currentTool")
+      (if (fx> (length names) 5) (list-tail names (fx- (length names) 5)) names)
+      (%shortened-to (%string-field r "finalOutput") 4000)
+      (%shortened-to failure 2000)
+      (%string-field r "sessionFile")
+      (if old (subagent-run-started old) now)
+      (and (not (eq? state (subagent-state running)))
+           (or (and old (subagent-run-ended old)) now)))))
+
+;; A subagent still running when its call is over was stopped with it.
+(define (%settled-run t run)
+  (if (and (eq? (subagent-run-state run) (subagent-state running)) (not (eq? (%tool-state t) (tool-state running))))
+      (%make-subagent-run (subagent-run-call run) (subagent-run-id run) (subagent-run-index run) (subagent-run-agent run)
+        (subagent-run-task run) (subagent-state stopped) #f (subagent-run-tools run) (subagent-run-output run)
+        (subagent-run-error run) (subagent-run-session-file run) (subagent-run-started run) (subagent-run-started run))
+      run))
+
 (define (%record! chat link record)
   (let ([type (ref record "type")])
     (cond
@@ -1180,12 +1338,14 @@
            (%end-live! chat m)))]
       [(equal? type "tool_execution_start")
        (hashtable-set! (%chat-tools chat) (or (ref record "toolCallId") "")
-         (make-tool (or (ref record "toolName") "") (or (ref record "args") '()) (tool-state running) "" '() #f))
+         (make-tool (or (ref record "toolName") "") (or (ref record "args") '()) (tool-state running) "" '() #f '()))
        (%set-activity! chat (activity running))]
       [(equal? type "tool_execution_update")
        (let ([t (hashtable-ref (%chat-tools chat) (or (ref record "toolCallId") "") #f)])
          (when t
-           (%tool-output-set! t (text-of (ref (ref record "partialResult") "content")))))]
+           (%tool-output-set! t (text-of (ref (ref record "partialResult") "content")))
+           (%note-tasks! chat (%tool-name t) (%tool-arguments t) (ref (ref record "partialResult") "details"))
+           (%note-subagents! t (ref record "toolCallId") (ref (ref record "partialResult") "details") #f)))]
       [(equal? type "tool_execution_end")
        (let ([t (hashtable-ref (%chat-tools chat) (or (ref record "toolCallId") "") #f)]
              [result (ref record "result")])
@@ -1193,7 +1353,9 @@
            (%tool-state-set! t (if (eq? (ref record "isError") #t) (tool-state failed) (tool-state done)))
            (%tool-output-set! t (text-of (ref result "content")))
            (%tool-images-set! t (%images-in (ref result "content")))
-           (%tool-duration-set! t (let ([ms (ref record "durationMs")]) (and (number? ms) (/ ms 1000)))))
+           (%tool-duration-set! t (let ([ms (ref record "durationMs")]) (and (number? ms) (/ ms 1000))))
+           (%note-tasks! chat (%tool-name t) (%tool-arguments t) (ref result "details"))
+           (%note-subagents! t (ref record "toolCallId") (ref result "details") #t))
          (when (eq? (%chat-activity chat) (activity running)) (%set-activity! chat (%busy-activity chat))))]
       [(equal? type "bash_execution_update")
        (let ([l (%running-shell chat)] [delta (ref record "delta")])
@@ -1590,6 +1752,7 @@
 
 (define (stop! chat)
   (%check-chat 'pi/client:stop! chat)
+  (%forget-run! chat)
   (when (memq chat %live-chats)
     (set! %live-chats (remq chat %live-chats))
     (%forget-turn! chat)
@@ -1620,6 +1783,133 @@
   (%check-chat 'pi/client:chat-queue chat)
   (let-values ([(steering follow-ups) (%matched-queue chat (%chat-steering chat) (%chat-follow-ups chat))])
     (values (%values steering) (%values follow-ups))))
+
+;; The subagents of this session's calls that wait for them, oldest first.
+(define (chat-subagent-runs chat)
+  (%check-chat 'pi/client:chat-subagent-runs chat)
+  (let-values ([(ids tools) (hashtable-entries (%chat-tools chat))])
+    (list-sort (lambda (a b)
+                 (or (time<? (subagent-run-started a) (subagent-run-started b))
+                     (and (time=? (subagent-run-started a) (subagent-run-started b)) (fx< (subagent-run-index a) (subagent-run-index b)))))
+      (apply append (map (lambda (t) (map (lambda (run) (%settled-run t run)) (%tool-runs t))) (vector->list tools))))))
+
+;;; Run sessions
+
+;; A chat that no Pi runs, holding what a run's session file says: how
+;; far the file was read, and how it was when it was.
+(define-record-type (%reading %make-reading %reading?)
+  (sealed #t)
+  (fields chat (mutable offset) (mutable stamp) (mutable busy?)))
+
+(define %readings (make-weak-eq-hashtable))
+
+;; Where each of those chats' readings is kept, to let it go.
+(define %run-places (make-weak-eq-hashtable))
+
+;; What is read of a session becomes its items on the main thread, which
+;; this size keeps busy for about a quarter of a second; a longer one is
+;; not read.
+(define %most-run-bytes (* 8 1024 1024))
+
+;; Of numbers alone, as equal? tells two times of one moment apart.
+(define (%file-stamp path)
+  (let ([t (file-modification-time path)])
+    (list (call-with-port (open-file-input-port path) file-length) (time-second t) (time-nanosecond t))))
+
+;; Where pi-subagents keeps the sessions of this session's runs: the folder
+;; named after the session's file. #f where that cannot be told.
+(define (%runs-folder chat)
+  (let ([parent (%chat-session-file chat)])
+    (and (string? parent) (fx> (string-length parent) 6)
+         (string=? (substring parent (fx- (string-length parent) 6) (string-length parent)) ".jsonl")
+         (substring parent 0 (fx- (string-length parent) 6)))))
+
+(define (%path-parts path from)
+  (let loop ([i from] [start from] [parts '()])
+    (cond
+      [(fx= i (string-length path)) (reverse (cons (substring path start i) parts))]
+      [(char=? (string-ref path i) #\/) (loop (fx+ i 1) (fx+ i 1) (cons (substring path start i) parts))]
+      [else (loop (fx+ i 1) start parts)])))
+
+(define (%no-way-out? at parts)
+  (and (not (file-symbolic-link? at))
+       (or (null? parts)
+           (and (not (member (car parts) '("" "." "..")))
+                (%no-way-out? (string-append at "/" (car parts)) (cdr parts))))))
+
+;; An extension names the path, so it is read only under the runs' folder
+;; with no link on the way, which could lead to any file of yours.
+(define (%readable-run? chat path)
+  (let ([folder (%runs-folder chat)])
+    (and folder (string? path)
+         (let ([n (string-length path)] [m (string-length folder)])
+           (and (fx> n (fx+ m 7))
+                (string=? (substring path 0 (fx+ m 1)) (string-append folder "/"))
+                (string=? (substring path (fx- n 6) n) ".jsonl")
+                (%no-way-out? folder (%path-parts path (fx+ m 1)))
+                (file-regular? path)
+                (<= (car (%file-stamp path)) %most-run-bytes))))))
+
+(define (%run-held? reading) (hashtable-contains? %run-places (%reading-chat reading)))
+
+(define (%forget-run! shown)
+  (let ([place (hashtable-ref %run-places shown #f)])
+    (when place
+      (hashtable-delete! %run-places shown)
+      (hashtable-delete! (car place) (cdr place)))))
+
+(define (%take-run-entries! reading offset entries)
+  (%reading-offset-set! reading offset)
+  (unless (null? entries)
+    (%apply-entries! (%reading-chat reading)
+      (list (cons "entries" (list->vector entries)) (cons "leafId" (cdr (assoc "id" (car (last-pair entries)))))))))
+
+(define (%read-run! chat reading path)
+  (let ([stamp (%file-stamp path)])
+    (unless (or (%reading-busy? reading) (equal? stamp (%reading-stamp reading)))
+      (when (< (car stamp) (%reading-offset reading))
+        (%forget-entries! (%reading-chat reading))
+        (%reading-offset-set! reading 0))
+      (%reading-busy?-set! reading #t)
+      (%reading-stamp-set! reading stamp)
+      (call-as-owner %self
+        (lambda ()
+          (jobs:start %entry-reader (cons path (%reading-offset reading))
+            (lambda (read) (when (%run-held? reading) (%take-run-entries! reading (car read) (cdr read))))
+            (lambda (ended)
+              (%reading-busy?-set! reading #f)
+              (cond
+                [(condition? ended) (raise ended)]
+                ;; A report that came during the read was passed over, and
+                ;; it may have been the last.
+                [(and (%run-held? reading) (%readable-run? chat path)) (%read-run! chat reading path)]))))))))
+
+;; Where pi-subagents keeps the session of the run ID's subagent INDEX, or
+;; #f where that cannot be told.
+(define (run-session-file chat id index)
+  (%check-chat 'pi/client:run-session-file chat)
+  (let ([folder (%runs-folder chat)])
+    (and folder (%plain-id? id) (string-append folder "/" id "/run-" (number->string index) "/session.jsonl"))))
+
+;; The chat that shows the session file PATH of a run of CHAT's, read again
+;; here when the file has changed, or #f when it is not one that is read. It
+;; runs no Pi and writes nothing; stop! lets it go.
+(define (run-chat chat path)
+  (%check-chat 'pi/client:run-chat chat)
+  (and (%readable-run? chat path)
+       (let* ([paths (or (hashtable-ref %readings chat #f)
+                         (let ([paths (make-hashtable string-hash string=?)])
+                           (hashtable-set! %readings chat paths)
+                           paths))]
+              [reading (or (hashtable-ref paths path #f)
+                           (let* ([shown (make-chat (%chat-directory chat) path)]
+                                  [reading (%make-reading shown 0 #f #f)])
+                             (%chat-activity-set! shown (activity idle))
+                             (hashtable-set! paths path reading)
+                             (hashtable-set! %run-places shown (cons paths path))
+                             reading))])
+         (%read-run! chat reading path)
+         (%reading-chat reading))))
 
 (define (chat-statuses chat)
   (%check-chat 'pi/client:chat-statuses chat)

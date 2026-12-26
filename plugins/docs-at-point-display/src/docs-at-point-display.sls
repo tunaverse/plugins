@@ -1,6 +1,6 @@
 #!tuna
 (plugin docs-at-point-display)
-(import (docs-at-point) (echo-area) (layout) (markdown) (rich-text) (buffers) (document) (views) (modes) (commands) (keys) (haml) (hooks) (options) (tables))
+(import (docs-at-point) (echo-area) (layout) (markdown) (rich-text) (buffers) (document) (views) (modes) (commands) (keys) (haml) (hooks) (options) (tables) (syntax-highlighting))
 
 (options:define-option echo-lines #f (lambda (v) (or (not v) (and (fixnum? v) (fx> v 0))))
   "How many lines of docs the echo area shows; #f for as many as it holds.")
@@ -186,6 +186,7 @@
   (options:set-local! buffers:revert-function refresh)
   (options:set-local! docs-at-point:mode #f))
 
+(tables:set! syntax-highlighting:highlighters docs-mode rich-text:highlighter)
 (hooks:add! docs-mode-hook %set-up-docs-buffer)
 (hooks:add! docs-at-point:displays show-in-echo-area)
 (hooks:add! docs-at-point:displays show-in-buffer)

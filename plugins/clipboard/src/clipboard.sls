@@ -156,6 +156,7 @@
           (web:call-page! client "tunaForgetMedia" id))))))
 
 (tables:set! web:scripts 'clipboard "clipboard/clipboard.js")
+(tables:set! web:page-attributes "data-on:click__window" "@tunaBeginCopy(evt)")
 (tables:set! web:page-attributes "data-on:paste__window__prevent" "@tunaPaste(evt)")
 (tables:set! web:page-attributes "data-on:dragover__window" "@tunaDragOver(evt)")
 (tables:set! web:page-attributes "data-on:drop__window" "@tunaDrop(evt)")

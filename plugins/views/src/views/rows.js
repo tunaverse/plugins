@@ -35,21 +35,34 @@ const mostPassed = 1024
 // Positions with only the openings and closings of nodes between them
 // are one place; no text nests its nodes this deep.
 const mostJoined = 64
+// Further than any browser lays a box out.
+const beyond = 1e9
 // Boxes are laid in 64ths of a pixel, so edges nearer than this are one.
 const near = 1
 
 class Unreadable extends Error {}
 
 // The part that holds the most of the walk answers, since each may hold
-// only some of the rows.
+// only some of the rows. Where a part's last row is followed by another
+// part's first, that one is its BELOW, and it the other's ABOVE: a walk
+// that comes to its end goes on in the other.
 export function landing(parts, [pos, side, goal], rows, foreign, shift) {
+  const readerOf = (part) => (part.reader ??= read([part.el], part.el.getBoundingClientRect().left, foreign, shift))
   let best = null
   try {
     for (const part of parts) {
-      part.reader ??= read([part.el], part.el.getBoundingClientRect().left, foreign, shift)
-      const here = part.reader.move(pos, side, goal, rows)
-      if (here === null || (best !== null && here.found <= best.found)) continue
-      const more = rows > 0 ? part.after : part.before
+      let here = readerOf(part).move(pos, side, goal, rows)
+      if (here === null) continue
+      let end = part
+      while (here.found < Math.abs(rows)) {
+        const next = rows > 0 ? end.below : end.above
+        if (next === undefined) break
+        const there = readerOf(next).enter(here.x, rows > 0 ? rows - here.found : rows + here.found)
+        if (there.found > 0) here = { ...there, found: here.found + there.found }
+        end = next
+      }
+      if (best !== null && here.found <= best.found) continue
+      const more = rows > 0 ? end.after : end.before
       best = { ...here, state: here.found === Math.abs(rows) ? 'ok' : more ? 'short' : 'end' }
       if (best.state === 'ok') break
     }
@@ -846,6 +859,33 @@ export function read(roots, left, foreign, shift) {
       : [run.at + Math.floor(run.from / run.per), run.at + Math.ceil((run.from + count) / run.per)]
   }
 
+  // The place a walk of ROWS rows on from ROW toward X ends at, or null
+  // where it meets none, and how many rows it went.
+  function walkFrom(row, x, rows) {
+    const way = Math.sign(rows)
+    let place = null
+    let found = 0
+    let passed = 0
+    while (found < Math.abs(rows)) {
+      const next = rowPast(row, way, x)
+      if (next === null) break
+      row = next
+      const there = nearest(row, x)
+      if (there !== null) {
+        place = there
+        found++
+      } else if (++passed > mostPassed) {
+        throw new Unreadable('no place in the rows past a row')
+      }
+    }
+    return { place, found }
+  }
+
+  function landed({ place, found }, x) {
+    const at = stop(place.pos) ?? place.pos
+    return { pos: at, side: sideAt(at, place), x: x - left, found }
+  }
+
   function sideAt(pos, edge) {
     const down = caret(pos, 1)
     return down !== null && (apart(down, edge) || Math.abs(down.x - edge.x) > near) ? -1 : 1
@@ -853,8 +893,8 @@ export function read(roots, left, foreign, shift) {
 
   return {
     // Null at a node's edge: some nodes stop a word there, which no mark
-    // tells.
-    word(pos, way, words) {
+    // tells. MORE says the text goes on past what is read.
+    word(pos, way, words, more) {
       const inWord = (c) => /[\p{Alphabetic}\p{N}]/u.test(c) || words.includes(c)
       let b = blockWith(pos)
       let found = false
@@ -868,7 +908,7 @@ export function read(roots, left, foreign, shift) {
         }
         const next = besideLine(b, way)
         if (found || next === null) {
-          const edge = way > 0 ? b.index === blocks.length - 1 && b.gaps === allGaps : starts(b)
+          const edge = more ? false : way > 0 ? b.index === blocks.length - 1 && b.gaps === allGaps : starts(b)
           return found || edge ? (way > 0 ? lastOf(b) : first) : null
         }
         if (next.close !== b.close) return null
@@ -1021,28 +1061,19 @@ export function read(roots, left, foreign, shift) {
       const c = caret(pos, side)
       if (c === null) return null
       const x = goal === null ? c.x : goal + left
-      let row = rowOf(c.b, c.i)
+      const row = rowOf(c.b, c.i)
       if (row === null) return null
-      const way = Math.sign(rows)
-      let place = null
-      let found = 0
-      let passed = 0
-      while (found < Math.abs(rows)) {
-        const next = rowPast(row, way, x)
-        if (next === null) break
-        row = next
-        const there = nearest(row, x)
-        if (there !== null) {
-          place = there
-          found++
-        } else if (++passed > mostPassed) {
-          throw new Unreadable('no place in the rows past a row')
-        }
-      }
-      if (found === 0) place = nearest(rowOf(c.b, c.i), x)
-      if (place === null) return { pos, side, x: x - left, found }
-      const at = stop(place.pos) ?? place.pos
-      return { pos: at, side: sideAt(at, place), x: x - left, found }
+      const walk = walkFrom(row, x, rows)
+      if (walk.found === 0) walk.place = nearest(rowOf(c.b, c.i), x)
+      return walk.place === null ? { pos, side, x: x - left, found: walk.found } : landed(walk, x)
+    },
+    // As move does, from beyond what is read: its first row the way of
+    // ROWS is one row on.
+    enter(goal, rows) {
+      const x = goal + left
+      const y = rows > 0 ? -beyond : beyond
+      const walk = walkFrom({ b: { el: null, units: [] }, lo: 0, hi: 0, top: y, bottom: y }, x, rows)
+      return walk.place === null ? { found: 0 } : landed(walk, x)
     },
   }
 }

@@ -12,7 +12,7 @@
         (list (cons "expression"
                     (string-append
                       "window.scrollBox = (view) => view.shadowRoot.getElementById('scroller');"
-                      " window.caretOf = (view) => view.shadowRoot.querySelector('#carets > [part~=\"primary\"]:not([hidden])');"
+                      " window.caretOf = (view) => view.shadowRoot.querySelector(':is(#carets, #foot-carets) > [part~=\"primary\"]:not([hidden])');"
                       " true"))))))
   (void))
 
@@ -24,7 +24,7 @@
                    (list (cons "expression"
                                (format (string-append
                                          "(() => { const c = document.getElementById('view-~a').shadowRoot"
-                                         ".querySelector('#carets > [part~~=\"primary\"]:not([hidden])');"
+                                         ".querySelector(':is(#carets, #foot-carets) > [part~~=\"primary\"]:not([hidden])');"
                                          " if (c === null) return null; const r = c.getBoundingClientRect();"
                                          " return [r.left, r.top, r.width, r.height]; })()")
                                        view))
@@ -40,7 +40,7 @@
   (let* ([answer (cdp-call (page-session page) "Runtime.evaluate"
                    (list (cons "expression"
                                (format (string-append
-                                         "[...document.getElementById('view-~a').shadowRoot.querySelectorAll('#carets > [part~~=\"caret\"]:not([hidden])')]"
+                                         "[...document.getElementById('view-~a').shadowRoot.querySelectorAll(':is(#carets, #foot-carets) > [part~~=\"caret\"]:not([hidden])')]"
                                          ".map((c) => { const r = c.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })")
                                        view))
                          (cons "returnByValue" #t)))]

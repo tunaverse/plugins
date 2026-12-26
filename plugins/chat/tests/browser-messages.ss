@@ -26,8 +26,8 @@
 
 (define (view-selector) (format "[data-view=\"~a\"]" (views:id (chat-test:view))))
 
-;; The message's box holds the view's top edge: its line is the first the
-;; view shows, and its padding may sit above it. A place laid on rows the
+;; The message's line is the first the view shows, its padding above it,
+;; or stands a row lower, clear of the message that showed over the top. A place laid on rows the
 ;; page has not been drawn takes the page one more trip, to ask for them,
 ;; and no screen is in flight while its ask is on the way, so the page is
 ;; read once its view has settled.
@@ -41,9 +41,9 @@
               [message (find (lambda (m) (equal? text (element-text m))) (page-query page messages))])
           (and message
                (let ([box (element-box message)])
-                 (<= (rectangle-y box) top (+ (rectangle-y box) (rectangle-height box))))))))))
+                 (<= (- (rectangle-y box) 22) top (+ (rectangle-y box) (rectangle-height box))))))))))
 
-(test "n and p put your message on the view's top line, from a message above it on screen or below it"
+(test "n and p put your message at the view's top, from a message above it on screen or below it"
   (chat/conversation:show! e)
   (test-browser:wait-for-applied page)
   (chat-test:at! b "Question 3")

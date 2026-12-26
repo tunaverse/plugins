@@ -51,7 +51,7 @@
 
 (define-record-type %area
   (sealed #t)
-  (fields view start end targets))
+  (fields view targets))
 
 ;; The resume is held only while the jump's task waits for a key, so a
 ;; command that finds none hands nothing to a task that is not waiting.
@@ -106,13 +106,16 @@
 ;; What is looked through: from the row the page last told was at the
 ;; view's top to the end of what was drawn of the view below it, rows
 ;; drawn whole included; with no word from the page yet, from the view's
-;; place. The page says which of it shows.
+;; place; and the view's foot. The page says which of it shows.
 (define (%searched v client)
-  (let-values ([(lo hi) (views:bounds v)])
-    (let ([start (fxmax lo (views:edges-start (views:edges v client)))])
-      (values start
-              (fxmin hi (fold-left (lambda (end r) (if (fx<= (car r) start (cdr r)) (fxmax end (cdr r)) end))
-                                   start (views:drawn-ranges v)))))))
+  (let*-values ([(lo hi) (views:bounds v)] [(foot) (views:foot v)]
+                [(start) (fxmax lo (views:edges-start (views:edges v client)))]
+                [(end) (fxmin hi (fold-left (lambda (end r) (if (fx<= (car r) start (cdr r)) (fxmax end (cdr r)) end))
+                                            start (views:drawn-ranges v)))])
+    (cond
+      [(not foot) (list (cons start end))]
+      [(fx>= end foot) (list (cons start hi))]
+      [else (list (cons start end) (cons foot hi))])))
 
 ;; A target is watched on its first character, where its label goes.
 (define (%watched t)
@@ -141,18 +144,19 @@
          [candidates
           (fold-right
             (lambda (v acc)
-              (let-values ([(start end) (%searched v client)])
+              (let ([ranges (%searched v client)])
                 (let ([n (document:length (buffers:document (views:buffer v)))])
-                  (cons (make-%area v start end
+                  (cons (make-%area v
                           (filter (lambda (t) (fx< (target-start t) n))
                             (cond
                               [(%jump-given j)
-                               (filter (lambda (t) (and (eq? (target-view t) v) (fx<= start (target-start t) end)))
+                               (filter (lambda (t) (and (eq? (target-view t) v) (exists (lambda (r) (fx<= (car r) (target-start t) (cdr r))) ranges)))
                                        (%jump-given j))]
                               [(string=? text "") '()]
                               [else
                                (guard (c [(search:pattern-error? c) (%jump-error-set! j (search:pattern-error-description c text)) '()])
-                                 (%matches v (search:query-with-filter (%query-for j text) (%filter v)) start end))])))
+                                 (let ([query (search:query-with-filter (%query-for j text) (%filter v))])
+                                   (apply append (map (lambda (r) (%matches v query (car r) (cdr r))) ranges))))])))
                         acc))))
             '() (%jump-views j))])
     (%jump-drawn-set! j
@@ -163,7 +167,7 @@
       (%jump-unread-set! j (length (filter (lambda (shown) (not (eq? (car shown) 'ok))) seen)))
       (%jump-areas-set! j
         (map (lambda (a shown)
-               (make-%area (%area-view a) (%area-start a) (%area-end a)
+               (make-%area (%area-view a)
                            (if (eq? (car shown) 'ok) (filter values (map %shown (%area-targets a) (cdr shown))) '())))
              candidates seen)))
     (%label! j)))

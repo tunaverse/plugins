@@ -227,14 +227,14 @@
 
 (define-record-type (%source %make-source source?)
   (sealed #t)
-  (fields name open stop end answer))
+  (fields name open stop end answer open-subagent))
 
 ;; By name, so a source defined again takes over the agents of the first.
 (define %sources (make-hashtable equal-hash equal?))
 
 (define-syntax define-source
   (lambda (x)
-    (define names '(open stop end answer))
+    (define names '(open stop end answer open-subagent))
     (syntax-case x ()
       [(_ id (name value) ...)
        (and (identifier? #'id) (for-all identifier? #'(name ...)))
@@ -388,7 +388,26 @@
 
 (define (%unseen-turn a . outcomes)
   (let ([t (%agent-turn a)])
-    (and t (memq (%turn-outcome t) outcomes) (> (%turn-ended t) (%agent-seen (%root a))) t)))
+    (and t (memq (%turn-outcome t) outcomes) (> (%turn-ended t) (%seen-until a t)) t)))
+
+;; A subagent's end is seen with its agent's or when it is opened on its
+;; own; its failure only the latter, however often its agent is looked at.
+(define (%seen-until a t)
+  (cond
+    [(not (%agent-parent a)) (%agent-seen a)]
+    [(eq? (%turn-outcome t) (outcome failed)) (%agent-seen a)]
+    [else (max (%agent-seen a) (%agent-seen (%root a)))]))
+
+;; A subagent says how it ended however often it was looked at, since its
+;; end is news only through its agent.
+(define (%ended a outcome)
+  (if (%agent-parent a)
+      (let ([t (%agent-turn a)]) (and t (eq? (%turn-outcome t) outcome) t))
+      (%unseen-turn a outcome)))
+
+(define (unseen? a)
+  (%check 'agents:unseen? a)
+  (and (%unseen-turn a (outcome finished) (outcome failed)) #t))
 
 (define (%unseen-notification a)
   (let ([n (%agent-notification a)])
@@ -409,12 +428,12 @@
   (let* ([family (%family a)] [live? (not (%agent-gone? a))] [says? (lambda (v) (and live? (eq? (%activity a) v)))])
     (cond
       [(exists (lambda (m) (pair? (%questions m))) family) (status-name waiting)]
-      [(and (%unseen-turn a (outcome failed)) (not (%working? a))) (status-name failed)]
+      [(and (%ended a (outcome failed)) (not (%working? a))) (status-name failed)]
       [(exists %working? family) (status-name working)]
       [(%unseen-notification a) (status-name notified)]
       [(says? (activity starting)) (status-name starting)]
       [(says? (activity unknown)) (status-name unknown)]
-      [(or (%unseen-turn a (outcome finished)) (pair? (%unseen-below a))) (status-name finished)]
+      [(or (%ended a (outcome finished)) (pair? (%unseen-below a))) (status-name finished)]
       [(says? (activity stopped)) (status-name stopped)]
       [else (status-name idle)])))
 
@@ -473,7 +492,7 @@
     (cond
       [(%status? a (status-name waiting)) (%heard (%first-open a))]
       [(%status? a (status-name notified)) (%notification-time (%agent-notification a))]
-      [(and (%status? a (status-name finished)) (not (%unseen-turn a (outcome finished))))
+      [(and (%status? a (status-name finished)) (not (%ended a (outcome finished))))
        (%turn-ended (%agent-turn (%last-ended (%unseen-below a))))]
       [(and t (%status? a (status-name failed) (status-name finished) (status-name idle))) (%turn-ended t)]
       [else (%agent-known-at a)])))
@@ -646,7 +665,7 @@
 (define (%new-agent source-name key parent f)
   (let* ([started (or (%facts-started f) (%now))] [seen (- started 1)])
     (%make-agent source-name key parent started (%facts-folder f) (and parent (%agent-project parent)) (and parent (%agent-worktree parent))
-                 #f #f f '() '() #f #f seen #f #f #f (%now) (status-name starting))))
+                 #f #f f '() '() #f #f (if parent 0 seen) #f #f #f (%now) (status-name starting))))
 
 (define (%failure? c) (not (or (cancelled? c) (warning-only? c))))
 
@@ -743,7 +762,7 @@
      (let ([a (%find-or-restore! (%source-name source) key)])
        (when (and a (not (%agent-gone? a)))
          (when turn (%agent-turn-set! a turn))
-         (when (%agent-ended-by-user? a) (%see-ends! a))
+         (when (%agent-ended-by-user? a) (%see-ends! a) (for-each %see-own! (%below a)))
          (if (null? (%mark-gone! (list a)))
              (%remove! a)
              (%settle! a '()))))]))
@@ -762,7 +781,11 @@
 ;;; What the user has seen
 
 (define (%news? root)
-  (exists (lambda (a) (or (%unseen-turn a (outcome finished) (outcome failed)) (%unseen-notification a))) (%family root)))
+  (exists (lambda (a)
+            (or (%unseen-turn a (outcome finished))
+                (and (not (%agent-parent a)) (%unseen-turn a (outcome failed)))
+                (%unseen-notification a)))
+          (%family root)))
 
 ;; A cancelled turn is no news, but one looked at covers those before it,
 ;; to which a conversation may go back.
@@ -770,13 +793,24 @@
   (%agent-seen-set! root
     (fold-left (lambda (newest a) (max newest (%turn-time a) (%notification-moment a))) (%agent-seen root) (%family root))))
 
+;; Whether A had an end of its own that was not seen before.
+(define (%see-own! a)
+  (let ([news? (and (%unseen-turn a (outcome finished) (outcome failed)) #t)])
+    (%agent-seen-set! a (max (%agent-seen a) (%turn-time a)))
+    news?))
+
+;; Only what was on the screen counts as seen: nothing of its agent's.
+(define (%see-alone! a)
+  (when (%see-own! a)
+    (%settle! (%root a) '())))
+
 (define (%look-at! questions)
   (for-each (lambda (o) (%asked-looked-set! (%pending-asked o) (%moment!))) questions))
 
 ;; Runs at every command in an agent's window, so it saves only a change.
 (define (mark-seen! a)
   (%check 'agents:mark-seen! a)
-  (let* ([root (%root a)] [news? (%news? root)] [seen-before (%agent-seen root)]
+  (let* ([root (%root a)] [opened? (and (%agent-parent a) (%see-own! a))] [news? (or (%news? root) opened?)] [seen-before (%agent-seen root)]
          [new-questions (remp %looked (%open-questions root))])
     (%look-at! new-questions)
     (%see-ends! root)
@@ -789,7 +823,8 @@
     (void)))
 
 (define (%drop-gone-below! a)
-  (%agent-children-set! a (remp %agent-gone? (%agent-children a)))
+  (%agent-children-set! a
+    (remp (lambda (c) (and (%agent-gone? c) (not (%unseen-turn c (outcome failed))))) (%agent-children a)))
   (for-each %drop-gone-below! (%agent-children a)))
 
 ;;; In words
@@ -811,7 +846,7 @@
 (define (%finished-text a)
   (let ([failed (%failed-below a)])
     (cond
-      [(not (%unseen-turn a (outcome finished)))
+      [(not (%ended a (outcome finished)))
        (if (pair? failed)
            (string-append (%count (length failed)) " failed")
            (string-append (%count (length (%unseen-below a))) " finished"))]
@@ -847,7 +882,7 @@
     [(working) (and (%working? a) (%facts-doing (%agent-facts a)))]
     [(notified) (%notification-message (%agent-notification a))]
     [(finished)
-     (if (%unseen-turn a (outcome finished))
+     (if (%ended a (outcome finished))
          (%turn-text a)
          (let ([failed (%failed-below a)]) (title (%last-ended (if (pair? failed) failed (%unseen-below a))))))]
     [(failed idle) (%turn-text a)]
@@ -903,12 +938,18 @@
       (error who (format "Tuna cannot ~a ~a" what (title a)))))
 
 (commands:define-command (open [a (here)])
-  "Shows A in your window; when nothing is left of it, says how it ended."
+  "Shows A in your window, a subagent in its agent's when it cannot be shown alone; when nothing is left of it, says how it ended."
   (%check 'agents:open a)
-  (let* ([root (%root a)] [open (%clause root %source-open)])
-    (unless (and open (open (%agent-key root)))
-      (ask:message (string-append (title root) ": " (description root))))
-    (mark-seen! root)))
+  (let* ([root (%root a)]
+         ;; A question is shown and answered in its agent's place, so one
+         ;; that waits is opened there.
+         [open-subagent (and (%agent-parent a) (not (%status? a (status-name waiting))) (%clause root %source-open-subagent))])
+    (if (and open-subagent (open-subagent (%agent-key root) (cddr (id a))))
+        (%see-alone! a)
+        (let ([open (%clause root %source-open)])
+          (unless (and open (open (%agent-key root)))
+            (ask:message (string-append (title root) ": " (description root))))
+          (mark-seen! a)))))
 
 (commands:define-command (stop [a (here)])
   "Stops what A does; it then waits for your next message."

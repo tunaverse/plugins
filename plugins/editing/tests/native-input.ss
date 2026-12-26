@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-user) (test-runner) (web) (keys) (layout) (views) (buffers) (document) (editing)
+(import (tuna) (test) (test-user) (test-runner) (tables) (web) (keys) (layout) (views) (buffers) (document) (editing)
         (editing-test scene))
 
 (define (view) (layout:selected-view))
@@ -77,3 +77,47 @@
     (check-equal? 1 (length (messages (lambda () (edit! (end 1) (end 2) "x") (test-user:settle)))))
     (check-equal? "hello" (editing-test/scene:text))
     (buffers:set-read-only! b #f)))
+
+(define (type-at! mark place text)
+  (web:post-input! (test-user:client) (list (cons "view" mark) '("type" . "edit") (cons "text" text) (cons "range" (vector place place)))))
+
+(test "text typed at a caret whose text went before it ran goes where point is, as a key would, and the text typed after it follows it"
+  (editing-test/scene:show! "hello world" 9)
+  (let ([mark (views:view-mark (view))])
+    (buffers:replace! (views:buffer (view)) 1 12 "new\n")
+    (views:set-point! (view) 4)
+    (check-equal? '()
+      (messages
+        (lambda ()
+          (type-at! mark (end 9) "a word")
+          (type-at! mark (end 9) ", and on")
+          (test-user:settle))))
+    (check-equal? "newa word, and on\n" (editing-test/scene:text))))
+
+(test "text typed at a caret the page could not name is refused"
+  (editing-test/scene:show! "hello" 1)
+  (check-equal? '((views:typed-position "the page could not name the place in the text it showed"))
+    (messages (lambda () (edit! 'null 'null "x") (test-user:settle))))
+  (check-equal? "hello" (editing-test/scene:text)))
+
+(test "text typed at a caret put in text that had changed is refused as the caret was, and so is text typed after it; the next is typed where the cursor is"
+  (editing-test/scene:show! "hello world" 9)
+  (let ([mark (views:view-mark (view))])
+    (define (refused! . item) (messages (lambda () (web:post-input! (test-user:client) (cons (cons "view" mark) item)) (test-user:settle))))
+    (buffers:replace! (views:buffer (view)) 7 12 "WORLD")
+    (views:set-point! (view) 1)
+    (check-equal? '((views:input-position "the text it names has changed"))
+      (refused! '("type" . "select") (cons "anchor" (end 9)) (cons "head" (end 9))))
+    (let ([n 0])
+      (define plain (tables:ref web:input-handlers "edit"))
+      (tables:set! web:input-handlers "edit" (lambda (client item) (set! n (web:input-number)) (plain client item)))
+      (check-equal? '((editing:edit-input "the text the cursor was put in has changed"))
+        (refused! '("type" . "edit") '("text" . "a word") (cons "range" (vector (end 9) (end 9)))))
+      (let ([after (vector n 6 "a word")])
+        (check-equal? '((editing:edit-input "the text the cursor was put in has changed"))
+          (refused! '("type" . "edit") '("text" . " more") (cons "range" (vector after after)))))
+      (tables:set! web:input-handlers "edit" plain))
+    (check-equal? "hello WORLD" (editing-test/scene:text))
+    (edit! (end 1) (end 1) "Oh, ")
+    (test-user:settle)
+    (check-equal? "Oh, hello WORLD" (editing-test/scene:text))))

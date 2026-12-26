@@ -175,7 +175,7 @@
 
   /* What you have still to see is bold, so it is told from the rest
      without its colour. */
-  .agent-list-agent:is([data-status="waiting"], [data-status="failed"], [data-status="notified"], [data-status="finished"]):not([data-aside], [data-told-above]) > .agent-list-title {
+  .agent-list-agent:is([data-status="waiting"], [data-status="failed"], [data-status="notified"], [data-status="finished"]):not([data-aside], [data-told-above], [data-seen]) > .agent-list-title {
     font-weight: var(--tuna-font-weight-semibold);
   }
 

@@ -2623,18 +2623,41 @@
   (let* ([b (views:buffer view)] [primary (car (views:cursors view))] [edit (buffers:replace! b from to text)])
     (place-cursor! view primary (fx+ (buffers:edit-start edit) (buffers:piece-length (buffers:edit-inserted edit))) #f)))
 
+;; The carets each page's refused selects put in text that had changed, as
+;; the view's mark and the place's name, and the numbers of the edits
+;; refused for one. An input method that composes keeps the caret through
+;; the screen that tells of the refusal, and its text, which would else go
+;; to the point the user had left, may be named by the text before it.
+(define %unplaced (make-weak-eq-hashtable))
+
+(define (%caret-at item name) (cons (cdr (or (assoc "view" item) '(#f . #f))) name))
+
+(define (%note-unplaced! client what)
+  (hashtable-set! %unplaced client (cons what (hashtable-ref %unplaced client '()))))
+
+(define (%check-placed client item name)
+  (let ([unplaced (hashtable-ref %unplaced client '())])
+    (when (or (member (%caret-at item name) unplaced)
+              (and (vector? name) (fx> (vector-length name) 0) (memv (vector-ref name 0) unplaced)))
+      (%note-unplaced! client (web:input-number))
+      (web:refuse-input 'editing:edit-input "the text the cursor was put in has changed"))))
+
 (define (%edit-input client item)
   (let* ([text (%input-field 'editing:edit-input item "text" %most-input-text?)]
          [range (%input-field 'editing:edit-input item "range" %range?)]
          [view (%edit-view 'editing:edit-input client)]
-         [from (views:input-position view item (vector-ref range 0) #f)]
          ;; One name at both ends is one place, which a start names: an
          ;; end would keep before text put in there since, and the range
          ;; would replace it.
          [span? (not (equal? (vector-ref range 0) (vector-ref range 1)))]
-         [to (views:input-position view item (vector-ref range 1) span?)])
+         [_ (unless span? (%check-placed client item (vector-ref range 0)))]
+         [from (if span?
+                   (views:input-position view item (vector-ref range 0) #f)
+                   (views:typed-position view item (vector-ref range 0)))]
+         [to (if span? (views:input-position view item (vector-ref range 1) #t) from)])
     (when (fx> from to)
       (web:refuse-input 'editing:edit-input "the text it names has changed: its ends crossed"))
+    (hashtable-delete! %unplaced client)
     (views:call-with-view view (lambda () (keys:run-as-input client input-replace view from to text)))))
 
 (commands:define-command (%select-input view anchor head)
@@ -2650,8 +2673,11 @@
   (let ([view (layout:selected-view)])
     (when (eq? (views:input-state view client) 'off)
       (web:refuse-input 'editing:select-input "a selection moved in a view that takes no typing"))
+    ;; Noted first, as a refusal leaves here.
+    (%note-unplaced! client (%caret-at item (cdr (or (assoc "head" item) '(#f . #f)))))
     (let ([anchor (views:input-position view item (cdr (or (assoc "anchor" item) '(#f . #f))) #f)]
           [head (views:input-position view item (cdr (or (assoc "head" item) '(#f . #f))) #f)])
+      (hashtable-delete! %unplaced client)
       (views:call-with-view view (lambda () (keys:run-as-input client %select-input view anchor head))))))
 
 ;; The page divides text into grapheme clusters, so it can move by

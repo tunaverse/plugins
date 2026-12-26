@@ -278,8 +278,10 @@
                   (let ([record (current-record! i)])
                     (if record (cons (emission i record (cons 0 n) n start-of end-of) acc) acc)))
                 '() indices))))
+        ;; A range that holds nodes and no text starts after them and ends
+        ;; before, since each of its ends keeps to the text beside it.
         (define (range-updates! start end)
-          (when (and faces-index (shown? faces-index) (vector-ref records faces-index))
+          (when (and (fx< start end) faces-index (shown? faces-index) (vector-ref records faces-index))
             (let ([n (text-length doc)])
               (let-values ([(start-of end-of) (position-mapping doc n)])
                 (emit-updates!

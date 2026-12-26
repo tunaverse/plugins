@@ -48,7 +48,7 @@
     (map described (acp/client:session-subagents s)))
   (check-equal? (list "/work/tree" "/work/tree" home) (map (lambda (id) (acp/client:session-directory (subagent id))) '("a" "c" "d")))
   (check-equal? '((reply "Looking")) (acp-test:transcript (subagent "c")))
-  (check-equal? '(user) (map car (acp-test:transcript s)))
+  (check-equal? '(user subagent subagent) (map car (acp-test:transcript s)))
   (check-equal? (list s) (acp/client:sessions))
   (check-equal? (list s) changed)
   (check-equal? (list #f s (subagent "b")) (map acp/client:session-parent (list s (subagent "a") (subagent "c")))))
@@ -193,7 +193,7 @@
     (hooks:remove! acp/client:tool-call-ended hear!)
     (check-equal? '(("a" "t")) heard)))
 
-(test "messages between sessions change no conversation, and nothing is reported"
+(test "what a subagent is told is a message in its own conversation; no other message between sessions changes one, and nothing is reported"
   (turn! s (says "a" "Before"))
   (check-equal? '()
     (test-runner:reports-during
@@ -202,7 +202,15 @@
           '(tell #f (("sessionUpdate" . "session_message_chunk") ("messageId" . "x") ("content" . (("type" . "text") ("text" . "and there")))))
           '(tell "a" (("sessionUpdate" . "session_message") ("messageId" . "y") ("senderSessionId" . "s") ("content" . #((("type" . "text") ("text" . "Look here"))))))))))
   (check-equal? 'user (car (car (reverse (acp-test:transcript s)))))
-  (check-equal? '(reply "Before") (car (reverse (acp-test:transcript (subagent "a"))))))
+  (check-equal? '(reply "Before") (car (reverse (acp-test:transcript (subagent "a")))))
+  (let ([message '(("sessionUpdate" . "session_message") ("messageId" . "call-1") ("senderSessionId" . "s") ("recipientSessionId" . "a")
+                   ("content" . #((("type" . "text") ("text" . "Look in the lexer")))))]
+        [before (length (acp-test:transcript s))])
+    (turn! s (list 'tell #f message) (list 'tell "a" message)
+      '(tell "a" (("sessionUpdate" . "session_message") ("messageId" . "call-1:reply") ("senderSessionId" . "a") ("recipientSessionId" . "s")
+                  ("content" . #((("type" . "text") ("text" . "All is well")))))))
+    (check-equal? '(user "Look in the lexer") (car (reverse (acp-test:transcript (subagent "a")))))
+    (check-equal? (+ before 1) (length (acp-test:transcript s)))))
 
 (test "once the connection has ended no subagent works or asks, and its last end is as it was; a restart starts with none"
   (turn! s (announced "a" running) (announced "e" running) (announced "e" (ended "end_turn")) '(subagent-asks "a" "call-5" "last" () ()))

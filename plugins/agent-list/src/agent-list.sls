@@ -1,6 +1,6 @@
 #!tuna
 (plugin agent-list)
-(import (agents) (agents looking) (agents acting) (ui) (icons) (layout) (layout-split) (layout-tabs) (transient) (completion) (files) (views)
+(import (agents) (agents looking) (agents acting) (agents marks) (ui) (icons) (layout) (layout-split) (layout-tabs) (transient) (completion) (files) (views)
         (buffers) (document) (modes) (commands) (keys) (timers) (saved) (web) (haml) (hooks) (options) (tables))
 
 (define %self (current-owner))
@@ -414,17 +414,7 @@
 
 ;;; Drawing
 
-(define (%status-icon a)
-  (case (agents:status a)
-    [(waiting) (icons:icon 'question "?")]
-    [(failed) (icons:icon 'error "×")]
-    [(notified) (icons:icon 'bell "!")]
-    [(working) (icons:icon 'loading "◐")]
-    [(finished) (icons:icon 'pass-filled "✓")]
-    [(stopped) (icons:icon 'debug-stop "■")]
-    [(unknown) (icons:icon 'dash "–")]
-    [(starting) (icons:icon 'ellipsis "…")]
-    [else (icons:icon 'circle-large "○")]))
+(define (%status-icon a) (agents/marks:status-icon (agents:status a)))
 
 (define (%status-name a) (symbol->string (agents:status a)))
 
@@ -486,6 +476,7 @@
                            [on-top? (%draw-needing-line a)]
                            [else (%draw-line a by-status?)])])
     (haml (:div.agent-list-agent ([data-status (%status-name a)] [data-aside (and (agents:aside? a) "true")] [data-told-above (and told-above? "true")]
+                                  [data-seen (and (agents:parent a) (not (agents:unseen? a)) "true")]
                                   [title (%tooltip a)] [data-tuna-at (car (%marks))])
             (:span.agent-list-mark ([role (and one-line? "img")] [aria-label (and one-line? (agents:status-text a))] [aria-hidden (and (not one-line?) "true")]
                                     [data-tuna-at (cdr (%marks))])

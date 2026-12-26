@@ -117,6 +117,29 @@
   (check-equal? (list point-id point-id) (list (kept phone) (kept desktop)))
   (buffers:with-buffer b (options:unset-local! views:tail)))
 
+(define (step! page keys top . overrides)
+  (views-test/page:set-answer! page (apply views-test/page:report-answer page v top overrides))
+  (let ([failed (map condition-message (test-runner:reports-during (lambda () (test-user:press! (client page) keys))))])
+    (views-test/page:set-answer! page (lambda (kind value) 'null))
+    failed))
+
+(define (kept-by-a-new-page)
+  (let* ([laptop (views-test/page:open 300)]
+         [to (field (views-test/page:prop (views-test/page:view-element laptop v) "keep") "to")])
+    (web:close-client! (client laptop))
+    to))
+
+(test "a page's step off the end of a view that tails lets go of it, for a page new to the view too, and one to the end, or that finds itself there, keeps it"
+  (buffers:with-buffer b (options:set-local! views:tail #t))
+  (report! phone v 292 0 #t)
+  (check-equal? '() (step! phone "M-v" 280))
+  (check-equal? '(#f #f) (list (kept phone) (kept-by-a-new-page)))
+  (check-equal? '() (step! phone "C-v" 292))
+  (check-equal? '("end" "end") (list (kept phone) (kept-by-a-new-page)))
+  (check-equal? '("end of buffer") (step! phone "C-v" 292 '("state" . "end")))
+  (check-equal? '("end" "end") (list (kept phone) (kept-by-a-new-page)))
+  (buffers:with-buffer b (options:unset-local! views:tail)))
+
 (test "turning tail on keeps at the end the pages a hand left there, and off, none"
   (report! phone v 292 0 #t)
   (report! desktop v 10 0 #t)

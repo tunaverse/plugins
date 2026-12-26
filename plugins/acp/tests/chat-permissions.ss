@@ -91,3 +91,29 @@
     (acp-test:idle s)
     (check-equal? '(working idle) (reverse activities))
     (hooks:remove! acp/client:permission-responders allow)))
+
+(test "a plan to approve is drawn as Markdown, without the plan's text and file that Claude gives the tool"
+  (let ([plan "## Todo\n\n- [ ] Write the **file**"])
+    (acp/client:send! s (format "(tool \"p1\" \"Approve Plan\" \"switch_mode\") (ask-to-run \"p1\" \"Ready to code?\" (~s) ((\"plan\" . ~s) (\"planFilePath\" . \"/tmp/plans/a.md\")))"
+                         plan plan))
+    (acp-test:permission s "p1")
+    (chat/conversation:show! s)
+    (test-user:settle)
+    (let ([question (car (acp-test/chat:elements "chat-question"))])
+      (check-equal? '("Todo") (map test-user:element-text (test-user:elements question "rich-text-heading")))
+      (check-equal? '("file") (map test-user:element-text (test-user:elements question "rich-text-strong")))
+      (check-equal? '() (test-user:elements question "chat-message")))
+    (chat-test:press! "C-x a TAB")
+    (test-user:press! "n")
+    (acp-test:idle s)))
+
+(test "a call you declined says so, and one that failed by itself says that"
+  (define (fails! id answer)
+    (acp/client:send! s
+      (format "(tool ~s \"Run ~a\" \"execute\") (ask ~s) (tell #f ((\"sessionUpdate\" . \"tool_call_update\") (\"toolCallId\" . ~s) (\"status\" . \"failed\")))" id id id id))
+    (let ([p (acp-test:permission s id)])
+      (acp/client:answer-permission! s p (find (lambda (o) (eq? answer (acp/client:permission-option-kind o))) (acp/client:permission-options p))))
+    (acp-test:idle s)
+    (test-user:settle)
+    (car (reverse (acp-test/chat:texts "chat-tool-call"))))
+  (check-equal? '("Run d1 · declined" "Run d2 · failed") (list (fails! "d1" 'reject-once) (fails! "d2" 'allow-once))))
