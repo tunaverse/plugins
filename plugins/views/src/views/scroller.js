@@ -134,6 +134,11 @@ function setStyle(el, name, value) {
 
 const round = (share) => Math.round(share * 1e5) / 1e5
 
+// Safari's offsets run past their ranges while it bounces, and a view
+// may come to rest so. The server refuses a report with an offset across
+// below 0, and the page would not tell that place again.
+const within = (at, range) => Math.min(Math.max(at, 0), Math.max(0, range))
+
 const sheet = new CSSStyleSheet()
 sheet.replaceSync(`
   #scroller {
@@ -662,7 +667,7 @@ function start(host, root) {
     return list({ els, inset, lo, lead: host.children[0], trail: host.children[2], across: false, lines }, o)
   }
 
-  const inView = (line) => line.bottom > 0 && line.top < scroller.clientHeight
+  const inView = (line, from = 0) => line.bottom > from && line.top < from + scroller.clientHeight
 
   function measureList(l, t, all) {
     for (let k = 0; k < l.els.length; k++) {
@@ -895,7 +900,9 @@ function start(host, root) {
   // in.
   function reach(extra) {
     widest = Math.max(widest, doc().scrollWidth)
-    const size = Math.ceil(Math.max(widest, extra ?? scroller.scrollLeft + scroller.clientWidth))
+    // A floor laid past the range would widen it by the bounce for good.
+    const left = within(scroller.scrollLeft, scroller.scrollWidth - scroller.clientWidth)
+    const size = Math.ceil(Math.max(widest, extra ?? left + scroller.clientWidth))
     setStyle(content, '--views-floor', size > scroller.clientWidth ? `${size}px` : null)
   }
 
@@ -1695,6 +1702,9 @@ function start(host, root) {
     const reply = answer(s)
     const height = length()
     const width = lengthAcross()
+    const toRange = within(offset(), extent() - height) - offset()
+    const x = within(offsetAcross(), extentAcross() - width)
+    const toRangeAcross = x - offsetAcross()
     const down = wanted(s, rows, height)
     let short = down.short || down.over
     // At an end of the track the page wants the rows at that end. Until
@@ -1735,13 +1745,18 @@ function start(host, root) {
     const sized = String(cells) !== cellsTold
     if (!asking && !rest && !owed && !sized && reply === null) return true
     const left = []
-    for (const [n, piece] of held.left) left.push([n, piece.i, round(piece.f)])
+    for (const line of s.lines) {
+      if (!inView(line, toRange)) continue
+      const piece = childAt(line, sizesOf(line), toRangeAcross)
+      left.push([line.n, piece.i, round(piece.f)])
+    }
     // At the end of its range the box is at the content's end, though
     // the last rows are stand-in and the range an estimate. A rest is
     // told as the hand left it: rows may have come in below since.
     const ended = rest ? reached : offset() >= extent() - height - 1
-    const bottom = ended ? { i: s.total - 1, f: 1 } : childAt(s, rows, height)
-    const facts = { version, top: [held.top.i, round(held.top.f)], bottom: [bottom.i, round(bottom.f)], x: round(offsetAcross() / ch), left }
+    const top = childAt(s, rows, toRange)
+    const bottom = ended ? { i: s.total - 1, f: 1 } : childAt(s, rows, height + toRange)
+    const facts = { version, top: [top.i, round(top.f)], bottom: [bottom.i, round(bottom.f)], x: round(x / ch), left }
     const pin = readPin(s)
     if (pin !== null) facts.pin = pin
     if (placed !== null) facts.placed = placed
@@ -1752,7 +1767,7 @@ function start(host, root) {
       // puts under the view.
       const mean = meanPiece()
       if (mean > 0) {
-        facts.ask.other = [Math.max(0, Math.floor((offsetAcross() - ask() * width) / mean)), Math.ceil((offsetAcross() + (1 + ask()) * width) / mean) + 1]
+        facts.ask.other = [Math.max(0, Math.floor((x - ask() * width) / mean)), Math.ceil((x + (1 + ask()) * width) / mean) + 1]
       }
     }
     if (rest) facts.rest = true
