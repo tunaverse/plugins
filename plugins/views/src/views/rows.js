@@ -473,6 +473,21 @@ export function read(roots, left, foreign, shift) {
     return [lo, hi]
   }
 
+  // How far the boxes around B inside the view, such as a block of code or a
+  // table, are scrolled across. A walk counts across from where such a
+  // box starts, as it does from the text's own start in a view scrolled
+  // across: the box may be scrolled between one walk and the next.
+  const offsets = new Map()
+  function slid(b) {
+    const from = (el) => {
+      if (el === null || foreign(el)) return 0
+      let x = offsets.get(el)
+      if (x === undefined) offsets.set(el, x = el.scrollLeft + from(el.parentElement))
+      return x
+    }
+    return from(b.el)
+  }
+
   const apart = (a, b) => a.top >= b.bottom - near || b.top >= a.bottom - near
   const level = (a, b) => Math.abs(a.top - b.top) < near && Math.abs(a.bottom - b.bottom) < near
   const middle = (r) => (r.top + r.bottom) / 2
@@ -735,7 +750,7 @@ export function read(roots, left, foreign, shift) {
     }
     let best = nearest
     for (const found of past) {
-      if (!apart(found.r, nearest.r) && away(found.r, x) < away(best.r, x)) best = found
+      if (!apart(found.r, nearest.r) && away(found.r, x - slid(found.b)) < away(best.r, x - slid(best.b))) best = found
     }
     return best === null ? null : best.b
   }
@@ -783,8 +798,9 @@ export function read(roots, left, foreign, shift) {
 
   // The place in ROW nearest X. A unit offers the edge its text starts
   // at and the one it ends at.
-  function nearest(row, x) {
+  function nearest(row, over) {
     const b = row.b
+    const x = over - slid(b)
     if (row.hi <= row.lo) return b.emptyOffers ? { pos: b.emptyAt, lead: true, x: row.x, top: row.top, bottom: row.bottom } : null
     const units = unitsOf(b)
     const offers = []
@@ -1060,7 +1076,7 @@ export function read(roots, left, foreign, shift) {
     move(pos, side, goal, rows) {
       const c = caret(pos, side)
       if (c === null) return null
-      const x = goal === null ? c.x : goal + left
+      const x = goal === null ? c.x + slid(c.b) : goal + left
       const row = rowOf(c.b, c.i)
       if (row === null) return null
       const walk = walkFrom(row, x, rows)

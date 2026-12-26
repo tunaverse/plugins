@@ -58,7 +58,7 @@
   (check-equal? '((a "g" "link" "a link")) (filter cadddr (drawn "ui-link" "role" "title")))
   (check-equal? '((img "" "https://p.example/h.png" "h")) (drawn "rich-text-image" "src" "alt"))
   (check-equal? '((div "tight" "" "right")) (filter caddr (drawn "rich-text-paragraph" "data-tight" "data-align")))
-  (check-equal? (list (list 'div (string-append button "(define x 1)") "scheme" #f) (list 'div (string-append button "plain") #f "markup.raw"))
+  (check-equal? (list (list 'div (string-append "(define x 1)" button) "scheme" #f) (list 'div (string-append "plain" button) #f "markup.raw"))
                 (drawn "rich-text-code-block" "data-language" "data-face"))
   (check-equal? '((blockquote "quote")) (drawn "rich-text-quote"))
   (check-equal? '(("list" "") ("list" #f)) (map cddr (drawn "rich-text-list" "role" "data-tight")))

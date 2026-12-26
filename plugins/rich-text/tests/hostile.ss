@@ -52,7 +52,7 @@
   (exists (lambda (prefix)
             (let ([n (string-length prefix)])
               (and (> (string-length s) n) (string=? prefix (substring s 0 n)) (for-all char-numeric? (string->list (substring s n (string-length s)))))))
-          '("--rich-text-table-columns:" "--rich-text-table-cell-columns:")))
+          '("--rich-text-table-columns:" "--rich-text-table-cell-columns:" "--rich-text-code-columns:")))
 
 (test "no value of an attribute raises out of a draw, or draws an element, attribute or style that is not the kind's own"
   (for-each

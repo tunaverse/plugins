@@ -366,6 +366,12 @@ sheet.replaceSync(`
     position: absolute;
     white-space: pre;
   }
+
+  #bar {
+    inline-size: 4rem;
+    block-size: 4rem;
+    overflow: scroll;
+  }
 `)
 
 const propNames = ['showing', 'edits', 'place', 'keep', 'asks', 'reach', 'question', 'carets', 'regions', 'pin', 'foot']
@@ -538,6 +544,7 @@ function start(host, root) {
   const caretBox = root.getElementById('carets')
   const endBox = root.getElementById('ends')
   const sample = root.getElementById('sample')
+  const bar = root.getElementById('bar')
   let props = null
   // View lengths asked for beyond each edge, and the least left drawn there
   // before asking again.
@@ -676,10 +683,12 @@ function start(host, root) {
   }
 
   // Which way a cut line's pieces run is the browser's to say: the
-  // line's own style, which nothing drawn names.
+  // line's own style, which nothing drawn names. Where the view's lines
+  // wrap, a cut line has no stand-ins and its pieces are rows, even those of
+  // a line whose own style keeps it from wrapping.
   function flows(line) {
     const space = getComputedStyle(line).whiteSpace
-    return space !== 'pre' && space !== 'nowrap'
+    return (space !== 'pre' && space !== 'nowrap') || line.querySelector(':scope > .view-spacer') === null
   }
 
   const startAt = (l, k, o) =>
@@ -735,7 +744,8 @@ function start(host, root) {
       if (row.pieces.length === 0) continue
       const r = row.el.getBoundingClientRect()
       lines.push(list({ els: row.pieces, lo: +row.pieces[0].dataset.tunaPiece, lead: row.el.firstElementChild, trail: row.el.lastElementChild,
-                        across: true, n: row.n, top: r.top - o.y, bottom: r.bottom - o.y }, o))
+                        across: true, n: row.n, top: r.top - o.y, bottom: r.bottom - o.y,
+                        slid: boxesAround(row.el).reduce((x, box) => x + box.scrollLeft, 0) }, o))
     }
     return list({ els, inset, lo, lead: host.children[0], trail: host.children[2], across: false, lines }, o)
   }
@@ -848,13 +858,13 @@ function start(host, root) {
       const t = sizesOf(line)
       const c = childAt(line, t, 0)
       let named = null
-      if (hand && offsetAcross() <= 0) {
+      if (hand && offsetAcross() + line.slid <= 0) {
         named = { i: 0, f: 0, at: 0, start: true }
       } else if (c.blank) {
         const k = childAt(line, t, kept.across)
         named = k.blank ? { i: k.i, f: k.f, at: kept.across } : { i: c.i, f: c.f, at: 0 }
       }
-      left.set(line.n, { i: c.i, f: c.f, at: c.blank ? 0 : line.starts[c.i - line.lo], named })
+      left.set(line.n, { i: c.i, f: c.f, at: c.blank ? 0 : line.starts[c.i - line.lo], named, slid: line.slid })
     }
     held = {
       top, left, lay, basis,
@@ -979,6 +989,14 @@ function start(host, root) {
     const left = within(scroller.scrollLeft, scroller.scrollWidth - scroller.clientWidth)
     const size = Math.ceil(Math.max(widest, extra ?? left + scroller.clientWidth))
     setStyle(content, '--views-floor', size > scroller.clientWidth ? `${size}px` : null)
+  }
+
+  // The room a scroll bar takes from a box inside the view, none where bars
+  // lie over what they scroll, is told to the box's own styles, which
+  // cannot measure it.
+  function sizeBar() {
+    const size = bar.offsetHeight - bar.clientHeight
+    for (const el of foot === null ? [content] : [content, foot.content]) setStyle(el, '--views-scroll-bar-size', size > 0 ? `${size}px` : null)
   }
 
   // Sizes measured under another document, width or wrapping say nothing
@@ -1131,7 +1149,6 @@ function start(host, root) {
 
   function holdAll(s) {
     const scrolledY = offset() - held.along
-    const scrolledX = offsetAcross() - held.across
     const resized = held.basis !== basis
     const lay = held.lay
     if (tailing() && !hand) {
@@ -1196,6 +1213,7 @@ function start(host, root) {
       const was = held.left.get(line.n)
       if (was === undefined) continue
       const named = was.named
+      const scrolledX = offsetAcross() - held.across + line.slid - was.slid
       if (named?.start) {
         start(line, sizesOf(line))
       } else if (named !== null) {
@@ -1210,6 +1228,66 @@ function start(host, root) {
 
   // What a scroller inside this one holds is that one's to read.
   const foreign = (el) => el.localName === host.localName
+
+  // The boxes around EL inside the view that scroll across themselves,
+  // as a block of code or a wide table does, from the innermost out. KNOWN
+  // keeps each element's while one question is answered.
+  function boxesAround(el, known = new Map()) {
+    if (el === null || el === host) return []
+    let boxes = known.get(el)
+    if (boxes === undefined) {
+      boxes = boxesAround(el.parentElement, known)
+      if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX)) boxes = [el, ...boxes]
+      known.set(el, boxes)
+    }
+    return boxes
+  }
+
+  function windowOf(box) {
+    const left = box.getBoundingClientRect().left + box.clientLeft
+    return [left, left + box.clientWidth]
+  }
+
+  // The part of A to B, counted from LEFT, that the boxes around EL show:
+  // the view never scrolls to what one of them hides, nor to give a margin
+  // to what stands at the edge of one that shows whole.
+  function shownAcross(el, [a, b], left) {
+    for (const box of boxesAround(el)) {
+      const [lo, hi] = windowOf(box).map((x) => x - left)
+      if (lo >= textEdge() && hi <= scroller.clientWidth) return [-Infinity, Infinity]
+      a = Math.min(Math.max(a, lo), hi - 2)
+      b = Math.max(Math.min(b, hi), lo + 2)
+    }
+    return [a, b]
+  }
+
+  // Where each box was left by this page. An offset that differs is a
+  // hand's, which wins until something else is kept in view.
+  const slides = new WeakMap()
+  let slidByHand = false
+
+  // The boxes around EL are scrolled so that they show what SPAN reads,
+  // by the least move, or at the box's start where it shows there. As in
+  // showAcross, what keeps its place while a box scrolls is left there.
+  // True where a box was scrolled.
+  function showInBoxes(el, span) {
+    let moved = false
+    for (const box of boxesAround(el)) {
+      const c = getComputedStyle(box)
+      const pad = (px) => Math.min(parseFloat(px) || 0, box.clientWidth / 4)
+      const [lo, hi] = windowOf(box)
+      const range = [lo + pad(c.scrollPaddingLeft), hi - pad(c.scrollPaddingRight)]
+      const [a, b] = span()
+      const by = least(a, b, ...range)
+      if (by === 0) continue
+      const at = box.scrollLeft
+      box.scrollLeft = by < 0 && b + at <= range[1] ? 0 : by > 0 ? Math.ceil(at + by) : Math.floor(at + by)
+      if (Math.abs(least(...span(), ...range)) >= Math.abs(by)) box.scrollLeft = at
+      slides.set(box, box.scrollLeft)
+      moved ||= box.scrollLeft !== at
+    }
+    return moved
+  }
 
   // The marks the view's own lines hold, in the order of their
   // positions. A node the foot starts inside is drawn around the foot
@@ -1294,6 +1372,7 @@ function start(host, root) {
       setStyle(el, 'inset-inline-start', `${round(m.x)}px`)
       setStyle(el, 'inset-block-start', `${round(m.y)}px`)
       setStyle(el, 'block-size', `${round(m.size)}px`)
+      setStyle(el, 'max-inline-size', Number.isFinite(m.room) ? `${round(m.room)}px` : null)
     }
   }
 
@@ -1311,19 +1390,35 @@ function start(host, root) {
       const shown = displayed(host)
       const caretAt = caretsAt(ownMarks(), shown?.shift)
       const region = shown === null ? null : shownRegion(shown)
+      const known = new Map()
+      // How much of the boxes around it a caret at C has at its right, or
+      // null where one of them hides it.
+      const roomAt = (c) => {
+        let room = Infinity
+        for (const box of boxesAround(c.el, known)) {
+          const [lo, hi] = windowOf(box)
+          if (c.x < lo - 0.5 || c.x > hi + 0.5) return null
+          room = Math.min(room, hi - c.x)
+        }
+        return room
+      }
       for (const [pos, side, primary] of shown === null ? props.carets : [[shown.cursor.point, shown.cursor.side, true]]) {
         const c = caretAt(pos, side)
         if (c === null) continue
+        const room = roomAt(c)
+        if (room === null) continue
         const { box, corner, carets } = partOf(c)
-        carets.push({ part: primary ? 'caret primary' : 'caret', x: Math.min(c.x - corner.left, box.clientWidth - 2), y: c.top - corner.top, size: c.bottom - c.top })
+        carets.push({ part: primary ? 'caret primary' : 'caret', x: Math.min(c.x - corner.left - Math.max(0, 2 - room), box.clientWidth - 2), y: c.top - corner.top, size: c.bottom - c.top })
         if (primary && carets === below?.carets) point = { ...carets[carets.length - 1], wide: 2 }
       }
       if (point === null && shown === null && props.foot.point) point = outlinedInFoot()
       for (const pos of region === null ? props.regions.ends : region.ends) {
         const c = caretAt(pos, 1)
         if (c === null) continue
+        const room = roomAt(c)
+        if (room === null) continue
         const { corner, ends } = partOf(c)
-        ends.push({ part: 'region-end', x: c.x - corner.left, y: c.top - corner.top, size: c.bottom - c.top })
+        ends.push({ part: 'region-end', x: c.x - corner.left, y: c.top - corner.top, size: c.bottom - c.top, room })
       }
     }
     lay(caretBox, above.carets)
@@ -1502,26 +1597,46 @@ function start(host, root) {
 
   // What a placement or a keep names: an element by its id, or the
   // primary cursor's caret, which in the foot is nowhere to scroll to.
-  function named(to) {
+  function laidOut(to) {
     if (to === true) {
       const primary = props.carets.find((c) => c[2])
       const shown = displayed(host)
       const c = shown !== null ? caretsAt(ownMarks(), shown.shift)(shown.cursor.point, shown.cursor.side)
         : primary === undefined ? null : caretsAt(ownMarks())(primary[0], primary[1])
-      if (c === null || inFoot(c.el)) return null
-      const o = corner()
-      return { along: [c.top - o.y, c.bottom - o.y], across: [c.x - o.x, c.x - o.x + 2] }
+      return c === null || inFoot(c.el) ? null : { el: c.el, along: [c.top, c.bottom], across: [c.x, c.x + 2] }
     }
     const el = document.getElementById(to)
-    return el === null || !host.contains(el) ? null : spanOf(el, corner())
+    return el === null || !host.contains(el) ? null : { el, ...spanOf(el, { x: 0, y: 0 }) }
+  }
+  function named(to) {
+    const at = laidOut(to)
+    if (at === null) return null
+    const o = corner()
+    return { el: at.el, along: at.along.map((y) => y - o.y), across: shownAcross(at.el, at.across.map((x) => x - o.x), o.x) }
   }
   const names = (to) => to === true || typeof to === 'string'
+  // AT is what TO names, and what it names once the boxes around it show it
+  // is returned.
+  const shownInBoxes = (to, at) => (showInBoxes(at.el, () => laidOut(to).across) ? named(to) : at)
 
   const caretAcross = (pos) => {
     const c = caretsAt(ownMarks())(pos, 1)
-    return c === null ? null : [c.x - corner().x, c.x - corner().x + 2]
+    const { x } = corner()
+    return c === null ? null : shownAcross(c.el, [c.x - x, c.x - x + 2], x)
   }
-  const spanned = ([from, to]) => read(rowsNear(ownMarks(), from), corner().x, foreign).across(from, to)
+  const rangeAcross = ([from, to], left) => read(rowsNear(ownMarks(), from), left, foreign).across(from, to)
+  function spanned(range) {
+    const { x } = corner()
+    const span = rangeAcross(range, x)
+    const c = span === null ? null : caretsAt(ownMarks())(range[0], 1)
+    return c === null ? span : shownAcross(c.el, span, x)
+  }
+  function showRange(range) {
+    const caret = (pos) => caretsAt(ownMarks())(pos, 1)
+    const [from, point] = [caret(range[0]), caret(range[2])]
+    if (from !== null && rangeAcross(range, 0) !== null) showInBoxes(from.el, () => rangeAcross(range, 0))
+    if (point !== null) showInBoxes(point.el, () => [caret(range[2]).x, caret(range[2]).x + 2])
+  }
 
   // The least move along one axis that brings A to B inside LO to HI,
   // as the browser's own "nearest": nothing when it is inside or covers
@@ -1597,6 +1712,7 @@ function start(host, root) {
     if (props.keep.n === kept) return
     kept = props.keep.n
     armed = !hand && !before()
+    slidByHand = false
   }
   // What the inputs posted before a hand took the view move or lay comes
   // after the hand's place, which wins, so until an input after them has
@@ -1621,8 +1737,9 @@ function start(host, root) {
     // a cursor that is not drawn is its row, which lies the whole way
     // across.
     if (range === undefined) {
-      showAcross(at.across, box.across, () => named(to).across)
+      showAcross((slidByHand ? at : shownInBoxes(to, at)).across, box.across, () => named(to).across)
     } else {
+      if (!slidByHand) showRange(range)
       const span = spanned(range)
       if (span !== null) showAcross(span, box.across, () => spanned(range))
       const caret = caretAcross(range[2])
@@ -1718,7 +1835,7 @@ function start(host, root) {
       const box = inside()
       const point = p.at === 'end' ? at.along[1] : p.at === 'center' ? (at.along[0] + at.along[1]) / 2 : at.along[0]
       move(s, point - edge(p.at, p.off, lh, box.along[0], box.along[1]))
-      showAcross(at.across, box.across, () => named(p.to).across)
+      showAcross(shownInBoxes(p.to, at).across, box.across, () => named(p.to).across)
     } else if (p.to) {
       laid(p)
     } else if (offset() !== 0) {
@@ -1813,6 +1930,7 @@ function start(host, root) {
     }
     forget()
     clamped()
+    sizeBar()
     const s = scan()
     keep(s)
     measure(s)
@@ -2306,6 +2424,22 @@ function start(host, root) {
     pressed = false
     if (!scrolling) rest()
   }
+  // A box inside the view was scrolled: its events do not rise, so the
+  // host hears them on their way down. What is kept in view goes on being
+  // kept along the rows.
+  const ownBox = (e) => e.target !== host && e.target.closest?.(host.localName) === host
+  const onBoxScroll = (e) => {
+    if (!ownBox(e)) return
+    if (Math.abs(e.target.scrollLeft - (slides.get(e.target) ?? 0)) >= 1) slidByHand = true
+    slides.set(e.target, e.target.scrollLeft)
+    due ||= e.target.querySelector('[data-tuna-piece]') !== null
+    onFrame()
+  }
+  // A finger on such a box holds the view as well, whose own scroll never
+  // comes to end it.
+  const onBoxScrollEnd = (e) => {
+    if (ownBox(e) && !scrolling) rest()
+  }
   // A touch's later events go to the element it began on and rise from
   // there, so the lift of a finger whose element a screen has taken out
   // of the page since never reaches the box: it is heard on that
@@ -2388,6 +2522,8 @@ function start(host, root) {
   const listen = (target, type, handler, options) => target.addEventListener(type, handler, { ...options, signal: events.signal })
   listen(scroller, 'scroll', onScroll, { passive: true })
   listen(scroller, 'scrollend', onScrollEnd)
+  listen(host, 'scroll', onBoxScroll, { passive: true, capture: true })
+  listen(host, 'scrollend', onBoxScrollEnd, { capture: true })
   listen(scroller, 'pointerdown', onPress)
   listen(scroller, 'touchstart', onTouch, { passive: true })
   listen(scroller, 'touchend', onTouchEnd, { passive: true })
@@ -2488,6 +2624,7 @@ function start(host, root) {
       // The foot shows its cursor as it is painted, and what a move there
       // brought into view above would be the end a view may be kept at.
       if (!props.foot.point) armed = true
+      slidByHand = false
       onFrame()
     },
     stop() {
@@ -2503,6 +2640,7 @@ function start(host, root) {
       foot?.box.remove()
       content.style.removeProperty('opacity')
       content.style.removeProperty('--views-floor')
+      content.style.removeProperty('--views-scroll-bar-size')
     },
   }
 }
@@ -2553,7 +2691,7 @@ customElements.define('tuna-scroller', class extends HTMLElement {
       // What a plugin draws beside a view follows its scroll by this name.
       scroller.part.add('scroller')
       root.append(scroller,
-                  boxOf('cell'), boxOf('font', text))
+                  boxOf('cell'), boxOf('font', text, boxOf('bar')))
     }
     this.#running = start(this, this.shadowRoot)
   }

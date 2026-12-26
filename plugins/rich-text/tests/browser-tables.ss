@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-browser) (cdp) (cdp page) (buffers) (layout) (rich-text) (rich-text-test page))
+(import (tuna) (test) (test-runner) (test-browser) (cdp) (cdp page) (buffers) (document) (views) (layout) (rich-text) (rich-text-test page))
 
 (define page (test-browser:open (page-options [width 390] [height 700])))
 
@@ -49,3 +49,13 @@
                           return [t.scrollWidth > t.clientWidth, t.getBoundingClientRect().right <= t.closest('.view-lines').getBoundingClientRect().right + 0.5, heights.every((n) => n === 1)]; })()")))
   (places (rich-text:table '((columns . 2)) (row (cell '() "a") (cell '() "b"))))
   (check-equal? #t (evaluate "(() => { const t = document.querySelector('.rich-text-table'); return t.scrollWidth === t.clientWidth && t.clientWidth < 100; })()")))
+
+(test "a cursor in a cell that a wide table hides is brought into sight in the table's own box, which leaves the view where it is"
+  (let ([words '("extraordinary" "consideration" "international" "configuration" "documentation")])
+    (define (look) (evaluate "(() => { const t = document.querySelector('.rich-text-table'), view = t.closest('.view'), c = view.shadowRoot.querySelector('#carets > [part~=\"primary\"]:not([hidden])')?.getBoundingClientRect(), r = t.getBoundingClientRect();
+                                        return [t.scrollLeft > 0, view.shadowRoot.getElementById('scroller').scrollLeft, c !== undefined && c.left >= r.left && c.right <= r.right]; })()"))
+    (places (rich-text:table '((columns . 5)) (apply row (map (lambda (w) (cell '() w)) words))))
+    (let* ([doc (buffers:document (views:buffer (layout:selected-view)))] [end (- (document:length doc) 5)])
+      (views:set-point! (layout:selected-view) end)
+      (test-browser:wait-for-applied page)
+      (test-runner:wait-until (lambda () (equal? '#(#t 0 #t) (look))) look))))

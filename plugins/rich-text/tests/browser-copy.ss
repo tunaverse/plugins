@@ -2,7 +2,7 @@
 (import (tuna) (ask) (test) (test-runner) (test-browser) (cdp) (cdp page) (design-tokens) (icons) (codicons) (buffers) (document) (views) (layout) (kill-ring) (echo-area)
         (clipboard) (rich-text) (rich-text-test page) (views-test settled))
 
-(define code "(define (double x)\n  (* 2 x)) ; a line longer than a phone is wide, which wraps on the page and nowhere else, and is copied whole")
+(define code "(define (double x)\n  (* 2 x)) ; a line longer than a phone is wide, which scrolls on the page and is copied whole")
 
 (define b
   (rich-text-test/page:make "code"
@@ -97,11 +97,12 @@
 
 (define phone (open! 390 #t))
 
-(test "a touch screen always shows the button, beside the code and not over it, and a tap copies"
+(test "a touch screen always shows the button, which code scrolled to its end stands clear of, and a tap copies"
   (check-equal? '#(#t #t) (seen phone))
   (check-equal? '#()
     (evaluate phone
       "[...document.querySelectorAll('.rich-text-code-block')].flatMap((block) => {
+         block.scrollLeft = 1e6;
          const b = block.querySelector('.ui-action').getBoundingClientRect(); const range = document.createRange();
          return [...block.querySelectorAll('.line')].flatMap((line) => { range.selectNodeContents(line);
            return [...range.getClientRects()].filter((r) => r.right > b.left + 0.5 && r.top < b.bottom - 0.5).map((r) => [r.right, b.left, r.top, b.bottom]); }); })"))

@@ -95,6 +95,21 @@
                   (ui:draw-actions view (cons (if copied? %copied-action %copy-action) `())))))
         `())))
 
+;; A view draws a long block in part, and the block would lose its place
+;; sideways as its longest line went out of what is drawn. What is not
+;; ASCII may take more or less than a cell and counts as none, since a
+;; block wider than its text would scroll to nothing.
+(define (%code-columns node)
+  (let* ([text (buffers:text-between (document:node-document node) (document:node-start node) (document:node-end node))] [n (string-length text)])
+    (let loop ([i 0] [column 0] [most 0])
+      (if (fx= i n)
+          (fxmax column most)
+          (let ([c (string-ref text i)])
+            (cond
+              [(char=? c #\newline) (loop (fx+ i 1) 0 (fxmax column most))]
+              [(char=? c #\tab) (loop (fx+ i 1) (fx* 8 (fx+ (fxquotient column 8) 1)) most)]
+              [else (loop (fx+ i 1) (if (char<=? #\space c #\~) (fx+ column 1) column) most)]))))))
+
 (define (%draw node view)
   (let ([a (lambda (name) (document:node-attribute node name #f))]
         [children (if (document:atom? node) `() (views:draw-children view node))])
@@ -108,8 +123,8 @@
        (haml (:div.rich-text-code-block ([data-language (%label (a `language))]
                                          ;; Code of a language has the language's colours over plain text's.
                                          [data-face (and (not (%label (a `language))) (symbol->string faces:markup.raw))])
-               (copy-button node view)
-               children))]
+               (:div.rich-text-code-lines ([style "--rich-text-code-columns:" (%code-columns node)]) children)
+               (copy-button node view)))]
       [(rich-text:quote) (haml (:blockquote.rich-text-quote children))]
       [(rich-text:list) (haml (:div.rich-text-list ([role "list"] [data-tight (%true? (a `tight))]) children))]
       [(rich-text:item) (haml (:div.rich-text-item ([role "listitem"]) (%item-marker (a `task) (a `marker)) children))]

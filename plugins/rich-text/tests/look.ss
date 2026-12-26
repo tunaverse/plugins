@@ -11,8 +11,8 @@
 (define (declaration selector property)
   (fold-left (lambda (found r) (or (and (selects? r selector) (design-tokens-test/css:declaration r property)) found)) #f rules))
 
-(test "every rule is in the layer defaults, and those for a pointer that hovers under that condition"
-  (check-equal? '("defaults @media (hover: hover)" "defaults") (fold-left (lambda (acc r) (if (member (design-tokens-test/css:rule-layer r) acc) acc (cons (design-tokens-test/css:rule-layer r) acc)))
+(test "every rule is in the layer defaults, and those for a pointer that hovers, and for one in a wide view, under that condition"
+  (check-equal? '("defaults @media (hover: hover)" "defaults @media (hover: hover) @container (inline-size >= 30rem)" "defaults") (fold-left (lambda (acc r) (if (member (design-tokens-test/css:rule-layer r) acc) acc (cons (design-tokens-test/css:rule-layer r) acc)))
                                          '() rules)))
 
 (test "headings are semibold, levels 1 to 3 larger than the prose"
@@ -28,7 +28,7 @@
                 (design-tokens-test/css:var-chain (declaration ".rich-text-code" "background")))
   (check-equal? '("--rich-text-code-block-radius" "--tuna-panel-radius")
                 (design-tokens-test/css:var-chain (declaration ".rich-text-code-block" "border-radius")))
-  (check-equal? "var(--tuna-text-muted)" (declaration ".rich-text-code-block[data-language]::before" "color")))
+  (check-equal? "var(--tuna-text-muted)" (declaration ".rich-text-code-block::before" "color")))
 
 (test "a quote's rule and a table's lines fall back to the border token; header cells are on the subtle surface"
   (check (member "--rich-text-quote-border" (map car (design-tokens-test/css:references (declaration ".rich-text-quote" "border-inline-start")))))

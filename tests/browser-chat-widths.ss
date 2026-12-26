@@ -98,7 +98,7 @@
     (check-equal? '() (remp (lambda (kind) (memq kind drawn)) (apply append (map kinds-of '((rich-text) (chat drawing) (pi drawing) (acp drawing))))))))
 
 ;; What reaches past the column, but for what a box that scrolls or cuts
-;; holds, which is that box's to show.
+;; holds, as a block of code does its lines, which is that box's to show.
 (define past-the-edge
   "(() => { const chat = [...document.querySelectorAll('.chat')]; const past = [];
      const name = (el) => { const names = []; for (let e = el; e !== null && !e.matches('.chat'); e = e.parentElement) if (e.className && e.className !== 'node') names.unshift(e.className); return names.join(' > '); };
@@ -116,13 +116,19 @@
          } } }
      return [...new Set(past)]; })()")
 
+;; Every block here holds a line longer than the column.
+(define blocks-that-wrap
+  "[...document.querySelectorAll('.rich-text-code-block')].filter((block) => {
+     const lines = [...block.querySelectorAll('.line')].map((l) => l.getBoundingClientRect().height);
+     return block.scrollWidth <= block.clientWidth || lines.some((h) => Math.abs(h - Math.min(...lines)) > 1); }).length")
+
 (define (across page) (views-test/settled:evaluate page (format "(() => { const s = document.getElementById('view-~a').shadowRoot; return ['scroller', 'foot'].every((id) => { const e = s.getElementById(id); return e.scrollWidth <= e.clientWidth; }); })()" (views:id (layout:selected-view)))))
 
 (define (widths page selector) (views-test/settled:evaluate page (format "[...document.querySelectorAll('~a')].map((e) => e.getBoundingClientRect().width)" selector)))
 
 (for-each
   (lambda (width)
-    (test (format "at ~a px nothing in a chat reaches past its column, and the chat does not scroll sideways, though views do not wrap" width)
+    (test (format "at ~a px nothing in a chat reaches past its column, no code wraps, and the chat does not scroll sideways, though views do not wrap" width)
       (let ([page (test-browser:open (page-options [width width] [height 6000]))])
         (test-browser:wait-for-applied page)
         (views-test/settled:evaluate page views-test/settled:install-js)
@@ -130,6 +136,7 @@
         ;; The transcript's last item is drawn, so all of it is.
         (check-equal? 1 (vector-length (widths page ".chat-notice")))
         (check-equal? '#() (views-test/settled:evaluate page past-the-edge))
+        (check-equal? 0 (views-test/settled:evaluate page blocks-that-wrap))
         (check (across page))
         (check (for-all (lambda (w) (> w 20)) (vector->list (widths page ".chat-subagent-title, .chat-subagent-state, .chat-subagent-age, .chat-name, .chat-fold-header .chat-detail"))))
         (test-browser:close! page))))

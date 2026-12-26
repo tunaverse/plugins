@@ -444,3 +444,28 @@
     '(".chat-message-above" ".chat-ways .ui-button"))
   (close!))
 
+(test "a finger that scrolls a block of code sideways leaves a chat at its end there as the reply goes on, and the block where it was"
+  (open! 390 500)
+  (test-browser:emulate-touch! page)
+  (settle!)
+  (show! 3)
+  (let ([code (string-append "```\n" (make-string 100 #\x) "\nshort\n```\n\n")])
+    (reply! code)
+    (check (at-end?))
+    (let* ([slid (lambda () (evaluate "document.querySelector('.rich-text-code-block').scrollLeft"))]
+           [at (evaluate "(() => { const r = document.querySelector('.rich-text-code-block').getBoundingClientRect(); return [r.right - 60, (r.top + r.bottom) / 2]; })()")]
+           [point (lambda (k) (make-point (- (vector-ref at 0) (* 15 k)) (vector-ref at 1)))])
+      (evaluate "(window.__slid = new Promise((done) => document.querySelector('.rich-text-code-block').addEventListener('scrollend', () => done(true), { once: true })), true)")
+      (test-browser:touch-down! page 1 (point 0))
+      (do ([k 1 (+ k 1)]) ((= k 11))
+        (test-browser:touch-move! page 1 (point k))
+        (evaluate "new Promise((done) => requestAnimationFrame(() => done(true)))"))
+      (test-browser:touch-up! page 1)
+      (evaluate "window.__slid")
+      (settle!)
+      (let ([before (slid)])
+        (check (< 40 before))
+        (for-each (lambda (i) (reply! (format "More of it, ~a.\n\n" i))) (iota 4))
+        (check (at-end?))
+        (check-equal? before (slid)))))
+  (close!))
