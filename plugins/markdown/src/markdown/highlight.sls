@@ -112,6 +112,23 @@
 
   (define flag-set (enum-set-constructor markdown-default-flags))
 
+  ;; GitHub's rule for a | in a cell's code, which md4c gives as written.
+  (define (bars-unescaped code)
+    (let loop ([cs (string->list code)] [acc '()])
+      (cond
+        [(null? cs) (list->string (reverse acc))]
+        [(and (char=? (car cs) #\\) (pair? (cdr cs)) (char=? (cadr cs) #\|)) (loop (cdr cs) acc)]
+        [else (loop (cdr cs) (cons (car cs) acc))])))
+
+  ;; A table is drawn whole, however little of it is in view.
+  (define most-table-rows 200)
+  (define most-table-text 50000)
+
+  ;; GitHub's five; Obsidian's many others take the look of none.
+  (define callout-roles
+    '(("note" . callout-note) ("tip" . callout-tip) ("important" . callout-important) ("warning" . callout-warning)
+      ("caution" . callout-caution)))
+
   (define span-delimiters
     '((underline #\_ 1 . underline) (math #\$ 1 . math) (display-math #\$ 2 . math) (spoiler #\| 2 . #f)
       (superscript #\^ 1 . #f) (subscript #\~ 1 . #f) (highlight #\= 2 . highlight) (insert #\+ 2 . #f)))
@@ -182,6 +199,34 @@
     (define heading-ranges '())
     (define tables '())
     (define embedded '())
+    (define hidings '())
+    (define looks '())
+    (define images '())
+    (define table-records '())
+    (define drawn-tables '())
+    (define bare-images '())
+
+    (define (look! s e value) (when (fx< s e) (set! looks (cons (list s e value) looks))))
+    (define fixed `((line-face . ,(face 'fixed-pitch))))
+
+    ;; An element that draws nothing without its markup keeps it, or the
+    ;; user could not see that it is there. So does a link with no address,
+    ;; or the user could not go back between its parentheses to give one.
+    ;; A table's columns line up only with all of their text.
+    (define in-table? #f)
+
+    (define (hide! s e shown-where . runs)
+      (define (add! a z value) (set! hidings (cons (list a z value) hidings)))
+      (unless in-table?
+        (add! s e shown-where)
+        (for-each (lambda (r) (when (fx< (car r) (cdr r)) (add! (car r) (cdr r) 'hidden))) runs)))
+
+    (define (draw-as! s e shown-where datum . more)
+      (unless in-table?
+        (set! hidings (cons* (list s e (cons (cons 'hidden datum) more)) (list s e shown-where) hidings))))
+
+    (define (all-blank? s e)
+      (or (fx>= s e) (and (memv (string-ref text s) '(#\space #\tab #\newline #\return)) (all-blank? (fx+ s 1) e))))
 
     (define (emit! s e faces depth)
       (when (fx< s e)
@@ -214,6 +259,7 @@
                (let ([s (markdown-inline-start x)])
                  (when s
                    (when (and (not (fx= (escape-start s) s)) (not (and previous (fx> previous (fx- s 1)))))
+                     (hide! (fx- s 1) (fx+ s 1) 'touching (cons (fx- s 1) s))
                      (mark! (fx- s 1) s))
                    (set! texts (cons (cons s (markdown-inline-end x)) texts)))
                  (loop (cdr xs) (or (markdown-inline-end x) previous)))]
@@ -283,6 +329,8 @@
                   (emit! opener closer (faces-of-role role) depth)
                   (emit! s e (faces-of-role role) depth))
               (set! spans (cons (vector (markdown-span-kind x) s e opener closer) spans))
+              (unless (all-blank? opener closer)
+                (hide! s e 'touching (cons s opener) (cons closer e)))
               (mark! s opener)
               (walk-inlines inlines (fx+ depth 1))
               (mark! closer e))])))
@@ -391,6 +439,8 @@
         (if (not s)
             (walk-inlines inlines (fx+ depth 1))
             (let ([l (or (last-end inlines) s)] [image? (fx= opener-width 2)])
+              (when (and image? (not in-table?) (fx<= e (line-end text s n)))
+                (set! images (cons (vector s e address (heading-text inlines)) images)))
               (set! links (cons (list s e (list (cons 'title (if (string=? title "") address (string-append title "\n" address)))
                                                 (cons 'address address)))
                                 links))
@@ -401,8 +451,11 @@
                  (walk-inlines inlines (fx+ depth 1))
                  (let-values ([(kind d d-end t t-end r r-end) (link-tail! l e depth)])
                    (when kind
-                     (part! kind s e (fx+ s opener-width) l d d-end t t-end r r-end)))]
+                     (part! kind s e (fx+ s opener-width) l d d-end t t-end r r-end))
+                   (unless (or image? (not (eq? kind 'inline)) (fx= d d-end) (all-blank? (fx+ s 1) l) (fx< (line-end text l n) e))
+                     (hide! s e 'none (cons s (fx+ s 1)) (cons l e))))]
                 [(char-at? s #\<)
+                 (hide! s e 'touching (cons s (fx+ s 1)) (cons l e))
                  (mark! s (fx+ s 1))
                  (emit! (fx+ s 1) l (faces-of-role 'link) depth)
                  (walk-inlines inlines (fx+ depth 1))
@@ -500,6 +553,7 @@
         (define (heading-marker! a z)
           (emit! a z heading-face depth)
           (mark-as! 'markup-heading a z))
+        (look! s (line-end text (or underline s) n) (list (cons 'line-face (car heading-face))))
         (cond
           [(not first)
            (let loop ([i s] [point #f])
@@ -527,11 +581,11 @@
              (heading-marker! hashes hashes-end)
              (emit! (escape-start first) last heading-face depth)
              (walk-inlines inlines (fx+ depth 1))
-             (let loop ([i last])
-               (when (fx< i first-end)
-                 (cond
-                   [(char-at? i #\#) (let ([r (run-end text i first-end #\#)]) (heading-marker! i r) (loop r))]
-                   [(blank? (string-ref text i)) (loop (fx+ i 1))]))))])))
+             (let loop ([i last] [closed last])
+               (cond
+                 [(char-at? i #\#) (let ([r (run-end text i first-end #\#)]) (heading-marker! i r) (loop r r))]
+                 [(and (fx< i first-end) (blank? (string-ref text i))) (loop (fx+ i 1) closed)]
+                 [else (hide! hashes first-end 'line (cons hashes (escape-start first)) (cons last closed))])))])))
 
     (define (nth-line l k) (if (fx= k 0) l (nth-line (next-line text l n) (fx- k 1))))
 
@@ -562,6 +616,7 @@
 
     (define (code-block! b depth)
       (let* ([s (markdown-block-start b)] [e (code-end b)])
+        (look! s e (list (cons 'line-face (face 'raw-block))))
         (set! codes (cons (cons s e) codes))
         (emit! s e (faces-of-role 'raw-block) depth)
         (when (markdown-code-block-fenced? b)
@@ -574,6 +629,9 @@
                      [rest (skip-blanks text word-end info-end)]
                      [closing (closing-fence b fence)])
                 (mark! fence fence-end)
+                (if closing
+                    (hide! s e 'line (cons fence first-end) closing)
+                    (hide! s e 'line (cons fence first-end)))
                 (emit! word word-end (faces-of-role 'language) (fx+ depth 1))
                 (emit! rest info-end (faces-of-role 'info) (fx+ depth 1))
                 (when closing
@@ -701,7 +759,8 @@
         (when (fx> end s)
           (let* ([c (string-ref text (fx- end 1))]
                  [x (let back ([i end]) (if (and (fx> i s) (or (char-at? (fx- i 1) c) (blank? (string-ref text (fx- i 1))))) (back (fx- i 1)) i))])
-            (mark-as! 'markup-rule (skip-blanks text x end) end)))))
+            (mark-as! 'markup-rule (skip-blanks text x end) end)
+            (draw-as! (skip-blanks text x end) end 'line '(markdown:%rule ()))))))
 
     ;; md4c starts a quote at its first line's start, before any list
     ;; marker there; its own > is the one after those of the quotes around
@@ -750,6 +809,27 @@
               (vector-set! l 1 u))))
         empties))
 
+    ;; The bars of the quotes around it are drawn by the outer quotes'
+    ;; lines, so each depth is a face of its own.
+    (define (quote-face enclosing)
+      (let ([face (face 'blockquote)])
+        (if (fx= enclosing 0)
+            face
+            (string->symbol (format "~a.~a" face (fxmin (fx+ enclosing 1) 3))))))
+
+    ;; Found in the text, since md4c tells of one only where the dialect
+    ;; has admonitions, and reads the line after its tag as the quote's. Its
+    ;; bar is the line's own only where no quote is around it.
+    (define (callout! marker e enclosing)
+      (let* ([end (line-end text marker n)] [open (skip-blanks text (fx+ marker 1) end)]
+             [name (fx+ open 2)] [name-end (let loop ([i name]) (if (and (fx< i end) (label-char? (string-ref text i))) (loop (fx+ i 1)) i))])
+        (when (and (string-at? open "[!") (fx> name-end name) (char-at? name-end #\]))
+          (let* ([kind (string-downcase (substring text name name-end))] [close (fx+ name-end 1)]
+                 [role (cond [(assoc kind callout-roles) => cdr] [else 'callout])])
+            (when (fx= enclosing 0) (look! marker e (list (cons 'line-face (face role)))))
+            (look! open close (list (cons 'face (face role))))
+            (draw-as! open close 'line (string-titlecase kind))))))
+
     (define (admonition-tag! marker)
       (let* ([end (line-end text marker n)] [open (skip-blanks text (fx+ marker 1) end)])
         (when (and (char-at? open #\[) (char-at? (fx+ open 1) #\!))
@@ -769,7 +849,12 @@
 
     (define (walk-block b depth top? enclosing)
       (cond
-        [(markdown-paragraph? b) (walk-inlines (markdown-paragraph-inlines b) depth)]
+        [(markdown-paragraph? b)
+         (let ([inlines (markdown-paragraph-inlines b)])
+           ;; md4c gives no place to an image with no description.
+           (when (and (fx= (length inlines) 1) (markdown-image? (car inlines)) (not (markdown-inline-start (car inlines))))
+             (set! bare-images (cons (cons (markdown-block-start b) (markdown-image-src (car inlines))) bare-images)))
+           (walk-inlines inlines depth))]
         [(markdown-heading? b) (heading! b depth top?)]
         [(markdown-code-block? b) (code-block! b depth)]
         [(markdown-html-block? b) (html-block! b depth)]
@@ -777,6 +862,8 @@
          (let ([marker (quote-marker (markdown-block-start b) enclosing)])
            (set! quotes (cons (cons (markdown-block-start b) (markdown-block-end b)) quotes))
            (emit! marker (content-end b enclosing) (faces-of-role 'blockquote) depth)
+           (look! marker (content-end b enclosing) (list (cons 'line-face (quote-face enclosing))))
+           (callout! marker (content-end b enclosing) enclosing)
            (when (markdown-admonition? b) (admonition-tag! marker))
            (for-each (lambda (c) (walk-block c (fx+ depth 1) #f (fx+ enclosing 1))) (block-children b)))]
         [(markdown-item? b)
@@ -797,8 +884,11 @@
              (for-each (lambda (c) (walk-block c depth #f enclosing)) (block-children b))))]
         [(markdown-table? b)
          (set! tables (cons (cons (markdown-block-start b) (fx+ 2 (length (markdown-table-rows b)))) tables))
-         (for-each (lambda (cell) (walk-inlines cell depth)) (markdown-table-header b))
-         (for-each (lambda (row) (for-each (lambda (cell) (walk-inlines cell depth)) row)) (markdown-table-rows b))]
+         (when (and (fx= enclosing 0) (not current-item))
+           (set! table-records (cons b table-records)))
+         (fluid-let ([in-table? #t])
+           (for-each (lambda (cell) (walk-inlines cell depth)) (markdown-table-header b))
+           (for-each (lambda (row) (for-each (lambda (cell) (walk-inlines cell depth)) row)) (markdown-table-rows b)))]
         [(markdown-rule? b) (rule! b)]))
 
     (define text-starts #f)
@@ -1060,6 +1150,8 @@
             (cond
               [(and (fx> quotes-in 0) (char=? (string-ref text i) #\>))
                (scan! 'markup-quote i (fx+ i 1))
+               (let ([end (if (and (fx< (fx+ i 1) n) (char=? (string-ref text (fx+ i 1)) #\space)) (fx+ i 2) (fx+ i 1))])
+                 (hide! i end 'line (cons i end)))
                (loop (fx+ i 1) (fx- quotes-in 1) items-here)]
               [(and (pair? items-here) (list-marker-end text i n))
                => (lambda (m)
@@ -1085,6 +1177,205 @@
               (scan-prefix! line (length open) here)
               (loop (cdr lines) pending open (list-tail items (length here))))))))
 
+    (define (quotes-end l e)
+      (let loop ([i l])
+        (let ([j (skip-blanks text i e)])
+          (if (and (fx< j e) (char=? (string-ref text j) #\>) (not (in-text? j)))
+              (loop (if (char-at? (fx+ j 1) #\space) (fx+ j 2) (fx+ j 1)))
+              i))))
+
+    (define (table-looks!)
+      (for-each
+        (lambda (b)
+          (let* ([rows (markdown-table-rows b)] [count (length rows)] [start (line-start text (markdown-block-start b))]
+                 [end (line-end text (nth-line start (fx+ count 1)) n)])
+            (when (and (fx<= count most-table-rows) (fx<= (fx- end start) most-table-text))
+              (let* ([alignments (markdown-table-alignments b)] [seen '()] [elements '()] [placed? #t]
+                     [cell (lambda (inlines place)
+                             (let ([pieces (list (cons place place))])
+                               (let ([content (cell-datums inlines start #f
+                                                (lambda (s e) (if s (set! pieces (cons (cons s e) pieces)) (set! placed? #f)))
+                                                (lambda (s e) (when s (set! elements (cons (cons (fx- s start) (fx- e start)) elements)))) '())])
+                                 (set! seen
+                                   (cons (map (lambda (x) (cons (fx- (car x) start) (fx- (cdr x) start)))
+                                              (list-sort (lambda (x y) (fx< (car x) (car y))) (reverse pieces)))
+                                         seen))
+                                 (cons* 'markdown:%placed (list (cons 'offset (fx- place start))) content))))]
+                     [row (lambda (k l cells header?)
+                            (cons* 'rich-text:table-row (list (cons 'key k))
+                              (let loop ([cells cells] [alignments alignments] [places (cell-places l)] [i 0])
+                                (if (or (null? cells) (null? alignments))
+                                    '()
+                                    (cons (list 'rich-text:table-cell
+                                                (append (list (cons 'key i)) (if header? '((header . #t)) '())
+                                                        (if (car alignments) (list (cons 'align (car alignments))) '()))
+                                                (cell (car cells) (if (pair? places) (car places) (line-end text l n))))
+                                          (loop (cdr cells) (cdr alignments) (if (pair? places) (cdr places) '()) (fx+ i 1)))))))])
+                (let* ([header (row 0 start (markdown-table-header b) #t)]
+                       [rows (let loop ([rows rows] [k 1] [l (nth-line start 2)])
+                               (if (null? rows) '() (cons (row k l (car rows) #f) (loop (cdr rows) (fx+ k 1) (next-line text l n)))))])
+                  (when placed?
+                    (set! drawn-tables
+                      (cons (list start end
+                                  (list (cons 'hidden
+                                          (list 'markdown:%table '()
+                                            (cons* 'rich-text:table (list (cons 'columns (length alignments))) header rows)))
+                                        (cons 'seen (list-sort (lambda (a b) (fx< (caar a) (caar b))) seen)) (cons 'elements elements)))
+                            drawn-tables))))))))
+        table-records))
+
+    (define (cell-places l)
+      (let* ([e (trim-end text l (line-end text l n))] [first (skip-blanks text l e)])
+        (let loop ([from (if (char-at? first #\|) (fx+ first 1) first)])
+          (if (fx>= from e)
+              '()
+              (let* ([s (skip-blanks text from e)]
+                     [bar (let find ([i s]) (cond [(fx= i e) e] [(and (char=? (string-ref text i) #\|) (not (in-text? i)) (not (escaped? i))) i] [else (find (fx+ i 1))]))])
+                (cons (if (fx= s bar) (fxmin s (fx+ from 1)) s) (loop (fx+ bar 1))))))))
+
+    ;; Rows that are no table yet, as while one is typed, or that md4c reads
+    ;; as a paragraph's text, line up only in the code font.
+    (define (table-rows-looks!)
+      (let ([done (make-eqv-hashtable)])
+        (for-each
+          (lambda (t)
+            (let ([first (line-start text (car t))])
+              (let loop ([l first] [k (cdr t)] [end first])
+                (if (and (fx> k 0) (fx< l n))
+                    (begin (hashtable-set! done l #t) (loop (next-line text l n) (fx- k 1) (line-end text l n)))
+                    ;; From past the quotes' >, so that it is inside their
+                    ;; faces.
+                    (look! (fxmax (car t) (quotes-end first (line-end text first n))) end fixed)))))
+          tables)
+        (let loop ([l 0])
+          (when (fx< l n)
+            (let* ([e (line-end text l n)] [i (skip-blanks text (quotes-end l e) e)] [z (trim-end text i e)])
+              (when (and (fx< (fx+ i 1) z) (char-at? i #\|) (char-at? (fx- z 1) #\|) (not (hashtable-ref done l #f)) (not (in-code? i)))
+                (look! i z fixed)))
+            (loop (next-line text l n))))))
+
+    (define (escaped? i) (and (char-at? (fx- i 1) #\\) (not (escaped? (fx- i 1)))))
+
+    ;; SHOWN! is told each stretch of the text that the cell shows, and
+    ;; WHOLE! each that holds markup it does not show.
+    (define (cell-datums inlines start code? shown! whole! acc)
+      (fold-right
+        (lambda (x acc)
+          (cond
+            [(markdown-text? x)
+             (let* ([s (markdown-inline-start x)] [shown (markdown-text-string x)] [shown (if code? (bars-unescaped shown) shown)])
+               (when (and s (not code?) (escaped? s)) (whole! (fx- s 1) (fx+ s 1)))
+               (if s (append (placed-text shown s (markdown-inline-end x) start shown! whole!) acc) (cons shown acc)))]
+            [(markdown-line-break? x) (cons " " acc)]
+            [(and (markdown-span? x)
+                  (assq (markdown-span-kind x) '((emphasis . rich-text:emphasis) (strong . rich-text:strong) (strikethrough . rich-text:strikethrough)
+                                                 (code . rich-text:code) (underline . rich-text:underline))))
+             => (lambda (kind)
+                  (whole! (markdown-inline-start x) (markdown-inline-end x))
+                  (cons (cons* (cdr kind) '() (cell-datums (markdown-span-inlines x) start (eq? (markdown-span-kind x) 'code) shown! whole! '())) acc))]
+            ;; Placed at its own start, so that a press on it finds the
+            ;; keys the text has there.
+            [(markdown-link? x)
+             (let ([s (markdown-inline-start x)] [inside (cell-datums (markdown-link-inlines x) start #f shown! whole! '())])
+               (whole! s (markdown-inline-end x))
+               (if s
+                   (cons (cons* 'markdown:%placed (list (cons 'offset (fx- s start)) (cons 'address (markdown-link-href x))) inside) acc)
+                   (append inside acc)))]
+            [(markdown-image? x)
+             (whole! (markdown-inline-start x) (markdown-inline-end x))
+             (cell-datums (markdown-image-inlines x) start #f shown! whole! '())
+             (cons (list 'markdown:%picture (list (cons 'alt (heading-text (markdown-image-inlines x))))) acc)]
+            ;; What shows as its text outside a table, as HTML, a wiki link, a
+            ;; footnote's marker or x^2^, does in a cell; the table is not
+            ;; drawn where md4c gives one no place, or the cell would leave it
+            ;; out unsaid.
+            [else
+             (let ([s (markdown-inline-start x)] [e (markdown-inline-end x)])
+               (shown! s e)
+               (if s (cons (list 'markdown:%words (list (cons 'offset (fx- s start))) (substring text s e)) acc) acc))]))
+        acc inlines))
+
+    ;; SHOWN, which md4c made of the text from S to E, in pieces that each
+    ;; stand character for character for their text, but for an entity's
+    ;; character and what cannot be matched.
+    (define (placed-text shown s e start shown! whole!)
+      (define (piece from to at end as-written?)
+        (if (fx= from to)
+            '()
+            (begin
+              (shown! at end)
+              (list (list 'markdown:%words (cons (cons 'offset (fx- at start)) (if as-written? '() (list (cons 'end (fx- end start)))))
+                          (substring shown from to))))))
+      (let ([count (string-length shown)])
+        ;; In code an entity is its characters.
+        (define (entity-shown i j)
+          (and (not (and (fx< (fx+ i 1) count) (char=? (string-ref shown (fx+ i 1)) (string-ref text (fx+ j 1)))))
+               (entity-end j e)))
+        (let loop ([i 0] [j s] [from 0] [at s])
+          (define (run) (piece from i at j #t))
+          (cond
+            [(fx= i count) (run)]
+            [(fx>= j e) (append (run) (piece i count j e #f))]
+            [(entity-shown i j) =>
+             (lambda (z) (append (run) (piece i (fx+ i 1) j z #f) (loop (fx+ i 1) z (fx+ i 1) z)))]
+            [(char=? (string-ref shown i) (string-ref text j)) (loop (fx+ i 1) (fx+ j 1) from at)]
+            [(and (char-at? j #\\) (fx< (fx+ j 1) e) (char=? (string-ref shown i) (string-ref text (fx+ j 1))))
+             (whole! j (fx+ j 2))
+             (append (run) (loop (fx+ i 1) (fx+ j 2) i (fx+ j 1)))]
+            [else (append (run) (piece i count j e #f))]))))
+
+    ;; Only a picture with a line to itself is drawn: another would part
+    ;; the lines it is among, so it is its description.
+    (define (image-looks!)
+      (for-each
+        (lambda (image)
+          (let* ([l (line-start text (car image))] [end (line-end text l n)] [s (skip-blanks text (quotes-end l end) end)])
+            (when (string-at? s "![](") (set! images (cons (vector s (trim-end text s end) (cdr image) "") images)))))
+        bare-images)
+      (filter values
+        (map (lambda (image)
+               (let* ([s (vector-ref image 0)] [e (vector-ref image 1)] [address (vector-ref image 2)] [alt (vector-ref image 3)]
+                      [l (line-start text s)] [end (line-end text s n)]
+                      [own? (and (fx= s (skip-blanks text (quotes-end l end) end)) (fx= e (trim-end text s end)))])
+                 (if own?
+                     (draw-as! s e 'line `(markdown:%picture ((alt . ,alt) (address . ,address))) '(below . #t))
+                     (draw-as! s e 'touching (list 'markdown:%picture (list (cons 'alt alt)))))
+                 (and own? address)))
+             (reverse images))))
+
+    ;; What stands before a list line's text is in the code font, whose
+    ;; columns its wrapped rows start at.
+    (define (list-looks!)
+      (let ([text-starts (make-eqv-hashtable)] [narrower (make-eqv-hashtable)])
+        (define (columns from to)
+          (let loop ([i from] [c 0])
+            (cond [(fx= i to) c] [(char=? (string-ref text i) #\tab) (loop (fx+ i 1) (fx* 4 (fx+ (fxquotient c 4) 1)))] [else (loop (fx+ i 1) (fx+ c 1))])))
+        (for-each
+          (lambda (pair)
+            (let* ([item (cdr pair)] [marker (vector-ref item 3)] [box (vector-ref item 5)])
+              (when marker
+                (let* ([l (line-start text marker)] [e (line-end text l n)] [t (skip-blanks text (if box (fx+ box 3) (vector-ref item 4)) e)]
+                       [bullet? (memv (string-ref text marker) '(#\- #\* #\+))] [from (if bullet? marker box)])
+                  (hashtable-update! text-starts l (lambda (old) (fxmax old t)) 0)
+                  (cond
+                    ;; It stands for the bullet too, and is as wide.
+                    [box
+                     (hashtable-set! narrower l (fx+ (hashtable-ref narrower l 0) (fx- (fx+ box 2) from)))
+                     (draw-as! from (fx+ box 3) 'none (list 'markdown:%box (list (cons 'checked (not (char=? (string-ref text (fx+ box 1)) #\space))))))]
+                    [bullet? (draw-as! marker (fx+ marker 1) 'touching '(markdown:%bullet ()))])))))
+          items)
+        (let-values ([(starts ends) (disjoint (map (lambda (l) (cons (vector-ref l 1) (vector-ref l 2))) lists))])
+          (let next ([k 0])
+            (when (fx< k (fxvector-length starts))
+              (let loop ([l (line-start text (fxvector-ref starts k))])
+                (when (and (fx< l (fxvector-ref ends k)) (fx< l n))
+                  (let* ([e (line-end text l n)] [from (quotes-end l e)]
+                         [to (or (hashtable-ref text-starts l #f) (if (in-code? (fx- e 1)) from (skip-blanks text from e)))])
+                    (when (fx< from to)
+                      (look! from to `((face . ,(face 'fixed-pitch)) (wrap-indent . ,(fx- (columns from to) (hashtable-ref narrower l 0))))))
+                    (loop (next-line text l n)))))
+              (next (fx+ k 1)))))))
+
     (define (quote-lines quotes)
       (let loop ([quotes quotes] [reached 0] [acc '()])
         (if (null? quotes)
@@ -1108,6 +1399,7 @@
       (let ([fm '()])
         (define (add! s e faces) (when (fx< s e) (set! fm (cons (make-interval s e faces 0) fm))))
         (add! s1 e1 markup)
+        (look! s1 e2 fixed)
         (let loop ([l (next-line text e1 n)])
           (when (fx< l s2)
             (let* ([e (line-end text l n)] [parts (metadata-line text l e)])
@@ -1145,11 +1437,15 @@
         (set! code-ends ends))
       (scan-lines! (reverse quotes) (reverse items))
       (join-empties!)
+      (list-looks!)
       (undefined-references!)
       (pattern-markers!)
       (table-markers!)
       (text-markup!)
-      (let*-values ([(links) (list-sort (lambda (a b) (fx< (car a) (car b))) (reverse links))]
+      (table-looks!)
+      (table-rows-looks!)
+      (let*-values ([(pictures) (image-looks!)]
+                    [(links) (list-sort (lambda (a b) (fx< (car a) (car b))) (reverse links))]
                     [(references footnotes seed) (definitions (if (null? matter) 0 (next-line text (interval-end (car (last-pair matter))) n)))]
                     [(face-runs) (runs matter tree scanned
                                    (append marker-faces (map face '(url title))) (map face '(link strikethrough)))])
@@ -1157,7 +1453,10 @@
                       (list->vector links)
                       (list->vector (reverse boxes))
                       (literal-spans matter codes spans)
-                      (list->vector (list-sort (lambda (a b) (fx< (car a) (car b))) embedded)))
+                      (list->vector (list-sort (lambda (a b) (fx< (car a) (car b))) embedded))
+                      (sorted-by car (made-order hidings))
+                      (sorted-by car (made-order looks))
+                      (sorted-by car (list->vector drawn-tables)))
                 (vector (end-of n) (list->vector (reverse headings))
                         (list->vector
                           (map (lambda (pair)
@@ -1202,7 +1501,8 @@
                         (list->vector
                           (map (lambda (r) (cons (start-of (car r)) (end-of (cdr r))))
                                (hidden-in-tables face-runs)))
-                        (list front-matter? flags alias-first? uri-types))))))
+                        (list front-matter? flags alias-first? uri-types)
+                        (list->vector pictures))))))
 
   ;; A large file holds thousands of code spans, and the job's garbage
   ;; stops every thread to be collected, so the spans go straight into one

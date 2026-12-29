@@ -3,7 +3,8 @@
 (import (buffers) (document) (views) (ui) (commands) (keys) (editing) (faces) (web) (haml) (browse-url) (modes)
         (languages) (text) (syntax) (comment-syntax) (indentation) (jobs) (syntax-highlighting) (outline) (files)
         (layout) (jump-history) (hooks) (options) (md4c) (markdown unfinished) (markdown anchors) (markdown table) (tables)
-        (ask) (saved) (kill-ring) (search) (undo) (projects) (folding) (unicode-width) (rich-text))
+        (ask) (saved) (kill-ring) (search) (undo) (projects) (folding) (unicode-width) (rich-text) (paths)
+        (only (rich-text picture) picture-points-fit?))
 
 (define %self (current-owner))
 
@@ -172,6 +173,13 @@
 (define markup.footnote `markdown.markup.footnote)
 (define markup.tag `markdown.markup.tag)
 
+(define callout `markdown.callout)
+(define callout.note `markdown.callout.note)
+(define callout.tip `markdown.callout.tip)
+(define callout.important `markdown.callout.important)
+(define callout.warning `markdown.callout.warning)
+(define callout.caution `markdown.callout.caution)
+
 ;; Renumbering edits after a wait for the parse, in a later batch than the
 ;; command's own edits, so one group holds both and one undo takes both.
 (define-syntax %list-command
@@ -183,7 +191,18 @@
            body ...
            (%renumber-after! view marks))))]))
 
+(options:define-option rich-view? #t boolean?
+  "Whether a buffer that visits a file opens in the rich view, which hides the text's symbols and gives it the look they stand for; markdown:toggle-rich-view switches one view. A buffer that visits no file opens raw.")
+
+(options:define-option rich-view-width 80 (lambda (v) (or (not v) (and (fixnum? v) (fx> v 0))))
+  "How many columns wide the rich view's text is at most, as views:text-width; #f for the view's width.")
+
+(define (%rich-settings)
+  `((,views:hide-markup? . #t) (,views:text-face . ,faces:variable-pitch) (,views:text-width . ,(rich-view-width))))
+
 (define (%mode-settings)
+  (when (and (rich-view?) (files:path (buffers:current)))
+    (for-each (lambda (setting) (options:set-local! (car setting) (cdr setting))) (%rich-settings)))
   (options:set-local! views:tab-width 4)
   (options:set-local! comment-syntax:column 0)
   (hooks:add-local! editing:media-handlers media-handler))
@@ -283,6 +302,49 @@
 
 (buffers:define-layer %literal (evaporate))
 
+(define (%draw-rule node view) (haml (:span.markdown-rule ([role "separator"]))))
+
+(buffers:define-kind %rule (content atom) (draw %draw-rule))
+
+;; As wide as the character it stands for in the code font, whatever font
+;; has the bullet, so that the line's text stays where it is.
+(define (%draw-bullet node view)
+  (haml (:span.markdown-bullet "•")))
+
+(buffers:define-kind %bullet (content atom) (draw %draw-bullet))
+
+(define (%draw-box node view)
+  (haml (:span.markdown-box (:input ([type "checkbox"] [tabindex "-1"] [checked (document:node-attribute node `checked #f)])))))
+
+(buffers:define-kind %box (content atom) (keymap task-box-keymap) (draw %draw-box))
+
+(define (%draw-table node view) (haml (:div.markdown-table (views:draw-children view node))))
+
+(buffers:define-kind %table (content nodes) (draw %draw-table))
+
+;; Text of a table that is drawn: a character that is written as several
+;; has where those END.
+(define (%draw-words node view)
+  (let* ([start (views:datum-position)] [end (document:node-attribute node `end #f)] [children (views:draw-children view node)]
+         [p (and start (fx+ start (document:node-attribute node `offset 0)))])
+    (cond
+      [(not p) children]
+      [end (haml (:span ([data-tuna-at (views:position-mark p)] [data-to (fx+ start end)]) children))]
+      [else (haml (:span ([data-tuna-at (views:text-position-mark p)]) children))])))
+
+(buffers:define-kind %words (inline) (draw %draw-words))
+
+;; A cell or a link of a table that is drawn, marked with its place in the
+;; text, which a press on it and a cursor that comes from above go to.
+(define (%draw-placed node view)
+  (let* ([start (views:datum-position)] [p (and start (fx+ start (document:node-attribute node `offset 0)))]
+         [address (document:node-attribute node `address #f)] [children (views:draw-children view node)])
+    (if address
+        (haml (:a.ui-link ([role "link"] [title address] [data-tuna-at (and p (views:position-mark p))] [data-to (and p (fx+ p 1))]) children))
+        (haml (:span.markdown-cell ([data-tuna-at (and p (views:position-mark p))] [data-to (and p (fx+ p 1))]) children)))))
+
+(buffers:define-kind %placed (inline) (draw %draw-placed))
+
 (jobs:define-worker (%highlighter input emit receive)
   (import (syntax-highlighting job) (markdown highlight))
   (serve input emit receive make-highlight))
@@ -298,7 +360,8 @@
     (box . ,faces:constant.builtin) (underline . ,faces:markup.underline) (constant . ,faces:constant)
     (language . ,faces:type) (info . ,faces:string) (key . ,faces:variable) (value . ,faces:string)
     (comment . ,faces:comment) (tag . ,faces:type) (attribute . ,faces:variable) (attribute-value . ,faces:string)
-    (math . ,faces:string) (highlight . ,faces:match) (code-block . markdown.code-block)))
+    (callout . ,callout) (callout-note . ,callout.note) (callout-tip . ,callout.tip) (callout-important . ,callout.important)
+    (callout-warning . ,callout.warning) (callout-caution . ,callout.caution) (fixed-pitch . ,faces:fixed-pitch) (math . ,faces:string) (highlight . ,faces:match) (code-block . markdown.code-block)))
 
 ;; The data's version is syntax-highlighting:data-version's, never kept
 ;; here: data equal to the last moves that version without reaching the
@@ -400,6 +463,9 @@
   (let ([version (syntax-highlighting:data-version b)] [data (eq-hashtable-ref %data b #f)])
     (and version data (fx= version (buffers:version b)) (equal? (vector-ref data 15) (%reading b))
          (%make-structure version data))))
+
+(define (%drawn-pictures b)
+  (let ([data (eq-hashtable-ref %data b #f)]) (if data (vector-ref data 16) (vector))))
 
 (define %waiters (make-weak-eq-hashtable))
 
@@ -575,6 +641,126 @@
     (assertion-violation `markdown:link-path "not a string" path))
   (%link-path buffer path #t))
 
+;;; Pictures in the rich view
+
+(define %largest-picture 10000000)
+(define %largest-pictures 100000000)
+
+(define-record-type (%picture-record %make-picture %picture?)
+  (sealed #t)
+  (fields (immutable address %picture-address) (mutable state %picture-state %picture-state-set!)))
+
+(define %pictures (make-weak-eq-hashtable))
+
+(define %loaded (make-weak-eq-hashtable))
+
+(define (%picture-of b address)
+  (find (lambda (p) (string=? (%picture-address p) address)) (eq-hashtable-ref %pictures b `())))
+
+(define (%withdraw-picture! p)
+  (when (pair? (%picture-state p)) (web:withdraw! (car (%picture-state p))))
+  (%picture-state-set! p #f))
+
+(define (%network-address? address)
+  (let-values ([(kind path fragment) (address-parts address)]) (eq? kind `web)))
+
+(jobs:define-worker (%picture-reader input emit)
+  (import (markdown picture-file))
+  (emit (read-picture (car input) (cdr input))))
+
+(define (%picture-file b address)
+  (let*-values ([(kind path fragment) (address-parts address)])
+    (and path (not (string=? path ""))
+         (let ([full (%link-path b path (eq? kind `file))])
+           (and (string=? (paths:computer full) "/") (paths:path->name full))))))
+
+(define (%read-picture! b p)
+  (define (size q) (if (pair? (%picture-state q)) (cadddr (%picture-state q)) 0))
+  (define (points q) (if (pair? (%picture-state q)) (* (cadr (%picture-state q)) (caddr (%picture-state q))) 0))
+  (define (sum of) (fold-left (lambda (n q) (+ n (of q))) 0 (eq-hashtable-ref %pictures b `())))
+  (define (settle! found)
+    (when (eq? (%picture-state p) `reading)
+      (%picture-state-set! p
+        (cond
+          [(string? found) found]
+          [(not (and (<= (+ (sum size) (bytevector-length (cadddr found))) %largest-pictures)
+                     (picture-points-fit? (* (cadr found) (caddr found)) (sum points))))
+           "the pictures before it are as many as are drawn"]
+          [else (list (web:publish! (cadddr found) (car found) #f) (cadr found) (caddr found) (bytevector-length (cadddr found)))]))))
+  (let ([file (guard (c [(not (cancelled? c)) #f]) (%picture-file b (%picture-address p)))])
+    (if file
+        (jobs:start %picture-reader (cons file %largest-picture) settle!)
+        (settle! "not a file of this computer"))))
+
+(define (%shows-pictures? v) (views:with-view v (views:hide-markup?)))
+
+(define (%addresses-in b start end)
+  (fold-left
+    (lambda (acc s)
+      (let* ([value (caddr s)] [datum (and (pair? value) (cdar value))] [address (and (pair? datum) (assq `address (cadr datum)))])
+        (if address (cons (cdr address) acc) acc)))
+    `() (buffers:spans (buffers:layer b views:markup) start end)))
+
+;; Pictures are read as they come to be drawn and kept while a rich view
+;; shows the buffer and its text names them, so scrolling back reads
+;; none again.
+(define (%keep-pictures! b)
+  (let* ([named (if (buffers:live? b) (vector->list (%drawn-pictures b)) `())]
+         [views (if (null? named) `() (filter %shows-pictures? (views:showing b)))] [kept (eq-hashtable-ref %pictures b `())])
+    (unless (and (null? kept) (null? views))
+      (let-values ([(kept gone) (partition (lambda (p) (and (pair? views) (member (%picture-address p) named))) kept)])
+        (for-each %withdraw-picture! gone)
+        (eq-hashtable-set! %pictures b kept)
+        (for-each
+          (lambda (address)
+            (unless (or (%network-address? address) (%picture-of b address))
+              (let ([p (%make-picture address `reading)])
+                (eq-hashtable-set! %pictures b (cons p (eq-hashtable-ref %pictures b `())))
+                (%read-picture! b p))))
+          (apply append
+            (map (lambda (range) (%addresses-in b (car range) (cdr range))) (apply append (map views:drawn-ranges views)))))))))
+
+(define (%keep-all-pictures ended)
+  (ended)
+  (unless (fx= (hashtable-size %data) 0)
+    (call-as-owner %self (lambda () (vector-for-each %keep-pictures! (hashtable-keys %data))))))
+
+(define (%forget-pictures! b) (for-each %withdraw-picture! (eq-hashtable-ref %pictures b `())) (eq-hashtable-delete! %pictures b))
+
+(tables:define-table %picture-keymap "Keys on the button that loads a picture in the rich view.")
+
+(commands:define-command (load-picture-at-mouse)
+  "Loads the picture on the network whose button was pressed, which tells its server that this file is read, when and from where."
+  (let* ([event (keys:command-event)] [posn (and (keys:event? event) (keys:event-start event))] [view (and posn (views:posn-view posn))]
+         [b (and view (views:buffer view))] [p (and b (views:posn-point posn))]
+         [addresses (if p (%addresses-in b p (fxmin (fx+ p 1) (document:length (buffers:document b)))) `())])
+    (when (null? addresses)
+      (error `markdown:load-picture-at-mouse "no picture is there"))
+    (eq-hashtable-set! %loaded b (append addresses (eq-hashtable-ref %loaded b `())))))
+
+(define (%draw-picture node view) (haml (:span.markdown-picture (%picture-html node view))))
+
+(define (%picture-html node view)
+  (let* ([b (views:buffer view)] [alt (document:node-attribute node `alt "")] [address (document:node-attribute node `address #f)]
+         [label (lambda (why) (rich-text:draw-image #f (if (string=? alt "") why (string-append alt " (" why ")")) #f #f))])
+    (cond
+      [(not address) (rich-text:draw-image #f alt #f #f)]
+      [(%network-address? address)
+       (if (member address (eq-hashtable-ref %loaded b `()))
+           (rich-text:draw-image address alt #f #f)
+           (haml (:span.markdown-picture-offer
+                   (rich-text:draw-image #f alt #f #f) " "
+                   (:button.ui-button ([type "button"] [tabindex "-1"] [title address] [data-tuna-at (views:keymap-mark %picture-keymap)])
+                     "Load"))))]
+      [else
+       (let* ([p (%picture-of b address)] [state (and p (%picture-state p))])
+         (cond
+           [(pair? state) (rich-text:draw-image (car state) alt (cadr state) (caddr state))]
+           [(string? state) (label state)]
+           [else (rich-text:draw-image #f alt #f #f)]))])))
+
+(buffers:define-kind %picture (content atom) (draw %draw-picture))
+
 (commands:define-command (follow-link-at-point [address (%link-address)] [other-view? (commands:prefix-argument)])
   "Follows ADDRESS, by default the address of the link at point: a web address in the browser, a file in Tuna, in another view when OTHER-VIEW? is true, as a prefix makes it; #NAME, alone or after a file, goes to the heading whose GitHub anchor is NAME, and #L10 or #L10-L20 to that line. A wiki link's address is its page's file beside the buffer's, with the buffer's extension."
   (unless (string? address)
@@ -628,7 +814,7 @@
     (let loop ([i 0])
       (and (fx< i (vector-length items))
            (let ([box (%item-box (vector-ref items i))])
-             (if (and box (fx<= box p) (fx< p (fx+ box 3))) box (loop (fx+ i 1))))))))
+             (if (and box (fx<= (or (%item-marker-start (vector-ref items i)) box) p) (fx< p (fx+ box 3))) box (loop (fx+ i 1))))))))
 
 (tables:define-table style-keymap "Keys after C-c C-s in Markdown buffers, which insert or wrap markup.")
 
@@ -1006,6 +1192,18 @@
 (define (%wrap-plan doc a b s1 s2 p)
   (values (cons (%edit b b s2) (cons (%edit a a s1) `())) (fx+ p (string-length s1)) #f))
 
+;; Markup around a region goes around each stretch of it that VIEW shows:
+;; around the symbols hidden between two, it would part them from their
+;; other halves.
+(define (%wrap-region-plan view region s1 s2 trimmed p)
+  (let* ([doc (buffers:document (views:buffer view))] [all (views:shown-ranges view (car region) (cdr region))]
+         [parts (if (and (pair? all) (null? (cdr all)))
+                    all
+                    (filter (lambda (x) (not (%blank-string? (%string doc (car x) (cdr x))))) all))]
+         [before (length (filter (lambda (x) (fx<= (car x) p)) parts))] [past (length (filter (lambda (x) (fx< (cdr x) p)) parts))])
+    (values (fold-left (lambda (acc x) (let ([x (trimmed x)]) (cons* (%edit (cdr x) (cdr x) s2) (%edit (car x) (car x) s1) acc))) `() parts)
+            (fx+ (fx* before (string-length s1)) (fx* past (string-length s2))))))
+
 (define (%unwrap-plan x p save-excursion?)
   (let ([s (%span-start x)] [o (%span-opener-end x)] [c (%span-closer-start x)] [e (%span-end x)])
     (values (cons (%edit c e "") (cons (%edit s o "") `()))
@@ -1022,7 +1220,7 @@
   (filter (lambda (x) (and (eq? (%span-kind x) kind) (fx<= a (%span-start x)) (fx<= (%span-end x) z)))
           (vector->list (%structure-spans s))))
 
-(define (%style-plan kind delimiter skip-space?)
+(define (%style-plan view kind delimiter skip-space?)
   (lambda (s b p mark)
     (let ([doc (buffers:document b)] [region (%region-of p mark)])
       (cond
@@ -1032,12 +1230,12 @@
                                        (cons (%edit (%span-start x) (%span-opener-end x) "")
                                              (cons (%edit (%span-closer-start x) (%span-end x) "") acc)))
                                      `() inner)]
-                [a (if skip-space? (%skip-blanks doc (car region)) (car region))]
-                [z (if skip-space? (%skip-blanks-back doc (cdr region) a) (cdr region))]
-                [p* (%post removals p)])
-           (values (append removals (cons (%edit z z delimiter) (cons (%edit a a delimiter) `())))
-                   (fx+ p* (string-length delimiter))
-                   #f))]
+                [trimmed (lambda (part)
+                           (if skip-space?
+                               (let ([a (%skip-blanks doc (car part))]) (cons a (%skip-blanks-back doc (cdr part) a)))
+                               part))])
+           (let-values ([(additions moved) (%wrap-region-plan view region delimiter delimiter trimmed p)])
+             (values (append removals additions) (fx+ (%post removals p) moved) #f)))]
         [(%inline-at s kind p) => (lambda (x) (%unwrap-plan x p (not (eq? kind `code))))]
         [(%word-at b p) => (lambda (w) (%wrap-plan doc (car w) (cdr w) delimiter delimiter p))]
         [else (values (cons (%edit p p (string-append delimiter delimiter)) `()) (fx+ p (string-length delimiter)) #f)]))))
@@ -1045,20 +1243,20 @@
 (commands:define-command (insert-bold)
   "Makes the region or the word at each cursor bold, removes the bold markup around it, or inserts empty markup."
   (%edit-at-cursors `markdown:insert-bold
-    (%style-plan `strong (if (buffers:with-buffer (views:buffer (views:command-view `markdown:insert-bold)) (bold-underscore)) "__" "**") #t)))
+    (%style-plan (views:command-view `markdown:insert-bold) `strong (if (buffers:with-buffer (views:buffer (views:command-view `markdown:insert-bold)) (bold-underscore)) "__" "**") #t)))
 
 (commands:define-command (insert-italic)
   "Makes the region or the word at each cursor italic, removes the italic markup around it, or inserts empty markup."
   (%edit-at-cursors `markdown:insert-italic
-    (%style-plan `emphasis (if (buffers:with-buffer (views:buffer (views:command-view `markdown:insert-italic)) (italic-underscore)) "_" "*") #t)))
+    (%style-plan (views:command-view `markdown:insert-italic) `emphasis (if (buffers:with-buffer (views:buffer (views:command-view `markdown:insert-italic)) (italic-underscore)) "_" "*") #t)))
 
 (commands:define-command (insert-strike-through)
   "Strikes through the region or the word at each cursor, removes the markup around it, or inserts empty markup."
-  (%edit-at-cursors `markdown:insert-strike-through (%style-plan `strikethrough "~~" #t)))
+  (%edit-at-cursors `markdown:insert-strike-through (%style-plan (views:command-view `markdown:insert-strike-through) `strikethrough "~~" #t)))
 
 (commands:define-command (insert-code)
   "Makes the region or the word at each cursor inline code, removes the code markup around it, or inserts empty markup."
-  (%edit-at-cursors `markdown:insert-code (%style-plan `code "`" #f)))
+  (%edit-at-cursors `markdown:insert-code (%style-plan (views:command-view `markdown:insert-code) `code "`" #f)))
 
 ;; markdown-mode finds <kbd> tags by markdown-regex-kbd, in code and
 ;; emphasis too, and whatever markdown:dialect makes md4c read them as.
@@ -1083,7 +1281,9 @@
     (lambda (s b p mark)
       (let ([doc (buffers:document b)] [region (%region-of p mark)])
         (cond
-          [region (%wrap-plan doc (car region) (cdr region) "<kbd>" "</kbd>" p)]
+          [region
+           (let-values ([(edits moved) (%wrap-region-plan (views:command-view `markdown:insert-kbd) region "<kbd>" "</kbd>" values p)])
+             (values edits (fx+ p moved) #f))]
           [(%kbd-at doc p)
            => (lambda (k)
                 (%unwrap-plan (vector `kbd (vector-ref k 0) (vector-ref k 3) (vector-ref k 1) (vector-ref k 2)) p #f))]
@@ -1420,6 +1620,13 @@
   (let ([on? (if arg (fx> (commands:prefix-number) 0) (not (fontify-code-blocks-natively)))])
     (options:set! fontify-code-blocks-natively on?)
     (ask:message (if on? "Code blocks coloured as their language" "Code blocks not coloured as their language"))))
+
+(commands:define-command (toggle-rich-view)
+  "Turns on or off, in the current view alone while it shows this buffer, the rich view: prose in the reading font and markdown:rich-view-width columns wide, headings in their sizes, and the text's symbols hidden. A cursor in an element, but a link, shows its symbols."
+  (let* ([view (views:command-view `markdown:toggle-rich-view)] [rich? (not (views:with-view view (views:hide-markup?)))])
+    (for-each (lambda (setting) (views:set-option-in-buffer! view (car setting) (if rich? (cdr setting) (options:setting (car setting)))))
+              (buffers:with-buffer (views:buffer view) (%rich-settings)))
+    (ask:message (if rich? "Rich view" "Raw view"))))
 
 (commands:define-command (toggle-gfm-checkbox)
   "Checks or clears the task box of the list item at each cursor; with a region, gives every task item whose line starts in it the opposite of the first one's state."
@@ -2173,7 +2380,9 @@
     (lambda (s b p mark)
       (let ([doc (buffers:document b)] [region (%region-of p mark)])
         (cond
-          [region (%wrap-plan doc (car region) (cdr region) "[[" "]]" p)]
+          [region
+           (let-values ([(edits moved) (%wrap-region-plan (views:command-view `markdown:insert-wiki-link) region "[[" "]]" values p)])
+             (values edits (fx+ p moved) #f))]
           [(%wiki-at doc p)
            => (lambda (w)
                 (let ([start (vector-ref w 0)] [first-end (vector-ref w 1)] [second (vector-ref w 2)] [end (vector-ref w 3)])
@@ -2658,39 +2867,71 @@
             (let ([m (%item-marker-start i)])
               (cons (cons (%edit m p (make-string (fx- p m) #\space)) `()) p))]))))
 
-(define (%outdent-or-delete-plan n markup?)
+;; N code points of what VIEW shows back from P, or forward for a negative
+;; N, where what is drawn in markup's place is one.
+(define (%seen-code-points view p n)
+  (let ([back? (> n 0)] [doc (buffers:document (views:buffer view))])
+    (define (beside ranges p)
+      (let ([r (if back?
+                   (and (fx> p (%text-start doc)) (find (lambda (r) (fx= (cdr r) p)) (ranges view (fx- p 1) p)))
+                   (and (fx< p (%text-end doc)) (find (lambda (r) (fx= (car r) p)) (ranges view p (fx+ p 1)))))])
+        (and r (if back? (car r) (cdr r)))))
+    (let loop ([p p] [k (abs n)])
+      (cond
+        [(= k 0) p]
+        [(beside views:unseen-ranges p) => (lambda (q) (loop q k))]
+        [(fx= p (if back? (%text-start doc) (%text-end doc))) p]
+        [else (loop (or (beside views:hidden-ranges p) (if back? (fx- p 1) (fx+ p 1))) (- k 1))]))))
+
+(define (%outdent-or-delete-plan view n markup?)
   (lambda (s b p mark)
     (let ([doc (buffers:document b)])
       (cond
         [(and markup? (%after-bare-markup? doc p) (%delete-markup-plan s b p))
          => (lambda (plan) (values (car plan) (cdr plan) #f))]
+        [(and (= n 1) (%drawn-box-before view p)) => (lambda (box) (values `(,(%edit box (%skip-blanks doc p) "")) box #f))]
         [(and (fx> (indentation:column b p) 0) (fx= p (%indentation-end doc p)))
          (let* ([current (indentation:column b p)]
                 [column (fold-left (lambda (m x) (if (fx< x current) (fxmax m x) m)) 0 (%indent-positions s b p))]
                 [edits (%line-to-plan b p column)])
            (values edits (fx+ (%post edits (%bol doc p)) column) #f))]
         [else
-         (let ([from (fxmax (%text-start doc) (fxmin p (fx- p n)))]
-               [to (fxmin (%text-end doc) (fxmax p (fx- p n)))])
-           (values (cons (%edit from to "") `()) from #f))]))))
+         (let* ([q (fxmax (%text-start doc) (fxmin (%text-end doc) (%seen-code-points view p n)))]
+                [seen (views:shown-ranges view (fxmin p q) (fxmax p q))])
+           (values (map (lambda (r) (%edit (car r) (cdr r) "")) seen) (if (null? seen) p (fxmin p (caar seen))) #f))]))))
 
-;; Only a cursor at the end of a line's indentation, or after bare list
-;; markup while markdown:delete-markup-backward is on, needs the parse, so
-;; a backspace elsewhere never waits for the job.
+;; Where the drawn box of a task starts in the text, for a P after it with
+;; nothing but blanks between, or #f. It stands for the marker too, which
+;; DEL there leaves.
+(define (%drawn-box-before view p)
+  (let* ([b (views:buffer view)] [doc (buffers:document b)] [bol (%bol doc p)]
+         [end (%skip-blanks-back doc p bol)]
+         [boxes (if (and (fx> end bol) (eqv? (document:token doc (fx- end 1)) #\]))
+                    (filter (lambda (s) (and (fx= (cadr s) end) (pair? (caddr s)) (%box-datum? (cdar (caddr s)))))
+                            (buffers:spans (buffers:layer b views:markup) (fx- end 1) end))
+                    `())])
+    (and (pair? boxes) (member (cons (caar boxes) end) (views:hidden-ranges view (fx- end 1) end)) (fx- end 3))))
+
+(define (%box-datum? datum) (and (pair? datum) (eq? (car datum) `markdown:%box)))
+
+;; Only a cursor at the end of a line's indentation, or after a task's box
+;; or bare list markup, needs the parse, so a backspace elsewhere never
+;; waits for the job.
 (commands:define-command (outdent-or-delete [n (commands:prefix-number)])
-  "At each cursor at the end of a line's non-empty indentation, moves the line to the largest column markdown-mode offers below it; while markdown:delete-markup-backward is on, removes bare list markup before a cursor as it says; elsewhere deletes N code points backward, or -N forward for a negative N, without editing:delete-backward-char's other rules; with no cursor at such a place or with a region, does what editing:delete-backward-char does."
+  "After a task's box a view draws, removes the box with the blanks after it, leaving a list item; at each cursor at the end of a line's non-empty indentation, moves the line to the largest column markdown-mode offers below it; while markdown:delete-markup-backward is on, removes bare list markup before a cursor as it says; elsewhere deletes N code points backward, or -N forward for a negative N, without editing:delete-backward-char's other rules; with no cursor at such a place or with a region, does what editing:delete-backward-char does."
   (unless (and (integer? n) (exact? n))
     (assertion-violation `markdown:outdent-or-delete "not an exact integer" n))
   (let* ([view (views:command-view `markdown:outdent-or-delete)] [b (views:buffer view)] [cs (views:cursors view)]
          [markup? (buffers:with-buffer b (delete-markup-backward))])
     (if (and (exists (lambda (c)
                        (or (%outdents? b c)
+                           (and (= n 1) (%drawn-box-before view (views:cursor-point c)))
                            (and markup? (not (%region-of (views:cursor-point c) (views:cursor-mark c)))
                                 (%after-bare-markup? (buffers:document b) (views:cursor-point c)))))
                      cs)
              (not (exists (lambda (c) (%region-of (views:cursor-point c) (views:cursor-mark c))) cs)))
         (%list-command `markdown:outdent-or-delete view s
-          (%edit-at-cursors `markdown:outdent-or-delete (%outdent-or-delete-plan n markup?)))
+          (%edit-at-cursors `markdown:outdent-or-delete (%outdent-or-delete-plan view n markup?)))
         (editing:delete-backward-char n))))
 
 (define (%shift-region-plan forward?)
@@ -3118,10 +3359,18 @@
   "Moves the list item at point below the item after it, a Markdown table's row below the row after it, or the heading at or before point with its subtree below the heading after it."
   (%list-command `markdown:move-down view s (%move `markdown:move-down #f)))
 
+;; A picture of the rich view is drawn where its text was, and a press on
+;; it or on its text is to edit that.
+(define (%on-picture? view)
+  (and (views:with-view view (views:hide-markup?))
+       (let* ([b (views:buffer view)] [doc (buffers:document b)] [p (views:point view)])
+         (exists (lambda (s) (and (fx<= (car s) p) (fx< p (cadr s)) (eqv? (document:token doc (car s)) #\!)))
+                 (buffers:spans (buffers:layer b source-links) p (fxmin (fx+ p 1) (document:length doc)))))))
+
 (commands:define-command (follow-link-at-mouse)
-  "Follows the link the press put point on while markdown:mouse-follow-link is on; otherwise leaves point there."
+  "Follows the link the press put point on while markdown:mouse-follow-link is on; otherwise, and on a picture where markup is hidden, leaves point there."
   (let ([view (views:command-view `markdown:follow-link-at-mouse)])
-    (when (buffers:with-buffer (views:buffer view) (mouse-follow-link))
+    (when (and (buffers:with-buffer (views:buffer view) (mouse-follow-link)) (not (%on-picture? view)))
       (follow-link-at-point (%link-address) #f))))
 
 (commands:define-command (toggle-gfm-checkbox-at-mouse)
@@ -3737,7 +3986,7 @@
 (keys:bind! keymap "RET" enter-key)
 (tables:set! syntax-highlighting:highlighters mode
   (syntax-highlighting:make-highlighter %highlighter
-    `(,syntax-highlighting:faces ,source-links ,task-boxes ,%literal ,syntax-highlighting:embedded)
+    `(,syntax-highlighting:faces ,source-links ,task-boxes ,%literal ,syntax-highlighting:embedded ,views:markup ,views:unmarked-look ,views:markup-lines)
     %highlight-input))
 (hooks:add! outline:sources outline-source)
 (hooks:add! folding:block-sources foldable-blocks)
@@ -3772,14 +4021,17 @@
     ("C-c C-p" . ,outline-previous) ("C-c C-f" . ,outline-next-same-level) ("C-c C-b" . ,outline-previous-same-level)
     ("C-c C-u" . ,outline-up) ("C-c <up>" . ,move-up) ("C-c <down>" . ,move-down) ("C-c <left>" . ,promote)
     ("C-c <right>" . ,demote) ("C-c C-M-h" . ,mark-subtree) ("M-RET" . ,insert-list-item) ("C-c C-j" . ,insert-list-item)
-    ("C-c C-x C-f" . ,toggle-fontify-code-blocks-natively) ("C-c C-x u" . ,move-up) ("C-c C-x d" . ,move-down) ("C-c C-x l" . ,promote) ("C-c C-x r" . ,demote)
+    ("C-c C-x C-m" . ,toggle-rich-view) ("C-c C-x C-f" . ,toggle-fontify-code-blocks-natively) ("C-c C-x u" . ,move-up) ("C-c C-x d" . ,move-down) ("C-c C-x l" . ,promote) ("C-c C-x r" . ,demote)
     ("M-n" . ,next-link) ("M-p" . ,previous-link) ("S-TAB" . ,shifttab) ("C-c S-<up>" . ,table-delete-row)
     ("C-c S-<down>" . ,table-insert-row) ("C-c S-<left>" . ,table-delete-column) ("C-c S-<right>" . ,table-insert-column)))
 (keys:remap! keymap editing:indent-region indent-lines)
 (keys:remap! keymap editing:paste paste)
 (advice-add! batch-ended %answer-structures)
+(advice-add! batch-ended %keep-all-pictures)
+(hooks:add! buffers:killed %forget-pictures!)
+(keys:bind! %picture-keymap "<mouse-1>" load-picture-at-mouse)
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
-  (list toggle-gfm-checkbox toggle-gfm-checkbox-button toggle-item cycle-list-marker footnote-goto-text
+  (list toggle-rich-view toggle-gfm-checkbox toggle-gfm-checkbox-button toggle-item cycle-list-marker footnote-goto-text
         footnote-return footnote-kill reference-goto-definition reference-goto-link table-align
         table-align-column-left table-align-column-center table-align-column-right table-forward-cell
         table-backward-cell table-next-row table-move-row-up table-move-row-down table-move-column-left

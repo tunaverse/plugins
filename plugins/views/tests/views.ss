@@ -259,3 +259,22 @@
       (check-equal? older (views:buffer came-from-older))
       (check (not (buffers:internal-name? (buffers:name (views:buffer fresh)))))
       (check (not (eq? doomed (views:buffer fresh)))))))
+
+(test "an option set in a view for its buffer holds while the view shows the buffer, over the view's own, and goes with the buffer"
+  (let* ([a (buffers:make (buffers:free-name "a") "a\n")] [b (buffers:make (buffers:free-name "b") "b\n")] [v (views:make a)]
+         [width (lambda () (views:with-view v (views:tab-width)))] [plain (views:tab-width)])
+    (views:set-option-in-buffer! v views:tab-width 3)
+    (check-equal? 3 (width))
+    (views:set-buffer! v b)
+    (check-equal? plain (width))
+    (views:set-option! v views:tab-width 5)
+    (check-equal? 5 (width))
+    (views:set-buffer! v a)
+    (views:set-option-in-buffer! v views:tab-width 2)
+    (check-equal? 2 (width))
+    (views:remove-option! v views:tab-width)
+    (check-equal? plain (width))
+    (views:set-option-in-buffer! v views:tab-width 2)
+    (views:set-buffer! v b)
+    (buffers:kill! a)
+    (check-equal? plain (width))))

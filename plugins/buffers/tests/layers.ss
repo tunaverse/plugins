@@ -16,6 +16,14 @@
     (check (not (eq? h (buffers:layer t hl 'view1))))
     (check-raises (buffers-test:raised-with? 'buffers:layer "not a defined layer type" '(nothing)) (buffers:layer t 'nothing))))
 
+(test "spans? says whether a type's layers hold a span, and gives a buffer no layer"
+  (let ([t (buffers-test:fresh "0123456789\n")])
+    (check-equal? '(#f ()) (list (buffers:spans? t hl) (buffers:layers t)))
+    (buffers:add-span! (buffers:layer t hl 'view1) 2 4 'x)
+    (check-equal? '(#t #f) (list (buffers:spans? t hl) (buffers:spans? t low)))
+    (buffers:set-spans! (buffers:layer t hl 'view1) 1 9 '())
+    (check-equal? #f (buffers:spans? t hl))))
+
 (test "define-layer's clauses are checked where it is written"
   (check-equal? '("invalid clause" (sticky up))
     (guard (c [(syntax-violation? c) (list (condition-message c) (syntax->datum (syntax-violation-subform c)))])

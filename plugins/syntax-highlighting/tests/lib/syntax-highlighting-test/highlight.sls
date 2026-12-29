@@ -1,7 +1,7 @@
 (library (syntax-highlighting-test highlight)
   (export make-marks-highlight make-raising-highlight make-ranged-highlight make-pieces-highlight make-misshapen-highlight
           make-counting-highlight make-gated-highlight make-host-highlight make-echo-highlight
-          make-switched-highlight)
+          make-switched-highlight make-groups-highlight)
   (import (chezscheme) (document))
 
   (define (separator? c) (memv c '(#\space #\newline #\( #\))))
@@ -26,6 +26,20 @@
         [(fx< i 0) (list->vector acc)]
         [(memv (string-ref text i) '(#\( #\))) (loop (fx- i 1) (cons (list i (fx+ i 1) '((paren . #t))) acc))]
         [else (loop (fx- i 1) acc)])))
+
+  ;; A group is all of a parenthesis and what it encloses, so one group's
+  ;; span holds the spans of those in it.
+  (define (group-spans text)
+    (let loop ([i 0] [open '()] [acc '()])
+      (cond
+        [(fx= i (string-length text)) (vector-sort (lambda (a b) (fx< (car a) (car b))) (list->vector acc))]
+        [(char=? (string-ref text i) #\() (loop (fx+ i 1) (cons i open) acc)]
+        [(and (char=? (string-ref text i) #\)) (pair? open))
+         (loop (fx+ i 1) (cdr open) (cons (list (car open) (fx+ i 1) (list (cons 'depth (length open)))) acc))]
+        [else (loop (fx+ i 1) open acc)])))
+
+  (define (make-groups-highlight)
+    (lambda (doc input edits) (values (list (group-spans (document:text doc))) #t)))
 
   (define (make-marks-highlight)
     (let ([calls 0])

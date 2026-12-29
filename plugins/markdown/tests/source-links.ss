@@ -2,6 +2,9 @@
 (import (tuna) (test) (test-runner) (test-user) (options) (modes) (buffers) (document) (views) (layout) (layout-split) (files)
         (jump-history) (auto-mode) (commands) (echo-area) (undo) (projects) (buffers-test) (markdown) (markdown anchors) (markdown-test source))
 
+;; These put point in addresses, where the rich view lets no cursor be put.
+(options:set! markdown:rich-view? #f)
+
 (define settled markdown-test/source:settled)
 
 (define (view) (layout:selected-view))

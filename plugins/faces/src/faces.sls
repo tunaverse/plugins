@@ -80,5 +80,7 @@
 (define success 'success)
 (define escape-glyph 'escape-glyph)
 (define key-binding 'key-binding)
+(define variable-pitch 'variable-pitch)
+(define fixed-pitch 'fixed-pitch)
 
 (tables:set! web:stylesheets 'faces "faces/faces.css")

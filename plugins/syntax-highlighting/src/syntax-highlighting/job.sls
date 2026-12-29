@@ -74,27 +74,34 @@
                           (if (fx= k on) c (loop (fx+ k 1) (let-values ([(a e) (kept k)]) (if a (fx+ c 1) c)))))])
         ;; The counts are of the spans that remain, as they would be in the
         ;; moved vector.
-        (let-values ([(first first-start)
+        (let-values ([(first first-start first-old)
                       (let loop ([k 0] [j 0])
                         (if (fx= k on)
-                            (values j #f)
+                            (values j #f k)
                             (let-values ([(a e) (kept k)])
                               (cond
                                 [(not a) (loop (fx+ k 1) j)]
                                 [(and (fx< j nn) (same? k a e j)) (loop (fx+ k 1) (fx+ j 1))]
-                                [else (values j a)]))))])
-          (let-values ([(last last-end)
+                                [else (values j a k)]))))])
+          (let-values ([(last last-old)
                         (let loop ([k (fx- on 1)] [j 0])
                           (let-values ([(a e) (if (fx< k 0) (values #f #f) (kept k))])
                             (cond
                               [(and (fx>= k 0) (not a)) (loop (fx- k 1) j)]
-                              [(or (fx< k 0) (fx>= (fx+ first j) kept-count) (fx>= (fx+ first j) nn)) (values j e)]
+                              [(or (fx< k 0) (fx>= (fx+ first j) kept-count) (fx>= (fx+ first j) nn)) (values j k)]
                               [(same? k a e (fx- nn j 1)) (loop (fx- k 1) (fx+ j 1))]
-                              [else (values j e)])))])
+                              [else (values j k)])))])
             (and (not (and (fx= first kept-count) (fx= first nn)))
                  (let ([starts (append (if (fx< first kept-count) (list first-start) '())
                                        (if (fx< first nn) (list (car (vector-ref new first))) '()))]
-                       [ends (append (if (fx< first (fx- kept-count last)) (list last-end) '())
+                       ;; A span can hold later ones, and one that goes
+                       ;; has to go whole.
+                       [ends (append (if (fx< first (fx- kept-count last))
+                                         (list (let loop ([k first-old] [m 0])
+                                                 (if (fx> k last-old)
+                                                     m
+                                                     (loop (fx+ k 1) (let-values ([(a e) (kept k)]) (if a (fxmax m e) m))))))
+                                         '())
                                      (if (fx< first (fx- nn last)) (list (cadr (vector-ref new (fx- nn last 1)))) '()))])
                    (cons (apply fxmin starts) (apply fxmax ends)))))))))
 
@@ -149,15 +156,19 @@
         (spans-overlapping record start end)))
 
   ;; The range widens to hold whole spans, since set-spans! keeps the part
-  ;; of a span outside its range.
+  ;; of a span outside its range; and widens again for the spans a longer
+  ;; one it took in holds, or set-spans! would take those out.
   (define (update index record range n size start-of end-of)
-    (let* ([spans (record-overlapping record (car range) (cdr range))]
-           [start (fold-left (lambda (m s) (fxmin m (car s))) (car range) spans)]
-           [end (fold-left (lambda (m s) (fxmax m (cadr s))) (cdr range) spans)])
-      (list index
-            (if (fx= start 0) 0 (start-of start))
-            (if (fx= end n) size (end-of end))
-            (map (lambda (s) (list (start-of (car s)) (end-of (cadr s)) (caddr s))) spans))))
+    (let widen ([from (car range)] [to (cdr range)])
+      (let* ([spans (record-overlapping record from to)]
+             [start (fold-left (lambda (m s) (fxmin m (car s))) from spans)]
+             [end (fold-left (lambda (m s) (fxmax m (cadr s))) to spans)])
+        (if (and (fx= start from) (fx= end to))
+            (list index
+                  (if (fx= start 0) 0 (start-of start))
+                  (if (fx= end n) size (end-of end))
+                  (map (lambda (s) (list (start-of (car s)) (end-of (cadr s)) (caddr s))) spans))
+            (widen start end)))))
 
   (define (answer-range answer n)
     (cond

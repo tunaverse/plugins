@@ -154,7 +154,7 @@
 (test "RET on a link types a newline"
   (layout:switch-to-buffer (visit! "20240103T000000--links.md"))
   (test-user:press! "M-<")
-  (test-user:press! "C-f C-f")
+  (test-user:press! "C-f")
   (test-user:press! "RET")
   (check-equal? "[a\n](denote:20240101T000000)" (substring (denote-test/commands:text) 0 28))
   (let ([b (denote-test/commands:current)])

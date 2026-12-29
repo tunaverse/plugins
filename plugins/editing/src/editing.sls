@@ -27,9 +27,9 @@
 
 (module %internals
   (check-main-thread check-count check-count-or-false check-nonnegative-count check-view content-bounds stop-bounds each-cursor
-   place-kept! move-kept! merge-met! edge-error stops-from code-points-back chars end-of-line first-stop clear-view-marks!
+   place-kept! move-kept! merge-met! edge-error stops-from seen-stops-from code-points-back chars end-of-line first-stop clear-view-marks!
    set-cursor-marks! forget-temporary! exchange-marks! word-characters-in words-from word-motion
-   within-isolating delete-fitted! ranges-kill edge-at?
+   within-isolating delete-fitted! delete-ranges! anchor-range ranges-kill seen-ranges taken-ranges taken-kill fitted-ranges edge-at?
    line-motion-continues? note-line-motion! tab-repeated? note-tab-completed! recase! capitalizer replace-region-or! insert-at-cursors! kill-cursor-ranges! kill-one-range! kill-ends! after-kill?
    remember-kill! yank-kills! yanked-in? replace-yank! selected-ranges replaced-ranges range-bounds pure-text note-change! clear-changed-marks!
    nonempty-region? shift-selected keep-changed-marks! place! place-temporary! select-between! drag-keymap start-drag! drag-in
@@ -177,6 +177,20 @@
       (let ([next (and (> k 0) (if (> n 0) (views:next-stop view p) (views:previous-stop view p)))])
         (if next (loop next (- k 1)) p))))
 
+  ;; Beside markup of RANGES, a deletion or a word is of what the user
+  ;; sees past it: a deletion passes only what is not seen, and a word is
+  ;; not looked for in what a view draws in its text's place.
+  (define (past-hidden view p forward? ranges)
+    (let ([r (and (if forward? (fx< p (document:length (buffers:document (views:buffer view)))) (fx> p 0))
+                  (exists (lambda (r) (and (if forward? (fx<= (car r) p) (fx>= (cdr r) p)) r))
+                          (if forward? (ranges view p (fx+ p 1)) (ranges view (fx- p 1) p))))])
+      (if r (past-hidden view (if forward? (cdr r) (car r)) forward? ranges) p)))
+
+  (define (seen-stops-from view p n)
+    (let loop ([p p] [k n])
+      (let ([next (and (> k 0) (views:next-stop view (past-hidden view p #t views:unseen-ranges)))])
+        (if next (loop next (- k 1)) p))))
+
   ;; Emacs's delete-backward-char deletes the character before point, so
   ;; the last mark typed on a grapheme cluster goes alone.
   (define (code-points-back view p n)
@@ -184,10 +198,10 @@
       (define (characters? from to)
         (or (fx= from to) (and (char? (document:token doc from)) (characters? (fx+ from 1) to))))
       (let loop ([p p] [k n])
-        (let ([q (and (> k 0) (views:previous-stop view p))])
+        (let* ([p (if (> k 0) (past-hidden view p #f views:unseen-ranges) p)] [q (and (> k 0) (views:previous-stop view p))])
           (cond
             [(not q) p]
-            [(and (fx> (fx- p q) 1) (characters? q p)) (loop (fx- p 1) (- k 1))]
+            [(and (fx> (fx- p q) 1) (characters? q p) (not (member (cons q p) (views:hidden-ranges view q p)))) (loop (fx- p 1) (- k 1))]
             [else (loop q (- k 1))])))))
 
   ;; Typing and other edits leave goal columns on the cursors, so a goal
@@ -232,8 +246,8 @@
         [(and (document:node? t) (not (document:atom? t))) (isolating-node? t)]
         [else #f])))
 
-  (define (word-end doc p hi extra)
-    (let skip ([p p])
+  (define (word-end doc p hi extra view)
+    (let skip ([p (if view (past-hidden view p #t views:hidden-ranges) p)])
       (if (fx>= p hi)
           (values #f #f)
           (let ([t (document:token doc p)])
@@ -242,10 +256,10 @@
                (let in ([p (fx+ p 1)])
                  (if (and (fx< p hi) (word-token? (document:token doc p) extra)) (in (fx+ p 1)) (values p #f)))]
               [(and (not (char? t)) (edge-at? doc p)) (values #f p)]
-              [else (skip (fx+ p 1))])))))
+              [else (skip (if view (past-hidden view (fx+ p 1) #t views:hidden-ranges) (fx+ p 1)))])))))
 
-  (define (word-start doc p lo extra)
-    (let skip ([p p])
+  (define (word-start doc p lo extra view)
+    (let skip ([p (if view (past-hidden view p #f views:hidden-ranges) p)])
       (if (fx<= p lo)
           (values #f #f)
           (let ([t (document:token doc (fx- p 1))])
@@ -254,20 +268,23 @@
                (let in ([p (fx- p 1)])
                  (if (and (fx> p lo) (word-token? (document:token doc (fx- p 1)) extra)) (in (fx- p 1)) (values p #f)))]
               [(and (not (char? t)) (edge-at? doc (fx- p 1))) (values #f (fx- p 1))]
-              [else (skip (fx- p 1))])))))
+              [else (skip (if view (past-hidden view (fx- p 1) #f views:hidden-ranges) (fx- p 1)))])))))
 
-  (define (word-motion b doc p n lo hi extra)
+  (define (word-motion b doc p n lo hi extra view)
+    ;; Asked at each character, a view that hides nothing would make a
+    ;; motion over a long run of no word many times slower.
+    (define hiding (and view (views:hides-any-markup? view) view))
     (let loop ([p (fxmax lo (fxmin hi p))] [n n])
       (cond
         [(= n 0) (values p #f)]
         [(> n 0)
-         (let-values ([(e edge) (word-end doc p hi extra)])
+         (let-values ([(e edge) (word-end doc p hi extra hiding)])
            (cond
              [e (loop e (- n 1))]
              [edge (values (fxmax p (stop-at-or-before b edge)) #t)]
              [else (values hi #f)]))]
         [else
-         (let-values ([(s edge) (word-start doc p lo extra)])
+         (let-values ([(s edge) (word-start doc p lo extra hiding)])
            (cond
              [s (loop s (+ n 1))]
              [edge (values (fxmin p (or (buffers:next-stop b edge) p)) #t)]
@@ -277,8 +294,8 @@
     (let ([s (buffers:stop b q)])
       (if (and s (fx<= s q)) s (or (buffers:previous-stop b q) q))))
 
-  (define (words-from b doc p n lo hi extra)
-    (let-values ([(q edge?) (word-motion b doc p n lo hi extra)]) q))
+  (define (words-from b doc p n lo hi extra view)
+    (let-values ([(q edge?) (word-motion b doc p n lo hi extra view)]) q))
 
   (define (isolating-around doc p)
     (let loop ([n (document:enclosing doc p)])
@@ -350,19 +367,21 @@
   ;; Each cursor's region is read and anchored before the first edit, as
   ;; each-cursor anchors point and mark, so a mode that refuses one region
   ;; refuses before anything changes.
-  (define (selected-ranges view take?)
+  (define (selected-ranges view take? ranges-of)
     (let ([b (views:buffer view)] [selected (make-eq-hashtable)])
       (when take?
         (for-each
           (lambda (c)
             (let ([rs (views:region-bounds view c)])
               (unless (or (null? rs) (not (take? c)))
-                (eq-hashtable-set! selected c (map (lambda (r) (anchor-range b c (car r) (cdr r))) rs)))))
+                (let ([seen (filter (lambda (r) (fx< (car r) (cdr r))) (ranges-of view rs))])
+                  (unless (null? seen)
+                    (eq-hashtable-set! selected c (map (lambda (r) (anchor-range b c (car r) (cdr r))) seen)))))))
           (views:cursors view)))
       selected))
 
   (define (replaced-ranges view delete-selection?)
-    (selected-ranges view (and delete-selection? (lambda (c) (replace-selection? view c)))))
+    (selected-ranges view (and delete-selection? (lambda (c) (replace-selection? view c))) seen-ranges))
 
   ;; From the last, so each range is deleted where it was read; the
   ;; position is where the first's deletion leaves the cursor, or
@@ -380,10 +399,36 @@
            (let ([from (fxmin start (caar ranges))])
              (or (buffers:stop b from) from)))))
 
-  ;; A kill is what a deletion of its range would remove, so a copy and a
-  ;; kill of one region put the same text on the ring.
+  ;; The two ends of hidden markup look the same, so a region over a link's
+  ;; text may start before its bracket or end before its address: what of
+  ;; an element's markup the user could not see goes only with all of the
+  ;; element. Text typed or put over a region stays in the element the
+  ;; region was in, so it takes seen-ranges; a deletion takes taken-ranges.
+  (define (seen-ranges view ranges) (each-range views:shown-ranges view ranges))
+
+  (define (taken-ranges view ranges) (each-range views:taken-ranges view ranges))
+
+  (define (each-range ranges-of view ranges)
+    (apply append
+      (map (lambda (r)
+             (let ([seen (ranges-of view (car r) (cdr r))])
+               (if (null? seen) (list (cons (car r) (car r))) seen)))
+           ranges)))
+
+  (define (fitted-ranges b ranges)
+    (apply append (map (lambda (r) (buffers:fitted-ranges b (car r) (cdr r))) ranges)))
+
   (define (ranges-kill b ranges)
     (apply kill-ring:join (map (lambda (r) (buffers:piece b (car r) (cdr r))) ranges)))
+
+  ;; A kill is what a deletion of its range would remove, so a copy and a
+  ;; kill of one region put the same text on the ring.
+  (define (taken-kill view ranges)
+    (let* ([b (views:buffer view)] [taken (taken-ranges view ranges)])
+      (apply kill-ring:join
+        (let loop ([rs taken] [breaks (views:range-breaks view taken)])
+          (cons (ranges-kill b (buffers:fitted-ranges b (caar rs) (cdar rs)))
+                (if (null? breaks) '() (cons (car breaks) (loop (cdr rs) (cdr breaks)))))))))
 
   ;; A cursor where nothing went in keeps its place and region, as
   ;; Emacs's insertion of nothing never deactivates the mark.
@@ -401,7 +446,8 @@
               (place-kept! view c (after-insert start (fx+ start inserted)) #f)))))))
 
   (define (replace-region-or! view delete-selection? otherwise)
-    (let ([b (views:buffer view)] [selected (replaced-ranges view delete-selection?)])
+    (let ([b (views:buffer view)]
+          [selected (selected-ranges view (and delete-selection? (lambda (c) (replace-selection? view c))) taken-ranges)])
       (each-cursor view
         (lambda (c p m)
           (let ([rs (eq-hashtable-ref selected c #f)])
@@ -476,8 +522,7 @@
            [per-cursor (map (lambda (rs) (map (lambda (r) (cons (car r) (cdr r))) rs)) cursor-ranges)]
            [fitted (begin
                      (clip-ranges (apply append per-cursor))
-                     (map (lambda (rs) (apply append (map (lambda (r) (buffers:fitted-ranges b (car r) (cdr r))) rs)))
-                          per-cursor))]
+                     (map (lambda (rs) (fitted-ranges b (taken-ranges view rs))) per-cursor))]
            [kills? (exists pair? fitted)])
       ;; An empty entry would replace the kill the next yank and the
       ;; clipboard hold.
@@ -492,7 +537,7 @@
               (forget-temporary! c)
               (place-kept! view c (or at (views:cursor-point c)) #f)))
           cursors
-          (map (lambda (c rs) (map (lambda (r) (anchor-range b c (car r) (cdr r))) rs)) cursors per-cursor)))))
+          (map (lambda (c rs) (map (lambda (r) (anchor-range b c (car r) (cdr r))) (taken-ranges view rs))) cursors per-cursor)))))
 
   ;; A range a command picks at point is one kill however many cursors
   ;; there are, so a yank at one cursor gets no blank line for each other.
@@ -522,7 +567,7 @@
                  (raise e)])
         (kill-cursor-ranges! view
           (map (lambda (e) (list (cons (fxmin (car e) (cdr e)) (fxmax (car e) (cdr e))))) ends)
-          (lambda (c rs) (ranges-kill b (buffers:fitted-ranges b (caar rs) (cdar rs))))
+          (lambda (c rs) (taken-kill view rs))
           (fx< (cdar ends) (caar ends))
           delete?))))
 
@@ -790,7 +835,7 @@
     (unless (<= position (document:length doc))
       (assertion-violation 'editing:forward-word-position "not a position in the buffer" position))
     (let-values ([(lo hi) (stop-bounds buffer doc 1 (document:length doc))])
-      (words-from buffer doc position n lo hi (word-characters-in buffer)))))
+      (words-from buffer doc position n lo hi (word-characters-in buffer) #f))))
 
 (define line-position
   (case-lambda
@@ -892,13 +937,16 @@
   (let ([b (views:buffer view)] [primary (car (views:cursors view))] [stuck? #f])
     (replace-region-or! view region?
       (lambda (c p)
-        (let ([q (if (< n 0) (code-points-back view p (- n)) (stops-from view p n))])
+        (let* ([q (if (< n 0) (code-points-back view p (- n)) (seen-stops-from view p n))]
+               [seen (views:shown-ranges view (fxmin p q) (fxmax p q))])
           (cond
             [(instead? c p)]
-            [(not (fx= q p))
-             (let ([at (delete-fitted! b (fxmin p q) (fxmax p q))])
+            [(pair? seen)
+             (let ([at (delete-ranges! b (map (lambda (r) (anchor-range b c (car r) (cdr r))) seen) p)])
                (forget-temporary! c)
-               (place-kept! view c (or at p) #f))]
+               ;; Hidden markup may lie between the cursor and what C-d
+               ;; took, and a cursor at a link's end stays in the link.
+               (place-kept! view c (if (> n 0) (fxmin p at) at) #f))]
             [(and (eq? c primary) (not (= n 0))) (set! stuck? #t)]))))
     (when stuck? (edge-error who n))))
 
@@ -1287,9 +1335,9 @@
 (define (%move-words who n)
   (let* ([view (views:command-view who)] [b (views:buffer view)] [doc (buffers:document b)] [extra (word-characters-in b)])
     (let*-values ([(lo hi) (content-bounds view doc)]
-                  [(q edge?) (word-motion b doc (views:point view) n lo hi extra)])
+                  [(q edge?) (word-motion b doc (views:point view) n lo hi extra view)])
       (move-cursors! who view (if edge? 0 n)
-        (lambda (c doc lo hi) (values (words-from b doc (views:cursor-point c) n lo hi extra) #f))))))
+        (lambda (c doc lo hi) (values (words-from b doc (views:cursor-point c) n lo hi extra view) #f))))))
 
 (commands:define-command (forward-word [n (commands:prefix-number)])
   "Moves each cursor to the end of the Nth word after it."
@@ -1339,7 +1387,7 @@
          [extending? (views:mark view)])
     (let-values ([(lo hi) (content-bounds view doc)])
       (set-cursor-marks! view
-        (lambda (c) (words-from (views:buffer view) doc (or (views:cursor-mark c) (views:cursor-point c)) n lo hi extra))))
+        (lambda (c) (words-from (views:buffer view) doc (or (views:cursor-mark c) (views:cursor-point c)) n lo hi extra view))))
     (unless extending? (say-mark! view "Mark set"))))
 
 (commands:define-command (mark-whole-buffer)
@@ -1364,7 +1412,7 @@
                           ranges))
       (assertion-violation 'editing:extract-region "not a non-empty list of ranges in the buffer" ranges))
     (apply kill-ring:join
-      (cdr (fold-right (lambda (r acc) (cons* "\n" (ranges-kill b (buffers:fitted-ranges b (car r) (cdr r))) acc))
+      (cdr (fold-right (lambda (r acc) (cons* "\n" (taken-kill view (list r)) acc))
                        '() ranges)))))
 
 (define (%kill-regions! view delete?)
@@ -1408,7 +1456,7 @@
               (cond
                 [(not n)
                  (let ([e (end-of-line doc line hi)])
-                   (if (and (%blank? (document:text doc p e)) (fx< e hi)) (fx+ e 1) e))]
+                   (if (and (fx< e hi) (for-all (lambda (r) (%blank? (document:text doc (car r) (cdr r)))) (views:shown-ranges view p e))) (fx+ e 1) e))]
                 [(> n 0)
                  (if (> (+ line n) last) hi (document:line-start doc (+ line n)))]
                 [else
@@ -1422,7 +1470,7 @@
          [extra (word-characters-in b)])
     (let-values ([(lo hi) (content-bounds view doc)])
       (kill-ends! view
-        (lambda (c) (let ([p (views:cursor-point c)]) (values p (words-from b doc p n lo hi extra))))
+        (lambda (c) (let ([p (views:cursor-point c)]) (values p (words-from b doc p n lo hi extra view))))
         #t))))
 
 (commands:define-command (kill-word [n (commands:prefix-number)])
@@ -1524,7 +1572,7 @@
               (when (fx< x lo)
                 (error 'editing:transpose-chars "beginning of buffer"))
               (let ([a (document:token doc x)] [z (document:token doc (fx+ x 1))])
-                (unless (and (char? a) (char? z))
+                (unless (and (char? a) (char? z) (null? (views:hidden-ranges view x (fx+ x 2))))
                   (error 'editing:transpose-chars "no two characters to transpose"))
                 (buffers:replace! b x (fx+ x 2) (string z a))
                 (move-kept! view c (if end? p (fx+ p 1)))))))))))
@@ -1536,10 +1584,10 @@
       (lambda (c p m)
         (let ([doc (buffers:document b)])
           (let-values ([(lo hi) (content-bounds view doc)])
-            (let* ([start1 (words-from b doc p -1 lo hi extra)]
-                   [end1 (words-from b doc start1 1 lo hi extra)]
-                   [end2 (words-from b doc end1 1 lo hi extra)]
-                   [start2 (words-from b doc end2 -1 lo hi extra)]
+            (let* ([start1 (words-from b doc p -1 lo hi extra view)]
+                   [end1 (words-from b doc start1 1 lo hi extra view)]
+                   [end2 (words-from b doc end1 1 lo hi extra view)]
+                   [start2 (words-from b doc end2 -1 lo hi extra view)]
                    [first (cons (fxmin start1 end1) (fxmax start1 end1))]
                    [second (cons (fxmin start2 end2) (fxmax start2 end2))]
                    [a (if (fx> (car first) (car second)) second first)]
@@ -1604,14 +1652,15 @@
       (lambda (c p m)
         (let ([doc (buffers:document b)])
           (let-values ([(lo hi) (content-bounds view doc)])
-            (let* ([q (words-from b doc p n lo hi extra)]
-                   [delta (recase! b (fxmin p q) (fxmax p q) convert)])
+            (let* ([q (words-from b doc p n lo hi extra view)]
+                   [delta (fold-left (lambda (delta r) (fx+ delta (recase! b (car r) (cdr r) convert))) 0
+                            (reverse (views:shown-ranges view (fxmin p q) (fxmax p q))))])
               (move-kept! view c (fx+ (fxmax p q) delta)))))))))
 
 (define (%case-region who convert)
   (let* ([view (views:command-view who)] [b (views:buffer view)])
     (check-regions who view)
-    (let ([selected (selected-ranges view (lambda (c) #t))])
+    (let ([selected (selected-ranges view (lambda (c) #t) seen-ranges)])
       (each-cursor view
         (lambda (c p m)
           ;; From the last range, so each is converted where it was read;
@@ -2421,7 +2470,7 @@
   (let ([view (layout:selected-view)])
     (when (and view (views:buffer view) (not (buffers:with-buffer (views:buffer view) (keys:secret?))))
       (let* ([c (car (views:cursors view))] [rs (views:region-bounds view c)])
-        (when (exists (lambda (r) (pair? (buffers:fitted-ranges (views:buffer view) (car r) (cdr r)))) rs)
+        (when (pair? (fitted-ranges (views:buffer view) (taken-ranges view rs)))
           (set! %primary (extract-region view c rs)))))))
 
 (define %saved-at #f)
@@ -2620,8 +2669,14 @@
 
 (commands:define-command (input-replace view from to text)
   "Replaces the text from FROM to TO with TEXT, leaving point after it, as an input method's edit does; runs each edit a page makes natively."
-  (let* ([b (views:buffer view)] [primary (car (views:cursors view))] [edit (buffers:replace! b from to text)])
-    (place-cursor! view primary (fx+ (buffers:edit-start edit) (buffers:piece-length (buffers:edit-inserted edit))) #f)))
+  (let* ([b (views:buffer view)] [primary (car (views:cursors view))]
+         ;; As C-d and DEL do, an erasure of one character leaves the
+         ;; element it is in; a longer one is of a word or a region.
+         [erases? (and (string=? text "") (not (eqv? (views:next-stop view from) to)))]
+         [seen ((if erases? taken-ranges seen-ranges) view (list (cons from to)))])
+    (for-each (lambda (r) (buffers:replace! b (car r) (cdr r) "")) (reverse (cdr seen)))
+    (let ([edit (buffers:replace! b (caar seen) (cdar seen) text)])
+      (place-cursor! view primary (fx+ (buffers:edit-start edit) (buffers:piece-length (buffers:edit-inserted edit))) #f))))
 
 ;; The carets each page's refused selects put in text that had changed, as
 ;; the view's mark and the place's name, and the numbers of the edits
@@ -2678,7 +2733,8 @@
     (let ([anchor (views:input-position view item (cdr (or (assoc "anchor" item) '(#f . #f))) #f)]
           [head (views:input-position view item (cdr (or (assoc "head" item) '(#f . #f))) #f)])
       (hashtable-delete! %unplaced client)
-      (views:call-with-view view (lambda () (keys:run-as-input client %select-input view anchor head))))))
+      (views:call-selecting-by-finger view
+        (lambda () (views:call-with-view view (lambda () (keys:run-as-input client %select-input view anchor head))))))))
 
 ;; The page divides text into grapheme clusters, so it can move by
 ;; characters only where a cursor stops between those alone.

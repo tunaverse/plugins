@@ -37,7 +37,7 @@
                                   property)))
 
 (test "every face the plugin defines has a rule of its own in its stylesheet, which styles no other name"
-  (check-equal? 78 (length defined-faces))
+  (check-equal? 80 (length defined-faces))
   (check-equal? '() (filter (lambda (f) (not (member f styled-faces))) defined-faces))
   (check-equal? '() (filter (lambda (f) (not (member f defined-faces))) styled-faces)))
 
@@ -63,7 +63,7 @@
       (string-append "--" (hyphens face) "-" suffix)))
 
 (test "each face rule declares the seven properties, each reading the face's own token first and ending in a default or revert-layer"
-  (check-equal? 250
+  (check-equal? 258
     (length (filter (lambda (r) (string=? "defaults.faces" (design-tokens-test/css:rule-layer r)))
                     (apply append (map design-tokens-test/css:file-rules face-stylesheets)))))
   (check-equal? '()
@@ -139,11 +139,21 @@
 (test "a background is background-color, never the shorthand, so views' hover overlay survives"
   (check-equal? '() (filter (lambda (r) (assoc "background" (design-tokens-test/css:rule-declarations r))) (apply append (map design-tokens-test/css:file-rules face-stylesheets)))))
 
-(test "a node a match covers is no face rule: it stays in defaults, reading the match faces' background tokens"
+(test "a rule that is not a face's own stays in defaults: a node a match covers reads the match faces' background tokens, a view in the reading font takes the prose line height, and a heading's text the size its line has"
   (check-equal? '(("defaults" ".view .node[data-face=\"match\"] > *" "var(--faces-match-background, var(--tuna-match))")
-                  ("defaults" ".view .node[data-face=\"match.other\"] > *" "var(--faces-match-other-background, var(--tuna-match-other))"))
+                  ("defaults" ".view .node[data-face=\"match.other\"] > *" "var(--faces-match-other-background, var(--tuna-match-other))")
+                  ("defaults" ".view > [data-face=\"variable-pitch\"]" "var(--tuna-line-height-prose)")
+                  ("defaults" "[data-line-face*=\"markup.heading.\"] [data-face^=\"markup.heading.\"]" "inherit"))
     (map (lambda (r) (list (design-tokens-test/css:rule-layer r) (design-tokens-test/css:rule-selector r) (cdar (design-tokens-test/css:rule-declarations r))))
          (filter (lambda (r) (and (design-tokens-test/css:search (design-tokens-test/css:rule-selector r) "data-face" 0) (not (face-rule? r)))) faces-rules))))
+
+(test "a code block's lines have one background and a quote's lines a bar at their start, from the faces' own tokens first"
+  (define (value selector property)
+    (design-tokens-test/css:declaration (find (lambda (r) (string=? selector (design-tokens-test/css:rule-selector r))) faces-rules) property))
+  (check-equal? "--faces-markup-raw-block-background"
+    (car (design-tokens-test/css:var-chain (value "[data-line-face~=\"markup.raw.block\"]" "background-color"))))
+  (check-equal? "var(--tuna-border-width-2) solid var(--faces-markup-quote-border, var(--tuna-border-strong))"
+    (value "[data-line-face~=\"markup.quote\"]" "border-inline-start")))
 
 (test "views has no rule giving the region's band way to a span above it, and chat's diff lines take their backgrounds from the diff faces alone"
   (check-equal? '() (filter (lambda (r) (design-tokens-test/css:search (design-tokens-test/css:rule-selector r) "above-region:not" 0)) (design-tokens-test/css:file-rules "views/views.css")))

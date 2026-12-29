@@ -5,4 +5,96 @@
     white-space: pre-wrap;
     max-inline-size: 72ch;
   }
+
+  .markdown-bullet,
+  .markdown-box {
+    display: inline-block;
+    text-align: center;
+  }
+
+  .markdown-bullet,
+  .markdown-box {
+    inline-size: 1ch;
+  }
+
+  /* The browser would check the box itself; the press is for the text's
+     box under it. */
+  .markdown-box > input {
+    pointer-events: none;
+    margin-block: 0;
+    /* Wider than its place, so that a task's text is where a bullet's is. */
+    margin-inline: calc((1ch - 1em) / 2);
+    inline-size: 1em;
+    block-size: 1em;
+    vertical-align: -0.125em;
+    accent-color: var(--tuna-accent);
+  }
+
+  .markdown-picture {
+    cursor: auto;
+  }
+
+  /* As high as the picture, so that the region's colour is behind all of
+     it, through which it shows. */
+  .markdown-picture:has(> .rich-text-image) {
+    display: inline-block;
+    max-inline-size: 100%;
+  }
+
+  [data-region] > .markdown-picture > .rich-text-image {
+    opacity: 0.6;
+  }
+
+  [data-region] > .markdown-table :is(.rich-text-table-cell, .rich-text-code) {
+    background-color: transparent;
+  }
+
+  /* The lines around a table give it its room. */
+  .markdown-table .rich-text-table {
+    margin-block: 0;
+  }
+
+  /* A press anywhere in a cell is on its text. */
+  .markdown-table .rich-text-table-cell {
+    padding: 0;
+  }
+
+  .markdown-cell {
+    display: block;
+    min-block-size: 1lh;
+    padding: var(--tuna-space-1) var(--tuna-space-3);
+  }
+
+  /* The bar of a callout that no quote is around. */
+  .line[data-line-face~="markdown.callout"] {
+    border-inline-start-color: var(--markdown-callout-color, var(--tuna-text-muted));
+  }
+
+  .line[data-line-face~="markdown.callout.note"] {
+    border-inline-start-color: var(--markdown-callout-note-color, var(--tuna-info));
+  }
+
+  .line[data-line-face~="markdown.callout.tip"] {
+    border-inline-start-color: var(--markdown-callout-tip-color, var(--tuna-success));
+  }
+
+  .line[data-line-face~="markdown.callout.important"] {
+    border-inline-start-color: var(--markdown-callout-important-color, var(--tuna-violet-11));
+  }
+
+  .line[data-line-face~="markdown.callout.warning"] {
+    border-inline-start-color: var(--markdown-callout-warning-color, var(--tuna-warning));
+  }
+
+  .line[data-line-face~="markdown.callout.caution"] {
+    border-inline-start-color: var(--markdown-callout-caution-color, var(--tuna-error));
+  }
+
+  .markdown-rule {
+    display: inline-block;
+    inline-size: 100%;
+    block-size: 1lh;
+    vertical-align: top;
+    background: linear-gradient(var(--tuna-border-strong) 0 0) center / 100% var(--tuna-border-width) no-repeat;
+  }
 }

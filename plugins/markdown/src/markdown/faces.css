@@ -102,4 +102,64 @@
     font-size: var(--markdown-code-block-font-size, revert-layer);
     text-decoration: var(--markdown-code-block-text-decoration, revert-layer);
   }
+
+  [data-face="markdown.callout"] {
+    color: var(--markdown-callout-color, var(--tuna-text-muted));
+    background-color: var(--markdown-callout-background, revert-layer);
+    font-weight: var(--markdown-callout-font-weight, var(--tuna-font-weight-semibold));
+    font-style: var(--markdown-callout-font-style, revert-layer);
+    font-family: var(--markdown-callout-font-family, revert-layer);
+    font-size: var(--markdown-callout-font-size, revert-layer);
+    text-decoration: var(--markdown-callout-text-decoration, revert-layer);
+  }
+
+  [data-face="markdown.callout.note"] {
+    color: var(--markdown-callout-note-color, var(--tuna-info));
+    background-color: var(--markdown-callout-note-background, var(--markdown-callout-background, revert-layer));
+    font-weight: var(--markdown-callout-note-font-weight, var(--markdown-callout-font-weight, var(--tuna-font-weight-semibold)));
+    font-style: var(--markdown-callout-note-font-style, var(--markdown-callout-font-style, revert-layer));
+    font-family: var(--markdown-callout-note-font-family, var(--markdown-callout-font-family, revert-layer));
+    font-size: var(--markdown-callout-note-font-size, var(--markdown-callout-font-size, revert-layer));
+    text-decoration: var(--markdown-callout-note-text-decoration, var(--markdown-callout-text-decoration, revert-layer));
+  }
+
+  [data-face="markdown.callout.tip"] {
+    color: var(--markdown-callout-tip-color, var(--tuna-success));
+    background-color: var(--markdown-callout-tip-background, var(--markdown-callout-background, revert-layer));
+    font-weight: var(--markdown-callout-tip-font-weight, var(--markdown-callout-font-weight, var(--tuna-font-weight-semibold)));
+    font-style: var(--markdown-callout-tip-font-style, var(--markdown-callout-font-style, revert-layer));
+    font-family: var(--markdown-callout-tip-font-family, var(--markdown-callout-font-family, revert-layer));
+    font-size: var(--markdown-callout-tip-font-size, var(--markdown-callout-font-size, revert-layer));
+    text-decoration: var(--markdown-callout-tip-text-decoration, var(--markdown-callout-text-decoration, revert-layer));
+  }
+
+  [data-face="markdown.callout.important"] {
+    color: var(--markdown-callout-important-color, var(--tuna-violet-11));
+    background-color: var(--markdown-callout-important-background, var(--markdown-callout-background, revert-layer));
+    font-weight: var(--markdown-callout-important-font-weight, var(--markdown-callout-font-weight, var(--tuna-font-weight-semibold)));
+    font-style: var(--markdown-callout-important-font-style, var(--markdown-callout-font-style, revert-layer));
+    font-family: var(--markdown-callout-important-font-family, var(--markdown-callout-font-family, revert-layer));
+    font-size: var(--markdown-callout-important-font-size, var(--markdown-callout-font-size, revert-layer));
+    text-decoration: var(--markdown-callout-important-text-decoration, var(--markdown-callout-text-decoration, revert-layer));
+  }
+
+  [data-face="markdown.callout.warning"] {
+    color: var(--markdown-callout-warning-color, var(--tuna-warning));
+    background-color: var(--markdown-callout-warning-background, var(--markdown-callout-background, revert-layer));
+    font-weight: var(--markdown-callout-warning-font-weight, var(--markdown-callout-font-weight, var(--tuna-font-weight-semibold)));
+    font-style: var(--markdown-callout-warning-font-style, var(--markdown-callout-font-style, revert-layer));
+    font-family: var(--markdown-callout-warning-font-family, var(--markdown-callout-font-family, revert-layer));
+    font-size: var(--markdown-callout-warning-font-size, var(--markdown-callout-font-size, revert-layer));
+    text-decoration: var(--markdown-callout-warning-text-decoration, var(--markdown-callout-text-decoration, revert-layer));
+  }
+
+  [data-face="markdown.callout.caution"] {
+    color: var(--markdown-callout-caution-color, var(--tuna-error));
+    background-color: var(--markdown-callout-caution-background, var(--markdown-callout-background, revert-layer));
+    font-weight: var(--markdown-callout-caution-font-weight, var(--markdown-callout-font-weight, var(--tuna-font-weight-semibold)));
+    font-style: var(--markdown-callout-caution-font-style, var(--markdown-callout-font-style, revert-layer));
+    font-family: var(--markdown-callout-caution-font-family, var(--markdown-callout-font-family, revert-layer));
+    font-size: var(--markdown-callout-caution-font-size, var(--markdown-callout-font-size, revert-layer));
+    text-decoration: var(--markdown-callout-caution-text-decoration, var(--markdown-callout-text-decoration, revert-layer));
+  }
 }

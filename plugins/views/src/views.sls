@@ -37,6 +37,12 @@
   "The factor by which each step of views:text-scale multiplies the size of a view's text.")
 (options:define-option text-scale-limits '(-8 . 8) (lambda (v) (and (pair? v) (fixnum? (car v)) (fixnum? (cdr v)) (fx<= (car v) 0 (cdr v))))
   "The fewest and the most steps, as a pair, that the text-scale commands take a buffer's scale to.")
+(options:define-option hide-markup? #f boolean?
+  "Whether a view leaves out the characters marked as markup in views:markup, except in an element that shows them for one of its cursors.")
+(options:define-option text-face #f (lambda (v) (or (not v) (symbol? v)))
+  "The face of all of a view's text, as Emacs's buffer-face-mode gives a buffer one, such as faces:variable-pitch; #f for none. Read in the view, as views:wrap-lines is.")
+(options:define-option text-width #f (lambda (v) (or (not v) (and (fixnum? v) (fx> v 0))))
+  "How many columns wide the text of a view whose lines wrap is at most, centred in the view; #f for the view's width. A column is one of the view's own font, whatever views:text-face draws the text in.")
 (options:define-option cursor-visible #t boolean?
   "Whether a view draws its cursors.")
 (options:define-option hand-scroll-moves-point #t boolean?
@@ -55,6 +61,35 @@
 
 (tables:define-table previews
   "Commands whose effect the page shows before Tuna runs them, as keys; each value names one of the page's preview kinds, which advice of views:preview-kind may replace or withhold, or is #f for one that shows nothing until Tuna has run it. A command a keymap puts in the place of another with keys:remap!, and with no entry here, shows as that other does; Tuna's screen puts right what the page guessed wrong.")
+
+;; A span with the value hidden marks characters of one line as markup,
+;; and one with the value ((hidden . DATUM)) as markup drawn as that datum
+;; where it is hidden, as a rule for the characters that ask for one; with
+;; (below . #t) in the value too, that datum is drawn under the line that
+;; the characters are on while they show.
+;; A span with another value is an element, and that says which cursors
+;; show the markup it holds in no smaller element: touching, those in it
+;; or at either end; line, those anywhere on its lines; none, only those
+;; that typing or a search left strictly within that markup. An element
+;; does not count the characters to hide at its ends, since an edit moves
+;; a span but no number in its value.
+(buffers:define-layer markup (evaporate))
+
+;; A span with the value ((hidden . DATUM)) over whole lines, from the
+;; first one's start to the last one's end, is markup as an element of
+;; line is, drawn as that datum in the lines' place, as a table for the
+;; lines that write one. (seen . PLACES) in the value says what of the text
+;; the datum shows, or a deletion there would take none of it: a list for
+;; each place that holds text by itself, as a cell, of the ranges shown in
+;; it, counted from the span's start. (elements . RANGES), counted so too,
+;; are the stretches of that text that hold markup the datum does not show,
+;; as an element of the other layer does.
+(buffers:define-layer markup-lines (evaporate))
+
+;; How text looks where its markup is hidden, as a heading's size that its
+;; marks no longer tell: spans drawn as any layer's, but only in a view
+;; whose views:hide-markup? is on.
+(buffers:define-layer unmarked-look (priority -5) (evaporate))
 
 (tables:define-table span-properties
   "Maps a key of a span's value to a procedure that returns attributes for the span's element.")
@@ -133,13 +168,14 @@
    place-view! draw-view current-context context-view context-client in-line? make-context children-html drawing? own-element
    claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill note-withdrawn after-batch view-facts pointer-item posn-of-item listed-preview-kind input-endpoint note-receipt posn-keymaps forget-client!
    posn-record? make-posn-record posn-record-view posn-record-point posn-record-node posn-record-keymaps
-   posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state token-mark view-mark-text
+   posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state token-mark text-mark view-mark-text
    view-client page-view! raise-scroll-limit page-to-end! recenter! follows-point? leader-of region-ranges-of
    foot-position edges-in view-edges? view-edges-start view-edges-end view-edges-first view-edges-last view-edges-across view-edges-at-end?
    watch-in move-to-row! bare-answer? skip-undrawn-questions! landing-carried move-rows
    face-attributes title-attributes range-attributes text-spans-html
    anchor-record? anchor-record-id anchor-record-view anchor-record-spot anchor-record-gone?
-   new-anchor! forget-anchor! anchor-of-id anchor-drawn-for? drawn-ranges-of drawn-gutter-size)
+   new-anchor! forget-anchor! anchor-of-id anchor-drawn-for? drawn-ranges-of drawn-gutter-size
+   hidden-markup hides-markup? unseen-markup unseen-in-lines ranges-seen breaks-between hidden-range-lines? hidden-unseen? keymap-mark-text hidden-range-start hidden-range-end hidden-range-element hidden-ends drawn-datum-position set-markup-range! select-by-finger!)
 
   (define main-thread (get-thread-id))
 
@@ -170,14 +206,15 @@
             (mutable items) (mutable items-key) (mutable drawn) (mutable next-item) (mutable leader)
             (mutable previous) (mutable next) (mutable preview) (mutable unclaimed?)
             (mutable place-number) (mutable place-by) (mutable place-input) (mutable version) (mutable log) (mutable rows) (mutable wrap)
-            (mutable drawn-version) (mutable follow-number) (mutable far-checked?) (mutable end-number) (mutable foot))
+            (mutable drawn-version) (mutable follow-number) (mutable far-checked?) (mutable end-number) (mutable foot)
+            (mutable markup-range) (mutable held-markup) (mutable line-blocks))
     (protocol
       (lambda (new)
         (lambda (id name buffer place folds narrowing saved?)
           (new id name buffer '() place #f (make-eq-hashtable)
                folds narrowing '() '() saved? #f #f 0 (make-eqv-hashtable) #f 0 1 #f
                '() '() #f #f
-               (next-number!) #f #f 0 '() #f 'unknown #f 0 #t #f #f)))))
+               (next-number!) #f #f 0 '() #f 'unknown #f 0 #t #f #f #f #f '())))))
 
   ;; A place is what every page shows of a view, as anchors that edits
   ;; move: SPOT, the start of the row at the top edge, and SHARE of that
@@ -320,6 +357,59 @@
       (lambda (new)
         (lambda (view point mark) (new view point mark 1 #f #f)))))
 
+  (define-record-type markup-showing
+    (sealed #t)
+    (fields places range))
+
+  ;; Markup that shows or hides under a held button would move the text a
+  ;; drag is taking, so what showed at the press shows until the release,
+  ;; wherever the cursors go. UNTIL is #f, or for a selection a finger is
+  ;; still making, whose end no page tells, the point and mark it gave
+  ;; last: it is being made until something else moves either.
+  (define-record-type held-markup
+    (sealed #t)
+    (fields places range until))
+
+  (define (held-places v showing) (map (lambda (p) (make-spot (view-record-buffer v) p #f)) (markup-showing-places showing)))
+
+  (define (hold-markup! v)
+    (let ([b (view-record-buffer v)])
+      (when (and b (buffers:live? b) (holds-markup? b))
+        (let ([showing (markup-showing-now v)])
+          (view-record-held-markup-set! v (make-held-markup (held-places v showing) (markup-showing-range showing) #f))))))
+
+  (define (select-by-finger! v thunk)
+    (let* ([b (view-record-buffer v)] [showing (and b (holds-markup? b) (markup-showing-now v))] [places (and showing (held-places v showing))])
+      (thunk)
+      (let ([held (view-record-held-markup v)] [c (car (view-record-cursors v))])
+        (when (and showing (eq? b (view-record-buffer v)) (buffers:live? b) (or (not held) (held-markup-until held)))
+          (view-record-held-markup-set! v
+            (let ([p (point-of c)] [m (mark-of c)])
+              (and m (not (fx= m p))
+                   (make-held-markup places (markup-showing-range showing) (cons (make-spot b p #f) (make-spot b m #f))))))))))
+
+  ;; A page that goes without a word never tells of its release, and its
+  ;; client is kept a while for it to come back.
+  (define (button-held?)
+    (let ([connected (web:clients)])
+      (exists (lambda (c) (memq c connected)) (vector->list (hashtable-keys presses)))))
+
+  (define (still-held? v held)
+    (let ([until (held-markup-until held)] [cs (view-record-cursors v)])
+      (if until
+          (and (null? (cdr cs)) (fx= (point-of (car cs)) (spot-position (car until))) (eqv? (mark-of (car cs)) (spot-position (cdr until))))
+          (button-held?))))
+
+  ;; A hold that is over is dropped, or a selection made again at the same
+  ;; places would bring it back.
+  (define (markup-showing-now v)
+    (let ([held (view-record-held-markup v)])
+      (when (and held (not (still-held? v held))) (view-record-held-markup-set! v #f)))
+    (let ([held (view-record-held-markup v)])
+      (if held
+          (make-markup-showing (map spot-position (held-markup-places held)) (held-markup-range held))
+          (make-markup-showing (map point-of (view-record-cursors v)) (view-record-markup-range v)))))
+
   ;; Where a move by rows puts one cursor: POSITION on SIDE, with GOAL-X
   ;; the goal the run of moves keeps.
   (define-record-type row-landing
@@ -333,7 +423,7 @@
 
   (define-record-type view-option
     (sealed #t)
-    (fields option value owner))
+    (fields option value owner buffer))
 
   (define-record-type anchor-record
     (sealed #t)
@@ -818,6 +908,9 @@
             (when b (hashtable-update! by-buffer b (lambda (vs) (cons v vs)) '()))
             (view-record-buffer-set! v b)
             (view-record-foot-set! v #f)
+            (view-record-markup-range-set! v #f)
+            (view-record-held-markup-set! v #f)
+            (view-record-line-blocks-set! v '())
             (view-record-shown-count-set! v (fx+ (view-record-shown-count v) 1))
             (leave-end! v)
             (rows-replaced! v)))
@@ -1202,11 +1295,13 @@
   ;; by start, and the spans they cover, merged where folds overlap, whose
   ;; starts and ends both rise. An index lasts while the view's folds and
   ;; its buffer's version do, since folds move only when either changes.
+  ;; Lines drawn as something else are rows as a fold's are, so they are
+  ;; among the spans, but no fold, so not among the ranges.
   ;; CARRIED is the rows of the index for the version before, which an
   ;; edit leaves standing away from it.
   (define-record-type fold-index
     (sealed #t)
-    (fields folds buffer version ranges spans (mutable rows) (mutable carried)))
+    (fields folds blocks buffer version ranges spans (mutable rows) (mutable carried)))
 
   (define fold-indexes (make-weak-eq-hashtable))
 
@@ -1221,14 +1316,18 @@
   (define (fold-index-of v)
     (let* ([b (view-record-buffer v)] [version (and b (buffers:version b))]
            [i (eq-hashtable-ref fold-indexes v #f)])
-      (if (and i (eq? (fold-index-folds i) (view-record-folds v)) (eq? (fold-index-buffer i) b)
-               (eqv? (fold-index-version i) version))
+      (define (same-folds?)
+        (and (eq? (fold-index-folds i) (view-record-folds v)) (eq? (fold-index-blocks i) (view-record-line-blocks v)) (eq? (fold-index-buffer i) b)))
+      (define (by-start ranges) (list-sort (lambda (x y) (fx< (car x) (car y))) ranges))
+      (if (and i (same-folds?) (eqv? (fold-index-version i) version))
           i
-          (let* ([ranges (list-sort (lambda (x y) (fx< (car x) (car y)))
-                                    (map (lambda (f) (cons (fold-from f) (fold-to f))) (live-folds v)))]
-                 [carried (and i (eq? (fold-index-folds i) (view-record-folds v)) (eq? (fold-index-buffer i) b)
-                               (or (fold-index-rows i) (fold-index-carried i)))]
-                 [i (make-fold-index (view-record-folds v) b version (list->vector ranges) (merged-spans ranges) #f carried)])
+          (let* ([ranges (by-start (map (lambda (f) (cons (fold-from f) (fold-to f))) (live-folds v)))]
+                 [blocks (fold-left
+                           (lambda (acc k) (let ([s (line-block-from k)] [e (line-block-to k)]) (if (fx< s e) (cons (cons s e) acc) acc)))
+                           '() (view-record-line-blocks v))]
+                 [carried (and i (same-folds?) (or (fold-index-rows i) (fold-index-carried i)))]
+                 [i (make-fold-index (view-record-folds v) (view-record-line-blocks v) b version (list->vector ranges)
+                                     (merged-spans (if (null? blocks) ranges (by-start (append blocks ranges)))) #f carried)])
             (eq-hashtable-set! fold-indexes v i)
             i))))
 
@@ -1257,6 +1356,243 @@
                   acc
                   (loop (fx- j 1) (let ([r (vector-ref ranges j)]) (if (fx<= p (cdr r)) (cons r acc) acc)))))))))
 
+  ;; Drawing, motion and the commands that delete all ask this, so none
+  ;; hides or passes over what another does not. A range an edit broke
+  ;; across lines is shown, since leaving it out would join them, but one
+  ;; that stands for whole LINES; and one in a fold is left to the fold.
+  (define-record-type hidden-range
+    (sealed #t)
+    (fields start end element value lines?))
+
+  (define (hidden-range-datum r) (let ([value (hidden-range-value r)]) (if (pair? value) (cdar value) "")))
+
+  (define (hidden-unseen? r) (equal? (hidden-range-datum r) ""))
+
+  (define (hidden-ends r) (cons (hidden-range-start r) (hidden-range-end r)))
+
+  ;; Most buffers have no markup to hide, and this is asked several times
+  ;; in every motion, so it must cost them next to nothing.
+  (define (holds-markup? b) (or (buffers:spans? b markup) (buffers:spans? b markup-lines)))
+
+  (define (hides-markup? v b) (and (holds-markup? b) (with-view-bound v b hide-markup?)))
+
+  (define (hidden-markup v b from to)
+    (let ([marked (if (holds-markup? b) (marked-ranges b from to) '())])
+      (if (or (null? marked) (not (with-view-bound v b hide-markup?)))
+          '()
+          (let ([doc (buffers:document b)] [showing (markup-showing-now v)])
+            (filter (lambda (r) (and (drawable? v doc r) (not (markup-shown? b doc showing (hidden-range-element r))))) marked)))))
+
+  (define (drawable? v doc r)
+    (let ([start (hidden-range-start r)] [end (hidden-range-end r)])
+      (and (fx< start end)
+           (if (hidden-range-lines? r)
+               (not (cut-short? v start end))
+               (fx= (document:line doc start) (document:line doc end)))
+           (not (folded-whole? v start end)))))
+
+  ;; Lines drawn as one thing cannot be drawn in part, as a view narrowed
+  ;; to some of them or a fold over some of them needs.
+  (define (cut-short? v start end)
+    (let-values ([(lo hi) (bounds-of v)])
+      (or (fx< start lo) (fx> end hi)
+          (and (pair? (view-record-folds v))
+               (or (exists (lambda (f) (fx< (car f) start (cdr f))) (folds-holding v start))
+                   (let* ([ranges (fold-index-ranges (fold-index-of v))] [k (count-below ranges start car)])
+                     (and (fx< k (vector-length ranges)) (fx< (car (vector-ref ranges k)) end))))))))
+
+  (define (underdrawn-markup v b from to)
+    (let ([marked (if (hides-markup? v b)
+                      (filter (lambda (r) (let ([value (hidden-range-value r)]) (and (pair? value) (assq 'below value)))) (marked-ranges b from to))
+                      '())])
+      (if (null? marked)
+          '()
+          (let ([doc (buffers:document b)] [showing (markup-showing-now v)])
+            (filter (lambda (r) (and (drawable? v doc r) (markup-shown? b doc showing (hidden-range-element r)))) marked)))))
+
+  (define (marked-ranges b from to)
+    (let-values ([(hidden elements) (partition (lambda (s) (let ([v (caddr s)]) (or (eq? v 'hidden) (pair? v)))) (buffers:spans (buffers:layer b markup) from to))]
+                 [(lines) (marked-lines b from to)])
+      (let loop ([hidden hidden] [elements elements] [open '()] [acc '()])
+        (cond
+          [(null? hidden)
+           (if (null? lines)
+               (reverse acc)
+               (list-sort (lambda (x y) (fx< (hidden-range-start x) (hidden-range-start y))) (append lines (reverse acc))))]
+          [(and (pair? elements) (fx<= (caar elements) (caar hidden)))
+           (loop hidden (cdr elements) (cons (car elements) open) acc)]
+          [else
+           (let* ([start (caar hidden)] [end (cadar hidden)] [value (caddar hidden)] [open (filter (lambda (e) (fx> (cadr e) start)) open)])
+             (loop (cdr hidden) elements open
+                   (cons (make-hidden-range start end (or (innermost open end) (list start end 'touching))
+                                            value #f)
+                         acc)))]))))
+
+  (define (marked-lines b from to)
+    (map (lambda (s) (make-hidden-range (car s) (cadr s) (list (car s) (cadr s) 'touching) (caddr s) #t))
+         (buffers:spans (buffers:layer b markup-lines) from to)))
+
+  (define (seen-places r)
+    (let ([start (hidden-range-start r)] [end (hidden-range-end r)] [seen (assq 'seen (hidden-range-value r))])
+      (define (at offset) (fxmin end (fx+ start offset)))
+      (if seen (map (lambda (place) (map (lambda (x) (cons (at (car x)) (at (cdr x)))) place)) (cdr seen)) '())))
+
+  ;; From START to END less RANGES, which are in order of their starts.
+  (define (without ranges start end)
+    (let loop ([rs ranges] [from start] [acc '()])
+      (define (with to) (if (fx< from to) (cons (cons from to) acc) acc))
+      (if (null? rs)
+          (reverse (with end))
+          (loop (cdr rs) (fxmax from (cdar rs)) (with (fxmin end (caar rs)))))))
+
+  (define (in-order ranges) (list-sort (lambda (x y) (fx< (car x) (car y))) ranges))
+
+  (define (seen-in r) (apply append (seen-places r)))
+
+  (define (unseen-in r) (without (seen-in r) (hidden-range-start r) (hidden-range-end r)))
+
+  (define (elements-in r)
+    (let ([start (hidden-range-start r)] [end (hidden-range-end r)] [elements (assq 'elements (hidden-range-value r))])
+      (if elements (map (lambda (e) (cons (fxmin end (fx+ start (car e))) (fxmin end (fx+ start (cdr e))))) (cdr elements)) '())))
+
+  ;; What the user sees of START to END, in order. Markup of an element the
+  ;; user cannot see goes only with all of the element: one that lies
+  ;; between the two, or for a deletion, which is TAKEN?, one whose every
+  ;; character the user sees does, though its markup lies outside them.
+  (define (ranges-seen v b start end taken?)
+    (define (inside? e) (and (fx<= start (car e)) (fx<= (cdr e) end)))
+    (define (overlapping from to) (lambda (x) (and (fx< (car x) to) (fx< from (cdr x)))))
+    (define (emptied? seen) (and taken? (pair? seen) (for-all inside? seen)))
+    ;; What a narrowing leaves out is not the command's to delete.
+    (define (in-bounds? e) (let-values ([(lo hi) (bounds-of v)]) (and (fx<= lo (car e)) (fx<= (cdr e) hi))))
+    (define (outer-elements)
+      (filter (lambda (e) (and (not (inside? e)) (in-bounds? e) (emptied? (without (in-order (map hidden-ends (unseen-markup v b (car e) (cdr e)))) (car e) (cdr e)))))
+              (fold-left (lambda (acc s) (if (or (eq? (caddr s) 'hidden) (pair? (caddr s))) acc (cons (cons (car s) (cadr s)) acc)))
+                         '() (if taken? (buffers:spans (buffers:layer b markup) start end) '()))))
+    (define (block-elements r)
+      (let ([seen (seen-in r)])
+        (filter (lambda (e) (or (inside? e) (emptied? (filter (overlapping (car e) (cdr e)) seen)))) (elements-in r))))
+    (define (seen-through-markup)
+      (let-values ([(blocks others) (partition hidden-range-lines? (hidden-markup v b start end))])
+        (let* ([blocks (map (lambda (r) (cons r (block-elements r))) (remp (lambda (r) (inside? (hidden-ends r))) blocks))]
+               [outer (outer-elements)]
+               [taken (append outer (apply append (map cdr blocks)))]
+               [lo (fold-left (lambda (m e) (fxmin m (car e))) start taken)] [hi (fold-left (lambda (m e) (fxmax m (cdr e))) end taken)]
+               [others (if (and (fx= lo start) (fx= hi end)) others (remp hidden-range-lines? (hidden-markup v b lo hi)))])
+          (without
+            (in-order
+              (append
+                (filter (lambda (x) (not (exists (lambda (e) (and (fx<= (car e) (car x)) (fx<= (cdr x) (cdr e)))) outer)))
+                        (map hidden-ends
+                             (filter (lambda (r) (and (hidden-unseen? r) (let ([e (hidden-range-element r)]) (not (inside? (cons (car e) (cadr e))))))) others)))
+                (apply append
+                  (map (lambda (block)
+                         (let ([r (car block)])
+                           (filter (overlapping lo hi)
+                                   (without (in-order (append (seen-in r) (cdr block))) (hidden-range-start r) (hidden-range-end r)))))
+                       blocks))))
+            lo hi))))
+    (cond
+      [(hides-markup? v b) (seen-through-markup)]
+      [(fx= start end) '()]
+      [else (list (cons start end))]))
+
+  ;; What a page of text has between each of RANGES and the next where both
+  ;; are in places of one datum: a tab for each place on, or a line break
+  ;; where the next is on another line; or else nothing.
+  (define (breaks-between v b ranges)
+    (if (or (null? ranges) (null? (cdr ranges)))
+        '()
+        (let* ([doc (buffers:document b)]
+               [blocks (map (lambda (r) (cons r (list->vector (map caar (filter pair? (seen-places r))))))
+                            (filter hidden-range-lines? (hidden-markup v b (caar ranges) (cdar (last-pair ranges)))))])
+          (define (between p q)
+            (let ([block (find-first (lambda (x) (and (fx<= (hidden-range-start (car x)) p) (fx< q (hidden-range-end (car x))))) blocks)])
+              (if (not block)
+                  ""
+                  (let* ([starts (cdr block)] [to (fx- (count-below starts (fx+ q 1) values) 1)])
+                    (let loop ([k (fxmax 0 (fx- (count-below starts (fx+ p 1) values) 1))] [acc '()])
+                      (if (fx>= k to)
+                          (list->string (reverse acc))
+                          (loop (fx+ k 1)
+                                (cons (if (fx= (document:line doc (vector-ref starts k)) (document:line doc (vector-ref starts (fx+ k 1)))) #\tab #\newline)
+                                      acc))))))))
+          (let loop ([rs ranges])
+            (if (null? (cdr rs)) '() (cons (between (cdar rs) (caadr rs)) (loop (cdr rs))))))))
+
+  (define (unseen-in-lines v b from to)
+    (apply append
+      (map (lambda (r) (filter (lambda (x) (and (fx< (car x) to) (fx< from (cdr x)))) (unseen-in r)))
+           (filter hidden-range-lines? (hidden-markup v b from to)))))
+
+  ;; What is drawn as nothing: what is drawn as something is seen, and
+  ;; its two ends are two places.
+  (define (unseen-markup v b from to)
+    (filter hidden-unseen? (hidden-markup v b from to)))
+
+  (define (innermost elements end)
+    (fold-left
+      (lambda (best e)
+        (if (and (fx>= (cadr e) end) (or (not best) (fx< (fx- (cadr e) (car e)) (fx- (cadr best) (car best))))) e best))
+      #f elements))
+
+  (define (markup-shown? b doc showing element)
+    (let ([start (car element)] [end (cadr element)] [range (markup-showing-range showing)])
+      (or (and range (fx< (spot-position (car range)) end) (fx< start (spot-position (cdr range))))
+          (exists
+            (lambda (p)
+              (case (caddr element)
+                [(line) (fx<= (document:line doc start) (document:line doc p) (document:line doc end))]
+                [(none)
+                 (and (fx< start p end)
+                      (exists (lambda (r) (and (fx< (hidden-range-start r) p (hidden-range-end r)) (equal? (hidden-range-element r) element)))
+                              (marked-ranges b (fx- p 1) p)))]
+                [else (fx<= start p end)]))
+            (markup-showing-places showing)))))
+
+  (define (folded-whole? v start end)
+    (and (pair? (view-record-folds v)) (exists (lambda (f) (and (fx<= (car f) start) (fx<= end (cdr f)))) (folds-holding v start))))
+
+  (define (set-markup-range! v start end)
+    (let ([b (view-record-buffer v)])
+      (view-record-markup-range-set! v (and start (cons (make-spot b start #f) (make-spot b end #t))))
+      (mark-dirty!)))
+
+  ;; The markup hidden without a break on each side of P, whose two ends
+  ;; are one place on the page: P twice where there is none.
+  (define (hidden-run v b p)
+    (define size (buffer-length b))
+    (values
+      (let back ([s p])
+        (let ([r (and (fx> s 0) (find-first (lambda (r) (and (fx< (hidden-range-start r) s) (fx<= s (hidden-range-end r)))) (unseen-markup v b (fx- s 1) s)))])
+          (if r (back (hidden-range-start r)) s)))
+      (let on ([e p])
+        (let ([r (and (fx< e size) (find-first (lambda (r) (and (fx<= (hidden-range-start r) e) (fx< e (hidden-range-end r)))) (unseen-markup v b e (fx+ e 1))))])
+          (if r (on (hidden-range-end r)) e)))))
+
+  (define (hidden-around v b p)
+    (and (fx> p 0) (find-first (lambda (r) (fx< (hidden-range-start r) p (hidden-range-end r))) (hidden-markup v b (fx- p 1) p))))
+
+  (define (passed-over v b p)
+    (or (find-first (lambda (f) (fx< (car f) p (cdr f))) (folds-holding v p))
+        (and (holds-markup? b)
+             (or (let-values ([(s e) (hidden-run v b p)]) (and (fx< s p e) (cons s e)))
+                 (let ([r (hidden-around v b p)]) (and r (hidden-ends r)))))))
+
+  ;; A cursor taken from OLD into hidden markup goes to the end of it that
+  ;; it meets, or past it from there, as Emacs moves point out of invisible
+  ;; text after a command. Between two hidden ranges it stays, where the
+  ;; last character of an element was deleted and its next text is to go. Typing
+  ;; leaves a cursor in markup it has just made, which then shows, so that
+  ;; a link's address can be typed. An element that a cursor in it shows
+  ;; takes one anywhere.
+  (define (out-of-markup v b old p)
+    (let ([r (and (not (fx= old p)) (hidden-around v b p))])
+      (if (and r (eq? (caddr (hidden-range-element r)) 'none))
+          (let-values ([(s e) (if (hidden-unseen? r) (hidden-run v b p) (values (hidden-range-start r) (hidden-range-end r)))])
+            (if (if (fx< old p) (fx= old s) (not (fx= old e))) e s))
+          p)))
+
   ;; Inner folds are told first, so the maker of an outer one finds the
   ;; inner ones already open.
   (define (open-folds! v hides?)
@@ -1273,21 +1609,59 @@
   ;; unfolds makes one; more of them before the next draw, as a command
   ;; that folds every heading makes, replace every row.
   (define (change-folds! v changed folds)
+    (renumber-around! v (map (lambda (f) (cons (fold-from f) (fold-to f))) changed)
+                      (lambda () (view-record-folds-set! v folds))))
+
+  (define (renumber-around! v ranges change!)
     (let ([b (view-record-buffer v)])
       (cond
-        [(not (and b (view-record-rows v))) (view-record-folds-set! v folds)]
+        [(not (and b (view-record-rows v))) (change!)]
         [(eqv? (view-record-version v) (view-record-drawn-version v))
          (with-view-bound v b
            (lambda ()
              (let ([doc (buffers:document b)])
                (let-values ([(a z) (whole-stretches v doc
-                                     (apply fxmin (map fold-from changed))
-                                     (apply fxmax (map fold-to changed)))])
-                 (view-record-folds-set! v folds)
+                                     (apply fxmin (map car ranges))
+                                     (apply fxmax (map cdr ranges)))])
+                 (change!)
                  (step-change! v doc a z a 'as-now)))))]
         [else
-         (view-record-folds-set! v folds)
+         (change!)
          (renumbered! v)])))
+
+  (define-record-type line-block
+    (sealed #t)
+    (fields start end datum places?))
+
+  (define (line-block-from k) (spot-position (line-block-start k)))
+  (define (line-block-to k) (spot-position (line-block-end k)))
+
+  ;; Which lines are drawn so follows the cursors, so it is settled as a
+  ;; view is drawn; between draws its rows are those of the last one.
+  (define (sync-line-blocks! v b doc)
+    (define (same? k r)
+      (and (fx= (line-block-from k) (hidden-range-start r)) (fx= (line-block-to k) (hidden-range-end r))
+           (equal? (line-block-datum k) (hidden-range-datum r))))
+    (let* ([was (view-record-line-blocks v)]
+           [now (if (and (holds-markup? b) (hide-markup?)) (filter hidden-range-lines? (hidden-lines v b doc)) '())])
+      (unless (and (fx= (length was) (length now)) (for-all same? was now))
+        (let ([changed (append (map (lambda (k) (cons (line-block-from k) (line-block-to k)))
+                                    (remp (lambda (k) (exists (lambda (r) (same? k r)) now)) was))
+                               (map hidden-ends (remp (lambda (r) (exists (lambda (k) (same? k r)) was)) now)))])
+          (renumber-around! v changed
+            (lambda ()
+              (view-record-line-blocks-set! v
+                (map (lambda (r)
+                       (make-line-block (make-spot b (hidden-range-start r) #t) (make-spot b (hidden-range-end r) #f) (hidden-range-datum r)
+                                        (and (assq 'seen (hidden-range-value r)) #t)))
+                     now))))))))
+
+  (define (hidden-lines v b doc)
+    (let ([lines (marked-lines b 0 (document:length doc))])
+      (if (null? lines)
+          '()
+          (let ([showing (markup-showing-now v)])
+            (filter (lambda (r) (and (drawable? v doc r) (not (markup-shown? b doc showing (hidden-range-element r))))) lines)))))
 
   (define (tell-opened! v b opened)
     (for-each (lambda (f) (buffers:with-buffer b (fold-opened v f))) opened))
@@ -1319,33 +1693,38 @@
         [(memv (point-of (car cs)) seen) (loop (cdr cs) seen kept)]
         [else (loop (cdr cs) (cons (point-of (car cs)) seen) (cons (car cs) kept))])))
 
-  (define (set-view-option! who v option value owner)
+  (define (set-view-option! who v option value owner buffer)
     (guard (c [(and (message-condition? c) (not (cancelled? c)))
                (apply assertion-violation who (condition-message c)
                       (if (irritants-condition? c) (condition-irritants c) '()))])
       (options:with ([option value]) #f))
     (view-record-options-set! v
-      (append (remp (lambda (e) (eq? (view-option-option e) option)) (view-record-options v))
-              (list (make-view-option option value owner))))
+      (append (remp (lambda (e) (and (eq? (view-option-option e) option) (eq? (view-option-buffer e) buffer))) (view-record-options v))
+              (list (make-view-option option value owner buffer))))
     (mark-dirty!))
 
+  (define (option-holds? v e) (let ([b (view-option-buffer e)]) (or (not b) (eq? b (view-record-buffer v)))))
+
   (define (own-option? v option)
-    (exists (lambda (e) (eq? (view-option-option e) option)) (view-record-options v)))
+    (exists (lambda (e) (and (eq? (view-option-option e) option) (option-holds? v e))) (view-record-options v)))
 
   (define (replace-own-option! who v option value)
-    (let ([e (car (memp (lambda (e) (eq? (view-option-option e) option)) (view-record-options v)))])
-      (set-view-option! who v option value (view-option-owner e))))
+    (let ([e (car (memp (lambda (e) (and (eq? (view-option-option e) option) (option-holds? v e))) (view-record-options v)))])
+      (set-view-option! who v option value (view-option-owner e) (view-option-buffer e))))
 
   (define (remove-view-option! v option)
-    (view-record-options-set! v (remp (lambda (e) (eq? (view-option-option e) option)) (view-record-options v)))
+    (view-record-options-set! v
+      (remp (lambda (e) (and (eq? (view-option-option e) option) (option-holds? v e))) (view-record-options v)))
     (mark-dirty!))
 
   (define (call-with-view-options v thunk)
     (let loop ([options (view-record-options v)])
-      (if (null? options)
-          (thunk)
-          (options:with ([(view-option-option (car options)) (view-option-value (car options))])
-            (loop (cdr options))))))
+      (cond
+        [(null? options) (thunk)]
+        [(not (option-holds? v (car options))) (loop (cdr options))]
+        [else
+         (options:with ([(view-option-option (car options)) (view-option-value (car options))])
+           (loop (cdr options)))])))
 
   ;; Node state is kept against an anchor right after the node's opening,
   ;; which reports itself deleted once the node is.
@@ -1643,7 +2022,7 @@
                    [to (call/cc
                          (lambda (done)
                            (for-each-row (new-context v #f doc lo hi (fxmax from lo) we 0 0 0 0 (document:token doc 0) '() '()
-                                                      '#() '#() 0 spans marks #f #f #f ends #f '() 0 #f #f #f '())
+                                                      '#() '#() 0 spans marks #f #f #f ends #f '() 0 #f #f #f '() '())
                              (document:token doc 0)
                              (lambda (s e k)
                                (let absorb ()
@@ -2478,15 +2857,17 @@
   ;; the view's rows: where an edge falls between two rows, it names the
   ;; row that starts there with a share of 0, so the last row wholly in
   ;; view is the one before the bottom edge's, unless all of that row
-  ;; shows.
-  (define (move-point-into-view! v b doc f)
+  ;; shows. BY-HAND? says that a hand scrolls, and not a key.
+  (define (move-point-into-view! v b doc f by-hand?)
+    (define (go! near far)
+      (set-point-quietly! v b (if by-hand? (still-row v b doc near far) near)))
     (let ([p (point-of (car (view-record-cursors v)))] [pin (and (wrap-lines) (facts-pin f))])
       (cond
         [(in-foot? v p)]
         [pin
          (cond
-           [(fx< p (spot-position (pin-first pin))) (set-point-quietly! v b (spot-position (pin-first pin)))]
-           [(fx> p (spot-position (pin-end pin))) (set-point-quietly! v b (spot-position (pin-last pin)))])]
+           [(fx< p (spot-position (pin-first pin))) (go! (spot-position (pin-first pin)) (spot-position (pin-last pin)))]
+           [(fx> p (spot-position (pin-end pin))) (go! (spot-position (pin-last pin)) (spot-position (pin-first pin)))])]
         [else
           (let* ([top (row-of v doc (spot-position (facts-top f)))]
                  [bottom (row-of v doc (spot-position (facts-bottom f)))]
@@ -2497,8 +2878,30 @@
                  [last (fxmax first (fx- end margin))]
                  [row (row-of v doc p)])
             (cond
-              [(fx< row first) (set-point-quietly! v b (row-position v doc first))]
-              [(fx> row last) (set-point-quietly! v b (row-position v doc last))]))])))
+              [(fx< row first) (go! (row-position v doc first) (row-position v doc last))]
+              [(fx> row last) (go! (row-position v doc last) (row-position v doc first))]))])))
+
+  ;; Markup that showed or hid as point came into view would move the text
+  ;; the hand has just put there. So point takes the row nearest NEAR, on
+  ;; the way to FAR, where what shows of the rows in view stays as it is,
+  ;; or NEAR where there is none. FAR may lie in the middle of its row,
+  ;; whose start is then out of view.
+  (define (still-row v b doc near far)
+    (let* ([lo (fxmin near far)] [last (document:line doc (fxmax near far))]
+           [hi (if (fx< last (document:line doc (document:length doc))) (fx- (document:line-start doc (fx+ last 1)) 1) (document:length doc))]
+           [marked (if (hides-markup? v b) (filter (lambda (r) (drawable? v doc r)) (marked-ranges b lo hi)) '())]
+           [others (map point-of (cdr (view-record-cursors v)))])
+      (define (shown p)
+        (let ([showing (make-markup-showing (cons p others) (view-record-markup-range v))])
+          (map (lambda (r) (markup-shown? b doc showing (hidden-range-element r))) marked)))
+      (if (null? marked)
+          near
+          (let ([now (shown (point-of (car (view-record-cursors v))))] [way (if (fx< near far) 1 -1)] [end (row-of v doc far)])
+            (let loop ([p near] [row (row-of v doc near)])
+              (cond
+                [(equal? (shown p) now) p]
+                [(fx= row end) near]
+                [else (loop (fxmax lo (row-position v doc (fx+ row way))) (fx+ row way))]))))))
 
   (define (follows-point? v) (view-record-moved? v))
 
@@ -3070,7 +3473,7 @@
     (let ([doc (buffers:document b)])
       (if (and before (page-scroll-keeps-row) (not (cursor-in-foot? v)))
           (keep-row! v b doc before f)
-          (move-point-into-view! v b doc f))))
+          (move-point-into-view! v b doc f #f))))
 
   ;; The top row and the share of it above the edge say how far the step
   ;; went in rows, which keeps point on its line of the view where rows
@@ -3086,7 +3489,7 @@
       ;; Inside a row of many rows of text the step is a share of one
       ;; row, and point's place in it would be left out of view.
       (when (and (wrap-lines) (facts-pin f))
-        (move-point-into-view! v b doc f))))
+        (move-point-into-view! v b doc f #f))))
 
   (define (raise-scroll-limit who forward?)
     (raise (condition (%make-scroll-limit) (make-who-condition who)
@@ -3151,7 +3554,7 @@
     (sealed #t)
     (fields view client doc lo hi ws we first-row first-start first-piece end-row root cursors anchors regions spans longest
             folds fold-marks item-ids foot? marks? ends pieces gaps (mutable row) (mutable gutter) (mutable point) (mutable point-row)
-            (mutable outlined)))
+            (mutable outlined) line-spans))
 
   (define-record-type gutter
     (sealed #t)
@@ -3165,7 +3568,11 @@
 
   (define-record-type span-style
     (sealed #t)
-    (fields open open-text marked close before after replace classes attributes))
+    (fields open open-text marked close before after replace classes attributes line-face wrap-indent below))
+
+  (define-record-type line-span
+    (sealed #t)
+    (fields start end rank face wrap-indent below))
 
   (define-record-type insertion
     (sealed #t)
@@ -3436,7 +3843,10 @@
               (let ([style (let-values ([(open n node-classes node-others) (span-open value marks malformed! click)])
                              (make-span-style (and open (raw-html open)) open (and open (own-mark open)) (span-closing n)
                                               (value-ref value 'before) (value-ref value 'after) (value-ref value 'replace)
-                                              node-classes node-others))])
+                                              node-classes node-others
+                                              (let ([face (value-ref value 'line-face)]) (and (symbol? face) (symbol->string face)))
+                                              (let ([n (value-ref value 'wrap-indent)]) (and (fixnum? n) (fx> n 0) n))
+                                              (value-ref value 'below)))])
                 (hashtable-set! styles key style)
                 style))))))
 
@@ -3462,7 +3872,17 @@
             spans))))
     (list-sort (lambda (x y) (< (span-group-priority x) (span-group-priority y)))
                (append (map (lambda (l) (make-span-group (buffers:layer-priority l) (buffers:layer-keymap l) (lambda () (buffers:spans l ws we))))
-                            (buffers:layers b v))
+                            (let* ([layers (buffers:layers b v)]
+                                   [layers (if (holds-markup? b) (remq (buffers:layer b markup) layers) layers)])
+                              (if (and (buffers:spans? b unmarked-look) (not (hide-markup?))) (remq (buffers:layer b unmarked-look) layers) layers)))
+                       (if (holds-markup? b)
+                           (list (make-span-group (most-negative-fixnum) #f
+                                   (lambda () (map (lambda (r) (list (hidden-range-start r) (hidden-range-end r) (list (cons 'replace (hidden-range-datum r)))))
+                                                   (remp hidden-range-lines? (hidden-markup v b ws we)))))
+                                 (make-span-group (most-negative-fixnum) #f
+                                   (lambda () (map (lambda (r) (list (hidden-range-start r) (hidden-range-end r) (list (cons 'below (hidden-range-datum r)))))
+                                                   (underdrawn-markup v b ws we)))))
+                           '())
                        (if client
                            (map (lambda (e) (make-span-group (cdr e) #f (source-spans (car e)))) (tables:entries span-sources))
                            '())
@@ -3501,15 +3921,23 @@
   ;; below an overlay with one, such as a search match.
   (define above-region '(("data-tuna-above" . #t)))
 
+  ;; A span that only decorates lines is no element in them, so that it
+  ;; costs their content nothing however long it is.
   (define (window-spans b v client regions ws we)
-    (let ([groups (span-groups b v client ws we)] [style (span-styler)])
+    (let ([groups (span-groups b v client ws we)] [style (span-styler)] [wrap? (wrap-lines)] [lines '()])
       (define (span-click keymap s)
         (and keymap
              (let ([state (click-state keymap (make-posn-record (view-record-id v) (car s) #f '() #f #f #f))])
                (and state (symbol->string state)))))
       (let loop ([groups groups] [rank 0] [acc '()])
         (if (null? groups)
-            (list->vector (list-sort (lambda (a b) (fx< (span-entry-start a) (span-entry-start b))) acc))
+            (values (list->vector (list-sort (lambda (a b) (fx< (span-entry-start a) (span-entry-start b))) acc))
+                    ;; The longer first where two start together, so that of
+                    ;; one layer's spans the one inside comes after.
+                    (list-sort (lambda (a b)
+                                 (or (fx< (line-span-start a) (line-span-start b))
+                                     (and (fx= (line-span-start a) (line-span-start b)) (fx> (line-span-end a) (line-span-end b)))))
+                               lines))
             (let ([g (car groups)])
               (loop (cdr groups) (fx+ rank 1)
                     (fold-left
@@ -3520,7 +3948,14 @@
                                                 above-region
                                                 '())
                                             (span-click (span-group-keymap g) s))])
-                          (cons (styled-entry style (car s) (cadr s) rank) acc)))
+                          (let ([face (span-style-line-face style)] [indent (and wrap? (span-style-wrap-indent style))] [below (span-style-below style)])
+                            (if (and (or face indent below) (fx< (car s) (cadr s)))
+                                (begin
+                                  (set! lines (cons (make-line-span (car s) (cadr s) rank face indent below) lines))
+                                  (if (or (span-style-open style) (span-style-before style) (span-style-after style) (span-style-replace style))
+                                      (cons (styled-entry style (car s) (cadr s) rank) acc)
+                                      acc))
+                                (cons (styled-entry style (car s) (cadr s) rank) acc)))))
                       acc ((span-group-spans g)))))))))
 
   ;; What a page is told of the region in the text drawn: the stretches
@@ -3537,7 +3972,9 @@
             (cond
               [(or (not newline) (fx>= newline to)) (if (fx> line 0) (loop (fx- line 1) ends) ends)]
               [(fx< newline from) ends]
-              [else (loop (fx- line 1) (cons newline ends))]))))
+              ;; One in a fold, or in lines drawn as something else, is
+              ;; laid nowhere.
+              [else (loop (fx- line 1) (if (fold-holding (context-view ctx) newline) ends (cons newline ends)))]))))
       (let loop ([i (fx- (vector-length regions) 1)] [text '()] [ends '()])
         (if (fx< i 0)
             (and (or (pair? text) (pair? ends))
@@ -3644,7 +4081,7 @@
              [regions (list->vector (region-ranges-of v doc (view-record-cursors v)))]
              [end (fxmin hi (fx- (document:length doc) 1))])
         (define (shown marks) (filter (lambda (m) (or (fx< (fx- ws 1) (car m) we) (fx= (car m) we end))) marks))
-        (let-values ([(spans) (window-spans b v client regions ws we)]
+        (let-values ([(spans line-spans) (window-spans b v client regions ws we)]
                      [(pieces gaps) (if (wrap-lines)
                                         (values #f '())
                                         (sideways-pieces v doc ws we (if (eq? part 'foot) (lambda (s count) (cons 0 count)) (wanted-pieces v doc cs))))]
@@ -3657,11 +4094,22 @@
                        regions spans (longest-span spans) (fold-index-spans (fold-index-of v)) (row-map-marks rows)
                        (and (not measured?) (item-ids v b)) (eq? part 'foot) #t (make-eqv-hashtable) pieces gaps first-row
                        (and client (not measured?) (gutter-of v doc client ws we))
-                       #f #f '())))))
+                       #f #f '() line-spans)))))
 
   ;; A view drawn inside a row drawn to be measured would stand in its
   ;; page twice, so the row cannot be drawn so: the box says one was met.
   (define measuring (make-thread-parameter #f))
+
+  (define (text-face-name)
+    (let ([face (text-face)]) (and face (symbol->string face))))
+
+  (define (wrapped-text-width) (and (wrap-lines) (text-width)))
+
+  (define (text-width-style width) (and width (format "--views-text-width: ~a" width)))
+
+  ;; Lines that do not wrap run past the view's width, and a line's face
+  ;; must reach as far as they do.
+  (define (unwrapped-line-faces? ctx) (and (not (wrap-lines)) (pair? (context-line-spans ctx))))
 
   ;; A route the rows drawn for the page hold is read there. Any other is
   ;; drawn whole beside them, for the page's scroller to lay out where it
@@ -3679,7 +4127,11 @@
                                   (root-html measured))])
                      (if (unbox met)
                          (haml (:div.view-lines ([slot "measure"])))
-                         (haml (:div.view-lines ([slot "measure"] [data-tuna-from lo] [data-tuna-to to]) html)))))))
+                         (let ([width (wrapped-text-width)])
+                           (haml (:div.view-lines ([slot "measure"] [data-tuna-from lo] [data-tuna-to to]
+                                                   [data-face (text-face-name)] [data-text-width width] [style (text-width-style width)]
+                                                   [data-line-faces (unwrapped-line-faces? measured)])
+                                   html))))))))
            (client-view-routes cs))))
 
   ;; The row's start, by which its element is given an id.
@@ -3990,9 +4442,13 @@
       ;; A browser gives one element of a page its caret, so of the two
       ;; parts the one that holds point is edited. The root has no element
       ;; of its own, so the lines' element carries its state.
-      (define (lines-html slot native? html)
+      (define face (text-face-name))
+      (define width (wrapped-text-width))
+      (define (lines-html slot ctx native? html)
         (haml
           (:div.view-lines ([slot slot]
+                            [data-face face] [data-text-width width] [style (text-width-style width)]
+                            [data-line-faces (unwrapped-line-faces? ctx)]
                             [contenteditable (and native? "true")] [spellcheck (and native? "false")]
                             [autocorrect (and native? (eq? state 'keys) "off")] [autocapitalize (and native? (eq? state 'keys) "off")]
                             [data-input (and native? (symbol->string state))]
@@ -4033,9 +4489,9 @@
                               ["reach" (number->string (inexact (drawn-screens)))]
                               ["data-on:tuna-facts__prevent" "@tunaReport({type: 'view', id: " id ", ...evt.detail})"])
           (stand-in first)
-          (lines-html #f (and native? (not point-in-foot?)) root-html)
+          (lines-html #f ctx (and native? (not point-in-foot?)) root-html)
           (stand-in (fxmax 0 (fx- total end)))
-          (when foot (lines-html "foot" (and native? point-in-foot?) foot-html))
+          (when foot (lines-html "foot" foot (and native? point-in-foot?) foot-html))
           (floats-html v c (edge start) "float-start")
           (floats-html v c (edge end) "float-end")
           routes-html))))
@@ -4693,7 +5149,7 @@
         (lambda (at)
           (when (and (fx= at ce) (or (pair? (cursors-in ctx at at)) (pair? (anchors-in ctx at at))))
             (let ([line (document:line (context-doc ctx) at)])
-              (set! acc (cons (wrapped at (line-html ctx at (line-content ctx '() at at (line-gutter-html ctx line at #f)) #f #f) #f)
+              (set! acc (cons (wrapped at (line-html ctx at at (line-content ctx '() at at (line-gutter-html ctx line at #f)) #f #f) #f)
                               acc))))))
       (reverse acc)))
 
@@ -4708,11 +5164,15 @@
            ;; A line the rows drawn end inside runs on to its own end.
            [cut (cut-line-of ctx (if (first-row? ctx) (context-first-start ctx) rs)
                              (cond [newline? (fx+ re 1)] [(fx= re (context-we ctx)) (context-hi ctx)] [else re]))]
-           [text? (or (exists text-piece? items) (and (in-element) (exists (lambda (item) (fills-line? doc item)) items)))])
+           ;; A break after a block, as a table drawn in lines' place is,
+           ;; would be a row more.
+           [text? (or (exists fold-mark? items)
+                      (and (exists text-piece? items) (not (all-unseen? ctx rs re)))
+                      (and (in-element) (exists (lambda (item) (fills-line? doc item)) items)))])
       (define (whole)
         (let ([start (if (pair? items) (item-start (car items)) rs)] [row (take-rows! ctx 1)])
           (note-point-row! ctx start re)
-          (line-html ctx start
+          (line-html ctx start re
                      (line-content ctx items rs re (line-gutter-html ctx line rs #f)) text? row)))
       (cond
         [(not cut) (whole)]
@@ -4723,7 +5183,7 @@
            (note-point-row! ctx s re)
            (let loop ([i from] [run items] [at rs] [gutter (line-gutter-html ctx line rs (cons s from))] [pieces '()])
              (cond
-               [(fx>= i upto) (line-html ctx s (reverse pieces) text? (and row (fx- row (fx- from first))))]
+               [(fx>= i upto) (line-html ctx s re (reverse pieces) text? (and row (fx- row (fx- from first))))]
                [(fx= (fx+ i 1) upto)
                 (loop upto '() re #f (cons (piece-html ctx s i (fx- i first) at re (line-content ctx run at re gutter)) pieces))]
                [else
@@ -4740,9 +5200,20 @@
          => (lambda (pieces)
               (let ([row (take-rows! ctx 1)])
                 (note-point-row! ctx rs re)
-                (line-html ctx rs
+                (line-html ctx rs re
                            (sideways-content ctx items re cut pieces (line-gutter-html ctx line rs #f)) text? row)))]
         [else (whole)])))
+
+  ;; A line whose text is all hidden is drawn as an empty one, or it would
+  ;; have no height and every line below it would move as it showed again.
+  (define (all-unseen? ctx rs re)
+    (and (fx< rs re) (holds-markup? (view-record-buffer (context-view ctx))) (hide-markup?)
+         (let loop ([at rs] [spans (spans-near ctx rs re)])
+           (cond
+             [(fx>= at re) #t]
+             [(find-first (lambda (s) (and (equal? (span-entry-replace s) "") (fx<= (span-entry-start s) at) (fx> (span-entry-end s) at))) spans)
+              => (lambda (s) (loop (span-entry-end s) spans))]
+             [else #f]))))
 
   ;; An element of a kind's own may be a block, as a picture is in many
   ;; pages, and a break after a block is a row of its own.
@@ -4865,22 +5336,48 @@
                                             (line-content ctx before a end gutter))
                                 acc)))))))))
 
+  (define (line-decoration ctx rs re)
+    (let loop ([spans (context-line-spans ctx)] [covering '()])
+      (cond
+        [(and (pair? spans) (fx<= (line-span-start (car spans)) re))
+         (loop (cdr spans) (if (fx> (line-span-end (car spans)) rs) (cons (car spans) covering) covering))]
+        [(null? covering) (values #f #f #f '())]
+        [else
+         (let next ([spans (list-sort (lambda (a b) (fx< (line-span-rank a) (line-span-rank b))) (reverse covering))]
+                    [face #f] [faces '()] [indent #f])
+           (if (null? spans)
+               (values face
+                       (and face (fold-left (lambda (text f) (string-append f " " text)) (car faces) (cdr faces)))
+                       indent
+                       (filter values (map line-span-below (reverse covering))))
+               (let ([f (line-span-face (car spans))])
+                 (next (cdr spans) (or f face) (if f (cons f faces) faces) (or (line-span-wrap-indent (car spans)) indent)))))])))
+
   ;; HTML's parser ends a p, and what else holds only text, at a div.
-  (define (line-html ctx rs content text? row)
-    (cond
-      [(in-element)
-       (let ([marks? (context-marks? ctx)])
-         (haml (:span.line ([id (and marks? (row-id ctx rs))] [data-tuna-row row] [data-tuna-at (and marks? (text-mark rs))])
-                 content
-                 (unless text? (:br)))))]
-      [(context-marks? ctx)
-       (haml (:div.line ([id (row-id ctx rs)] [data-tuna-row row] [data-tuna-at "t" rs])
-               content
-               (unless text? (:br))))]
-      [else
-       (haml (:div.line ([data-tuna-row row])
-               content
-               (unless text? (:br))))]))
+  (define (line-html ctx rs re content text? row)
+    (let-values ([(face faces indent below) (line-decoration ctx rs re)])
+      (let ([style (and indent (format "--views-wrap-indent: ~a" indent))]
+            ;; The text is a box of its own then: a page finds the row past
+            ;; one from the box its text is in, which would hold both.
+            [content (if (null? below)
+                         content
+                         (haml (:span.line-text content) (:span.line-below (map (lambda (datum) (marked-datum ctx datum re re #f)) below))))])
+        (cond
+          [(in-element)
+           (let ([marks? (context-marks? ctx)])
+             (haml (:span.line ([id (and marks? (row-id ctx rs))] [data-tuna-row row] [data-tuna-at (and marks? (text-mark rs))]
+                                [data-face face] [data-line-face faces] [data-wrap-indent indent] [style style])
+                     content
+                     (unless text? (:br)))))]
+          [(context-marks? ctx)
+           (haml (:div.line ([id (row-id ctx rs)] [data-tuna-row row] [data-tuna-at "t" rs]
+                             [data-face face] [data-line-face faces] [data-wrap-indent indent] [style style])
+                   content
+                   (unless text? (:br))))]
+          [else
+           (haml (:div.line ([data-tuna-row row] [data-face face] [data-line-face faces] [data-wrap-indent indent] [style style])
+                   content
+                   (unless text? (:br))))]))))
 
   (define (anchor-html a)
     (haml (:span.view-anchor ([style "--views-anchor-name:--view-anchor-" (anchor-record-id a)]))))
@@ -4918,7 +5415,7 @@
           (eq-hashtable-set! fold-click-marks ctx mark)
           mark)))
 
-  (define (fold-html ctx f)
+  (define (fold-mark-html ctx f)
     (let* ([label (fold-label-at (context-view ctx) (fold-mark-at f))]
            [content (if label (list " " (haml (:span.view-fold-label label)) " … ") "…")])
       (if (context-marks? ctx)
@@ -4926,6 +5423,16 @@
                              [data-tuna-at (%mark (token-mark (fold-mark-at f)) (fold-click-mark ctx))])
                   content))
           (haml (:span.fold content)))))
+
+  ;; A fold that takes in lines drawn as something else hides them. A page
+  ;; takes a datum that ends past the position after its start for a node
+  ;; in its line's text, whose line must have places of its own beside it.
+  (define (fold-html ctx f)
+    (let ([block (find-first (lambda (k) (and (fx= (line-block-from k) (fold-mark-at f)) (fx= (line-block-to k) (fold-mark-to f))))
+                             (view-record-line-blocks (context-view ctx)))])
+      (if block
+          (marked-datum ctx (line-block-datum block) (fold-mark-at f) (fold-mark-to f) (line-block-places? block))
+          (fold-mark-html ctx f))))
 
   (define (block-items ctx run rs re wrapped fit)
     (let loop ([items run] [cursors (cursors-in ctx rs re)] [anchors (anchors-in ctx rs re)] [acc '()])
@@ -4947,7 +5454,7 @@
                              [(row) (take-rows! ctx 1)])
                   (loop (cdr items) cursors anchors
                         (cons (wrapped (fold-mark-at item)
-                                       (line-html ctx (fold-mark-at item) (fold-html ctx item) #t row)
+                                       (line-html ctx (fold-mark-at item) (fold-mark-at item) (fold-html ctx item) #t row)
                                        #f)
                               acc)))
                 (let*-values ([(start) (document:node-start item)]
@@ -4990,7 +5497,7 @@
         (guard (c [(not (cancelled? c)) (report c) '()])
           (let* ([doc (document:from-datum datum)] [n (document:length doc)]
                  [sub (new-context (context-view ctx) (context-client ctx) doc 0 n 0 n 0 0 0 0 #f '() '() '#() '#() 0 '#() '#() #f #f #f
-                                   (make-eqv-hashtable) #f '() 0 #f #f #f '())])
+                                   (make-eqv-hashtable) #f '() 0 #f #f #f '() '())])
             (parameterize ([current-context sub])
               (let loop ([p 0] [acc '()])
                 (if (fx>= p n)
@@ -5000,15 +5507,23 @@
                           (loop (document:node-end t) (cons (draw-node sub t #t) acc))
                           (loop (fx+ p 1) acc))))))))))
 
+  (define drawn-datum-position (make-thread-parameter #f))
+
   ;; Hidden text is drawn as an element with nothing in it, which tells
   ;; the page the positions left out. It is not closed to editing: the
   ;; page's morph gives such an element to other text when what is hidden
   ;; changes, and taking contenteditable off one costs Chromium far more
-  ;; than the rest of the change.
-  (define (marked-datum ctx datum at to)
-    (let ([html (datum-html ctx datum)])
+  ;; than the rest of the change. A datum's nodes are not the buffer's, so
+  ;; what its kind does at a click is named by the element around it.
+  (define (marked-datum ctx datum at to places?)
+    (let ([html (parameterize ([drawn-datum-position at]) (datum-html ctx datum))])
       (if (context-marks? ctx)
-          (haml (:span.datum ([contenteditable (and (not (equal? datum "")) "false")] [data-to to] [data-tuna-at "n" at]) html))
+          (let* ([seen? (not (equal? datum ""))] [kind (and (pair? datum) (symbol? (car datum)) (buffers:kind (car datum)))]
+                 [keymap (and kind (buffers:kind-keymap kind))])
+            (haml (:span.datum ([contenteditable (and seen? "false")] [data-to (if places? (fx+ at 1) to)]
+                                [data-tuna-at (if keymap (string-append (token-mark at) " " (keymap-mark-text keymap #f)) (token-mark at))]
+                                [data-region (and seen? (fx< at to) (region-holds? (context-regions ctx) at to))])
+                    html)))
           html)))
 
   ;; A cursor or span datum inside an inline node is the node's own to
@@ -5056,7 +5571,7 @@
                                        (append
                                          (fold-left
                                            (lambda (acc s)
-                                             (define (datum d at to) (lambda () (marked-datum ctx d at to)))
+                                             (define (datum d at to) (lambda () (marked-datum ctx d at to #f)))
                                              ;; A datum beside hidden text, as a hint there, is hidden with it.
                                              (define (folded? p)
                                                (let* ([folds (context-folds ctx)] [i (fx- (count-below folds (fx+ p 1) car) 1)])
@@ -5171,7 +5686,7 @@
                                   (cons (styled-entry (style (caddr s) '() #f) (car s) (cadr s) rank) acc)))))]
            [sorted (list->vector (list-sort (lambda (a b) (fx< (span-entry-start a) (span-entry-start b))) entries))]
            [ctx (new-context v client #f 0 n 0 n 0 0 0 0 #f '() '() '#() sorted (longest-span sorted) '#() '#() #f #f #f
-                             (make-eqv-hashtable) #f '() 0 #f #f #f '())])
+                             (make-eqv-hashtable) #f '() 0 #f #f #f '() '())])
       (parameterize ([current-context ctx])
         (line-content ctx (list (make-text-piece 0 text)) 0 n #f))))
 
@@ -5263,7 +5778,7 @@
   (define (move-point! v c p)
     (let ([b (view-record-buffer v)])
       (let-values ([(lo hi) (bounds-of v)])
-        (set-cursor-spots! c (stop-within b lo hi p) (mark-of c))
+        (set-cursor-spots! c (stop-within b lo hi (out-of-markup v b (point-of c) p)) (mark-of c))
         (reset-cursor-row! c))))
 
   (define (add-cursor-at! v p)
@@ -5312,29 +5827,45 @@
       (renumbered! v))
     (mark-dirty!))
 
+  ;; The two ends of hidden markup look the same, so a cursor stops at the
+  ;; end it meets and its next step the same way goes past the other end to
+  ;; the stop after that, as Emacs adjusts point beside invisible text.
+  ;; Where the text ends with the markup there is no such stop, and the
+  ;; cursor goes past the markup at once. Emacs then takes point to the end
+  ;; where typed text would show; here it shows at both.
+  (define (stop-beyond v b p step at-or-past far-of)
+    (define (stop-from p)
+      (let loop ([q (step p)])
+        (cond
+          [(not q) #f]
+          [(passed-over v b q) => (lambda (r) (loop (at-or-past (far-of (car r) (cdr r)))))]
+          [else q])))
+    (define marked? (holds-markup? b))
+    (define (far p)
+      (let ([e (let-values ([(s e) (hidden-run v b p)]) (far-of s e))]) (and (not (fx= e p)) (at-or-past e))))
+    (define (met q)
+      (let ([z (far q)]) (if (and z (not (stop-from z))) z q)))
+    (cond
+      [(not marked?) (stop-from p)]
+      [(far p) => (lambda (z) (let ([q (stop-from z)]) (if q (met q) z)))]
+      [(stop-from p) => met]
+      [else #f]))
+
   (define (stop-after v b p)
     (let-values ([(lo hi) (bounds-of v)])
-      (let loop ([q (buffers:next-stop b p)])
-        (cond
-          [(or (not q) (fx> q hi)) #f]
-          [(fx< q lo) (loop (buffers:next-stop b q))]
-          [(fold-holding v q)
-           => (lambda (f)
-                (let* ([e (cdr f)] [s (buffers:stop b e)])
-                  (loop (if (and s (fx>= s e)) s (buffers:next-stop b e)))))]
-          [else q]))))
+      (define (within q) (and q (fx<= q hi) q))
+      (stop-beyond v b p
+        (lambda (q) (let loop ([q (buffers:next-stop b q)]) (if (and q (fx< q lo)) (loop (buffers:next-stop b q)) (within q))))
+        (lambda (e) (within (let ([s (buffers:stop b e)]) (if (and s (fx>= s e)) s (buffers:next-stop b e)))))
+        fxmax)))
 
   (define (stop-before v b p)
     (let-values ([(lo hi) (bounds-of v)])
-      (let loop ([q (buffers:previous-stop b p)])
-        (cond
-          [(or (not q) (fx< q lo)) #f]
-          [(fx> q hi) (loop (buffers:previous-stop b q))]
-          [(fold-holding v q)
-           => (lambda (f)
-                (let* ([e (car f)] [s (buffers:stop b e)])
-                  (loop (if (and s (fx<= s e)) s (buffers:previous-stop b e)))))]
-          [else q]))))
+      (define (within q) (and q (fx>= q lo) q))
+      (stop-beyond v b p
+        (lambda (q) (let loop ([q (buffers:previous-stop b q)]) (if (and q (fx> q hi)) (loop (buffers:previous-stop b q)) (within q))))
+        (lambda (s) (within (let ([q (buffers:stop b s)]) (if (and q (fx<= q s)) q (buffers:previous-stop b s)))))
+        fxmin)))
 
   (define (with-view-bound v b thunk)
     (parameterize ([current-view v])
@@ -5384,6 +5915,7 @@
               (unless (leader-of v) (view-record-leader-set! v client))
               (check-row-index! b)
               (let ([doc (buffers:document b)])
+                (sync-line-blocks! v b doc)
                 (sync-foot! v b doc)
                 (sync-rows! v doc)
                 (place-far-cursor! v doc)
@@ -5691,7 +6223,7 @@
           (let ([n (view-record-narrowing v)]) (and n (cons (spot-position (car n)) (spot-position (cdr n)))))
           (fold-right (lambda (e acc)
                         (let ([own (find-first (lambda (o) (eq? (cdr o) (view-option-option e))) own-options)])
-                          (if (and own (plain-data:plain-data? (view-option-value e)))
+                          (if (and own (not (view-option-buffer e)) (plain-data:plain-data? (view-option-value e)))
                               (cons (cons (car own) (view-option-value e)) acc)
                               acc)))
                       '() (view-record-options v))))
@@ -5733,7 +6265,7 @@
                   (for-each
                     (lambda (o)
                       (guard (c [(not (cancelled? c)) (report c)])
-                        (set-view-option! 'views:set-option! v (cdr (assq (car o) own-options)) (cdr o) #f)))
+                        (set-view-option! 'views:set-option! v (cdr (assq (car o) own-options)) (cdr o) #f #f)))
                     options)))))
           (cdr saved))
         (set! dirty? #f))))
@@ -5905,7 +6437,11 @@
           (set-shown-buffer! v #f)
           (reset-view! v #f)))
       (hashtable-ref by-buffer buffer '()))
-    (for-each (lambda (v) (forget-in-history! v buffer)) views)
+    (for-each
+      (lambda (v)
+        (forget-in-history! v buffer)
+        (view-record-options-set! v (remp (lambda (e) (eq? (view-option-buffer e) buffer)) (view-record-options v))))
+      views)
     ;; A view left showing no buffer draws nothing, so its index would
     ;; keep the dead buffer until it shows another.
     (let-values ([(vs indexes) (hashtable-entries fold-indexes)])
@@ -6116,7 +6652,7 @@
                             (view-record-moved?-set! v #f)
                             (cond [(not ended?) (leave-end! v)] [(not (at-end? v)) (keep-end! v)])
                             (when (and (hand-scroll-moves-point) (not (and (tail) ended?)))
-                              (move-point-into-view! v b doc f))))))
+                              (move-point-into-view! v b doc f #t))))))
                     (when (and cells (not steps) old)
                       (client-view-facts-set! cs
                         (make-facts (facts-top old) (facts-top-share old) (facts-bottom old) (facts-bottom-share old)
@@ -6135,18 +6671,33 @@
   ;; which the anchor keeps.
   ;; Its version is the buffer's once the press's command has run, so a
   ;; release can tell the press's own edits from any other.
+  ;; LANDED is the buffer's version at the press. The release of a first
+  ;; press may show markup, which moves the text under the pointer, so a
+  ;; second or third acts where FIRST, the press that began the series,
+  ;; did; or FIRST is #f.
   ;; AT is where the view's mark stands among the press's marks, which is
   ;; where a move tells whether the pointer is past the view's edges.
   ;; RUN is the ticks of a drag held past such an edge, which end with
   ;; the press at the latest.
   (define-record-type mouse-press
     (sealed #t)
-    (fields view showing at anchor posn (mutable version) (mutable run))
-    (protocol (lambda (new) (lambda (view showing at anchor posn) (new view showing at anchor posn #f #f)))))
+    (fields view showing at anchor posn landed first (mutable version) (mutable run))
+    (protocol (lambda (new) (lambda (view showing at anchor posn landed first) (new view showing at anchor posn landed first #f #f)))))
+
+  (define series (make-weak-eq-hashtable))
+
+  (define (series-start c v b showing item)
+    (let ([first (eq-hashtable-ref series c #f)] [clicks (field-or-false item "clicks")])
+      (and first b (fixnum? clicks) (fx> (fxmod (fx- clicks 1) 3) 0)
+           (eq? (mouse-press-view first) v) (fx= (mouse-press-showing first) showing) (eqv? (mouse-press-landed first) (buffers:version b))
+           (hides-markup? v b)
+           first)))
 
   (define (hold-press! c press)
     (let ([held (eq-hashtable-ref presses c #f)])
       (assert (not (and held (mouse-press-run held)))))
+    (unless (mouse-press-first press) (eq-hashtable-set! series c press))
+    (for-each (lambda (v) (hold-markup! v)) views)
     (eq-hashtable-set! presses c press))
 
   (define (end-press! c)
@@ -6221,6 +6772,11 @@
                        left-click-keys found)
               'inert]
              [else #f]))))
+
+  (define (keymap-mark-text keymap part)
+    (let ([state (click-state keymap (make-posn-record #f #f #f (list keymap) #f #f #f))])
+      (string-append "k" (number->string (keymap-id keymap)) (if state (string-append " " (symbol->string state)) "")
+                     (if part (string-append " part:" part) ""))))
 
   (define (marked-keymap id)
     (let ([entry (and (fixnum? id) (hashtable-ref id-keymaps id #f))])
@@ -6564,9 +7120,10 @@
                                  [(inserted-endpoint? caret)
                                   (let ([p (inserted-position v b c caret #f)]) (values (if (string? p) 'stale p) #f))]
                                  [else (spot-place b sm (spot-marks-position sm) (spot-marks-token? sm))])])
+          (define (press! event) (keys:press! c event))
           (define (posn) (spot-posn v b sm p node item))
           (define (run! event)
-            (with-view-bound v b (lambda () (keys:press! c event))))
+            (with-view-bound v b (lambda () (press! event))))
           (cond
             [(equal? action "move")
              ;; Past the pressed view's edge the pointer is over whatever
@@ -6603,12 +7160,20 @@
             [(equal? action "down")
              (cond
                [(not v) (end-press! c)]
+               [(series-start c v b (spot-marks-showing sm) item)
+                => (lambda (first)
+                     (let* ([here (press-start first v)]
+                            [pressed (make-mouse-press v (spot-marks-showing sm) (spot-marks-at sm) (mouse-press-anchor first) here (buffers:version b) first)])
+                       (hold-press! c pressed)
+                       (run! (list (keys:item-key item) here))
+                       (mouse-press-version-set! pressed (buffers:version b))))]
                [(eq? p 'stale)
-                (hold-press! c (make-mouse-press v (spot-marks-showing sm) (spot-marks-at sm) 'stale #f))
+                (hold-press! c (make-mouse-press v (spot-marks-showing sm) (spot-marks-at sm) 'stale #f #f #f))
                 (stale-click)]
                [else
                 (let* ([key (keys:item-key item)] [here (posn)]
-                       [pressed (make-mouse-press v (spot-marks-showing sm) (spot-marks-at sm) (and (fixnum? p) b (buffers:anchor b p)) here)])
+                       [pressed (make-mouse-press v (spot-marks-showing sm) (spot-marks-at sm) (and (fixnum? p) b (buffers:anchor b p)) here
+                                                 (and b (buffers:version b)) #f)])
                   (hold-press! c pressed)
                   (run! (list key here))
                   (mouse-press-version-set! pressed (buffers:version b)))])]
@@ -6626,14 +7191,15 @@
                     (if pb
                         (with-view-bound pv pb
                           (lambda ()
-                            (keys:press! c (if (equal? (field-or-false item "drag") #t)
-                                               (list key (press-start held pv) nowhere)
-                                               (list key nowhere)))))
+                            (press! (if (equal? (field-or-false item "drag") #t)
+                                        (list key (press-start held pv) nowhere)
+                                        (list key nowhere)))))
                         (stale-click)))]
                  ;; The press's own command may have changed what it
                  ;; pressed, as a tab's press collapses its container.
                  [(not (equal? (field-or-false item "drag") #t))
                   (cond
+                    [(and press b (mouse-press-first press) (eqv? (mouse-press-version press) (buffers:version b))) (run! (list key (press-start press v)))]
                     [(and v (not (eq? p 'stale))) (run! (list key (posn)))]
                     [(not (and press b (eqv? (mouse-press-version press) (buffers:version b)))) (stale-click)])]
                  [(and press b)
@@ -7419,6 +7985,78 @@
     (when (and view p (folded? view p))
       (reveal! view p (fx+ p 1)))))
 
+;; For a change to the text from START to END that leaves what it is in, as
+;; one to its case or what is typed over it: these hold no markup the user
+;; cannot see but that of an element that lies between the two.
+(define (shown-ranges view start end)
+  (check-view 'views:shown-ranges view)
+  (let ([b (shown-buffer 'views:shown-ranges view)])
+    (%check-range 'views:shown-ranges view start end)
+    (ranges-seen view b start end #f)))
+
+;; For a deletion or a copy of the text from START to END. An element all
+;; of whose text goes would leave symbols around nothing, so it goes whole,
+;; and the first or the last of these may reach past START or END.
+(define (taken-ranges view start end)
+  (check-view 'views:taken-ranges view)
+  (let ([b (shown-buffer 'views:taken-ranges view)])
+    (%check-range 'views:taken-ranges view start end)
+    (ranges-seen view b start end #t)))
+
+;; What separates the text of each of RANGES, as taken-ranges gives them,
+;; from the next one's once it is text by itself: strings, one fewer than
+;; the ranges.
+(define (range-breaks view ranges)
+  (check-view 'views:range-breaks view)
+  (let ([b (shown-buffer 'views:range-breaks view)])
+    (for-each (lambda (r) (%check-range 'views:range-breaks view (car r) (cdr r))) ranges)
+    (breaks-between view b ranges)))
+
+;; A page tells each step of a selection a finger makes and not that the
+;; finger is gone, so markup keeps from showing or hiding under it as under
+;; a held button, until the region THUNK leaves in VIEW is changed.
+(define (call-selecting-by-finger view thunk)
+  (check-view 'views:call-selecting-by-finger view)
+  (unless (procedure? thunk)
+    (assertion-violation 'views:call-selecting-by-finger "not a procedure" thunk))
+  (select-by-finger! view thunk))
+
+;; Whether VIEW may leave out any markup of its buffer.
+(define (hides-any-markup? view)
+  (check-view 'views:hides-any-markup? view)
+  (hides-markup? view (shown-buffer 'views:hides-any-markup? view)))
+
+(define (hidden-ranges view start end)
+  (check-view 'views:hidden-ranges view)
+  (let ([b (shown-buffer 'views:hidden-ranges view)])
+    (%check-range 'views:hidden-ranges view start end)
+    (append (map hidden-ends (remp hidden-range-lines? (hidden-markup view b start end))) (unseen-in-lines view b start end))))
+
+(define (unseen-ranges view start end)
+  (check-view 'views:unseen-ranges view)
+  (let ([b (shown-buffer 'views:unseen-ranges view)])
+    (%check-range 'views:unseen-ranges view start end)
+    (append (map hidden-ends (unseen-markup view b start end)) (unseen-in-lines view b start end))))
+
+;; A match a search or a replacement is at is what the user looks at, and
+;; the cursor may lie at an end of it where its element hides its markup.
+(define set-shown-markup!
+  (case-lambda
+    [(view)
+     (check-view 'views:set-shown-markup! view)
+     (set-markup-range! view #f #f)]
+    [(view start end)
+     (check-view 'views:set-shown-markup! view)
+     (shown-buffer 'views:set-shown-markup! view)
+     (%check-range 'views:set-shown-markup! view start end)
+     (set-markup-range! view start end)]))
+
+(define (%check-range who view start end)
+  (check-position who view start)
+  (check-position who view end)
+  (unless (fx<= start end)
+    (assertion-violation who "the start is after the end" start end)))
+
 (define (narrow! view start end)
   (check-view 'views:narrow! view)
   (shown-buffer 'views:narrow! view)
@@ -7440,7 +8078,12 @@
 (define (set-option! view option v)
   (check-view 'views:set-option! view)
   (check-option 'views:set-option! option)
-  (set-view-option! 'views:set-option! view option v (current-owner)))
+  (set-view-option! 'views:set-option! view option v (current-owner) #f))
+
+(define (set-option-in-buffer! view option v)
+  (check-view 'views:set-option-in-buffer! view)
+  (check-option 'views:set-option-in-buffer! option)
+  (set-view-option! 'views:set-option-in-buffer! view option v (current-owner) (shown-buffer 'views:set-option-in-buffer! view)))
 
 (define (remove-option! view option)
   (check-view 'views:remove-option! view)
@@ -7605,12 +8248,7 @@
     (assertion-violation who "not a keymap" keymap))
   (when part (%check-mark-name who part))
   (check-main-thread who)
-  (%mark (string-append "k" (number->string (keymap-id keymap)))
-         (case (click-state keymap (make-posn-record #f #f #f (list keymap) #f #f #f))
-           [(clickable) "clickable"]
-           [(inert) "inert"]
-           [else #f])
-         (and part (string-append "part:" part))))
+  (keymap-mark-text keymap part))
 
 (define keymap-mark
   (case-lambda
@@ -7708,6 +8346,16 @@
     [(position keymap part)
      (%check-mark-position 'views:position-mark position)
      (%mark (%keymap-mark 'views:position-mark keymap part) (token-mark position))]))
+
+;; So that what a datum draws may be marked with places in the text it
+;; stands for.
+(define (datum-position) (drawn-datum-position))
+
+;; For text drawn as it is written: a press on it names the character it
+;; is on, where one on position-mark's element names the element's start.
+(define (text-position-mark position)
+  (%check-mark-position 'views:text-position-mark position)
+  (text-mark position))
 
 (define (shown-count view)
   (check-view 'views:shown-count view)

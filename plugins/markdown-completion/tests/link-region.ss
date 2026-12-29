@@ -3,6 +3,9 @@
         (files) (auto-mode) (projects) (completion) (completion-popup) (markdown) (markdown-completion) (completion-test picking)
         (markdown-test source) (projects-test trees))
 
+;; These put point in addresses, where the rich view lets no cursor be put.
+(options:set! markdown:rich-view? #f)
+
 (define (view) (layout:selected-view))
 
 (define (home-file path) (string-append (getenv "HOME") "/" path))

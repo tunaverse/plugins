@@ -14,6 +14,12 @@
   initial-value: 0px;
 }
 
+@property --views-column {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
 @property --views-gutter-gap {
   syntax: "<length>";
   inherits: true;
@@ -42,6 +48,7 @@
     font-size: var(--tuna-font-size-code);
     line-height: var(--tuna-line-height-code);
     --views-line-height: 1lh;
+    --views-column: 1ch;
     /* A view drawn in another's lines has a gutter of its own, and what
        covers the other's text does not cover its. */
     --views-gutter-size: 0px;
@@ -74,6 +81,47 @@
        long word also breaks inside a box sized by its content, such as an
        item of a row. */
     overflow-wrap: anywhere;
+  }
+
+  /* A face on all of a view's text may set its own line height, which
+     the gutter's cells follow. */
+  .view > .view-lines[data-face] {
+    --views-line-height: 1lh;
+  }
+
+  /* A line's cells are inside what carries these faces, which are not
+     theirs; and their columns are as wide as the view's font needs. */
+  .view > .view-lines[data-face] .view-gutter,
+  .view .line[data-face] > .view-gutter,
+  .view .line[data-face] > .line-text > .view-gutter {
+    color: var(--tuna-text);
+    font-family: var(--tuna-font-code);
+    font-size: var(--tuna-font-size-code);
+    font-weight: normal;
+    font-style: normal;
+  }
+
+  /* Padding, so that a press beside the text is still in the lines. */
+  .view > .view-lines[data-text-width] {
+    padding-inline: max(0px, (100% - var(--views-text-width) * var(--views-column)) / 2);
+  }
+
+  .view.nowrap > .view-lines[data-line-faces] {
+    min-inline-size: max-content;
+  }
+
+  /* In the view's columns, not the line's font, so that text in a fixed
+     pitch ahead of the rows' start lines up with it in any face. What a
+     line face draws at the line's start says how much room it needs. */
+  .view .line[data-wrap-indent] {
+    padding-inline-start: calc(var(--faces-line-inset, 0px) + var(--views-wrap-indent) * var(--views-column));
+    text-indent: calc(var(--views-wrap-indent) * var(--views-column) * -1);
+  }
+
+  /* text-indent is inherited, and a box in the line would indent its own
+     text by it. */
+  .view .line[data-wrap-indent] > :not(.line-text) {
+    text-indent: 0;
   }
 
   .view > .view-floats {
@@ -121,6 +169,11 @@
   .view-lines span.view-spacer {
     display: inline-block;
     min-block-size: 1px;
+  }
+
+  .view .line-text,
+  .view .line-below {
+    display: block;
   }
 
   :where(.view span.line) {
@@ -219,6 +272,12 @@
     white-space: normal;
   }
 
+  /* With no box, hidden text at a line's start would leave a cursor before
+     it nowhere to be drawn. */
+  .view .datum:empty {
+    display: inline;
+  }
+
   /* WebKit never paints a box anchored to an empty element, so an anchor
      has a line's height, and the text does not shift around it. */
   .view-anchor {
@@ -284,7 +343,7 @@
   /* An atom has no characters, so one the region holds whole is filled;
      a picture shows the fill around it. */
   .view [data-region]:not(.node),
-  .view .node[data-region] > * {
+  .view :is(.node, .datum)[data-region] > * {
     background-color: var(--tuna-region, Highlight);
   }
 
@@ -358,7 +417,7 @@
     }
 
     .view [data-region]:not(.node),
-    .view .node[data-region] > * {
+    .view :is(.node, .datum)[data-region] > * {
       forced-color-adjust: none;
       background-color: Highlight;
     }

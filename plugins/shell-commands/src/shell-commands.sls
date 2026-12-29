@@ -215,6 +215,10 @@
                       (editing:place-cursor! view c p #f))))
                 (%show-output! line directory text status)))))))
 
+(define (%anchored-range r) (cons (buffers:anchor-position (car r)) (buffers:anchor-position (cdr r))))
+
+(define (%seen-bounds ranges) (cons (buffers:anchor-position (caar ranges)) (buffers:anchor-position (cdar (last-pair ranges)))))
+
 (commands:define-command (shell-command-on-region [line (%read-line "Shell command on region: " #f shell-command-history)]
                                                   [replace? (commands:prefix-argument)])
   "Runs LINE once for each cursor's region, with the region as input, and shows the outputs, or with REPLACE? replaces each region with its own."
@@ -230,25 +234,28 @@
       ;; A region of several ranges goes in with a final line break and
       ;; comes out with one taken off, so a rectangle's last line is a
       ;; line to the command and adds no empty line back, as Emacs does.
+      ;; What a view hides of a range goes in and is replaced only with all
+      ;; of the element it is in, or it would be lost with the user never
+      ;; having seen it.
       (let* ([anchored (map (lambda (region)
                               (cons (car region)
-                                    (map (lambda (r) (cons (buffers:anchor b (car r)) (buffers:anchor b (cdr r))))
+                                    (map (lambda (r)
+                                           (let ([seen (views:taken-ranges view (car r) (cdr r))])
+                                             (map (lambda (r) (cons (buffers:anchor b (car r)) (buffers:anchor b (cdr r))))
+                                                  (if (null? seen) (list (cons (car r) (car r))) seen))))
                                          (cdr region))))
                             regions)]
              [results
               (map (lambda (region)
-                     (let* ([ranges (map (lambda (r) (cons (buffers:anchor-position (car r)) (buffers:anchor-position (cdr r))))
-                                         (cdr region))]
-                            [several? (pair? (cdr ranges))]
-                            [input (kill-ring:text (list (editing:extract-region view (car region) ranges)))])
+                     (let* ([several? (pair? (cddr region))]
+                            [input (kill-ring:text (list (editing:extract-region view (car region) (map %seen-bounds (cdr region)))))])
                        (let-values ([(status text) (%run-line line (if several? (string-append input "\n") input))])
                          (list status text several?))))
                    anchored)])
         (if replace?
             (for-each
               (lambda (region result)
-                (let* ([bounds (map (lambda (r) (cons (buffers:anchor-position (car r)) (buffers:anchor-position (cdr r))))
-                                    (cdr region))]
+                (let* ([bounds (map %anchored-range (apply append (cdr region)))]
                        [start (caar bounds)]
                        [text (cadr result)]
                        [text (if (and (caddr result) (fx> (string-length text) 0)

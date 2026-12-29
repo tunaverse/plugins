@@ -131,6 +131,7 @@
   (let-values ([(kept closed) (partition (lambda (f) (and m (<= (views:fold-start f) (search:match-start m) (views:fold-end f))))
                                          (%fold-opener-opened o))])
     (let ([v (%fold-opener-view o)])
+      (if m (views:set-shown-markup! v (search:match-start m) (search:match-end m)) (views:set-shown-markup! v))
       (unless (null? closed) (views:replace-folds! v '() closed))
       (%fold-opener-opened-set! o (if m (append kept (views:unfold! v (search:match-start m))) '())))))
 
@@ -140,6 +141,7 @@
   (%check-opener 'isearch:fold-opener-finish! o m)
   (let ([v (%fold-opener-view o)] [opened (%fold-opener-opened o)])
     (%fold-opener-opened-set! o '())
+    (views:set-shown-markup! v)
     (unless (null? opened)
       (views:replace-folds! v '() opened)
       (when m (views:reveal! v (search:match-start m) (search:match-end m))))))
@@ -275,9 +277,11 @@
 
 (define (%after-change! s)
   (let ([state (%top s)])
+    ;; Markup is shown before point goes into it, which hidden markup
+    ;; would turn away.
+    (fold-opener-show! (%search-folds s) (%state-match state))
     (let ([p (%point-of state)])
       (when p (views:set-point! (%search-view s) p)))
-    (fold-opener-show! (%search-folds s) (%state-match state))
     (%rescan! s)
     (updated s)))
 

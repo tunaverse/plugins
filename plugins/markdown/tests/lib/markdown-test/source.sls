@@ -22,7 +22,8 @@
   '(markup markup-heading markup-list markup-quote markup-rule markup-table markup-reference markup-footnote markup-tag entity
     heading-1 heading-2 heading-3 heading-4 heading-5 heading-6 italic strong strikethrough raw raw-block link url
     title blockquote box underline constant language info key value comment tag attribute attribute-value math highlight
-    code-block))
+    code-block fixed-pitch
+    callout callout-note callout-tip callout-important callout-warning callout-caution))
 
 ;; Each face role is its own name, so a run names the roles it holds.
 (define (highlight text flags)

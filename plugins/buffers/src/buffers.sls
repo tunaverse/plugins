@@ -116,7 +116,7 @@
    replace-content! fitted-deletion refuse-typing-probe! refuses-typing-probe? splice-content! reconcile-node! edits-after map-position-through
    map-position-by map-after-through
    define-kind! note-constructor! find-kind find-constructor-kind stop-at next-stop-after previous-stop-before range-text range-atom-texts
-   define-layer-type! layer-of layers-for layer-type-keymap-of layer-priority-of
+   define-layer-type! any-spans? layer-of layers-for layer-type-keymap-of layer-priority-of
    set-layer-spans! add-layer-span! remove-layer-spans! layer-spans layer-spans-at travelling-spans-of
    make-anchor! anchor-current-position move-anchor! anchor-deleted-now?)
 
@@ -1095,6 +1095,10 @@
         (let ([t (tables:ref layer-types type #f)])
           (unless t (assertion-violation who "not a defined layer type" type))
           (add-layer! b type key t))))
+
+  (define (any-spans? b type)
+    (let loop ([ls (buffer-layers b)])
+      (and (pair? ls) (or (and (eq? (buffer-layer-type (car ls)) type) (not (spans-empty? (buffer-layer-store (car ls))))) (loop (cdr ls))))))
 
   (define (layer-of who b type key)
     (check-change who b)
@@ -2383,6 +2387,13 @@
   (case-lambda
     [(buffer type) (layer-of 'buffers:layer buffer type #f)]
     [(buffer type key) (layer-of 'buffers:layer buffer type key)]))
+
+;; Whether any layer of TYPE in BUFFER has a span. Asking layer for one
+;; gives the buffer a layer, which every draw and edit then goes through.
+(define (spans? buffer type)
+  (check-buffer 'buffers:spans? buffer)
+  (check-main-thread 'buffers:spans?)
+  (any-spans? buffer type))
 
 (define layers
   (case-lambda

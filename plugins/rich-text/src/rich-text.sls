@@ -144,7 +144,7 @@
       [(rich-text:underline) (haml (:u.rich-text-underline children))]
       [(rich-text:strikethrough) (haml (:del.rich-text-strikethrough children))]
       [(rich-text:code) (haml (:code.rich-text-code ([data-face (symbol->string faces:markup.raw)]) children))]
-      [(rich-text:image) (%image (a `src) (%label (a `alt)) (%whole (a `width) 10000) (%whole (a `height) 10000))])))
+      [(rich-text:image) (draw-image (a `src) (a `alt) (a `width) (a `height))])))
 
 (define (%item-marker task marker)
   (if (memq task `(checked unchecked))
@@ -156,13 +156,14 @@
 ;; Chromium raises the priority of a picture on screen to that of a key's
 ;; request, and over HTTP/1.1 thirty pictures of Tuna's own then held a key
 ;; back until the last had come.
-(define (%image src alt width height)
-  (if (string? src)
-      (haml (:img.rich-text-image ([src src] [alt (or alt "")] [width width] [height height]
-                                   [style (and width height (format "--rich-text-image-ratio:~a/~a" width height))]
-                                   [loading "lazy"] [fetchpriority "low"]
-                                   [referrerpolicy "no-referrer"] [draggable "false"])))
-      (haml (:span.rich-text-image-label (or alt "picture")))))
+(define (draw-image src alt width height)
+  (let ([alt (%label alt)] [width (%whole width 10000)] [height (%whole height 10000)])
+    (if (string? src)
+        (haml (:img.rich-text-image ([src src] [alt (or alt "")] [width width] [height height]
+                                     [style (and width height (format "--rich-text-image-ratio:~a/~a" width height))]
+                                     [loading "lazy"] [fetchpriority "low"]
+                                     [referrerpolicy "no-referrer"] [draggable "false"])))
+        (haml (:span.rich-text-image-label (or alt "picture"))))))
 
 (define (%image-text node)
   (let ([alt (document:node-attribute node `alt #f)])

@@ -818,6 +818,26 @@
     font-size: var(--faces-key-binding-font-size, revert-layer);
     text-decoration: var(--faces-key-binding-text-decoration, revert-layer);
   }
+
+  [data-face="variable-pitch"], :where([data-face^="variable-pitch."]) {
+    color: var(--faces-variable-pitch-color, revert-layer);
+    background-color: var(--faces-variable-pitch-background, revert-layer);
+    font-weight: var(--faces-variable-pitch-font-weight, revert-layer);
+    font-style: var(--faces-variable-pitch-font-style, revert-layer);
+    font-family: var(--faces-variable-pitch-font-family, var(--tuna-font-ui));
+    font-size: var(--faces-variable-pitch-font-size, var(--tuna-font-size-prose));
+    text-decoration: var(--faces-variable-pitch-text-decoration, revert-layer);
+  }
+
+  [data-face="fixed-pitch"], :where([data-face^="fixed-pitch."]) {
+    color: var(--faces-fixed-pitch-color, revert-layer);
+    background-color: var(--faces-fixed-pitch-background, revert-layer);
+    font-weight: var(--faces-fixed-pitch-font-weight, revert-layer);
+    font-style: var(--faces-fixed-pitch-font-style, revert-layer);
+    font-family: var(--faces-fixed-pitch-font-family, var(--tuna-font-code));
+    font-size: var(--faces-fixed-pitch-font-size, revert-layer);
+    text-decoration: var(--faces-fixed-pitch-text-decoration, revert-layer);
+  }
 }
 
 /* An atom standing alone that a span covers carries the span's face on
@@ -830,5 +850,77 @@
 
   .view .node[data-face="match.other"] > * {
     background-color: var(--faces-match-other-background, var(--tuna-match-other));
+  }
+}
+
+/* The room a line face needs at a line's start, which views adds to a
+   hanging indent. */
+@property --faces-line-inset {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* Outside the faces' sub-layer, whose rules declare only what a span of
+   text takes: line heights and what only a whole line draws. */
+@layer defaults {
+  .view > [data-face="variable-pitch"] {
+    line-height: var(--tuna-line-height-prose);
+  }
+
+  /* A heading's line takes the size, and its text the line's, or a size
+     in em would count twice. */
+  [data-line-face*="markup.heading."] {
+    line-height: var(--tuna-line-height-2);
+  }
+
+  [data-line-face*="markup.heading."] [data-face^="markup.heading."] {
+    font-size: inherit;
+  }
+
+  [data-line-face~="markup.heading.1"] {
+    font-size: var(--faces-markup-heading-1-font-size, var(--faces-markup-heading-font-size, 1.5em));
+  }
+
+  [data-line-face~="markup.heading.2"] {
+    font-size: var(--faces-markup-heading-2-font-size, var(--faces-markup-heading-font-size, 1.25em));
+  }
+
+  [data-line-face~="markup.heading.3"] {
+    font-size: var(--faces-markup-heading-3-font-size, var(--faces-markup-heading-font-size, 1.125em));
+  }
+
+  /* Code's lines keep one height, empty ones and those of its fences. */
+  [data-line-face~="fixed-pitch"],
+  [data-line-face~="markup.raw.block"] {
+    font-family: var(--tuna-font-code);
+    line-height: var(--tuna-line-height-code);
+  }
+
+  [data-line-face~="markup.raw.block"] {
+    --faces-line-inset: var(--tuna-space-3);
+    padding-inline: var(--faces-line-inset);
+    background-color: var(--faces-markup-raw-block-background, var(--faces-markup-raw-background, var(--tuna-surface-subtle)));
+  }
+
+  /* After the code block's, so that a block in a quote keeps clear of the bar. */
+  [data-line-face~="markup.quote"] {
+    --faces-line-inset: var(--tuna-space-4);
+    padding-inline-start: var(--faces-line-inset);
+    border-inline-start: var(--tuna-border-width-2) solid var(--faces-markup-quote-border, var(--tuna-border-strong));
+  }
+
+  /* A quote in a quote has a bar more. */
+  [data-line-face*="markup.quote."] {
+    --faces-line-bars: 1;
+    --faces-line-inset: calc(var(--tuna-space-4) * (var(--faces-line-bars) + 1));
+    background-image: repeating-linear-gradient(to right, transparent 0 calc(var(--tuna-space-4) - var(--tuna-border-width-2)),
+      var(--faces-markup-quote-border, var(--tuna-border-strong)) 0 var(--tuna-space-4));
+    background-size: calc(var(--tuna-space-4) * var(--faces-line-bars)) 100%;
+    background-repeat: no-repeat;
+  }
+
+  [data-line-face~="markup.quote.3"] {
+    --faces-line-bars: 2;
   }
 }
