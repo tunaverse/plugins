@@ -1,7 +1,8 @@
 #!tuna
 (plugin (denote-test commands))
 (import (tuna) (options) (ask) (keys) (commands) (buffers) (document) (views) (layout) (files) (files-test) (hooks) (minibuffer)
-        (test-user) (test-runner) (completion) (completion-test picking) (denote) (denote notes))
+        (test-user) (test-runner) (completion) (completion-test picking) (denote) (denote notes)
+        (only (host) host-set-modified-time!))
 
 (define %said '())
 
@@ -15,6 +16,12 @@
 (define (write! name text) (files-test:write-text! (home name) text))
 
 (define (read-text name) (files-test:read-text (home name)))
+
+;; Files written one after another share a modified time or differ, as the
+;; file system keeps times, so a test that depends on their order sets them.
+(define (set-modified! name seconds)
+  (let ([errno (host-set-modified-time! (home name) seconds)])
+    (unless (eqv? errno 0) (error 'set-modified! "not set" name errno))))
 
 (define (setup!)
   (files-test:folder! "~/n")

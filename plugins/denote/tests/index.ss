@@ -1,5 +1,6 @@
 #!tuna
-(import (tuna) (test) (test-runner) (options) (ask) (buffers) (document) (files) (files-test) (jobs) (denote notes))
+(import (tuna) (test) (test-runner) (options) (ask) (buffers) (document) (files) (files-test) (jobs) (denote notes)
+        (only (host) host-set-modified-time!))
 
 (options:set! denote/notes:folders '("~/n"))
 
@@ -59,6 +60,18 @@
   (check-equal? #f (denote/notes:note-at (home "plain.md")))
   (let ([modified (map denote/notes:note-modified (denote/notes:notes))])
     (check-equal? modified (list-sort > modified))))
+
+(test "notes modified at one time are listed in their paths' order"
+  (let ([names '("sub/20240101T000001--c.md" "20240101T000003--b.md" "20240101T000002--a.md")])
+    (for-each (lambda (name)
+                (write! name "x")
+                (check-equal? 0 (host-set-modified-time! (home name) 2000000000)))
+              names)
+    (denote/notes:refresh!)
+    (check-equal? (map home '("20240101T000002--a.md" "20240101T000003--b.md" "sub/20240101T000001--c.md"))
+                  (map denote/notes:note-path (list-head (denote/notes:notes) 3)))
+    (for-each (lambda (name) (delete-file (home name))) names)
+    (denote/notes:refresh!)))
 
 (test "the links to a note are each other note's, not its own, and keywords are counted"
   (check-equal? (list (home "20240101T000000--first__b_a.md"))
@@ -141,7 +154,9 @@
 
 (test "a file that cannot be read is listed from its name and said once"
   (files-test:take-said!)
-  (files-test:symlink! "/proc/self/mem" "~/n/20240111T000000--unreadable.md")
+  (files-test:write-text! "~/locked" "x")
+  (chmod (files-test:expand "~/locked") 0)
+  (files-test:symlink! "~/locked" "~/n/20240111T000000--unreadable.md")
   (denote/notes:refresh!)
   (denote/notes:refresh!)
   (check-equal? "unreadable" (denote/notes:note-title (note "20240111T000000--unreadable.md")))

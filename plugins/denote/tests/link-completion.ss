@@ -10,6 +10,9 @@
 (write! "20240101T000000--reading-list.md" "Reading list")
 (write! "20240102T000000--bread-plan.md" "Bread [draft] plan")
 (write! "20240103T000000--shopping.md" "Shopping")
+(for-each denote-test/commands:set-modified!
+          '("20240101T000000--reading-list.md" "20240102T000000--bread-plan.md" "20240103T000000--shopping.md")
+          '(3000000 2000000 1000000))
 (denote/notes:refresh!)
 
 (define (open! name)

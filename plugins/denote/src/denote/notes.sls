@@ -448,7 +448,7 @@
       (append unsaved (%saved-only (vector->list (hashtable-values %disk)) unsaved)))))
 
 (define (notes)
-  "Every note, newest modified first, once the index is current; call it in a task."
+  "Every note, newest modified first and those modified at one time in their paths' order, once the index is current; call it in a task."
   (%current!)
   (%tell-missing)
   (%merged))

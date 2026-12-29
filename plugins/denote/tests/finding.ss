@@ -16,9 +16,7 @@
         "See [the list](denote:20240101T000000) and [gone](denote:19990101T000000).\n")
 (denote-test/commands:write! "20240104T000000--secret.org.gpg" "cipher\n")
 
-;; Newest modified first: the order the files are written in, a second apart.
-(for-each (lambda (name seconds)
-            (system (format "touch -d @~a '~a'" seconds (denote-test/commands:home name))))
+(for-each denote-test/commands:set-modified!
           '("20240101T000000--reading-list__books.md" "20240102T000000--bicycle-repair__garage.md"
             "home/20240103T000000==1a--sourdough-log__baking_kitchen.md" "20240104T000000--secret.org.gpg")
           '(3000000 2000000 1000000 500000))
