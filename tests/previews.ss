@@ -5,7 +5,7 @@
         (chat) (chez-scheme) (chez-scheme-completion)
         (clipboard) (clojure) (codicons) (command-line) (command-picker) (commands) (comment) (comment-syntax)
         (commit-graph) (compilation-errors) (completion) (completion-annotations) (completion-list)
-        (completion-popup) (conflicts) (connection) (cpp) (css) (d2) (dabbrev) (database)
+        (completion-popup) (conflicts) (connection) (cpp) (css) (d2) (dabbrev) (database) (denote)
         (design-tokens) (diagnostic-picker) (diagnostics) (diagnostics-list) (diff) (diff-gutter) (diff-mode)
         (diff-sections) (difftastic) (dingo) (dired) (djot) (dockerfile) (docs-at-point) (docs-at-point-display) (document) (dotenv)
         (downloads) (dust) (echo-area) (editing) (editorconfig) (electric-pair) (emacs-lisp) (ending) (eval) (exit-errors) (faces)
@@ -69,7 +69,7 @@
      minibuffer:%reject-y-or-n-answer minibuffer:answer-no minibuffer:answer-multiple-choice chat/questions:answer-by-key transient:press
      chat/tree:search-typed isearch:printing-char isearch:delete-char flash:type flash:delete-char completion:narrow completion:widen replace:skip)
     ("It asks a question."
-     mail:change-password)
+     mail:change-password denote:new)
     ("The program in the terminal shows what it makes of the key."
      terminal:send-key)
     ("It changes which buffer or part is shown or selected."
@@ -86,7 +86,7 @@
      git-mode:next-reference git-mode:previous-reference sexp:forward-list sexp:backward-list)
     ("It changes the buffer or a row's mark."
      diff-gutter:revert-hunk editing:indent-rigidly-left editing:indent-rigidly-right
-     dired:unmark-backward proced:unmark-backward ui:tree-unmark-backward)
+     dired:unmark-backward proced:unmark-backward ui:tree-unmark-backward denote/list:unmark-backward)
     ("It opens or closes a branch, whose rows only Tuna has, or selects a row of a list, which is no text to put a cursor in."
      ui:tree-expand ui:tree-collapse ui:next-row ui:previous-row top:next-process top:previous-process top:previous-page)
     ("It marks a place on a drawing, which has no text."

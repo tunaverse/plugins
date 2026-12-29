@@ -1,0 +1,105 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  /* An identifier alone says nothing to a reader, so the note's title
+     stands after it, as what the program says about the text. */
+  .denote-link-title {
+    margin-inline-start: 1ch;
+    color: var(--tuna-text-muted);
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui-small);
+  }
+}
+
+@layer defaults.faces {
+  [data-face="denote.link"] {
+    color: var(--denote-link-color, var(--faces-markup-link-color, var(--tuna-link)));
+    background-color: var(--denote-link-background, revert-layer);
+    font-weight: var(--denote-link-font-weight, revert-layer);
+    font-style: var(--denote-link-font-style, revert-layer);
+    font-family: var(--denote-link-font-family, revert-layer);
+    font-size: var(--denote-link-font-size, revert-layer);
+    text-decoration: var(--denote-link-text-decoration, underline);
+  }
+
+  [data-face="denote.query-link"] {
+    color: var(--denote-query-link-color, var(--faces-markup-link-color, var(--tuna-link)));
+    background-color: var(--denote-query-link-background, revert-layer);
+    font-weight: var(--denote-query-link-font-weight, revert-layer);
+    font-style: var(--denote-query-link-font-style, revert-layer);
+    font-family: var(--denote-query-link-font-family, revert-layer);
+    font-size: var(--denote-query-link-font-size, revert-layer);
+    text-decoration: var(--denote-query-link-text-decoration, underline dotted);
+  }
+
+  /* The line differs too, so a dead link is told without colour. */
+  [data-face="denote.dead-link"] {
+    color: var(--denote-dead-link-color, var(--tuna-text-faint));
+    background-color: var(--denote-dead-link-background, revert-layer);
+    font-weight: var(--denote-dead-link-font-weight, revert-layer);
+    font-style: var(--denote-dead-link-font-style, revert-layer);
+    font-family: var(--denote-dead-link-font-family, revert-layer);
+    font-size: var(--denote-dead-link-font-size, revert-layer);
+    text-decoration: var(--denote-dead-link-text-decoration, underline dashed);
+  }
+
+  [data-face="denote.date"] {
+    color: var(--denote-date-color, var(--tuna-text-muted));
+    background-color: var(--denote-date-background, revert-layer);
+    font-weight: var(--denote-date-font-weight, revert-layer);
+    font-style: var(--denote-date-font-style, revert-layer);
+    font-family: var(--denote-date-font-family, revert-layer);
+    font-size: var(--denote-date-font-size, revert-layer);
+    text-decoration: var(--denote-date-text-decoration, revert-layer);
+  }
+
+  [data-face="denote.identifier"] {
+    color: var(--denote-identifier-color, var(--tuna-text-muted));
+    background-color: var(--denote-identifier-background, revert-layer);
+    font-weight: var(--denote-identifier-font-weight, revert-layer);
+    font-style: var(--denote-identifier-font-style, revert-layer);
+    font-family: var(--denote-identifier-font-family, revert-layer);
+    font-size: var(--denote-identifier-font-size, revert-layer);
+    text-decoration: var(--denote-identifier-text-decoration, revert-layer);
+  }
+
+  [data-face="denote.delimiter"] {
+    color: var(--denote-delimiter-color, var(--tuna-text-muted));
+    background-color: var(--denote-delimiter-background, revert-layer);
+    font-weight: var(--denote-delimiter-font-weight, revert-layer);
+    font-style: var(--denote-delimiter-font-style, revert-layer);
+    font-family: var(--denote-delimiter-font-family, revert-layer);
+    font-size: var(--denote-delimiter-font-size, revert-layer);
+    text-decoration: var(--denote-delimiter-text-decoration, revert-layer);
+  }
+
+  [data-face="denote.title"] {
+    color: var(--denote-title-color, var(--tuna-text));
+    background-color: var(--denote-title-background, revert-layer);
+    font-weight: var(--denote-title-font-weight, revert-layer);
+    font-style: var(--denote-title-font-style, revert-layer);
+    font-family: var(--denote-title-font-family, revert-layer);
+    font-size: var(--denote-title-font-size, revert-layer);
+    text-decoration: var(--denote-title-text-decoration, revert-layer);
+  }
+
+  [data-face="denote.signature"] {
+    color: var(--denote-signature-color, var(--tuna-violet-11));
+    background-color: var(--denote-signature-background, revert-layer);
+    font-weight: var(--denote-signature-font-weight, revert-layer);
+    font-style: var(--denote-signature-font-style, revert-layer);
+    font-family: var(--denote-signature-font-family, revert-layer);
+    font-size: var(--denote-signature-font-size, revert-layer);
+    text-decoration: var(--denote-signature-text-decoration, revert-layer);
+  }
+
+  [data-face="denote.keyword"] {
+    color: var(--denote-keyword-color, var(--tuna-teal-11));
+    background-color: var(--denote-keyword-background, revert-layer);
+    font-weight: var(--denote-keyword-font-weight, revert-layer);
+    font-style: var(--denote-keyword-font-style, revert-layer);
+    font-family: var(--denote-keyword-font-family, revert-layer);
+    font-size: var(--denote-keyword-font-size, revert-layer);
+    text-decoration: var(--denote-keyword-text-decoration, revert-layer);
+  }
+}

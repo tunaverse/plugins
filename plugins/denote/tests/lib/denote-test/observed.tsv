@@ -1,0 +1,324 @@
+title-slug	"Hello World"	"hello-world"
+title-slug	"  Leading and trailing  "	"leading-and-trailing"
+title-slug	"ALL CAPS TITLE"	"all-caps-title"
+title-slug	"CamelCaseTitle"	"camelcasetitle"
+title-slug	"Café déjà vu"	"café-déjà-vu"
+title-slug	"Cafe\x301; decomposed"	"cafe\x301;-decomposed"
+title-slug	"Ñandú Æsir Øre"	"ñandú-æsir-øre"
+title-slug	"Straße STRASSE ẞ"	"straße-strasse-ß"
+title-slug	"İstanbul IĞDIR ılık"	"i\x307;stanbul-iğdir-ılık"
+title-slug	"ΟΔΟΣ ΣΟΦΙΑ"	"οδος-σοφια"
+title-slug	"Привет Мир"	"привет-мир"
+title-slug	"日本語のタイトル"	"日本語のタイトル"
+title-slug	"中文 标题"	"中文-标题"
+title-slug	"مرحبا بالعالم"	"مرحبا-بالعالم"
+title-slug	"שלום עולם"	"שלום-עולם"
+title-slug	"Rocket 🚀 launch"	"rocket-🚀-launch"
+title-slug	"ǅ Ａｂｃ"	"ǆ-ａｂｃ"
+title-slug	"don't stop"	"dont-stop"
+title-slug	"C++ and C#"	"c-and-c"
+title-slug	"AT&T: 100% [draft] {v2}"	"att-100-draft-v2"
+title-slug	"e.g. v1.2.3"	"eg-v123"
+title-slug	"a/b\\c"	"ab\\c"
+title-slug	"a<b>c"	"a<b>c"
+title-slug	"key = value"	"key-value"
+title-slug	"“smart” ‘quotes’ \"plain\""	"smart-quotes-plain"
+title-slug	"«guillemets» „low”"	"«guillemets»-„low"
+title-slug	"¿Qué? ¡Sí!"	"¿qué-¡sí"
+title-slug	"full：width？（x）。、"	"full：width？（x）。、"
+title-slug	"dash – en — em … ellipsis"	"dash-–-en-—-em-…-ellipsis"
+title-slug	"a - b -- c --- d"	"a-b-c-d"
+title-slug	"snake_case__double"	"snake-case-double"
+title-slug	"-leading-hyphens-"	"leading-hyphens"
+title-slug	"__init__"	"init"
+title-slug	"a==b@@c"	"abc"
+title-slug	"a--b__c==d@@e"	"a-b-cde"
+title-slug	"trailing at@"	"trailing-at"
+title-slug	"tab\there"	"tab\there"
+title-slug	"two\t\ttabs "	"two\t\ttabs"
+title-slug	"line\nbreak"	"line\nbreak"
+title-slug	"non\xA0;breaking"	"non\xA0;breaking"
+title-slug	"ideographic\x3000;space"	"ideographic\x3000;space"
+title-slug	"zero\x200B;width"	"zero\x200B;width"
+title-slug	"soft\xAD;hyphen"	"soft\xAD;hyphen"
+title-slug	"123 456"	"123-456"
+title-slug	"0"	"0"
+title-slug	"!!!"	""
+title-slug	""	""
+title-slug	"   "	""
+title-slug	"-_-"	""
+title-slug	"pipe|semi;colon:"	"pipesemicolon"
+title-slug	"tilde~caret^back`tick`"	"tildecaretbacktick"
+title-slug	"dots...at.end."	"dotsatend"
+title-slug	".hidden"	"hidden"
+title-slug	"a , b . c"	"a-b-c"
+title-slug	"star*dollar$hash#"	"stardollarhash"
+keyword-slug	"emacs"	"emacs"
+keyword-slug	"Emacs"	"emacs"
+keyword-slug	"Hello World"	"helloworld"
+keyword-slug	"hello-world"	"helloworld"
+keyword-slug	"snake_case"	"snakecase"
+keyword-slug	"a = b"	"ab"
+keyword-slug	"C++"	"c"
+keyword-slug	"C#"	"c"
+keyword-slug	".net"	"net"
+keyword-slug	"v1.2"	"v12"
+keyword-slug	"Café"	"café"
+keyword-slug	"Cafe\x301;"	"cafe\x301;"
+keyword-slug	"Ελλάδα"	"ελλάδα"
+keyword-slug	"日本 語"	"日本語"
+keyword-slug	"İzmir"	"i\x307;zmir"
+keyword-slug	"  spaced  "	"spaced"
+keyword-slug	"don't"	"dont"
+keyword-slug	"a/b"	"ab"
+keyword-slug	"a\\b"	"a\\b"
+keyword-slug	"a<b>"	"a<b>"
+keyword-slug	"tab\there"	"tab\there"
+keyword-slug	"line\nbreak"	"line\nbreak"
+keyword-slug	"@home"	"home"
+keyword-slug	"a@@b"	"ab"
+keyword-slug	"a@"	"a"
+keyword-slug	"#tag"	"tag"
+keyword-slug	"!!!"	""
+keyword-slug	""	""
+keyword-slug	"-_ ="	""
+keyword-slug	"full：width"	"full：width"
+keyword-slug	"🚀 ship"	"🚀ship"
+signature-slug	"1"	"1"
+signature-slug	"1=2"	"1=2"
+signature-slug	"1==2"	"1=2"
+signature-slug	"1 2  3"	"1=2=3"
+signature-slug	"a-b"	"ab"
+signature-slug	"a_b"	"a=b"
+signature-slug	"1.2.a"	"12a"
+signature-slug	"A1 b2"	"a1=b2"
+signature-slug	"=lead="	"lead"
+signature-slug	"- x -"	"x"
+signature-slug	"Part One"	"part=one"
+signature-slug	"é=Ω"	"é=ω"
+signature-slug	"a/b/c"	"abc"
+signature-slug	"x@y"	"xy"
+signature-slug	"x@"	"x"
+signature-slug	"a--b"	"ab"
+signature-slug	"tab\there"	"tab\there"
+signature-slug	"!!!"	""
+signature-slug	"---"	""
+signature-slug	""	""
+signature-slug	"  "	""
+signature-slug	"1=a@@2"	"1=a2"
+signature-slug	"v#2 (new)"	"v2=new"
+format-name	((identifier . "20240305T143009") (title . "My First Note") (keywords "emacs" "lisp") (signature . "") (extension . ".org") (order identifier signature title keywords) (delimiter-always . #f))	"20240305T143009--my-first-note__emacs_lisp.org"
+format-name	((identifier . "20240305T143009") (title . "My First Note") (keywords . ()) (signature . "") (extension . ".org") (order identifier signature title keywords) (delimiter-always . #f))	"20240305T143009--my-first-note.org"
+format-name	((identifier . "20240305T143009") (title . "") (keywords "emacs") (signature . "") (extension . ".md") (order identifier signature title keywords) (delimiter-always . #f))	"20240305T143009__emacs.md"
+format-name	((identifier . "20240305T143009") (title . "") (keywords . ()) (signature . "") (extension . ".txt") (order identifier signature title keywords) (delimiter-always . #f))	"20240305T143009.txt"
+format-name	((identifier . "20240305T143009") (title . "Signed") (keywords "b" "a") (signature . "1 2") (extension . ".org") (order identifier signature title keywords) (delimiter-always . #f))	"20240305T143009==1=2--signed__b_a.org"
+format-name	((identifier . "20240305T143009") (title . "") (keywords . ()) (signature . "a1") (extension . ".org") (order identifier signature title keywords) (delimiter-always . #f))	"20240305T143009==a1.org"
+format-name	((identifier . "20240305T143009") (title . "") (keywords "k") (signature . "a1") (extension . ".org") (order identifier signature title keywords) (delimiter-always . #f))	"20240305T143009==a1__k.org"
+format-name	((identifier . "20240305T143009") (title . "Keeps keyword order") (keywords "zeta" "Alpha" "mid") (signature . "") (extension . ".org") (order identifier signature title keywords) (delimiter-always . #f))	"20240305T143009--keeps-keyword-order__zeta_alpha_mid.org"
+format-name	((identifier . "20240305T143009") (title . "Duplicate keywords") (keywords "a" "A" "a") (signature . "") (extension . ".org") (order identifier signature title keywords) (delimiter-always . #f))	"20240305T143009--duplicate-keywords__a_a_a.org"
+format-name	((identifier . "20240305T143009") (title . "Keyword slugs to nothing") (keywords "!!") (signature . "") (extension . ".org") (order identifier signature title keywords) (delimiter-always . #f))	"20240305T143009--keyword-slugs-to-nothing__.org"
+format-name	((identifier . "20240305T143009") (title . "One empty keyword among two") (keywords "ok" "??") (signature . "") (extension . ".org") (order identifier signature title keywords) (delimiter-always . #f))	"20240305T143009--one-empty-keyword-among-two__ok_.org"
+format-name	((identifier . "20240305T143009") (title . "!!!") (keywords . ()) (signature . "") (extension . ".org") (order identifier signature title keywords) (delimiter-always . #f))	"20240305T143009--.org"
+format-name	((identifier . "20240305T143009") (title . "!!!") (keywords "k") (signature . "---") (extension . ".org") (order identifier signature title keywords) (delimiter-always . #f))	"20240305T143009==--__k.org"
+format-name	((identifier . "20240305T143009") (title . "Encrypted") (keywords . ()) (signature . "") (extension . ".org.gpg") (order identifier signature title keywords) (delimiter-always . #f))	"20240305T143009--encrypted.org.gpg"
+format-name	((identifier . "20240305T143009") (title . "No extension") (keywords . ()) (signature . "") (extension . "") (order identifier signature title keywords) (delimiter-always . #f))	"20240305T143009--no-extension"
+format-name	((identifier . "") (title . "No identifier") (keywords "k") (signature . "") (extension . ".pdf") (order identifier signature title keywords) (delimiter-always . #f))	"--no-identifier__k.pdf"
+format-name	((identifier . "") (title . "") (keywords "k") (signature . "") (extension . ".pdf") (order identifier signature title keywords) (delimiter-always . #f))	"__k.pdf"
+format-name	((identifier . "") (title . "") (keywords . ()) (signature . "s") (extension . ".pdf") (order identifier signature title keywords) (delimiter-always . #f))	"==s.pdf"
+format-name	((identifier . "") (title . "") (keywords . ()) (signature . "") (extension . ".pdf") (order identifier signature title keywords) (delimiter-always . #f))	(error "There should be at least one file name component")
+format-name	((identifier . "abc123") (title . "Custom identifier") (keywords . ()) (signature . "") (extension . ".org") (order identifier signature title keywords) (delimiter-always . #f))	"@@abc123--custom-identifier.org"
+format-name	((identifier . "ABC (1) [x].y") (title . "Identifier with brackets and dots") (keywords . ()) (signature . "") (extension . ".org") (order identifier signature title keywords) (delimiter-always . #f))	"@@ABC 1 xy--identifier-with-brackets-and-dots.org"
+format-name	((identifier . "a b__c--d==e") (title . "Identifier with separators") (keywords . ()) (signature . "") (extension . ".org") (order identifier signature title keywords) (delimiter-always . #f))	"@@a b_c-d=e--identifier-with-separators.org"
+format-name	((identifier . "query-contents:x") (title . "Identifier like a query") (keywords . ()) (signature . "") (extension . ".org") (order identifier signature title keywords) (delimiter-always . #f))	"@@x--identifier-like-a-query.org"
+format-name	((identifier . "20240305T143009") (title . "Delimiter always") (keywords "k") (signature . "") (extension . ".org") (order identifier signature title keywords) (delimiter-always . #t))	"@@20240305T143009--delimiter-always__k.org"
+format-name	((identifier . "20240305T143009") (title . "Signature first") (keywords "k") (signature . "s") (extension . ".org") (order signature identifier title keywords) (delimiter-always . #f))	"==s@@20240305T143009--signature-first__k.org"
+format-name	((identifier . "20240305T143009") (title . "Title first") (keywords "k") (signature . "s") (extension . ".org") (order title signature identifier keywords) (delimiter-always . #f))	"--title-first==s@@20240305T143009__k.org"
+format-name	((identifier . "20240305T143009") (title . "Keywords first") (keywords "k" "j") (signature . "s") (extension . ".org") (order keywords title signature identifier) (delimiter-always . #f))	"__k_j--keywords-first==s@@20240305T143009.org"
+format-name	((identifier . "20240305T143009") (title . "Identifier last") (keywords . ()) (signature . "") (extension . ".org") (order title keywords signature identifier) (delimiter-always . #f))	"--identifier-last@@20240305T143009.org"
+format-name	((identifier . "20240305T143009") (title . "") (keywords . ()) (signature . "") (extension . ".org") (order title keywords signature identifier) (delimiter-always . #f))	"20240305T143009.org"
+format-name	((identifier . "20240305T143009") (title . "Partial order") (keywords "k") (signature . "s") (extension . ".org") (order keywords) (delimiter-always . #f))	"__k@@20240305T143009==s--partial-order.org"
+parse-name	"20240305T143009.org"	((identifier . "20240305T143009") (signature . #f) (title . #f) (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #t))
+parse-name	"20240305T143009--my-note.org"	((identifier . "20240305T143009") (signature . #f) (title . "my-note") (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #t))
+parse-name	"20240305T143009__emacs.org"	((identifier . "20240305T143009") (signature . #f) (title . #f) (keywords "emacs") (extension . ".org") (supported-extension . #t) (listed . #t))
+parse-name	"20240305T143009--my-note__emacs_lisp.md"	((identifier . "20240305T143009") (signature . #f) (title . "my-note") (keywords "emacs" "lisp") (extension . ".md") (supported-extension . #t) (listed . #t))
+parse-name	"20240305T143009==1=a--my-note__k.txt"	((identifier . "20240305T143009") (signature . "1=a") (title . "my-note") (keywords "k") (extension . ".txt") (supported-extension . #t) (listed . #t))
+parse-name	"20240305T143009==sig.org"	((identifier . "20240305T143009") (signature . "sig") (title . #f) (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #t))
+parse-name	"==sig@@20240305T143009--title__k.org"	((identifier . "20240305T143009") (signature . "sig") (title . "title") (keywords "k") (extension . ".org") (supported-extension . #t) (listed . #t))
+parse-name	"--title==sig@@20240305T143009__k.org"	((identifier . "20240305T143009") (signature . "sig") (title . "title") (keywords "k") (extension . ".org") (supported-extension . #t) (listed . #t))
+parse-name	"__k--title==sig@@20240305T143009.org"	((identifier . "20240305T143009") (signature . "sig") (title . "title") (keywords "k") (extension . ".org") (supported-extension . #t) (listed . #t))
+parse-name	"@@20240305T143009--title.org"	((identifier . "20240305T143009") (signature . #f) (title . "title") (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #t))
+parse-name	"@@custom-id--title.org"	((identifier . "custom-id") (signature . #f) (title . "title") (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #t))
+parse-name	"--only-title.org"	((identifier . #f) (signature . #f) (title . "only-title") (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #t))
+parse-name	"__only_keywords.pdf"	((identifier . #f) (signature . #f) (title . #f) (keywords "only" "keywords") (extension . ".pdf") (supported-extension . #f) (listed . #t))
+parse-name	"==only-signature.png"	((identifier . #f) (signature . "only-signature") (title . #f) (keywords . ()) (extension . ".png") (supported-extension . #f) (listed . #t))
+parse-name	"20240305T143009--note.org.gpg"	((identifier . "20240305T143009") (signature . #f) (title . "note") (keywords . ()) (extension . ".org.gpg") (supported-extension . #t) (listed . #t))
+parse-name	"20240305T143009--note.txt.age"	((identifier . "20240305T143009") (signature . #f) (title . "note") (keywords . ()) (extension . ".txt.age") (supported-extension . #t) (listed . #t))
+parse-name	"20240305T143009--scan__paper.pdf"	((identifier . "20240305T143009") (signature . #f) (title . "scan") (keywords "paper") (extension . ".pdf") (supported-extension . #f) (listed . #t))
+parse-name	"20240305T143009--no-extension__k"	((identifier . "20240305T143009") (signature . #f) (title . "no-extension") (keywords "k") (extension . "") (supported-extension . #f) (listed . #t))
+parse-name	"20240305T143009--backup.org~"	((identifier . "20240305T143009") (signature . #f) (title . "backup") (keywords . ()) (extension . ".org") (supported-extension . #f) (listed . #f))
+parse-name	"#20240305T143009--autosave.org#"	((identifier . #f) (signature . #f) (title . "autosave") (keywords . ()) (extension . ".org#") (supported-extension . #f) (listed . #f))
+parse-name	".20240305T143009--hidden.org"	((identifier . #f) (signature . #f) (title . "hidden") (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #f))
+parse-name	"20240305T143009--two.dots.org"	((identifier . "20240305T143009") (signature . #f) (title . "two") (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #t))
+parse-name	"20240305T143009--archive.tar.gz"	((identifier . "20240305T143009") (signature . #f) (title . "archive") (keywords . ()) (extension . ".gz") (supported-extension . #f) (listed . #t))
+parse-name	"20240305T143009--Capitals And Spaces__Big_small.org"	((identifier . "20240305T143009") (signature . #f) (title . "Capitals And Spaces") (keywords "Big" "small") (extension . ".org") (supported-extension . #t) (listed . #t))
+parse-name	"20240305T143009--a--b.org"	((identifier . "20240305T143009") (signature . #f) (title . "a--b") (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #t))
+parse-name	"20240305T143009__a__b.org"	((identifier . "20240305T143009") (signature . #f) (title . #f) (keywords "a") (extension . ".org") (supported-extension . #t) (listed . #f))
+parse-name	"20240305T143009--a__k--late-title.org"	((identifier . "20240305T143009") (signature . #f) (title . "a") (keywords "k") (extension . ".org") (supported-extension . #t) (listed . #f))
+parse-name	"20240305T143009-single-hyphen.org"	((identifier . "20240305T143009") (signature . #f) (title . #f) (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #f))
+parse-name	"20240305T143009 space.org"	((identifier . "20240305T143009") (signature . #f) (title . #f) (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #f))
+parse-name	"20240305T143009.org.bak"	((identifier . "20240305T143009") (signature . #f) (title . #f) (keywords . ()) (extension . ".bak") (supported-extension . #f) (listed . #t))
+parse-name	"2024-03-05--dated.org"	((identifier . #f) (signature . #f) (title . "dated") (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #f))
+parse-name	"20240305--date-only.org"	((identifier . #f) (signature . #f) (title . "date-only") (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #f))
+parse-name	"prefix-20240305T143009.org"	((identifier . #f) (signature . #f) (title . #f) (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #f))
+parse-name	"20240305T1430--short-id.org"	((identifier . #f) (signature . #f) (title . "short-id") (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #f))
+parse-name	"20240305T143009--.org"	((identifier . "20240305T143009") (signature . #f) (title . #f) (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #f))
+parse-name	"20240305T143009__.org"	((identifier . "20240305T143009") (signature . #f) (title . #f) (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #f))
+parse-name	"notes.org"	((identifier . #f) (signature . #f) (title . #f) (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #f))
+parse-name	"README.md"	((identifier . #f) (signature . #f) (title . #f) (keywords . ()) (extension . ".md") (supported-extension . #t) (listed . #f))
+parse-name	"__init__.py"	((identifier . #f) (signature . #f) (title . #f) (keywords "init") (extension . ".py") (supported-extension . #f) (listed . #f))
+parse-name	"report--final.pdf"	((identifier . #f) (signature . #f) (title . "final") (keywords . ()) (extension . ".pdf") (supported-extension . #f) (listed . #f))
+parse-name	"report.final--x.pdf"	((identifier . #f) (signature . #f) (title . "x") (keywords . ()) (extension . ".pdf") (supported-extension . #f) (listed . #f))
+parse-name	"my__file.txt"	((identifier . #f) (signature . #f) (title . #f) (keywords "file") (extension . ".txt") (supported-extension . #t) (listed . #f))
+parse-name	"a==b.org"	((identifier . #f) (signature . "b") (title . #f) (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #f))
+parse-name	"photo@@home.jpg"	((identifier . "home") (signature . #f) (title . #f) (keywords . ()) (extension . ".jpg") (supported-extension . #f) (listed . #f))
+parse-name	"--ünïcode-título__ключ.org"	((identifier . #f) (signature . #f) (title . "ünïcode-título") (keywords "ключ") (extension . ".org") (supported-extension . #t) (listed . #t))
+parse-name	"20240305T143009==--__k.org"	((identifier . "20240305T143009") (signature . "--") (title . "__k") (keywords "k") (extension . ".org") (supported-extension . #t) (listed . #f))
+parse-name	"20240305T143009--slugged-away__.org"	((identifier . "20240305T143009") (signature . #f) (title . "slugged-away") (keywords . ()) (extension . ".org") (supported-extension . #t) (listed . #f))
+parse-name	"20240305T143009__ok_.org"	((identifier . "20240305T143009") (signature . #f) (title . #f) (keywords "ok") (extension . ".org") (supported-extension . #t) (listed . #t))
+front-matter-org	((title . "A Plain Title") (date . "2024-03-05 14:30:09") (utc-offset-seconds . 0) (keywords "emacs" "lisp") (identifier . "20240305T143009") (signature . ""))	"#+title:      A Plain Title\n#+date:       [2024-03-05 Tue 14:30]\n#+filetags:   :emacs:lisp:\n#+identifier: 20240305T143009\n\n"
+front-matter-org	((title . "") (date . "2024-03-05 14:30:09") (utc-offset-seconds . 0) (keywords . ()) (identifier . "20240305T143009") (signature . ""))	"#+title:      \n#+date:       [2024-03-05 Tue 14:30]\n#+filetags:   \n#+identifier: 20240305T143009\n\n"
+front-matter-org	((title . "With signature") (date . "2024-12-31 23:59:59") (utc-offset-seconds . 19800) (keywords "k") (identifier . "20241231T235959") (signature . "1 a"))	"#+title:      With signature\n#+date:       [2024-12-31 Tue 23:59]\n#+filetags:   :k:\n#+identifier: 20241231T235959\n#+signature:  1=a\n\n"
+front-matter-org	((title . "Say \"hi\" \\ back: [x] #+ {y}") (date . "2024-01-07 00:00:00") (utc-offset-seconds . -10800) (keywords "Big Word" "snake_case" "C++") (identifier . "id-1") (signature . ""))	"#+title:      Say \"hi\" \\ back: [x] #+ {y}\n#+date:       [2024-01-07 Sun 00:00]\n#+filetags:   :bigword:snakecase:c:\n#+identifier: id-1\n\n"
+front-matter-org	((title . "  Ünïcode 日本\tTab  ") (date . "2024-07-04 09:05:00") (utc-offset-seconds . 0) (keywords "zeta" "Alpha") (identifier . "20240704T090500") (signature . ""))	"#+title:        Ünïcode 日本\tTab  \n#+date:       [2024-07-04 Thu 09:05]\n#+filetags:   :zeta:alpha:\n#+identifier: 20240704T090500\n\n"
+front-matter-org	((title . "Empty everything else") (date . "2024-03-05 14:30:09") (utc-offset-seconds . 0) (keywords "!!") (identifier . "") (signature . "---"))	"#+title:      Empty everything else\n#+date:       [2024-03-05 Tue 14:30]\n#+filetags:   ::\n#+identifier: \n\n"
+front-matter-markdown-yaml	((title . "A Plain Title") (date . "2024-03-05 14:30:09") (utc-offset-seconds . 0) (keywords "emacs" "lisp") (identifier . "20240305T143009") (signature . ""))	"---\ntitle:      \"A Plain Title\"\ndate:       2024-03-05T14:30:09+00:00\ntags:       [\"emacs\", \"lisp\"]\nidentifier: \"20240305T143009\"\n---\n\n"
+front-matter-markdown-yaml	((title . "") (date . "2024-03-05 14:30:09") (utc-offset-seconds . 0) (keywords . ()) (identifier . "20240305T143009") (signature . ""))	"---\ntitle:      \"\"\ndate:       2024-03-05T14:30:09+00:00\ntags:       []\nidentifier: \"20240305T143009\"\n---\n\n"
+front-matter-markdown-yaml	((title . "With signature") (date . "2024-12-31 23:59:59") (utc-offset-seconds . 19800) (keywords "k") (identifier . "20241231T235959") (signature . "1 a"))	"---\ntitle:      \"With signature\"\ndate:       2024-12-31T23:59:59+05:30\ntags:       [\"k\"]\nidentifier: \"20241231T235959\"\nsignature:  \"1=a\"\n---\n\n"
+front-matter-markdown-yaml	((title . "Say \"hi\" \\ back: [x] #+ {y}") (date . "2024-01-07 00:00:00") (utc-offset-seconds . -10800) (keywords "Big Word" "snake_case" "C++") (identifier . "id-1") (signature . ""))	"---\ntitle:      \"Say \\\"hi\\\" \\\\ back: [x] #+ {y}\"\ndate:       2024-01-07T00:00:00-03:00\ntags:       [\"bigword\", \"snakecase\", \"c\"]\nidentifier: \"id-1\"\n---\n\n"
+front-matter-markdown-yaml	((title . "  Ünïcode 日本\tTab  ") (date . "2024-07-04 09:05:00") (utc-offset-seconds . 0) (keywords "zeta" "Alpha") (identifier . "20240704T090500") (signature . ""))	"---\ntitle:      \"  Ünïcode 日本\tTab  \"\ndate:       2024-07-04T09:05:00+00:00\ntags:       [\"zeta\", \"alpha\"]\nidentifier: \"20240704T090500\"\n---\n\n"
+front-matter-markdown-yaml	((title . "Empty everything else") (date . "2024-03-05 14:30:09") (utc-offset-seconds . 0) (keywords "!!") (identifier . "") (signature . "---"))	"---\ntitle:      \"Empty everything else\"\ndate:       2024-03-05T14:30:09+00:00\ntags:       [\"\"]\nidentifier: \"\"\n---\n\n"
+front-matter-markdown-toml	((title . "A Plain Title") (date . "2024-03-05 14:30:09") (utc-offset-seconds . 0) (keywords "emacs" "lisp") (identifier . "20240305T143009") (signature . ""))	"+++\ntitle      = \"A Plain Title\"\ndate       = 2024-03-05T14:30:09+00:00\ntags       = [\"emacs\", \"lisp\"]\nidentifier = \"20240305T143009\"\n+++\n\n"
+front-matter-markdown-toml	((title . "") (date . "2024-03-05 14:30:09") (utc-offset-seconds . 0) (keywords . ()) (identifier . "20240305T143009") (signature . ""))	"+++\ntitle      = \"\"\ndate       = 2024-03-05T14:30:09+00:00\ntags       = []\nidentifier = \"20240305T143009\"\n+++\n\n"
+front-matter-markdown-toml	((title . "With signature") (date . "2024-12-31 23:59:59") (utc-offset-seconds . 19800) (keywords "k") (identifier . "20241231T235959") (signature . "1 a"))	"+++\ntitle      = \"With signature\"\ndate       = 2024-12-31T23:59:59+05:30\ntags       = [\"k\"]\nidentifier = \"20241231T235959\"\nsignature  = \"1=a\"\n+++\n\n"
+front-matter-markdown-toml	((title . "Say \"hi\" \\ back: [x] #+ {y}") (date . "2024-01-07 00:00:00") (utc-offset-seconds . -10800) (keywords "Big Word" "snake_case" "C++") (identifier . "id-1") (signature . ""))	"+++\ntitle      = \"Say \\\"hi\\\" \\\\ back: [x] #+ {y}\"\ndate       = 2024-01-07T00:00:00-03:00\ntags       = [\"bigword\", \"snakecase\", \"c\"]\nidentifier = \"id-1\"\n+++\n\n"
+front-matter-markdown-toml	((title . "  Ünïcode 日本\tTab  ") (date . "2024-07-04 09:05:00") (utc-offset-seconds . 0) (keywords "zeta" "Alpha") (identifier . "20240704T090500") (signature . ""))	"+++\ntitle      = \"  Ünïcode 日本\tTab  \"\ndate       = 2024-07-04T09:05:00+00:00\ntags       = [\"zeta\", \"alpha\"]\nidentifier = \"20240704T090500\"\n+++\n\n"
+front-matter-markdown-toml	((title . "Empty everything else") (date . "2024-03-05 14:30:09") (utc-offset-seconds . 0) (keywords "!!") (identifier . "") (signature . "---"))	"+++\ntitle      = \"Empty everything else\"\ndate       = 2024-03-05T14:30:09+00:00\ntags       = [\"\"]\nidentifier = \"\"\n+++\n\n"
+front-matter-text	((title . "A Plain Title") (date . "2024-03-05 14:30:09") (utc-offset-seconds . 0) (keywords "emacs" "lisp") (identifier . "20240305T143009") (signature . ""))	"title:      A Plain Title\ndate:       2024-03-05\ntags:       emacs  lisp\nidentifier: 20240305T143009\n---------------------------\n\n"
+front-matter-text	((title . "") (date . "2024-03-05 14:30:09") (utc-offset-seconds . 0) (keywords . ()) (identifier . "20240305T143009") (signature . ""))	"title:      \ndate:       2024-03-05\ntags:       \nidentifier: 20240305T143009\n---------------------------\n\n"
+front-matter-text	((title . "With signature") (date . "2024-12-31 23:59:59") (utc-offset-seconds . 19800) (keywords "k") (identifier . "20241231T235959") (signature . "1 a"))	"title:      With signature\ndate:       2024-12-31\ntags:       k\nidentifier: 20241231T235959\nsignature:  1=a\n---------------------------\n\n"
+front-matter-text	((title . "Say \"hi\" \\ back: [x] #+ {y}") (date . "2024-01-07 00:00:00") (utc-offset-seconds . -10800) (keywords "Big Word" "snake_case" "C++") (identifier . "id-1") (signature . ""))	"title:      Say \"hi\" \\ back: [x] #+ {y}\ndate:       2024-01-07\ntags:       bigword  snakecase  c\nidentifier: id-1\n---------------------------\n\n"
+front-matter-text	((title . "  Ünïcode 日本\tTab  ") (date . "2024-07-04 09:05:00") (utc-offset-seconds . 0) (keywords "zeta" "Alpha") (identifier . "20240704T090500") (signature . ""))	"title:        Ünïcode 日本\tTab  \ndate:       2024-07-04\ntags:       zeta  alpha\nidentifier: 20240704T090500\n---------------------------\n\n"
+front-matter-text	((title . "Empty everything else") (date . "2024-03-05 14:30:09") (utc-offset-seconds . 0) (keywords "!!") (identifier . "") (signature . "---"))	"title:      Empty everything else\ndate:       2024-03-05\ntags:       \nidentifier: \n---------------------------\n\n"
+front-matter-read-org	"#+title:      A Note\n#+date:       [2024-03-05 Tue 14:30]\n#+filetags:   :a:b:\n#+identifier: 20240305T143009\n#+signature:  1=a\n\nBody\n"	((title . "A Note") (keywords "a" "b") (signature . "1=a") (identifier . "20240305T143009") (date-utc . "2024-03-05 14:30:00"))
+front-matter-read-org	"#+TITLE   :  \"Quoted\"   \n#+FileTags: a, b  c:d\n"	((title . "\"Quoted\"") (keywords "a" "b" "c" "d") (signature . #f) (identifier . #f) (date-utc . #f))
+front-matter-read-org	"no front matter here\n"	((title . #f) (keywords . ()) (signature . #f) (identifier . #f) (date-utc . #f))
+front-matter-read-org	"Intro\n\n#+title: found in the body\n#+title: second\n"	((title . "found in the body") (keywords . ()) (signature . #f) (identifier . #f) (date-utc . #f))
+front-matter-read-org	"  #+title: indented\n#+title:\n"	((title . "") (keywords . ()) (signature . #f) (identifier . #f) (date-utc . #f))
+front-matter-read-markdown-yaml	"---\ntitle:      \"A Note\"\ndate:       2024-03-05T14:30:09+02:00\ntags:       [\"a\", \"b\"]\nidentifier: \"20240305T143009\"\n---\n"	((title . "A Note") (keywords "a" "b") (signature . #f) (identifier . "20240305T143009") (date-utc . "2024-03-05 12:30:09"))
+front-matter-read-markdown-yaml	"---\ntitle: 'Single quoted'\ntags: [a, 'b b', c]\n---\n"	((title . "Single quoted") (keywords "a" "b" "b" "c") (signature . #f) (identifier . #f) (date-utc . #f))
+front-matter-read-markdown-yaml	"---\ntitle: \"Say \\\"hi\\\"\"\ntags:\n  - a\n  - b\n---\n"	((title . "Say \\\"hi\\") (keywords . ()) (signature . #f) (identifier . #f) (date-utc . #f))
+front-matter-read-markdown-yaml	"---\ntitle: \"\"\ntags: []\nidentifier: \"\"\n---\n"	((title . "") (keywords . ()) (signature . #f) (identifier . "") (date-utc . #f))
+front-matter-read-markdown-toml	"+++\ntitle      = \"A Note\"\ndate       = 2024-03-05T14:30:09Z\ntags       = [\"a\", \"b\"]\nidentifier = \"20240305T143009\"\n+++\n"	((title . "A Note") (keywords "a" "b") (signature . #f) (identifier . "20240305T143009") (date-utc . "2024-03-05 14:30:09"))
+front-matter-read-markdown-toml	"+++\ntitle=\"tight\"\ntags=[\"a\"]\n+++\n"	((title . "tight") (keywords "a") (signature . #f) (identifier . #f) (date-utc . #f))
+front-matter-read-markdown-toml	"+++\ntitle: \"yaml style in toml\"\n+++\n"	((title . #f) (keywords . ()) (signature . #f) (identifier . #f) (date-utc . #f))
+front-matter-read-text	"title:      A Note\ndate:       2024-03-05\ntags:       a  b\nidentifier: 20240305T143009\nsignature:  1=a\n---------------------------\n"	((title . "A Note") (keywords "a" "b") (signature . "1=a") (identifier . "20240305T143009") (date-utc . "2024-03-05 00:00:00"))
+front-matter-read-text	"title:\ttab  after   colon\t\ntags: a,b:c [d] \"e\"\n"	((title . "tab  after   colon") (keywords "a" "b" "c" "d" "e") (signature . #f) (identifier . #f) (date-utc . #f))
+front-matter-read-text	"Title: capital key\nDATE: 2024-03-05 14:30\n"	((title . "capital key") (keywords . ()) (signature . #f) (identifier . #f) (date-utc . "2024-03-05 14:30:00"))
+link-org	((file . "20240305T143009--my-note__k.org") (description . "My Note") (id-only . #f))	"[[denote:20240305T143009][My Note]]"
+link-org	((file . "20240305T143009--my-note__k.org") (description . "My Note") (id-only . #t))	"[[denote:20240305T143009]]"
+link-org	((file . "20240305T143009--my-note__k.org") (description . "") (id-only . #f))	"[[denote:20240305T143009]]"
+link-org	((file . "20240305T143009--my-note__k.org") (description . "brackets [x] (y) ]] end") (id-only . #f))	"[[denote:20240305T143009][brackets [x] (y) ]] end]]"
+link-org	((file . "@@custom-id--x.pdf") (description . "1=a  Signed") (id-only . #f))	"[[denote:custom-id][1=a  Signed]]"
+link-org	((file . "20240101T000000--from-name.org") (content . "#+title:      From Front Matter\n"))	"[[denote:20240101T000000][From Front Matter]]"
+link-org	((file . "20240102T000000==1=a--signed-name.org") (content . "#+title:      Signed Front\n"))	"[[denote:20240102T000000][1=a  Signed Front]]"
+link-org	((file . "20240103T000000--name-only.org") (content . "no front matter\n"))	"[[denote:20240103T000000][name-only]]"
+link-org	((file . "20240104T000000--empty-title.org") (content . "#+title:      \n"))	"[[denote:20240104T000000]]"
+link-org	((file . "20240105T000000.org") (content . ""))	"[[denote:20240105T000000]]"
+link-org	((file . "20240106T000000==s1.org") (content . ""))	"[[denote:20240106T000000][s1  ]]"
+link-org	((file . "20240107T000000--a-scan__k.pdf") (content . ""))	"[[denote:20240107T000000][a-scan]]"
+link-org	((file . "20240108T000000--markdown-target.md") (content . "---\ntitle: \"From YAML\"\n---\n"))	"[[denote:20240108T000000][From YAML]]"
+link-org	((query-type . query-contents) (query . "needle"))	"[[denote:query-contents:needle][needle]]"
+link-org	((query-type . query-filenames) (query . "_emacs"))	"[[denote:query-filenames:_emacs][_emacs]]"
+link-org	((query-type . query-contents) (query . "a b|c(d)"))	"[[denote:query-contents:a b|c(d)][a b|c(d)]]"
+link-markdown-yaml	((file . "20240305T143009--my-note__k.org") (description . "My Note") (id-only . #f))	"[My Note](denote:20240305T143009)"
+link-markdown-yaml	((file . "20240305T143009--my-note__k.org") (description . "My Note") (id-only . #t))	"[[denote:20240305T143009]]"
+link-markdown-yaml	((file . "20240305T143009--my-note__k.org") (description . "") (id-only . #f))	"[[denote:20240305T143009]]"
+link-markdown-yaml	((file . "20240305T143009--my-note__k.org") (description . "brackets [x] (y) ]] end") (id-only . #f))	"[brackets [x] (y) ]] end](denote:20240305T143009)"
+link-markdown-yaml	((file . "@@custom-id--x.pdf") (description . "1=a  Signed") (id-only . #f))	"[1=a  Signed](denote:custom-id)"
+link-markdown-yaml	((file . "20240101T000000--from-name.org") (content . "#+title:      From Front Matter\n"))	"[From Front Matter](denote:20240101T000000)"
+link-markdown-yaml	((file . "20240102T000000==1=a--signed-name.org") (content . "#+title:      Signed Front\n"))	"[1=a  Signed Front](denote:20240102T000000)"
+link-markdown-yaml	((file . "20240103T000000--name-only.org") (content . "no front matter\n"))	"[name-only](denote:20240103T000000)"
+link-markdown-yaml	((file . "20240104T000000--empty-title.org") (content . "#+title:      \n"))	"[[denote:20240104T000000]]"
+link-markdown-yaml	((file . "20240105T000000.org") (content . ""))	"[[denote:20240105T000000]]"
+link-markdown-yaml	((file . "20240106T000000==s1.org") (content . ""))	"[s1  ](denote:20240106T000000)"
+link-markdown-yaml	((file . "20240107T000000--a-scan__k.pdf") (content . ""))	"[a-scan](denote:20240107T000000)"
+link-markdown-yaml	((file . "20240108T000000--markdown-target.md") (content . "---\ntitle: \"From YAML\"\n---\n"))	"[From YAML](denote:20240108T000000)"
+link-markdown-yaml	((query-type . query-contents) (query . "needle"))	"[needle](denote:query-contents:needle)"
+link-markdown-yaml	((query-type . query-filenames) (query . "_emacs"))	"[_emacs](denote:query-filenames:_emacs)"
+link-markdown-yaml	((query-type . query-contents) (query . "a b|c(d)"))	"[a b|c(d)](denote:query-contents:a b|c(d))"
+link-markdown-toml	((file . "20240305T143009--my-note__k.org") (description . "My Note") (id-only . #f))	"[My Note](denote:20240305T143009)"
+link-markdown-toml	((file . "20240305T143009--my-note__k.org") (description . "My Note") (id-only . #t))	"[[denote:20240305T143009]]"
+link-markdown-toml	((file . "20240305T143009--my-note__k.org") (description . "") (id-only . #f))	"[[denote:20240305T143009]]"
+link-markdown-toml	((file . "20240305T143009--my-note__k.org") (description . "brackets [x] (y) ]] end") (id-only . #f))	"[brackets [x] (y) ]] end](denote:20240305T143009)"
+link-markdown-toml	((file . "@@custom-id--x.pdf") (description . "1=a  Signed") (id-only . #f))	"[1=a  Signed](denote:custom-id)"
+link-markdown-toml	((file . "20240101T000000--from-name.org") (content . "#+title:      From Front Matter\n"))	"[From Front Matter](denote:20240101T000000)"
+link-markdown-toml	((file . "20240102T000000==1=a--signed-name.org") (content . "#+title:      Signed Front\n"))	"[1=a  Signed Front](denote:20240102T000000)"
+link-markdown-toml	((file . "20240103T000000--name-only.org") (content . "no front matter\n"))	"[name-only](denote:20240103T000000)"
+link-markdown-toml	((file . "20240104T000000--empty-title.org") (content . "#+title:      \n"))	"[[denote:20240104T000000]]"
+link-markdown-toml	((file . "20240105T000000.org") (content . ""))	"[[denote:20240105T000000]]"
+link-markdown-toml	((file . "20240106T000000==s1.org") (content . ""))	"[s1  ](denote:20240106T000000)"
+link-markdown-toml	((file . "20240107T000000--a-scan__k.pdf") (content . ""))	"[a-scan](denote:20240107T000000)"
+link-markdown-toml	((file . "20240108T000000--markdown-target.md") (content . "---\ntitle: \"From YAML\"\n---\n"))	"[From YAML](denote:20240108T000000)"
+link-markdown-toml	((query-type . query-contents) (query . "needle"))	"[needle](denote:query-contents:needle)"
+link-markdown-toml	((query-type . query-filenames) (query . "_emacs"))	"[_emacs](denote:query-filenames:_emacs)"
+link-markdown-toml	((query-type . query-contents) (query . "a b|c(d)"))	"[a b|c(d)](denote:query-contents:a b|c(d))"
+link-text	((file . "20240305T143009--my-note__k.org") (description . "My Note") (id-only . #f))	"[[denote:20240305T143009][My Note]]"
+link-text	((file . "20240305T143009--my-note__k.org") (description . "My Note") (id-only . #t))	"[[denote:20240305T143009]]"
+link-text	((file . "20240305T143009--my-note__k.org") (description . "") (id-only . #f))	"[[denote:20240305T143009]]"
+link-text	((file . "20240305T143009--my-note__k.org") (description . "brackets [x] (y) ]] end") (id-only . #f))	"[[denote:20240305T143009][brackets [x] (y) ]] end]]"
+link-text	((file . "@@custom-id--x.pdf") (description . "1=a  Signed") (id-only . #f))	"[[denote:custom-id][1=a  Signed]]"
+link-text	((file . "20240101T000000--from-name.org") (content . "#+title:      From Front Matter\n"))	"[[denote:20240101T000000][From Front Matter]]"
+link-text	((file . "20240102T000000==1=a--signed-name.org") (content . "#+title:      Signed Front\n"))	"[[denote:20240102T000000][1=a  Signed Front]]"
+link-text	((file . "20240103T000000--name-only.org") (content . "no front matter\n"))	"[[denote:20240103T000000][name-only]]"
+link-text	((file . "20240104T000000--empty-title.org") (content . "#+title:      \n"))	"[[denote:20240104T000000]]"
+link-text	((file . "20240105T000000.org") (content . ""))	"[[denote:20240105T000000]]"
+link-text	((file . "20240106T000000==s1.org") (content . ""))	"[[denote:20240106T000000][s1  ]]"
+link-text	((file . "20240107T000000--a-scan__k.pdf") (content . ""))	"[[denote:20240107T000000][a-scan]]"
+link-text	((file . "20240108T000000--markdown-target.md") (content . "---\ntitle: \"From YAML\"\n---\n"))	"[[denote:20240108T000000][From YAML]]"
+link-text	((query-type . query-contents) (query . "needle"))	"[[denote:query-contents:needle][needle]]"
+link-text	((query-type . query-filenames) (query . "_emacs"))	"[[denote:query-filenames:_emacs][_emacs]]"
+link-text	((query-type . query-contents) (query . "a b|c(d)"))	"[[denote:query-contents:a b|c(d)][a b|c(d)]]"
+link-parse-org	"[[denote:20240305T143009][My Note]]"	(((target . "20240305T143009") (description . "My Note") (start . 0) (end . 35)))
+link-parse-org	"text [[denote:20240305T143009]] text"	(((target . "20240305T143009") (description . #f) (start . 5) (end . 31)))
+link-parse-org	"[[denote:20240305T143009][one]] and [[denote:20240101T000000][two]]"	(((target . "20240305T143009") (description . "one") (start . 0) (end . 31)) ((target . "20240101T000000") (description . "two") (start . 36) (end . 67)))
+link-parse-org	"[[denote:20240305T143009::*Heading][Note::Heading]]"	(((target . "20240305T143009") (description . "Note::Heading") (start . 0) (end . 51)))
+link-parse-org	"[[denote:20240305T143009::#custom][d]]"	(((target . "20240305T143009") (description . "d") (start . 0) (end . 38)))
+link-parse-org	"[[denote:20240305T143009::42]]"	(((target . "20240305T143009::42") (description . #f) (start . 0) (end . 30)))
+link-parse-org	"[[denote:query-contents:needle][needle]]"	(((target . "query-contents:needle") (description . "needle") (start . 0) (end . 40)))
+link-parse-org	"[[denote:query-filenames:_emacs]]"	(((target . "query-filenames:_emacs") (description . #f) (start . 0) (end . 33)))
+link-parse-org	"[[denote:20240305T143009][brackets [x] inside]]"	(((target . "20240305T143009") (description . "brackets [x] inside") (start . 0) (end . 47)))
+link-parse-org	"[[denote:20240305T143009][ends with [x]]]"	(((target . "20240305T143009") (description . "ends with [x") (start . 0) (end . 40)))
+link-parse-org	"[[denote:20240305T143009][]]"	(((target . "20240305T143009") (description . "") (start . 0) (end . 28)))
+link-parse-org	"[[denote:][empty target]]"	(((target . "") (description . "empty target") (start . 0) (end . 25)))
+link-parse-org	"[[denote:custom id with spaces][d]]"	(((target . "custom id with spaces") (description . "d") (start . 0) (end . 35)))
+link-parse-org	"[[DENOTE:20240305T143009][upper scheme]]"	(((target . "20240305T143009") (description . "upper scheme") (start . 0) (end . 40)))
+link-parse-org	"[[denote:20240305T143009]\n[split over lines]]"	()
+link-parse-org	"[[denote: 20240305T143009][leading space]]"	(((target . " 20240305T143009") (description . "leading space") (start . 0) (end . 42)))
+link-parse-org	"denote:20240305T143009 bare"	()
+link-parse-org	"[denote:20240305T143009] single brackets"	()
+link-parse-org	"[[file:20240305T143009][not denote]]"	()
+link-parse-org	"[d](denote:20240305T143009)"	()
+link-parse-markdown-yaml	"[My Note](denote:20240305T143009)"	(((target . "20240305T143009") (description . "My Note") (start . 0) (end . 33)))
+link-parse-markdown-yaml	"[[denote:20240305T143009]]"	(((target . "20240305T143009") (description . #f) (start . 0) (end . 26)))
+link-parse-markdown-yaml	"[one](denote:20240305T143009) [two](denote:20240101T000000)"	(((target . "20240305T143009") (description . "one") (start . 0) (end . 29)) ((target . "20240101T000000") (description . "two") (start . 30) (end . 59)))
+link-parse-markdown-yaml	"[q](denote:query-contents:a(b)c)"	(((target . "query-contents:a(b") (description . "q") (start . 0) (end . 30)))
+link-parse-markdown-yaml	"[q](denote:query-filenames:_emacs)"	(((target . "query-filenames:_emacs") (description . "q") (start . 0) (end . 34)))
+link-parse-markdown-yaml	"[](denote:20240305T143009)"	(((target . "20240305T143009") (description . "") (start . 0) (end . 26)))
+link-parse-markdown-yaml	"[a [b] c](denote:20240305T143009)"	(((target . "20240305T143009") (description . "a [b] c") (start . 0) (end . 33)))
+link-parse-markdown-yaml	"![image](denote:20240305T143009)"	(((target . "20240305T143009") (description . "image") (start . 1) (end . 32)))
+link-parse-markdown-yaml	"[x](https://example.org) and [y](denote:20240101T000000)"	(((target . "20240101T000000") (description . "x](https://example.org) and [y") (start . 0) (end . 56)))
+link-parse-markdown-yaml	"[d](denote:20240305T143009::*Heading)"	(((target . "20240305T143009::*Heading") (description . "d") (start . 0) (end . 37)))
+link-parse-markdown-yaml	"<denote:20240305T143009>"	()
+link-parse-markdown-yaml	"[[denote:20240305T143009][org style]]"	()
+link-parse-markdown-toml	"[t](denote:20240305T143009) [[denote:20240101T000000]]"	(((target . "20240305T143009") (description . "t") (start . 0) (end . 27)) ((target . "20240101T000000") (description . #f) (start . 28) (end . 54)))
+link-parse-text	"see [[denote:20240305T143009][d]] or [[denote:20240101T000000]]"	(((target . "20240305T143009") (description . "d") (start . 4) (end . 33)) ((target . "20240101T000000") (description . #f) (start . 37) (end . 63)))

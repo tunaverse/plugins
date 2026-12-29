@@ -1,0 +1,79 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .ui-list:has(.denote-panel-link, .denote-panel-target, .denote-panel-missing, .denote-panel-empty) {
+    --ui-list-row-padding: var(--tuna-space-3);
+  }
+
+  .denote-panel-link,
+  .denote-panel-target,
+  .denote-panel-missing,
+  .denote-panel-empty {
+    padding-block: var(--tuna-space-1);
+  }
+
+  .denote-panel-link > .denote-panel-target {
+    padding-block: 0;
+  }
+
+  .ui-list:has(.denote-panel-link, .denote-panel-target) > .ui-list-heading {
+    padding-block-start: var(--tuna-space-3);
+  }
+
+  .denote-panel-heading {
+    color: var(--tuna-text-muted);
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui-small);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* What a note says round its link is its text, so it is set in the
+     code font, and three lines of it are enough to tell which. */
+  .denote-panel-context {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    font-family: var(--tuna-font-code);
+    font-size: var(--tuna-font-size-ui-small);
+    white-space: normal;
+  }
+
+  .denote-panel-target {
+    display: flex;
+    align-items: baseline;
+    gap: var(--tuna-space-3);
+    font-family: var(--tuna-font-ui);
+  }
+
+  .denote-panel-title {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .denote-panel-date {
+    flex: none;
+    color: var(--tuna-text-muted);
+    font-size: var(--tuna-font-size-ui-small);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .denote-panel-empty {
+    color: var(--tuna-text-muted);
+    font-family: var(--tuna-font-ui);
+  }
+
+  .denote-panel-missing {
+    display: flex;
+    align-items: center;
+    gap: var(--tuna-space-1);
+    font-family: var(--tuna-font-ui);
+    overflow-wrap: anywhere;
+  }
+}

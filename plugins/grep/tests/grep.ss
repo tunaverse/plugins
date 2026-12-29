@@ -1,6 +1,6 @@
 #!tuna
 (import (tuna) (test) (test-user) (test-runner) (options) (kill-ring) (processes) (buffers) (document) (views) (layout) (files)
-        (minibuffer) (completion) (completion-list) (actions) (grep)
+        (minibuffer) (completion) (completion-list) (actions) (grep) (grep search)
         (completion-test sessions) (minibuffer-test reading) (completion-test picking) (file-picker-test tree) (grep-test programs) (projects-test trees))
 
 (define (view) (layout:selected-view))
@@ -20,9 +20,9 @@
 (define (count) (completion:matches-count (completion:session-matches (session))))
 
 (define (with-program name thunk)
-  (options:set! grep:command-line (list (grep-test/programs:path name)))
+  (options:set! grep/search:command-line (list (grep-test/programs:path name)))
   (thunk)
-  (options:unset! grep:command-line))
+  (options:unset! grep/search:command-line))
 
 (define (grep-in-view location) (views:call-with-view (view) (lambda () (grep:grep location))))
 
@@ -163,7 +163,7 @@
 
 (test "without rg each search reports that it cannot run, with the arguments, where a backslash before a word's - keeps it a word"
   (visit! "src/text.txt")
-  (options:set! grep:command-line (list "no-such-rg"))
+  (options:set! grep/search:command-line (list "no-such-rg"))
   (test-user:press! "M-s r")
   (let ([reported (lambda (typed)
                     (map (lambda (c) (list (condition-message c) (condition-irritants c)))
@@ -173,7 +173,7 @@
     (check-equal? '(("cannot run no-such-rg: No such file or directory" ("no-such-rg" ("-e" "-1" "-F" "."))))
                   (reported "\\-1 -F")))
   (quit!)
-  (options:unset! grep:command-line))
+  (options:unset! grep/search:command-line))
 
 (test "the filter after # matches inside a line found with the default styles, and its words in any order with completion:any-order"
   (visit! "src/text.txt")

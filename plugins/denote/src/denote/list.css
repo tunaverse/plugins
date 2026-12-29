@@ -1,0 +1,129 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  /* The headings and the rows share one grid, so their columns line up;
+     the headings' type is smaller, so the fixed tracks are in rem. */
+  .denote-list-headings,
+  .denote-list-row {
+    --denote-list-mark-size: calc(0.75rem * var(--tuna-text-scale, 1));
+    --denote-list-date-size: calc(5.75rem * var(--tuna-text-scale, 1));
+    display: grid;
+    grid-template-columns: var(--denote-list-mark-size) var(--denote-list-date-size) minmax(0, 3fr) minmax(0, 2fr);
+    column-gap: var(--tuna-space-4);
+    align-items: baseline;
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .denote-list-headings[data-folders],
+  .denote-list-row[data-folders] {
+    grid-template-columns: var(--denote-list-mark-size) var(--denote-list-date-size) minmax(0, 3fr) minmax(0, 2fr) minmax(0, 1fr);
+  }
+
+  /* The row pads itself, so the headings need only match its padding. */
+  .ui-list:has(.denote-list-row) {
+    --ui-list-row-padding: 0;
+  }
+
+  .denote-list-headings {
+    box-sizing: border-box;
+    inline-size: 100%;
+    padding-inline: var(--tuna-row-padding);
+    font-size: var(--tuna-font-size-ui-small);
+  }
+
+  .header-line-segment:has(> .denote-list-headings) {
+    flex: 1;
+    min-inline-size: 0;
+  }
+
+  .denote-list-headings button {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--tuna-control-radius);
+    font: inherit;
+    color: var(--tuna-text-muted);
+    background-color: transparent;
+  }
+
+  .denote-list-headings [aria-sort] {
+    color: var(--tuna-text);
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .denote-list-row {
+    padding-inline: var(--tuna-row-padding);
+    border-radius: var(--tuna-control-radius);
+  }
+
+  .denote-list-row > * {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .denote-list-date,
+  .denote-list-folder,
+  .denote-list-unsaved {
+    color: var(--tuna-text-muted);
+  }
+
+  .denote-list-keyword + .denote-list-keyword {
+    margin-inline-start: var(--tuna-space-2);
+  }
+
+  .denote-list-row[data-marked] {
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .denote-list-empty {
+    padding-inline: var(--tuna-row-padding);
+    color: var(--tuna-text-muted);
+    font-family: var(--tuna-font-ui);
+  }
+
+  .denote-list-filter {
+    color: var(--tuna-text-muted);
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui-small);
+    white-space: pre;
+  }
+
+  .denote-list-words {
+    color: var(--tuna-text);
+  }
+
+  .denote-list-words ~ .denote-list-marked {
+    margin-inline-start: var(--tuna-space-5);
+  }
+
+  /* A narrow view has no room for columns: the title takes the first
+     line, and the rest the second. */
+  @container (max-width: 36em) {
+    .denote-list-row,
+    .denote-list-row[data-folders] {
+      grid-template-columns: var(--denote-list-mark-size) var(--denote-list-date-size) minmax(0, 1fr) minmax(0, max-content);
+      padding-block: var(--tuna-space-2);
+    }
+
+    .denote-list-mark { grid-area: 1 / 1; }
+    .denote-list-title { grid-area: 1 / 2 / 2 / -1; }
+    .denote-list-date { grid-area: 2 / 2; }
+    .denote-list-keywords { grid-area: 2 / 3; }
+    .denote-list-folder { grid-area: 2 / 4; }
+
+    .denote-list-headings,
+    .denote-list-headings[data-folders] {
+      display: flex;
+      gap: var(--tuna-space-4);
+    }
+
+    /* Kept, so the first heading starts where the dates do. */
+    .denote-list-headings > .denote-list-mark {
+      inline-size: var(--denote-list-mark-size);
+    }
+  }
+}

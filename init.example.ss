@@ -105,6 +105,12 @@
 (use-plugin file-operations)
 (use-plugin dired)
 (use-plugin remote)
+(use-plugin denote
+  (config
+    ;; Notes go to ~/Documents/notes/ unless denote/notes:folders says otherwise.
+    (keys:bind! keys:global "C-c n" denote:keymap)
+    (sidebar:add! "Links" 'references denote/panel:buffer)
+    (options:set! buffer-picker:sources (append (buffer-picker:sources) (list denote/picker:buffer-source)))))
 
 ;;; Processes
 (use-plugin ansi-colors)
