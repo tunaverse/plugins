@@ -63,6 +63,15 @@
   (check-equal? '() (buttons "Images"))
   (agent-list-test:working "Images" shop [doing "make images"]))
 
+(test "an agent that was looked at can be ended from its row, though a subagent of it failed and was never opened"
+  (agent-list-test:idle "Dingo" shop [turn (agents-test:finished)]
+    [subagents (list (cons 1 (agents-test:idle "Build" [turn (agents-test:failed)])))])
+  (check-equal? '("Set aside  s") (buttons "Dingo"))
+  (agents:mark-seen! (agent-list-test:agent "Dingo"))
+  (test-user:settle)
+  (check-equal? '("End  K") (buttons "Dingo"))
+  (agent-list-test:gone! "Dingo"))
+
 (test "an agent set aside leaves the top, and its row says again what it asks, with a button that puts it back"
   (list!)
   (agent-list-test:go! '(needs "Drop a table"))

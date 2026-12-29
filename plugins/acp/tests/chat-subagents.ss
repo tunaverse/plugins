@@ -77,8 +77,8 @@
   (state-is! '((finished "Finished, 1 subagent failed: Over") ("Review" finished "Finished: No fault found") ("Tests" failed "Failed: Out of tokens")))
   (agents:mark-seen! (agent-of s))
   (sends! '(say "m3" "Next"))
-  (state-is! '((finished "Finished, 1 subagent failed: Next") ("Tests" failed "Failed: Out of tokens")))
-  ;; Its failure stays news until it is opened itself.
+  (state-is! '((finished "Finished: Next") ("Tests" failed "Failed: Out of tokens")))
+  ;; It stays listed until it is opened itself.
   (agents:mark-seen! (car (agents:children (agent-of s))))
   (state-is! '((idle "Idle: Next"))))
 

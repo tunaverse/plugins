@@ -157,7 +157,7 @@
                                             (if (null? lines) '() (cons (car lines) (if (null? (cdr lines)) '() (cons "\n" (join (cdr lines)))))))))
          (test-user:elements (car (test-user:elements (test-user:screen) "chat-subagents")) "chat-output")))
   (let ([s (find (lambda (s) (string=? (agents:title s) "Fix")) (agents:children (chat/conversation:agent-of t)))])
-    (check-equal? #f (agents:unseen? s)))
+    (check-equal? #f (agents:unopened-failure? s)))
   ;; Closed, it goes: it was opened, and you have sent a message since.
   (at-row! "Fix")
   (test-user:press! "RET")

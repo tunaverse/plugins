@@ -1552,7 +1552,7 @@
       [(%active? s)
        (when (member id left) (hashtable-set! %left c (remove id left)))
        #t]
-      [(and (%status-among? s (agents:status-name failed)) (agents:unseen? s)) #t]
+      [(agents:unopened-failure? s) #t]
       [else (not (member id left))])))
 
 (define (%urgency s)

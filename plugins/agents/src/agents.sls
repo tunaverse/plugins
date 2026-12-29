@@ -388,15 +388,18 @@
 
 (define (%unseen-turn a . outcomes)
   (let ([t (%agent-turn a)])
-    (and t (memq (%turn-outcome t) outcomes) (> (%turn-ended t) (%seen-until a t)) t)))
+    (and t (memq (%turn-outcome t) outcomes) (> (%turn-ended t) (max (%agent-seen a) (%agent-seen (%root a)))) t)))
 
-;; A subagent's end is seen with its agent's or when it is opened on its
-;; own; its failure only the latter, however often its agent is looked at.
-(define (%seen-until a t)
-  (cond
-    [(not (%agent-parent a)) (%agent-seen a)]
-    [(eq? (%turn-outcome t) (outcome failed)) (%agent-seen a)]
-    [else (max (%agent-seen a) (%agent-seen (%root a)))]))
+;; Apart from what is news, which looking at its agent ends: a subagent's
+;; own time is that of its opening alone. Once its agent has gone, nothing
+;; is left to open it in.
+(define (%unopened-failure? a)
+  (let ([t (%agent-turn a)])
+    (and (%agent-parent a) (not (%agent-gone? (%root a))) t (eq? (%turn-outcome t) (outcome failed)) (> (%turn-ended t) (%agent-seen a)))))
+
+(define (unopened-failure? a)
+  (%check 'agents:unopened-failure? a)
+  (%unopened-failure? a))
 
 ;; A subagent says how it ended however often it was looked at, since its
 ;; end is news only through its agent.
@@ -710,7 +713,7 @@
       (%agent-gone?-set! a #t)
       (%agent-asked-set! a '())
       (%agent-children-set! a (%mark-gone! (%agent-children a)))
-      (or (%unseen-turn a (outcome finished) (outcome failed)) (pair? (%agent-children a))))
+      (or (%unseen-turn a (outcome finished) (outcome failed)) (%unopened-failure? a) (pair? (%agent-children a))))
     agents))
 
 (define (%turn-time a) (let ([t (%agent-turn a)]) (if t (%turn-ended t) 0)))
@@ -781,11 +784,7 @@
 ;;; What the user has seen
 
 (define (%news? root)
-  (exists (lambda (a)
-            (or (%unseen-turn a (outcome finished))
-                (and (not (%agent-parent a)) (%unseen-turn a (outcome failed)))
-                (%unseen-notification a)))
-          (%family root)))
+  (exists (lambda (a) (or (%unseen-turn a (outcome finished) (outcome failed)) (%unseen-notification a))) (%family root)))
 
 ;; A cancelled turn is no news, but one looked at covers those before it,
 ;; to which a conversation may go back.
@@ -795,7 +794,7 @@
 
 ;; Whether A had an end of its own that was not seen before.
 (define (%see-own! a)
-  (let ([news? (and (%unseen-turn a (outcome finished) (outcome failed)) #t)])
+  (let ([news? (or (%unopened-failure? a) (and (%unseen-turn a (outcome finished) (outcome failed)) #t))])
     (%agent-seen-set! a (max (%agent-seen a) (%turn-time a)))
     news?))
 
@@ -824,7 +823,7 @@
 
 (define (%drop-gone-below! a)
   (%agent-children-set! a
-    (remp (lambda (c) (and (%agent-gone? c) (not (%unseen-turn c (outcome failed))))) (%agent-children a)))
+    (remp (lambda (c) (and (%agent-gone? c) (not (%unopened-failure? c)))) (%agent-children a)))
   (for-each %drop-gone-below! (%agent-children a)))
 
 ;;; In words

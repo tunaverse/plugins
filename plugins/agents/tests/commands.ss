@@ -66,11 +66,11 @@
                                                                       (cons "other" (agents-test:idle "T" [turn (agents-test:failed)])))]))])
     (let-values ([(s t) (apply values (agents:children a))])
       (agents:mark-seen! a)
-      (check-equal? '(#t #t) (map agents:unseen? (list s t)))
+      (check-equal? '(#t #t) (map agents:unopened-failure? (list s t)))
       (agents:open s)
-      (check-equal? '(((open-subagent "a" ("shown"))) #f #t) (list (agents-test:take-done!) (agents:unseen? s) (agents:unseen? t)))
+      (check-equal? '(((open-subagent "a" ("shown"))) #f #t) (list (agents-test:take-done!) (agents:unopened-failure? s) (agents:unopened-failure? t)))
       (agents:open t)
-      (check-equal? '(((open "a")) #f) (list (agents-test:take-done!) (agents:unseen? t)))))
+      (check-equal? '(((open "a")) #f) (list (agents-test:take-done!) (agents:unopened-failure? t)))))
   (agents-test:forget-all!))
 
 (test "a subagent opened on its own is all that is seen: not its agent's turn, which was not on the screen"
