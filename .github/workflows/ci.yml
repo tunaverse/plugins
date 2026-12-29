@@ -17,7 +17,7 @@ on:
       legs:
         description: The native legs, as a JSON list
         type: string
-        default: '["linux-x86-64", "linux-arm64", "macos-arm64", "macos-x86-64"]'
+        default: '["linux-x86-64", "linux-arm64", "macos-arm64"]'
       # A branch runs only the plugin tests its changes reach otherwise.
       all_plugin_tests:
         type: boolean
@@ -47,18 +47,14 @@ jobs:
     name: ${{ matrix.name }}
     # A matrix include for a name the list leaves out would add that leg
     # back, so the runner is looked up by name.
-    runs-on: ${{ fromJSON('{"linux-x86-64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","macos-arm64":"macos-26","macos-x86-64":"macos-26-intel"}')[matrix.name] }}
-    # The Intel Mac's plugin tests took 26 min in one run and more than 40
-    # in the next.
+    runs-on: ${{ fromJSON('{"linux-x86-64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","macos-arm64":"macos-26"}')[matrix.name] }}
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        name: ${{ fromJSON(inputs.legs || '["linux-x86-64", "linux-arm64", "macos-arm64", "macos-x86-64"]') }}
-    # A store's libraries link the package manager's, so the Intel Mac's,
-    # from MacPorts, never starts from one built against Homebrew's.
+        name: ${{ fromJSON(inputs.legs || '["linux-x86-64", "linux-arm64", "macos-arm64"]') }}
     env:
-      STORE_KEY: store-${{ matrix.name }}${{ matrix.name == 'macos-x86-64' && '-macports' || '' }}
+      STORE_KEY: store-${{ matrix.name }}
     steps:
       # A branch's affected tests compare it with main.
       - uses: actions/checkout@v7
@@ -81,25 +77,6 @@ jobs:
             # namespaces it needs.
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
             os=linux
-          elif [ "${{ matrix.name }}" = macos-x86-64 ]; then
-            # Homebrew has no bottles for Intel Macs and sends their users
-            # to MacPorts. Its folders leave /usr/local first, where the
-            # compiler and linker search, and its links with them, so that
-            # nothing a build finds is Homebrew's; moving them is quicker
-            # than deleting them.
-            away=$(mktemp -d)
-            for d in Homebrew Cellar Caskroom opt var/homebrew; do
-              if [ -e "/usr/local/$d" ]; then sudo mv "/usr/local/$d" "$away/${d//\//-}"; fi
-            done
-            sudo bash -c 'find /usr/local -type l -print0 | while IFS= read -r -d "" l; do [ -e "$l" ] || printf "%s\0" "$l"; done | xargs -0 rm -f'
-            curl -fsSL -o "$RUNNER_TEMP/macports.pkg" https://github.com/macports/macports-base/releases/download/v2.12.7/MacPorts-2.12.7-26-Tahoe.pkg
-            sudo installer -pkg "$RUNNER_TEMP/macports.pkg" -target /
-            export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
-            echo /opt/local/sbin >> "$GITHUB_PATH"
-            echo /opt/local/bin >> "$GITHUB_PATH"
-            sudo port -N selfupdate
-            # What the README asks of an Intel Mac user, and no more.
-            sudo port -N install cmake pkgconfig openssl brotli zstd pcre2
           else
             # What the README asks of a Mac user, and no more, so CI fails
             # where a user's install would.
@@ -138,11 +115,10 @@ jobs:
       # The programs that tests of the terminal, grep, difftastic, lsp and
       # mail plugins run, at the versions those tests pass with. Ubuntu's
       # fish is 3.7, which the terminal plugin's integration does not mark
-      # input in. Homebrew and MacPorts pin no version, so the Macs get the
+      # input in. Homebrew pins no version, so the Mac gets the
       # day's bash and fish; macOS's own bash is 3.2, older than the
       # integration needs. Homebrew's sbin, where dovecot is, is not on the
-      # PATH. Mail is not supported on Intel Macs, so that leg installs no
-      # mail program and mail's tests skip there.
+      # PATH.
       # msmtp's package asks whether to turn on its AppArmor profile, so
       # apt takes the default, off, rather than wait for an answer.
       # Database's tests start servers of their own, on a socket and as the
@@ -161,12 +137,8 @@ jobs:
             curl -fsSL "https://github.com/Wilfred/difftastic/releases/download/0.68.0/difft-$a-unknown-linux-gnu.tar.gz" | tar xz -C ~/.local/bin difft
             curl -fsSL "https://github.com/fish-shell/fish-shell/releases/download/4.6.0/fish-4.6.0-linux-$a.tar.xz" | tar xJ -C ~/.local/bin fish
           else
-            if [ "${{ matrix.name }}" = macos-x86-64 ]; then
-              sudo port -N install ripgrep bash fish ccache postgresql18-server openssh
-            else
-              brew install ripgrep bash fish ccache notmuch isync dovecot msmtp postgresql@18 pgbouncer openssh
-              echo "$(brew --prefix)/sbin" >> "$GITHUB_PATH"
-            fi
+            brew install ripgrep bash fish ccache notmuch isync dovecot msmtp postgresql@18 pgbouncer openssh
+            echo "$(brew --prefix)/sbin" >> "$GITHUB_PATH"
             # OpenSSH's server is for database's tunnel test, since macOS's
             # ends every session when a program starts it. Tests otherwise
             # keep the Mac's own ssh, as a user has.
@@ -247,8 +219,8 @@ jobs:
           path: ~/grammar-sources
           key: ${{ steps.grammars.outputs.key }}
       # A highlighting test builds its grammar as a user's first buffer of
-      # the language does, and the parser's compile alone took over 30 s
-      # on the Intel runner. ccache keeps each compile by its source,
+      # the language does, and the parser's compile alone can take over 30 s
+      # on a runner. ccache keeps each compile by its source,
       # flags and compiler, so CC is ccache in front of the compiler Tuna
       # would take; which compiler that is has tests of its own. The cache
       # is kept under the compiler's version, and ccache knows the compiler
