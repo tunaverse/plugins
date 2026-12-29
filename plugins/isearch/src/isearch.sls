@@ -128,15 +128,11 @@
 
 (define (fold-opener-show! o m)
   (%check-opener 'isearch:fold-opener-show! o m)
-  (let-values ([(kept closed) (partition (lambda (f) (and m (<= (car f) (search:match-start m) (cdr f))))
+  (let-values ([(kept closed) (partition (lambda (f) (and m (<= (views:fold-start f) (search:match-start m) (views:fold-end f))))
                                          (%fold-opener-opened o))])
     (let ([v (%fold-opener-view o)])
-      (for-each (lambda (f) (views:fold! v (car f) (cdr f))) closed)
-      (%fold-opener-opened-set! o (if m
-                                     (let ([folds (views:folds-at v (search:match-start m))])
-                                       (unless (null? folds) (views:unfold! v (search:match-start m)))
-                                       (append kept folds))
-                                     '())))))
+      (unless (null? closed) (views:replace-folds! v '() closed))
+      (%fold-opener-opened-set! o (if m (append kept (views:unfold! v (search:match-start m))) '())))))
 
 ;; views:reveal! rather than unfold!, so a fold's maker records it open,
 ;; as Emacs's isearch-open-invisible tells an overlay's owner.
@@ -145,7 +141,7 @@
   (let ([v (%fold-opener-view o)] [opened (%fold-opener-opened o)])
     (%fold-opener-opened-set! o '())
     (unless (null? opened)
-      (for-each (lambda (f) (views:fold! v (car f) (cdr f))) opened)
+      (views:replace-folds! v '() opened)
       (when m (views:reveal! v (search:match-start m) (search:match-end m))))))
 
 ;; Folds are a view's and a query knows no view, so the search's rule for

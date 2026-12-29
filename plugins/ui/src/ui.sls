@@ -795,12 +795,9 @@
           (views:set-point! view (heading-start section)))
         (views:fold! view start end))))
 
-  ;; views:unfold! opens every fold holding the position, so the others
-  ;; are put back.
-  (define (remove-fold! view section folds)
+  (define (remove-fold! view section)
     (let ([start (heading-end section)])
-      (views:unfold! view start)
-      (for-each (lambda (f) (unless (fx= (car f) start) (views:fold! view (car f) (cdr f)))) folds)))
+      (views:replace-folds! view (filter (lambda (f) (fx= (views:fold-start f) start)) (views:folds view)) '())))
 
   ;; Each view's visibility of each section of a buffer, by identity, as
   ;; Magit keeps it: folds alone lose it, since a refresh that replaces a
@@ -854,7 +851,7 @@
                [hidden? (eq? (visibility view record section identity folds) 'hide)])
           (cond
             [(and hidden? (not folded?)) (add-fold! view section)]
-            [(and folded? (not hidden?)) (remove-fold! view section folds)])
+            [(and folded? (not hidden?)) (remove-fold! view section)])
           hidden?)))
 
   (define (derive-below! view record node identity)
@@ -890,7 +887,7 @@
            [hidden? (or folded? (eq? (hashtable-ref table identity #f) 'hide))])
       (hashtable-set! table identity 'show)
       (when hidden?
-        (when folded? (remove-fold! view section folds))
+        (when folded? (remove-fold! view section))
         (derive-below! view record section identity)
         (section-shown view section))))
 
@@ -1384,9 +1381,9 @@
   (when (%section-buffer? buffer)
     (for-each (lambda (v) (repair-after-edit! v buffer edit)) (views:showing buffer))))
 
-(define (%note-opened view start end)
+(define (%note-opened view fold)
   (when (%section-buffer? (views:buffer view))
-    (opened! view start)))
+    (opened! view (views:fold-start fold))))
 
 (define %section-buffers (make-weak-eq-hashtable))
 

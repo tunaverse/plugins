@@ -48,6 +48,12 @@
 
 (define (%popup-of s) (find (lambda (l) (eq? (completion/rows:session (%shown-rows l)) s)) %popups))
 
+(define (shown-view s)
+  (unless (completion:session? s)
+    (assertion-violation 'completion-popup:shown-view "not a session" s))
+  (let* ([l (%popup-of s)] [id (and l (%shown-popup-id l))] [v (and id (views:find id))])
+    (and v (layout:popup-node v) v)))
+
 ;; The popup's view is dropped once layout-float removes it, as when the
 ;; completed text's view goes, so it is kept by number.
 (define (%close-popup! l)

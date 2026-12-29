@@ -19,8 +19,17 @@
 
 (define closers '((#\( . #\)) (#\[ . #\]) (#\{ . #\}) (#\" . #\") (#\' . #\')))
 
-(define (faults b n)
+;; The lexer reads the whole of a double-quoted string, its interpolations
+;; included, as one string, so inside one a node the server cut has no
+;; closing bracket or quote to be found.
+(define (ends-at-last-child-or-line? doc n)
+  (let ([children (syntax-tree:node-children n)] [end (syntax-tree:node-end n)] [line (document:line doc (syntax-tree:node-start n))])
+    (or (and (pair? children) (= end (syntax-tree:node-end (car (last-pair children)))))
+        (= end (if (< line (document:line doc (document:length doc))) (- (document:line-start doc (+ line 1)) 1) (- (document:length doc) 1))))))
+
+(define (faults b n interpolated?)
   (let* ([doc (buffers:document b)] [text (document:text doc (syntax-tree:node-start n) (syntax-tree:node-end n))] [children (syntax-tree:node-children n)]
+         [interpolated? (or interpolated? (string=? "Template" (syntax-tree:node-kind n)))]
          [first (and (> (string-length text) 0) (string-ref text (if (and (char=? #\# (string-ref text 0)) (> (string-length text) 1)) 1 0)))])
     (append
       (if (string=? text "") (list (list 'empty n)) '())
@@ -28,13 +37,16 @@
           '()
           (list (list 'outside n)))
       (let ([closer (and (not (string=? "Statement" (syntax-tree:node-kind n))) (not (string=? "Word" (syntax-tree:node-kind n))) (assv first closers))])
-        (if (and closer (not (char=? (cdr closer) (string-ref text (- (string-length text) 1))))) (list (list 'open text)) '()))
-      (apply append (map (lambda (c) (faults b c)) children)))))
+        (if (and closer (not (char=? (cdr closer) (string-ref text (- (string-length text) 1))))
+                 (not (and interpolated? (ends-at-last-child-or-line? doc n))))
+            (list (list 'open text))
+            '()))
+      (apply append (map (lambda (c) (faults b c interpolated?)) children)))))
 
 (define nodes 0)
 (define (count n) (set! nodes (+ nodes 1)) (for-each count (syntax-tree:node-children n)))
 
-(test "every node of every statement of the examples is where its text is"
+(test "every node of every statement of the examples is where its text is; one the server cut inside a double-quoted string ends at its last child or its line"
   (check-equal? '()
     (apply append
       (map (lambda (path)
@@ -50,6 +62,6 @@
                              (loop (+ line 1) last acc)
                              (begin
                                (count form)
-                               (loop (+ line 1) (syntax-tree:node-start form) (append (faults b form) acc))))))))))
+                               (loop (+ line 1) (syntax-tree:node-start form) (append (faults b form #f) acc))))))))))
            (files-under folder))))
   (check (> nodes 1000)))

@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (views) (buffers) (document) (hooks) (options) (test-user)
+(import (tuna) (test) (test-runner) (views) (buffers) (document) (hooks) (options) (web) (layout) (editing) (test-user)
         (views-test page) (views-test md) (views-test text))
 
 (options:set! views:scroll-margin 2 views:wrap-lines #f)
@@ -210,9 +210,9 @@
 (test "fold-opened is told, after the draw, of the folds a draw opens around a cursor, inner first, with the buffer current"
   (let* ([nest (views:make (make-text "abcdefghijklmnopqrstuvwxyz\n"))]
          [opened '()]
-         [entry (lambda (view start end)
+         [entry (lambda (view fold)
                   (when (eq? view nest)
-                    (set! opened (cons (list start end (buffers:current)) opened))))])
+                    (set! opened (cons (list (views:fold-start fold) (views:fold-end fold) (buffers:current)) opened))))])
     (hooks:add! views:fold-opened entry)
     (views:fold! nest 2 20)
     (views:fold! nest 5 10)
@@ -236,3 +236,101 @@
     (test-user:settle)
     (check-equal? '() opened)
     (hooks:remove! views:fold-opened entry)))
+
+(define (fold-elements v)
+  (test-user:elements (views-test/page:element-for-no-client v) "fold"))
+
+(define (folds-drawn v) (map test-user:element-text (fold-elements v)))
+
+(define (fold-list v)
+  (map (lambda (f) (list (views:fold-start f) (views:fold-end f) (views:fold-label f) (views:fold-maker f)))
+       (list-sort (lambda (a b) (< (views:fold-start a) (views:fold-start b))) (views:folds v))))
+
+(test "a fold's label is drawn as text before its …, set apart from the text around it, and a fold without one is drawn as before"
+  (let ([v (views:make (make-text "one {three}\nfour {five} six\n"))])
+    (views:fold! v 6 11 "Adds <b>two</b> & more")
+    (views:fold! v 19 23)
+    (check-equal? '(" Adds <b>two</b> & more … " "…") (folds-drawn v))
+    (check-equal? '("Adds <b>two</b> & more") (map test-user:element-text
+                                                   (test-user:elements (car (fold-elements v)) "view-fold-label")))
+    (check-equal? '() (test-user:elements (car (fold-elements v)) "b"))))
+
+(test "an outer fold's label is the one drawn where folds lie inside it"
+  (let ([v (views:make (make-text "abcdefghijklmnopqrstuvwxyz\n"))])
+    (views:fold! v 5 20 "outer")
+    (views:fold! v 5 10 "inner")
+    (views:fold! v 12 14 "deeper")
+    (check-equal? '(" outer … ") (folds-drawn v))))
+
+(test "a label stays with its fold through an edit, another buffer shown and left, a copy of the view and a narrowing"
+  (let* ([notes (make-text "one three\nfour five six\nseven\n")] [v (views:make notes)] [w (views:make notes)])
+    (views:fold! v 4 14 "quiet" 'folds-test)
+    (buffers:replace! notes 1 1 "0 ")
+    (check-equal? '((6 16 "quiet" folds-test)) (fold-list v))
+    (views:set-buffer! v (make-text "other\n"))
+    (views:set-buffer! v notes)
+    (check-equal? '((6 16 "quiet" folds-test)) (fold-list v))
+    (views:copy-state! v w)
+    (check-equal? '((6 16 "quiet" folds-test)) (fold-list w))
+    (views:narrow! v 1 20)
+    (check-equal? '(" quiet … ") (folds-drawn v))
+    (views:widen! v)
+    (check-equal? '(" quiet … ") (folds-drawn v))))
+
+(test "views:replace-folds! takes some folds out and puts others in at once, and views:unfold! returns what it opened, to put back"
+  (let* ([notes (make-text "abcdefghijklmnopqrstuvwxyz\n")] [v (views:make notes)])
+    (views:fold! v 2 6 "a" 'maker-one)
+    (views:fold! v 8 12 "b" 'maker-two)
+    (let ([b (find (lambda (f) (eq? (views:fold-maker f) 'maker-two)) (views:folds v))])
+      (views:replace-folds! v (list b) (list (views:make-fold v 14 18 "c" 'maker-two) (views:make-fold v 20 22)))
+      (check-equal? '((2 6 "a" maker-one) (14 18 "c" maker-two) (20 22 #f #f)) (fold-list v))
+      (views:replace-folds! v '() (list b))
+      (check-equal? '((2 6 "a" maker-one) (8 12 "b" maker-two) (14 18 "c" maker-two) (20 22 #f #f)) (fold-list v))
+      (let ([opened (views:unfold! v 3)])
+        (check-equal? '((2 6 "a" maker-one)) (map (lambda (f) (list (views:fold-start f) (views:fold-end f) (views:fold-label f) (views:fold-maker f))) opened))
+        (buffers:replace! notes 1 1 "xx")
+        (views:replace-folds! v '() opened)
+        (check-equal? '(4 8) (let ([f (car opened)]) (list (views:fold-start f) (views:fold-end f))))
+        (check-equal? "a" (views:fold-label (car (views:folds v))))))))
+
+(test "a fold of a buffer the view no longer shows is not put into another"
+  (let* ([first (make-text "abcdefghij\n")] [v (views:make first)])
+    (views:fold! v 2 6)
+    (let ([taken (views:unfold! v 3)])
+      (views:set-buffer! v (make-text "klmnopqrst\n"))
+      (views:replace-folds! v '() taken)
+      (check-equal? '() (views:folds v)))))
+
+;; A page names a press by the marks of the element under it, then the
+;; view's.
+(define (press! page v fold action)
+  (web:post-input! (views-test/page:client page)
+    (list (cons "type" "pointer") (cons "action" action) (cons "button" 1) (cons "clicks" 1) (cons "mods" (vector))
+          (cons "at" (vector (test-user:element-attribute fold "data-tuna-at")
+                             (format "v~a.~a.~a" (views:id v) (views:shown-count v) (buffers:version (views:buffer v)))))))
+  (test-user:settle))
+
+(test "a press on a fold's … or label opens the fold, telling views:fold-opened, and leaves point before the text shown"
+  (layout:switch-to-buffer (make-text "one {three}\nfour five\n"))
+  (let* ([page (views-test/page:open 400)] [v (layout:selected-view)] [opened '()]
+         [entry (lambda (view f) (when (eq? view v) (set! opened (cons (views:fold-label f) opened))))])
+    (views:fold! v 5 10 "Adds two")
+    (hooks:add! views:fold-opened entry)
+    (let ([fold (car (test-user:elements (views-test/page:view-element page v) "fold"))])
+      (press! page v fold "down")
+      (check (views:folded? v 6))
+      (press! page v fold "up"))
+    (check (not (views:folded? v 6)))
+    (check-equal? '("Adds two") opened)
+    (check-equal? 5 (views:point v))
+    (hooks:remove! views:fold-opened entry)))
+
+(buffers:define-layer hints)
+
+(test "a datum a span draws beside hidden text is hidden with it"
+  (let* ([b (make-text "one two three\n")] [v (views:make b)])
+    (buffers:set-spans! (buffers:layer b hints) 0 (document:length (buffers:document b))
+      (list (list 6 8 '((before . "B"))) (list 9 11 '((after . "A")))))
+    (check-equal? "one tBwo thAree" (car (line-texts v)))
+    (views:fold! v 5 12)
+    (check-equal? "one …ee" (car (line-texts v)))))

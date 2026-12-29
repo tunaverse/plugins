@@ -1,0 +1,60 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  /* The popup is layout-float's part, so it is named here by what it
+     holds. */
+  .float-child:has(.completion-popup) {
+    anchor-name: --completion-popup-docs-popup;
+  }
+
+  /* More specific than layout-float's rules, which place a popup by its
+     own anchor in the text. Beside the popup, on its right and then its
+     left, and bottom-aligned with it where it stands above the text; with
+     no room on either side, as on a phone, the box is not shown. */
+  .float-child.anchored.float-content-inline-size:has(.completion-popup-docs) {
+    position-anchor: --completion-popup-docs-popup;
+    position-area: right span-bottom;
+    position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+    position-visibility: no-overflow;
+    margin: 0;
+    margin-inline: var(--tuna-space-2);
+    inline-size: fit-content;
+    min-inline-size: 32ch;
+    max-inline-size: 64ch;
+    max-block-size: calc(16lh + var(--layout-float-frame, 0px));
+  }
+
+  /* layout-float keeps a view in a box as wide as its content at its own
+     width, which would cut the lines here rather than wrap them. */
+  .float-child.anchored.float-content-inline-size:has(.completion-popup-docs) > * {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+  }
+
+  /* Outside the view's scrolling box, so that scrolling to the first
+     line does not scroll the space above it away. */
+  .float-child.anchored:has(.completion-popup-docs) > .layout-view {
+    padding: var(--tuna-space-4) var(--tuna-space-5);
+  }
+
+  /* A grid column that may be narrower than its content, so that a long
+     line of code, which scrolls in its block, does not make the box too
+     wide for the room beside the popup. */
+  .completion-popup-docs {
+    display: grid;
+    grid-template-columns: minmax(0, max-content);
+    --tuna-font-size-prose: var(--tuna-font-size-code);
+    --tuna-line-height-prose: var(--tuna-line-height-code);
+  }
+
+  /* A rule centres itself with auto margins, which in the grid shrinks it
+     to nothing. */
+  .completion-popup-docs .rich-text-rule {
+    margin-inline: 0;
+  }
+
+  /* The last block's gap would be empty space at the box's foot. */
+  .completion-popup-docs > .node:last-child > * {
+    margin-block-end: 0;
+  }
+}

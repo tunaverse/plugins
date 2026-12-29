@@ -61,8 +61,11 @@
   (check-equal? "* Ax\ny…\n* B\nb\n" (folding-test:drawn (view)))
   (check-equal? '() (list-ref (folding-test:press-all! (list "C-c @ C-s")) 1)))
 
-(test "a fold the view had at an entry's heading end, as one kept from an earlier session, is the plugin's"
-  (folding-test:show! "* |A\nbody\n* B\nb\n" folding-test:mode)
-  (views:fold! (view) (+ (views:point (view)) 1) (+ (views:point (view)) 6))
-  (check-equal? "* A…\n* B\nb\n" (folding-test:drawn (view)))
-  (check-equal? '() (list-ref (folding-test:press-all! (list "C-c @ C-a")) 1)))
+(test "a fold the view kept while it showed another buffer is still the plugin's, and a fold another made is left alone"
+  (let ([b (folding-test:show! "* |A\nbody\n* B\nb\n" folding-test:mode)])
+    (folding-test:press-all! (list "C-c @ C-d"))
+    (views:set-buffer! (view) (buffers:make (buffers:free-name "other") "x\n"))
+    (views:set-buffer! (view) b)
+    (views:fold! (view) 1 2)
+    (check-equal? "… A…\n* B\nb\n" (folding-test:drawn (view)))
+    (check-equal? '((0 . 1)) (list-ref (folding-test:press-all! (list "C-c @ C-a")) 1))))

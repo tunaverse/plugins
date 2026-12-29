@@ -52,6 +52,44 @@
 
 (define (position line character) `(("line" . ,line) ("character" . ,character)))
 
+(define (prefix? p s) (and (<= (string-length p) (string-length s)) (string=? p (substring s 0 (string-length p)))))
+
+(define (suffix? p s)
+  (let ([n (string-length s)] [m (string-length p)]) (and (<= m n) (string=? p (substring s (- n m) n)))))
+
+(define (position-of part s)
+  (let loop ([i 0])
+    (cond
+      [(> (+ i (string-length part)) (string-length s)) #f]
+      [(string=? part (substring s i (+ i (string-length part)))) i]
+      [else (loop (+ i 1))])))
+
+;; A text holding !! stands for one with a syntax error.
+(define (folding-ranges lines)
+  (define (block start-line start-character end-line end-character summary)
+    `(("startLine" . ,start-line) ("startCharacter" . ,start-character) ("endLine" . ,end-line) ("endCharacter" . ,end-character)
+      ("kind" . "docs") ("collapsedText" . ,summary)))
+  (define (closing n rest)
+    (cond
+      [(null? rest) #f]
+      [(prefix? "}" (trim (car rest))) n]
+      [else (closing (+ n 1) (cdr rest))]))
+  (if (exists (lambda (l) (position-of "!!" l)) lines)
+      'null
+      (let loop ([n 0] [rest lines] [acc '()])
+        (cond
+          [(null? rest) (list->vector (reverse acc))]
+          [(and (suffix? "{" (car rest)) (pair? (cdr rest)) (prefix? "'" (trim (cadr rest))) (closing (+ n 1) (cdr rest)))
+           => (lambda (end)
+                (let ([t (trim (cadr rest))])
+                  (loop (+ n 1) (cdr rest) (cons (block n (string-length (car rest)) end 0 (substring t 1 (- (string-length t) 1))) acc))))]
+          [(position-of "{'" (car rest))
+           => (lambda (from)
+                (let ([to (position-of "'}" (car rest))])
+                  (loop (+ n 1) (cdr rest)
+                    (if to (cons (block n (+ from 1) n (+ to 1) (substring (car rest) (+ from 2) to)) acc) acc))))]
+          [else (loop (+ n 1) (cdr rest) acc)]))))
+
 ;; A statement's value is its text in capitals; "multi" and "long" give
 ;; a value of two lines and one of 200 characters, and a statement
 ;; holding "boom" fails, as Ion fails at the first statement that does.
@@ -79,6 +117,8 @@
   (define own-record (claim-record))
   (define documents '())
   (define held '())
+  (define held-ranges '())
+  (define evaluated 0)
   (define (note! text)
     (call-with-port (open-file-output-port own-record (file-options no-fail no-truncate append) (buffer-mode block) (native-transcoder))
       (lambda (p) (put-string p text) (newline p))))
@@ -91,9 +131,14 @@
     (let ([uri (ref params "textDocument" "uri")])
       (cond
         [(string=? method "initialize")
-         `(("capabilities" ("textDocumentSync" . 1) ("codeLensProvider" ("resolveProvider" . #f))
-            ("documentFormattingProvider" . #t) ("hoverProvider" . #t))
+         `(("capabilities" ("textDocumentSync" ("openClose" . #t) ("change" . 1) ("willSaveWaitUntil" . #t))
+            ("codeLensProvider" ("resolveProvider" . #f))
+            ("documentFormattingProvider" . #t) ("hoverProvider" . #t) ("foldingRangeProvider" . #t))
            ("serverInfo" ("name" . "fake-ion")))]
+        [(string=? method "textDocument/foldingRange")
+         (if (setting 'fold-holds #f)
+             (begin (set! held-ranges (cons (list id uri) held-ranges)) 'hold)
+             (folding-ranges (lines-of uri)))]
         [(string=? method "textDocument/codeLens")
          (let ([id `(("uri" . ,uri) ("version" . ,(car (document uri))))])
            (list->vector
@@ -108,7 +153,7 @@
                                        ("command" ("title" . "Evaluate") ("command" . "ion.evaluateForm")
                                         ("arguments" . #((("textDocument" . ,id) ("position" . ,(position n 0)))))))
                                      acc))])))))]
-        [(string=? method "textDocument/formatting")
+        [(member method '("textDocument/formatting" "textDocument/willSaveWaitUntil"))
          (cond
            [(setting 'format-hangs #f) 'hold]
            [(setting 'format-fails #f) (make-json-rpc-error -32603 "Format failed")]
@@ -118,6 +163,7 @@
                         ("newText" . ,(apply string-append (map (lambda (l) (string-append (collapse l) "\n"))
                                                                 (if (string=? (list-ref lines (- (length lines) 1)) "") (reverse (cdr (reverse lines))) lines)))))))])]
         [(string=? method "ion/evaluate")
+         (set! evaluated (+ evaluated 1))
          (let* ([lines (lines-of uri)] [range (ref params "range")] [at (ref params "position")])
            (if (not (eqv? (ref params "textDocument" "version") (car (document uri))))
                (make-json-rpc-error -32801 "Document changed")
@@ -143,6 +189,7 @@
          `(("token" ("text" . "$x") ("kind" . "Reference"))
            ("binding" ("name" . "x") ("line" . 0) ("value" . "21") ("parameter" . #f) ("type" . "i64") ("argument" . "items")
             ("accepts" . "[i64]") ("fits" . "i64") ("outside" . "") ("mismatch" . #f))
+           ,@(if (> evaluated 0) `(("runtime" ("name" . "x") ("value" ("type" . "i64") ("text" . ,(format "evaluation ~a" evaluated))))) '())
            ("command" ("path" . "list sum") ("package" . "list") ("name" . "sum")
             ("doc" . "The sum of an i64 list.\nitems: the numbers to add\nexample: list sum [1 2]\n  => 3") ("grant" . "")
             ("signatures" . #((("active" . #t) ("result" . "i64") ("parts" . #((("text" . "items:$numbers") ("name" . "items") ("marker" . #f))))
@@ -151,6 +198,8 @@
             ("argument" . "items") ("reasons" . #((("code" . "list/empty") ("class" . "invalid")))))
            ("ast" ("path" . #()) ("tree" ("kind" . "Statement") ("text" . "") ("line" . 0) ("character" . 0) ("cursor" . #f) ("path" . #t) ("children" . #())))
            ("focus" . "binding"))]
+        [(string=? method "textDocument/hover")
+         '(("contents" ("kind" . "markdown") ("value" . "```ion\nlist sum items:$numbers -> i64\n```\n\nWords of the hover.\n\nResult type i64")))]
         [(string=? method "ion/status")
          (if live? '(("version" . 1) ("tier" . "native") ("superseded" . 0) ("edit_ms" . 14.576882) ("builds" . #()) ("timer" . null)) (make-json-rpc-error -32601 "Passive editor connection"))]
         [else 'null])))
@@ -173,7 +222,9 @@
                  [(string=? method "exit") (end!)]
                  [(string=? method "fake/release")
                   (for-each (lambda (h) (send! (make-json-rpc-response (car h) `(("value" . "") ("results" . ,(cadr h)))))) held)
-                  (set! held '())]
+                  (set! held '())
+                  (for-each (lambda (h) (send! (make-json-rpc-response (car h) (folding-ranges (lines-of (cadr h)))))) held-ranges)
+                  (set! held-ranges '())]
                  [(member method '("textDocument/didOpen" "textDocument/didChange"))
                   (let ([uri (ref params "textDocument" "uri")])
                     (set! documents (cons (cons uri (cons (ref params "textDocument" "version")
@@ -181,7 +232,30 @@
                                           documents)))]))])
           (loop))))))
 
+(define (help-json . name)
+  (if (null? name)
+      (begin
+        (call-with-port (open-file-output-port (string-append record ".help") (file-options no-fail no-truncate append) (buffer-mode block) (native-transcoder))
+          (lambda (p) (put-string p (string-append (current-directory) "\n"))))
+        (vector '(("name" . "geo") ("kind" . "library") ("summary" . "Shapes."))
+                '(("name" . "geo box") ("kind" . "command") ("summary" . "Makes a   box.\nSecond line."))
+                '(("name" . "geo box") ("kind" . "handle") ("summary" . "A box."))
+                '(("name" . "set") ("kind" . "command") ("summary" . "Binds."))))
+      (and (member (car name) '("geo box" "set"))
+           `(("name" . ,(car name)) ("kind" . "command") ("summary" . "Makes a box.") ("body" . #((("kind" . "text") ("body" . "Of any size.")))) ("examples" . #())))))
+
 (cond
+  [(and (pair? mode) (equal? (car mode) "help"))
+   (let ([answer (apply help-json (cddr mode))])
+     (cond
+       [answer
+        (put-bytevector (standard-output-port) (string->utf8 (json->string answer)))
+        (flush-output-port (standard-output-port))
+        (exit 0)]
+       [else
+        (put-bytevector (standard-error-port) (string->utf8 (format "There are no docs of ~a\n" (caddr mode))))
+        (flush-output-port (standard-error-port))
+        (exit 1)]))]
   [(equal? mode '("live"))
    (let ([listener (tcp-listen "127.0.0.1" 0)])
      (let-values ([(address port) (tcp-socket-address listener)])

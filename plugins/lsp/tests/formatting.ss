@@ -1,6 +1,6 @@
 #!tuna
 (import (tuna) (test) (test-runner) (test-user) (hooks) (options) (tables) (buffers) (document) (views) (layout) (files) (indentation)
-        (lsp) (lsp-test servers))
+        (commands) (editing) (undo) (lsp) (lsp-test servers))
 
 (options:set! lsp:send-changes-delay 0.05)
 
@@ -19,6 +19,8 @@
     '(name . "shaper")))
 
 (lsp:define-server shaper (lsp-test/servers:fake-command "shaper"))
+
+(lsp:define-server whole (lsp-test/servers:fake-command "whole"))
 
 (format-answer!)
 
@@ -54,7 +56,7 @@
   (format!)
   (check-equal? '("aZyz" "\n") (around)))
 
-(test "an edit that replaces the whole text is one change to the buffer and to the server, and point in text it keeps stays with that text"
+(test "an edit of the whole text with one difference is one change to the buffer and to the server, and point in text it keeps stays with that text"
   (format-answer! (whole-edit "(let ([a 1])\n  (+ a b))\n"))
   (let ([before (length (lsp-test/servers:of-method "shaper" "textDocument/didChange"))])
     (fresh! "(let ([a 1]) (+ a b))\n" "(let ([a 1]) (+ a ")
@@ -95,17 +97,74 @@
   (views:call-with-view (lsp-test/servers:view) lsp:format)
   (check-equal? '(4 ("(a\n  b" ")\n")) (list (views:mark (lsp-test/servers:view)) (around))))
 
+(define (changes-sent) (lsp-test/servers:of-method "shaper" "textDocument/didChange"))
+
+(define (content-changes params) (vector->list (lsp-test/servers:ref params "params" "contentChanges")))
+
+;; ASCII only, whose offsets in UTF-16 are its characters'.
+(define (changed text change)
+  (let ([range (lsp-test/servers:ref change "range")] [new (lsp-test/servers:ref change "text")])
+    (define (offset end)
+      (let loop ([i 0] [line (lsp-test/servers:ref range end "line")])
+        (if (= line 0)
+            (+ i (lsp-test/servers:ref range end "character"))
+            (loop (+ i 1) (if (char=? (string-ref text i) #\newline) (- line 1) line)))))
+    (if range
+        (string-append (substring text 0 (offset "start")) new (substring text (offset "end") (string-length text)))
+        new)))
+
+(define (fold-over! text)
+  (let* ([all (lsp-test/servers:text c)] [n (string-length text)]
+         [at (let loop ([i 0]) (if (string=? text (substring all i (+ i n))) i (loop (+ i 1))))])
+    (views:fold! (lsp-test/servers:view) (+ 1 at) (+ 1 at n))))
+
+(define (folded-texts)
+  (map (lambda (f) (buffers:text-between (buffers:document c) (views:fold-start f) (views:fold-end f)))
+       (views:folds (lsp-test/servers:view))))
+
+(define (unfold!) (views:replace-folds! (lsp-test/servers:view) (views:folds (lsp-test/servers:view)) '()))
+
+(define (run! command) (views:call-with-view (lsp-test/servers:view) (lambda () (commands:run command))))
+
+(define unformatted "a   =  1\nhidden {\n  kept\n}\nb   =  2\n")
+
+(define formatted "a = 1\nhidden {\n  kept\n}\nb = 2\n")
+
+(test "only the differences are replaced, so a fold in text between them stays through the format, its undo and its redo, and the server is sent each difference"
+  (format-answer! (whole-edit formatted))
+  (let ([before (length (changes-sent))])
+    (fresh! unformatted "")
+    (lsp-test/servers:wait-for "shaper" "textDocument/didChange" (+ before 1)))
+  (run! editing:forward-char)
+  (fold-over! "\n  kept\n")
+  (let ([before (length (changes-sent))] [version (buffers:version c)])
+    (format!)
+    (lsp-test/servers:wait-for "shaper" "textDocument/didChange" (+ before 1))
+    (let ([changes (content-changes (list-ref (changes-sent) before))])
+      (check-equal? (list formatted '("\n  kept\n") 4 #t)
+        (list (lsp-test/servers:text c) (folded-texts) (- (buffers:version c) version)
+              (and (= 4 (length changes)) (string=? formatted (fold-left changed unformatted changes)))))))
+  (run! undo:undo)
+  (check-equal? (list unformatted '("\n  kept\n")) (list (lsp-test/servers:text c) (folded-texts)))
+  (run! undo:redo)
+  (check-equal? (list formatted '("\n  kept\n")) (list (lsp-test/servers:text c) (folded-texts)))
+  (unfold!)
+  (fold-over! "\n  kept\n")
+  (run! undo:undo)
+  (check-equal? (list unformatted '("\n  kept\n")) (list (lsp-test/servers:text c) (folded-texts)))
+  (unfold!))
+
 (define (numbered n f) (apply string-append (map f (iota n))))
 
-(test "past the search's cap of differences, the split it falls back on still gives the server's text in one change, and point stays with its text"
+(test "past the search's cap of differences, the split it falls back on still gives the server's text, in no more than 200 changes, and point stays with its text"
   (let ([reindented (numbered 2000 (lambda (i) (format "    (define (f~a x) (+ x ~a))\n" i i)))])
     (format-answer! (whole-edit reindented))
     (fresh! (numbered 2000 (lambda (i) (format "  (define (f~a x) (+ x ~a))\n" i i)))
             (string-append (numbered 1000 (lambda (i) (format "  (define (f~a x) (+ x ~a))\n" i i))) "  (define (f1000 x) "))
     (let ([version (buffers:version c)])
       (format!)
-      (check-equal? (list #t 1 (+ 1 (string-length (numbered 1000 (lambda (i) (format "    (define (f~a x) (+ x ~a))\n" i i))))
-                                  (string-length "    (define (f1000 x) ")))
+      (check-equal? (list #t 200 (+ 1 (string-length (numbered 1000 (lambda (i) (format "    (define (f~a x) (+ x ~a))\n" i i))))
+                                    (string-length "    (define (f1000 x) ")))
                     (list (equal? (lsp-test/servers:text c) reindented) (- (buffers:version c) version) (views:point (lsp-test/servers:view)))))))
 
 (test "whole-text edits between random texts give the server's text"
@@ -163,3 +222,20 @@
   (views:set-mark! (lsp-test/servers:view) #f)
   (buffers:with-buffer c
     (options:unset-local! views:tab-width indentation:use-tabs? files:require-final-newline files:trim-trailing-whitespace?)))
+
+(test "a server that takes whole texts is sent the formatted text once"
+  (lsp-test/servers:configure! "whole"
+    '(capabilities ("textDocumentSync" . 1) ("documentFormattingProvider" . #t))
+    `(responses ("textDocument/formatting" . ,(vector (whole-edit formatted))))
+    '(name . "whole"))
+  (tables:set! lsp:language-servers "fakelang" (list whole))
+  (let ([path (string-append lsp-test/servers:project "/f.fk")])
+    (lsp-test/servers:write-file! path unformatted)
+    (let ([b (lsp-test/servers:visit! path)])
+      (lsp-test/servers:wait-for "whole" "textDocument/didOpen")
+      (let ([before (length (lsp-test/servers:of-method "whole" "textDocument/didChange"))])
+        (views:call-with-view (lsp-test/servers:view) (lambda () (lsp:format-buffer b)))
+        (lsp-test/servers:wait-for "whole" "textDocument/didChange" (+ before 1))
+        (check-equal? (list formatted)
+          (map (lambda (change) (lsp-test/servers:ref change "text"))
+               (content-changes (list-ref (lsp-test/servers:of-method "whole" "textDocument/didChange") before))))))))

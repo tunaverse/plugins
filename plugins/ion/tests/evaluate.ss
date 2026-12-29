@@ -193,32 +193,76 @@
   (test-runner:wait-until
     (lambda ()
       (for-all (lambda (part) (ion-test/server:contains? (ion-test/server:text (buffers:find "*Docs*")) part))
-               '("Reference $x" "$x i64" "Set at line 1." "Fits items, which takes [i64]." "list sum items:$numbers → i64"
+               '("$x i64 · set at line 1" "Fits items, which takes [i64]." "list sum items:$numbers → i64"
                  "The sum of an i64 list." "items\n[i64]\nthe numbers to add" "list sum [1 2]\n=> 3" "list/empty\ninvalid")))))
+
+(define (docs-text) (let ([d (buffers:find "*Docs*")]) (if d (ion-test/server:text d) "")))
+
+(define (occurrences s part)
+  (let loop ([i 0] [n 0])
+    (cond
+      [(> (+ i (string-length part)) (string-length s)) n]
+      [else (loop (+ i 1) (if (string=? part (substring s i (+ i (string-length part)))) (+ n 1) n))])))
+
+(test "the server's hover says nothing twice beside ion/describe, and lsp does not add it of its own"
+  (check (not (ion-test/server:contains? (docs-text) "Words of the hover.")))
+  (check-equal? 1 (occurrences (docs-text) "list sum items:$numbers → i64")))
+
+(test "with hover among lsp:ignored-capabilities, C-c C-d asks no hover"
+  (go! 1 0)
+  (options:set! lsp:ignored-capabilities (lsp:capabilities hover))
+  (let ([hovers (lambda () (length (ion-test/server:of-method "textDocument/hover")))]
+        [described (lambda () (length (ion-test/server:of-method "ion/describe")))])
+    (let ([before (hovers)] [asked (described)])
+      (ion-test/server:press-until-ended! "C-c C-d" ion:describe)
+      (test-runner:wait-until (lambda () (> (described) asked)))
+      (test-user:settle)
+      (check-equal? before (hovers))))
+  (options:unset! lsp:ignored-capabilities))
+
+(define (session-value) (let ([n (evaluations)]) (string-append "Current session value evaluation " (number->string n))))
+
+(test "an evaluation asks the docs again at the same point, so *Docs* shows the value it just made; closed, it stays closed"
+  (check (ion-test/server:contains? (docs-text) "Current session value"))
+  (go! 1 0)
+  (run! "C-c C-e" ion:evaluate-form)
+  (test-runner:wait-until (lambda () (ion-test/server:contains? (docs-text) (session-value))))
+  (let ([shown? (lambda () (exists (lambda (v) (eq? (views:buffer v) (buffers:find "*Docs*"))) (layout:views)))])
+    (check (shown?))
+    (test-user:press! "C-x 1")
+    (check (not (shown?)))
+    (run! "C-c C-e" ion:evaluate-form)
+    (test-runner:wait-until (lambda () (ion-test/server:contains? (docs-text) (session-value))))
+    (check (not (shown?)))))
 
 (define (save!) (ion-test/server:press-until-ended! "C-x C-s" files:save-buffer))
 
 (define (saved) (call-with-input-file path get-string-all))
 
-(test "saving formats the buffer first, with a tab size of 4, and a failing or silent server leaves it as it is and saves it"
+(test "a save applies the server's willSaveWaitUntil, the edits C-c C-f makes, and formats no other way; a failing or silent server leaves the text"
   (set-text! "set  x   21\n")
-  (save!)
-  (check-equal? "set x 21\n" (saved))
-  (check-equal? 4 (ion-test/server:ref (ion-test/server:last-params "textDocument/formatting") "options" "tabSize"))
+  (let ([formatted (length (ion-test/server:of-method "textDocument/formatting"))])
+    (save!)
+    (check-equal? "set x 21\n" (saved))
+    (check-equal? formatted (length (ion-test/server:of-method "textDocument/formatting"))))
+  (set-text! "set  x   21\n")
+  (ion-test/server:press-until-ended! "C-c C-f" lsp:format-buffer)
+  (check-equal? "set x 21\n" (ion-test/server:text b))
+  (check-equal? 2 (ion-test/server:ref (ion-test/server:last-params "textDocument/formatting") "options" "tabSize"))
   (ion-test/server:configure! '(format-fails . #t))
   (set-text! "set  y 2\n")
-  (ion-test/server:said!)
   (save!)
   (check-equal? "set  y 2\n" (saved))
-  (check-equal? '("Ion formatting failed: Format failed") (filter (lambda (m) (ion-test/server:contains? m "Ion")) (ion-test/server:said!)))
   (ion-test/server:configure! '(format-hangs . #t))
   (set-text! "set  z 3\n")
   (save!)
   (check-equal? "set  z 3\n" (saved))
   (check (not (buffers:modified? b)))
-  (ion-test/server:configure!)
-  (options:set! ion:format-on-save? #f)
+  (ion-test/server:configure!))
+
+(test "lsp:ignored-capabilities with save-edits saves an Ion buffer as it is"
+  (buffers:with-buffer b (options:set-local! lsp:ignored-capabilities (lsp:capabilities save-edits)))
   (set-text! "set  w 4\n")
   (save!)
   (check-equal? "set  w 4\n" (saved))
-  (options:set! ion:format-on-save? #t))
+  (buffers:with-buffer b (options:unset-local! lsp:ignored-capabilities)))

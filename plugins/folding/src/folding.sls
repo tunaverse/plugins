@@ -11,7 +11,20 @@
   (keymap keymap))
 
 (hooks:define-hook block-sources
-  "Called with a buffer, current, in order, until an entry returns the buffer's foldable blocks, a list of pairs of a block's start and end; an entry returns #f when it has no answer, and may pause.")
+  "Called with a buffer, current, in order, until an entry returns the buffer's foldable blocks, a list whose elements are pairs of a block's start and end or folding:make-block values; an entry returns #f when it has no answer, and may pause.")
+
+(define-record-type (%block %make-block %block?)
+  (sealed #t)
+  (fields start end kind label))
+
+(define (make-block start end kind label)
+  (unless (and (fixnum? start) (fixnum? end) (fx<= 0 start end))
+    (assertion-violation 'folding:make-block "not a start and an end" start end))
+  (unless (or (not kind) (symbol? kind))
+    (assertion-violation 'folding:make-block "a kind is neither a symbol nor #f" kind))
+  (unless (or (not label) (string? label))
+    (assertion-violation 'folding:make-block "a label is neither a string nor #f" label))
+  (%make-block start end kind label))
 
 (define (%char doc p)
   (and (fx>= p 0) (fx< p (document:length doc))
@@ -73,79 +86,29 @@
       [(rest) (and (fx< be se) (cons be se))]
       [else #f])))
 
-;; Text typed at a fold's start moves the start past it, so a fold this
-;; plugin made is kept as anchors that move as the view's fold does, and
-;; found by them; Emacs marks its outline overlays for the same reason. A
-;; kept fold the view no longer has, opened by a cursor or gone with its
-;; text, is dropped when read.
-(define-record-type %kept
-  (sealed #t)
-  (fields kind start end))
+;; A fold's maker is saved with it, so a fold kept from an earlier
+;; session is still known for what it is.
+(define %outline-maker 'folding:outline)
 
-(define %kept-by-view (make-weak-eq-hashtable))
+(define (%block-maker kind) (cons 'folding:block kind))
 
-(define (%kept-of v b)
-  (let ([t (eq-hashtable-ref %kept-by-view v #f)])
-    (if t (eq-hashtable-ref t b '()) '())))
+(define (%outline-fold? f) (eq? (views:fold-maker f) %outline-maker))
 
-(define (%set-kept! v b kept)
-  (let ([t (or (eq-hashtable-ref %kept-by-view v #f)
-               (let ([t (make-ephemeron-eq-hashtable)]) (eq-hashtable-set! %kept-by-view v t) t))])
-    (eq-hashtable-set! t b kept)))
+(define (%block-fold? f)
+  (let ([maker (views:fold-maker f)]) (and (pair? maker) (eq? (car maker) 'folding:block))))
 
-(define (%kept-range k) (cons (buffers:anchor-position (%kept-start k)) (buffers:anchor-position (%kept-end k))))
+(define (%folds-of v own?) (filter own? (views:folds v)))
 
-(define (%has-fold? v r) (and (member r (views:folds-at v (car r))) #t))
+(define (%line-start-target doc) (lambda (f) (%line-start doc (views:fold-start f))))
 
-(define (%live v b kind)
-  (let ([kept (filter (lambda (k) (%has-fold? v (%kept-range k))) (%kept-of v b))])
-    (%set-kept! v b kept)
-    (fold-right (lambda (k acc)
-                  (let ([r (%kept-range k)]) (if (and (eq? (%kept-kind k) kind) (not (member r acc))) (cons r acc) acc)))
-                '() kept)))
-
-(define (%keep! v b kind ranges)
-  (%set-kept! v b (append (map (lambda (r) (make-%kept kind (buffers:anchor-after b (car r)) (buffers:anchor b (cdr r)))) ranges)
-                          (%kept-of v b))))
-
-(define (%drop! v b kind ranges)
-  (%set-kept! v b (filter (lambda (k) (not (and (eq? (%kept-kind k) kind) (member (%kept-range k) ranges)))) (%kept-of v b))))
-
-;; A view keeps its folds across sessions where this plugin keeps none, so
-;; a fold that starts where the plugin starts its own is taken as its own.
-(define (%adopt! v b kind starts)
-  (let* ([mine (append (%live v b 'outline) (%live v b 'block))]
-         [found (fold-left
-                  (lambda (acc p)
-                    (fold-left (lambda (acc f) (if (or (not (fx= (car f) p)) (member f mine) (member f acc)) acc (cons f acc)))
-                               acc (views:folds-at v p)))
-                  '() starts)])
-    (unless (null? found) (%keep! v b kind found))))
-
-(define (%line-start-target doc) (lambda (f) (%line-start doc (car f))))
-
-(define (%fold-end-target f) (cdr f))
-
-;; views:unfold! opens every fold holding a position, ends included, so
-;; the folds it opens that are not removed are made again. Every fold is
-;; read before any changes, so the view's fold index is built once.
-(define (%refold! v b kind remove made target)
-  (let* ([remove (filter (lambda (r) (%has-fold? v r)) remove)]
-         [others (fold-left
-                   (lambda (acc r)
-                     (fold-left (lambda (acc f) (if (or (member f remove) (member f acc)) acc (cons f acc)))
-                                acc (views:folds-at v (car r))))
-                   '() remove)])
-    (for-each (lambda (r) (views:unfold! v (car r))) remove)
-    (for-each (lambda (f) (views:fold! v (car f) (cdr f))) others)
-    (for-each (lambda (f) (views:fold! v (car f) (cdr f))) made)
-    (%drop! v b kind remove)
-    (%keep! v b kind made)
-    (for-each
-      (lambda (c)
-        (let* ([p (views:cursor-point c)] [f (find (lambda (f) (fx< (car f) p (cdr f))) made)])
-          (when f (views:set-cursor! c (target f) (views:cursor-mark c)))))
-      (views:cursors v))))
+;; One replacement, so a command that changes many folds redraws once.
+(define (%refold! v remove made target)
+  (views:replace-folds! v remove made)
+  (for-each
+    (lambda (c)
+      (let* ([p (views:cursor-point c)] [f (find (lambda (f) (fx< (views:fold-start f) p (views:fold-end f))) made)])
+        (when f (views:set-cursor! c (target f) (views:cursor-mark c)))))
+    (views:cursors v)))
 
 ;; A key acts where it was typed, as Emacs runs a command before the
 ;; events after its key: a hand's scroll or another page may move point
@@ -165,24 +128,21 @@
 
 ;; An entry's folds start between its heading's end and its body's end,
 ;; where text typed at a fold's start puts them.
-(define (%outline-folds v b nodes)
-  (let ([all (%all nodes)])
-    (%adopt! v b 'outline
-      (apply append (map (lambda (n) (list (%node-heading-end n) (%node-body-end n))) all)))
-    (let ([attached (make-eq-hashtable)])
-      (for-each
-        (lambda (r)
-          (let ([n (%node-at nodes (car r))])
-            (when (and n (fx<= (%node-heading-end n) (car r) (%node-body-end n)))
-              (eq-hashtable-set! attached n (cons r (eq-hashtable-ref attached n '()))))))
-        (%live v b 'outline))
-      attached)))
+(define (%outline-folds v nodes)
+  (let ([attached (make-eq-hashtable)])
+    (for-each
+      (lambda (f)
+        (let* ([s (views:fold-start f)] [n (%node-at nodes s)])
+          (when (and n (fx<= (%node-heading-end n) s (%node-body-end n)))
+            (eq-hashtable-set! attached n (cons f (eq-hashtable-ref attached n '()))))))
+      (%folds-of v %outline-fold?))
+    attached))
 
 (define (%state-from n folds)
   (let* ([he (%node-heading-end n)] [se (%node-subtree-end n)] [be (%node-body-end n)]
-         [rest? (lambda (r) (and (fx< he be se) (fx>= (car r) be) (fx>= (cdr r) se)))]
-         [whole? (lambda (r) (and (fx>= (cdr r) se) (not (rest? r))))]
-         [body? (lambda (r) (fx< (cdr r) se))])
+         [rest? (lambda (f) (and (fx< he be se) (fx>= (views:fold-start f) be) (fx>= (views:fold-end f) se)))]
+         [whole? (lambda (f) (and (fx>= (views:fold-end f) se) (not (rest? f))))]
+         [body? (lambda (f) (fx< (views:fold-end f) se))])
     (cond
       [(exists whole? folds) 'whole]
       [(and (exists rest? folds) (exists body? folds)) 'whole]
@@ -200,20 +160,23 @@
 ;; entry holds any more.
 (define (%change-outline! who proc)
   (let-values ([(v b doc nodes) (%outline-context who)])
-    (let* ([folds (%outline-folds v b nodes)] [all (%all nodes)]
+    (let* ([folds (%outline-folds v nodes)] [all (%all nodes)]
            [old (make-eq-hashtable)] [new (make-eq-hashtable)] [strays? #f])
       (for-each (lambda (n) (let ([s (%state-from n (eq-hashtable-ref folds n '()))]) (eq-hashtable-set! old n s) (eq-hashtable-set! new n s)))
                 all)
       (let ([result (proc v doc nodes (lambda (n) (eq-hashtable-ref new n 'none)) (lambda (n s) (eq-hashtable-set! new n s))
                           (lambda () (set! strays? #t)))])
         (let ([changed (filter (lambda (n) (not (eq? (eq-hashtable-ref old n 'none) (eq-hashtable-ref new n 'none)))) all)])
-          (%refold! v b 'outline
+          (%refold! v
             (append (apply append (map (lambda (n) (eq-hashtable-ref folds n '())) changed))
                     (if strays?
                         (let ([attached (apply append (vector->list (hashtable-values folds)))])
-                          (filter (lambda (r) (not (member r attached))) (%live v b 'outline)))
+                          (filter (lambda (f) (not (memq f attached))) (%folds-of v %outline-fold?)))
                         '()))
-            (fold-right (lambda (n acc) (let ([r (%range n (eq-hashtable-ref new n 'none))]) (if r (cons r acc) acc))) '() changed)
+            (fold-right (lambda (n acc)
+                          (let ([r (%range n (eq-hashtable-ref new n 'none))])
+                            (if r (cons (views:make-fold v (car r) (cdr r) #f %outline-maker) acc) acc)))
+                        '() changed)
             (%line-start-target doc)))
         result))))
 
@@ -274,7 +237,7 @@
          [o (web:holding-input 'folding:subtree-visibility (lambda () (outline:get b)))] [nodes (%nodes o (buffers:document b))]
          [n (%node-at nodes (buffers:anchor-position kept))])
     (and n
-         (let ([folds (%outline-folds view b nodes)])
+         (let ([folds (%outline-folds view nodes)])
            (%visibility n (lambda (n) (%state-from n (eq-hashtable-ref folds n '()))))))))
 
 (commands:define-command (hide-subtree)
@@ -370,30 +333,73 @@
       (eq-hashtable-set! %buffer-states v (cons (views:buffer v) (car next)))
       (ask:message (cdr next)))))
 
-(define-record-type %block
+;; A block as the commands fold it: LINE-START is where the line holding
+;; its start starts, which is what "point is on the block" counts from,
+;; and FROM and TO what its fold hides.
+(define-record-type %foldable
   (sealed #t)
-  (fields start fold-start fold-end))
+  (fields line-start from to kind label))
 
-;; A block folds from the end of its first line to the end of its last
-;; line holding more than blanks, as VS Code folds a range; parsers give
-;; a block the blank lines after it.
-(define (%block-fold doc block)
-  (let* ([s (car block)] [a (%line-end doc s)]
-         [last (let loop ([q (cdr block)])
-                 (if (and (fx> q a) (memv (%char doc (fx- q 1)) '(#\space #\tab #\newline #\return))) (loop (fx- q 1)) q))])
-    (and (fx> last a) (let ([b (%line-end doc (fx- last 1))]) (and (fx> b a) (make-%block s a b))))))
+;; A pair's block folds from the end of its first line to the end of its
+;; last line holding more than blanks, as VS Code folds a range; parsers
+;; give a block the blank lines after it. A make-block's ends are exact.
+;; A block of one line has no fold.
+(define (%foldable-of doc block)
+  (if (%block? block)
+      (let ([s (%block-start block)] [e (%block-end block)])
+        (and (fx< (document:line doc s) (document:line doc e))
+             (make-%foldable (%line-start doc s) s e (%block-kind block) (%block-label block))))
+      (let* ([s (car block)] [a (%line-end doc s)]
+             [last (let loop ([q (cdr block)])
+                     (if (and (fx> q a) (memv (%char doc (fx- q 1)) '(#\space #\tab #\newline #\return))) (loop (fx- q 1)) q))])
+        (and (fx> last a) (let ([b (%line-end doc (fx- last 1))]) (and (fx> b a) (make-%foldable s a b #f #f)))))))
 
+(define (%block-answer? x)
+  (or (%block? x)
+      (and (pair? x) (fixnum? (car x)) (fixnum? (cdr x)) (fx<= 0 (car x) (cdr x)))))
+
+;; #f when no source answered, so nothing is known to hide.
 (define (%blocks-answer who b)
   (let loop ([entries (hooks:entries block-sources)])
-    (if (null? entries)
-        '()
-        (let ([answer ((car entries) b)])
-          (cond
-            [(not answer) (loop (cdr entries))]
-            [(and (list? answer)
-                  (for-all (lambda (x) (and (pair? x) (fixnum? (car x)) (fixnum? (cdr x)) (fx<= 0 (car x) (cdr x)))) answer))
-             answer]
-            [else (assertion-violation who "a block source returned neither a list of pairs of positions nor #f" answer)])))))
+    (and (pair? entries)
+         (let ([answer ((car entries) b)])
+           (cond
+             [(not answer) (loop (cdr entries))]
+             [(and (list? answer) (for-all %block-answer? answer)) answer]
+             [else (assertion-violation who "a block source returned neither a list of blocks nor #f" answer)])))))
+
+(define (%foldables doc answer)
+  (and answer
+       (fold-right (lambda (x acc) (let ([f (%foldable-of doc x)]) (if f (cons f acc) acc))) '() answer)))
+
+(define (%make-block-fold v f)
+  (views:make-fold v (%foldable-from f) (%foldable-to f) (%foldable-label f) (%block-maker (%foldable-kind f))))
+
+;; The blocks the user showed in a buffer, in any view, so hide-kind!
+;; leaves them open, also in a view that copied another's folds: anchors
+;; at their folds' starts, with their kinds. The folds themselves are
+;; views' to keep; this lasts while Tuna runs.
+(define %opened (make-ephemeron-eq-hashtable))
+
+(define (%opened-of b) (eq-hashtable-ref %opened b '()))
+
+(define (%opened-at? o p) (fx= (buffers:anchor-position (car o)) p))
+
+(define (%forget-opened! b drop?)
+  (eq-hashtable-set! %opened b (filter (lambda (o) (not (drop? o))) (%opened-of b))))
+
+(define (%note-opened! b folds)
+  (let ([starts (map views:fold-start folds)])
+    (%forget-opened! b (lambda (o) (memv (buffers:anchor-position (car o)) starts)))
+    (eq-hashtable-set! %opened b
+      (append (map (lambda (f) (cons (buffers:anchor-after b (views:fold-start f)) (cdr (views:fold-maker f)))) folds)
+              (%opened-of b)))))
+
+(define (%note-fold-opened view f)
+  (when (%block-fold? f) (%note-opened! (views:buffer view) (list f))))
+
+(define (%forget-opened-at! b starts)
+  (%forget-opened! b (lambda (o) (exists (lambda (s) (%opened-at? o s)) starts))))
 
 (define (%block-context who)
   (let ([v (views:command-view who)])
@@ -403,35 +409,43 @@
                                    (let ([version (buffers:version b)])
                                      (cons version (buffers:with-buffer b (%blocks-answer who b))))))])
         (if (fx= (car answer) (buffers:version b))
-            (let* ([doc (buffers:document b)]
-                   [blocks (fold-right (lambda (x acc) (let ([f (%block-fold doc x)]) (if f (cons f acc) acc))) '() (cdr answer))])
-              (%adopt! v b 'block (map %block-fold-start blocks))
-              (values v b doc blocks (%live v b 'block)))
+            (let ([doc (buffers:document b)])
+              (values v b doc (%foldables doc (cdr answer)) (%folds-of v %block-fold?)))
             (again))))))
 
-(define (%starting-within folds lo hi) (filter (lambda (f) (fx<= lo (car f) hi)) folds))
+(define (%starting-within folds lo hi) (filter (lambda (f) (fx<= lo (views:fold-start f) hi)) folds))
 
 (define (%innermost folds)
-  (fold-left (lambda (best f) (if (fx> (car f) (car best)) f best)) (car folds) (cdr folds)))
+  (fold-left (lambda (best f) (if (fx> (views:fold-start f) (views:fold-start best)) f best)) (car folds) (cdr folds)))
 
 ;; As hs-hide-block, point goes to the fold's end.
 (define (%hide-block! v b blocks folds)
   (let* ([p (views:point v)]
-         [holding (filter (lambda (f) (fx<= (%block-start f) p (%block-fold-end f))) blocks)])
+         [holding (filter (lambda (f) (fx<= (%foldable-line-start f) p (%foldable-to f))) (or blocks '()))])
     (when (pair? holding)
-      (let* ([f (fold-left (lambda (best f) (if (fx> (%block-start f) (%block-start best)) f best)) (car holding) (cdr holding))]
-             [made (cons (%block-fold-start f) (%block-fold-end f))])
-        (%refold! v b 'block (%starting-within folds (%block-start f) (%block-fold-end f)) (list made) %fold-end-target)
-        (views:set-point! v (cdr made))))))
+      (let ([f (fold-left (lambda (best f)
+                            (if (or (fx> (%foldable-line-start f) (%foldable-line-start best))
+                                    (and (fx= (%foldable-line-start f) (%foldable-line-start best))
+                                         (fx> (%foldable-from f) (%foldable-from best))))
+                                f
+                                best))
+                          (car holding) (cdr holding))])
+        (let ([made (%make-block-fold v f)])
+          (%forget-opened-at! b (list (%foldable-from f)))
+          (%refold! v (%starting-within folds (%foldable-from f) (%foldable-to f)) (list made) views:fold-end)
+          (views:set-point! v (views:fold-end made)))))))
 
 ;; As hs-show-block, a block whose first line holds point is found at
 ;; the line's end; a fold's end holds point too, where hiding put it.
 (define (%show-block! v b doc folds)
   (let* ([p (views:point v)] [q (%line-end doc p)]
-         [found (filter (lambda (f) (or (fx<= (car f) p (cdr f)) (fx<= (car f) q (cdr f)))) folds)])
+         [found (filter (lambda (f)
+                          (let ([s (views:fold-start f)] [e (views:fold-end f)]) (or (fx<= s p e) (fx<= s q e))))
+                        folds)])
     (and (pair? found)
-         (let ([f (%innermost found)])
-           (%refold! v b 'block (%starting-within folds (car f) (cdr f)) '() %fold-end-target)
+         (let* ([f (%innermost found)] [opened (%starting-within folds (views:fold-start f) (views:fold-end f))])
+           (%note-opened! b opened)
+           (%refold! v opened '() views:fold-end)
            #t))))
 
 (commands:define-command (hide-block)
@@ -454,21 +468,112 @@
 (commands:define-command (hide-all-blocks)
   "Hides every outermost block."
   (let-values ([(v b doc blocks folds) (%block-context 'folding:hide-all-blocks)])
-    (%refold! v b 'block folds
-      (fold-right
-        (lambda (f acc)
-          (if (exists (lambda (g) (and (not (eq? f g)) (fx< (%block-fold-start g) (%block-fold-start f) (%block-fold-end g)))) blocks)
-              acc
-              (cons (cons (%block-fold-start f) (%block-fold-end f)) acc)))
-        '() blocks)
-      (%line-start-target doc))
-    (ask:message "Hiding all blocks...done")))
+    (cond
+      [(not blocks) (ask:message "No blocks to hide")]
+      [else
+       (%forget-opened! b (lambda (o) #t))
+       (%refold! v folds
+         (fold-right
+           (lambda (f acc)
+             (if (exists (lambda (g) (and (not (eq? f g)) (fx< (%foldable-from g) (%foldable-from f) (%foldable-to g)))) blocks)
+                 acc
+                 (cons (%make-block-fold v f) acc)))
+           '() blocks)
+         (%line-start-target doc))
+       (ask:message "Hiding all blocks...done")])))
 
 (commands:define-command (show-all-blocks)
   "Shows every block."
   (let-values ([(v b doc blocks folds) (%block-context 'folding:show-all-blocks)])
-    (%refold! v b 'block folds '() %fold-end-target)
+    (%note-opened! b folds)
+    (%refold! v folds '() views:fold-end)
     (ask:message "Showing all blocks ... done")))
+
+(define (%check-kind who view kind)
+  (unless (views:view? view) (assertion-violation who "not a view" view))
+  (unless (symbol? kind) (assertion-violation who "not a kind" kind)))
+
+;; A source may pause, so the view may have moved on or been dropped, and
+;; the text may have changed under the answer.
+(define (%view-blocks who view)
+  (let again ()
+    (let* ([b (%shown-buffer who view)] [version (buffers:version b)]
+           [answer (buffers:with-buffer b (%blocks-answer who b))])
+      (cond
+        [(not (memq view (views:showing b))) (values b #f '())]
+        [(fx= version (buffers:version b))
+         (values b (%foldables (buffers:document b) answer) (%folds-of view %block-fold?))]
+        [else (again)]))))
+
+(define (%hide-kind! who view kind spare-cursors?)
+  (%check-kind who view kind)
+  (let-values ([(b blocks folds) (%view-blocks who view)])
+    (and blocks
+         (let* ([opened (%opened-of b)]
+                [points (if spare-cursors? (map views:cursor-point (views:cursors view)) '())]
+                [chosen (filter (lambda (f)
+                                  (and (eq? (%foldable-kind f) kind)
+                                       (not (exists (lambda (o) (%opened-at? o (%foldable-from f))) opened))
+                                       (not (exists (lambda (p) (fx< (%foldable-from f) p (%foldable-to f))) points))))
+                                blocks)]
+                [starts (map %foldable-from chosen)])
+           (%refold! view
+             (filter (lambda (f) (memv (views:fold-start f) starts)) folds)
+             (map (lambda (f) (%make-block-fold view f)) chosen)
+             (%line-start-target (buffers:document b)))
+           #t))))
+
+(define (hide-kind! view kind) (%hide-kind! 'folding:hide-kind! view kind #f))
+
+;; A block holding a cursor stays shown, for hiding that the cursor's
+;; owner did not just ask for.
+(define (hide-kind-sparing-cursors! view kind) (%hide-kind! 'folding:hide-kind-sparing-cursors! view kind #t))
+
+(define (show-kind! view kind)
+  (%check-kind 'folding:show-kind! view kind)
+  (let ([b (%shown-buffer 'folding:show-kind! view)])
+    (%forget-opened! b (lambda (o) (eq? (cdr o) kind)))
+    (%refold! view
+      (filter (lambda (f) (eq? (cdr (views:fold-maker f)) kind)) (%folds-of view %block-fold?))
+      '()
+      views:fold-end)))
+
+;; The blocks change as the text does, in another view or on disk, so a
+;; fold takes the block of its kind that starts where it does, else one
+;; that overlaps it, and opens when there is none or a cursor would be
+;; inside: it never hides what is no block of its kind.
+(define (%refit! view b blocks folds)
+  (let ([points (map views:cursor-point (views:cursors view))] [opened (%opened-of b)])
+    (define (holds-cursor? x) (exists (lambda (p) (fx< (%foldable-from x) p (%foldable-to x))) points))
+    (define (block-of f)
+      (let ([kind (cdr (views:fold-maker f))] [s (views:fold-start f)] [e (views:fold-end f)])
+        (or (find (lambda (x) (and (eq? (%foldable-kind x) kind) (fx= (%foldable-from x) s))) blocks)
+            (find (lambda (x)
+                    (and (eq? (%foldable-kind x) kind) (fx< (%foldable-from x) e) (fx< s (%foldable-to x))
+                         (not (exists (lambda (o) (%opened-at? o (%foldable-from x))) opened))))
+              blocks))))
+    (let loop ([folds folds] [taken '()] [stale '()] [made '()])
+      (if (null? folds)
+          (views:replace-folds! view stale made)
+          (let* ([f (car folds)] [x (block-of f)])
+            (cond
+              [(or (not x) (memq x taken) (holds-cursor? x)) (loop (cdr folds) taken (cons f stale) made)]
+              [(and (fx= (%foldable-from x) (views:fold-start f)) (fx= (%foldable-to x) (views:fold-end f))
+                    (equal? (%foldable-label x) (views:fold-label f)))
+               (loop (cdr folds) (cons x taken) stale made)]
+              [else (loop (cdr folds) (cons x taken) (cons f stale) (cons (%make-block-fold view x) made))]))))))
+
+(define (%refresh-view! view buffer)
+  (or (not (and (memq view (views:showing buffer)) (exists %block-fold? (views:folds view))))
+      (let-values ([(b blocks folds) (%view-blocks 'folding:refresh! view)])
+        (and blocks
+             (begin (%refit! view b blocks folds) #t)))))
+
+;; #f when a view's blocks could not be known, its folds left as they are.
+(define (refresh! buffer)
+  (unless (buffers:buffer? buffer) (assertion-violation 'folding:refresh! "not a buffer" buffer))
+  (fold-left (lambda (known? view) (and (%refresh-view! view buffer) known?))
+    #t (views:showing buffer)))
 
 (keys:bind! keymap "C-c @" prefix-keymap)
 
@@ -476,6 +581,7 @@
   (list (cons "C-d" hide-subtree) (cons "C-s" show-subtree) (cons "C-i" show-children) (cons "TAB" show-children)
         (cons "C-t" hide-body) (cons "C-q" hide-sublevels) (cons "C-a" show-all) (cons "C-h" hide-block)
         (cons "C-c" toggle-block) (cons "C-e" toggle-block) (cons "C-M-h" hide-all-blocks) (cons "C-M-s" show-all-blocks)))
+(hooks:add! views:fold-opened %note-fold-opened)
 ;; The mode, off by default, only puts these on keys.
 (for-each (lambda (command) (tables:set! commands:command-modes command #t))
   (list hide-subtree show-subtree show-children hide-body hide-sublevels show-all hide-block toggle-block hide-all-blocks

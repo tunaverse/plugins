@@ -213,6 +213,12 @@
     display: contents;
   }
 
+  /* A label's line breaks must not break the line it is drawn in. */
+  .view .view-fold-label {
+    color: var(--views-fold-label-color, var(--tuna-text-muted));
+    white-space: normal;
+  }
+
   /* WebKit never paints a box anchored to an empty element, so an anchor
      has a line's height, and the text does not shift around it. */
   .view-anchor {

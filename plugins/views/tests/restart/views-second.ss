@@ -9,6 +9,9 @@
   (let ([v (views:find 300)])
     (check-equal? '(12 9 (12 2) 9) (list (views:point v) (views:mark v) (map views:cursor-point (views:cursors v)) (views:edges-start (views:edges v #f))))
     (check-equal? '(#t (1 25)) (list (views:folded? v 20) (call-with-values (lambda () (views:bounds v)) list)))
+    (check-equal? (list (list 3 7 "three\nlines" (cons 'views-test 'docs)) '(18 22 #f #f))
+      (map (lambda (f) (list (views:fold-start f) (views:fold-end f) (views:fold-label f) (views:fold-maker f)))
+           (list-sort (lambda (a b) (< (views:fold-start a) (views:fold-start b))) (views:folds v))))
     (check-equal? #f (views:with-view v (views:wrap-lines)))))
 
 (test "a view made with views:make does not come back, and new views are numbered after every number used before"

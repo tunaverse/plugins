@@ -1,8 +1,11 @@
 #!tuna
 (plugin ion)
 (import (lsp) (languages) (modes) (prog) (projects) (files) (buffers) (document) (views) (commands) (keys) (ask) (faces)
-        (undo) (docs-at-point) (sexp) (jsonrpc) (syntax) (syntax-tree) (haml) (hooks) (options) (tables)
-        (only (json-rpc) json-rpc-error? json-rpc-error-code json-rpc-error-data) (only (json) json->string) (ion describe))
+        (undo) (docs-at-point) (folding) (jsonrpc) (sexp) (syntax) (syntax-tree) (haml) (hooks) (options) (tables) (timers) (jobs) (syntax-highlighting) (processes)
+        (only (json-rpc) json-rpc-error? json-rpc-error-code json-rpc-error-data) (only (json) json->string string->json)
+        (only (host) host-real-path) (ion describe) (ion names))
+
+(define %self (current-owner))
 
 (tables:define-table keymap "Keys in Ion buffers.")
 
@@ -20,7 +23,7 @@
   (mode mode)
   (file-names "ion")
   (line-comments (";;"))
-  (strings ("'" "'" word-start) ("\"" "\"" (escape #\\) word-start))
+  (strings ("'''" "'''" word-start) ("'" "'" word-start) ("\"" "\"" (escape #\\) word-start))
   (brackets ("(" ")") ("[" "]") ("{" "}"))
   (symbol-characters "$#&?!-_.=<>+*/%:@^~|,`"))
 
@@ -31,9 +34,6 @@
 (options:define-option comment-values? #f boolean?
   "Whether an evaluation writes each value below its line as a ;; => comment, rather than show it as a hint; C-u does the other.")
 
-(options:define-option format-on-save? #t boolean?
-  "Whether saving an Ion buffer formats it through its server first; a missing, slow or failing server leaves the text as it is.")
-
 ;; A live port is kept only for the session, per root as lsp keys its
 ;; connections, #f for files in no project.
 (define %ports (make-hashtable equal-hash equal?))
@@ -42,8 +42,11 @@
   (let ([port (hashtable-ref %ports root #f)])
     (if port (lsp:make-tcp-contact "127.0.0.1" port) (append (program) '("editor")))))
 
+;; The docs at point ask for the hover themselves, to join it with what
+;; ion/describe says rather than show one signature twice.
 (lsp:define-server server %contact
-  (initialization-options '(("ionPassive" . #t) ("ionInteractive" . #t))))
+  (initialization-options '(("ionPassive" . #t) ("ionInteractive" . #t)))
+  (ignored-capabilities (lsp:capabilities hover)))
 
 (define (%ref v . keys)
   (let loop ([v v] [keys keys])
@@ -185,13 +188,16 @@
          (%write-comments! b results)]))
     (let ([answer (guard (e [(json-rpc-error? e)
                              (when (eqv? (json-rpc-error-code e) -32001)
-                               (show! (%ref (json-rpc-error-data e) "results") #f))
+                               (show! (%ref (json-rpc-error-data e) "results") #f)
+                               (docs-at-point:ask-again))
                              (error who (condition-message e))])
                     (lsp:request c "ion/evaluate" params #f))])
       (when (and comment? (not (eqv? version (buffers:version b))))
         (error who "Ion evaluated an earlier version; the buffer was left unchanged"))
       (show! (%ref answer "results") (%ref answer "range"))
-      (when (string? (%ref answer "value")) (ask:message (%ref answer "value"))))))
+      (when (string? (%ref answer "value")) (ask:message (%ref answer "value")))
+      ;; The session's values changed while point did not.
+      (docs-at-point:ask-again))))
 
 (define (%run who target)
   (let* ([view (views:command-view who)] [b (views:buffer view)] [c (%connection who b)] [place (target c b view)])
@@ -236,14 +242,72 @@
   (let* ([b (views:buffer view)] [c (and b (files:path b) (%connection-of b))])
     (and c
          (guard (e [(not (cancelled? e)) #f])
-           (let ([result (lsp:request c "ion/describe" (cons (cons "textDocument" (list (cons "uri" (lsp:path->uri (files:path b))))) (%position c b view)))])
-             (and (list? (%ref result "token"))
-                  (docs-at-point:make-doc (describe-markdown result)
-                    (docs-at-point:doc-options [markdown] [echo #f] [thing (format "~a ~a" (%ref result "token" "kind") (%ref result "token" "text"))]))))))))
+           (let* ([params (cons (cons "textDocument" (list (cons "uri" (lsp:path->uri (files:path b))))) (%position c b view))]
+                  [ask (lambda (method) (guard (e [(not (cancelled? e)) #f]) (lsp:request c method params)))]
+                  [result (ask "ion/describe")]
+                  [contents (and (lsp:connection-capability c "hoverProvider")
+                                 (not (enum-set-member? 'hover (lsp:ignored-capabilities)))
+                                 (%ref (ask "textDocument/hover") "contents"))])
+             (let-values ([(markdown echo)
+                           (describe-docs (and (list? (%ref result "token")) result)
+                             (if (string? contents) contents (%ref contents "value")))])
+               (and markdown (docs-at-point:make-doc markdown (docs-at-point:doc-options [markdown] [echo echo])))))))))
 
 (commands:define-command (describe)
   "Shows in *Docs* the docs of the command, package, binding or type at point, with the server's other docs there."
   (docs-at-point:ask-sources (views:command-view 'ion:describe)))
+
+;; The names are asked for once a session for each program, and again once
+;; its file changes, as a new release does.
+(define %names-asked #f)
+
+(define (%ion-output . arguments)
+  (let* ([command (program)] [path (processes:program-path (car command))])
+    (unless (and path (file-exists? path))
+      (error 'ion:help (format "No Ion program ~a; ion:program names it" (car command))))
+    ;; ion help also lists the modules of the folder it runs in, which would
+    ;; be Tuna's own, and stale in the list kept; / has none.
+    (let-values ([(status out err) (processes:run path (append (cdr command) arguments) #f
+                                     (processes:options [directory "/"] [separate-stderr #t]))])
+      (unless (eqv? status 0)
+        (error 'ion:help (let ([said (%lines (utf8->string (if (fx= (bytevector-length err) 0) out err)))])
+                           (format "ion help failed: ~a" (car said)))))
+      (utf8->string out))))
+
+(define (%program-state)
+  (let* ([command (program)] [path (processes:program-path (car command))])
+    (and path (file-exists? path)
+         (let ([time (file-modification-time path)])
+           (list command (host-real-path path) (time-second time) (time-nanosecond time))))))
+
+(define (%names)
+  (let ([state (%program-state)])
+    (unless (and %names-asked (equal? state (car %names-asked)))
+      (let ([output (%ion-output "help" "--json")])
+        (set! %names-asked
+          (cons state (guard (c [(not (cancelled? c)) (error 'ion:help "ion help gave no list of names")])
+                        (name-candidates (string->json output)))))))
+    (cdr %names-asked)))
+
+(define (%name-at-point b p names)
+  (let* ([doc (buffers:document b)] [start (document:line-start doc (document:line doc p))])
+    (name-at (document:text doc start (%line-end doc p)) (fx- p start) names)))
+
+(define (%read-name view)
+  (let* ([names (%names)] [b (views:buffer view)]
+         [default (and b (modes:derived? (modes:major-mode b) mode) (%name-at-point b (views:point view) names))]
+         [name (ask:line-with-candidates (if default (format "Ion help (default ~a): " default) "Ion help: ") names default)])
+    (when (string=? name "") (error 'ion:help "No name given"))
+    name))
+
+(commands:define-command (help [name (%read-name (views:command-view 'ion:help))])
+  "Shows in *Docs* the docs of any name `ion help` knows, from the Ion program; the name at point is the default."
+  (unless (string? name) (assertion-violation 'ion:help "not a string" name))
+  (let* ([view (views:command-view 'ion:help)]
+         [output (%ion-output "help" "--json" name)]
+         [markdown (guard (c [(not (cancelled? c)) (error 'ion:help (format "ion help gave no docs of ~a" name))])
+                     (entry-markdown name "" (string->json output) #f))])
+    (docs-at-point:show view (list (docs-at-point:make-doc markdown (docs-at-point:doc-options [markdown] [echo #f]))))))
 
 (define (%root who b)
   (let ([path (and b (files:path b))])
@@ -301,15 +365,6 @@
               (if (list? status) status '()))
          ", "))
 
-;; A save waits for its formatting, so a server that is slow to answer
-;; is given a second and the text saved as it is.
-(define (%format-before-save b)
-  (let ([c (%connection-of b)])
-    (when (and (format-on-save?) c (lsp:connection-capability c "documentFormattingProvider"))
-      (guard (e [(not (cancelled? e))
-                 (ask:message (string-append "Ion formatting failed: " (if (message-condition? e) (condition-message e) "error")))])
-        (options:with ([jsonrpc:request-timeout 1]) (lsp:format-buffer b))))))
-
 ;; The server gives each node's start and its text, cut at a line break or
 ;; 48 characters and then ending in …. A cut node in brackets or quotes
 ;; ends where they close, and any with its last child, as a statement
@@ -345,23 +400,211 @@
                                                      ("position" . ,(%ref (lsp:range c b position position) "start"))))]
              [tree (%ref result "ast" "tree")])
         (and (list? tree) (buffers:document-at b version) (%tree-node c b version tree))))))
+;; Keyed as %ports is, so files in no project share one choice.
+(define %docs-hidden (make-hashtable equal-hash equal?))
+
+;; What each view's folds of each buffer were brought to: shown, or
+;; hidden at a version of the text, or stale once the buffer is served
+;; anew. Each view has its own, since folds are a view's and views keep
+;; them across restarts, which the choice does not outlast.
+(define %docs-marks (make-ephemeron-eq-hashtable))
+
+(define (%docs-mark v b)
+  (let ([marks (eq-hashtable-ref %docs-marks v #f)])
+    (and marks (eq-hashtable-ref marks b #f))))
+
+(define (%set-docs-mark! v b mark)
+  (let ([marks (or (eq-hashtable-ref %docs-marks v #f)
+                   (let ([t (make-ephemeron-eq-hashtable)]) (eq-hashtable-set! %docs-marks v t) t))])
+    (eq-hashtable-set! marks b mark)))
+
+;; The folds of each view that edits reached since they were last matched
+;; with the server's blocks: what they hide may be docs no more.
+(define %docs-touched (make-ephemeron-eq-hashtable))
+
+(define (%note-touched! v edit)
+  (let* ([start (buffers:edit-start edit)]
+         [end (fx+ start (string-length (buffers:piece-text (buffers:edit-inserted edit))))]
+         [touched (eq-hashtable-ref %docs-touched v '())]
+         [more (filter (lambda (f)
+                         (and (fx<= (views:fold-start f) end) (fx<= start (views:fold-end f)) (not (memq f touched))))
+                 (views:folds v))])
+    (unless (null? more) (eq-hashtable-set! %docs-touched v (append more touched)))))
+
+(define (%ion-file? b)
+  (and (buffers:live? b) (files:path b) (modes:derived? (modes:major-mode b) mode)))
+
+;; projects:find pauses and may run programs, too much for each scroll,
+;; so a buffer's project is kept with the path it was found for.
+(define %docs-roots (make-ephemeron-eq-hashtable))
+
+(define (%docs-root b)
+  (let ([path (files:path b)] [kept (eq-hashtable-ref %docs-roots b #f)])
+    (if (and kept (string=? path (car kept)))
+        (cdr kept)
+        (let ([root (%root 'ion b)])
+          (eq-hashtable-set! %docs-roots b (cons path root))
+          root))))
+
+;; The touched folds are opened where the server cannot say what they hide,
+;; and the view is stale, so it hides them again once it can.
+(define (%open-touched! v b)
+  (let ([touched (eq-hashtable-ref %docs-touched v '())])
+    (when (and (pair? touched) (memq v (views:showing b)))
+      (eq-hashtable-delete! %docs-touched v)
+      (views:replace-folds! v touched '())
+      (%set-docs-mark! v b 'stale))))
+
+;; The wait is lsp's before it sends changes, so typing asks once.
+(define (%rematch-docs! v b)
+  (timers:sleep (lsp:send-changes-delay))
+  (when (and (%ion-file? b) (memq v (views:showing b)) (fixnum? (%docs-mark v b)))
+    (let ([version (buffers:version b)])
+      (if (guard (c [(not (cancelled? c)) (%open-touched! v b) (raise c)])
+            (folding:refresh! b))
+          ;; The choice may have changed while the server answered.
+          (when (fixnum? (%docs-mark v b))
+            (eq-hashtable-delete! %docs-touched v)
+            (%set-docs-mark! v b version))
+          (%open-touched! v b)))))
+
+(define (%follow-docs! v b hide!)
+  (when (and (%ion-file? b) (memq v (views:showing b)))
+    (let ([root (%docs-root b)])
+      (cond
+        [(not (memq v (views:showing b))) (void)]
+        [(hashtable-contains? %docs-hidden root)
+         (let ([mark (%docs-mark v b)] [version (buffers:version b)])
+           (cond
+             [(eqv? mark version) (void)]
+             [(fixnum? mark) (%rematch-docs! v b)]
+             [(hide! v 'docs)
+              (%set-docs-mark! v b version)
+              ;; The choice may have changed while the server answered.
+              (%follow-docs! v b hide!)]))]
+        [(not (eq? (%docs-mark v b) 'shown))
+         (folding:show-kind! v 'docs)
+         (%set-docs-mark! v b 'shown)]))))
+
+(define-record-type (%follow %make-follow %follow?)
+  (sealed #t)
+  (fields view buffer (mutable task) (mutable again?)))
+
+;; A task that ended however it did, cancelled too, is under way no more.
+(define %follows '())
+
+(define (%follow-docs-soon! v b)
+  (set! %follows (remp (lambda (f) (eq? (task-state (%follow-task f)) 'done)) %follows))
+  (let ([under-way (find (lambda (f) (and (eq? (%follow-view f) v) (eq? (%follow-buffer f) b))) %follows)])
+    (if under-way
+        (%follow-again?-set! under-way #t)
+        (let ([f (%make-follow v b #f #f)])
+          (%follow-task-set! f
+            (call-as-owner %self
+              (lambda ()
+                (spawn-task
+                  (lambda (restore)
+                    (let again ()
+                      (%follow-again?-set! f #f)
+                      ;; A connection that ends under the request is followed by
+                      ;; the one that takes its place.
+                      (guard (c [(not (cancelled? c)) (unless (jsonrpc:ended? c) (report c))])
+                        ;; A place just jumped to in a file visited after the
+                        ;; choice stays unfolded.
+                        (%follow-docs! v b folding:hide-kind-sparing-cursors!))
+                      (when (%follow-again? f) (again))))))))
+          (set! %follows (cons f %follows))))))
+
+(define (%follow-if-due v b)
+  (when (and (%ion-file? b)
+             (let ([kept (eq-hashtable-ref %docs-roots b #f)] [mark (%docs-mark v b)])
+               (cond
+                 [(not kept) (not (and (eq? mark 'shown) (zero? (hashtable-size %docs-hidden))))]
+                 [(hashtable-contains? %docs-hidden (cdr kept)) (not (eqv? mark (buffers:version b)))]
+                 [else (not (eq? mark 'shown))])))
+    (%follow-docs-soon! v b)))
+
+;; A view hiding docs must hear of a change to them from another view or
+;; from disk, and one that could not hide, as of a text the server cannot
+;; read, tries again as the text changes.
+(define (%follow-edited b edit)
+  (for-each (lambda (v)
+              (when (fixnum? (%docs-mark v b)) (%note-touched! v edit))
+              (%follow-if-due v b))
+    (views:showing b)))
+
+;; A server that starts serving a buffer knows its blocks anew.
+(define (%follow-served b)
+  (when (and (%ion-file? b) (%connection-of b))
+    (for-each (lambda (v)
+                (when (fixnum? (%docs-mark v b)) (%set-docs-mark! v b 'stale))
+                (%follow-if-due v b))
+      (views:showing b))))
+
+;; A connection that was not ready when it took a buffer is once it says so.
+(define (%follow-connected c)
+  (for-each (lambda (b) (when (and (%ion-file? b) (memq c (lsp:buffer-connections b))) (%follow-served b)))
+    (buffers:all)))
+
+(commands:define-command (toggle-docs)
+  "Hides the blocks of docs in the Ion buffers of the current buffer's project, each to its summary, or shows them again; buffers visited later follow until Tuna ends, and a block opened by hand stays open."
+  (let* ([view (views:command-view 'ion:toggle-docs)] [b (views:buffer view)] [root (%root 'ion:toggle-docs b)]
+         [hide? (not (hashtable-contains? %docs-hidden root))]
+         [failed? #f])
+    (when hide? (%connection 'ion:toggle-docs b))
+    (if hide? (hashtable-set! %docs-hidden root #t) (hashtable-delete! %docs-hidden root))
+    (for-each
+      (lambda (o)
+        (when (and (%ion-file? o) (equal? root (%docs-root o)))
+          (for-each
+            (lambda (v)
+              (%set-docs-mark! v o #f)
+              (guard (c [(not (cancelled? c)) (set! failed? #t) (unless (jsonrpc:ended? c) (report c))])
+                (if hide?
+                    (%follow-docs! v o folding:hide-kind!)
+                    (begin (folding:show-kind! v 'docs) (%set-docs-mark! v o 'shown)))))
+            (views:showing o))))
+      ;; The buffer the command was given comes first, as it is looked at.
+      (cons b (remq b (buffers:all))))
+    (ask:message
+      (cond
+        ;; Another C-c C-t may have run while the server answered.
+        [(not (hashtable-contains? %docs-hidden root)) "Docs are shown in this project"]
+        [failed? "Docs are hidden in this project; Ion did not answer, so they fold as it does"]
+        [(fixnum? (%docs-mark view b)) "Docs are hidden in this project"]
+        [else "Docs are hidden in this project; they fold here once Ion can read this file"]))))
+
 ;; #( and #{ open Ion's parameter lists and maps, which a space would split.
 (define (%space-before-pair? b p open)
   (not (and (member open '("(" "{")) (eqv? #\# (document:token (buffers:document b) (fx- p 1))))))
 
-;; Ion's formatter indents a continued statement by the tab size it is
-;; sent, and Ion's own editors send 4.
+;; An Ion buffer is coloured by its server, so the highlighter colours only
+;; Ion code shown elsewhere, such as in the docs.
+(define (%highlight-input buffer language data)
+  (if (modes:derived? (modes:major-mode buffer) mode) 'none 'code))
+
+(jobs:define-worker (%highlighter input emit receive)
+  (import (syntax-highlighting job) (ion highlight))
+  (serve input emit receive make-highlight))
+
+;; The server formats a save with 2 spaces whatever it is sent, and C-c C-f
+;; sends the tab width.
 (define (%set-up)
-  (options:set-local! views:tab-width 4)
+  (options:set-local! views:tab-width 2)
   (hooks:add-local! buffers:after-edit %after-edit)
-  (hooks:add-local! files:before-save %format-before-save)
-  (hooks:add-local! docs-at-point:sources %describe-source)
+  (hooks:add-local! buffers:after-edit %follow-edited)
+  (hooks:add-local! docs-at-point:sources %describe-source -10)
   (hooks:add-local! sexp:space-before-pair? %space-before-pair?))
 
 (hooks:add! mode-hook %set-up)
+(hooks:add! views:drawn-ranges-changed %follow-if-due)
+(hooks:add! lsp:managed %follow-served)
+(hooks:add! lsp:connected %follow-connected)
 (hooks:add! syntax-tree:sources (lambda (b) (and (%connection-of b) %server-trees)) -10)
 (hooks:add! lsp:managed (lambda (b) (when (modes:derived? (modes:major-mode b) mode) (syntax-tree:changed b))))
 
+(tables:set! syntax-highlighting:highlighters mode
+  (syntax-highlighting:make-highlighter %highlighter (list syntax-highlighting:faces) %highlight-input))
 (tables:set! lsp:language-servers "ion" (list server))
 (tables:set! lsp:semantic-token-types "boolean" faces:constant)
 (tables:set! lsp:semantic-token-types "escapeSequence" faces:string.escape)
@@ -374,8 +617,12 @@
 (keys:bind! keymap "C-c C-r" evaluate-region)
 (keys:bind! keymap "C-c C-k" evaluate-buffer)
 (keys:bind! keymap "C-c C-d" describe)
+(keys:bind! keymap "C-c C-a" help)
 (keys:bind! keymap "C-c C-f" lsp:format-buffer)
+(keys:bind! keymap "C-c C-t" toggle-docs)
 (keys:bind! keymap "C-c M-c" connect)
 (keys:bind! keymap "C-c C-q" disconnect)
 (tables:set! commands:command-modes status (list mode))
+(tables:set! commands:command-modes toggle-docs (list mode))
 (tables:set! commands:command-modes connect #t)
+(tables:set! commands:command-modes help #t)

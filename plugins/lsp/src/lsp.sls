@@ -1,7 +1,7 @@
 #!tuna
 (plugin lsp)
 (import (plugins) (ui) (jsonrpc) (projects) (files) (indentation) (buffers) (document) (views) (layout) (languages) (modes) (commands) (keys) (ask) (faces)
-        (completion) (xref) (diagnostics) (docs-at-point) (status-line) (web) (syntax) (outline) (jobs) (processes) (haml)
+        (completion) (xref) (diagnostics) (docs-at-point) (status-line) (web) (syntax) (outline) (folding) (jobs) (processes) (haml)
         (json-rpc) (rename (only (chezscheme) format) (format %fmt)) (hooks) (options) (tables) (timers)
         (only (net) socket? socket-receive socket-send socket-shutdown! socket-close! make-socket-cancellation socket-cancel!)
         (only (net tcp) tcp-connect) (only (host) host-real-path))
@@ -16,7 +16,7 @@
 (define-enumeration %capability
   (completion hover signature-help definition declaration type-definition implementation references
    document-highlight document-symbol workspace-symbol code-action formatting range-formatting on-type-formatting rename
-   diagnostics code-lens inlay-hint semantic-tokens)
+   diagnostics code-lens inlay-hint semantic-tokens save-edits folding-range)
   %capability-set)
 
 (define-syntax capabilities
@@ -29,7 +29,7 @@
                              '(completion hover signature-help definition declaration type-definition implementation
                                references document-highlight document-symbol workspace-symbol code-action formatting
                                range-formatting on-type-formatting rename diagnostics code-lens inlay-hint
-                               semantic-tokens))))
+                               semantic-tokens save-edits folding-range))))
                 #'(name ...))
        #'(%capability-set name ...)]
       [_ (syntax-violation 'lsp:capabilities "not a capability" x)])))
@@ -492,6 +492,8 @@
            [(code-lens) (on? "codeLensProvider")]
            [(inlay-hint) (on? "inlayHintProvider")]
            [(semantic-tokens) (on? "semanticTokensProvider")]
+           [(save-edits) (let ([sync (%ref caps "textDocumentSync")]) (and (pair? sync) (eq? (%ref sync "willSaveWaitUntil") #t)))]
+           [(folding-range) (on? "foldingRangeProvider")]
            [(diagnostics) #t]
            [else #f]))))
 
@@ -549,11 +551,13 @@
          ("diagnostics" ("refreshSupport" . #f))
          ("codeLens" ("refreshSupport" . #t))
          ("inlayHint" ("refreshSupport" . #t))
-         ("semanticTokens" ("refreshSupport" . #t)))
+         ("semanticTokens" ("refreshSupport" . #t))
+         ("foldingRange" ("refreshSupport" . #t)))
         ("textDocument"
          ("synchronization" ("dynamicRegistration" . #f) ("willSave" . #t) ("willSaveWaitUntil" . #t) ("didSave" . #t))
          ("completion" ("dynamicRegistration" . #f)
           ("completionItem" ("snippetSupport" . #f) ("deprecatedSupport" . #t)
+           ("documentationFormat" . #("markdown" "plaintext"))
            ("resolveSupport" ("properties" . #("documentation" "details" "additionalTextEdits")))
            ("tagSupport" ("valueSet" . #(1))) ("insertReplaceSupport" . #f))
           ("contextSupport" . #t))
@@ -582,6 +586,7 @@
          ("diagnostic" ("dynamicRegistration" . #f) ("relatedDocumentSupport" . #f))
          ("codeLens" ("dynamicRegistration" . #f))
          ("inlayHint" ("dynamicRegistration" . #f))
+         ("foldingRange" ("dynamicRegistration" . #f) ("lineFoldingOnly" . #f) ("foldingRange" ("collapsedText" . #t)))
          ("semanticTokens" ("dynamicRegistration" . #f) ("requests" ("range" . #t) ("full" . #t))
           ("tokenTypes" . ,(list->vector (map car (tables:entries semantic-token-types))))
           ("tokenModifiers" . ,(list->vector (map car (tables:entries semantic-token-modifiers))))
@@ -1671,7 +1676,7 @@
           (let ([sync (%ref (%conn-caps conn) "textDocumentSync")])
             (when (and (pair? sync) (eq? (%ref sync "willSave") #t))
               (jsonrpc:notify (%conn-rpc conn) "textDocument/willSave" `(("textDocument" . ,(%doc-identifier conn b)) ("reason" . 1))))
-            (when (and (pair? sync) (eq? (%ref sync "willSaveWaitUntil") #t))
+            (when (%offers? conn 'save-edits b)
               (let ([version (buffers:version b)])
                 (guard (c [(not (cancelled? c)) (void)])
                   (let ([edits (jsonrpc:request (%conn-rpc conn) "textDocument/willSaveWaitUntil"
@@ -1748,12 +1753,12 @@
 ;; of them would name a position the edits after it move.
 (define %server-edits? (make-thread-parameter #f))
 
-;; One replacement for the span the differences cover, not one for each
-;; difference, so after-edit hooks, undo and every server see one change
-;; for each change the server sent, as Emacs announces one modification
-;; for replace-region-contents. Past the budget, as Emacs's
-;; replace-region-contents falls back past its MAX-SECS, a cursor inside
-;; the range has no difference to follow.
+;; Only the differences are replaced, so marks, folds and other anchors
+;; in text that does not differ stay, as Emacs's
+;; replace-region-contents and VS Code's minimal edits keep them. Past
+;; the budget, as Emacs's replace-region-contents falls back past its
+;; MAX-SECS, the range is replaced whole, and a cursor inside it has no
+;; difference to follow.
 (define (%apply-text-edit! b edit budget places)
   (let* ([doc (buffers:document b)] [start (%text-edit-start edit)] [end (%text-edit-end edit)] [text (%text-edit-text edit)]
          [old (let ([v (make-vector (fx- end start))])
@@ -1770,10 +1775,35 @@
            places)
          (buffers:replace! b start end text))]
       [(pair? hunks)
-       (let ([first (car hunks)] [last (car (last-pair hunks))])
-         (for-each (lambda (place) (%place-position-set! place (%carried place start hunks))) places)
-         (buffers:replace! b (fx+ start (%hunk-old-start first)) (fx+ start (%hunk-old-end last))
-           (substring text (%hunk-new-start first) (%hunk-new-end last))))])))
+       (for-each (lambda (place) (%place-position-set! place (%carried place start hunks))) places)
+       ;; First to last, so undo's redo leaves point after the last
+       ;; difference, as after one replacement; a difference starts where
+       ;; the new text has it, those before it being replaced already.
+       (for-each (lambda (h)
+                   (let ([at (fx+ start (%hunk-new-start h))])
+                     (buffers:replace! b at (fx+ at (fx- (%hunk-old-end h) (%hunk-old-start h)))
+                       (substring text (%hunk-new-start h) (%hunk-new-end h)))))
+         (%joined hunks))])))
+
+;; Each replacement runs every after-edit entry, so past this many the
+;; closest differences are replaced together.
+(define %replacement-limit 200)
+
+(define (%joined hunks)
+  (let* ([hunks (list->vector hunks)] [n (vector-length hunks)])
+    (if (fx<= n %replacement-limit)
+        (vector->list hunks)
+        (let ([join? (make-vector n #f)]
+              [gap (lambda (i) (fx- (%hunk-old-start (vector-ref hunks i)) (%hunk-old-end (vector-ref hunks (fx- i 1)))))])
+          (for-each (lambda (i) (vector-set! join? i #t))
+            (list-head (list-sort (lambda (i j) (fx< (gap i) (gap j))) (map add1 (iota (fx- n 1)))) (fx- n %replacement-limit)))
+          (let loop ([i (fx- n 1)] [last (vector-ref hunks (fx- n 1))] [acc '()])
+            (cond
+              [(fx= i 0) (cons last acc)]
+              [(vector-ref join? i)
+               (let ([before (vector-ref hunks (fx- i 1))])
+                 (loop (fx- i 1) (%make-hunk (%hunk-old-start before) (%hunk-old-end last) (%hunk-new-start before) (%hunk-new-end last)) acc))]
+              [else (loop (fx- i 1) (vector-ref hunks (fx- i 1)) (cons last acc))]))))))
 
 ;; Text inserted at a point goes before it, so the cursor stays before
 ;; the text that followed it, as Emacs keeps point through
@@ -2041,7 +2071,11 @@
 
 (define-record-type %asked
   (sealed #t)
-  (fields conn buffer start text version item))
+  (fields conn buffer start text version item (mutable resolved))
+  (protocol
+    (lambda (new)
+      (lambda (conn buffer start text version item)
+        (new conn buffer start text version item #f)))))
 
 (define (%completion-items result)
   (cond
@@ -2075,7 +2109,23 @@
     (category item-category)
     (split string-length)
     (title (%conn-speaker conn))
+    (documentation %completion-documentation)
     (exit (lambda (asked status) (%completion-exit asked)))))
+
+(define (%documentation-of item)
+  (let* ([found (%ref item "documentation")]
+         [text (if (string? found) found (%ref found "value"))])
+    (and (string? text) (not (string=? text ""))
+         (if (equal? (%ref found "kind") "markdown") (cons 'markdown text) text))))
+
+(define (%completion-documentation asked)
+  (let ([conn (%asked-conn asked)] [item (%asked-item asked)])
+    (or (%documentation-of item)
+        (and (%ref (%conn-caps conn) "completionProvider" "resolveProvider")
+             (let ([resolved (or (%asked-resolved asked)
+                                 (jsonrpc:request (%conn-rpc conn) "completionItem/resolve" item))])
+               (%asked-resolved-set! asked resolved)
+               (%documentation-of resolved))))))
 
 (define (%completion-stream conn b view start)
   (lambda (emit)
@@ -2453,6 +2503,51 @@
                             `(("textDocument" . ,(%doc-identifier conn b))))]
                   [doc (and (buffers:live? b) (buffers:document-at b version))])
              (and doc (outline:make-outline b version (%symbol-entries conn doc (%list result)))))))))
+
+;; A character a range leaves out is its line's end.
+(define (%folding-position doc line character encoding)
+  (if character
+      (%position-of doc line character encoding)
+      (%line-end doc (fxmin (fx+ line 1) (%last-line doc)))))
+
+(define (%folding-block doc encoding range)
+  (let ([line (%ref range "startLine")] [last (%ref range "endLine")])
+    (and (fixnum? line) (fixnum? last) (fx<= 0 line) (fx< line last)
+         (let ([start (%folding-position doc line (%ref range "startCharacter") encoding)]
+               [end (%folding-position doc last (%ref range "endCharacter") encoding)]
+               [kind (%ref range "kind")] [label (%ref range "collapsedText")])
+           (and (fx<= start end)
+                (folding:make-block start end (and (string? kind) (string->symbol kind))
+                                    (and (string? label) (fx> (string-length label) 0) label)))))))
+
+;; A server answers null where it cannot read the text, as at a syntax
+;; error, which is no answer rather than no blocks.
+(define (block-source b)
+  (unless (buffers:buffer? b) (assertion-violation 'lsp:block-source "not a buffer" b))
+  (let ([conns (%give (%ordered-conns b) 'folding-range b)])
+    (and (pair? conns)
+         (let ([conn (car conns)])
+           (%flush! conn)
+           (let* ([version (buffers:version b)]
+                  [result (jsonrpc:request (%conn-rpc conn) "textDocument/foldingRange"
+                            `(("textDocument" . ,(%doc-identifier conn b))))]
+                  [doc (and (buffers:live? b) (buffers:document-at b version))])
+             (and doc (vector? result)
+                  (fold-right (lambda (r acc)
+                                (let ([block (%folding-block doc (%conn-encoding conn) r)]) (if block (cons block acc) acc)))
+                              '() (vector->list result))))))))
+
+;; Folding asks the server again, so this request is answered first.
+(define (%refresh-folds rpc params)
+  (let ([conn (eq-hashtable-ref %by-rpc rpc #f)])
+    (when conn
+      (for-each
+        (lambda (d)
+          (let ([b (%doc-buffer d)])
+            (when (buffers:live? b)
+              (call-as-owner %self (lambda () (spawn-task (lambda (restore) (folding:refresh! b))))))))
+        (%conn-docs conn))))
+  'null)
 
 (define (%forget-outlines rpc)
   (let ([conn (eq-hashtable-ref %by-rpc rpc #f)])
@@ -3561,8 +3656,8 @@
 (tables:set! request-handlers "client/registerCapability" %nothing)
 (tables:set! request-handlers "client/unregisterCapability" %nothing)
 (for-each (lambda (method) (tables:set! request-handlers method %nothing))
-          '("workspace/diagnostic/refresh" "workspace/inlineValue/refresh"
-            "workspace/foldingRange/refresh"))
+          '("workspace/diagnostic/refresh" "workspace/inlineValue/refresh"))
+(tables:set! request-handlers "workspace/foldingRange/refresh" %refresh-folds)
 (tables:set! request-handlers "workspace/codeLens/refresh" (%asking-again %ask-lenses!))
 (tables:set! request-handlers "workspace/inlayHint/refresh" (%asking-again (lambda (conn d) (%ask-drawn! %hints conn d))))
 (tables:set! request-handlers "workspace/semanticTokens/refresh" (%asking-again (lambda (conn d) (%ask-drawn! %tokens conn d))))
@@ -3589,6 +3684,9 @@
 (hooks:add! views:drawn-ranges-changed %ensure-when-drawn)
 (hooks:add! views:drawn-ranges-changed %ask-when-drawn)
 (hooks:add! outline:sources outline-source -10)
+;; After a language's own block source, which knows its blocks better, as
+;; markdown's does.
+(hooks:add! folding:block-sources block-source 10)
 (hooks:add! managed outline:forget!)
 (hooks:add! connected %forget-outlines)
 (hooks:add! files:after-rename %renamed)

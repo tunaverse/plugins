@@ -179,10 +179,10 @@
 (define-record-type (%source %make-source source?)
   (sealed #t)
   (fields candidates stream category title split in-order? own-matching? rank preview preview-end preview-delay exit styles
-          group row narrow narrow-label hidden? faces prefix lookup))
+          group row narrow narrow-label hidden? faces prefix lookup documentation))
 
 (define (%check-source candidates stream category title split in-order? own-matching? rank preview preview-end preview-delay
-                       exit styles group row narrow narrow-label hidden? faces prefix lookup)
+                       exit styles group row narrow narrow-label hidden? faces prefix lookup documentation)
   (define who 'completion:source)
   (unless (or (not category) (symbol? category))
     (assertion-violation who "not a category" category))
@@ -218,9 +218,9 @@
   (when (and hidden? (not narrow))
     (assertion-violation who "a hidden source needs a narrow character"))
   (for-each (lambda (p) (unless (or (not p) (procedure? p)) (assertion-violation who "not a procedure" p)))
-            (list faces prefix lookup))
+            (list faces prefix lookup documentation))
   (%make-source candidates stream category title split in-order? own-matching? rank preview preview-end preview-delay exit
-                styles group row narrow narrow-label hidden? faces prefix lookup))
+                styles group row narrow narrow-label hidden? faces prefix lookup documentation))
 
 (define (%candidates-clause candidates)
   (unless (or (procedure? candidates) (%candidates? candidates))
@@ -261,7 +261,7 @@
                                 #,(given-or-false 'preview-end) #,(given-or-false 'preview-delay)
                                 #,(given-or-false 'exit) #,(given-or-false 'styles) #,(given-or-false 'group) #,(given-or-false 'row)
                                 #,(given-or-false 'narrow) #,(given-or-false 'narrow-label) #,(given-or-false 'hidden) #,(given-or-false 'faces) #,(given-or-false 'prefix)
-                                #,(given-or-false 'lookup)))
+                                #,(given-or-false 'lookup) #,(given-or-false 'documentation)))
              (let* ([c (car clauses)]
                     [name (syntax-case c () [(k . _) (identifier? #'k) (syntax->datum #'k)] [_ (invalid c)])])
                (when (assq name given)
@@ -272,7 +272,7 @@
                (loop (cdr clauses)
                      (append
                        (case name
-                         [(candidates stream category title split rank preview-delay exit styles faces prefix lookup)
+                         [(candidates stream category title split rank preview-delay exit styles faces prefix lookup documentation)
                           (syntax-case c () [(_ e) (list (cons name #'e))] [_ (invalid c)])]
                          [(narrow)
                           (syntax-case c ()
@@ -344,7 +344,7 @@
                 (%source-split source) (%source-in-order? source) (%source-own-matching? source) (%source-rank source)
                 (%source-preview source) (%source-preview-end source) (%source-preview-delay source) (%source-exit source)
                 (%source-styles source) (%source-group source) (%source-row source) char label #t (%source-faces source)
-                (%source-prefix source) (%source-lookup source)))
+                (%source-prefix source) (%source-lookup source) (%source-documentation source)))
 
 (define (prefix query) (if (string=? query "") '() (list (list 'starts query))))
 
@@ -468,7 +468,8 @@
    session-record-bounds session-record-prompt candidate-match?
    session-record-states session-categories-of session-record-accept session-record-default sessions open-session!
    start-session! end-session! input-of rematch! select-match! match-text match-value match-title match-category
-   match-row-text match-spans match-annotation match-whole-text match-exit match-faces match-prefix match-answer busy? query-start find-named! sole-match?
+   match-row-text match-spans match-annotation match-whole-text match-exit match-faces match-prefix match-answer
+   match-documentation busy? query-start find-named! sole-match?
    common-input-start narrow-chars session-record-narrowed narrowed-label narrow-label-of narrow! combine!
    match-list? make-match-list match-list-count match-list-ref match-list-index no-matches candidate-valued
    choose! choose-match!)
@@ -1263,6 +1264,17 @@
       (and ds (vector-ref ds (local-of s st m)))))
   (define (match-exit s m) (%source-exit (state-source (owner-of s m))))
 
+  (define (match-documentation s m)
+    (let ([ask (%source-documentation (state-source (owner-of s m)))])
+      (if ask
+          (let ([found (ask (match-value s m))])
+            (unless (or (not found) (string? found)
+                        (and (pair? found) (eq? (car found) 'markdown) (string? (cdr found))))
+              (assertion-violation 'completion:source
+                "a documentation procedure returned neither #f, a string nor (markdown . string)" found))
+            found)
+          #f)))
+
   ;; A faces or prefix procedure is called for every row drawn, so one that
   ;; raises is reported once and its rows draw without it.
   (define failed-procedures (make-weak-eq-hashtable))
@@ -1581,6 +1593,8 @@
 (define (row-faces s m) (%check-match 'completion:row-faces s m) (match-faces s m))
 
 (define (row-prefix s m) (%check-match 'completion:row-prefix s m) (match-prefix s m))
+
+(define (documentation s m) (%check-match 'completion:documentation s m) (match-documentation s m))
 
 ;; Keyed by the previewing view, so the highlight shows in that view
 ;; alone and a buffer's other readers, such as M-s l's rows, see none of it.

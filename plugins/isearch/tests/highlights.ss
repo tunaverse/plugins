@@ -142,6 +142,17 @@
     (check-equal? '((18 "I-search: one" "one") ((7 . 12))) (list (here) (views:folds-at v 9)))
     (test-user:press! "RET")))
 
+(test "a fold a search opens and closes again keeps its label and maker"
+  (isearch-test:show! "f" "x one\ny one\nz one\n")
+  (let ([v (isearch-test:view)])
+    (views:fold! v 7 12 "hidden" 'highlights-test)
+    (test-user:press! "C-s o n e C-s")
+    (check-equal? '() (views:folds v))
+    (test-user:press! "C-s")
+    (check-equal? '((7 12 "hidden" highlights-test))
+      (map (lambda (f) (list (views:fold-start f) (views:fold-end f) (views:fold-label f) (views:fold-maker f))) (views:folds v)))
+    (test-user:press! "RET")))
+
 (test "M-s i makes the search pass over matches in folds"
   (isearch-test:show! "f" "x one\ny one\nz one\n")
   (let ([v (isearch-test:view)])

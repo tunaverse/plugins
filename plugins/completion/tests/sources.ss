@@ -421,3 +421,34 @@
     (test-user:type! "a")
     (test-user:press! "RET")
     (check-equal? '(1 ((0 1 #f))) (minibuffer-test/reading:result r))))
+
+(define (match-documentation source text)
+  (test-user:show! "|")
+  (let ([s (completion:start (layout:selected-view) (list source) (lambda () (values 0 0)) (lambda (s m) (void)) 'first)])
+    (dynamic-wind
+      (lambda () (completion:input-changed! s))
+      (lambda ()
+        (let ([ms (completion:session-matches s)])
+          (completion:documentation s (completion:matches-ref ms (let find ([k 0])
+                                                                   (if (string=? (completion:text s (completion:matches-ref ms k)) text)
+                                                                       k
+                                                                       (find (+ k 1))))))))
+      (lambda () (completion:end! s)))))
+
+(define (documented proc)
+  (completion:source (candidates (vector (cons "apple" 'a) (cons "pear" 'p))) (documentation proc)))
+
+(test "completion:documentation gives the source's documentation of a match's value: nothing, plain text or Markdown, and nothing for a source with no clause"
+  (let ([source (documented (lambda (value) (if (eq? value 'a) "a fruit" '(markdown . "*a fruit*"))))])
+    (check-equal? '("a fruit" (markdown . "*a fruit*"))
+                  (list (match-documentation source "apple") (match-documentation source "pear"))))
+  (check-equal? #f (match-documentation (documented (lambda (value) #f)) "apple"))
+  (check-equal? #f (match-documentation (completion:source (candidates (vector "apple"))) "apple")))
+
+(test "a documentation procedure that answers anything else is refused"
+  (check-raises (raised? 'completion:source "a documentation procedure returned neither #f, a string nor (markdown . string)")
+                (match-documentation (documented (lambda (value) 'apple)) "apple")))
+
+(test "a hidden source keeps its documentation"
+  (check-equal? "a fruit"
+                (match-documentation (completion:hidden-source (documented (lambda (value) "a fruit")) #\f "Fruit") "apple")))

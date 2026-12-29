@@ -467,12 +467,14 @@ function heldName(name) {
   if (typeof name[0] === 'string' && /^t\d+$/.test(name[0])) return { pos: Number(name[0].slice(1)) + name[1], version: confirmedState.version }
   // Tuna reads a place on what a node draws beside its text as the start
   // of that text, and one on a node with no text as before the node.
-  const node = typeof name[0] === 'string' && /^n\d+$/.test(name[0]) ? host.querySelector(`[data-tuna-at="${name[0]}"][data-to]`) : null
+  // A token's mark may go on with words naming its keymaps.
+  const token = typeof name[0] === 'string' ? /^n(\d+)(?= |$)/.exec(name[0]) : null
+  const node = token === null ? null : host.querySelector(`[data-tuna-at="${name[0]}"][data-to]`)
   if (node !== null) {
     const { at } = placeOf(node)
     return { pos: +node.getAttribute('data-to') > at + 1 ? at + 1 : at, version: confirmedState.version }
   }
-  if (typeof name[0] === 'string' && /^n\d+$/.test(name[0])) return { pos: Number(name[0].slice(1)), version: confirmedState.version }
+  if (token !== null) return { pos: Number(token[1]), version: confirmedState.version }
   if (Number.isInteger(name[0])) return { n: name[0], off: name[1], text: name[2] }
   return null
 }

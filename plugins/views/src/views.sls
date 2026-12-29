@@ -99,7 +99,14 @@
 (define-enumeration direction (forward backward left right) %directions)
 
 (hooks:define-hook fold-opened
-  "Called with a view, and the start and end of a fold it opened so that a position in it could be seen, with the view's buffer current: a cursor inside the fold when the view was drawn, or views:reveal!. Inner folds come first.")
+  "Called with a view and a fold it opened so that a position in it could be seen, with the view's buffer current: a cursor inside the fold when the view was drawn, or views:reveal!. Inner folds come first.")
+
+(tables:define-table fold-keymap "Keys at a fold's … and label.")
+
+;; START and END are anchors in BUFFER, or numbers while its view waits for a buffer.
+(define-record-type (%fold %make-fold %fold?)
+  (sealed #t)
+  (fields buffer start end label maker))
 
 (hooks:define-hook text-scale-adjusted
   "Called with a buffer, current, after views:text-scale-increase, views:text-scale-decrease or views:text-scale-reset changed its scale; not when they changed a view's own scale.")
@@ -121,7 +128,7 @@
    cursor-record-side cursor-record-side-set! cursor-record-goal-x cursor-record-goal-x-set!
    row-landing? row-landing-position row-landing-side row-landing-goal-x
    spot-position point-of mark-of set-cursor-spots! move-point! add-cursor-at! primary-moved! mark-dirty!
-   bounds-of live-folds folds-holding open-folds! change-folds! tell-opened! add-fold! narrow-view! widen-view! stop-after stop-before
+   bounds-of make-spot fold-from fold-to live-folds folds-holding open-folds! change-folds! tell-opened! replace-folds-in! narrow-view! widen-view! stop-after stop-before
    set-view-option! remove-view-option! own-option? replace-own-option! state-entry view-record-states view-record-states-set!
    place-view! draw-view current-context context-view context-client in-line? make-context children-html drawing? own-element
    claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill after-batch view-facts pointer-item posn-of-item listed-preview-kind input-endpoint note-receipt posn-keymaps forget-client!
@@ -886,7 +893,7 @@
                                                        (and (cdr pm) (spot (cdr pm) #f))))
                                     (kept-cursors k)))
           (kept-place-set! k (map-place (kept-place k) (lambda (s) (spot s #f))))
-          (kept-folds-set! k (map (lambda (f) (cons (spot (car f) #t) (spot (cdr f) #f))) (kept-folds k)))
+          (kept-folds-set! k (map (lambda (f) (move-fold f b spot)) (kept-folds k)))
           (kept-narrowing-set! k (let ([r (kept-narrowing k)]) (and r (cons (spot (car r) #f) (spot (cdr r) #t)))))))))
 
   (define (kept-now k)
@@ -964,7 +971,7 @@
                    (make-cursor-record v (point-spot b (stop-within b lo hi (spot-position (car pm))))
                      (and (cdr pm) (fresh (cdr pm) #f))))
                  (kept-cursors k)))
-          (view-record-folds-set! v (map (lambda (f) (cons (fresh (car f) #t) (fresh (cdr f) #f))) (kept-folds k)))
+          (view-record-folds-set! v (map (lambda (f) (move-fold f b fresh)) (kept-folds k)))
           (view-record-narrowing-set! v (let ([r (kept-narrowing k)]) (and r (cons (fresh (car r) #f) (fresh (cdr r) #t)))))
           (view-record-states-set! v (kept-states k))
           (view-record-moved?-set! v #f)))
@@ -1117,7 +1124,7 @@
            [points (map (lambda (c) (number (cursor-record-point c))) cs)]
            [marks (map (lambda (c) (number (cursor-record-mark c))) cs)]
            [pl (map-place (view-record-place v) number)]
-           [folds (map (lambda (f) (cons (number (car f)) (number (cdr f)))) (view-record-folds v))]
+           [folds (map (lambda (f) (move-fold f #f (lambda (s after?) (number s)))) (view-record-folds v))]
            [narrowing (let ([r (view-record-narrowing v)]) (and r (cons (number (car r)) (number (cdr r)))))])
       (commit-positions! v #f cs points marks pl folds narrowing)))
 
@@ -1131,7 +1138,7 @@
            [points (map (lambda (c) (point-spot b (stop-within b lo hi (spot-position (cursor-record-point c))))) cs)]
            [marks (map (lambda (c) (let ([m (cursor-record-mark c)]) (and m (spot m #f)))) cs)]
            [pl (map-place (view-record-place v) (lambda (s) (spot s #f)))]
-           [folds (map (lambda (f) (cons (spot (car f) #t) (spot (cdr f) #f))) (view-record-folds v))])
+           [folds (map (lambda (f) (move-fold f b spot)) (view-record-folds v))])
       (commit-positions! v b cs points marks pl folds narrowing)))
 
   ;; A cancel leaves a view showing its old buffer or its new one, never
@@ -1156,9 +1163,15 @@
             (let ([found (buffers:find (view-record-name v))])
               (and found (begin (bind! v found) found)))))))
 
+  (define (fold-from f) (spot-position (%fold-start f)))
+  (define (fold-to f) (spot-position (%fold-end f)))
+
+  (define (move-fold f b spot)
+    (%make-fold b (spot (%fold-start f) #t) (spot (%fold-end f) #f) (%fold-label f) (%fold-maker f)))
+
   (define (live-folds v)
     (let* ([folds (view-record-folds v)]
-           [live (filter (lambda (f) (fx< (spot-position (car f)) (spot-position (cdr f)))) folds)])
+           [live (filter (lambda (f) (fx< (fold-from f) (fold-to f))) folds)])
       (unless (fx= (length live) (length folds))
         (view-record-folds-set! v live)
         (mark-dirty!))
@@ -1193,7 +1206,7 @@
                (eqv? (fold-index-version i) version))
           i
           (let* ([ranges (list-sort (lambda (x y) (fx< (car x) (car y)))
-                                    (map (lambda (f) (cons (spot-position (car f)) (spot-position (cdr f)))) (live-folds v)))]
+                                    (map (lambda (f) (cons (fold-from f) (fold-to f))) (live-folds v)))]
                  [carried (and i (eq? (fold-index-folds i) (view-record-folds v)) (eq? (fold-index-buffer i) b)
                                (or (fold-index-rows i) (fold-index-carried i)))]
                  [i (make-fold-index (view-record-folds v) b version (list->vector ranges) (merged-spans ranges) #f carried)])
@@ -1232,7 +1245,7 @@
       (unless (null? opened)
         (change-folds! v opened (filter (lambda (f) (not (memq f opened))) (view-record-folds v)))
         (mark-dirty!))
-      (list-sort (lambda (x y) (fx> (spot-position (car x)) (spot-position (car y)))) opened)))
+      (list-sort (lambda (x y) (fx> (fold-from x) (fold-from y))) opened)))
 
   ;; CHANGED, the folds made or opened, renumber the rows they touch: for
   ;; a fold opened, those it touched while it was there. Numbering a
@@ -1249,8 +1262,8 @@
            (lambda ()
              (let ([doc (buffers:document b)])
                (let-values ([(a z) (whole-stretches v doc
-                                     (apply fxmin (map (lambda (f) (spot-position (car f))) changed))
-                                     (apply fxmax (map (lambda (f) (spot-position (cdr f))) changed)))])
+                                     (apply fxmin (map fold-from changed))
+                                     (apply fxmax (map fold-to changed)))])
                  (view-record-folds-set! v folds)
                  (step-change! v doc a z a 'as-now)))))]
         [else
@@ -1258,11 +1271,7 @@
          (renumbered! v)])))
 
   (define (tell-opened! v b opened)
-    (for-each
-      (lambda (f)
-        (let ([s (spot-position (car f))] [e (spot-position (cdr f))])
-          (buffers:with-buffer b (fold-opened v s e))))
-      opened))
+    (for-each (lambda (f) (buffers:with-buffer b (fold-opened v f))) opened))
 
   ;; The view is drawn when this runs, which may be in batch-ended's
   ;; drawing, acting for no module, so the makers are told by a task.
@@ -1271,7 +1280,7 @@
                 (not (exists (lambda (c) (fold-holding v (point-of c))) (view-record-cursors v))))
       (let* ([points (map point-of (view-record-cursors v))]
              [opened (open-folds! v (lambda (f)
-                                      (let ([s (spot-position (car f))] [e (spot-position (cdr f))])
+                                      (let ([s (fold-from f)] [e (fold-to f)])
                                         (exists (lambda (p) (fx< s p e)) points))))]
              [b (view-record-buffer v)])
         (unless (null? opened)
@@ -4857,10 +4866,47 @@
   (define (anchor-html a)
     (haml (:span.view-anchor ([style "--views-anchor-name:--view-anchor-" (anchor-record-id a)]))))
 
+  ;; A span's … stands for its outermost fold, so it takes that fold's
+  ;; label. The table is made at an index's first …, so a view with no
+  ;; fold pays nothing.
+  (define fold-labels (make-weak-eq-hashtable))
+
+  (define (labels-by-start v)
+    (let ([t (make-eqv-hashtable)])
+      (for-each (lambda (f)
+                  (let* ([s (fold-from f)] [e (fold-to f)] [outer (hashtable-ref t s #f)])
+                    (when (or (not outer) (fx> e (car outer)))
+                      (hashtable-set! t s (cons e (%fold-label f))))))
+                (live-folds v))
+      t))
+
+  (define (fold-label-at v p)
+    (let* ([index (fold-index-of v)]
+           [labels (or (eq-hashtable-ref fold-labels index #f)
+                       (let ([t (labels-by-start v)]) (eq-hashtable-set! fold-labels index t) t))]
+           [spans (fold-index-spans index)]
+           [span (vector-ref spans (fx- (count-below spans (fx+ p 1) car) 1))]
+           [entry (hashtable-ref labels (car span) #f)])
+      (and entry (cdr entry))))
+
+  ;; Looking up what a click runs costs more than the rest of a …, so a
+  ;; draw does it once.
+  (define fold-click-marks (make-weak-eq-hashtable))
+
+  (define (fold-click-mark ctx)
+    (or (eq-hashtable-ref fold-click-marks ctx #f)
+        (let ([mark (%keymap-mark 'views:draw fold-keymap #f)])
+          (eq-hashtable-set! fold-click-marks ctx mark)
+          mark)))
+
   (define (fold-html ctx f)
-    (if (context-marks? ctx)
-        (haml (:span.fold ([contenteditable "false"] [data-to (fold-mark-to f)] [data-tuna-at "n" (fold-mark-at f)]) "…"))
-        (haml (:span.fold "…"))))
+    (let* ([label (fold-label-at (context-view ctx) (fold-mark-at f))]
+           [content (if label (list " " (haml (:span.view-fold-label label)) " … ") "…")])
+      (if (context-marks? ctx)
+          (haml (:span.fold ([contenteditable "false"] [data-to (fold-mark-to f)]
+                             [data-tuna-at (%mark (token-mark (fold-mark-at f)) (fold-click-mark ctx))])
+                  content))
+          (haml (:span.fold content)))))
 
   (define (block-items ctx run rs re wrapped fit)
     (let loop ([items run] [cursors (cursors-in ctx rs re)] [anchors (anchors-in ctx rs re)] [acc '()])
@@ -4992,14 +5038,18 @@
                                          (fold-left
                                            (lambda (acc s)
                                              (define (datum d at to) (lambda () (marked-datum ctx d at to)))
+                                             ;; A datum beside hidden text, as a hint there, is hidden with it.
+                                             (define (folded? p)
+                                               (let* ([folds (context-folds ctx)] [i (fx- (count-below folds (fx+ p 1) car) 1)])
+                                                 (and (fx>= i 0) (fx< p (cdr (vector-ref folds i))))))
                                              (let* ([start (span-entry-start s)] [end (span-entry-end s)]
-                                                    [acc (if (span-entry-before s)
+                                                    [acc (if (and (span-entry-before s) (not (folded? start)))
                                                              (cons (make-insertion start 0 (datum (span-entry-before s) start start) #f #t) acc)
                                                              acc)]
-                                                    [acc (if (span-entry-replace s)
+                                                    [acc (if (and (span-entry-replace s) (not (folded? start)))
                                                              (cons (make-insertion start 2 (datum (span-entry-replace s) start end) s #t) acc)
                                                              acc)])
-                                               (if (span-entry-after s)
+                                               (if (and (span-entry-after s) (not (folded? (fxmax start (fx- end 1)))))
                                                    (cons (make-insertion end 3 (datum (span-entry-after s) end end) #f #t) acc)
                                                    acc)))
                                            (if gutter (list (make-insertion rs gutter-order (lambda () gutter) #f #t)) '())
@@ -5205,10 +5255,16 @@
           (mark-dirty!)
           c))))
 
-  (define (add-fold! v start end)
-    (let* ([b (view-record-buffer v)] [f (cons (make-spot b start #t) (make-spot b end #f))])
-      (change-folds! v (list f) (cons f (view-record-folds v)))
-      (mark-dirty!)))
+  ;; One redraw however many folds leave and come.
+  (define (replace-folds-in! v removed added)
+    (let ([leaving (make-eq-hashtable)])
+      (for-each (lambda (f) (eq-hashtable-set! leaving f #t)) removed)
+      (for-each (lambda (f) (eq-hashtable-set! leaving f #t)) added)
+      (let*-values ([(taken kept) (partition (lambda (f) (eq-hashtable-ref leaving f #f)) (view-record-folds v))]
+                    [(changed) (append added taken)])
+        (unless (null? changed)
+          (change-folds! v changed (append added kept))
+          (mark-dirty!)))))
 
   ;; Narrowing keeps text inserted at either edge inside, as Emacs's
   ;; restriction does.
@@ -5506,7 +5562,7 @@
       (call-with-cancellation-masked
         (lambda (restore)
           (view-record-narrowing-set! to (let ([r (view-record-narrowing from)]) (and r (cons (fresh (car r) #f) (fresh (cdr r) #t)))))
-          (view-record-folds-set! to (map (lambda (f) (cons (fresh (car f) #t) (fresh (cdr f) #f))) (live-folds from)))
+          (view-record-folds-set! to (map (lambda (f) (move-fold f b fresh)) (live-folds from)))
           (view-record-options-set! to (view-record-options from))
           (view-record-states-set! to
             (map (lambda (e) (cons (buffers:anchor b (buffers:anchor-position (car e))) (cdr e)))
@@ -5554,6 +5610,23 @@
 
   (define (range? r) (and (pair? r) (position? (car r)) (position? (cdr r))))
 
+  (define (fold-datum f)
+    (if (or (%fold-label f) (%fold-maker f))
+        (list (fold-from f) (fold-to f) (%fold-label f) (%fold-maker f))
+        (cons (fold-from f) (fold-to f))))
+
+  (define (datum-fold d)
+    (if (range? d)
+        (%make-fold #f (car d) (cdr d) #f #f)
+        (let-values ([(start end label maker) (apply values d)])
+          (%make-fold #f start end label maker))))
+
+  (define (fold-datum? d)
+    (or (range? d)
+        (and (list? d) (fx= (length d) 4)
+             (let-values ([(start end label maker) (apply values d)])
+               (and (position? start) (position? end) (or (not label) (string? label)))))))
+
   (define (saved-place? p)
     (and (list? p) (fx= (length p) 4) (position? (car p)) (flonum? (cadr p)) (real? (caddr p)) (>= (caddr p) 0)
          (list? (cadddr p)) (for-all (lambda (e) (and (pair? e) (position? (car e)) (flonum? (cdr e)))) (cadddr p))))
@@ -5564,7 +5637,7 @@
            (and (fixnum? id) (fx> id 0) (string? name) (saved-place? place)
                 (pair? cursors) (list? cursors)
                 (for-all (lambda (c) (and (pair? c) (position? (car c)) (or (not (cdr c)) (position? (cdr c))))) cursors)
-                (list? folds) (for-all range? folds)
+                (list? folds) (for-all fold-datum? folds)
                 (or (not narrowing) (range? narrowing))
                 (list? options) (for-all (lambda (o) (and (pair? o) (assq (car o) own-options))) options)))))
 
@@ -5590,7 +5663,7 @@
     (list (view-record-id v) (view-record-name v)
           (place-datum (current-place v))
           (map (lambda (c) (cons (point-of c) (mark-of c))) (view-record-cursors v))
-          (map (lambda (f) (cons (spot-position (car f)) (spot-position (cdr f)))) (live-folds v))
+          (map fold-datum (live-folds v))
           (let ([n (view-record-narrowing v)]) (and n (cons (spot-position (car n)) (spot-position (cdr n)))))
           (fold-right (lambda (e acc)
                         (let ([own (find-first (lambda (o) (eq? (cdr o) (view-option-option e))) own-options)])
@@ -5626,7 +5699,7 @@
           (lambda (e)
             (let-values ([(id name place cursors folds narrowing options) (apply values e)])
               (unless (find-view id)
-                (let ([v (make-view-record id name #f (datum-place place) folds narrowing #t)])
+                (let ([v (make-view-record id name #f (datum-place place) (map datum-fold folds) narrowing #t)])
                   (view-record-cursors-set! v (map (lambda (c) (make-cursor-record v (car c) (cdr c))) cursors))
                   (view-record-unclaimed?-set! v #t)
                   ;; Emacs's redisplay shows point after a restart.
@@ -5650,7 +5723,7 @@
            (and (string? name) (saved-place? place)
                 (pair? cursors) (list? cursors)
                 (for-all (lambda (c) (and (pair? c) (position? (car c)) (or (not (cdr c)) (position? (cdr c))))) cursors)
-                (list? folds) (for-all range? folds)
+                (list? folds) (for-all fold-datum? folds)
                 (or (not narrowing) (range? narrowing))))))
 
   (define (saved-histories? x)
@@ -5668,8 +5741,7 @@
     (list (let ([b (kept-buffer k)]) (if b (buffers:name b) (kept-name k)))
           (place-datum (kept-place k))
           (map (lambda (pm) (cons (spot-position (car pm)) (and (cdr pm) (spot-position (cdr pm))))) (kept-cursors k))
-          (map (lambda (f) (cons (spot-position (car f)) (spot-position (cdr f))))
-               (filter (lambda (f) (fx< (spot-position (car f)) (spot-position (cdr f)))) (kept-folds k)))
+          (map fold-datum (filter (lambda (f) (fx< (fold-from f) (fold-to f))) (kept-folds k)))
           (let ([n (kept-narrowing k)]) (and n (cons (spot-position (car n)) (spot-position (cdr n)))))))
 
   (define (write-histories!)
@@ -5721,7 +5793,7 @@
               (view-record-previous-set! v
                 (map (lambda (e)
                        (let-values ([(name place cursors folds narrowing) (apply values e)])
-                         (make-kept #f name cursors (datum-place place) folds narrowing '() #f #f)))
+                         (make-kept #f name cursors (datum-place place) (map datum-fold folds) narrowing '() #f #f)))
                      (cadr h)))
               (view-record-next-set! v (caddr h)))))
         (car saved))
@@ -7207,23 +7279,67 @@
   "Scrolls the current view's lines right by its width less two columns, as the browser of the client whose key ran it shows them, where lines do not wrap; by COLUMNS columns, the prefix argument, left when negative."
   (%scroll 'views:scroll-right columns 'left))
 
-(define (fold! view start end)
-  (check-view 'views:fold! view)
-  (shown-buffer 'views:fold! view)
-  (check-position 'views:fold! view start)
-  (check-position 'views:fold! view end)
-  (unless (fx<= start end)
-    (assertion-violation 'views:fold! "the start is after the end" start end))
-  (add-fold! view start end))
+(define (%new-fold who view start end label maker)
+  (check-view who view)
+  (let ([b (shown-buffer who view)])
+    (check-position who view start)
+    (check-position who view end)
+    (unless (fx<= start end)
+      (assertion-violation who "the start is after the end" start end))
+    (unless (or (not label) (string? label))
+      (assertion-violation who "neither a label nor #f" label))
+    (unless (plain-data:plain-data? maker)
+      (assertion-violation who "a maker is not plain data" maker))
+    (%make-fold b (make-spot b start #t) (make-spot b end #f) label maker)))
+
+(define make-fold
+  (case-lambda
+    [(view start end) (%new-fold 'views:make-fold view start end #f #f)]
+    [(view start end label) (%new-fold 'views:make-fold view start end label #f)]
+    [(view start end label maker) (%new-fold 'views:make-fold view start end label maker)]))
+
+(define fold!
+  (case-lambda
+    [(view start end) (fold! view start end #f #f)]
+    [(view start end label) (fold! view start end label #f)]
+    [(view start end label maker)
+     (replace-folds-in! view '() (list (%new-fold 'views:fold! view start end label maker)))]))
+
+(define (%check-fold who f) (unless (%fold? f) (assertion-violation who "not a fold" f)))
+
+(define (fold? x) (%fold? x))
+
+(define (fold-start f) (%check-fold 'views:fold-start f) (fold-from f))
+
+(define (fold-end f) (%check-fold 'views:fold-end f) (fold-to f))
+
+(define (fold-label f) (%check-fold 'views:fold-label f) (%fold-label f))
+
+(define (fold-maker f) (%check-fold 'views:fold-maker f) (%fold-maker f))
+
+(define (folds view)
+  (check-view 'views:folds view)
+  (shown-buffer 'views:folds view)
+  (live-folds view))
+
+;; A fold made for another buffer is left out, since a caller such as a
+;; search keeps the folds it opened while its view may turn to another.
+(define (replace-folds! view removed added)
+  (check-view 'views:replace-folds! view)
+  (let ([b (shown-buffer 'views:replace-folds! view)])
+    (unless (and (list? removed) (for-all %fold? removed))
+      (assertion-violation 'views:replace-folds! "not a list of folds" removed))
+    (unless (and (list? added) (for-all %fold? added))
+      (assertion-violation 'views:replace-folds! "not a list of folds" added))
+    (replace-folds-in! view removed (filter (lambda (f) (eq? (%fold-buffer f) b)) added))))
 
 (define (unfold! view position)
   (check-view 'views:unfold! view)
-  (let ([b (shown-buffer 'views:unfold! view)])
-    (check-position 'views:unfold! view position)
-    (let-values ([(opened kept) (partition (lambda (f) (fx<= (spot-position (car f)) position (spot-position (cdr f))))
-                                           (live-folds view))])
-      (unless (null? opened) (change-folds! view opened kept))))
-  (mark-dirty!))
+  (shown-buffer 'views:unfold! view)
+  (check-position 'views:unfold! view position)
+  (let ([opened (filter (lambda (f) (fx<= (fold-from f) position (fold-to f))) (live-folds view))])
+    (replace-folds-in! view opened '())
+    opened))
 
 (define (folds-at view position)
   (check-view 'views:folds-at view)
@@ -7246,8 +7362,14 @@
       (assertion-violation 'views:reveal! "the start is after the end" start end))
     (tell-opened! view b
       (open-folds! view (lambda (f)
-                          (let ([a (spot-position (car f))] [z (spot-position (cdr f))])
+                          (let ([a (fold-from f)] [z (fold-to f)])
                             (if (fx= start end) (fx< a start z) (and (fx< a end) (fx< start z)))))))))
+
+(commands:define-command (open-fold [event (keys:command-event)])
+  "Opens the folds that hide the place clicked, a click on a fold's … or label, and tells views:fold-opened of each."
+  (let* ([posn (keys:event-start event)] [view (posn-view posn)] [p (posn-point posn)])
+    (when (and view p (folded? view p))
+      (reveal! view p (fx+ p 1)))))
 
 (define (narrow! view start end)
   (check-view 'views:narrow! view)
@@ -7663,6 +7785,7 @@
 ;; keymap at the position.
 (hooks:add! keys:find-keymaps %marked-keymaps -100)
 (hooks:add! web:client-removed forget-client!)
+(keys:bind! fold-keymap "<mouse-1>" open-fold)
 (keys:bind! keys:global "C-v" scroll-up)
 (keys:bind! keys:global "<next>" scroll-up)
 (keys:bind! keys:global "M-v" scroll-down)

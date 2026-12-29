@@ -27,6 +27,11 @@
   (check-equal? '((string "\"a \\\" ;; b\"")) (lexemes "x \"a \\\" ;; b\""))
   (check-equal? '((string "'a\n b'") (comment ";; c")) (lexemes "x 'a\n b' ;; c")))
 
+(test "a triple-quoted string holds quotes, brackets and ;; and runs across lines, and an empty one is whole"
+  (check-equal? '((string "'''a 'b' ( [ ;; c'''")) (lexemes "x '''a 'b' ( [ ;; c'''"))
+  (check-equal? '((string "'''\n  multi ;; line\n  '''") (comment ";; after")) (lexemes "x '''\n  multi ;; line\n  ''' ;; after"))
+  (check-equal? '((string "''") (comment ";; z") (string "''''''")) (lexemes "x '' ;; z\ny ''''''")))
+
 (test "M-; on an empty line writes a ;; comment"
   (sexp-test/scene:show-in! ion:mode "set x 1\n|")
   (test-user:press! "M-;")

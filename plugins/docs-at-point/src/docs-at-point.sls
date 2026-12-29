@@ -124,6 +124,9 @@
        (eqv? (%place-version a) (%place-version b)) (eqv? (%place-point a) (%place-point b))))
 
 (define %last-place #f)
+;; The place of docs shown by docs-at-point:show, which no source need
+;; answer there, so losing their sources does not clear them.
+(define %given-place #f)
 (define %tasks '())
 
 (define (%stop-asking!)
@@ -187,6 +190,29 @@
        (assertion-violation 'docs-at-point:ask-sources "not a view" view))
      (%ask! view #t)]))
 
+(define (show view docs)
+  (unless (views:view? view)
+    (assertion-violation 'docs-at-point:show "not a view" view))
+  (unless (and (list? docs) (for-all doc? docs))
+    (assertion-violation 'docs-at-point:show "not a list of docs" docs))
+  (%stop-asking!)
+  (set! %last-place (%place-of view))
+  (set! %given-place %last-place)
+  (displays view docs #t))
+
+;; With no source, the displays would be told of no docs and would clear
+;; what they show.
+(define ask-again
+  (case-lambda
+    [()
+     (let ([view (layout:selected-view)])
+       (when view (ask-again view)))]
+    [(view)
+     (unless (views:view? view)
+       (assertion-violation 'docs-at-point:ask-again "not a view" view))
+     (when (and (views:buffer view) (views:call-with-view view mode) (pair? (%entries view)))
+       (%ask! view #f))]))
+
 (define %idle-timer #f)
 (define %timer-delay #f)
 (define %pending? #f)
@@ -227,7 +253,7 @@
                      (views:call-with-view view (lambda () (and (mode) (or (not (after-edits-only?)) %edited?)))))
             (cond
               [(pair? (%entries view)) (%ask! view #f)]
-              [(and %last-place (eq? (%place-buffer %last-place) (views:buffer view)))
+              [(and %last-place (not (eq? %last-place %given-place)) (eq? (%place-buffer %last-place) (views:buffer view)))
                (%stop-asking!)
                (set! %last-place place)
                (displays view '() #f)])))))))

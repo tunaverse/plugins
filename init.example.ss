@@ -62,6 +62,7 @@
 (use-plugin completion)
 (use-plugin completion-list)
 (use-plugin completion-popup)
+(use-plugin completion-popup-docs)
 (use-plugin completion-annotations)
 (use-plugin file-picker)
 (use-plugin buffer-picker)
