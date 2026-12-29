@@ -2,11 +2,12 @@
 (plugin (database row))
 (import (buffers) (document) (views) (layout) (layout-split) (commands) (keys) (modes) (mode-icons) (hooks) (options) (tables) (saved) (ask) (icons) (ui) (haml) (web) (undo) (files) (faces)
         (database shown) (database rows) (database driver) (database catalogue) (database terms) (database statement) (except (database pages) read-value) (database definitions) (database connections) (database session)
-        (database table) (database grid) (database look) (database going) (database waiting))
+        (database table) (database grid) (database look) (database going) (database waiting) (only (database changes) column-refusal))
 
 (define %self (current-owner))
 
 (tables:define-table keymap "Keys in the view of one row. Any other key of the rows does there what it does in them.")
+(tables:define-table edit-keymap "Clicks on the button that edits a field.")
 (hooks:define-hook mode-hook "Called in the buffer of one row when its mode is set.")
 (modes:define-major-mode mode (parent modes:special) (lighter "Row") (keymap keymap) (hook mode-hook) (plugin-only #t))
 
@@ -58,6 +59,10 @@
                                        [data-editing (and r (eqv? (%row-edit r) (document:node-attribute node 'column #f)) (%row-edit r) "")])
             (views:draw-children view node)))))
 
+(define (%draw-edit node view)
+  (haml (:button.ui-action.database-field-edit ([type "button"] [tabindex "-1"] [aria-label "Edit"] [title "Edit the value  e"] [data-tuna-at (views:keymap-mark edit-keymap)])
+          (icons:icon 'edit "Edit"))))
+
 (define (%draw-word node view)
   (haml (database/look:word (document:node-attribute node 'text))
         (when (document:node-attribute node 'whole?) (database/look:button read-value "Read all" "v" "Read the whole value  v"))))
@@ -104,6 +109,7 @@
 (buffers:define-kind %was (content atom) (inline) (stops none) (draw %draw-was))
 (buffers:define-kind %word (content atom) (inline) (stops none) (draw %draw-word))
 (buffers:define-kind %arrow (content atom) (inline) (stops none) (draw %draw-arrow))
+(buffers:define-kind %edit (content atom) (inline) (stops none) (draw %draw-edit))
 (buffers:define-kind %referenced (content atom) (inline) (stops none) (draw %draw-referenced))
 (buffers:define-kind %heading (content atom) (stops none) (draw %draw-heading))
 (buffers:define-kind %referrer (whole) (consent %refuse) (draw %draw-referrer))
@@ -203,6 +209,9 @@
           (list (%value (list (cons 'kind (case kind [(text time json) (symbol->string kind)] [else #f])) (cons 'column index)) text))
           (if word (list (%word (list (cons 'text (if (string=? text "") word (string-append " " word))) (cons 'whole? (and cut (not (bytevector? v))))))) '())
           (if (and key v (not (equal? v "")) (not (symbol? v))) (list (%arrow '())) '())
+          ;; A tap on a value places a caret, as on any text, so a finger
+          ;; edits by this button.
+          (if (and (relation-key (database/table:relation t)) (not (column-refusal (database/table:relation t) index 'edit))) (list (%edit '())) '())
           (if (and found (equal? (field-name f) (car (foreign-key-columns key)))) (list (%referenced (%said-of found open?))) '())))
       "\n")))
 
@@ -441,6 +450,8 @@
         (buffers:set-silent! b #t)
         (buffers:with-buffer b (options:set-local! views:cursor-visible #f views:wrap-lines #t files:offer-save? #f undo:limit 0))
         (set! %rows (cons r %rows))
+        (let ([t (database/grid:grid-table g)])
+          (database/going:note-pane! b (database/table:definition-name t) (database/table:database t) (database/table:schema t) (database/table:name t)))
         r))))
 
 (define (row-of g) (find (lambda (r) (eq? g (%row-grid r))) %rows))
@@ -630,3 +641,4 @@
 (tables:set! views:span-sources %json-spans 0)
 (hooks:add! database/table:changed %shown-first!)
 (hooks:add! buffers:killed %forget-killed)
+(hooks:add! database/grid:room-taken (lambda (g width) (if (and (not (eq? 'closed (last-choice))) (fx>= width %columns-wide) (not (shown? g))) %columns 0)))

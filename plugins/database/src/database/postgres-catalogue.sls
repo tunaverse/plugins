@@ -390,7 +390,8 @@
                     (let ([columns (map (lambda (row) (cons (vector-ref row 1) (number (vector-ref row 0))))
                                      (link-query link "select attnum, attname from pg_attribute where attrelid = " (bound (number->string table) "oid")))])
                       (list table schema name
-                        (map (lambda (part) (cons (cdr (assoc (key-part-name part) columns)) (key-part-name part))) key))))))
+                        (map (lambda (part) (cons (cdr (assoc (key-part-name part) columns)) (key-part-name part))) key)
+                        columns)))))
         (if (null? tables)
             '()
             (link-query link "select c.oid, n.nspname, c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind in ('r', 'p') and c.oid = any("

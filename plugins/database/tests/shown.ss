@@ -18,11 +18,6 @@
   (check-equal? '("NULL" "empty" "binary, 3 B" "binary, 221 kB" "4.0 MB" "not UTF-8" #f)
     (list (cell-word #f #f) (cell-word "" #f) (cell-word #vu8(1 2 3) #f) (cell-word #vu8(1) 226000) (cell-word "a" 4212733) (cell-word (make-damaged #vu8(255)) #f) (cell-word "a" #f))))
 
-(test "copied text is the value alone, and among others quoted where a tab, a break or a quotation mark is in it"
-  (check-equal? "a\tb" (copied-text '(("a\tb")) '(text)))
-  (check-equal? "NULL" (copied-text '((#f)) '(text)))
-  (check-equal? "\"a\tb\"\tNULL\n\"say \"\"x\"\"\"\t\\x01ff\n" (copied-text '(("a\tb" #f) ("say \"x\"" #vu8(1 255))) '(text binary))))
-
 (test "numbers are grouped, and sizes short"
   (check-equal? '("0" "999" "1,000" "-12,345" "2,104,118") (map grouped '(0 999 1000 -12345 2104118)))
   (check-equal? '("1 row" "0 rows" "2 entries") (list (plural 1 "row") (plural 0 "row") (plural 2 "entry" "entries")))

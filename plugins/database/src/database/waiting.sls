@@ -38,7 +38,14 @@
 
 (define (subjects) (filter (lambda (s) (pair? (%entries s))) (vector->list (hashtable-keys %subjects))))
 
-(define (total) (fold-left (lambda (n s) (fx+ n (length (%entries s)))) 0 (subjects)))
+(define (change-count) (fold-left (lambda (n s) (fx+ n (length (%entries s)))) 0 (subjects)))
+
+(hooks:define-hook open-texts
+  "Each entry returns how many editors hold text that is not a change yet.")
+
+;; What a restart would lose, which a deploy asks before it restarts Tuna.
+(define (total)
+  (fold-left (lambda (n count) (fx+ n (count))) (change-count) (hooks:entries open-texts)))
 
 (define (table-of change)
   (let ([r (change-relation change)]) (cons (relation-schema r) (relation-name r))))

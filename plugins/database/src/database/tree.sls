@@ -31,7 +31,7 @@
             b)))))
 
 (define (%badge! b)
-  (let ([n (database/waiting:total)])
+  (let ([n (database/waiting:change-count)])
     (buffers:with-buffer b (options:set-local! layout-tabs:badge (and (fx> n 0) (number->string n))))))
 
 (define (%follow-waiting! subject)

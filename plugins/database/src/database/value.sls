@@ -117,6 +117,7 @@
 (define (%open-words b) (format "~a is still being edited" (buffers:name b)))
 
 (define (unkept subject) (let ([found (%unkept-buffers subject)]) (and (pair? found) (%open-words (car found)))))
+(define (unkept-count) (length (%unkept-buffers #f)))
 
 (define (keep-all! subject)
   (let next ([found (%unkept-buffers subject)])

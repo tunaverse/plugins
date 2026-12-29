@@ -668,7 +668,14 @@
     display: grid;
     grid-template-columns: minmax(3.5rem, max-content) max-content;
     column-gap: var(--tuna-space-4);
-    padding-inline: var(--tuna-space-2);
+    inline-size: 100%;
+    padding: 0 var(--tuna-space-2);
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
   }
 
   /* ---- The columns' names ---- */
@@ -1022,6 +1029,26 @@
     visibility: visible;
   }
 
+  .database-field-edit {
+    margin-inline-start: var(--tuna-space-2);
+    vertical-align: middle;
+    visibility: hidden;
+  }
+
+  .database-field[aria-current="true"] .database-field-edit {
+    visibility: visible;
+  }
+
+  @media (hover: none) {
+    .database-field-edit {
+      visibility: visible;
+    }
+  }
+
+  .database-field-value[data-editing] ~ .database-field-edit {
+    visibility: hidden;
+  }
+
   @media (hover: hover) {
     .ui-section-heading:hover > .database-change-actions {
       visibility: visible;
@@ -1189,6 +1216,14 @@
     border-block-start: var(--tuna-border-width) solid var(--tuna-border);
     color: var(--tuna-text-muted);
     font-size: var(--tuna-font-size-ui-small);
+    white-space: nowrap;
+  }
+
+  .database-editing {
+    display: flex;
+    align-items: center;
+    gap: var(--tuna-space-2);
+    color: var(--tuna-text-muted);
     white-space: nowrap;
   }
 

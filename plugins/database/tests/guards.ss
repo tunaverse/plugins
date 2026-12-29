@@ -84,6 +84,22 @@
   (check-equal? 2 (length (database/waiting:changes (cons "live" #f))))
   (check (contains? (said) "Nothing was written")))
 
+(test "connecting again while production asks writes nothing, and says why"
+  (database-test/shop:forget-tables!)
+  (live!)
+  (edit! 0 "note" "before the answer")
+  (press! "x")
+  (test-user:press! "C-c C-c")
+  (test-user:settle)
+  (check (contains? (screen-text) "Write 1 change to orders?"))
+  (database/connections:close! (car (filter (lambda (c) (equal? "live" (database/connections:name c))) (database/connections:all))))
+  (test-user:type! "yes")
+  (database-test/shop:refused-by (lambda () (test-user:press! "RET")))
+  (rest!)
+  (check (contains? (said) "You connected again or disconnected"))
+  (check-equal? '((#f)) (held "pg" "select note from orders where id = 1"))
+  (check-equal? 1 (length (waiting "live"))))
+
 (test "Apply keeps what is being typed in a cell first, and writes it"
   (database-test/shop:forget-tables!)
   (open! "pg" "orders")

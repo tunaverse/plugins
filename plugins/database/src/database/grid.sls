@@ -17,7 +17,7 @@
 (define-record-type (%grid %make-grid grid?)
   (sealed #t)
   (fields (immutable buffer grid-buffer) (immutable table grid-table) (mutable columns) (mutable infos) widths found (mutable hidden)
-          (mutable frozen) (mutable rows) (mutable searched) cells (mutable added) (mutable touched) (mutable edit)))
+          (mutable frozen) (mutable rows) (mutable searched) cells (mutable added) (mutable touched) (mutable edit) (mutable spread-width)))
 
 (define-values ()
   (begin
@@ -113,15 +113,48 @@
 
 ;; Room for the arrow of the sort is kept whether or not it is there, so that
 ;; sorting moves no column.
+(define (%texts g kind index from n)
+  (let ([t (grid-table g)])
+    (map (lambda (i)
+           (let* ([i (fx+ from i)] [v (database/table:value t i index)] [cut (database/table:cut t i index)] [word (cell-word v cut)])
+             (string-append (cell-text kind v cut) (if word (string-append " " word) ""))))
+         (iota n))))
+
+(define (%marks-room g index) (if (database/table:key-column? (grid-table g) index) 4 2))
+(define (%after-room g index) (if (database/table:foreign-key-of (grid-table g) index) 2 0))
+
 (define (%width-of-rows g index from n)
-  (let* ([t (grid-table g)] [f (relation-column (relation g) index)] [kind (field-kind (database/table:dialect t) f)])
-    (default-width kind f (if (database/table:key-column? t index) 4 2) (if (database/table:foreign-key-of t index) 2 0)
-      (map (lambda (i)
-             (let* ([i (fx+ from i)] [v (database/table:value t i index)] [cut (database/table:cut t i index)] [word (cell-word v cut)])
-               (string-append (cell-text kind v cut) (if word (string-append " " word) ""))))
-           (iota n)))))
+  (let* ([f (relation-column (relation g) index)] [kind (field-kind (database/table:dialect (grid-table g)) f)])
+    (default-width kind f (%marks-room g index) (%after-room g index) (%texts g kind index from n))))
 
 (define (content-width g index) (%width-of-rows g index 0 (fxmin %sampled-rows (database/table:count (grid-table g)))))
+
+(hooks:define-hook room-taken
+  "Called with a table's rows and the width of a view that shows them, in letters; each entry returns how much of it it takes from them.")
+
+(define (%wanted g index)
+  (let* ([f (relation-column (relation g) index)] [name (field-name f)])
+    (if (or (not (eq? 'text (field-kind (database/table:dialect (grid-table g)) f))) (hashtable-ref (%grid-widths g) name #f))
+        0
+        (fxmax 0
+          (fx- (natural-width f (%marks-room g index) (%after-room g index)
+                 (%texts g 'text index 0 (fxmin %sampled-rows (database/table:count (grid-table g)))))
+            (hashtable-ref (%grid-found g) name widest))))))
+
+;; Columns only widen, and only as a view does, so that reading, sorting
+;; and filtering move none.
+(define (%spread! g width)
+  (%grid-spread-width-set! g width)
+  (let* ([spare (fx- width (total-width g) 4 (fold-left (lambda (n entry) (fx+ n (entry g width))) 0 (hooks:entries room-taken)))]
+         [wanted (map (lambda (index) (cons index (%wanted g index))) (%grid-columns g))]
+         [sum (fold-left (lambda (n w) (fx+ n (cdr w))) 0 wanted)])
+    (when (and (fx> spare 0) (fx> sum 0))
+      (for-each
+        (lambda (w)
+          (let ([name (field-name (relation-column (relation g) (car w)))] [more (if (fx<= sum spare) (cdr w) (fxquotient (fx* spare (cdr w)) sum))])
+            (hashtable-set! (%grid-found g) name (fx+ (hashtable-ref (%grid-found g) name 0) more))))
+        wanted)
+      (%lay-out-columns! g))))
 
 (define (%width-of! g f index)
   (let ([name (field-name f)])
@@ -799,6 +832,28 @@
 
 ;;; Reading on, as a view nears an end of the rows
 
+(define %spreadable '())
+
+(define (%widest-view g)
+  (fold-left
+    (lambda (widest view)
+      (fold-left (lambda (widest client) (let-values ([(w h) (views:body-size view client)]) (if w (fxmax w widest) widest)))
+        widest (web:clients)))
+    0 (views:showing (grid-buffer g))))
+
+;; A page tells a view's size some time after it first drew it, and again
+;; when it changes, so it is looked at as each batch ends.
+(define (%spread-shown! ended)
+  (unless (null? %spreadable)
+    (set! %spreadable (filter (lambda (g) (buffers:live? (grid-buffer g))) %spreadable))
+    (for-each
+      (lambda (g)
+        (when (and (relation g) (some-row? g))
+          (let ([width (%widest-view g)])
+            (when (fx> width (%grid-spread-width g)) (%spread! g width)))))
+      %spreadable))
+  (ended))
+
 (define (%near-an-end view b)
   (let ([g (of b)])
     (when (and g (memq view (views:showing b)) (some-row? g) (not (database/table:full? (grid-table g))))
@@ -812,7 +867,9 @@
 (define (%new-grid b t)
   (let* ([look (and (not (database/table:result? t)) (look-of t))] [widths (make-hashtable string-hash string=?)])
     (for-each (lambda (w) (hashtable-set! widths (car w) (cdr w))) (if look (cadr look) '()))
-    (%make-grid b t '() (vector) widths (make-hashtable string-hash string=?) (if look (caddr look) '()) (and look (cadddr look)) 0 #f (make-eqv-hashtable) '() '() #f)))
+    (let ([g (%make-grid b t '() (vector) widths (make-hashtable string-hash string=?) (if look (caddr look) '()) (and look (cadddr look)) 0 #f (make-eqv-hashtable) '() '() #f 0)])
+      (set! %spreadable (cons g %spreadable))
+      g)))
 
 (define (%new-buffer name mode)
   (let ([b (buffers:make name (%rows '() (%foot '())))])
@@ -864,6 +921,7 @@
 (tables:set! views:position-describers %rows %describe-row)
 (tables:set! mode-icons:icons mode '(interface table))
 (hooks:add! views:drawn-ranges-changed %near-an-end)
+(advice-add! batch-ended %spread-shown!)
 (hooks:add! database/table:changed %follow-table!)
 (hooks:add! database/waiting:changed %follow-waiting!)
 ;; What was drawn last would keep a killed table's rows.

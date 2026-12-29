@@ -41,6 +41,72 @@
             (eq-hashtable-delete! %filters-lost g))
         (%keep-open!)))))
 
+;; The buffers of one row and of Changes are not made again, so a view that
+;; showed one would be blank after a restart unless another stood in under
+;; its name.
+(saved:define-saved open-panes '()
+  (lambda (v)
+    (define (text-or-none? x) (or (not x) (string? x)))
+    (and (list? v)
+         (for-all (lambda (p) (and (list? p) (= (length p) 5) (string? (car p)) (string? (cadr p)) (for-all text-or-none? (cddr p)))) v))))
+
+(define (note-pane! b definition-name database schema name)
+  (let ([pane (list (buffers:name b) definition-name database schema name)])
+    (unless (member pane (open-panes))
+      (saved:set! open-panes (cons pane (remp (lambda (p) (string=? (car p) (car pane))) (open-panes)))))))
+
+(define %stand-ins (make-weak-eq-hashtable))
+
+(define (%forget-pane! name)
+  (let ([others (remp (lambda (p) (string=? (car p) name)) (open-panes))])
+    (unless (= (length others) (length (open-panes))) (saved:set! open-panes others))))
+
+(define (%grid-for pane)
+  (let-values ([(name definition database schema table) (apply values pane)])
+    (cond
+      [(not (database/definitions:named definition)) #f]
+      [table (table-grid definition database schema table)]
+      [else (find (lambda (g) (equal? (list definition database) (list-head (%name-of g) 2))) (database/grid:all))])))
+
+(define (%replace-pane! view b)
+  (let* ([g (%grid-for (eq-hashtable-ref %stand-ins b #f))] [rows (and g (database/grid:grid-buffer g))]
+         [elsewhere? (and rows (exists (lambda (other) (not (eq? other view))) (views:showing rows)))]
+         [node (and (or elsewhere? (not rows)) (layout:view-node view))])
+    (cond
+      [(and node (not (layout:deletion-refusal node))) (layout:delete-part! node)]
+      [rows (views:set-buffer! view rows)]
+      [else (views:with-view view (layout:quit-view))])
+    ;; views:showing still counts the view of a part that was just deleted.
+    (unless (exists (lambda (other) (and (memq other (layout:views)) (eq? b (views:buffer other)))) (views:showing b))
+      (buffers:kill! b))))
+
+(define (%replace-when-drawn view b)
+  (when (and (eq-hashtable-ref %stand-ins b #f) (memq view (views:showing b)))
+    (call-as-owner %self
+      (lambda ()
+        (spawn-task
+          (lambda (restore)
+            (when (and (buffers:live? b) (memq view (layout:views)) (eq? b (views:buffer view)))
+              (%replace-pane! view b))))))))
+
+(define (%stand-in! pane)
+  (call-as-owner %self
+    (lambda ()
+      (unless (buffers:find (car pane))
+        (let ([b (buffers:make (car pane) "")])
+          (buffers:set-silent! b #t)
+          (eq-hashtable-set! %stand-ins b pane))))))
+
+;; A stand-in that the layout does not show would stay empty among the
+;; buffers.
+(define %stand-ins-checked? #f)
+
+(define (%drop-unshown ended)
+  (unless %stand-ins-checked?
+    (set! %stand-ins-checked? #t)
+    (vector-for-each (lambda (b) (when (and (buffers:live? b) (null? (views:showing b))) (buffers:kill! b))) (hashtable-keys %stand-ins)))
+  (ended))
+
 (define (main-schema? schema) (and (member schema '("public" "main")) #t))
 (define (object-text schema name) (if (main-schema? schema) name (string-append schema "." name)))
 
@@ -57,7 +123,9 @@
               (%keep-open!)
               g))))))
 
-(define (%forget-killed b) (when (database/grid:of b) (%keep-open!)))
+(define (%forget-killed b)
+  (%forget-pane! (buffers:name b))
+  (when (database/grid:of b) (%keep-open!)))
 
 (define (forget-tables! definition-name)
   (for-each
@@ -392,6 +460,7 @@
     (views:with-view view (follow))))
 
 (hooks:add! views:drawn-ranges-changed %read-when-drawn)
+(hooks:add! views:drawn-ranges-changed %replace-when-drawn)
 (hooks:add! database/table:changed %tick-while-reading)
 (hooks:add! database/table:changed %note-filter)
 (hooks:add! buffers:killed %forget-killed)
@@ -403,3 +472,5 @@
         (when (list-ref kept 4) (eq-hashtable-set! %filters-lost g 'unread)))))
   (open-tables))
 (%keep-open!)
+(for-each %stand-in! (open-panes))
+(advice-add! batch-ended %drop-unshown)

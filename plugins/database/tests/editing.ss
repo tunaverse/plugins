@@ -113,7 +113,7 @@
   (type! "abc")
   (press! "RET")
   (check (contains? (said) "invalid input syntax for type numeric"))
-  (check (pair? (database-test/shop:elements "database-edit-help")))
+  (check (pair? (database-test/shop:elements "database-editing")))
   (check-equal? '() (waiting "pg"))
   (press! "C-g")
   (go! 0 "total")

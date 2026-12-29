@@ -146,6 +146,8 @@
 
 (define (editing-view) (and %edit-now (%edit-view %edit-now)))
 
+(define (editing? view) (and %edit-now (eq? view (%edit-view %edit-now))))
+
 (define (%close-popup! e)
   (let ([popup (%edit-popup e)])
     (when popup
@@ -305,6 +307,9 @@
         (and e (or (not subject) (equal? subject (database/table:subject (%edit-table e)))) (%unkept? e) (%edit-words e)))
       (database/value:unkept subject)))
 
+(define (%open-count)
+  (fx+ (if (and %edit-now (%unkept? %edit-now)) 1 0) (database/value:unkept-count)))
+
 (define (%edit-help-text f)
   (string-append (field-short-type f) (if (field-nullable? f) "" ", not null")))
 
@@ -312,29 +317,35 @@
 
 (define (%draw-help-foot node view)
   (let ([e %edit-now])
-    (if (not e)
+    (if (not (and e (eq? 'reference (%edit-kind e))))
         '()
-        (let* ([t (%edit-table e)] [index (%edit-index e)] [f (%column t index)]
-               [new? (not (snapshot? (%edit-target e)))])
+        (let* ([t (%edit-table e)] [index (%edit-index e)] [k (database/table:foreign-key-of t index)] [n (vector-length (%edit-found e))])
           (haml (:div.database-edit-help
-                  (:span (case (%edit-kind e)
-                           [(binary) "binary: only NULL"]
-                           [(reference)
-                            (let ([n (vector-length (%edit-found e))] [k (database/table:foreign-key-of t index)])
-                              (string-append (cond [(fx= n 0) "No row"] [(%edit-more? e) (string-append "first " (plural n "row"))] [else (plural n "row")])
-                                " of " (foreign-key-other-table k) (if (field-nullable? f) "" ", not null")))]
-                           [else (%edit-help-text f)]))
-                  (when (field-nullable? f) (database/look:button set-null-here "NULL" "C-c C-n" "Set NULL  C-c C-n"))
-                  (when (or (field-default f) (and new? (memq (field-generated f) '(by-default))))
-                    (database/look:button set-default-here "default" "C-c C-d" "Set the default  C-c C-d"))
-                  (when (%takes-empty? t e) (database/look:button set-empty-here "empty" "C-c C-e" "Set an empty string  C-c C-e"))))))))
+                  (:span (cond [(fx= n 0) "No row"] [(%edit-more? e) (string-append "first " (plural n "row"))] [else (plural n "row")])
+                    " of " (foreign-key-other-table k))))))))
+
+;; The buttons of the editor stand in the bar, since below the cell they
+;; would cover the next row, and a click meant for that row would press one.
+(define (bar-part view)
+  (let ([e %edit-now])
+    (and e (eq? view (%edit-view e))
+         (let* ([t (%edit-table e)] [index (%edit-index e)] [f (%column t index)] [new? (not (snapshot? (%edit-target e)))])
+           (haml (:span.database-editing
+                   (:span (if (eq? 'binary (%edit-kind e)) "binary: only NULL" (%edit-help-text f)))
+                   (when (field-nullable? f) (database/look:button set-null-here "NULL" "C-c C-n" "Set NULL  C-c C-n"))
+                   (when (or (field-default f) (and new? (memq (field-generated f) '(by-default))))
+                     (database/look:button set-default-here "default" "C-c C-d" "Set the default  C-c C-d"))
+                   (when (%takes-empty? t e) (database/look:button set-empty-here "empty" "C-c C-e" "Set an empty string  C-c C-e"))))))))
 
 (define (%takes-empty? t e)
   (and (eq? 'text (%edit-kind e)) (eq? 'text (field-kind (database/table:dialect t) (%column t (%edit-index e))))))
 
 (define (%draw-choice e i)
   (let ([c (vector-ref (%edit-found e) i)])
-    (haml (:span.database-pick (when (vector-ref c 1) (:span (vector-ref c 1))) (:span ([class (and (vector-ref c 1) "database-muted")]) (vector-ref c 2))))))
+    ;; WebKit gives a tap to the nearest button or link, which without one
+    ;; here is a button of the rows below the list.
+    (haml (:button.database-pick ([type "button"] [tabindex "-1"])
+            (when (vector-ref c 1) (:span (vector-ref c 1))) (:span ([class (and (vector-ref c 1) "database-muted")]) (vector-ref c 2))))))
 
 (buffers:define-kind %help-page (content nodes) (draw %draw-help))
 (buffers:define-kind %help-foot (content atom) (stops none) (draw %draw-help-foot))
@@ -342,18 +353,16 @@
 (define (%list-node popup) (document:token (buffers:document (views:buffer popup)) 1))
 
 (define (%show-popup! e)
-  (let* ([choice? (memq (%edit-kind e) '(choice reference))]
-         [b (call-as-owner %self
+  (let* ([b (call-as-owner %self
               (lambda ()
-                (let ([b (buffers:make (buffers:free-name " *edit*")
-                           (if choice? (%help-page '() (ui:list '()) (%help-foot '())) (%help-page '() (%help-foot '()))))])
+                (let ([b (buffers:make (buffers:free-name " *edit*") (%help-page '() (ui:list '()) (%help-foot '())))])
                   (buffers:set-silent! b #t)
                   (buffers:with-buffer b (options:set-local! views:cursor-visible #f))
                   b)))]
          [view (%edit-view e)]
          [popup (layout-float:show-at! view (views:point view) b 'content 'content)])
     (%edit-popup-set! e popup)
-    (when choice? (%list-found! e))))
+    (%list-found! e)))
 
 (define (%list-found! e)
   (let ([popup (%edit-popup e)] [found (%edit-found e)])
@@ -510,8 +519,9 @@
               (views:set-option! view views:cursor-visible #t)
               (views:set-mark! view #f)
               (views:set-point! view (fx+ (car (%text-range e)) (string-length initial)))
-              (%show-popup! e)
-              (when (memq kind '(choice reference)) (%find-choices! e ""))
+              (when (memq kind '(choice reference))
+                (%show-popup! e)
+                (%find-choices! e ""))
               (ask:message
                 (case kind
                   [(binary) "Binary: C-c C-n sets NULL, C-g leaves it as it was"]
@@ -930,6 +940,7 @@
   (ended))
 
 (advice-add! batch-ended %after-batch)
+(hooks:add! database/waiting:open-texts %open-count)
 (hooks:add! database/table:changed %keep-before-replaced)
 (tables:set! views:previews type "insert")
 

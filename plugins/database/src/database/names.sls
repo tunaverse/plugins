@@ -2,6 +2,7 @@
 (plugin (database names))
 (import (buffers) (document) (views) (layout) (commands) (hooks) (tables) (keys) (completion) (docs-at-point) (jump-history) (modes) (sql) (ask) (xref)
         (only (sql statements) statement-start statement-end statement-terminated?)
+        (only (sql scanner) scan-tokens token-type token-start token-end token-text token-closed? significant-token?)
         (only (sql completion) make-catalogue completions object-at column-reference candidate-text candidate-kind candidate-note candidate-object candidate-type)
         (database shown) (database driver) (database catalogue) (database connections) (database session) (database connecting) (database grid) (database going) (database structure) (database editor))
 
@@ -72,6 +73,7 @@
 ;;; Completion
 
 (completion:define-category name-category "Names and words of SQL.")
+(completion:define-category value-category "Values of an enumeration, in a string.")
 
 (define %none (make-catalogue '() '() '() '() '()))
 
@@ -107,11 +109,51 @@
     (and e
          (let-values ([(text at) (%around b (views:point view))])
            (let* ([cat (or (catalogue e) (begin (%load-when-asked! e) %none))])
-             (let-values ([(start found) (%candidates cat text at (%dialect b))])
-               (and (fx> (vector-length found) 0)
-                    (completion:region (fx- (views:point view) (fx- at start)) (views:point view)
-                      (list (completion:source (candidates found) (category name-category) (in-order)))
-                      '(#\.)))))))))
+             (or (%value-region e cat view text at (%dialect b))
+                 (let-values ([(start found) (%candidates cat text at (%dialect b))])
+                   (and (fx> (vector-length found) 0)
+                        (completion:region (fx- (views:point view) (fx- at start)) (views:point view)
+                          (list (completion:source (candidates found) (category name-category) (in-order)))
+                          '(#\.))))))))))
+
+(define (%value-region e cat view text at dialect)
+  (let*-values ([(tokens) (values (filter significant-token? (scan-tokens text dialect)))]
+                [(string) (values (find (lambda (t) (and (eq? 'string (token-type t)) (char=? #\' (string-ref text (token-start t))) (fx< (token-start t) at)
+                                                         (or (fx< at (token-end t)) (not (token-closed? t)))))
+                                    tokens))]
+                [(column) (values (and string (%compared-column text (reverse (filter (lambda (t) (fx<= (token-end t) (token-start string))) tokens)))))])
+    (and column
+         (let-values ([(c start end) (object-at cat text (token-end column) dialect)])
+           (and c (eq? 'column (candidate-kind c))
+                (let* ([object (candidate-object c)] [r (%relation e (car object) (cadr object))] [index (and r (relation-column-index r (caddr object)))]
+                       [labels (and index (field-labels (relation-column r index)))])
+                  (and labels
+                       (completion:region (fx- (views:point view) (fx- at (token-start string) 1)) (views:point view)
+                         (list (completion:source
+                                 (candidates
+                                   (list->vector (map (lambda (label)
+                                                        (let ([written (string-append (doubled-quotes label) (if (token-closed? string) "" "'"))])
+                                                          (vector written written "value")))
+                                                   labels)))
+                                 (category value-category) (in-order)))
+                         '()))))))))
+
+(define (%compared-column text before)
+  (define (is? t . texts) (and (member (string-downcase (token-text text t)) texts) #t))
+  (define (name before) (and (pair? before) (memq (token-type (car before)) '(word quoted)) (car before)))
+  (cond
+    [(null? before) #f]
+    [(is? (car before) "=" "<>" "!=") (name (cdr before))]
+    [else
+     (let skip ([before before])
+       (cond
+         [(null? before) #f]
+         [(or (is? (car before) ",") (eq? 'string (token-type (car before)))) (skip (cdr before))]
+         [(and (is? (car before) "(") (pair? (cdr before)) (is? (cadr before) "in"))
+          (let ([rest (cddr before)]) (name (if (and (pair? rest) (is? (car rest) "not")) (cdr rest) rest)))]
+         [else #f]))]))
+
+
 
 ;; Asked for by its key, completion may connect.
 (define (%load-when-asked! e)

@@ -687,6 +687,7 @@
 (define (%name-columns! entry a)
   (let* ([t (entry-table entry)] [columns (%answer-columns a)] [c (database/table:connection t)] [origins (%origins entry columns)])
     (unless (null? (%answer-types a)) (database/table:set-result-relation! t (with-types (database/table:relation t) columns (%answer-types a))))
+    (when (eq? 'postgres (entry-dialect entry)) (database/table:set-origins! t origins))
     (let ([tables (let loop ([origins (filter values origins)] [found '()]) (cond [(null? origins) found] [(member (caar origins) found) (loop (cdr origins) found)] [else (loop (cdr origins) (cons (caar origins) found))]))])
       (unless (null? tables)
         ;; On the session the row view uses, where nothing of the user's is

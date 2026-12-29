@@ -31,7 +31,8 @@
   (fields definition-name database schema name marks
           (mutable connection) (mutable relation) (mutable held) (mutable order) (mutable terms)
           (mutable stage) (mutable since) (mutable problem) (mutable counted) (mutable allowance) (mutable end)
-          (mutable reading) (mutable read-at) (mutable changed-at) (mutable changed-by) (mutable again-at) (mutable request) (mutable coming) (mutable waits) (mutable added)))
+          (mutable reading) (mutable read-at) (mutable changed-at) (mutable changed-by) (mutable again-at) (mutable request) (mutable coming) (mutable waits) (mutable added)
+          (mutable origins)))
 
 ;; Printed whole, a table would bring all its rows with it.
 (define-values ()
@@ -43,7 +44,7 @@
 
 (define (make definition-name database schema name)
   (%make-table definition-name database schema name (make-hashtable equal-hash equal?)
-    #f #f #f '() '() 'unread (%now) #f #f 1 'first #f #f #f #f #f #f #f '() #f))
+    #f #f #f '() '() 'unread (%now) #f #f 1 'first #f #f #f #f #f #f #f '() #f '()))
 
 ;; The rows a statement gave, as they come. relation lists their columns.
 ;; It has no schema, and nothing of it is read again.
@@ -67,6 +68,9 @@
 (define (set-result-keys! t keys)
   (let ([r (%table-relation t)])
     (set-result-relation! t (make-relation #f (relation-name r) (relation-kind r) #f #f (relation-columns r) #f #f #f keys #f #f))))
+
+(define (origins t) (%table-origins t))
+(define (set-origins! t origins) (%table-origins-set! t origins))
 
 (define (set-result-relation! t relation)
   (%table-relation-set! t relation)
@@ -105,7 +109,11 @@
         (unless (memq (task-state (%wait-task w)) '(paused woken))
           (%table-waits-set! t (remq w (%table-waits t))))))))
 
-(define (waiting t) (let ([waits (%table-waits t)]) (and (pair? waits) (cons (%wait-text (car waits)) (%wait-since (car waits))))))
+(define (waiting t)
+  (let ([waits (%table-waits t)])
+    (and (pair? waits)
+         (let ([text (%wait-text (car waits))])
+           (cons (if (procedure? text) (text) text) (%wait-since (car waits)))))))
 
 (define (stage t) (%table-stage t))
 (define (since t) (%table-since t))

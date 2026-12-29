@@ -111,7 +111,8 @@
   ;; server's number or for SQLite as a pair of a schema and a name, which
   ;; has a key that names its rows: a list of what was given, the schema,
   ;; the name and, for each column of the key, a pair of its number, or for
-  ;; SQLite its name, and its name.
+  ;; SQLite its name, and its name. PostgreSQL adds a pair of the name and
+  ;; the number for every column.
   (define-reader (read-origins tables) schema-reader-origins)
 
   ;; A part that had to wait for a lock says that the next would too, and is

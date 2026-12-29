@@ -4,7 +4,7 @@
           default-cut-length
 
           read-first read-last read-after read-before read-row
-          count-rows estimate-rows read-value whole-values
+          count-rows estimate-rows read-value whole-values read-whole
 
           page? page-selection page-count page-rows page-columns page-value page-kind page-cut page-key page-version page-size
           page-first page-last page-more-before? page-more-after? page-of-rows)
@@ -543,6 +543,19 @@
                    v)
                  (page-value p row i))))
          names))
+
+  (define (read-whole link s receive)
+    (unless (link? link) (assertion-violation 'read-whole "not a link" link))
+    (unless (selection? s) (assertion-violation 'read-whole "not a selection" s))
+    (let* ([dialect (link-dialect link)] [relation (selection-relation s)] [orders (orders-of s)])
+      (link-run link
+        (list "select " (join ", " (map (lambda (i) (field-parts relation (field-name (relation-column relation i)))) (visible-indexes relation)))
+          (selection-source dialect s)
+          (if (null? orders)
+              ""
+              (list " order by "
+                (join ", " (map (lambda (o) (list (column-order-parts o) (direction (column-order-ascending? o)) (if (column-order-nullable? o) " nulls last" ""))) orders)))))
+        receive)))
 
   (define (selection-source dialect s)
     (let ([relation (selection-relation s)])

@@ -199,6 +199,20 @@ function typeable(target, view) {
   return !acts(target, view) && target.closest('[data-read-only]') === null
 }
 
+// WebKit gives each tap of a finger as a first click, so a tap near the
+// last one and soon after it is counted here.
+const tapWithin = 500
+const tapApart = 24
+let tapped = null
+
+function clicksOf(e) {
+  if (!touching) return e.detail
+  const again = tapped !== null && e.timeStamp - tapped.at < tapWithin && Math.hypot(e.clientX - tapped.x, e.clientY - tapped.y) < tapApart
+  const clicks = again ? Math.max(e.detail, tapped.clicks + 1) : e.detail
+  tapped = { at: e.timeStamp, x: e.clientX, y: e.clientY, clicks }
+  return clicks
+}
+
 action({
   name: 'tunaPointer',
   apply(ctx, e) {
@@ -228,8 +242,9 @@ action({
         if (touching && view?.contains(e.target) && !editable().contains(e.target) && typeable(e.target, view)) focusText()
         // Taking the press keeps the browser from selecting text.
         e.preventDefault()
-        press = { x: e.clientX, y: e.clientY, at: e.timeStamp, button, mask: masks[e.button], clicks: e.detail, drag: false, marked: markedFrom(mark), told: '' }
-        return event({ type: 'pointer', action: 'down', button, clicks: e.detail, mods: mods(e), ...spot })
+        const clicks = clicksOf(e)
+        press = { x: e.clientX, y: e.clientY, at: e.timeStamp, button, mask: masks[e.button], clicks, drag: false, marked: markedFrom(mark), told: '' }
+        return event({ type: 'pointer', action: 'down', button, clicks, mods: mods(e), ...spot })
       }
       case 'mousemove': {
         const p = press

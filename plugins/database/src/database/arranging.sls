@@ -1,7 +1,7 @@
 #!tuna
 (plugin (database arranging))
 (import (buffers) (document) (views) (layout) (layout-float) (ask) (commands) (keys) (hooks) (options) (tables) (transient) (completion) (minibuffer) (saved)
-        (isearch) (search) (kill-ring) (ui) (icons) (haml) (web)
+        (isearch) (search) (ui) (icons) (haml) (web)
         (faces) (only (sql completion) make-catalogue completions candidate-text candidate-kind candidate-note) (only (sql scanner) scan-tokens token-type token-start token-end token-word)
         (database shown) (database driver) (database catalogue) (database terms) (database rows) (database connections) (database session)
         (except (database pages) count-rows) (database table) (database grid) (database look) (database going))
@@ -251,7 +251,7 @@
   (let ([n (string-length text)] [end (let loop ([i (string-length text)]) (if (and (fx> i 0) (char-whitespace? (string-ref text (fx- i 1)))) (loop (fx- i 1)) i))])
     (and (fx> end 0) (memv (string-ref text (fx- end 1)) '(#\= #\> #\())
          (let* ([name (%word-before text n)] [index (and name (relation-column-index r name))] [choices (and index (field-labels (relation-column r index)))])
-           (and choices (map (lambda (v) (let ([v (string-append "'" v "'")]) (vector v v "value"))) choices))))))
+           (and choices (map (lambda (v) (let ([v (string-append "'" (doubled-quotes v) "'")]) (vector v v "value"))) choices))))))
 
 (define (%catalogue-of g)
   (let* ([r (database/grid:relation g)] [columns (map (lambda (f) (list (field-name f) (field-short-type f))) (vector->list (relation-columns r)))])
@@ -265,7 +265,7 @@
         [(%open-value text)
          => (lambda (found)
               (let* ([index (and (cdr found) (relation-column-index r (cdr found)))] [f (and index (relation-column r index))])
-                (values (car found) (if f (map (lambda (v) (vector (string-append v "'") (string-append v "'") "value")) (or (field-choices dialect f) '())) '()))))]
+                (values (car found) (if f (map (lambda (v) (let ([written (string-append (doubled-quotes v) "'")]) (vector written written "value"))) (or (field-choices dialect f) '())) '()))))]
         [(%compared-choices dialect r text) => (lambda (found) (values (string-length text) found))]
         [else
          (let-values ([(start found) (completions catalogue (string-append before text) (fx+ n (string-length text)) dialect)])
@@ -588,12 +588,12 @@
 (define (%marks g) (database/table:marks (database/grid:grid-table g)))
 (define (%key g i) (database/table:row-key (database/grid:grid-table g) i))
 
-(define (%rows-meant g)
+(define (rows-meant g)
   (let ([r (database/grid:rectangle g (views:current))])
     (if r (map (lambda (n) (fx+ n (vector-ref r 0))) (iota (fx+ 1 (fx- (vector-ref r 1) (vector-ref r 0))))) (let-values ([(i k) (%place g)]) (list i)))))
 
 (define (%mark-rows! who on?)
-  (let* ([g (%row-here who)] [rows (%rows-meant g)] [view (views:current)])
+  (let* ([g (%row-here who)] [rows (rows-meant g)] [view (views:current)])
     (for-each (lambda (i) (if on? (hashtable-set! (%marks g) (%key g i) #t) (hashtable-delete! (%marks g) (%key g i)))) rows)
     (%note-marks! g)
     (if (null? (cdr rows))
@@ -625,72 +625,6 @@
       (let*-values ([(i k) (database/grid:cell-at g (views:posn-point posn))] [(key) (values (%key g i))])
         (if (hashtable-contains? (%marks g) key) (hashtable-delete! (%marks g) key) (hashtable-set! (%marks g) key #t))
         (%note-marks! g)))))
-
-;;; Copying
-
-(define (%taken g)
-  (let* ([t (database/grid:grid-table g)] [r (database/grid:rectangle g (views:current))] [marks (%marks g)] [every (iota (database/grid:column-count g))])
-    (cond
-      [(fx> (hashtable-size marks) 0)
-       (let ([rows (list-sort fx< (filter values (map (lambda (key) (database/table:row-index t key)) (vector->list (hashtable-keys marks)))))])
-         (values rows every (fx- (hashtable-size marks) (length rows))))]
-      [r (values (%rows-meant g) (filter (lambda (k) (fx<= (vector-ref r 2) k (vector-ref r 3))) every) 0)]
-      [else (let-values ([(i k) (%place g)]) (values (list i) (list k) 0))])))
-
-(define (copy-text)
-  (let ([g (database/grid:in (views:current))])
-    (if (or (not g) (not (database/grid:some-row? g)))
-        "Copy the cell"
-        (let-values ([(rows ks left) (%taken g)])
-          (cond
-            [(fx> (hashtable-size (%marks g)) 0) (string-append "Copy " (plural (length rows) "marked row"))]
-            [(and (null? (cdr rows)) (null? (cdr ks))) "Copy the cell"]
-            [else (format "Copy ~a × ~a cells" (length rows) (length ks))])))))
-
-;; A value that was cut is read whole first: never is a part copied as if
-;; it were all.
-(define (%whole-rows t rows indexes)
-  (define (cut? i) (exists (lambda (index) (database/table:cut t i index)) indexes))
-  (define (shown i) (map (lambda (index) (database/table:value t i index)) indexes))
-  (if (not (exists cut? rows))
-      (map shown rows)
-      (let ([places (map (lambda (i)
-                           (and (cut? i)
-                                (let-values ([(page row) (database/table:held-place t i)])
-                                  (vector page row (map (lambda (index) (and (database/table:cut t i index) (field-name (relation-column (database/table:relation t) index)))) indexes)))))
-                      rows)])
-        (database/going:needs-connection! t)
-        (let ([whole (database/session:call (database/connections:lookups (database/table:connection t)) #f
-                       (lambda (link tell)
-                         (map (lambda (place)
-                                (and place
-                                     (map (lambda (name) (and name (car (whole-values link (vector-ref place 0) (vector-ref place 1) (list name))))) (vector-ref place 2))))
-                           places)))])
-          (map (lambda (i read)
-                 (if read
-                     (map (lambda (v r index) (if (database/table:cut t i index) r v)) (shown i) read indexes)
-                     (shown i)))
-            rows whole)))))
-
-(commands:define-command (copy)
-  "Copies the cell at point, the region's cells or the marked rows, whole, as text with tabs between the values."
-  (let* ([g (%row-here 'database/arranging:copy)] [view (views:current)] [t (database/grid:grid-table g)])
-    (let-values ([(rows ks left) (%taken g)])
-      (when (null? rows) (error 'database/arranging:copy (string-append (plural left "marked row") " not read, so nothing was copied")))
-      (let* ([values-taken (%whole-rows t rows (map (lambda (k) (database/grid:column-index g k)) ks))]
-             [text (copied-text values-taken (map (lambda (k) (database/grid:column-kind g k)) ks))] [one? (and (null? (cdr rows)) (null? (cdr ks)))] [v (caar values-taken)])
-        (kill-ring:push! (list text))
-        (views:set-mark! view #f)
-        (ask:message
-          (cond
-            [(not one?)
-             (string-append "Copied " (plural (length rows) "row") " of " (plural (length ks) "column")
-               (if (fx= left 0) "" (format ". ~a not read ~a left" (plural left "marked row") (if (fx= left 1) "was" "were"))))]
-            [(not v) "Copied NULL"]
-            [(bytevector? v) (string-append "Copied as hexadecimal, " (size-text (bytevector-length v)))]
-            [(string=? text "") "Copied an empty string"]
-            [(database/table:cut t (car rows) (database/grid:column-index g (car ks))) (string-append "Read and copied the whole value, " (size-text (bytevector-length (string->utf8 text))))]
-            [else (string-append "Copied " (let ([line (cell-text #f text #f)]) (if (fx> (string-length line) 80) (string-append (substring line 0 80) "…") line)))]))))))
 
 ;;; Menus
 

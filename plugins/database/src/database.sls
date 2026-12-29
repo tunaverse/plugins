@@ -7,7 +7,7 @@
         (database table) (database grid) (database look) (database going) (database moving) (database arranging) (database row) (database value)
         (database structure) (database connecting) (database form) (database tree)
         (sql) (database editor) (database runs) (database results) (database running) (database plan) (database history) (database names)
-        (database changes) (database waiting) (database editing) (database review) (database saving))
+        (database changes) (database waiting) (database editing) (database review) (database saving) (database copying))
 
 (define %self (current-owner))
 
@@ -128,15 +128,14 @@
       (database/look:title (database/going:object-text (database/table:schema t) (database/table:name t)))
       (if marks (database/look:text-button database/arranging:unmark-all marks "Unmark all  U") '())
       (cond
+        [(database/editing:bar-part view) => database/look:bar-end]
         [(not ready?) '()]
-        [(let ([w (database/table:waiting t)]) (and w (database/look:waiting-long? (cdr w)) w))
-         => (lambda (w)
-              (haml (:span.database-pending (:span (format "~a, ~a s" (car w) (exact (floor (database/look:seconds-since (cdr w)))))) (database/look:button database/arranging:stop "Stop" "C-c C-k" "Stop  C-c C-k"))))]
+        [(%waiting-on t) => values]
         [(database/table:changed-at t)
          => (lambda (at)
               (haml (:span.database-pending (:span (format "read before ~a at ~a" (database/table:changed-by t) (database/look:clock-text at))) (database/look:button database/arranging:refresh "Refresh" "g" "Read the rows again  g"))))]
         [else (database/look:about (database/look:text-button database/arranging:count-every-row (database/arranging:count-text g) "Count the rows  #"))])
-      (if ready?
+      (if (and ready? (not (database/editing:editing? view)))
           (database/look:bar-end
             (%waiting-part t)
             (if (fx> hidden 0) (database/look:text-button database/arranging:show-columns-menu (format "~a hidden" hidden) "Columns  c") '())
@@ -155,11 +154,12 @@
       (if (and d (eq? 'production (database/definitions:environment d))) (database/look:environment-tag d (database/table:connection-name t)) '())
       (database/look:title (database/row:title-text r))
       (database/look:bar-end
-        (database/look:actions
-          (database/look:icon-button previous-row-here 'chevron-up "Previous row" "p")
-          (database/look:icon-button next-row-here 'chevron-down "Next row" "n")
-          (database/look:icon-button show-row-menu 'menu "Menu" "?")
-          (database/look:icon-button database/row:leave 'close "Back to the rows" "q"))))))
+        (or (database/editing:bar-part view)
+            (database/look:actions
+              (database/look:icon-button previous-row-here 'chevron-up "Previous row" "p")
+              (database/look:icon-button next-row-here 'chevron-down "Next row" "n")
+              (database/look:icon-button show-row-menu 'menu "Menu" "?")
+              (database/look:icon-button database/row:leave 'close "Back to the rows" "q")))))))
 
 (define (%value-bar v view)
   (let* ([t (database/grid:grid-table (database/value:value-grid v))] [d (%definition-or-none (database/table:definition-name t))])
@@ -239,12 +239,19 @@
         (database/look:button database/plan:toggle-text (if (database/plan:text? p) "As steps" "As text") "t" "The database’s own text  t")
         (database/look:actions (database/look:icon-button show-plan-menu 'menu "Menu" "?"))))))
 
-(define (%results-bar r)
-  (let* ([e (database/results:editor r)] [subject (database/results:subject r)] [d (database/definitions:named (car subject))] [name (database/connecting:subject-text subject)] [entry (database/runs:running e)])
+(define (%waiting-on t)
+  (let ([w (database/table:waiting t)])
+    (and w (database/look:waiting-long? (cdr w))
+         (haml (:span.database-pending (:span (format "~a, ~a s" (car w) (exact (floor (database/look:seconds-since (cdr w))))))
+                 (database/look:button database/arranging:stop "Stop" "C-c C-k" "Stop  C-c C-k"))))))
+
+(define (%results-bar r view)
+  (let* ([g (database/grid:in view)] [e (database/results:editor r)] [subject (database/results:subject r)] [d (database/definitions:named (car subject))] [name (database/connecting:subject-text subject)] [entry (database/runs:running e)])
     (database/look:bar d name
       (if d (database/look:connection-mark show-connection-menu d name) '())
       (database/look:title "Results")
       (if (or (database/results:kept? r) (database/results:left-behind? r)) '() (%transaction-state e #f))
+      (or (and g (%waiting-on (database/grid:grid-table g))) '())
       (database/look:about (database/results:about-text r))
       (database/look:bar-end
         (if (and entry (not (database/results:kept? r)) (not (database/runs:entry-stopping entry))) (database/look:button database/results:stop "Stop" "C-c C-k" "Stop  C-c C-k") '())
@@ -261,7 +268,7 @@
 
 (define (show-bar view)
   (cond
-    [(database/results:in view) => (lambda (r) (%results-bar r))]
+    [(database/results:in view) => (lambda (r) (%results-bar r view))]
     [(database/editor:in view) => %editor-bar]
     [(database/plan:in view) => %plan-bar]
     [(database/review:in view) => (lambda (p) (%changes-bar p view))]
@@ -413,6 +420,7 @@
 
 (define (%here) (database/grid:in (views:current)))
 (define (%row?) (let ([g (%here)]) (and g (database/grid:some-row? g))))
+(define (%read?) (let ([g (%here)]) (and g (database/grid:relation g) #t)))
 (define (%reference)
   (let ([g (%here)])
     (and g (database/grid:some-row? g)
@@ -586,7 +594,10 @@
   (%shown-if %marked? "u" "Unmark" database/arranging:unmark)
   (%shown-if %marked? "U" "Unmark all" database/arranging:unmark-all)
   (%shown-if %row? "t" "Mark the others instead" database/arranging:mark-others))
-(transient:add! menu "Copy" (%shown-if %row? "w" database/arranging:copy-text database/arranging:copy))
+(transient:add! menu "Copy"
+  (%shown-if %row? "w" database/copying:copy-text database/copying:copy)
+  (%shown-if %row? "W" "Copy as…" database/copying:copy-as)
+  (%shown-if %read? "E" "Export…" database/copying:export))
 (transient:add! menu "Connection" (transient:command "@" %connection-text show-connection-menu))
 
 (transient:add! connection-menu "Connection"
@@ -651,8 +662,10 @@
   (%shown-if %row? "c" "Columns…" database/arranging:show-columns-menu)
   (%shown-if %row? "C-s" "Search the rows" isearch:forward))
 (transient:add! results-menu "Copy"
-  (%shown-if %row? "w" database/arranging:copy-text database/arranging:copy)
-  (%shown-if %message? "W" "Copy the message" database/results:copy-message))
+  (%shown-if %row? "w" database/copying:copy-text database/copying:copy)
+  (%shown-if %row? "W" "Copy as…" database/copying:copy-as)
+  (%shown-if (lambda () (and (not (%row?)) (%message?))) "W" "Copy the message" database/results:copy-message)
+  (%shown-if %row? "E" "Export…" database/copying:export))
 (transient:add! results-menu "Connection"
   (transient:command "C-t" "Transaction…" show-transaction-menu)
   (transient:command "@" %connection-text show-connection-menu))
@@ -727,13 +740,15 @@
   ("m" database/arranging:mark) ("t" database/arranging:mark-others) ("u" database/editing:unmark-or-put-back) ("U" database/arranging:unmark-all)
   ("e" database/editing:edit) ("N" database/editing:set-null) ("+" database/editing:new-row) ("C" database/editing:duplicate) ("d" database/editing:flag)
   ("X" database/editing:discard) ("C-/" database/editing:undo-change) ("x" database/review:show)
-  ("w" database/arranging:copy) ("z" database/editor:show-buffer) ("@" show-connection-menu) ("?" "h" show-menu) ("q" leave) ("C-c C-k" database/arranging:stop)
+  ("w" database/copying:copy) ("W" database/copying:copy-as) ("E" database/copying:export) ("z" database/editor:show-buffer) ("@" show-connection-menu) ("?" "h" show-menu) ("q" leave) ("C-c C-k" database/arranging:stop)
   ("<down-mouse-1>" "<double-down-mouse-1>" "<triple-down-mouse-1>" database/moving:select-cell)
   ("<mouse-1>" "<triple-mouse-1>" keys:ignore) ("<double-mouse-1>" database/editing:edit-clicked) ("<drag-mouse-1>" database/moving:select-cells)
   ("<down-mouse-3>" keys:ignore) ("<mouse-3>" menu-clicked))
-(keys:remap! database/grid:keymap editing:kill-ring-save database/arranging:copy)
+(keys:remap! database/grid:keymap editing:kill-ring-save database/copying:copy)
 (keys:remap! database/grid:keymap undo:undo database/editing:undo-change)
 (%bind! database/grid:reference-keymap ("<mouse-1>" "<double-mouse-1>" database/going:follow-clicked))
+(%bind! database/row:edit-keymap ("<mouse-1>" "<double-mouse-1>" database/editing:edit-clicked))
+(database/look:ignore-presses! database/row:edit-keymap)
 (%bind! term-keymap ("<mouse-1>" database/arranging:edit-condition-clicked))
 (%bind! remove-term-keymap ("<mouse-1>" database/arranging:remove-term-clicked))
 (for-each database/look:ignore-presses! (list term-keymap remove-term-keymap))
@@ -766,10 +781,10 @@
   (lambda (key) (keys:bind! database/results:keymap key (cdr (assoc key (keys:bindings database/grid:keymap)))))
   '("C-n" "<down>" "n" "SPC" "C-p" "<up>" "p" "S-SPC" "C-f" "<right>" "C-b" "<left>" "TAB" "S-TAB" "C-a" "<home>" "C-e" "<end>" "C-v" "<next>" "M-v" "<prior>" "M-<" "<" "M->" ">"
     "M-." "M-," "v" "c" "{" "}" "w" "@" "<down-mouse-1>" "<double-down-mouse-1>" "<triple-down-mouse-1>" "<mouse-1>" "<double-mouse-1>" "<triple-mouse-1>" "<drag-mouse-1>" "<down-mouse-3>"))
-(keys:remap! database/results:keymap editing:kill-ring-save database/arranging:copy)
+(keys:remap! database/results:keymap editing:kill-ring-save database/copying:copy)
 (%bind! database/results:keymap
-  ("RET" database/results:open-row) ("M-n" database/results:next-entry) ("M-p" database/results:previous-entry) ("l" database/results:keep) ("g" database/results:run-again) ("W" database/results:copy-message) ("?" "h" show-results-menu)
-  ("C-c C-t" show-transaction-menu) ("C-c C-k" database/results:stop) ("C-c C-z" database/running:show-results) ("C-c C-i" database/results:choose-connection) ("<mouse-3>" results-menu-clicked))
+  ("RET" database/results:open-row) ("M-n" database/results:next-entry) ("M-p" database/results:previous-entry) ("l" database/results:keep) ("g" database/results:run-again) ("W" database/copying:copy-as) ("E" database/copying:export) ("?" "h" show-results-menu)
+  ("C-c C-t" show-transaction-menu) ("C-c C-k" database/copying:stop) ("C-c C-z" database/running:show-results) ("C-c C-i" database/results:choose-connection) ("<mouse-3>" results-menu-clicked))
 (%bind! database/plan:keymap
   ("m" database/plan:measure) ("e" database/plan:estimate) ("t" database/plan:toggle-text) ("TAB" "RET" database/plan:toggle-step) ("w" database/plan:copy) ("C-c C-k" database/plan:stop) ("C-c C-z" database/running:show-results)
   ("n" editing:next-logical-line) ("p" editing:previous-logical-line) ("@" show-connection-menu) ("?" "h" show-plan-menu))

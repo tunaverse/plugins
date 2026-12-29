@@ -446,6 +446,7 @@
         (buffers:set-silent! b #t)
         (buffers:with-buffer b (options:set-local! views:cursor-visible #f views:wrap-lines #t files:offer-save? #f undo:limit 0))
         (buffers:set-read-only! b #t)
+        (database/going:note-pane! b (car (%page-subject p)) (cdr (%page-subject p)) #f #f)
         b))))
 
 (define (%buffer p)
@@ -758,6 +759,8 @@
            (when (or (not (production? p))
                      (ask:yes-or-no? (format "~a is production. Write ~a to ~a? " (%name p) (plural (length changes) "change")
                                        (database/going:join-names (map (lambda (t) (database/going:object-text (car t) (cdr t))) (%tables-of changes))))))
+             (unless (eq? c (database/connecting:open-of subject))
+               (error who "You connected again or disconnected since you were asked. Nothing was written; apply again"))
              ;; What is written is what was asked about, or nothing.
              (unless (%same? changes (%taken p only))
                (error who "The changes are not those you were asked about. Nothing was written"))
@@ -1170,7 +1173,7 @@
        (cond
          [(pair? (database/waiting:subjects))
           (format "~a not applied~a. ~a Tuna without ~a? " (%connections-with-changes) (if open (string-append ", and " open) "") leave
-            (if (and (= 1 (database/waiting:total)) (not open)) "it" "them"))]
+            (if (and (= 1 (database/waiting:change-count)) (not open)) "it" "them"))]
          [open (format "~a. ~a Tuna without it? " open leave)]
          [else #f]))]))
 

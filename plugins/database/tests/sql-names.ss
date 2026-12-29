@@ -202,3 +202,20 @@
     (for-each
       (lambda (file) (let-values ([(status output) (test-runner:run-file file home)]) (check-equal? '(0 "") (list status output))))
       '("sql/before.ss" "sql/after.ss"))))
+
+(test "an enumeration's values are offered in a string compared with its column"
+  (run! "pg" "a.sql" "select 1")
+  (test-runner:wait-until (lambda () (database/names:catalogue (editor))))
+  (for-each
+    (lambda (marked)
+      (check-equal? '("pending'" "paid'" "sent'") (map car (offered "pg" marked)))
+      (press! "C-g"))
+    '("select * from orders where status = '⌁" "select * from orders o where o.status <> '⌁" "select * from orders where status in ('paid', '⌁" "select * from orders where status not in ('⌁"))
+  (sql! "pg" "a.sql" "select * from orders where status = 'se⌁")
+  (press! "C-M-i")
+  (check-equal? "select * from orders where status = 'sent'" (text))
+  (sql! "pg" "a.sql" "select * from orders where status = 'pai⌁'")
+  (press! "C-M-i")
+  (check-equal? "select * from orders where status = 'paid'" (text))
+  (check-equal? '() (offered "pg" "select * from orders where note = '⌁"))
+  (press! "C-g"))

@@ -1,7 +1,7 @@
 (library (database shown)
   (export field-kind field-short-type short-type field-choices
-          cell-text cell-word cell-breaks whole-text copied-text one-line squeezed
-          size-text grouped rounded-text about-rows plural text-columns fitted-width default-width widest narrowest
+          cell-text cell-word cell-breaks whole-text one-line squeezed
+          size-text grouped rounded-text about-rows plural text-columns fitted-width default-width natural-width doubled-quotes widest narrowest
           json-layout json-colours
           make-new-reference new-reference? new-reference-name real-value? json-compact)
   (import (chezscheme) (database rows) (database catalogue))
@@ -147,37 +147,6 @@
 
   (define (whole-text kind v) (value-text kind v))
 
-  (define (hexadecimal bytes)
-    (let ([s (make-string (fx* 2 (bytevector-length bytes)))] [digits "0123456789abcdef"])
-      (do ([i 0 (fx+ i 1)]) ((fx= i (bytevector-length bytes)) s)
-        (let ([b (bytevector-u8-ref bytes i)])
-          (string-set! s (fx* 2 i) (string-ref digits (fxsrl b 4)))
-          (string-set! s (fx+ (fx* 2 i) 1) (string-ref digits (fxand b 15)))))))
-
-  (define (quoted s)
-    (if (exists (lambda (c) (memv c '(#\tab #\newline #\return #\"))) (string->list s))
-        (string-append "\"" (apply string-append (map (lambda (c) (if (char=? c #\") "\"\"" (string c))) (string->list s))) "\"")
-        s))
-
-  ;; One value alone is copied as it is; among others a value with a tab,
-  ;; a line break or a quotation mark is quoted as spreadsheets read it.
-  (define (copied-text rows kinds)
-    (define (text kind v)
-      (cond [(not v) "NULL"] [(eq? v 'default) "DEFAULT"] [(new-reference? v) (new-reference-name v)] [(bytevector? v) (string-append "\\x" (hexadecimal v))] [else (value-text kind v)]))
-    (if (and (pair? rows) (null? (cdr rows)) (null? (cdar rows)))
-        (text (car kinds) (caar rows))
-        (call-with-string-output-port
-          (lambda (p)
-            (for-each
-              (lambda (row)
-                (let loop ([row row] [kinds kinds] [first? #t])
-                  (unless (null? row)
-                    (unless first? (put-char p #\tab))
-                    (put-string p (quoted (text (car kinds) (car row))))
-                    (loop (cdr row) (cdr kinds) #f)))
-                (put-char p #\newline))
-              rows)))))
-
   ;;; Numbers and widths
 
   (define (grouped n)
@@ -241,8 +210,13 @@
     (let ([content (fold-left (lambda (n s) (fxmax n (text-letters s))) 0 texts)])
       (fxmax (head-width f marks) (fxmin most (fx+ content after padding)))))
 
+  (define (natural-width f marks after texts) (fitted-width f marks after texts widest))
+
   (define (default-width kind f marks after texts)
     (fitted-width f marks after texts (cond [(eq? kind 'json) 40] [(and (eq? kind 'text) (not (equal? "uuid" (field-type f)))) 34] [else 44])))
+
+  (define (doubled-quotes s)
+    (apply string-append (map (lambda (c) (if (char=? c #\') "''" (string c))) (string->list s))))
 
   ;;; JSON
 

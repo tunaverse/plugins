@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (eval-test caught-reports) (test-runner) (test-user) (buffers) (views) (layout) (keys) (options) (kill-ring) (echo-area) (command-picker)
+(import (tuna) (test) (eval-test caught-reports) (test-runner) (test-user) (buffers) (views) (layout) (keys) (options) (kill-ring) (echo-area) (command-picker) (minibuffer)
         (isearch) (undo) (jump-history) (database) (database table) (database grid) (database going) (database connections) (database definitions)
         (database-test server) (only (database terms) term-column) (database-test shop))
 
@@ -453,3 +453,18 @@
   (press! "f =")
   (check-equal? '("id") (map term-column (database/table:terms (database-test/shop:table))))
   (check-equal? '(("id" . #t)) (database/table:order (database-test/shop:table))))
+
+(test "a value with a quotation mark is completed with the mark doubled"
+  (database-test/server:psql "shop" "create type mood as enum ('it''s ok')" "create table moods (id int primary key, st mood)" "insert into moods values (1, 'it''s ok')")
+  (database-test/shop:forget-tables!)
+  (for-each
+    (lambda (typed wanted)
+      (open! "pg" "moods")
+      (press! "/")
+      (type! typed)
+      (press! "TAB")
+      (check-equal? wanted (minibuffer:input (minibuffer:current-prompt)))
+      (press! "C-g"))
+    '("st = 'it" "st = ")
+    '("st = 'it''s ok'" "st = 'it''s ok'")))
+

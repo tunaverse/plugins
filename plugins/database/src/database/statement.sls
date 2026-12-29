@@ -141,6 +141,8 @@
                     (let* ([sign (fx+ fraction 1)] [power (if (one-of? sign #\- #\+) (fx+ sign 1) sign)] [end (digits power)])
                       (and (fx> end power) (fx= end n))))))))
 
+  (define (negative-zero? s) (and (char=? #\- (string-ref s 0)) (zero? (string->number s))))
+
   ;; A backslash is ordinary in '…' only while standard_conforming_strings
   ;; is on, and means itself doubled in E'…' whatever is set.
   (define (postgres-string s)
@@ -156,7 +158,8 @@
       [(bytevector? v) (string-append "'\\x" (hexadecimal v) "'::bytea")]
       [(number? v) (number->string v)]
       [(and (equal? type "boolean") (assoc v '(("t" . "true") ("f" . "false")))) => cdr]
-      [(and (member type number-types) (plain-number? v)) v]
+      ;; -0 unquoted is the integer 0 negated, which loses a float's sign.
+      [(and (member type number-types) (plain-number? v) (not (negative-zero? v))) v]
       ;; Beside a real, 1.1 is of double precision and equals none.
       [(equal? type "real") (string-append (postgres-string v) "::real")]
       [else (postgres-string v)]))

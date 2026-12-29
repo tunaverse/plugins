@@ -279,6 +279,12 @@
       (lambda (file) (let-values ([(status output) (test-runner:run-file file home)]) (check-equal? '(0 "") (list status output))))
       '("screens/before.ss" "screens/after.ss"))))
 
+(test "after a restart a view that showed the row view or Changes shows the table or is gone"
+  (let ([home (string-append (getenv "HOME") "/panes")])
+    (for-each
+      (lambda (file) (let-values ([(status output) (test-runner:run-file file home)]) (check-equal? '(0 "") (list status output))))
+      '("screens/panes-before.ss" "screens/panes-after.ss"))))
+
 (test "the tree lets go of a table whose buffer is killed"
   (tree!)
   (database-test/shop:open! "lite" "orders")

@@ -66,7 +66,23 @@
   (check-equal? "M" (js "document.querySelector('.database-mark[data-change]').textContent.trim()"))
   (check (js "!document.querySelector('.database-cell[data-editing]')")))
 
-(test "a click on a value of the list takes it, and the buttons under the editor set NULL"
+(test "a click on the row below an editor keeps what was typed and nothing else, since nothing covers that row"
+  (let ([before (cell-place 3 "note")])
+    (double-click! before)
+    (check-equal? before (cell-place 3 "note")))
+  (check (js "!document.querySelector('.database-edit')"))
+  (type! "kept")
+  (let ([before (length (waiting))] [below (cell-place 4 "note")])
+    (check (js (format "document.elementFromPoint(~a, ~a).closest('.database-cell') !== null" (car below) (cadr below))))
+    (click! below)
+    (check-equal? (+ before 1) (length (waiting)))
+    (check-equal? '(("note" . "kept")) (change-wanted (car (reverse (waiting)))))
+    (check (js "!document.querySelector('.database-cell[data-editing]')")))
+  (click! (cell-place 3 "note"))
+  (press! "u")
+  (check-equal? 1 (length (waiting))))
+
+(test "a click on a value of the list takes it, and the buttons in the bar set NULL"
   (double-click! (cell-place 2 "status"))
   (check (js "!!document.querySelector('.database-edit .database-pick')"))
   (click! (place "[...document.querySelectorAll('.database-edit [role=option], .database-edit .database-pick')].find((e) => e.textContent.trim() === 'paid')"))

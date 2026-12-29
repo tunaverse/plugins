@@ -52,3 +52,12 @@
   (press! "x")
   (check-equal? 2 (js "document.querySelectorAll('.database-change-actions').length"))
   (check (js "[...document.querySelectorAll('.database-change-actions')].every((e) => getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility === 'visible')")))
+
+(test "in the row view one tap on a field's button edits it, and a list's values are buttons, which WebKit gives a tap to"
+  (database-test/shop:open! "pg" "orders")
+  (settle!)
+  (press! "V")
+  (tap! (string-append (shown ".database-field-edit") ".at(1)") 1)
+  (check (js "!!document.querySelector('.database-field-value[data-editing]')"))
+  (check (js "[...document.querySelectorAll('.database-pick')].length > 0 && [...document.querySelectorAll('.database-pick')].every((e) => e.tagName === 'BUTTON')"))
+  (press! "C-g"))
