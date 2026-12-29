@@ -3,7 +3,7 @@
 (import (buffers) (document) (views) (modes) (text) (layout) (files) (undo) (editing) (completion) (commands) (faces) (web)
         (hooks) (options) (tables) (ask) (only (plugins locks) try-lock-file! unlock-file!) (only (files paths) true-path)
         (only (mime) make-message-id)
-        (mail store) (mail send) (mail on-thread) (mail parts) (mail cleanup) (mail draft) (mail address) (mail html))
+        (mail store) (mail send) (mail accounts) (mail on-thread) (mail parts) (mail cleanup) (mail draft) (mail address) (mail html))
 
 (define %self (current-owner))
 
@@ -542,11 +542,21 @@
 ;; once: a vector once read, else reading or why it failed.
 (define %addresses (make-weak-eq-hashtable))
 
+;; notmuch refuses every reading until the first inbox of a new account has
+;; made the index.
+(define (%index-to-come?)
+  (and (exists mail/accounts:expected (mail/accounts:in-use))
+       (guard (c [(mail/store:failed-condition? c) #t]) (mail/store:count "*") #f)))
+
+(define (%forget-unfetched!)
+  (vector-for-each (lambda (b) (when (eq? (eq-hashtable-ref %addresses b #f) 'unfetched) (eq-hashtable-delete! %addresses b)))
+    (hashtable-keys %addresses)))
+
 (define (%read-addresses! b)
   (eq-hashtable-set! %addresses b 'reading)
   (%in-own-task
     (lambda ()
-      (let ([found (guard (c [(mail/store:failed-condition? c) (condition-message c)])
+      (let ([found (guard (c [(mail/store:failed-condition? c) (if (%index-to-come?) 'unfetched (condition-message c))])
                      (list->vector (map (lambda (a) (clean-text a)) (mail/store:addresses))))])
         (when (buffers:live? b) (eq-hashtable-set! %addresses b found))))))
 
@@ -560,9 +570,13 @@
         (cond
           [(vector? found) found]
           [else
-           (when (or (not found) (string? found)) (%read-addresses! b))
+           (when (or (not found) (string? found) (eq? found 'unfetched)) (%read-addresses! b))
            (when asked?
-             (ask:message (if (string? found) (format "Could not read the addresses: ~a" found) "Reading the addresses you write to…")))
+             (ask:message
+               (cond
+                 [(string? found) (format "Could not read the addresses: ~a" found)]
+                 [(eq? found 'unfetched) "No addresses to complete until the inbox is fetched"]
+                 [else "Reading the addresses you write to…"])))
            #f]))))
 
 (define (%person-at doc point)
@@ -740,6 +754,7 @@
 (define (%draft-path? path) (string=? (path-last path) mail/send:draft-file-name))
 
 (hooks:add! mode-hook %set-up!)
+(hooks:add! mail/store:changed %forget-unfetched!)
 (hooks:add! files:after-visit %take-up! 10)
 (hooks:add! files:before-save %note-gone!)
 (hooks:add! files:after-save %note-saved)

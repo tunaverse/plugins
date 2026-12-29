@@ -858,8 +858,13 @@
 (define (go-to-message! view n)
   (%check-view 'mail/view:go-to-message! view)
   (unless (fixnum? n) (assertion-violation 'mail/view:go-to-message! "not a number" n))
-  (let* ([b (views:buffer view)] [point (views:point view)] [sections (ui:top-sections b)]
-         [at (lambda (s) (let ([start (ui:section-heading-start s)]) (or (buffers:stop b start) start)))]
+  (let* ([b (views:buffer view)] [sections (ui:top-sections b)]
+         [stop (lambda (p) (or (buffers:stop b p) p))]
+         ;; A key can be handled after a re-read has written point's heading
+         ;; anew and before views has put point back on a stop, and point
+         ;; would then stand before its own heading.
+         [point (stop (views:point view))]
+         [at (lambda (s) (stop (ui:section-heading-start s)))]
          [candidates (if (fx< n 0)
                          (reverse (filter (lambda (s) (fx< (at s) point)) sections))
                          (filter (lambda (s) (fx> (at s) point)) sections))])

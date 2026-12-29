@@ -109,6 +109,62 @@
     (%tell-of-writing!)
     (when (and (not open?) (eq? search mail/list:drafts)) (mail/list:to-top! b))))
 
+;;; A list whose inbox has not come
+
+;; The addresses whose inboxes are awaited, and what shows then for a user
+;; who waits at the accounts.
+(define %awaited #f)
+
+(define %arrivals 0)
+
+(define (%await! accounts show) (set! %awaited (cons (map mail/accounts:address accounts) show)))
+
+;; notmuch makes the index only once an inbox has come, and until then
+;; refuses every reading.
+(define (%count-or-none query) (guard (c [(mail/store:failed-condition? c) #f]) (mail/store:count query)))
+
+;; An account that is told of as fetching the rest has its inbox, though it
+;; can be empty.
+(define (%inbox-to-come? accounts query)
+  (and (pair? accounts)
+       (let ([n (%count-or-none query)])
+         (or (not n)
+             (and (= n 0) (not (exists (lambda (a) (eq? (mail/sync:account-stage a) 'rest)) accounts)))))))
+
+;; The accounts stand where the list would, since they tell how far the
+;; fetch is, or why it failed and what to do. An inbox that came while this
+;; was decided is not waited for.
+(define (%accounts-instead! accounts arrivals show . display)
+  (cond
+    [(not (fx= arrivals %arrivals)) (show)]
+    [else
+     (unless (null? accounts)
+       (%await! accounts show)
+       (cond
+         [(not (or (mail/sync:running?) (mail/accounts:changing?)))
+          (ask:message "The first fetch is not over; G goes on with it")]
+         [(not (exists (lambda (a) (eq? (mail/sync:account-stage a) 'rest)) accounts))
+          (ask:message "The inbox is being fetched; it opens when it is here")]))
+     (apply mail/setup:show! display)]))
+
+(define (%list-when-inbox-here! accounts query show . display)
+  (let ([arrivals %arrivals] [pending (filter mail/accounts:expected accounts)])
+    (if (%inbox-to-come? pending query)
+        (apply %accounts-instead! pending arrivals show display)
+        (show))))
+
+(define (%show-mail-inbox!)
+  (%show-search! mail/list:inbox)
+  (%tell-of-problems!))
+
+;; The list of drafts holds those on this computer too, which no fetch
+;; brings, so it waits only for the index.
+(define (%open-search! search . display)
+  (let ([show (lambda () (apply %show-search! search display))])
+    (if (and (eq? search mail/list:drafts) (exists mail/accounts:expected (mail/accounts:in-use)) (%count-or-none "*"))
+        (show)
+        (apply %list-when-inbox-here! (mail/accounts:in-use) "*" show display))))
+
 ;; A Tuna that ended between a move of mail and its index left notmuch
 ;; behind the files, so the inbox is indexed as well as shown.
 (commands:define-command (mail)
@@ -120,13 +176,14 @@
      (unless (mail/accounts:missing-folder) (mail/store:index!))]
     [(null? (tables:entries mail/store:accounts)) (mail/setup:show!)]
     [else
-     (mail/setup:refresh!)
-     (cond
-       [(or (> (mail/setup:problems) 0) (exists mail/accounts:expected (mail/accounts:in-use))) (mail/setup:show!)]
-       [else
-        (mail/store:index!)
-        (%show-search! mail/list:inbox)
-        (%tell-of-problems!)])])
+     (let ([arrivals %arrivals])
+       (mail/setup:refresh!)
+       (let ([pending (filter mail/accounts:expected (mail/accounts:in-use))])
+         (cond
+           [(or (> (mail/setup:problems) 0) (pair? pending)) (%accounts-instead! pending arrivals %show-mail-inbox!)]
+           [else
+            (mail/store:index!)
+            (%show-mail-inbox!)])))])
   (void))
 
 (commands:define-command (accounts)
@@ -167,7 +224,7 @@
 
 (commands:define-command (go-to-list [search (%read-saved-search)])
   "Shows the list of SEARCH, read by its key in mail/list:saved-searches."
-  (%show-search! search)
+  (%open-search! search)
   (void))
 
 (hooks:define-hook entered
@@ -218,12 +275,12 @@
 
 (commands:define-command (open-folder [search (mail/folders:chosen-search)])
   "Shows the list of SEARCH, by default of the row at point or clicked, in the view that showed mail last, or else in another view."
-  (%show-search! search %in-mail-view)
+  (%open-search! search %in-mail-view)
   (void))
 
 (define (%show-query! query hidden?)
   (let ([query (if (for-all char-whitespace? (string->list query)) "*" query)])
-    (mail/list:show! query query hidden?)
+    (%list-when-inbox-here! (mail/accounts:in-use) "*" (lambda () (mail/list:show! query query hidden?)))
     (void)))
 
 (define (%read-query hidden? initial)
@@ -612,16 +669,16 @@
 (commands:define-command (open-account)
   "Shows the inbox of the account at point."
   (%check-in-accounts 'mail:open-account)
-  (let* ([name (mail/setup:account-here)] [account (tables:ref mail/store:accounts name)])
-    (mail/list:show! (string-append name " inbox") (mail/store:role-query (mail/store:role inbox) account) #f)
+  (let* ([name (mail/setup:account-here)] [account (tables:ref mail/store:accounts name)]
+         [query (mail/store:role-query (mail/store:role inbox) account)])
+    (%list-when-inbox-here! (filter (lambda (a) (string=? name (mail/accounts:address a))) (mail/accounts:in-use)) query
+      (lambda () (mail/list:show! (string-append name " inbox") query #f)))
     (void)))
-
-(define %adding #f)
 
 (commands:define-command (add-account)
   "Asks for an address and what else a mail account needs, finds its servers, signs in to both and starts to fetch its mail. Nothing is kept before the last answer."
   (unless (%current-in? mail/setup:mode) (mail/setup:show!))
-  (set! %adding (mail/questions:add!))
+  (%await! (list (mail/questions:add!)) (lambda () (%show-search! mail/list:inbox)))
   (void))
 
 (commands:define-command (change-password)
@@ -645,15 +702,18 @@
   (%check-in-accounts 'mail:move-folder)
   (mail/questions:move-folder!))
 
-;; The user who added an account and waits where it stands sees its inbox;
-;; one who has gone on with something else is left there.
-(define (%show-first-inbox! accounts)
-  (when (and %adding (exists (lambda (a) (string=? (mail/accounts:address a) (mail/accounts:address %adding))) accounts))
-    (set! %adding #f)
-    (when (and (mail/setup:shown?) (not (mail/setup:busy?)))
-      (%in-own-task (lambda () (%show-search! mail/list:inbox))))))
+;; The user who waits at the accounts sees the list; one who has gone on
+;; with something else is left there. An index that failed is told of by
+;; the fetch.
+(define (%show-awaited! accounts)
+  (set! %arrivals (fx+ %arrivals 1))
+  (when (and %awaited (exists (lambda (a) (member (mail/accounts:address a) (car %awaited))) accounts))
+    (let ([show (cdr %awaited)])
+      (set! %awaited #f)
+      (when (and (mail/setup:shown?) (not (mail/setup:busy?)))
+        (%in-own-task (lambda () (when (%count-or-none "*") (show))))))))
 
-(hooks:add! mail/sync:inbox-here %show-first-inbox!)
+(hooks:add! mail/sync:inbox-here %show-awaited!)
 (for-each (lambda (key command) (keys:bind! mail/setup:keymap key command))
   '("RET" "a" "p" "t" "c" "D" "f")
   (list open-account add-account change-password toggle-two-way change-account remove-account move-folder))

@@ -457,9 +457,11 @@
     (join-task %runner)
     (void)))
 
+;; The fetch is started before the change is told, or an account just added
+;; would be drawn for a moment as one nothing fetches.
 (define (%fetch-changed!)
-  (account-changed)
-  (when (pair? (mail/accounts:in-use)) (%start! #t)))
+  (when (pair? (mail/accounts:in-use)) (%start! #t))
+  (account-changed))
 
 (define (run)
   (for-each (lambda (a) (%state-held?-set! (%state-of a) #f)) (mail/accounts:in-use))

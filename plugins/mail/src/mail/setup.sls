@@ -156,6 +156,9 @@
       (cond
         [(mail/accounts:missing-folder) (if fetched (list (%line-datum 'state (tone hint) (string-append "Fetched " (when-text fetched)))) '())]
         [(and (mail/accounts:expected a) (mail/sync:account-stage a)) (%first-fetch-lines a)]
+        ;; A refused password's own line says what to do.
+        [(and (mail/accounts:expected a) (not (mail/sync:running?)) (not (mail/accounts:changing?)) (not (mail/sync:account-held? a)))
+         (list (%line-datum 'next (tone hint) "The first fetch is not over. G goes on with it"))]
         [failure '()]
         [fetched (list (%line-datum 'state (tone ok) (string-append "Fetched " (when-text fetched))))]
         [else '()]))))
@@ -323,11 +326,15 @@
     (buffers:set-read-only! b #t)
     b))
 
-(define (show!)
-  (let* ([made? (not (open?))] [b (or (buffers:find %name) (call-as-owner %self %make-buffer!))])
-    (when made? (%write!))
-    (layout:switch-to-buffer b)
-    (refresh!)))
+(define show!
+  (case-lambda
+    [() (show! layout:switch-to-buffer)]
+    [(display)
+     (unless (procedure? display) (assertion-violation 'mail/setup:show! "not a procedure" display))
+     (let* ([made? (not (open?))] [b (or (buffers:find %name) (call-as-owner %self %make-buffer!))])
+       (when made? (%write!))
+       (display b)
+       (refresh!))]))
 
 (define (shown?) (let ([b (buffers:find %name)]) (and b (eq? b (views:buffer (layout:selected-view))))))
 

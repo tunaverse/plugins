@@ -330,6 +330,28 @@
     (layout:switch-to-buffer inbox)
     (buffers:kill! found)))
 
+;; A re-read writes a heading anew when its message's read mark changes, which
+;; leaves point on the node's start, where no cursor stands, until the batch
+;; ends. A key can be handled before that.
+(test "n and p go on from the message point is in while its heading has just been written anew"
+  (mail-test/screens:open-thread! "Settled")
+  (press-until-point-at! "C-u 9 p" "Fay")
+  (let* ([view (mail-test/screens:view)] [b (mail-test/screens:shown)]
+         [written-anew!
+           (lambda ()
+             (let* ([start (ui:section-heading-start (ui:section-at view))] [end (document:node-end (document:token (buffers:document b) start))]
+                    [heading (buffers:piece b start end)])
+               (buffers:splice! b start end (document:from-datum ""))
+               (buffers:splice! b start start heading)
+               (check-equal? start (views:point view))))])
+    (written-anew!)
+    (mail/view:go-to-message! view 1)
+    (check (starts? (mail-test/screens:heading-at-point) "Gus"))
+    (written-anew!)
+    (mail/view:go-to-message! view -1)
+    (check (starts? (mail-test/screens:heading-at-point) "Fay")))
+  (mail-test/screens:press-until-shown! "q" "*mail: inbox*"))
+
 (define (closed-buffers-alive open)
   (let ([closed '()])
     (for-each
