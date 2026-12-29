@@ -425,15 +425,15 @@
   (let* ([form (%here 'database/form:save)] [view (views:current)])
     (%take-form! form view)
     (let* ([d (%definition-of form #f)] [name (database/definitions:name d)] [old (%form-old form)] [password (%password-for form d)])
-      (when (and old (not (database/connecting:may-leave-all? (database/definitions:name old) "Save this and connect anew")))
-        (error 'database/form:save "The connection is as it was"))
       (when old
-        (let ([old-name (database/definitions:name old)])
+        (let* ([old-name (database/definitions:name old)]
+               ;; Their rows are another's, by the same name or not.
+               [another? (not (and (string=? old-name name) (equal? (database/definitions:settings old) (database/definitions:settings d))
+                                   (equal? (database/definitions:reach old) (database/definitions:reach d))))])
+          (unless (database/connecting:may-leave-all? old-name "Save this and connect anew" another?)
+            (error 'database/form:save "The connection is as it was"))
           (for-each (lambda (c) (when (string=? old-name (database/definitions:name (database/connections:definition c))) (database/connections:close! c))) (database/connections:all))
-          ;; Their rows are another's, by the same name or not.
-          (unless (and (string=? old-name name) (equal? (database/definitions:settings old) (database/definitions:settings d))
-                       (equal? (database/definitions:reach old) (database/definitions:reach d)))
-            (database/structure:forget-connection! old-name))))
+          (when another? (database/structure:forget-connection! old-name))))
       (database/definitions:put! d)
       ;; What belongs to it by its name goes over before the old one goes.
       (when (and old (not (string=? (database/definitions:name old) name)))

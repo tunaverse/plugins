@@ -151,7 +151,7 @@
   (define (kind-of code)
     (cond
       [(not code) 'other]
-      [(assoc code '(("57014" . interrupted) ("55P03" . locked) ("42501" . denied) ("25006" . read-only) ("42P01" . missing)
+      [(assoc code '(("57014" . interrupted) ("55P03" . locked) ("40P01" . locked) ("42501" . denied) ("25006" . read-only) ("42P01" . missing)
                      ("42703" . missing) ("3F000" . missing)))
        => cdr]
       [else 'other]))
@@ -375,7 +375,7 @@
     (make-driver 'postgres postgres-dialect prepare connect!
       close-connection! abandon
       (lambda (h) (let ([c (handle-connection h)]) (and c (pg-interrupt c))))
-      failure-from run read-only check
+      failure-from run read-only check (lambda (h) (void))
       (lambda (h) (pg-transaction-status (open-connection h)))
       (lambda (h) #f)
-      holds? handle-about postgres-catalogue parameter-types touched)))
+      holds? handle-about postgres-catalogue parameter-types touched (lambda (h proc) (void)))))

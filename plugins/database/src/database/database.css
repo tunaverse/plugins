@@ -579,6 +579,98 @@
     white-space: nowrap;
   }
 
+  .database-row-new {
+    --database-row-background: var(--database-new-background, color-mix(in oklab, var(--tuna-added-surface) 70%, var(--tuna-surface)));
+  }
+
+  .database-row-deleted {
+    --database-row-background: var(--database-deleted-background, color-mix(in oklab, var(--tuna-removed-surface) 70%, var(--tuna-surface)));
+    color: var(--tuna-text-muted);
+  }
+
+  .database-row-deleted > .line {
+    text-decoration: line-through;
+  }
+
+  .database-mark[data-change="new"] {
+    --database-mark-color: var(--tuna-added);
+  }
+
+  .database-mark[data-change="changed"] {
+    --database-mark-color: var(--tuna-changed);
+  }
+
+  .database-mark[data-change="deleted"] {
+    --database-mark-color: var(--tuna-removed);
+  }
+
+  .view .view-gutter-cell:has(> .database-mark[data-change]) {
+    background-color: transparent;
+  }
+
+  /* On a tinted ground the fainter text would fall under 4.5:1. */
+  .database-row:is(.database-row-new, .database-row-changed, .database-row-deleted) .database-word:not(.database-required) {
+    color: var(--tuna-text-muted);
+  }
+
+  .database-required {
+    color: var(--database-required-text, var(--tuna-warning));
+  }
+
+  .database-cell[data-change] {
+    background-color: var(--database-changed-background, var(--tuna-changed-surface));
+    box-shadow: inset var(--tuna-border-width-3) 0 var(--database-changed-edge, var(--tuna-changed));
+  }
+
+  .database-cell[data-change] > .database-word {
+    color: inherit;
+  }
+
+  .database-cell[data-editing] {
+    z-index: 3;
+    overflow: visible;
+    justify-self: start;
+    inline-size: max-content;
+    min-inline-size: 100%;
+    color: var(--tuna-text);
+    background-color: var(--tuna-surface-raised);
+    box-shadow: var(--tuna-shadow-3);
+    cursor: text;
+  }
+
+  .database-cell[data-editing][data-align="end"] {
+    justify-self: end;
+  }
+
+  .database-cell[data-editing][data-frozen] {
+    position: sticky;
+  }
+
+  /* Capped at the room beside its anchor it would be cut there, and never
+     try the other side. */
+  .float-child.anchored:has(.database-edit) {
+    max-inline-size: none;
+  }
+
+  .layout-view:has(> .view .database-edit) {
+    --views-scroll-bar-gutter: auto;
+    --views-padding-inline: 0px;
+  }
+
+  .database-edit {
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    font-variant-numeric: tabular-nums;
+    white-space: pre;
+  }
+
+  .database-pick {
+    display: grid;
+    grid-template-columns: minmax(3.5rem, max-content) max-content;
+    column-gap: var(--tuna-space-4);
+    padding-inline: var(--tuna-space-2);
+  }
+
   /* ---- The columns' names ---- */
 
   .database-head {
@@ -879,6 +971,193 @@
     --ui-button-padding: var(--tuna-space-3);
     --ui-button-border: transparent;
     font-size: var(--tuna-font-size-ui-small);
+  }
+
+  .database-field[data-change] .database-field-name::after {
+    content: " •";
+    color: var(--tuna-changed);
+    font-weight: var(--tuna-font-weight-bold);
+  }
+
+  .database-field-was {
+    display: block;
+    color: var(--tuna-text-muted);
+    text-decoration: line-through;
+  }
+
+  .database-field-value[data-editing] {
+    display: inline-block;
+    min-inline-size: 100%;
+    box-sizing: border-box;
+    outline: var(--tuna-border-width-2) solid var(--database-current-cell-focus-border, var(--tuna-focus));
+    outline-offset: var(--tuna-border-width);
+    border-radius: var(--tuna-radius-1);
+    background-color: var(--tuna-surface-raised);
+    cursor: text;
+  }
+
+  .database-page .ui-section-heading {
+    display: flex;
+  }
+
+  .database-page .ui-section-heading > .line {
+    flex: 1 1 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    min-inline-size: 0;
+    white-space: pre-wrap;
+  }
+
+  .database-change-actions {
+    margin-inline-start: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--tuna-space-2);
+    padding-inline-end: var(--tuna-space-2);
+    visibility: hidden;
+  }
+
+  .layout-view.selected .ui-section.current .database-change-actions {
+    visibility: visible;
+  }
+
+  @media (hover: hover) {
+    .ui-section-heading:hover > .database-change-actions {
+      visibility: visible;
+    }
+  }
+
+  @media (hover: none) {
+    .database-change-actions {
+      visibility: visible;
+    }
+  }
+
+  .database-change-actions .ui-button {
+    --ui-button-padding: var(--tuna-space-3);
+    --ui-button-border: transparent;
+    font-size: var(--tuna-font-size-ui-small);
+    line-height: 1.25rem;
+    white-space: nowrap;
+  }
+
+  .database-letter {
+    display: inline-block;
+    min-inline-size: 1.5ch;
+    font-weight: var(--tuna-font-weight-bold);
+  }
+
+  .database-letter-add {
+    color: var(--tuna-added);
+  }
+
+  .database-letter-edit {
+    color: var(--tuna-changed);
+  }
+
+  .database-letter-delete {
+    color: var(--tuna-removed);
+  }
+
+  .database-tag {
+    margin-inline-start: var(--tuna-space-2);
+    font-weight: var(--tuna-font-weight-regular);
+    color: var(--database-failed-text, var(--tuna-error));
+  }
+
+  .database-page .ui-section > :not(.ui-section-heading) {
+    padding-inline-start: var(--tuna-space-6);
+  }
+
+  .database-page > .database-muted {
+    padding-inline: var(--tuna-space-6);
+  }
+
+  .database-compare {
+    display: grid;
+    grid-template-columns: max-content repeat(var(--database-compared, 3), minmax(0, max-content));
+    gap: 0 var(--tuna-space-6);
+    margin-block: var(--tuna-space-1) var(--tuna-space-2);
+    color: var(--tuna-text-muted);
+    white-space: normal;
+  }
+
+  .database-compare > * {
+    overflow-wrap: anywhere;
+  }
+
+  .database-compare-head {
+    font-size: var(--tuna-font-size-ui-small);
+  }
+
+  .database-compare > b {
+    font-weight: var(--tuna-font-weight-regular);
+    color: var(--tuna-text);
+  }
+
+  .database-compare > [data-differs] {
+    color: var(--tuna-text);
+    font-weight: var(--tuna-font-weight-medium);
+  }
+
+  .database-refusal {
+    margin-block: var(--tuna-space-1);
+    padding-inline-start: var(--tuna-space-3);
+    border-inline-start: var(--tuna-border-width-2) solid var(--database-failed-text, var(--tuna-error));
+    color: var(--database-failed-text, var(--tuna-error));
+    white-space: normal;
+  }
+
+  .database-page .database-refusal > p {
+    padding-block: 0;
+  }
+
+  .database-warning {
+    display: flex;
+    align-items: baseline;
+    gap: var(--tuna-space-2);
+    color: var(--tuna-warning);
+    white-space: normal;
+    --tuna-icon-size: 0.875rem;
+  }
+
+  .database-page .database-buttons {
+    margin-block: var(--tuna-space-1) var(--tuna-space-2);
+    white-space: normal;
+  }
+
+  .database-bar[data-environment="production"][data-writes] {
+    background-color: var(--database-environment-background, var(--tuna-error-surface));
+  }
+
+  .database-bar[data-writes] .database-environment {
+    outline: var(--tuna-border-width) solid;
+    outline-offset: calc(-1 * var(--tuna-border-width));
+  }
+
+  .database-bar[data-writes] .ui-button:not(.database-primary) {
+    --ui-button-background: var(--tuna-surface);
+  }
+
+  /* The error colour is light on a dark theme, where white text on it
+     cannot be read. */
+  .database-bar[data-environment="production"] .database-primary {
+    --ui-button-background: var(--database-production-text, var(--tuna-error));
+    --ui-button-text: var(--tuna-surface);
+  }
+
+  .database-primary[aria-disabled="true"] {
+    opacity: 0.5;
+  }
+
+  .database-tree-note[data-state="waiting"] {
+    color: var(--database-tree-changes-text, var(--tuna-warning));
+    margin-inline-start: auto;
+  }
+
+  .database-tree-note[data-state="waiting"] + .database-tree-note {
+    margin-inline-start: 0;
   }
 
   /* ---- A list whose rows are turned on and off ---- */
@@ -1351,6 +1630,43 @@
   }
 
   /* Narrower than the row view is beside the rows, so a phone's. */
+  @container (inline-size < 44rem) {
+    .database-bar .database-key,
+    .database-page .database-key {
+      display: none;
+    }
+
+    .database-page .ui-section-heading {
+      flex-wrap: wrap;
+    }
+
+    .database-change-actions {
+      flex: 0 0 100%;
+      margin-block: var(--tuna-space-1);
+    }
+
+    @media (hover: hover) {
+      .ui-section:not(.current) .database-change-actions {
+        display: none;
+      }
+    }
+
+    .database-compare {
+      grid-template-columns: repeat(var(--database-compared, 3), minmax(0, 1fr));
+      column-gap: var(--tuna-space-4);
+    }
+
+    .database-compare > .database-compare-head:first-child {
+      display: none;
+    }
+
+    .database-compare > b {
+      grid-column: 1 / -1;
+      margin-block-start: var(--tuna-space-1);
+      font-weight: var(--tuna-font-weight-medium);
+    }
+  }
+
   @container (inline-size < 25.5rem) {
     .database-entry {
       grid-template-columns: minmax(0, 1fr);
@@ -1425,6 +1741,20 @@
 }
 
 @layer preferences {
+  @media (forced-colors: active) {
+    .database-cell[data-change] {
+      border-inline-start: var(--tuna-border-width-3) solid CanvasText;
+    }
+
+    .database-cell[data-editing] {
+      outline: var(--tuna-border-width-2) solid Highlight;
+    }
+
+    .database-primary:not([aria-disabled="true"]) {
+      border-color: Highlight;
+    }
+  }
+
   @media (forced-colors: active) {
     .database-cell[aria-current="true"] {
       outline-color: CanvasText;

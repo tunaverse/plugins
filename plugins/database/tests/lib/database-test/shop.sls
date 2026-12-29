@@ -1,7 +1,7 @@
 #!tuna
 (plugin (database-test shop))
 (import (saved) (minibuffer) (buffers) (document) (views) (layout) (modes) (sql) (echo-area) (test-runner) (test-user) (eval-test caught-reports)
-        (only (database catalogue) field-name field-type relation-columns) (database definitions) (database connections) (database session) (database table) (database grid) (database going) (database editor) (database runs) (database results) (database-test server))
+        (only (database catalogue) field-name field-type relation-columns) (database definitions) (database connections) (database session) (database waiting) (database table) (database grid) (database going) (database editor) (database runs) (database results) (database-test server))
 
 ;; The same small shop in PostgreSQL and in a SQLite file, each a
 ;; connection: pg and lite. order N, from 1 to 500, is customer
@@ -102,6 +102,7 @@
   (rest!))
 
 (define (forget-tables!)
+  (for-each database/waiting:clear! (database/waiting:subjects))
   (for-each (lambda (g) (buffers:kill! (database/grid:grid-buffer g))) (database/grid:all))
   (saved:set! database/grid:looks '())
   (test-user:settle))

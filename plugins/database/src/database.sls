@@ -6,7 +6,8 @@
         (only (database terms) term-operator term-value) (only (database transaction) transaction-count)
         (database table) (database grid) (database look) (database going) (database moving) (database arranging) (database row) (database value)
         (database structure) (database connecting) (database form) (database tree)
-        (sql) (database editor) (database runs) (database results) (database running) (database plan) (database history) (database names))
+        (sql) (database editor) (database runs) (database results) (database running) (database plan) (database history) (database names)
+        (database changes) (database waiting) (database editing) (database review) (database saving))
 
 (define %self (current-owner))
 
@@ -105,6 +106,19 @@
 
 (define (%definition-or-none name) (database/definitions:named name))
 
+(define (%waiting-part t)
+  (let* ([subject (database/table:subject t)] [all (length (database/waiting:changes subject))]
+         [here (length (database/waiting:table-changes subject (database/table:schema t) (database/table:name t)))]
+         [connection (database/connecting:subject-text subject)])
+    (if (fx= all 0)
+        '()
+        (haml (:span.database-pending
+                (:span (cond [(fx= here 0) (string-append (plural all "change") " in " connection)]
+                             [(fx> all here) (format "~a, ~a in ~a" (plural here "change") all connection)]
+                             [else (plural here "change")]))
+                (database/look:button database/review:show "Review" "x" (format "Review the changes waiting in ~a  x" connection))
+                (when (fx> here 0) (database/look:button database/editing:discard "Discard" "X" (format "Discard the changes to ~a  X" (database/table:name t))))))))) 
+
 (define (%grid-bar g view)
   (let* ([t (database/grid:grid-table g)] [d (%definition-or-none (database/table:definition-name t))] [ready? (and (database/table:held t) #t)] [marks (and ready? (database/arranging:marks-text g))]
          [back (database/going:step-back-text g)] [hidden (length (database/grid:hidden g))] [row? (database/row:shown? g)])
@@ -124,6 +138,7 @@
         [else (database/look:about (database/look:text-button database/arranging:count-every-row (database/arranging:count-text g) "Count the rows  #"))])
       (if ready?
           (database/look:bar-end
+            (%waiting-part t)
             (if (fx> hidden 0) (database/look:text-button database/arranging:show-columns-menu (format "~a hidden" hidden) "Columns  c") '())
             (database/look:actions
               (database/look:icon-button database/arranging:show-filter-menu (if (null? (database/table:terms t)) 'filter 'filter-filled) "Filter" "f")
@@ -143,6 +158,7 @@
         (database/look:actions
           (database/look:icon-button previous-row-here 'chevron-up "Previous row" "p")
           (database/look:icon-button next-row-here 'chevron-down "Next row" "n")
+          (database/look:icon-button show-row-menu 'menu "Menu" "?")
           (database/look:icon-button database/row:leave 'close "Back to the rows" "q"))))))
 
 (define (%value-bar v view)
@@ -151,7 +167,22 @@
       (if d (database/look:connection-mark show-connection-menu d (database/table:connection-name t)) '())
       (database/look:title (database/value:value-column v))
       (database/look:about (database/value:about-text v))
-      (database/look:bar-end (database/look:button database/value:close "Close" "q" "Close  q")))))
+      (database/look:bar-end
+        (if (database/value:editing? v)
+            (list (database/look:button database/value:keep "Keep" "C-c C-c" "Keep it as a change that waits  C-c C-c" "database-primary")
+                  (database/look:button database/value:leave-edit "Cancel" "C-c C-k" "Leave the value as it was  C-c C-k"))
+            (database/look:button database/value:close "Close" "q" "Close  q"))))))
+
+(define (%changes-bar p view)
+  (let* ([subject (database/review:page-subject p)] [d (%definition-or-none (car subject))] [name (database/connecting:subject-text subject)])
+    (database/look:bar d name
+      (if d (database/look:connection-mark show-connection-menu d name) '())
+      (database/look:title "Changes")
+      (database/look:about (database/review:about-text p))
+      (database/look:bar-end
+        (database/review:apply-button p)
+        (database/look:button database/review:leave "Go back" "q" "Go back  q")
+        (database/look:actions (database/look:icon-button show-changes-menu 'menu "Menu" "?"))))))
 
 (define (%structure-bar p view)
   (let ([d (%definition-or-none (database/structure:page-definition-name p))] [table? (and (database/structure:page-name p) (not (database/structure:page-object p)))])
@@ -233,6 +264,7 @@
     [(database/results:in view) => (lambda (r) (%results-bar r))]
     [(database/editor:in view) => %editor-bar]
     [(database/plan:in view) => %plan-bar]
+    [(database/review:in view) => (lambda (p) (%changes-bar p view))]
     [(database/grid:in view) => (lambda (g) (%grid-bar g view))]
     [(database/row:in view) => (lambda (r) (%row-bar r view))]
     [(database/value:in view) => (lambda (v) (%value-bar v view))]
@@ -252,6 +284,7 @@
   (let* ([t (database/grid:grid-table g)] [c (%connection-of t)] [lost (and c (database/look:lost-session c))] [again (database/table:again-at t)])
     (cond
       [(not (database/table:held t)) #f]
+      [(database/review:table-strip (database/table:subject t) (cons (database/table:schema t) (database/table:name t)) lost) => values]
       [(or lost (not c))
        (database/look:strip (if lost (format "Connection lost at ~a." (database/look:clock-text (database/session:since lost))) "Not connected.") (and lost 'failed)
          (haml (:span (format "These rows are as they were read at ~a." (database/look:clock-text (database/table:read-at t)))))
@@ -265,6 +298,7 @@
 (define (show-strip view)
   (cond
     [(database/results:in view) #f]
+    [(database/review:in view) (database/review:show-strip view)]
     [(database/grid:in view) => %grid-strip]
     [(database/editor:in view) => %editor-strip]
     [else #f]))
@@ -339,7 +373,7 @@
       [(fx= 0 (database/table:count t)) (database/look:notice "No rows." #f (haml (:p name " is empty.")))]
       [(database/table:all-read? t) #f]
       [(database/table:full? t)
-       (haml (:div.database-foot (plural (database/table:count t) "row") " are held, so reading stops here. " (database/look:button database/arranging:read-on "Read on" "L" "Read on  L")))]
+       (haml (:div.database-foot (plural (database/table:held-rows t) "row") " are held, so reading stops here. " (database/look:button database/arranging:read-on "Read on" "L" "Read on  L")))]
       [(database/table:more-after? t) (haml (:div.database-foot "More rows are read as you go down."))]
       [else #f])))
 
@@ -347,6 +381,7 @@
 
 (commands:define-command (next-row-here) "Shows the next row here." (commands:run database/row:act-on-rows "n"))
 (commands:define-command (previous-row-here) "Shows the row before here." (commands:run database/row:act-on-rows "p"))
+(commands:define-command (show-row-menu) "Shows what can be done with the row shown here." (commands:run database/row:act-on-rows "?"))
 
 (commands:define-command (leave)
   "Leaves the rows and closes the view of the row."
@@ -369,6 +404,7 @@
              (if d (format "~a, ~a" (database/connecting:subject-text s) (database/look:host-text d)) "Connection")))))
 (transient:define-menu structure-menu "What can be done with the page about a table's structure." (title "Structure"))
 (transient:define-menu tree-menu "What can be done in the tree of databases." (title "Databases"))
+(transient:define-menu changes-menu "What can be done with the changes that wait." (title "Changes"))
 
 (transient:define-menu transaction-menu "What can be done with the transaction of a SQL buffer." (title "Transaction"))
 (transient:define-menu sql-menu "What can be done with SQL." (title "SQL"))
@@ -422,15 +458,10 @@
   "Shows what can be done with the rows."
   (transient:show! menu))
 (commands:define-command (show-structure-menu) "Shows what can be done with the page." (transient:show! structure-menu))
-(commands:define-command (show-tree-menu) "Shows what can be done in the tree." (transient:show! tree-menu))
-
-(commands:define-command (show-transaction-menu) "Shows what can be done with the transaction." (transient:show! transaction-menu))
-(commands:define-command (show-sql-menu) "Shows what can be done with SQL." (transient:show! sql-menu))
-(commands:define-command (show-plan-menu) "Shows what can be done with the plan." (transient:show! plan-menu))
-(commands:define-command (show-results-menu) "Shows what can be done with the results." (transient:show! results-menu))
-(commands:define-command (results-menu-clicked [event (keys:command-event)])
-  "Shows what can be done with the results, at the cell where the button was pressed."
-  (let ([view (database/moving:turn-to-cell! event)]) (%menu-at view results-menu)))
+(commands:define-command (show-changes-menu) "Shows what can be done with the changes that wait." (transient:show! changes-menu))
+(commands:define-command (changes-menu-clicked [event (keys:command-event)])
+  "Shows the changes' menu where the button was pressed."
+  (%menu-at (database/look:turn-to! (keys:event-start event)) changes-menu))
 
 ;; Writing to production
 
@@ -446,13 +477,22 @@
     (unless (%subject-production?) (error 'database:toggle-writes (format "~a is not production, and may be written to" name)))
     (cond
       [(%writes-on?)
-       (when (database/connecting:may-leave? s "Turn writes off")
+       (when (database/connecting:may-leave? s "Turn writes off" #f)
          (database/connections:set-read-only! (%subject-connection) #t)
          (ask:message (format "~a is read-only again" name)))]
       [(ask:yes-or-no? (format "~a is production. Let statements and changes write to it? " name))
-       (when (database/connecting:may-leave? s "Turn writes on")
+       (when (database/connecting:may-leave? s "Turn writes on" #f)
          (database/connections:set-read-only! (database/connecting:connect! s) #f)
          (ask:message (format "~a may be written to. Each write asks first" name)))])))
+(commands:define-command (show-tree-menu) "Shows what can be done in the tree." (transient:show! tree-menu))
+
+(commands:define-command (show-transaction-menu) "Shows what can be done with the transaction." (transient:show! transaction-menu))
+(commands:define-command (show-sql-menu) "Shows what can be done with SQL." (transient:show! sql-menu))
+(commands:define-command (show-plan-menu) "Shows what can be done with the plan." (transient:show! plan-menu))
+(commands:define-command (show-results-menu) "Shows what can be done with the results." (transient:show! results-menu))
+(commands:define-command (results-menu-clicked [event (keys:command-event)])
+  "Shows what can be done with the results, at the cell where the button was pressed."
+  (let ([view (database/moving:turn-to-cell! event)]) (%menu-at view results-menu)))
 
 (define (%menu-at view menu) (views:with-view view (transient:call-at view (views:point view) (lambda () (transient:show! menu)))))
 
@@ -484,8 +524,28 @@
   (syntax-rules () [(_ keymap (key-or-command ...) ...) (begin (%bind-keys! keymap key-or-command ...) ...)]))
 
 (define (%mouse-key? key) (let ([n (string-length key)]) (and (fx> n 3) (char=? #\> (string-ref key (fx- n 1))) (char-numeric? (string-ref key (fx- n 2))))))
-(define %own-in-row '("<down>" "<up>" "RET" "M-." "v" "q" "M-," "#"))
+(define %own-in-row '("<down>" "<up>" "RET" "M-." "v" "q" "M-," "#" "e"))
 
+(define (%editable?)
+  (let ([g (%here)]) (and g (database/grid:relation g) (not (database/editing:table-refusal (database/grid:grid-table g))))))
+(define (%editable-row?) (and (%editable?) (%row?)))
+(define (%value-here ok?)
+  (and (%editable-row?)
+       (let ([g (%here)])
+         (let-values ([(i k) (database/grid:point-cell g (views:current))])
+           (ok? (database/grid:grid-table g) i (database/grid:column-index g k))))))
+(define (%here-waiting)
+  (let ([g (%here)]) (if g (length (database/waiting:changes (database/table:subject (database/grid:grid-table g)))) 0)))
+(define (%change-here?)
+  (let ([g (%here)])
+    (and g (database/grid:some-row? g)
+         (let-values ([(i k) (database/grid:point-cell g (views:current))]) (and (database/table:change-at (database/grid:grid-table g) i) #t)))))
+
+(define (%page-here) (database/review:in (views:current)))
+(define (%question-here?)
+  (let* ([p (%page-here)] [c (and p (database/connecting:open-of (database/review:page-subject p)))])
+    (and c (database/saving:open-question c) #t)))
+(define (%changes-here?) (let ([p (%page-here)]) (and p (pair? (database/waiting:changes (database/review:page-subject p))))))
 (transient:add! menu "Go"
   (%shown-if %row? "RET" "Row view" database/row:enter)
   (%shown-if %row? "v" "Whole value" database/value:show)
@@ -508,9 +568,22 @@
   (transient:command "#" "Count the rows" database/arranging:count-every-row)
   (%shown-if %more? "L" "Read on" database/arranging:read-on)
   (transient:command "g" (lambda () (if (%lost?) "Connect again" "Refresh")) database/arranging:refresh))
+(transient:add! menu "Edit"
+  (%shown-if (lambda () (%value-here database/editing:value-editable?)) "e" "Edit the value" database/editing:edit)
+  (%shown-if (lambda () (%value-here database/editing:null-settable?)) "N" "Set NULL" database/editing:set-null)
+  (%shown-if %editable? "+" "New row" database/editing:new-row)
+  (%shown-if %editable-row? "C" "Duplicate the row" database/editing:duplicate)
+  (%shown-if %editable-row? "d" (lambda () (let* ([g (%here)] [n (if g (hashtable-size (database/table:marks (database/grid:grid-table g))) 0)] [r (and g (database/grid:rectangle g (views:current)))])
+                                             (cond [(fx> n 0) (format "Flag ~a for deletion" (plural n "row"))] [r (format "Flag ~a for deletion" (plural (fx+ 1 (fx- (vector-ref r 1) (vector-ref r 0))) "row"))] [else "Flag the row for deletion"])))
+    database/editing:flag)
+  (%shown-if %change-here? "u" "Put it back" database/editing:unmark-or-put-back)
+  (%shown-if (lambda () (fx> (%here-waiting) 0)) "C-/" "Undo the last change" database/editing:undo-change)
+  (%shown-if (lambda () (fx> (%here-waiting) 0)) "x" (lambda () (format "Review ~a…" (plural (%here-waiting) "change"))) database/review:show)
+  (%shown-if (lambda () (let ([g (%here)]) (and g (let ([t (database/grid:grid-table g)]) (pair? (database/waiting:table-changes (database/table:subject t) (database/table:schema t) (database/table:name t)))))))
+             "X" "Discard this table’s changes…" database/editing:discard))
 (transient:add! menu "Marks"
   (%shown-if %row? "m" "Mark" database/arranging:mark)
-  (%shown-if %row? "u" "Unmark" database/arranging:unmark)
+  (%shown-if %marked? "u" "Unmark" database/arranging:unmark)
   (%shown-if %marked? "U" "Unmark all" database/arranging:unmark-all)
   (%shown-if %row? "t" "Mark the others instead" database/arranging:mark-others))
 (transient:add! menu "Copy" (%shown-if %row? "w" database/arranging:copy-text database/arranging:copy))
@@ -519,6 +592,7 @@
 (transient:add! connection-menu "Connection"
   (transient:command "r" %connect-text database/connecting:reconnect)
   (%shown-if %subject-open? "d" "Disconnect" database/connecting:disconnect)
+  (%shown-if %subject-production? "w" %writes-text toggle-writes)
   (transient:command "e" "Edit…" edit-connection)
   (transient:command "D" "Remove…" remove-connection)
   (transient:command "H" "Clear its history of SQL…" database/history:clear))
@@ -582,6 +656,20 @@
 (transient:add! results-menu "Connection"
   (transient:command "C-t" "Transaction…" show-transaction-menu)
   (transient:command "@" %connection-text show-connection-menu))
+(transient:add! changes-menu "Change"
+  (%shown-if %changes-here? "RET" "Go to the row" database/review:go-to-row)
+  (%shown-if %changes-here? "k" "Drop" database/review:drop)
+  (%shown-if %changes-here? "M-p" "Run it earlier" database/review:run-earlier)
+  (%shown-if %changes-here? "M-n" "Run it later" database/review:run-later))
+(transient:add! changes-menu "All"
+  (%shown-if %changes-here? "C-c C-c" "Apply" database/review:apply-changes)
+  (transient:command "C-/" "Undo" database/review:undo-act)
+  (%shown-if %changes-here? "X" "Discard all…" database/review:discard-all)
+  (transient:command "q" "Go back" database/review:leave))
+(transient:add! changes-menu "Not known"
+  (%shown-if %question-here? "g" "Ask again" database/review:ask-again)
+  (%shown-if %question-here? "o" "Go on without knowing" database/review:go-on))
+(transient:add! changes-menu "Connection" (transient:command "@" %connection-text show-connection-menu))
 (transient:add! structure-menu "Go"
   (transient:command "RET" "Rows" database/structure:open-here)
   (transient:command "i" "Structure of the table named here" database/structure:show-table-here)
@@ -612,6 +700,7 @@
 (tables:set! header-line:segments notices (header-line:staying 50 database/look:notices-line))
 (tables:set! mode-icons:icons mode '(interface database))
 (hooks:add! database/grid:feet %foot)
+(hooks:add! database/connecting:subjects (lambda (view) (let ([p (database/review:in view)]) (and p (database/review:page-subject p)))))
 (hooks:add! database/form:saved %show-saved)
 (hooks:add! database/form:renamed database/editor:rename!)
 (hooks:add! database/form:renamed database/history:rename!)
@@ -635,12 +724,15 @@
   ("f" database/arranging:show-filter-menu) ("/" database/arranging:edit-condition) ("M-s f" database/arranging:filter-by-search)
   ("c" database/arranging:show-columns-menu) ("{" database/arranging:narrow) ("}" database/arranging:widen)
   ("#" database/arranging:count-every-row) ("L" database/arranging:read-on) ("g" database/arranging:refresh)
-  ("m" database/arranging:mark) ("t" database/arranging:mark-others) ("u" database/arranging:unmark) ("U" database/arranging:unmark-all)
+  ("m" database/arranging:mark) ("t" database/arranging:mark-others) ("u" database/editing:unmark-or-put-back) ("U" database/arranging:unmark-all)
+  ("e" database/editing:edit) ("N" database/editing:set-null) ("+" database/editing:new-row) ("C" database/editing:duplicate) ("d" database/editing:flag)
+  ("X" database/editing:discard) ("C-/" database/editing:undo-change) ("x" database/review:show)
   ("w" database/arranging:copy) ("z" database/editor:show-buffer) ("@" show-connection-menu) ("?" "h" show-menu) ("q" leave) ("C-c C-k" database/arranging:stop)
   ("<down-mouse-1>" "<double-down-mouse-1>" "<triple-down-mouse-1>" database/moving:select-cell)
-  ("<mouse-1>" "<double-mouse-1>" "<triple-mouse-1>" keys:ignore) ("<drag-mouse-1>" database/moving:select-cells)
+  ("<mouse-1>" "<triple-mouse-1>" keys:ignore) ("<double-mouse-1>" database/editing:edit-clicked) ("<drag-mouse-1>" database/moving:select-cells)
   ("<down-mouse-3>" keys:ignore) ("<mouse-3>" menu-clicked))
 (keys:remap! database/grid:keymap editing:kill-ring-save database/arranging:copy)
+(keys:remap! database/grid:keymap undo:undo database/editing:undo-change)
 (%bind! database/grid:reference-keymap ("<mouse-1>" "<double-mouse-1>" database/going:follow-clicked))
 (%bind! term-keymap ("<mouse-1>" database/arranging:edit-condition-clicked))
 (%bind! remove-term-keymap ("<mouse-1>" database/arranging:remove-term-clicked))
@@ -652,9 +744,11 @@
         (keys:bind! database/row:keymap key database/row:act-on-rows))))
   (keys:bindings database/grid:keymap))
 (%bind! database/row:keymap
-  ("<down>" "C-n" database/row:next-field) ("<up>" "C-p" database/row:previous-field) ("RET" "M-." database/row:follow) ("v" database/row:read-value)
+  ("<down>" "C-n" database/row:next-field) ("<up>" "C-p" database/row:previous-field) ("M-." database/row:follow) ("v" database/row:read-value)
+  ("RET" database/editing:edit-or-list) ("e" database/editing:edit) ("<double-mouse-1>" database/editing:edit-clicked)
   ("M-," "M-s f" database/row:act-on-rows) ("#" database/row:count-here) ("q" database/row:leave) ("w" copy-here)
-  ("<down-mouse-1>" database/row:select-field) ("<mouse-3>" keys:ignore))
+  ("<down-mouse-1>" "<double-down-mouse-1>" "<triple-down-mouse-1>" database/row:select-field) ("<mouse-3>" keys:ignore))
+(%bind! database/review:keymap ("o" database/review:go-on) ("?" "h" show-changes-menu) ("<mouse-3>" changes-menu-clicked) ("<down-mouse-3>" keys:ignore) ("@" show-connection-menu))
 (%bind! database/value:keymap ("q" database/value:close) ("w" database/value:copy) ("@" show-connection-menu))
 (%bind! database/structure:keymap
   ("RET" database/structure:open-here) ("n" database/structure:next-line) ("p" database/structure:previous-line) ("i" database/structure:show-table-here) ("w" database/structure:copy-definition) ("j" "J" database/connecting:go-to-table) ("@" show-connection-menu)

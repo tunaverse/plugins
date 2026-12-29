@@ -13,9 +13,10 @@
   (let ([view (views:posn-view posn)])
     (if (and view (eq? layout:buffer (views:buffer view))) (layout:part-view (views:posn-node posn)) view)))
 
+;; A popup over a view has no place in the layout, and takes no selection.
 (define (turn-to! posn)
-  (let ([view (clicked-view posn)])
-    (unless (layout:locked? (layout:view-node view)) (layout:select! view))
+  (let* ([view (clicked-view posn)] [node (layout:view-node view)])
+    (when (and node (not (layout:locked? node))) (layout:select! view))
     (when (and (eq? view (views:posn-view posn)) (views:posn-point posn))
       (views:set-point! view (views:posn-point posn)))
     view))

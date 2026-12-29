@@ -4,7 +4,7 @@
         (isearch) (search) (kill-ring) (ui) (icons) (haml) (web)
         (faces) (only (sql completion) make-catalogue completions candidate-text candidate-kind candidate-note) (only (sql scanner) scan-tokens token-type token-start token-end token-word)
         (database shown) (database driver) (database catalogue) (database terms) (database rows) (database connections) (database session)
-        (except (database pages) count-rows) (database held) (database table) (database grid) (database look) (database going))
+        (except (database pages) count-rows) (database table) (database grid) (database look) (database going))
 
 (define %self (current-owner))
 
@@ -23,7 +23,7 @@
 ;;; What is said of the rows
 
 (define (count-text g)
-  (let* ([t (database/grid:grid-table g)] [n (database/table:count t)] [all? (database/table:all-read? t)] [counted (database/table:counted t)]
+  (let* ([t (database/grid:grid-table g)] [n (database/table:held-rows t)] [all? (database/table:all-read? t)] [counted (database/table:counted t)]
          [estimate (database/table:estimate t)])
     (cond
       [(pair? (database/table:terms t))
@@ -141,9 +141,11 @@
 (define (add-term! g term) (%filter! g (append (%coming-terms g) (list term))))
 
 (define (%cell-value who)
-  (let ([g (%row-here who)])
+  (let* ([g (%row-here who)] [t (database/grid:grid-table g)])
     (let-values ([(i k) (%place g)])
-      (values g (field-name (database/grid:field g k)) (database/grid:value g i k) (database/grid:cut g i k)))))
+      (when (database/table:new-row t i) (error who "This row is not in the table yet"))
+      (let ([index (database/grid:column-index g k)])
+        (values g (field-name (database/grid:field g k)) (database/table:stored t i index) (database/table:stored-cut t i index))))))
 
 (define (%against who same?)
   (let-values ([(g name v cut) (%cell-value who)])
@@ -360,7 +362,7 @@
     (and g (database/grid:relation g)
          (if (database/table:all-read? t)
              (format "Not in ~a" (database/table:name t))
-             (format "Not in the ~a rows read. M-s f filters by it" (grouped (database/table:count t)))))))
+             (format "Not in the ~a rows read. M-s f filters by it" (grouped (database/table:held-rows t)))))))
 
 (commands:define-command (filter-by-search)
   "Shows only the rows with the text searched for last in any column."
@@ -647,15 +649,28 @@
 
 ;; A value that was cut is read whole first: never is a part copied as if
 ;; it were all.
-(define (%whole-rows t held-rows indexes)
-  (let ([cut? (exists (lambda (i) (exists (lambda (index) (database/table:cut t i index)) indexes)) held-rows)])
-    (if (not cut?)
-        (map (lambda (i) (map (lambda (index) (database/table:value t i index)) indexes)) held-rows)
-        (let* ([names (map (lambda (index) (field-name (relation-column (database/table:relation t) index))) indexes)]
-               [places (map (lambda (i) (let-values ([(page row) (held-row (database/table:held t) i)]) (cons page row))) held-rows)])
-          (database/going:needs-connection! t)
-          (database/session:call (database/connections:lookups (database/table:connection t)) #f
-            (lambda (link tell) (map (lambda (place) (whole-values link (car place) (cdr place) names)) places)))))))
+(define (%whole-rows t rows indexes)
+  (define (cut? i) (exists (lambda (index) (database/table:cut t i index)) indexes))
+  (define (shown i) (map (lambda (index) (database/table:value t i index)) indexes))
+  (if (not (exists cut? rows))
+      (map shown rows)
+      (let ([places (map (lambda (i)
+                           (and (cut? i)
+                                (let-values ([(page row) (database/table:held-place t i)])
+                                  (vector page row (map (lambda (index) (and (database/table:cut t i index) (field-name (relation-column (database/table:relation t) index)))) indexes)))))
+                      rows)])
+        (database/going:needs-connection! t)
+        (let ([whole (database/session:call (database/connections:lookups (database/table:connection t)) #f
+                       (lambda (link tell)
+                         (map (lambda (place)
+                                (and place
+                                     (map (lambda (name) (and name (car (whole-values link (vector-ref place 0) (vector-ref place 1) (list name))))) (vector-ref place 2))))
+                           places)))])
+          (map (lambda (i read)
+                 (if read
+                     (map (lambda (v r index) (if (database/table:cut t i index) r v)) (shown i) read indexes)
+                     (shown i)))
+            rows whole)))))
 
 (commands:define-command (copy)
   "Copies the cell at point, the region's cells or the marked rows, whole, as text with tabs between the values."

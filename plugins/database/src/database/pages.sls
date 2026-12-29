@@ -217,13 +217,13 @@
     (let ([text (text-of dialect f column)])
       (list "case when " (length-of dialect f text) " > " (number->string n) " then substr(" text ", 1, " (number->string n) ") else " text " end")))
 
-  ;; What tells one long value from another once both are cut: with a
-  ;; version of the row PostgreSQL's own is enough.
-  (define (fingerprint dialect relation text)
-    (cond
-      [(eq? (dialect-name dialect) 'sqlite) (list " || ':' || tuna_fingerprint(cast(" text " as blob))")]
-      [(relation-versioned? relation) ""]
-      [else (list " || ':' || md5(" text ")")]))
+  ;; What tells one long value from another once both are cut. The row's
+  ;; version would not do: it is a transaction's number, which a server
+  ;; restored from a copy gives out again.
+  (define (fingerprint dialect text)
+    (if (eq? (dialect-name dialect) 'sqlite)
+        (list " || ':' || tuna_fingerprint(cast(" text " as blob))")
+        (list " || ':' || md5(" text ")")))
 
   (define most-arguments 50)
 
@@ -244,7 +244,7 @@
           (map (lambda (i)
                  (let* ([f (relation-column relation i)] [text (text-of dialect f (column i))])
                    (list "case when " (length-of dialect f text) " > " (number->string n) " then '" (number->string i) ":' || octet_length(" text ")"
-                     (fingerprint dialect relation text) " end")))
+                     (fingerprint dialect text) " end")))
                indexes))))
 
   (define (outer-order rows orders)

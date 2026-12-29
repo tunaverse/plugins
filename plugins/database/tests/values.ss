@@ -70,7 +70,9 @@
       (let ([before (version link schema)])
         (check-equal? before (version link schema))
         (execute! link overlay)
-        (check (not (equal? before (version link schema))))))
+        (check (not (equal? before (version link schema))))
+        ;; A restored server gives its transactions' numbers out again.
+        (check (not (equal? (cdr before) (cdr (version link schema)))))))
     (list pg lite) '("public" "main")
     '("update behind set t = overlay(t placing 'y' from 4000)" "update behind set t = substr(t, 1, 3999) || 'y' || substr(t, 4001)")))
 

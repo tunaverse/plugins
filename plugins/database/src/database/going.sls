@@ -281,6 +281,9 @@
 (define (%key-values t names i)
   (map (lambda (name) (database/table:value t i (relation-column-index (database/table:relation t) name))) names))
 
+(define (%stored-values t names i)
+  (map (lambda (name) (database/table:stored t i (relation-column-index (database/table:relation t) name))) names))
+
 (define (%need-row g who)
   (unless (database/grid:some-row? g) (error who (format "~a has no row here" (database/table:name (database/grid:grid-table g))))))
 
@@ -291,8 +294,14 @@
     (unless key (error who (format "~a references no other table" name)))
     (%need-row g who)
     (let*-values ([(i k) (database/grid:point-cell g (views:current))]
-                  [(terms) (values (reference-terms key (%key-values t (foreign-key-columns key) i)))])
-      (unless terms (error who (format "~a is NULL here" name)))
+                  [(given) (values (database/table:given-at t i index))]
+                  [(found-values) (values (%key-values t (foreign-key-columns key) i))]
+                  [(terms) (values (and (not given) (for-all real-value? found-values) (reference-terms key found-values)))])
+      (cond
+        [given (%step-to-new! who key given)]
+        [(not terms)
+         (error who (format "~a is ~a here" name (let ([v (database/table:value t i index)]) (cond [(not v) "NULL"] [(symbol? v) (symbol->string v)] [else "not known"]))))]
+        [else
       (let ([found #f] [off ""])
         (%step-to! who (foreign-key-other-schema key) (foreign-key-other-table key)
                         (lambda (other)
@@ -305,14 +314,26 @@
                                   (set! off ". Its filter hid the row and is off until you go back"))))))
           (lambda (other)
             (values (or (database/table:row-index (database/grid:grid-table other) found) 0) (%column-place other (car (foreign-key-other-columns key))) #t
-              (format "~a: ~a~a" (foreign-key-other-table key) (terms-text (database/grid:grid-table other) terms) off))))))))
+              (format "~a: ~a~a" (foreign-key-other-table key) (terms-text (database/grid:grid-table other) terms) off)))))]))))
+
+(define (%step-to-new! who key id)
+  (%step-to! who (foreign-key-other-schema key) (foreign-key-other-table key)
+    (lambda (other)
+      (let ([ot (database/grid:grid-table other)])
+        (unless (database/table:row-index ot (list 'new id))
+          (database/table:read! ot 'first (database/grid:remembered-order ot) '()))))
+    (lambda (other)
+      (values (or (database/table:row-index (database/grid:grid-table other) (list 'new id)) 0) (%column-place other (car (foreign-key-other-columns key))) #t
+        (format "The new row of ~a" (foreign-key-other-table key))))))
 
 (define (list-referrers! who key)
   (let* ([g (database/grid:here who)] [t (database/grid:grid-table g)])
     (%need-row g who)
     (let*-values ([(i k) (database/grid:point-cell g (views:current))]
-                  [(terms) (values (referrer-terms key (%key-values t (foreign-key-other-columns key) i)))])
-      (unless terms (error who (format "~a is NULL here, so no row references this one" (car (foreign-key-other-columns key)))))
+                  [(terms) (values (and (not (database/table:new-row t i)) (referrer-terms key (%stored-values t (foreign-key-other-columns key) i))))])
+      (unless terms
+        (error who (if (database/table:new-row t i) "This row is not in the table yet, so no row references it"
+                       (format "~a is NULL here, so no row references this one" (car (foreign-key-other-columns key))))))
       (%step-to! who (foreign-key-schema key) (foreign-key-table key)
                       (lambda (other)
                         (let ([ot (database/grid:grid-table other)]) (database/table:read! ot 'first (database/grid:remembered-order ot) terms)))
@@ -337,7 +358,7 @@
     (let ([relation (read-relation link (foreign-key-schema key) (foreign-key-table key))])
       (count-rows link (make-selection relation '() (referrer-terms key values))))))
 
-(define (key-values t names i) (%key-values t names i))
+(define (stored-values t names i) (%stored-values t names i))
 
 (commands:define-command (list-references)
   "Lists the rows of another table that reference the row at point."

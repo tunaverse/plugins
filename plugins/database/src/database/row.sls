@@ -2,7 +2,7 @@
 (plugin (database row))
 (import (buffers) (document) (views) (layout) (layout-split) (commands) (keys) (modes) (mode-icons) (hooks) (options) (tables) (saved) (ask) (icons) (ui) (haml) (web) (undo) (files) (faces)
         (database shown) (database rows) (database driver) (database catalogue) (database terms) (database statement) (except (database pages) read-value) (database definitions) (database connections) (database session)
-        (database table) (database grid) (database look) (database going))
+        (database table) (database grid) (database look) (database going) (database waiting))
 
 (define %self (current-owner))
 
@@ -22,12 +22,14 @@
 ;; reference this one are not known.
 (define-record-type (%row %make-row row?)
   (sealed #t)
-  (fields buffer grid (mutable view) (mutable row) (mutable shown) found counts (mutable asked) (mutable read-at) (mutable problem)))
+  (fields buffer grid (mutable view) (mutable row) (mutable shown) found counts (mutable asked) (mutable read-at) (mutable problem) (mutable edit)))
 
 (define %rows '())
 (define (of b) (find (lambda (r) (eq? b (%row-buffer r))) %rows))
 (define (in view) (and view (of (views:buffer view))))
 (define (row-grid r) (%row-grid r))
+(define (row-at r) (%row-row r))
+(define (row-buffer r) (%row-buffer r))
 
 (define (%here who) (or (in (views:current)) (error who "Not in the view of a row")))
 
@@ -41,15 +43,20 @@
   (let ([p (views:point view)]) (and (fx<= (document:node-start node) p) (fx< p (document:node-end node)))))
 
 (define (%draw-field node view)
-  (haml (:div.database-field ([aria-current (and (%current? node view) "true")] [title (document:node-attribute node 'title)])
+  (haml (:div.database-field ([aria-current (and (%current? node view) "true")] [data-change (and (document:node-attribute node 'changed #f) "")] [title (document:node-attribute node 'title)])
           (views:draw-children view node))))
+
+(define (%draw-was node view) (haml (:span.database-field-was ([title "Before"]) (document:node-attribute node 'text))))
 
 (define (%draw-name node view) (haml (:span.database-field-name (document:node-attribute node 'text))))
 
 (define (%draw-contents node view) (haml (:div.database-field-body (views:draw-children view node))))
 
 (define (%draw-value node view)
-  (haml (:span.database-field-value ([data-kind (document:node-attribute node 'kind)]) (views:draw-children view node))))
+  (let ([r (in view)])
+    (haml (:span.database-field-value ([data-kind (document:node-attribute node 'kind)]
+                                       [data-editing (and r (eqv? (%row-edit r) (document:node-attribute node 'column #f)) (%row-edit r) "")])
+            (views:draw-children view node)))))
 
 (define (%draw-word node view)
   (haml (database/look:word (document:node-attribute node 'text))
@@ -78,13 +85,23 @@
             (:span.database-muted (document:node-attribute node 'columns))
             (cond [(eq? n 'asked) (haml (:span.database-muted "counting…"))] [n (haml (:span (plural n "row")))] [else (database/look:button count-here "Count" "#" "Count them  #")])))))
 
-(define (%refuse node edit) "The row cannot be edited here")
+(define (%refuse node edit)
+  (let* ([r (of (buffers:edit-buffer edit))] [range (and r (value-range r))])
+    (cond
+      [(not range) "e edits a field"]
+      [(not (let ([start (buffers:edit-start edit)])
+              (fx<= (car range) start (fx+ start (buffers:piece-length (buffers:edit-removed edit))) (cdr range))))
+       "Only this field is being edited"]
+      [(exists (lambda (ch) (memv ch '(#\tab #\newline #\return))) (string->list (document:text (buffers:piece-document (buffers:edit-inserted edit)))))
+       "A value with a tab or a line break is edited in a buffer of its own: v"]
+      [else #t])))
 
 (buffers:define-kind %page (content nodes) (consent %refuse) (draw %draw-page))
 (buffers:define-kind %field (whole) (consent %refuse) (draw %draw-field))
 (buffers:define-kind %name (content atom) (inline) (stops none) (draw %draw-name))
 (buffers:define-kind %contents (inline) (consent %refuse) (draw %draw-contents))
 (buffers:define-kind %value (inline) (consent %refuse) (draw %draw-value))
+(buffers:define-kind %was (content atom) (inline) (stops none) (draw %draw-was))
 (buffers:define-kind %word (content atom) (inline) (stops none) (draw %draw-word))
 (buffers:define-kind %arrow (content atom) (inline) (stops none) (draw %draw-arrow))
 (buffers:define-kind %referenced (content atom) (inline) (stops none) (draw %draw-referenced))
@@ -111,7 +128,7 @@
                    (map (lambda (key)
                           (let* ([found (%values r (foreign-key-columns key))] [name (cons (%key-of-reference key) found)] [had (hashtable-ref (%row-found r) name #f)])
                             ;; What failed once may not again.
-                            (and (for-all values found) (or (not had) (eq? 'failed (car had))) (cons name key))))
+                            (and (for-all values found) (for-all real-value? found) (or (not had) (eq? 'failed (car had))) (cons name key))))
                         (relation-foreign-keys relation)))])
     (when (and (pair? wanted) c (not (eq? 'lost (database/connections:state c))) (not (equal? row-key (%row-asked r))))
       (%row-asked-set! r row-key)
@@ -170,17 +187,22 @@
 (define (%field-title f key)
   (string-append (field-name f) "  " (or (field-type f) "") (if (field-nullable? f) "" ", not null") (if key (string-append ", references " (foreign-key-other-table key)) "")))
 
+(define (%was-text t i index kind)
+  (let* ([v (database/table:stored t i index)] [word (cell-word v (database/table:stored-cut t i index))] [text (%field-text kind v (database/table:stored-cut t i index))])
+    (cond [(not word) text] [(string=? text "") word] [else (string-append text " " word)])))
+
 (define (%field-datum r f index i)
   (let* ([t (%table r)] [kind (field-kind (database/table:dialect t) f)] [v (database/table:value t i index)] [cut (database/table:cut t i index)] [word (cell-word v cut)]
-         [text (%field-text kind v cut)] [key (database/table:foreign-key-of t index)] [found (and key v (hashtable-ref (%row-found r) (cons (%key-of-reference key) (%values r (foreign-key-columns key))) #f))]
-         [open? (eqv? index (%shown-column r))])
-    (%field (list (cons 'key index) (cons 'title (%field-title f key)))
+         [text (%field-text kind v cut)] [key (database/table:foreign-key-of t index)] [found (and key v (real-value? v) (hashtable-ref (%row-found r) (cons (%key-of-reference key) (%values r (foreign-key-columns key))) #f))]
+         [open? (eqv? index (%shown-column r))] [changed? (database/table:changed? t i index)])
+    (%field (list (cons 'key index) (cons 'title (%field-title f key)) (cons 'changed changed?))
       (%name (list (cons 'text (field-name f))))
       (apply %contents '()
         (append
-          (list (%value (list (cons 'kind (case kind [(text time json) (symbol->string kind)] [else #f]))) text))
+          (if changed? (list (%was (list (cons 'text (%was-text t i index kind))))) '())
+          (list (%value (list (cons 'kind (case kind [(text time json) (symbol->string kind)] [else #f])) (cons 'column index)) text))
           (if word (list (%word (list (cons 'text (if (string=? text "") word (string-append " " word))) (cons 'whole? (and cut (not (bytevector? v))))))) '())
-          (if (and key v (not (equal? v ""))) (list (%arrow '())) '())
+          (if (and key v (not (equal? v "")) (not (symbol? v))) (list (%arrow '())) '())
           (if (and found (equal? (field-name f) (car (foreign-key-columns key)))) (list (%referenced (%said-of found open?))) '())))
       "\n")))
 
@@ -206,7 +228,7 @@
 
 (define (%write! r)
   (let ([b (%row-buffer r)])
-    (when (and (buffers:live? b) (%row-row r) (fx< (%row-row r) (database/table:count (%table r))))
+    (when (and (buffers:live? b) (not (%row-edit r)) (%row-row r) (fx< (%row-row r) (database/table:count (%table r))))
       (buffers:reconcile! b (document:token (buffers:document b) 0) (%datums r)))))
 
 ;;; Following point in the rows
@@ -224,6 +246,7 @@
 (define (%follow! r)
   (let* ([g (%row-grid r)] [t (%table r)] [v (%rows-view r)])
     (cond
+      [(%row-edit r) (void)]
       [(or (not (database/grid:some-row? g)) (not (database/grid:relation g))) (%row-row-set! r #f)
        (unless (equal? '(#f) (%row-shown r))
          (%row-shown-set! r '(#f))
@@ -240,7 +263,7 @@
          (%row-asked-set! r #f)
          (hashtable-clear! (%row-found r))
          (hashtable-clear! (%row-counts r)))
-       (let ([now (list (%field-index r) (%row-key r) (database/table:read-at t))])
+       (let ([now (list (%field-index r) (%row-key r) (database/table:read-at t) (database/table:version-of-waiting t))])
          (unless (equal? now (%row-shown r))
            (%row-shown-set! r now)
            (%write! r)
@@ -380,7 +403,8 @@
     (database/going:needs-connection! t)
     (for-each
       (lambda (key)
-        (let ([name (cons (%key-of-reference key) (cons (foreign-key-table key) row-key))] [found (%values r (foreign-key-other-columns key))])
+        (let ([name (cons (%key-of-reference key) (cons (foreign-key-table key) row-key))]
+              [found (if (database/table:new-row t (%row-row r)) '(#f) (database/going:stored-values t (foreign-key-other-columns key) (%row-row r)))])
           (when (for-all values found)
             (hashtable-set! (%row-counts r) name 'asked)
             (%write! r)
@@ -412,7 +436,7 @@
   (call-as-owner %self
     (lambda ()
       (let* ([b (buffers:make (buffers:free-name (string-append (buffers:name (database/grid:grid-buffer g)) " row")) (%page '()))]
-             [r (%make-row b g #f #f #f (make-hashtable equal-hash equal?) (make-hashtable equal-hash equal?) #f #f #f)])
+             [r (%make-row b g #f #f #f (make-hashtable equal-hash equal?) (make-hashtable equal-hash equal?) #f #f #f #f)])
         (modes:set-major-mode mode b)
         (buffers:set-silent! b #t)
         (buffers:with-buffer b (options:set-local! views:cursor-visible #f views:wrap-lines #t files:offer-save? #f undo:limit 0))
@@ -520,8 +544,48 @@
 (define (title-text r)
   (cond
     [(not (%row-row r)) "No row"]
+    [(database/table:new-row (%table r) (%row-row r)) "New row"]
     [(database/going:key-text (%table r) (%row-key r))]
     [else (format "Row ~a" (let ([n (database/table:row-number (%table r) (%row-row r))]) (if (and n (> n 0)) (grouped n) "without a key")))]))
+
+(define (%field-node r index) (find (lambda (n) (eqv? index (document:node-attribute n 'key))) (%children r)))
+
+(define (%value-node node)
+  (let walk ([node node])
+    (let ([found #f])
+      (document:for-each-child node (document:node-start node) (document:node-end node)
+        (lambda (child at)
+          (when (and (not found) (document:node? child) (not (document:atom? child)))
+            (set! found (if (document:node-attribute child 'column #f) child (walk child))))))
+      found)))
+
+(define (value-range r)
+  (let* ([index (%row-edit r)] [field (and index (%field-node r index))] [node (and field (%value-node field))])
+    (and node (cons (fx+ (document:node-start node) 1) (fx- (document:node-end node) 1)))))
+
+(define (editing-field r) (%row-edit r))
+
+(define (typed-text r)
+  (let ([range (value-range r)])
+    (and range (document:text (buffers:document (%row-buffer r)) (car range) (cdr range)))))
+
+(define (begin-text! r index text)
+  (let ([b (%row-buffer r)])
+    (%row-edit-set! r index)
+    (let ([range (value-range r)])
+      (buffers:with-silent-edits b (buffers:splice! b (car range) (cdr range) (document:from-datum text))))
+    (buffers:with-buffer b (options:unset-local! undo:limit))
+    (undo:forget! b)))
+
+(define (end-text! r)
+  (let ([b (%row-buffer r)])
+    (%row-edit-set! r #f)
+    (buffers:with-buffer b (options:set-local! undo:limit 0))
+    (undo:forget! b)
+    (%row-shown-set! r #f)
+    (%follow! r)))
+
+(define (field-here r) (%field-index r))
 
 ;;; JSON's colours
 
@@ -556,6 +620,10 @@
                 found)))))
       found)))
 
+(define (%follow-waiting! subject)
+  (for-each (lambda (r) (when (equal? subject (database/table:subject (%table r))) (%row-shown-set! r #f))) %rows))
+
+(hooks:add! database/waiting:changed %follow-waiting!)
 (advice-add! batch-ended %follow-all!)
 (tables:set! mode-icons:icons mode '(interface list-flat))
 (tables:set! views:position-describers %page (lambda (node view) #f))

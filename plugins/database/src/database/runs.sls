@@ -144,10 +144,27 @@
 (define (running e)
   (let ([r (latest e)]) (and r (find (lambda (entry) (eq? 'running (entry-state entry))) (run-entries r)))))
 
-;; What it does is told by its first words only for a question the user is
-;; asked as he leaves, never for what is run.
+;; What it does is told by its words only for whether the user is asked, as
+;; he leaves or runs it again, never for what is run. EXPLAIN with ANALYZE
+;; runs what it explains, and a WITH can write on the way to its SELECT.
 (define %reading-verbs '("select" "show" "explain" "pragma" "fetch"))
-(define (reads-only? entry) (and (member (entry-verb entry) %reading-verbs) #t))
+(define (reads-only? entry)
+  (let ([verb (entry-verb entry)])
+    (and (member verb %reading-verbs)
+         (not (cond
+                [(string=? verb "explain") (and (%says? entry "analyze" "analyse") (%says-write? entry "create" "execute" "into" "refresh"))]
+                [(string=? verb "select") (%says-write? entry "into")]
+                [else #f])))))
+
+;; FOR UPDATE and FOR NO KEY UPDATE only lock.
+(define (%says-write? entry . others)
+  (let next ([words (%every-word entry)] [before #f])
+    (and (pair? words)
+         (let ([word (car words)])
+           (or (member word '("insert" "delete" "merge"))
+               (and (string=? word "update") (not (member before '("for" "key"))))
+               (member word others)
+               (next (cdr words) word))))))
 
 ;;; Sending
 

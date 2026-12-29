@@ -1,6 +1,6 @@
 (library (database sqlite-catalogue)
   (export sqlite-catalogue)
-  (import (chezscheme) (database statement) (database driver) (database catalogue))
+  (import (chezscheme) (only (sql scanner) scan-tokens significant-token? token-word) (database statement) (database driver) (database catalogue))
 
   (define (text v) (bound v #f))
 
@@ -176,7 +176,14 @@
       (let ([key (and stored? (key-of link schema name (eqv? 1 (vector-ref r 2)) rows))])
         (make-relation schema name kind #f (estimate link schema name) (list->vector (map row->field rows)) key #f #f
           (if stored? (foreign-keys-of link schema name) '())
-          (cond [key #f] [stored? 'no-key] [else kind])))))
+          (cond [(eq? kind 'shadow-table) kind] [key #f] [stored? 'no-key] [else kind])
+          (and (eq? kind 'table) (conflict-rules? link schema name))))))
+
+  (define (conflict-rules? link schema name)
+    (let ([sql (vector-ref (car (link-query link "select sql from " (master schema) " where type = 'table' and name = " (text name))) 0)])
+      (let loop ([words (map (lambda (t) (token-word sql t)) (filter significant-token? (scan-tokens sql 'sqlite)))])
+        (and (pair? words) (pair? (cdr words))
+             (or (and (equal? "on" (car words)) (equal? "conflict" (cadr words))) (loop (cdr words)))))))
 
   ;; SQLite keeps no list of the keys that refer to a table, so each
   ;; table's own are read.

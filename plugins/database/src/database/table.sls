@@ -1,7 +1,7 @@
 #!tuna
 (plugin (database table))
 (import (hooks) (options) (only (database statement) dialect-name) (database driver) (database catalogue) (database terms) (database pages) (database held)
-        (database session) (database definitions) (database connections))
+        (only (database shown) make-new-reference) (database changes) (database waiting) (database session) (database definitions) (database connections))
 
 ;; What the grid does with it: replacing before and replaced after other rows take the place of those
 ;; held, (after N) and (before N) for N more at an end, (dropped INDEXES)
@@ -31,7 +31,7 @@
   (fields definition-name database schema name marks
           (mutable connection) (mutable relation) (mutable held) (mutable order) (mutable terms)
           (mutable stage) (mutable since) (mutable problem) (mutable counted) (mutable allowance) (mutable end)
-          (mutable reading) (mutable read-at) (mutable changed-at) (mutable changed-by) (mutable again-at) (mutable request) (mutable coming) (mutable waits)))
+          (mutable reading) (mutable read-at) (mutable changed-at) (mutable changed-by) (mutable again-at) (mutable request) (mutable coming) (mutable waits) (mutable added)))
 
 ;; Printed whole, a table would bring all its rows with it.
 (define-values ()
@@ -43,7 +43,7 @@
 
 (define (make definition-name database schema name)
   (%make-table definition-name database schema name (make-hashtable equal-hash equal?)
-    #f #f #f '() '() 'unread (%now) #f #f 1 'first #f #f #f #f #f #f #f '()))
+    #f #f #f '() '() 'unread (%now) #f #f 1 'first #f #f #f #f #f #f #f '() #f))
 
 ;; The rows a statement gave, as they come. relation lists their columns.
 ;; It has no schema, and nothing of it is read again.
@@ -66,7 +66,7 @@
 ;; table's key is known, as a foreign key does to another.
 (define (set-result-keys! t keys)
   (let ([r (%table-relation t)])
-    (set-result-relation! t (make-relation #f (relation-name r) (relation-kind r) #f #f (relation-columns r) #f #f #f keys #f))))
+    (set-result-relation! t (make-relation #f (relation-name r) (relation-kind r) #f #f (relation-columns r) #f #f #f keys #f #f))))
 
 (define (set-result-relation! t relation)
   (%table-relation-set! t relation)
@@ -136,7 +136,32 @@
           (%table-connection-set! t c)
           c))))
 
-(define (count t) (let ([h (%table-held t)]) (if h (held-count h) 0)))
+(define (subject t) (cons (%table-definition-name t) (%table-database t)))
+
+(define (held-rows t) (let ([h (%table-held t)]) (if h (held-count h) 0)))
+
+;; The new rows that wait, which are shown before the first row, so only
+;; where that one is held.
+(define (added t)
+  (let ([h (%table-held t)])
+    (if (or (database/waiting:nothing-waits?) (not h) (held-more-before? h))
+        '()
+        (let ([version (version-of-waiting t)] [had (%table-added t)])
+          (if (and had (= version (car had)))
+              (cdr had)
+              (let ([rows (database/waiting:new-rows (subject t) (%table-schema t) (%table-name t))])
+                (%table-added-set! t (cons version rows))
+                rows))))))
+
+(define (version-of-waiting t) (database/waiting:version (subject t)))
+
+(define (%added-count t) (length (added t)))
+
+(define (count t) (fx+ (%added-count t) (held-rows t)))
+
+(define (new-row t i) (let ([rows (added t)]) (and (fx< i (length rows)) (list-ref rows i))))
+
+(define (%held-index t i) (fx- i (%added-count t)))
 
 (define (size t) (let ([h (%table-held t)]) (if h (held-size h) 0)))
 
@@ -155,30 +180,115 @@
 ;; The number of a row, counted from the first, when it is known; else
 ;; minus its number from the last when that is, else #f.
 (define (row-number t i)
-  (let ([n (count t)])
+  (let ([n (held-rows t)] [i (%held-index t i)])
     (cond
+      [(fx< i 0) #f]
       [(not (more-before? t)) (fx+ i 1)]
       [(more-after? t) #f]
       [(%table-counted t) => (lambda (all) (- all (- n i 1)))]
       [else (fx- i n)])))
 
 (define (row-key t i)
-  (let-values ([(page row) (held-row (%table-held t) i)])
-    (let ([key (page-key page row)]) (if (null? key) (list 'unnamed (held-id (%table-held t) i)) key))))
+  (cond
+    [(new-row t i) => (lambda (c) (list 'new (change-id c)))]
+    [else
+     (let-values ([(page row) (held-row (%table-held t) (%held-index t i))])
+       (let ([key (page-key page row)]) (if (null? key) (list 'unnamed (row-id t i)) key)))]))
 
 (define (row-index t key)
   (let ([h (%table-held t)])
     (and h
-         (if (and (pair? key) (eq? 'unnamed (car key)))
-             (let loop ([i 0]) (cond [(fx= i (held-count h)) #f] [(eqv? (cadr key) (held-id h i)) i] [else (loop (fx+ i 1))]))
-             (held-index-of h key)))))
+         (cond
+           [(and (pair? key) (eq? 'new (car key)))
+            (let loop ([rows (added t)] [i 0])
+              (cond [(null? rows) #f] [(eq? (cadr key) (change-id (car rows))) i] [else (loop (cdr rows) (fx+ i 1))]))]
+           [else
+            (let ([i (if (and (pair? key) (eq? 'unnamed (car key)))
+                         (let loop ([i 0]) (cond [(fx= i (held-count h)) #f] [(eqv? (cadr key) (held-id h i)) i] [else (loop (fx+ i 1))]))
+                         (held-index-of h key))])
+              (and i (fx+ i (%added-count t))))]))))
 
-(define (row-id t i) (held-id (%table-held t) i))
+;; Held rows count up from 0 and new ones down from -1, so that no two
+;; rows ever have one id.
+(define %new-ids (make-weak-eq-hashtable))
+(define %last-new-id 0)
 
-(define (named-row? key) (and (pair? key) (not (eq? 'unnamed (car key)))))
+(define (row-id t i)
+  (cond
+    [(new-row t i)
+     => (lambda (c)
+          (or (eq-hashtable-ref %new-ids (change-id c) #f)
+              (begin
+                (set! %last-new-id (fx- %last-new-id 1))
+                (eq-hashtable-set! %new-ids (change-id c) %last-new-id)
+                %last-new-id)))]
+    [else (held-id (%table-held t) (%held-index t i))]))
 
-(define (value t i column) (held-value (%table-held t) i column))
-(define (cut t i column) (let-values ([(page row) (held-row (%table-held t) i)]) (page-cut page row column)))
+(define (named-row? key) (and (pair? key) (not (memq (car key) '(unnamed new)))))
+
+(define (held-place t i) (held-row (%table-held t) (%held-index t i)))
+
+(define (snapshot t i)
+  (let-values ([(page row) (held-place t i)]) (take-snapshot page row)))
+
+;;; What waits for a row
+
+(define (change-at t i)
+  (and (not (database/waiting:nothing-waits?))
+       (or (new-row t i)
+           (database/waiting:row-change (subject t) (%table-schema t) (%table-name t) (row-key t i)))))
+
+(define (%column-name t column) (field-name (relation-column (%table-relation t) column)))
+
+(define (changed? t i column)
+  (let ([c (change-at t i)])
+    (and c (eq? 'edit (change-kind c)) (assoc (%column-name t column) (change-wanted c)) #t)))
+
+;; A new row goes by the first text it was given.
+(define (new-row-name subject id)
+  (let ([c (database/waiting:change-of subject id)])
+    (or (and c (exists (lambda (w) (let ([v (cdr w)]) (and (string? v) (fx> (string-length v) 0) (not (string->number v)) v))) (change-wanted c)))
+        "new row")))
+
+(define (%shown-value t v)
+  (if (given? v) (make-new-reference (new-row-name (subject t) (given-change v))) v))
+
+;; What a column of a new row is shown to hold: its value, or what the
+;; database will make of none.
+(define (%new-value t c column)
+  (let* ([relation (%table-relation t)] [f (relation-column relation column)] [name (field-name f)])
+    (cond
+      [(assoc name (change-wanted c)) (%shown-value t (change-expected c name))]
+      [(member name (missing-columns c)) 'required]
+      [(or (field-default f) (field-generated f) (%numbered? t column)) 'default]
+      [else #f])))
+
+;; SQLite numbers the rows of a table whose key is one INTEGER column.
+(define (%numbered? t column)
+  (let ([key (relation-key (%table-relation t))])
+    (and key (null? (cdr key)) (eqv? column (key-part-index (car key))) (eq? 'sqlite (dialect t))
+         (string-ci=? "integer" (field-type (relation-column (%table-relation t) column))))))
+
+;; What the database holds, whatever waits for the row.
+(define (stored t i column)
+  (held-value (%table-held t) (%held-index t i) column))
+
+(define (value t i column)
+  (cond
+    [(new-row t i) => (lambda (c) (%new-value t c column))]
+    [(changed? t i column) (%shown-value t (change-expected (change-at t i) (%column-name t column)))]
+    [else (stored t i column)]))
+
+(define (stored-cut t i column) (let-values ([(page row) (held-place t i)]) (page-cut page row column)))
+
+(define (cut t i column)
+  (and (not (new-row t i)) (not (changed? t i column)) (stored-cut t i column)))
+
+;; The id of the new row whose key the column of the row is to take, or #f.
+(define (given-at t i column)
+  (let ([c (change-at t i)])
+    (and c (let ([w (assoc (%column-name t column) (change-wanted c))])
+             (and w (given? (cdr w)) (given-change (cdr w)))))))
 
 (define (foreign-key-of t column)
   (let ([name (field-name (relation-column (%table-relation t) column))])
@@ -207,7 +317,7 @@
 ;; Returns whether the row sought was there. The state is changed only once
 ;; the rows are here, so what is stopped or refused leaves the table as it was.
 (define (read! t place order terms)
-  (let* ([c (connect! t)] [relation (and (pair? terms) (%table-relation t))] [n (rows-at-a-time)] [whole (fxmax n (if (%whole? t) (count t) 0))]
+  (let* ([c (connect! t)] [relation (and (pair? terms) (%table-relation t))] [n (rows-at-a-time)] [whole (fxmax n (if (%whole? t) (held-rows t) 0))]
          [coming (cons order terms)])
     (when (memq (%table-stage t) '(unread failed))
       (%table-stage-set! t 'reading)
@@ -335,7 +445,7 @@
          (%tell! t (list 'dropped (let loop ([ids ids] [i 0]) (cond [(null? ids) '()] [(memv (car ids) older) (cons i (loop (cdr ids) (fx+ i 1)))] [else (loop (cdr ids) (fx+ i 1))])))))
        (%tell! t (list (if (eq? side 'below) 'after 'before) n)))]))
 
-(define (allow-more! t) (%table-allowance-set! t (fx+ 1 (fxmax (%table-allowance t) (fxdiv (count t) (most-rows))))))
+(define (allow-more! t) (%table-allowance-set! t (fx+ 1 (fxmax (%table-allowance t) (fxdiv (held-rows t) (most-rows))))))
 
 (define %counters (make-weak-eq-hashtable))
 

@@ -260,8 +260,11 @@
 
   (define sqlite-driver
     (make-driver 'sqlite sqlite-dialect prepare connect! close abandon interrupt failure-from
-      run read-only check transaction
+      run read-only check check-file transaction
       (lambda (h) (sqlite-total-changes (open-connection h)))
       ;; Kept open, a file takes nothing from anyone.
       (lambda (h) #t)
-      handle-about sqlite-catalogue parameter-types touched)))
+      handle-about sqlite-catalogue parameter-types touched
+      (lambda (h proc)
+        (sqlite-set-preupdate-hook! (open-connection h)
+          proc)))))

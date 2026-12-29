@@ -125,7 +125,7 @@
 
   (define (contains-char? s c) (exists (lambda (x) (char=? x c)) (string->list s)))
 
-  (define number-types '("smallint" "integer" "bigint" "numeric" "real" "double precision" "oid"))
+  (define number-types '("smallint" "integer" "bigint" "numeric" "double precision" "oid"))
 
   ;; NaN and Infinity are numbers PostgreSQL shows and reads only as text.
   (define (plain-number? s)
@@ -157,6 +157,8 @@
       [(number? v) (number->string v)]
       [(and (equal? type "boolean") (assoc v '(("t" . "true") ("f" . "false")))) => cdr]
       [(and (member type number-types) (plain-number? v)) v]
+      ;; Beside a real, 1.1 is of double precision and equals none.
+      [(equal? type "real") (string-append (postgres-string v) "::real")]
       [else (postgres-string v)]))
 
   (define postgres-dialect
@@ -172,9 +174,18 @@
     (cond
       [(fl= x +inf.0) "9e999"]
       [(fl= x -inf.0) "-9e999"]
-      [else (parameterize ([print-radix 10] [print-precision #f]) (number->string x))]))
+      [else (parameterize ([print-radix 10] [print-precision #f] [print-subnormal-precision #f]) (number->string x))]))
 
-  ;; A string cannot hold NUL, and SQLite ends SQL text at one.
+  ;; A string cannot hold NUL, and SQLite ends SQL text at one. The bytes of
+  ;; the whole would have to be in the file's own encoding.
+  (define (with-nul s)
+    (let loop ([i 0] [start 0] [parts '()])
+      (cond
+        [(fx= i (string-length s))
+         (string-append "(" (apply string-append (reverse (cons (doubled (substring s start i) #\') parts))) ")")]
+        [(char=? #\nul (string-ref s i)) (loop (fx+ i 1) (fx+ i 1) (cons* " || char(0) || " (doubled (substring s start i) #\') parts))]
+        [else (loop (fx+ i 1) start parts)])))
+
   (define (sqlite-literal v type)
     (cond
       [(not v) "NULL"]
@@ -182,7 +193,7 @@
       [(bytevector? v) (string-append "X'" (hexadecimal v) "'")]
       [(flonum? v) (sqlite-real v)]
       [(number? v) (number->string v)]
-      [(contains-char? v #\nul) (string-append "+cast(X'" (hexadecimal (string->utf8 v)) "' as text)")]
+      [(contains-char? v #\nul) (with-nul v)]
       [else (doubled v #\')]))
 
   ;; A cast has an affinity, by which SQLite would convert the column it is

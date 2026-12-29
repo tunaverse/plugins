@@ -83,7 +83,10 @@
 (test "a failure inside a function says where, and a column says what table it is from"
   (execute! pg "create function bad() returns int language plpgsql as 'begin return 1 / 0; end'")
   (let ([c (guard (c [(failure? c) c]) (link-run pg "select bad()"))])
-    (check-equal? '(#f "SQL expression \"1 / 0\"\nPL/pgSQL function bad() line 1 at RETURN") (list (failure-offset c) (failure-context c))))
+    ;; PostgreSQL 18 names the expression as PL/pgSQL's.
+    (let ([version (let ([found #f]) (link-run pg "select current_setting('server_version_num')::int" (lambda (rows) (set! found (string->number (vector-ref (rows-row rows 0) 0))) #t)) found)])
+      (check-equal? (list #f (format "~a expression \"1 / 0\"\nPL/pgSQL function bad() line 1 at RETURN" (if (>= version 180000) "PL/pgSQL" "SQL")))
+        (list (failure-offset c) (failure-context c)))))
   (let ([columns #f])
     (link-run pg "select t.id, t.n + 1 as more, u.t as other from t join under u on u.t = t.id" (lambda (rows) (set! columns (vector->list (rows-columns rows))) #t))
     (check-equal? '(#t #f #t) (map (lambda (c) (and (column-origin c) #t)) columns))

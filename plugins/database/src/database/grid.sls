@@ -3,7 +3,7 @@
 (import (buffers) (document) (views) (layout) (editing) (keys) (commands) (modes) (mode-icons) (web) (haml) (hooks) (options) (tables)
         (header-line) (icons) (ui) (undo) (files) (saved)
         (database shown) (database catalogue) (database rows) (database definitions) (database connections) (database session)
-        (database table) (database look))
+        (database table) (database look) (database changes) (database waiting))
 
 ;; A row is a line of the buffer's text, a value and a tab for each column
 ;; shown. A span source marks the cells as each screen is drawn, and CSS
@@ -17,7 +17,7 @@
 (define-record-type (%grid %make-grid grid?)
   (sealed #t)
   (fields (immutable buffer grid-buffer) (immutable table grid-table) (mutable columns) (mutable infos) widths found (mutable hidden)
-          (mutable frozen) (mutable rows) (mutable searched) cells))
+          (mutable frozen) (mutable rows) (mutable searched) cells (mutable added) (mutable touched) (mutable edit)))
 
 (define-values ()
   (begin
@@ -239,12 +239,25 @@
         (%grid-rows-set! g (fx+ (%grid-rows g) z))
         (loop (fx+ at (fx- (document:length (%doc g)) before)) (fx+ from z) (fx- n z))))))
 
+(define (%added-ids g) (map change-id (database/table:added (grid-table g))))
+
+(define (%changed-keys g)
+  (let ([t (grid-table g)])
+    (filter values (map change-key (database/waiting:table-changes (database/table:subject t) (database/table:schema t) (database/table:name t))))))
+
+(define (%note-drawn! g)
+  (%grid-added-set! g (%added-ids g))
+  (%grid-touched-set! g (%changed-keys g))
+  (%note-modified! g))
+
 (define (%rewrite! g)
   (hashtable-clear! (%grid-cells g))
+  (%grid-edit-set! g #f)
   (let ([doc (%doc g)])
     (%write! g (buffers:splice! (grid-buffer g) 1 (%foot-start doc) (document:from-datum)))
     (%grid-rows-set! g 0)
-    (%add-rows! g 1 0 (database/table:count (grid-table g)))))
+    (%add-rows! g 1 0 (database/table:count (grid-table g)))
+    (%note-drawn! g)))
 
 ;; The rows with other columns than they had. Row I is changed only where
 ;; its text differs, so what stands at a cell of it, as a menu does, stays.
@@ -313,16 +326,22 @@
          (remember! g)]
         [(eq? what 'about) (void)]
         [(eq? what 'linked) (hashtable-clear! (%grid-cells g)) (hashtable-clear! (%grid-found g)) (%lay-out-columns! g)]
-        [(eq? (car what) 'dropped) (%remove-rows! g (cadr what))]
+        [(eq? (car what) 'dropped)
+         (let ([before (length (%grid-added g))]) (%remove-rows! g (map (lambda (i) (fx+ i before)) (cadr what))))]
         [(eq? (car what) 'after) (let ([n (cadr what)]) (%widen! g (fx- (database/table:count t) n) n) (%add-rows! g (%foot-start (%doc g)) (fx- (database/table:count t) n) n))]
-        [(eq? (car what) 'before) (%widen! g 0 (cadr what)) (%add-rows-above! g (cadr what))]
+        ;; Once the first row is held the new ones stand before it.
+        [(eq? (car what) 'before)
+         (let ([n (fx+ (cadr what) (fx- (length (%added-ids g)) (length (%grid-added g))))])
+           (%widen! g 0 n)
+           (%add-rows-above! g n)
+           (%note-drawn! g))]
         [else (%again! g (cadr what) (caddr what))])
       (buffers:with-buffer (grid-buffer g) (options:set-local! views:holds-all? (and (database/table:all-read? t) #t))))))
 
 ;; The rows of a view were read once more to have more of them, from the
 ;; first or the last on, so each place moves by as many as came before it.
 (define (%again! g before end)
-  (let* ([by (if (eq? end 'last) (fx- (database/table:count (grid-table g)) before) 0)]
+  (let* ([by (if (eq? end 'last) (fx- (database/table:held-rows (grid-table g)) before) 0)]
          [places (map (lambda (v) (let-values ([(i k) (cell-at g (views:point v))]) (list v i k))) (views:showing (grid-buffer g)))]
          [tops (map (lambda (p) (exists (lambda (c) (views:edges-start (views:edges (car p) c))) (web:clients))) places)]
          [tops (map (lambda (at) (and at (%row-of (%doc g) at))) tops)])
@@ -332,6 +351,119 @@
         (go! g (car p) (fx+ (cadr p) by) (caddr p))
         (when top (views:place! (car p) (%row-start (%doc g) (%clamp-row g (fx+ top by))) (views:edge start))))
       places tops)))
+
+;; Writes what differs of row I, so that a view's place in it stays.
+(define (%update-row! g i)
+  (let* ([doc (%doc g)] [start (%row-start doc i)] [old (document:text doc start (fx- (document:line-start doc (fx+ (document:line doc start) 1)) 1))]
+         [new (%row-text g i)] [new (substring new 0 (fx- (string-length new) 1))] [short (fxmin (string-length old) (string-length new))]
+         [same (let loop ([k 0]) (if (and (fx< k short) (char=? (string-ref old k) (string-ref new k))) (loop (fx+ k 1)) k))]
+         [tail (let loop ([k 0])
+                 (if (and (fx< k (fx- short same)) (char=? (string-ref old (fx- (string-length old) k 1)) (string-ref new (fx- (string-length new) k 1)))) (loop (fx+ k 1)) k))])
+    (unless (and (fx= same (string-length old)) (fx= same (string-length new)))
+      (%write! g
+        (buffers:splice! (grid-buffer g) (fx+ start same) (fx- (fx+ start (string-length old)) tail) (document:from-datum (substring new same (fx- (string-length new) tail))))))))
+
+;; The row of the table that stands at row I of the grid, while the grid
+;; still shows the new rows old and the table has count of them.
+(define (%key-shown g i old count)
+  (let ([n (length old)])
+    (if (fx< i n) (list 'new (list-ref old i)) (database/table:row-key (grid-table g) (fx+ i (fx- count n))))))
+
+(define (%shown-row g key old)
+  (let ([t (grid-table g)])
+    (if (eq? 'new (car key))
+        (let loop ([ids old] [i 0]) (cond [(null? ids) #f] [(eq? (cadr key) (car ids)) i] [else (loop (cdr ids) (fx+ i 1))]))
+        (let ([i (database/table:row-index t key)])
+          (and i (fx+ i (fx- (length old) (length (database/table:added t)))))))))
+
+(define (%sync! g)
+  (let ([t (grid-table g)])
+    (when (and (database/table:held t) (relation g) (fx> (column-count g) 0))
+      (hashtable-clear! (%grid-cells g))
+      (let ([added (%added-ids g)] [edited (editing-row g)])
+        (unless edited (%grid-edit-set! g #f))
+        (unless (equal? added (%grid-added g))
+          ;; The new rows are written again, which would take what is
+          ;; being typed in one of them.
+          (let* ([old (%grid-added g)] [empty? (not (some-row? g))] [edit (%grid-edit g)]
+                 [places (if empty?
+                             '()
+                             (map (lambda (v)
+                                    (let-values ([(i k) (point-cell g v)])
+                                      (list v (%key-shown g i old (length added)) (column-index g k) i)))
+                               (views:showing (grid-buffer g))))]
+                 [typed (and edit (let ([i (%shown-row g (car edit) old)] [k (place-of-column g (cdr edit))])
+                                    (and i k (let ([range (cell-range g i k)]) (document:text (%doc g) (car range) (cdr range))))))])
+            (%grid-edit-set! g #f)
+            (%remove-rows! g (iota (length (%grid-added g))))
+            (%add-rows! g 1 0 (length added))
+            (%grid-added-set! g added)
+            (for-each
+              (lambda (p)
+                (go! g (car p) (or (database/table:row-index t (cadr p)) (fxmin (cadddr p) (fx- (%grid-rows g) 1))) (or (place-of-column g (caddr p)) 0)))
+              places)
+            (when (and empty? (some-row? g))
+              (for-each (lambda (v) (go! g v 0 0) (views:place! v (views:point v) (views:edge start))) (views:showing (grid-buffer g))))
+            (let* ([i (and typed (database/table:row-index t (car edit)))] [k (and i (place-of-column g (cdr edit)))])
+              (when k
+                (begin-text! g i k typed)
+                (set! edited i)))))
+        (let ([keys (%changed-keys g)])
+          (define (update! i) (when (and i (fx< i (%grid-rows g)) (not (eqv? i edited))) (%update-row! g i) (%widen! g i 1)))
+          (for-each (lambda (key) (update! (database/table:row-index t key))) (append (remp (lambda (key) (member key keys)) (%grid-touched g)) keys))
+          (do ([i 0 (fx+ i 1)]) ((fx= i (length added))) (update! i))
+          (%grid-touched-set! g keys)
+          (%note-modified! g))))))
+
+(define (%note-modified! g)
+  (buffers:set-modified! (grid-buffer g) (pair? (%changed-ids g))))
+
+(define (%changed-ids g)
+  (let ([t (grid-table g)]) (database/waiting:table-changes (database/table:subject t) (database/table:schema t) (database/table:name t))))
+
+(define (%follow-waiting! subject)
+  (for-each (lambda (g) (when (equal? subject (database/table:subject (grid-table g))) (%sync! g))) (all)))
+
+;; The place is found by the row's key, so that rows read above it do not move
+;; it.
+(define (editing-row g)
+  (let ([e (%grid-edit g)]) (and e (database/table:row-index (grid-table g) (car e)))))
+
+(define (editing-cell g)
+  (let* ([i (editing-row g)] [k (and i (place-of-column g (cdr (%grid-edit g))))]) (and k (cons i k))))
+
+(define (typed-text g)
+  (let ([cell (editing-cell g)])
+    (and cell (let ([range (cell-range g (car cell) (cdr cell))]) (document:text (%doc g) (car range) (cdr range))))))
+
+(define (begin-text! g i k text)
+  (let ([range (cell-range g i k)])
+    (%grid-edit-set! g (cons (database/table:row-key (grid-table g) i) (column-index g k)))
+    (hashtable-clear! (%grid-cells g))
+    (%write! g (buffers:splice! (grid-buffer g) (car range) (cdr range) (document:from-datum text)))
+    (buffers:with-buffer (grid-buffer g) (options:unset-local! undo:limit))
+    (undo:forget! (grid-buffer g))))
+
+(define (end-text! g)
+  (let ([i (editing-row g)])
+    (%grid-edit-set! g #f)
+    (hashtable-clear! (%grid-cells g))
+    (buffers:with-buffer (grid-buffer g) (options:set-local! undo:limit 0))
+    (undo:forget! (grid-buffer g))
+    (when i (%update-row! g i))
+    ;; Typing marked the buffer, whether or not it came to a change.
+    (%note-modified! g)))
+
+(define (%refuse-outside g edit)
+  (let ([cell (and g (editing-cell g))])
+    (cond
+      [(not cell) "e edits a cell"]
+      [(not (let ([range (cell-range g (car cell) (cdr cell))] [start (buffers:edit-start edit)])
+              (fx<= (car range) start (fx+ start (buffers:piece-length (buffers:edit-removed edit))) (cdr range))))
+       "Only this cell is being edited"]
+      [(exists (lambda (ch) (memv ch '(#\tab #\newline #\return))) (string->list (document:text (buffers:piece-document (buffers:edit-inserted edit)))))
+       "A value with a tab or a line break is edited in a buffer of its own: v"]
+      [else #t])))
 
 ;;; Places
 
@@ -462,7 +594,9 @@
       (when-true (eq? 'time (%info-kind info)) "data-kind" "time")
       (when-true (%info-align info) "data-align" "end")
       (when-true frozen "data-frozen" (or frozen ""))
-      (when-true (%cut? (car (vector-ref (%notes g i) k))) "data-cut" "")
+      (when-true (database/table:cut (grid-table g) i (%info-index info)) "data-cut" "")
+      (when-true (database/table:changed? (grid-table g) i (%info-index info)) "data-change" "changed")
+      (when-true (equal? (cons i k) (editing-cell g)) "data-editing" "")
       (when-true (in-rectangle? (%frame-region f) i k) "aria-selected" "true")
       (when-true (%current? f i k) "aria-current" "true"))))
 
@@ -493,9 +627,9 @@
 ;; What stands in a cell after its text is drawn in place of the tab that
 ;; ends it: the element of the cell holds that tab, and would not hold
 ;; what is put after its text.
-(define (%tail g info note)
-  (let ([arrow? (and (%info-reference? info) (not (member (car note) '("NULL" "empty"))))])
-    (and (or (car note) arrow?) (%after (list (cons 'word (car note)) (cons 'arrow (and arrow? (%arrow-title g info))))))))
+(define (%tail g info note cut?)
+  (let ([arrow? (and (%info-reference? info) (not (member (car note) '("NULL" "empty" "default" "required"))))])
+    (and (or (car note) arrow?) (%after (list (cons 'word (car note)) (cons 'arrow (and arrow? (%arrow-title g info))) (cons 'cut cut?))))))
 
 (define (%cell-spans g f doc i)
   (let* ([cells (%cells-drawn f g doc i)] [n (vector-length cells)] [id (database/table:row-id (grid-table g) i)])
@@ -513,9 +647,10 @@
     (let loop ([k 0] [acc '()])
       (cond
         [(fx= k (vector-length cells)) acc]
-        [(not (%column-drawn? g f i k)) (loop (fx+ k 1) acc)]
+        [(or (not (%column-drawn? g f i k)) (equal? (cons i k) (editing-cell g))) (loop (fx+ k 1) acc)]
         [else
-         (let* ([cell (vector-ref cells k)] [note (vector-ref notes k)] [tail (%tail g (%info g k) note)])
+         (let* ([cell (vector-ref cells k)] [note (vector-ref notes k)]
+                [tail (%tail g (%info g k) note (and (database/table:cut (grid-table g) i (column-index g k)) #t))])
            (loop (fx+ k 1)
              (fold-left (lambda (acc r) (cons (list (fx+ (car cell) (car r)) (fx+ (car cell) (cdr r)) '((database/grid-break . #t))) acc))
                (if tail (cons (list (cdr cell) (fx+ (cdr cell) 1) (list (cons 'replace tail))) acc) acc)
@@ -543,7 +678,17 @@
            (let loop ([i (%clamp-row g (%row-of doc end))] [acc '()])
              (if (fx< i (%row-of doc start))
                  acc
-                 (loop (fx- i 1) (cons (list (%row-start doc i) (%mark (list (cons 'mark (if (marked? g i) "*" ""))))) acc))))))))
+                 (loop (fx- i 1) (cons (list (%row-start doc i) (%mark (list (cons 'mark (%letter g i)) (cons 'kind (%row-change g i))))) acc))))))))
+
+(define (%row-change g i)
+  (let ([c (database/table:change-at (grid-table g) i)])
+    (and c (case (change-kind c) [(add) "new"] [(edit) "changed"] [else "deleted"]))))
+
+(define (%letter g i)
+  (cond
+    [(%row-change g i) => (lambda (kind) (cond [(string=? kind "new") "A"] [(string=? kind "changed") "M"] [else "D"]))]
+    [(marked? g i) "*"]
+    [else ""]))
 
 ;;; Kinds
 
@@ -557,32 +702,38 @@
             (views:draw-children view node)))))
 
 (define (%draw-row node view)
-  (let* ([f %frame-now] [i (%row-of (document:node-document node) (document:node-start node))] [g (and f (%frame-grid f))])
+  (let* ([f %frame-now] [i (%row-of (document:node-document node) (document:node-start node))] [g (and f (%frame-grid f))] [row? (and g (fx< i (%grid-rows g)))]
+         [change (and row? (database/table:change-at (grid-table g) i))])
     (views:draw-element view node "div"
-      (append '(("role" . "row") ("class" . "database-row"))
+      (append (list '("role" . "row")
+                (cons "class" (if (not change)
+                                  "database-row"
+                                  (string-append "database-row database-row-" (%row-change g i)
+                                    (if (database/waiting:problem? (database/table:subject (grid-table g)) (change-id change)) " database-row-problem" "")))))
         (if (and f (fx= i (%frame-row f))) '(("aria-current" . "true")) '())
-        (if (and g (fx< i (%grid-rows g)) (marked? g i)) '(("aria-selected" . "true")) '())))))
-
-;; The word of a value that is not all here is how long it is.
-(define (%cut? word) (and word (char<=? #\0 (string-ref word 0) #\9)))
+        (if (and row? (marked? g i)) '(("aria-selected" . "true")) '())))))
 
 (define (%draw-after node view)
   (let ([text (document:node-attribute node 'word)])
     (haml
-      (when text (:span.database-word (when (%cut? text) "… ") text))
+      (when text (:span.database-word ([class (and (string=? text "required") "database-required")]) (when (document:node-attribute node 'cut #f) "… ") text))
       (when (document:node-attribute node 'arrow)
         (:button.database-reference ([type "button"] [tabindex "-1"] [title (document:node-attribute node 'arrow)] [data-tuna-at (views:keymap-mark reference-keymap)])
           (icons:icon 'arrow-small-right "→"))))))
 
 (define (%draw-mark node view)
-  (let ([mark (document:node-attribute node 'mark)])
-    (haml (:button.database-mark ([type "button"] [tabindex "-1"] [title (if (string=? mark "") "Mark the row  m" "Unmark the row  u")] [data-tuna-at (views:keymap-mark mark-keymap)])
+  (let ([mark (document:node-attribute node 'mark)] [kind (document:node-attribute node 'kind #f)])
+    (haml (:button.database-mark ([type "button"] [tabindex "-1"] [data-change kind]
+                                  [title (cond [(equal? kind "new") "New row, not applied. u drops it"] [(equal? kind "changed") "Changed, not applied. u puts it back"]
+                                               [(equal? kind "deleted") "Flagged for deletion, not applied. u takes the flag off"]
+                                               [(string=? mark "") "Mark the row  m"] [else "Unmark the row  u"])]
+                                  [data-tuna-at (views:keymap-mark mark-keymap)])
             mark))))
 
 (define (%draw-foot node view)
   (let ([g (in view)]) (or (and g (exists (lambda (entry) (entry g view)) (hooks:entries feet))) '())))
 
-(define (%refuse node edit) "The rows cannot be edited here")
+(define (%refuse node edit) (%refuse-outside (of (buffers:edit-buffer edit)) edit))
 
 (buffers:define-kind %rows (content nodes) (consent %refuse) (draw %draw-rows))
 (buffers:define-kind %row (whole) (consent %refuse) (draw %draw-row))
@@ -661,7 +812,7 @@
 (define (%new-grid b t)
   (let* ([look (and (not (database/table:result? t)) (look-of t))] [widths (make-hashtable string-hash string=?)])
     (for-each (lambda (w) (hashtable-set! widths (car w) (cdr w))) (if look (cadr look) '()))
-    (%make-grid b t '() (vector) widths (make-hashtable string-hash string=?) (if look (caddr look) '()) (and look (cadddr look)) 0 #f (make-eqv-hashtable))))
+    (%make-grid b t '() (vector) widths (make-hashtable string-hash string=?) (if look (caddr look) '()) (and look (cadddr look)) 0 #f (make-eqv-hashtable) '() '() #f)))
 
 (define (%new-buffer name mode)
   (let ([b (buffers:make name (%rows '() (%foot '())))])
@@ -714,6 +865,7 @@
 (tables:set! mode-icons:icons mode '(interface table))
 (hooks:add! views:drawn-ranges-changed %near-an-end)
 (hooks:add! database/table:changed %follow-table!)
+(hooks:add! database/waiting:changed %follow-waiting!)
 ;; What was drawn last would keep a killed table's rows.
 (hooks:add! buffers:killed (lambda (b) (when (and %frame-now (eq? b (grid-buffer (%frame-grid %frame-now)))) (set! %frame-now #f))))
 (keys:bind! handle-keymap "<mouse-1>" keys:ignore)

@@ -123,6 +123,9 @@
   ;; short.
   (define never-cut "'bpchar','numeric','inet','cidr','bit','varbit'")
 
+  ;; Whoever makes a type can make its cast to text say anything.
+  (define own-cast "exists (select from pg_cast w where w.castsource = b.oid and w.casttarget = 'text'::regtype and w.castmethod = 'f' and b.typname <> 'xml')")
+
   ;; These have no =, or one that compares areas.
   (define not-exact "'json','xml','point','box','lseg','line','path','polygon','circle'")
 
@@ -137,9 +140,9 @@
       (map row->field
            (link-query link
              "select a.attname, format_type(a.atttypid, a.atttypmod), format_type(b.oid, -1),
-                     t.typlen = -1 and b.typname not in (" never-cut "), b.typname not in (" not-exact "), " not-null
+                     t.typlen = -1 and b.typname not in (" never-cut ") and not " own-cast ", b.typname not in (" not-exact "), " not-null
                      " and c.relkind <> 'f',
-                     pg_get_expr(d.adbin, d.adrelid), a.attidentity::text || a.attgenerated::text,
+                     coalesce(pg_get_expr(d.adbin, d.adrelid), t.typdefault), a.attidentity::text || a.attgenerated::text,
                      has_column_privilege(a.attrelid, a.attnum, 'SELECT'),
                      has_column_privilege(a.attrelid, a.attnum, 'UPDATE') and a.attgenerated = '' and a.attidentity <> 'a',
                      (select array_agg(e.enumlabel::text order by e.enumsortorder) from pg_enum e where e.enumtypid = b.oid),
@@ -203,10 +206,17 @@
                    [else (cdr place-parts)]))
             (and placed? #t)
             (foreign-keys link (list "k.conrelid = " (bound oid "oid")))
-            (cond [children? 'children] [key #f] [(memq kind '(view materialized-view)) 'view] [(eq? kind 'foreign-table) 'foreign-table] [else 'no-key]))))))
+            (cond [children? 'children] [key #f] [(memq kind '(view materialized-view)) 'view] [(eq? kind 'foreign-table) 'foreign-table] [else 'no-key])
+            #f)))))
 
+  ;; A key that refers to a partitioned table is of its partitions' rows as
+  ;; well, and one that refers to a partition is of the whole table's.
   (define (referrers link schema name)
-    (foreign-keys link (list "k.conparentid = 0 and tn.nspname = " (text schema) " and t.relname = " (text name))))
+    (foreign-keys link
+      (list "k.conparentid = 0 and k.confrelid in
+               (select r.oid from pg_class c join pg_namespace n on n.oid = c.relnamespace,
+                       lateral (select c.oid union select relid from pg_partition_ancestors(c.oid) union select relid from pg_partition_tree(c.oid)) r(oid)
+                where" (table-condition schema name) ")")))
 
   (define (indexes link schema name)
     (map (lambda (r)

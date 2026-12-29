@@ -2,8 +2,13 @@
   (export field-kind field-short-type short-type field-choices
           cell-text cell-word cell-breaks whole-text copied-text one-line squeezed
           size-text grouped rounded-text about-rows plural text-columns fitted-width default-width widest narrowest
-          json-layout json-colours)
+          json-layout json-colours
+          make-new-reference new-reference? new-reference-name real-value? json-compact)
   (import (chezscheme) (database rows) (database catalogue))
+
+  (define-record-type new-reference (sealed #t) (fields name))
+
+  (define (real-value? v) (not (or (symbol? v) (new-reference? v))))
 
   (define most-shown 160)
 
@@ -71,7 +76,7 @@
 
   (define (value-text kind v)
     (cond
-      [(not v) ""]
+      [(or (not v) (not (real-value? v))) ""]
       [(damaged? v) (utf8->string (damaged-bytes v))]
       [(bytevector? v) ""]
       [(number? v) (number->string v)]
@@ -119,6 +124,9 @@
   (define (cell-word v cut)
     (cond
       [(not v) "NULL"]
+      [(eq? v 'default) "default"]
+      [(eq? v 'required) "required"]
+      [(new-reference? v) (new-reference-name v)]
       [(equal? v "") "empty"]
       [(bytevector? v) (string-append "binary, " (size-text (or cut (bytevector-length v))))]
       [(damaged? v) "not UTF-8"]
@@ -155,7 +163,7 @@
   ;; a line break or a quotation mark is quoted as spreadsheets read it.
   (define (copied-text rows kinds)
     (define (text kind v)
-      (cond [(not v) "NULL"] [(bytevector? v) (string-append "\\x" (hexadecimal v))] [else (value-text kind v)]))
+      (cond [(not v) "NULL"] [(eq? v 'default) "DEFAULT"] [(new-reference? v) (new-reference-name v)] [(bytevector? v) (string-append "\\x" (hexadecimal v))] [else (value-text kind v)]))
     (if (and (pair? rows) (null? (cdr rows)) (null? (cdar rows)))
         (text (car kinds) (caar rows))
         (call-with-string-output-port
@@ -284,6 +292,12 @@
                       [(string=? t ",") (put-string p t) (line depth) (loop rest depth)]
                       [(string=? t ":") (put-string p ": ") (loop rest depth)]
                       [else (put-string p t) (loop rest depth)])))))))))
+
+  (define (json-compact s)
+    (let ([tokens (json-tokens s)])
+      (if (not (and tokens (pair? tokens) (balanced? tokens)))
+          s
+          (apply string-append (map (lambda (t) (cond [(string=? t ",") ", "] [(string=? t ":") ": "] [else t])) tokens)))))
 
   ;; Lists of (start end what), what being key, string, number or word.
   (define (json-colours s)

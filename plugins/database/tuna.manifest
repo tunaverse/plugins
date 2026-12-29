@@ -5,7 +5,7 @@
   (build "make" "-s" "libpq"))
 (library chez-sqlite
   (git "https://github.com/jaybonthius/chez-sqlite.git")
-  (commit "a02d70b67a71075ed1e2975fb1f956c0fc351c41")
+  (commit "be7b47b6b7ceb4708abcd45da22605e2a6e32b34")
   (library-directories ("src" . "build/obj/src") ("build/gen" . "build/obj/gen"))
   (build "make" "-s" "sqlite"))
 (library chez-host

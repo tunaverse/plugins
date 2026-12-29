@@ -1,8 +1,8 @@
 #!tuna
 (plugin (database tree))
-(import (ui) (buffers) (document) (views) (layout) (layout-split) (commands) (keys) (modes) (mode-icons) (hooks) (options) (tables) (icons) (haml) (web) (ask)
+(import (ui) (buffers) (document) (views) (layout) (layout-split) (layout-tabs) (commands) (keys) (modes) (mode-icons) (hooks) (options) (tables) (icons) (haml) (web) (ask)
         (database shown) (database driver) (database catalogue) (database definitions) (database connections) (database session)
-        (database table) (database grid) (database look) (database going) (database structure) (database connecting) (database form) (database names) (database history))
+        (database changes) (database waiting) (database saving) (database table) (database grid) (database look) (database going) (database structure) (database connecting) (database form) (database names) (database history))
 
 (define %self (current-owner))
 
@@ -27,7 +27,15 @@
             (modes:set-major-mode mode b)
             (buffers:with-buffer b
               (options:set-local! layout:view-title "Databases" layout-split:header-actions %header-actions ui:tree-level-opens? %opens-by-level? layout-split:heading? #t))
+            (%badge! b)
             b)))))
+
+(define (%badge! b)
+  (let ([n (database/waiting:total)])
+    (buffers:with-buffer b (options:set-local! layout-tabs:badge (and (fx> n 0) (number->string n))))))
+
+(define (%follow-waiting! subject)
+  (let ([b (buffers:find " *Databases*")]) (when b (%badge! b))))
 
 ;; Showing every level does not connect to every server.
 (define (%header-actions view) (if (layout-split:collapsed? (layout:view-node view)) '() (list add-action refresh-action collapse-action)))
@@ -140,7 +148,8 @@
     [(text state title) (haml (:span.database-tree-note ([data-state (and state (symbol->string state))] [title title]) text))]))
 
 (define (%state-note c d)
-  (case (and c (database/connections:state c))
+  (case (and c (if (database/saving:open-question c) 'asking (database/connections:state c)))
+    [(asking) (%note (if (eq? 'lost (database/connections:state c)) "connection lost" "checking") 'failed "Whether changes were written is not known yet")]
     [(lost) (%note (if (null? (database/session:about (database/connections:lookups c))) "cannot connect" "connection lost") 'failed (let ([s (database/look:lost-session c)]) (and s (database/session:why s) (database/look:failure-text (database/session:why s)))))]
     [(connecting) (%note "connecting…")]
     [(ready busy) (%note (database/look:host-text d) #f (%about-text c))]
@@ -157,7 +166,7 @@
     [(connection)
      (let* ([d (ui:tree-row-value row)] [c (database/connecting:open-of (cons (%part row 1) #f))] [sqlite? (eq? 'sqlite (database/definitions:kind d))])
        (list (if sqlite? (%icon 'file "SQLite file") (%icon 'server "PostgreSQL server"))
-             (%closed-label label (and c (memq (database/connections:state c) '(ready busy)))) (database/look:environment-tag d #f) (%state-note c d)))]
+             (%closed-label label (and c (memq (database/connections:state c) '(ready busy)))) (database/look:environment-tag d (%part row 1)) (%state-note c d)))]
     [(database)
      (let* ([c (database/connecting:open-of (%subject-of row))] [open? (and c (memq (database/connections:state c) '(ready busy)))])
        (list (%icon 'database "Database") (%closed-label label open?)
@@ -174,6 +183,8 @@
                    [else (%icon 'symbol-method "Function")])
              (if (object-readable? o) label (haml (:span.database-closed ([title "You may not read it"]) label)))
              (if (or (%rows? o) (database/connecting:routine? o)) (ui:draw-actions view (list structure-action)) '())
+             (let ([n (length (database/waiting:table-changes (cons (%part row 1) (%part row 2)) (object-schema o) (object-name o)))])
+               (if (fx> n 0) (%note (plural n "change") 'waiting #f) '()))
              (cond [(%view? o) (%note "view")] [(object-estimate o) (%note (database/connecting:estimate-text (object-estimate o)) #f "Rows, estimated")] [(object-arguments o) (%note (string-append "(" (object-arguments o) ")"))]
                    [(%rows? o) '()] [else (%note (database/connecting:object-kind-text o))])))]
     [(column)
@@ -215,7 +226,7 @@
 
 (define (remove-connection! d)
   (let ([name (database/definitions:name d)])
-    (when (and (ask:yes-or-no? (format "Remove the connection ~a? The database itself is not touched. " name)) (database/connecting:may-leave-all? name "Remove the connection"))
+    (when (and (ask:yes-or-no? (format "Remove the connection ~a? The database itself is not touched. " name)) (database/connecting:may-leave-all? name "Remove the connection" #t))
       (for-each (lambda (c) (when (string=? name (database/definitions:name (database/connections:definition c))) (database/connections:close! c))) (database/connections:all))
       (database/structure:forget-connection! name)
       (database/definitions:remove! d)
@@ -255,5 +266,6 @@
 (hooks:add! buffers:killed %forget-killed)
 (hooks:add! database/connecting:subjects %subject)
 (hooks:add! database/definitions:changed %refresh-top)
+(hooks:add! database/waiting:changed %follow-waiting!)
 (tables:set! mode-icons:icons mode '(interface database))
 (advice-add! batch-ended %mark-shown!)

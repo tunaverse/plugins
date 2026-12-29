@@ -253,3 +253,17 @@
     (test-user:settle)
     (check-says (car (bars)) "Choose a connection" "Run")
     (buffers:kill! b)))
+
+(test "g on a plan that was measured, or on a WITH, that writes asks as for any other write"
+  (postgres "insert into blank values (5, 'five')")
+  (for-each
+    (lambda (text asked)
+      (run! "pg" "a.sql" text)
+      (press! "C-c C-z")
+      (press! "g")
+      (check-equal? (list text asked) (list text (and (question) (contains? (question) "again?") #t)))
+      (when asked (press! "C-g")))
+    '("explain analyze update blank set why = 'x' where id = 5" "with gone as (delete from blank where id = 99 returning id) select * from gone"
+      "explain analyze select * from blank" "select * from blank where id = 5 for update" "with found as (select 1) select * from found")
+    '(#t #t #f #f #f))
+  (clear!))

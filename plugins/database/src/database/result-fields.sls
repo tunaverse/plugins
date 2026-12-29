@@ -42,7 +42,7 @@
                      (let ([type (known-type c)]) (field name (if (eqv? -1 (column-modifier c)) (or type "") "") (or type "")))
                      (field name (found-type rows i) #f)))
             columns (names-apart (map column-name columns)) (iota (length columns))))
-        #f #f #f '() #f)))
+        #f #f #f '() #f #f)))
 
   ;; The types the server has to be asked the names of, as pairs of a type
   ;; and a modifier.
@@ -59,7 +59,7 @@
     (define (name-of c) (cond [(assoc (cons (column-type c) (or (column-modifier c) -1)) named) => cdr] [else #f]))
     (make-relation #f (relation-name r) 'result #f #f
       (vector-map (lambda (f c) (let ([type (name-of c)]) (if type (field (field-name f) type (or (known-type c) type)) f))) (relation-columns r) columns)
-      #f #f #f (relation-foreign-keys r) #f))
+      #f #f #f (relation-foreign-keys r) #f #f))
 
   ;; As a foreign key does, a result's column leads to a row: its own, in
   ;; the table it is from, where every column of that one's key is here.

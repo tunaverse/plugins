@@ -92,7 +92,7 @@
 
 (define (%no-rows e)
   (let ([subject (database/editor:editor-subject e)])
-    (database/table:make-result (car subject) (cdr subject) #f (make-relation #f "" 'result #f #f (vector) #f #f #f '() #f))))
+    (database/table:make-result (car subject) (cdr subject) #f (make-relation #f "" 'result #f #f (vector) #f #f #f '() #f #f))))
 
 (define (%show-entry! results entry)
   (let* ([b (%results-buffer results)] [old (%results-entry results)] [shown (database/grid:of b)] [g (%grid-of results entry)] [views (views:showing b)])
@@ -617,7 +617,7 @@
   (let ([stakes (filter values (map at-stake (database/editor:all)))])
     (and (pair? stakes) (format "~a. Really ~a Tuna and lose ~a? " (database/connecting:join-with-and stakes) verb (if (null? (cdr stakes)) "it" "them")))))
 
-(define (%ask-before-leaving subject doing) (for-all (lambda (e) (or (not (equal? subject (database/editor:editor-subject e))) (may-lose? e doing))) (database/editor:all)))
+(define (%ask-before-leaving subject doing discards?) (for-all (lambda (e) (or (not (equal? subject (database/editor:editor-subject e))) (may-lose? e doing))) (database/editor:all)))
 
 (hooks:add! buffers:kill-queries %ask-before-kill)
 (hooks:add! ending:questions %ending-question)

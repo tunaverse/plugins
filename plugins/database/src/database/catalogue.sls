@@ -11,7 +11,7 @@
           object-comment object-readable? object-parent
 
           make-relation relation? relation-schema relation-name relation-kind relation-comment relation-estimate
-          relation-columns relation-key relation-place relation-versioned? relation-foreign-keys relation-read-only relation-column
+          relation-columns relation-key relation-place relation-versioned? relation-foreign-keys relation-read-only relation-conflict-rules? relation-column
           relation-readable? relation-column-index
           make-field field? field-name field-type field-bind-type field-long? field-exact? field-composite? field-nullable? field-default
           field-generated field-readable? field-writable? field-labels field-comment
@@ -49,9 +49,9 @@
   ;; name one row, or #f; place, for a table with no key, parts that tell
   ;; rows apart only as long as nobody changes the table, or #f. read-only
   ;; is why its rows cannot be edited, or #f where they can: view,
-  ;; foreign-table, virtual-table, no-key, or children, for a table whose
-  ;; rows are in others that inherit from it as well.
-  (define-data relation schema name kind comment estimate columns key place versioned? foreign-keys read-only)
+  ;; foreign-table, virtual-table, shadow-table, no-key, or children, for a
+  ;; table whose rows are in others that inherit from it as well.
+  (define-data relation schema name kind comment estimate columns key place versioned? foreign-keys read-only conflict-rules?)
 
   ;; bind-type is what a value is read as to be compared with the column: the
   ;; type without its length, by which a value would be cut or rounded, or

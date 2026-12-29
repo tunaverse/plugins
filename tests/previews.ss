@@ -94,7 +94,9 @@
     ("It goes to a cell, a field or a choice, whose extent only Tuna has."
      database/moving:next-cell database/moving:previous-cell database/moving:next-row database/moving:previous-row
      database/row:next-field database/row:previous-field database/row:act-on-rows database/arranging:next-choice database/arranging:previous-choice
-     database/form:next-field database/form:previous-field database/form:choose-next database/form:choose-previous database/structure:next-line database/structure:previous-line)))
+     database/form:next-field database/form:previous-field database/form:choose-next database/form:choose-previous database/structure:next-line database/structure:previous-line
+     database/editing:previous-choice database/editing:next-choice database/editing:move-left database/editing:move-right
+     database/editing:forward-delete database/editing:backward-delete)))
 
 (define (by-name names) (list-sort (lambda (a b) (string<? (symbol->string a) (symbol->string b))) names))
 

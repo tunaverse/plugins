@@ -32,6 +32,6 @@
 ;; build/gen, so that folder is a root beside src.
 (library chez-sqlite
   (git "https://github.com/jaybonthius/chez-sqlite.git")
-  (commit "c5ee17958d4e4f8447495032afb49a6f419c308a")
+  (commit "be7b47b6b7ceb4708abcd45da22605e2a6e32b34")
   (library-directories ("src" . "build/obj/src") ("build/gen" . "build/obj/gen"))
   (build "make" "-s" "sqlite"))

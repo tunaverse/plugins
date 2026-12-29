@@ -10,7 +10,7 @@
           link-begin! link-end! link-interrupt!
           link-run link-run-read-only link-run-unless-writing link-run-and-undo link-run-uncancelled link-query link-apart
           link-parameter-types link-touched make-touched touched? touched-verb touched-schema touched-table touched-rows
-          link-check! link-transaction link-changes link-holds? link-about link-purpose)
+          link-check! link-check-place! link-transaction link-changes link-holds? link-about link-purpose link-read-only? link-watch!)
   (import (chezscheme) (database rows) (database statement))
 
   ;; What a server or a file answers in place of a result. kind is lost,
@@ -48,8 +48,8 @@
   (define-record-type driver
     (nongenerative)
     (sealed #t)
-    (fields name dialect prepare connect close abandon interrupt failure run read-only check transaction changes holds?
-            about catalogue parameter-types touched))
+    (fields name dialect prepare connect close abandon interrupt failure run read-only check check-place transaction changes holds?
+            about catalogue parameter-types touched watch))
 
   ;; What a statement would do to a table: verb is a symbol such as insert,
   ;; update, delete, merge or drop-table, schema may be #f, and rows is how
@@ -77,11 +77,11 @@
   (define-record-type (link new-link link?)
     (nongenerative)
     (sealed #t)
-    (fields driver handle purpose lock changed
+    (fields driver handle purpose read-only? lock changed
             (mutable request) (mutable in-request?) (mutable running?) (mutable interrupting?) (mutable cancelled?)))
 
   (define (make-link driver opening)
-    (new-link driver (failing driver (lambda () ((driver-prepare driver) opening))) (opening-purpose opening) (make-mutex) (make-condition) 0 #f #f #f #f))
+    (new-link driver (failing driver (lambda () ((driver-prepare driver) opening))) (opening-purpose opening) (opening-read-only? opening) (make-mutex) (make-condition) 0 #f #f #f #f))
 
   (define (link-dialect link) (driver-dialect (link-driver link)))
 
@@ -98,6 +98,8 @@
   ;; connection has changed the data since it was asked last, where the
   ;; database can say so.
   (define (link-check! link) (call-driver link driver-check))
+  (define (link-check-place! link) (call-driver link driver-check-place))
+  (define (link-watch! link proc) (call-driver link driver-watch proc))
   (define (link-transaction link) (call-driver link driver-transaction))
   ;; How many rows the connection has changed so far, for one that can
   ;; say so, by which a statement that failed shows whether it left some

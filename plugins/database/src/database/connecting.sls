@@ -112,12 +112,13 @@
 ;;; Connecting again and leaving
 
 (hooks:define-hook leave-queries
-  "Called with a subject, a pair of a connection's name and a database's or #f, and with words for what is about to end its sessions, as \"Disconnect\". An entry asks the user where he would lose something, and returns #f to leave the connection as it is.")
+  "Called with a subject, a pair of a connection's name and a database's or #f, with words for what is about to end its sessions, as \"Disconnect\", and with whether what belongs to the connection goes with them. An entry asks the user where he would lose something, and returns #f to leave the connection as it is.")
 
-(define (may-leave? subject doing) (for-all (lambda (entry) (entry subject doing)) (hooks:entries leave-queries)))
+(define (may-leave? subject doing discards?) (for-all (lambda (entry) (entry subject doing discards?)) (hooks:entries leave-queries)))
 
-(define (may-leave-all? name doing)
-  (for-all (lambda (c) (or (not (string=? name (database/definitions:name (database/connections:definition c)))) (may-leave? (cons name (database/connections:database c)) doing))) (database/connections:all)))
+;; The same for every database of a server.
+(define (may-leave-all? name doing discards?)
+  (for-all (lambda (c) (or (not (string=? name (database/definitions:name (database/connections:definition c)))) (may-leave? (cons name (database/connections:database c)) doing discards?))) (database/connections:all)))
 
 (define (%tables-of subject)
   (filter (lambda (g) (let ([t (database/grid:grid-table g)]) (and (equal? (car subject) (database/table:definition-name t)) (equal? (cdr subject) (database/table:database t)))))
@@ -126,7 +127,7 @@
 (commands:define-command (reconnect [subject (subject-or-ask)])
   "Connects again, whether or not the connection is lost."
   (let ([c (open-of subject)])
-    (when (or (not c) (may-leave? subject "Connect again"))
+    (when (or (not c) (may-leave? subject "Connect again" #f))
       (when c (database/connections:close! c))
       (look-up! subject #f (lambda (link tell) (void)))
       (ask:message (format "Connected to ~a" (subject-text subject))))))
@@ -135,7 +136,7 @@
   "Ends the connection. The rows read stay, and g connects again."
   (let ([c (open-of subject)])
     (unless c (error 'database/connecting:disconnect (format "~a is not connected" (subject-text subject))))
-    (when (may-leave? subject "Disconnect")
+    (when (may-leave? subject "Disconnect" #t)
       (database/connections:close! c)
       (ask:message (format "Disconnected from ~a" (subject-text subject))))))
 
