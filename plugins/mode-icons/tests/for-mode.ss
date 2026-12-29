@@ -53,6 +53,16 @@
     (check-equal? #f (mode-icons:for-buffer b))
     (check-equal? '("file" "codicons:codicons") (segment b))))
 
+(test "an entry (interface NAME) is drawn from the interface's icons, and is no icon of a file's"
+  (let ([b (buffers:make "bare" "")])
+    (modes:set-major-mode bare b)
+    (tables:set! mode-icons:icons bare '(interface close))
+    (check-equal? '("close" "codicons:codicons") (segment b))
+    (check-equal? #f (mode-icons:for-mode bare))
+    (tables:set! mode-icons:icons bare '(interface nowhere))
+    (check-equal? '("file" "codicons:codicons") (segment b))
+    (tables:remove! mode-icons:icons bare)))
+
 (test "for-mode and for-buffer check their arguments, and an entry must be an icon's name"
   (check-raises (raised? 'mode-icons:for-mode "not a mode") (mode-icons:for-mode "child"))
   (check-raises (raised? 'mode-icons:for-buffer "not a buffer") (mode-icons:for-buffer 'child))

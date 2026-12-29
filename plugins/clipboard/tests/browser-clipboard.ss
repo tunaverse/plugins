@@ -25,3 +25,11 @@
   (test-runner:wait-until
     (lambda () (equal? "Copy failed: the browser refused the clipboard (NotAllowedError)" (echo-area:current-message)))
     echo-area:current-message))
+
+(test "a copy too large to reach the page says so"
+  (let ([reported (test-runner:reports-during
+                    (lambda ()
+                      (clipboard:copy-to! (test-browser:client page) (make-string 5000000 #\x))
+                      (test-user:show! "large|")
+                      (test-runner:wait-until (lambda () (equal? "Copied in Tuna; too large for the computer's clipboard" (echo-area:current-message))) echo-area:current-message)))])
+    (check-equal? '(web) (map condition-who reported))))

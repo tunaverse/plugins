@@ -38,6 +38,11 @@
         "Copy failed: the page has no clipboard, which needs HTTPS or localhost"
         (format "Copy failed: the browser refused the clipboard (~a)" (%text item "reason")))))
 
+;; The command that copied has said it did, which was only half true.
+(define (%refused client name)
+  (when (string=? name "tunaCopy")
+    (ask:message "Copied in Tuna; too large for the computer's clipboard")))
+
 (options:define-option media-size-limit 25000000 (lambda (v) (and (fixnum? v) (fx>= v 0)))
   "The most bytes one paste or drop puts in buffers, all its files together; a larger one is refused with a message before any byte is sent.")
 
@@ -165,3 +170,4 @@
 (tables:set! web:input-handlers "clipboard-media" %media)
 (tables:set! web:upload-handlers "clipboard-media" %upload)
 (hooks:add! kill-ring:after-push copy)
+(hooks:add! web:call-refused %refused)

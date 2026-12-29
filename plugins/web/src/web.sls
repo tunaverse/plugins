@@ -1294,7 +1294,8 @@
         (post-as-web
           (lambda ()
             (report-warning 'web "a call to ~a of ~a bytes cannot go in a screen to page ~a under the stream's limit of ~a, so it is not made"
-              (page-call-action call) size (client-id c) stream-limit))))))
+              (page-call-action call) size (client-id c) stream-limit)
+            (call-refused c (page-call-action call)))))))
 
   (define (stream-failed c)
     (post-as-web (lambda () (report-warning 'web "the stream to page ~a failed" (client-id c)))))
@@ -2319,6 +2320,8 @@
 (hooks:define-hook client-connected "Called with a client each time its page's stream opens, or when it is opened.")
 
 (hooks:define-hook client-removed "Called with a client that has been removed.")
+
+(hooks:define-hook call-refused "Called with a client and the name of a call to its page that was too large to be sent.")
 
 (tables:define-table input-handlers
   "Maps the type of an input or a report to a procedure of the client and the item; web takes the type \"ran\" for itself, and a report that answers a question goes to the command that asked, so neither calls a handler.")

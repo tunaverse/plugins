@@ -1,0 +1,25 @@
+(library chez-libpq
+  (git "https://github.com/jaybonthius/chez-libpq.git")
+  (commit "77e326b2564596a5704d25c56679712fae75c959")
+  (library-directories ("src" . "build/obj/src") ("build/gen" . "build/obj/gen"))
+  (build "make" "-s" "libpq"))
+(library chez-sqlite
+  (git "https://github.com/jaybonthius/chez-sqlite.git")
+  (commit "a02d70b67a71075ed1e2975fb1f956c0fc351c41")
+  (library-directories ("src" . "build/obj/src") ("build/gen" . "build/obj/gen"))
+  (build "make" "-s" "sqlite"))
+(library chez-host
+  (git "https://github.com/jaybonthius/chez-host.git")
+  (commit "ead147b259339a2652c8be69e8106c33d3f6b0e9")
+  (library-directories ("src" . "build/obj/src"))
+  (build "make" "-s" "layout" "LAYOUT=src/build/host/layout.ss"))
+(library chez-haml
+  (git "https://github.com/jaybonthius/chez-haml.git")
+  (commit "ec84c27bc73ce1b5972279c54def256e15d86ea8")
+  (library-directories ("src" . "build/obj/src"))
+  (build))
+(library chez-html
+  (git "https://github.com/jaybonthius/chez-html.git")
+  (commit "844d5df519c3eff41cd05422b0eb7ef0343e0c9f")
+  (library-directories ("src" . "build/obj/src"))
+  (build))

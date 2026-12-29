@@ -103,17 +103,31 @@
   (let ([describe (views:position-description)])
     (and describe (views:buffer view) (describe view))))
 
+;; The start of the first row in view and the end of the last where a scroll
+;; by hand leaves point behind, so that the window alone tells what is in
+;; view, else #f.
+(define (%window view)
+  (and (not (views:with-view view (views:hand-scroll-moves-point)))
+       (let ([edges (exists (lambda (c) (let ([e (views:edges view c)]) (and (views:edges-last e) e))) (web:clients))])
+         (and edges
+              (let* ([doc (buffers:document (views:buffer view))] [last (document:line doc (views:edges-last edges))])
+                (cons (views:edges-first edges)
+                      (if (< last (document:line doc (document:length doc))) (document:line-start doc (+ last 1)) (document:length doc))))))))
+
 (define (show-percent-position view)
   (check-view 'status-line:show-percent-position view)
   (let ([b (views:buffer view)])
-    (and b
+    (and b (views:with-view view (views:holds-all?))
          (let-values ([(lo hi) (views:bounds view)])
-           (let* ([doc (buffers:document b)] [chars (document:unit characters)]
+           (let* ([doc (buffers:document b)] [chars (document:unit characters)] [window (%window view)]
                   [start (document:offset doc lo chars)] [end (document:offset doc hi chars)]
-                  [at (document:offset doc (views:point view) chars)])
+                  [at (document:offset doc (if window (max lo (min hi (car window))) (views:point view)) chars)]
+                  [to (if window (document:offset doc (min hi (cdr window)) chars) at)]
+                  [line (lambda (p) (document:line doc p))])
              (cond
-               [(>= at end) (if (<= at start) "All" "Bot")]
-               [(<= at start) "Top"]
+               [(and (or (<= at start) (and window (= (line (car window)) (line lo)))) (>= to end)) "All"]
+               [(>= to end) "Bot"]
+               [(or (<= at start) (and window (= (line (car window)) (line lo)))) "Top"]
                ;; Rounded up and capped at 99, as Emacs's %p, so that 0%
                ;; and 100% never show: those places are Top and Bot.
                [else (format "~a%" (min 99 (ceiling (/ (* 100 (- at start)) (- end start)))))]))))))
@@ -122,15 +136,16 @@
 
 (define (show-region-size view)
   (check-view 'status-line:show-region-size view)
-  (let ([b (views:buffer view)])
+  (let ([b (views:buffer view)] [describe (views:with-view view (views:region-description))])
     (and b
+      (or (and describe (describe view))
          (let ([regions (views:region-bounds view)] [cursors (views:cursors view)])
            (and (pair? regions)
                 (let-values ([(lines chars) (editing:text-size b regions)])
                   (let ([parts (append (list (%counted chars "character" "characters"))
                                        (if (> lines 1) (list (%counted lines "line" "lines")) '())
                                        (if (pair? (cdr cursors)) (list (%counted (length cursors) "cursor" "cursors")) '()))])
-                    (fold-left (lambda (acc s) (string-append acc ", " s)) (car parts) (cdr parts)))))))))
+                    (fold-left (lambda (acc s) (string-append acc ", " s)) (car parts) (cdr parts))))))))))
 
 ;; A draw follows every edit, so a buffer's count is kept until its text
 ;; or the characters its mode reads as words change.

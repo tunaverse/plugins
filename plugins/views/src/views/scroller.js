@@ -669,16 +669,20 @@ function start(host, root) {
   }
 
   // A row laid out by its children alone has no box of its own, so it
-  // starts where its first descendant that has one does.
+  // starts where its first descendant that has one does. One that draws
+  // nothing has none: null.
   function boxed(el) {
     if (el.getClientRects().length > 0) return el
     for (const inner of el.querySelectorAll('*')) if (inner.getClientRects().length > 0) return inner
-    return el
+    return null
   }
 
   // A piece that flows downward starts where its first row of text does.
   function edgeOf(el, across, o) {
-    const box = boxed(el)
+    return edgeOfBox(boxed(el) ?? el, across, o)
+  }
+
+  function edgeOfBox(box, across, o) {
     return across ? box.getBoundingClientRect().left - o.x : (box.getClientRects()[0] ?? box.getBoundingClientRect()).top - o.y
   }
 
@@ -691,8 +695,15 @@ function start(host, root) {
     return (space !== 'pre' && space !== 'nowrap') || line.querySelector(':scope > .view-spacer') === null
   }
 
-  const startAt = (l, k, o) =>
-    k < l.els.length ? edgeOf(l.els[k], l.across, o) - (l.inset?.[k] ?? 0) : edgeOf(l.trail, l.across, o)
+  // A row that draws nothing takes no room where the row after it starts:
+  // its own rect is all zeros, which is the page's corner.
+  function startAt(l, k, o) {
+    for (; k < l.els.length; k++) {
+      const box = boxed(l.els[k])
+      if (box !== null) return edgeOfBox(box, l.across, o) - (l.inset?.[k] ?? 0)
+    }
+    return edgeOf(l.trail, l.across, o)
+  }
 
   function list(l, o) {
     l.starts = new Array(l.els.length + 1)
@@ -1828,9 +1839,10 @@ function start(host, root) {
     } else if (names(p.to)) {
       // A place that names an element says nothing of the offset
       // across to lay: the view stays where it is, but for an element
-      // that starts, which has yet to come to where the view was left.
+      // that starts, or has another buffer to show, which has yet to come
+      // to where the view was left.
       placedAcross = Math.round((p.home ?? 0) * ch)
-      if (placed === null) laidAcross({ x: p.home })
+      if (placed === null || unseen) laidAcross({ x: p.home })
       const at = named(p.to)
       const box = inside()
       const point = p.at === 'end' ? at.along[1] : p.at === 'center' ? (at.along[0] + at.along[1]) / 2 : at.along[0]

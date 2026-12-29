@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-user) (hooks) (options) (keys) (layout) (layout-split) (views) (web) (search) (isearch) (isearch-test))
+(import (tuna) (test) (test-user) (buffers) (hooks) (options) (keys) (layout) (layout-split) (views) (web) (search) (isearch) (isearch-test))
 
 (define here isearch-test:here)
 
@@ -150,3 +150,15 @@
     (test-user:settle)
     (check-equal? '(#f 2) (list (isearch:current third) (isearch-test:point)))))
 
+
+(test "isearch:failure-note is asked about a search that fails, and only that, and what it says stands after the prompt"
+  (isearch-test:show! "s" "alpha beta gamma beta\n")
+  (let ([asked 0])
+    (buffers:with-buffer (views:buffer (isearch-test:view))
+      (options:set-local! isearch:failure-note (lambda (s) (set! asked (+ asked 1)) "only a part is here")))
+    (test-user:press! "C-s b")
+    (keys:prompt (test-user:client))
+    (check-equal? 0 asked)
+    (test-user:press! "z")
+    (check-equal? " [only a part is here]" (car (reverse (keys:prompt (test-user:client)))))
+    (test-user:press! "C-g C-g")))

@@ -35,6 +35,9 @@
 (hooks:define-hook folder-visitors
   "Called with a folder's resolved path when files:visit finds a folder; the first entry, by depth, that returns a buffer gives files:visit its result.")
 
+(hooks:define-hook content-visitors
+  "Called with a file's resolved path and its first bytes, a bytevector, when files:visit opens a file of this computer that no buffer visits, before it asks whether to open a binary or a large one. The first entry, by depth, that returns a buffer and not #f gives files:visit its result, and the file is not read as text; files:visit-literally calls none.")
+
 (hooks:define-hook after-rename
   "Called with the old and new paths after files:rename-file has renamed a file or folder and moved the buffers visiting it.")
 
@@ -963,6 +966,12 @@
       (assertion-violation 'files:visit "a folder visitor returned no buffer" b))
     b))
 
+(define (%visited-by-content path start)
+  (let ([b (exists (lambda (entry) (entry path start)) (hooks:entries content-visitors))])
+    (unless (or (not b) (buffers:buffer? b))
+      (assertion-violation 'files:visit "an entry of files:content-visitors returned what is neither a buffer nor #f" b))
+    b))
+
 (define (%tell-reverted b)
   (ask:message (format "Reverted ~a" (buffers:name b))))
 
@@ -1052,6 +1061,7 @@
               ;; Opened by another visit as this one read the file.
               [(string=? path true) (%completed b)]
               [else (%revisited b)]))]
+      [(and (eq? how 'ask) (not (raw-missing? raw)) (string=? "/" (paths:computer true)) (%visited-by-content true (raw-start raw)))]
       [(and (eq? how 'reopen-literally) (raw-missing? raw))
        (ask:message (format "File ~a no longer exists, so it is not opened" (abbreviated-path true)))]
       [(raw-unread? raw)

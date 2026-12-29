@@ -41,6 +41,10 @@
   "Whether a view draws its cursors.")
 (options:define-option hand-scroll-moves-point #t boolean?
   "Whether a scroll made with the pointer that leaves point outside the view moves point into it.")
+(options:define-option holds-all? #t boolean?
+  "Whether the buffer holds all of what it shows. False says that more is read as it is needed, so that a place in the text is no part of the whole.")
+(options:define-option region-description #f (lambda (v) (or (not v) (procedure? v)))
+  "A procedure of a view that returns what describes its region, a string, or #f for its characters and lines; #f for those in every case.")
 (options:define-option column-number #f boolean?
   "Whether views:describe-line shows the column after the line.")
 (options:define-option point-after-insertion? #f boolean?

@@ -7,7 +7,7 @@
           contents-document contents-length contents-hash contents-format contents-missing?
           contents-folder-missing? contents-write-protected?
           bytes-fingerprint disk-fingerprint read-file
-          open-raw raw-true-name raw-folder? raw-missing? raw-size raw-binary? raw-bytes raw-unread? raw->contents raw-changes save-raw
+          open-raw raw-true-name raw-folder? raw-missing? raw-size raw-binary? raw-bytes raw-start raw-unread? raw->contents raw-changes save-raw
           kind-on-disk kind-of-path
           decode-bytes encode-document line-hunks new-line plain-text-format text-format? text-format-bom? text-format-crlf?
           text-format-literal?)
@@ -513,17 +513,17 @@
   (define (open-raw path limit any?)
     (let ([path (true-path path)])
       (cond
-        [(folder? path) (vector path 'folder #f #f #f #f #f)]
+        [(folder? path) (vector path 'folder #f #f #f #f #f #f)]
         [(not (there? path))
          (let ([folder (path-parent path)])
-           (vector path 'missing 0 #f #f (and (folder? folder) (not (writable? folder))) (not (folder? folder))))]
+           (vector path 'missing 0 #f #f (and (folder? folder) (not (writable? folder))) (not (folder? folder)) #f))]
         [else
          (call-with-regular-file path
            (lambda (port)
              (let* ([size (file-attributes-size (read-file-attributes path))] [n (get-bytevector-n port prefix-length)]
                     [prefix (if (eof-object? n) #vu8() n)] [binary? (binary-prefix? prefix)]
                     [ask? (or (and binary? (> size binary-floor)) (and limit (> size limit)))])
-               (vector path 'file size binary? (and (or any? (not ask?)) (bytes-to-end port prefix)) (not (writable? path)) #f))))])))
+               (vector path 'file size binary? (and (or any? (not ask?)) (bytes-to-end port prefix)) (not (writable? path)) #f prefix))))])))
 
   (define (raw-true-name raw) (vector-ref raw 0))
   (define (raw-folder? raw) (eq? (vector-ref raw 1) 'folder))
@@ -534,6 +534,7 @@
   (define (raw-unread? raw) (and (eq? (vector-ref raw 1) 'file) (not (raw-bytes raw))))
   (define (raw-write-protected? raw) (vector-ref raw 5))
   (define (raw-folder-missing? raw) (vector-ref raw 6))
+  (define (raw-start raw) (vector-ref raw 7))
 
   (define (raw->contents raw literally?)
     (let ([format (if literally? literal-text-format plain-text-format)])

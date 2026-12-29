@@ -17,7 +17,7 @@
     (question circle-question-mark) (error circle-x) (pass-filled circle-check) (loading loader-circle)
     (warning triangle-exclamation-point) (pulse activity) (debug-disconnect unplug)
     (circle-large circle) (debug-stop square) (debug-pause pause) (stop-circle circle-stop) (dash minus)
-    (sort-precedence arrow-down-wide-narrow) (arrow-small-up arrow-up) (arrow-small-down arrow-down)
+    (sort-precedence arrow-down-wide-narrow) (arrow-small-up arrow-up) (arrow-small-down arrow-down) (arrow-small-right arrow-right)
     (symbol-class component) (symbol-structure blocks) (symbol-interface plug) (symbol-enum list-ordered)
     (symbol-namespace braces) (symbol-package package) (symbol-function square-function) (symbol-constructor hammer)
     (symbol-macro wand) (symbol-event zap) (symbol-method box) (symbol-property wrench) (symbol-field tag)

@@ -42,7 +42,7 @@
 
 (define-record-type (%showing %make-showing %showing?)
   (sealed #t)
-  (fields menu view-id place (mutable scope) (mutable arguments) (mutable reported) (mutable warned) (mutable drawn)))
+  (fields menu view-id (mutable place) (mutable scope) (mutable arguments) (mutable reported) (mutable warned) (mutable drawn)))
 
 (define-record-type (%place %make-place %place?)
   (sealed #t)
@@ -735,6 +735,19 @@
       (assertion-violation 'transient:call-at "not a position in the view's buffer" position))
     (parameterize ([%current-place (%make-place (views:id view) b (buffers:anchor b position) (web:current-client))])
       (thunk))))
+
+;; A command of a menu that stays may take away what the menu was shown at.
+(define (move-to! view position)
+  (%check-main-thread 'transient:move-to!)
+  (unless (views:view? view)
+    (assertion-violation 'transient:move-to! "not a view" view))
+  (let ([b (or (views:buffer view) (assertion-violation 'transient:move-to! "the view shows no buffer" view))])
+    (unless (and (fixnum? position) (fx<= 0 position (document:length (buffers:document b))))
+      (assertion-violation 'transient:move-to! "not a position in the view's buffer" position))
+    (let ([old (and (pair? %stack) (%showing-place (car %stack)))])
+      (when old
+        (let ([place (%make-place (views:id view) b (buffers:anchor b position) (%place-client old))])
+          (for-each (lambda (s) (when (eq? old (%showing-place s)) (%showing-place-set! s place))) %stack))))))
 
 (define (scope)
   (cond

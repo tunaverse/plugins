@@ -116,6 +116,9 @@
 (use-plugin server)
 (use-plugin proced)
 (use-plugin top)
+(use-plugin database
+  (config
+    (sidebar:add! "Databases" 'database database/tree:buffer)))
 
 ;;; Programming
 (use-plugin prog)

@@ -5,7 +5,7 @@
         (chat) (chez-scheme) (chez-scheme-completion)
         (clipboard) (clojure) (codicons) (command-line) (command-picker) (commands) (comment) (comment-syntax)
         (commit-graph) (compilation-errors) (completion) (completion-annotations) (completion-list)
-        (completion-popup) (conflicts) (connection) (cpp) (css) (d2) (dabbrev)
+        (completion-popup) (conflicts) (connection) (cpp) (css) (d2) (dabbrev) (database)
         (design-tokens) (diagnostic-picker) (diagnostics) (diagnostics-list) (diff) (diff-gutter) (diff-mode)
         (diff-sections) (difftastic) (dingo) (dired) (djot) (dockerfile) (docs-at-point) (docs-at-point-display) (document) (dotenv)
         (downloads) (dust) (echo-area) (editing) (editorconfig) (electric-pair) (emacs-lisp) (ending) (eval) (exit-errors) (faces)
@@ -90,7 +90,11 @@
     ("It opens or closes a branch, whose rows only Tuna has, or selects a row of a list, which is no text to put a cursor in."
      ui:tree-expand ui:tree-collapse ui:next-row ui:previous-row top:next-process top:previous-process top:previous-page)
     ("It marks a place on a drawing, which has no text."
-     activities:cursor-forward activities:cursor-backward activities:next-lap activities:previous-lap)))
+     activities:cursor-forward activities:cursor-backward activities:next-lap activities:previous-lap)
+    ("It goes to a cell, a field or a choice, whose extent only Tuna has."
+     database/moving:next-cell database/moving:previous-cell database/moving:next-row database/moving:previous-row
+     database/row:next-field database/row:previous-field database/row:act-on-rows database/arranging:next-choice database/arranging:previous-choice
+     database/form:next-field database/form:previous-field database/form:choose-next database/form:choose-previous database/structure:next-line database/structure:previous-line)))
 
 (define (by-name names) (list-sort (lambda (a b) (string<? (symbol->string a) (symbol->string b))) names))
 

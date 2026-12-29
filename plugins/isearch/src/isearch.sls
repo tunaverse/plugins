@@ -32,6 +32,9 @@
 (options:define-option search-folds #t boolean?
   "Whether searches find matches in folds.")
 
+(options:define-option failure-note #f (lambda (v) (or (not v) (procedure? v)))
+  "Procedure called with a search that fails, at each draw of its prompt, that returns a note to show after it, a string, or #f for none, as of where the text sought may be when the buffer holds only a part of it; #f for no notes. Read in the buffer searched.")
+
 (hooks:define-hook started "Called with a search after its first state.")
 
 (hooks:define-hook updated "Called with a search after each key that changed it, and when its count arrives.")
@@ -200,7 +203,17 @@
       (cond
         [(%search-note s) => (lambda (note) (list (string-append " [" note "]")))]
         [error (list (string-append " [" error "]"))]
+        [(and (not (%state-success? state)) (%failure-note s)) => (lambda (note) (list (string-append " [" note "]")))]
         [else '()]))))
+
+(define (%failure-note s)
+  (let ([note (views:with-view (%search-view s) (failure-note))])
+    (and note
+         (guard (c [(not (or (cancelled? c) (warning-only? c))) (report c) #f])
+           (let ([text (note s)])
+             (unless (or (not text) (string? text))
+               (assertion-violation 'isearch:failure-note "the procedure returned neither a string nor #f" text))
+             text)))))
 
 (define (%bounds s)
   (views:bounds (%search-view s)))

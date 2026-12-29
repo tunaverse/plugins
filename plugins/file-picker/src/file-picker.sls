@@ -279,6 +279,10 @@
   "Visits PATH and shows its buffer in the selected view."
   (layout:switch-to-buffer (files:visit path)))
 
+(commands:define-command (find-file-literally [path (ask:file-name "Find file literally: ")])
+  "Visits PATH as its bytes, each shown as the character of its value, with no question and no plugin's own way of opening it, and shows its buffer in the selected view."
+  (layout:switch-to-buffer (files:visit-literally path)))
+
 (commands:define-command (find-file-other-view [path (ask:file-name "Find file in other view: ")])
   "Visits PATH and shows its buffer in another view, which it selects."
   (layout:call-with-overriding-action layout:display-in-other-view (lambda () (find-file path))))
