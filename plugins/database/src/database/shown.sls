@@ -1,11 +1,15 @@
 (library (database shown)
-  (export field-kind field-short-type field-choices
-          cell-text cell-word cell-breaks whole-text copied-text one-line
+  (export field-kind field-short-type short-type field-choices
+          cell-text cell-word cell-breaks whole-text copied-text one-line squeezed
           size-text grouped rounded-text about-rows plural text-columns fitted-width default-width widest narrowest
           json-layout json-colours)
   (import (chezscheme) (database rows) (database catalogue))
 
   (define most-shown 160)
+
+  ;; A text of more letters has its size said, as one that the rows of a
+  ;; table are read without the rest of has.
+  (define long 1000)
 
   (define (starts-with? s start)
     (and (fx>= (string-length s) (string-length start)) (string=? start (substring s 0 (string-length start)))))
@@ -54,8 +58,10 @@
       ("bit varying" . "varbit")))
 
   ;; As PostgreSQL's users write it; a length stays, as in char(3).
-  (define (field-short-type f)
-    (let* ([type (or (field-type f) "")] [found (find (lambda (s) (starts-with? type (car s))) short-types)])
+  (define (field-short-type f) (short-type (or (field-type f) "")))
+
+  (define (short-type type)
+    (let* ([found (find (lambda (s) (starts-with? type (car s))) short-types)])
       (if found
           (let ([rest (substring type (string-length (car found)) (string-length type))])
             (if (or (string=? rest "") (memv (string-ref rest 0) '(#\( #\[))) (string-append (cdr found) rest) type))
@@ -82,6 +88,13 @@
       [(#\nul) #\␀]
       [(#\x200B #\x2060 #\xFEFF #\xAD #\x61C #\x200E #\x200F #\x202A #\x202B #\x202C #\x202D #\x202E #\x2066 #\x2067 #\x2068 #\x2069) #\▯]
       [else #f]))
+
+  (define (squeezed s)
+    (let loop ([chars (string->list s)] [space? #t] [kept '()])
+      (cond
+        [(null? chars) (list->string (reverse (if (and (pair? kept) space?) (cdr kept) kept)))]
+        [(char-whitespace? (car chars)) (loop (cdr chars) #t (if space? kept (cons #\space kept)))]
+        [else (loop (cdr chars) #f (cons (car chars) kept))])))
 
   (define (one-line s) (list->string (map (lambda (c) (if (memv c '(#\newline #\return #\tab)) #\space c)) (string->list s))))
 
@@ -110,6 +123,7 @@
       [(bytevector? v) (string-append "binary, " (size-text (or cut (bytevector-length v))))]
       [(damaged? v) "not UTF-8"]
       [cut (size-text cut)]
+      [(and (string? v) (fx> (string-length v) long)) (size-text (bytevector-length (string->utf8 v)))]
       [else #f]))
 
   ;; Where a cell's text has a mark in place of the value's own letter, as

@@ -3,9 +3,10 @@
 (import (buffers) (document) (views) (layout) (layout-split) (commands) (keys) (modes) (mode-icons) (hooks) (options) (tables) (transient) (isearch) (kill-ring) (editing) (clipboard) (files) (ask)
         (icons) (ui) (header-line) (haml) (jump-history) (undo)
         (database shown) (database driver) (database catalogue) (database definitions) (database connections) (database session)
-        (only (database terms) term-operator term-value)
+        (only (database terms) term-operator term-value) (only (database transaction) transaction-count)
         (database table) (database grid) (database look) (database going) (database moving) (database arranging) (database row) (database value)
-        (database structure) (database connecting) (database form) (database tree))
+        (database structure) (database connecting) (database form) (database tree)
+        (sql) (database editor) (database runs) (database results) (database running) (database plan) (database history) (database names))
 
 (define %self (current-owner))
 
@@ -107,7 +108,7 @@
 (define (%grid-bar g view)
   (let* ([t (database/grid:grid-table g)] [d (%definition-or-none (database/table:definition-name t))] [ready? (and (database/table:held t) #t)] [marks (and ready? (database/arranging:marks-text g))]
          [back (database/going:step-back-text g)] [hidden (length (database/grid:hidden g))] [row? (database/row:shown? g)])
-    (database/look:bar d
+    (database/look:bar d (database/table:connection-name t)
       (if back (database/look:icon-button database/going:go-back 'arrow-left back "M-,") '())
       (if d (database/look:connection-mark show-connection-menu d (database/table:connection-name t)) '())
       (database/look:title (database/going:object-text (database/table:schema t) (database/table:name t)))
@@ -119,7 +120,7 @@
               (haml (:span.database-pending (:span (format "~a, ~a s" (car w) (exact (floor (database/look:seconds-since (cdr w)))))) (database/look:button database/arranging:stop "Stop" "C-c C-k" "Stop  C-c C-k"))))]
         [(database/table:changed-at t)
          => (lambda (at)
-              (haml (:span.database-pending (:span "read before the file changed at " (database/look:clock-text at)) (database/look:button database/arranging:refresh "Refresh" "g" "Read the rows again  g"))))]
+              (haml (:span.database-pending (:span (format "read before ~a at ~a" (database/table:changed-by t) (database/look:clock-text at))) (database/look:button database/arranging:refresh "Refresh" "g" "Read the rows again  g"))))]
         [else (database/look:about (database/look:text-button database/arranging:count-every-row (database/arranging:count-text g) "Count the rows  #"))])
       (if ready?
           (database/look:bar-end
@@ -134,9 +135,9 @@
           '()))))
 
 (define (%row-bar r view)
-  (let* ([g (database/row:row-grid r)] [d (%definition-or-none (database/table:definition-name (database/grid:grid-table g)))])
-    (database/look:bar d
-      (if (and d (eq? 'production (database/definitions:environment d))) (database/look:environment-tag d #t) '())
+  (let* ([g (database/row:row-grid r)] [t (database/grid:grid-table g)] [d (%definition-or-none (database/table:definition-name t))])
+    (database/look:bar d (database/table:connection-name t)
+      (if (and d (eq? 'production (database/definitions:environment d))) (database/look:environment-tag d (database/table:connection-name t)) '())
       (database/look:title (database/row:title-text r))
       (database/look:bar-end
         (database/look:actions
@@ -146,7 +147,7 @@
 
 (define (%value-bar v view)
   (let* ([t (database/grid:grid-table (database/value:value-grid v))] [d (%definition-or-none (database/table:definition-name t))])
-    (database/look:bar d
+    (database/look:bar d (database/table:connection-name t)
       (if d (database/look:connection-mark show-connection-menu d (database/table:connection-name t)) '())
       (database/look:title (database/value:value-column v))
       (database/look:about (database/value:about-text v))
@@ -154,7 +155,7 @@
 
 (define (%structure-bar p view)
   (let ([d (%definition-or-none (database/structure:page-definition-name p))] [table? (and (database/structure:page-name p) (not (database/structure:page-object p)))])
-    (database/look:bar d
+    (database/look:bar d (database/structure:connection-name p)
       (if d (database/look:connection-mark show-connection-menu d (database/structure:connection-name p)) '())
       (if (database/structure:page-name p) (database/look:title (database/going:object-text (database/structure:page-schema p) (database/structure:page-name p))) '())
       (database/look:about (if (database/structure:page-name p) (database/structure:about-text p) (if d (database/look:host-text d) "")))
@@ -165,13 +166,78 @@
           (database/look:icon-button database/structure:refresh 'refresh "Refresh" "g")
           (database/look:icon-button show-structure-menu 'menu "Menu" "?"))))))
 
+(define (%transaction-state e buttons?)
+  (let ([state (database/editor:transaction e)] [left (database/editor:seconds-left e)])
+    (cond
+      [(and (not state) (database/editor:loss e))
+       => (lambda (l)
+            (haml (:span.database-pending ([data-state "failed"])
+                    (:span (cond [(database/editor:unsettled? l) "Not known yet whether it was committed"] [(database/editor:connected? e) "Connected anew"] [else "Not connected"])))))]
+      [(not state) '()]
+      [else
+       (let ([count (string-append ", " (plural (transaction-count (database/editor:open-transaction e)) "statement"))] [ending? (and left (<= left database/editor:last-seconds) (not (database/runs:running e)))])
+         (haml (:span.database-pending ([data-state (and (or ending? (eq? state 'failed)) "failed")])
+                 (:span (if (eq? state 'failed) "Transaction failed" (string-append "In transaction" count))
+                   (when ending? ". The server ends it in " (:b (format "~a:~2,'0d" (exact (floor (/ left 60))) (exact (floor (mod left 60)))))))
+                 (when buttons? (database/results:transaction-buttons e)))))])))
+
+(define (%editor-bar e)
+  (let* ([d (database/editor:definition e)] [entry (database/runs:running e)])
+    (database/look:bar d (database/editor:name e)
+      (if d (database/look:connection-mark show-connection-menu d (database/editor:name e)) '())
+      (%transaction-state e #t)
+      (database/look:bar-end
+        (cond
+          [(not entry) (database/look:button database/running:run-statement "Run" "C-c C-c" "Run the statement at point or the region  C-c C-c")]
+          [(database/runs:entry-stopping entry) (database/look:button database/results:stop "Stopping…" #f "The database was asked to stop. Again gives up the connection  C-c C-k")]
+          [else (database/look:button database/results:stop "Stop" "C-c C-k" "Stop  C-c C-k")])
+        (database/look:actions
+          (database/look:icon-button database/plan:show 'list-tree "Plan" "C-c C-p")
+          (database/look:icon-button database/history:insert 'history "History" "C-c M-p")
+          (database/look:icon-button show-sql-menu 'menu "Menu" "C-c ?"))))))
+
+(define (%plan-bar p)
+  (let* ([subject (database/plan:subject p)] [d (database/definitions:named (car subject))] [name (database/connecting:subject-text subject)])
+    (database/look:bar d name
+      (if d (database/look:connection-mark show-connection-menu d name) '())
+      (database/look:title "Plan")
+      (haml (:span.database-pending (:span (database/plan:words p))))
+      (database/look:about (database/plan:about-text p))
+      (database/look:bar-end
+        (if (database/plan:measured? p) (database/look:button database/plan:estimate "Estimate only" "e" "Estimate only  e") (database/look:button database/plan:measure "Run it and measure" "m" "Run it and measure  m"))
+        (database/look:button database/plan:toggle-text (if (database/plan:text? p) "As steps" "As text") "t" "The database’s own text  t")
+        (database/look:actions (database/look:icon-button show-plan-menu 'menu "Menu" "?"))))))
+
+(define (%results-bar r)
+  (let* ([e (database/results:editor r)] [subject (database/results:subject r)] [d (database/definitions:named (car subject))] [name (database/connecting:subject-text subject)] [entry (database/runs:running e)])
+    (database/look:bar d name
+      (if d (database/look:connection-mark show-connection-menu d name) '())
+      (database/look:title "Results")
+      (if (or (database/results:kept? r) (database/results:left-behind? r)) '() (%transaction-state e #f))
+      (database/look:about (database/results:about-text r))
+      (database/look:bar-end
+        (if (and entry (not (database/results:kept? r)) (not (database/runs:entry-stopping entry))) (database/look:button database/results:stop "Stop" "C-c C-k" "Stop  C-c C-k") '())
+        (database/look:actions
+          (database/look:icon-button database/arranging:show-columns-menu 'split-horizontal "Columns" "c")
+          (if (database/results:kept? r) '() (database/look:icon-button database/results:keep 'pin "Keep this result: the next run opens another" "l"))
+          (database/look:icon-button show-results-menu 'menu "Menu" "?"))))))
+
+(define (%untied-bar view)
+  (and (memq sql:mode (modes:ancestry (modes:major-mode (views:buffer view))))
+       (database/look:bar #f ""
+         (database/look:text-button database/editor:choose-connection "Choose a connection…" "Choose a connection  C-c C-i")
+         (database/look:bar-end (database/look:button database/running:run-statement "Run" "C-c C-c" "Run the statement at point or the region  C-c C-c")))))
+
 (define (show-bar view)
   (cond
+    [(database/results:in view) => (lambda (r) (%results-bar r))]
+    [(database/editor:in view) => %editor-bar]
+    [(database/plan:in view) => %plan-bar]
     [(database/grid:in view) => (lambda (g) (%grid-bar g view))]
     [(database/row:in view) => (lambda (r) (%row-bar r view))]
     [(database/value:in view) => (lambda (v) (%value-bar v view))]
     [(database/structure:in view) => (lambda (p) (%structure-bar p view))]
-    [else #f]))
+    [else (%untied-bar view)]))
 
 ;;; What stands in the way, or lasts
 
@@ -196,14 +262,28 @@
       [(%read-only-text t) => (lambda (text) (database/look:strip (car text) #f (haml (:span (cadr text)))))]
       [else #f])))
 
-(define (show-strip view) (let ([g (database/grid:in view)]) (and g (%grid-strip g))))
+(define (show-strip view)
+  (cond
+    [(database/results:in view) #f]
+    [(database/grid:in view) => %grid-strip]
+    [(database/editor:in view) => %editor-strip]
+    [else #f]))
+
+;; Nothing runs until the user goes on, since what was set may have said
+;; which table a name means.
+(define (%editor-strip e)
+  (let ([l (database/editor:loss e)])
+    (and l (not (database/editor:loss-transaction l))
+         (database/look:strip (database/editor:loss-text e l) 'failed (database/look:button database/editor:choose-connection "Go on" "C-c C-i" "Go on without it  C-c C-i")))))
 
 (define (%term-label t term)
   (if (and (eq? 'anywhere (term-operator term)) (eq? 'sqlite (database/table:dialect t)))
       (format "any column contains ~s" (term-value term))
       (database/going:terms-text t (list term))))
 
-(define (show-terms view)
+(define (show-terms view) (or (database/results:show-runs view) (%show-filter view)))
+
+(define (%show-filter view)
   (let* ([g (database/grid:in view)] [t (and g (database/grid:grid-table g))] [terms (if t (database/table:terms t) '())])
     (and (pair? terms) (database/table:relation t)
          (haml
@@ -229,10 +309,13 @@
 (ui:define-segment bar (show show-bar))
 (ui:define-segment strip (show show-strip))
 (ui:define-segment terms (show show-terms))
+(ui:define-segment notices (show database/results:show-notices))
 
 ;;; Under the rows
 
-(define (%foot g view)
+(define (%foot g view) (and (not (database/table:result? (database/grid:grid-table g))) (%table-foot g)))
+
+(define (%table-foot g)
   (let* ([t (database/grid:grid-table g)] [name (database/table:name t)])
     (define (failed first c)
       (apply database/look:notice first 'failed
@@ -287,13 +370,18 @@
 (transient:define-menu structure-menu "What can be done with the page about a table's structure." (title "Structure"))
 (transient:define-menu tree-menu "What can be done in the tree of databases." (title "Databases"))
 
+(transient:define-menu transaction-menu "What can be done with the transaction of a SQL buffer." (title "Transaction"))
+(transient:define-menu sql-menu "What can be done with SQL." (title "SQL"))
+(transient:define-menu plan-menu "What can be done with the plan of a statement." (title "Plan"))
+(transient:define-menu results-menu "What can be done with the results of SQL." (title "Results"))
+
 (define (%here) (database/grid:in (views:current)))
 (define (%row?) (let ([g (%here)]) (and g (database/grid:some-row? g))))
 (define (%reference)
   (let ([g (%here)])
     (and g (database/grid:some-row? g)
          (let-values ([(i k) (database/grid:point-cell g (views:current))]) (database/table:foreign-key-of (database/grid:grid-table g) (database/grid:column-index g k))))))
-(define (%back?) (let ([g (%here)]) (and g (database/going:step-back g) #t)))
+(define (%back?) (let ([g (%here)]) (and g (database/going:step-back-text g) #t)))
 (define (%more?) (let ([g (%here)]) (and g (database/grid:relation g) (not (database/table:all-read? (database/grid:grid-table g))))))
 (define (%lost?) (let* ([g (%here)] [c (and g (%connection-of (database/grid:grid-table g)))]) (or (not c) (and (database/look:lost-session c) #t))))
 (define (%marked?) (let ([g (%here)]) (and g (fx> (hashtable-size (database/table:marks (database/grid:grid-table g))) 0))))
@@ -302,6 +390,16 @@
 
 (define (%subject-open?) (let ([s (database/connecting:subject)]) (and s (database/connecting:open-of s) #t)))
 (define (%postgres?) (let* ([s (database/connecting:subject)] [d (and s (database/definitions:named (car s)))]) (and d (eq? 'postgres (database/definitions:kind d)))))
+
+(define (%editor-here) (or (database/editor:in (views:current)) (let ([r (database/results:in (views:current))]) (and r (database/results:editor r)))))
+(define (%transaction) (let ([e (%editor-here)]) (and e (database/editor:transaction e))))
+(define (%no-transaction?) (not (%transaction)))
+(define (%open?) (eq? 'open (%transaction)))
+(define (%undoable?) (let ([e (%editor-here)]) (and e (database/editor:transaction e) (database/editor:undoable? e))))
+(define (%savepoint?) (let ([e (%editor-here)]) (and e (pair? (database/editor:savepoints e)))))
+(define (%running?) (let ([e (%editor-here)]) (and e (database/runs:running e) #t)))
+(define (%several?) (let ([r (database/results:in (views:current))]) (and r (fx> (length (database/runs:run-entries (database/results:run r))) 1))))
+(define (%message?) (and (database/results:message-here) #t))
 
 (define (%connect-text) (if (%subject-open?) "Reconnect" "Connect"))
 (commands:define-command (edit-connection)
@@ -326,6 +424,36 @@
 (commands:define-command (show-structure-menu) "Shows what can be done with the page." (transient:show! structure-menu))
 (commands:define-command (show-tree-menu) "Shows what can be done in the tree." (transient:show! tree-menu))
 
+(commands:define-command (show-transaction-menu) "Shows what can be done with the transaction." (transient:show! transaction-menu))
+(commands:define-command (show-sql-menu) "Shows what can be done with SQL." (transient:show! sql-menu))
+(commands:define-command (show-plan-menu) "Shows what can be done with the plan." (transient:show! plan-menu))
+(commands:define-command (show-results-menu) "Shows what can be done with the results." (transient:show! results-menu))
+(commands:define-command (results-menu-clicked [event (keys:command-event)])
+  "Shows what can be done with the results, at the cell where the button was pressed."
+  (let ([view (database/moving:turn-to-cell! event)]) (%menu-at view results-menu)))
+
+;; Writing to production
+
+(define (%subject-connection) (let ([s (database/connecting:subject)]) (and s (database/connecting:open-of s))))
+(define (%subject-production?) (let* ([s (database/connecting:subject)] [d (and s (database/definitions:named (car s)))]) (and d (eq? 'production (database/definitions:environment d)))))
+(define (%writes-on?) (let ([s (database/connecting:subject)]) (and s (database/look:writes-on? (database/definitions:named (car s)) (database/connecting:subject-text s)))))
+(define (%writes-text) (if (%writes-on?) "Turn writes off" "Turn writes on…"))
+
+;; Its sessions are made anew, which ends what is open on them.
+(commands:define-command (toggle-writes)
+  "Lets statements and changes write to the production connection the current buffer is about, after asking, or stops them from it."
+  (let* ([s (or (database/connecting:subject) (error 'database:toggle-writes "No connection is here"))] [name (database/connecting:subject-text s)])
+    (unless (%subject-production?) (error 'database:toggle-writes (format "~a is not production, and may be written to" name)))
+    (cond
+      [(%writes-on?)
+       (when (database/connecting:may-leave? s "Turn writes off")
+         (database/connections:set-read-only! (%subject-connection) #t)
+         (ask:message (format "~a is read-only again" name)))]
+      [(ask:yes-or-no? (format "~a is production. Let statements and changes write to it? " name))
+       (when (database/connecting:may-leave? s "Turn writes on")
+         (database/connections:set-read-only! (database/connecting:connect! s) #f)
+         (ask:message (format "~a may be written to. Each write asks first" name)))])))
+
 (define (%menu-at view menu) (views:with-view view (transient:call-at view (views:point view) (lambda () (transient:show! menu)))))
 
 (commands:define-command (menu-clicked [event (keys:command-event)])
@@ -342,11 +470,16 @@
   (for-each
     (lambda (g)
       (let* ([t (database/grid:grid-table g)] [c (%connection-of t)])
-        (when (and c (eq? c (database/connections:of session))) (database/table:note-changed! t))))
+        (when (and c (eq? c (database/connections:of session))) (database/table:note-changed! t "the file changed"))))
     (database/grid:all)))
 
 (define (%bind-keys! keymap . keys+command)
   (let ([command (car (last-pair keys+command))]) (for-each (lambda (key) (keys:bind! keymap key command)) (list-head keys+command (fx- (length keys+command) 1)))))
+(define (%note-written e words)
+  (for-each
+    (lambda (g) (let ([t (database/grid:grid-table g)]) (when (equal? (database/editor:editor-subject e) (cons (database/table:definition-name t) (database/table:database t))) (database/table:note-changed! t (string-append "your " words)))))
+    (database/grid:all)))
+
 (define-syntax %bind!
   (syntax-rules () [(_ keymap (key-or-command ...) ...) (begin (%bind-keys! keymap key-or-command ...) ...)]))
 
@@ -362,6 +495,7 @@
   (transient:command "j" "Column…" database/arranging:go-to-column)
   (transient:command "J" "Table…" database/connecting:go-to-table)
   (transient:command "i" "Structure" database/structure:show)
+  (transient:command "z" "SQL buffer" database/editor:show-buffer)
   (transient:command "q" "Leave" leave))
 (transient:add! menu "View"
   (transient:command "s" "Sort by this column" database/arranging:sort)
@@ -386,11 +520,68 @@
   (transient:command "r" %connect-text database/connecting:reconnect)
   (%shown-if %subject-open? "d" "Disconnect" database/connecting:disconnect)
   (transient:command "e" "Edit…" edit-connection)
-  (transient:command "D" "Remove…" remove-connection))
+  (transient:command "D" "Remove…" remove-connection)
+  (transient:command "H" "Clear its history of SQL…" database/history:clear))
 (transient:add! connection-menu "Go"
   (transient:command "j" "Table…" database/connecting:go-to-table)
   (%shown-if %postgres? "l" "Other database…" database/connecting:open-database)
   (transient:command "+" "New connection…" database/tree:add-connection))
+(transient:add! connection-menu "Connection"
+  (%shown-if %subject-production? "w" %writes-text toggle-writes))
+(transient:add! connection-menu "Go"
+  (transient:command "z" "SQL buffer" database/editor:show-buffer))
+(transient:add! transaction-menu "Transaction"
+  (%shown-if %no-transaction? "b" "Begin" database/results:begin-transaction)
+  (%shown-if %open? "c" "Commit" database/results:commit)
+  (%shown-if %transaction "k" "Roll back" database/results:roll-back))
+(transient:add! transaction-menu "Savepoint"
+  (%shown-if %open? "s" "Set one" database/results:set-savepoint)
+  (%shown-if %savepoint? "r" "Back to one" database/results:return-to-savepoint)
+  (%shown-if %undoable? "z" "Undo this statement only" database/results:undo-statement))
+(transient:add! sql-menu "Run"
+  (transient:command "C-c" "Statement or region" database/running:run-statement)
+  (transient:command "C-b" "Whole buffer" database/running:run-buffer)
+  (%shown-if %running? "C-k" "Stop" database/results:stop))
+(transient:add! sql-menu "Run" (transient:command "C-p" "Plan, not run" database/plan:show))
+(transient:add! sql-menu "Go"
+  (transient:command "C-z" "Results" database/running:show-results)
+  (transient:command "M-p" "History…" database/history:insert)
+  (transient:command "M-." "Table or function named here" database/names:go-to-name)
+  (transient:command "C-l t" "Structure of what is named here" database/names:show-structure)
+  (transient:command "C-l a" "Tree of databases" show-tree))
+(transient:add! sql-menu "Connection"
+  (transient:command "C-i" "Choose or connect again…" database/editor:choose-connection)
+  (transient:command "C-t" "Transaction…" show-transaction-menu)
+  (transient:command "@" %connection-text show-connection-menu))
+(transient:add! plan-menu "Plan"
+  (transient:command "m" "Run it and measure" database/plan:measure)
+  (transient:command "e" "Estimate only" database/plan:estimate)
+  (transient:command "t" (lambda () (let ([p (database/plan:in (views:current))]) (if (and p (database/plan:text? p)) "As steps" "As text"))) database/plan:toggle-text)
+  (transient:command "TAB" "Hide or show the steps under it" database/plan:toggle-step)
+  (transient:command "w" "Copy as text" database/plan:copy))
+(transient:add! plan-menu "Go"
+  (transient:command "C-z" "The SQL" database/running:show-results)
+  (transient:command "q" "Leave" layout:quit-view))
+(transient:add! results-menu "Statements"
+  (%shown-if %several? "M-n" "Next statement" database/results:next-entry)
+  (%shown-if %several? "M-p" "Statement before" database/results:previous-entry)
+  (transient:command "g" "Run it again" database/results:run-again)
+  (%shown-if %running? "C-k" "Stop" database/results:stop)
+  (transient:command "l" "Keep this result" database/results:keep))
+(transient:add! results-menu "Go"
+  (%shown-if %reference "M-." (lambda () (let ([k (%reference)]) (string-append "This row in " (if k (foreign-key-other-table k) "")))) database/going:follow)
+  (%shown-if %row? "v" "Whole value" database/value:show)
+  (transient:command "C-z" "The SQL" database/running:show-results)
+  (transient:command "q" "Leave" layout:quit-view))
+(transient:add! results-menu "View"
+  (%shown-if %row? "c" "Columns…" database/arranging:show-columns-menu)
+  (%shown-if %row? "C-s" "Search the rows" isearch:forward))
+(transient:add! results-menu "Copy"
+  (%shown-if %row? "w" database/arranging:copy-text database/arranging:copy)
+  (%shown-if %message? "W" "Copy the message" database/results:copy-message))
+(transient:add! results-menu "Connection"
+  (transient:command "C-t" "Transaction…" show-transaction-menu)
+  (transient:command "@" %connection-text show-connection-menu))
 (transient:add! structure-menu "Go"
   (transient:command "RET" "Rows" database/structure:open-here)
   (transient:command "i" "Structure of the table named here" database/structure:show-table-here)
@@ -418,10 +609,15 @@
 (tables:set! header-line:segments bar (header-line:staying 50 database/look:bar-line))
 (tables:set! header-line:segments strip (header-line:staying 50 database/look:strip-line))
 (tables:set! header-line:segments terms (header-line:staying 50 database/look:terms-line))
+(tables:set! header-line:segments notices (header-line:staying 50 database/look:notices-line))
 (tables:set! mode-icons:icons mode '(interface database))
 (hooks:add! database/grid:feet %foot)
 (hooks:add! database/form:saved %show-saved)
+(hooks:add! database/form:renamed database/editor:rename!)
+(hooks:add! database/form:renamed database/history:rename!)
 (hooks:add! database/session:data-changed %note-changed)
+(hooks:add! database/runs:written %note-written)
+(hooks:add! database/runs:defined database/names:note-defined!)
 (hooks:add! files:content-visitors %visit-content)
 (hooks:add! database/structure:connection-editors (lambda (d) (commands:run database/tree:edit-connection d)))
 
@@ -440,7 +636,7 @@
   ("c" database/arranging:show-columns-menu) ("{" database/arranging:narrow) ("}" database/arranging:widen)
   ("#" database/arranging:count-every-row) ("L" database/arranging:read-on) ("g" database/arranging:refresh)
   ("m" database/arranging:mark) ("t" database/arranging:mark-others) ("u" database/arranging:unmark) ("U" database/arranging:unmark-all)
-  ("w" database/arranging:copy) ("@" show-connection-menu) ("?" "h" show-menu) ("q" leave) ("C-c C-k" database/arranging:stop)
+  ("w" database/arranging:copy) ("z" database/editor:show-buffer) ("@" show-connection-menu) ("?" "h" show-menu) ("q" leave) ("C-c C-k" database/arranging:stop)
   ("<down-mouse-1>" "<double-down-mouse-1>" "<triple-down-mouse-1>" database/moving:select-cell)
   ("<mouse-1>" "<double-mouse-1>" "<triple-mouse-1>" keys:ignore) ("<drag-mouse-1>" database/moving:select-cells)
   ("<down-mouse-3>" keys:ignore) ("<mouse-3>" menu-clicked))
@@ -465,13 +661,31 @@
   ("?" "h" show-structure-menu) ("<mouse-3>" structure-menu-clicked) ("<down-mouse-3>" keys:ignore) ("g" database/structure:refresh))
 (%bind! database/tree:keymap
   ("RET" database/tree:open-row) ("j" "J" database/connecting:go-to-table) ("+" database/tree:add-connection) ("e" database/tree:edit-connection) ("D" database/tree:remove-connection)
-  ("i" database/tree:show-structure) ("g" database/tree:refresh) ("@" show-connection-menu) ("?" "h" show-tree-menu))
+  ("i" database/tree:show-structure) ("z" database/editor:show-buffer) ("g" database/tree:refresh) ("@" show-connection-menu) ("?" "h" show-tree-menu))
 (%bind! database/tree:object-keymap ("<mouse-3>" tree-menu-clicked) ("<down-mouse-3>" keys:ignore) ("RET" "<mouse-1>" "<double-mouse-1>" database/tree:open-row))
 (%bind! database/tree:row-keymap ("<mouse-3>" tree-menu-clicked) ("<down-mouse-3>" keys:ignore))
 (%bind! database/form:keymap
   ("TAB" "RET" "<down>" "C-n" database/form:next-field) ("S-TAB" "<up>" "C-p" database/form:previous-field)
   ("<right>" database/form:choose-next) ("<left>" database/form:choose-previous) ("SPC" database/form:choose-or-type)
   ("C-c C-c" database/form:save) ("C-c C-t" database/form:test) ("C-c C-k" database/form:cancel) ("<down-mouse-1>" database/form:select-place))
+(for-each
+  (lambda (key) (keys:bind! database/results:keymap key (cdr (assoc key (keys:bindings database/grid:keymap)))))
+  '("C-n" "<down>" "n" "SPC" "C-p" "<up>" "p" "S-SPC" "C-f" "<right>" "C-b" "<left>" "TAB" "S-TAB" "C-a" "<home>" "C-e" "<end>" "C-v" "<next>" "M-v" "<prior>" "M-<" "<" "M->" ">"
+    "M-." "M-," "v" "c" "{" "}" "w" "@" "<down-mouse-1>" "<double-down-mouse-1>" "<triple-down-mouse-1>" "<mouse-1>" "<double-mouse-1>" "<triple-mouse-1>" "<drag-mouse-1>" "<down-mouse-3>"))
+(keys:remap! database/results:keymap editing:kill-ring-save database/arranging:copy)
+(%bind! database/results:keymap
+  ("RET" database/results:open-row) ("M-n" database/results:next-entry) ("M-p" database/results:previous-entry) ("l" database/results:keep) ("g" database/results:run-again) ("W" database/results:copy-message) ("?" "h" show-results-menu)
+  ("C-c C-t" show-transaction-menu) ("C-c C-k" database/results:stop) ("C-c C-z" database/running:show-results) ("C-c C-i" database/results:choose-connection) ("<mouse-3>" results-menu-clicked))
+(%bind! database/plan:keymap
+  ("m" database/plan:measure) ("e" database/plan:estimate) ("t" database/plan:toggle-text) ("TAB" "RET" database/plan:toggle-step) ("w" database/plan:copy) ("C-c C-k" database/plan:stop) ("C-c C-z" database/running:show-results)
+  ("n" editing:next-logical-line) ("p" editing:previous-logical-line) ("@" show-connection-menu) ("?" "h" show-plan-menu))
+(keys:remap! database/plan:keymap editing:next-line editing:next-logical-line)
+(keys:remap! database/plan:keymap editing:previous-line editing:previous-logical-line)
+(%bind! sql:keymap
+  ("C-c C-p" database/plan:show)
+  ("C-c C-c" database/running:run-statement) ("C-c C-b" database/running:run-buffer) ("C-c C-k" database/results:stop) ("C-c C-t" show-transaction-menu) ("C-c C-z" database/running:show-results)
+  ("C-c C-l a" show-tree) ("C-c C-l t" database/names:show-structure) ("C-c M-p" database/history:insert) ("C-c C-i" database/editor:choose-connection) ("C-c ?" show-sql-menu))
+(for-each (lambda (key) (keys:bind! database/grid:result-head-keymap key database/arranging:columns-menu-clicked)) '("<mouse-1>" "<mouse-3>"))
 (%bind! keymap ("+" database/tree:add-connection) ("o" open-file) ("RET" show-tree))
 ;; Facts lie in columns, among which a page cannot tell what is under a
 ;; place in the text.

@@ -2,7 +2,7 @@
 (plugin (database tree))
 (import (ui) (buffers) (document) (views) (layout) (layout-split) (commands) (keys) (modes) (mode-icons) (hooks) (options) (tables) (icons) (haml) (web) (ask)
         (database shown) (database driver) (database catalogue) (database definitions) (database connections) (database session)
-        (database table) (database grid) (database look) (database going) (database structure) (database connecting) (database form))
+        (database table) (database grid) (database look) (database going) (database structure) (database connecting) (database form) (database names) (database history))
 
 (define %self (current-owner))
 
@@ -215,10 +215,11 @@
 
 (define (remove-connection! d)
   (let ([name (database/definitions:name d)])
-    (when (ask:yes-or-no? (format "Remove the connection ~a? The database itself is not touched. " name))
+    (when (and (ask:yes-or-no? (format "Remove the connection ~a? The database itself is not touched. " name)) (database/connecting:may-leave-all? name "Remove the connection"))
       (for-each (lambda (c) (when (string=? name (database/definitions:name (database/connections:definition c))) (database/connections:close! c))) (database/connections:all))
       (database/structure:forget-connection! name)
       (database/definitions:remove! d)
+      (database/history:forget! name)
       (ask:message (format "Removed ~a" name)))))
 
 (commands:define-command (remove-connection [d (%connection-here)])
@@ -237,6 +238,7 @@
 (commands:define-command (refresh)
   "Reads every open branch again, connecting again where a connection was lost."
   (for-each (lambda (c) (when (eq? 'lost (database/connections:state c)) (database/connections:reopen! c))) (database/connections:all))
+  (database/names:reload!)
   (ui:refresh-tree! (buffer)))
 
 (define (%subject view)

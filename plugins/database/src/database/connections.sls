@@ -161,6 +161,12 @@
 ;; production, whose locks can stop the application.
 (define %production-limit 600)
 
+;; Seconds, or #f: a file's transaction is ended by nobody.
+(define (idle-limit c)
+  (%check 'database/connections:idle-limit c)
+  (let ([d (%definition c)])
+    (and (eq? (database/definitions:kind d) 'postgres) (eq? (database/definitions:environment d) 'production) %production-limit)))
+
 (define (%opener c purpose)
   (let ([server (%connection-server c)] [d (%definition c)] [tried 'none])
     (lambda (failure)
@@ -175,7 +181,7 @@
                 (unless (or tried failure) (set! tried found))
                 (let ([reached (%put (%reached! server settings) "passfile" file)])
                   (make-opening (if tried (%put reached "password" tried) reached) purpose (%connection-read-only? c)
-                    (and (eq? purpose 'sql) (eq? (database/definitions:environment d) 'production) %production-limit))))))))))
+                    (and (eq? purpose 'sql) (idle-limit c)))))))))))
 
 (define (%driver c) (if (eq? (database/definitions:kind (%definition c)) 'sqlite) sqlite-driver postgres-driver))
 

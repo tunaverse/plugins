@@ -2,14 +2,25 @@
 ;; rows of strings take several times the memory.
 (library (database rows)
   (export make-rows-builder builder-add-null! builder-add-integer! builder-add-real! builder-add-text!
-          builder-add-blob! builder-add-cell! builder-add-whole-letters! builder-rows
+          builder-add-blob! builder-add-cell! builder-add-whole-letters! builder-rows builder-size
           rows? rows-columns rows-count rows-size rows-ref rows-kind rows-row
-          rows-select empty-rows
-          make-column column? column-name column-type
+          rows-select rows-within empty-rows
+          make-column column? column-name column-type column-modifier column-origin
           damaged? damaged-bytes make-damaged)
   (import (chezscheme))
 
-  (define-record-type column (nongenerative) (sealed #t) (fields name type))
+  ;; type and modifier are the server's numbers for the type, or #f. origin
+  ;; is a pair of the server's numbers for the table and the column of it
+  ;; that the values are taken from as they are, or #f.
+  (define-record-type column
+    (nongenerative)
+    (sealed #t)
+    (fields name type modifier origin)
+    (protocol
+      (lambda (new)
+        (case-lambda
+          [(name type) (new name type #f #f)]
+          [(name type modifier origin) (new name type modifier origin)]))))
 
   ;; Text that is not UTF-8, which SQLite files and SQL_ASCII databases may
   ;; hold, as its bytes.
@@ -101,6 +112,13 @@
 
   (define (rows-size rows)
     (fx+ (bytevector-length (rows-bytes rows)) (fx* 5 (bytevector-length (rows-kinds rows)))))
+
+  (define (rows-within rows bytes)
+    (let ([width (vector-length (rows-columns rows))] [count (rows-count rows)])
+      (if (or (fx= width 0) (<= (rows-size rows) bytes))
+          count
+          (let loop ([row 0])
+            (cond [(fx= row count) count] [(> (cell-end rows (fx- (fx* (fx+ row 1) width) 1)) bytes) (fx+ row 1)] [else (loop (fx+ row 1))])))))
 
   (define (cell-index rows row column)
     (let ([width (vector-length (rows-columns rows))])

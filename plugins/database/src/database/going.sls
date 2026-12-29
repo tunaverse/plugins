@@ -135,10 +135,13 @@
 
 (define (%depth) (length (jump-history:places)))
 
+;; Another result may have taken a result's place in its buffer.
+(define (%still-there? g) (and (buffers:live? (database/grid:grid-buffer g)) (eq? g (database/grid:of (database/grid:grid-buffer g)))))
+
 (define (%live-steps)
   (let ([n (%depth)])
     (set! %steps
-      (or (memp (lambda (s) (and (fx<= (%step-depth s) n) (buffers:live? (database/grid:grid-buffer (%place-grid (%step-from s)))))) %steps) '()))
+      (or (memp (lambda (s) (and (fx<= (%step-depth s) n) (%still-there? (%place-grid (%step-from s))))) %steps) '()))
     %steps))
 
 (define (step-back g)
@@ -147,13 +150,25 @@
          (eq? g (%place-grid (or (%step-to (car steps)) (%step-from (car steps)))))
          (car steps))))
 
+;; How many places jump-history held once the user had come to a table from
+;; a buffer that is no table, which M-, leads back to while it holds as
+;; many.
+(define %arrivals (make-weak-eq-hashtable))
+(define (note-arrival! g) (eq-hashtable-set! %arrivals g (%depth)))
+
+(define (%came-from g)
+  (let ([places (jump-history:places)]) (and (pair? places) (eqv? (length places) (eq-hashtable-ref %arrivals g #f)) (caar places))))
+
 (define (step-back-text g)
-  (let ([s (step-back g)])
-    (and s
-         (let ([from (%step-from s)])
-           (if (%step-sorted? s)
-               (string-append "Back to " (or (key-text (database/grid:grid-table g) (%place-key from)) "the row"))
-               (string-append "Back to " (database/table:name (database/grid:grid-table (%place-grid from)))))))))
+  (cond
+    [(step-back g)
+     => (lambda (s)
+          (let ([from (%step-from s)])
+            (if (%step-sorted? s)
+                (string-append "Back to " (or (key-text (database/grid:grid-table g) (%place-key from)) "the row"))
+                (string-append "Back to " (database/table:name (database/grid:grid-table (%place-grid from)))))))]
+    [(%came-from g) => (lambda (b) (string-append "Back to " (buffers:name b)))]
+    [else #f]))
 
 (define (place-of g view) (%place-at g (views:point view)))
 
@@ -183,7 +198,7 @@
   "Goes back to where the last key was followed or the rows were sorted, in the order and with the filter they had; else to a place left in these rows, if any."
   (let* ([g (database/grid:in (views:current))] [s (and g (step-back g))] [places (jump-history:places)])
     ;; Another buffer would take the letters meant as commands here.
-    (when (and g (not s) (not (and (pair? places) (eq? (caar places) (database/grid:grid-buffer g)))))
+    (when (and g (not s) (not (%came-from g)) (not (and (pair? places) (eq? (caar places) (database/grid:grid-buffer g)))))
       (error 'database/going:go-back "Nothing to go back to"))
     (jump-history:go-back)
     (when s

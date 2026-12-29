@@ -1,7 +1,7 @@
 #!tuna
 (plugin (database form))
 (import (buffers) (document) (views) (layout) (editing) (commands) (keys) (modes) (mode-icons) (hooks) (options) (tables) (files) (ask) (icons) (ui) (haml) (web) (text)
-        (database shown) (database settings) (database settings-text) (database driver) (database definitions) (database connections) (database session) (database reach) (database look) (database structure))
+        (database shown) (database settings) (database settings-text) (database driver) (database definitions) (database connections) (database session) (database reach) (database look) (database structure) (database connecting))
 
 (define %self (current-owner))
 
@@ -411,6 +411,8 @@
               (list 'ok (format "~a in ~a~a" (%about-text d about) (database/look:milliseconds-text (database/look:seconds-since start)) (%way-text d about))))
             (close!)))))))
 
+(hooks:define-hook renamed "Called with the old and the new name of a connection that was given another, while both name one.")
+
 (define (%way-text d about)
   (let ([encrypted (assq 'encrypted? about)] [reach (database/definitions:reach d)])
     (string-append (cond [(not encrypted) ""] [(cdr encrypted) ", encrypted"] [else ", not encrypted"])
@@ -423,15 +425,20 @@
   (let* ([form (%here 'database/form:save)] [view (views:current)])
     (%take-form! form view)
     (let* ([d (%definition-of form #f)] [name (database/definitions:name d)] [old (%form-old form)] [password (%password-for form d)])
+      (when (and old (not (database/connecting:may-leave-all? (database/definitions:name old) "Save this and connect anew")))
+        (error 'database/form:save "The connection is as it was"))
       (when old
         (let ([old-name (database/definitions:name old)])
           (for-each (lambda (c) (when (string=? old-name (database/definitions:name (database/connections:definition c))) (database/connections:close! c))) (database/connections:all))
           ;; Their rows are another's, by the same name or not.
           (unless (and (string=? old-name name) (equal? (database/definitions:settings old) (database/definitions:settings d))
                        (equal? (database/definitions:reach old) (database/definitions:reach d)))
-            (database/structure:forget-connection! old-name))
-          (unless (string=? old-name name) (database/definitions:remove! old))))
+            (database/structure:forget-connection! old-name))))
       (database/definitions:put! d)
+      ;; What belongs to it by its name goes over before the old one goes.
+      (when (and old (not (string=? (database/definitions:name old) name)))
+        (renamed (database/definitions:name old) name)
+        (database/definitions:remove! old))
       (when password (database/definitions:keep-password! d (database/definitions:identity d) password))
       (let ([b (%form-buffer form)])
         (saved d)

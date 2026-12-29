@@ -1,0 +1,15 @@
+#!tuna
+(import (tuna) (test-runner) (test-user) (auto-mode) (files) (buffers) (layout) (views) (sql) (database) (database definitions) (database editor) (database results) (database-test server) (database-test shop))
+
+(define path (string-append (getenv "HOME") "/kept.db"))
+(database-test/server:make-sqlite! path "create table t (id integer primary key)" "insert into t values (1), (2)")
+(database/definitions:put! (database/definitions:make "kept" 'sqlite (list (cons "path" path)) 'direct #f 'ask))
+(call-with-output-file (string-append (getenv "HOME") "/a.sql") (lambda (p) (put-string p "select * from t")))
+(layout:switch-to-buffer (files:visit (string-append (getenv "HOME") "/a.sql")))
+(database/editor:tie! (files:visit (string-append (getenv "HOME") "/a.sql")) '("kept" . #f))
+(database-test/shop:press! "C-c C-c")
+(database-test/shop:press! "C-c ? @ z")
+(layout:switch-to-buffer (database/editor:scratch-buffer '("kept" . #f)))
+(database/editor:tie! (buffers:find "*sql: kept*") '("kept" . #f))
+(test-user:settle)
+(database-test/shop:type! "select 7 as mine")

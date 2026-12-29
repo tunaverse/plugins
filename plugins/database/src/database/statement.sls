@@ -1,6 +1,6 @@
 (library (database statement)
   (export make-dialect dialect? dialect-name quote-name written-name
-          bound bound? bound-value bound-type
+          bound bound? bound-value bound-type numbered-text
           statement-sql statement-text join
           postgres-dialect sqlite-dialect
           hexadecimal first-word)
@@ -18,6 +18,13 @@
     (nongenerative)
     (sealed #t)
     (fields (immutable value bound-value) (immutable type bound-type)))
+
+  ;; SQL that names its own parameters, with their values in the order of
+  ;; their numbers. A statement holds it with no other parameters.
+  (define-record-type (numbered-sql numbered-text numbered-sql?)
+    (nongenerative)
+    (sealed #t)
+    (fields sql values))
 
   (define (join separator parts)
     (if (null? parts)
@@ -86,6 +93,9 @@
              (let-values ([(sql value) ((dialect-bind dialect) (bound-value part) (bound-type part) n)])
                (put-string port sql)
                (set! values-sent (cons value values-sent)))]
+            [(numbered-sql? part)
+             (put-string port (numbered-sql-sql part))
+             (set! values-sent (append (reverse (numbered-sql-values part)) values-sent))]
             [(list? part) (for-each walk part)]
             [else (assertion-violation 'statement-sql "not a part of a statement" part)]))
         (values (text) (reverse values-sent)))))

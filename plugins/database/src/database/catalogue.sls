@@ -2,7 +2,7 @@
   (export make-schema-reader
           read-databases read-schemas read-objects read-every-object read-relation read-referrers read-indexes
           read-constraints read-triggers read-definition read-routine-definition read-sizes read-estimate read-completion
-          read-details
+          read-types read-origins read-details
 
           make-database-info database-info? database-info-name database-info-owner database-info-comment
           database-info-usable? database-info-current?
@@ -33,7 +33,7 @@
 
   (define-data schema-reader
     databases schemas objects every-object relation referrers indexes constraints triggers definition routine-definition
-    sizes estimate completion)
+    sizes estimate completion types origins)
 
   (define-data database-info name owner comment usable? current?)
   (define-data schema name owner comment usable?)
@@ -104,6 +104,15 @@
   (define-reader (read-sizes schema name) schema-reader-sizes)
   (define-reader (read-estimate schema name) schema-reader-estimate)
   (define-reader (read-completion) schema-reader-completion)
+  ;; The names of types given as pairs of a type and a modifier, as the
+  ;; columns of a result have them, #f for one that is not known.
+  (define-reader (read-types types) schema-reader-types)
+  ;; For each of the tables that columns of a result are from, given by the
+  ;; server's number or for SQLite as a pair of a schema and a name, which
+  ;; has a key that names its rows: a list of what was given, the schema,
+  ;; the name and, for each column of the key, a pair of its number, or for
+  ;; SQLite its name, and its name.
+  (define-reader (read-origins tables) schema-reader-origins)
 
   ;; A part that had to wait for a lock says that the next would too, and is
   ;; not waited for again.

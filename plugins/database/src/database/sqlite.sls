@@ -12,7 +12,10 @@
   (define (prepare opening)
     (make-handle (cdr (assoc "path" (opening-settings opening))) (opening-read-only? opening) (make-mutex) #f #f #t '() #f #f))
 
+  ;; A run of rows ends at so many or once they have so many bytes: some
+  ;; rows are as large as a thousand others.
   (define rows-per-run 200)
+  (define bytes-per-run 4000000)
 
   (define (refuse kind message . arguments)
     (raise (failure-of kind #f (apply format message arguments) #f #f #f)))
@@ -146,6 +149,12 @@
         [(text) (add-text! h b s i)]
         [else (builder-add-blob! b (sqlite-column-blob s i))])))
 
+  (define (row-size s width)
+    (let loop ([i 0] [size 0])
+      (if (fx= i width)
+          size
+          (loop (fx+ i 1) (fx+ size (case (sqlite-column-type s i) [(null) 0] [(integer real) 8] [else (bytevector-length (sqlite-column-blob s i))]))))))
+
   ;; Finished before it returns, since a statement half read keeps others
   ;; from writing.
   (define (run h sql arguments receive notice)
@@ -155,14 +164,22 @@
     (define (read-rows width)
       (define columns
         (list->vector (map (lambda (i) (make-column (sqlite-column-name s i) #f)) (iota width))))
-      (let next-run ([first? #t])
+      (define (go-on wanted) (cond [(procedure? wanted) (skip-rows wanted)] [wanted (next-run #f)] [else #t]))
+      (define (next-run first?)
         (let ([b (make-rows-builder columns)])
           (let next-row ([n 0])
             (cond
-              [(fx= n rows-per-run) (if (receive (builder-rows b)) (next-run #f) #t)]
+              [(or (fx= n rows-per-run) (fx>= (builder-size b) bytes-per-run)) (go-on (receive (builder-rows b)))]
               [(sqlite-step s) (add-row! h b s width) (next-row (fx+ n 1))]
               [(or first? (fx> n 0)) (receive (builder-rows b)) #f]
-              [else #f])))))
+              [else #f]))))
+      (define (skip-rows count)
+        (let next-row ([n 0] [size 0])
+          (cond
+            [(or (fx= n rows-per-run) (fx>= size bytes-per-run)) (if (count n size) (next-row 0 0) #t)]
+            [(sqlite-step s) (next-row (fx+ n 1) (fx+ size (row-size s width)))]
+            [else (when (fx> n 0) (count n size)) #f])))
+      (next-run #t))
     (dynamic-wind
       void
       (lambda ()
@@ -194,7 +211,7 @@
 
   ;; A file opened read-only refuses by itself. For another, SQLite says
   ;; what the statement would do before it does any of it.
-  (define (read-only h sql run)
+  (define (read-only h sql run keep?)
     (define c (open-connection h))
     (define explaining? (equal? "explain" (first-word sqlite-dialect sql)))
     (define refused? #f)
@@ -211,11 +228,40 @@
               (run)))
           (lambda () (sqlite-set-authorizer! c #f)))))
 
+  (define table-actions
+    '(insert delete update create-table drop-table create-temp-table drop-temp-table create-index drop-index create-view drop-view create-trigger drop-trigger
+      alter-table create-vtable drop-vtable))
+
+  ;; SQLite asks as it prepares the statement about all it will do, in
+  ;; triggers and cascades too. A pragma acts by being prepared.
+  (define (touched h sql arguments)
+    (define c (open-connection h))
+    (define found '())
+    (define (note! action first second database source)
+      (when (memq action table-actions)
+        ;; ALTER TABLE names its database first.
+        (let ([t (list action (if (eq? action 'alter-table) first database) (if (eq? action 'alter-table) second first))])
+          (unless (or (member t found) (not (caddr t)) (starts-with-sqlite? (caddr t))) (set! found (cons t found)))))
+      #t)
+    (if (or (handle-read-only? h) (equal? "pragma" (first-word sqlite-dialect sql)))
+        '()
+        (dynamic-wind
+          (lambda () (sqlite-set-authorizer! c note!))
+          (lambda ()
+            (guard (x [(sqlite-error? x) (void)]) (sqlite-finalize (sqlite-prepare c sql)))
+            (map (lambda (t) (make-touched (car t) (cadr t) (caddr t) #f)) (reverse found)))
+          (lambda () (sqlite-set-authorizer! c #f)))))
+
+  (define (starts-with-sqlite? name) (and (fx>= (string-length name) 7) (string-ci=? "sqlite_" (substring name 0 7))))
+
+  (define (parameter-types h sql count) (make-list count #f))
+
   (define (transaction h) (if (sqlite-autocommit? (open-connection h)) 'idle 'open))
 
   (define sqlite-driver
     (make-driver 'sqlite sqlite-dialect prepare connect! close abandon interrupt failure-from
       run read-only check transaction
+      (lambda (h) (sqlite-total-changes (open-connection h)))
       ;; Kept open, a file takes nothing from anyone.
       (lambda (h) #t)
-      handle-about sqlite-catalogue)))
+      handle-about sqlite-catalogue parameter-types touched)))

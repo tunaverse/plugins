@@ -7,7 +7,7 @@
           count-rows estimate-rows read-value whole-values
 
           page? page-selection page-count page-rows page-columns page-value page-kind page-cut page-key page-version page-size
-          page-first page-last page-more-before? page-more-after?)
+          page-first page-last page-more-before? page-more-after? page-of-rows)
   (import (chezscheme) (database rows) (database statement) (database driver) (database catalogue) (database terms))
 
   (define default-cut-length 1000)
@@ -325,6 +325,14 @@
     (fields selection rows columns hidden cuts first last more-before? more-after?))
 
   (define (page-count p) (rows-count (page-rows p)))
+
+  ;; The rows of a statement's result, whose columns the selection's
+  ;; relation lists.
+  (define (page-of-rows s rows)
+    (unless (selection? s) (assertion-violation 'page-of-rows "not a selection" s))
+    (unless (fx= (vector-length (rows-columns rows)) (vector-length (relation-columns (selection-relation s))))
+      (assertion-violation 'page-of-rows "not as many columns as the relation has" rows))
+    (new-page s rows (list->vector (iota (vector-length (rows-columns rows)))) (empty-rows (vector)) #f #f #f #f #f))
 
   (define (page-size p) (fx+ (rows-size (page-rows p)) (rows-size (page-hidden p))))
 

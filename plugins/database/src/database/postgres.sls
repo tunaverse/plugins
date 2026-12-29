@@ -1,6 +1,6 @@
 (library (database postgres)
   (export postgres-driver settings-refusal parse-array)
-  (import (chezscheme) (libpq) (database rows) (database statement) (database driver) (database settings) (database postgres-catalogue))
+  (import (chezscheme) (libpq) (database rows) (database statement) (database driver) (database settings) (database plans) (database postgres-catalogue) (database transaction))
 
   ;; kept is a digest of the settings the session has once it is set up.
   ;; connection is #f until there is one to give up.
@@ -108,8 +108,10 @@
                            (if (or (fx= i 0) (char=? #\space (string-ref style (fx- i 1)))) (substring style i (string-length style)) (loop (fx- i 1))))])
               (connected! h (cons (cons "DateStyle" (string-append "ISO," order)) more)))))))
 
+  ;; SET ROLE and SET SESSION AUTHORIZATION are not listed with the
+  ;; settings.
   (define kept-sql
-    "select md5(string_agg(name || '=' || setting, chr(10) order by name)) from pg_settings where source = 'session'")
+    "select md5(concat_ws(chr(10), session_user, current_user, string_agg(name || '=' || setting, chr(10) order by name))) from pg_settings where source = 'session'")
 
   ;; Asked twice, since a pooler could answer once from a server connection
   ;; that is as it should be. The mark is of this connection alone.
@@ -126,6 +128,10 @@
         (list first second))
       (vector-ref first 0)))
 
+  ;; Of the user's own SQL, whose rows can be of any size; the library
+  ;; holds a page of them more than once.
+  (define rows-per-page 10)
+
   (define (connect! h)
     (let* ([mark (random-mark)] [c (connect-with-mark! h mark)] [process (check-kept-apart c (handle-opening h) mark)] [settings (pg-connection-settings c)])
       ;; A database without an encoding holds bytes of any kind, and asked
@@ -133,6 +139,7 @@
       ;; libpq sends its own choice while connecting.
       (when (equal? "SQL_ASCII" (pg-server-setting c "server_encoding"))
         (pg-execute c "set client_encoding = 'SQL_ASCII'"))
+      (when (eq? 'sql (opening-purpose (handle-opening h))) (pg-set-rows-per-page! c rows-per-page))
       (handle-kept-set! h (pg-value c kept-sql))
       (handle-about-set! h
         (list (cons 'version (pg-server-setting c "server_version")) (cons 'process process) (cons 'host (setting settings "host"))
@@ -160,7 +167,7 @@
 
   (define (report->failure kind r)
     (let-values ([(message rest) (if (memq kind '(lost password)) (first-line (pg-report-text r)) (values (pg-report-text r) #f))])
-      (failure-of kind (pg-report-sqlstate r) message (or (pg-report-detail r) rest) (pg-report-hint r) (pg-report-offset r))))
+      (failure-of kind (pg-report-sqlstate r) message (or (pg-report-detail r) rest) (pg-report-hint r) (pg-report-offset r) (pg-report-context r))))
 
   (define (failure-from c)
     (cond
@@ -173,10 +180,14 @@
 
   (define bytea 17)
 
-  (define (rows-of result)
-    (let* ([columns (vector-map (lambda (c) (make-column (pg-column-name c) (pg-column-type c))) (pg-result-columns result))]
-           [width (vector-length columns)] [b (make-rows-builder columns)])
-      (do ([row 0 (fx+ row 1)]) ((fx= row (pg-result-row-count result)) (builder-rows b))
+  (define (column-origin-of c) (and (pg-column-table c) (cons (pg-column-table c) (pg-column-table-column c))))
+
+  (define (columns-of result)
+    (vector-map (lambda (c) (make-column (pg-column-name c) (pg-column-type c) (pg-column-modifier c) (column-origin-of c))) (pg-result-columns result)))
+
+  (define (add-rows! b columns result)
+    (let ([width (vector-length columns)])
+      (do ([row 0 (fx+ row 1)]) ((fx= row (pg-result-row-count result)))
         (do ([i 0 (fx+ i 1)]) ((fx= i width))
           (let ([bytes (pg-result-bytes result row i)])
             (cond
@@ -184,19 +195,50 @@
               [(eqv? bytea (column-type (vector-ref columns i))) (builder-add-blob! b (pg-bytea->bytevector (utf8->string bytes)))]
               [else (builder-add-text! b bytes)]))))))
 
+  (define rows-per-run 200)
+  (define bytes-per-run 4000000)
+
+  (define (size-of result)
+    (let ([width (vector-length (pg-result-columns result))])
+      (let row-size ([row 0] [size 0])
+        (if (fx= row (pg-result-row-count result))
+            size
+            (row-size (fx+ row 1)
+              (let cell-size ([i 0] [size size])
+                (if (fx= i width) size (cell-size (fx+ i 1) (fx+ size (let ([bytes (pg-result-bytes result row i)]) (if bytes (bytevector-length bytes) 0)))))))))))
+
   (define (run-statement c sql arguments receive notice)
+    (define count #f)
+    (define columns #f)
+    (define run #f)
+    (define rows 0)
+    (define (hand-over!)
+      (let ([gathered (builder-rows run)])
+        (set! run #f)
+        (set! rows 0)
+        (let ([wanted (receive gathered)])
+          (when (procedure? wanted) (set! count wanted))
+          (and wanted #t))))
+    (define (receive-page page)
+      (cond
+        [count (count (pg-result-row-count page) (size-of page))]
+        [else
+         (unless columns (set! columns (columns-of page)))
+         (unless run (set! run (make-rows-builder columns)))
+         (add-rows! run columns page)
+         (set! rows (fx+ rows (pg-result-row-count page)))
+         (or (and (fx< rows rows-per-run) (fx< (builder-size run) bytes-per-run)) (hand-over!))]))
     (pg-set-notice-procedure! c
       (lambda (r) (notice (list (pg-report-severity r) (pg-report-text r) (pg-report-detail r) (pg-report-hint r)))))
-    (let ([tag (apply pg-query-pages (lambda (page) (receive (rows-of page))) c sql arguments)])
+    (let ([tag (apply pg-query-pages receive-page c sql arguments)])
       (pg-set-notice-procedure! c #f)
+      (when (and tag run) (hand-over!))
       (if tag
           (make-outcome tag (and (member (first-word postgres-dialect tag) '("insert" "update" "delete" "merge")) (pg-tag-row-count tag)) #f #f)
           (make-outcome #f #f #t #f))))
 
   (define (run h sql arguments receive notice)
     (run-statement (open-connection h) sql arguments receive notice))
-
-  (define about-the-transaction '("begin" "start" "commit" "end" "rollback" "abort" "savepoint" "release" "prepare"))
 
   ;; Until ended? holds: an interrupt meant for the statement can come late
   ;; and end what is to take it back.
@@ -206,42 +248,109 @@
       (take-back! ended? thunk)))
 
   ;; The extended protocol, which arguments are sent by, refuses a second
-  ;; statement in the text, and the rollback undoes what a SET in it did.
-  (define (in-read-only-transaction c run)
-    (define (roll-back!) (take-back! (lambda () (eq? (pg-transaction-status c) 'idle)) (lambda () (pg-rollback c))))
+  ;; statement in the text, and the rollback undoes what a SET in it did. A
+  ;; transaction in which something was read cannot be turned into one that
+  ;; writes, which the statement could do as the first in it; what is
+  ;; rolled back anyway need not be guarded so.
+  (define (in-read-only-transaction c run keep?)
+    (define (idle?) (eq? (pg-transaction-status c) 'idle))
+    (define (roll-back!) (take-back! idle? (lambda () (pg-rollback c))))
     (let ([o (guard (x [(not (connection-gone? x)) (roll-back!) (raise x)])
                (pg-begin c (pg-transaction-options read-only))
+               (when keep? (pg-execute c "select 1"))
                (run))])
-      (roll-back!)
+      (if (and keep? (eq? 'open (pg-transaction-status c))) (take-back! idle? (lambda () (pg-commit c))) (roll-back!))
       o))
 
-  (define (after-read-only-savepoint c run)
-    (define back? #f)
+  ;; Released, the savepoint leaves the transaction able to write again.
+  (define (after-read-only-savepoint c run keep?)
+    (define over? #f)
     (define (roll-back!)
-      (take-back! (lambda () back?)
+      (take-back! (lambda () over?)
         (lambda ()
           (pg-execute c "rollback to savepoint tuna_read_only")
           (pg-execute c "release savepoint tuna_read_only")
-          (set! back? #t))))
+          (set! over? #t))))
     (pg-execute c "savepoint tuna_read_only")
     (let ([o (guard (x [(not (connection-gone? x)) (roll-back!) (raise x)])
                (pg-execute c "set local transaction_read_only = on")
                (run))])
-      (roll-back!)
+      (if (and keep? (eq? 'open (pg-transaction-status c))) (pg-execute c "release savepoint tuna_read_only") (roll-back!))
       o))
 
   (define (connection-gone? x) (or (pg-connection-error? x) (and (failure? x) (eq? (failure-kind x) 'lost))))
 
+  ;; Refused only since a transaction is open around it: VACUUM and its
+  ;; like, and a procedure that commits.
+  (define (transaction-in-the-way? x) (and (failure? x) (member (failure-code x) '("25001" "2D000")) #t))
+
   ;; A failed transaction takes nothing but its end.
-  (define (read-only h sql run)
+  (define (read-only h sql run keep?)
     (define c (open-connection h))
+    (define about-transaction? (statement-part sql 'postgres))
     (define (undone o)
       (make-outcome (outcome-tag o) (outcome-count o) (outcome-stopped? o)
-        (not (or (outcome-stopped? o) (member (first-word postgres-dialect (outcome-tag o)) '("select" "show" "explain"))))))
+        (not (or keep? (outcome-stopped? o) (member (first-word postgres-dialect (outcome-tag o)) '("select" "show" "explain"))))))
     (case (pg-transaction-status c)
-      [(idle) (undone (in-read-only-transaction c run))]
-      [(open) (if (member (first-word postgres-dialect sql) about-the-transaction) (run) (undone (after-read-only-savepoint c run)))]
+      [(idle)
+       (if (and keep? about-transaction?)
+           (run)
+           (guard (x [(transaction-in-the-way? x)
+                      (raise (failure-of 'read-only (failure-code x) (failure-message x) (failure-detail x) (failure-hint x) (failure-offset x) (failure-context x)))])
+             (undone (in-read-only-transaction c run keep?))))]
+      [(open) (if about-transaction? (run) (undone (after-read-only-savepoint c run keep?)))]
       [else (run)]))
+
+  ;; What is asked beside the user's statements must not fail his
+  ;; transaction.
+  (define (apart c thunk)
+    (if (eq? 'open (pg-transaction-status c))
+        (begin
+          (pg-execute c "savepoint tuna_apart")
+          (guard (x [(not (connection-gone? x)) (pg-execute c "rollback to savepoint tuna_apart") (pg-execute c "release savepoint tuna_apart") (raise x)])
+            (let ([result (thunk)])
+              (pg-execute c "rollback to savepoint tuna_apart")
+              (pg-execute c "release savepoint tuna_apart")
+              result)))
+        (thunk)))
+
+  (define prepare-words "prepare tuna_statement as ")
+
+  ;; Only a query or a change of rows can be prepared by name, and only
+  ;; those have parameters. What is prepared outlives the transaction, and
+  ;; its name would be taken the next time.
+  (define (parameter-types h sql count)
+    (define c (open-connection h))
+    (define prepared? #f)
+    (define (forget!)
+      (when prepared? (take-back! (lambda () (not prepared?)) (lambda () (pg-execute c "deallocate tuna_statement") (set! prepared? #f)))))
+    (define (failure-of-prepare x)
+      (let ([r (pg-error-report x)] [offset (pg-error-offset x)])
+        (failure-of (kind-of (pg-report-sqlstate r)) (pg-report-sqlstate r) (pg-report-text r) (pg-report-detail r) (pg-report-hint r)
+          (and offset (fxmax 0 (fx- offset (string-length prepare-words)))) (pg-report-context r))))
+    (if (eq? 'failed (pg-transaction-status c))
+        (make-list count #f)
+        (let ([types (guard (x [(not (connection-gone? x)) (forget!) (raise x)])
+                       (apart c
+                         (lambda ()
+                           (guard (x [(and (pg-error? x) (not (pg-connection-error? x)) (not (pg-interrupt-error? x))) (raise (failure-of-prepare x))])
+                             (pg-execute c (string-append prepare-words sql)))
+                           (set! prepared? #t)
+                           (map (lambda (row) (vector-ref row 0))
+                             (pg-rows c "select format_type(t, null) from pg_prepared_statements, unnest(parameter_types) with ordinality as p (t, n) where name = 'tuna_statement' order by n")))))])
+          (forget!)
+          types)))
+
+  (define (touched h sql arguments)
+    (define c (open-connection h))
+    (guard (x [(and (pg-error? x) (not (pg-connection-error? x)) (not (pg-interrupt-error? x))) '()])
+      (if (eq? 'failed (pg-transaction-status c))
+          '()
+          (map (lambda (t) (apply make-touched t))
+            (plan-touches
+              (read-postgres-plan
+                (map (lambda (row) (vector-ref row 0))
+                  (apart c (lambda () (apply pg-rows c (string-append "explain (verbose) " sql) arguments))))))))))
 
   ;; Reads what the server sent unasked, which is how the end of the
   ;; connection arrives, and its reason as a notice before it.
@@ -268,4 +377,5 @@
       (lambda (h) (let ([c (handle-connection h)]) (and c (pg-interrupt c))))
       failure-from run read-only check
       (lambda (h) (pg-transaction-status (open-connection h)))
-      holds? handle-about postgres-catalogue)))
+      (lambda (h) #f)
+      holds? handle-about postgres-catalogue parameter-types touched)))

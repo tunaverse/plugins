@@ -276,7 +276,9 @@
   (unless (null? %rows)
     (for-each
       (lambda (r)
-        (when (views:drawn? (%row-buffer r))
+        ;; One about to be drawn for the first time in a while has a row
+        ;; that its table may hold no longer.
+        (when (pair? (views:showing (%row-buffer r)))
           (guard (c [(not (cancelled? c)) (report c)]) (call-as-owner %self (lambda () (%follow! r))))))
       %rows))
   (ended))

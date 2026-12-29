@@ -13,7 +13,7 @@
 
   /* A bar is as wide as the view and starts at its edge, not where the
      text does. */
-  .header-line:has(.database-bar, .database-strip, .database-terms) {
+  .header-line:has(.database-bar, .database-strip, .database-terms, .database-notices) {
     --header-line-background: var(--database-bar-background, var(--tuna-surface));
   }
 
@@ -21,12 +21,12 @@
     padding-block-start: 0;
   }
 
-  .header-line-staying:has(> .header-line-segment > :is(.database-bar, .database-strip, .database-terms)) {
+  .header-line-staying:has(> .header-line-segment > :is(.database-bar, .database-strip, .database-terms, .database-notices)) {
     margin-inline: calc(-1 * var(--header-line-start, 0px)) calc(-1 * var(--views-padding-inline, 0px));
     padding: 0;
   }
 
-  .header-line-segment:has(> :is(.database-bar, .database-strip, .database-terms)) {
+  .header-line-segment:has(> :is(.database-bar, .database-strip, .database-terms, .database-notices)) {
     flex: 1 1 0;
     min-inline-size: 0;
   }
@@ -64,6 +64,10 @@
     --database-environment-background: var(--database-production-background, var(--tuna-error-surface));
   }
 
+  .database-bar[data-environment="production"][data-writes] {
+    background-color: var(--database-environment-background, var(--tuna-error-surface));
+  }
+
   .database-connection {
     display: inline-flex;
     align-items: center;
@@ -96,6 +100,11 @@
     color: var(--database-environment-text, var(--tuna-text));
     background-color: var(--database-environment-background, var(--tuna-control));
     --tuna-icon-size: 0.75rem;
+  }
+
+  .database-bar[data-writes] .database-environment {
+    outline: var(--tuna-border-width) solid;
+    outline-offset: calc(-1 * var(--tuna-border-width));
   }
 
   .database-title {
@@ -166,6 +175,14 @@
     line-height: 1.25rem;
   }
 
+  .database-bar[data-writes] .ui-button {
+    --ui-button-background: var(--tuna-surface);
+  }
+
+  .database-pending[data-state="failed"] > :first-child {
+    color: var(--database-failed-text, var(--tuna-error));
+  }
+
   .database-strip {
     display: flex;
     flex-wrap: wrap;
@@ -223,6 +240,132 @@
     --tuna-icon-size: 0.75rem;
     border-start-start-radius: 0;
     border-end-start-radius: 0;
+  }
+
+  /* ---- What each statement gave ---- */
+
+  .database-runs {
+    gap: 0 var(--tuna-space-1);
+    max-block-size: 7rem;
+    overflow: hidden;
+  }
+
+  .database-run {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--tuna-space-2);
+    margin: 0;
+    padding-block: 0;
+    padding-inline: var(--tuna-space-3);
+    border: 0;
+    border-radius: var(--tuna-control-radius);
+    font: inherit;
+    line-height: 1.375rem;
+    color: var(--tuna-text-muted);
+    background-color: transparent;
+    --tuna-icon-size: 0.875rem;
+  }
+
+  .database-run[aria-selected="true"] {
+    color: var(--tuna-text);
+    background-color: var(--tuna-control);
+  }
+
+  .database-run[aria-selected="true"] > .database-muted {
+    color: inherit;
+  }
+
+  .database-run[data-state="failed"] > [data-icon],
+  .database-run[data-state="lost"] > [data-icon] {
+    color: var(--database-failed-text, var(--tuna-error));
+  }
+
+  .database-run[data-state="running"] > [data-icon] {
+    animation: var(--tuna-animation-spin);
+  }
+
+  .database-notices {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+    column-gap: var(--tuna-space-4);
+    margin: 0 0 var(--tuna-space-3);
+    padding: 0;
+    list-style: none;
+  }
+
+  .database-notices > li {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: baseline;
+  }
+
+  .database-notices > li > :nth-child(2) {
+    color: var(--tuna-text);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .database-notices > li > :last-child {
+    color: var(--tuna-text-faint);
+    font-size: var(--tuna-font-size-ui-small);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .database-notices > [data-level="warning"] > :first-child {
+    color: var(--tuna-warning);
+  }
+
+  .header-line-segment > .database-notices {
+    box-sizing: border-box;
+    max-block-size: 9rem;
+    margin: 0;
+    padding: var(--tuna-space-2) var(--tuna-panel-inset);
+    overflow-y: auto;
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    line-height: calc(20 / 13);
+  }
+
+  /* ---- Beside the text of SQL ---- */
+
+  /* The line keeps to the text's side of the gap, clear of
+     diff-gutter's marks. */
+  .database-gutter {
+    display: grid;
+    place-items: center;
+    inline-size: 100%;
+    block-size: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--tuna-control-radius);
+    font: inherit;
+    color: var(--database-gutter-color, var(--tuna-text-muted));
+    background-color: transparent;
+    --tuna-icon-size: 0.875rem;
+  }
+
+  .database-gutter-mark {
+    display: grid;
+    place-items: center;
+    block-size: 100%;
+    color: var(--database-gutter-color, var(--tuna-text-muted));
+    --tuna-icon-size: 0.875rem;
+  }
+
+  span.database-gutter {
+    box-sizing: border-box;
+    place-items: stretch end;
+    padding-inline-end: var(--tuna-space-1);
+  }
+
+  span.database-gutter::before {
+    content: "";
+    inline-size: var(--tuna-border-width-2);
+    block-size: 100%;
+    background-color: var(--database-gutter-edge, var(--tuna-border-strong));
   }
 
   /* ---- The grid ---- */
@@ -920,6 +1063,69 @@
     white-space: pre-wrap;
   }
 
+  /* ---- A plan ---- */
+
+  .database-plan {
+    padding-inline: var(--tuna-panel-inset);
+  }
+
+  .database-plan .database-facts {
+    margin-block-end: var(--tuna-space-4);
+  }
+
+  .database-plan .database-fact > .line > .node > :not(.ui-link) {
+    white-space: nowrap;
+  }
+
+  .database-fact > .line > .node:first-child > .database-step {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding-inline-start: calc(var(--database-depth, 0) * 1.125rem);
+  }
+
+  .database-step-chevron {
+    display: inline-block;
+    inline-size: 1.125rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    font: inherit;
+    text-align: start;
+    vertical-align: middle;
+    color: var(--tuna-text-muted);
+    background-color: transparent;
+    --tuna-icon-size: 0.875rem;
+  }
+
+  .database-share {
+    display: inline-block;
+    inline-size: 6rem;
+    block-size: 0.375rem;
+    vertical-align: middle;
+    border-radius: var(--tuna-radius-1);
+    background-color: var(--tuna-control);
+  }
+
+  .database-share::before {
+    content: "";
+    display: block;
+    block-size: 100%;
+    inline-size: calc(var(--database-share, 0) * 100%);
+    border-radius: inherit;
+    background-color: var(--database-share-color, var(--tuna-border-strong));
+  }
+
+  .database-fact[data-slow] {
+    --database-share-color: var(--database-slow-color, var(--tuna-warning));
+  }
+
+  .database-fact > .line > .node > .database-off,
+  .database-fact[data-slow] > .line > .node > .database-slow {
+    color: var(--database-slow-color, var(--tuna-warning));
+    font-weight: var(--tuna-font-weight-medium);
+  }
+
   /* ---- The form of a connection ---- */
 
   .database-form {
@@ -1074,7 +1280,8 @@
   /* ---- Room ---- */
 
   @container (inline-size < 44rem) {
-    .database-bar .database-key {
+    .database-bar .database-key,
+    .database-notice .database-key {
       display: none;
     }
 
@@ -1093,6 +1300,53 @@
       flex-wrap: wrap;
       min-inline-size: 0;
       white-space: normal;
+    }
+
+    .database-bar > .database-end {
+      flex: 0 1 auto;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      row-gap: var(--tuna-space-1);
+    }
+
+    /* Each step's name stands above its figures, which then say what
+       they are, since no heading stands over them. */
+    .database-plan .database-facts,
+    .database-plan .database-facts > .node,
+    .database-plan .database-fact {
+      display: block;
+      inline-size: 100%;
+    }
+
+    .database-plan .database-fact > .line {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0 var(--tuna-space-4);
+      padding-block-end: var(--tuna-space-2);
+      padding-inline-start: 1.125rem;
+    }
+
+    .database-plan .database-fact-head {
+      display: none;
+    }
+
+    .database-plan .database-fact > .line > .node:first-child > .database-step {
+      flex: 1 0 100%;
+      margin-inline: -1.125rem 0;
+      padding-inline-start: 1.125rem;
+      text-indent: -1.125rem;
+      white-space: normal;
+    }
+
+    .database-plan .database-step-chevron {
+      text-indent: 0;
+    }
+
+    .database-plan [data-label]:not(:empty)::before {
+      content: attr(data-label) " ";
+      color: var(--tuna-text-faint);
+      font-weight: var(--tuna-font-weight-regular);
     }
   }
 
@@ -1205,6 +1459,9 @@
     }
 
     .database-environment,
+    .database-run[aria-selected="true"],
+    .database-fact[aria-current="true"],
+    .database-share,
     .database-choice[aria-pressed="true"],
     .database-field[aria-current="true"],
     .database-referrer[aria-current="true"] {
@@ -1216,7 +1473,9 @@
       outline: none;
     }
 
-    .database-head-handle::before {
+    .database-head-handle::before,
+    .database-share::before,
+    span.database-gutter::before {
       background-color: CanvasText;
     }
   }

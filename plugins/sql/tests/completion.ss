@@ -214,3 +214,30 @@
 
 (test "make-catalogue checks the shape of its data"
   (check-raises assertion-violation? (make-catalogue '(("public" "t" table ("id"))) '() '() '() '())))
+
+(define (object marked)
+  (let* ([i (let find ([i 0]) (if (char=? (string-ref marked i) #\⌁) i (find (+ i 1))))] [text (string-append (substring marked 0 i) (substring marked (+ i 1) (string-length marked)))])
+    (let-values ([(c start end) (object-at shop text i 'postgres)]) (and c (list (candidate-kind c) (candidate-object c) (substring text start end))))))
+
+(test "the name at point is what completing it would have offered"
+  (check-equal? '(column ("public" "orders" "status") "status") (object "select o.sta⌁tus from orders o"))
+  (check-equal? '(table ("public" "orders") "orders") (object "select o.status from ord⌁ers o where true"))
+  (check-equal? '(alias ("public" "orders") "o") (object "select o⌁.status from orders o"))
+  (check-equal? '(column ("public" "customers" "email") "email") (object "select 1 from orders o join customers c on c.id = o.customer_id where email⌁ = 'a'"))
+  (check-equal? '(table ("audit" "Change Log") "\"Change Log\"") (object "select * from audit.\"Change⌁ Log\""))
+  (check-equal? '(function ("public" "order_total") "order_total") (object "select order_total⌁(1)"))
+  (check-equal? '(view ("public" "paid_orders") "PAID_orders") (object "select * from ⌁PAID_orders"))
+  (check-equal? #f (object "select nothing⌁ from orders"))
+  (check-equal? #f (object "select 'orders⌁'"))
+  (check-equal? '("customers.id" #f) (list (column-reference shop "public" "orders" "customer_id") (column-reference shop "public" "orders" "id"))))
+
+(test "a result's columns are traced to the tables they are taken from"
+  (define (origins text) (query-origins shop text 'sqlite))
+  (check-equal? '(("public" "orders" "id") ("public" "customers" "email") #f ("public" "orders" "note"))
+    (origins "select o.id, c.email as mail, o.id + 1, note n from orders o join customers c on c.id = o.customer_id where o.id > 1;"))
+  (check-equal? '(("public" "products" "id") ("public" "products" "sku") ("public" "products" "title") ("public" "products" "price")) (origins "select * from products"))
+  (check-equal? '(("public" "customers" "id") ("public" "customers" "email") ("public" "customers" "prefs") #f) (origins "select c.*, count(*) over () from customers c, orders"))
+  ;; Which table's it is cannot be told.
+  (check-equal? '(#f) (origins "select id from orders, customers"))
+  (check-equal? '(#f) (origins "with x as (select id from orders) select id from x"))
+  (check-equal? '(#f #f #f #f) (map origins '("select distinct id from orders" "select id from orders group by id" "select id from orders union select id from customers" "delete from orders"))))

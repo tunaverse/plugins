@@ -59,30 +59,37 @@
       (files:abbreviated-path (path-parent (database/definitions:setting d "path")))
       (database/definitions:server-text d)))
 
+(define (writes-on? d name)
+  (and d (eq? 'production (database/definitions:environment d))
+       (exists (lambda (c) (and (string=? name (database/connections:name c)) (not (database/connections:read-only? c)))) (database/connections:all))))
+
 ;; A mark of colour, a word and, on production, a lock: never colour
-;; alone.
-(define (environment-tag d state)
-  (let ([name (environment-name d)] [live? (eq? 'production (database/definitions:environment d))])
-    (if (not name)
+;; alone. name is the connection's where the mark is to say whether it may
+;; write, else #f.
+(define (environment-tag d name)
+  (let ([environment (environment-name d)] [live? (eq? 'production (database/definitions:environment d))] [writes? (and name (writes-on? d name))])
+    (if (not environment)
         '()
-        (haml (:span.database-environment ([data-environment name] [title (if live? "Opened read-only" "Environment")])
-                (when live? (icons:icon 'lock "locked"))
-                name (when (and live? state) ", read-only"))))))
+        (haml (:span.database-environment ([data-environment environment] [data-writes (and writes? "on")] [title (cond [writes? "Statements and changes may write to it"] [live? "Opened read-only"] [else "Environment"])])
+                (when live? (if writes? (icons:icon 'unlock "unlocked") (icons:icon 'lock "locked")))
+                environment (when (and live? name) (if writes? ", writes on" ", read-only")))))))
 
 (define (connection-mark command d name)
   (haml (:span.database-connection
           (:button ([type "button"] [tabindex "-1"] [title (string-append (host-text d) ". Connection menu  @")] [data-tuna-at (press-mark command)]) name)
-          (environment-tag d #t))))
+          (environment-tag d name))))
 
 ;;; Lines over a view
 
 (define bar-line 0)
 (define strip-line 1/4)
 (define terms-line 1/2)
+(define notices-line 5/8)
 (define head-line 3/4)
 
-(define (bar d . contents)
-  (haml (:span.database-bar ([data-environment (and d (environment-name d))]) contents)))
+;; name is the connection's, or #f where the bar is about none.
+(define (bar d name . contents)
+  (haml (:span.database-bar ([data-environment (and d (environment-name d))] [data-writes (and name (writes-on? d name) "on")]) contents)))
 
 (define (title text) (haml (:span.database-title ([title text]) text)))
 (define (about . contents) (haml (:span.database-about (:span contents))))
@@ -110,6 +117,9 @@
 (define (milliseconds-text seconds)
   (cond [(< seconds 1) (format "~a ms" (exact (round (* 1000 seconds))))] [(< seconds 60) (format "~,1f s" (inexact seconds))]
         [else (format "~a min ~a s" (exact (floor (/ seconds 60))) (exact (floor (- seconds (* 60 (floor (/ seconds 60)))))))]))
+
+(define (clock-seconds t)
+  (let ([d (time-utc->date t)]) (format "~2,'0d:~2,'0d:~2,'0d" (date-hour d) (date-minute d) (date-second d))))
 
 ;; A wait shows once it is long enough to be read, and its seconds are
 ;; counted while it lasts: each firing ends a batch, which draws.

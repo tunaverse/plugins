@@ -1,24 +1,10 @@
 #!tuna
 (plugin (database passwords))
-(import (plugins))
+(import (plugins) (database private-files))
 
-(define %folder (string-append (plugins:data-folder) "/database/passwords"))
-
-;; A connection's name may be one a file cannot have, such as "..".
-(define (%file name)
-  (string-append %folder "/"
-    (apply string-append
-      (map (lambda (b)
-             (let ([c (integer->char b)])
-               (if (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char<=? #\0 c #\9) (memv c '(#\- #\_))) (string c) (format "%~2,'0x" b))))
-           (bytevector->u8-list (string->utf8 name))))))
+(define (%file name) (private-file (string-append (plugins:data-folder) "/database/passwords") name))
 
 (define (%check who name) (unless (string? name) (assertion-violation who "not a connection's name" name)))
-
-(define (%make-folder! path)
-  (unless (file-directory? path)
-    (%make-folder! (path-parent path))
-    (guard (c [(file-directory? path) (void)]) (mkdir path #o700))))
 
 (define (%check-server who server) (unless (pair? server) (assertion-violation who "not a server's identity" server)))
 
@@ -28,27 +14,14 @@
 (define (kept name server)
   (%check 'database/passwords:kept name)
   (%check-server 'database/passwords:kept server)
-  (let ([file (%file name)])
-    (and (file-exists? file)
-         (let ([kept (guard (c [(not (cancelled? c)) #f])
-                       (call-with-port (open-file-input-port file (file-options) (buffer-mode block) (native-transcoder)) read))])
-           (and (list? kept) (fx= (length kept) 2) (string? (cadr kept)) (equal? server (car kept)) (cadr kept))))))
+  (let* ([text (read-private-file (%file name))] [kept (and text (guard (c [(not (cancelled? c)) #f]) (read (open-input-string text))))])
+    (and (list? kept) (fx= (length kept) 2) (string? (cadr kept)) (equal? server (car kept)) (cadr kept))))
 
-;; Written beside the old one and then put in its place, so that nobody
-;; reads half of it.
 (define (keep! name server password)
   (%check 'database/passwords:keep! name)
   (%check-server 'database/passwords:keep! server)
   (unless (string? password) (assertion-violation 'database/passwords:keep! "not a password"))
-  (%make-folder! %folder)
-  (chmod %folder #o700)
-  (let* ([file (%file name)] [new (format "~a.~a.new" file (get-process-id))])
-    (delete-file new #f)
-    (guard (c [#t (delete-file new #f) (raise c)])
-      (call-with-port
-        (open-file-output-port new (file-options perm-no-group-read perm-no-group-write perm-no-other-read perm-no-other-write) (buffer-mode block) (native-transcoder))
-        (lambda (port) (write (list server password) port)))
-      (rename-file new file))))
+  (write-private-file! (%file name) (format "~s" (list server password))))
 
 ;; What .pgpass, or another file so written, says for a server, or #f, as
 ;; libpq reads it, for where libpq is given another name of the server.

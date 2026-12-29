@@ -3,7 +3,8 @@
 (import (buffers) (document) (views) (layout) (commands) (keys) (modes) (mode-icons) (hooks) (options) (tables) (undo) (files) (ask) (icons) (ui) (haml) (web) (kill-ring) (faces) (editing) (saved)
         (only (sql scanner) scan-tokens token-type token-start token-end token-word)
         (database shown) (database driver) (database catalogue) (database definitions) (database connections) (database session)
-        (database table) (database grid) (database look) (database going))
+        (database table) (database grid) (database look) (database going)
+        (rename (database facts) (database/facts:facts %facts) (database/facts:cell %cell) (database/facts:row %fact-row) (database/facts:plain %plain) (database/facts:right %right) (database/facts:head %head)))
 
 (define %self (current-owner))
 
@@ -44,12 +45,6 @@
 
 (define (%draw-body node view) (haml (:div.database-page (views:draw-children view node))))
 (define (%draw-text node view) (haml (:p (views:draw-children view node))))
-(define (%draw-facts node view)
-  (haml (:div.database-facts ([data-marked (document:node-attribute node 'marked #f)] [style "--database-fact-columns:" (document:node-attribute node 'tracks)]) (views:draw-children view node))))
-(define (%draw-fact node view)
-  (haml (:div.database-fact ([aria-current (let ([p (views:point view)]) (and (fx<= (document:node-start node) p) (fx< p (document:node-end node)) "true"))]
-                             [class (and (document:node-attribute node 'head #f) "database-fact-head")]) (views:draw-children view node))))
-(define (%draw-cell node view) (haml (:span ([data-align (document:node-attribute node 'align #f)] [class (document:node-attribute node 'class #f)]) (views:draw-children view node))))
 (define (%draw-mark node view)
   (haml (:span.database-mark-key
           (case (document:node-attribute node 'of) [(key) (icons:icon 'key "key")] [(reference) (icons:icon 'arrow-small-right "references")] [else ""]))))
@@ -67,17 +62,10 @@
 
 (buffers:define-kind %body (content nodes) (draw %draw-body))
 (buffers:define-kind %text (draw %draw-text))
-(buffers:define-kind %facts (content nodes) (whole) (draw %draw-facts))
-(buffers:define-kind %fact (draw %draw-fact))
-(buffers:define-kind %cell (inline) (draw %draw-cell))
 (buffers:define-kind %mark (content atom) (inline) (stops none) (draw %draw-mark))
 (buffers:define-kind %code (draw %draw-code))
 (buffers:define-kind %state (content atom) (stops none) (draw %draw-state))
 
-(define (%fact-row key cells) (apply %fact (list (cons 'key key)) (append (let loop ([cells cells]) (if (null? (cdr cells)) cells (cons* (car cells) "\t" (loop (cdr cells))))) (list "\n"))))
-(define (%plain text) (%cell '() text))
-(define (%right text) (%cell '((align . "end")) text))
-(define (%head . texts) (apply %fact '((key . head) (head . #t)) (let loop ([texts texts]) (let ([cell (if (pair? (car texts)) (%right (caar texts)) (%plain (car texts)))]) (if (null? (cdr texts)) (list cell "\n") (cons* cell "\t" (loop (cdr texts))))))))
 (define (%tracks n) (list (cons 'tracks (format "repeat(~a, minmax(0, auto))" n)) (cons 'key 'facts)))
 
 (define (%link schema name) (%table-link (list (cons 'schema schema) (cons 'name name)) (database/going:object-text schema name)))

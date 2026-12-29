@@ -5,11 +5,7 @@
 (define %self (current-owner))
 
 (hooks:define-hook changed
-  "Called with a session after what database/session:state, stopping?, or why answers for it has changed.")
-
-;; A task ends a batch, which draws every screen. Of a request that begins
-;; or ends no screen says anything.
-(define (%tell-of-request! s) (when (pair? (hooks:entries changed)) (%tell! s)))
+  "Called with a session after what database/session:state, stopping? or why answers for it has changed, but for the change between ready and busy, which each request makes.")
 
 (hooks:define-hook data-changed
   "Called with a session when it finds that another connection has changed the data since it looked last. That connection may be another of Tuna's own. A session looks as each request begins and every ten seconds while idle, and only SQLite can tell.")
@@ -30,7 +26,7 @@
   (fields name driver make-opening idle-seconds lock wake
           (mutable queue) (mutable current) (mutable link) (mutable preparing)
           (mutable state) (mutable since) (mutable why) (mutable about) (mutable idle-from)
-          (mutable given-up?) (mutable renew?) (mutable closing?) (mutable ended?)))
+          (mutable given-up?) (mutable renew?) (mutable closing?) (mutable ended?) (mutable kept?)))
 
 (define-values ()
   (begin
@@ -38,10 +34,11 @@
     (values)))
 
 ;; deliver gets how the request ended and a detail, on whichever thread
-;; ended it. reason is why it was asked to stop, or #f.
+;; ended it. on is the only link it may run on, or #f for any. reason is
+;; why it was asked to stop, or #f.
 (define-record-type (%request %make-request request?)
   (sealed #t)
-  (fields session key work deliver on-part owner
+  (fields session key work deliver on-part on owner
           (mutable number) (mutable reason) (mutable parts) (mutable over?)))
 
 ;; Those whose threads have not ended.
@@ -67,7 +64,8 @@
     (%session-state-set! s state)
     (%session-since-set! s (current-time 'time-utc))
     (%session-why-set! s why)
-    (if request? (%tell-of-request! s) (%tell! s))))
+    ;; Telling takes a task, which ends a batch, which draws every screen.
+    (unless request? (%tell! s))))
 
 (define make
   (case-lambda
@@ -79,7 +77,7 @@
      (unless (or (not idle-seconds) (and (real? idle-seconds) (> idle-seconds 0)))
        (assertion-violation 'database/session:make "not a number of seconds" idle-seconds))
      (let ([s (%make-session name driver make-opening idle-seconds (make-mutex) (make-condition)
-                '() #f #f #f 'closed (current-time 'time-utc) #f '() (%now) #f #f #f #f)])
+                '() #f #f #f 'closed (current-time 'time-utc) #f '() (%now) #f #f #f #f #f)])
        (with-mutex %sessions-lock (set! %sessions (cons s %sessions)))
        (call-as-owner %self (lambda () (fork-task (lambda (restore) (%serve! s)))))
        s)]))
@@ -94,6 +92,8 @@
 
 (define (since s) (%check 'database/session:since s) (%session-since s))
 
+;; Why it is lost, or idle for one that closed since nobody used it; else
+;; #f.
 (define (why s) (%check 'database/session:why s) (%session-why s))
 
 (define (about s) (%check 'database/session:about s) (%session-about s))
@@ -126,8 +126,8 @@
      (%broadcast! s)
      (%tell! s)]))
 
-(define (%start! s key work deliver on-part)
-  (let ([r (%make-request s key work deliver on-part (current-owner) #f #f 0 #f)])
+(define (%start! s key work deliver on-part on)
+  (let ([r (%make-request s key work deliver on-part on (current-owner) #f #f 0 #f)])
     (%with-session s
       (cond
         [(%session-closing? s) (%finish! r 'cancelled 'closed)]
@@ -154,29 +154,37 @@
 ;; main thread as the caller, with
 ;;   returned and the list of work's values,
 ;;   raised and the condition,
-;;   cancelled and the reason: replaced, stopped or closed, or
+;;   cancelled and the reason: replaced, stopped, closed, or left where
+;;   the work was for a link the session no longer has, or
 ;;   lost and the failure that says why the connection is gone.
 ;; Work that was asked to stop and returns all the same has returned, but
 ;; for one that was replaced. (tell v) hands v to on-part on the main
 ;; thread before receive is called, waits while several are on their way,
-;; and returns #f once work is to stop.
+;; and returns #f once work is to stop. on is the link that work belongs
+;; to, as what follows in a transaction does, or #f.
 (define start!
   (case-lambda
     [(s key work receive) (start! s key work receive %no-part)]
-    [(s key work receive on-part)
+    [(s key work receive on-part) (start! s key work receive on-part #f)]
+    [(s key work receive on-part on)
      (%check-request 'database/session:start! s work)
      (unless (procedure? receive) (assertion-violation 'database/session:start! "not a procedure" receive))
      (unless (procedure? on-part) (assertion-violation 'database/session:start! "not a procedure" on-part))
      (let ([owner (current-owner)])
        (%start! s key work
          (lambda (how detail) (call-as-owner owner (lambda () (spawn-task (lambda (restore) (receive how detail))))))
-         on-part))]))
+         on-part on))]))
 
 ;; Runs work and pauses the calling task until it has ended. Returns its
 ;; values or raises its condition. The task ends as cancelled when the
 ;; request was stopped or its connection is lost, which the session itself
 ;; tells; a task that ends stops its request.
-(define (call s key work)
+(define call
+  (case-lambda
+    [(s key work) (call s key work #f)]
+    [(s key work on) (%call s key work on)]))
+
+(define (%call s key work on)
   (%check-request 'database/session:call s work)
   (let ([task (current-task)] [request #f] [over? #f])
     (dynamic-wind
@@ -194,7 +202,7 @@
                         [(returned) (apply values detail)]
                         [(raised) (raise detail)]
                         [else (raise (make-cancelled detail))]))))
-                %no-part)))))
+                %no-part on)))))
       ;; A pause runs the winder too, after which the task goes on.
       (lambda ()
         (unless (or over? (not request) (memq (task-state task) '(paused woken)))
@@ -227,6 +235,13 @@
   (%check 'database/session:abandon! s)
   (%with-session s
     (when (memq (%session-state s) '(connecting ready busy)) (%give-up! s))))
+
+;; For one that was used for more than reading, so that its connection may
+;; hold what nobody can list: until the connection ends it is not closed for
+;; being idle.
+(define (keep! s)
+  (%check 'database/session:keep! s)
+  (%with-session s (%session-kept?-set! s #t)))
 
 (define (reopen! s)
   (%check 'database/session:reopen! s)
@@ -303,7 +318,7 @@
 
 (define (%close-link! s)
   (let ([link (%with-session s
-                (let ([link (%session-link s)]) (%session-link-set! s #f) link))])
+                (let ([link (%session-link s)]) (%session-link-set! s #f) (%session-kept?-set! s #f) link))])
     ;; The server may be gone, and then there is nothing left to close.
     (when link (guard (c [(failure? c) (void)]) (link-close! link)))))
 
@@ -324,8 +339,8 @@
     (%look! s)
     (when (and (%session-idle-seconds s) (>= (%seconds-since (%session-idle-from s)) (%session-idle-seconds s)))
       (cond
-        [(link-holds? (%session-link s)) (%session-idle-from-set! s (%now))]
-        [else (%close-link! s) (%with-session s (%enter! s 'closed #f))]))))
+        [(or (%session-kept? s) (link-holds? (%session-link s))) (%session-idle-from-set! s (%now))]
+        [else (%close-link! s) (%with-session s (%enter! s 'closed 'idle))]))))
 
 ;; A raise in a task is reported where it ends, so the task that makes the
 ;; opening brings its raise back as a value.
@@ -409,6 +424,7 @@
 (define (%serve-request! s r)
   (let-values ([(how detail)
                 (cond
+                  [(and (%request-on r) (not (eq? (%request-on r) (%session-link s)))) (values 'cancelled 'left)]
                   [(and (not (%session-link s)) (%refusal s)) => (lambda (c) (values 'lost c))]
                   [else
                    (guard (c [(and (failure? c) (eq? (failure-kind c) 'lost)) (values 'lost c)]
@@ -423,6 +439,7 @@
                     (unless (eq? how 'lost) (%enter! s (if (%session-link s) 'ready 'closed) #f))
                     (%request-reason r))])
       (cond
+        [(eq? how 'cancelled) (%finish! r how detail)]
         [(and reason (not (%request-number r))) (%finish! r 'cancelled reason)]
         [(eq? how 'lost) (%finish! r 'lost detail)]
         [(and reason (or (eq? reason 'replaced) (and (eq? how 'raised) (failure? detail) (eq? (failure-kind detail) 'interrupted))))

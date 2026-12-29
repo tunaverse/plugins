@@ -5,7 +5,8 @@
 
 ;; What the grid does with it: replacing before and replaced after other rows take the place of those
 ;; held, (after N) and (before N) for N more at an end, (dropped INDEXES)
-;; for held rows that a page read again further on, as they stood, and
+;; for held rows that a page read again further on, as they stood, linked
+;; when a result's rows were found in their tables, and
 ;; about for what is said of them.
 (hooks:define-hook changed "Called with a table and what of it changed.")
 
@@ -20,7 +21,8 @@
 ;; failed with a condition in problem. order is () for the key's own.
 ;; allowance is how often reading on was asked for past the limits, and
 ;; end the end that rows which cannot be continued were read from.
-;; changed-at is when another connection changed the data, if it did.
+;; changed-at is when another connection changed the data, if it did, and
+;; changed-by what that was.
 ;; coming is the order and the terms of rows that are being read to
 ;; replace these, as a pair, or #f. waits are what the user waits for,
 ;; the last first.
@@ -29,7 +31,7 @@
   (fields definition-name database schema name marks
           (mutable connection) (mutable relation) (mutable held) (mutable order) (mutable terms)
           (mutable stage) (mutable since) (mutable problem) (mutable counted) (mutable allowance) (mutable end)
-          (mutable reading) (mutable read-at) (mutable changed-at) (mutable again-at) (mutable request) (mutable coming) (mutable waits)))
+          (mutable reading) (mutable read-at) (mutable changed-at) (mutable changed-by) (mutable again-at) (mutable request) (mutable coming) (mutable waits)))
 
 ;; Printed whole, a table would bring all its rows with it.
 (define-values ()
@@ -41,7 +43,34 @@
 
 (define (make definition-name database schema name)
   (%make-table definition-name database schema name (make-hashtable equal-hash equal?)
-    #f #f #f '() '() 'unread (%now) #f #f 1 'first #f #f #f #f #f #f '()))
+    #f #f #f '() '() 'unread (%now) #f #f 1 'first #f #f #f #f #f #f #f '()))
+
+;; The rows a statement gave, as they come. relation lists their columns.
+;; It has no schema, and nothing of it is read again.
+(define (make-result definition-name database c relation)
+  (let ([t (make definition-name database #f (relation-name relation))])
+    (%table-connection-set! t c)
+    (%table-relation-set! t relation)
+    (%table-held-set! t (make-held (make-selection relation '() '())))
+    (%table-stage-set! t 'ready)
+    t))
+
+(define (result? t) (not (%table-schema t)))
+
+(define (add-result-rows! t rows)
+  (let ([page (page-of-rows (held-selection (%table-held t)) rows)])
+    (held-add-after! (%table-held t) page)
+    (%tell! t (list 'after (page-count page)))))
+
+;; A result's row leads to its own in the table it is from, once that
+;; table's key is known, as a foreign key does to another.
+(define (set-result-keys! t keys)
+  (let ([r (%table-relation t)])
+    (set-result-relation! t (make-relation #f (relation-name r) (relation-kind r) #f #f (relation-columns r) #f #f #f keys #f))))
+
+(define (set-result-relation! t relation)
+  (%table-relation-set! t relation)
+  (%tell! t 'linked))
 
 (define (definition-name t) (%table-definition-name t))
 (define (database t) (%table-database t))
@@ -84,6 +113,7 @@
 (define (counted t) (%table-counted t))
 (define (read-at t) (%table-read-at t))
 (define (changed-at t) (%table-changed-at t))
+(define (changed-by t) (%table-changed-by t))
 (define (again-at t) (%table-again-at t))
 (define (reading? t) (and (%table-reading t) #t))
 
@@ -107,6 +137,8 @@
           c))))
 
 (define (count t) (let ([h (%table-held t)]) (if h (held-count h) 0)))
+
+(define (size t) (let ([h (%table-held t)]) (if h (held-size h) 0)))
 
 (define (%whole? t) (let ([h (%table-held t)]) (and h (not (selection-continues? (held-selection h))))))
 
@@ -334,7 +366,9 @@
 (define (note-again! t) (%table-again-at-set! t (%now)))
 (define (forget-again! t) (%table-again-at-set! t #f))
 
-(define (note-changed! t)
+;; by says what changed the data, as "your update".
+(define (note-changed! t by)
   (when (and (%table-held t) (not (%table-changed-at t)))
     (%table-changed-at-set! t (%now))
+    (%table-changed-by-set! t by)
     (%tell! t 'about)))

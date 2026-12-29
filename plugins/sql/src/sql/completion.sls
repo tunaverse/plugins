@@ -1,10 +1,22 @@
 (library (sql completion)
-  (export make-catalogue catalogue? completions candidate? candidate-text candidate-kind candidate-note)
+  (export make-catalogue catalogue? completions candidate? candidate-text candidate-kind candidate-note candidate-object candidate-type
+          object-at column-reference query-origins)
   (import (chezscheme) (sql scanner) (sql statements))
 
+  ;; object names what the candidate is in the catalogue: a list of a
+  ;; schema and a relation, for a column with its name after them, or of a
+  ;; schema and a function; #f for anything else, as for a column of a
+  ;; query's. type is a column's, or #f, which its note tells with where
+  ;; the column is from.
   (define-record-type candidate
     (sealed #t)
-    (fields text kind note))
+    (fields text kind note object type)
+    (protocol
+      (lambda (new)
+        (case-lambda
+          [(text kind note) (new text kind note #f #f)]
+          [(text kind note object) (new text kind note object #f)]
+          [(text kind note object type) (new text kind note object type)]))))
 
   (define-record-type relation
     (sealed #t)
@@ -393,16 +405,19 @@
     (or (next-is? items "insert" "replace")
         (and (next-is? items "with") (exists (lambda (t) (word? t "insert")) items))))
 
-  (define (column-candidates ctx columns label)
+  (define (relation-object relation) (list (relation-schema relation) (relation-name relation)))
+
+  (define (column-candidates ctx columns label relation)
     (map (lambda (c)
            (let ([note (cond
                          [(and (cdr c) label) (string-append (cdr c) " · " label)]
                          [else (or (cdr c) label)])])
-             (make-candidate (identifier-text (car c) (context-dialect ctx)) 'column note)))
+             (make-candidate (identifier-text (car c) (context-dialect ctx)) 'column note
+               (and relation (append (relation-object relation) (list (car c)))) (cdr c))))
          columns))
 
   (define (source-candidates ctx s)
-    (column-candidates ctx ((source-columns s)) (source-alias s)))
+    (column-candidates ctx ((source-columns s)) (source-alias s) (source-relation s)))
 
   (define (keywords words) (map (lambda (w) (make-candidate w 'keyword #f)) words))
 
@@ -423,7 +438,8 @@
   (define (relation-candidate ctx r qualified?)
     (make-candidate (identifier-text (relation-name r) (context-dialect ctx))
       (relation-kind r)
-      (and (not qualified?) (relation-schema r))))
+      (and (not qualified?) (relation-schema r))
+      (relation-object r)))
 
   (define (table-candidates ctx ctes)
     (let ([cat (context-catalogue ctx)] [dialect (context-dialect ctx)])
@@ -434,7 +450,7 @@
         (map (lambda (s) (make-candidate (identifier-text s dialect) 'schema #f)) (catalogue-schemas cat)))))
 
   (define (function-candidates ctx in?)
-    (map (lambda (f) (make-candidate (identifier-text (cadr f) (context-dialect ctx)) 'function (caddr f)))
+    (map (lambda (f) (make-candidate (identifier-text (cadr f) (context-dialect ctx)) 'function (caddr f) (list (car f) (cadr f))))
          (filter (lambda (f) (in? (car f))) (catalogue-functions (context-catalogue ctx)))))
 
   (define (type-candidates ctx)
@@ -540,14 +556,14 @@
                 [rest (cddr before)]
                 [schema (and (pair? rest) (eq? (item-type (car rest)) 'dot) (pair? (cdr rest)) (item-name (cadr rest)))]
                 [start (if schema (cddr rest) rest)])
-           (define (columns-of relation) (column-candidates ctx (relation-columns relation) (relation-name relation)))
+           (define (columns-of relation) (column-candidates ctx (relation-columns relation) (relation-name relation) relation))
            (define (table-position?) (table-place? start))
            (cond
              [schema
               (let ([r (find-relation ctx schema name)])
                 (if r (columns-of r) '()))]
              [(and (same-name? ctx name "excluded") target (insert-statement? statement))
-              (column-candidates ctx ((source-columns target)) "excluded")]
+              (column-candidates ctx ((source-columns target)) "excluded" (source-relation target))]
              [(and (not (table-position?)) (find-source ctx visible name)) => (lambda (source) (source-candidates ctx source))]
              [(find (lambda (s) (same-name? ctx name s)) (catalogue-schemas (context-catalogue ctx)))
               => (lambda (found)
@@ -596,7 +612,8 @@
       (apply append (map (lambda (source) (source-candidates ctx source)) (scope-visible s)))
       (map (lambda (source)
              (make-candidate (identifier-text (source-alias source) (context-dialect ctx)) 'alias
-               (and (source-relation source) (relation-name (source-relation source)))))
+               (and (source-relation source) (relation-name (source-relation source)))
+               (and (source-relation source) (relation-object (source-relation source)))))
            (filter source-alias (scope-visible s)))
       (function-candidates ctx (lambda (schema) (searched? ctx schema)))
       (keywords expression-keywords)))
@@ -619,7 +636,7 @@
          (values (item-name (caddr before)) (item-name (car before)) (cdddr before))]
         [else (values #f (item-name (car before)) (cdr before))]))
     (define (columns-of relation)
-      (if relation (column-candidates ctx (relation-columns relation) (relation-name relation)) '()))
+      (if relation (column-candidates ctx (relation-columns relation) (relation-name relation) relation) '()))
     (let-values ([(schema name rest) (named)])
       (cond
         [(and name (next-is? rest "into" "references" "copy")) (columns-of (find-relation ctx schema name))]
@@ -707,9 +724,67 @@
                    (dedupe
                      (if (and around (quoted-inside? sql around from point))
                          (map (lambda (c)
-                                (make-candidate (bare (candidate-text c)) (candidate-kind c) (candidate-note c)))
+                                (make-candidate (bare (candidate-text c)) (candidate-kind c) (candidate-note c) (candidate-object c) (candidate-type c)))
                               found)
                          found))))])))
+
+  ;; The candidate that the name at point stands for, and where that name
+  ;; starts and ends, or three #f. A name is read as completing it would
+  ;; have offered it.
+  (define (object-at cat text point dialect)
+    (let ([t (find (lambda (t) (and (memq (token-type t) '(word quoted)) (fx<= (token-start t) point (token-end t)))) (scan-tokens text dialect))])
+      (if (not t)
+          (values #f #f #f)
+          (let-values ([(start found) (completions cat text (token-end t) dialect)])
+            (let* ([name (token-text text t)] [ctx (make-context cat dialect point)]
+                   [meant (cond [(eq? 'quoted (token-type t)) (unquote-name name)] [(eq? dialect 'postgres) (string-downcase name)] [else name])]
+                   [same (find (lambda (c) (and (candidate-object c) (same-name? ctx meant (bare (candidate-text c))))) found)])
+              (if same (values same (token-start t) (token-end t)) (values #f #f #f)))))))
+
+  (define (column-reference cat schema table column)
+    (exists
+      (lambda (key)
+        (apply
+          (lambda (from-schema from-table columns to-schema to-table to-columns)
+            (and (string=? schema from-schema) (string=? table from-table)
+                 (exists (lambda (a b) (and (string=? a column) (string-append to-table "." b))) columns to-columns)))
+          key))
+      (catalogue-foreign-keys cat)))
+
+  ;; For each column that a SELECT gives, a list of the schema, the relation
+  ;; and the column its values are taken from as they are, or #f; and #f in
+  ;; place of the list for a statement whose rows are not each made of one
+  ;; row of its tables, or that is no SELECT.
+  (define (query-origins cat text dialect)
+    (let* ([ctx (make-context cat dialect 0)] [items (read-tree ctx text 0 (filter significant-token? (scan-tokens text dialect)))])
+      (let-values ([(ctes items) (read-with ctx items '())])
+        (and (next-is? items "select") (null? (cdr (arms items)))
+             (not (exists (lambda (t) (word? t "distinct" "group" "having")) items))
+             (let ([sources (read-sources ctx items ctes)])
+               (define (origin s name)
+                 (let ([r (source-relation s)])
+                   (and r (let ([c (find (lambda (c) (same-name? ctx name (car c))) ((source-columns s)))]) (and c (append (relation-object r) (list (car c))))))))
+               (define (every-column s) (map (lambda (c) (origin s (car c))) ((source-columns s))))
+               (define (name-only? rest)
+                 (or (null? rest) (and (word? (car rest) "as") (pair? (cdr rest)) (null? (cddr rest))) (and (name? (car rest)) (null? (cdr rest)))))
+               (define (star? t) (string=? "*" (item-name t)))
+               (define (dot? rest) (and (pair? rest) (eq? 'dot (item-type (car rest))) (pair? (cdr rest))))
+               (define (origins-of entry)
+                 (cond
+                   [(null? entry) (list #f)]
+                   [(and (star? (car entry)) (null? (cdr entry))) (apply append (map every-column sources))]
+                   [(and (name? (car entry)) (dot? (cdr entry)) (star? (caddr entry)) (null? (cdddr entry)))
+                    (let ([s (find-source ctx sources (item-name (car entry)))]) (if s (every-column s) (list #f)))]
+                   [(and (name? (car entry)) (dot? (cdr entry)) (name? (caddr entry)) (name-only? (cdddr entry)))
+                    (let ([s (find-source ctx sources (item-name (car entry)))]) (list (and s (origin s (item-name (caddr entry))))))]
+                   [(and (name? (car entry)) (name-only? (cdr entry)))
+                    (let ([found (filter values (map (lambda (s) (origin s (item-name (car entry)))) sources))]) (list (and (pair? found) (null? (cdr found)) (car found))))]
+                   [else (list #f)]))
+               (let loop ([items (skip (cdr items) "all")] [entry '()] [found '()])
+                 (cond
+                   [(or (null? items) (word? (car items) "from" "where" "order" "limit" "window")) (append found (origins-of (reverse entry)))]
+                   [(eq? 'comma (item-type (car items))) (loop (cdr items) '() (append found (origins-of (reverse entry))))]
+                   [else (loop (cdr items) (cons (car items) entry) found)])))))))
 
   ;; Between a typed pair of quotes a quoted name would double them.
   (define (quoted-inside? sql t offset point)

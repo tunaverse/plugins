@@ -267,7 +267,7 @@
   (let ([link (database-test/server:open-sqlite (string-append (getenv "HOME") "/data.bin") 'sql)])
     ((eval-in-module 'link-run '(database-test server)) link "insert into t values (2)")
     ((eval-in-module 'link-close! '(database-test server)) link))
-  (database/table:note-changed! (database-test/shop:table))
+  (database/table:note-changed! (database-test/shop:table) "the file changed")
   (test-user:settle)
   (check (contains? (database-test/shop:bar) "read before the file changed at"))
   (press! "g")

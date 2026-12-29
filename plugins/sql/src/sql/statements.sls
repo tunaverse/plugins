@@ -1,6 +1,8 @@
 (library (sql statements)
   (export split-statements statement? statement-start statement-code-start statement-end statement-kind
-          statement-terminated? statement-at unrunnable created-object)
+          statement-terminated? statement-at unrunnable created-object
+          statement-words statement-verb statement-summary
+          make-reading reading-forget! reading-statement-at)
   (import (chezscheme) (sql scanner))
 
   (define-record-type statement
@@ -179,6 +181,15 @@
                [(char-whitespace? c) (loop (fx+ i 1) newline?)]
                [else (loop (fx+ i 1) #f)])))))
 
+  ;; The one of two neighbours that a place between statements belongs to:
+  ;; before, which ended last, or next, with no blank line between.
+  ;; blank-line? takes where a stretch of the text starts and ends.
+  (define (neighbour before next point blank-line?)
+    (cond
+      [(and before (not (blank-line? (statement-end before) point))) before]
+      [(and next (not (blank-line? point (statement-start next)))) next]
+      [else #f]))
+
   (define (statement-at text statements point)
     (check-text 'statement-at text)
     (unless (and (list? statements) (for-all statement? statements))
@@ -189,9 +200,146 @@
         (cond
           [(and next (fx<= (statement-end next) point)) (loop (cdr rest) next)]
           [(and next (fx<= (statement-start next) point)) next]
-          [(and before (not (blank-line-between? text (statement-end before) point))) before]
-          [(and next (not (blank-line-between? text point (statement-start next)))) next]
-          [else #f]))))
+          [else (neighbour before next point (lambda (from to) (blank-line-between? text from to)))]))))
+
+  ;;; A long text that is edited
+
+  ;; The statements read of a text from its start on, the last first. Each
+  ;; is told by what stands before its end alone, so those that end before
+  ;; an edit stay as they were.
+  (define-record-type reading
+    (sealed #t)
+    (fields dialect (mutable statements))
+    (protocol
+      (lambda (new)
+        (lambda (dialect)
+          (unless (dialect? dialect) (assertion-violation 'make-reading "neither postgres nor sqlite" dialect))
+          (new dialect '())))))
+
+  ;; For a text that was changed from position on.
+  (define (reading-forget! r position)
+    (reading-statements-set! r
+      (or (memp (lambda (s) (fx< (statement-end s) position)) (reading-statements r)) '())))
+
+  (define (moved s by)
+    (make-statement (fx+ by (statement-start s)) (fx+ by (statement-code-start s)) (fx+ by (statement-end s)) (statement-kind s)
+      (statement-terminated? s) (and (statement-command s) (fx+ by (statement-command s)))))
+
+  (define first-chunk 4000)
+
+  ;; Reads the statements that end after the last one read: two for a COPY
+  ;; and its data, else one, or none at the text's end. What a chunk of the
+  ;; text ends within is read again with more of it.
+  (define (read-on dialect text-of size from)
+    ;; Whether a comment follows on the line of a statement is told by there
+    ;; being text before it.
+    (let* ([back (if (fx> from 0) 1 0)] [start (fx- from back)])
+      (let loop ([length first-chunk])
+        (let* ([to (fxmin size (fx+ start length))] [whole? (fx= to size)] [text (text-of start to)])
+          (let-values ([(s next) (read-statement text dialect back)])
+            (define (complete? s) (and (statement-terminated? s) (fx< (statement-end s) (string-length text))))
+            (cond
+              [(not s) (if whole? '() (loop (fx* 2 length)))]
+              [(not (or whole? (complete? s))) (loop (fx* 2 length))]
+              [(not (eq? 'copy (statement-kind s))) (list (moved s start))]
+              [else
+               (let-values ([(data after) (copy-data text (statement-end s))])
+                 (cond
+                   [(and data (or whole? (complete? data))) (list (moved s start) (moved data start))]
+                   [whole? (list (moved s start))]
+                   [else (loop (fx* 2 length))]))]))))))
+
+  ;; As statement-at, of a text of size characters that text-of gives the
+  ;; part of between two positions.
+  (define (reading-statement-at r text-of size point)
+    (define (blank-line? from to) (let ([text (text-of from to)]) (blank-line-between? text 0 (string-length text))))
+    (define (choose before next)
+      (if (and next (fx<= (statement-start next) point)) next (neighbour before next point blank-line?)))
+    (define (remember! s) (when (statement-terminated? s) (reading-statements-set! r (cons s (reading-statements r)))))
+    ;; What is not ended is read anew each time.
+    (define (read-from last)
+      (let ([more (read-on (reading-dialect r) text-of size (if last (statement-end last) 0))])
+        (for-each remember! more)
+        (cond
+          [(null? more) (choose last #f)]
+          [(fx> (statement-end (car more)) point) (choose last (car more))]
+          [(null? (cdr more)) (if (statement-terminated? (car more)) (read-from (car more)) (choose (car more) #f))]
+          [(fx> (statement-end (cadr more)) point) (choose (car more) (cadr more))]
+          [(statement-terminated? (cadr more)) (read-from (cadr more))]
+          [else (choose (cadr more) #f)])))
+    (let find-read ([read (reading-statements r)] [next #f])
+      (cond
+        [(null? read) (if next (choose #f next) (read-from #f))]
+        [(fx> (statement-end (car read)) point) (find-read (cdr read) (car read))]
+        [next (choose (car read) next)]
+        [else (read-from (car read))])))
+
+  ;;; What a statement is called
+
+  (define (significant-tokens text statement dialect)
+    (let ([sql (substring text (statement-code-start statement) (statement-end statement))])
+      (values sql (filter (lambda (t) (and (significant-token? t) (not (eq? 'semi (token-type t))))) (scan-tokens sql dialect)))))
+
+  ;; The words of the statement outside brackets, strings and quotes, in
+  ;; small letters.
+  (define (statement-words text statement dialect)
+    (let-values ([(sql tokens) (significant-tokens text statement dialect)])
+      (map (lambda (t) (token-word sql t)) (filter (lambda (t) (eq? 'word (token-type t))) (outside-brackets tokens)))))
+
+  (define (outside-brackets tokens)
+    (let loop ([tokens tokens] [depth 0] [kept '()])
+      (cond
+        [(null? tokens) (reverse kept)]
+        [(eq? 'open (token-type (car tokens))) (loop (cdr tokens) (fx+ depth 1) (if (fx= depth 0) (cons (car tokens) kept) kept))]
+        [(and (eq? 'close (token-type (car tokens))) (fx> depth 0)) (loop (cdr tokens) (fx- depth 1) (if (fx= depth 1) (cons (car tokens) kept) kept))]
+        [(fx> depth 0) (loop (cdr tokens) depth kept)]
+        [else (loop (cdr tokens) depth (cons (car tokens) kept))])))
+
+  (define (main-verb words)
+    (cond
+      [(null? words) #f]
+      [(string=? "with" (car words)) (or (find (lambda (w) (member w '("select" "insert" "update" "delete" "merge" "values"))) (cdr words)) "with")]
+      [(member (car words) '("values" "table")) "select"]
+      [else (car words)]))
+
+  ;; What it does, in one word: for WITH the word of the query after it.
+  (define (statement-verb text statement dialect) (main-verb (statement-words text statement dialect)))
+
+  (define kinds-of-object
+    '("table" "view" "index" "trigger" "function" "procedure" "aggregate" "type" "domain" "sequence" "schema" "extension" "rule" "policy" "database" "role" "user"
+      "server" "publication" "subscription" "owned" "event" "materialized" "column" "constraint" "operator" "cast" "collation" "language" "tablespace"))
+
+  (define (statement-summary text statement dialect)
+    (let*-values ([(sql all) (significant-tokens text statement dialect)] [(tokens) (values (outside-brackets all))])
+      (define (word tokens) (and (pair? tokens) (token-word sql (car tokens))))
+      (define (name tokens)
+        (if (and (pair? tokens) (memq (token-type (car tokens)) '(word quoted)))
+            (let loop ([last (car tokens)] [rest (cdr tokens)])
+              (if (and (pair? rest) (eq? 'dot (token-type (car rest))) (pair? (cdr rest)))
+                  (loop (cadr rest) (cddr rest))
+                  (substring sql (token-start (car tokens)) (token-end last))))
+            #f))
+      (define (skip tokens . words) (if (member (word tokens) words) (apply skip (cdr tokens) words) tokens))
+      (define (after tokens . words) (cond [(null? tokens) '()] [(member (word tokens) words) (cdr tokens)] [else (apply after (cdr tokens) words)]))
+      (define (with verb object) (if object (string-append verb " " object) verb))
+      (define (from-verb verb)
+        (let loop ([tokens tokens]) (cond [(null? tokens) '()] [(equal? verb (word tokens)) tokens] [else (loop (cdr tokens))])))
+      (let* ([verb (or (main-verb (filter values (map (lambda (t) (token-word sql t)) tokens))) "")] [rest (let ([at (from-verb verb)]) (if (pair? at) (cdr at) (if (pair? tokens) (cdr tokens) '())))])
+        (cond
+          [(string=? verb "") (if (null? all) "" (substring sql (token-start (car all)) (fxmin (string-length sql) (fx+ 20 (token-start (car all))))))]
+          [(string=? verb "select") (with verb (name (skip (if (equal? "table" (word tokens)) rest (after rest "from")) "only" "lateral")))]
+          [(string=? verb "delete") (with verb (name (skip (after rest "from") "only")))]
+          [(member verb '("insert" "replace" "merge")) (with verb (name (skip (after rest "into") "only")))]
+          [(string=? verb "update") (with verb (name (skip rest "or" "rollback" "abort" "replace" "fail" "ignore" "only")))]
+          [(member verb '("truncate" "vacuum" "analyze" "analyse" "cluster" "copy" "lock" "reindex" "call" "refresh" "set" "show" "reset" "pragma" "savepoint" "listen" "notify" "attach" "detach" "execute" "prepare" "deallocate" "fetch" "declare" "discard" "do"))
+           (with verb (name (skip (if (and (pair? rest) (eq? 'open (token-type (car rest))) (pair? (cdr rest))) (cddr rest) rest) "table" "full" "freeze" "verbose" "analyze" "only" "materialized" "view" "concurrently" "index" "local" "session" "database")))]
+          [(member verb '("create" "alter" "drop" "comment"))
+           (let* ([rest (skip rest "or" "replace" "temp" "temporary" "unlogged" "global" "recursive" "unique" "virtual" "trusted" "foreign" "on")]
+                  [kind (and (member (word rest) kinds-of-object) (word rest))] [kind-end (if (member kind '("materialized" "owned" "event")) (cdr rest) rest)])
+             (if kind (with (string-append verb " " (or (word kind-end) kind)) (name (skip (if (pair? kind-end) (cdr kind-end) '()) "if" "not" "exists" "concurrently" "only"))) verb))]
+          [(string=? verb "explain") (with verb (and (pair? rest) (main-verb (filter values (map (lambda (t) (token-word sql t)) (skip rest "analyze" "verbose" "query" "plan"))))))]
+          [(and (string=? verb "rollback") (equal? "to" (word (skip rest "transaction" "work")))) (with "rollback to" (name (skip rest "transaction" "work" "to" "savepoint")))]
+          [else verb]))))
 
   (define (unrunnable text statements)
     (check-text 'unrunnable text)

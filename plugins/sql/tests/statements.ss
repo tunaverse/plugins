@@ -141,3 +141,49 @@
         "CREATE VIRTUAL TABLE docs USING fts5(body);\n"
         "CREATE TABLE main.t (a);\n"
         "CREATE TRIGGER g AFTER INSERT ON t BEGIN SELECT 1; END;"))))
+
+(define (summary dialect text) (statement-summary text (car (split-statements text dialect)) dialect))
+
+(test "a statement is named by its verb and what it is about"
+  (define (check-summaries dialect . pairs)
+    (let loop ([pairs pairs]) (unless (null? pairs) (check-equal? (cadr pairs) (summary dialect (car pairs))) (loop (cddr pairs)))))
+  (check-summaries 'postgres
+    "-- late\nselect o.id, extract(day from o.at) from orders o join customers c on true;" "select orders"
+    "SELECT 1" "select" "select * from (select 1) x" "select" "table orders" "select orders" "values (1)" "select"
+    "with x as (delete from t returning *) insert into only log select * from x" "insert log"
+    "with a as (select 1) select * from public.\"Odd one\" where true" "select public.\"Odd one\""
+    "update only orders set a = 1" "update orders" "delete from orders using x" "delete orders" "merge into t using s on true when matched then delete" "merge t"
+    "vacuum (verbose, analyze) orders" "vacuum orders" "vacuum" "vacuum" "call rebuild_totals()" "call rebuild_totals"
+    "create or replace function f() returns int language sql as 'select 1'" "create function f" "create unique index concurrently if not exists by_day on t (a)" "create index by_day"
+    "create temp table if not exists x (a int)" "create table x" "create materialized view m as select 1" "create view m" "drop table if exists a, b" "drop table a"
+    "alter table orders add column x int" "alter table orders" "begin" "begin" "start transaction" "start" "rollback to savepoint a" "rollback to a" "commit" "commit" "savepoint a" "savepoint a"
+    "explain (analyze) select 1" "explain select" "explain analyze delete from t" "explain delete" "set work_mem = '1MB'" "set work_mem" "truncate table orders" "truncate orders"
+    "do $$begin end$$" "do" "refresh materialized view m" "refresh m" "comment on table t is 'x'" "comment table t" "12 + 3" "12 + 3")
+  (check-summaries 'sqlite "insert or replace into [My t] values (1)" "insert [My t]" "update or ignore t set a = 1" "update t" "pragma user_version = 7" "pragma user_version"
+    "create virtual table w using fts5(t)" "create table w" "explain query plan select 1" "explain select"))
+
+(test "a statement's verb is that of the query after WITH"
+  (check-equal? '("select" "delete" "select" "begin" #f)
+    (map (lambda (text) (statement-verb text (car (split-statements text 'postgres)) 'postgres))
+      '("with x as (insert into t values (1) returning *) select * from x" "with recursive x as (select 1) delete from t" "values (1)" "BEGIN" "(1)"))))
+
+(define script "-- one\nselect 1;\n\nselect 'a;b'; select 3 -- same line\n;\ncopy t from stdin;\n1;2\n\\.\n\n\\d t\nselect $$x;\ny$$;\nselect 4")
+
+(define (facts s) (and s (list (statement-start s) (statement-code-start s) (statement-end s) (statement-kind s) (statement-terminated? s))))
+(define (text-of text) (lambda (from to) (substring text from to)))
+
+(test "the statement at a place in a long text is found as in all of it, from whatever was read before"
+  (let* ([text (apply string-append (map (lambda (i) (string-append script ";\n\n")) (iota 400)))] [all (split-statements text 'postgres)] [r (make-reading 'postgres)])
+    (for-each
+      (lambda (point) (check-equal? (cons point (facts (statement-at text all point))) (cons point (facts (reading-statement-at r (text-of text) (string-length text) point)))))
+      (append (map (lambda (i) (* 7 i)) (iota 60)) (map (lambda (i) (- (string-length text) (* 11 i))) (iota 60)) (map (lambda (i) (* 311 i)) (iota (quotient (string-length text) 311)))))))
+
+(test "after edits it is found as if nothing had been read"
+  (let loop ([text script] [r (make-reading 'postgres)] [seed 7] [n 0])
+    (when (< n 600)
+      (let* ([next (lambda (s) (modulo (+ (* s 1103515245) 12345) 2147483648))] [a (next seed)] [b (next a)] [c (next b)] [d (next c)]
+             [size (string-length text)] [at (modulo (quotient a 64) (+ size 1))] [piece (list-ref '(";" "'" "\n\n" "select 5;" "$$" "--" "" "/*" "*/" "\\g\n") (modulo (quotient b 64) 10))]
+             [end (min size (+ at (modulo (quotient c 64) 4)))] [text (string-append (substring text 0 at) piece (substring text end size))] [point (modulo (quotient d 64) (+ 1 (string-length text)))])
+        (reading-forget! r at)
+        (check-equal? (list text point (facts (statement-at text (split-statements text 'postgres) point))) (list text point (facts (reading-statement-at r (text-of text) (string-length text) point))))
+        (loop (if (> (string-length text) 600) script text) (if (> (string-length text) 600) (make-reading 'postgres) r) d (+ n 1))))))

@@ -31,13 +31,16 @@
 (define %grids (make-ephemeron-eq-hashtable))
 (define (of buffer) (and buffer (eq-hashtable-ref %grids buffer #f)))
 (define (in view) (and view (of (views:buffer view))))
-(define (all) (filter values (map of (buffers:all))))
+(define (%every) (filter values (map of (buffers:all))))
+;; Those of tables, which the results of statements are not.
+(define (all) (remp (lambda (g) (database/table:result? (grid-table g))) (%every)))
 
 (define (here who)
   (or (in (views:current)) (error who "Not in the rows of a table")))
 
 (tables:define-table keymap "Keys in the rows of a table.")
 (tables:define-table head-keymap "Clicks on a column's name.")
+(tables:define-table result-head-keymap "Clicks on the name of a column of a statement's result.")
 (tables:define-table handle-keymap "The edge of a column, which the page drags.")
 (tables:define-table reference-keymap "Clicks on the arrow after a foreign key.")
 (tables:define-table mark-keymap "Clicks before a row.")
@@ -65,7 +68,9 @@
 
 (define (%look-name t) (list (database/table:definition-name t) (database/table:database t) (database/table:schema t) (database/table:name t)))
 
-(define (remember! g)
+(define (remember! g) (unless (database/table:result? (grid-table g)) (%remember! g)))
+
+(define (%remember! g)
   (let* ([t (grid-table g)] [name (%look-name t)] [others (remp (lambda (l) (equal? name (car l))) (looks))]
          [look (list name (vector->list (hashtable-cells (%grid-widths g))) (%grid-hidden g) (%grid-frozen g) (database/table:order t))]
          [look (cons* name (map (lambda (c) (cons (car c) (cdr c))) (cadr look)) (cddr look))])
@@ -99,7 +104,10 @@
     (fxmin (fx- n 1)
       (or (%grid-frozen g)
           (let loop ([columns (%grid-columns g)] [k 0])
-            (if (and (pair? columns) (fx< k 3) (database/table:key-column? t (car columns))) (loop (cdr columns) (fx+ k 1)) k))))))
+            (if (and (pair? columns) (fx< k 3) (%names-row? g t (car columns))) (loop (cdr columns) (fx+ k 1)) k))))))
+
+(define (%names-row? g t index)
+  (if (database/table:result? t) (%leads-on? t (relation-column (relation g) index) index) (database/table:key-column? t index)))
 
 (define %sampled-rows 200)
 
@@ -145,6 +153,11 @@
 
 (define (%right-of info) (fx+ (%info-left info) (%info-width info)))
 
+;; A result's key has one arrow, however many columns it is of.
+(define (%leads-on? t f index)
+  (let ([key (database/table:foreign-key-of t index)])
+    (and key (or (not (database/table:result? t)) (string=? (field-name f) (car (foreign-key-columns key)))))))
+
 (define (%lay-out-columns! g)
   (let* ([t (grid-table g)] [r (relation g)] [dialect (database/table:dialect t)]
          [shown (filter (lambda (i) (let ([f (relation-column r i)]) (and (field-readable? f) (not (member (field-name f) (%grid-hidden g))))))
@@ -155,7 +168,7 @@
           (%grid-infos-set! g (list->vector (reverse infos)))
           (let* ([index (car columns)] [f (relation-column r index)] [kind (field-kind dialect f)] [w (%width-of! g f index)])
             (loop (cdr columns) (fx+ left w)
-              (cons (make-%info index kind (and (eq? kind 'number) "end") w left (and (database/table:foreign-key-of t index) #t)) infos)))))
+              (cons (make-%info index kind (and (eq? kind 'number) "end") w left (%leads-on? t f index)) infos)))))
     (%tell-covered! g)))
 
 (define (total-width g)
@@ -276,7 +289,7 @@
 (define %leaving '())
 
 (define (%follow-table! t what)
-  (let ([g (find (lambda (g) (eq? t (grid-table g))) (all))])
+  (let ([g (find (lambda (g) (eq? t (grid-table g))) (%every))])
     (when g
       (cond
         [(eq? what 'replacing)
@@ -299,6 +312,7 @@
          (set! %leaving '())
          (remember! g)]
         [(eq? what 'about) (void)]
+        [(eq? what 'linked) (hashtable-clear! (%grid-cells g)) (hashtable-clear! (%grid-found g)) (%lay-out-columns! g)]
         [(eq? (car what) 'dropped) (%remove-rows! g (cadr what))]
         [(eq? (car what) 'after) (let ([n (cadr what)]) (%widen! g (fx- (database/table:count t) n) n) (%add-rows! g (%foot-start (%doc g)) (fx- (database/table:count t) n) n))]
         [(eq? (car what) 'before) (%widen! g 0 (cadr what)) (%add-rows-above! g (cadr what))]
@@ -470,12 +484,18 @@
           (hashtable-set! cells key notes)
           notes))))
 
+(define (%arrow-title g info)
+  (let ([t (grid-table g)])
+    (if (database/table:result? t)
+        (format "Go to this row in ~a  M-." (foreign-key-other-table (database/table:foreign-key-of t (%info-index info))))
+        "Go to the referenced row  M-.")))
+
 ;; What stands in a cell after its text is drawn in place of the tab that
 ;; ends it: the element of the cell holds that tab, and would not hold
 ;; what is put after its text.
 (define (%tail g info note)
   (let ([arrow? (and (%info-reference? info) (not (member (car note) '("NULL" "empty"))))])
-    (and (or (car note) arrow?) (%after (list (cons 'word (car note)) (cons 'arrow arrow?))))))
+    (and (or (car note) arrow?) (%after (list (cons 'word (car note)) (cons 'arrow (and arrow? (%arrow-title g info))))))))
 
 (define (%cell-spans g f doc i)
   (let* ([cells (%cells-drawn f g doc i)] [n (vector-length cells)] [id (database/table:row-id (grid-table g) i)])
@@ -518,7 +538,7 @@
 
 (define (%marks view client start end)
   (let ([g (in view)])
-    (and g (some-row? g)
+    (and g (some-row? g) (not (database/table:result? (grid-table g)))
          (let ([doc (%doc g)])
            (let loop ([i (%clamp-row g (%row-of doc end))] [acc '()])
              (if (fx< i (%row-of doc start))
@@ -551,7 +571,7 @@
     (haml
       (when text (:span.database-word (when (%cut? text) "… ") text))
       (when (document:node-attribute node 'arrow)
-        (:button.database-reference ([type "button"] [tabindex "-1"] [title "Go to the referenced row  M-."] [data-tuna-at (views:keymap-mark reference-keymap)])
+        (:button.database-reference ([type "button"] [tabindex "-1"] [title (document:node-attribute node 'arrow)] [data-tuna-at (views:keymap-mark reference-keymap)])
           (icons:icon 'arrow-small-right "→"))))))
 
 (define (%draw-mark node view)
@@ -589,14 +609,15 @@
   (let ([key (database/table:foreign-key-of (grid-table g) index)])
     (string-append (field-name f) "  " (or (field-type f) "") (if (field-nullable? f) "" ", not null")
       (if (field-default f) (string-append ", default " (field-default f)) "") (if (database/table:key-column? (grid-table g) index) ", primary key" "")
-      (if key (format ", references ~a" (foreign-key-other-table key)) "") (if (field-comment f) (string-append "\n" (field-comment f)) "") "\nSort  s")))
+      (if key (format (if (database/table:result? (grid-table g)) ", from ~a" ", references ~a") (foreign-key-other-table key)) "") (if (field-comment f) (string-append "\n" (field-comment f)) "")
+      (if (database/table:result? (grid-table g)) "\nColumns  c" "\nSort  s"))))
 
 (define (%head-cell g k)
   (let* ([info (%info g k)] [index (%info-index info)] [f (field g k)] [place (%order-place g (field-name f))]
          [several? (fx> (length (database/table:shown-order (grid-table g))) 1)] [part (number->string k)])
     (haml
       (:span.database-head-cell ([data-align (%info-align info)] [data-frozen (%frozen-attribute g k)] [style (%track g k)])
-        (:button.database-head-name ([type "button"] [tabindex "-1"] [title (%column-title g f index)] [data-tuna-at (views:keymap-mark head-keymap part)])
+        (:button.database-head-name ([type "button"] [tabindex "-1"] [title (%column-title g f index)] [data-tuna-at (views:keymap-mark (if (database/table:result? (grid-table g)) result-head-keymap head-keymap) part)])
           (:span.database-head-label
             (when (database/table:key-column? (grid-table g) index) (icons:icon 'key "key"))
             (:span (one-line (field-name f)))
@@ -614,10 +635,10 @@
                  (filter (lambda (k) (or (not f) (%column-drawn? g f (%frame-row f) k))) (map (lambda (i) (fx+ from i)) (iota (fx- to from)))))))))
 
 (define (show-columns view)
-  (let ([g (in view)]) (and g (relation g) (%show-head g view (frozen g) (column-count g)))))
+  (let ([g (in view)]) (and g (relation g) (fx> (column-count g) 0) (%show-head g view (frozen g) (column-count g)))))
 
 (define (show-frozen-columns view)
-  (let ([g (in view)]) (and g (relation g) (%show-head g view 0 (frozen g)))))
+  (let ([g (in view)]) (and g (relation g) (fx> (column-count g) 0) (%show-head g view 0 (frozen g)))))
 
 (ui:define-segment column-names (show show-columns))
 (ui:define-segment frozen-column-names (show show-frozen-columns))
@@ -637,16 +658,38 @@
 
 ;;; The buffer
 
-(define (make-buffer name t)
-  (let* ([b (buffers:make name (%rows '() (%foot '())))] [look (look-of t)] [widths (make-hashtable string-hash string=?)])
+(define (%new-grid b t)
+  (let* ([look (and (not (database/table:result? t)) (look-of t))] [widths (make-hashtable string-hash string=?)])
     (for-each (lambda (w) (hashtable-set! widths (car w) (cdr w))) (if look (cadr look) '()))
-    (let ([g (%make-grid b t '() (vector) widths (make-hashtable string-hash string=?) (if look (caddr look) '()) (and look (cadddr look)) 0 #f (make-eqv-hashtable))])
-      (eq-hashtable-set! %grids b g)
-      (modes:set-major-mode mode b)
-      (buffers:with-buffer b
-        (options:set-local! views:wrap-lines #f views:drawn-screens 1 views:hand-scroll-moves-point #f views:cursor-visible #f
-                            views:range-in-view %range views:sideways-margin 0 views:page-scroll-to-ends #t views:region-description %describe-region files:offer-save? #f undo:limit 0))
-      g)))
+    (%make-grid b t '() (vector) widths (make-hashtable string-hash string=?) (if look (caddr look) '()) (and look (cadddr look)) 0 #f (make-eqv-hashtable))))
+
+(define (%new-buffer name mode)
+  (let ([b (buffers:make name (%rows '() (%foot '())))])
+    (modes:set-major-mode mode b)
+    (buffers:with-buffer b
+      (options:set-local! views:wrap-lines #f views:drawn-screens 1 views:hand-scroll-moves-point #f views:cursor-visible #f
+                          views:range-in-view %range views:sideways-margin 0 views:page-scroll-to-ends #t views:region-description %describe-region files:offer-save? #f undo:limit 0))
+    b))
+
+(define (make-buffer name t)
+  (let* ([b (%new-buffer name mode)] [g (%new-grid b t)])
+    (eq-hashtable-set! %grids b g)
+    g))
+
+(define (make-result-buffer name mode) (%new-buffer name mode))
+
+(define (make-result b t) (%new-grid b t))
+
+(define (show-result! g cell)
+  (let ([b (grid-buffer g)])
+    (eq-hashtable-set! %grids b g)
+    (%lay-out-columns! g)
+    (%rewrite! g)
+    (for-each
+      (lambda (v)
+        (go! g v (if cell (%clamp-row g (car cell)) 0) (if cell (cdr cell) 0))
+        (when (some-row? g) (views:place! v (views:point v) (if cell (views:edge center) (views:edge start)))))
+      (views:showing b))))
 
 (define (%width-item client item)
   (let* ([field (lambda (name) (cdr (or (assoc name item) '(#f . #f))))] [view (views:find (field "view"))] [g (in view)] [k (field "column")] [w (field "width")])
@@ -674,4 +717,4 @@
 ;; What was drawn last would keep a killed table's rows.
 (hooks:add! buffers:killed (lambda (b) (when (and %frame-now (eq? b (grid-buffer (%frame-grid %frame-now)))) (set! %frame-now #f))))
 (keys:bind! handle-keymap "<mouse-1>" keys:ignore)
-(for-each database/look:ignore-presses! (list head-keymap handle-keymap reference-keymap mark-keymap))
+(for-each database/look:ignore-presses! (list head-keymap result-head-keymap handle-keymap reference-keymap mark-keymap))

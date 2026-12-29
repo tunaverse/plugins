@@ -1,7 +1,7 @@
 #!tuna
 (plugin (database-test shop))
-(import (saved) (buffers) (document) (views) (layout) (echo-area) (test-runner) (test-user) (eval-test caught-reports)
-        (only (database catalogue) field-name) (database definitions) (database connections) (database session) (database table) (database grid) (database going) (database-test server))
+(import (saved) (minibuffer) (buffers) (document) (views) (layout) (modes) (sql) (echo-area) (test-runner) (test-user) (eval-test caught-reports)
+        (only (database catalogue) field-name field-type relation-columns) (database definitions) (database connections) (database session) (database table) (database grid) (database going) (database editor) (database runs) (database results) (database-test server))
 
 ;; The same small shop in PostgreSQL and in a SQLite file, each a
 ;; connection: pg and lite. order N, from 1 to 500, is customer
@@ -80,7 +80,8 @@
   (test-runner:wait-until done? (lambda () (format "in ~s, said ~s" (buffers:name (views:buffer (view))) (said))))
   (test-user:settle))
 
-(define (busy?) (exists (lambda (c) (exists (lambda (s) (memq (database/session:state s) '(connecting busy))) (database/connections:sessions c))) (database/connections:all)))
+(define (busy?) (or (and (not (minibuffer:current-prompt)) (exists database/runs:working? (database/editor:all))) (%sessions-busy?)))
+(define (%sessions-busy?) (exists (lambda (c) (exists (lambda (s) (memq (database/session:state s) '(connecting busy))) (database/connections:sessions c))) (database/connections:all)))
 
 (define (rest!)
   (test-user:settle)
@@ -143,3 +144,60 @@
 
 (define (terminate-backends!)
   (database-test/server:psql "postgres" "select pg_terminate_backend(pid) from pg_stat_activity where application_name = 'Tuna'"))
+
+;;; SQL
+
+;; A SQL buffer of a connection, shown and with point at the text's
+;; start, or where it has the mark ⌁.
+(define (sql! connection name text)
+  (let* ([at (let loop ([i 0]) (cond [(fx= i (string-length text)) #f] [(char=? #\⌁ (string-ref text i)) i] [else (loop (fx+ i 1))]))]
+         [text (if at (string-append (substring text 0 at) (substring text (fx+ at 1) (string-length text))) text)] [b (or (buffers:find name) (buffers:make name ""))])
+    (layout:reset-layout)
+    (unless (eq? sql:mode (modes:major-mode b)) (modes:set-major-mode sql:mode b))
+    (buffers:replace! b 1 (fx- (document:length (buffers:document b)) 1) text)
+    (layout:switch-to-buffer b)
+    (database/editor:tie! b (cons connection #f))
+    (views:set-mark! (view) #f)
+    (views:set-point! (view) (sql:buffer-position b (or at 0)))
+    (test-user:settle)
+    b))
+
+(define (run-buffer! connection name text)
+  (let ([b (sql! connection name text)]) (press! "C-c C-b") b))
+
+(define (runs) (map (lambda (text) (%without-times (%without-icon text))) (texts "database-run")))
+
+;; An icon's word is read out and not seen.
+(define (%without-icon text)
+  (let ([word (find (lambda (word) (and (fx>= (string-length text) (string-length word)) (string=? word (substring text 0 (string-length word))))) '("done" "failed" "undone" "did not run to its end" "waiting" "running"))])
+    (if word (substring text (string-length word) (string-length text)) text)))
+(define (message) (let ([found (texts "database-notice")]) (and (pair? found) (car found))))
+
+;; Every time is as long as the machine makes it.
+(define (%without-times text)
+  (let loop ([chars (string->list text)] [kept '()])
+    (cond
+      [(null? chars) (list->string (reverse kept))]
+      [(and (memv (car chars) '(#\, #\<)) (%time-end chars)) => (lambda (rest) (loop rest kept))]
+      [else (loop (cdr chars) (cons (car chars) kept))])))
+
+;; Past ", 12 ms" or ", 1.2 s", where chars begin so.
+(define (%time-end chars)
+  (let loop ([rest (cdr chars)] [digits? #f])
+    (cond
+      [(null? rest) #f]
+      [(memv (car rest) '(#\space #\< #\.)) (loop (cdr rest) digits?)]
+      [(char-numeric? (car rest)) (loop (cdr rest) #t)]
+      [(not digits?) #f]
+      [(and (char=? #\m (car rest)) (pair? (cdr rest)) (char=? #\s (cadr rest))) (cddr rest)]
+      [(and (char=? #\s (car rest)) (or (null? (cdr rest)) (char=? #\, (cadr rest)))) (cdr rest)]
+      [else #f])))
+
+(define (results-view) (find (lambda (v) (database/results:in v)) (layout:views)))
+(define (results-grid) (database/grid:in (results-view)))
+(define (result-rows n)
+  (let ([g (results-grid)] [doc (buffers:document (views:buffer (results-view)))])
+    (map (lambda (i) (map (lambda (k) (let ([range (database/grid:cell-range g i k)]) (document:text doc (car range) (cdr range)))) (iota (database/grid:column-count g)))) (iota (fxmin n (database/grid:rows g))))))
+(define (result-columns) (let ([r (database/grid:relation (results-grid))]) (map (lambda (f) (list (field-name f) (field-type f))) (vector->list (relation-columns r)))))
+
+(define (bars) (texts "database-bar"))

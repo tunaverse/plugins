@@ -282,4 +282,12 @@
   (define sqlite-catalogue
     (make-schema-reader databases schemas objects every-object relation referrers indexes constraints triggers definition
       (lambda (link id) #f)
-      sizes estimate completion)))
+      sizes estimate completion (lambda (link types) (map (lambda (type) #f) types)) 
+      ;; A result does not say what its columns are from, so tables are
+      ;; pairs of a schema and a name here, and columns their own names.
+      (lambda (link tables)
+        (filter values
+          (map (lambda (t)
+                 (let ([key (relation-key (relation link (car t) (cdr t)))])
+                   (and key (for-all key-part-index key) (list t (car t) (cdr t) (map (lambda (part) (cons (key-part-name part) (key-part-name part))) key)))))
+            tables))))))

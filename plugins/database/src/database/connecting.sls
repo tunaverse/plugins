@@ -26,7 +26,7 @@
       [(null? (cdr all)) (cons (car all) #f)]
       [else (cons (ask:choice "Connection: " (map (lambda (name) (cons name name)) all)) #f)])))
 
-(define (%subject-or-ask) (or (subject) (%ask-connection)))
+(define (subject-or-ask) (or (subject) (%ask-connection)))
 
 (define (open-of subject)
   (find (lambda (c) (and (string=? (car subject) (database/definitions:name (database/connections:definition c))) (equal? (cdr subject) (database/connections:database c))))
@@ -40,10 +40,15 @@
 ;; A connection that is lost ends its requests as a cancel does, in
 ;; silence, since its tables say so. Here there may be none to say it.
 (define (look-up! subject key work)
-  (guard (c [(and (cancelled? c) (failure? (cancelled-reason c))) (raise (cancelled-reason c))])
-    (database/session:call (database/connections:lookups (connect! subject)) key work)))
+  (raising-loss (lambda () (database/session:call (database/connections:lookups (connect! subject)) key work))))
+
+(define (raising-loss thunk) (guard (c [(and (cancelled? c) (failure? (cancelled-reason c))) (raise (cancelled-reason c))]) (thunk)))
 
 (define (subject-text subject) (if (cdr subject) (string-append (car subject) "/" (cdr subject)) (car subject)))
+
+(define (join-with-and words)
+  (cond [(null? words) ""] [(null? (cdr words)) (car words)] [(null? (cddr words)) (string-append (car words) " and " (cadr words))]
+        [else (string-append (car words) ", " (join-with-and (cdr words)))]))
 
 ;;; By name
 
@@ -76,7 +81,7 @@
 
 (commands:define-command (go-to-table)
   "Goes to a table, view or function of the connection, read by its name."
-  (let* ([subject (%subject-or-ask)] [objects (look-up! subject #f (lambda (link tell) (read-every-object link)))]
+  (let* ([subject (subject-or-ask)] [objects (look-up! subject #f (lambda (link tell) (read-every-object link)))]
          [objects (filter (lambda (o) (or (rows-object? o) (routine? o))) objects)])
     (show-object! subject
       (completion:read (format "Go to in ~a: " (subject-text subject))
@@ -89,7 +94,7 @@
 
 (commands:define-command (open-database)
   "Opens another database of the connection's server, read by its name, and goes to one of its tables."
-  (let* ([subject (%subject-or-ask)] [d (%definition-named (car subject))])
+  (let* ([subject (subject-or-ask)] [d (%definition-named (car subject))])
     (when (eq? 'sqlite (database/definitions:kind d)) (error 'database/connecting:open-database "A file holds one database"))
     (let* ([all (look-up! (cons (car subject) #f) #f (lambda (link tell) (read-databases link)))]
            [name (ask:choice (format "Database on ~a: " (database/look:host-text d))
@@ -106,22 +111,32 @@
 
 ;;; Connecting again and leaving
 
+(hooks:define-hook leave-queries
+  "Called with a subject, a pair of a connection's name and a database's or #f, and with words for what is about to end its sessions, as \"Disconnect\". An entry asks the user where he would lose something, and returns #f to leave the connection as it is.")
+
+(define (may-leave? subject doing) (for-all (lambda (entry) (entry subject doing)) (hooks:entries leave-queries)))
+
+(define (may-leave-all? name doing)
+  (for-all (lambda (c) (or (not (string=? name (database/definitions:name (database/connections:definition c)))) (may-leave? (cons name (database/connections:database c)) doing))) (database/connections:all)))
+
 (define (%tables-of subject)
   (filter (lambda (g) (let ([t (database/grid:grid-table g)]) (and (equal? (car subject) (database/table:definition-name t)) (equal? (cdr subject) (database/table:database t)))))
           (database/grid:all)))
 
-(commands:define-command (reconnect [subject (%subject-or-ask)])
+(commands:define-command (reconnect [subject (subject-or-ask)])
   "Connects again, whether or not the connection is lost."
   (let ([c (open-of subject)])
-    (when c (database/connections:close! c))
-    (look-up! subject #f (lambda (link tell) (void)))
-    (ask:message (format "Connected to ~a" (subject-text subject)))))
+    (when (or (not c) (may-leave? subject "Connect again"))
+      (when c (database/connections:close! c))
+      (look-up! subject #f (lambda (link tell) (void)))
+      (ask:message (format "Connected to ~a" (subject-text subject))))))
 
-(commands:define-command (disconnect [subject (%subject-or-ask)])
+(commands:define-command (disconnect [subject (subject-or-ask)])
   "Ends the connection. The rows read stay, and g connects again."
   (let ([c (open-of subject)])
     (unless c (error 'database/connecting:disconnect (format "~a is not connected" (subject-text subject))))
-    (database/connections:close! c)
-    (ask:message (format "Disconnected from ~a" (subject-text subject)))))
+    (when (may-leave? subject "Disconnect")
+      (database/connections:close! c)
+      (ask:message (format "Disconnected from ~a" (subject-text subject))))))
 
 (tables:set! completion:annotators object-category %annotator)

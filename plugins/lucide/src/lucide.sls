@@ -15,7 +15,7 @@
     (diff-multiple file-stack) (filter funnel) (robot bot)
     (note sticky-note) (edit pencil) (screen-full maximize)
     (question circle-question-mark) (error circle-x) (pass-filled circle-check) (loading loader-circle)
-    (warning triangle-exclamation-point) (pulse activity) (debug-disconnect unplug)
+    (warning triangle-exclamation-point) (pulse activity) (debug-disconnect unplug) (unlock lock-open)
     (circle-large circle) (debug-stop square) (debug-pause pause) (stop-circle circle-stop) (dash minus)
     (sort-precedence arrow-down-wide-narrow) (arrow-small-up arrow-up) (arrow-small-down arrow-down) (arrow-small-right arrow-right)
     (symbol-class component) (symbol-structure blocks) (symbol-interface plug) (symbol-enum list-ordered)

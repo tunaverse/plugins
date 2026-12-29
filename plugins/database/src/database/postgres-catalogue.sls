@@ -363,6 +363,29 @@
            (foreign-keys link "k.conparentid = 0"))
       (parse-array (one-value link "select current_schemas(true)::text[]"))))
 
+  (define (array-of numbers) (string-append "{" (apply string-append (join "," (map number->string numbers))) "}"))
+
+  (define (types link pairs)
+    (if (null? pairs)
+        '()
+        (map (lambda (row) (vector-ref row 0))
+          (link-query link "select format_type(t, m) from unnest(" (bound (array-of (map car pairs)) "oid[]") ", " (bound (array-of (map cdr pairs)) "int4[]")
+            ") with ordinality as x (t, m, n) order by n"))))
+
+  (define (origins link tables)
+    (filter values
+      (map (lambda (row)
+             (let* ([schema (vector-ref row 1)] [name (vector-ref row 2)] [table (number (vector-ref row 0))] [key (relation-key (relation link schema name))])
+               (and key
+                    (let ([columns (map (lambda (row) (cons (vector-ref row 1) (number (vector-ref row 0))))
+                                     (link-query link "select attnum, attname from pg_attribute where attrelid = " (bound (number->string table) "oid")))])
+                      (list table schema name
+                        (map (lambda (part) (cons (cdr (assoc (key-part-name part) columns)) (key-part-name part))) key))))))
+        (if (null? tables)
+            '()
+            (link-query link "select c.oid, n.nspname, c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind in ('r', 'p') and c.oid = any("
+              (bound (array-of tables) "oid[]") ")")))))
+
   (define postgres-catalogue
     (make-schema-reader databases schemas objects every-object relation referrers indexes constraints triggers definition
-      routine-definition sizes estimate completion)))
+      routine-definition sizes estimate completion types origins)))

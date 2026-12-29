@@ -57,6 +57,29 @@
 
 (define (%dialect-of buffer) (buffers:with-buffer buffer (dialect)))
 
+(define-record-type %known (sealed #t) (fields reading dialect (mutable version)))
+(define %known-buffers (make-weak-eq-hashtable))
+
+(define (%follow-edit! buffer edit)
+  (let ([k (eq-hashtable-ref %known-buffers buffer #f)])
+    (when k
+      (cond
+        [(fx= (fx+ (%known-version k) 1) (buffers:edit-version edit))
+         (reading-forget! (%known-reading k) (buffer-index buffer (buffers:edit-start edit)))
+         (%known-version-set! k (buffers:edit-version edit))]
+        [else (eq-hashtable-delete! %known-buffers buffer)]))))
+
+(define (statement-at-position buffer position)
+  "Returns the statement of buffer that position is in or belongs to, as (sql statements)'s statement-at does, its places indexes in buffer's buffer-text; or #f. Only what was not read since the last edit before it is read."
+  (%check-buffer 'sql:statement-at-position buffer)
+  (let* ([k (eq-hashtable-ref %known-buffers buffer #f)] [d (%dialect-of buffer)] [doc (buffers:document buffer)]
+         [k (if (and k (eq? d (%known-dialect k)) (fx= (%known-version k) (buffers:version buffer))) k (make-%known (make-reading d) d (buffers:version buffer)))])
+    (eq-hashtable-set! %known-buffers buffer k)
+    (reading-statement-at (%known-reading k)
+      (lambda (from to) (document:text doc (buffer-position buffer from) (buffer-position buffer to)))
+      (document:offset doc (document:length doc) (document:unit characters))
+      (buffer-index buffer position))))
+
 (define (%move who n starts? message)
   (unless (and (integer? n) (exact? n))
     (assertion-violation who "not an exact integer" n))
@@ -170,6 +193,7 @@
         (list 'subscription "Subscriptions" faces:variable 'symbol-variable)))
 
 (hooks:add! outline:sources %outline-source)
+(hooks:add! buffers:after-edit %follow-edit!)
 
 (tables:set! syntax:lexers mode %lexer)
 (tables:set! syntax:resumers %lexer
