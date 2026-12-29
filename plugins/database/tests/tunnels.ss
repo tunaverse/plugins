@@ -2,9 +2,18 @@
 (import (tuna) (test) (test-runner) (options) (ask) (processes) (database driver) (database session) (database definitions) (database reach)
         (database connections) (database-test server) (database-test listener))
 
-(define sshd (find file-exists? '("/usr/sbin/sshd" "/usr/bin/sshd")))
-(unless (and sshd (processes:program-path "ssh") (processes:program-path "ssh-keygen"))
-  (test-runner:skip-file "ssh's client and server are not installed"))
+(define mac? (and (memq (machine-type) '(ta6osx tarm64osx)) #t))
+
+;; macOS's own sshd drops a login it was not started by the system to serve,
+;; so a server of the test's own takes Homebrew's or MacPorts'.
+(define sshd
+  (find file-exists? (if mac? '("/opt/homebrew/opt/openssh/sbin/sshd" "/opt/local/sbin/sshd") '("/usr/sbin/sshd" "/usr/bin/sshd"))))
+
+;; The client a Mac's user has, though a newer one may be first on PATH.
+(define ssh (if mac? "/usr/bin/ssh" (processes:program-path "ssh")))
+
+(unless (and sshd ssh (processes:program-path "ssh-keygen"))
+  (test-runner:skip-file (if mac? "there is no OpenSSH server from Homebrew or MacPorts" "ssh's client and server are not installed")))
 (database-test/server:start-postgres!)
 (database-test/server:psql "postgres" "create database shop" "\\c shop")
 
@@ -37,7 +46,7 @@
   "  ControlMaster auto" (string-append "  ControlPath " (home "shared")) "  RequestTTY yes" "  LocalCommand touch /nonexistent"
   "Host bastion" (string-append "  IdentityFile " (home "plain")) "Host locked" (string-append "  IdentityFile " (home "locked")) "Host stranger" "  IdentityFile none")
 (mkdir (home "bin"))
-(write-file! (home "bin/ssh") "#!/bin/sh" (format "exec ~a -F ~a \"$@\"" (processes:program-path "ssh") (home "ssh_config")))
+(write-file! (home "bin/ssh") "#!/bin/sh" (format "exec ~a -F ~a \"$@\"" ssh (home "ssh_config")))
 (chmod (home "bin/ssh") #o755)
 (putenv "PATH" (string-append (home "bin") ":" (getenv "PATH")))
 

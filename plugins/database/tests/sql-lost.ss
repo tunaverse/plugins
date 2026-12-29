@@ -40,13 +40,15 @@
 ;; within ten seconds.
 (define (cut!)
   (database-test/shop:terminate-backends!)
-  (test-runner:wait-until (lambda () (unless (database/editor:loss (editor)) (database/editor:look-now! (editor))) (test-user:settle) (or (database/editor:loss (editor)) (not (database/editor:connected? (editor)))))))
+  (test-runner:wait-until (lambda () (unless (database/editor:loss (editor)) (database/editor:look-now! (editor))) (test-user:settle) (or (database/editor:loss (editor)) (not (database/editor:connected? (editor))))))
+  ;; A session is lost before its buffer has been told of it.
+  (test-user:settle))
 
 (define (settled?) (let ([l (database/editor:loss (editor))]) (not (and l (database/editor:unsettled? l)))))
 
 (define (lose!)
   (cut!)
-  (check (database/editor:loss (editor)))
+  (database-test/shop:wait-until (lambda () (database/editor:loss (editor))))
   (test-runner:wait-until (lambda () (test-user:settle) (settled?))))
 
 ;;; A COMMIT without its answer
@@ -252,9 +254,13 @@
 
 (test "names that cannot be read leave the user's transaction as it was"
   (postgres "do $$ begin for i in 1..400 loop execute format('create table bulk_%s (id int primary key, a text, b text)', i); end loop; end $$")
-  (run! "pg" "a.sql" "begin;\nset local statement_timeout = '1ms';\ncreate table while_short (a int);")
-  (check-equal? 'open (database/editor:transaction (editor)))
-  (run! "pg" "a.sql" "set local statement_timeout = 0;\ninsert into while_short values (1);\ncommit;")
+  ;; The names are read with their foreign keys, which the lock keeps from
+  ;; being read; creating a table with no constraint needs none.
+  (database-test/shop:with-locked "pg_catalog.pg_constraint"
+    (lambda ()
+      (run! "pg" "a.sql" "begin;\nset local lock_timeout = '200ms';\ncreate table while_short (a int);")
+      (check-equal? 'open (database/editor:transaction (editor)))))
+  (run! "pg" "a.sql" "insert into while_short values (1);\ncommit;")
   (check-equal? "1" (postgres "select a from while_short")))
 
 (test "Stop ends the statement it is said of, though the session is at something else"

@@ -302,17 +302,25 @@
       [else (run)]))
 
   ;; What is asked beside the user's statements must not fail his
-  ;; transaction.
-  (define (apart c thunk)
-    (if (eq? 'open (pg-transaction-status c))
-        (begin
-          (pg-execute c "savepoint tuna_apart")
-          (guard (x [(not (connection-gone? x)) (pg-execute c "rollback to savepoint tuna_apart") (pg-execute c "release savepoint tuna_apart") (raise x)])
-            (let ([result (thunk)])
-              (pg-execute c "rollback to savepoint tuna_apart")
-              (pg-execute c "release savepoint tuna_apart")
-              result)))
-        (thunk)))
+  ;; transaction. tidy takes back what a rollback does not. An interrupt is
+  ;; repeated until the request ends, so it can reach the taking back too.
+  (define apart
+    (case-lambda
+      [(c thunk) (apart c thunk (lambda () (void)))]
+      [(c thunk tidy)
+       (define open? (eq? 'open (pg-transaction-status c)))
+       (define over? #f)
+       (define (undo!)
+         (take-back! (lambda () over?)
+           (lambda ()
+             (when open? (pg-execute c "rollback to savepoint tuna_apart"))
+             (tidy)
+             (when open? (pg-execute c "release savepoint tuna_apart"))
+             (set! over? #t))))
+       (when open? (pg-execute c "savepoint tuna_apart"))
+       (let ([result (guard (x [(not (connection-gone? x)) (undo!) (raise x)]) (thunk))])
+         (undo!)
+         result)]))
 
   (define prepare-words "prepare tuna_statement as ")
 
@@ -323,23 +331,21 @@
     (define c (open-connection h))
     (define prepared? #f)
     (define (forget!)
-      (when prepared? (take-back! (lambda () (not prepared?)) (lambda () (pg-execute c "deallocate tuna_statement") (set! prepared? #f)))))
+      (when prepared? (pg-execute c "deallocate tuna_statement") (set! prepared? #f)))
     (define (failure-of-prepare x)
       (let ([r (pg-error-report x)] [offset (pg-error-offset x)])
         (failure-of (kind-of (pg-report-sqlstate r)) (pg-report-sqlstate r) (pg-report-text r) (pg-report-detail r) (pg-report-hint r)
           (and offset (fxmax 0 (fx- offset (string-length prepare-words)))) (pg-report-context r))))
     (if (eq? 'failed (pg-transaction-status c))
         (make-list count #f)
-        (let ([types (guard (x [(not (connection-gone? x)) (forget!) (raise x)])
-                       (apart c
-                         (lambda ()
-                           (guard (x [(and (pg-error? x) (not (pg-connection-error? x)) (not (pg-interrupt-error? x))) (raise (failure-of-prepare x))])
-                             (pg-execute c (string-append prepare-words sql)))
-                           (set! prepared? #t)
-                           (map (lambda (row) (vector-ref row 0))
-                             (pg-rows c "select format_type(t, null) from pg_prepared_statements, unnest(parameter_types) with ordinality as p (t, n) where name = 'tuna_statement' order by n")))))])
-          (forget!)
-          types)))
+        (apart c
+          (lambda ()
+            (guard (x [(and (pg-error? x) (not (pg-connection-error? x)) (not (pg-interrupt-error? x))) (raise (failure-of-prepare x))])
+              (pg-execute c (string-append prepare-words sql)))
+            (set! prepared? #t)
+            (map (lambda (row) (vector-ref row 0))
+              (pg-rows c "select format_type(t, null) from pg_prepared_statements, unnest(parameter_types) with ordinality as p (t, n) where name = 'tuna_statement' order by n")))
+          forget!)))
 
   (define (touched h sql arguments)
     (define c (open-connection h))

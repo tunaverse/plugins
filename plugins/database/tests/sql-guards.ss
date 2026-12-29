@@ -183,6 +183,54 @@
   (answer! "12") (check-says (question) ":b") (answer! "007") (check-says (question) "?3") (press! "C-c C-n")
   (check-equal? '(("12" "007" "" "integer" "text" "null" "007")) (rows 1)))
 
+(test "keys typed before a parameter's prompt shows go to it, not into the SQL"
+  ;; A first connect may ask for a password, so only a connected session holds them.
+  (run! "pg" "a.sql" "select 1")
+  (sql! "pg" "a.sql" "select :ahead::text")
+  (test-user:press-together! "C-c C-c a b RET")
+  (database-test/shop:wait-until (lambda () (test-user:settle) (pair? (runs))))
+  (database-test/shop:rest!)
+  (check-equal? '(#f "select :ahead::text" (("ab"))) (list (question) (sql:buffer-text (buffers:find "a.sql")) (rows 1))))
+
+(define (preparing) (postgres "select count(*) from pg_stat_activity where state = 'active' and query like 'prepare tuna_statement%'"))
+
+(test "a locked table holds the keys a second, the types are given up at the server, and the prompt asks without"
+  (let ([text "select total from orders where id = :locked"])
+    (sql! "pg" "a.sql" text)
+    (database-test/shop:with-locked "orders"
+      (lambda ()
+        (test-user:press! "C-c C-c")
+        (database-test/shop:wait-until question)
+        (check-equal? "locked (C-c C-n for NULL): " (question))
+        (test-runner:wait-for-value "0" preparing)
+        (test-user:press! "C-g")))
+    (database-test/shop:rest!)
+    (database-test/shop:with-locked "orders"
+      (lambda ()
+        (test-user:press-together! "C-c C-c 1 6 0 RET")
+        (database-test/shop:wait-until (lambda () (test-user:settle) (database/runs:running (editor))))
+        (check-equal? (list #f text) (list (question) (sql:buffer-text (buffers:find "a.sql"))))))
+    (database-test/shop:rest!)
+    (check-equal? '(("63.00")) (rows 1))))
+
+(test "giving the types up leaves the user's transaction open"
+  (run! "pg" "a.sql" "begin;\ninsert into blank values (41, 'x');")
+  (sql! "pg" "a.sql" "select total from orders where id = :kept")
+  (database-test/shop:with-locked "orders"
+    (lambda ()
+      (test-user:press! "C-c C-c")
+      (database-test/shop:wait-until question)
+      (check-equal? "kept (C-c C-n for NULL): " (question))
+      (test-runner:wait-for-value "0" preparing)
+      (check-equal? 'open (database/editor:transaction (editor)))
+      (test-user:type! "161")
+      (test-user:press! "RET")))
+  (database-test/shop:rest!)
+  (check-equal? '(("64.00")) (rows 1))
+  (check-equal? 'open (database/editor:transaction (editor)))
+  (press! "C-c C-t c")
+  (check-equal? "1" (postgres "select count(*) from blank where id = 41")))
+
 (test "a running statement leaves typing free, and is stopped at the server"
   (sql! "pg" "a.sql" "select pg_sleep(60);\n")
   (test-user:press! "C-c C-c")

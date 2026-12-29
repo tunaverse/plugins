@@ -99,6 +99,12 @@
 (define (%row key label told . contents) (apply %entry (list (cons 'key key) (cons 'label label) (cons 'told told)) (append contents (list "\n"))))
 (define (%one-of name . choices) (%choices (list (cons 'key name) (cons 'name name) (cons 'of choices))))
 
+(define %container-hint
+  (string-append "A container on this computer, of Docker or Podman. Its address is looked up each time, so it may change."
+    (if (memq (machine-type) '(ta6osx tarm64osx))
+        " On a Mac, Docker Desktop and Podman keep that address to their own virtual machine: publish the container's port and connect directly to this computer."
+        "")))
+
 (define %encryptions '((prefer . "When offered") (disable . "Off") (require . "Required") (verify-full . "Required, server verified")))
 
 (define (%datums form values)
@@ -120,8 +126,7 @@
           (case way
             [(ssh) (list (%row 'ssh "SSH host" "Any name ssh knows, with ~/.ssh/config and its agent: ssh itself makes the tunnel. The host below is as that machine sees it."
                            (%field 'ssh "18rem" "user@host" (v 'ssh))))]
-            [(container) (list (%row 'container "Container" "A container on this computer, of Docker or Podman. Its address is looked up each time, so it may change."
-                                 (%field 'container "18rem" "its name" (v 'container))))]
+            [(container) (list (%row 'container "Container" %container-hint (%field 'container "18rem" "its name" (v 'container))))]
             [else '()])
           (list
             (if (eq? way 'container)

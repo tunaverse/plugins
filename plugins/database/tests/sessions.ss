@@ -284,7 +284,8 @@
       (timers:sleep 0.5))))
 
 (test "an idle session closes when it holds nothing, and opens again by itself"
-  (test-runner:wait-until (lambda () (string=? "1\n" (database-test/server:psql "busy" "select 1"))))
+  ;; The server starts anew after a backend is killed, and refuses until it has.
+  (test-runner:wait-until (lambda () (guard (c [(error? c) #f]) (string=? "1\n" (database-test/server:psql "busy" "select 1")))))
   (let ([s (postgres-session 1)])
     (define (count-backends) (database-test/server:psql "postgres" "select count(*) from pg_stat_activity where datname = 'busy'"))
     (one-value s "select 1")

@@ -9,4 +9,7 @@
 (database-test/shop:press! "V")
 (database-test/shop:press! "e C-a C-k")
 (database-test/shop:type! "z")
-(database-test/shop:press! "RET x")
+(database-test/shop:press! "RET")
+;; The value is read by the database before the change waits.
+(database-test/shop:wait-until (lambda () (equal? (database-test/shop:said) "1 change waits: x shows the SQL")))
+(database-test/shop:press! "x")

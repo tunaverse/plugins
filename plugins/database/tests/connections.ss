@@ -179,15 +179,15 @@
 (define (with-programs!) (putenv "PATH" (string-append (home "bin") ":" path-before)))
 
 (test "a container is found by its name, by docker or podman, and what is wrong with it said"
-  (script! "docker" "case \"$6\" in" "shop-db-1) echo 'true 127.0.0.9 172.19.0.4';;" "stopped) echo 'false ';;" "lonely) echo 'true ';;"
+  (script! "docker" "case \"$6\" in" "shop-db-1) echo 'true 127.0.0.1 172.19.0.4';;" "stopped) echo 'false ';;" "lonely) echo 'true ';;"
     "*) echo \"Error: No such container: $6\" >&2; exit 1;;" "esac")
   (script! "podman" "case \"$6\" in" "other) echo 'true 10.88.0.2';;" "*) echo \"Error: no such container $6\" >&2; exit 125;;" "esac")
   (with-programs!)
   (let ([said (lambda (name) (guard (c [(failure? c) (failure-message c)]) (database/reach:container-address name)))])
-    (check-equal? '("127.0.0.9" "10.88.0.2" "the container stopped is not running" "the container lonely has no address this computer can reach; publish its port and connect to localhost" "docker: Error: No such container: nobody")
+    (check-equal? '("127.0.0.1" "10.88.0.2" "the container stopped is not running" "the container lonely has no address this computer can reach; publish its port and connect to localhost" "docker: Error: No such container: nobody")
       (map said '("shop-db-1" "other" "stopped" "lonely" "nobody"))))
   (let ([c (database/connections:open (define-connection "contained" '(container "shop-db-1") #f 'file '("port" . "1")))])
-    (check-equal? "connection to server at \"127.0.0.9\", port 1 failed: Connection refused" (loss (database/connections:rows c)))
+    (check-equal? "connection to server at \"127.0.0.1\", port 1 failed: Connection refused" (loss (database/connections:rows c)))
     (close-all!)))
 
 (test "a server that wants no password, or is not there, asks for none"

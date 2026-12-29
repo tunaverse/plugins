@@ -211,7 +211,8 @@
 
 (test "a plan stands while the user is asked whether its statement may be run"
   (sql! "pg" "a.sql" "delete from blank")
-  (press! "C-c C-p m")
+  (press! "C-c C-p")
+  (press! "m")
   (check-says (question) "Measuring runs “delete from blank”")
   (check-says (cadr (bars)) "Estimated, not run; waits for your answer")
   (check (not (contains? (cadr (bars)) "Stop")))

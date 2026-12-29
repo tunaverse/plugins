@@ -298,8 +298,12 @@
          (directory-list folder))))
 
 (define (holds? path text)
-  (let* ([bytes (call-with-port (open-file-input-port path) get-bytevector-all)])
+  ;; A file being saved is renamed into place, so it may be gone by now.
+  (let* ([bytes (guard (c [(i/o-file-does-not-exist-error? c) #f]) (call-with-port (open-file-input-port path) get-bytevector-all))])
     (and (bytevector? bytes) (contains? (bytevector->string bytes (make-transcoder (latin-1-codec))) text))))
+
+(define (being-saved? path)
+  (let ([n (string-length path)]) (and (> n 4) (string=? ".new" (substring path (- n 4) n)))))
 
 (test "a password pasted or typed in the form is in no kill, undo, record of keys nor file, and leaves the form as it is left"
   (form!)
@@ -323,6 +327,9 @@
     ;; What was saved before this is on disk once this is.
     (kill-ring:push! (list "the last kill"))
     (test-runner:wait-until (lambda () (exists (lambda (path) (holds? path "the last kill")) (everything-under (string-append (getenv "HOME") "/.local")))))
+    ;; What is still being saved is read once it is in its place.
+    (test-user:settle)
+    (test-runner:wait-until (lambda () (not (exists being-saved? (everything-under (string-append (getenv "HOME") "/.local"))))))
     (check-equal? '() (filter (lambda (path) (holds? path "hush")) (append (everything-under (string-append (getenv "HOME") "/.local")) (let ([cache (string-append (getenv "HOME") "/.cache")]) (if (file-directory? cache) (everything-under cache) '())))))
     (layout:switch-to-buffer b)
     (press! "C-c C-k")))

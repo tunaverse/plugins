@@ -165,7 +165,7 @@
   (let ([value (shown)])
     (layout:select! (grid-view "pg" "orders"))
     (test-user:settle)
-    (press! "x C-c C-c")
+    (press! "x") (press! "C-c C-c")
     (check-equal? '() (waiting "pg"))
     (layout:select! (find (lambda (v) (equal? value (buffers:name (views:buffer v)))) (layout:views)))
     (test-user:settle)

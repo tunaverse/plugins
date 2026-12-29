@@ -162,11 +162,15 @@ jobs:
             curl -fsSL "https://github.com/fish-shell/fish-shell/releases/download/4.6.0/fish-4.6.0-linux-$a.tar.xz" | tar xJ -C ~/.local/bin fish
           else
             if [ "${{ matrix.name }}" = macos-x86-64 ]; then
-              sudo port -N install ripgrep bash fish ccache postgresql18-server
+              sudo port -N install ripgrep bash fish ccache postgresql18-server openssh
             else
-              brew install ripgrep bash fish ccache notmuch isync dovecot msmtp postgresql@18 pgbouncer
+              brew install ripgrep bash fish ccache notmuch isync dovecot msmtp postgresql@18 pgbouncer openssh
               echo "$(brew --prefix)/sbin" >> "$GITHUB_PATH"
             fi
+            # OpenSSH's server is for database's tunnel test, since macOS's
+            # ends every session when a program starts it. Tests otherwise
+            # keep the Mac's own ssh, as a user has.
+            for p in ssh ssh-add ssh-agent ssh-keygen ssh-keyscan scp sftp; do ln -s "/usr/bin/$p" ~/.local/bin/; done
             curl -fsSL "https://github.com/Wilfred/difftastic/releases/download/0.68.0/difft-${a/arm64/aarch64}-apple-darwin.tar.gz" | tar xz -C ~/.local/bin difft
           fi
           python3 -m venv ~/python-servers

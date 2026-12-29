@@ -23,12 +23,14 @@
 
 (define (cut!)
   (database-test/shop:terminate-backends!)
-  (test-runner:wait-until (lambda () (unless (database/editor:loss (editor)) (database/editor:look-now! (editor))) (test-user:settle) (or (database/editor:loss (editor)) (not (database/editor:connected? (editor)))))))
+  (test-runner:wait-until (lambda () (unless (database/editor:loss (editor)) (database/editor:look-now! (editor))) (test-user:settle) (or (database/editor:loss (editor)) (not (database/editor:connected? (editor))))))
+  ;; A session is lost before its buffer has been told of it.
+  (test-user:settle))
 
 (define (check-held! setting . names)
   (run! "pg" "a.sql" setting)
   (cut!)
-  (check (database/editor:loss (editor)))
+  (database-test/shop:wait-until (lambda () (database/editor:loss (editor))))
   (sql! "pg" "a.sql" "delete from blank")
   (apply check-says (refused-by (lambda () (press! "C-c C-c"))) "what was set is gone" "C-c C-i goes on" names)
   (press! "C-c C-i"))

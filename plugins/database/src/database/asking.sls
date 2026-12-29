@@ -1,6 +1,6 @@
 #!tuna
 (plugin (database asking))
-(import (views) (layout) (minibuffer) (commands) (keys) (tables) (options) (ask)
+(import (views) (layout) (minibuffer) (commands) (keys) (tables) (options) (ask) (timers) (web)
         (only (sql parameters) statement-parameters bind-parameters sql-parameter-name)
         (database shown) (database driver) (database catalogue) (database session) (database connecting) (database going) (database editor) (database runs) (database results))
 
@@ -78,6 +78,32 @@
             (let ([most (if (member verb '("create" "prepare")) 0 (fold-left (lambda (most p) (fxmax most (or (%positional (sql-parameter-name p)) 0))) 0 (statement-parameters sql 'postgres)))])
               (values (map (lambda (i) (format "$~a" (fx+ i 1))) (iota most)) sql values))))))
 
+;; Keys typed behind the command are for its prompts, so they are held
+;; while the server is asked for the types. A locked table can keep it from
+;; answering for as long as the lock lasts, and the types are only a help,
+;; so the prompts then go without them rather than hold every key in Tuna.
+(define %type-seconds 1)
+
+;; Cancelling ask is what stops its request at the server.
+(define (%within seconds late ask)
+  (let* ([late? #f]
+         [task (spawn-task (lambda (restore) (guard (c [(not (cancelled? c)) (cons 'raised c)]) (cons 'returned (restore ask)))))]
+         [limit (timers:run-after seconds (lambda () (set! late? #t) (cancel-task task)))])
+    (dynamic-wind
+      void
+      (lambda ()
+        (let-values ([(how detail) (join-task task)])
+          (cond
+            [(eq? how 'returned)
+             (let ([end (car detail)])
+               (if (eq? (car end) 'raised) (raise (cdr end)) (cdr end)))]
+            [late? late]
+            [else (raise (make-cancelled detail))])))
+      (lambda ()
+        (unless (memq (task-state (current-task)) '(paused woken))
+          (timers:cancel! limit)
+          (cancel-task task))))))
+
 ;; What the server says of the parameters: their types' names, #f for those
 ;; not known, or its failure for a statement that is wrong whatever their
 ;; values, which class 42 is but for types that it could not guess. Asked
@@ -86,13 +112,20 @@
   (let ([none (make-list count #f)])
     (if (or (eq? 'sqlite (database/editor:kind e)) (database/runs:running e))
         none
-        (database/connecting:raising-loss
-          (lambda ()
-            (database/session:call (database/editor:session! e era) #f
-              (lambda (link tell)
-                (guard (c [(and (failure? c) (not (memq (failure-kind c) '(lost interrupted)))) (if (%mistaken? c) c none)])
-                  (link-parameter-types link sent count)))
-              (database/editor:link e)))))))
+        (let* ([session (database/editor:session! e era)]
+               [ask (lambda ()
+                      (database/connecting:raising-loss
+                        (lambda ()
+                          (database/session:call session #f
+                            (lambda (link tell)
+                              (guard (c [(and (failure? c) (not (memq (failure-kind c) '(lost interrupted)))) (if (%mistaken? c) c none)])
+                                (link-parameter-types link sent count)))
+                            (database/editor:link e)))))])
+          ;; Connecting may ask for a password, at a prompt that held keys
+          ;; would never reach.
+          (if (memq (database/session:state session) '(ready busy))
+              (web:holding-input 'database/asking:with-values (lambda () (%within %type-seconds none ask)))
+              (ask))))))
 
 (define (%mistaken? c)
   (let ([code (failure-code c)]) (and (string? code) (fx= 5 (string-length code)) (string=? "42" (substring code 0 2)) (not (member code '("42P18" "42P08"))))))

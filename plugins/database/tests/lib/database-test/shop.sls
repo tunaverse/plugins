@@ -81,7 +81,18 @@
   (test-user:settle))
 
 (define (busy?) (or (and (not (minibuffer:current-prompt)) (exists database/runs:working? (database/editor:all))) (%sessions-busy?)))
-(define (%sessions-busy?) (exists (lambda (c) (exists (lambda (s) (memq (database/session:state s) '(connecting busy))) (database/connections:sessions c))) (database/connections:all)))
+(define (%sessions-busy?) (exists (lambda (c) (exists %pending (database/connections:sessions c))) (database/connections:all)))
+
+;; A request waits in its session, whose state is not busy yet, until the
+;; session's thread takes it up, which a loaded machine may be slow to do.
+;; The procedure is kept: making it anew at each look takes longer than the
+;; look, and rest! looks often.
+(define %pending
+  (let ([look #f])
+    (lambda (s)
+      (unless look
+        (set! look (eval-in-module '(lambda (s) (or (eq? (%session-state s) 'connecting) (pair? (%session-queue s)) (and (%session-current s) #t))) '(database session))))
+      (look s))))
 
 (define (rest!)
   (test-user:settle)

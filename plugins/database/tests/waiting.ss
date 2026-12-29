@@ -157,7 +157,11 @@
   (type! "customers")
   (press! "RET")
   (check-equal? "pg:customers" (shown))
-  (press! "r M-, M-,")
+  (press! "r")
+  (check-equal? "pg:orders" (shown))
+  (press! "M-,")
+  (check-equal? "pg:customers" (shown))
+  (press! "M-,")
   (check-equal? '("pg:orders" ("total" "54.00")) (list (shown) (cell)))
   (check-equal? "151" (car (database-test/shop:row (let-values ([(i k) (database/grid:point-cell (database-test/shop:grid) (view))]) i)))))
 
