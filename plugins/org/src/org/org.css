@@ -1,0 +1,243 @@
+@layer defaults, themes, preferences;
+
+@layer defaults.faces {
+  [data-face="org.level-1"] {
+    color: var(--org-level-1-color, var(--tuna-blue-11));
+    background-color: var(--org-level-1-background, revert-layer);
+    font-weight: var(--org-level-1-font-weight, var(--tuna-font-weight-bold));
+    font-style: var(--org-level-1-font-style, revert-layer);
+    font-family: var(--org-level-1-font-family, revert-layer);
+    font-size: var(--org-level-1-font-size, revert-layer);
+    text-decoration: var(--org-level-1-text-decoration, revert-layer);
+  }
+
+  [data-face="org.level-2"] {
+    color: var(--org-level-2-color, var(--tuna-violet-11));
+    background-color: var(--org-level-2-background, revert-layer);
+    font-weight: var(--org-level-2-font-weight, var(--tuna-font-weight-bold));
+    font-style: var(--org-level-2-font-style, revert-layer);
+    font-family: var(--org-level-2-font-family, revert-layer);
+    font-size: var(--org-level-2-font-size, revert-layer);
+    text-decoration: var(--org-level-2-text-decoration, revert-layer);
+  }
+
+  [data-face="org.level-3"] {
+    color: var(--org-level-3-color, var(--tuna-teal-11));
+    background-color: var(--org-level-3-background, revert-layer);
+    font-weight: var(--org-level-3-font-weight, var(--tuna-font-weight-bold));
+    font-style: var(--org-level-3-font-style, revert-layer);
+    font-family: var(--org-level-3-font-family, revert-layer);
+    font-size: var(--org-level-3-font-size, revert-layer);
+    text-decoration: var(--org-level-3-text-decoration, revert-layer);
+  }
+
+  [data-face="org.level-4"] {
+    color: var(--org-level-4-color, var(--tuna-pink-11));
+    background-color: var(--org-level-4-background, revert-layer);
+    font-weight: var(--org-level-4-font-weight, var(--tuna-font-weight-bold));
+    font-style: var(--org-level-4-font-style, revert-layer);
+    font-family: var(--org-level-4-font-family, revert-layer);
+    font-size: var(--org-level-4-font-size, revert-layer);
+    text-decoration: var(--org-level-4-text-decoration, revert-layer);
+  }
+
+  [data-face="org.level-5"] {
+    color: var(--org-level-5-color, var(--tuna-indigo-11));
+    background-color: var(--org-level-5-background, revert-layer);
+    font-weight: var(--org-level-5-font-weight, var(--tuna-font-weight-bold));
+    font-style: var(--org-level-5-font-style, revert-layer);
+    font-family: var(--org-level-5-font-family, revert-layer);
+    font-size: var(--org-level-5-font-size, revert-layer);
+    text-decoration: var(--org-level-5-text-decoration, revert-layer);
+  }
+
+  [data-face="org.level-6"] {
+    color: var(--org-level-6-color, var(--tuna-brown-11));
+    background-color: var(--org-level-6-background, revert-layer);
+    font-weight: var(--org-level-6-font-weight, var(--tuna-font-weight-bold));
+    font-style: var(--org-level-6-font-style, revert-layer);
+    font-family: var(--org-level-6-font-family, revert-layer);
+    font-size: var(--org-level-6-font-size, revert-layer);
+    text-decoration: var(--org-level-6-text-decoration, revert-layer);
+  }
+
+  [data-face="org.level-7"] {
+    color: var(--org-level-7-color, var(--tuna-cyan-11));
+    background-color: var(--org-level-7-background, revert-layer);
+    font-weight: var(--org-level-7-font-weight, var(--tuna-font-weight-bold));
+    font-style: var(--org-level-7-font-style, revert-layer);
+    font-family: var(--org-level-7-font-family, revert-layer);
+    font-size: var(--org-level-7-font-size, revert-layer);
+    text-decoration: var(--org-level-7-text-decoration, revert-layer);
+  }
+
+  [data-face="org.level-8"] {
+    color: var(--org-level-8-color, var(--tuna-text-muted));
+    background-color: var(--org-level-8-background, revert-layer);
+    font-weight: var(--org-level-8-font-weight, var(--tuna-font-weight-bold));
+    font-style: var(--org-level-8-font-style, revert-layer);
+    font-family: var(--org-level-8-font-family, revert-layer);
+    font-size: var(--org-level-8-font-size, revert-layer);
+    text-decoration: var(--org-level-8-text-decoration, revert-layer);
+  }
+
+  [data-face="org.title"] {
+    color: var(--org-title-color, var(--tuna-green-11));
+    background-color: var(--org-title-background, revert-layer);
+    font-weight: var(--org-title-font-weight, var(--tuna-font-weight-bold));
+    font-style: var(--org-title-font-style, revert-layer);
+    font-family: var(--org-title-font-family, revert-layer);
+    font-size: var(--org-title-font-size, revert-layer);
+    text-decoration: var(--org-title-text-decoration, revert-layer);
+  }
+
+  [data-face="org.todo"] {
+    color: var(--org-todo-color, var(--tuna-red-11));
+    background-color: var(--org-todo-background, revert-layer);
+    font-weight: var(--org-todo-font-weight, var(--tuna-font-weight-bold));
+    font-style: var(--org-todo-font-style, revert-layer);
+    font-family: var(--org-todo-font-family, revert-layer);
+    font-size: var(--org-todo-font-size, revert-layer);
+    text-decoration: var(--org-todo-text-decoration, revert-layer);
+  }
+
+  [data-face="org.done"] {
+    color: var(--org-done-color, var(--tuna-green-11));
+    background-color: var(--org-done-background, revert-layer);
+    font-weight: var(--org-done-font-weight, var(--tuna-font-weight-bold));
+    font-style: var(--org-done-font-style, revert-layer);
+    font-family: var(--org-done-font-family, revert-layer);
+    font-size: var(--org-done-font-size, revert-layer);
+    text-decoration: var(--org-done-text-decoration, revert-layer);
+  }
+
+  [data-face="org.priority"] {
+    color: var(--org-priority-color, var(--tuna-purple-11));
+    background-color: var(--org-priority-background, revert-layer);
+    font-weight: var(--org-priority-font-weight, revert-layer);
+    font-style: var(--org-priority-font-style, revert-layer);
+    font-family: var(--org-priority-font-family, revert-layer);
+    font-size: var(--org-priority-font-size, revert-layer);
+    text-decoration: var(--org-priority-text-decoration, revert-layer);
+  }
+
+  [data-face="org.tag"] {
+    color: var(--org-tag-color, var(--tuna-purple-11));
+    background-color: var(--org-tag-background, revert-layer);
+    font-weight: var(--org-tag-font-weight, var(--tuna-font-weight-bold));
+    font-style: var(--org-tag-font-style, revert-layer);
+    font-family: var(--org-tag-font-family, revert-layer);
+    font-size: var(--org-tag-font-size, revert-layer);
+    text-decoration: var(--org-tag-text-decoration, revert-layer);
+  }
+
+  [data-face="org.verbatim"] {
+    color: var(--org-verbatim-color, var(--tuna-brown-11));
+    background-color: var(--org-verbatim-background, revert-layer);
+    font-weight: var(--org-verbatim-font-weight, revert-layer);
+    font-style: var(--org-verbatim-font-style, revert-layer);
+    font-family: var(--org-verbatim-font-family, revert-layer);
+    font-size: var(--org-verbatim-font-size, revert-layer);
+    text-decoration: var(--org-verbatim-text-decoration, revert-layer);
+  }
+
+  [data-face="org.bullet"] {
+    color: var(--org-bullet-color, var(--tuna-text-muted));
+    background-color: var(--org-bullet-background, revert-layer);
+    font-weight: var(--org-bullet-font-weight, var(--tuna-font-weight-bold));
+    font-style: var(--org-bullet-font-style, revert-layer);
+    font-family: var(--org-bullet-font-family, revert-layer);
+    font-size: var(--org-bullet-font-size, revert-layer);
+    text-decoration: var(--org-bullet-text-decoration, revert-layer);
+  }
+
+  [data-face="org.checkbox"] {
+    color: var(--org-checkbox-color, var(--tuna-amber-11));
+    background-color: var(--org-checkbox-background, revert-layer);
+    font-weight: var(--org-checkbox-font-weight, var(--tuna-font-weight-bold));
+    font-style: var(--org-checkbox-font-style, revert-layer);
+    font-family: var(--org-checkbox-font-family, revert-layer);
+    font-size: var(--org-checkbox-font-size, revert-layer);
+    text-decoration: var(--org-checkbox-text-decoration, revert-layer);
+  }
+
+  [data-face="org.table"] {
+    color: var(--org-table-color, var(--tuna-indigo-11));
+    background-color: var(--org-table-background, revert-layer);
+    font-weight: var(--org-table-font-weight, revert-layer);
+    font-style: var(--org-table-font-style, revert-layer);
+    font-family: var(--org-table-font-family, revert-layer);
+    font-size: var(--org-table-font-size, revert-layer);
+    text-decoration: var(--org-table-text-decoration, revert-layer);
+  }
+
+  [data-face="org.rule"] {
+    color: var(--org-rule-color, var(--tuna-text-muted));
+    background-color: var(--org-rule-background, revert-layer);
+    font-weight: var(--org-rule-font-weight, revert-layer);
+    font-style: var(--org-rule-font-style, revert-layer);
+    font-family: var(--org-rule-font-family, revert-layer);
+    font-size: var(--org-rule-font-size, revert-layer);
+    text-decoration: var(--org-rule-text-decoration, revert-layer);
+  }
+
+  [data-face="org.date"] {
+    color: var(--org-date-color, var(--tuna-teal-11));
+    background-color: var(--org-date-background, revert-layer);
+    font-weight: var(--org-date-font-weight, revert-layer);
+    font-style: var(--org-date-font-style, revert-layer);
+    font-family: var(--org-date-font-family, revert-layer);
+    font-size: var(--org-date-font-size, revert-layer);
+    text-decoration: var(--org-date-text-decoration, revert-layer);
+  }
+
+  [data-face="org.drawer"] {
+    color: var(--org-drawer-color, var(--tuna-blue-11));
+    background-color: var(--org-drawer-background, revert-layer);
+    font-weight: var(--org-drawer-font-weight, revert-layer);
+    font-style: var(--org-drawer-font-style, revert-layer);
+    font-family: var(--org-drawer-font-family, revert-layer);
+    font-size: var(--org-drawer-font-size, revert-layer);
+    text-decoration: var(--org-drawer-text-decoration, revert-layer);
+  }
+
+  [data-face="org.keyword"] {
+    color: var(--org-keyword-color, var(--tuna-text-muted));
+    background-color: var(--org-keyword-background, revert-layer);
+    font-weight: var(--org-keyword-font-weight, revert-layer);
+    font-style: var(--org-keyword-font-style, revert-layer);
+    font-family: var(--org-keyword-font-family, revert-layer);
+    font-size: var(--org-keyword-font-size, revert-layer);
+    text-decoration: var(--org-keyword-text-decoration, revert-layer);
+  }
+
+  [data-face="org.value"] {
+    color: var(--org-value-color, var(--tuna-indigo-11));
+    background-color: var(--org-value-background, revert-layer);
+    font-weight: var(--org-value-font-weight, revert-layer);
+    font-style: var(--org-value-font-style, revert-layer);
+    font-family: var(--org-value-font-family, revert-layer);
+    font-size: var(--org-value-font-size, revert-layer);
+    text-decoration: var(--org-value-text-decoration, revert-layer);
+  }
+
+  [data-face="org.delimiter"] {
+    color: var(--org-delimiter-color, var(--tuna-text-muted));
+    background-color: var(--org-delimiter-background, var(--tuna-surface-subtle));
+    font-weight: var(--org-delimiter-font-weight, revert-layer);
+    font-style: var(--org-delimiter-font-style, revert-layer);
+    font-family: var(--org-delimiter-font-family, revert-layer);
+    font-size: var(--org-delimiter-font-size, revert-layer);
+    text-decoration: var(--org-delimiter-text-decoration, revert-layer);
+  }
+
+  [data-face="org.block"] {
+    color: var(--org-block-color, revert-layer);
+    background-color: var(--org-block-background, var(--tuna-surface-subtle));
+    font-weight: var(--org-block-font-weight, revert-layer);
+    font-style: var(--org-block-font-style, revert-layer);
+    font-family: var(--org-block-font-family, revert-layer);
+    font-size: var(--org-block-font-size, revert-layer);
+    text-decoration: var(--org-block-text-decoration, revert-layer);
+  }
+}

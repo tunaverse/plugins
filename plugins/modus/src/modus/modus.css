@@ -159,6 +159,8 @@
     --modus-fg-heading-4: light-dark(#721045, #feacd0);
     --modus-fg-heading-5: light-dark(#2a5045, #88ca9f);
     --modus-fg-heading-6: light-dark(#7f0000, #ef8386);
+    --modus-fg-heading-7: light-dark(#32548f, #9ac8e0);
+    --modus-fg-prose-verbatim: light-dark(#894000, #f78fe7);
     --modus-bg-search-current: light-dark(#f3d000, #7a6100);
     --modus-bg-search-lazy: light-dark(#a4d5f9, #2266ae);
     --modus-fg-search-current: light-dark(#000000, #ffffff);
@@ -341,5 +343,30 @@
     --show-paren-match-background: var(--modus-bg-paren-match);
     --which-key-key-color: var(--modus-keybind);
     --which-key-label-color: var(--modus-type);
+    --org-level-1-color: var(--modus-fg-heading-1);
+    --org-level-2-color: var(--modus-fg-heading-2);
+    --org-level-3-color: var(--modus-fg-heading-3);
+    --org-level-4-color: var(--modus-fg-heading-4);
+    --org-level-5-color: var(--modus-fg-heading-5);
+    --org-level-6-color: var(--modus-fg-heading-6);
+    --org-level-7-color: var(--modus-fg-heading-7);
+    --org-level-8-color: var(--modus-fg-dim);
+    --org-title-color: var(--modus-fg-heading-0);
+    --org-todo-color: var(--modus-red);
+    --org-done-color: var(--modus-green);
+    --org-priority-color: var(--modus-magenta-faint);
+    --org-tag-color: var(--modus-magenta-faint);
+    --org-verbatim-color: var(--modus-fg-prose-verbatim);
+    --org-bullet-color: var(--modus-fg-dim);
+    --org-checkbox-color: var(--modus-warning);
+    --org-table-color: var(--modus-fg-alt);
+    --org-rule-color: var(--modus-fg-dim);
+    --org-date-color: var(--modus-cyan);
+    --org-drawer-color: var(--modus-fg-dim);
+    --org-keyword-color: var(--modus-fg-dim);
+    --org-value-color: var(--modus-fg-alt);
+    --org-delimiter-color: var(--modus-fg-dim);
+    --org-delimiter-background: var(--modus-bg-dim);
+    --org-block-background: var(--modus-bg-dim);
   }
 }

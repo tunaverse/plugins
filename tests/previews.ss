@@ -18,7 +18,7 @@
         (javascript) (jetbrains-mono) (jobs) (json-language) (jsonrpc) (jump-history) (kdl) (key-bar) (keys) (kill-ring)
         (languages) (layout) (layout-float) (layout-split) (layout-tabs) (layout-tree) (lilex) (line-picker) (lisp-indentation) (lossage)
         (lsp) (lua) (lucide) (machine) (mail) (makefile) (map) (markdown) (markdown-completion) (material-icons) (metrics)
-        (minibuffer) (mode-icons) (modes) (modus) (native) (next-error) (nix) (occur) (options) (outline)
+        (minibuffer) (mode-icons) (modes) (modus) (native) (next-error) (nix) (occur) (options) (org) (outline)
         (outline-list) (outline-picker) (owned) (paths) (persist-text-scale) (pi) (plain-data)
         (plex-sans) (plugin-commands) (proced) (processes) (profiler) (profiler-commands) (profiler-report) (prog)
         (program-requests) (project-commands) (projects) (pulse) (python) (racket) (rainbow-delimiters) (recent-views) (remote)

@@ -69,6 +69,6 @@
 
 (test "every language a plugin defines has a picture, but for those the theme has none for"
   (check (memq 'shellscript languages))
-  (check-equal? '("d2" "dingo" "djot" "dotenv" "dust" "emacs-lisp" "gitattributes" "gitignore" "go.mod" "go.work" "ion" "kdl" "ron"
-                  "scribble" "terraform-vars")
+  (check-equal? '("d2" "dingo" "djot" "dotenv" "dust" "emacs-lisp" "gitattributes" "gitignore" "go.mod" "go.work" "ion" "kdl" "org"
+                  "ron" "scribble" "terraform-vars")
                 (sort string<? (map symbol->string (remp icons:has-file-icon? languages)))))
