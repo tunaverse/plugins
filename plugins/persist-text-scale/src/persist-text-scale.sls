@@ -41,6 +41,9 @@
 ;; changes is checked again and may take the fallback again.
 (options:define-option %checked? #f boolean? #f)
 
+;; Whether a text-scale command set the buffer's own scale.
+(options:define-option %chosen? #f boolean? #f)
+
 (define (%category-of buffer)
   (let ([c ((category) buffer)])
     (unless (or (not c) (plain-data:plain-data? c))
@@ -59,6 +62,7 @@
   (buffers:with-buffer buffer (and (options:local? views:text-scale) (views:text-scale))))
 
 (define (%adjusted! buffer)
+  (buffers:with-buffer buffer (options:set-local! %chosen? #t))
   (let ([c (%category-of buffer)] [steps (%own-scale buffer)])
     (saved:set! last-scale steps)
     (when c
@@ -71,8 +75,8 @@
 (define (%restore! buffer)
   (let* ([c (%category-of buffer)] [kept (and c (assoc c (scales)))]
          [first? (not (buffers:with-buffer buffer (%checked?)))])
-    (buffers:with-buffer buffer (options:set-local! %checked? #t))
     (when c
+      (buffers:with-buffer buffer (options:set-local! %checked? #t))
       (cond
         [kept
          (unless (eqv? (cdr kept) (%own-scale buffer)) (views:set-text-scale! buffer (cdr kept)))
@@ -83,10 +87,20 @@
          (views:set-text-scale! buffer (last-scale))
          (%keep! c (last-scale))]))))
 
-(define (%path-changed! buffer old new)
+(define (%keep-own! buffer)
   (let ([c (%category-of buffer)])
     (when c
       (%keep! c (%own-scale buffer)))))
+
+(define (%path-changed! buffer old new) (%keep-own! buffer))
+
+;; A buffer made under an internal name has no category until it takes
+;; another; a scale chosen before then is the one it keeps.
+(define (%renamed! buffer old)
+  (when (buffers:internal-name? old)
+    (if (buffers:with-buffer buffer (%chosen?))
+        (%keep-own! buffer)
+        (%restore! buffer))))
 
 (commands:define-command (reset [confirmed? (ask:y-or-n? "Forget the kept text scale of every buffer? ")])
   "Forgets the text scale kept for every category, after asking unless CONFIRMED? is given; the last scale a text-scale command set stays for the fallback."
@@ -99,3 +113,4 @@
 (hooks:add! files:after-visit %restore!)
 (hooks:add! files:after-temporary-visit %restore!)
 (hooks:add! files:visited-path-changed %path-changed!)
+(hooks:add! buffers:renamed %renamed!)

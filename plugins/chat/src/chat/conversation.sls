@@ -96,9 +96,7 @@
   (files:expanded-path ((chat/source:session-folder (cdr entry)) c)))
 
 (define (%new-name base)
-  (let loop ([n 1])
-    (let ([name (string-append "*" base "*" (if (fx= n 1) "" (string-append "<" (number->string n) ">")))])
-      (if (buffers:find name) (loop (fx+ n 1)) name))))
+  (buffers:free-name (string-append "*" base "*")))
 
 (define (%buffer-name entry c)
   (%new-name (string-append (string-downcase (chat/source:title entry c)) ": " (%folder-name (folder entry c)))))
@@ -120,19 +118,48 @@
         (list (cons 'source (car entry)) (cons 'session session))
         (list (cons 'source (car entry))))))
 
+(define (%restoring? entry c)
+  (let ([restoring? (chat/source:session-restoring? (cdr entry))])
+    (and restoring? (restoring? c))))
+
+;; The name a buffer is to take, or #f. A view waiting for a chat's name
+;; is cut to what the buffer holds when it finds it, so a chat whose
+;; conversation is still to be told has an internal one, a space before it.
+(define (%promised-name b)
+  (let ([name (buffers:name b)])
+    (and (buffers:internal-name? name) (substring name 1 (string-length name)))))
+
+;; A picker's preview and C-x b show a chat that no view has shown, whose
+;; beginning is the least of it.
+(define (%show-from-prompt! b)
+  (unless (views:last-point b)
+    (views:set-last-point! b (buffer-prompt-end b))))
+
 (define (%make-buffer! entry c)
-  (let ([b (buffers:make (%buffer-name entry c)
-             (chat/drawing:conversation (%marks entry c) (chat/drawing:transcript '()) (chat/drawing:questions '()) (chat/drawing:queue '())
-                                        (chat/drawing:subagent-list '()) (chat/drawing:places '())
-                                        (chat/drawing:source-parts '((placement . above))) (chat/drawing:prompt '() (chat/source:content-text (%draft-of entry c)) "\n")
-                                        (chat/drawing:source-parts '((placement . below)))))])
-    (%take-draft-pictures! entry c b)
-    (modes:set-major-mode (chat/source:session-mode (cdr entry)) b)
-    ;; A picker's preview and C-x b show a chat that no view has shown,
-    ;; whose beginning is the least of it.
-    (unless (views:last-point b)
-      (views:set-last-point! b (buffer-prompt-end b)))
-    b))
+  (let* ([waits? (%restoring? entry c)] [name (%buffer-name entry c)])
+    (when waits? (buffers:promise! name))
+    (let ([b (buffers:make (if waits? (string-append " " name) name)
+               (chat/drawing:conversation (%marks entry c) (chat/drawing:transcript '()) (chat/drawing:questions '()) (chat/drawing:queue '())
+                                          (chat/drawing:subagent-list '()) (chat/drawing:places '())
+                                          (chat/drawing:source-parts '((placement . above))) (chat/drawing:prompt '() (chat/source:content-text (%draft-of entry c)) "\n")
+                                          (chat/drawing:source-parts '((placement . below)))))])
+      ;; A buffer made under an internal name keeps no undo history.
+      (when waits? (buffers:set-silent! b #f))
+      (%take-draft-pictures! entry c b)
+      (modes:set-major-mode (chat/source:session-mode (cdr entry)) b)
+      ;; A last point set now would win over the one saved for its name.
+      (unless waits? (%show-from-prompt! b))
+      b)))
+
+(define (%take-name! entry c)
+  (let* ([b (hashtable-ref %buffers c #f)] [name (and b (buffers:live? b) (%promised-name b))])
+    (when (and name (not (%restoring? entry c)) (not (%converting? entry c)))
+      (buffers:rename! b (if (buffers:find name) (buffers:free-name name) name))
+      (%show-from-prompt! b))))
+
+(define (%give-up-name! b)
+  (let ([name (%promised-name b)])
+    (when name (buffers:withdraw-promise! name))))
 
 (define (%make-watched-buffer! entry c)
   (let* ([w (hashtable-ref %watched c #f)] [s (%subagent-at (car w) (cdr w))]
@@ -340,10 +367,20 @@
     (if (and cached (fx= (vector-ref cached 0) %datums-version) (eq? (vector-ref cached 1) shown?) (eq? (vector-ref cached 2) c)
              (or (null? (vector-ref cached 6)) (fx= (vector-ref cached 7) (chat/pictures:version))))
         cached
-        (let-values ([(d pictures) (chat/pictures:call-noting-pictures (lambda () (%item-datum entry c item)))])
-          (let ([new (vector %datums-version shown? c d 'none #f pictures (chat/pictures:version))])
+        (let*-values ([(drawn pictures)
+                       (chat/pictures:call-noting-pictures
+                         (lambda ()
+                           (let-values ([(d unconverted?) (chat/drawing:call-noting-unconverted (lambda () (%item-datum entry c item)))])
+                             (cons d unconverted?))))])
+          (let ([new (vector %datums-version shown? c (car drawn) 'none #f pictures (chat/pictures:version) (cdr drawn))])
             (hashtable-set! %item-datums item new)
             new)))))
+
+;; Whether an item of C still stands as its Markdown's words alone, in
+;; other rows than it will take.
+(define (%converting? entry c)
+  (exists (lambda (item) (let ([cached (hashtable-ref %item-datums item #f)]) (and cached (vector-ref cached 8))))
+          (chat/looking:items entry c)))
 
 (define (%let-pictures-go! entry c in-prompt)
   (when (chat/pictures:draws-pictures? c)
@@ -967,6 +1004,7 @@
     (when (and b (eq? (hashtable-ref %claims b #f) c))
       (hashtable-delete! %claims b)
       (when (buffers:live? b)
+        (%give-up-name! b)
         (spawn-task (lambda (restore) (when (buffers:live? b) (buffers:kill! b))))))))
 
 ;;; The chats as agents
@@ -1364,6 +1402,13 @@
       (set! %stale '())
       (for-each (lambda (c) (reporting (lambda () (%write-beside! c))))
         (fold-right (lambda (c rest) (if (memq c rest) rest (cons c rest))) '() (remp watched? stale))))
+    ;; Once everything is written, as whatever asks a view for its buffer
+    ;; binds one waiting for the name.
+    (for-each
+      (lambda (c)
+        (let ([entry (chat/source:entry-of c)])
+          (when entry (reporting (lambda () (%take-name! entry c))))))
+      dirty)
     (%wake-at-rest!)
     (redrawn)
     (chat/drawing:convert-waiting! %converted!)
@@ -1466,8 +1511,12 @@
     (views:set-point! (layout:selected-view) (buffer-prompt-end b))))
 
 (define (changed! c)
-  (chat/source:check-conversation 'chat/conversation:changed! c)
-  (mark-dirty! c))
+  (let ([entry (chat/source:check-conversation 'chat/conversation:changed! c)])
+    ;; Made as its source first tells of it, in the order it holds them, so
+    ;; that two of one folder are numbered as they were.
+    (when (and (%restoring? entry c) (chat/source:live? entry c))
+      (reporting (lambda () (buffer-of entry c))))
+    (mark-dirty! c)))
 
 ;;; Subagents
 
@@ -1794,7 +1843,8 @@
 
 (define (current-buffer)
   (let ([v (views:current)])
-    (if v (views:buffer v) (error 'chat "no view is current"))))
+    (unless v (error 'chat "no view is current"))
+    (or (views:buffer v) (error 'chat "this window shows no buffer yet"))))
 
 (define (start! name folder)
   ((chat/source:session-start (tables:ref chat/source:sources name #f)) folder))
@@ -2000,6 +2050,7 @@
        (%close-chat! b c)])))
 
 (define (%close-chat! b c)
+  (%give-up-name! b)
   (let* ([entry (chat/source:entry-of c)] [d (%moved-draft entry c)] [content (prompt-content b)])
     (saved:set! (chat/source:prompt-drafts (cdr entry))
       (%drafts-updated entry (%drafts entry) c (if d (%put-before (cdr d) content) content)))

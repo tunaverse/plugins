@@ -17,3 +17,11 @@
       (check-equal? '(1 1) (list (length agents) (length children)))
       (check (acp-test/fake:ended-within? (append agents children) 2)))
     (passes "chat-restart/second.ss" home)))
+
+(test "two chats of one folder open again each in its window, the one scrolled back at its lines; one whose session the agent refuses says so there"
+  (let ([home (string-append (getenv "HOME") "/pair")])
+    (passes "chat-restart/pair.ss" home)
+    (passes "chat-restart/pair-again.ss" home)
+    (delete-file (string-append (acp-test/fake:folder home) "/sessions/"
+                   (cdr (cadr (call-with-input-file (string-append home "/left") read))) ".jsonl"))
+    (passes "chat-restart/refused.ss" home)))

@@ -291,7 +291,8 @@
     [close! acp/client:close!]
     [name acp/client:session-title]
     [new! (lambda (s) (acp/client:start (acp/client:session-agent s) (acp/client:session-directory s)))]
-    [fork! %fork!])
+    [fork! %fork!]
+    [restoring? acp/client:session-restoring?])
   (transcript
     [items acp/drawing:items]
     [item-key acp/drawing:item-key]

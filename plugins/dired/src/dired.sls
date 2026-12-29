@@ -1094,7 +1094,9 @@
         (guard (c [(and (i/o-error? c) (not (cancelled? c)))
                    (ask:message (format "Folder ~a no longer exists" (files:abbreviated-path f)))])
           (visit f)))
-      (set! %unopened (remove f %unopened)))
+      (set! %unopened (remove f %unopened))
+      ;; One now listed under another name, or gone, leaves its own free.
+      (buffers:withdraw-promise! (files:abbreviated-path f)))
     folders)
   (%remember-folders!))
 
@@ -1105,6 +1107,9 @@
     (unless (null? left)
       (let*-values ([(computer) (paths:computer (car left))]
                     [(these others) (partition (lambda (f) (string=? (paths:computer f) computer)) left)])
+        ;; Another computer's may be listed long after the start.
+        (unless (string=? computer "/")
+          (for-each (lambda (f) (buffers:promise! (files:abbreviated-path f))) these))
         (spawn-task (lambda (restore) (%reopen! these)))
         (loop others)))))
 

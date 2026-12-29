@@ -35,6 +35,14 @@
   (passes "restart/history-first.ss" (home "history"))
   (passes "restart/history-second.ss" (home "history")))
 
+(test "a preview in a view waiting for its buffer ends with the view waiting as before, for the same place"
+  (passes "restart/history-first.ss" (home "preview"))
+  (passes "restart/preview-second.ss" (home "preview")))
+
+(test "a view waiting for a promised name shows what one whose buffer was killed does once the promise is withdrawn, the other waiting entries kept"
+  (passes "restart/withdrawn-first.ss" (home "withdrawn"))
+  (passes "restart/withdrawn-second.ss" (home "withdrawn")))
+
 (test "the histories are written when Tuna idles, not after every batch"
   (passes "restart/history-idle.ss" (home "idle")))
 
@@ -43,6 +51,10 @@
   (passes "restart/gone-later.ss" (home "gone"))
   (passes "restart/gone-later.ss" (home "gone"))
   (passes "restart/gone-made-again.ss" (home "gone")))
+
+(test "a promised buffer made after the first idle keeps its history and last point, and no other name's are kept for a later buffer"
+  (passes "restart/promised-first.ss" (home "promised"))
+  (passes "restart/promised-second.ss" (home "promised")))
 
 (test "a saved view comes back to the buffer by the name it had last, clamped to a shorter buffer, with the plugin's own options set in it"
   (passes "restart/renamed-first.ss" (home "renamed"))

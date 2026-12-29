@@ -332,6 +332,8 @@
 
 (define %sessions '())
 
+(define %reopened (make-weak-eq-hashtable))
+
 (define %agent-logins (make-eq-hashtable))
 
 (define (%sessions-with change)
@@ -1340,6 +1342,10 @@
   (%check-session 'acp/client:session-agent s)
   (%session-agent s))
 
+(define (session-restoring? s)
+  (%check-session 'acp/client:session-restoring? s)
+  (and (hashtable-contains? %reopened s) (not (%session-set-up? s)) (not (%session-exited? s))))
+
 (define (session-directory s)
   (%check-session 'acp/client:session-directory s)
   (%directory-of s))
@@ -1799,6 +1805,7 @@
               (when (member (cons (vector-ref v 0) (vector-ref v 2)) interrupted)
                 (%session-stop! s (stop interrupted)))
               (set! %sessions (append %sessions (list s)))
+              (hashtable-set! %reopened s #t)
               (cond
                 [(tables:ref agents (%session-agent s) #f) (%open! s)]
                 [else

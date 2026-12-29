@@ -301,6 +301,13 @@
 (define (%converted-blocks reading text)
   (markdown:blocks text (%reading-every-line-break? reading)))
 
+(define %unconverted? #f)
+
+;; What THUNK gives, and whether anything it drew is still to be converted.
+(define (call-noting-unconverted thunk)
+  (fluid-let ([%unconverted? #f])
+    (let ([v (thunk)]) (values v %unconverted?))))
+
 (define (%finished-blocks reading text now?)
   (or (hashtable-ref (%reading-blocks reading) text #f)
       (if now?
@@ -311,6 +318,7 @@
             (unless (hashtable-contains? (%reading-converting reading) text)
               (hashtable-set! (%reading-converting reading) text #t)
               (set! %waiting-texts (cons (cons reading text) %waiting-texts)))
+            (set! %unconverted? #t)
             (%plain-blocks text)))))
 
 (define (%plain-blocks text)

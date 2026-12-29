@@ -131,7 +131,7 @@
    bounds-of make-spot fold-from fold-to live-folds folds-holding open-folds! change-folds! tell-opened! replace-folds-in! narrow-view! widen-view! stop-after stop-before
    set-view-option! remove-view-option! own-option? replace-own-option! state-entry view-record-states view-record-states-set!
    place-view! draw-view current-context context-view context-client in-line? make-context children-html drawing? own-element
-   claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill after-batch view-facts pointer-item posn-of-item listed-preview-kind input-endpoint note-receipt posn-keymaps forget-client!
+   claim! drop-unclaimed atom-view-of copy-state-in! keymaps-at note-edit note-kill note-withdrawn after-batch view-facts pointer-item posn-of-item listed-preview-kind input-endpoint note-receipt posn-keymaps forget-client!
    posn-record? make-posn-record posn-record-view posn-record-point posn-record-node posn-record-keymaps
    posn-record-column posn-record-row posn-record-part keymap-id marked-keymaps click-state token-mark view-mark-text
    view-client page-view! raise-scroll-limit page-to-end! recenter! follows-point? leader-of region-ranges-of
@@ -878,8 +878,9 @@
 
   (define (internal-buffer? b) (buffers:internal-name? (buffers:name b)))
 
+  ;; B is #f for a view waiting for its buffer.
   (define (kept-of v b)
-    (make-kept b (buffers:name b)
+    (make-kept b (if b (buffers:name b) (view-record-name v))
       (map (lambda (c) (cons (cursor-record-point c) (cursor-record-mark c))) (view-record-cursors v))
       (current-place v) (view-record-folds v) (view-record-narrowing v)
       (view-record-states v) (view-record-moved? v) (at-end? v)))
@@ -1061,8 +1062,10 @@
         (enter! v b))
       b))
 
+  ;; A view that showed no buffer has none to forget, and #f is what the
+  ;; entries still waiting hold for theirs.
   (define (forget-in-history! v b)
-    (view-record-previous-set! v (remp (lambda (k) (or (eq? (kept-buffer k) b) (and (not (kept-buffer k)) b (string=? (kept-name k) (buffers:name b))))) (view-record-previous v)))
+    (view-record-previous-set! v (remp (lambda (k) (and b (or (eq? (kept-buffer k) b) (and (not (kept-buffer k)) (string=? (kept-name k) (buffers:name b)))))) (view-record-previous v)))
     (view-record-next-set! v (remp (lambda (x) (if (string? x) (and b (string=? x (buffers:name b))) (eq? x b))) (view-record-next v)))
     (set! history-dirty? #t))
 
@@ -1093,7 +1096,7 @@
     (unless (view-record-preview v)
       (let ([old (view-record-buffer v)])
         (view-record-preview-set! v
-          (vector old (and old (buffers:live? old) (kept-of v old)) (view-record-previous v) (view-record-next v) '()))))
+          (vector old (and (or (not old) (buffers:live? old)) (kept-of v old)) (view-record-previous v) (view-record-next v) '()))))
     (unless (eq? (view-record-buffer v) b)
       (let ([before (view-record-preview v)])
         (keep-last-point! before (view-record-buffer v))
@@ -1103,13 +1106,27 @@
 
   (define (previewing-in? v) (and (view-record-preview v) #t))
 
+  ;; Puts back a view that waited for its buffer, its positions numbers.
+  (define (show-waiting! v k)
+    (set-shown-buffer! v #f)
+    (view-record-name-set! v (kept-name k))
+    (view-record-cursors-set! v (map (lambda (pm) (make-cursor-record v (car pm) (cdr pm))) (kept-cursors k)))
+    (view-record-folds-set! v (kept-folds k))
+    (view-record-narrowing-set! v (kept-narrowing k))
+    (view-record-states-set! v (kept-states k))
+    (forget-measured! v)
+    (place-all! v (kept-place k))
+    (when (kept-follow? k) (follow! v))
+    (when (kept-ended? k) (keep-end! v)))
+
   (define (end-preview-in! v)
     (let ([before (view-record-preview v)])
       (when before
         (view-record-preview-set! v #f)
         (let ([old (vector-ref before 0)] [k (vector-ref before 1)] [b (view-record-buffer v)])
-          (when (and k (buffers:live? old) (not (eq? b old)))
-            (show-kept! v old k)))
+          (cond
+            [(not old) (show-waiting! v k)]
+            [(and k (buffers:live? old) (not (eq? b old))) (show-kept! v old k)]))
         (put-back-last-points! before)
         (view-record-previous-set! v (vector-ref before 2))
         (view-record-next-set! v (vector-ref before 3))
@@ -1146,13 +1163,15 @@
   (define (commit-positions! v b cs points marks pl folds narrowing)
     (call-with-cancellation-masked
       (lambda (restore)
-        (for-each (lambda (c p m) (cursor-record-point-set! c p) (cursor-record-mark-set! c m)) cs points marks)
-        (view-record-folds-set! v folds)
-        (view-record-narrowing-set! v narrowing)
-        (view-record-states-set! v '())
-        (set-shown-buffer! v b)
-        (forget-measured! v)
-        (place-all! v pl))))
+        (let ([ended? (at-end? v)])
+          (for-each (lambda (c p m) (cursor-record-point-set! c p) (cursor-record-mark-set! c m)) cs points marks)
+          (view-record-folds-set! v folds)
+          (view-record-narrowing-set! v narrowing)
+          (view-record-states-set! v '())
+          (set-shown-buffer! v b)
+          (forget-measured! v)
+          (place-all! v pl)
+          (when ended? (keep-end! v))))))
 
   (define (bound-buffer v)
     (let ([b (view-record-buffer v)])
@@ -5628,7 +5647,8 @@
                (and (position? start) (position? end) (or (not label) (string? label)))))))
 
   (define (saved-place? p)
-    (and (list? p) (fx= (length p) 4) (position? (car p)) (flonum? (cadr p)) (real? (caddr p)) (>= (caddr p) 0)
+    (and (list? p) (or (fx= (length p) 4) (and (fx= (length p) 5) (eq? (list-ref p 4) 'end)))
+         (position? (car p)) (flonum? (cadr p)) (real? (caddr p)) (>= (caddr p) 0)
          (list? (cadddr p)) (for-all (lambda (e) (and (pair? e) (position? (car e)) (flonum? (cdr e)))) (cadddr p))))
 
   (define (entry? e)
@@ -5651,17 +5671,21 @@
   ;; A place is saved as the position of the row at the top, the share of
   ;; it above the edge, the offset across in cells and each cut line's
   ;; piece at the left edge; a place at an edge is saved as its row at
-  ;; the top.
-  (define (place-datum pl)
+  ;; the top; and where the view was kept at its end, that it was, as
+  ;; the row at the top does not say that it follows what comes after.
+  (define (place-datum pl ended?)
     (let ([round (lambda (x) (fl/ (flround (fl* (inexact x) 10000.0)) 10000.0))])
-      (list (spot-position (place-spot pl)) (if (eq? (place-kind pl) 'position) (round (place-share pl)) 0.0) (place-x pl)
-            (map (lambda (e) (cons (spot-position (car e)) (round (cdr e)))) (place-left pl)))))
+      (cons* (spot-position (place-spot pl)) (if (eq? (place-kind pl) 'position) (round (place-share pl)) 0.0) (place-x pl)
+             (map (lambda (e) (cons (spot-position (car e)) (round (cdr e)))) (place-left pl))
+             (if ended? '(end) '()))))
 
-  (define (datum-place d) (apply position-place d))
+  (define (datum-place d) (apply position-place (list-head d 4)))
+
+  (define (datum-ended? d) (fx= (length d) 5))
 
   (define (entry-of v)
     (list (view-record-id v) (view-record-name v)
-          (place-datum (current-place v))
+          (place-datum (current-place v) (at-end? v))
           (map (lambda (c) (cons (point-of c) (mark-of c))) (view-record-cursors v))
           (map fold-datum (live-folds v))
           (let ([n (view-record-narrowing v)]) (and n (cons (spot-position (car n)) (spot-position (cdr n)))))
@@ -5704,6 +5728,7 @@
                   (view-record-unclaimed?-set! v #t)
                   ;; Emacs's redisplay shows point after a restart.
                   (follow! v)
+                  (when (datum-ended? place) (keep-end! v))
                   (add-view! v)
                   (for-each
                     (lambda (o)
@@ -5739,7 +5764,7 @@
 
   (define (kept-datum k)
     (list (let ([b (kept-buffer k)]) (if b (buffers:name b) (kept-name k)))
-          (place-datum (kept-place k))
+          (place-datum (kept-place k) (kept-ended? k))
           (map (lambda (pm) (cons (spot-position (car pm)) (and (cdr pm) (spot-position (cdr pm))))) (kept-cursors k))
           (map fold-datum (filter (lambda (f) (fx< (fold-from f) (fold-to f))) (kept-folds k)))
           (let ([n (kept-narrowing k)]) (and n (cons (spot-position (car n)) (spot-position (cdr n)))))))
@@ -5767,22 +5792,45 @@
       (unless (equal? now (histories))
         (saved:set! histories now))))
 
-  ;; A start makes its buffers again before it first idles, so an entry
-  ;; or a last point still waiting then names a buffer that is gone, and
-  ;; keeping it would grow the saved histories at every restart.
+  ;; A start makes its buffers again before it first idles, or promises
+  ;; them, so an entry or a last point still waiting then for a name not
+  ;; promised names a buffer that is gone. Kept, it would grow the saved
+  ;; histories at every restart, and a buffer made much later under the
+  ;; name would take it.
   (define waiting? #t)
 
   (define (forget-waiting!)
     (set! waiting? #f)
     (for-each
       (lambda (v)
-        (view-record-previous-set! v (filter kept-now (view-record-previous v)))
-        (view-record-next-set! v (next-now v)))
+        (view-record-previous-set! v
+          (filter (lambda (k) (or (kept-now k) (and (not (kept-buffer k)) (buffers:promised? (kept-name k)))))
+                  (view-record-previous v)))
+        (view-record-next-set! v
+          (fold-right (lambda (x acc)
+                        (let ([b (if (string? x) (buffers:find x) x)])
+                          (cond
+                            [(and b (buffers:live? b)) (cons b acc)]
+                            [(and (string? x) (buffers:promised? x)) (cons x acc)]
+                            [else acc])))
+                      '() (view-record-next v))))
       views)
     (vector-for-each
-      (lambda (name) (unless (buffers:find name) (hashtable-delete! waiting-points name)))
+      (lambda (name) (unless (or (buffers:find name) (buffers:promised? name)) (hashtable-delete! waiting-points name)))
       (hashtable-keys waiting-points))
     (set! history-dirty? #t))
+
+  ;; A view waiting for a name that will not come shows what one whose
+  ;; buffer was killed does.
+  (define (note-withdrawn name)
+    (for-each
+      (lambda (v)
+        (when (and (not (view-record-buffer v)) (string=? (view-record-name v) name))
+          (unless (replace-buffer-in! v 'kill)
+            (set-shown-buffer! v #f)
+            (reset-view! v #f))))
+      views)
+    (unless waiting? (forget-waiting!)))
 
   (define (restore-histories!)
     (let ([saved (histories)])
@@ -5793,7 +5841,7 @@
               (view-record-previous-set! v
                 (map (lambda (e)
                        (let-values ([(name place cursors folds narrowing) (apply values e)])
-                         (make-kept #f name cursors (datum-place place) (map datum-fold folds) narrowing '() #f #f)))
+                         (make-kept #f name cursors (datum-place place) (map datum-fold folds) narrowing '() #f (datum-ended? place))))
                      (cadr h)))
               (view-record-next-set! v (caddr h)))))
         (car saved))
@@ -7806,5 +7854,6 @@
 (hooks:add! buffers:after-edit note-edit)
 (hooks:add! buffers:after-edit note-receipt)
 (hooks:add! buffers:killed note-kill)
+(hooks:add! buffers:promise-withdrawn note-withdrawn)
 (advice-add! batch-ended after-batch)
 (advice-add! plugins:configuration-loaded drop-unclaimed)

@@ -570,7 +570,8 @@
     [new! (%staying pi/client:new-session!)]
     [clone! (%staying pi/client:clone!)]
     [fork-here! %fork!]
-    [compact! pi/client:compact!])
+    [compact! pi/client:compact!]
+    [restoring? pi/client:chat-restoring?])
   (transcript
     [items pi/client:chat-transcript]
     [item-key pi/client:item-key]

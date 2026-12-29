@@ -94,6 +94,27 @@
     (check-equal? #f (entry '(buffer " *internal*")))
     (buffers:kill! b)))
 
+(test "a buffer made under an internal name gets its kept scale as it takes another; one scaled before then keeps that, under the new name"
+  (let ([b (named "late")])
+    (adjust! b 2)
+    (buffers:kill! b))
+  (let ([b (named " late")])
+    (check-equal? #f (own-scale b))
+    (buffers:rename! b "late")
+    (check-equal? 2 (own-scale b))
+    (buffers:kill! b))
+  (let ([b (named " late")])
+    (adjust! b 1)
+    (let ([chosen (own-scale b)])
+      (buffers:rename! b "late")
+      (check-equal? (list chosen (cons '(buffer "late") chosen)) (list (own-scale b) (entry '(buffer "late")))))
+    (buffers:kill! b))
+  (options:with ([persist-text-scale:fallback-to-previous? #t])
+    (let ([b (named " new-late")])
+      (buffers:rename! b "new-late")
+      (check-equal? (persist-text-scale:last-scale) (own-scale b))
+      (buffers:kill! b))))
+
 (test "with fallback-to-previous? a buffer with no entry takes the last scale chosen the first time it gets its mode, and keeps it as its own entry"
   (options:with ([persist-text-scale:fallback-to-previous? #t])
   (let* ([a (named "chosen")] [chosen (begin (adjust! a 2) (own-scale a))])

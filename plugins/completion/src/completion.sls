@@ -1635,7 +1635,8 @@
 (define (%restore-view! view buffer point)
   (end-preview-place)
   (views:end-preview! view)
-  (when (and (eq? (views:buffer view) buffer) (buffers:live? buffer))
+  ;; A view may show no buffer, as one waiting for its buffer does.
+  (when (and buffer (eq? (views:buffer view) buffer) (buffers:live? buffer))
     (views:set-point! view (fxmin point (document:length (buffers:document buffer))))))
 
 (define buffer-place-preview

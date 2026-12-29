@@ -90,6 +90,8 @@
 
 (hooks:define-hook kill-queries)
 (hooks:define-hook killed)
+(hooks:define-hook renamed "Called with a buffer, current, and the name it had, after buffers:rename! gives it another.")
+(hooks:define-hook promise-withdrawn "Called with a name after buffers:withdraw-promise! withdraws its promise.")
 (hooks:define-hook after-edit)
 (hooks:define-hook read-only-changed
   "Called with a buffer, current, after buffers:set-read-only! turns its read-only state, as Emacs runs read-only-mode-hook.")
@@ -109,6 +111,7 @@
   (check-main-thread check-buffer check-change check-position check-range check-layer check-anchor
    check-edit check-spans check-version check-kind check-layer-change check-layer-read
    make-buffer! find-buffer live-buffers buffer-live? rename-buffer! forget-buffer! with-current move-buffer!
+   name-taken? name-promised? promise-name! take-name! save-order!
    current-buffer frozen-document internal? with-silent without-read-only refuse-read-only-buffer! check-piece
    replace-content! fitted-deletion refuse-typing-probe! refuses-typing-probe? splice-content! reconcile-node! edits-after map-position-through
    map-position-by map-after-through
@@ -134,7 +137,7 @@
   (define by-name (make-hashtable string-hash string=?))
 
   ;; The order of use is saved by name, since Tuna makes its buffers
-  ;; again at every start: a buffer made with a saved name takes its saved
+  ;; again at every start: a buffer that takes a saved name takes its saved
   ;; place among the buffers not used since, so the order outlasts a
   ;; restart.
   (define made '())
@@ -148,9 +151,11 @@
       t))
   (define unmade (saved-order))
   (define used (make-weak-eq-hashtable))
+  (define promised (make-hashtable string-hash string=?))
 
-  (define (rank b) (hashtable-ref ranks (buffer-name b) #f))
+  (define (rank b) (hashtable-ref ranks (if (string? b) b (buffer-name b)) #f))
 
+  ;; B and ORDER's entries are buffers, or the names of unmade ones.
   (define (placed-among order b)
     (let ([r (rank b)])
       (let loop ([bs order] [before '()])
@@ -162,18 +167,38 @@
           [else (loop (cdr bs) (cons (car bs) before))]))))
 
   (define (save-order!)
-    (let* ([live (fold-right (lambda (b acc) (if (internal? (buffer-name b)) acc (cons (buffer-name b) acc))) '() made)]
-           [now (append live (remp (lambda (n) (member n live)) unmade))])
-      (unless (equal? now (saved-order))
-        (saved:set! saved-order now))))
+    ;; A promised buffer may be made only after another start, so its name
+    ;; is saved in its place. The other unmade names go at the end: before
+    ;; the first idle they are most of the order, and placing each at every
+    ;; buffer made would take a start seconds.
+    (let-values ([(waited others) (partition name-promised? (remp (lambda (n) (hashtable-contains? by-name n)) unmade))])
+      (let ([now (append (fold-right (lambda (b acc)
+                                       (cond [(string? b) (cons b acc)] [(internal? (buffer-name b)) acc] [else (cons (buffer-name b) acc)]))
+                                     '()
+                                     (fold-left placed-among made waited))
+                   others)])
+        (unless (equal? now (saved-order))
+          (saved:set! saved-order now)))))
 
-  ;; A start makes its buffers again before it first idles, so a saved
-  ;; name no buffer has taken back by then names a buffer that is gone,
-  ;; and keeping it would grow the saved order at every restart.
+  ;; A start makes its buffers again before it first idles, or promises
+  ;; them, so a saved name neither taken back nor promised by then names a
+  ;; buffer that is gone, and keeping it would grow the saved order at
+  ;; every restart.
   (define (forget-unmade!)
     (unless (null? unmade)
-      (set! unmade '())
+      (set! unmade (filter name-promised? unmade))
       (save-order!)))
+
+  (define (name-promised? name) (hashtable-contains? promised name))
+
+  (define (name-taken? name)
+    (or (hashtable-contains? by-name name) (name-promised? name)))
+
+  (define (promise-name! name) (hashtable-set! promised name #t))
+
+  (define (take-name! name)
+    (hashtable-delete! promised name)
+    (set! unmade (remp (lambda (n) (string=? n name)) unmade)))
 
   (define (move-buffer! b front?)
     (let ([others (remq b made)])
@@ -311,7 +336,7 @@
           (lambda (restore)
             (hashtable-set! by-name (buffer-name b) b)
             (set! made (placed-among made b))
-            (set! unmade (remp (lambda (n) (string=? n name)) unmade))))
+            (take-name! name)))
         (unless (internal? name)
           (save-order!))
         b)))
@@ -331,7 +356,10 @@
         (lambda (restore)
           (hashtable-delete! by-name (buffer-name b))
           (buffer-name-set! b name)
-          (hashtable-set! by-name name b)))
+          (hashtable-set! by-name name b)
+          (when (and (member name unmade) (not (eq-hashtable-contains? used b)))
+            (set! made (placed-among (remq b made) b)))
+          (take-name! name)))
       (save-order!)))
 
   (define (forget-buffer! b)
@@ -1909,11 +1937,33 @@
 (define (free-name name)
   (unless (string? name)
     (assertion-violation 'buffers:free-name "not a string" name))
-  (if (find-buffer name)
+  (if (name-taken? name)
       (let loop ([n 2])
         (let ([candidate (format "~a<~a>" name n)])
-          (if (find-buffer candidate) (loop (fx+ n 1)) candidate)))
+          (if (name-taken? candidate) (loop (fx+ n 1)) candidate)))
       name))
+
+(define (%check-name who name)
+  (unless (string? name)
+    (assertion-violation who "not a string" name))
+  (check-main-thread who))
+
+;; For a buffer a start makes only after it first idles: its place in the
+;; order, and what else is saved by its name, is kept until then.
+(define (promise! name)
+  (%check-name 'buffers:promise! name)
+  (promise-name! name))
+
+(define (promised? name)
+  (%check-name 'buffers:promised? name)
+  (name-promised? name))
+
+(define (withdraw-promise! name)
+  (%check-name 'buffers:withdraw-promise! name)
+  (when (name-promised? name)
+    (take-name! name)
+    (save-order!)
+    (promise-withdrawn name)))
 
 (define (name buffer)
   (check-buffer 'buffers:name buffer)
@@ -1926,7 +1976,10 @@
 
 (define (rename! buffer name)
   (check-change 'buffers:rename! buffer)
-  (rename-buffer! 'buffers:rename! buffer name))
+  (let ([old (buffer-name buffer)])
+    (rename-buffer! 'buffers:rename! buffer name)
+    (unless (string=? old name)
+      (with-current buffer (lambda () (renamed buffer old))))))
 
 ;; The queries may pause, and another kill may end the buffer meanwhile.
 (define (kill! buffer)

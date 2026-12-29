@@ -22,6 +22,15 @@
   (delete-tree! (string-append home "/notes"))
   (passes "restart/second.ss"))
 
+(test "another computer's folder listed long after the start is still in the window's history, where it was left"
+  (passes "restart/late-first.ss")
+  (passes "restart/late-second.ss"))
+
+(test "a window waiting for another computer's folder that is gone shows another buffer"
+  (passes "restart/gone-first.ss")
+  (delete-tree! (string-append home "/far"))
+  (passes "restart/gone-second.ss"))
+
 (define folders-file (string-append home "/.local/share/tuna/saved/" (saved:relative-file '(dired) '%folders)))
 
 (test "a listing on a computer that does not answer is kept for the next start"

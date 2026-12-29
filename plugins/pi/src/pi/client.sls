@@ -446,6 +446,15 @@
 
 (define %live-chats '())
 
+;; The chats a start opened again whose session has not been read, but
+;; may still be.
+(define %restoring (make-weak-eq-hashtable))
+
+(define (%restored! chat)
+  (when (hashtable-contains? %restoring chat)
+    (hashtable-delete! %restoring chat)
+    (%changed! chat)))
+
 (define %tree-command "tuna-tree")
 
 (define %tree-extension (string-append (path-parent (path-parent (path-parent (module-file '(pi client))))) "/extension/tuna-tree.js"))
@@ -622,6 +631,8 @@
   (let ([old (%chat-activity chat)])
     (unless (eq? old new)
       (%chat-activity-set! chat new)
+      ;; A Pi that has exited will not tell its session.
+      (when (eq? new (activity exited)) (hashtable-delete! %restoring chat))
       (let ([link (%chat-link chat)])
         (when link (%query-on-exit! chat)))
       (%note-turn! chat new)
@@ -723,10 +734,13 @@
             (%apply-entries! chat data)
             (%refresh-entries! chat)))
       (lambda ()
-        (and (%chat-cursor chat)
-             (begin
-               (%forget-entries! chat)
-               #t))))))
+        (cond
+          [(%chat-cursor chat)
+           (%forget-entries! chat)
+           #t]
+          [else
+           (%restored! chat)
+           #f])))))
 
 ;; Another session may have the entry that the one before was read to.
 (define (%entries-position chat) (cons (%chat-times-forgotten chat) (%chat-cursor chat)))
@@ -960,6 +974,7 @@
                          (vector->list entries))))))
 
 (define (%apply-entries! chat data)
+  (hashtable-delete! %restoring chat)
   (let ([entries (ref data "entries")] [table (%chat-entries chat)])
     (when (vector? entries)
       (vector-for-each
@@ -1624,6 +1639,7 @@
     (%chat-widgets-set! chat (map %saved->widget (%saved-widgets saved)))
     (%chat-said-set! chat (map (lambda (s) (vector (%said-kind s) (%said-text s) (%said-value s) #t)) (%saved-said saved)))
     (set! %live-chats (append %live-chats (list chat)))
+    (hashtable-set! %restoring chat #t)
     (%open! chat)))
 
 (define start
@@ -1651,6 +1667,10 @@
 (define (chats) %live-chats)
 
 (define (chat? v) (chat-record? v))
+
+(define (chat-restoring? chat)
+  (%check-chat 'pi/client:chat-restoring? chat)
+  (hashtable-contains? %restoring chat))
 
 (define (chat-directory chat)
   (%check-chat 'pi/client:chat-directory chat)

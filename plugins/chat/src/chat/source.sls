@@ -77,6 +77,11 @@
 
 ;;; Sources
 
+;; restoring? says whether a conversation that a start opened again has
+;; yet to be told what was said in it, and may still be. Its buffer takes
+;; its name only once it has been, as a view waiting for the name keeps its
+;; place only in a buffer with its text.
+;;
 ;; A source's procedures are called through the expressions that name
 ;; them, so advice on a source plugin's definitions reaches every chat.
 (define-record-type (%source %make-source %source?)
@@ -89,7 +94,8 @@
           (immutable session-name session-name) (immutable session-set-name! session-set-name!)
           (immutable session-new! session-new!) (immutable session-clone! session-clone!)
           (immutable session-fork! session-fork!) (immutable session-fork-here! session-fork-here!)
-          (immutable session-compact! session-compact!) (immutable transcript-items transcript-items)
+          (immutable session-compact! session-compact!) (immutable session-restoring? session-restoring?)
+          (immutable transcript-items transcript-items)
           (immutable transcript-item-key transcript-item-key) (immutable transcript-draw transcript-draw)
           (immutable transcript-text transcript-text) (immutable transcript-pictures transcript-pictures) (immutable transcript-location transcript-location)
           (immutable transcript-last-reply transcript-last-reply) (immutable prompt-history prompt-history)
@@ -138,7 +144,7 @@
     ;; Each group with its required and its optional clauses, in the order
     ;; of %source's fields, as they are given by place.
     (define groups
-      '((session (title mode conversation? conversations start id folder state close!) (name set-name! new! clone! fork! fork-here! compact!))
+      '((session (title mode conversation? conversations start id folder state close!) (name set-name! new! clone! fork! fork-here! compact! restoring?))
         (transcript (items item-key draw) (text pictures location last-reply))
         (prompt (history drafts send! cancel!) (follow-up! send-now! queue take-queue! refused? takes-pictures holds commands))
         (questions (waiting id draw answer! cancel!) ())
