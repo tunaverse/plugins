@@ -106,10 +106,10 @@
   (let ([lines (drawn-lines phone)])
     (check (<= (car lines) 60 (cadr lines)))))
 
-(test "a page that rested at the end of a view that tails is kept at the end, which point moving ends, and a page new to the view starts kept there"
+(test "a rest at the end of a view that tails keeps every page at the end, and one new to the view, which point moving ends"
   (buffers:with-buffer b (options:set-local! views:tail #t))
   (report! phone v 292 0 #t)
-  (check-equal? '("end" #f) (list (kept phone) (kept desktop)))
+  (check-equal? '("end" "end") (list (kept phone) (kept desktop)))
   (let ([laptop (views-test/page:open 300)])
     (check-equal? "end" (field (views-test/page:prop (views-test/page:view-element laptop v) "keep") "to"))
     (web:close-client! (client laptop)))
@@ -140,11 +140,58 @@
   (check-equal? '("end" "end") (list (kept phone) (kept-by-a-new-page)))
   (buffers:with-buffer b (options:unset-local! views:tail)))
 
-(test "turning tail on keeps at the end the pages a hand left there, and off, none"
-  (report! phone v 292 0 #t)
-  (report! desktop v 10 0 #t)
+(test "a view is not at its end where a taller page shows the end of what the leading page reads above it"
   (buffers:with-buffer b (options:set-local! views:tail #t))
-  (check-equal? '("end" #f) (list (kept phone) (kept desktop)))
+  (report! phone v 292 0 #t)
+  (views:place! v (line-start v 285) (views:edge start))
+  (test-user:settle)
+  (check-equal? '(#f #f) (list (kept phone) (kept desktop)))
+  (report! phone v 285 0 #f)
+  (report! desktop v 282 0 #f)
+  (check-equal? '(#f #f #f) (list (kept phone) (kept desktop) (kept-by-a-new-page)))
+  (buffers:with-buffer b (options:unset-local! views:tail)))
+
+(test "a command that takes a view from its end is not undone by a page that lays the place before the leading one"
+  (buffers:with-buffer b (options:set-local! views:tail #t))
+  (report! desktop v 282 0 #t)
+  (check-equal? '("end" "end") (list (kept phone) (kept desktop)))
+  (views:set-point! v (line-start v 100))
+  (views:place! v (line-start v 100) (views:edge start))
+  (test-user:settle)
+  (report! phone v 100 0 #f)
+  (check-equal? '(#f #f) (list (kept phone) (kept desktop)))
+  (report! desktop v 100 0 #f)
+  (check-equal? '(#f #f) (list (kept phone) (kept desktop)))
+  (buffers:with-buffer b (options:unset-local! views:tail)))
+
+(test "a place laid while no page shows a view takes it from its end"
+  (let ([log (buffers:make (buffers:free-name "log") (views-test/text:lines 300))])
+    (buffers:with-buffer log (options:set-local! views:tail #t))
+    (views:set-buffer! v log)
+    (let ([only (views-test/page:open 200)])
+      (report! only v 292 0 #t)
+      (check-equal? "end" (kept-by-a-new-page))
+      (for-each (lambda (c) (web:close-client! c)) (web:clients)))
+    (views:place! v (line-start v 100) (views:edge start))
+    (test-user:settle)
+    (check-equal? #f (kept-by-a-new-page))
+    (set! desktop (views-test/page:open 400))
+    (set! phone (views-test/page:open 200))
+    (views:set-buffer! v b)))
+
+(test "a hand that takes one page from the end takes every page from it"
+  (buffers:with-buffer b (options:set-local! views:tail #t))
+  (report! phone v 292 0 #t)
+  (check-equal? "end" (kept phone))
+  (report! desktop v 100 0 #t)
+  (check-equal? '(#f #f #f) (list (kept phone) (kept desktop) (kept-by-a-new-page)))
+  (buffers:with-buffer b (options:unset-local! views:tail)))
+
+(test "turning tail on keeps a view at the end a hand left it at, and off, not"
+  (report! desktop v 10 0 #t)
+  (report! phone v 292 0 #t)
+  (buffers:with-buffer b (options:set-local! views:tail #t))
+  (check-equal? '("end" "end") (list (kept phone) (kept desktop)))
   (buffers:with-buffer b (options:unset-local! views:tail))
   (check-equal? '(#f #f) (list (kept phone) (kept desktop))))
 

@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-user) (test-browser) (cdp page) (agents) (views) (chat) (chat conversation) (chat source)
+(import (tuna) (test) (test-user) (test-browser) (cdp page) (agents) (views) (layout) (chat) (chat conversation) (chat source)
         (chat-test fake-talks) (chat-test fake-agents) (chat-test) (views-test settled))
 
 (define home (getenv "HOME"))
@@ -67,3 +67,27 @@
     (reply! 2)
     (back!)
     (check-equal? before (in-view "box.scrollTop"))))
+
+(test "a chat hidden at its end by chat:toggle is at its end when toggled back, and follows what comes"
+  (test-browser:call (lambda () (page-wheel! page (make-point 200 200) 0 100000)))
+  (settle!)
+  (check (at-end?))
+  (chat-test:run! chat:toggle)
+  (check (not (eq? (chat/conversation:buffer t) (views:buffer (layout:selected-view)))))
+  (reply! 3)
+  (chat-test:run! chat:toggle)
+  (settle!)
+  (check (at-end?))
+  (reply! 4)
+  (settle!)
+  (check (at-end?)))
+
+(test "a chat with a conversation from before shows its end the first time it is shown, and follows what comes"
+  (let ([old (chat-test/fake-talks:start 'echo home)])
+    (for-each (lambda (i) (chat-test/fake-talks:reply! old (long i))) (iota 4))
+    (chat/conversation:show! old)
+    (settle!)
+    (check (at-end?))
+    (chat-test/fake-talks:reply! old (long 4))
+    (settle!)
+    (check (at-end?))))

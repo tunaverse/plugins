@@ -425,7 +425,7 @@
     (report! phone s 1 0 #f (cons "x" 30))
     (check-equal? '(2000 30) (map (lambda (page) (views:edges-across (views:edges s (client page)))) (list desktop phone)))))
 
-(test "with tail on, a page a hand left at the end of the view is kept at its end by a number of its own, and no other page is"
+(test "with tail on, a view a hand left at its end is kept there on every page"
   (let ([log (make-buffer "log" (views-test/text:lines 30))]
         [kept-to (lambda (page) (let ([keep (views-test/page:prop (views-test/page:view-element page v) "keep")])
                                   (and keep (views-test/page:field keep "to"))))])
@@ -433,7 +433,7 @@
     (buffers:with-buffer log (options:set-local! views:tail #t))
     (check-equal? '(#f #f) (list (kept-to phone) (kept-to desktop)))
     (report! phone v 22 0 #t)
-    (check-equal? '("end" #f) (list (kept-to phone) (kept-to desktop)))
+    (check-equal? '("end" "end") (list (kept-to phone) (kept-to desktop)))
     (views:set-buffer! v b)))
 
 (define (reports-during thunk)

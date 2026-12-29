@@ -151,10 +151,10 @@
   ;; MOVED? says that every page keeps the primary cursor in view, under
   ;; FOLLOW-NUMBER, from a command that moved it until a hand's rest or a
   ;; page step; FAR-CHECKED? is set once the draw after the move has
-  ;; looked whether the cursor went too far for a least move. ENDED? says
-  ;; the last rest or page's step was at the view's end, and TAIL? is the tail option as
-  ;; the view was last drawn. FOOT is where the foot last drawn starts, or
-  ;; #f.
+  ;; looked whether the cursor went too far for a least move. END-NUMBER,
+  ;; from when the view is taken to its end until it is taken from it, is
+  ;; the number under which every page keeps the end where tail is on, or
+  ;; #f. FOOT is where the foot starts, or #f.
   (define-record-type view-record
     (sealed #t)
     (fields id (mutable name) (mutable buffer) (mutable cursors) (mutable place) (mutable moved?) clients
@@ -163,14 +163,14 @@
             (mutable items) (mutable items-key) (mutable drawn) (mutable next-item) (mutable leader)
             (mutable previous) (mutable next) (mutable preview) (mutable unclaimed?)
             (mutable place-number) (mutable place-by) (mutable place-input) (mutable version) (mutable log) (mutable rows) (mutable wrap)
-            (mutable drawn-version) (mutable follow-number) (mutable far-checked?) (mutable ended?) (mutable tail?) (mutable foot))
+            (mutable drawn-version) (mutable follow-number) (mutable far-checked?) (mutable end-number) (mutable foot))
     (protocol
       (lambda (new)
         (lambda (id name buffer place folds narrowing saved?)
           (new id name buffer '() place #f (make-eq-hashtable)
                folds narrowing '() '() saved? #f #f 0 (make-eqv-hashtable) #f 0 1 #f
                '() '() #f #f
-               (next-number!) #f #f 0 '() #f 'unknown #f 0 #t #f #f #f)))))
+               (next-number!) #f #f 0 '() #f 'unknown #f 0 #t #f #f)))))
 
   ;; A place is what every page shows of a view, as anchors that edits
   ;; move: SPOT, the start of the row at the top edge, and SHARE of that
@@ -215,8 +215,7 @@
   ;; changes nothing drawn still brings the page a screen to ask again
   ;; after. SCREEN-VERSION and EDITS are the view's version last drawn
   ;; for the page and the edits prop drawn with it. STEP is a page step
-  ;; drawn for this page alone until it answers, and TAIL the number that
-  ;; keeps this page at the end of a view that tails. CURSOR-ROWS? says a
+  ;; drawn for this page alone until it answers. CURSOR-ROWS? says a
   ;; command moved the cursor since the page last asked, so it is drawn
   ;; the cursor's rows where its ask misses them. ROUTES are the rows a
   ;; move by rows walks, each a pair of the first and the one past the
@@ -230,12 +229,12 @@
     (fields (mutable facts) (mutable told) (mutable ask) (mutable asks)
             (mutable from) (mutable to) (mutable drawn-batch) (mutable sized)
             (mutable range-buffer) (mutable gutter-size) (mutable screen-version) (mutable edits)
-            (mutable step) (mutable tail) (mutable cursor-rows?) (mutable question) (mutable routes)
+            (mutable step) (mutable cursor-rows?) (mutable question) (mutable routes)
             (mutable walk) (mutable seen) (mutable landed))
     (protocol
       (lambda (new)
         (lambda ()
-          (new #f 0 #f 0 #f #f -1 #f #f 0 #f #f #f #f #f #f '() #f #f '(#f . #f))))))
+          (new #f 0 #f 0 #f #f -1 #f #f 0 #f #f #f #f #f '() #f #f '(#f . #f))))))
 
   ;; A step moves the view by BY, a pair of across and down, in lengths
   ;; of the view less OFF of its cells, or in its cells where CELLS? is
@@ -465,18 +464,25 @@
     (view-record-far-checked?-set! v #f)
     (set! dirty? #t))
 
+  ;; None of these heeds the tail option, which only says whether pages
+  ;; are told the number: read here, the option of a buffer shown between
+  ;; would decide.
+  (define (at-end? v) (and (view-record-end-number v) #t))
+
+  (define (leave-end! v) (view-record-end-number-set! v #f))
+
+  ;; A page a hand moved from the end has let go of its number, and takes
+  ;; only one it has not seen.
+  (define (keep-end! v) (view-record-end-number-set! v (next-number!)))
+
   ;; Point a command moves leaves the end it was kept at, but in the
   ;; foot, which no page scrolls to.
   (define (primary-moved! v)
-    (let ([in-foot? (cursor-in-foot? v)])
-      (lead! v)
-      (follow! v)
-      (for-each-client-view
-        (lambda (c cs)
-          (if in-foot? (keep-shown-end! v cs) (client-view-tail-set! cs #f))
-          (client-view-cursor-rows?-set! cs #t))
-        v)
-      (note-mover! v)))
+    (lead! v)
+    (follow! v)
+    (if (cursor-in-foot? v) (keep-shown-end! v) (leave-end! v))
+    (for-each-client-view (lambda (c cs) (client-view-cursor-rows?-set! cs #t)) v)
+    (note-mover! v))
 
   (define (foot-position v) (let ([spot (view-record-foot v)]) (and spot (spot-position spot))))
 
@@ -484,14 +490,16 @@
 
   (define (cursor-in-foot? v) (in-foot? v (point-of (car (view-record-cursors v)))))
 
-  ;; Keeps the page at the end of a view that tails where it shows it. A
-  ;; step to the end leaves it there as a hand does; and nothing follows a
-  ;; cursor in the foot, so then the end is kept however the page came to
-  ;; it.
-  (define (keep-shown-end! v cs)
-    (let ([f (client-view-facts cs)])
-      (when (and (view-record-tail? v) f (facts-at-end? f) (not (client-view-tail cs)) (not (client-view-step cs)))
-        (client-view-tail-set! cs (next-number!)))))
+  ;; A step to the end leaves the view there as a hand does; and nothing
+  ;; follows a cursor in the foot, so then the end is kept however the
+  ;; view came to it. The view is where its leading page is: a taller page
+  ;; may show the end of what that page reads above. Until that page has
+  ;; laid the newest place, it tells of the one a command took it from.
+  (define (keep-shown-end! v)
+    (let* ([c (leader-of v)] [cs (and c (hashtable-ref (view-record-clients v) c #f))] [f (and cs (client-view-facts cs))])
+      (when (and f (facts-at-end? f) (not (at-end? v)) (not (client-view-step cs))
+                 (or (eq? (view-record-place-by v) c) (eqv? (facts-placed f) (view-record-place-number v))))
+        (keep-end! v))))
 
   (define (note-mover! v)
     (let ([b (view-record-buffer v)])
@@ -667,16 +675,10 @@
       (lambda (c cs) (when (fx< (client-view-drawn-batch cs) batches) (forget-range! v cs)))
       v))
 
-  ;; A page new to a view whose last rest was at the end of a view that
-  ;; tails starts kept there.
   (define (view-client v c)
     (let ([t (view-record-clients v)])
       (or (hashtable-ref t c #f)
-          (let ([cs (make-client-view)])
-            (when (and (view-record-tail? v) (view-record-ended? v))
-              (client-view-tail-set! cs (next-number!)))
-            (hashtable-set! t c cs)
-            cs))))
+          (let ([cs (make-client-view)]) (hashtable-set! t c cs) cs))))
 
   (define (for-each-client-view proc v)
     (let-values ([(cs states) (hashtable-entries (view-record-clients v))])
@@ -722,15 +724,19 @@
     (place-all! v (make-place edge (make-spot (view-record-buffer v) p #f) 0.0 (place-x (view-record-place v)) '() rows)))
 
   ;; A command that lays the view at an edge ends keeping the cursor in
-  ;; view, which would undo it where the cursor lies elsewhere.
+  ;; view, and the end, either of which would undo it. A page that finds
+  ;; its end there tells so, and is kept there again.
   (define (place-view! v p edge rows)
     (place-at! v p edge rows)
     (view-record-moved?-set! v #f)
-    ;; A place in the foot is the end of the part above. A page that a
-    ;; hand had moved from the end has let go of it, and would not stay
-    ;; there as text comes unless told anew.
-    (when (and (view-record-tail? v) (in-foot? v p))
-      (for-each-client-view (lambda (c cs) (client-view-tail-set! cs (next-number!))) v)))
+    ;; A place in the foot is the end of the part above.
+    (if (in-foot? v p) (keep-end! v) (leave-end! v)))
+
+  (define (tells-landing? v f old)
+    (and (not (view-record-moved? v))
+         (not (eq? (place-kind (view-record-place v)) 'position))
+         (eqv? (facts-placed f) (view-record-place-number v))
+         (not (and old (eqv? (facts-placed old) (facts-placed f))))))
 
   (define (same-place? a b)
     (define (same-spot? x y) (if x (and y (eqv? (spot-position x) (spot-position y))) (not y)))
@@ -806,18 +812,24 @@
             (view-record-buffer-set! v b)
             (view-record-foot-set! v #f)
             (view-record-shown-count-set! v (fx+ (view-record-shown-count v) 1))
-            (view-record-ended?-set! v #f)
+            (leave-end! v)
             (rows-replaced! v)))
         (for-each-client-view
-          (lambda (c cs) (forget-range! v cs) (client-view-screen-version-set! cs #f) (client-view-tail-set! cs #f))
+          (lambda (c cs) (forget-range! v cs) (client-view-screen-version-set! cs #f))
           v)
         (forget-items! v)
         (for-each forget-anchor! (hashtable-ref anchors-by-view v '())))))
 
+  ;; A command may move point or lay the view before the next draw, and
+  ;; what is in the foot decides whether that leaves the end.
+  (define (find-foot! v b)
+    (with-view-bound v b (lambda () (sync-foot! v b (buffers:document b)))))
+
   (define (show-buffer! v b)
     (view-record-name-set! v (buffers:name b))
     (set-shown-buffer! v b)
-    (reset-view! v b))
+    (reset-view! v b)
+    (find-foot! v b))
 
   (define (drop-view! v)
     (let ([b (view-record-buffer v)])
@@ -844,7 +856,7 @@
   ;; Read from saved data, a kept state's positions are numbers until a
   ;; buffer of the name is made, as a restored view's are. FOLLOW? says
   ;; the view kept the cursor in view as it left the buffer, ENDED? that
-  ;; its last rest was at the end.
+  ;; it was at the end.
   (define-record-type kept
     (sealed #t)
     (fields (mutable buffer) (mutable name) (mutable cursors) (mutable place)
@@ -863,13 +875,7 @@
     (make-kept b (buffers:name b)
       (map (lambda (c) (cons (cursor-record-point c) (cursor-record-mark c))) (view-record-cursors v))
       (current-place v) (view-record-folds v) (view-record-narrowing v)
-      (view-record-states v) (view-record-moved? v) (left-at-end? v)))
-
-  ;; A page kept at the end since its buffer was shown has told no rest
-  ;; there, and a cursor taken elsewhere since a rest there left it.
-  (define (left-at-end? v)
-    (let* ([c (or (web:current-client) (leader-of v))] [cs (and c (hashtable-ref (view-record-clients v) c #f))])
-      (if (and cs (view-record-tail? v)) (and (client-view-tail cs) #t) (view-record-ended? v))))
+      (view-record-states v) (view-record-moved? v) (at-end? v)))
 
   (define (bind-kept! k b)
     (let* ([n (buffer-length b)] [spot (lambda (s after?) (make-spot b (fxmin n (spot-position s)) after?))])
@@ -919,10 +925,13 @@
   ;; it there.
   (define (last-place-of b)
     (let* ([v (eq-hashtable-ref movers b #f)]
-           [pl (if (and v (not (view-record-dropped? v)) (eq? (view-record-buffer v) b))
-                   (current-place v)
-                   (eq-hashtable-ref left-places b #f))])
-      (and pl (eq? (place-kind pl) 'position) pl)))
+           [left (if (and v (not (view-record-dropped? v)) (eq? (view-record-buffer v) b))
+                     (left-place v)
+                     (eq-hashtable-ref left-places b '(#f . #f)))]
+           [pl (car left)])
+      (values (and pl (eq? (place-kind pl) 'position) pl) (cdr left))))
+
+  (define (left-place v) (cons (current-place v) (at-end? v)))
 
   (define (set-last-point-of! b p)
     (eq-hashtable-delete! movers b)
@@ -936,7 +945,7 @@
             (or (not m) (eq? m v) (view-record-dropped? m) (not (eq? (view-record-buffer m) b))))
       (eq-hashtable-delete! movers b)
       (eq-hashtable-set! left-points b (buffers:anchor b (point-of (car (view-record-cursors v)))))
-      (eq-hashtable-set! left-places b (current-place v))
+      (eq-hashtable-set! left-places b (left-place v))
       (set! history-dirty? #t)))
 
   ;; A kept state's anchors stay with the history, so the view takes
@@ -963,13 +972,10 @@
       (let ([pl (kept-place k)])
         (place-all! v (map-place pl (lambda (s) (fresh s #f)))))
       (when (kept-follow? k) (follow! v))
-      ;; Every page starts kept at the end of a view whose last rest was
-      ;; there, as a page new to the view does.
-      (when (kept-ended? k)
-        (view-record-ended?-set! v #t)
-        (for-each-client-view (lambda (c cs) (client-view-tail-set! cs (next-number!))) v))))
+      (when (kept-ended? k) (keep-end! v))
+      (find-foot! v b)))
 
-  (define (show-at-point! v b p pl)
+  (define (show-at-point! v b p pl ended?)
     (show-buffer! v b)
     (let ([n (buffer-length b)])
       (call-with-cancellation-masked
@@ -980,8 +986,10 @@
         [pl (place-all! v (map-place pl (lambda (s) (make-spot b (spot-position s) #f))))]
         ;; No page brings a cursor in the foot into view, so the view
         ;; starts at the end the cursor is beside.
-        [(with-view-bound v b (lambda () (let ([start (foot-now v (buffers:document b))]) (and start (fx>= p start)))))
-         (place-all! v (make-place 'end (make-spot b (fxmin p n) #f) 0.0 0 '() #f))])))
+        [(in-foot? v p)
+         (place-all! v (make-place 'end (make-spot b (fxmin p n) #f) 0.0 0 '() #f))
+         (keep-end! v)])
+      (when ended? (keep-end! v))))
 
   (define (leave! v)
     (let ([b (view-record-buffer v)])
@@ -996,7 +1004,7 @@
       (when k (view-record-previous-set! v (remq k (view-record-previous v))))
       (cond
         [k (show-kept! v b k)]
-        [p (show-at-point! v b p (last-place-of b))]
+        [p (let-values ([(pl ended?) (last-place-of b)]) (show-at-point! v b p pl ended?))]
         [else (show-buffer! v b)])
       (eq-hashtable-set! movers b v)
       (set! history-dirty? #t)
@@ -3011,10 +3019,11 @@
         (lambda ()
           (call-with-cancellation-masked
             (lambda (restore)
+              (view-record-leader-set! v c)
               (client-view-step-set! cs step)
               ;; A page keeps the end it is told to through its step, and
               ;; would go straight back to it.
-              (client-view-tail-set! cs #f)
+              (leave-end! v)
               (view-record-moved?-set! v #f)
               (set! dirty? #t)))
           (let ([a (ask-until-read who c v 'settled (page-step-number step))])
@@ -3023,10 +3032,9 @@
           (unless (and t (memq (task-state t) '(paused woken)))
             (when (eq? (client-view-step cs) step)
               (client-view-step-set! cs #f)
-              (keep-shown-end! v cs)
               (let* ([f (client-view-facts cs)] [laid? (and f (eqv? (facts-placed f) (page-step-number step)))])
-                (when laid? (view-record-ended?-set! v (facts-at-end? f)))
-                (put-place! v (if laid? (facts-place 'position f) (view-record-place v)) c))))))))
+                (put-place! v (if laid? (facts-place 'position f) (view-record-place v)) c)
+                (keep-shown-end! v))))))))
 
   ;; Point the step left goes into view, or under page-scroll-keeps-row
   ;; as many rows on as the top row went, at its place in its row.
@@ -3869,13 +3877,11 @@
     (let-values ([(columns lines) (body-size-in v c)])
       (if lines (fxmin (scroll-margin) (fxquotient lines 4)) (scroll-margin))))
 
-  ;; A page tailing the view keeps its end, by a number of its own, so
-  ;; another page going to the end brings this one nowhere. Every page
-  ;; keeps the cursor in view under the view's number, but not through a
-  ;; step of its own, which keeping the cursor would undo.
+  ;; Every page keeps the cursor in view under the view's number, but not
+  ;; through a step of its own, which keeping the cursor would undo.
   (define (keep-prop v cs point)
     (cond
-      [(and (tail) (client-view-tail cs)) => (lambda (n) (list (cons "n" n) (cons "to" "end")))]
+      [(and (tail) (view-record-end-number v)) => (lambda (n) (list (cons "n" n) (cons "to" "end")))]
       [(and point (keeps-cursor? v cs))
        (cons* (cons "n" (view-record-follow-number v)) (cons "to" point)
               (let ([range (range-kept v)]) (if range (list (cons "range" (vector (car range) (cdr range) (point-of (car (view-record-cursors v)))))) '())))]
@@ -5292,16 +5298,6 @@
           (unless (or (fx<= lo (cursor-row v doc) hi) (by-landing? v doc))
             (place-at! v (point-of (car (view-record-cursors v))) 'center #f))))))
 
-  ;; Turning tail on keeps at the end every page a hand left there.
-  (define (sync-tail! v)
-    (let ([on? (tail)])
-      (unless (eq? on? (view-record-tail? v))
-        (view-record-tail?-set! v on?)
-        (for-each-client-view
-          (lambda (c cs)
-            (client-view-tail-set! cs (and on? (let ([f (client-view-facts cs)]) (and f (facts-at-end? f))) (next-number!))))
-          v))))
-
   (define (draw-view v client)
     (let ([b (bound-buffer v)])
       (when (measuring) (set-box! (measuring) #t))
@@ -5316,7 +5312,6 @@
                 (sync-foot! v b doc)
                 (sync-rows! v doc)
                 (place-far-cursor! v doc)
-                (sync-tail! v)
                 (let* ([ctx (make-context v b doc client)] [foot (foot-context v b doc client)])
                   (when foot (join-gutters! ctx foot))
                   ;; A view drawn inside another's whole node numbers its
@@ -5520,6 +5515,7 @@
           (view-record-follow-number-set! to (view-record-follow-number from))))
       (forget-items! to)
       (copy-place! from to)
+      (when (at-end? from) (keep-end! to))
       (mark-dirty!)))
 
   (define (span-keymap value)
@@ -5962,7 +5958,7 @@
                              [now? (eqv? placed (if step (page-step-number step) (view-record-place-number v)))])
                         (take-facts! cs f)
                         (set! taken f)
-                        (when (cursor-in-foot? v) (keep-shown-end! v cs))
+                        (when (and (eq? c (leader-of v)) (or (cursor-in-foot? v) (tells-landing? v f old))) (keep-shown-end! v))
                         ;; The leading page's facts are where a following view
                         ;; is, which is saved.
                         (when (and (view-record-moved? v) (eq? c (leader-of v)))
@@ -5991,19 +5987,14 @@
                                           (and other (cons (vector-ref other 0) (vector-ref other 1)))
                                           grant)))))
                         ;; A hand moved the view, so no page keeps the cursor
-                        ;; in view until a command moves it. A page the hand
-                        ;; left at the end of a view that tails is kept there
-                        ;; from then on. One it left elsewhere has let go of the
-                        ;; end, and takes only a number it has not seen for an
-                        ;; order to keep it again.
+                        ;; in view until a command moves it.
                         (when (and rest (or now? (and (not step) (laid-before? v c (field-or-false item "after")))))
                           (let ([pl (facts-place 'position f)] [ended? (facts-at-end? f)])
                             (view-record-leader-set! v c)
                             (unless (same-place? pl (view-record-place v))
                               (put-place! v pl c))
                             (view-record-moved?-set! v #f)
-                            (view-record-ended?-set! v ended?)
-                            (client-view-tail-set! cs (and (tail) ended? (or (client-view-tail cs) (next-number!))))
+                            (cond [(not ended?) (leave-end! v)] [(not (at-end? v)) (keep-end! v)])
                             (when (and (hand-scroll-moves-point) (not (and (tail) ended?)))
                               (move-point-into-view! v b doc f))))))
                     (when (and cells (not steps) old)
