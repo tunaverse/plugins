@@ -63,7 +63,6 @@
 (define (%draw-row-margin node view)
   (define (a name) (document:node-attribute node name))
   (haml (:span.git-mode-margin.git-forge-row-margin
-          ([data-repository (a 'repository)])
           (when (not (string=? (a 'state) ""))
             (:span.git-forge-row-state ([data-face (a 'face)]) (a 'state)))
           (:span.git-forge-row-author (a 'author))
@@ -73,10 +72,10 @@
 ;; buffer and names neither a review's state nor this author width.
 (buffers:define-kind %row-margin (content atom) (draw %draw-row-margin))
 
-(define (%margin topic named?)
+(define (%margin topic)
   (let ([state (%state-words topic)])
     (%row-margin `((state . ,(if state (car state) "")) (face . ,(symbol->string (if state (cdr state) faces:shadow)))
-                   (repository . ,(if named? "named" "")) (author . ,(git-forge/model:topic-author topic)) (time . ,(git-forge/model:topic-updated topic))))))
+                   (author . ,(git-forge/model:topic-author topic)) (time . ,(git-forge/model:topic-updated topic))))))
 
 (define (%number-text topic named?)
   (string-append
@@ -87,9 +86,9 @@
   `((type . ,type) (value . ,(git-forge/model:topic-url topic))
     (forge . ,(place (git-forge/model:topic-repository topic))) (number . ,(git-forge/model:topic-number topic))))
 
-(define (%row topic named? number-text width)
+(define (%row topic number-text width)
   (topic-section (%attributes 'forge-topic topic)
-    (list (%margin topic named?) (git-mode:face-span "git-status.hash" number-text)
+    (list (%margin topic) (git-mode:face-span "git-status.hash" number-text)
           (make-string (fx+ 2 (fx- width (string-length number-text))) #\space)
           (git-forge/model:topic-title topic))))
 
@@ -112,7 +111,7 @@
       (append
         (let* ([numbers (map (lambda (topic) (%number-text topic named?)) topics)]
                [width (fold-left (lambda (widest number) (fxmax widest (string-length number))) 0 numbers)])
-          (map (lambda (topic number) (%row topic named? number width)) topics numbers))
+          (map (lambda (topic number) (%row topic number width)) topics numbers))
         (if (git-forge/model:listing-more? listing)
             (list (more-section `((type . forge-more) (value . ,key))
                     (list (shadow (format "More… (~a of ~a shown)" (length topics) total)))))
