@@ -45,7 +45,7 @@
   .training-page .training-link { text-decoration: underline; }
   .training-pending { color: var(--tuna-text-muted); }
 
-  .training-page .training-choice-button { padding-inline: var(--tuna-space-2); border: var(--tuna-border-width) solid var(--tuna-border-strong); background-color: var(--tuna-control); }
+  .training-page .training-choice-button { padding-inline: var(--tuna-space-2); border: var(--tuna-border-width) solid var(--tuna-border-strong); background-color: var(--tuna-control); white-space: nowrap; }
   .training-page .training-choice-button[aria-pressed="true"] { border-color: var(--tuna-text); font-weight: var(--tuna-font-weight-semibold); }
 
   .training-figures { display: flex; flex-wrap: wrap; gap: var(--tuna-space-4) calc(2.25 * var(--training-rem)); }
@@ -107,11 +107,11 @@
   .training-now td { font-weight: var(--tuna-font-weight-semibold); }
   .training-now .training-muted { font-weight: var(--tuna-font-weight-normal); }
   .training-page :is(.training-said, .training-sport-row) { border-block-start-color: transparent; }
-  .training-said td, .training-how { white-space: normal; }
+  .training-said td { white-space: normal; }
   .training-said td, .training-said td:first-child { color: var(--tuna-text-muted); text-align: start; }
   .training-sport-row td:first-child, .training-workout td:first-child { padding-inline-start: calc(1.5 * var(--training-rem)); }
   .training-replaced { color: var(--tuna-text-muted); }
-  .training-page .training-how { text-align: start; color: var(--tuna-text-muted); }
+  .training-page .training-how { text-align: start; color: var(--tuna-text-muted); white-space: normal; }
   .training-page .training-bar { inline-size: 34%; }
   .training-bar > div { position: relative; display: flex; block-size: calc(0.75 * var(--training-rem)); }
   .training-bar i { display: block; inline-size: var(--training-share); background-color: color-mix(in oklab, var(--activities-sport, var(--tuna-gray-10)) 62%, var(--tuna-surface)); }
@@ -145,6 +145,11 @@
     .training-page .training-sport-row td:first-child, .training-page .training-workout td:first-child { padding-inline-start: var(--tuna-space-4); }
     .training-name { max-inline-size: 9ch; }
     .training-page .training-workout:not(.training-asks) .training-how { display: none; }
+    /* Ten buttons do not fit in a column of a table this narrow, so they
+       lie under the row's figures. */
+    .training-page .training-asking { position: relative; }
+    .training-page .training-asking td { padding-block-end: calc(3.25 * var(--training-rem)); vertical-align: top; }
+    .training-page .training-asking td.training-how { position: absolute; inset-inline: var(--tuna-space-4) 0; inset-block-end: 0; padding: 0; }
   }
 }
 
