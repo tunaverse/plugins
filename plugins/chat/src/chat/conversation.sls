@@ -1027,7 +1027,25 @@
 
 (define %agent-keys (make-weak-eq-hashtable))
 
-(define (agent-of c) (let ([key (hashtable-ref %agent-keys c #f)]) (and key (agents:agent %agents key))))
+;; The chat above c, when c is a subagent's and one of them has a chat.
+(define (%chat-above entry c)
+  (let* ([parent (chat/source:session-parent (cdr entry))] [p (and parent (parent c))])
+    (and p (chat/source:live? entry p) p)))
+
+(define (subagent? c)
+  (let* ([entry (chat/source:check-conversation 'chat/conversation:subagent? c)] [parent (chat/source:session-parent (cdr entry))])
+    (and parent (parent c) #t)))
+
+;; A subagent's chat has no agent of its own while a chat above it lists it,
+;; below its own, under the session's id.
+(define (agent-of c)
+  (let* ([entry (chat/source:entry-of c)] [p (and entry (%chat-above entry c))])
+    (if p
+        (let ([above (agent-of p)] [id (chat/source:id entry c)])
+          (and above
+               (let search ([agents (agents:children above)])
+                 (exists (lambda (a) (if (equal? (car (reverse (agents:id a))) id) a (search (agents:children a)))) agents))))
+        (let ([key (hashtable-ref %agent-keys c #f)]) (and key (agents:agent %agents key))))))
 
 (define (subagents-busy? entry c)
   (let ([a (agent-of c)])
@@ -1233,6 +1251,11 @@
       (let ([last-turn (chat/source:status-last-turn (cdr entry))]) (and last-turn (last-turn c)))))
 
 (define (%tell-agent! entry c)
+  (if (%chat-above entry c)
+      (%forget-agent! c)
+      (%tell-own-agent! entry c)))
+
+(define (%tell-own-agent! entry c)
   (let*-values ([(s) (cdr entry)] [(key) (%agent-key! entry c)] [(activity) (%activity entry c)]
                 [(optional) (lambda (clause) (and clause (clause c)))]
                 [(subagents questions) (%subagents-and-questions entry c)])
@@ -1731,6 +1754,7 @@
        (set-fold! entry c '%subagents keys #t)
        (%point-on-row! entry c keys)
        #t]
+      [(and found (chat/source:live? entry found)) (show! found) #t]
       [found (%watch! entry c keys found) #t]
       [else #f])))
 

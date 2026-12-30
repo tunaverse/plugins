@@ -1,0 +1,87 @@
+#!tuna
+(import (tuna) (test) (test-user) (test-runner) (chai-test) (chai client) (chai records) (chai) (chat) (chat conversation) (chat-test)
+        (options))
+
+(chai-test:serve!)
+
+(define s (chai-test:started))
+
+(define (said)
+  (map (lambda (i) (chai/records:message-text i))
+       (filter chai/records:message? (chai/records:log-items (chai/client:session-log s)))))
+
+(define (new-chat!)
+  (let ([s (chai/client:start (chai-test:work))])
+    (chat/conversation:show! s)
+    (test-user:settle)
+    s))
+
+(test "messages sent while Chai starts reach it in the order they were sent"
+  (chai-test:stop-chai!)
+  (chai-test:slow-start! 2)
+  (chai-test:waiting-for (lambda () (not (chai/client:connected?))))
+  (set! s (new-chat!))
+  (chai-test:say! "one")
+  (chai-test:say! "two")
+  (chai-test:waiting-for (lambda () (equal? '("one" "two") (said))) said)
+  (chai-test:done s)
+  (check-equal? '() (chai-test:texts "chat-queued")))
+
+(test "C-g while Chai starts puts the message back in the prompt, and nothing is sent"
+  (chai-test:stop-chai!)
+  (chai-test:waiting-for (lambda () (not (chai/client:connected?))))
+  (set! s (new-chat!))
+  (chai-test:say! "not yet")
+  (test-user:press! "C-g")
+  (chai-test:waiting-for (lambda () (equal? "not yet" (chai-test:prompt))) chai-test:prompt)
+  (chai-test:waiting-for (lambda () (chai/client:connected?)))
+  (chai-test:seconds-pass 1)
+  (check-equal? '(() () "not yet") (list (said) (chai/client:session-outbox s) (chai-test:prompt)))
+  (chat/conversation:set-prompt! s ""))
+
+(test "a message stands in the list of what waits until Chai has it"
+  (options:set! chai/client:command (list (chai-test:program)))
+  (chai-test:stop-chai!)
+  (chai-test:slow-start! 2)
+  (chai-test:waiting-for (lambda () (not (chai/client:connected?))))
+  (set! s (new-chat!))
+  (chai-test:say! "listed")
+  (chai-test:waiting-for (lambda () (equal? '("Not sent yet listed") (chai-test:texts "chat-queued")))
+    (lambda () (chai-test:texts "chat-queued")))
+  (chai-test:waiting-for (lambda () (equal? '("listed") (said))) said)
+  (chai-test:done s)
+  (check-equal? '() (chai-test:texts "chat-queued")))
+
+(test "C-g while Chai does not answer leaves what it may have got to be sent, and the chat does not stay working"
+  (options:set! chai/client:command (list (chai-test:program)))
+  (chai-test:ask-and-wait! s "first")
+  (let ([pid (chai-test:hang-chai!)])
+    (chai-test:say! "maybe got")
+    (chai-test:seconds-pass 1)
+    (test-user:press! "C-g")
+    (check-equal? "" (chai-test:prompt))
+    (check (chai-test:contains? (chat:show-status (chat-test:view)) "idle"))
+    (chai-test:wake-chai! pid))
+  (chai-test:waiting-for (lambda () (equal? '("listed" "first" "maybe got") (said))) said)
+  (chai-test:done s)
+  (check-equal? '() (chai/client:session-outbox s))
+  (check (chai-test:contains? (chat:show-status (chat-test:view)) "idle")))
+
+(test "a session that Chai no longer has says so, gives back what was not sent with the reason, and offers a new chat"
+  (chat/conversation:show! s)
+  (let ([pid (chai-test:hang-chai!)])
+    (chai-test:say! "lost on the way")
+    (chai-test:waiting-for (lambda () (pair? (chai-test:texts "chat-queued"))))
+    (let ([data (string-append (getenv "XDG_DATA_HOME") "/chai/")])
+      (for-each (lambda (name) (when (file-exists? (string-append data name)) (delete-file (string-append data name))))
+                '("sessions.db" "sessions.db-wal" "sessions.db-shm")))
+    (chai-test:kill-chai! pid))
+  (chai-test:waiting-for (lambda () (equal? "lost on the way" (chai-test:prompt))) chai-test:prompt)
+  (chai-test:waiting-for (lambda () (chai-test:contains? (chai-test:shown s) "Chai no longer has this session")))
+  (check (chai-test:contains? (chai-test:shown s) "refused the prompt"))
+  (test-user:click-element!
+    (car (apply append (map (lambda (n) (test-user:elements n "ui-button")) (test-user:elements (test-user:screen) "chat-notice")))))
+  (chai-test:waiting-for (lambda () (not (eq? s (chat-test:current)))))
+  (check-equal? "lost on the way" (chai-test:prompt))
+  (test-user:press! "RET")
+  (chai-test:waiting-for (lambda () (chai-test:contains? (chai-test:shown (chat-test:current)) "You said: lost on the way"))))

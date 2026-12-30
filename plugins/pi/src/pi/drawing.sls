@@ -19,12 +19,6 @@
 (buffers:define-kind extension-message (content nodes) (consent %refuse-edits) (draw %draw-extension-message))
 (buffers:define-kind widget (consent %refuse-edits) (draw %draw-widget))
 
-;; What is folded unless asked for: a command may write one endless line.
-(define (%short? s)
-  (let ([n (string-length s)])
-    (let loop ([i 0] [lines 1])
-      (cond [(or (fx> n 3000) (fx> lines 12)) #f] [(fx= i n) #t] [else (loop (fx+ i 1) (if (char=? (string-ref s i) #\newline) (fx+ lines 1) lines))]))))
-
 (define (%end-of-line s)
   (let ([n (string-length s)]) (if (fx> n 300) (string-append "…" (substring s (fx- n 299) n)) s)))
 
@@ -38,12 +32,6 @@
         (let ([s (find (lambda (a) (and (pair? a) (string? (cdr a)))) (if (list? arguments) arguments '()))])
           (and s (cdr s)))
         "")))
-
-(define (%seconds s)
-  (cond
-    [(< s 1/10) (string-append (number->string (exact (round (* s 1000)))) " ms")]
-    [(< s 10) (string-append (number->string (/ (round (* (inexact s) 10)) 10)) " s")]
-    [else (string-append (number->string (exact (round s))) " s")]))
 
 (define (%call-kind tool)
   (case tool
@@ -69,7 +57,7 @@
 (define (%tool-header chat call)
   (let* ([images (length (pi/client:tool-call-images call))]
          [details (filter values
-                   (list (and (pi/client:tool-call-duration call) (%seconds (pi/client:tool-call-duration call)))
+                   (list (and (pi/client:tool-call-duration call) (chat/drawing:seconds-text (pi/client:tool-call-duration call)))
                          (and (fx> images 0) (string-append (number->string images) (if (fx= images 1) " image" " images")))
                          (let ([state (pi/client:tool-call-state call)])
                            (cond
@@ -139,7 +127,7 @@
                (figures chat (pi/client:user-message-images item))))]
     [(pi/client:reply? item) (%reply-datum chat item open?)]
     [(pi/client:shell-command? item)
-     (let* ([output (pi/client:shell-command-output item)] [unfolded? (open? 0 (%short? output))]
+     (let* ([output (pi/client:shell-command-output item)] [unfolded? (open? 0 (chat/drawing:short-text? output))]
             [state (pi/client:shell-command-state item)] [exit (pi/client:shell-command-exit item)] [failed? (and (number? exit) (not (= exit 0)))]
             [details (filter values
                        (list (and failed? (string-append "exit " (number->string exit)))
@@ -164,7 +152,7 @@
            "\n")
          (if unfolded? (chat/drawing:markdown-blocks (pi/client:summary-text item) (%text-state item) 0) '())))]
     [(pi/client:extension-message? item)
-     (let* ([text (pi/client:extension-message-text item)] [unfolded? (open? 0 (%short? text))])
+     (let* ([text (pi/client:extension-message-text item)] [unfolded? (open? 0 (chat/drawing:short-text? text))])
        (apply extension-message (list (cons 'key (pi/client:item-key item)) (cons 'open unfolded?))
          (chat/drawing:header '() (chat/drawing:name '() (pi/client:extension-message-type item)) "\n")
          (if unfolded?

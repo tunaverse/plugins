@@ -82,6 +82,11 @@
 ;; its name only once it has been, as a view waiting for the name keeps its
 ;; place only in a buffer with its text.
 ;;
+;; parent gives what c is a subagent of: the nearest conversation above it
+;; that has a chat, or else the one above it; #f when c is no subagent. status
+;; subagents of the chat above has to tell of c, at any depth, under c's id,
+;; as c is listed there and not on its own.
+;;
 ;; A source's procedures are called through the expressions that name
 ;; them, so advice on a source plugin's definitions reaches every chat.
 (define-record-type (%source %make-source %source?)
@@ -95,7 +100,7 @@
           (immutable session-new! session-new!) (immutable session-clone! session-clone!)
           (immutable session-fork! session-fork!) (immutable session-fork-here! session-fork-here!)
           (immutable session-compact! session-compact!) (immutable session-restoring? session-restoring?)
-          (immutable transcript-items transcript-items)
+          (immutable session-parent session-parent) (immutable transcript-items transcript-items)
           (immutable transcript-item-key transcript-item-key) (immutable transcript-draw transcript-draw)
           (immutable transcript-text transcript-text) (immutable transcript-pictures transcript-pictures) (immutable transcript-location transcript-location)
           (immutable transcript-last-reply transcript-last-reply) (immutable prompt-history prompt-history)
@@ -144,7 +149,7 @@
     ;; Each group with its required and its optional clauses, in the order
     ;; of %source's fields, as they are given by place.
     (define groups
-      '((session (title mode conversation? conversations start id folder state close!) (name set-name! new! clone! fork! fork-here! compact! restoring?))
+      '((session (title mode conversation? conversations start id folder state close!) (name set-name! new! clone! fork! fork-here! compact! restoring? parent))
         (transcript (items item-key draw) (text pictures location last-reply))
         (prompt (history drafts send! cancel!) (follow-up! send-now! queue take-queue! refused? takes-pictures holds commands))
         (questions (waiting id draw answer! cancel!) ())
@@ -276,7 +281,7 @@
      (%check-level 'chat/source:trouble level)
      (%make-trouble text label settle! level)]))
 
-(define-enumeration delivery (next-step turn-end held) %deliveries)
+(define-enumeration delivery (next-step turn-end held unsent) %deliveries)
 
 (define-record-type (%queued %make-queued queued?)
   (sealed #t)

@@ -526,6 +526,24 @@
         (if (or (null? offers) (not (asked-words a))) '() (list (message '((key . own)) "Or in words of your own:\n")))
         (if (asked-words a) (list (field '((key . field)) (ended-line (asked-words a)))) '())))))
 
+;; What is folded unless asked for: a command may write one endless line.
+(define (short-text? s)
+  (unless (string? s)
+    (assertion-violation 'chat/drawing:short-text? "not a string" s))
+  (let ([n (string-length s)])
+    (let loop ([i 0] [lines 1])
+      (cond [(or (fx> n 3000) (fx> lines 12)) #f]
+            [(fx= i n) #t]
+            [else (loop (fx+ i 1) (if (char=? (string-ref s i) #\newline) (fx+ lines 1) lines))]))))
+
+(define (seconds-text s)
+  (unless (and (real? s) (<= 0 s))
+    (assertion-violation 'chat/drawing:seconds-text "not a number of seconds" s))
+  (cond
+    [(< s 1/10) (string-append (number->string (exact (round (* s 1000)))) " ms")]
+    [(< s 10) (string-append (number->string (/ (round (* (inexact s) 10)) 10)) " s")]
+    [else (string-append (number->string (exact (round s))) " s")]))
+
 (define (share-text share)
   (unless (and (real? share) (<= 0 share))
     (assertion-violation 'chat/drawing:share-text "not a share" share))

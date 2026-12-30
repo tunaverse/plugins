@@ -2,7 +2,7 @@
 (import (tuna) (test) (test-runner)
         (acp) (actions) (activities) (activities-fit) (activities-gpx) (activities-tcx) (agent-list) (agent-picker) (agents) (ansi-colors) (ask)
         (askpass) (at-syntax) (auto-mode) (auto-revert) (breadcrumb) (browse-url) (buffer-picker) (buffers) (c) (calendar)
-        (chat) (chez-scheme) (chez-scheme-completion)
+        (chai) (chat) (chez-scheme) (chez-scheme-completion)
         (clipboard) (clojure) (codicons) (command-line) (command-picker) (commands) (comment) (comment-syntax)
         (commit-graph) (compilation-errors) (completion) (completion-annotations) (completion-list)
         (completion-popup) (completion-popup-docs) (conflicts) (connection) (cpp) (css) (d2) (dabbrev) (database) (denote)

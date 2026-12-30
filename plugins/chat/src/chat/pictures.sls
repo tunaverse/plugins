@@ -42,6 +42,11 @@
   (unless (string? text) (assertion-violation 'chat/pictures:from-base64 "not a string" text))
   (%make-given text (fx- (fxquotient (fx* 3 (string-length text)) 4) 2) (lambda () (base64->bytevector text)) #f))
 
+(define (from-file path)
+  "A picture in a file that stays as it is, such as one named by its content."
+  (unless (string? path) (assertion-violation 'chat/pictures:from-file "not a string" path))
+  (%make-given path (if (file-regular? path) (call-with-port (open-file-input-port path) port-length) 0) (lambda () (%file-bytes path)) #f))
+
 (define (from-kept picture)
   (%make-given (chat/source:picture-name picture) (chat/source:picture-size picture) (lambda () (%file-bytes (path picture))) picture))
 

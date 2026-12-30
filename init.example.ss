@@ -267,6 +267,7 @@
 
 ;;; Chats
 (use-plugin pi)
+(use-plugin chai)
 (use-plugin chat)
 (use-plugin terminal-agents)
 (use-plugin agent-picker)

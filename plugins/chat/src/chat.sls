@@ -717,6 +717,8 @@
 (define (%confirm-kill b)
   (let ([c (chat/conversation:conversation-of b)])
     (or (not c) (chat/conversation:closing-unasked? c)
+        ;; Closing a subagent's chat ends nothing.
+        (chat/conversation:subagent? c)
         (let ([entry (chat/source:entry-of c)])
           (or (not (%busy? entry c))
               (ask:y-or-n? (string-append (chat/source:title entry c) (if (chat/conversation:working? entry c) " is working" "'s subagents are at work")
@@ -726,6 +728,7 @@
   "Stops the agent and kills the chat, asking first while the agent works."
   (let-values ([(entry c) (%here 'chat:stop)])
     (when (%may-let-go? entry c "end the chat")
+      (when (chat/conversation:subagent? c) (chat/conversation:cancel! c))
       (chat/conversation:end! c))))
 
 (define (%option-changed option value)
