@@ -52,7 +52,7 @@
 
 (module %internals
   (open-ended-marks mismatched-marks no-marks lexeme-class note-changed! drop-stale-names!
-   check-main-thread repl-libraries repl-names-and-table buffer-names-and-table known-names scope-names-scope name-pairs)
+   check-main-thread repl-libraries names-at-repl names-in known-names scope-names-scope name-pairs name-spelled)
 
   (define main-thread (get-thread-id))
 
@@ -264,7 +264,7 @@
 
   ;; The first name for a spelling is the one Chez resolves, so the
   ;; sources come in that order and later ones are dropped.
-  (define (names-and-table sources)
+  (define (sorted-names sources)
     (let ([table (make-eq-hashtable)])
       (for-each
         (lambda (names)
@@ -274,15 +274,17 @@
                 (eq-hashtable-set! table (name-spelling entry) entry)))
             names))
         sources)
-      (let ([names (vector-sort (lambda (a b) (string<? (symbol->string (name-spelling a)) (symbol->string (name-spelling b))))
-                                (hashtable-values table))])
-        (cons names table))))
+      (vector-sort (lambda (a b) (string<? (symbol->string (name-spelling a)) (symbol->string (name-spelling b))))
+                   (hashtable-values table))))
+
+  (define (name-spelled names spelling)
+    (find-sorted names (lambda (entry) (symbol->string (name-spelling entry))) (symbol->string spelling)))
 
   (define repl #f)
 
-  (define (repl-names-and-table)
+  (define (names-at-repl)
     (or repl
-        (let ([found (names-and-table (map library-names (repl-libraries)))])
+        (let ([found (sorted-names (map library-names (repl-libraries)))])
           (set! repl found)
           found)))
 
@@ -290,30 +292,56 @@
     (cons (own-names own)
           (map (lambda (spec)
                  (if (eq? spec 'repl)
-                     (vector->list (car (repl-names-and-table)))
+                     (vector->list (names-at-repl))
                      (spec-names spec (caddr scope))))
                (car scope))))
 
   (define-record-type scope-names
     (sealed #t)
-    (fields scope own names table pairs))
+    (fields scope own names pairs))
 
   (define buffer-names (make-weak-eq-hashtable))
 
+  (define (same-name? a b)
+    (or (eq? a b)
+        (and (eq? (name-spelling a) (name-spelling b))
+             (eq? (name-export a) (name-export b))
+             (eq? (name-kind a) (name-kind b))
+             (equal? (name-library a) (name-library b)))))
+
+  (define (same-names? a b)
+    (let ([n (vector-length a)])
+      (and (fx= n (vector-length b))
+           (let loop ([i 0])
+             (or (fx= i n)
+                 (and (same-name? (vector-ref a i) (vector-ref b i)) (loop (fx+ i 1))))))))
+
+  (define (kind-pairs names)
+    (jobs:freeze
+      (list->vector
+        (fold-right
+          (lambda (entry acc)
+            (if (eq? (name-kind entry) 'variable)
+                acc
+                (cons (cons (name-spelling entry) (name-kind entry)) acc)))
+          '() (vector->list names)))))
+
+  ;; A scope holds over 20,000 names, and most files of a project see the
+  ;; same ones, so buffers share them.
   (define (names-of buffer scope)
-    (let ([own (own-module scope buffer)] [found (eq-hashtable-ref buffer-names buffer #f)])
-      (if (and found (equal? (scope-names-scope found) scope) (equal? (scope-names-own found) own))
+    (define own (own-module scope buffer))
+    (define (for-scope? found)
+      (and (equal? (scope-names-scope found) scope) (equal? (scope-names-own found) own)))
+    (let ([found (eq-hashtable-ref buffer-names buffer #f)])
+      (if (and found (for-scope? found))
           found
-          (let* ([sorted (names-and-table (scope-sources scope own))]
-                 [made (make-scope-names scope own (car sorted) (cdr sorted)
-                         (jobs:freeze
-                           (list->vector
-                             (fold-right
-                               (lambda (entry acc)
-                                 (if (eq? (name-kind entry) 'variable)
-                                     acc
-                                     (cons (cons (name-spelling entry) (name-kind entry)) acc)))
-                               '() (vector->list (car sorted))))))])
+          (let* ([others (vector->list (hashtable-values buffer-names))]
+                 [made (or (find for-scope? others)
+                           (let* ([names (sorted-names (scope-sources scope own))]
+                                  [same (find (lambda (other) (same-names? names (scope-names-names other))) others)])
+                             (if same
+                                 (make-scope-names scope own (scope-names-names same) (scope-names-pairs same))
+                                 (make-scope-names scope own names (kind-pairs names)))))])
             (eq-hashtable-set! buffer-names buffer made)
             made))))
 
@@ -323,11 +351,9 @@
   (define (known-names buffer)
     (and (modes:derived? (modes:major-mode buffer) mode) (eq-hashtable-ref buffer-names buffer #f)))
 
-  (define (buffer-names-and-table buffer)
+  (define (names-in buffer)
     (let ([found (known-names buffer)])
-      (if found
-          (cons (scope-names-names found) (scope-names-table found))
-          (repl-names-and-table))))
+      (if found (scope-names-names found) (names-at-repl))))
 
   (define (note-changed! name)
     (set! generation (fx+ generation 1))
@@ -369,13 +395,13 @@
 
 (define (repl-names)
   (check-main-thread 'chez-scheme:repl-names)
-  (car (repl-names-and-table)))
+  (names-at-repl))
 
 (define (names buffer)
   (check-main-thread 'chez-scheme:names)
   (unless (buffers:buffer? buffer)
     (assertion-violation 'chez-scheme:names "not a buffer" buffer))
-  (car (buffer-names-and-table buffer)))
+  (names-in buffer))
 
 (define (top-level? buffer)
   (check-main-thread 'chez-scheme:top-level?)
@@ -390,7 +416,7 @@
     (assertion-violation 'chez-scheme:find-name "not a buffer" buffer))
   (unless (symbol? spelling)
     (assertion-violation 'chez-scheme:find-name "not a symbol" spelling))
-  (eq-hashtable-ref (cdr (buffer-names-and-table buffer)) spelling #f))
+  (name-spelled (names-in buffer) spelling))
 
 (define (lexer document)
   (unless (document? document)

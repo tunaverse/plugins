@@ -1,5 +1,5 @@
 (library (chez-scheme highlight)
-  (export lex-document make-highlight)
+  (export lex-document make-highlight find-sorted)
   (import (chezscheme) (document) (only (syntax-highlighting job) position-mapping) (chez-scheme lexer))
 
   (define (lex-document doc proc)
@@ -114,10 +114,16 @@
                 [(library) (loop (cdr items) (append (reverse (cadr item)) specs) (caddr item) #t configuration?)]
                 [else (loop (cdr items) specs own library? configuration?)]))))))
 
-  (define (names-table pairs)
-    (let ([names (make-hashtable string-hash string=?)])
-      (vector-for-each (lambda (pair) (hashtable-set! names (symbol->string (car pair)) (cdr pair))) pairs)
-      names))
+  (define (find-sorted v spelling word)
+    (let loop ([low 0] [high (vector-length v)])
+      (and (fx< low high)
+           (let* ([mid (fxsrl (fx+ low high) 1)] [element (vector-ref v mid)] [s (spelling element)])
+             (cond
+               [(string=? word s) element]
+               [(string<? word s) (loop low mid)]
+               [else (loop (fx+ mid 1) high)])))))
+
+  (define (pair-spelling pair) (symbol->string (car pair)))
 
   (define (text-length doc)
     (document:offset doc (document:length doc) (document:unit characters)))
@@ -458,8 +464,8 @@
               [(and (fx= index 0) (eq? (frame-role frame) 'top-level-form) (member word '("library" "import"))) 'keyword]
               [(and (fx= index 0) (eq? (frame-role frame) 'library-clause) (member word '("export" "import"))) 'keyword]
               [(primitive-name? word) 'builtin]
-              [(and names (hashtable-ref names word #f))
-               => (lambda (class) (if (eq? class 'syntax) 'keyword 'builtin))]
+              [(and names (find-sorted names pair-spelling word))
+               => (lambda (pair) (if (eq? (cdr pair) 'syntax) 'keyword 'builtin))]
               [else #f])))
         (when (and (fx= start 0) (fx> m 0)
                    (fx= (lexeme-start (vector-ref lexemes 0)) 0)
@@ -554,7 +560,7 @@
               [(not (eq? input given))
                (set! given input)
                (set! faces (map (lambda (role) (cons (car role) (list (cons 'face (cdr role))))) (car input)))
-               (set! names (and (caddr input) (names-table (caddr input))))
+               (set! names (caddr input))
                (let-values ([(new found) (read 0 start-state n (lambda (position state-of) #f))])
                  (set! chunks (list->vector new)))
                (values (list (spans-from chunks 0 chunk-faces) (if brackets? (spans-from chunks 0 chunk-brackets) '#()))

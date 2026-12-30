@@ -160,3 +160,19 @@
   (check-raises (raised? 'chez-scheme:top-level? "not a buffer") (chez-scheme:top-level? 'plain))
   (check-raises (raised? 'chez-scheme:names "not a buffer") (chez-scheme:names 'plain))
   (check-raises (raised? 'chez-scheme:find-name "not a symbol") (chez-scheme:find-name plain "car")))
+
+(test "buffers that see the same names share them, and one with a name of its own does not"
+  (let* ([open (lambda (name content)
+                 (let ([b (chez-scheme-test/scheme-buffers:scheme-buffer name content)])
+                   (test-runner:wait-until (lambda () (not (eq? (chez-scheme:names b) (chez-scheme:repl-names)))))
+                   b))]
+         [a (open "a.ss" "(import (rnrs))\n(car 1)")]
+         [same-scope (open "b.ss" "(import (rnrs))\n(cdr 2)")]
+         [same-names (open "c.ss" "(import (rnrs) (only (rnrs) car))\n(cdr 2)")]
+         [other (open "d.ss" "(import (rnrs) (prefix (only (rnrs) car) my-))\n(cdr 2)")])
+    (check (eq? (chez-scheme:names a) (chez-scheme:names same-scope)))
+    (check (eq? (chez-scheme:names a) (chez-scheme:names same-names)))
+    (check (not (eq? (chez-scheme:names a) (chez-scheme:names other))))
+    (check-equal? '(#f procedure)
+                  (map (lambda (b) (let ([n (chez-scheme:find-name b 'my-car)]) (and n (chez-scheme:name-kind n)))) (list a other)))
+    (for-each buffers:kill! (list a same-scope same-names other))))
