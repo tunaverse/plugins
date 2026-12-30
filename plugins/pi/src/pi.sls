@@ -605,7 +605,11 @@
     [resume! (lambda (chat folder s)
                (cond
                  [chat (pi/client:switch-session! chat (pi/client:session-file s)) chat]
-                 [else (pi/client:start folder (pi/client:session-id s))]))])
+                 [else (pi/client:start folder (pi/client:session-id s))]))]
+    ;; A switch keeps the Pi process, and so the access it was started with.
+    [beside? (lambda (chat s)
+               (and (eq? (pi/client:chat-access chat) (pi/client:access full))
+                    (pi/client:read-only-session? (pi/client:session-id s))))])
   (tree
     [nodes %nodes]
     [items-at pi/client:branch-transcript]

@@ -153,9 +153,10 @@ function closed(el) {
 }
 
 // An empty place for text, such as a prompt's field before anything is
-// typed: the caret goes in it, though it holds no text node.
+// typed: the caret goes in it, though it holds no text node. What a popup
+// is placed by may stand there and takes no room.
 function vacant(el) {
-  const place = el.childNodes.length === 0 ? placeOf(el) : null
+  const place = [...el.childNodes].every((n) => n.className === 'view-anchor') ? placeOf(el) : null
   return place !== null && !place.token && place.per === 1
 }
 

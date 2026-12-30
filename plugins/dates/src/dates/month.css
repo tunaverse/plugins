@@ -1,0 +1,95 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  /* The field stays clear of the view's end, to show the month under it. A
+     view caps this at a quarter of its height. */
+  .view:has(.ui-form .dates-month) {
+    scroll-padding-block-end: 17rem;
+  }
+
+  /* As wide as the field, or the list of a few characters would cover the
+     fields beside it. */
+  .completion-popup[data-categories~="dates:time-category"] .completion-rows {
+    --completion-popup-width: 10ch;
+  }
+
+  .dates-month {
+    box-sizing: border-box;
+    inline-size: 100%;
+    max-inline-size: 19rem;
+    padding: var(--tuna-space-2) var(--tuna-space-3) var(--tuna-space-3);
+    border: var(--tuna-border-width) solid var(--tuna-border);
+    border-radius: var(--tuna-panel-radius);
+    background-color: var(--tuna-surface-raised);
+    font-family: var(--tuna-font-ui);
+    font-variant-numeric: tabular-nums;
+    cursor: default;
+  }
+
+  .dates-month-head {
+    display: flex;
+    align-items: center;
+    margin-block-end: var(--tuna-space-1);
+  }
+
+  .dates-month-title {
+    flex: 1;
+    padding-inline-start: var(--tuna-space-3);
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .dates-arrow,
+  .dates-today,
+  .dates-day {
+    margin: 0;
+    padding: 0 var(--tuna-space-2);
+    border: 0;
+    border-radius: var(--tuna-control-radius);
+    background-color: transparent;
+    color: inherit;
+    font: inherit;
+    line-height: 1.625rem;
+    min-block-size: var(--tuna-target-size, 0rem);
+  }
+
+  .dates-arrow {
+    min-inline-size: max(1.75rem, var(--tuna-target-size, 0rem));
+    color: var(--tuna-text-muted);
+  }
+
+  .dates-days {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    text-align: center;
+  }
+
+  .dates-weekday {
+    font-size: var(--tuna-font-size-ui-small);
+    color: var(--tuna-text-muted);
+  }
+
+  .dates-day[data-outside] {
+    color: var(--tuna-text-faint);
+  }
+
+  .dates-day[aria-current="date"] {
+    font-weight: var(--tuna-font-weight-bold);
+    color: var(--dates-today-text, var(--tuna-link));
+    text-decoration: underline;
+    text-underline-offset: var(--tuna-space-1);
+  }
+
+  .dates-day[aria-pressed="true"] {
+    background-color: var(--dates-chosen-background, var(--tuna-accent));
+    color: var(--dates-chosen-text, var(--tuna-on-accent));
+  }
+}
+
+@layer preferences {
+  @media (forced-colors: active) {
+    .dates-day[aria-pressed="true"] {
+      outline: var(--tuna-border-width-2) solid Highlight;
+      outline-offset: calc(-1 * var(--tuna-border-width-2));
+    }
+  }
+}

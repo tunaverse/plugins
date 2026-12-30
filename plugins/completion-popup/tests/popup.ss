@@ -81,6 +81,16 @@
                     (test-user:element-attribute (car (popup-roots)) "style"))))
   (options:unset! completion-popup:width))
 
+(test "the popup's root names what it lists, for a stylesheet to size it by"
+  (with-region (lambda ()
+                 (let ([p (views:point (views:current))])
+                   (completion:region (fxmax 0 (fx- p 3)) p (list (completion:source (candidates '#("alpha" "alpine")) (category completion:file-category))))))
+    (lambda ()
+      (test-user:show! "alp|")
+      (test-user:press! "C-M-i")
+      (check-equal? (symbol->string completion:file-category)
+                    (test-user:element-attribute (car (popup-roots)) "data-categories")))))
+
 (test "a popup grows taller as a stream adds rows while fewer than fit are shown"
   (let* ([feed #f]
          [region (lambda ()

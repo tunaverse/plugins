@@ -21,7 +21,7 @@
     (check-equal? '("Fix it" "steer") (list (ref r "message") (ref r "streamingBehavior")))
     (check-equal? #f (pi-test:done? t))
     (test-pi:respond! f r '(("disposition" . "started")))
-    (check-equal? (void) (pi-test:outcome t)))
+    (check-equal? #t (pi-test:outcome t)))
   (let* ([t (pi-test:in-task (lambda () (pi/client:follow-up! chat "Then test")))] [r (test-pi:take-held! f "prompt")])
     (check-equal? '("Then test" "followUp") (list (ref r "message") (ref r "streamingBehavior")))
     (test-pi:respond! f r '(("disposition" . "started")))

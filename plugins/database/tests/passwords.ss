@@ -25,15 +25,15 @@
 
 (define (go-to! name)
   (define (here?)
-    (or (exists (lambda (e) (equal? name (test-user:element-attribute e "aria-label"))) (filter (on? "aria-current") (elements "database-input")))
-        (let ([now (filter (on? "aria-current") (elements "database-choices"))]) (and (pair? now) (member name (map test-user:element-text (test-user:elements (car now) "database-choice")))))))
+    (or (exists (lambda (e) (equal? name (test-user:element-attribute e "data-name"))) (filter (on? "aria-current") (elements "ui-form-input")))
+        (let ([now (filter (on? "aria-current") (elements "ui-form-choices"))]) (and (pair? now) (member name (map test-user:element-text (test-user:elements (car now) "ui-form-choice")))))))
   (let loop ([left 20])
     (unless (here?)
       (when (= left 0) (error 'go-to! "no such field" name))
       (press! "TAB")
       (loop (- left 1)))))
 
-(define (pressed) (map test-user:element-text (filter (on? "aria-pressed") (elements "database-choice"))))
+(define (pressed) (map test-user:element-text (filter (on? "aria-pressed") (elements "ui-form-choice"))))
 
 (define (fill! name text)
   (go-to! name)
@@ -69,7 +69,7 @@
 (define (leave-question!)
   (let loop ()
     (when (pair? (question))
-      (database-test/shop:refused-by (lambda () (test-user:press! "C-g") (test-user:settle) (test-runner:wait-until (lambda () (test-user:settle) (null? (question))))  (press! "C-g")))
+      (eval-test/caught-reports:during (lambda () (test-user:press! "C-g") (test-runner:wait-until (lambda () (test-user:settle) (null? (question))))))
       (loop)))
   (database-test/shop:rest!))
 
@@ -79,7 +79,7 @@
   (database-test/shop:rest!)
   (for-each do! steps)
   (let ([kept (let ([d (database/definitions:named "till")]) (and d (database/definitions:kept-password d (database/definitions:identity d))))])
-    (when (pair? (texts "database-form")) (press! "C-c C-k"))
+    (when (pair? (texts "ui-form")) (press! "C-c C-k"))
     (for-each database/connections:close! (database/connections:all))
     (database/structure:forget-connection! "till")
     (for-each database/definitions:remove! (database/definitions:all))
@@ -145,8 +145,8 @@
 (define (last l) (car (reverse l)))
 (define (result) (let ([found (texts "database-form-result")]) (if (null? found) "" (car found))))
 
-(define (told) (texts "database-told"))
-(define (written) (car (texts "database-form")))
+(define (told) (texts "ui-form-instead"))
+(define (written) (car (texts "ui-form")))
 
 (test "a URL or other setting with an address of its own, or with a service, is refused: nothing is sent and no password stays"
   (for-each
@@ -162,7 +162,7 @@
   (fill! "others" "hostaddr=127.0.0.1")
   (check (contains? (database-test/shop:refused-by (lambda () (press! "C-c C-t"))) "hostaddr cannot be used"))
   (check-equal? 0 (database-test/listener:listener-asked wrong))
-  (check (not (member "By a service" (texts "database-choice"))))
+  (check (not (member "By a service" (texts "ui-form-choice"))))
   (press! "C-c C-k"))
 
 (test "a URL pasted or typed over another is refused, and the password of neither is left"
@@ -231,14 +231,14 @@
     (lambda (field text in-url)
       (form!)
       (fill! field text)
-      (check-equal? (list field text in-url #f) (list field text (car (texts "database-input")) (contains? (written) "secret")))
+      (check-equal? (list field text in-url #f) (list field text (car (texts "ui-form-input")) (contains? (written) "secret")))
       (press! "C-c C-k")
       (form!)
       (go-to! field)
       (press! "C-a C-k")
       (test-user:type! text)
       (press! "TAB")
-      (check-equal? (list field text in-url #f) (list field text (car (texts "database-input")) (contains? (written) "secret")))
+      (check-equal? (list field text in-url #f) (list field text (car (texts "ui-form-input")) (contains? (written) "secret")))
       (press! "C-c C-k"))
     '("host" "dbname" "user" "port" "name" "url" "url" "host" "host")
     '("postgresql://app:secret@h/rev" "postgresql://app:secret@h/rev" "postgresql://app:secret@h/rev" "postgresql://app:secret@h/rev" "postgresql://app:secret@h/rev"
@@ -254,8 +254,19 @@
 (test "a line's end after a URL, as a terminal copies it, is left out"
   (form!)
   (fill! "url" (string-append (url "app:secret" "" right) "\n"))
-  (check-equal? (list (url "app" "" right) "rev" "127.0.0.1") (list-head (texts "database-input") 3))
+  (check-equal? (list (url "app" "" right) "rev" "127.0.0.1") (list-head (texts "ui-form-input") 3))
   (press! "C-c C-k"))
+
+(test "what Test came to stays when Test itself read the URL typed"
+  (for-each
+    (lambda (user more)
+      (form!)
+      (fill! "url" (url user more right))
+      (connect! "C-c C-t")
+      (leave-question!)
+      (check-equal? 1 (length (texts "database-form-result")))
+      (press! "C-c C-k"))
+    '("app" "app:secret") '("?sslmode=require" "")))
 
 (test "a kept password left behind is not sent to another server by the same name"
   (let ([d (lambda (port) (database/definitions:make "Left" 'postgres (list (cons "host" "127.0.0.1") (cons "port" (number->string (database-test/listener:listener-port port))) (cons "user" "app")) 'direct #f 'kept))])
@@ -277,7 +288,7 @@
     (lambda (more name)
       (form!)
       (fill! "url" (url given more right))
-      (check-equal? (list more #t #f) (list more (contains? (result) name) (contains? (car (texts "database-form")) "secret")))
+      (check-equal? (list more #t #f) (list more (contains? (result) name) (contains? (car (texts "ui-form")) "secret")))
       (press! "C-c C-k"))
     '("?sslmode=Require" "?sslmode=VERIFY-FULL" "?sslmode=verify_full" "?sslmode=requre" "?channel_binding=on" "?sslnegotiation=direct" "?sslrootcert=system&sslmode=require" "?connect_timeout=soon"
       "?gssencmode=no" "?require_auth=scram" "?ssl_min_protocol_version=1.2" "?pass=secret" "?passwd=secret" "?PASSWORD=secret" "?scram_client_key=secret")
@@ -309,11 +320,11 @@
   (form!)
   (fill! "url" (url "app:hush-pasted" "" right))
   ;; Read as it was pasted.
-  (check (not (contains? (car (texts "database-form")) "hush")))
+  (check (not (contains? (car (texts "ui-form")) "hush")))
   (fill! "host" "postgresql://app:hush-elsewhere@h/d")
   (press! "C-a C-k")
   (database-test/shop:refused-by (lambda () (press! "C-/")))
-  (check (not (contains? (car (texts "database-form")) "hush")))
+  (check (not (contains? (car (texts "ui-form")) "hush")))
   (go-to! "url")
   (press! "C-a C-k")
   (test-user:type! (url "app:hush-typed" "" right))
@@ -336,13 +347,13 @@
 
 (test "a new form begins with what psql would use here, in sight, and one of a saved connection with that connection's own"
   (form!)
-  (check-equal? '("" "" "this computer" "5432" "the user's name" "your own name") (cons "" (cdr (texts "database-input"))))
+  (check-equal? '("" "" "this computer" "5432" "the user's name" "your own name") (cons "" (cdr (texts "ui-form-input"))))
   (check (member "Ask when connecting" (pressed)))
   (press! "C-c C-k")
   (call-with-output-file (string-append (getenv "HOME") "/.pgpass") (lambda (p) (put-string p "")))
   (for-each putenv '("PGHOST" "PGHOSTADDR" "PGPORT" "PGUSER" "PGSSLMODE" "PGSSLROOTCERT" "PGPASSWORD") '("db.example" "127.0.0.9" "6432" "me" "require" "/a file" "hush"))
   (form!)
-  (check-equal? '("db.example" "6432" "the user's name" "me" "sslrootcert='/a file'") (cddr (texts "database-input")))
+  (check-equal? '("db.example" "6432" "the user's name" "me" "sslrootcert='/a file'") (cddr (texts "ui-form-input")))
   (check-equal? '("From .pgpass" "Required") (list-head (cddr (pressed)) 2))
   (check (not (contains? (written) "hush")))
   (press! "C-c C-k")
@@ -350,7 +361,7 @@
     (database/definitions:put! d)
     (commands:run database/tree:edit-connection d)
     (database-test/shop:rest!)
-    (check-equal? '("saved" "h" "5432" "the user's name" "your own name" "options='-c a=b'") (cdr (texts "database-input")))
+    (check-equal? '("saved" "h" "5432" "the user's name" "your own name" "options='-c a=b'") (cdr (texts "ui-form-input")))
     (check-equal? '("Ask when connecting" "When offered") (list-head (cddr (pressed)) 2))
     (press! "C-c C-k")
     (database/definitions:remove! d)))

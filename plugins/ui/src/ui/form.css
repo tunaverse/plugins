@@ -1,0 +1,225 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .ui-form {
+    max-inline-size: 46rem;
+    padding: var(--tuna-space-3) var(--tuna-space-4) var(--tuna-space-6) 1.5rem;
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    line-height: 1.5rem;
+    white-space: normal;
+  }
+
+  .ui-form-title {
+    margin: 0 0 var(--tuna-space-4);
+    line-height: inherit;
+    font-size: calc(var(--tuna-font-size-prose) * 1.25);
+  }
+
+  .ui-form-row {
+    display: grid;
+    grid-template-columns: 7rem minmax(0, 1fr);
+    align-items: baseline;
+    column-gap: var(--tuna-space-4);
+    margin-block-end: var(--tuna-space-3);
+  }
+
+  .ui-form-label {
+    color: var(--tuna-text-muted);
+  }
+
+  .ui-form-content {
+    min-inline-size: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--tuna-space-2);
+  }
+
+  .ui-form-fields {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--tuna-space-2) var(--tuna-space-3);
+  }
+
+  .ui-form-fields > .line {
+    display: contents;
+  }
+
+  .ui-form-fields > .node {
+    inline-size: 100%;
+  }
+
+  .ui-form-fields > .line > .node {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  /* The break that ends a line would be a box of its own among these. */
+  .ui-form-fields > .line > br {
+    display: none;
+  }
+
+  .ui-form-question {
+    display: flex;
+    align-items: baseline;
+    gap: var(--tuna-space-3);
+  }
+
+  .ui-form-before,
+  .ui-form-aside {
+    color: var(--tuna-text-muted);
+  }
+
+  .ui-form-input {
+    display: block;
+    box-sizing: border-box;
+    /* As wide as what is typed, and then as high, so the cursor stands in
+       it. */
+    min-inline-size: min(var(--ui-form-input-size, 20rem), 100cqi - 4rem);
+    max-inline-size: 100%;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding-inline: var(--tuna-space-3);
+    border: var(--tuna-border-width) solid var(--ui-field-border, var(--tuna-border-strong));
+    border-radius: var(--ui-field-radius, var(--tuna-control-radius));
+    background-color: var(--ui-field-background, var(--tuna-surface-raised));
+    font-family: var(--tuna-font-code);
+    line-height: 1.375rem;
+    min-block-size: max(1.5rem, var(--tuna-target-size, 0rem));
+    cursor: text;
+  }
+
+  .ui-form-input[data-lines] {
+    position: relative;
+    inline-size: 100%;
+    min-block-size: calc(3 * 1.375rem + 2 * var(--tuna-border-width));
+  }
+
+  /* An empty field has no line of text to stand on one line with its name. */
+  .ui-form-input:not([data-lines])::before {
+    content: "\2060";
+  }
+
+  .layout-view.selected .ui-form-input[aria-current="true"] {
+    border-color: var(--ui-field-focus, var(--tuna-focus));
+    outline: var(--tuna-border-width) solid var(--ui-field-focus, var(--tuna-focus));
+    outline-offset: 0;
+  }
+
+  .ui-form-input[aria-invalid="true"] {
+    border-color: var(--ui-form-mistake-border, var(--tuna-error));
+  }
+
+  .ui-form-empty {
+    font-family: var(--tuna-font-ui);
+    color: var(--tuna-text-faint);
+  }
+
+  /* The empty line of the text is a block, under which this would stand. */
+  .ui-form-input[data-lines] > .ui-form-empty {
+    position: absolute;
+    inset-block-start: 0;
+    pointer-events: none;
+  }
+
+  .ui-form-choices {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--tuna-space-1);
+    border-radius: var(--tuna-control-radius);
+  }
+
+  .ui-form-instead {
+    line-height: 1.375rem;
+    overflow-wrap: anywhere;
+  }
+
+  .ui-form-choice {
+    margin: 0;
+    padding: 0 var(--tuna-space-3);
+    border: var(--tuna-border-width) solid var(--tuna-border);
+    border-radius: var(--tuna-control-radius);
+    font: inherit;
+    line-height: 1.375rem;
+    min-block-size: var(--tuna-target-size, 0rem);
+    color: var(--tuna-text-muted);
+    background-color: transparent;
+  }
+
+  .ui-form-choice[aria-pressed="true"] {
+    color: var(--ui-form-chosen-text, var(--tuna-on-selected));
+    font-weight: var(--tuna-font-weight-medium);
+    border-color: var(--ui-form-chosen-border, var(--tuna-accent));
+    background-color: var(--ui-form-chosen-background, var(--tuna-selected));
+  }
+
+  /* The keys act on the whole of a choice of one, and on one button of a
+     choice of several. */
+  .layout-view.selected :is(.ui-form-choices, .ui-form-choice, .ui-form .ui-button)[aria-current="true"] {
+    outline: var(--tuna-border-width-2) solid var(--tuna-focus);
+    outline-offset: var(--tuna-border-width-2);
+  }
+
+  .ui-form .ui-button {
+    margin: 0;
+    line-height: 1.625rem;
+    min-block-size: var(--tuna-target-size, 0rem);
+  }
+
+  .ui-form-main {
+    --ui-button-background: var(--ui-form-main-background, var(--tuna-accent));
+    --ui-button-text: var(--ui-form-main-text, var(--tuna-on-accent));
+    --ui-button-border: transparent;
+  }
+
+  .ui-form-key {
+    margin-inline-start: var(--tuna-space-3);
+    padding: 0;
+    border: 0;
+    font-size: var(--tuna-font-size-ui-tiny);
+    opacity: 0.8;
+  }
+
+  .ui-form-note {
+    margin: 0;
+    line-height: 1.25rem;
+    color: var(--tuna-text-muted);
+  }
+
+  .ui-form-note[data-level="mistake"] {
+    display: flex;
+    align-items: center;
+    gap: var(--tuna-space-2);
+    color: var(--ui-form-mistake-text, var(--tuna-error));
+  }
+
+  @container (inline-size < 30rem) {
+    .ui-form {
+      padding-inline: var(--tuna-space-4);
+    }
+
+    .ui-form-row {
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: var(--tuna-space-1);
+    }
+
+    .ui-form-label:empty {
+      display: none;
+    }
+
+    .ui-form-input {
+      min-inline-size: min(var(--ui-form-input-size, 20rem), 100cqi - 2rem);
+    }
+  }
+}
+
+@layer preferences {
+  @media (forced-colors: active) {
+    .ui-form-choice[aria-pressed="true"],
+    .ui-form-main {
+      outline: var(--tuna-border-width) solid Highlight;
+      outline-offset: calc(-1 * var(--tuna-border-width));
+    }
+  }
+}

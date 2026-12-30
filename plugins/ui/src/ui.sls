@@ -2510,6 +2510,21 @@
 
 (define-button %sample-button %count-push)
 
+(tables:define-table showcase-pages "Maps a command that shows a component in a buffer of its own to its title in ui:showcase.")
+
+(commands:define-command (%show-page [button (pushed-button)])
+  "Shows the component of the button pushed."
+  (commands:run (commands:command-named (document:node-attribute button 'page))))
+
+(define-button %page-button %show-page)
+
+(define (%page-datums)
+  (apply append
+    (map (lambda (entry)
+           (cons* (%showcase-heading '() (string-append (cdr entry) "\n"))
+             (%showcase-text '() (%page-button `((page . ,(commands:command-name (car entry)))) "Show it") "\n\n") '()))
+      (list-sort (lambda (a b) (string<? (cdr a) (cdr b))) (tables:entries showcase-pages)))))
+
 (define %sample-tree
   '(("Fruit" ("Apple") ("Citrus" ("Lemon") ("Lime") ("Orange" ("Blood orange") ("Navel"))) ("Pear"))
     ("Vegetables" ("Carrot") ("Leek") ("Squash" ("Courgette") ("Pumpkin")))
@@ -2606,7 +2621,7 @@
   (fill! %long-rows 'long %no-heading))
 
 (define (%showcase-datum)
-  (%showcase '()
+  (apply %showcase '()
     (%showcase-text '()
       "Every component and helper of the ui plugin, in each of its states.\n"
       "The buffer is read-only.\n\n")
@@ -2661,7 +2676,8 @@
     (%showcase-text '()
       "Three hundred rows: the window scrolls through them and draws only\n"
       "those near what it shows.\n")
-    (list '((rows . long)))))
+    (list '((rows . long)))
+    (%page-datums)))
 
 (tables:define-table showcase-keymap "Keys in *Showcase*.")
 

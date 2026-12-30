@@ -779,9 +779,7 @@
 (%bind! database/tree:object-keymap ("<mouse-3>" tree-menu-clicked) ("<down-mouse-3>" keys:ignore) ("RET" "<mouse-1>" "<double-mouse-1>" database/tree:open-row))
 (%bind! database/tree:row-keymap ("<mouse-3>" tree-menu-clicked) ("<down-mouse-3>" keys:ignore))
 (%bind! database/form:keymap
-  ("TAB" "RET" "<down>" "C-n" database/form:next-field) ("S-TAB" "<up>" "C-p" database/form:previous-field)
-  ("<right>" database/form:choose-next) ("<left>" database/form:choose-previous) ("SPC" database/form:choose-or-type)
-  ("C-c C-c" database/form:save) ("C-c C-t" database/form:test) ("C-c C-k" database/form:cancel) ("<down-mouse-1>" database/form:select-place))
+  ("C-c C-c" database/form:save) ("C-c C-t" database/form:test) ("C-c C-k" database/form:cancel))
 (for-each
   (lambda (key) (keys:bind! database/results:keymap key (cdr (assoc key (keys:bindings database/grid:keymap)))))
   '("C-n" "<down>" "n" "SPC" "C-p" "<up>" "p" "S-SPC" "C-f" "<right>" "C-b" "<left>" "TAB" "S-TAB" "C-a" "<home>" "C-e" "<end>" "C-v" "<next>" "M-v" "<prior>" "M-<" "<" "M->" ">"
@@ -805,8 +803,6 @@
 ;; place in the text.
 (keys:remap! database/structure:keymap editing:next-line editing:next-logical-line)
 (keys:remap! database/structure:keymap editing:previous-line editing:previous-logical-line)
-(keys:remap! database/form:keymap editing:move-beginning-of-line database/form:beginning-of-field)
-(keys:remap! database/form:keymap editing:move-end-of-line database/form:end-of-field)
 (keys:remap! database/tree:keymap buffers:revert-buffer database/tree:refresh)
 
 (for-each (lambda (command) (tables:set! commands:command-modes command (list database/grid:mode database/results:mode)))
@@ -826,7 +822,7 @@
         database/arranging:finish-choosing database/arranging:leave-choosing database/arranging:mark-clicked
         database/arranging:next-choice database/arranging:previous-choice database/arranging:remove-term-clicked
         database/arranging:sort-clicked database/arranging:sort-clicked-too database/arranging:toggle-choice
-        database/arranging:turn-all-on database/form:choose-clicked database/going:follow-clicked
+        database/arranging:turn-all-on database/going:follow-clicked
         database/look:press database/moving:drag-cells database/plan:toggle-clicked
         database/results:choose-clicked database/running:run-clicked tree-menu-clicked))
 (for-each (lambda (command) (tables:set! commands:command-modes command #t))

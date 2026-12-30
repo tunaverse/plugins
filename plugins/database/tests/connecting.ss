@@ -8,7 +8,7 @@
 (define texts database-test/shop:texts)
 (define (contains? text part) (let ([n (string-length part)]) (let loop ([i 0]) (and (<= (+ i n) (string-length text)) (or (string=? part (substring text i (+ i n))) (loop (+ i 1)))))))
 (define (shown-name) (buffers:name (views:buffer (layout:selected-view))))
-(define (inputs) (texts "database-input"))
+(define (inputs) (texts "ui-form-input"))
 (define (form-text) (let ([d (buffers:document (views:buffer (layout:selected-view)))]) (document:text d 0 (document:length d))))
 (define (tree-labels) (map (lambda (row) (let ([key (ui:tree-row-key row)]) (list (car key) (car (reverse (list-head key (min 5 (length key)))))))) (ui:tree-rows (database/tree:buffer))))
 (define (go-to-row! key) 
@@ -37,11 +37,11 @@
   (check-equal? "*new connection*" (shown-name))
   (type! "postgresql://tester:hush@db.example:5433/shop?sslmode=require&application_name=x")
   (press! "TAB")
-  (let ([form (car (texts "database-form"))])
+  (let ([form (car (texts "ui-form"))])
     (for-each (lambda (part) (check (contains? form part))) '("postgresql://tester@db.example:5433/shop" "db.example" "5433" "tester"))
     (check (not (contains? form "hush"))))
   (check-equal? '("PostgreSQL" "Directly" "Keep it in Tuna" "Required" "None")
-    (map test-user:element-text (filter (lambda (e) (equal? "true" (test-user:element-attribute e "aria-pressed"))) (database-test/shop:elements "database-choice")))))
+    (map test-user:element-text (filter (lambda (e) (equal? "true" (test-user:element-attribute e "aria-pressed"))) (database-test/shop:elements "ui-form-choice")))))
 
 (test "undoing brings no password back, whichever part of the URL it stood in, nor does a URL that is refused keep it"
   (check (contains? (database-test/shop:refused-by (lambda () (test-user:press! "C-/"))) "no further undo"))
@@ -75,10 +75,10 @@
 
 (test "typing outside a field is refused, and choices go by arrows, showing what each needs"
   (press! "TAB <right>")
-  (check (contains? (car (texts "database-form")) "SSH host"))
+  (check (contains? (car (texts "ui-form")) "SSH host"))
   (press! "<right>")
-  (check (not (contains? (car (texts "database-form")) "SSH host")))
-  (check (contains? (car (texts "database-form")) "Container"))
+  (check (not (contains? (car (texts "ui-form")) "SSH host")))
+  (check (contains? (car (texts "ui-form")) "Container"))
   (press! "<left> <left>")
   (check (contains? (database-test/shop:refused-by (lambda () (test-user:press! "x"))) "Text goes in the fields")))
 

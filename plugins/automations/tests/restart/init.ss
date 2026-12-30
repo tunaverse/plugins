@@ -1,0 +1,2 @@
+#!tuna
+(import (automations))

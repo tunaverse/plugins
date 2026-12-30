@@ -1440,7 +1440,7 @@
     font-weight: var(--tuna-font-weight-medium);
   }
 
-  /* ---- The form of a connection ---- */
+  /* ---- The first page, and what a test of a connection came to ---- */
 
   .database-form {
     max-inline-size: 46rem;
@@ -1462,125 +1462,11 @@
     line-height: 1.25rem;
   }
 
-  .database-entry {
-    display: grid;
-    grid-template-columns: 7rem minmax(0, 1fr);
-    align-items: baseline;
-    column-gap: var(--tuna-space-4);
-    margin-block-end: var(--tuna-space-3);
-  }
-
-  .database-entry > :first-child {
-    color: var(--tuna-text-muted);
-  }
-
-  .database-inputs > .line {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--tuna-space-2) var(--tuna-space-3);
-  }
-
-  .database-inputs > .line > .node {
-    min-inline-size: 0;
-    max-inline-size: 100%;
-  }
-
-  .database-question {
-    display: flex;
-    align-items: baseline;
-    gap: var(--tuna-space-3);
-  }
-
-  .database-input {
-    box-sizing: border-box;
-    /* As wide as what is typed, and then as high, so the cursor stands in
-       it. */
-    min-inline-size: min(var(--database-input-size, 20rem), 100cqi - 4rem);
-    max-inline-size: 100%;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    padding-inline: var(--tuna-space-3);
-    border: var(--tuna-border-width) solid var(--ui-field-border, var(--tuna-border-strong));
-    border-radius: var(--ui-field-radius, var(--tuna-control-radius));
-    background-color: var(--ui-field-background, var(--tuna-surface-raised));
-    font-family: var(--tuna-font-code);
-    line-height: 1.375rem;
-    min-block-size: 1.5rem;
-    cursor: text;
-  }
-
-  /* An empty field has no line of text to stand on one line with its name. */
-  .database-input::before {
-    content: "\2060";
-  }
-
-  .layout-view.selected .database-input[aria-current="true"] {
-    border-color: var(--ui-field-focus, var(--tuna-focus));
-  }
-
-  .database-input-hint {
-    font-family: var(--tuna-font-ui);
-    color: var(--tuna-text-faint);
-  }
-
-  .database-choices {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: var(--tuna-space-1);
-    border-radius: var(--tuna-control-radius);
-  }
-
-  .database-told {
-    line-height: 1.375rem;
-    overflow-wrap: anywhere;
-  }
-
-  .layout-view.selected .database-choices[aria-current="true"] {
-    outline: var(--tuna-border-width) solid var(--tuna-focus);
-    outline-offset: var(--tuna-border-width-2);
-  }
-
-  .database-choice {
-    margin: 0;
-    padding: 0 var(--tuna-space-3);
-    border: var(--tuna-border-width) solid transparent;
-    border-radius: var(--tuna-control-radius);
-    font: inherit;
-    line-height: 1.375rem;
-    color: var(--tuna-text-muted);
-    background-color: transparent;
-  }
-
-  .database-choice[aria-pressed="true"] {
-    color: var(--tuna-text);
-    font-weight: var(--tuna-font-weight-medium);
-    border-color: var(--tuna-border-strong);
-    background-color: var(--tuna-control);
-  }
-
-  .database-hint {
-    grid-column-end: -1;
-    margin-block-start: var(--tuna-space-2);
-    line-height: 1.25rem;
-    color: var(--tuna-text-muted);
-  }
-
-  .database-form > .node > :is(.database-buttons, .database-form-result) {
-    margin-inline-start: calc(7rem + var(--tuna-space-4));
-  }
-
   .database-form-result {
     display: flex;
     align-items: baseline;
     gap: var(--tuna-space-2);
-    margin-block-start: var(--tuna-space-2);
     color: var(--tuna-text-muted);
-  }
-
-  /* The break that ends a line would be a box of its own among these. */
-  .database-inputs > .line > br {
-    display: none;
   }
 
   .database-form-result[data-state="ok"] > :first-child {
@@ -1703,14 +1589,6 @@
   }
 
   @container (inline-size < 25.5rem) {
-    .database-entry {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    .database-form > .node > :is(.database-buttons, .database-form-result) {
-      margin-inline-start: 0;
-    }
-
     /* Four columns have no room here, so what a name has stands under it. */
     .database-facts,
     .database-facts > .node,
@@ -1827,7 +1705,6 @@
     .database-run[aria-selected="true"],
     .database-fact[aria-current="true"],
     .database-share,
-    .database-choice[aria-pressed="true"],
     .database-field[aria-current="true"],
     .database-referrer[aria-current="true"] {
       outline: var(--tuna-border-width) solid CanvasText;

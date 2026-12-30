@@ -464,7 +464,7 @@
 
 (module %internals
   (check-main-thread check-session session-record? make-session session-record-view session-record-ended?
-   session-record-matches session-record-selected session-record-input session-record-input-set!
+   session-record-matches session-record-selected session-record-locked? session-record-input session-record-input-set!
    session-record-bounds session-record-prompt candidate-match?
    session-record-states session-categories-of session-record-accept session-record-default sessions open-session!
    start-session! end-session! input-of rematch! select-match! match-text match-value match-title match-category
@@ -1731,6 +1731,11 @@
 (define (selected s)
   (check-session 'completion:selected s)
   (session-record-selected s))
+
+(define (moved? s)
+  "Returns whether the selected match of S is one moved to since its input last changed, and not one selected by itself."
+  (check-session 'completion:moved? s)
+  (and (session-record-selected s) (session-record-locked? s)))
 
 (define (select! s m)
   (check-session 'completion:select! s)

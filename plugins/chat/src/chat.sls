@@ -595,17 +595,20 @@
             (chat/conversation:folder-for (chat/conversation:current-buffer)))))))
 
 ;; Two of an agent's programs on one session would each write their own
-;; branch, so a session that has a chat is shown there.
+;; branch, so a session that has a chat is shown there. An agent says
+;; beside? of a session its conversation c cannot go on in, which then
+;; takes a conversation of its own.
 (define (%resume! entry c folder saved)
   (when c (chat/branches:check-free 'chat:resume entry c))
   (let* ([s (cdr entry)] [resume! (chat/source:saved-sessions-resume! s)]
+         [beside? (chat/source:saved-sessions-beside? s)] [value (chat/source:saved-session-value saved)]
          [open (find (lambda (o) (equal? (chat/source:id entry o) (chat/source:saved-session-id saved))) ((chat/source:session-conversations s)))])
     (cond
       [open (chat/conversation:show! open)]
-      [(not c) (chat/conversation:show! (resume! #f folder (chat/source:saved-session-value saved)))]
+      [(or (not c) (and beside? (beside? c value))) (chat/conversation:show! (resume! #f folder value))]
       [(%may-let-go? entry c "resume another session")
        (chat/conversation:leave-place! entry c)
-       (chat/conversation:go-on-in! c (resume! c folder (chat/source:saved-session-value saved)))])))
+       (chat/conversation:go-on-in! c (resume! c folder value))])))
 
 (commands:define-command (resume)
   "Goes on in a saved session of the chat's folder; outside a chat, starts a chat on it."

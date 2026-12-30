@@ -31,12 +31,12 @@
 ;; change as the popup scrolls to rows not drawn before.
 (define (%draw-root node view)
   (haml (:div.completion-popup ([style (string-append "--completion-popup-width:" (number->string (width)) "ch")]
-                                [data-rows-for (%completed-view-id view)])
+                                [data-rows-for (let ([s (%session-in view)]) (and s (number->string (views:id (completion:session-view s)))))]
+                                [data-categories (let ([s (%session-in view)]) (and s (format "~{~a~^ ~}" (filter values (completion:session-categories s)))))])
           (views:draw-children view node))))
 
-(define (%completed-view-id popup)
-  (let ([l (find (lambda (l) (eqv? (%shown-popup-id l) (views:id popup))) %popups)])
-    (and l (number->string (views:id (completion:session-view (completion/rows:session (%shown-rows l))))))))
+(define (%session-in popup)
+  (let ([l (find (lambda (l) (eqv? (%shown-popup-id l) (views:id popup))) %popups)]) (and l (completion/rows:session (%shown-rows l)))))
 
 (buffers:define-kind %root (content nodes) (draw %draw-root))
 

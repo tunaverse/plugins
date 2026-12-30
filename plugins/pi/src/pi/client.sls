@@ -21,6 +21,8 @@
 
 (define-enumeration method (select confirm input editor) %methods)
 
+(define-enumeration access (full read-only) %accesses)
+
 (define-enumeration stop (pending stop length tool-use error aborted deferred) %stops)
 
 (define-enumeration tool-state (called running done failed) %tool-states)
@@ -47,7 +49,12 @@
   (lambda (v)
     (and (list? v)
          (for-all (lambda (e)
-                    (and (vector? e) (fx= (vector-length e) 10) (string? (vector-ref e 0)) (string? (vector-ref e 1))
+                    (and (vector? e)
+                         ;; Only a read-only chat has an eleventh field, and an entry with any other
+                         ;; value there is not restored, rather than restored with full access.
+                         (or (fx= (vector-length e) 10)
+                             (and (fx= (vector-length e) 11) (eq? (vector-ref e 10) (access read-only))))
+                         (string? (vector-ref e 0)) (string? (vector-ref e 1))
                          (or (not (vector-ref e 2)) (string? (vector-ref e 2)))
                          (and (integer? (vector-ref e 3)) (exact? (vector-ref e 3)) (>= (vector-ref e 3) 0))
                          (list? (vector-ref e 4)) (for-all (lambda (d) (and (vector? d) (fx= (vector-length d) 8))) (vector-ref e 4))
@@ -71,6 +78,17 @@
 ;; The command that ran and whether the model is told of it, or #f.
 (define (%saved-shell e) (vector-ref e 8))
 (define (%saved-said e) (vector-ref e 9))
+(define (%saved-access e) (if (fx= (vector-length e) 10) (access full) (vector-ref e 10)))
+
+(define (%with-access access-of-chat entry)
+  (if (eq? access-of-chat (access read-only))
+      (list->vector (append (vector->list entry) (list access-of-chat)))
+      entry))
+
+;; A session outlives the chat that made it, so a chat that reopens one of
+;; these gets no more access than it had.
+(saved:define-saved %read-only-sessions '()
+  (lambda (v) (and (list? v) (for-all string? v))))
 
 ;; A Pi may end while no Tuna runs, as at a reboot, so the next Tuna has to
 ;; know which chats had a turn: each its session's id, when the turn began,
@@ -276,7 +294,7 @@
             [else (loop (fx+ i 1) start entries)]))))))
 
 (module %internals
-  (make-chat chat-record? %chat-directory %chat-link %chat-link-set! %chat-activity %chat-activity-set!
+  (make-chat chat-record? %chat-directory %chat-access %chat-link %chat-link-set! %chat-activity %chat-activity-set!
    %chat-session-id %chat-session-id-set! %chat-session-file %chat-session-file-set! %chat-session-name %chat-session-name-set!
    %chat-model %chat-model-set! %chat-thinking-level %chat-thinking-level-set! %chat-auto-compaction? %chat-auto-compaction?-set!
    %chat-usage %chat-usage-set! %chat-commands %chat-commands-set! %chat-dialogs %chat-dialogs-set! %chat-statuses %chat-statuses-set!
@@ -301,6 +319,7 @@
   (define-record-type (chat-record make-chat chat-record?)
     (sealed #t)
     (fields (immutable directory %chat-directory)
+            (immutable access %chat-access)
             (mutable link %chat-link %chat-link-set!)
             (mutable activity %chat-activity %chat-activity-set!)
             (mutable session-id %chat-session-id %chat-session-id-set!)
@@ -338,8 +357,8 @@
             (mutable clearing? %chat-clearing? %chat-clearing?-set!))
     (protocol
       (lambda (new)
-        (lambda (directory session-id)
-          (new directory #f (activity starting) session-id #f #f #f #f #f #f '() '() '() '() '() '() #f
+        (lambda (directory session-id access-of-chat)
+          (new directory access-of-chat #f (activity starting) session-id #f #f #f #f #f #f '() '() '() '() '() '() #f
                (make-hashtable string-hash string=?) '() #f #f '#() (make-hashtable string-hash string=?) '()
                (make-hashtable string-hash string=?) '() #f '() '() '() #f #f #f 0 '() #f)))))
 
@@ -547,15 +566,25 @@
 (define (%chat->saved-now chat)
   (let* ([link (%chat-link chat)]
          [held (and link (not (link-ended? link)) (processes:held? (link-process link)) link)])
-    (vector (%chat-session-id chat) (%chat-directory chat)
-            (and held (processes:id (link-process held))) (if held (%resume-offset held) 0)
-            (map %dialog->saved (%chat-dialogs chat)) (%chat-answered chat)
-            (%chat-statuses chat) (map %widget->saved (%chat-widgets chat))
-            (let ([l (%running-shell chat)]) (and l (cons (ref (live-message l) "command") (not (ref (live-message l) "excludeFromContext")))))
-            (%chat-said chat))))
+    (%with-access (%chat-access chat)
+      (vector (%chat-session-id chat) (%chat-directory chat)
+              (and held (processes:id (link-process held))) (if held (%resume-offset held) 0)
+              (map %dialog->saved (%chat-dialogs chat)) (%chat-answered chat)
+              (%chat-statuses chat) (map %widget->saved (%chat-widgets chat))
+              (let ([l (%running-shell chat)]) (and l (cons (ref (live-message l) "command") (not (ref (live-message l) "excludeFromContext")))))
+              (%chat-said chat)))))
 
 (define (%save!)
   (saved:set! %chats (map %chat->saved %live-chats)))
+
+(define (read-only-session? id)
+  (unless (string? id) (assertion-violation 'pi/client:read-only-session? "not a session id" id))
+  (and (member id (%read-only-sessions)) #t))
+
+(define (%note-access! chat)
+  (let ([id (%chat-session-id chat)])
+    (when (and (eq? (%chat-access chat) (access read-only)) (not (member id (%read-only-sessions))))
+      (saved:set! %read-only-sessions (cons id (%read-only-sessions))))))
 
 (define (%changed! chat)
   (%chat-transcript-cache-set! chat #f)
@@ -806,6 +835,7 @@
     (%chat-auto-compaction?-set! chat (eq? (ref data "autoCompactionEnabled") #t))
     (when (and session-id (not (equal? session-id (%chat-session-id chat))))
       (%chat-session-id-set! chat session-id)
+      (%note-access! chat)
       (%save!)
       (%after-session-change! chat))
     (cond
@@ -1518,13 +1548,16 @@
     (lambda ()
       (let ([link (make-link #t 0)] [cmd (command)]
             [options (processes:options [directory (%chat-directory chat)] [separate-stderr #t] [query-on-exit #f]
-                       [held (processes:held-mode drop)])])
+                       [held (processes:held-mode drop)])]
+            [limits (if (eq? (%chat-access chat) (access read-only))
+                        (list "--tools" "read,grep,find,ls" "--no-mcp")
+                        '())])
         (link-job-set! link
           (jobs:start %parser 0 (lambda (value) (%parsed! chat link value))))
         (let-values ([(on-output on-exit) (%receivers chat link)])
           (link-process-set! link
             (processes:start (car cmd)
-              (append (cdr cmd) (list "--mode" "rpc" "--session-id" (%chat-session-id chat) "--extension" %tree-extension))
+              (append (cdr cmd) (list "--mode" "rpc" "--session-id" (%chat-session-id chat) "--extension" %tree-extension) limits)
               on-output on-exit options)))
         link))))
 
@@ -1556,7 +1589,8 @@
     (%save!)
     (%refresh-all! chat)))
 
-(define (%new-entry session-id directory) (vector session-id directory #f 0 '() '() '() '() #f '()))
+(define (%new-entry session-id directory access-of-chat)
+  (%with-access access-of-chat (vector session-id directory #f 0 '() '() '() '() #f '())))
 
 ;; An entry can lack its Pi's id, as when Tuna was killed before it was
 ;; written, so a Pi is also known by the session on its command line. A
@@ -1632,7 +1666,7 @@
 ;; The configuration's setting of pi/client:command arrives after this body
 ;; runs, and so before the task starts.
 (define (%reopen! saved)
-  (let ([chat (make-chat (%saved-directory saved) (%saved-session-id saved))])
+  (let ([chat (make-chat (%saved-directory saved) (%saved-session-id saved) (%saved-access saved))])
     (%chat-kept-set! chat saved)
     (%chat-answered-set! chat (%saved-answered saved))
     (%chat-statuses-set! chat (%saved-statuses saved))
@@ -1645,24 +1679,35 @@
 (define start
   (case-lambda
     [(directory) (start directory #f)]
-    [(directory session-id)
+    [(directory session-id) (start directory session-id (access full))]
+    [(directory session-id wanted)
      (%check-directory 'pi/client:start directory)
      (unless (or (not session-id) (string? session-id))
        (assertion-violation 'pi/client:start "not a session id" session-id))
+     (unless (memq wanted (list (access full) (access read-only)))
+       (assertion-violation 'pi/client:start "not an access" wanted))
      (when %version-refusal
        (error 'pi/client:start %version-refusal))
      (%check-here 'pi/client:start directory)
-     (or (and session-id
-              (find (lambda (c) (equal? (%chat-session-id c) session-id)) %live-chats))
-         (let* ([directory (files:expanded-path directory)] [chat (make-chat directory (or session-id (make-session-id)))])
-           (set! %live-chats (append %live-chats (list chat)))
-           (cond
-             [session-id
-              (%chat-kept-set! chat (%new-entry session-id directory))
-              (join-task (%open! chat))]
-             [else (%start-process! chat)])
-           (%changed! chat)
-           chat))]))
+     (let ([open (and session-id (find (lambda (c) (equal? (%chat-session-id c) session-id)) %live-chats))])
+       (cond
+         [open
+          (when (and (eq? wanted (access read-only)) (eq? (%chat-access open) (access full)))
+            (%refuse 'pi/client:start "a chat with full access is open on this session"))
+          open]
+         [else
+          (let* ([directory (files:expanded-path directory)]
+                 [chat (make-chat directory (or session-id (make-session-id))
+                         (if (and session-id (read-only-session? session-id)) (access read-only) wanted))])
+            (%note-access! chat)
+            (set! %live-chats (append %live-chats (list chat)))
+            (cond
+              [session-id
+               (%chat-kept-set! chat (%new-entry session-id directory (%chat-access chat)))
+               (join-task (%open! chat))]
+              [else (%start-process! chat)])
+            (%changed! chat)
+            chat)]))]))
 
 (define (chats) %live-chats)
 
@@ -1675,6 +1720,10 @@
 (define (chat-directory chat)
   (%check-chat 'pi/client:chat-directory chat)
   (%chat-directory chat))
+
+(define (chat-access chat)
+  (%check-chat 'pi/client:chat-access chat)
+  (%chat-access chat))
 
 (define (chat-process chat)
   (%check-chat 'pi/client:chat-process chat)
@@ -1717,7 +1766,7 @@
     (%refuse 'pi/client:restart! "Pi is being restarted")))
 
 (define (%reopen-anew! chat)
-  (%chat-kept-set! chat (%new-entry (%chat-session-id chat) (%chat-directory chat)))
+  (%chat-kept-set! chat (%new-entry (%chat-session-id chat) (%chat-directory chat) (%chat-access chat)))
   (%open-again! chat))
 
 (define (%open-again! chat)
@@ -1922,7 +1971,7 @@
                            (hashtable-set! %readings chat paths)
                            paths))]
               [reading (or (hashtable-ref paths path #f)
-                           (let* ([shown (make-chat (%chat-directory chat) path)]
+                           (let* ([shown (make-chat (%chat-directory chat) path (%chat-access chat))]
                                   [reading (%make-reading shown 0 #f #f)])
                              (%chat-activity-set! shown (activity idle))
                              (hashtable-set! paths path reading)
@@ -2045,13 +2094,15 @@
       [else (%set-said! chat (remq said (%chat-said chat)))])
     ;; A command Pi handles itself starts no run, so no settle follows to
     ;; read what it added to the session.
-    (when (equal? (ref data "disposition") "handled")
-      (%refresh-entries! chat)
-      (%refresh-state! chat))
-    (void)))
+    (let ([handled? (equal? (ref data "disposition") "handled")])
+      (when handled?
+        (%refresh-entries! chat)
+        (%refresh-state! chat))
+      (not handled?))))
 
 ;; VALUE is plain data, by which chat-queue tells of what waits in Pi's
-;; queue.
+;; queue. Returns #f when Pi handled TEXT itself, so that no turn follows,
+;; as follow-up! does.
 (define send!
   (case-lambda
     [(chat text) (send! chat text '() text)]
