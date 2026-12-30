@@ -184,8 +184,8 @@
               (git:set-config! git-repository (string-append "branch." branch "." (car entry)) (cdr entry)))
     (append settings (list (cons "forgePull" (%identity topic))))))
 
-;; How BRANCH is brought to TARGET: not at all, forward, or over to what the
-;; author wrote in place of the head it holds.
+;; A branch at a head the forge gave before holds nothing of the user's, so it
+;; may follow where the author wrote other commits in its place.
 (define (%move git-repository topic branch target)
   (let ([old (%branch-commit git-repository branch)])
     (cond
