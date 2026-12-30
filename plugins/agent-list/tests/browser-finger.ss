@@ -38,7 +38,7 @@
 
 (test "every row shows its buttons; a tap on a row's mark opens nothing; a tap on a button acts; a tap on the row opens its agent"
   (settle!)
-  (check-equal? '("Stop its turn" "Stop its turn") (shown-buttons))
+  (check-equal? '("Stop its turn" "End" "Stop its turn" "End") (shown-buttons))
   (tap! (cadr (query ".agent-list-agent > .agent-list-mark")))
   (test-runner:wait-for-value "Tests" agent-list-test:at)
   (settle!)

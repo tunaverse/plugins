@@ -53,23 +53,26 @@
   (check-equal? "Idle" (text "Read the docs" "agent-list-what")))
 
 (test "a row's buttons are what can be done now, each titled with its key"
-  (check-equal? '("Answer  a" "Set aside  s") (buttons '(needs "Drop a table")))
-  (check-equal? '("Set aside  s") (buttons "Bump TLS"))
-  (check-equal? '("Set aside  s") (buttons "Changelog"))
-  (check-equal? '("Stop its turn  k") (buttons "Images"))
+  (check-equal? '("Answer  a" "Set aside  s" "End  K") (buttons '(needs "Drop a table")))
+  (check-equal? '("Set aside  s" "End  K") (buttons "Bump TLS"))
+  (check-equal? '("Set aside  s" "End  K") (buttons "Changelog"))
+  (check-equal? '("Stop its turn  k" "End  K") (buttons "Images"))
   (check-equal? '("End  K") (buttons "Read the docs"))
   (check-equal? '("Start an agent here  +") (buttons '("shop")))
   (agent-list-test:working "Images" shop [doing "make images"] [stoppable? #f])
-  (check-equal? '() (buttons "Images"))
+  (check-equal? '("End  K") (buttons "Images"))
   (agent-list-test:working "Images" shop [doing "make images"]))
 
-(test "an agent that was looked at can be ended from its row, though a subagent of it failed and was never opened"
+(test "an agent can be ended from its row whether or not it was looked at, though a subagent of it failed or still works"
   (agent-list-test:idle "Dingo" shop [turn (agents-test:finished)]
     [subagents (list (cons 1 (agents-test:idle "Build" [turn (agents-test:failed)])))])
-  (check-equal? '("Set aside  s") (buttons "Dingo"))
+  (check-equal? '("Set aside  s" "End  K") (buttons "Dingo"))
   (agents:mark-seen! (agent-list-test:agent "Dingo"))
   (test-user:settle)
   (check-equal? '("End  K") (buttons "Dingo"))
+  (agent-list-test:idle "Dingo" shop [subagents (list (cons 1 (agents:facts [title "Build"] [program "Sub"] [folder shop] [activity (agents:activity working)])))])
+  (test-user:settle)
+  (check-equal? '("1 subagent working" ("End  K")) (list (agents:status-text (agent-list-test:agent "Dingo")) (buttons "Dingo")))
   (agent-list-test:gone! "Dingo"))
 
 (test "an agent set aside leaves the top, and its row says again what it asks, with a button that puts it back"
@@ -77,7 +80,7 @@
   (agent-list-test:go! '(needs "Drop a table"))
   (press! "s")
   (check-equal? '(needs (needs "Payments") (needs "Bump TLS") ("api") "Drop a table" "Payments" "Bump TLS" ("shop") "Read the docs" "Images" "Changelog") (rows))
-  (check-equal? '("Asks one?" ("Answer  a" "Put back  s") "2")
+  (check-equal? '("Asks one?" ("Answer  a" "Put back  s" "End  K") "2")
     (list (text "Drop a table" "agent-list-what") (buttons "Drop a table") (agent-list-test:badge)))
   (press! "s")
   (check-equal? '(needs "Drop a table") (cadr (rows))))

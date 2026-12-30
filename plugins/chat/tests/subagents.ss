@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (web) (test) (test-user) (test-runner) (agents) (buffers) (document) (views) (layout) (chat) (chat conversation) (chat source)
+(import (tuna) (web) (test) (test-user) (test-runner) (agents) (ask) (options) (buffers) (document) (views) (layout) (chat) (chat conversation) (chat source)
         (chat-test fake-talks) (chat-test fake-agents) (chat-test) (rich-text-test page))
 
 (define home (getenv "HOME"))
@@ -234,6 +234,27 @@
     (test-user:settle)
     (chat/conversation:show! t)
     (test-user:settle)))
+
+(test "a chat whose subagent failed closes at once when its buffer is killed, from its row or by chat:stop, though the failure was never opened"
+  (define asked '())
+  (define (closes? close!)
+    (let ([u (chat-test/fake-talks:start 'echo home)])
+      (chat/conversation:show! u)
+      (chat-test/fake-talks:subagents! u (list (cons "f" (ended "Fix" (agents:outcome failed) "No network"))))
+      (test-user:settle)
+      (let ([buffer (chat/conversation:buffer u)])
+        (close! u)
+        (test-user:settle)
+        (not (buffers:live? buffer)))))
+  (options:with ([ask:y-or-n-reader (lambda (question) (set! asked (cons question asked)) #f)])
+    (check-equal? '(#t #t #t)
+      (map closes?
+        (list (lambda (u) (buffers:kill! (chat/conversation:buffer u)))
+              (lambda (u) (agents:end (chat/conversation:agent-of u)))
+              (lambda (u) (chat-test:run! chat:stop))))))
+  (check-equal? '() asked)
+  (chat/conversation:show! t)
+  (test-user:settle))
 
 (test "a chat whose agent goes takes its subagents' chats with it"
   (at-row! "Work 1")

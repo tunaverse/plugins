@@ -426,8 +426,8 @@
       [(agents:aside? a) (list put-back-action)]
       [(%status? a (agents:status-name waiting) (agents:status-name failed) (agents:status-name notified) (agents:status-name finished)) (list aside-action)]
       [(agents:stoppable? a) (list stop-action)]
-      [(and (agents:endable? a) (not (%status? a (agents:status-name working)))) (list end-action)]
-      [else '()])))
+      [else '()])
+    (if (agents:endable? a) (list end-action) '())))
 
 (define (%place a)
   (let ([name (agents:project-name (agents:project a))] [worktree (agents:worktree a)])

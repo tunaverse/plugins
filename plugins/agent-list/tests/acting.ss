@@ -154,6 +154,18 @@
   (with-answer (lambda () (agent-list-test:gone! "A") (agent-list-test:idle "Y" shop)) (lambda () (press! "K") (wait-done '((end "B")))))
   (check-equal? "B is working; end it? " asked))
 
+(test "× ends an agent whose subagent failed without asking, and asks first while a subagent works"
+  (start!)
+  (set! asked #f)
+  (agent-list-test:idle "C" shop [turn (agents-test:finished)] [subagents (list (cons 1 (agents-test:idle "Build" [turn (agents-test:failed)])))])
+  (agent-list-test:click-button! "C" "End")
+  (wait-done '((end "C")))
+  (check-equal? #f asked)
+  (agent-list-test:idle "D" shop
+    [subagents (list (cons 1 (agents:facts [title "Build"] [program "Sub"] [folder shop] [activity (agents:activity working)])))])
+  (with-answer void (lambda () (agent-list-test:click-button! "D" "End") (wait-done '((end "D")))))
+  (check-equal? "D is working; end it? " asked))
+
 (test "a click on a row's mark selects the list and the row, and opens nothing"
   (start!)
   (desk!)
