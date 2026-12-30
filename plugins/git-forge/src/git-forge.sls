@@ -2,6 +2,7 @@
 (plugin git-forge)
 (import (git-forge failure) (git-forge model) (git-forge backend) (git-forge github) (git-forge store)
         (git-forge remote) (git-forge diff) (git-forge checkout) (git-forge auth) (git-forge rows) (git-forge page)
+        (git-forge drafts) (git-forge deliver) (git-forge answer) (header-line) (markdown) (timers) (haml)
         (git) (git-mode) (git-status) (git-diff) (git-log) (git-branches) (git-worktrees) (diff) (diff-sections)
         (projects) (url) (ui) (buffers) (document) (views) (layout) (modes) (keys) (commands) (ask) (transient) (files)
         (faces) (web) (browse-url) (kill-ring) (tables) (options) (hooks))
@@ -224,16 +225,23 @@
          (git-forge/failure:fail 'insecure (string-append "The token for " host " goes to no other host")))
        address)]))
 
-(define (%fetch request cursor)
-  (let* ([backend (%backend request)]
-         [fetch (git-forge/backend:able backend (git-forge/backend:backend-fetch backend) "read")]
-         [host (git-forge/model:host-name (%request-host request))]
+;; Calls (PROC BACKEND CREDENTIAL ADDRESS HOST) on a thread of its own, for
+;; MODEL-HOST's forge.
+(define (%ask-forge model-host proc)
+  (let* ([backend (git-forge/backend:backend-for (git-forge/model:host-kind model-host))]
+         [host (git-forge/model:host-name model-host)]
          [address (%api-address backend host)]
          [credential ((git-forge/backend:backend-sign-in backend) host)])
     (guard (c [(and (git-forge/failure:failure? c) (eq? (git-forge/failure:failure-kind c) 'token-refused))
                ((git-forge/backend:backend-refused backend) host)
                (raise c)])
-      (%on-thread (lambda () (fetch credential address host (%request-datum request) cursor))))))
+      (%on-thread (lambda () (proc backend credential address host))))))
+
+(define (%fetch request cursor)
+  (%ask-forge (%request-host request)
+    (lambda (backend credential address host)
+      ((git-forge/backend:able backend (git-forge/backend:backend-fetch backend) "read")
+        credential address host (%request-datum request) cursor))))
 
 (define (%rows document) (vector-length (or (%member document "nodes") '#())))
 
@@ -395,16 +403,20 @@
   (let ([r (buffers:with-buffer b (git-mode:repository))])
     (and r (not (file-directory? (git:repository-root r))))))
 
+;; Draws again each buffer whose entry in %drawn (DRAW? KEYS) takes.
+(define (%redraw! draw?)
+  (let-values ([(buffers entries) (hashtable-entries %drawn)])
+    (vector-for-each
+      (lambda (b entry)
+        (when (draw? (cdr entry))
+          (call-as-owner %self
+            (lambda ()
+              (spawn-task (lambda (restore) (when (and (buffers:live? b) (not (%gone? b))) ((car entry) b))))))))
+      buffers entries)))
+
 (define (%redraw-on-answer request condition)
   (let ([key (request-key request)])
-    (let-values ([(buffers entries) (hashtable-entries %drawn)])
-      (vector-for-each
-        (lambda (b entry)
-          (when (member key (cdr entry))
-            (call-as-owner %self
-              (lambda ()
-                (spawn-task (lambda (restore) (when (and (buffers:live? b) (not (%gone? b))) ((car entry) b))))))))
-        buffers entries)))
+    (%redraw! (lambda (keys) (member key keys))))
   (when (and condition (not (git-forge/failure:failure? condition)))
     (report condition)))
 
@@ -560,15 +572,17 @@
          [kind (car (car page))])
     (%draws! b %draw-page! request)
     (let-values ([(value age) (saved request)])
-      (let ([failure (hashtable-ref %failures (request-key request) #f)])
+      (let ([failure (hashtable-ref %failures (request-key request) #f)]
+            [answering (%answer-lines value (car page) (cadr page))])
         (%write! b
           (append
             (if failure (list (%failure-line failure age) (git-forge/rows:line "")) '())
             (cond
               [value (git-forge/page:sections value
-                       (lambda (attributes label) (%reference-link (cons (cons 'kind kind) attributes) label)))]
-              [failure '()]
-              [else (list (%asking-line))])))))))
+                       (lambda (attributes label) (%reference-link (cons (cons 'kind kind) attributes) label))
+                       answering)]
+              [failure answering]
+              [else (cons (%asking-line) answering)])))))))
 
 (define (%open-page! place number)
   (let* ([given (%given-clone place)]
@@ -581,7 +595,7 @@
     (unless made
       (for-each (lambda (v) (views:set-point! v 0)) (views:showing b)))
     (%show! b)
-    (refresh-in-background! (%page-request (list place number)))))
+    (%read-page! place number)))
 
 (define %list-titles '("Waiting for my review" "Mine" "Assigned to me"))
 
@@ -744,6 +758,7 @@
     [(%section-of '(forge-topic)) => (lambda (s) (list (%attribute s 'forge) (%attribute s 'number)))]
     [(%page-of (buffers:current))]
     [(buffers:with-buffer (buffers:current) (%diffed))]
+    [(%message-of (buffers:current)) => (lambda (m) (list (car m) (cadr m)))]
     [(%branch-target)]
     [else (%read-target pulls-only?)]))
 
@@ -793,6 +808,7 @@
          [b (%diff-buffer git-repository value)])
     (%set-local! b %diffed (list place number) %opened-from-clone? given)
     (%show! b)
+    (%mark-read! place number (%head-of value))
     b))
 
 (define (%address value)
@@ -815,6 +831,559 @@
            (cond
              [(%section-of '(forge-topic forge-page)) => ui:section-value]
              [else (%address (%whole-topic place number))]))]))))
+
+;;; What you have read of a pull request
+
+(define (%head-of value)
+  (let ([pull (and value (git-forge/model:topic-pull value))])
+    (and pull (git-forge/model:pull-head-commit pull))))
+
+(define (%saved-value request)
+  (let-values ([(value age) (saved request)])
+    value))
+
+(define (%mark-read! place number head)
+  (when head
+    (guard (c [(git-forge/failure:failure? c) (report c)])
+      (git-forge/drafts:set-read-head! place number head))))
+
+(define (%read-head place number)
+  (guard (c [(git-forge/failure:failure? c) (report c) #f])
+    (git-forge/drafts:read-head place number)))
+
+;; What opening a page or asking for it shows is read; what a refresh of
+;; Tuna's own brings is not.
+(define (%read-page! place number)
+  (let ([request (%page-request (list place number))])
+    (%mark-read! place number (%head-of (%saved-value request)))
+    (let ([task (%refresh! request)])
+      (call-as-owner %self
+        (lambda ()
+          (spawn-task
+            (lambda (restore)
+              ;; The refreshed hook has said why it failed.
+              (guard (c [(git-forge/failure:failure? c) (void)])
+                (%mark-read! place number (%head-of (%await task request)))))))))))
+
+;;; Messages to a forge
+
+(options:define-option %message #f (lambda (v) (or (not v) (list? v)))
+  "The place, number and kind of the message a buffer holds, set locally.")
+
+(tables:define-table message-keymap "Keys in a buffer where you write a message to a forge.")
+
+(hooks:define-hook message-mode-hook "Called in each buffer where you write a message to a forge, as it is made.")
+
+(hooks:define-hook sent
+  "Called with a topic and what was done to it, approve, request-changes, review or comment, after the forge confirms it.")
+
+(modes:define-minor-mode message-mode
+  "Whether the buffer holds a message to a forge: C-c C-c sends it and C-c C-k throws it away."
+  (keymap message-keymap))
+
+(define (%message-key place number kind) (format "~s" (list place number kind)))
+
+;; While a message is sent or looked for, its kind of work and the task.
+(define %under-way (make-hashtable string-hash string=?))
+
+;; The draft last read or kept, for what is drawn, and why it is not saved.
+(define %known-drafts (make-hashtable string-hash string=?))
+
+(define %unsaved (make-hashtable string-hash string=?))
+
+(define (%busy key)
+  (let ([work (hashtable-ref %under-way key #f)])
+    (and work (not (eq? (task-state (cdr work)) 'done)) (car work))))
+
+(define (%draft-key draft)
+  (%message-key (git-forge/drafts:draft-place draft) (git-forge/drafts:draft-number draft)
+    (git-forge/drafts:draft-kind draft)))
+
+(define (%blank? text)
+  (for-all char-whitespace? (string->list text)))
+
+(define (%load-draft place number kind)
+  (let ([draft (git-forge/drafts:load place number kind)])
+    (when draft (hashtable-set! %known-drafts (%draft-key draft) draft))
+    draft))
+
+(define (%keep! draft)
+  (let ([key (%draft-key draft)])
+    (hashtable-set! %known-drafts key draft)
+    (git-forge/drafts:save! draft)
+    (hashtable-delete! %unsaved key)))
+
+(define (%drop! place number kind)
+  (git-forge/drafts:delete! place number kind)
+  (let ([key (%message-key place number kind)])
+    (hashtable-delete! %known-drafts key)
+    (hashtable-delete! %unsaved key)))
+
+;; Keeps DRAFT, or remembers why it is not, which its buffer says.
+(define (%try-keep! draft)
+  (guard (c [(git-forge/failure:failure? c) (hashtable-set! %unsaved (%draft-key draft) (condition-message c))])
+    (%keep! draft)))
+
+(define (%try-load place number kind)
+  (guard (c [(git-forge/failure:failure? c)
+             (hashtable-set! %unsaved (%message-key place number kind) (condition-message c))
+             (hashtable-ref %known-drafts (%message-key place number kind) #f)])
+    (%load-draft place number kind)))
+
+;; Whether DRAFT holds what you wrote, or a message that may have arrived.
+(define (%waiting? draft)
+  (and draft
+       (or (git-forge/drafts:draft-attempt draft) (not (%blank? (git-forge/drafts:draft-body draft))))
+       #t))
+
+(define (%with-body draft body head)
+  (git-forge/drafts:make-draft (git-forge/drafts:draft-place draft) (git-forge/drafts:draft-number draft)
+    (git-forge/drafts:draft-kind draft) body (git-forge/drafts:draft-attempt draft)
+    (git-forge/drafts:draft-note draft) head))
+
+(define (%new-draft place number kind head)
+  (git-forge/drafts:make-draft place number kind "" #f #f head))
+
+(define (%noun kind)
+  (case kind
+    [(approve) "approval"]
+    [(request-changes) "request for changes"]
+    [(review) "review"]
+    [(comment) "comment"]))
+
+(define (%done kind number)
+  (format (case kind
+            [(approve) "Approved #~a"]
+            [(request-changes) "Requested changes on #~a"]
+            [(review) "Sent your review of #~a"]
+            [(comment) "Commented on #~a"])
+    number))
+
+(define (%forge-name value)
+  (git-forge/backend:backend-name
+    (git-forge/backend:backend-for (git-forge/model:repository-kind (git-forge/model:topic-repository value)))))
+
+;; The row of a list that names the topic NUMBER at PLACE.
+(define (%saved-row place number)
+  (let* ([repository (git-forge/rows:place->repository place)]
+         [full (git-forge/model:repository-full-name repository)])
+    (exists (lambda (request)
+              (let ([listing (%saved-value request)])
+                (and listing
+                     (find (lambda (t)
+                             (and (= number (git-forge/model:topic-number t))
+                                  (string-ci=? full (git-forge/model:repository-full-name
+                                                      (git-forge/model:topic-repository t)))))
+                       (git-forge/model:listing-topics listing)))))
+      (cons* (pulls repository) (issues repository) (dashboard (git-forge/model:repository-host repository))))))
+
+;; The newest saved copy of the topic, or #f.
+(define (%saved-topic place number)
+  (let ([whole (%saved-value (%page-request (list place number)))]
+        [row (%saved-row place number)])
+    (if (and whole row)
+        (if (> (git-forge/model:topic-updated row) (git-forge/model:topic-updated whole)) row whole)
+        (or whole row))))
+
+(define (%known-topic place number)
+  (or (%saved-topic place number) (%whole-topic place number)))
+
+;; The head a verdict names when none was read: the row's, else the page's.
+(define (%shown-head place number value)
+  (%head-of (or (%saved-row place number) value)))
+
+(define (%message-of b)
+  (and b (buffers:live? b) (buffers:with-buffer b (%message))))
+
+(define (%message-buffer place number kind)
+  (find (lambda (b) (equal? (%message-of b) (list place number kind))) (buffers:all)))
+
+(define (%text b)
+  (let ([doc (buffers:document b)])
+    (document:text doc 1 (fx- (document:length doc) 1))))
+
+(define (%set-text! b text)
+  (buffers:replace! b 1 (fx- (document:length (buffers:document b)) 1) text))
+
+(define (%make-message-buffer place number kind body)
+  (let ([b (buffers:make (buffers:free-name (format "~a ~a/~a#~a" (git-forge/answer:kind-title kind)
+                                              (caddr place) (cadddr place) number))
+             body)])
+    (modes:set-major-mode markdown:mode b)
+    (%set-local! b message-mode #t %message (list place number kind) files:offer-save? #f views:wrap-lines #t)
+    (when (%busy (%message-key place number kind))
+      (buffers:set-read-only! b #t))
+    (buffers:with-buffer b (message-mode-hook))
+    b))
+
+(define (%redraw-page! place number)
+  (for-each (lambda (b) (when (equal? (%page-of b) (list place number)) (%draw-page! b)))
+    (buffers:all)))
+
+(define (%save-message! b)
+  (let ([message (%message-of b)])
+    (when message
+      (let*-values ([(place number kind) (apply values message)])
+        (let ([text (%text b)]
+              [key (%message-key place number kind)])
+          ;; While it is sent the text cannot change, and the draft is the
+          ;; sending task's.
+          (unless (%busy key)
+            (let ([draft (or (%try-load place number kind)
+                             (%new-draft place number kind (%head-of (%saved-topic place number))))])
+              (unless (and (string=? text (git-forge/drafts:draft-body draft)) (not (hashtable-ref %unsaved key #f)))
+                (%try-keep! (%with-body draft text (git-forge/drafts:draft-head draft)))
+                (%redraw-page! place number)))))))))
+
+(define %save-due (make-weak-eq-hashtable))
+
+(define (%message-edited b edit)
+  (when (and (%message-of b) (not (eq-hashtable-ref %save-due b #f)))
+    (eq-hashtable-set! %save-due b #t)
+    (call-as-owner %self
+      (lambda ()
+        (timers:run-after 1
+          (lambda ()
+            (eq-hashtable-delete! %save-due b)
+            (%save-message! b)))))))
+
+(define (%save-messages!)
+  (for-each %save-message! (buffers:all)))
+
+(define (%close-message! place number kind)
+  (let ([b (%message-buffer place number kind)])
+    (when b
+      ;; Else the text would be saved again as the buffer is killed.
+      (%set-local! b %message #f)
+      (when (eq? b (views:buffer (layout:selected-view)))
+        (layout:quit-view))
+      (buffers:kill! b))))
+
+(define (%point-at-end! b)
+  (let ([end (fx- (document:length (buffers:document b)) 1)])
+    (for-each (lambda (v) (views:set-point! v end)) (views:showing b))))
+
+(define (%open-message! place number kind quote)
+  (let* ([value (%known-topic place number)]
+         [key (%message-key place number kind)]
+         [draft (%try-load place number kind)]
+         [made (%message-buffer place number kind)]
+         [reason (git-forge/answer:refusal value kind (%forge-name value))])
+    (when (and reason (not made) (not (%waiting? draft)))
+      (error (%command-name kind) (format "Cannot ~a: ~a" (%verb kind) reason)))
+    (let ([b (or made (%make-message-buffer place number kind
+                        (if draft (git-forge/drafts:draft-body draft) "")))])
+      (unless (%busy key)
+        (when quote
+          (%set-text! b (git-forge/answer:with-quote (%text b) quote)))
+        (%try-keep! (%with-body (or draft (%new-draft place number kind #f)) (%text b)
+                      (%shown-head place number value))))
+      (layout:select! (layout:display-buffer b))
+      (when (or quote (not made))
+        (%point-at-end! b))
+      (%redraw-page! place number)
+      (when (and draft (git-forge/drafts:draft-attempt draft) (not (%busy key)))
+        (%deliver! (%with-body draft (%text b) (git-forge/drafts:draft-head draft)) #f)))))
+
+(define (%command-name kind)
+  (case kind
+    [(approve) 'git-forge:approve]
+    [(request-changes) 'git-forge:request-changes]
+    [(review) 'git-forge:review-comment]
+    [(comment) 'git-forge:comment]))
+
+(define (%verb kind)
+  (case kind
+    [(approve) "approve"]
+    [(request-changes) "request changes"]
+    [(review) "review"]
+    [(comment) "comment"]))
+
+;; The commits between the one you read and the head, shown when an approval
+;; asks about them.
+(define (%show-new-commits! place number read standing)
+  (let ([git-repository (%clone-of place)]
+        [topic (git-forge/model:standing-topic standing)]
+        [head (git-forge/model:standing-head standing)])
+    (cond
+      [(not git-repository)
+       (format "Tuna knows no clone of ~a/~a; clone it to see them" (caddr place) (cadddr place))]
+      [else
+       (diff-range git-repository topic)
+       (unless (git:resolve-commit git-repository read)
+         (git:run git-repository
+           (list "fetch" "--no-tags" (%remote-of 'git-forge:approve git-repository topic) read)))
+       (let ([b (git-diff:show-locked git-repository (git-diff:range-spec (string-append read ".." head))
+                  (git:diff-arguments))]
+             [name (format "*git-diff: ~a #~a since you read it*" (git:repository-name git-repository) number)])
+         (unless (buffers:find name)
+           (buffers:rename! b name))
+         (%set-local! b %diffed (list place number))
+         (layout:select! (layout:display-buffer b))
+         "N d shows the whole diff; after it, N a approves the new head")])))
+
+;; Asked as an approval is about to go, when the head is not the commit it
+;; names: #t to send it all the same, else what to keep the draft with.
+(define (%approve-moved place number read standing)
+  (let* ([since (git-forge/model:standing-since-read standing)]
+         [when-read (if (%read-head place number) "you read it" "Tuna listed it")]
+         [words (cond
+                  [(not since) (string-append "The branch was rewritten since " when-read)]
+                  [(eqv? since 1) (string-append "1 commit since " when-read)]
+                  [else (format "~a commits since ~a" since when-read)])])
+    (case (ask:multiple-choice (string-append words ": ")
+            (list (ask:option "d" "see their diff" 'diff) (ask:option "a" "approve anyway" 'approve)
+                  (ask:option "s" "stop" 'stop)))
+      [(approve) #t]
+      [(diff)
+       (string-append words ". "
+         (guard (c [(git-forge/failure:failure? c) (condition-message c)]
+                   [(git:failed-condition? c) "Git could not fetch them"])
+           (%show-new-commits! place number read standing)))]
+      [else (string-append words "; nothing was sent")])))
+
+;; A row of a saved list takes what the fetched topic says of it, so it shows
+;; a verdict without the list being asked again.
+(define (%with-topic-row document node)
+  (let ([rows (%member document "nodes")]
+        [url (%member node "url")])
+    (and rows
+         (exists (lambda (row) (equal? url (%member row "url"))) (vector->list rows))
+         (map (lambda (entry)
+                (if (string=? (car entry) "nodes")
+                    (cons "nodes"
+                      (vector-map
+                        (lambda (row)
+                          (if (equal? url (%member row "url"))
+                              (map (lambda (field) (or (assoc (car field) node) field)) row)
+                              row))
+                        rows))
+                    entry))
+           document))))
+
+(define (%fetch-again! place number)
+  (let ([request (%page-request (list place number))])
+    ;; A request made before the send would not have what was sent.
+    (let ([earlier (hashtable-ref %in-flight (request-key request) #f)])
+      (when earlier (join-task earlier)))
+    (guard (c [(git-forge/failure:failure? c) (void)])
+      (refresh request)
+      (let-values ([(document fetched) (%load request)])
+        (let ([node (and document (%member document "topic"))])
+          (when node
+            (git-forge/store:rewrite! (git-forge/model:host-name (%request-host request))
+              (lambda (saved) (%with-topic-row saved node)))
+            (%redraw! (lambda (keys) #t))))))))
+
+;; Sends DRAFT, or with POST? #f looks for what it sent, in a task of the
+;; plugin's own, which a quit of the command that began it does not stop.
+(define (%deliver! draft post?)
+  (let* ([place (git-forge/drafts:draft-place draft)]
+         [number (git-forge/drafts:draft-number draft)]
+         [kind (git-forge/drafts:draft-kind draft)]
+         [key (%draft-key draft)]
+         [b (%message-buffer place number kind)])
+    (define (release!)
+      (hashtable-delete! %under-way key)
+      (let ([b (%message-buffer place number kind)])
+        (when b (buffers:set-read-only! b #f))))
+    (when b (buffers:set-read-only! b #t))
+    (hashtable-set! %under-way key
+      (cons (if post? 'sending 'looking)
+            (call-as-owner %self
+              (lambda ()
+                (spawn-task
+                  (lambda (restore)
+                    (guard (c [#t (release!) (%redraw-page! place number) (raise c)])
+                      (let-values ([(outcome kept standing) (%delivery draft post?)])
+                        (release!)
+                        (%delivered! place number kind outcome kept standing)))))))))
+    (%redraw-page! place number)))
+
+(define (%delivery draft post?)
+  (let* ([place (git-forge/drafts:draft-place draft)]
+         [number (git-forge/drafts:draft-number draft)]
+         [kind (git-forge/drafts:draft-kind draft)]
+         [host (git-forge/model:repository-host (git-forge/rows:place->repository place))]
+         [commit (and (not (eq? kind 'comment))
+                      (or (%read-head place number) (git-forge/drafts:draft-head draft)))]
+         [seen #f])
+    (define (look since)
+      (%ask-forge host
+        (lambda (backend credential address name)
+          (let ([standing ((git-forge/backend:able backend (git-forge/backend:backend-look backend) "write")
+                            credential address name (list 'topic (caddr place) (cadddr place) number)
+                            (not (eq? kind 'comment)) (and (eq? kind 'approve) commit) since)])
+            (set! seen standing)
+            standing))))
+    (define (send standing body commit)
+      (%ask-forge host
+        (lambda (backend credential address name)
+          ((git-forge/backend:able backend (git-forge/backend:backend-send backend) "write")
+            credential address name standing kind body commit))))
+    (let-values ([(outcome kept)
+                  (git-forge/deliver:deliver draft
+                    (git-forge/backend:backend-name
+                      (git-forge/backend:backend-for (git-forge/model:host-kind host)))
+                    commit post? look send %keep! (lambda () (%drop! place number kind))
+                    (lambda (standing) (%approve-moved place number commit standing)))])
+      (values outcome kept seen))))
+
+(define (%delivered! place number kind outcome kept standing)
+  (let ([key (%message-key place number kind)])
+    (when kept (hashtable-set! %known-drafts key kept))
+    (cond
+      [(eq? outcome 'arrived)
+       (if kept
+           (ask:message (git-forge/drafts:draft-note kept))
+           (begin
+             (%close-message! place number kind)
+             (ask:message (%done kind number))))
+       (%redraw-page! place number)
+       (sent (git-forge/model:standing-topic standing) kind)
+       (%fetch-again! place number)]
+      [else
+       (let ([note (git-forge/drafts:draft-note kept)])
+         (when note (ask:message note))
+         (unless (%message-buffer place number kind)
+           (cond
+             [(git-forge/drafts:draft-attempt kept)
+              (layout:display-buffer (%make-message-buffer place number kind (git-forge/drafts:draft-body kept)))]
+             ;; Of an approval that was not sent there is nothing to keep.
+             [(%blank? (git-forge/drafts:draft-body kept))
+              (guard (c [(git-forge/failure:failure? c) (report c)])
+                (%drop! place number kind))]))
+         (%redraw-page! place number))])))
+
+;;; What a page says of answering
+
+(define (%answer-kinds value)
+  (if (git-forge/model:topic-pull value) '(approve request-changes review comment) '(comment)))
+
+(define (%button-label kind)
+  (case kind
+    [(approve) "Approve"]
+    [(request-changes) "Request changes"]
+    [(review) "Review"]
+    [(comment) "Comment"]))
+
+(define (%joined-words words)
+  (let loop ([words words] [text ""])
+    (cond
+      [(null? words) text]
+      [(string=? text "") (loop (cdr words) (car words))]
+      [else (loop (cdr words)
+              (string-append text (if (null? (cdr words)) " and " ", ") (string-downcase (car words))))])))
+
+(define (%action-lines value place number)
+  (let* ([forge (%forge-name value)]
+         [refusals (map (lambda (kind) (cons kind (git-forge/answer:refusal value kind forge))) (%answer-kinds value))])
+    (cons
+      (apply git-forge/rows:line
+        (%spaced
+          (map (lambda (refusal)
+                 (%answer-button
+                   `((kind . ,(car refusal)) (forge . ,place) (number . ,number)
+                     ,@(if (cdr refusal) '((disabled . #t)) '()))
+                   (%button-label (car refusal))))
+            refusals)))
+      (let loop ([rest (filter cdr refusals)])
+        (if (null? rest)
+            '()
+            (let-values ([(same others) (partition (lambda (r) (string=? (cdr r) (cdar rest))) rest)])
+              (cons (git-forge/rows:line
+                      (git-forge/rows:shadow (%joined-words (map (lambda (r) (%button-label (car r))) same))
+                        ": " (cdar rest)))
+                    (loop others))))))))
+
+(define (%spaced parts)
+  (if (null? parts)
+      '()
+      (cons (car parts) (apply append (map (lambda (part) (list " " part)) (cdr parts))))))
+
+(define (%first-line text)
+  (let loop ([i 0] [start 0])
+    (cond
+      [(or (fx= i (string-length text)) (char=? (string-ref text i) #\newline))
+       (let ([line (substring text start i)])
+         (if (and (%blank? line) (fx< i (string-length text)))
+             (loop (fx+ i 1) (fx+ i 1))
+             (%cut line 60)))]
+      [else (loop (fx+ i 1) start)])))
+
+(define (%draft-line draft)
+  (let* ([kind (git-forge/drafts:draft-kind draft)]
+         [body (git-forge/drafts:draft-body draft)])
+    (git-forge/rows:line
+      (git-mode:face-span faces:warning
+        (string-append "Your " (%noun kind)
+          (cond
+            [(eq? (%busy (%draft-key draft)) 'sending) " is being sent"]
+            [(git-forge/drafts:draft-attempt draft) " may not have arrived"]
+            [else " is not sent"])))
+      (if (%blank? body) "" (string-append ": " (%first-line body)))
+      "  "
+      (%draft-link `((kind . ,kind) (forge . ,(git-forge/drafts:draft-place draft))
+                     (number . ,(git-forge/drafts:draft-number draft)))
+        "Open"))))
+
+(define (%answer-lines value place number)
+  (let ([drafts (guard (c [(git-forge/failure:failure? c)
+                           (list (git-forge/rows:line (git-mode:face-span faces:warning (condition-message c))))])
+                  (map %draft-line (filter %waiting? (git-forge/drafts:of place number))))]
+        [actions (if value (%action-lines value place number) '())])
+    (append actions drafts (if (and (null? actions) (null? drafts)) '() (list (git-forge/rows:line ""))))))
+
+;;; The line above a message
+
+(define (%message-target)
+  (let ([e (keys:command-event)])
+    (or (and (keys:event? e)
+             (let* ([node (views:posn-node (keys:event-end e))]
+                    [v (and node (layout:part-view node))])
+               (and v (begin (layout:select! v) (views:buffer v)))))
+        (buffers:current))))
+
+(tables:define-table %send-keys "The keys of the button that sends a message.")
+
+(tables:define-table %discard-keys "The keys of the button that throws a message away.")
+
+(define (%button keys label)
+  (haml (:button.ui-button.git-forge-message-button ([type "button"] [tabindex "-1"] [data-tuna-at (views:keymap-mark keys)])
+          label)))
+
+(define (%show-message-line view)
+  (let ([message (%message-of (views:buffer view))])
+    (and message
+         (let*-values ([(place number kind) (apply values message)])
+           (let* ([key (%message-key place number kind)]
+                  [draft (hashtable-ref %known-drafts key #f)]
+                  [busy (%busy key)]
+                  [unsaved (hashtable-ref %unsaved key #f)]
+                  [note (and draft (git-forge/drafts:draft-note draft))])
+             (haml
+               (:div.git-forge-message-line
+                 (:span.git-forge-message-state ([role "status"])
+                   (when unsaved
+                     (:span ([data-face (symbol->string faces:warning)]) "Not saved: " unsaved ". "))
+                   (cond
+                     [(eq? busy 'sending) "Sending…"]
+                     [(eq? busy 'looking) "Looking for it on the forge…"]
+                     [else
+                      (list
+                        (if note (haml (:span ([data-face (symbol->string faces:warning)]) note ". ")) '())
+                        (format "C-c C-c ~a, C-c C-k throws it away"
+                          (case kind
+                            [(approve) "approves"]
+                            [(request-changes) "requests changes"]
+                            [(review) "sends your review"]
+                            [(comment) "comments"])))]))
+                 (unless busy
+                   (list
+                     (%button %send-keys (if (eq? kind 'review) "Send review" (%button-label kind)))
+                     (%button %discard-keys "Throw away"))))))))))
+
+(ui:define-segment message-line (show %show-message-line))
 
 ;;; Commands
 
@@ -905,7 +1474,7 @@
   "Asks the forge now for what the buffer shows."
   (let ([b (buffers:current)])
     (cond
-      [(%page-of b) => (lambda (page) (refresh-in-background! (%page-request page)))]
+      [(%page-of b) => (lambda (page) (%read-page! (car page) (cadr page)))]
       [(eq? (modes:major-mode b) lists-mode)
        (for-each refresh-in-background! (dashboard (buffers:with-buffer b (%lists-host))))]
       [else
@@ -1001,12 +1570,152 @@
 
 (ui:define-link %reference-link open-reference)
 
+(define (%who-target pulls-only? proc)
+  (let-values ([(place number) (apply values (%target pulls-only?))])
+    (proc place number)))
+
+(define (%approve! place number)
+  (let* ([value (%known-topic place number)]
+         [key (%message-key place number 'approve)])
+    (cond
+      [(%busy key) (ask:message "It is being sent")]
+      ;; A message begun is this same act: sending without it would lose it.
+      [(%waiting? (%try-load place number 'approve)) (%open-message! place number 'approve #f)]
+      [else
+       (let ([reason (git-forge/answer:refusal value 'approve (%forge-name value))])
+         (when reason
+           (error 'git-forge:approve (format "Cannot approve #~a: ~a" number reason))))
+       (let ([head (%shown-head place number value)])
+         (case (ask:multiple-choice
+                 (format "Approve #~a ~a~a? " number (%cut (git-forge/model:topic-title value) 50)
+                   (if (%read-head place number) "" ", which you have not opened"))
+                 (list (ask:option "y" "yes" 'yes) (ask:option "n" "no" 'no) (ask:option "m" "add a message" 'message)))
+           [(yes)
+            (ask:message (format "Approving #~a…" number))
+            (%deliver! (%new-draft place number 'approve head) #t)]
+           [(message) (%open-message! place number 'approve #f)]
+           [else (void)]))])))
+
+(define (%answer! kind place number)
+  (if (eq? kind 'approve)
+      (%approve! place number)
+      (%open-message! place number kind #f)))
+
+(commands:define-command (approve)
+  "Approves the pull request at point, else the page's or the current branch's, after asking; m at the question writes a message first."
+  (%who-target #t %approve!))
+
+(commands:define-command (request-changes)
+  "Opens the message that requests changes of the pull request at point, else of the page's or the current branch's."
+  (%who-target #t (lambda (place number) (%open-message! place number 'request-changes #f))))
+
+(commands:define-command (review-comment)
+  "Opens the message of a review with a comment only of the pull request at point, else of the page's or the current branch's."
+  (%who-target #t (lambda (place number) (%open-message! place number 'review #f))))
+
+;; The region's text, or with a prefix the whole comment at point.
+(define (%quoted prefix)
+  (let* ([v (views:current)]
+         [region (and v (not (%message-of (views:buffer v))) (views:region-bounds v))])
+    (cond
+      [(pair? region)
+       (views:set-mark! v #f)
+       (document:text (buffers:document (views:buffer v)) (car (car region)) (cdr (car region)))]
+      [prefix
+       (let* ([section (%section-of '(forge-entry forge-comment forge-description))]
+              [body (and section (%attribute section 'body))])
+         (unless (and body (not (%blank? body)))
+           (error 'git-forge:comment "No comment at point"))
+         body)]
+      [else #f])))
+
+(commands:define-command (comment [prefix (commands:prefix-argument)])
+  "Opens the message that comments on the pull request or issue at point, else the page's or the current branch's; the region's text, or with a prefix the comment at point, starts it quoted."
+  (when (%section-of '(forge-thread))
+    (error 'git-forge:comment "Tuna cannot reply to a thread yet; N o opens the web page"))
+  (let ([quoted (%quoted prefix)])
+    (%who-target #f (lambda (place number) (%open-message! place number 'comment quoted)))))
+
+(commands:define-command (send-message)
+  "Sends the message the buffer holds; while it is being sent, does nothing."
+  (let* ([b (%message-target)]
+         [message (%message-of b)])
+    (unless message
+      (error 'git-forge:send-message "No message to a forge here"))
+    (let*-values ([(place number kind) (apply values message)])
+      (unless (%busy (%message-key place number kind))
+        (let ([text (%text b)])
+          (if (and (not (eq? kind 'approve)) (%blank? text))
+              (ask:message "An empty message is not sent")
+              (let ([draft (or (%try-load place number kind)
+                               (%new-draft place number kind (%head-of (%saved-topic place number))))])
+                (%deliver! (%with-body draft text (git-forge/drafts:draft-head draft)) #t))))))))
+
+(commands:define-command (discard-message)
+  "Throws away the message the buffer holds, asking first when it holds text."
+  (let* ([b (%message-target)]
+         [message (%message-of b)])
+    (unless message
+      (error 'git-forge:discard-message "No message to a forge here"))
+    (let*-values ([(place number kind) (apply values message)])
+      (let ([draft (%try-load place number kind)])
+        (cond
+          [(%busy (%message-key place number kind)) (ask:message "It is being sent")]
+          [(or (and (%blank? (%text b)) (not (and draft (git-forge/drafts:draft-attempt draft))))
+               (ask:y-or-n?
+                 (format "Throw away this ~a~a? " (%noun kind)
+                   (if (and draft (git-forge/drafts:draft-attempt draft)) ", which may have arrived" ""))))
+           (%drop! place number kind)
+           (%close-message! place number kind)
+           (%redraw-page! place number)])))))
+
+(define (%pushed-topic)
+  (let ([button (ui:pushed-button)])
+    (values (document:node-attribute button 'kind) (document:node-attribute button 'forge)
+      (document:node-attribute button 'number))))
+
+(commands:define-command (%answer-pushed)
+  "Does what the button of a page says."
+  (let-values ([(kind place number) (%pushed-topic)])
+    (%answer! kind place number)))
+
+(commands:define-command (%open-draft-pushed)
+  "Opens the draft the page's line names."
+  (let-values ([(kind place number) (%pushed-topic)])
+    (%open-message! place number kind #f)))
+
+(ui:define-button %answer-button %answer-pushed)
+
+(ui:define-link %draft-link %open-draft-pushed)
+
+(define (%target-if-any)
+  (cond
+    [(%section-of '(forge-topic)) => (lambda (s) (list (%attribute s 'forge) (%attribute s 'number)))]
+    [(%page-of (buffers:current))]
+    [(buffers:with-buffer (buffers:current) (%diffed))]
+    [else #f]))
+
+;; Why the menu's entry for KIND is dim, as far as the saved copy knows.
+(define (%inapt kind)
+  (let* ([target (%target-if-any)]
+         [value (and target (%saved-topic (car target) (cadr target)))])
+    (and value (git-forge/answer:refusal value kind (%forge-name value)))))
+
+(transient:define-menu review-menu "Reviewing a pull request." (title "Review"))
+
+(commands:define-command (show-review-menu)
+  "Shows the menu of the reviews that ask for a message."
+  (transient:show! review-menu))
+
 (transient:define-menu menu "The pull requests and issues of a forge." (title "Forge"))
 
 (commands:define-command (show-menu)
   "Shows the menu of pull requests and issues."
   (transient:show! menu))
 
+(transient:add! review-menu #f
+  (transient:inapt-if (lambda () (%inapt 'request-changes)) (transient:command "r" "Request changes" request-changes))
+  (transient:inapt-if (lambda () (%inapt 'review)) (transient:command "c" "Comment only" review-comment)))
 (transient:add! menu "Pull request or issue"
   (transient:command "v" "Visit page" visit-topic)
   (transient:command "d" "Diff" diff-pull)
@@ -1014,6 +1723,10 @@
   (transient:command "w" "Check out in new worktree" checkout-pull-in-worktree)
   (transient:command "o" "Open web page" browse-topic)
   (transient:command "y" "Copy address" copy-address))
+(transient:add! menu "Answer"
+  (transient:inapt-if (lambda () (%inapt 'approve)) (transient:command "a" "Approve" approve))
+  (transient:command "r" "Review…" show-review-menu)
+  (transient:inapt-if (lambda () (%inapt 'comment)) (transient:command "R" "Comment" comment)))
 (transient:add! menu "Forge"
   (transient:command "l" "Lists across repositories" show-lists)
   (transient:command "g" "Ask the forge now" fetch-now))
@@ -1034,6 +1747,24 @@
 (keys:remap! git-forge/page:entry-section-keys git-mode:visit-thing visit-thread)
 (keys:bind! page-keymap "g" fetch-now)
 (keys:bind! lists-keymap "g" fetch-now)
+(for-each
+  (lambda (keys)
+    (keys:bind! keys "R" comment)
+    (keys:bind! keys "C-c C-n" comment))
+  (list git-forge/rows:topic-section-keys page-keymap lists-keymap))
+(keys:bind! message-keymap "C-c C-c" send-message)
+(keys:bind! message-keymap "C-c C-k" discard-message)
+(keys:bind! message-keymap "C-c C-n" comment)
+(for-each
+  (lambda (keys command)
+    (keys:bind! keys "<mouse-1>" command)
+    (keys:bind! keys "<down-mouse-1>" keys:ignore)
+    (keys:bind! keys "<drag-mouse-1>" keys:ignore))
+  (list %send-keys %discard-keys)
+  (list send-message discard-message))
+(tables:set! header-line:segments message-line (header-line:staying 10))
+(hooks:add! buffers:after-edit %message-edited)
+(hooks:add! buffers:killed %save-message!)
 
 (tables:set! web:stylesheets 'git-forge "git-forge/git-forge.css")
 (tables:set! git-mode:margins page-mode
@@ -1047,3 +1778,6 @@
   (lambda (full-name) (not (%after-prefix full-name "refs/forge/"))))
 
 (on-exit git-forge/store:close!)
+(on-exit git-forge/drafts:close!)
+;; Newest first, so the texts are saved before the file is closed.
+(on-exit %save-messages!)

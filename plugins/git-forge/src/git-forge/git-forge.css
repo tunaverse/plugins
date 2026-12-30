@@ -25,6 +25,28 @@
     text-align: end;
   }
 
+  /* The header line keeps white space and does not wrap; a message's state
+     can be a forge's whole sentence. */
+  .git-forge-message-line {
+    flex: 1 1 0;
+    min-inline-size: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0 1ch;
+    white-space: normal;
+  }
+
+  .git-forge-message-state {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .git-forge-message-button.ui-button {
+    margin-block: 0;
+  }
+
   /* The line of the branch's pull request, the one outside a list, wraps
      under its value wherever it does not fit. */
   .ui-section[data-type="forge-topic"]:not([data-type="forge-list"] *) .ui-section-heading > .line {

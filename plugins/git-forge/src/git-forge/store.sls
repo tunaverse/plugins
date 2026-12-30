@@ -94,6 +94,18 @@
       (sqlite-execute db "insert or replace into saved (host, request, document, fetched) values (?, ?, ?, ?)"
         host request (json->bytevector document) (time-second (current-time 'time-utc))))))
 
+(define (rewrite! host change)
+  "Keeps (CHANGE DOCUMENT) in place of each saved DOCUMENT of HOST for which it is not #f, as fetched when it was."
+  (%with-database (void)
+    (lambda (db)
+      (for-each
+        (lambda (row)
+          (let ([changed (guard (c [(json-error? c) #f]) (change (bytevector->json (vector-ref row 1))))])
+            (when changed
+              (sqlite-execute db "update saved set document = ? where host = ? and request = ?"
+                (json->bytevector changed) host (vector-ref row 0)))))
+        (sqlite-rows db "select request, document from saved where host = ?" host)))))
+
 (define (close!)
   "Closes the database; the next use opens it again."
   (when %database

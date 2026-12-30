@@ -51,16 +51,32 @@
         [(string-ci=? head repository) (git-forge/model:pull-head-branch pull)]
         [else (string-append head ":" (git-forge/model:pull-head-branch pull))]))))
 
-(define (%reviewer-fields pull)
-  (let ([verdicts (map (lambda (review)
-                         (list (git-forge/model:review-author review) " "
-                               (%faced (git-forge/rows:review-label (git-forge/model:review-state review)))))
-                       (git-forge/model:pull-reviews pull))]
-        [asked (map (lambda (name) (list name " " (git-mode:face-span faces:warning "requested")))
-                    (git-forge/model:pull-review-requests pull))])
-    (if (and (null? verdicts) (null? asked))
+;; Each reviewer's latest word, whether the head has moved past it, and who is
+;; still asked.
+(define (%reviews pull)
+  (let ([asked (git-forge/model:pull-review-requests pull)]
+        [reviews (git-forge/model:pull-reviews pull)])
+    (define (line name . words) (apply git-forge/rows:line name "  " words))
+    (define (older review)
+      (let ([commit (git-forge/model:review-commit review)])
+        (if (and commit (not (equal? commit (git-forge/model:pull-head-commit pull))))
+            (list (git-forge/rows:shadow "  on an older commit"))
+            '())))
+    (define (again name)
+      (if (member name asked) (list "  " (git-mode:face-span faces:warning "asked again")) '()))
+    (if (and (null? reviews) (null? asked))
         '()
-        (list (apply %field "Reviewers:" (apply append (%joined (append verdicts asked) (list ", "))))))))
+        (list (apply part-section '((type . forge-reviews) (value . "reviews")) "Reviews"
+                (append
+                  (map (lambda (review)
+                         (let ([name (git-forge/model:review-author review)])
+                           (apply line name (%faced (git-forge/rows:review-label (git-forge/model:review-state review)))
+                             (append (older review) (again name)))))
+                    reviews)
+                  (map (lambda (name) (line name (git-mode:face-span faces:warning "requested")))
+                    (remp (lambda (name) (exists (lambda (r) (equal? name (git-forge/model:review-author r))) reviews))
+                      asked))
+                  '("")))))))
 
 (define (%header topic reference)
   (let* ([pull (git-forge/model:topic-pull topic)]
@@ -80,16 +96,14 @@
         (if (null? labels) '() (list (apply %field "Labels:" (%joined labels ", "))))
         (if (null? assignees) '() (list (apply %field "Assignees:" (%joined assignees ", "))))
         (if pull
-            (append
-              (%reviewer-fields pull)
-              (let ([additions (git-forge/model:pull-additions pull)])
-                (if additions
-                    (list (%field "Changes:"
-                            (git-mode:face-span "diff.plus" (format "+~a" additions)) " "
-                            (git-mode:face-span "diff.minus" (format "−~a" (git-forge/model:pull-deletions pull)))
-                            (format " in ~a file~a" (git-forge/model:pull-changed-files pull)
-                                    (if (eqv? (git-forge/model:pull-changed-files pull) 1) "" "s"))))
-                    '())))
+            (let ([additions (git-forge/model:pull-additions pull)])
+              (if additions
+                  (list (%field "Changes:"
+                          (git-mode:face-span "diff.plus" (format "+~a" additions)) " "
+                          (git-mode:face-span "diff.minus" (format "−~a" (git-forge/model:pull-deletions pull)))
+                          (format " in ~a file~a" (git-forge/model:pull-changed-files pull)
+                                  (if (eqv? (git-forge/model:pull-changed-files pull) 1) "" "s"))))
+                  '()))
             '())
         '("")))))
 
@@ -99,7 +113,7 @@
 
 (define (%description topic reference)
   (let ([body (or (git-forge/model:topic-body topic) "")])
-    (apply part-section '((type . forge-description) (value . "description")) "Description"
+    (apply part-section `((type . forge-description) (value . "description") (body . ,body)) "Description"
       (append
         (if (string=? body "")
             (list (git-forge/rows:line (git-forge/rows:shadow "No description.")))
@@ -198,7 +212,7 @@
          [body (or (git-forge/model:event-body event) "")]
          [detail (git-forge/model:event-detail event)]
          [identity (list (git-forge/model:event-kind event) time actor (and (string? detail) detail))])
-    (apply entry-section `((type . forge-entry) (value . ,identity))
+    (apply entry-section `((type . forge-entry) (value . ,identity) (body . ,body))
       (append (list (git-mode:margin (format "~s" identity) (or time 0) "") (git-mode:face-span "markdown.markup.heading" actor) " ")
               (%sentence event reference repository))
       (if (string=? body "")
@@ -214,7 +228,7 @@
                         '("")))))))
 
 (define (%comment comment index repository reference)
-  (apply entry-section `((type . forge-comment) (value . ,index))
+  (apply entry-section `((type . forge-comment) (value . ,index) (body . ,(git-forge/model:comment-body comment)))
     (list (git-mode:margin (number->string index) (git-forge/model:comment-time comment) "")
           (git-mode:face-span "markdown.markup.heading" (git-forge/model:comment-author comment)))
     (append (%blocks (git-forge/model:comment-body comment) repository reference) '(""))))
@@ -249,12 +263,15 @@
                 (format "Review threads (~a, ~a unresolved)" (length threads) open)
                 (append (map (lambda (t) (%thread t repository reference)) threads) '("")))))))
 
-(define (sections topic reference)
-  "Returns the sections of the page of TOPIC, a git-forge/model:topic read whole; REFERENCE makes the link to a #N from its attributes and label."
+(define (sections topic reference after-header)
+  "Returns the sections of the page of TOPIC, a git-forge/model:topic read whole; REFERENCE makes the link to a #N from its attributes and label, and AFTER-HEADER is what stands below its header."
   (let ([pull (git-forge/model:topic-pull topic)]
         [repository (git-forge/model:topic-repository topic)])
     (append
-      (list (%header topic reference) (%description topic reference))
+      (list (%header topic reference))
+      after-header
+      (if pull (%reviews pull) '())
+      (list (%description topic reference))
       (if pull
           (append (%checks (or (git-forge/model:pull-checks pull) '()))
                   (%commits (or (git-forge/model:pull-commits pull) '())))

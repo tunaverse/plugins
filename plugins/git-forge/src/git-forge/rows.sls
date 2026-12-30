@@ -37,6 +37,16 @@
                                    (if (fx> running 0) (string-append ", " (number->string running) " pending") ""))
                     (cond [(fx> failed 0) faces:error] [(fx> running 0) faces:warning] [else faces:success]))))))))
 
+;; The forge decides nothing where a repository asks no reviews, so the
+;; verdicts speak for themselves there.
+(define (%decision pull)
+  (or (git-forge/model:pull-review-decision pull)
+      (let ([states (map git-forge/model:review-state (git-forge/model:pull-reviews pull))])
+        (cond
+          [(memq 'changes-requested states) 'changes-requested]
+          [(memq 'approved states) 'approved]
+          [else #f]))))
+
 (define (%state-words topic)
   (let ([pull (git-forge/model:topic-pull topic)])
     (case (git-forge/model:topic-state topic)
@@ -45,7 +55,7 @@
       [else
        (cond
          [(git-forge/model:topic-draft? topic) (cons "draft" faces:shadow)]
-         [(and pull (git-forge/model:pull-review-decision pull))
+         [(and pull (%decision pull))
           => (lambda (decision) (review-label decision))]
          [else #f])])))
 

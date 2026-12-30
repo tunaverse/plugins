@@ -35,7 +35,12 @@ class Handler(BaseHTTPRequestHandler):
         text = request["query"] + " " + json.dumps(request["variables"], sort_keys=True, separators=(",", ":"))
         log.append({"path": self.path, "authorization": self.headers.get("Authorization", ""), "text": text})
         for route in routes:
+            # A write is answered only by a route that names a write.
+            if text.startswith("mutation") and not any(part.startswith("mutation") for part in route["match"]):
+                continue
             if all(part in text for part in route["match"]):
+                if route.get("once"):
+                    routes.remove(route)
                 time.sleep(route.get("delay", 0))
                 return self.respond(route.get("status", 200), route.get("headers") or {}, route["body"])
         self.respond(500, {}, json.dumps({"message": "no answer for this request"}))

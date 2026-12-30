@@ -71,16 +71,27 @@
 
 (define (reset!) (%control! "reset" ""))
 
+(define (%route! match body status headers more)
+  (%control! "route"
+    (json->string
+      `(("match" . ,(list->vector match))
+        ("status" . ,status)
+        ("headers" . ,headers)
+        ("body" . ,(if (string? body) body (json->string body)))
+        ,@more))))
+
 (define route!
   (case-lambda
     [(match body) (route! match body 200 '())]
-    [(match body status headers)
-     (%control! "route"
-       (json->string
-         `(("match" . ,(list->vector match))
-           ("status" . ,status)
-           ("headers" . ,headers)
-           ("body" . ,(if (string? body) body (json->string body))))))]))
+    [(match body status headers) (%route! match body status headers '())]))
+
+(define (route-once! match body)
+  "Answers the next request holding MATCH with BODY, ahead of the routes there, and no later one."
+  (%route! match body 200 '() '(("once" . #t))))
+
+(define (route-slow! match body seconds)
+  "Answers a request holding MATCH with BODY after SECONDS."
+  (%route! match body 200 '() `(("delay" . ,seconds))))
 
 (define (answer! match name)
   "Answers a request holding MATCH with the recorded answer NAME."
