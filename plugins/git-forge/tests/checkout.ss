@@ -1,9 +1,11 @@
 #!tuna
 (import (tuna) (test) (test-runner) (git) (git-branches) (hooks) (processes)
-        (ask) (options) (git-forge) (git-forge model) (git-forge failure) (git-forge-test repositories))
+        (ask) (options) (git-status) (git-remotes) (git-status-test) (git-forge) (git-forge model)
+        (git-forge failure) (git-forge-test repositories))
 
 ;; git-mode says each command Git refuses, as the cases below ask of it.
 (options:set! ask:message-writer (lambda (text) (void)))
+(options:set! git-forge:fetch-automatically? #f)
 
 (define (path name) (string-append (getenv "HOME") "/" name))
 
@@ -118,6 +120,21 @@
     (check-equal? "feature" (branch r))
     (check-equal? "feature\nmain" (branch-names r))
     (git seed "push" "-q" "-f" (bare "forker/widget") (string-append fork-head ":refs/heads/feature"))))
+
+(test "a branch from a fork, under its own name, is pulled and pushed by git-remotes' push remote"
+  (let* ([head (propose! 5 "typo" "forker/widget" "typo" "one\n")]
+         [r (clone!)])
+    (git-forge:checkout r (pull-request 5 "typo" head "forker/widget" #t))
+    (git-status:show r)
+    (git-status-test:settle!)
+    (let ([more (push-more! 5 "typo" "forker/widget" "typo" "two\n")])
+      (git-status-test:press! "F p")
+      (git-status-test:settle!)
+      (check-equal? more (tip r "typo")))
+    (in r "commit" "-q" "--allow-empty" "-m" "A maintainer's fix")
+    (git-status-test:press! "P p")
+    (git-status-test:settle!)
+    (check-equal? (tip r "typo") (git (bare "forker/widget") "rev-parse" "typo"))))
 
 (test "a fork that does not allow edits is pulled from the pull request and not pushed to"
   (let ([r (clone!)])
