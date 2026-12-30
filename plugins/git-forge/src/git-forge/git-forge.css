@@ -43,8 +43,15 @@
     overflow-wrap: anywhere;
   }
 
+  .git-forge-message-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1ch;
+  }
+
   .git-forge-message-button.ui-button {
     margin-block: 0;
+    white-space: nowrap;
   }
 
   /* The line of the branch's pull request, the one outside a list, wraps

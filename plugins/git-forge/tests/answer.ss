@@ -209,6 +209,7 @@
   (check-equal? 1 (length (writes)))
   (check (holds? (car (writes)) "\"body\":\"Looks right.\""))
   (check (not (buffers:find "Comment octo/widget#2")))
+  (check-equal? "*git-forge: octo/widget#2*" (shown))
   (check-equal? '() (drafts 2))
   (check (member "Commented on #2" (git-status-test:take-said!))))
 

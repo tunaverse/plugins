@@ -1050,13 +1050,20 @@
 (define (%save-messages!)
   (for-each %save-message! (buffers:all)))
 
+;; The view each message was opened from, which closing it selects again, as
+;; Emacs's quit-window does.
+(define %opened-from (make-weak-eq-hashtable))
+
 (define (%close-message! place number kind)
   (let ([b (%message-buffer place number kind)])
     (when b
       ;; Else the text would be saved again as the buffer is killed.
       (%set-local! b %message #f)
       (when (eq? b (views:buffer (layout:selected-view)))
-        (layout:quit-view))
+        (let ([from (eq-hashtable-ref %opened-from b #f)])
+          (layout:quit-view)
+          (when (memq from (layout:views))
+            (layout:select! from))))
       (buffers:kill! b))))
 
 (define (%point-at-end! b)
@@ -1078,7 +1085,11 @@
           (%set-text! b (git-forge/answer:with-quote (%text b) quote)))
         (%try-keep! (%with-body (or draft (%new-draft place number kind #f)) (%text b)
                       (%shown-head place number value))))
-      (layout:select! (layout:display-buffer b))
+      (let ([from (layout:selected-view)]
+            [view (layout:display-buffer b)])
+        (unless (eq? from view)
+          (eq-hashtable-set! %opened-from b from))
+        (layout:select! view))
       (when (or quote (not made))
         (%point-at-end! b))
       (%redraw-page! place number)
@@ -1352,6 +1363,12 @@
   (haml (:button.ui-button.git-forge-message-button ([type "button"] [tabindex "-1"] [data-tuna-at (views:keymap-mark keys)])
           label)))
 
+(define (%sentence words)
+  (let ([n (string-length words)])
+    (if (and (fx> n 0) (char=? #\. (string-ref words (fx- n 1))))
+        (string-append words " ")
+        (string-append words ". "))))
+
 (define (%show-message-line view)
   (let ([message (%message-of (views:buffer view))])
     (and message
@@ -1365,13 +1382,13 @@
                (:div.git-forge-message-line
                  (:span.git-forge-message-state ([role "status"])
                    (when unsaved
-                     (:span ([data-face (symbol->string faces:warning)]) "Not saved: " unsaved ". "))
+                     (:span ([data-face (symbol->string faces:warning)]) "Not saved: " (%sentence unsaved)))
                    (cond
                      [(eq? busy 'sending) "Sending…"]
                      [(eq? busy 'looking) "Looking for it on the forge…"]
                      [else
                       (list
-                        (if note (haml (:span ([data-face (symbol->string faces:warning)]) note ". ")) '())
+                        (if note (haml (:span ([data-face (symbol->string faces:warning)]) (%sentence note))) '())
                         (format "C-c C-c ~a, C-c C-k throws it away"
                           (case kind
                             [(approve) "approves"]
@@ -1379,7 +1396,7 @@
                             [(review) "sends your review"]
                             [(comment) "comments"])))]))
                  (unless busy
-                   (list
+                   (:span.git-forge-message-buttons
                      (%button %send-keys (if (eq? kind 'review) "Send review" (%button-label kind)))
                      (%button %discard-keys "Throw away"))))))))))
 
