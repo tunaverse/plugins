@@ -26,7 +26,7 @@
         (sensors)
         (server) (sexp) (sh-script) (shell-commands) (show-paren) (sidebar) (sql) (ssh-config) (stardust)
         (status-bar) (status-line) (strict-balance) (swift) (syntax) (syntax-highlighting) (syntax-tree) (syntax-tree-panel)
-        (system-processes) (tables) (templ) (terminal) (terminal-agents) (text) (timers) (timings) (title-bar) (toml) (top)
+        (system-processes) (tables) (templ) (terminal) (terminal-agents) (text) (timers) (timings) (title-bar) (toml) (top) (training)
         (transient) (treesit) (treesit-install) (typescript) (typst) (ui) (undo) (undo-log) (views) (voice)
         (voice-dictation) (web) (which-key) (with-editor) (xml) (xref) (xref-picker) (yaml) (zig))
 
