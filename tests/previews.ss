@@ -11,7 +11,7 @@
         (downloads) (dust) (echo-area) (editing) (editorconfig) (electric-pair) (emacs-lisp) (ending) (eval) (exit-errors) (faces)
         (file-icons) (file-operations) (file-picker) (file-tree) (file-watch) (files) (fira-code) (fira-sans) (fish) (flash)
         (folding) (forges) (geist) (geist-mono) (git) (git-apply) (git-bisect) (git-blame) (git-branches)
-        (git-changes) (git-clone) (git-commit) (git-diff) (git-dired) (git-file) (git-file-tree) (git-ignore)
+        (git-changes) (git-clone) (git-commit) (git-diff) (git-dired) (git-file) (git-file-tree) (git-forge) (git-ignore)
         (git-links) (git-log) (git-mode) (git-notes) (git-patches) (git-remotes) (git-sequence) (git-sparse-checkout)
         (git-stash) (git-status) (git-submodules) (git-subtree) (git-tags) (git-worktrees) (gitattributes) (gitignore)
         (go) (grep) (hcl) (header-line) (help) (hooks) (html) (icons) (indentation) (ini) (inter) (ion) (isearch)
