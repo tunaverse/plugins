@@ -37,9 +37,9 @@
     }
   }
 
-  /* On a phone a repository's name leaves a title no room beside it. */
+  /* On a phone the state and author leave a title no room beside them. */
   @container (max-width: 40rem) {
-    .line:has(.git-forge-row-margin[data-repository="named"]) {
+    .line:has(.git-forge-row-margin) {
       white-space: pre-wrap;
       padding-inline-start: 2ch;
       text-indent: -2ch;
