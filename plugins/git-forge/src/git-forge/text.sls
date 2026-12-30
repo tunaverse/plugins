@@ -99,6 +99,8 @@
 (define (%with-links datum host repository reference)
   (cond
     [(string? datum) (%linked datum host repository reference)]
+    ;; An atom, as a horizontal rule, is a vector with no text.
+    [(not (pair? datum)) (list datum)]
     [(memq (car datum) %verbatim-kinds) (list datum)]
     [else
      (list (cons* (car datum) (cadr datum)

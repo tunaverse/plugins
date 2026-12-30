@@ -51,7 +51,7 @@
   (git-forge-test/github:answer! '("search(query: $search") "search")
   (git-forge-test/github:route! '("pullRequests(headRefName: $branch") (real "branch"))
   (git-forge-test/github:route! '("issueOrPullRequest")
-    (replaced (real "topic") "\"Renames it.\"" "\"Renames it, as #7 asks. Thanks @grace.<!-- the template -->\""))
+    (replaced (real "topic") "\"Renames it.\"" "\"Renames it, as #7 asks. Thanks @grace.<!-- the template -->\\n\\n---\\n\\nDone.\""))
   (git-forge-test/github:answer! '("issueOrPullRequest" "\"number\":7") "issue")
   (git-forge-test/github:answer! '("timelineItems(first: 100, after: $after" "\"after\":\"TL1\"") "timeline-2")
   (git-forge-test/github:route! '("reviewThreads(first: 100, after: $after)" "\"after\":\"TH1\"") (real "threads-2"))
