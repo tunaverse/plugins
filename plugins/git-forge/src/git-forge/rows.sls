@@ -63,7 +63,8 @@
 (define (%draw-row-margin node view)
   (define (a name) (document:node-attribute node name))
   (haml (:span.git-mode-margin.git-forge-row-margin
-          (:span.git-forge-row-state ([data-face (a 'face)]) (a 'state))
+          (when (not (string=? (a 'state) ""))
+            (:span.git-forge-row-state ([data-face (a 'face)]) (a 'state)))
           (:span.git-forge-row-author (a 'author))
           (:span.git-mode-margin-date (git-mode:age (a 'time) #t)))))
 
@@ -85,10 +86,10 @@
   `((type . ,type) (value . ,(git-forge/model:topic-url topic))
     (forge . ,(place (git-forge/model:topic-repository topic))) (number . ,(git-forge/model:topic-number topic))))
 
-(define (row topic named?)
-  "Returns the section of TOPIC's row in a list, its number after its repository when NAMED?."
+(define (%row topic number-text width)
   (topic-section (%attributes 'forge-topic topic)
-    (list (%margin topic) (git-mode:face-span "git-status.hash" (%number-text topic named?)) "  "
+    (list (%margin topic) (git-mode:face-span "git-status.hash" number-text)
+          (make-string (fx+ 2 (fx- width (string-length number-text))) #\space)
           (git-forge/model:topic-title topic))))
 
 (define (branch-line topic)
@@ -108,7 +109,9 @@
     (apply list-section `((type . forge-list) (value . ,key) ,@(if folded? '((hidden . #t)) '()))
       (format "~a (~a)" title total)
       (append
-        (map (lambda (topic) (row topic named?)) topics)
+        (let* ([numbers (map (lambda (topic) (%number-text topic named?)) topics)]
+               [width (fold-left (lambda (widest number) (fxmax widest (string-length number))) 0 numbers)])
+          (map (lambda (topic number) (%row topic number width)) topics numbers))
         (if (git-forge/model:listing-more? listing)
             (list (more-section `((type . forge-more) (value . ,key))
                     (list (shadow (format "More… (~a of ~a shown)" (length topics) total)))))
