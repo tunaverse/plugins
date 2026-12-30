@@ -277,8 +277,12 @@
   (wait-until (lambda () (null? (elements "calendar-color-choice")))))
 
 (test "jump from the small month: ‹ › turn it, and a click on a day shows that day's week"
-  (click! (find (lambda (e) (equal? "Next month" (test-user:element-attribute e "aria-label"))) (elements "calendar-arrow")))
-  (wait-until (lambda () (contains? (text-of "calendar-mini-title") "April 2027")))
+  (for-each (lambda (label month)
+              (click! (find (lambda (e) (equal? label (test-user:element-attribute e "aria-label"))) (elements "calendar-arrow")))
+              (wait-until (lambda () (contains? (text-of "calendar-mini-title") month)))
+              (test-user:settle))
+    '("Previous month" "Previous month" "Next month" "Next month" "Next month")
+    '("February 2027" "January 2027" "February 2027" "March 2027" "April 2027"))
   (click! (mini-day "14"))
   (wait-until (lambda () (equal? "*calendar*" (buffer-name))))
   (wait-until (lambda () (contains? (text-of "calendar-long") "12 – 18 April 2027")))

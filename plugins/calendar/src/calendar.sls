@@ -176,24 +176,23 @@
   (let ([v (views:command-view 'calendar:%previous-row)])
     (if (eq? (views:buffer v) (calendar/setup:buffer)) (calendar/setup:step! v (- n)) (calendar/panel:step! v (- n)))))
 
-(define (%panel-act! v)
-  (let-values ([(what value color) (calendar/panel:part-at v)])
-    (case what
-      [(day) (%jump! value)]
-      [(calendar) (calendar/panel:toggle! value)]
-      [(color) (calendar/panel:color! value color)]
-      [(button)
-       (case value
-         [(mini-previous) (calendar/panel:step-month! -1)]
-         [(mini-next) (calendar/panel:step-month! 1)]
-         [(sync) (commands:run sync)]
-         [(add) (commands:run accounts) (commands:run add-account)]
-         [(local) (commands:run move-local-events)])]
-      [else (void)])))
+(define (%panel-act! what value color)
+  (case what
+    [(day) (%jump! value)]
+    [(calendar) (calendar/panel:toggle! value)]
+    [(color) (calendar/panel:color! value color)]
+    [(button)
+     (case value
+       [(mini-previous) (calendar/panel:step-month! -1)]
+       [(mini-next) (calendar/panel:step-month! 1)]
+       [(sync) (commands:run sync)]
+       [(add) (commands:run accounts) (commands:run add-account)]
+       [(local) (commands:run move-local-events)])]
+    [else (void)]))
 
 (commands:define-command (%panel-enter)
   "Does what point is on in the panel of calendars."
-  (%panel-act! (%panel-view)))
+  (call-with-values (lambda () (calendar/panel:part-at (%panel-view))) %panel-act!))
 
 (commands:define-command (%panel-toggle)
   "Hides the calendar at point, or shows it."
@@ -209,7 +208,9 @@
     (when (and v (document:node? node))
       (layout:select! v)
       (views:set-point! v (document:node-start node))
-      (views:with-view v (%panel-act! v)))))
+      ;; Point set before an arrow that follows text settles in the text, so
+      ;; point does not say what was clicked.
+      (views:with-view v (call-with-values (lambda () (calendar/panel:part-of node)) %panel-act!)))))
 
 (define (%calendar-at-point)
   (let-values ([(what id color) (calendar/panel:part-at (%panel-view))])

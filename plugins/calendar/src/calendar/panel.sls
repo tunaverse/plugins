@@ -303,17 +303,20 @@
       (when (and (eq? (views:buffer v) b) (= (views:point v) 0))
         (views:set-point! v (%first-row b))))))
 
+(define (part-of node)
+  "Returns what NODE of the panel is: day and a date, calendar and its number, color with the calendar's number and the colour, button and its name, or #f."
+  (cond
+    [(document:node-attribute node 'day #f) => (lambda (iso) (values 'day (iso8601->plain-date iso) #f))]
+    [(document:node-attribute node 'choice #f)
+     (values 'color (document:node-attribute node 'calendar #f) (%attribute node 'color))]
+    [(document:node-attribute node 'calendar #f) => (lambda (id) (values 'calendar id #f))]
+    [(document:node-attribute node 'part #f) => (lambda (part) (values 'button (string->symbol part) #f))]
+    [else (values #f #f #f)]))
+
 (define (part-at v)
-  "Returns what point of V is on in the panel: day and a date, calendar and its number, color with the calendar's number and the colour, button and its name, or #f."
+  "Returns what point of V is on in the panel, as part-of does."
   (let ([node (and v (eq? (views:buffer v) (%live)) (%node-at v))])
-    (cond
-      [(not node) (values #f #f #f)]
-      [(document:node-attribute node 'day #f) => (lambda (iso) (values 'day (iso8601->plain-date iso) #f))]
-      [(document:node-attribute node 'choice #f)
-       (values 'color (document:node-attribute node 'calendar #f) (%attribute node 'color))]
-      [(document:node-attribute node 'calendar #f) (values 'calendar (document:node-attribute node 'calendar #f) #f)]
-      [(document:node-attribute node 'part #f) => (lambda (part) (values 'button (string->symbol part) #f))]
-      [else (values #f #f #f)])))
+    (if node (part-of node) (values #f #f #f))))
 
 (define (%calendar-numbered id) (find (lambda (c) (eqv? id (calendar/store:calendar-id c))) (calendar/store:calendars)))
 
