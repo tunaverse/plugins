@@ -271,6 +271,10 @@
       [(not actor) "ghost"]
       [else (or (%ref actor "login") (%ref actor "slug") "ghost")])))
 
+; GitHub answers null for a team the token may not see.
+(define (%requested node)
+  (if (%ref node "requestedReviewer") (%login node "requestedReviewer") "a team"))
+
 (define (%review node)
   (git-forge/model:make-review (%login node "author") (%word %review-states (%ref node "state"))
     (or (%ref node "body") "") (%time (%ref node "submittedAt")) (%ref node "commit" "oid")))
@@ -298,7 +302,7 @@
                   (event (or (%ref c "author" "user" "login") (%ref c "author" "name") "ghost")
                          (%time (%ref c "committedDate")) "" (%commit-of c)))]
       [(force-push) (plain (cons (%ref node "beforeCommit" "oid") (%ref node "afterCommit" "oid")))]
-      [(review-requested) (plain (%login node "requestedReviewer"))]
+      [(review-requested) (plain (%requested node))]
       [(labeled unlabeled) (plain (%ref node "label" "name"))]
       [(assigned unassigned) (plain (%login node "assignee"))]
       [(renamed) (plain (cons (%ref node "previousTitle") (%ref node "currentTitle")))]
@@ -357,7 +361,7 @@
       (%ref node "additions") (%ref node "deletions") (%ref node "changedFiles")
       (and rollup (%word %check-states (%ref rollup "state")))
       (and rollup (%check-counts rollup))
-      (or (%each node "reviewRequests" (lambda (r) (%login r "requestedReviewer"))) '())
+      (or (%each node "reviewRequests" %requested) '())
       (or (%each node "latestOpinionatedReviews" %review) '())
       (%each node "reviewThreads" %thread-of)
       ;; A pull request with no checks has no connection of them.
