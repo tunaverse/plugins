@@ -21,6 +21,7 @@ Some plugins need other programs installed:
 | difftastic | difft 0.68 |
 | downloads | sha256sum, tar; CMake 3.18, a C compiler, pkg-config, OpenSSL, zlib, brotli and zstd development files (macOS: Homebrew's cmake, pkg-config, openssl@3, brotli, zstd; on an Intel Mac, MacPorts' cmake, pkgconfig, openssl, brotli, zstd) |
 | git | git 2.38 |
+| git-forge | gh, signed in with `gh auth login`; make, CMake 3.18, a C compiler, pkg-config, OpenSSL, zlib, brotli and zstd development files (macOS: Homebrew's gh, cmake, pkg-config, openssl@3, brotli, zstd; on an Intel Mac, MacPorts' gh, cmake, pkgconfig, openssl, brotli, zstd) |
 | ion | `ion` 2026.12.21 |
 | mail | notmuch 0.34 built with sexp queries; isync 1.4.4, not 1.5.0; msmtp 1.8; curl; on Debian, Ubuntu and Mint, libsecret-tools for secret-tool, which reads passwords from the keyring for accounts in `init.ss` (macOS: Homebrew's notmuch, isync, msmtp; not on Intel Macs) |
 | pi | Pi 1.5.0 |
