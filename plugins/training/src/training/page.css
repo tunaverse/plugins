@@ -40,6 +40,7 @@
 
   .training-main, .training-side { min-inline-size: 0; padding-inline: 1rem; padding-block: 0.875rem 1.5rem; display: flex; flex-direction: column; gap: 1.25rem; }
 
+  .training-empty p + p { margin-block-start: var(--tuna-space-3); }
   .training-head h1 { font-size: var(--tuna-font-size-6); line-height: 1.2; letter-spacing: var(--tuna-letter-spacing-tight); }
   .training-head p { margin-block-start: var(--tuna-space-1); color: var(--tuna-text-muted); }
   .training-page .training-link { text-decoration: underline; }

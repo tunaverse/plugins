@@ -97,13 +97,15 @@
 
 (define (%month-ticks from count)
   (let* ([every (let ([months (/ count 30)]) (cond [(> months 40) 12] [(> months 18) 3] [(> months 7) 2] [else 1]))]
+         ;; More years than about eight do not fit side by side.
+         [years (max 1 (exact (ceiling (/ count 365 8))))]
          [last (max 1 (- count 1))])
     (let loop ([year (%year (day->date from))] [month (%month (day->date from))] [out '()])
       (let* ([day (civil->day year (+ month 1) 1)] [x (/ (- day from) last)]
              [next-month (mod (+ month 1) 12)] [next-year (if (= month 11) (+ year 1) year)])
         (cond
           [(>= x 0.97) (reverse out)]
-          [(and (>= day from) (= 0 (mod month every)))
+          [(and (>= day from) (= 0 (mod month every)) (or (< every 12) (= 0 (mod year years))))
            (loop next-year next-month
              (cons (list (inexact x) (if (= month 0) (number->string year) (vector-ref %month-names month)) (= month 0)) out))]
           [else (loop next-year next-month out)])))))
