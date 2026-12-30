@@ -2,10 +2,11 @@
 // counts from its nearest mark with a position, one position a code
 // point, or one for every so many where the mark says a token is drawn
 // as several characters. An element marked as a token that ends past
-// where it starts, and holds no other mark, stands whole for its
-// positions. A token with no end, or one that ends where it starts, is
-// drawn text that holds no position. A marked text that draws nothing
-// still holds its position: a cursor stands in an empty field.
+// where it starts, and holds no other mark, a grid's aside, stands
+// whole for its positions. A token with no end, or one that ends where
+// it starts, is drawn text that holds no position. A marked text that
+// draws nothing still holds its position: a cursor stands in an empty
+// field.
 //
 // A node's mark may say that no cursor stands in what the node holds,
 // or in none of its own text. Such text is laid out and offers no
@@ -25,6 +26,9 @@ const inLine = /^(inline|contents|ruby)/
 // A node's own element: a kind may draw it, so no class tells it from a
 // fold or a datum.
 const aNode = '[data-tuna-at^="n"][data-to]:not(.fold, .datum)'
+// A grid with no position of its own may lie over a node's words, which
+// still stand for the node.
+const notAGrid = '[data-tuna-at]:not([data-tuna-at^="k"][data-tuna-at*=" grid "])'
 
 // A walk that finds no new row after this many probes is in a layout
 // this reader cannot follow.
@@ -217,7 +221,7 @@ export function read(roots, left, foreign, shift) {
         } else {
           const to = !child.hasAttribute('data-to') ? place.at
             : shift === undefined ? +child.getAttribute('data-to') : shift(+child.getAttribute('data-to'), child)
-          if (child.querySelector('[data-tuna-at]') !== null) {
+          if (child.querySelector(notAGrid) !== null) {
             const inside = bar === all || place.bars === 'none' ? all : place.bars === 'children' ? own : open
             // A node in a line's text opens at its position and closes
             // one before its end: the position before each of the two

@@ -253,6 +253,12 @@
     ;; Turning to a mail buffer from another opens the panel.
     (hooks:add! mail:entered mail:show-folders)))
 
+;;; Calendar
+(use-plugin calendar
+  (config
+    ;; M-x calendar:accounts adds an account.
+    (sidebar:add! "Calendar" 'calendar calendar/panel:buffer)))
+
 ;;; Workouts
 (use-plugin activities)
 (use-plugin activities-fit)

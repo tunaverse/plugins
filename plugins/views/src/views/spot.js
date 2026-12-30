@@ -150,6 +150,13 @@ function release(e) {
   return event({ type: 'pointer', action: 'up', button: p.button, clicks: p.clicks, mods: mods(e), ...(p.drag ? { drag: true } : {}), ...spot })
 }
 
+// The cell of a grid that SPOT's point is in, so a move across a grid with no
+// text under it is told: neither its marks nor its caret change.
+function cellOf(spot) {
+  const size = /(?:^| )cells-(\d+)x(\d+)(?: |$)/.exec(spot.at[0])
+  return size && [Math.floor(spot.in[0] * size[1]), Math.floor(spot.in[1] * size[2])]
+}
+
 // The length of one of EL's own lines.
 function lineOf(el) {
   const style = getComputedStyle(el)
@@ -258,7 +265,7 @@ action({
         p.drag = true
         const spot = e.target instanceof Element ? spotUnder(e.target, e.clientX, e.clientY)?.spot : null
         const out = beyond(p.marked, e)
-        const now = JSON.stringify([spot?.at, spot?.caret, out])
+        const now = JSON.stringify([spot?.at, spot && cellOf(spot), spot?.caret, out])
         if (now === p.told) return
         p.told = now
         return event({ type: 'pointer', action: 'move', mods: mods(e), ...spot, ...out })

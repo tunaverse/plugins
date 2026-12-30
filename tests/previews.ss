@@ -1,7 +1,7 @@
 #!tuna
 (import (tuna) (test) (test-runner)
         (acp) (actions) (activities) (activities-fit) (activities-gpx) (activities-tcx) (agent-list) (agent-picker) (agents) (ansi-colors) (ask)
-        (askpass) (at-syntax) (auto-mode) (auto-revert) (breadcrumb) (browse-url) (buffer-picker) (buffers) (c)
+        (askpass) (at-syntax) (auto-mode) (auto-revert) (breadcrumb) (browse-url) (buffer-picker) (buffers) (c) (calendar)
         (chat) (chez-scheme) (chez-scheme-completion)
         (clipboard) (clojure) (codicons) (command-line) (command-picker) (commands) (comment) (comment-syntax)
         (commit-graph) (compilation-errors) (completion) (completion-annotations) (completion-list)
@@ -67,7 +67,7 @@
 (define waiting
   '(("It answers, picks or searches: the character typed is no text."
      minibuffer:%reject-y-or-n-answer minibuffer:answer-no minibuffer:answer-multiple-choice chat/questions:answer-by-key transient:press
-     chat/tree:search-typed isearch:printing-char isearch:delete-char flash:type flash:delete-char completion:narrow completion:widen replace:skip)
+     chat/tree:search-typed isearch:printing-char isearch:delete-char flash:type flash:delete-char completion:narrow completion:widen replace:skip calendar:%page-n)
     ("It asks a question."
      mail:change-password denote:new)
     ("The program in the terminal shows what it makes of the key."
@@ -83,12 +83,14 @@
     ("It goes to a place only the text's structure tells, often one not drawn."
      chat:next-message chat:previous-message mail:next-message mail:previous-message conflicts:next conflicts:previous conflicts:merge-next conflicts:merge-previous
      diff-mode:hunk-next diff-mode:hunk-previous git-blame:next-chunk git-blame:previous-chunk
-     git-mode:next-reference git-mode:previous-reference sexp:forward-list sexp:backward-list)
+     git-mode:next-reference git-mode:previous-reference sexp:forward-list sexp:backward-list
+     calendar:previous-day calendar:next-day calendar:previous-event calendar:next-event calendar:previous-in-day calendar:next-in-day)
     ("It changes the buffer or a row's mark."
      diff-gutter:revert-hunk editing:indent-rigidly-left editing:indent-rigidly-right
-     dired:unmark-backward proced:unmark-backward ui:tree-unmark-backward denote/list:unmark-backward)
+     dired:unmark-backward proced:unmark-backward ui:tree-unmark-backward denote/list:unmark-backward calendar:delete)
     ("It opens or closes a branch, whose rows only Tuna has, or selects a row of a list, which is no text to put a cursor in."
-     ui:tree-expand ui:tree-collapse ui:next-row ui:previous-row top:next-process top:previous-process top:previous-page)
+     ui:tree-expand ui:tree-collapse ui:next-row ui:previous-row top:next-process top:previous-process top:previous-page
+     calendar:%next-row calendar:%previous-row)
     ("It marks a place on a drawing, which has no text."
      activities:cursor-forward activities:cursor-backward activities:next-lap activities:previous-lap)
     ("It goes to a cell, a field or a choice, whose extent only Tuna has."
