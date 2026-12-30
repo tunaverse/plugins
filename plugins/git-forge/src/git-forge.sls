@@ -490,6 +490,12 @@
 (options:define-option %page #f (lambda (v) (or (not v) (list? v)))
   "The place and number of what a page shows, set locally.")
 
+(options:define-option %diffed #f (lambda (v) (or (not v) (list? v)))
+  "The place and number of the pull request a diff shows, set locally.")
+
+(options:define-option %opened-from-clone? #f boolean?
+  "Whether the clone of a page or a diff is that of the buffer it was opened from, set locally.")
+
 (options:define-option %lists-host #f (lambda (v) (or (not v) (git-forge/model:host? v)))
   "The host whose lists a buffer shows, set locally.")
 
@@ -564,11 +570,13 @@
               [failure '()]
               [else (list (%asking-line))])))))))
 
-(define (%open-page! place number git-repository)
-  (let* ([name (format "*git-forge: ~a/~a#~a*" (caddr place) (cadddr place) number)]
+(define (%open-page! place number)
+  (let* ([given (%given-clone place)]
+         [git-repository (or given (%clone-of place))]
+         [name (format "*git-forge: ~a/~a#~a*" (caddr place) (cadddr place) number)]
          [made (buffers:find name)]
          [b (or made (%make-buffer name page-mode #t))])
-    (%set-local! b %page (list place number) git-mode:repository git-repository)
+    (%set-local! b %page (list place number) git-mode:repository git-repository %opened-from-clone? (and given #t))
     (%draw-page! b)
     (unless made
       (for-each (lambda (v) (views:set-point! v 0)) (views:showing b)))
@@ -600,13 +608,43 @@
 (define (%repository-of b)
   (and (buffers:live? b) (buffers:with-buffer b (git-mode:repository))))
 
+(define (%holding git-repository place)
+  (and git-repository
+       (file-directory? (git:repository-root git-repository))
+       (git-forge/remote:named git-repository (git-forge/rows:place->repository place))
+       git-repository))
+
+(define (%known-clone root place)
+  (and (file-directory? root) (%holding (git:find-repository root) place)))
+
 (define (%clone-of place)
-  (let* ([wanted (git-forge/rows:place->repository place)]
-         [holds? (lambda (r) (and r (git-forge/remote:named r wanted) r))])
-    (or (holds? (git-mode:find-current-repository))
-        (exists (lambda (b) (holds? (%repository-of b))) (buffers:all))
-        (exists (lambda (root) (and (file-directory? root) (holds? (git:find-repository root))))
-          (projects:known-roots)))))
+  (or (%holding (git-mode:find-current-repository) place)
+      (exists (lambda (b) (%holding (%repository-of b) place)) (buffers:all))
+      (exists (lambda (root) (%known-clone root place)) (projects:known-roots))))
+
+;; The clone of the buffer a command is given in, which a checkout may move
+;; without asking. The lists are in none, and a page or a diff only in one it
+;; was opened from: any other is this plugin's choice.
+(define (%given-clone place)
+  (let ([b (buffers:current)])
+    (cond
+      [(and b (eq? (modes:major-mode b) lists-mode)) #f]
+      [(and b (or (%page-of b) (buffers:with-buffer b (%diffed))))
+       (and (buffers:with-buffer b (%opened-from-clone?)) (%holding (%repository-of b) place))]
+      [else (%holding (git-mode:find-current-repository) place)])))
+
+;; Every clone of the repository at PLACE that Tuna knows, each once.
+(define (%clones place)
+  (let loop ([found (append (list (%holding (git-mode:find-current-repository) place))
+                      (map (lambda (b) (%holding (%repository-of b) place)) (buffers:all))
+                      (map (lambda (root) (%known-clone root place)) (projects:known-roots)))]
+             [clones '()])
+    (cond
+      [(null? found) (reverse clones)]
+      [(and (car found)
+            (not (exists (lambda (c) (string=? (git:repository-root c) (git:repository-root (car found)))) clones)))
+       (loop (cdr found) (cons (car found) clones))]
+      [else (loop (cdr found) clones)])))
 
 (define (%branch-target)
   (let* ([git-repository (git-mode:find-current-repository)]
@@ -619,15 +657,23 @@
                 (list (git-forge/rows:place (git-forge/model:topic-repository value))
                       (git-forge/model:topic-number value)))))))
 
+(define (%latest-first topics)
+  (list-sort (lambda (a b) (> (git-forge/model:topic-updated a) (git-forge/model:topic-updated b)))
+    (fold-right (lambda (t rest)
+                  (cons t (remp (lambda (u) (string=? (git-forge/model:topic-url u) (git-forge/model:topic-url t))) rest)))
+      '()
+      topics)))
+
 (define (%listed-topics)
   (let* ([git-repository (git-mode:find-current-repository)]
          [base (and git-repository (%forge-of git-repository))]
          [host (%current-host)])
-    (apply append
-      (map (lambda (request)
-             (let-values ([(listing age) (saved request)])
-               (if listing (git-forge/model:listing-topics listing) '())))
-        (append (if base (list (pulls base)) '()) (dashboard host))))))
+    (%latest-first
+      (apply append
+        (map (lambda (request)
+               (let-values ([(listing age) (saved request)])
+                 (if listing (git-forge/model:listing-topics listing) '())))
+          (append (if base (list (pulls base)) '()) (dashboard host)))))))
 
 (define (%current-host)
   (let* ([b (buffers:current)]
@@ -665,24 +711,56 @@
           (git-forge/rows:place (repository (git-mode:current-repository))))
       number)))
 
-(define (%read-target)
-  (%parse-target
-    (ask:line-with-candidates "Pull request or issue: "
-      (map (lambda (t)
-             (format "~a#~a  ~a" (git-forge/model:repository-full-name (git-forge/model:topic-repository t))
-                     (git-forge/model:topic-number t) (git-forge/model:topic-title t)))
-        (%listed-topics)))))
+(define (%contains-ci? s part)
+  (let ([n (string-length s)] [m (string-length part)])
+    (let loop ([i 0])
+      (and (fx<= (fx+ i m) n) (or (string-ci=? part (substring s i (fx+ i m))) (loop (fx+ i 1)))))))
 
-(define (%target)
+(define (%words s)
+  (let loop ([i (fx- (string-length s) 1)] [end (string-length s)] [words '()])
+    (define (with-word) (if (fx< (fx+ i 1) end) (cons (substring s (fx+ i 1) end) words) words))
+    (cond
+      [(fx< i 0) (with-word)]
+      [(char=? (string-ref s i) #\space) (loop (fx- i 1) i (with-word))]
+      [else (loop (fx- i 1) end words)])))
+
+;; A list of candidates is shown in completion's own order; what a procedure
+;; offers keeps its order, and matches by itself.
+(define (%offered candidates)
+  (lambda (input)
+    (let ([words (%words input)])
+      (filter (lambda (c) (for-all (lambda (w) (%contains-ci? c w)) words)) candidates))))
+
+(define (%read-target pulls-only?)
+  (%parse-target
+    (ask:line-with-candidates (if pulls-only? "Pull request: " "Pull request or issue: ")
+      (%offered
+        (map (lambda (t)
+               (format "~a#~a  ~a" (git-forge/model:repository-full-name (git-forge/model:topic-repository t))
+                       (git-forge/model:topic-number t) (git-forge/model:topic-title t)))
+          (filter (lambda (t) (or (not pulls-only?) (git-forge/model:topic-pull t))) (%listed-topics)))))))
+
+(define (%target pulls-only?)
   (cond
     [(%section-of '(forge-topic)) => (lambda (s) (list (%attribute s 'forge) (%attribute s 'number)))]
     [(%page-of (buffers:current))]
+    [(buffers:with-buffer (buffers:current) (%diffed))]
     [(%branch-target)]
-    [else (%read-target)]))
+    [else (%read-target pulls-only?)]))
 
 (define (%need-clone who place)
   (or (%clone-of place)
       (error who (format "Tuna knows no clone of ~a/~a; clone it first" (caddr place) (cadddr place)))))
+
+;; A checkout moves a clone's HEAD, so a clone the command was not given in is
+;; named and agreed to first. Returns it, or #f when you say no.
+(define (%agreed-clone place number)
+  (or (%given-clone place)
+      (let ([clones (%clones place)]
+            [folder (lambda (r) (%without-slash (git:repository-root r)))])
+        (if (null? (cdr clones))
+            (and (ask:y-or-n? (format "Check out #~a in ~a?" number (folder (car clones)))) (car clones))
+            (ask:choice (format "Check out #~a in: " number) (map (lambda (r) (cons (folder r) r)) clones))))))
 
 ;; The saved copy stands in when the forge cannot be asked.
 (define (%whole-topic place number)
@@ -711,6 +789,13 @@
       (buffers:rename! b name))
     b))
 
+(define (%show-diff! place number git-repository value)
+  (let* ([given (and (%given-clone place) #t)]
+         [b (%diff-buffer git-repository value)])
+    (%set-local! b %diffed (list place number) %opened-from-clone? given)
+    (%show! b)
+    b))
+
 (define (%address value)
   (git-forge/model:topic-url value))
 
@@ -719,13 +804,15 @@
     (let-values ([(start end) (if b (browse-url:url-at b (views:point v)) (values #f #f))])
       (cond
         [start (document:text (buffers:document b) start end)]
-        [(%section-of '(forge-check)) => (lambda (s) (%attribute s 'url))]
+        [(%section-of '(forge-check))
+         => (lambda (s)
+              (or (%attribute s 'url) (error 'git-forge:browse-topic "This check has no web page")))]
         [(and (%page-of b) (%section-of '(commit)))
          => (lambda (s)
               (let ([place (car (%page-of b))])
                 (format "https://~a/~a/~a/commit/~a" (cadr place) (caddr place) (cadddr place) (ui:section-value s))))]
         [else
-         (let-values ([(place number) (apply values (%target))])
+         (let-values ([(place number) (apply values (%target #f))])
            (cond
              [(%section-of '(forge-topic forge-page)) => ui:section-value]
              [else (%address (%whole-topic place number))]))]))))
@@ -734,22 +821,38 @@
 
 (commands:define-command (visit-topic)
   "Shows the page of the pull request or issue at point, else of the page or the current branch, else of the one asked for."
-  (let-values ([(place number) (apply values (%target))])
-    (%open-page! place number (%clone-of place))))
+  (let-values ([(place number) (apply values (%target #f))])
+    (%open-page! place number)))
 
 (commands:define-command (diff-pull)
   "Shows the diff of the pull request at point, else of the page's or the current branch's, else of the one asked for."
-  (let-values ([(place number) (apply values (%target))])
-    (let ([git-repository (%need-clone 'git-forge:diff-pull place)])
-      (%show! (%diff-buffer git-repository (%pull-topic 'git-forge:diff-pull place number))))))
+  (let-values ([(place number) (apply values (%target #t))])
+    (let ([git-repository (or (%given-clone place) (%need-clone 'git-forge:diff-pull place))])
+      (%show-diff! place number git-repository (%pull-topic 'git-forge:diff-pull place number)))))
+
+;; Runs CHECK-OUT, which returns a branch and its worktree's folder, and says
+;; what it did. It moves a branch off a commit it held only when the author
+;; rewrote the pull request.
+(define (%checked-out! git-repository value check-out)
+  (let* ([ref (string-append "refs/heads/" (git-forge/checkout:branch-for git-repository value (%head-ref value)))]
+         [old (git:resolve-commit git-repository ref)])
+    (let-values ([(branch folder) (check-out)])
+      (ask:message
+        (format "Checked out #~a as ~a in ~a~a" (git-forge/model:topic-number value) branch folder
+          (if (and old (not (git:merged? git-repository old (string-append "refs/heads/" branch))))
+              "; its author had rewritten it"
+              "")))
+      (values branch folder))))
 
 (commands:define-command (checkout-pull)
-  "Checks out the pull request at point, else the page's or the current branch's, else the one asked for."
-  (let-values ([(place number) (apply values (%target))])
-    (let ([git-repository (%need-clone 'git-forge:checkout-pull place)])
-      (let-values ([(branch folder) (checkout git-repository (%pull-topic 'git-forge:checkout-pull place number))])
-        (git-mode:refresh-repository git-repository)
-        (ask:message (format "Checked out #~a as ~a" number branch))))))
+  "Checks out the pull request at point, else the page's or the current branch's, else the one asked for, asking first in a clone the command was not given in."
+  (let-values ([(place number) (apply values (%target #t))])
+    (%need-clone 'git-forge:checkout-pull place)
+    (let* ([value (%pull-topic 'git-forge:checkout-pull place number)]
+           [git-repository (%agreed-clone place number)])
+      (when git-repository
+        (%checked-out! git-repository value (lambda () (checkout git-repository value)))
+        (git-mode:refresh-repository git-repository)))))
 
 (define (%read-worktree-folder git-repository number branch)
   (let ([root (git:repository-root git-repository)]
@@ -768,15 +871,18 @@
 
 (commands:define-command (checkout-pull-in-worktree)
   "Checks out the pull request at point, else the page's or the current branch's, else the one asked for, in a new worktree and shows its status."
-  (let-values ([(place number) (apply values (%target))])
-    (let* ([git-repository (%need-clone 'git-forge:checkout-pull-in-worktree place)]
-           [value (%pull-topic 'git-forge:checkout-pull-in-worktree place number)]
-           [folder (%read-worktree-folder git-repository number
-                     (git-forge/checkout:branch-for git-repository value (%head-ref value)))])
-      (let-values ([(branch where) (checkout-in-worktree git-repository value folder)])
-        (git-mode:refresh-repository git-repository)
-        (git-status:show-in-selected-view (git:find-repository where))
-        (ask:message (format "Checked out #~a as ~a in ~a" number branch where))))))
+  (let-values ([(place number) (apply values (%target #t))])
+    (%need-clone 'git-forge:checkout-pull-in-worktree place)
+    (let* ([value (%pull-topic 'git-forge:checkout-pull-in-worktree place number)]
+           [git-repository (%agreed-clone place number)])
+      (when git-repository
+        (let ([folder (%read-worktree-folder git-repository number
+                        (git-forge/checkout:branch-for git-repository value (%head-ref value)))])
+          (let-values ([(branch where)
+                        (%checked-out! git-repository value
+                          (lambda () (checkout-in-worktree git-repository value folder)))])
+            (git-mode:refresh-repository git-repository)
+            (git-status:show-in-selected-view (git:find-repository where))))))))
 
 (commands:define-command (browse-topic)
   "Opens the web page of what is at point: an address, a check, a commit, else the pull request or issue."
@@ -860,9 +966,8 @@
                [path (%attribute thread 'path)]
                [line (%attribute thread 'line)]
                [whole-file? (eq? (%attribute thread 'subject) 'file)]
-               [git-repository (%need-clone 'git-forge:visit-thread place)]
-               [b (%diff-buffer git-repository (%pull-topic 'git-forge:visit-thread place number))])
-          (%show! b)
+               [git-repository (or (%given-clone place) (%need-clone 'git-forge:visit-thread place))]
+               [b (%show-diff! place number git-repository (%pull-topic 'git-forge:visit-thread place number))])
           (cond
             ;; A line before every hunk is the file's heading.
             [whole-file? (git-diff:goto-file-position b path 0 0)]
@@ -894,7 +999,7 @@
                   (git-forge/model:make-repository
                     (git-forge/model:make-host (document:node-attribute link 'kind) (document:node-attribute link 'host))
                     (substring full 0 slash) (substring full (fx+ slash 1) (string-length full))))])
-    (%open-page! place (document:node-attribute link 'number) (%clone-of place))))
+    (%open-page! place (document:node-attribute link 'number))))
 
 (ui:define-link %reference-link open-reference)
 
