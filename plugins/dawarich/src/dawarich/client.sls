@@ -25,7 +25,8 @@
 (define-condition-type &failure &error %make-failure failure?
   (kind failure-kind))
 
-(define (%fail kind text)
+(define (fail kind text)
+  "Raises a failure of KIND, a symbol, whose message, TEXT, the page shows."
   (raise (condition (%make-failure kind) (make-who-condition 'dawarich) (make-message-condition text))))
 
 ;; The names Dawarich gives a stop it has no place for.
@@ -97,21 +98,21 @@
          [response
            ;; What the library raises of a request holds its headers, so none of
            ;; it is passed on.
-           (guard (c [(http-timeout? c) (%fail 'slow (format "Dawarich at ~a did not answer in time" (%host address)))]
+           (guard (c [(http-timeout? c) (fail 'slow (format "Dawarich at ~a did not answer in time" (%host address)))]
                      [(and (http-error? c)
                            (memq (http-error-code c) '(peer-failed-verification ssl-connect-error ssl-cacert-badfile ssl-issuer-error)))
-                      (%fail 'certificate (format "The certificate of ~a is not trusted" (%host address)))]
-                     [(serious-condition? c) (%fail 'unreachable (format "Dawarich cannot be reached at ~a" (%host address)))])
+                      (fail 'certificate (format "The certificate of ~a is not trusted" (%host address)))]
+                     [(serious-condition? c) (fail 'unreachable (format "Dawarich cannot be reached at ~a" (%host address)))])
              (http-request client "GET" url
                (list (cons "Authorization" (string-append "Bearer " key))
                      '("Accept" . "application/json")
                      '("User-Agent" . "Tuna"))))]
          [status (http-response-status response)])
     (cond
-      [(= status 401) (%fail 'refused "Dawarich refused the API key")]
+      [(= status 401) (fail 'refused "Dawarich refused the API key")]
       [(memv status '(301 302 303 307 308))
-       (%fail 'redirect (format "~a redirects elsewhere, which is not followed; give the address Dawarich is at" (%host address)))]
-      [(not (= status 200)) (%fail 'status (format "Dawarich answered with an error (~a)" status))])
+       (fail 'redirect (format "~a redirects elsewhere, which is not followed; give the address Dawarich is at" (%host address)))]
+      [(not (= status 200)) (fail 'status (format "Dawarich answered with an error (~a)" status))])
     (let ([body (http-response-body response)])
       (unless (and (bytevector? body) (<= (bytevector-length body) %most-bytes))
         (%fail-damaged))
@@ -122,7 +123,7 @@
           (or (and pages (string->number pages 10)) 1))))))
 
 (define (%fail-damaged)
-  (%fail 'damaged "The answer is not one Dawarich gives"))
+  (fail 'damaged "The answer is not one Dawarich gives"))
 
 (define (%ref object key)
   (cond

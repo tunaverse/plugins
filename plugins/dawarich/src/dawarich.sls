@@ -18,6 +18,12 @@
   (hook mode-hook)
   (plugin-only #t))
 
+(options:define-option address #f (lambda (v) (or (not v) (and (string? v) (dawarich/client:server-url v) #t)))
+  "Dawarich's address, which with dawarich:key takes the place of the account M-x dawarich asks for, or #f.")
+
+(options:define-option key #f (lambda (v) (or (not v) (dawarich/account:key-file? v)))
+  "Where the API key is, (file PATH) with a file of mode 600, set together with dawarich:address, or #f.")
+
 (define-record-type (%page %make-page %page?)
   (sealed #t)
   (fields buffer map
@@ -54,6 +60,15 @@
       [(not (eq? how 'returned)) (errorf 'dawarich "the request was ~a" how)]
       [(eq? (car (car detail)) 'raised) (raise (cdr (car detail)))]
       [else (apply values (cdr (car detail)))])))
+
+(define (%configured?) (or (address) (key)))
+
+(define (%account)
+  "Returns the address and the API key that the options give, else those kept, else #f and #f. Raises a failure when the options give no account."
+  (cond
+    [(and (address) (key)) (values (dawarich/client:server-url (address)) (dawarich/account:file-key (key)))]
+    [(%configured?) (dawarich/client:fail 'options "Only one of dawarich:address and dawarich:key is set, and both are needed")]
+    [else (dawarich/account:saved-account)]))
 
 (define (%ask-account)
   "Asks for Dawarich's address and API key and keeps them once Dawarich takes the key. Returns whether it did."
@@ -220,21 +235,23 @@
              (and (pair? line) (map:track line))))
       (dawarich/client:day-entries day))))
 
-(define (%fetch request)
+(define (%fetch address key request)
   "Returns the date REQUEST names, its day and the day's tracks. Waits, so call it off the main thread."
-  (let-values ([(address key) (dawarich/account:saved-account)])
-    (let* ([date (case request
-                   [(today) (dawarich/client:today address key)]
-                   [(latest) (or (dawarich/client:latest-date address key) (dawarich/client:today address key))]
-                   [else request])]
-           [day (dawarich/client:fetch-day address key date)])
-      (values date day (%tracks day)))))
+  (let* ([date (case request
+                 [(today) (dawarich/client:today address key)]
+                 [(latest) (or (dawarich/client:latest-date address key) (dawarich/client:today address key))]
+                 [else request])]
+         [day (dawarich/client:fetch-day address key date)])
+    (values date day (%tracks day))))
 
 (define (%failure-note c)
   (cond
     [(not (dawarich/client:failure? c)) "The day could not be read; *Messages* says why"]
     [(eq? (dawarich/client:failure-kind c) 'refused)
-     (string-append (condition-message c) ". M-x dawarich:set-account takes another")]
+     (string-append (condition-message c)
+       (if (key)
+           (format ". Put another in ~a, then g" (cadr (key)))
+           ". M-x dawarich:set-account takes another"))]
     [else (string-append (condition-message c) ". g asks again")]))
 
 (define (%load! p request)
@@ -254,7 +271,8 @@
                        (when (current?)
                          (%show! p (%failure-note c)))
                        (unless (dawarich/client:failure? c) (raise c))])
-              (let-values ([(date day tracks) (%off-main (lambda () (%fetch request)))])
+              (let*-values ([(address key) (%account)]
+                            [(date day tracks) (%off-main (lambda () (%fetch address key request)))])
                 (when (current?)
                   (%page-date-set! p date)
                   (%page-day-set! p day)
@@ -292,17 +310,20 @@
   %shown)
 
 (commands:define-command (dawarich)
-  "Shows the latest day with a trip from Dawarich, asking for its address and API key the first time."
-  (when (let-values ([(address key) (dawarich/account:saved-account)])
-          (or address (%ask-account)))
+  "Shows the latest day with a trip from Dawarich, asking for its address and API key the first time unless the options give them."
+  (when (or (%configured?)
+            (let-values ([(address key) (dawarich/account:saved-account)]) address)
+            (%ask-account))
     (let* ([p (%open)] [b (%page-buffer p)] [shown (layout:reuse-view b)])
       (if shown (layout:select! shown) (layout:switch-to-buffer b))
       (%load! p 'latest))))
 
 (commands:define-command (set-account)
   "Asks for Dawarich's address and API key again, and keeps them when Dawarich takes the key."
-  (when (and (%ask-account) %shown (buffers:live? (%page-buffer %shown)))
-    (%load! %shown (%page-request %shown))))
+  (cond
+    [(%configured?) (ask:message "Your configuration gives the account, in dawarich:address and dawarich:key")]
+    [(and (%ask-account) %shown (buffers:live? (%page-buffer %shown)))
+     (%load! %shown (%page-request %shown))]))
 
 (define (%move-day! who days)
   (let* ([p (%the-page who)] [date (%page-date p)])

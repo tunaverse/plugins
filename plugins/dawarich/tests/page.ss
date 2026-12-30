@@ -1,6 +1,6 @@
 #!tuna
 (import (tuna) (test) (test-runner) (test-user) (dawarich) (dawarich account) (dawarich-test server) (processes)
-        (buffers) (document) (views) (layout) (json) (command-picker) (completion) (minibuffer) (echo-area)
+        (buffers) (options) (document) (views) (layout) (json) (command-picker) (completion) (minibuffer) (echo-area)
         (only (datetime) current-instant instant->zoned-date-time time-zone zoned-date-time->plain-date format-date-time))
 
 (unless (processes:program-path "python3") (test-runner:skip-file "python3 not installed"))
@@ -230,6 +230,35 @@
   (answer! "Dawarich address (default" "")
   (answer! "API key" key)
   (shown! thursday))
+
+(test "the options give the account in place of the kept one, and the page says what is wrong with them"
+  (define file (string-append (getenv "HOME") "/dawarich-key"))
+  (define (write-key! text mode)
+    (call-with-output-file file (lambda (port) (put-string port text)) 'truncate)
+    (chmod file mode))
+  (define (note-after-g! part)
+    (press! "g")
+    (wait-until (lambda () (contains? (note) part)))
+    (note))
+  (delete-file (dawarich/account:path))
+  (options:set! dawarich:address address)
+  (check-equal? "Only one of dawarich:address and dawarich:key is set, and both are needed. g asks again" (note-after-g! "Only one"))
+  (options:set! dawarich:key '(file "~/dawarich-key"))
+  (check-equal? "The key file ~/dawarich-key cannot be read. g asks again" (note-after-g! "cannot be read"))
+  (write-key! (string-append key "\n") #o644)
+  (check-equal? "Others can open the key file ~/dawarich-key: make its mode 600. g asks again" (note-after-g! "Others"))
+  (write-key! "\n" #o600)
+  (check-equal? "The key file ~/dawarich-key holds no API key. g asks again" (note-after-g! "holds no"))
+  (write-key! "a-wrong-key\n" #o600)
+  (check-equal? "Dawarich refused the API key. Put another in ~/dawarich-key, then g" (note-after-g! "refused"))
+  (write-key! (string-append key "\n") #o600)
+  (buffers:kill! (views:buffer (layout:selected-view)))
+  (command! "dawarich:dawarich")
+  (shown! thursday)
+  (command! "dawarich:set-account")
+  (wait-until (lambda () (contains? (said) "Your configuration gives the account")))
+  (check-equal? #f (file-exists? (dawarich/account:path)))
+  (check (no-key-anywhere?)))
 
 (test "with Dawarich stopped the page says it cannot be reached, and Tuna answers"
   (dawarich-test/server:stop! server)
