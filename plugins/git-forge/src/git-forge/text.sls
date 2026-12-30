@@ -46,7 +46,6 @@
 (define (%slashes s)
   (length (filter (lambda (c) (char=? c #\/)) (string->list s))))
 
-;; #N, or owner/name#N: returns the reference's start, end, repository and number.
 (define (%number-at s i from repository)
   (let* ([n (string-length s)] [end (%run s (fx+ i 1) char-numeric?)] [start (%run-back s i %path-char?)]
          [before (substring s start i)])
@@ -60,7 +59,7 @@
             (list start end before (string->number (substring s (fx+ i 1) end) 10))]
            [else #f]))))
 
-;; @name, or @organisation/team; one after a word is part of an address.
+;; An @ after a word is part of an address.
 (define (%name-at s i host)
   (let* ([n (string-length s)] [end (%run s (fx+ i 1) %name-char?)])
     (and (fx> end (fx+ i 1))
