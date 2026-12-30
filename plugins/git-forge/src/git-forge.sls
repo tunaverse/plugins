@@ -765,7 +765,7 @@
     (let* ([git-repository (%need-clone 'git-forge:checkout-pull-in-worktree place)]
            [value (%pull-topic 'git-forge:checkout-pull-in-worktree place number)]
            [folder (%read-worktree-folder git-repository number
-                     (git-forge/model:pull-head-branch (git-forge/model:topic-pull value)))])
+                     (git-forge/checkout:branch-for git-repository value (%head-ref value)))])
       (let-values ([(branch where) (checkout-in-worktree git-repository value folder)])
         (git-mode:refresh-repository git-repository)
         (git-status:show-in-selected-view (git:find-repository where))
