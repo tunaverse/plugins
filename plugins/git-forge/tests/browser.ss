@@ -64,10 +64,10 @@
   (let ([heights (map rectangle-height (boxes page row))])
     (and (pair? heights) (for-all (lambda (h) (< h 30)) heights))))
 
-(test "a row is one line, naming its state, author and age; a narrow view leaves the author out"
+(test "a row is one line naming its state, author and age; on a phone it wraps and leaves the author out"
   (applied!)
   (check (one-line-each? wide))
-  (check (one-line-each? narrow))
+  (check (for-all (lambda (w) (equal? w "wrap")) (styles narrow row "text-wrap-mode")))
   (check (for-all (lambda (d) (not (string=? d "none"))) (styles wide ".git-forge-row-author" "display")))
   (check (for-all (lambda (d) (string=? d "none")) (styles narrow ".git-forge-row-author" "display")))
   (check (for-all (lambda (d) (not (string=? d "none"))) (styles narrow ".git-forge-row-state" "display"))))
