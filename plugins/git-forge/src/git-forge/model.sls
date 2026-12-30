@@ -27,13 +27,14 @@
 
 ;; HEAD-REPOSITORY is "owner/name", #f once deleted. REVIEW-DECISION is
 ;; approved, changes-requested or review-required; MERGEABLE is mergeable or
-;; conflicting; CHECK-STATE is passed, failed or pending. THREADS, CHECKS and
+;; conflicting; CHECK-STATE is passed, failed or pending, and CHECK-COUNTS
+;; (passed failed total) with the skipped ones left out. THREADS, CHECKS and
 ;; COMMITS are #f when only the row of a list was read.
 (define-record-type pull
   (sealed #t)
   (fields base-branch base-commit head-branch head-commit head-repository maintainer-can-modify? default-branch
-          review-decision mergeable additions deletions changed-files check-state review-requests
-          reviews threads checks commits))
+          review-decision mergeable additions deletions changed-files check-state check-counts
+          review-requests reviews threads checks commits))
 
 ;; KIND is comment, review, commit, force-push, review-requested, labeled,
 ;; unlabeled, assigned, unassigned, renamed, merged, closed, reopened,

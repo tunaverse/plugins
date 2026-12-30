@@ -1,0 +1,33 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .git-forge-row-state {
+    display: inline-block;
+    min-inline-size: 18ch;
+    margin-inline-end: 1ch;
+  }
+
+  .git-forge-row-author {
+    display: inline-block;
+    min-inline-size: 14ch;
+    margin-inline-end: 1ch;
+  }
+
+  .git-forge-row-margin .git-mode-margin-date {
+    display: inline-block;
+    min-inline-size: 4ch;
+    text-align: end;
+  }
+
+  /* A phone has room for a row's state and age beside its title, not its
+     author. */
+  @media (max-width: 40rem) {
+    .git-forge-row-state {
+      min-inline-size: 0;
+    }
+
+    .git-forge-row-author {
+      display: none;
+    }
+  }
+}

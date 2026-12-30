@@ -1,8 +1,10 @@
 #!tuna
 (plugin git-forge)
 (import (git-forge failure) (git-forge model) (git-forge backend) (git-forge github) (git-forge store)
-        (git-forge remote) (git-forge diff) (git-forge checkout) (git-forge auth)
-        (git) (git-branches) (options) (hooks))
+        (git-forge remote) (git-forge diff) (git-forge checkout) (git-forge auth) (git-forge rows) (git-forge page)
+        (git) (git-mode) (git-status) (git-diff) (git-log) (git-branches) (git-worktrees) (diff) (diff-sections)
+        (projects) (ui) (buffers) (document) (views) (layout) (modes) (keys) (commands) (ask) (transient) (files)
+        (faces) (web) (browse-url) (kill-ring) (tables) (options) (hooks))
 
 (define %self (current-owner))
 
@@ -247,6 +249,9 @@
 
 (define %in-flight (make-hashtable string-hash string=?))
 
+;; The condition that stopped the last asking of each request.
+(define %failures (make-hashtable string-hash string=?))
+
 ;; One task of the plugin's own for each request under way, so two callers
 ;; share it and one who quits does not end it for the other.
 (define (%start! request key document-of)
@@ -260,6 +265,9 @@
                                             (%save! request document)
                                             (cons 'returned document)))])
                             (hashtable-delete! %in-flight key)
+                            (if (eq? (car result) 'raised)
+                                (hashtable-set! %failures (request-key request) (cdr result))
+                                (hashtable-delete! %failures (request-key request)))
                             (refreshed request (and (eq? (car result) 'raised) (cdr result)))
                             result)))))])
         (hashtable-set! %in-flight key task)
@@ -336,6 +344,594 @@
     (assertion-violation 'git-forge:checkout-in-worktree "not an absolute path" folder))
   (git-forge/checkout:checkout git-repository (%remote-of 'git-forge:checkout-in-worktree git-repository topic) topic
     (%head-ref topic) folder))
+
+;;; Buffers that show what a forge holds
+
+(options:define-option fetch-automatically? #t boolean?
+  "Whether a status buffer asks the forge by itself, in the background, when its saved copy is older than refresh-age.")
+
+(options:define-option refresh-age 300 (lambda (v) (and (fixnum? v) (fx> v 0)))
+  "How many seconds old a saved copy may grow before a status buffer asks the forge again, and how long it waits after asking.")
+
+;; A status buffer is refreshed after most Git commands, so when each request
+;; was last asked by itself bounds how often it is asked.
+(define %asked (make-hashtable string-hash string=?))
+
+;; A buffer to the procedure that draws it again and the keys of the requests
+;; it has drawn.
+(define %drawn (make-weak-eq-hashtable))
+
+;; The request behind each row that brings more.
+(define %requests (make-hashtable string-hash string=?))
+
+(define (%now) (time-second (current-time 'time-utc)))
+
+(define (%draws! buffer redraw request)
+  (let ([key (request-key request)]
+        [entry (eq-hashtable-ref %drawn buffer (list redraw))])
+    (unless (member key (cdr entry))
+      (eq-hashtable-set! %drawn buffer (cons* redraw key (cdr entry))))))
+
+(define (%ask-when-old! request)
+  (when (fetch-automatically?)
+    (let-values ([(value age) (saved request)])
+      (let ([key (request-key request)] [now (%now)])
+        (when (and (or (not age) (> age (refresh-age)))
+                   (let ([asked (hashtable-ref %asked key #f)])
+                     (or (not asked) (> (- now asked) (refresh-age)))))
+          (hashtable-set! %asked key now)
+          (refresh-in-background! request))))))
+
+;; A status buffer outlives a removed worktree, where git cannot be run.
+(define (%gone? b)
+  (let ([r (buffers:with-buffer b (git-mode:repository))])
+    (and r (not (file-directory? (git:repository-root r))))))
+
+(define (%redraw-on-answer request condition)
+  (let ([key (request-key request)])
+    (let-values ([(buffers entries) (hashtable-entries %drawn)])
+      (vector-for-each
+        (lambda (b entry)
+          (when (member key (cdr entry))
+            (call-as-owner %self
+              (lambda ()
+                (spawn-task (lambda (restore) (when (and (buffers:live? b) (not (%gone? b))) ((car entry) b))))))))
+        buffers entries)))
+  (when (and condition (not (git-forge/failure:failure? condition)))
+    (report condition)))
+
+(define (%failure-words condition)
+  (cond
+    [(not (git-forge/failure:failure? condition))
+     (call-with-string-output-port (lambda (port) (display-condition condition port)))]
+    [(and (eq? (git-forge/failure:failure-kind condition) 'single-sign-on) (git-forge/failure:failure-detail condition))
+     => (lambda (link) (string-append (condition-message condition) " " link))]
+    [else (condition-message condition)]))
+
+;; What only asks to be signed in is no fault to point at.
+(define (%quiet-failure? condition)
+  (and (git-forge/failure:failure? condition)
+       (memq (git-forge/failure:failure-kind condition) '(no-gh signed-out token-refused))))
+
+(define (%failure-line condition age)
+  (if (%quiet-failure? condition)
+      (git-forge/rows:line (git-forge/rows:shadow (%failure-words condition)))
+      (git-forge/rows:line (git-mode:face-span faces:warning (%failure-words condition))
+        (git-forge/rows:shadow
+          (if age (string-append "  (saved " (git-mode:age (- (%now) age) #f) " ago)") "")))))
+
+(define (%failure-lines requests)
+  (cond
+    [(find (lambda (r) (hashtable-ref %failures (request-key r) #f)) requests)
+     => (lambda (request)
+          (let-values ([(value age) (saved request)])
+            (list (%failure-line (hashtable-ref %failures (request-key request) #f) age))))]
+    [else '()]))
+
+(define (%list-sections request title named? folded? empty?)
+  (let-values ([(listing age) (saved request)])
+    (if (and listing (or empty? (pair? (git-forge/model:listing-topics listing))))
+        (let ([key (request-key request)])
+          (hashtable-set! %requests key request)
+          (list (git-forge/rows:rows-section key title listing named? folded?)))
+        '())))
+
+;; The repository on a forge Tuna can read, or #f.
+(define (%forge-of git-repository)
+  (guard (c [(and (git-forge/failure:failure? c) (eq? (git-forge/failure:failure-kind c) 'unsupported)) #f])
+    (let ([base (repository git-repository)])
+      (and (tables:ref git-forge/backend:backends (git-forge/model:repository-kind base)) base))))
+
+(define (%branch-request git-repository status)
+  (let ([branch (git:status-branch status)])
+    (and branch (git:status-head status) (branch-pull git-repository branch))))
+
+;;; The status buffer
+
+(define (%pull-header git-repository status)
+  (let ([request (and (%forge-of git-repository) (%branch-request git-repository status))])
+    (if request
+        (begin
+          (%draws! (buffers:current) git-mode:refresh-buffer request)
+          (%ask-when-old! request)
+          (let-values ([(value age) (saved request)])
+            (if value (list (git-forge/rows:branch-line value)) '())))
+        '())))
+
+(define (%forge-sections git-repository status)
+  (let ([base (%forge-of git-repository)])
+    (if base
+        (let* ([pull-list (pulls base)]
+               [issue-list (issues base)]
+               [branch (%branch-request git-repository status)])
+          (for-each (lambda (request)
+                      (%draws! (buffers:current) git-mode:refresh-buffer request)
+                      (%ask-when-old! request))
+            (list pull-list issue-list))
+          (append
+            (%failure-lines (cons* pull-list issue-list (if branch (list branch) '())))
+            (%list-sections pull-list "Pull requests" #f #f #f)
+            (%list-sections issue-list "Issues" #f #t #f)))
+        '())))
+
+;;; Pages and lists
+
+(options:define-option %page #f (lambda (v) (or (not v) (list? v)))
+  "The place and number of what a page shows, set locally.")
+
+(options:define-option %lists-host #f (lambda (v) (or (not v) (git-forge/model:host? v)))
+  "The host whose lists a buffer shows, set locally.")
+
+(tables:define-table page-keymap "Keys in the page of a pull request or an issue.")
+
+(hooks:define-hook page-mode-hook "Called in each page of a pull request or an issue as its mode is set.")
+
+(modes:define-major-mode page-mode
+  (parent git-mode:mode)
+  (lighter "Forge")
+  (keymap page-keymap)
+  (hook page-mode-hook)
+  (plugin-only #t))
+
+(tables:define-table lists-keymap "Keys in the lists of your pull requests.")
+
+(hooks:define-hook lists-mode-hook "Called in the lists of your pull requests as their mode is set.")
+
+(modes:define-major-mode lists-mode
+  (parent git-mode:mode)
+  (lighter "Forge")
+  (keymap lists-keymap)
+  (hook lists-mode-hook)
+  (plugin-only #t))
+
+(buffers:define-kind %contents (content nodes))
+
+(define (%set-local! b . pairs)
+  (buffers:with-buffer b
+    (call-as-owner %self (lambda () (apply options:set-local! pairs)))))
+
+(define (%make-buffer name major-mode)
+  (let ([b (buffers:make name (%contents '()))])
+    (buffers:set-silent! b #t)
+    (modes:set-major-mode major-mode b)
+    (%set-local! b files:offer-save? #f views:wrap-lines #t)
+    b))
+
+(define (%write! b contents)
+  (buffers:with-silent-edits b
+    (buffers:reconcile! b (document:token (buffers:document b) 0) contents))
+  (git-mode:protect! b))
+
+(define (%show! b)
+  (let ([from (buffers:current)])
+    (if (and from (modes:derived? (modes:major-mode from) git-mode:mode))
+        (layout:switch-to-buffer b)
+        (layout:select! (layout:display-buffer b)))))
+
+(define (%page-of b)
+  (and b (eq? (modes:major-mode b) page-mode) (buffers:with-buffer b (%page))))
+
+(define (%page-request page)
+  (topic (git-forge/rows:place->repository (car page)) (cadr page)))
+
+(define (%asking-line)
+  (git-forge/rows:line (git-forge/rows:shadow "Asking the forge…")))
+
+(define (%draw-page! b)
+  (let* ([page (buffers:with-buffer b (%page))]
+         [request (%page-request page)]
+         [kind (car (car page))])
+    (%draws! b %draw-page! request)
+    (let-values ([(value age) (saved request)])
+      (let ([failure (hashtable-ref %failures (request-key request) #f)])
+        (%write! b
+          (append
+            (if failure (list (%failure-line failure age) (git-forge/rows:line "")) '())
+            (cond
+              [value (git-forge/page:sections value
+                       (lambda (attributes label) (%reference-link (cons (cons 'kind kind) attributes) label)))]
+              [failure '()]
+              [else (list (%asking-line))])))))))
+
+(define (%open-page! place number git-repository)
+  (let* ([name (format "*git-forge: ~a/~a#~a*" (caddr place) (cadddr place) number)]
+         [made (buffers:find name)]
+         [b (or made (%make-buffer name page-mode))])
+    (%set-local! b %page (list place number) git-mode:repository git-repository)
+    (%draw-page! b)
+    (unless made
+      (for-each (lambda (v) (views:set-point! v 0)) (views:showing b)))
+    (%show! b)
+    (refresh-in-background! (%page-request (list place number)))))
+
+(define %list-titles '("Waiting for my review" "Mine" "Assigned to me"))
+
+(define (%draw-lists! b)
+  (let ([requests (dashboard (buffers:with-buffer b (%lists-host)))])
+    (for-each (lambda (request) (%draws! b %draw-lists! request)) requests)
+    (let ([sections (apply append (map (lambda (request title) (%list-sections request title #t #f #t))
+                                    requests %list-titles))]
+          [failure (%failure-lines requests)])
+      (%write! b
+        (append failure
+          (if (and (null? sections) (null? failure)) (list (%asking-line)) sections))))))
+
+;;; What a command acts on
+
+(define (%section-of types)
+  (let ([v (views:current)])
+    (and v (views:buffer v)
+         (let up ([s (ui:section-at v)])
+           (and s (if (memq (ui:section-type s) types) s (up (ui:section-parent s (views:buffer v)))))))))
+
+(define (%attribute section name) (document:node-attribute section name #f))
+
+(define (%repository-of b)
+  (and (buffers:live? b) (buffers:with-buffer b (git-mode:repository))))
+
+(define (%clone-of place)
+  (let* ([wanted (git-forge/rows:place->repository place)]
+         [holds? (lambda (r) (and r (git-forge/remote:named r wanted) r))])
+    (or (holds? (git-mode:find-current-repository))
+        (exists (lambda (b) (holds? (%repository-of b))) (buffers:all))
+        (exists (lambda (root) (and (file-directory? root) (holds? (git:find-repository root))))
+          (projects:known-roots)))))
+
+(define (%branch-target)
+  (let* ([git-repository (git-mode:find-current-repository)]
+         [request (and git-repository (%forge-of git-repository)
+                       (%branch-request git-repository (git:status git-repository)))])
+    (and request
+         (let*-values ([(value age) (saved request)]
+                       [(value) (if age value (refresh request))])
+           (and value
+                (list (git-forge/rows:place (git-forge/model:topic-repository value))
+                      (git-forge/model:topic-number value)))))))
+
+(define (%listed-topics)
+  (let* ([git-repository (git-mode:find-current-repository)]
+         [base (and git-repository (%forge-of git-repository))]
+         [host (%current-host)])
+    (apply append
+      (map (lambda (request)
+             (let-values ([(listing age) (saved request)])
+               (if listing (git-forge/model:listing-topics listing) '())))
+        (append (if base (list (pulls base)) '()) (dashboard host))))))
+
+(define (%current-host)
+  (let* ([b (buffers:current)]
+         [git-repository (git-mode:find-current-repository)]
+         [base (and git-repository (%forge-of git-repository))])
+    (or (and b (buffers:with-buffer b (%lists-host)))
+        (and base (git-forge/model:repository-host base))
+        (git-forge/model:make-host 'github "github.com"))))
+
+(define (%index-of s c)
+  (let loop ([i 0])
+    (cond
+      [(fx= i (string-length s)) #f]
+      [(char=? (string-ref s i) c) i]
+      [else (loop (fx+ i 1))])))
+
+(define (%leading-number s)
+  (let loop ([i 0])
+    (if (and (fx< i (string-length s)) (char-numeric? (string-ref s i)))
+        (loop (fx+ i 1))
+        (and (fx> i 0) (string->number (substring s 0 i) 10)))))
+
+;; "OWNER/NAME#N …", "#N" or "N"; without OWNER/NAME, of the current
+;; repository.
+(define (%parse-target answer)
+  (let* ([mark (%index-of answer #\#)]
+         [full (if mark (substring answer 0 mark) "")]
+         [number (%leading-number (if mark (substring answer (fx+ mark 1) (string-length answer)) answer))]
+         [slash (%index-of full #\/)])
+    (unless number
+      (error 'git-forge:visit-topic (string-append "Not a number of a pull request or issue: " answer)))
+    (list
+      (if slash
+          (git-forge/rows:place
+            (git-forge/model:make-repository (%current-host) (substring full 0 slash)
+              (substring full (fx+ slash 1) (string-length full))))
+          (git-forge/rows:place (repository (git-mode:current-repository))))
+      number)))
+
+(define (%read-target)
+  (%parse-target
+    (ask:line-with-candidates "Pull request or issue: "
+      (map (lambda (t)
+             (format "~a#~a  ~a" (git-forge/model:repository-full-name (git-forge/model:topic-repository t))
+                     (git-forge/model:topic-number t) (git-forge/model:topic-title t)))
+        (%listed-topics)))))
+
+;; The place and number at point, else the page's, else the current branch's,
+;; else asked.
+(define (%target)
+  (cond
+    [(%section-of '(forge-topic)) => (lambda (s) (list (%attribute s 'forge) (%attribute s 'number)))]
+    [(%page-of (buffers:current))]
+    [(%branch-target)]
+    [else (%read-target)]))
+
+(define (%need-clone who place)
+  (or (%clone-of place)
+      (error who (format "Tuna knows no clone of ~a/~a; clone it first" (caddr place) (cadddr place)))))
+
+;; The saved copy stands in when the forge cannot be asked.
+(define (%whole-topic place number)
+  (let ([request (topic (git-forge/rows:place->repository place) number)])
+    (guard (c [(git-forge/failure:failure? c)
+               (let-values ([(value age) (saved request)])
+                 (or value (raise c)))])
+      (refresh request))))
+
+(define (%pull-topic who place number)
+  (let ([value (%whole-topic place number)])
+    (unless (git-forge/model:topic-pull value)
+      (error who (format "#~a is an issue, which has no diff or checkout" number)))
+    value))
+
+(define (%cut text width)
+  (if (> (string-length text) width) (string-append (substring text 0 (- width 1)) "…") text))
+
+(define (%diff-buffer git-repository value)
+  (let* ([range (diff-range git-repository value)]
+         [b (git-diff:show-locked git-repository (git-diff:range-spec range)
+              (buffers:with-buffer (buffers:current) (git:diff-arguments)))]
+         [name (format "*git-diff: ~a #~a ~a*" (git:repository-name git-repository)
+                       (git-forge/model:topic-number value) (%cut (git-forge/model:topic-title value) 50))])
+    (unless (buffers:find name)
+      (buffers:rename! b name))
+    b))
+
+(define (%address value)
+  (git-forge/model:topic-url value))
+
+(define (%address-at-point)
+  (let* ([v (views:current)] [b (and v (views:buffer v))])
+    (let-values ([(start end) (if b (browse-url:url-at b (views:point v)) (values #f #f))])
+      (cond
+        [start (document:text (buffers:document b) start end)]
+        [(%section-of '(forge-check)) => (lambda (s) (%attribute s 'url))]
+        [(and (%page-of b) (%section-of '(commit)))
+         => (lambda (s)
+              (let ([place (car (%page-of b))])
+                (format "https://~a/~a/~a/commit/~a" (cadr place) (caddr place) (cadddr place) (ui:section-value s))))]
+        [else
+         (let-values ([(place number) (apply values (%target))])
+           (cond
+             [(%section-of '(forge-topic forge-page)) => ui:section-value]
+             [else (%address (%whole-topic place number))]))]))))
+
+;;; Commands
+
+(commands:define-command (visit-topic)
+  "Shows the page of the pull request or issue at point, else of the page or the current branch, else of the one asked for."
+  (let-values ([(place number) (apply values (%target))])
+    (%open-page! place number (%clone-of place))))
+
+(commands:define-command (diff-pull)
+  "Shows the diff of the pull request at point, else of the page's or the current branch's, else of the one asked for."
+  (let-values ([(place number) (apply values (%target))])
+    (let ([git-repository (%need-clone 'git-forge:diff-pull place)])
+      (%show! (%diff-buffer git-repository (%pull-topic 'git-forge:diff-pull place number))))))
+
+(commands:define-command (checkout-pull)
+  "Checks out the pull request at point, else the page's or the current branch's, else the one asked for."
+  (let-values ([(place number) (apply values (%target))])
+    (let ([git-repository (%need-clone 'git-forge:checkout-pull place)])
+      (let-values ([(branch folder) (checkout git-repository (%pull-topic 'git-forge:checkout-pull place number))])
+        (git-mode:refresh-repository git-repository)
+        (ask:message (format "Checked out #~a as ~a" number branch))))))
+
+(define (%read-worktree-folder git-repository number branch)
+  (let ([root (git:repository-root git-repository)]
+        [current (git-mode:find-current-repository)]
+        [question (format "Check out #~a in new worktree: " number)])
+    (files:expanded-path
+      (if (and current (string=? (git:repository-root current) root))
+          ((git-worktrees:read-folder) question branch)
+          (ask:new-file-name question (string-append (path-parent (%without-slash root)) "/")
+            (string-append (path-last (%without-slash root)) "_pr-" (number->string number))))
+      (%without-slash root))))
+
+(define (%without-slash path)
+  (let ([n (string-length path)])
+    (if (and (fx> n 1) (char=? (string-ref path (fx- n 1)) #\/)) (substring path 0 (fx- n 1)) path)))
+
+(commands:define-command (checkout-pull-in-worktree)
+  "Checks out the pull request at point, else the page's or the current branch's, else the one asked for, in a new worktree and shows its status."
+  (let-values ([(place number) (apply values (%target))])
+    (let* ([git-repository (%need-clone 'git-forge:checkout-pull-in-worktree place)]
+           [value (%pull-topic 'git-forge:checkout-pull-in-worktree place number)]
+           [folder (%read-worktree-folder git-repository number
+                     (git-forge/model:pull-head-branch (git-forge/model:topic-pull value)))])
+      (let-values ([(branch where) (checkout-in-worktree git-repository value folder)])
+        (git-mode:refresh-repository git-repository)
+        (git-status:show-in-selected-view (git:find-repository where))
+        (ask:message (format "Checked out #~a as ~a in ~a" number branch where))))))
+
+(commands:define-command (browse-topic)
+  "Opens the web page of what is at point: an address, a check, a commit, else the pull request or issue."
+  (browse-url:open (%address-at-point) (web:current-client)))
+
+(commands:define-command (copy-address)
+  "Copies the web address of what git-forge:browse-topic opens and says it."
+  (let ([address (%address-at-point)])
+    (kill-ring:push! (list address))
+    (ask:message address)))
+
+(commands:define-command (show-lists)
+  "Shows the pull requests that wait for your review, your own, and what is assigned to you, across repositories."
+  (let* ([host (%current-host)]
+         [b (or (buffers:find "*git-forge*") (%make-buffer "*git-forge*" lists-mode))])
+    (%set-local! b %lists-host host)
+    (%draw-lists! b)
+    (%show! b)
+    (for-each refresh-in-background! (dashboard host))))
+
+(commands:define-command (fetch-now)
+  "Asks the forge now for what the buffer shows."
+  (let ([b (buffers:current)])
+    (cond
+      [(%page-of b) => (lambda (page) (refresh-in-background! (%page-request page)))]
+      [(eq? (modes:major-mode b) lists-mode)
+       (for-each refresh-in-background! (dashboard (buffers:with-buffer b (%lists-host))))]
+      [else
+       (let* ([git-repository (git-mode:current-repository)]
+              [base (repository git-repository)]
+              [branch (%branch-request git-repository (git:status git-repository))])
+         (for-each (lambda (request)
+                     (%draws! b git-mode:refresh-buffer request)
+                     (refresh-in-background! request))
+           (cons* (pulls base) (issues base) (if branch (list branch) '()))))]))
+  (ask:message "Asking the forge…"))
+
+(commands:define-command (more-rows)
+  "Brings the next rows of the list at point."
+  (let ([section (%section-of '(forge-more))])
+    (unless section
+      (error 'git-forge:more-rows "No list at point"))
+    (more (hashtable-ref %requests (ui:section-value section) #f))))
+
+(define (%goto-old-line b path line)
+  (let* ([file (find (lambda (s) (and (eq? (ui:section-type s) 'file) (equal? (ui:section-value s) path)))
+                 (ui:top-sections b))]
+         [found
+           (and file
+                (exists
+                  (lambda (hunk-section)
+                    (and (eq? (ui:section-type hunk-section) 'hunk)
+                         (let ([hunk (diff-sections:hunk hunk-section)])
+                           (let loop ([i 0])
+                             (and (fx< i (vector-length (diff:hunk-lines hunk)))
+                                  (let-values ([(old new) (diff:line-numbers hunk i)])
+                                    (if (eqv? old line)
+                                        (cons hunk-section i)
+                                        (loop (fx+ i 1)))))))))
+                  (ui:section-children file)))])
+    (and found
+         (let ([hunk-section (car found)] [at #f])
+           (document:for-each-child hunk-section (document:node-start hunk-section) (document:node-end hunk-section)
+             (lambda (child start)
+               (when (and (not at) (document:node? child) (eqv? (cdr found) (document:node-attribute child 'index #f)))
+                 (set! at start))))
+           (for-each (lambda (v)
+                       (ui:show-section! v file)
+                       (ui:show-section! v hunk-section)
+                       (views:set-point! v at))
+             (views:showing b))
+           #t))))
+
+(commands:define-command (visit-thread)
+  "On a review thread of a page, shows its line in the pull request's diff; elsewhere as git-mode:visit-thing."
+  (let ([thread (%section-of '(forge-thread))]
+        [page (%page-of (buffers:current))])
+    (if (not (and thread page))
+        (git-mode:visit-thing)
+        (let* ([place (car page)] [number (cadr page)]
+               [path (%attribute thread 'path)]
+               [line (%attribute thread 'line)]
+               [whole-file? (eq? (%attribute thread 'subject) 'file)]
+               [git-repository (%need-clone 'git-forge:visit-thread place)]
+               [b (%diff-buffer git-repository (%pull-topic 'git-forge:visit-thread place number))])
+          (%show! b)
+          (cond
+            ;; A line before every hunk is the file's heading.
+            [whole-file? (git-diff:goto-file-position b path 0 0)]
+            [(not line) (ask:message (format "The line of ~a this thread was on is gone from the diff" path))]
+            [(eq? (%attribute thread 'side) 'old)
+             (unless (%goto-old-line b path line)
+               (ask:message (format "Line ~a of ~a is not in the diff" line path)))]
+            [else (git-diff:goto-file-position b path line 0)])))))
+
+(commands:define-command (visit-commit)
+  "Shows the commit at point of a pull request's page, fetching it first."
+  (let ([section (%section-of '(commit))]
+        [page (%page-of (buffers:current))])
+    (unless (and section page)
+      (error 'git-forge:visit-commit "No commit of a page at point"))
+    (let* ([place (car page)]
+           [oid (ui:section-value section)]
+           [git-repository (%need-clone 'git-forge:visit-commit place)])
+      (unless (git:resolve-commit git-repository oid)
+        (diff-range git-repository (%pull-topic 'git-forge:visit-commit place (cadr page))))
+      (%show! (git-diff:show-revision git-repository oid
+                (buffers:with-buffer (buffers:current) (git:diff-arguments)))))))
+
+(commands:define-command (open-reference [link (ui:pushed-button)])
+  "Shows the page of the pull request or issue that the reference pushed names."
+  (let* ([full (document:node-attribute link 'repository)]
+         [slash (%index-of full #\/)]
+         [place (git-forge/rows:place
+                  (git-forge/model:make-repository
+                    (git-forge/model:make-host (document:node-attribute link 'kind) (document:node-attribute link 'host))
+                    (substring full 0 slash) (substring full (fx+ slash 1) (string-length full))))])
+    (%open-page! place (document:node-attribute link 'number) (%clone-of place))))
+
+(ui:define-link %reference-link open-reference)
+
+(transient:define-menu menu "The pull requests and issues of a forge." (title "Forge"))
+
+(commands:define-command (show-menu)
+  "Shows the menu of pull requests and issues."
+  (transient:show! menu))
+
+(transient:add! menu "Pull request or issue"
+  (transient:command "v" "Visit page" visit-topic)
+  (transient:command "d" "Diff" diff-pull)
+  (transient:command "c" "Check out" checkout-pull)
+  (transient:command "w" "Check out in new worktree" checkout-pull-in-worktree)
+  (transient:command "o" "Open web page" browse-topic)
+  (transient:command "y" "Copy address" copy-address))
+(transient:add! menu "Forge"
+  (transient:command "l" "Lists across repositories" show-lists)
+  (transient:command "g" "Ask the forge now" fetch-now))
+(transient:add! git-mode:dispatch-menu #f (transient:command "N" "Forge" show-menu))
+(keys:bind! git-mode:keymap "N" show-menu)
+
+(for-each
+  (lambda (keys)
+    (keys:remap! keys git-mode:browse-thing browse-topic)
+    (keys:remap! keys git-mode:copy-thing copy-address))
+  (list git-forge/rows:topic-section-keys git-forge/page:check-section-keys git-forge/page:commit-section-keys
+        page-keymap lists-keymap))
+(keys:remap! git-forge/rows:topic-section-keys git-mode:visit-thing visit-topic)
+(keys:remap! git-forge/rows:more-section-keys git-mode:visit-thing more-rows)
+(keys:remap! git-forge/page:check-section-keys git-mode:visit-thing browse-topic)
+(keys:remap! git-forge/page:commit-section-keys git-mode:visit-thing visit-commit)
+(keys:remap! git-forge/page:thread-section-keys git-mode:visit-thing visit-thread)
+(keys:remap! git-forge/page:entry-section-keys git-mode:visit-thing visit-thread)
+(keys:bind! page-keymap "g" fetch-now)
+(keys:bind! lists-keymap "g" fetch-now)
+
+(tables:set! web:stylesheets 'git-forge "git-forge/git-forge.css")
+(tables:set! git-mode:margins page-mode
+  (git-mode:margin-settings (git-mode:margin-parts shown) (git-mode:margin-style age) 18))
+(hooks:add! git-status:headers %pull-header 25)
+(hooks:add! git-status:sections %forge-sections 100)
+(hooks:add! git-log:hidden-refs (lambda (git-repository) '("refs/forge/*")))
+(hooks:add! refreshed %redraw-on-answer)
 
 (hooks:add! git-branches:refs-shown?
   (lambda (full-name) (not (%after-prefix full-name "refs/forge/"))))
