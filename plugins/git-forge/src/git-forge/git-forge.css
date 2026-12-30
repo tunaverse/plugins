@@ -7,10 +7,16 @@
     margin-inline-end: 1ch;
   }
 
+  /* A login is up to 39 characters; a column as wide as each would not be
+     one. */
   .git-forge-row-author {
     display: inline-block;
-    min-inline-size: 14ch;
+    inline-size: 20ch;
     margin-inline-end: 1ch;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    vertical-align: bottom;
   }
 
   .git-forge-row-margin .git-mode-margin-date {
