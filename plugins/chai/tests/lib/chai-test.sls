@@ -102,9 +102,12 @@
   (set-up!)
   (apply configure! extra))
 
-(define (set-up!)
+(define (skip-without-chai)
   (unless (and %source (file-exists? (program)))
-    (test-runner:skip-file "CHAI_SOURCE names no built Chai"))
+    (test-runner:skip-file "CHAI_SOURCE names no built Chai")))
+
+(define (set-up!)
+  (skip-without-chai)
   ;; A runtime folder of the test's own, so that chai start makes no unit of
   ;; the computer's service manager.
   (%make-folders! (home "run"))

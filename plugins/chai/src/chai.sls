@@ -704,6 +704,7 @@ datums below it. A tool with none is drawn as its name, main argument and folded
 (tables:set! tool-drawings "recall" chai/drawing:result-drawing)
 
 (tables:set! commands:command-modes restart (list mode))
+(tables:set! commands:command-modes open #t)
 
 (hooks:add! chai/client:session-changed %session-changed)
 (hooks:add! chai/client:listed %all-changed)

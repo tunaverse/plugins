@@ -4,6 +4,9 @@
 ;; skips this file too.
 (import (chai))
 
+;; Each file it runs would end as skipped, which run! takes for a failure.
+(chai-test:skip-without-chai)
+
 (define (in home name) (string-append (getenv "HOME") "/" home "/" name))
 
 (define (run! home file)
