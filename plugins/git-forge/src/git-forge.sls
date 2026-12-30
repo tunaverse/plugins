@@ -249,7 +249,6 @@
 
 (define %in-flight (make-hashtable string-hash string=?))
 
-;; The condition that stopped the last asking of each request.
 (define %failures (make-hashtable string-hash string=?))
 
 ;; One task of the plugin's own for each request under way, so two callers
@@ -357,11 +356,8 @@
 ;; was last asked by itself bounds how often it is asked.
 (define %asked (make-hashtable string-hash string=?))
 
-;; A buffer to the procedure that draws it again and the keys of the requests
-;; it has drawn.
 (define %drawn (make-weak-eq-hashtable))
 
-;; The request behind each row that brings more.
 (define %requests (make-hashtable string-hash string=?))
 
 (define (%now) (time-second (current-time 'time-utc)))
@@ -436,7 +432,6 @@
           (list (git-forge/rows:rows-section key title listing named? folded?)))
         '())))
 
-;; The repository on a forge Tuna can read, or #f.
 (define (%forge-of git-repository)
   (guard (c [(and (git-forge/failure:failure? c) (eq? (git-forge/failure:failure-kind c) 'unsupported)) #f])
     (let ([base (repository git-repository)])
@@ -639,8 +634,6 @@
         (loop (fx+ i 1))
         (and (fx> i 0) (string->number (substring s 0 i) 10)))))
 
-;; "OWNER/NAME#N …", "#N" or "N"; without OWNER/NAME, of the current
-;; repository.
 (define (%parse-target answer)
   (let* ([mark (%index-of answer #\#)]
          [full (if mark (substring answer 0 mark) "")]
@@ -664,8 +657,6 @@
                      (git-forge/model:topic-number t) (git-forge/model:topic-title t)))
         (%listed-topics)))))
 
-;; The place and number at point, else the page's, else the current branch's,
-;; else asked.
 (define (%target)
   (cond
     [(%section-of '(forge-topic)) => (lambda (s) (list (%attribute s 'forge) (%attribute s 'number)))]

@@ -271,7 +271,7 @@
       [(not actor) "ghost"]
       [else (or (%ref actor "login") (%ref actor "slug") "ghost")])))
 
-; GitHub answers null for a team the token may not see.
+;; GitHub answers null for a team the token may not see.
 (define (%requested node)
   (if (%ref node "requestedReviewer") (%login node "requestedReviewer") "a team"))
 
