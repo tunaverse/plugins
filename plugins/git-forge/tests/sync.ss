@@ -72,7 +72,7 @@
     (check-equal? 'changes-requested (git-forge/model:pull-review-decision pull))
     (check-equal? 'conflicting (git-forge/model:pull-mergeable pull))
     (check-equal? 'failed (git-forge/model:pull-check-state pull))
-    (check-equal? '("core") (git-forge/model:pull-review-requests pull))
+    (check-equal? '("core" "a team") (git-forge/model:pull-review-requests pull))
     (check-equal? '(changes-requested) (map git-forge/model:review-state (git-forge/model:pull-reviews pull)))
     (check (not (git-forge/model:pull-threads pull)))
     (check (not (git-forge/model:pull-checks pull)))
