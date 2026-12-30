@@ -633,7 +633,6 @@
        (and (buffers:with-buffer b (%opened-from-clone?)) (%holding (%repository-of b) place))]
       [else (%holding (git-mode:find-current-repository) place)])))
 
-;; Every clone of the repository at PLACE that Tuna knows, each once.
 (define (%clones place)
   (let loop ([found (append (list (%holding (git-mode:find-current-repository) place))
                       (map (lambda (b) (%holding (%repository-of b) place)) (buffers:all))
@@ -753,7 +752,7 @@
       (error who (format "Tuna knows no clone of ~a/~a; clone it first" (caddr place) (cadddr place)))))
 
 ;; A checkout moves a clone's HEAD, so a clone the command was not given in is
-;; named and agreed to first. Returns it, or #f when you say no.
+;; named and agreed to first.
 (define (%agreed-clone place number)
   (or (%given-clone place)
       (let ([clones (%clones place)]
@@ -830,8 +829,7 @@
     (let ([git-repository (or (%given-clone place) (%need-clone 'git-forge:diff-pull place))])
       (%show-diff! place number git-repository (%pull-topic 'git-forge:diff-pull place number)))))
 
-;; Runs CHECK-OUT, which returns a branch and its worktree's folder, and says
-;; what it did. It moves a branch off a commit it held only when the author
+;; A checkout moves a branch off a commit it held only where the author
 ;; rewrote the pull request.
 (define (%checked-out! git-repository value check-out)
   (let* ([ref (string-append "refs/heads/" (git-forge/checkout:branch-for git-repository value (%head-ref value)))]

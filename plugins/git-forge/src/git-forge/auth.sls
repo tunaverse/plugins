@@ -14,11 +14,11 @@
   (let ([n (string-length s)] [m (string-length suffix)])
     (and (fx> n m) (string=? suffix (substring s (fx- n m) n)))))
 
-(define (%gh who . arguments)
+(define (%gh options . arguments)
   (guard (c [(and (serious-condition? c) (not (cancelled? c)))
              (git-forge/failure:fail 'no-gh
                "Cannot sign in: the GitHub CLI, gh, does not run; install it and run gh auth login")])
-    (processes:run (gh-program) arguments #f who)))
+    (processes:run (gh-program) arguments #f options)))
 
 (define (%configured? host)
   (exists (lambda (entry) (exists (lambda (h) (string-ci=? h host)) (forges:forge-hosts (cdr entry))))
