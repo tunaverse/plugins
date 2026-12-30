@@ -265,6 +265,10 @@
 (use-plugin activities-gpx)
 (use-plugin activities-tcx)
 
+;;; Location history
+;; M-x dawarich asks for the address of your Dawarich and its API key.
+(use-plugin dawarich)
+
 ;;; Chats
 (use-plugin pi)
 (use-plugin chai)

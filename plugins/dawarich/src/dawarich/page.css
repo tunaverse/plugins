@@ -1,0 +1,62 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .dawarich-page {
+    --dawarich-edge: var(--tuna-space-4);
+    color: var(--tuna-text);
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    font-variant-numeric: tabular-nums;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .dawarich-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--tuna-space-2) var(--tuna-space-4);
+    padding: var(--tuna-space-2) var(--dawarich-edge);
+  }
+
+  .dawarich-date { font-size: var(--tuna-font-size-4); font-weight: var(--tuna-font-weight-semibold); }
+  .dawarich-total { color: var(--tuna-text-muted); white-space: pre-wrap; }
+
+  .dawarich-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--tuna-space-2);
+    padding: 0 var(--dawarich-edge) var(--tuna-space-3);
+    /* The spaces between the buttons are text, which a flex line would show
+       beside its gap. */
+    white-space: normal;
+  }
+
+  .dawarich-bar .ui-button { min-block-size: 2rem; margin: 0; }
+
+  .dawarich-map { --map-block-size: clamp(12rem, 45vh, 30rem); }
+
+  /* A stop's point has no label, and the map gives one no height without it. */
+  .dawarich-map .map-point:empty { block-size: 1rem; }
+
+  .dawarich-note { padding: var(--tuna-space-3) var(--dawarich-edge); color: var(--tuna-text-muted); }
+  .dawarich-note:not(:has(*)):empty { display: none; }
+
+  .dawarich-page .ui-list { margin: 0; padding: 0; }
+
+  .dawarich-row {
+    display: grid;
+    grid-template-columns: 3.5em 5.5em minmax(0, 1fr) auto;
+    align-items: baseline;
+    align-content: center;
+    gap: var(--tuna-space-3);
+    min-block-size: 2.25rem;
+    padding: var(--tuna-space-2) var(--dawarich-edge);
+    cursor: pointer;
+  }
+
+  .dawarich-kind { color: var(--tuna-text-muted); }
+  .dawarich-since { margin-inline-start: var(--tuna-space-3); color: var(--tuna-text-muted); }
+  .dawarich-long { color: var(--tuna-text-muted); white-space: nowrap; }
+}
