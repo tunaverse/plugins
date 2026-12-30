@@ -2689,3 +2689,5 @@
 (on-exit %keep-screens!)
 (for-each (lambda (command) (tables:set! commands:command-modes command '()))
   (list paste send-mouse send-alternate-scroll mouse-yank-primary))
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list open open-in-project))

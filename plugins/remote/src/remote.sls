@@ -562,3 +562,5 @@
 (tables:set! jobs:computer-states "ssh" %silence-of)
 (tables:set! status-line:segments computer (status-line:right 20))
 (on-exit %say-goodbye!)
+
+(tables:set! commands:command-modes connect #t)

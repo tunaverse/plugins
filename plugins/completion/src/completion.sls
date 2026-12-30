@@ -2529,6 +2529,9 @@
 (tables:set! commands:command-modes narrow (list minibuffer:mode))
 (tables:set! commands:command-modes narrow-by-input (list minibuffer:mode))
 (tables:set! commands:command-modes widen (list minibuffer:mode))
+;; A session can run over a field in any view.
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list complete exit first kill-ring-save last next next-group previous previous-group))
 (tables:set! commands:region-commands kill-ring-save #t)
 (hooks:add! minibuffer:input-changed %prompt-input-changed)
 (hooks:add! minibuffer:prompt-started %prompt-input-changed)

@@ -1,6 +1,6 @@
 #!tuna
 (plugin editorconfig)
-(import (buffers) (files) (modes) (indentation) (views) (jobs) (commands) (hooks) (options))
+(import (buffers) (files) (modes) (indentation) (views) (jobs) (commands) (hooks) (options) (tables))
 
 (define %self (current-owner))
 
@@ -160,3 +160,5 @@
 ;; A temporary visit, as a picker's preview makes, is read once it
 ;; becomes a visit, as Emacs's delayed mode hooks skip hack-local-variables.
 (for-each (lambda (b) (unless (files:temporary? b) (%read-later! b))) (files:buffers))
+
+(tables:set! commands:command-modes reapply #t)

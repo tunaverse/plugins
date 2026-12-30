@@ -113,3 +113,6 @@
 (keys:bind! repeat-keymap "p" previous-error)
 (keys:bind! repeat-keymap "M-p" previous-error)
 (tables:set! keys:repeat-keymaps repeat-keymap)
+
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list first-error select-buffer))

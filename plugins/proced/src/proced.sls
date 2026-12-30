@@ -1458,3 +1458,5 @@
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
   (list refresh toggle-auto-update))
 (tables:set! commands:command-modes sort-by-header '())
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list display show show-process))

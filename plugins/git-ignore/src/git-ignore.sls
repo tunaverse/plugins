@@ -214,4 +214,6 @@
   (transient:at-level 7 (transient:command "U" "do not assume unchanged" no-assume-unchanged)))
 (transient:add! git-mode:dispatch-menu #f (transient:command "i" "Ignore" show-menu))
 (keys:bind! git-mode:keymap "i" show-menu)
-(tables:set! commands:command-modes show-menu #t)
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list show-menu assume-unchanged everywhere in-folder in-root no-assume-unchanged no-skip-worktree privately
+        skip-worktree))

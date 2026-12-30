@@ -2923,4 +2923,6 @@
 (tables:set! views:previews tree-next-row "landing-down")
 (tables:set! views:previews tree-previous-row "landing-up")
 (hooks:add! buffers:killed forget-buffer!)
-(tables:set! commands:command-modes section-mouse-toggle '())
+(for-each (lambda (command) (tables:set! commands:command-modes command '()))
+  (list section-mouse-toggle choose-row next-row previous-row))
+(tables:set! commands:command-modes showcase #t)

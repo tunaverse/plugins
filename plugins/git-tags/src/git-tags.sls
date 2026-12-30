@@ -93,4 +93,5 @@
 (transient:add! git-mode:dispatch-menu #f (transient:command "t" "Tag" show-menu))
 (keys:bind! git-mode:keymap "t" show-menu)
 (keys:remap! git-mode:tag-section-keys git-mode:delete-thing delete)
-(tables:set! commands:command-modes show-menu #t)
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list show-menu create delete prune))

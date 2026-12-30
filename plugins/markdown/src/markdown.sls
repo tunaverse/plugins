@@ -4037,4 +4037,4 @@
         table-backward-cell table-next-row table-move-row-up table-move-row-down table-move-column-left
         table-move-column-right))
 (for-each (lambda (command) (tables:set! commands:command-modes command `()))
-  (list paste follow-link-at-mouse toggle-gfm-checkbox-at-mouse))
+  (list paste follow-link-at-mouse toggle-gfm-checkbox-at-mouse load-picture-at-mouse push-reference-button))

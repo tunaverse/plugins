@@ -3169,6 +3169,9 @@
 (advice-add! batch-ended %end-batch)
 (advice-add! views:set-buffer! %refuse-dedicated)
 (on-exit save-now!)
-(tables:set! commands:command-modes quit-view #t)
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list quit-view bury-buffer history-back history-forward lift lower raise reset-layout select-child
+        select-first select-last select-next select-parent select-previous shift-backward shift-forward splice
+        wrap-in-region))
 (for-each (lambda (command) (tables:set! commands:command-modes command '()))
   (list mouse-select-view part-mode-leave))

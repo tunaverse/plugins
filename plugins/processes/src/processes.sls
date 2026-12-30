@@ -1515,3 +1515,6 @@
 ;; for as long as its holder runs, so an empty folder at exit has no
 ;; holder that this Tuna started or could start.
 (on-exit (lambda () (delete-directory %held-folder)))
+
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list stop-held stop-unclaimed))

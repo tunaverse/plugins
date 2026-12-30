@@ -867,3 +867,8 @@
             (lambda (restore)
               (calendar/sync:remember-failures!)
               (calendar/sync:start!))))))))
+
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list accounts calendar move-local-events))
+(for-each (lambda (command) (tables:set! commands:command-modes command (list calendar/page:mode)))
+  (list copy-to-calendar delete-all-the-same keep-mine keep-my-version keep-servers-version let-it-go))

@@ -990,3 +990,5 @@
 (tables:set! web:scripts 'layout-split "layout-split/layout-split.js")
 (for-each (lambda (command) (tables:set! commands:command-modes command '()))
   (list mouse-drag-divider mouse-balance mouse-toggle-collapsed mouse-run-action))
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list shrink-vertically toggle-collapsed wrap-in-column wrap-in-row))

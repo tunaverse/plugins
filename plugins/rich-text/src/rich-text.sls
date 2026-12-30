@@ -419,3 +419,7 @@
 (tables:set! views:position-describers code-block views:describe-line)
 (tables:set! views:position-describers table-cell describe-cell)
 (tables:set! web:stylesheets `rich-text "rich-text/rich-text.css")
+
+(tables:set! commands:command-modes copy-block #t)
+(for-each (lambda (command) (tables:set! commands:command-modes command `()))
+  (list follow-link next-row previous-row))

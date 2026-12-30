@@ -448,3 +448,6 @@
 (transient:add! git-mode:dispatch-menu #f
   (transient:command "I" "Init" init))
 (tables:set! web:stylesheets 'git-status "git-status/git-status.css")
+
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list init show-here))

@@ -1,6 +1,6 @@
 #!tuna
 (plugin agents)
-(import (projects) (files) (buffers) (commands) (keys) (ask) (saved) (hooks) (tables) (plain-data))
+(import (projects) (files) (buffers) (commands) (modes) (keys) (ask) (saved) (hooks) (tables) (plain-data))
 
 (define-enumeration activity (unknown starting idle working stopped) %activities)
 
@@ -912,6 +912,10 @@
 
 (define (here) (or (%found) (error 'agents:here "No agent here")))
 
+(modes:define-minor-mode agent-here?
+  "Whether an agent is at point in the current view, or in its buffer."
+  (state () (and (%found) #t)))
+
 (define (%in-current-buffer)
   (let* ([b (buffers:current)] [there (if b (in-buffer b) '())])
     (and (pair? there) (car there))))
@@ -1103,3 +1107,7 @@
 (keys:bind! keys:global "C-x a" next)
 
 (%restore!)
+
+(for-each (lambda (command) (tables:set! commands:command-modes command (list agent-here?)))
+  (list answer end open rename set-aside stop))
+(tables:set! commands:command-modes start #t)

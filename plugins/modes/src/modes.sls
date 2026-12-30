@@ -548,3 +548,6 @@
 (hooks:add! keys:find-keymaps active-keymaps 50)
 (advice-add! module-loaded %run-hooks-after-load)
 (advice-add! plugins:configuration-loaded %run-hooks-after-configuration)
+
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list switch-major-mode toggle-minor-mode))

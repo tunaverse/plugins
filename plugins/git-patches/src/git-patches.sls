@@ -281,4 +281,6 @@
 (keys:bind! git-mode:keymap "W" show-menu)
 (keys:bind! git-mode:keymap "w" show-am-menu)
 (for-each (lambda (command) (tables:set! commands:command-modes command #t))
-  (list show-menu show-am-menu))
+  (list show-menu show-am-menu am am-abort am-continue am-maildir am-skip apply-patch create request-pull
+        show-apply-menu show-create-menu))
+(tables:set! commands:command-modes save (list git-mode:mode))

@@ -643,3 +643,6 @@
 (for-each
   (lambda (b) (buffers:with-buffer b (when (mode) (hooks:add-local! docs-at-point:sources at-point 90))))
   (buffers:all))
+
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list check next previous))

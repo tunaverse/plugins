@@ -1692,3 +1692,5 @@
 (on-exit save-visits!)
 (open-pending! %reopen)
 (spawn-task (lambda (restore) (%forget-unreadable! (recent-files))))
+
+(tables:set! commands:command-modes cleanup-recent #t)

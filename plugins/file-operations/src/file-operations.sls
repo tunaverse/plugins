@@ -40,6 +40,10 @@
 (define (%finder-of b)
   (exists (lambda (mode) (tables:ref path-finders mode #f)) (modes:ancestry (modes:major-mode b))))
 
+(modes:define-minor-mode lists-files?
+  "Whether the current buffer's mode has an entry in file-operations:path-finders."
+  (state () (let ([b (buffers:current)]) (and b (%finder-of b) #t))))
+
 (define chosen-paths
   (case-lambda
     [()
@@ -572,3 +576,8 @@
     (ask:message text)))
 
 (hooks:add! files:after-rename %note-in-place)
+
+(for-each (lambda (command) (tables:set! commands:command-modes command (list lists-files?)))
+  (list copy copy-names-as-kill delete delete-permanently make-symbolic-link rename rename-matching))
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list copy-file delete-file make-file make-folder rename-file))

@@ -199,3 +199,6 @@
 ;; beside.
 (hooks:add! completion:updated %updated 10)
 (hooks:add! completion:ended %ended)
+
+(for-each (lambda (command) (tables:set! commands:command-modes command '()))
+  (list scroll-down scroll-to-beginning scroll-to-end scroll-up toggle))

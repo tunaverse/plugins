@@ -599,4 +599,7 @@
 (hooks:add! files:renamers %rename-tracked)
 (hooks:add! buffers:read-only-changed %blob-read-only-changed)
 ;; blob-mode is off in a blob made editable, whose text update-index writes.
-(tables:set! commands:command-modes previous-blob #t)
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list previous-blob checkout delete diff diff-menu display-repository-buffer log log-menu rename stage trace
+        unstage untrack update-index visit-revision))
+(tables:set! commands:command-modes visit-file (list blob-mode))

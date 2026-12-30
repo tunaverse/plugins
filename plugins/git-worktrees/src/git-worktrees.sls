@@ -236,4 +236,5 @@
 (keys:bind! git-mode:keymap "%" show-menu)
 (keys:remap! worktree-section-keys git-mode:delete-thing delete)
 (keys:remap! worktree-section-keys git-mode:visit-thing visit)
-(tables:set! commands:command-modes show-menu #t)
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list show-menu branch checkout delete move visit))

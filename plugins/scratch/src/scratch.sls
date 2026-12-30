@@ -357,3 +357,6 @@
     (call-as-owner %self (lambda () (guard (c [(not (cancelled? c)) (report c)]) (flush-all!))))))
 (on-exit keep-all!)
 (restore!)
+
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list new-like-current open))

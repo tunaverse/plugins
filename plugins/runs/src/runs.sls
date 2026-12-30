@@ -631,3 +631,4 @@
 (keys:bind! going-keymap "<down-mouse-1>" keys:ignore)
 (%restore!)
 (tables:set! commands:command-modes run-again (list mode))
+(tables:set! commands:command-modes show-going-run #t)

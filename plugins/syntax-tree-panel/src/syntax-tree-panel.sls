@@ -574,3 +574,4 @@
 (advice-add! batch-ended %end-batch)
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
   (list refresh go-to-node))
+(tables:set! commands:command-modes show #t)

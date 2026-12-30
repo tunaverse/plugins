@@ -368,3 +368,6 @@
 (hooks:add! acp/client:queue-returned
   (lambda (s waiting) (chat/conversation:put-back! s (chat/source:joined-content (map %content-of waiting) "\n"))))
 (hooks:add! acp/client:prompt-refused (lambda (s v) (chat/conversation:put-back! s (%content-of v))))
+
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list open start))

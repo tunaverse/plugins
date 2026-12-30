@@ -375,3 +375,6 @@
   (lambda (ended)
     (guard (c [#t (report c)]) (call-as-owner %self (lambda () (%sweep))))
     (ended)))
+
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list cycle wrap-in-float))

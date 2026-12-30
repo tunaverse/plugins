@@ -675,4 +675,7 @@
 (keys:remap! git-mode:remote-section-keys git-mode:delete-thing remove)
 (keys:bind! git-mode:remote-section-keys "R" rename)
 (for-each (lambda (command) (tables:set! commands:command-modes command #t))
-  (list show-remote-menu push pull fetch))
+  (list show-remote-menu push pull fetch add configure fetch-all fetch-branch fetch-elsewhere
+        fetch-from-push-remote fetch-from-upstream fetch-refspec prune prune-refspecs pull-elsewhere
+        pull-from-push-remote pull-from-upstream push-elsewhere push-matching push-other push-refspecs push-tag
+        push-tags push-to-push-remote push-to-upstream remove rename set-fetch set-push set-pushurl set-url))

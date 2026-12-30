@@ -286,3 +286,6 @@
 (keys:bind! keys:global "C-M-j" indent-new-line)
 (for-each (lambda (command) (tables:set! commands:region-commands command #t))
           (list dwim line region uncomment-region))
+
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list kill region uncomment-region))

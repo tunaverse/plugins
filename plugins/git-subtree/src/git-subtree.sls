@@ -132,4 +132,5 @@
   (transient:command "s" "Split" split))
 (transient:add! git-mode:dispatch-menu #f (transient:command "O" "Subtree" show-menu))
 (keys:bind! git-mode:keymap "O" show-menu)
-(tables:set! commands:command-modes show-menu #t)
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list show-menu add add-commit merge pull push show-export-menu show-import-menu split))

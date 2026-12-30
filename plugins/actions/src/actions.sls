@@ -347,3 +347,5 @@
 (keys:bind! completion:expression-action-keymap "n" sexp:forward-list)
 (keys:bind! completion:expression-action-keymap "p" sexp:backward-list)
 (tables:set! commands:command-modes mouse-act '())
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list copy insert))

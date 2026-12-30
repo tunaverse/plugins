@@ -258,4 +258,6 @@
 (transient:add! git-mode:dispatch-menu #f (transient:command "T" "Note" show-menu))
 (keys:bind! git-mode:keymap "T" show-menu)
 (hooks:add! git-diff:revision-sections revision-notes 40)
-(tables:set! commands:command-modes show-menu #t)
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list show-menu abort-merge commit-merge edit merge prune remove set-display-refs set-global-display-refs
+        set-global-notes-ref set-notes-ref))

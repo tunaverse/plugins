@@ -415,6 +415,8 @@
 (hooks:add! sections index-section 10)
 (hooks:add! sections untracked-section 20)
 (tables:set! status-line:segments heading (status-line:left 55))
-(tables:set! commands:command-modes show-menu #t)
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list show-menu apply-stash branch branch-here clear drop pop show show-list snapshot-both snapshot-index
+        snapshot-worktree stash stash-index stash-keeping-index stash-worktree))
 (for-each (lambda (command) (tables:set! commands:command-modes command (list git-mode:mode)))
   (list show-or-scroll-up show-or-scroll-down))

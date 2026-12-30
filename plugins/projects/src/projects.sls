@@ -1,6 +1,6 @@
 #!tuna
 (plugin projects)
-(import (paths) (processes) (buffers) (files) (ask) (commands) (jobs) (hooks) (options) (saved) (web) (projects text))
+(import (paths) (processes) (buffers) (files) (ask) (commands) (jobs) (hooks) (options) (saved) (web) (projects text) (tables))
 
 (define %self (current-owner))
 
@@ -702,3 +702,6 @@
   (find-listing (with-slash folder) (append (ignores) (extra-ignores)) on-files))
 
 (hooks:add! finders try-vc 10)
+
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list cleanup-known forget-project))

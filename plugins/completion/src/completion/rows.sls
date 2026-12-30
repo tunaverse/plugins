@@ -217,3 +217,5 @@
 (tables:set! web:stylesheets 'completion-rows "rows.css")
 (tables:set! views:span-properties 'completion-match %match-attributes)
 (hooks:add! mode-hook %rows-settings)
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list scroll-up scroll-down))

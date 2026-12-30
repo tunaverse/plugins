@@ -1078,5 +1078,5 @@
 (for-each (lambda (command) (tables:set! commands:command-modes command (list dust:mode server-mode)))
   (list stop-server restart-server))
 (for-each (lambda (command) (tables:set! commands:command-modes command #t))
-  (list jack-in connect))
+  (list jack-in connect jack-in-temporary list-servers show-server-log))
 (tables:set! commands:command-modes unsubscribe (list live-mode))

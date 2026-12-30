@@ -500,3 +500,5 @@
 (tables:set! web:stylesheets 'layout-tabs "layout-tabs/layout-tabs.css")
 (for-each (lambda (command) (tables:set! commands:command-modes command '()))
   (list mouse-select-tab mouse-close-tab))
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list collapse recent-tab toggle-all wrap-in-tabs))

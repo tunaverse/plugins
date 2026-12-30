@@ -224,4 +224,5 @@
   (transient:command "m" "mirror" mirror))
 (transient:add! git-mode:dispatch-menu #f (transient:command "C" "Clone" clone))
 (keys:bind! git-mode:keymap "C" clone)
-(tables:set! commands:command-modes clone #t)
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list clone bare mirror regular shallow shallow-exclude shallow-since sparse))

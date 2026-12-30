@@ -307,3 +307,5 @@
 
 (advice-add! layout:quit-view %quit-by-collapsing)
 (keys:bind! keys:global "C-x w s" toggle)
+
+(tables:set! commands:command-modes focus #t)

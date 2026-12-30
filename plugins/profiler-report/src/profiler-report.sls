@@ -361,3 +361,6 @@
 (define (%set-revert!) (options:set-local! buffers:revert-function %refresh))
 
 (hooks:add! mode-hook %set-revert!)
+
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list profiler-find-profile profiler-report profiler-report-write-profile profiler-write-report))

@@ -265,3 +265,5 @@
 (tables:set! status-line:segments counts (status-line:right 40))
 (tables:set! commands:command-modes refresh (list mode))
 (tables:set! commands:command-modes mouse-go-to-diagnostic '())
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list show-buffer-diagnostics show-project-diagnostics))

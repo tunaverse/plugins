@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (agents) (ask) (buffers) (commands) (keys) (hooks) (options) (tables) (agents-test))
+(import (tuna) (test) (test-runner) (agents) (ask) (buffers) (commands) (keys) (hooks) (options) (tables) (modes) (layout) (agents-test))
 
 (define (question id) (agents:question id (string-append "May I " id "?") agents-test:yes-or-no))
 
@@ -280,4 +280,15 @@
   (let ([a (agents-test:tell! "starting" (asks "A" "go"))])
     (agents:rekey! agents-test:source "starting" "session")
     (check-equal? '(#f #t "session") (list (agents-test:agent "starting") (eq? a (agents-test:agent "session")) (cadr (agents:id a)))))
+  (agents-test:forget-all!))
+
+(test "M-x offers the commands on an agent only where a finder finds one"
+  (define (offered)
+    (map (lambda (command) (modes:command-for-view? command (layout:selected-view))) (list agents:stop agents:rename agents:next)))
+  (define a (agents-test:tell! "one" (agents-test:idle "One")))
+  (define (finder) a)
+  (check-equal? '(#f #f #t) (offered))
+  (hooks:add! agents:finders finder)
+  (check-equal? '(#t #t #t) (offered))
+  (hooks:remove! agents:finders finder)
   (agents-test:forget-all!))

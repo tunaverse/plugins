@@ -31,6 +31,13 @@
   (check-equal? 0 (file-operations-test:chosen-with))
   (check-raises assertion-violation? (file-operations:chosen-paths (layout:selected-view) "three")))
 
+(test "M-x offers the commands on chosen paths in a view whose mode has a path finder, and only there"
+  (define (offered) (map (lambda (command) (modes:command-for-view? command (layout:selected-view)))
+                      (list file-operations:delete file-operations:copy file-operations:make-folder)))
+  (check-equal? '(#t #t #t) (offered))
+  (layout:switch-to-buffer (buffers:find "plain"))
+  (check-equal? '(#f #f #t) (offered)))
+
 (file-operations-test:open! "~/ops/")
 
 (test "D asks with deletion-confirmer, moves the chosen path to the trash and tells after-operation"

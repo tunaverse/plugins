@@ -1,6 +1,6 @@
 #!tuna
 (plugin voice-dictation)
-(import (voice) (editing) (keys) (layout) (views) (buffers) (modes) (timers) (web) (ask) (commands) (options))
+(import (voice) (editing) (keys) (layout) (views) (buffers) (modes) (timers) (web) (ask) (commands) (options) (tables))
 
 (options:define-option silence-stop 30 (lambda (v) (or (not v) (and (real? v) (positive? v) (finite? v))))
   "Seconds without new text after which dictation turns off, or #f for never.")
@@ -173,3 +173,5 @@
   (next))
 
 (advice-add! keys:keyboard-quit %quit)
+
+(tables:set! commands:command-modes dictate #t)

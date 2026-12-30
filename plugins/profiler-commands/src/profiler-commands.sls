@@ -1,6 +1,6 @@
 #!tuna
 (plugin profiler-commands)
-(import (profiler) (profiler recording) (commands) (ask))
+(import (profiler) (profiler recording) (commands) (ask) (tables))
 
 (define (%start-both!)
   (profiler:start!)
@@ -32,3 +32,6 @@
 (commands:define-command (profiler-reset)
   "Stops recording and discards the recording."
   (profiler:reset!))
+
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list profiler-reset profiler-start profiler-stop))

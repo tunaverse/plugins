@@ -888,7 +888,8 @@
 (keys:bind! chat/tree:row-keymap "<drag-mouse-1>" keys:ignore)
 
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
-  (list send follow-up send-now remove-picture cancel previous-prompt next-prompt toggle-thinking stop new-session menu show-all-subagents))
+  (list send follow-up send-now remove-picture cancel previous-prompt next-prompt toggle-thinking stop
+        new-session menu show-all-subagents chat/branches:step-summary escape))
 
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode chat/conversation:watch-mode)))
   (list toggle-block toggle-all-blocks open-subagent visit next-message previous-message copy-message copy-last-reply
@@ -905,7 +906,8 @@
 
 (%mark-commands! #f)
 
-(tables:set! commands:command-modes resume #t)
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list resume add-region add-region-to toggle))
 
 (transient:add! chat/menu:menu "Session"
   (transient:command "n" "New" new-session)
@@ -965,3 +967,5 @@
 (tables:set! commands:region-commands add-region #t)
 (tables:set! commands:region-commands add-region-to #t)
 (tables:set! web:scripts 'chat-subagents "chat/subagents.js")
+
+(tables:set! commands:command-modes status-menu '())

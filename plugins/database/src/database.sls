@@ -473,6 +473,11 @@
 
 ;; Writing to production
 
+;; Those whose buffers database/connecting:subject knows the connection of.
+(define %connection-modes
+  (list sql:mode database/grid:mode database/results:mode database/plan:mode database/row:mode database/value:mode
+        database/structure:mode database/review:mode database/tree:mode))
+
 (define (%subject-connection) (let ([s (database/connecting:subject)]) (and s (database/connecting:open-of s))))
 (define (%subject-production?) (let* ([s (database/connecting:subject)] [d (and s (database/definitions:named (car s)))]) (and d (eq? 'production (database/definitions:environment d)))))
 (define (%writes-on?) (let ([s (database/connecting:subject)]) (and s (database/look:writes-on? (database/definitions:named (car s)) (database/connecting:subject-text s)))))
@@ -803,3 +808,40 @@
 (keys:remap! database/form:keymap editing:move-beginning-of-line database/form:beginning-of-field)
 (keys:remap! database/form:keymap editing:move-end-of-line database/form:end-of-field)
 (keys:remap! database/tree:keymap buffers:revert-buffer database/tree:refresh)
+
+(for-each (lambda (command) (tables:set! commands:command-modes command (list database/grid:mode database/results:mode)))
+  (list database/arranging:choose-columns database/arranging:fit-width database/arranging:freeze-columns
+        database/arranging:hide-column database/arranging:show-all-columns database/copying:copy-csv
+        database/copying:copy-insert database/copying:copy-json database/copying:copy-markdown
+        database/copying:copy-update database/copying:export-csv database/copying:export-insert
+        database/copying:export-json database/copying:export-markdown database/copying:export-tsv))
+(for-each (lambda (command) (tables:set! commands:command-modes command (list database/grid:mode)))
+  (list database/arranging:clear-filter database/arranging:filter-by-value database/arranging:filter-contains
+        database/arranging:filter-equal database/arranging:filter-less database/arranging:filter-more
+        database/arranging:filter-not-null database/arranging:filter-null database/arranging:filter-one-of
+        database/arranging:filter-other database/arranging:filter-same database/arranging:remove-column-terms
+        database/arranging:unmark))
+(for-each (lambda (command) (tables:set! commands:command-modes command '()))
+  (list database/arranging:columns-menu-clicked database/arranging:edit-condition-clicked
+        database/arranging:finish-choosing database/arranging:leave-choosing database/arranging:mark-clicked
+        database/arranging:next-choice database/arranging:previous-choice database/arranging:remove-term-clicked
+        database/arranging:sort-clicked database/arranging:sort-clicked-too database/arranging:toggle-choice
+        database/arranging:turn-all-on database/form:choose-clicked database/going:follow-clicked
+        database/look:press database/moving:drag-cells database/plan:toggle-clicked
+        database/results:choose-clicked database/running:run-clicked tree-menu-clicked))
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list database/connecting:disconnect database/connecting:open-database database/connecting:reconnect
+        database/history:clear add-connection database))
+(for-each (lambda (command) (tables:set! commands:command-modes command (list sql:mode database/results:mode)))
+  (list database/results:begin-transaction database/results:commit database/results:return-to-savepoint
+        database/results:roll-back database/results:set-savepoint database/results:undo-statement))
+(for-each (lambda (command) (tables:set! commands:command-modes command (list database/results:mode)))
+  (list database/results:copy-message database/results:go-to-error))
+(tables:set! commands:command-modes database/review:apply-alone (list database/review:mode))
+(for-each (lambda (command) (tables:set! commands:command-modes command %connection-modes))
+  (list database/review:ask-here database/review:go-on-here database/review:stop-here edit-connection
+        remove-connection toggle-writes))
+(for-each (lambda (command) (tables:set! commands:command-modes command (list database/row:mode)))
+  (list database/row:list-here next-row-here previous-row-here show-row-menu))
+(for-each (lambda (command) (tables:set! commands:command-modes command (list database/structure:mode)))
+  (list database/structure:edit-connection database/structure:go-to-table database/structure:show-rows))

@@ -8505,3 +8505,5 @@
 (hooks:add! buffers:promise-withdrawn note-withdrawn)
 (advice-add! batch-ended after-batch)
 (advice-add! plugins:configuration-loaded drop-unclaimed)
+
+(tables:set! commands:command-modes open-fold '())

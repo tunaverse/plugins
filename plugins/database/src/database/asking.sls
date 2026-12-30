@@ -224,3 +224,5 @@
 
 (keys:bind! parameter-keymap "C-c C-n" answer-null)
 (options:set! database/runs:approve? %approve?)
+
+(tables:set! commands:command-modes answer-null (list minibuffer:mode))

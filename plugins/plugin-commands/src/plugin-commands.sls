@@ -118,3 +118,5 @@
 
 (hooks:add! mode-hook (lambda () (options:set-local! buffers:revert-function refresh)))
 (tables:set! commands:command-modes refresh (list mode))
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list go-back install list-plugins remove remove-unused update update-all update-source))

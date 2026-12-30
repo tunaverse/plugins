@@ -180,3 +180,5 @@
 (keys:remap! git-mode:file-section-keys git-mode:copy-thing copy-file-at-point)
 (for-each (lambda (command) (tables:set! commands:command-modes command (list git-mode:mode)))
   (list browse-commit-at-point copy-commit-at-point browse-file-at-point copy-file-at-point))
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list browse-commit browse-file browse-repository copy-commit copy-file copy-repository))

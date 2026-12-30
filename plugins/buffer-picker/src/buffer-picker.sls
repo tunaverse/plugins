@@ -1,6 +1,6 @@
 #!tuna
 (plugin buffer-picker)
-(import (completion) (buffers) (commands) (editing) (keys) (views) (layout) (files) (ask) (hooks) (options) (saved))
+(import (completion) (buffers) (commands) (editing) (keys) (views) (layout) (files) (ask) (hooks) (options) (saved) (tables))
 
 (saved:define-saved buffer-history '() (lambda (v) (and (list? v) (for-all string? v))))
 
@@ -164,3 +164,5 @@
 (keys:bind! completion:buffer-action-keymap "k" kill-buffer)
 (keys:bind! completion:buffer-action-keymap "o" switch-to-buffer-other-view)
 (keys:bind! completion:buffer-action-keymap "r" rename-buffer)
+
+(tables:set! commands:command-modes rename-buffer #t)

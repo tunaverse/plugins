@@ -1,7 +1,7 @@
 #!tuna
 (import (tuna) (test) (test-runner) (test-user) (calendar) (calendar store) (calendar sync) (calendar screen)
         (calendar-test server) (calendar-test account) (calendar-test sides) (calendar-test page)
-        (processes) (buffers) (document) (views) (layout)
+        (processes) (buffers) (document) (views) (layout) (modes)
         (command-picker) (completion) (minibuffer) (codicons))
 
 (putenv "TZ" "Europe/London")
@@ -125,6 +125,17 @@
   (check (member "Put back  k" (buttons)))
   (check (member "Try again  R" (buttons)))
   (check (not (member "Delete  D" (buttons)))))
+
+(test "M-x offers the answers to a change not sent on the event's page, and in no other buffer"
+  (define (offered)
+    (map (lambda (command) (modes:command-for-view? command (layout:selected-view)))
+      (list calendar:keep-mine calendar:let-it-go calendar:keep-my-version calendar:delete-all-the-same
+            calendar:keep-servers-version calendar:copy-to-calendar)))
+  (define page (views:buffer (layout:selected-view)))
+  (check-equal? '(#t #t #t #t #t #t) (offered))
+  (layout:switch-to-buffer (buffers:make "elsewhere" ""))
+  (check-equal? '(#f #f #f #f #f #f) (offered))
+  (layout:switch-to-buffer page))
 
 (test "a change the server refuses: R tries again, and the event is sent"
   (press! "R")

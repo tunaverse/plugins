@@ -759,4 +759,4 @@
     (keys:remap! keymap undo:undo undo))
   (list mail/list:keymap mail/view:keymap mail/view:raw-keymap mail/setup:keymap))
 (for-each (lambda (command) (tables:set! commands:command-modes command #t))
-  (list sync search go-to-list add-account))
+  (list sync search go-to-list add-account accounts mail show-folders))

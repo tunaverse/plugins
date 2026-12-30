@@ -263,3 +263,5 @@
 (hooks:add! files:directory-finders %list-directory)
 (tables:set! web:stylesheets 'outline-list "outline-list/outline-list.css")
 (advice-add! batch-ended %end-batch)
+
+(tables:set! commands:command-modes show #t)

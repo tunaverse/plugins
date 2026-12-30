@@ -261,4 +261,5 @@
 (hooks:add! git-status:sections log-section -4)
 (hooks:add! git:command-ended %bisect-ended 10)
 (tables:set! web:stylesheets 'git-bisect "git-bisect/git-bisect.css")
-(tables:set! commands:command-modes show-menu #t)
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list show-menu bad good mark reset run skip start))

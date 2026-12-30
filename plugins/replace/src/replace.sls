@@ -1035,4 +1035,7 @@
 (tables:set! web:stylesheets 'replace "replace/replace.css")
 (for-each (lambda (command) (tables:set! commands:command-modes command '()))
   (list act skip act-and-exit act-and-show act-on-all act-on-all-files skip-file back undo-last undo-all
-        edit-replacement edit-replacement-exact-case edit delete-and-edit exit help))
+        edit-replacement edit-replacement-exact-case edit delete-and-edit exit help isearch-query-replace
+        isearch-query-replace-regexp resume))
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list replace-regexp replace-string))

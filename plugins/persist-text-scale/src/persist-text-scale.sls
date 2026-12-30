@@ -1,6 +1,6 @@
 #!tuna
 (plugin persist-text-scale)
-(import (views) (buffers) (files) (modes) (commands) (ask) (hooks) (options) (saved) (plain-data))
+(import (views) (buffers) (files) (modes) (commands) (ask) (hooks) (options) (saved) (plain-data) (tables))
 
 (define (%default-category buffer)
   (let ([path (files:path buffer)] [name (buffers:name buffer)])
@@ -114,3 +114,5 @@
 (hooks:add! files:after-temporary-visit %restore!)
 (hooks:add! files:visited-path-changed %path-changed!)
 (hooks:add! buffers:renamed %renamed!)
+
+(tables:set! commands:command-modes reset #t)

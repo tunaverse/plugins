@@ -230,3 +230,5 @@
 (hooks:add! choosers by-file-name)
 (hooks:add! files:after-visit normal-mode -50)
 (hooks:add! files:after-temporary-visit normal-mode-delaying-hooks -50)
+
+(tables:set! commands:command-modes normal-mode #t)

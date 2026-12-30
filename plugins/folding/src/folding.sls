@@ -584,5 +584,5 @@
 (hooks:add! views:fold-opened %note-fold-opened)
 ;; The mode, off by default, only puts these on keys.
 (for-each (lambda (command) (tables:set! commands:command-modes command #t))
-  (list hide-subtree show-subtree show-children hide-body hide-sublevels show-all hide-block toggle-block hide-all-blocks
-        show-all-blocks))
+  (list hide-subtree show-subtree show-children hide-body hide-sublevels show-all hide-block toggle-block
+        hide-all-blocks show-all-blocks cycle cycle-buffer show-block show-entry))

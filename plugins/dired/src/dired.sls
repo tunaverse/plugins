@@ -1195,3 +1195,4 @@
           (list mark unmark flag-deletion toggle-marks))
 (tables:set! commands:command-modes refresh (list mode))
 (tables:set! commands:command-modes mouse-find-file '())
+(tables:set! commands:command-modes jump-to-file #t)

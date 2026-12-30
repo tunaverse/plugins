@@ -1253,4 +1253,5 @@
 (for-each (lambda (command) (tables:set! commands:command-modes command '()))
   (list mouse-press mouse-move mouse-copy))
 (tables:set! commands:region-commands flag-deletion #t)
-(tables:set! commands:command-modes pin-folder #t)
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list pin-folder reveal-file show))

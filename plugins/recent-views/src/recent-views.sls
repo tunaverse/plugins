@@ -1,6 +1,6 @@
 #!tuna
 (plugin recent-views)
-(import (layout) (commands) (hooks) (options) (timers))
+(import (layout) (commands) (hooks) (options) (timers) (tables))
 
 (options:define-option delay 1.5 (lambda (v) (and (real? v) (finite? v) (not (negative? v))))
   "Seconds a view must stay selected to get its tick, which also ends the cycle of recent-views:select-recent-view.")
@@ -50,3 +50,5 @@
   (%select! oldest?))
 
 (hooks:add! layout:selection-changed %note-selection)
+
+(tables:set! commands:command-modes select-recent-view #t)

@@ -279,3 +279,6 @@
 (tables:set! completion:annotators command-category annotate-command)
 
 (hooks:add! completion:find-region complete-mention)
+
+(for-each (lambda (command) (tables:set! commands:command-modes command (list minibuffer:mode)))
+  (list toggle-named toggle-order))

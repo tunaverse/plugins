@@ -398,3 +398,8 @@
 ;; Loading a module takes back its local values in every scope, and the
 ;; output buffer has no mode whose hook would set them again.
 (for-each (lambda (b) (when (%output-root-line b) (%set-revert! b))) (buffers:all))
+
+(for-each (lambda (command) (tables:set! commands:command-modes command (list file-operations:lists-files?)))
+  (list async-shell-command-on-files shell-command-on-files))
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list compile kill-compilation recompile))

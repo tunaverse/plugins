@@ -1727,3 +1727,5 @@
 (hooks:add! keys:find-keymaps %git-keymaps 60)
 (advice-add! batch-ended %end-batch)
 (tables:set! web:stylesheets 'git-changes "git-changes/git-changes.css")
+
+(tables:set! commands:command-modes show #t)

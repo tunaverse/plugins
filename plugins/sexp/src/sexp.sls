@@ -880,3 +880,7 @@
 (keys:bind! keys:global "M-(" insert-parentheses)
 (for-each (lambda (command) (tables:set! commands:region-commands command #t))
           (list raise insert-parentheses))
+
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list barf-backward barf-forward check-parens delete-pair join raise slurp-backward slurp-forward splice split
+        up-list))

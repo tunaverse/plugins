@@ -501,3 +501,6 @@
   (let* ([kept (map (lambda (pair) (%version-folder (car pair) (cdr pair))) (%defined))]
          [removed (call-off-main (lambda () (%remove-unused! kept)))])
     (ask:message (format "Removed ~a unused download~:p, ~a MB" (car removed) (%megabytes (cdr removed))))))
+
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list fetch remove remove-unused))

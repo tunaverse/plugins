@@ -1236,3 +1236,4 @@
                 (cons "k" hunk-kill) (cons "K" file-kill) (cons "RET" goto-source) (cons "o" goto-source)
                 (cons "R" reverse-direction) (cons "s" split-hunk) (cons "u" revert-and-kill-hunk) (cons "@" revert-and-kill-hunk)))
 (tables:set! commands:command-modes mouse-goto-source '())
+(tables:set! commands:command-modes compare-files #t)

@@ -882,3 +882,4 @@
 (tables:set! web:stylesheets 'conflicts "conflicts/conflicts.css")
 (tables:set! commands:command-modes keep-both (list mode))
 (tables:set! commands:command-modes merge-take-this (list merge-view-mode merge-side-mode))
+(tables:set! commands:command-modes start #t)

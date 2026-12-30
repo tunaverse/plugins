@@ -3,7 +3,7 @@
 (import (activities store) (activities text)
         (except (drop-prefix (activities reading) activities/reading:) %scope lap)
         (activities on-thread) (only (activities graphs) graph-width graph-height)
-        (map) (buffers) (document) (views) (modes) (ui) (icons) (keys) (hooks) (options) (tables) (web) (haml))
+        (map) (buffers) (document) (views) (modes) (ui) (icons) (keys) (hooks) (commands) (options) (tables) (web) (haml))
 
 (define %self (current-owner))
 
@@ -640,3 +640,6 @@
 (hooks:add! activities/text:units-changed %units-changed)
 (hooks:add! buffers:killed %killed)
 (for-each (lambda (key command) (keys:bind! keymap key command)) '("+" "=" "-" "0") (list map:zoom-in map:zoom-in map:zoom-out map:fit))
+
+(for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
+  (list map:fit map:zoom-in map:zoom-out))

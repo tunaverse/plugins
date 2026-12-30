@@ -1113,5 +1113,7 @@
 (tables:set! status-line:segments segment (status-line:right 35))
 (tables:set! web:stylesheets 'git-branches "git-branches/git-branches.css")
 (for-each (lambda (command) (tables:set! commands:command-modes command #t))
-  (list show-menu show-refs))
+  (list show-menu show-refs checkout checkout-local compare-with-current compare-with-head compare-with-other
+        configure configure-current create create-and-checkout delete edit-description rename reset spin-off
+        spin-out toggle-upstream))
 (tables:set! commands:command-modes segment-menu '())

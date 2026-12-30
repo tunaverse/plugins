@@ -1662,4 +1662,11 @@
 (tables:set! web:stylesheets 'git-sequence "git-sequence/git-sequence.css")
 (for-each (lambda (command) (tables:set! commands:command-modes command #t))
   (list show-merge-menu show-rebase-menu show-cherry-pick-menu show-revert-menu show-reset-menu cherry-apply
-        revert-no-commit reset-quickly))
+        revert-no-commit reset-quickly absorb cherry-donate cherry-harvest cherry-pick cherry-spinoff
+        cherry-spinout commit-instant-fixup commit-instant-squash dissolve merge merge-abort merge-edit-message
+        merge-no-commit merge-preview merge-squash rebase-abort rebase-autosquash rebase-continue rebase-edit
+        rebase-edit-commit rebase-elsewhere rebase-interactive rebase-onto-push-branch rebase-onto-upstream
+        rebase-remove-commit rebase-reword-commit rebase-skip rebase-subset redo reset-hard reset-index
+        reset-keep reset-mixed reset-soft reset-worktree revert sequencer-abort sequencer-continue
+        sequencer-skip undo))
+(tables:set! commands:command-modes visit-patch (list git-mode:mode))

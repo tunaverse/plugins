@@ -499,3 +499,5 @@
 (tables:set! views:span-properties 'flash-label %label-attributes)
 (tables:set! views:span-properties 'flash-rainbow %rainbow-attributes)
 (tables:set! web:stylesheets 'flash "flash/flash.css")
+
+(tables:set! commands:command-modes jump #t)

@@ -2882,3 +2882,7 @@
 (for-each (lambda (command) (tables:set! commands:command-modes command '()))
   (list paste paste-media drop-media input-replace mouse-set-point mouse-set-region mouse-drag-region
         mouse-drag-movement mouse-save-then-kill mouse-yank-primary))
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list capitalize-region count-words dedent-line delete-trailing-whitespace duplicate-dwim forward-symbol
+        indent-defun indent-rigidly-left indent-rigidly-right insert-tab newline-and-indent next-logical-line
+        previous-logical-line shift-left shift-right sort-lines))

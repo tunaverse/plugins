@@ -306,3 +306,5 @@
     (guess-step buffer)))
 
 (hooks:add! modes:major-mode-changed %guess-step-of)
+
+(tables:set! commands:command-modes guess-step #t)

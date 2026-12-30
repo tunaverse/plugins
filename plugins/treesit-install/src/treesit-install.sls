@@ -187,3 +187,5 @@ rm -rf \"$3\"")
 
 (hooks:add! modes:major-mode-changed %mode-changed)
 (hooks:add! runs:ended %build-ended)
+
+(tables:set! commands:command-modes grammar #t)

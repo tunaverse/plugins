@@ -1307,7 +1307,9 @@
 (tables:set! status-line:segments heading (status-line:left 55))
 (tables:set! web:stylesheets 'git-log "git-log/git-log.css")
 (for-each (lambda (command) (tables:set! commands:command-modes command #t))
-  (list show-menu move-to-revision cherry))
+  (list show-menu move-to-revision cherry all all-branches current head local-branches matching-branches
+        matching-tags other reflog-current reflog-head reflog-other related shortlog-range shortlog-since
+        show-shortlog-menu show-uncommitted))
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
   (list refresh set-and-refresh))
 (for-each (lambda (command) (tables:set! commands:command-modes command (list git-mode:mode)))

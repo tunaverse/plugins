@@ -125,4 +125,5 @@
   (transient:command "s" "Set directories" set)
   (transient:command "a" "Add directories" add))
 (keys:bind! git-mode:keymap ">" show-menu)
-(tables:set! commands:command-modes show-menu #t)
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list show-menu add disable enable reapply set))

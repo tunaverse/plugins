@@ -914,3 +914,5 @@
 (hooks:add! buffers:kill-queries %keep-buffer)
 (advice-add! layout:draw-view-atom %draw-prompt-view)
 (advice-add! keys:press! %clear-on-key)
+
+(tables:set! commands:command-modes select-prompt #t)

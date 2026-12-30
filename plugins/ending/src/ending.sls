@@ -1,6 +1,6 @@
 #!tuna
 (plugin ending)
-(import (commands) (hooks) (options) (keys) (ask))
+(import (commands) (hooks) (options) (keys) (ask) (tables))
 
 (options:define-option confirm-exit? #f boolean?
   "When true, ending:exit-tuna and ending:restart-tuna ask \"Really exit Tuna?\" before they end Tuna, unless an entry of ending:questions has asked.")
@@ -33,3 +33,5 @@
     (restart)))
 
 (keys:bind! keys:global "C-x C-c" exit-tuna)
+
+(tables:set! commands:command-modes restart-tuna #t)

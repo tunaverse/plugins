@@ -3700,3 +3700,5 @@
 (for-each (lambda (command) (tables:set! commands:command-modes command (list managed?)))
   (list rename format format-buffer find-declaration find-implementation find-type-definition organize-imports
         quickfix code-actions code-lens))
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list disconnect reconnect send-configuration show-events shutdown shutdown-all start))

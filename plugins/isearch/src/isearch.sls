@@ -1061,3 +1061,4 @@
         end-of-buffer cancel abort exit yank-word-or-char yank-symbol-or-char yank-char yank-until-char
         yank-line yank-kill yank-pop paste ring-retreat ring-advance edit-forward edit-backward edit-string
         toggle-case-fold toggle-regexp toggle-word toggle-symbol toggle-lax-whitespace toggle-search-folds))
+(tables:set! commands:command-modes clear-highlights #t)

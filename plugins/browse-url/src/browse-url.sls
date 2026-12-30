@@ -127,3 +127,5 @@
 
 (tables:set! web:scripts 'browse-url "browse-url/browse-url.js")
 (tables:set! web:input-handlers "browse-url" %blocked)
+
+(tables:set! commands:command-modes open #t)

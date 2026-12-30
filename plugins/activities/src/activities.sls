@@ -541,7 +541,8 @@
 (for-each (lambda (command) (tables:set! commands:command-modes command (list activities/list:mode activities/page:mode)))
   (list rename write-notes delete refresh show-menu))
 ;; Their keys are in the list and the page, but they work anywhere.
-(for-each (lambda (command) (tables:set! commands:command-modes command #t)) (list import-file import-folder))
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list import-file import-folder show stop-import))
 (for-each (lambda (command) (tables:set! commands:command-modes command '()))
   (list sort-by-clicked finish-filter cancel-filter press-filter press-button press-page))
 (tables:set! status-line:segments buttons (status-line:right 20))

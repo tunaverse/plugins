@@ -702,3 +702,5 @@
     (guard (c [#t (report c)])
       (call-as-owner %self (lambda () (%revert-edits!))))
     (ended)))
+
+(tables:set! commands:command-modes open #t)

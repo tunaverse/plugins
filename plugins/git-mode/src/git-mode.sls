@@ -1858,7 +1858,8 @@
 (hooks:add! views:drawn-ranges-changed %read-shortstats)
 (tables:set! web:stylesheets 'git-mode "git-mode/git-mode.css")
 (for-each (lambda (command) (tables:set! commands:command-modes command #t))
-  (list run-command show-run-menu show-commands refresh-all))
+  (list run-command show-run-menu show-commands refresh-all run-command-in-root run-shell-command
+        run-shell-command-in-root))
 (for-each (lambda (command) (tables:set! commands:command-modes command (list mode)))
   (list refresh visit-file visit-worktree-file back forward previous-reference toggle-lock toggle-margin
         cycle-margin-style toggle-margin-details toggle-margin-shortstat show-margin-menu))

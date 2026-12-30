@@ -992,3 +992,5 @@
 (hooks:add! buffers:killed %killed)
 (hooks:add! sampler:sampled %note-reading)
 (advice-add! batch-ended %batch-ended)
+
+(tables:set! commands:command-modes show #t)

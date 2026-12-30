@@ -696,3 +696,9 @@
 (tables:set! browse-url:handlers "denote" %follow-address)
 (hooks:add! completion:target-finders %link-target -35)
 (hooks:add! minibuffer:input-changed %filter-input-changed)
+
+(tables:set! commands:command-modes denote/list:sort-by-clicked '())
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (chez:list backlinks capture copy-link duplicates extract find find-keyword find-linked follow-link link
+        link-all link-names link-search list new next-day previous-day rename-from-front-matter rename-keyword
+        rename-note search today))

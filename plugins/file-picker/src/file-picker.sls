@@ -468,4 +468,7 @@
 (keys:bind! completion:file-action-keymap "c" file-operations:copy-file)
 (keys:bind! completion:file-action-keymap "+" file-operations:make-folder)
 (hooks:add! completion:target-finders file-name-target -10)
-(tables:set! commands:command-modes switch-folder (list minibuffer:mode))
+(for-each (lambda (command) (tables:set! commands:command-modes command (list minibuffer:mode)))
+  (list switch-folder complete))
+(for-each (lambda (command) (tables:set! commands:command-modes command #t))
+  (list find-file-literally find-recent-file forget-recent-file))

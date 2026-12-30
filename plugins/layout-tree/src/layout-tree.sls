@@ -385,3 +385,5 @@
 (hooks:add! layout:selection-changed %follow)
 (tables:set! web:stylesheets 'layout-tree "layout-tree/layout-tree.css")
 (advice-add! batch-ended %end-batch)
+
+(tables:set! commands:command-modes show #t)
