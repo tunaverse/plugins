@@ -85,7 +85,8 @@
   (fields (immutable id activity-id) (immutable sport activity-sport) (immutable start activity-start)
           (immutable zone activity-zone) (immutable name activity-name) (immutable notes activity-notes)
           (immutable device activity-device) (immutable file activity-file) (immutable format activity-format)
-          (immutable hash activity-hash) (immutable rules %activity-rules) (immutable reader %activity-reader)
+          (immutable hash activity-hash) (immutable place activity-place) (immutable rules %activity-rules)
+          (immutable reader %activity-reader)
           (immutable figures %activity-figures)))
 
 (define-record-type (%outcome %make-outcome outcome?)
@@ -287,7 +288,7 @@
 
 (define %columns
   "select a.id, a.sport, a.start, a.zone, coalesce(e.name, a.name), e.notes, a.device, o.name, o.format, o.hash,
-          o.rules, o.reader
+          e.place, o.rules, o.reader
      from activity a join entry e on e.id = a.id join original o on o.hash = e.original ")
 
 (define (%seconds ms)
@@ -307,7 +308,7 @@
     (map (lambda (row)
            (%make-activity (vector-ref row 0) (string->symbol (vector-ref row 1)) (%seconds (vector-ref row 2))
              (vector-ref row 3) (vector-ref row 4) (vector-ref row 5) (vector-ref row 6) (vector-ref row 7)
-             (vector-ref row 8) (vector-ref row 9) (vector-ref row 10) (vector-ref row 11)
+             (vector-ref row 8) (vector-ref row 9) (vector-ref row 10) (vector-ref row 11) (vector-ref row 12)
              (hashtable-ref figures (vector-ref row 0) '())))
       (apply sqlite-rows db (string-append %columns where " order by a.start desc, a.id desc") arguments))))
 

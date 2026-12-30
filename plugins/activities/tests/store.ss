@@ -138,6 +138,7 @@
 (test "naming a file brings back a deleted activity of several"
   (let* ([file (write! (path "legs.lst") (list (recording (day 30) 100 'running 1) (recording (+ (day 30) 500) 100 'cycling 2)))]
          [legs (activities/store:outcome-activities (import! file))])
+    (check-equal? '(1 2) (map activities/store:activity-place legs))
     (activities/store:delete! (car legs))
     (let ([back (import! file)])
       (check-equal? 'added (activities/store:outcome-status back))
