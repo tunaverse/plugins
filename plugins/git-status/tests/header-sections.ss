@@ -24,6 +24,15 @@
   (check-equal? '((branch "main") (branch "origin/main") (branch "fork/main") (tag "v1.0"))
                 (map line-section '("Head:" "Merge:" "Push:" "Tag:"))))
 
+(test "a push remote that is no remote's name, as an address, gives no Push: line"
+  (git! "repo" "config" "branch.main.pushRemote" "git@example.invalid:someone/repo.git")
+  (git-mode:refresh-repository repo)
+  (git-status-test:settle!)
+  (check (not (exists (lambda (l) (git-status-test:contains? l "Push:")) (git-status-test:status))))
+  (git! "repo" "config" "branch.main.pushRemote" "fork")
+  (git-mode:refresh-repository repo)
+  (git-status-test:settle!))
+
 (test "on a detached HEAD the Head: line is a commit section of HEAD"
   (git! "repo" "checkout" "-q" "--detach")
   (git-mode:refresh-repository repo)
