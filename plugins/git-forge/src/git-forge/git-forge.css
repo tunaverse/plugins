@@ -36,4 +36,17 @@
       display: none;
     }
   }
+
+  /* On a phone a repository's name leaves a title no room beside it. */
+  @container (max-width: 40rem) {
+    .line:has(.git-forge-row-margin[data-repository="named"]) {
+      white-space: pre-wrap;
+      padding-inline-start: 2ch;
+      text-indent: -2ch;
+    }
+
+    .git-forge-row-margin {
+      text-indent: 0;
+    }
+  }
 }
