@@ -139,13 +139,68 @@
 (test "a fork that does not allow edits is pulled from the pull request and not pushed to"
   (let ([r (clone!)])
     (git-forge:checkout r (pull-request 3 "feature" fork-head "forker/widget" #f))
-    (check-equal? "origin" (config r "branch.feature.remote"))
+    (check-equal? "git@github.example:octo/widget.git" (config r "branch.feature.remote"))
+    (check-equal? "git@github.example:octo/widget.git" (config r "branch.feature.pushRemote"))
     (check-equal? "refs/pull/3/head" (config r "branch.feature.merge"))
     (in r "pull" "-q")
     (in r "commit" "-q" "--allow-empty" "-m" "Mine")
     (check (git-refuses? (lambda () (git:run r '("push")))))
     (check-equal? fork-head (git (bare "forker/widget") "rev-parse" "feature"))
     (check-equal? "main" (git (bare "octo/widget") "for-each-ref" "--format=%(refname:short)" "refs/heads/main" "refs/heads/feature"))))
+
+;; The local forge takes a push to refs/pull, which GitHub refuses, so what
+;; is asked of it here is that no branch appears.
+(test "P p on a fork that does not allow edits goes to the pull request's ref, making no branch"
+  (let* ([head (propose! 17 "locked" "forker/widget" "locked" "one\n")]
+         [r (clone!)])
+    (git-forge:checkout r (pull-request 17 "locked" head "forker/widget" #f))
+    (in r "commit" "-q" "--allow-empty" "-m" "Mine")
+    (git-status:show r)
+    (git-status-test:settle!)
+    (let ([branches (lambda () (map (lambda (name) (git (bare name) "for-each-ref" "--format=%(refname)" "refs/heads"))
+                                 '("octo/widget" "forker/widget")))])
+      (let ([before (branches)])
+        (git-status-test:press! "P p")
+        (git-status-test:settle!)
+        (check-equal? before (branches))
+        (check-equal? (tip r "locked") (git (bare "octo/widget") "rev-parse" "refs/pull/17/head"))))))
+
+(test "pr-N of a fork that allows edits is pushed to the fork's branch and pulled from it"
+  (let ([head (propose! 18 "shared" "forker/widget" "shared" "one\n")]
+        [r (clone!)])
+    (in r "switch" "-q" "-c" "shared")
+    (in r "commit" "-q" "--allow-empty" "-m" "Unrelated")
+    (in r "switch" "-q" "main")
+    (git-forge:checkout r (pull-request 18 "shared" head "forker/widget" #t))
+    (check-equal? "pr-18" (branch r))
+    (git-status:show r)
+    (git-status-test:settle!)
+    (let ([more (push-more! 18 "shared" "forker/widget" "shared" "two\n")])
+      (git-status-test:press! "F p")
+      (git-status-test:settle!)
+      (check-equal? more (tip r "pr-18")))
+    (in r "commit" "-q" "--allow-empty" "-m" "A maintainer's fix")
+    (git-status-test:press! "P p")
+    (git-status-test:settle!)
+    (check-equal? (tip r "pr-18") (git (bare "forker/widget") "rev-parse" "shared"))
+    (check-equal? "" (git (bare "forker/widget") "for-each-ref" "refs/heads/pr-18"))))
+
+(test "pr-N of a fork that is already a remote is pushed to the fork's branch"
+  (let ([head (propose! 19 "main" #f "theirs" "one\n")]
+        [r (clone!)])
+    (git seed "push" "-q" "-f" (bare "forker/widget") (string-append head ":refs/heads/main"))
+    (in r "remote" "add" "forker" "git@github.example:forker/widget.git")
+    (git-forge:checkout r (pull-request 19 "main" head "forker/widget" #t))
+    (check-equal? "git@github.example:forker/widget.git" (config r "branch.pr-19.pushRemote"))
+    (in r "commit" "-q" "--allow-empty" "-m" "A maintainer's fix")
+    (check (git-refuses? (lambda () (git:run r '("push")))))
+    (git-status:show r)
+    (git-status-test:settle!)
+    (git-status-test:press! "P p")
+    (git-status-test:settle!)
+    (check-equal? (tip r "pr-19") (git (bare "forker/widget") "rev-parse" "main"))
+    (check-equal? "" (git (bare "forker/widget") "for-each-ref" "refs/heads/pr-19"))
+    (git seed "push" "-q" "-f" (bare "forker/widget") (string-append start ":refs/heads/main"))))
 
 (test "a fork that is gone is checked out from the pull request"
   (let ([head (propose! 4 "orphan" #f "orphan" "one\n")]

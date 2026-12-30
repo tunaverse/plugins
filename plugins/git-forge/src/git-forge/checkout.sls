@@ -103,7 +103,14 @@
       [(not (%branch-commit git-repository numbered)) numbered]
       [else (%fail "The branches " head " and " numbered " are both something else already")])))
 
-(define (%fetch git-repository base-remote topic head-ref)
+;; P p takes a push remote's name to mean the branch's own name, which
+;; would make that branch there; an address takes it to the merge ref. The
+;; address is the fetch remote too, or a plain `git push` would be to
+;; another repository and make the branch.
+(define (%by-address address merge)
+  (list (cons "remote" address) (cons "pushRemote" address) (cons "merge" merge)))
+
+(define (%fetch git-repository base-remote topic head-ref branch)
   (let* ([pull (git-forge/model:topic-pull topic)]
          [head (git-forge/model:pull-head-branch pull)]
          [base (git-forge/model:topic-repository topic)]
@@ -115,20 +122,22 @@
                                 base-remote
                                 (git-forge/remote:named git-repository theirs)))])
     (if their-remote
-        (let ([tracking (string-append "refs/remotes/" their-remote "/" head)])
+        (let ([tracking (string-append "refs/remotes/" their-remote "/" head)]
+              [merge (string-append "refs/heads/" head)])
           (git:run git-repository
             (list "fetch" "--no-tags" their-remote (string-append "+refs/heads/" head ":" tracking)))
           (values (%commit git-repository tracking)
-                  (list (cons "remote" their-remote) (cons "merge" (string-append "refs/heads/" head)))))
+                  (if (string=? branch head)
+                      (list (cons "remote" their-remote) (cons "merge" merge))
+                      (%by-address (git-forge/remote:url git-repository their-remote) merge))))
         (let ([saved (string-append "refs/forge/" (git-forge/model:host-name (git-forge/model:repository-host base))
                                     "/" (number->string (git-forge/model:topic-number topic)) "/head")]
               [fork (and open? theirs (git-forge/model:pull-maintainer-can-modify? pull)
                          (git-forge/remote:sibling-url git-repository base-remote theirs))])
           (git:run git-repository (list "fetch" "--no-tags" base-remote (string-append "+" head-ref ":" saved)))
           (values (%commit git-repository saved)
-                  (list (cons "remote" (or fork base-remote))
-                        (cons "pushRemote" (or fork base-remote))
-                        (cons "merge" (if fork (string-append "refs/heads/" head) head-ref))))))))
+                  (%by-address (or fork (git-forge/remote:url git-repository base-remote))
+                    (if fork (string-append "refs/heads/" head) head-ref)))))))
 
 (define (%set-up! git-repository branch settings topic)
   (for-each (lambda (entry)
@@ -202,10 +211,10 @@
   "Checks out the pull request TOPIC, whose repository is BASE-REMOTE and whose head there is HEAD-REF: here when FOLDER is #f, else in a worktree at FOLDER. Returns the branch and its worktree's folder."
   (unless (git-forge/model:topic-pull topic)
     (%fail "An issue has nothing to check out"))
-  (let ([existing (%existing git-repository topic head-ref)])
-    (let-values ([(target settings) (%fetch git-repository base-remote topic head-ref)])
-      (let* ([branch (or existing (%new-name git-repository topic))]
-             [where (if folder
+  (let* ([existing (%existing git-repository topic head-ref)]
+         [branch (or existing (%new-name git-repository topic))])
+    (let-values ([(target settings) (%fetch git-repository base-remote topic head-ref branch)])
+      (let ([where (if folder
                         (%in-worktree git-repository branch existing target folder)
                         (%here git-repository branch existing target))])
         (unless existing
