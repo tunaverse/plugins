@@ -18,15 +18,17 @@
 (define (%get alist key) (cdr (assq key alist)))
 
 (define (%buffer)
-  (let ([b (buffers:get %name)]) (and b (eq? mode (modes:major-mode b)) b)))
+  (let ([b (buffers:find %name)]) (and b (eq? mode (modes:major-mode b)) b)))
 
 ;; ---- words
 
 (define %month-names '#("Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"))
 
 (define (%date-word date)
-  (let ([month (string->number (substring date 5 7) 10)] [day (string->number (substring date 8 10) 10)])
-    (format "~a ~a" day (vector-ref %month-names (- month 1)))))
+  (let ([year (substring date 0 4)] [month (string->number (substring date 5 7) 10)]
+        [day (string->number (substring date 8 10) 10)])
+    (string-append (format "~a ~a" day (vector-ref %month-names (- month 1)))
+      (if (string=? year (substring (training/model:today) 0 4)) "" (string-append " " year)))))
 
 (define (%weekday-word date)
   (vector-ref '#("Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat") (mod (+ (date->day date) 4) 7)))
@@ -84,6 +86,9 @@
     (append
       (list (%section 'today #f "Today"
               (format "Fitness ~a   Fatigue ~a   Form ~a" fitness fatigue (%signed (%round (%get day 'form))))))
+      (if (null? (training/model:latest 1))
+          (list (%section 'empty #f "No workouts yet: M-x activities:import-folder"))
+          '())
       (if (> pending 0)
           (list (%section 'pending #f (format "Reading ~a ~a; loads and fitness are not complete"
                                         pending (if (= pending 1) "workout" "workouts"))))
@@ -94,7 +99,7 @@
     (format "~a: ~a, ~a" (%kind-word group kind) (%value-word group kind (%get threshold 'value))
       (cond
         [(%get threshold 'estimated) "estimated"]
-        [(%get threshold 'from) => (lambda (from) (format "from ~a ~a" (%date-word from) (substring from 0 4)))]
+        [(%get threshold 'from) => (lambda (from) (format "from ~a" (%date-word from)))]
         [else "set"]))))
 
 (define (%thresholds-datum)
@@ -104,8 +109,9 @@
         (map (lambda (t) (%threshold-line t)) thresholds)
         (map (lambda (s)
                (let ([group (%get s 'group)] [kind (%get s 'kind)])
-                 (format "Suggested: ~a ~a, above the set ~a" (string-downcase (%kind-word group kind))
-                   (%value-word group kind (%get s 'estimate)) (%value-word group kind (%get s 'value)))))
+                 (format "Suggested: ~a ~a, ~a than the set ~a" (string-downcase (%kind-word group kind))
+                   (%value-word group kind (%get s 'estimate)) (if (eq? kind 'pace) "faster" "higher")
+                   (%value-word group kind (%get s 'value)))))
           suggestions)))))
 
 (define (%totals-text totals)
@@ -115,17 +121,19 @@
       (activities/text:clock (%get totals 'time))
       (if (> distance 0) (string-append "  " (activities/text:distance distance)) "")
       (if (> climb 0) (format "  ~a ~a up" (activities/text:height-text climb) (activities/text:height-unit)) "")
-      (format "  load ~a" (%round load))
-      (if (> without 0) (format " (~a without)" without) ""))))
+      (cond
+        [(= without (%get totals 'count)) "  no load"]
+        [(> without 0) (format "  load ~a (~a without)" (%round load) without)]
+        [else (format "  load ~a" (%round load))]))))
 
 (define (%week-datum week)
   (let ([start (%get week 'start)] [total (%get week 'total)])
     (apply %section 'week start
       (if (= 0 (%get total 'count))
-          (format "Week of ~a: rest" (%date-word start))
-          (format "Week of ~a: ~a" (%date-word start) (%totals-text total)))
+          (format "  ~a: rest" (%date-word start))
+          (format "  ~a: ~a" (%date-word start) (%totals-text total)))
       (map (lambda (entry)
-             (format "  ~a ×~a  ~a" (activities/text:sport-name (car entry)) (%get (cdr entry) 'count) (%totals-text (cdr entry))))
+             (format "    ~a ×~a  ~a" (activities/text:sport-name (car entry)) (%get (cdr entry) 'count) (%totals-text (cdr entry))))
         (%get week 'sports)))))
 
 (define (%workout-datum workout)
@@ -140,14 +148,13 @@
         (%load-word workout)))))
 
 (define (%recent-datum)
-  (let ([workouts (training/model:workouts)])
-    (apply %section 'recent #f "Recent workouts"
-      (map %workout-datum (if (> (length workouts) %workouts-shown) (list-head workouts %workouts-shown) workouts)))))
+  (apply %section 'recent #f "Recent workouts"
+    (map %workout-datum (training/model:latest %workouts-shown))))
 
 (define (%datums)
   (append (%today-datums)
     (list (%thresholds-datum)
-      (apply %section 'weeks #f "Weeks" (map %week-datum (training/model:weeks %weeks-shown)))
+      (apply %section 'weeks #f "Weeks, by their first day" (map %week-datum (training/model:weeks %weeks-shown)))
       (%recent-datum))))
 
 (define (%write! b)

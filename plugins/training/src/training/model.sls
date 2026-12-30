@@ -632,6 +632,15 @@
      (let ([from (%check-date 'training/model:workouts from)] [to (%check-date 'training/model:workouts to)])
        (map %describe (%workouts-between (%current) from to)))]))
 
+(define (latest n)
+  "Returns the last N workouts, newest first, as training/model:workouts describes them."
+  (unless (and (fixnum? n) (>= n 0)) (assertion-violation 'training/model:latest "not a count" n))
+  (let ([workouts (%snapshot-workouts (%current))])
+    (let loop ([i (- (vector-length workouts) 1)] [n n] [out '()])
+      (if (or (< i 0) (= n 0))
+          (reverse out)
+          (loop (- i 1) (- n 1) (cons (%describe (vector-ref workouts i)) out))))))
+
 (define (workout id)
   "Returns the workout of the activity ID as training/model:workouts describes one, or #f."
   (unless (fixnum? id) (assertion-violation 'training/model:workout "not an id" id))
@@ -699,6 +708,12 @@
                (total . ,(%week-total its)))))
       (iota n))))
 
+(define (%any? proc snapshot)
+  (let ([workouts (%snapshot-workouts snapshot)])
+    (let loop ([i 0])
+      (and (< i (vector-length workouts))
+           (or (proc (vector-ref workouts i)) (loop (+ i 1)))))))
+
 (define (%groups snapshot)
   (let ([seen (make-eq-hashtable)])
     (vector-for-each (lambda (w) (hashtable-set! seen (%workout-group w) #t)) (%snapshot-workouts snapshot))
@@ -707,13 +722,13 @@
 
 (define (%has-data? snapshot group kind)
   (let ([settings (%snapshot-settings snapshot)])
-    (exists (lambda (w)
-              (and (eq? group (%workout-group w))
-                   (case kind
-                     [(power) (and (%watts (%workout-activity w)) #t)]
-                     [(pace) (and (hashtable-ref (%settings-paces settings) group #f) (%figure (%workout-activity w) 'average-speed) #t)]
-                     [else #t])))
-      (vector->list (%snapshot-workouts snapshot)))))
+    (%any? (lambda (w)
+             (and (eq? group (%workout-group w))
+                  (case kind
+                    [(power) (and (%watts (%workout-activity w)) #t)]
+                    [(pace) (and (hashtable-ref (%settings-paces settings) group #f) (%figure (%workout-activity w) 'average-speed) #t)]
+                    [else #t])))
+      snapshot)))
 
 (define (%in-force snapshot group kind day)
   (%threshold (%snapshot-thresholds snapshot) (%snapshot-estimates snapshot) group kind day))
@@ -722,7 +737,7 @@
 ;; the day it is set from or #f, and whether it is an estimate. Only kinds
 ;; that the group's workouts or settings give a use are listed.
 (define (%thresholds-on snapshot day)
-  (let ([row (lambda (group kind)
+  (define row (lambda (group kind)
                (let-values ([(value estimated?) (%in-force snapshot group kind day)])
                  (and value
                       (let ([from (and (not estimated?)
@@ -733,10 +748,14 @@
                                                (max (or from (caddr t)) (caddr t))
                                                from))
                                          #f (%snapshot-thresholds snapshot)))])
-                        (list group kind value from estimated?)))))])
+                        (list group kind value from estimated?))))))
+    (define heart?
+      (%any? (lambda (w) (let ([s (%workout-summary w)]) (and s (summary-heart-seconds s) #t))) snapshot))
+    (define (heart-row kind)
+      (and (or heart? (%set-value (%snapshot-thresholds snapshot) 'any kind day)) (row 'any kind)))
     (filter values
       (append
-        (list (row 'any 'resting-heart-rate) (row 'any 'highest-heart-rate) (row 'any 'heart-rate))
+        (list (heart-row 'resting-heart-rate) (heart-row 'highest-heart-rate) (heart-row 'heart-rate))
         (apply append
           (map (lambda (group)
                  (list (and (or (%set-value (%snapshot-thresholds snapshot) group 'power day) (%has-data? snapshot group 'power))
@@ -744,7 +763,7 @@
                        (and (%set-value (%snapshot-thresholds snapshot) group 'heart-rate day) (row group 'heart-rate))
                        (and (or (%set-value (%snapshot-thresholds snapshot) group 'pace day) (%has-data? snapshot group 'pace))
                             (row group 'pace))))
-            (%groups snapshot)))))))
+            (%groups snapshot))))))
 
 (define (%describe-threshold row)
   `((group . ,(car row)) (kind . ,(cadr row)) (value . ,(caddr row))
