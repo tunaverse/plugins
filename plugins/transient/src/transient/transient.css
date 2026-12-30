@@ -53,6 +53,20 @@
     font-family: var(--tuna-font-ui);
   }
 
+  .transient-entry[aria-disabled="true"] {
+    --ui-button-disabled-background: transparent;
+    --ui-button-disabled-border: transparent;
+  }
+
+  .transient-entry[aria-disabled="true"] .transient-key {
+    color: inherit;
+  }
+
+  .transient-reason {
+    font-family: var(--tuna-font-ui);
+    color: var(--tuna-text-muted);
+  }
+
   .transient-key {
     border: 0;
     padding: 0;
