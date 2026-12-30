@@ -44,9 +44,10 @@
   (sealed #t)
   (fields (immutable exponent %pace-rule-exponent) (immutable fastest %pace-rule-fastest)))
 
-;; EXPONENT is 2 where resistance to going faster grows as in running, and 3
-;; as in water; FASTEST, in metres a second, is beyond anyone's sport.
+;; EXPONENT is 2 where going faster costs as in running, and 3 where the
+;; resistance of water grows with the square of speed.
 (define (pace-rule exponent fastest)
+  "Returns a rule for training/model:pace-rules: the load of an hour at a speed is 100 times its share of the threshold speed to the power EXPONENT, and FASTEST, in metres a second, is a speed only a fault of a receiver exceeds."
   (unless (and (real? exponent) (> exponent 0)) (assertion-violation 'training/model:pace-rule "not a positive number" exponent))
   (unless (and (real? fastest) (> fastest 0)) (assertion-violation 'training/model:pace-rule "not a speed" fastest))
   (%make-pace-rule exponent fastest))
@@ -623,14 +624,12 @@
           (let* ([w (vector-ref workouts i)] [day (%workout-day w)])
             (loop (+ i 1) (if (<= from day to) (cons w out) out)))))))
 
-(define workouts
-  (case-lambda
-    [()
-     "Returns every workout, newest first, as association lists: id (the activity's, as activities/store:activity takes it), date (local, YYYY-MM-DD), sport, group, load (100 is an hour at threshold, #f when there is nothing to work it from or it is not worked out yet), method (power, heart-rate, pace, effort or #f), threshold (the one the load was made with: watts, beats a minute or metres a second), estimated (whether that threshold is an estimate), time (seconds, moving where known), distance (metres), climb (metres), weighted-power (watts), effort (1 to 10 or #f), replaced-by (the id of the better recording of this workout, which counts instead of this one, or #f) and pending (its samples are still to be read)."
-     (map %describe (%workouts-between (%current) (least-fixnum) (greatest-fixnum)))]
-    [(from to)
-     (let ([from (%check-date 'training/model:workouts from)] [to (%check-date 'training/model:workouts to)])
-       (map %describe (%workouts-between (%current) from to)))]))
+(define (workouts . between)
+  "Returns every workout, newest first, or, given two dates, YYYY-MM-DD, those from the first to the second, both included, as association lists: id (the activity's, as activities/store:activity takes it), date (local), sport, group, load (100 is an hour at threshold, #f when there is nothing to work it from or it is not worked out yet), method (power, heart-rate, pace, effort or #f), threshold (the one the load was made with: watts, beats a minute or metres a second), estimated (whether that threshold is an estimate), time (seconds, moving where known), distance (metres), climb (metres), weighted-power (watts), effort (1 to 10 or #f), replaced-by (the id of the better recording of this workout, which counts instead of this one, or #f) and pending (its samples are still to be read)."
+  (unless (memv (length between) '(0 2)) (assertion-violation 'training/model:workouts "not no date or two" between))
+  (let ([from (if (null? between) (least-fixnum) (%check-date 'training/model:workouts (car between)))]
+        [to (if (null? between) (greatest-fixnum) (%check-date 'training/model:workouts (cadr between)))])
+    (map %describe (%workouts-between (%current) from to))))
 
 (define (latest n)
   "Returns the last N workouts, newest first, as training/model:workouts describes them."
@@ -770,13 +769,11 @@
     (from . ,(and (cadddr row) (day->date (cadddr row))))
     (estimated . ,(car (cddddr row)))))
 
-(define thresholds
-  (case-lambda
-    [() (thresholds (today))]
-    [(date)
-     "Returns the thresholds in force on DATE, today if not given, as association lists: group (a sport's group, or any for all sports), kind (power in watts, heart-rate in beats a minute, pace as a speed in metres a second, resting-heart-rate, highest-heart-rate), value, from (the date it was set from, #f for an estimate) and estimated (worked out from the workouts of the year before, not set)."
-     (let ([day (%check-date 'training/model:thresholds date)])
-       (map %describe-threshold (%thresholds-on (%current) day)))]))
+(define (thresholds . date)
+  "Returns the thresholds in force on DATE, YYYY-MM-DD, today if not given, as association lists: group (a sport's group, or any for all sports), kind (power in watts, heart-rate in beats a minute, pace as a speed in metres a second, resting-heart-rate, highest-heart-rate), value, from (the date it was set from, #f for an estimate) and estimated (worked out from the workouts of the year before, not set)."
+  (unless (<= (length date) 1) (assertion-violation 'training/model:thresholds "more than a date" date))
+  (let ([day (if (null? date) (%today-day) (%check-date 'training/model:thresholds (car date)))])
+    (map %describe-threshold (%thresholds-on (%current) day))))
 
 (define (set-thresholds)
   "Returns every threshold that was set, as association lists of group, kind, from and value."
