@@ -353,7 +353,7 @@ back himself.")
     (list->vector (list-sort < (vector->list (hashtable-keys %pending)))))
   (for-each (lambda (s) (%watched-set! s #f)) (%all))
   (for-each (lambda (s) (when (session-created? s) (%watch! s))) (%all))
-  (for-each (lambda (s) (%load-skills! (session-folder s))) %chats)
+  (for-each (lambda (s) (%load-slash-commands! (session-folder s))) %chats)
   (refresh-list!))
 
 ;; A Chai that ends right after it was connected is not connected to at
@@ -491,23 +491,23 @@ back himself.")
 (define (models-loaded?) %models-loaded?)
 
 ;; Kept by folder and asked ahead, as completion cannot wait for them.
-(define %skills (make-hashtable string-hash string=?))
+(define %slash-commands (make-hashtable string-hash string=?))
 
-(define %asking-skills (make-hashtable string-hash string=?))
+(define %asking-slash-commands (make-hashtable string-hash string=?))
 
-(define (%load-skills! folder)
-  (when (and %connection (not (hashtable-contains? %asking-skills folder)))
-    (hashtable-set! %asking-skills folder #t)
-    (%request! (list (cons "do" "skills") (cons "folder" folder)) #f
+(define (%load-slash-commands! folder)
+  (when (and %connection (not (hashtable-contains? %asking-slash-commands folder)))
+    (hashtable-set! %asking-slash-commands folder #t)
+    (%request! (list (cons "do" "commands") (cons "folder" folder)) #f
       (lambda (m)
-        (hashtable-delete! %asking-skills folder)
+        (hashtable-delete! %asking-slash-commands folder)
         (when (and m (not (chai/records:ref m "error")))
-          (hashtable-set! %skills folder (chai/records:elements (chai/records:ref m "skills"))))))))
+          (hashtable-set! %slash-commands folder (chai/records:elements (chai/records:ref m "commands"))))))))
 
-(define (skills s)
-  "The skills that can be called in the session S, as Chai last listed them; asks for them again."
-  (%load-skills! (session-folder s))
-  (hashtable-ref %skills (session-folder s) '()))
+(define (slash-commands s)
+  "The skills and prompts that can be called by /NAME in the session S, as Chai last listed them; asks for them again."
+  (%load-slash-commands! (session-folder s))
+  (hashtable-ref %slash-commands (session-folder s) '()))
 
 (define (%about entry name) (chai/records:ref (chai/records:ref entry "about") name))
 
@@ -609,7 +609,7 @@ back himself.")
   (unless (session-parent-id s) (%not-closing! s))
   (%add-chat! s)
   (when (and %connection (session-created? s)) (%watch! s))
-  (%load-skills! (session-folder s))
+  (%load-slash-commands! (session-folder s))
   s)
 
 (define (start folder)

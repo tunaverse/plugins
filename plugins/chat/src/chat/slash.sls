@@ -30,13 +30,20 @@
 
 (define (%given argument) (and (not (string=? argument "")) argument))
 
+(define (%entry-named e name)
+  (let ([known (tables:ref names name #f)]) (and known ((%entry-offered? known) e) known)))
+
+(define (own-name? e c name)
+  "Whether the chat itself answers to NAME, such as \"/model\", at the start of C's prompt."
+  (and (or (%entry-named e name) (%setting-named e c name) (%action-named e c name)) #t))
+
 ;; An agent's own command wins over a chat's of its name, since a chat's
 ;; can be reached by its menu too.
 (define (command-in e c text)
   (let-values ([(name argument) (slash-name text)])
     (cond
       [(or (not name) (exists (lambda (command) (string=? name (string-append "/" (chat/source:slash-command-name command)))) (chat/source:agent-commands e c))) #f]
-      [(let ([known (tables:ref names name #f)]) (and known ((%entry-offered? known) e) known))
+      [(%entry-named e name)
        => (lambda (known) (lambda () ((%entry-run known) c argument)))]
       [(%setting-named e c name)
        => (lambda (s) (lambda () (chat/picker:choose-setting! 'chat:select-setting e c s (%given argument))))]

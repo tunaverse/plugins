@@ -1,7 +1,7 @@
 #!tuna
 (plugin chai)
 (import (agents) (ask) (buffers) (views) (commands) (keys) (modes) (hooks) (tables) (saved) (timers) (ui)
-        (chat) (chat source) (chat conversation) (chat drawing) (chat questions) (chat pictures) (chat text)
+        (chat) (chat source) (chat conversation) (chat drawing) (chat questions) (chat pictures) (chat slash) (chat text)
         (chai records) (chai client) (chai drawing))
 
 (saved:define-saved prompt-history '() (lambda (v) (and (list? v) (for-all string? v))))
@@ -329,10 +329,18 @@ datums below it. A tool with none is drawn as its name, main argument and folded
       (chat/pictures:encoded (chat/source:content-pictures content))
       content)))
 
+;; A prompt file can have the name of one of the chat's commands, such as "model", which the chat keeps.
 (define (%commands s)
-  (map (lambda (skill)
-         (chat/source:slash-command (string-append "skill:" (chai/records:ref skill "name")) (chai/records:ref skill "description") "Skills"))
-    (chai/client:skills s)))
+  (let ([e (chat/source:entry-of s)])
+    (filter values
+      (map (lambda (command)
+             (let ([name (chai/records:ref command "name")]
+                   [description (chai/records:ref command "description")]
+                   [hint (chai/records:ref command "hint")])
+               (and (not (chat/slash:own-name? e s (string-append "/" name)))
+                    (chat/source:slash-command name (if hint (format "~a — ~a" hint description) description)
+                      (if (equal? (chai/records:ref command "kind") "skill") "Skills" "Prompts")))))
+        (chai/client:slash-commands s)))))
 
 (define (%files->pictures files)
   (map (lambda (file) (chat/pictures:from-file (chai/client:picture-path file))) files))
