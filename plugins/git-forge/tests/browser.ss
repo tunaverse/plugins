@@ -24,6 +24,11 @@
 
 (git-forge-test/github:answer! '("pullRequests(states: OPEN") "pulls")
 (git-forge-test/github:answer! '("issues(states: OPEN") "issues")
+;; Longer than a view of half a screen holds in one line, and short enough
+;; for a wide one.
+(define long-title "Fix the lamp that flickers when the door of the hall is opened at night")
+(git-forge-test/github:route! '("pullRequests(headRefName: $branch")
+  (replaced (answer-file "branch") "Fix, open" long-title))
 (git-forge-test/github:route! '("issueOrPullRequest")
   (replaced (answer-file "topic") "\"Renames it.\"" "\"Renames it, as #7 asks.\\n\\n---\\n\\nDone.\""))
 (git-forge-test/github:answer! '("timelineItems(first: 100, after: $after" "\"after\":\"TL1\"") "timeline-2")
@@ -46,6 +51,7 @@
 
 (define wide (open-page 1400))
 (define narrow (open-page 390))
+(define half (open-page 700))
 
 (define (elements page selector) (test-browser:call (lambda () (page-query page selector))))
 
@@ -56,7 +62,8 @@
 
 (define (applied!)
   (test-browser:wait-for-applied wide)
-  (test-browser:wait-for-applied narrow))
+  (test-browser:wait-for-applied narrow)
+  (test-browser:wait-for-applied half))
 
 (define row ".ui-section[data-type=\"forge-topic\"] .ui-section-heading > .line")
 
@@ -71,6 +78,13 @@
   (check (for-all (lambda (d) (not (string=? d "none"))) (styles wide ".git-forge-row-author" "display")))
   (check (for-all (lambda (d) (string=? d "none")) (styles narrow ".git-forge-row-author" "display")))
   (check (for-all (lambda (d) (not (string=? d "none"))) (styles narrow ".git-forge-row-state" "display"))))
+
+(define branch-row ".ui-section[data-type=\"forge-topic\"]:not([data-type=\"forge-list\"] *) .ui-section-heading > .line")
+
+(test "the line of the branch's pull request wraps wherever it does not fit"
+  (applied!)
+  (check (< (rectangle-height (car (boxes wide branch-row))) 30))
+  (check (> (rectangle-height (car (boxes half branch-row))) 30)))
 
 (test "a page colours a failed check apart from a passed one and draws the description's rule"
   (git-status-test:go-to! "Rename the button")
