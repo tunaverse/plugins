@@ -176,10 +176,20 @@
 
 ;;; The form
 
+;; A group can offer a kind nothing of which was ever recorded, as power for
+;; a runner without a meter, so the one that has a threshold comes first.
+(define (%usual-kind entry thresholds)
+  (or (find (lambda (kind)
+              (exists (lambda (t) (and (eq? (car entry) (cdr (assq 'group t))) (eq? kind (cdr (assq 'kind t))))) thresholds))
+        (cdr entry))
+      (cadr entry)))
+
 (define (%initial kinds group kind value from)
   (append
     (list (cons 'for group) (cons 'watts "") (cons 'pace "") (cons 'beats "") (cons 'from from))
-    (map (lambda (entry) (cons (%what-name (car entry)) (cadr entry))) (cons '(any heart-rate) kinds))
+    (let ([thresholds (training/model:thresholds)])
+      (cons '(what-any . heart-rate)
+        (map (lambda (entry) (cons (%what-name (car entry)) (%usual-kind entry thresholds))) kinds)))
     (if kind (list (cons (%what-name group) kind)) '())
     (if value (list (cons (%value-field kind) value)) '())))
 
@@ -196,7 +206,7 @@
 (define (show! kinds group kind value)
   "Shows the form that sets a threshold from a date: beside the selected view where it is wide, else in it. KINDS is what training/model:threshold-kinds gives, GROUP, KIND and VALUE, a number as the model takes it, are what the form starts with, each or all #f."
   (let* ([group (or group (%default-group kinds))]
-         [kind (or kind (if (eq? group 'any) 'heart-rate (cadr (assq group kinds))))]
+         [kind (or kind (if (eq? group 'any) 'heart-rate (%usual-kind (assq group kinds) (training/model:thresholds))))]
          [text (and value
                     (if (eq? kind 'pace)
                         (activities/text:pace (/ (activities/text:pace-metres (training/screen:pace-sport group)) value))

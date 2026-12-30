@@ -394,6 +394,28 @@
   (let ([found (assv (views:point view) (selectable-rows (views:buffer view)))])
     (and found (cdr found))))
 
+(define (%row-key row) (%value row 'key))
+
+;; A row added or taken away above moves the rows after it, so point is
+;; kept by the key of its row and not by its position. A row that went
+;; leaves point on the one that took its place.
+(define (%places b)
+  (filter values
+    (map (lambda (view)
+           (let ([row (row-at view)]) (and row (cons view (%row-key row)))))
+      (views:showing b))))
+
+(define (%restore-places! b places)
+  (unless (null? places)
+    (let ([rows (selectable-rows b)])
+      (for-each
+        (lambda (place)
+          (let* ([view (car place)] [point (views:point view)]
+                 [same (find (lambda (row) (equal? (cdr place) (%row-key (cdr row)))) rows)]
+                 [row (or same (find (lambda (row) (>= (car row) point)) rows) (and (pair? rows) (car (reverse rows))))])
+            (when (and row (not (= (car row) point))) (views:set-point! view (car row)))))
+        places))))
+
 (define (%publish! p data)
   (unless (and (%page-source p) (equal? data (%page-data p)))
     (when (%page-source p) (web:withdraw! (%page-source p)))
@@ -405,7 +427,7 @@
 (define (%update! b p)
   (let ([s (training/screen:compute (range) (%page-open p) (%page-limit p) (%page-asking? p))])
     (when (buffers:live? b)
-      (let ([chart (training/screen:screen-chart s)])
+      (let ([chart (training/screen:screen-chart s)] [places (%places b)])
         (%page-screen-set! p s)
         (%publish! p (and chart (training/screen:chart-data chart)))
         (%page-version-set! p (+ 1 (%page-version p)))
@@ -415,7 +437,8 @@
             (buffers:reconcile! b (%root-node b)
               (list (%body (list (cons 'key 'body) (cons 'version (%page-version p)))
                       (apply %weeks '((key . weeks)) (map %row-datum (training/screen:screen-rows s)))
-                      (apply %asks '((key . asks)) (map %row-datum (training/screen:screen-asks s))))))))))))
+                      (apply %asks '((key . asks)) (map %row-datum (training/screen:screen-asks s))))))))
+        (%restore-places! b places)))))
 
 (define %drawer #f)
 (define %stale? #f)
