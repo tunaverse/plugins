@@ -262,7 +262,10 @@
                      [here (filter (lambda (c) (fx= (views:cursor-point c) q)) (views:cursors view))])
                 (buffers:replace! b q q "\n")
                 (for-each (lambda (c) (editing:place-cursor! view c q #f)) here)
-                (indentation:line! b (fx+ q 1))))
+                (indentation:line! b (fx+ q 1))
+                ;; The empty line holds the closer's indentation, which a
+                ;; closer that dedents, such as }, does not share with it.
+                (indentation:line! b q)))
             closers))
         (next n))))
 

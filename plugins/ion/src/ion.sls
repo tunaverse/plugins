@@ -1,7 +1,7 @@
 #!tuna
 (plugin ion)
 (import (lsp) (languages) (modes) (prog) (projects) (files) (buffers) (document) (views) (commands) (keys) (ask) (faces)
-        (undo) (docs-at-point) (folding) (jsonrpc) (sexp) (syntax) (syntax-tree) (haml) (hooks) (options) (tables) (timers) (jobs) (syntax-highlighting) (processes)
+        (indentation) (editing) (undo) (docs-at-point) (folding) (jsonrpc) (sexp) (syntax) (syntax-tree) (haml) (hooks) (options) (tables) (timers) (jobs) (syntax-highlighting) (processes)
         (only (json-rpc) json-rpc-error? json-rpc-error-code json-rpc-error-data) (only (json) json->string string->json)
         (only (host) host-real-path) (ion describe) (ion names))
 
@@ -574,6 +574,271 @@
         [(fixnum? (%docs-mark view b)) "Docs are hidden in this project"]
         [else "Docs are hidden in this project; they fold here once Ion can read this file"]))))
 
+;; Indenting a region moves the lines above the one being indented, and
+;; whether a line continues a statement is read from the columns as they
+;; were written.
+(define %written (make-thread-parameter #f))
+
+(define (%written-document b)
+  (let ([w (%written)])
+    (if (and w (eq? (car w) b)) (cdr w) (buffers:document b))))
+
+(define (%indenting-lines next b . range)
+  (if (and (buffers:buffer? b) (modes:derived? (modes:major-mode b) mode))
+      (parameterize ([%written (cons b (buffers:document b))])
+        (apply next b range))
+      (apply next b range)))
+
+(define (%char doc p)
+  (and (fx< -1 p (document:length doc))
+       (let ([t (document:token doc p)]) (and (char? t) t))))
+
+(define (%first doc line)
+  (indentation:blanks-end doc (indentation:text-start doc line) (document:length doc)))
+
+(define (%blank-line? doc line)
+  (let ([c (%char doc (%first doc line))]) (or (not c) (char=? c #\newline))))
+
+(define (%column b line) (indentation:column b (%first (buffers:document b) line)))
+
+(define (%written-column b line)
+  (let ([doc (%written-document b)])
+    (document:column doc (%first doc line) (buffers:with-buffer b (views:tab-width)))))
+
+(define (%class? lexeme class) (eq? (syntax:lexeme-class lexeme) class))
+
+(define (%opening b p)
+  (let ([openings (syntax:openings b p)])
+    (and (pair? openings) (car (last-pair openings)))))
+
+(define (%string-at b p)
+  (let ([l (syntax:string-or-comment-at b p)])
+    (and l (%class? l (syntax:class string)) l)))
+
+(define (%closer? doc p) (and (memv (%char doc p) '(#\) #\] #\})) #t))
+
+;; A { block holds statements; a #{ map, a list, a parameter list or a
+;; group holds values, whose indentation says nothing.
+(define (%brace? b open hash?)
+  (let ([end (syntax:lexeme-end open)] [doc (buffers:document b)])
+    (and (eqv? (%char doc (fx- end 1)) #\{) (eq? hash? (eqv? (%char doc (fx- end 2)) #\#)))))
+
+(define (%block-opening? b open) (%brace? b open #f))
+
+(define (%map-opening? b open) (%brace? b open #t))
+
+;; The line a bracket opened on LINE is indented from: the one that starts
+;; the outermost string or bracket open before LINE and closed by it, since
+;; ) {, ' { and } else { go on with a statement that started above, and a
+;; condition wrapped over several lines gives its block no depth of its own.
+(define (%statement-line b line)
+  (define doc (buffers:document b))
+  (let up ([j line])
+    (let ([s (indentation:text-start doc j)])
+      (cond
+        [(%string-at b s) => (lambda (l) (up (document:line doc (syntax:lexeme-start l))))]
+        [else
+         (let ([open (%opening b s)])
+           (if (and open
+                    (or (%closer? doc (%first doc j))
+                        (let ([close (syntax:match b open)])
+                          (and close (fx<= (document:line doc (syntax:lexeme-start close)) line)))))
+               (up (document:line doc (syntax:lexeme-start open)))
+               j))]))))
+
+;; else and elseif are no commands, so a line starting with one continues
+;; its if even where it was written as a statement of its own.
+(define (%clause? doc p)
+  (exists (lambda (word)
+            (let ([end (fx+ p (string-length word))])
+              (and (fx<= end (document:length doc))
+                   (string=? word (document:text doc p end))
+                   (memv (%char doc end) '(#f #\space #\newline #\{ #\()))))
+    '("else" "elseif")))
+
+;; Where to read the lines of the container from: past its opening
+;; bracket, or at the top level the nearest line above LINE that starts a
+;; statement in column 0, so a line costs its statement and not the file.
+(define (%container-start b line open)
+  (if open
+      (syntax:lexeme-end open)
+      (let ([doc (buffers:document b)])
+        (let loop ([j (fx- line 1)])
+          (if (fx< j 1)
+              0
+              (let ([s (indentation:text-start doc j)])
+                (if (and (not (%blank-line? doc j)) (fx= (%written-column b j) 0)
+                         (not (%string-at b s)) (not (%opening b s)))
+                    s
+                    (loop (fx- j 1)))))))))
+
+;; Ion reads a line as going on with the statement above when it is
+;; indented further than a line of the same block or top level above it,
+;; comments included and blank lines not.
+(define (%continues? b line open column)
+  (and (fx> column 0)
+       (let* ([doc (buffers:document b)] [from (%container-start b line open)])
+         (let loop ([ls (syntax:lexemes b from (indentation:text-start doc line))] [depth 0])
+           (and (pair? ls)
+                (let* ([l (car ls)] [start (syntax:lexeme-start l)] [j (document:line doc start)])
+                  (cond
+                    [(%class? l (syntax:class close)) (loop (cdr ls) (fx- depth 1))]
+                    [(and (fx= depth 0) (fx>= start from) (fx= start (%first doc j)) (fx< (%written-column b j) column)) #t]
+                    [else (loop (cdr ls) (if (%class? l (syntax:class open)) (fx+ depth 1) depth))])))))))
+
+;; A new line goes on where the line above continued a statement, unless
+;; that line was a clause, after which the statement is most often done.
+(define (%carries? b line open)
+  (let ([doc (buffers:document b)])
+    (and (fx> line 1) (not (%blank-line? doc (fx- line 1)))
+         (let* ([above (%statement-line b (fx- line 1))]
+                [s (indentation:text-start doc above)] [own (%opening b s)])
+           (and (equal? (and own (syntax:lexeme-start own)) (and open (syntax:lexeme-start open)))
+                (not (%clause? doc (%first doc above)))
+                (%continues? b above open (%written-column b above)))))))
+
+(define (%word doc p)
+  (let loop ([q p])
+    (if (let ([c (%char doc q)]) (and c (char-alphabetic? c)))
+        (loop (fx+ q 1))
+        (document:text doc p q))))
+
+(define (%docs-block? b open)
+  (and open (%block-opening? b open)
+       (let ([doc (buffers:document b)] [start (syntax:lexeme-start open)])
+         (or (string=? "doc" (%word doc (%first doc (%statement-line b (document:line doc start)))))
+             (let skip ([p (syntax:lexeme-end open)])
+               (let ([c (%char doc p)])
+                 (if (memv c '(#\space #\newline)) (skip (fx+ p 1)) (eqv? c #\'))))))))
+
+;; The docs a set, schema or doc block writes are Markdown that Ion's
+;; formatter sets one level in, with the closing quote back at the
+;; statement's column; any other string's lines align after its quote.
+(define (%docs-string? b literal statement)
+  (let* ([doc (buffers:document b)] [start (syntax:lexeme-start literal)] [end (syntax:lexeme-end literal)]
+         [line (document:line doc start)] [word (%word doc (%first doc statement))])
+    (define (followed?)
+      (and (not (syntax:lexeme-open-ended? literal))
+           (let ([p (indentation:blanks-end doc end (document:length doc))])
+             (and (%char doc p) (not (memv (%char doc p) '(#\newline #\;)))))))
+    (define (after-parameters?)
+      (let ([before (document:text doc (%first doc line) (indentation:blanks-start doc 0 start))])
+        (let ([n (string-length before)])
+          (or (and (fx> n 0) (char=? (string-ref before (fx- n 1)) #\)))
+              (let loop ([i 0])
+                (and (fx< (fx+ i 1) n)
+                     (or (and (char=? (string-ref before i) #\-) (char=? (string-ref before (fx+ i 1)) #\>))
+                         (loop (fx+ i 1)))))))))
+    (define (ends-line?)
+      (let ([p (indentation:blanks-end doc (fx+ start 1) (document:length doc))])
+        (memv (%char doc p) '(#f #\newline))))
+    (cond
+      [(member word '("set" "export")) (or (after-parameters?) (followed?))]
+      [(string=? word "schema") #t]
+      [(or (string=? word "text") (fx= start (%first doc line)))
+       (and (ends-line?) (%docs-block? b (%opening b (indentation:text-start doc statement))))]
+      [else #f])))
+
+;; A '…' string's text loses the blanks up to the column after its quote,
+;; so blanks past that are the string's own, and are kept relative to the
+;; quote as the formatter keeps them. "…" and '''…''' keep every blank.
+(define (%string-column b line literal)
+  (let* ([doc (buffers:document b)] [start (syntax:lexeme-start literal)])
+    (and (eqv? (%char doc start) #\')
+         (not (and (eqv? (%char doc (fx+ start 1)) #\') (eqv? (%char doc (fx+ start 2)) #\')))
+         (let* ([quote-line (document:line doc start)] [statement (%statement-line b quote-line)]
+                [docs? (%docs-string? b literal statement)]
+                [closing? (and (not (syntax:lexeme-open-ended? literal))
+                               (fx= (%first doc line) (fx- (syntax:lexeme-end literal) 1)))])
+           (if (and docs? closing?)
+               (%column b statement)
+               (let*-values
+                   ([(base written-base)
+                     (if docs?
+                         (let ([step (indentation:step)])
+                           (values (fx+ (%column b statement) step) (fx+ (%written-column b statement) step)))
+                         (let ([quote-column (indentation:column b start)])
+                           (values (fx+ quote-column 1)
+                             (fx+ (%written-column b quote-line) (fx- quote-column (%column b quote-line)) 1))))])
+                 (fx+ base (fxmax 0 (fx- (%written-column b line) written-base)))))))))
+
+(define (%indentation-of b line)
+  (let* ([doc (buffers:document b)] [s (indentation:text-start doc line)] [p (%first doc line)])
+    (cond
+      [(%string-at b s) => (lambda (literal) (%string-column b line literal))]
+      [else
+       (let ([open (%opening b s)])
+         (if (%closer? doc p)
+             (and open (%column b (%statement-line b (document:line doc (syntax:lexeme-start open)))))
+             (let ([base (if open
+                             (fx+ (%column b (%statement-line b (document:line doc (syntax:lexeme-start open))))
+                                  (indentation:step))
+                             0)])
+               (cond
+                 [(%value-follows? b line open base) (fx+ base (indentation:step))]
+                 [(and (or (not open) (%block-opening? b open))
+                       (or (%clause? doc p)
+                           (%continues? b line open (%written-column b line))
+                           (and (%blank-line? doc line) (%carries? b line open))))
+                  (fx+ base (indentation:step))]
+                 [else base]))))])))
+
+(define (%words doc from to)
+  (let ([text (document:text doc from to)])
+    (let loop ([i (string-length text)] [end (string-length text)] [found '()])
+      (let ([word (lambda () (if (fx< i end) (cons (substring text i end) found) found))])
+        (cond
+          [(fx= i 0) (word)]
+          [(indentation:blank? (string-ref text (fx- i 1))) (loop (fx- i 1) (fx- i 1) (word))]
+          [else (loop (fx- i 1) end found)])))))
+
+(define (%set-without-value? words)
+  (member (if (null? words) words (reverse (cdr (reverse words)))) '(("set") ("export" "set"))))
+
+(define (%key? words)
+  (and (fx= (length words) 1)
+       ;; <name> is a flag, a key that takes no value.
+       (not (char=? #\< (string-ref (car words) 0)))
+       (not (exists (lambda (c) (memv c '(#\( #\) #\[ #\] #\{ #\} #\' #\" #\;))) (string->list (car words))))))
+
+;; A line that is only a key waiting for its value, set NAME or a map's
+;; key, has the value one step further in, as the formatter wraps it.
+(define (%value-follows? b line open base)
+  (let ([doc (buffers:document b)])
+    (and (fx> line 1) (not (%blank-line? doc (fx- line 1)))
+         (let* ([above (fx- line 1)] [s (indentation:text-start doc above)] [own (%opening b s)])
+           (and (equal? (and own (syntax:lexeme-start own)) (and open (syntax:lexeme-start open)))
+                (not (%string-at b s))
+                (fx= (%column b above) base)
+                (let* ([from (%first doc above)]
+                       [words (%words doc from (let end ([p from]) (if (memv (%char doc p) '(#f #\newline)) p (end (fx+ p 1)))))])
+                  (cond
+                    [(or (not open) (%block-opening? b open)) (%set-without-value? words)]
+                    [(%map-opening? b open) (%key? words)]
+                    [else #f])))))))
+
+;; The columns ion --format would give, read from the text alone, so an
+;; unfinished file indents as a finished one does.
+(define (%indenter b position)
+  (buffers:with-buffer b
+    (%indentation-of b (document:line (buffers:document b) position))))
+
+;; A closing bracket typed at its line's start moves to its column, as
+;; Ion reads a line after one left indented as part of its statement.
+(define (%self-insert next n char)
+  (next n char)
+  (when (memv char '(#\) #\] #\}))
+    (let* ([view (views:current)] [b (and view (views:buffer view))])
+      (when (and b (modes:derived? (modes:major-mode b) mode) (buffers:with-buffer b (editing:electric-indent)))
+        (for-each
+          (lambda (c)
+            (let* ([doc (buffers:document b)] [p (views:cursor-point c)] [line (document:line doc p)])
+              (when (and (fx= (fx- p n) (%first doc line))
+                         (not (syntax:string-or-comment-at b (fx- p 1))))
+                (guard (e [(indentation:indenter-error? e) (void)])
+                  (indentation:line! b p)))))
+          (views:cursors view))))))
+
 ;; #( and #{ open Ion's parameter lists and maps, which a space would split.
 (define (%space-before-pair? b p open)
   (not (and (member open '("(" "{")) (eqv? #\# (document:token (buffers:document b) (fx- p 1))))))
@@ -591,6 +856,7 @@
 ;; sends the tab width.
 (define (%set-up)
   (options:set-local! views:tab-width 2)
+  (options:set-local! indentation:step 2)
   (hooks:add-local! buffers:after-edit %after-edit)
   (hooks:add-local! buffers:after-edit %follow-edited)
   (hooks:add-local! docs-at-point:sources %describe-source -10)
@@ -603,6 +869,9 @@
 (hooks:add! syntax-tree:sources (lambda (b) (and (%connection-of b) %server-trees)) -10)
 (hooks:add! lsp:managed (lambda (b) (when (modes:derived? (modes:major-mode b) mode) (syntax-tree:changed b))))
 
+(tables:set! indentation:indenters mode %indenter)
+(advice-add! indentation:lines! %indenting-lines)
+(advice-add! editing:self-insert %self-insert)
 (tables:set! syntax-highlighting:highlighters mode
   (syntax-highlighting:make-highlighter %highlighter (list syntax-highlighting:faces) %highlight-input))
 (tables:set! lsp:language-servers "ion" (list server))
