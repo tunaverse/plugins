@@ -189,3 +189,45 @@
                         '(distance (0 3 6 9 12 15 18 21 24 27 30 240 243 246 249 252 255 258 261 264 267 270)))))])
     (check-equal? '(270. 20. 3.) (figures d 'distance 'moving-time 'average-speed))
     (check-equal? '(3. 3.) (map (lambda (i) (lap d i 'average-speed)) '(0 1)))))
+
+(define (noise sigma)
+  (* sigma (sqrt (* -2 (log (- 1 (random 1.0))))) (cos (* 2 3.141592653589793 (random 1.0)))))
+
+(define metres-a-degree (/ (* 6371000 3.141592653589793) 180))
+
+;; A run north at 3 m/s with STANDING seconds stood after 600 s of it, on a
+;; receiver whose positions scatter by SIGMA metres.
+(define (run-and-stand sigma standing)
+  (random-seed 7)
+  (let* ([times (iota (+ 1200 standing 1))]
+         [north (lambda (t) (* 3 (cond [(< t 600) t] [(< t (+ 600 standing)) 600] [else (- t standing)])))]
+         [latitude (map (lambda (t) (+ 50 (/ (+ (north t) (noise sigma)) metres-a-degree))) times)]
+         [longitude (map (lambda (t) (+ 10 (/ (noise sigma) (* metres-a-degree (cos (/ (* 50 3.141592653589793) 180)))))) times)])
+    (derived (run times `(latitude ,latitude) `(longitude ,longitude)))))
+
+(test "ten minutes standing still adds almost no distance or moving time, however the positions scatter"
+  (for-each
+    (lambda (sigma)
+      (let ([with (run-and-stand sigma 600)] [without (run-and-stand sigma 0)])
+        (check (< (- (list-ref (series with 'distance) 1200) (list-ref (series with 'distance) 600)) 40))
+        (check (< (abs (- (figure with 'moving-time) (figure without 'moving-time))) 30))))
+    '(0 1 3)))
+
+(test "a silence of 70 s in a moving run is no pause where the file says when its timer stopped"
+  (let* ([times (append (iota 100) (map (lambda (i) (+ 170 i)) (iota 100)))]
+         [distance (map (lambda (t) (* 3 t)) times)]
+         [timed (derived (cons '(timed . #t) (run times `(distance ,distance))))])
+    (check-equal? 269. (figure timed 'moving-time))
+    (check-equal? 3. (figure timed 'average-speed))
+    (check-equal? 198. (figure (derived (run times `(distance ,distance))) 'moving-time)))
+  (let ([stood (derived (cons '(timed . #t) (run '(0 1 2 72 73) '(distance (0 3 6 7 10)))))])
+    (check-equal? '(0. 0. 0. 1. 1.) (series stood 'stretch))))
+
+(define (climb-of height)
+  (random-seed 11)
+  (let ([times (iota 3601)])
+    (figure (derived (run times `(altitude ,(map (lambda (t) (+ (height t) (noise 3))) times)))) 'climb)))
+
+(test "noisy flat ground climbs next to nothing, and a noisy hill of 300 m still about 300 m"
+  (check (< (climb-of (lambda (t) 100)) 15))
+  (check (< 270 (climb-of (lambda (t) (+ 100 (* 300 (/ (min t (- 3600 t)) 1800))))) 330)))

@@ -487,7 +487,7 @@
                   (buffers:set-read-only! b #t)
                   ;; A change of units while the first reading was worked
                   ;; out found no page to follow it.
-                  (unless (= units-changes %units-changes) (%changed))
+                  (unless (= units-changes %units-changes) (%follow-soon!))
                   b)))))))
 
 (define (%follow! b)
@@ -519,7 +519,7 @@
 
 ;; An import changes the activities many times a second, and a page
 ;; follows the last change.
-(define (%changed)
+(define (%follow-soon!)
   (set! %again? #t)
   (unless (or (null? (%all)) (and %follower (not (eq? (task-state %follower) 'done))))
     (set! %follower
@@ -533,7 +533,7 @@
 
 (define (%units-changed)
   (set! %units-changes (+ %units-changes 1))
-  (%changed))
+  (%follow-soon!))
 
 (define (%killed b)
   (let ([p (eq-hashtable-ref %pages b #f)])
@@ -636,7 +636,7 @@
 (hooks:add! mode-hook %set-local-options)
 (tables:set! web:stylesheets 'activities-page "page.css")
 (tables:set! web:scripts 'activities-page "page.js")
-(hooks:add! activities/store:changed %changed)
+(hooks:add! activities/store:changed (lambda (ids) (%follow-soon!)))
 (hooks:add! activities/text:units-changed %units-changed)
 (hooks:add! buffers:killed %killed)
 (for-each (lambda (key command) (keys:bind! keymap key command)) '("+" "=" "-" "0") (list map:zoom-in map:zoom-in map:zoom-out map:fit))

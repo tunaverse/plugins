@@ -355,7 +355,7 @@
                   (when (%importing?) (timers:sleep %rest-while-importing))
                   (loop))))))))))
 
-(define (%changed) (when (buffer) (refresh!)))
+(define (%changed ids) (when (buffer) (refresh!)))
 
 (define (%units-changed) (let ([b (buffer)]) (when b (%write! b))))
 

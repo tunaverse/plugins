@@ -77,14 +77,16 @@
      => cdr]
     [else 'other]))
 
-(hooks:define-hook changed "Called after any change to the activities.")
+(hooks:define-hook changed
+  "Called after a change to the activities with the ids of those added, deleted, renamed, given notes or read again.")
 
 (define-record-type (%activity %make-activity activity?)
   (sealed #t)
   (fields (immutable id activity-id) (immutable sport activity-sport) (immutable start activity-start)
           (immutable zone activity-zone) (immutable name activity-name) (immutable notes activity-notes)
           (immutable device activity-device) (immutable file activity-file) (immutable format activity-format)
-          (immutable hash activity-hash) (immutable figures %activity-figures)))
+          (immutable hash activity-hash) (immutable rules %activity-rules) (immutable reader %activity-reader)
+          (immutable figures %activity-figures)))
 
 (define-record-type (%outcome %make-outcome outcome?)
   (sealed #t)
@@ -104,6 +106,11 @@
     (instant->zoned-date-time
       (make-instant (div ms 1000) (* (mod ms 1000) 1000000))
       (if (activity-zone a) (fixed-time-zone (%zone-seconds (activity-zone a))) (local-time-zone)))))
+
+(define (activity-versions a)
+  "Returns the versions of the rules and of the format's reader that read A, a pair; with its hash they tell its samples."
+  (%check-activity 'activities/store:activity-versions a)
+  (cons (%activity-rules a) (%activity-reader a)))
 
 (define (figure a name)
   (%check-activity 'activities/store:figure a)
@@ -275,11 +282,12 @@
 
 (define (%call thunk) (activities/on-thread:call (lambda () (call-with-connection thunk))))
 
-(define (%spawn-changed!)
-  (spawn-task (lambda (restore) (changed))))
+(define (%spawn-changed! ids)
+  (spawn-task (lambda (restore) (changed ids))))
 
 (define %columns
-  "select a.id, a.sport, a.start, a.zone, coalesce(e.name, a.name), e.notes, a.device, o.name, o.format, o.hash
+  "select a.id, a.sport, a.start, a.zone, coalesce(e.name, a.name), e.notes, a.device, o.name, o.format, o.hash,
+          o.rules, o.reader
      from activity a join entry e on e.id = a.id join original o on o.hash = e.original ")
 
 (define (%seconds ms)
@@ -299,7 +307,8 @@
     (map (lambda (row)
            (%make-activity (vector-ref row 0) (string->symbol (vector-ref row 1)) (%seconds (vector-ref row 2))
              (vector-ref row 3) (vector-ref row 4) (vector-ref row 5) (vector-ref row 6) (vector-ref row 7)
-             (vector-ref row 8) (vector-ref row 9) (hashtable-ref figures (vector-ref row 0) '())))
+             (vector-ref row 8) (vector-ref row 9) (vector-ref row 10) (vector-ref row 11)
+             (hashtable-ref figures (vector-ref row 0) '())))
       (apply sqlite-rows db (string-append %columns where " order by a.start desc, a.id desc") arguments))))
 
 (define (%by-id db id)
@@ -406,7 +415,7 @@
       (%transaction db
         (lambda ()
           (sqlite-execute db (string-append "update entry set " column " = ? where id = ?") text (activity-id a))))))
-  (%spawn-changed!))
+  (%spawn-changed! (list (activity-id a))))
 
 (define (rename! a text) (%set-text! 'activities/store:rename! "name" a text))
 
@@ -420,7 +429,7 @@
         (lambda ()
           (sqlite-execute db "delete from activity where id = ?" (activity-id a))
           (sqlite-execute db "update entry set deleted = 1 where id = ?" (activity-id a))))))
-  (%spawn-changed!))
+  (%spawn-changed! (list (activity-id a))))
 
 (define (%message-text c)
   (let ([message (condition-message c)]
@@ -557,6 +566,10 @@
 (define (%of-original db hash)
   (%select db "where e.original = ?" hash))
 
+(define (%ids-of-original db hash)
+  (map (lambda (row) (vector-ref row 0))
+    (sqlite-rows db "select a.id from activity a join entry e on e.id = a.id where e.original = ?" hash)))
+
 ;; Naming a file is how the user brings back what was deleted of it.
 (define (%known db hash named?)
   (let ([row (sqlite-row db "select count(e.id), coalesce(sum(e.deleted), 0) from original o
@@ -600,26 +613,31 @@
 
 (define (%store! db path hash format reader bytes recordings named?)
   (%keep! bytes hash format)
-  (let ([written
-         (%transaction db
-           (lambda ()
-             ;; Another writer may have imported it since.
-             (or (%known db hash named?)
-                 (begin
-                   (when named? (sqlite-execute db "update entry set deleted = 0 where original = ?" hash))
-                   (sqlite-execute db
-                     "insert into original (hash, format, name, imported, rules, reader) values (?, ?, ?, ?, ?, ?)
-                        on conflict (hash) do update
-                        set format = excluded.format, rules = excluded.rules, reader = excluded.reader, failure = null"
-                     hash format (path-last path) (* 1000 (time-second (current-time 'time-utc)))
-                     rules-version (%file-format-version reader))
-                   (%write-recordings! db hash recordings)))))])
+  (let* ([before '()]
+         [written
+          (%transaction db
+            (lambda ()
+              ;; Another writer may have imported it since.
+              (or (%known db hash named?)
+                  (begin
+                    (set! before (%ids-of-original db hash))
+                    (when named? (sqlite-execute db "update entry set deleted = 0 where original = ?" hash))
+                    (sqlite-execute db
+                      "insert into original (hash, format, name, imported, rules, reader) values (?, ?, ?, ?, ?, ?)
+                         on conflict (hash) do update
+                         set format = excluded.format, rules = excluded.rules, reader = excluded.reader, failure = null"
+                      hash format (path-last path) (* 1000 (time-second (current-time 'time-utc)))
+                      rules-version (%file-format-version reader))
+                    (%write-recordings! db hash recordings)))))])
     (if (outcome? written)
         written
         (let* ([added (map (lambda (id) (%by-id db id)) (reverse written))]
                [overlaps (apply append (map (lambda (a) (%overlapping db a)) added))])
-          (%spawn-changed!)
+          (%spawn-changed! (%union before written))
           (%make-outcome 'added added overlaps #f)))))
+
+(define (%union ids others)
+  (append ids (filter (lambda (id) (not (memv id ids))) others)))
 
 (define (import-into! db path formats)
   "Imports the file at PATH on the connection DB, as for a walked folder: what was deleted stays deleted. FORMATS is the entries of activities/store:formats."
@@ -667,16 +685,17 @@
              (let ([bytes (call-with-port (open-file-input-port path) get-bytevector-all)])
                (unless (equal? hash (%hash bytes)) (errorf #f "the kept file is damaged"))
                (%recordings reader bytes))))])
-    (%transaction db
-      (lambda ()
-        (sqlite-execute db "update original set rules = ?, reader = ?, failure = ? where hash = ?"
-          rules-version (%file-format-version reader) (and (outcome? recordings) (outcome-reason recordings)) hash)
-        (unless (outcome? recordings) (%write-recordings! db hash recordings))))
-    (cond
-      [(outcome? recordings) recordings]
-      [else
-       (%spawn-changed!)
-       (%make-outcome 'added (%of-original db hash) '() #f)])))
+    (let ([before (%ids-of-original db hash)])
+      (%transaction db
+        (lambda ()
+          (sqlite-execute db "update original set rules = ?, reader = ?, failure = ? where hash = ?"
+            rules-version (%file-format-version reader) (and (outcome? recordings) (outcome-reason recordings)) hash)
+          (unless (outcome? recordings) (%write-recordings! db hash recordings))))
+      (cond
+        [(outcome? recordings) recordings]
+        [else
+         (%spawn-changed! (%union before (%ids-of-original db hash)))
+         (%make-outcome 'added (%of-original db hash) '() #f)]))))
 
 (for-each
   (lambda (entry)

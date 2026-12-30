@@ -5,7 +5,7 @@
           derived-figures derived-laps derived-series)
   (import (chezscheme))
 
-  (define rules-version 1)
+  (define rules-version 2)
 
   (define no-times "no times: a route, not a workout")
 
@@ -21,6 +21,11 @@
   (define moving-speed (/ 1000.0 3600.0))
   (define window 5.0)
   (define climb-step 1.0)
+  (define most-window 30.0)
+  ;; Noise in altitude up to this many metres is left to the step.
+  (define quiet-noise 0.5)
+  (define still-window 15.0)
+  (define still-radius 10.0)
   (define power-window 30.0)
   (define earth-radius 6371000.0)
   ;; The year 10000, in seconds from 1970.
@@ -56,7 +61,7 @@
            (and a b c d (fx< c 6)
                 (fx<= (fx+ (fx* 60 (fx+ (fx* 10 a) b)) (fx+ (fx* 10 c) d)) (fx* 14 60))))))
 
-  (define recording-keys '(sport start place zone name device figures series laps))
+  (define recording-keys '(sport start place zone name device figures series laps timed))
 
   (define (check-series x)
     (check-alist x 'series)
@@ -95,7 +100,8 @@
       (check 'start finite-real?)
       (check 'place (lambda (n) (and (fixnum? n) (fx> n 0))))
       (check 'name string?)
-      (check 'device string?))
+      (check 'device string?)
+      (check 'timed boolean?))
     (let ([zone (assq 'zone r)])
       (when (and zone (not (zone? (cdr zone))))
         (wrong "a zone is not +HH:MM or -HH:MM within 14 hours" (cdr zone))))
@@ -184,7 +190,9 @@
            (and (known? a1) (known? a2)
                 (great-circle a1 (ref series 'longitude i) a2 (ref series 'longitude j))))])))
 
-  (define (stretches series n)
+  ;; Where the file says when its timer stopped, a long gap it covered at a
+  ;; moving speed was recorded time.
+  (define (stretches series n timed?)
     (let* ([time (cond [(assq 'time series) => cdr] [else (make-flvector 0)])]
            [step (lambda (i) (fl- (flvector-ref time (fx+ i 1)) (flvector-ref time i)))]
            [limit (if (fx< n 2)
@@ -200,7 +208,7 @@
                               (let ([covered (ground series a i)])
                                 (or (not covered)
                                     (fl< (fl/ covered d) moving-speed)
-                                    (fl> d (flmax longest-gap limit))))))])
+                                    (and (not timed?) (fl> d (flmax longest-gap limit)))))))])
           (fxvector-set! of i (if new? (fx+ (fxvector-ref of a) 1) (fxvector-ref of a)))))))
 
   (define (stretch-ranges of n)
@@ -216,23 +224,115 @@
       (and (fx< i (flvector-length v))
            (or (known? (flvector-ref v i)) (loop (fx+ i 1))))))
 
-  (define (computed-distance series ranges n)
+  (define (mean-of v from to)
+    (do ([i from (fx+ i 1)] [sum 0.0 (fl+ sum (flvector-ref v i))])
+      ((fx> i to) (fl/ sum (fixnum->flonum (fx+ (fx- to from) 1))))))
+
+  (define (flhypot x y) (flsqrt (fl+ (fl* x x) (fl* y y))))
+
+  ;; The mean of V over the samples within SPAN seconds either side of each
+  ;; sample; times never go back.
+  (define (windowed-means time v span)
+    (let* ([m (flvector-length v)] [out (make-flvector m)] [sums (make-flvector (fx+ m 1) 0.0)])
+      (do ([k 0 (fx+ k 1)]) ((fx= k m))
+        (flvector-set! sums (fx+ k 1) (fl+ (flvector-ref sums k) (flvector-ref v k))))
+      (let loop ([j 0] [lo 0] [hi 0])
+        (if (fx< j m)
+            (let* ([t (flvector-ref time j)]
+                   [lo (let next ([lo lo]) (if (fl< (flvector-ref time lo) (fl- t span)) (next (fx+ lo 1)) lo))]
+                   [hi (let next ([hi hi]) (if (and (fx< (fx+ hi 1) m) (fl<= (flvector-ref time (fx+ hi 1)) (fl+ t span))) (next (fx+ hi 1)) hi))])
+              (flvector-set! out j (fl/ (fl- (flvector-ref sums (fx+ hi 1)) (flvector-ref sums lo))
+                                        (fixnum->flonum (fx+ (fx- hi lo) 1))))
+              (loop (fx+ j 1) lo hi))
+            out))))
+
+  (define (median-distance x y from to cx cy)
+    (median (map (lambda (i) (let ([k (fx+ from i)]) (flhypot (fl- (flvector-ref x k) cx) (fl- (flvector-ref y k) cy))))
+              (iota (fx+ (fx- to from) 1)))))
+
+  ;; Noise makes a receiver that stands still wander, kilometres in ten
+  ;; minutes of steps. It stands still where its mean position of half a
+  ;; minute stays near one place longer than walking out of there would take;
+  ;; the samples either side that are near it too join them.
+  (define (still-spans time x y)
+    (let* ([m (flvector-length x)]
+           [sx (windowed-means time x still-window)]
+           [sy (windowed-means time y still-window)]
+           [long (fl/ still-radius moving-speed)])
+      (define (core from to out)
+        (if (and (fx>= (fx- to from) 2) (fl> (fl- (flvector-ref time to) (flvector-ref time from)) long))
+            (cons (cons from to) out)
+            out))
+      (let loop ([k 1] [anchor 0] [cores '()])
+        (cond
+          [(fx>= k m) (widened x y (reverse (core anchor (fx- m 1) cores)))]
+          [(fl> (flhypot (fl- (flvector-ref sx k) (flvector-ref sx anchor))
+                         (fl- (flvector-ref sy k) (flvector-ref sy anchor)))
+                still-radius)
+           (loop (fx+ k 1) k (core anchor (fx- k 1) cores))]
+          [else (loop (fx+ k 1) anchor cores)]))))
+
+  (define (widened x y cores)
+    (let ([m (flvector-length x)])
+      (let loop ([cores cores] [free 0] [out '()])
+        (if (null? cores)
+            (reverse out)
+            (let* ([from (fxmax free (car (car cores)))] [to (cdr (car cores))])
+              (if (fx< (fx- to from) 2)
+                  (loop (cdr cores) free out)
+                  (let* ([cx (mean-of x from to)] [cy (mean-of y from to)]
+                         [radius (flmax still-radius (fl* 3.0 (median-distance x y from to cx cy)))]
+                         [near? (lambda (k) (fl<= (flhypot (fl- (flvector-ref x k) cx) (fl- (flvector-ref y k) cy)) radius))]
+                         [from (let back ([k from]) (if (and (fx> k free) (near? (fx- k 1))) (back (fx- k 1)) k))]
+                         [to (let on ([k to]) (if (and (fx< (fx+ k 1) m) (near? (fx+ k 1))) (on (fx+ k 1)) k))])
+                    (loop (cdr cores) (fx+ to 1) (cons (vector from to cx cy) out)))))))))
+
+  ;; The distance at each known position of one stretch, from TOTAL. Where the
+  ;; receiver stands still only the way to that place and on from it counts.
+  (define (distances-along! out time lat lon known total)
+    (let* ([m (vector-length known)]
+           [at (lambda (k) (vector-ref known k))]
+           [t (make-flvector m)] [x (make-flvector m)] [y (make-flvector m)])
+      (let* ([lat0 (flvector-ref lat (at 0))] [lon0 (flvector-ref lon (at 0))]
+             [metres (fl/ (fl* earth-radius 3.141592653589793) 180.0)]
+             [across (fl* metres (flcos (fl/ (fl* lat0 3.141592653589793) 180.0)))])
+        (do ([k 0 (fx+ k 1)]) ((fx= k m))
+          (let ([east (fl- (flvector-ref lon (at k)) lon0)])
+            (flvector-set! t k (flvector-ref time (at k)))
+            (flvector-set! x k (fl* across (cond [(fl> east 180.0) (fl- east 360.0)] [(fl< east -180.0) (fl+ east 360.0)] [else east])))
+            (flvector-set! y k (fl* metres (fl- (flvector-ref lat (at k)) lat0))))))
+      (let loop ([k 0] [spans (still-spans t x y)] [total total])
+        (define (step)
+          (if (fx= k 0)
+              0.0
+              (great-circle (flvector-ref lat (at (fx- k 1))) (flvector-ref lon (at (fx- k 1)))
+                            (flvector-ref lat (at k)) (flvector-ref lon (at k)))))
+        (cond
+          [(fx= k m) total]
+          [(and (pair? spans) (fx= k (vector-ref (car spans) 0)))
+           (let* ([span (car spans)] [to (vector-ref span 1)] [cx (vector-ref span 2)] [cy (vector-ref span 3)]
+                  [reached (fl+ total (step))]
+                  [there (fl+ reached (flhypot (fl- (flvector-ref x k) cx) (fl- (flvector-ref y k) cy)))]
+                  [on (fl+ there (flhypot (fl- (flvector-ref x to) cx) (fl- (flvector-ref y to) cy)))])
+             (flvector-set! out (at k) reached)
+             (do ([i (fx+ k 1) (fx+ i 1)]) ((fx= i to)) (flvector-set! out (at i) there))
+             (flvector-set! out (at to) on)
+             (loop (fx+ to 1) (cdr spans) on))]
+          [else
+           (let ([total (fl+ total (step))])
+             (flvector-set! out (at k) total)
+             (loop (fx+ k 1) spans total))]))))
+
+  (define (computed-distance series time ranges n)
     (let ([out (make-flvector n missing)] [lat (assq 'latitude series)] [lon (assq 'longitude series)])
       (and lat (some-known? (cdr lat))
-           (let ([lat (cdr lat)] [lon (cdr lon)])
+           (begin
              (fold-left
                (lambda (total range)
-                 (let loop ([i (car range)] [last #f] [total total])
-                   (cond
-                     [(fx= i (cdr range)) total]
-                     [(known? (flvector-ref lat i))
-                      (let ([total (if last
-                                       (fl+ total (great-circle (flvector-ref lat last) (flvector-ref lon last)
-                                                                (flvector-ref lat i) (flvector-ref lon i)))
-                                       total)])
-                        (flvector-set! out i total)
-                        (loop (fx+ i 1) i total))]
-                     [else (loop (fx+ i 1) last total)])))
+                 (let ([known (indices-known (cdr lat) range)])
+                   (if (fx= (vector-length known) 0)
+                       total
+                       (distances-along! out time (cdr lat) (cdr lon) known total))))
                0.0 ranges)
              out))))
 
@@ -308,7 +408,35 @@
         ranges)
       out))
 
-  (define (smoothed time altitude ranges n)
+  ;; The spread of the noise in altitude from one sample to the next, from
+  ;; the median of its second differences, which a steady slope leaves 0.
+  (define (altitude-noise altitude ranges)
+    (let ([differences
+           (fold-left
+             (lambda (out range)
+               (let* ([known (indices-known altitude range)]
+                      [at (lambda (k) (flvector-ref altitude (vector-ref known k)))])
+                 (do ([k 1 (fx+ k 1)]
+                      [out out (cons (flabs (fl+ (at (fx- k 1)) (fl* -2.0 (at k)) (at (fx+ k 1)))) out)])
+                   ((fx>= k (fx- (vector-length known) 1)) out))))
+             '() ranges)])
+      ;; The median of a normal spread's absolute values is 0.6745 of it, and
+      ;; a second difference of noise spreads by the root of 6.
+      (if (null? differences) 0.0 (fl/ (median differences) (fl* 0.6745 (flsqrt 6.0))))))
+
+  ;; Noisy altitude is averaged longer, and climbs by more than what is left of
+  ;; its noise, or flat ground would climb hundreds of metres. Returns the
+  ;; seconds either side to average over and the least change that counts.
+  (define (smoothing time altitude ranges n)
+    (let ([noise (altitude-noise altitude ranges)])
+      (if (fl<= noise quiet-noise)
+          (cons window climb-step)
+          (let* ([span (flmin most-window (fl* window (flexpt (fl/ noise quiet-noise) 2.0)))]
+                 [apart (flmax 1.0 (median (map (lambda (i) (fl- (flvector-ref time (fx+ i 1)) (flvector-ref time i))) (iota (fx- n 1)))))]
+                 [averaged (fl+ 1.0 (fl/ (fl* 2.0 span) apart))])
+            (cons span (flmax climb-step (fl* 5.0 (fl/ noise (flsqrt averaged)))))))))
+
+  (define (smoothed time altitude ranges n span)
     (let ([out (make-flvector n missing)])
       (for-each
         (lambda (range)
@@ -318,8 +446,8 @@
             (let loop ([j 0] [lo 0] [hi 0])
               (when (fx< j m)
                 (let* ([t (at j)]
-                       [lo (let next ([lo lo]) (if (fl< (at lo) (fl- t window)) (next (fx+ lo 1)) lo))]
-                       [hi (let next ([hi hi]) (if (and (fx< (fx+ hi 1) m) (fl<= (at (fx+ hi 1)) (fl+ t window))) (next (fx+ hi 1)) hi))])
+                       [lo (let next ([lo lo]) (if (fl< (at lo) (fl- t span)) (next (fx+ lo 1)) lo))]
+                       [hi (let next ([hi hi]) (if (and (fx< (fx+ hi 1) m) (fl<= (at (fx+ hi 1)) (fl+ t span))) (next (fx+ hi 1)) hi))])
                   (let sum ([k lo] [total 0.0])
                     (if (fx<= k hi)
                         (sum (fx+ k 1) (fl+ total (flvector-ref altitude (vector-ref known k))))
@@ -335,7 +463,7 @@
           (let ([x (flvector-ref v i)])
             (loop (fx- i 1) (if (known? x) (cons x out) out))))))
 
-  (define (climbed heights)
+  (define (climbed heights step)
     (if (null? heights)
         (values #f #f)
         (let loop ([rest (cdr heights)] [reference (car heights)] [up 0.0] [down 0.0])
@@ -343,8 +471,8 @@
               (values up down)
               (let ([v (car rest)])
                 (cond
-                  [(fl>= v (fl+ reference climb-step)) (loop (cdr rest) v (fl+ up (fl- v reference)) down)]
-                  [(fl<= v (fl- reference climb-step)) (loop (cdr rest) v up (fl+ down (fl- reference v)))]
+                  [(fl>= v (fl+ reference step)) (loop (cdr rest) v (fl+ up (fl- v reference)) down)]
+                  [(fl<= v (fl- reference step)) (loop (cdr rest) v up (fl+ down (fl- reference v)))]
                   [else (loop (cdr rest) reference up down)]))))))
 
   (define (mean v weight from to counts?)
@@ -401,12 +529,12 @@
         (cons (cons name v) (remp (lambda (p) (eq? (car p) name)) figures))
         figures))
 
-  (define (from-samples series weight heights from to)
+  (define (from-samples series weight heights step from to)
     (let* ([heights (known-between heights from to)]
            [average (lambda (name counts?)
                       (cond [(assq name series) => (lambda (p) (mean (cdr p) weight from to counts?))] [else #f]))]
            [positive (lambda (x) (fl> x 0.0))])
-      (let-values ([(up down) (climbed heights)])
+      (let-values ([(up down) (climbed heights step)])
         (list (cons 'climb up)
               (cons 'descent down)
               (cons 'highest (and (pair? heights) (apply flmax heights)))
@@ -469,18 +597,19 @@
            [n (if (null? cleaned) 0 (flvector-length (cdr (assq 'time cleaned))))]
            [cleaned (if (fx= n 0) '() cleaned)]
            [time (if (fx= n 0) (make-flvector 0) (cdr (assq 'time cleaned)))]
-           [of (stretches cleaned n)]
+           [of (stretches cleaned n (field r 'timed #f))]
            [ranges (stretch-ranges of n)]
            [distance (cond
-                       [(assq 'distance cleaned) => (lambda (p) (if (some-known? (cdr p)) (cdr p) (computed-distance cleaned ranges n)))]
-                       [else (and (fx> n 0) (computed-distance cleaned ranges n))])]
+                       [(assq 'distance cleaned) => (lambda (p) (if (some-known? (cdr p)) (cdr p) (computed-distance cleaned time ranges n)))]
+                       [else (and (fx> n 0) (computed-distance cleaned time ranges n))])]
            [speed (cond
                     [distance (computed-speed time distance ranges n)]
                     [(assq 'speed cleaned) => cdr]
                     [else #f])]
            [weight (weights time ranges n)]
-           [heights (cond [(assq 'altitude cleaned) => (lambda (p) (smoothed time (cdr p) ranges n))]
-                          [else (make-flvector n missing)])]
+           [altitude (cond [(assq 'altitude cleaned) => cdr] [else (make-flvector n missing)])]
+           [smooth (if (fx< n 2) (cons window climb-step) (smoothing time altitude ranges n))]
+           [heights (smoothed time altitude ranges n (car smooth))]
            [intervals (moving-intervals time distance ranges)]
            [given (given-figures (field r 'figures '()))]
            [span (and (fx> n 0) (fl- (flvector-ref time (fx- n 1)) (flvector-ref time 0)))]
@@ -500,7 +629,7 @@
                          timer)]
              [total-distance (or (get given 'distance)
                                  (and distance (apply flmax (known-between distance 0 n))))]
-             [figures (add-computed given (from-samples cleaned weight heights 0 n))]
+             [figures (add-computed given (from-samples cleaned weight heights (cdr smooth) 0 n))]
              [figures (with (with (with (with figures 'elapsed-time elapsed) 'timer-time timer) 'moving-time moving)
                         'distance total-distance)]
              [figures (speed-figures figures total-distance
@@ -537,7 +666,7 @@
                                 [lap-distance (or (get given 'distance)
                                                   (and distance
                                                        (fl- (read-distance time distance to n) (read-distance time distance from n))))]
-                                [figures (add-computed given (from-samples cleaned weight heights (first-at time from n) (first-at time to n)))]
+                                [figures (add-computed given (from-samples cleaned weight heights (cdr smooth) (first-at time from n) (first-at time to n)))]
                                 [figures (with (with (with (with figures 'elapsed-time elapsed) 'timer-time timer) 'moving-time moving)
                                            'distance lap-distance)]
                                 [figures (speed-figures figures lap-distance

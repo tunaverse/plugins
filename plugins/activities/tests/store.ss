@@ -12,7 +12,8 @@
 (register! 1)
 
 (define changes 0)
-(hooks:add! activities/store:changed (lambda () (set! changes (+ changes 1))))
+(define changed '())
+(hooks:add! activities/store:changed (lambda (ids) (set! changes (+ changes 1)) (set! changed (append changed ids))))
 
 (define (gzip! from to)
   (let ([bytes (call-with-port (open-file-input-port from) get-bytevector-all)])
@@ -158,3 +159,17 @@
           (lambda () (raise circle))
           (lambda () (raise (condition (make-message-condition 5))))
           (lambda () (errorf 'r two-places 1)))))
+
+(test "a change says which activities changed"
+  (let* ([path (write! (path "told.lst") (list (recording (day 40) 600)))]
+         [a (car (activities/store:outcome-activities (import! path)))]
+         [id (activities/store:activity-id a)]
+         [told (lambda (change!)
+                 (test-runner:wait-until (lambda () (memv id changed)))
+                 (set! changed '())
+                 (change!)
+                 (test-runner:wait-until (lambda () (pair? changed)))
+                 changed)])
+    (check-equal? (list id) (told (lambda () (activities/store:rename! a "Named"))))
+    (check-equal? (list id) (told (lambda () (activities/store:set-notes! a "noted"))))
+    (check-equal? (list id) (told (lambda () (activities/store:delete! a))))))
