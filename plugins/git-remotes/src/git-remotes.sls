@@ -16,7 +16,7 @@
 ;; next reaches it.
 (define-record-type %branch-state
   (sealed #t)
-  (fields branch upstream push-remote push-ref remotes remote-branches current-remote))
+  (fields branch upstream push-remote push-ref merged-only remotes remote-branches current-remote))
 
 (define %state #f)
 
@@ -48,6 +48,7 @@
          [push-remote (and branch (git:push-remote repository branch))]
          [state (make-%branch-state branch (and branch (git:upstream repository branch))
                                     push-remote (and push-remote (%push-ref repository branch push-remote))
+                                    (and push-remote (%merged-only repository branch push-remote))
                                     (git:remotes repository) (git:remote-branches repository) (git:current-remote repository))])
     (when (eq? repository %menu-repository)
       (set! %state state))))
@@ -65,10 +66,22 @@
 ;; which has one of these; a bare word is more likely a remote since gone.
 (define (%address? remote) (exists (lambda (c) (memv c '(#\: #\/))) (string->list remote)))
 
+;; A branch that merges a ref that is no branch, as a pull request's, with a
+;; push remote nothing can be pushed to, has no upstream and no push branch
+;; to pull, only that ref of its remote.
+(define (%branch-ref? ref) (and (fx> (string-length ref) 11) (string=? (substring ref 0 11) "refs/heads/")))
+
+(define (%merged-only repository branch push-remote)
+  (let ([merge (git:config repository (string-append "branch." branch ".merge"))]
+        [fetched (git:config repository (string-append "branch." branch ".remote"))])
+    (and merge fetched
+         (not (member push-remote (git:remotes repository)))
+         (not (%address? push-remote))
+         (not (%branch-ref? merge))
+         (cons fetched merge))))
+
 (define (%short-ref ref)
-  (if (and (fx> (string-length ref) 11) (string=? (substring ref 0 11) "refs/heads/"))
-      (substring ref 11 (string-length ref))
-      ref))
+  (if (%branch-ref? ref) (substring ref 11 (string-length ref)) ref))
 
 (define (%push-branch-description creating)
   (let ([remote (and %state (%branch-state-push-remote %state))] [branch (%branch-name)])
@@ -82,7 +95,11 @@
 
 (define (%push-description) (%push-branch-description (lambda (target) (string-append target ", creating it"))))
 
-(define (%pull-description) (%push-branch-description (lambda (target) (string-append (%push-remote-name) ", replacing non-existent"))))
+(define (%pull-description)
+  (cond
+    [(and %state (%branch-state-merged-only %state))
+     => (lambda (source) (string-append (cdr source) " of " (car source)))]
+    [else (%push-branch-description (lambda (target) (string-append (%push-remote-name) ", replacing non-existent")))]))
 
 (define (%upstream-description)
   (or (and %state (%branch-state-upstream %state)) "@{upstream}, creating it"))
@@ -187,11 +204,14 @@
     (void)))
 
 (commands:define-command (pull-from-push-remote [arguments (transient:arguments pull-menu)])
-  "Pulls from the branch P p would push to, setting the push-remote as P p does."
+  "Pulls from the branch P p would push to, setting the push-remote as P p does; where nothing can be pushed and the branch merges a ref that is no branch, pulls that."
   (%check 'git-remotes:pull-from-push-remote arguments)
   (let* ([repository (git-mode:current-repository)] [branch (%branch-of repository)]
          [remote (%push-remote! 'git-remotes:pull-from-push-remote repository branch)])
-    (%pull! repository arguments remote (%push-ref repository branch remote))))
+    (cond
+      [(%merged-only repository branch remote)
+       => (lambda (source) (%pull! repository arguments (car source) (cdr source)))]
+      [else (%pull! repository arguments remote (%push-ref repository branch remote))])))
 
 (define (%set-upstream! repository branch target)
   (git:run repository (list "branch" (string-append "--set-upstream-to=" target) branch)))

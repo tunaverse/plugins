@@ -184,6 +184,19 @@
   (check-equal? '("Set branch.named.pushRemote and push there (default origin): ") (car (push! "P C-u p")))
   (git! "repo" "checkout" "-q" "main"))
 
+(test "F p pulls the ref a branch merges when its push-remote can take no push and the ref is no branch, which the menu names"
+  (git! "repo" "push" "-q" "origin" "main:refs/pull/9/head")
+  (check-out! "pr-9" "origin" "nothing-to-push-to" "refs/pull/9/head")
+  (git-status-test:press! "F")
+  (test-runner:wait-until (lambda () (equal? "Pull into pr-9 from" (car (list-ref (transient-test:menu) 2)))))
+  (check-equal? '("p" "refs/pull/9/head of origin") (cadr (list-ref (transient-test:menu) 2)))
+  (git-status-test:press! "C-g")
+  (check-equal? (list '() (list "pull" "origin" "refs/pull/9/head")) (push! "F p"))
+  (check-equal? (list '() (list "push" "-v" "nothing-to-push-to" "refs/heads/pr-9:refs/heads/pr-9")) (push! "P p"))
+  (git! "repo" "config" "branch.pr-9.merge" "refs/heads/main")
+  (check-equal? (list '() (list "pull" "nothing-to-push-to" "refs/heads/pr-9")) (push! "F p"))
+  (git! "repo" "checkout" "-q" "main"))
+
 (test "git-remotes:pull-arguments sets the switches the pull menu starts with, and a pull adds --rebase when branch.BRANCH.rebase is true"
   (git! "repo" "checkout" "-q" "main")
   (options:set! git-remotes:pull-arguments '("--ff-only"))
