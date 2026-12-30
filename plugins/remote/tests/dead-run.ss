@@ -96,6 +96,18 @@
       (check-equal? #f (and (member id (directory-list folder)) #t))
       (remote-test:clean-up! home))))
 
+(test "a build lost from sight says so, and is found and shown whole by the next Tuna"
+  (let ([home (home "lost")])
+    (passes "dead-run/lost.ss" home)
+    (passes "dead-run/built.ss" home)
+    (remote-test:clean-up! home)))
+
+(test "a build lost from sight whose buffer was killed is not looked for again"
+  (let ([home (home "lost-killed")])
+    (passes "dead-run/lost-killed.ss" home)
+    (passes "dead-run/not-asked.ss" home)
+    (remote-test:clean-up! home)))
+
 (test "a second Tuna of a data folder is refused the build of the first, which keeps it"
   (test-runner:make-home! (getenv "HOME") "dead-run/init.ss")
   (remote-test:set-up!)

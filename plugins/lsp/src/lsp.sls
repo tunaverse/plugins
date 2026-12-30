@@ -1,6 +1,6 @@
 #!tuna
 (plugin lsp)
-(import (plugins) (ui) (jsonrpc) (projects) (files) (indentation) (buffers) (document) (views) (layout) (languages) (modes) (commands) (keys) (ask) (faces)
+(import (plugins) (ui) (jsonrpc) (projects) (paths) (files) (indentation) (buffers) (document) (views) (layout) (languages) (modes) (commands) (keys) (ask) (faces)
         (completion) (xref) (diagnostics) (docs-at-point) (status-line) (web) (syntax) (outline) (folding) (jobs) (processes) (haml)
         (json-rpc) (rename (only (chezscheme) format) (format %fmt)) (hooks) (options) (tables) (timers)
         (only (net) socket? socket-receive socket-send socket-shutdown! socket-close! make-socket-cancellation socket-cancel!)
@@ -1016,6 +1016,9 @@
 (define (%shut-down-since? asked name root)
   (fx< asked (fxmax %all-shut-down (hashtable-ref %shut-down (cons name root) 0))))
 
+;; A server here would read the file by its name here.
+(define (%elsewhere? path) (not (string=? (paths:computer path) "/")))
+
 (define (%ensure! b)
   (eq-hashtable-delete! %undrawn b)
   (eq-hashtable-delete! %refused b)
@@ -1023,6 +1026,7 @@
   (let* ([path (files:path b)] [mode (modes:major-mode b)] [language (languages:of mode)]
          [spec (and language (tables:ref language-servers language #f))])
     (cond
+      [(%elsewhere? path) (%release-all! b '())]
       [(not language)
        (%report-once! b 'no-language (%fmt "lsp: ~a has no language" mode))
        (%release-all! b '())]
@@ -1106,7 +1110,8 @@
          [else (attach! b name root)]))]
     [(b name root)
      (let ([description (%check-attaching b name)] [path (files:path b)] [root (and root (%with-slash root))])
-       (and (%resolve b name)
+       (and (not (%elsewhere? path))
+            (%resolve b name)
             (let* ([found (%find-conn name root)]
                    [conn (cond
                            [(not found) (%start! name description root (or root (%folder-of path)))]
@@ -1608,6 +1613,8 @@
   (let ([b (buffers:current)])
     (unless (and b (files:path b))
       (error 'lsp:start "The buffer visits no file"))
+    (when (%elsewhere? (files:path b))
+      (error 'lsp:start "Language servers for files on another computer are not supported yet"))
     (let ([running (%conns-of b)])
       (when (and (pair? running) (ask:yes-or-no? "Shut down the buffer's servers first? "))
         (for-each %disconnect! running)))

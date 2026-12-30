@@ -888,9 +888,12 @@ for group in $groups; do kill -s KILL -- \"-$group\" 2>/dev/null; done"
                    (process-stopped?-set! p #t)
                    (condition-broadcast (process-room p))
                    (or (process-link p) (and (process-native p) #t)))))
-      (if (process-link p)
-          (queue-frame! p frame-stop (bytevector))
-          (hang-up! p))))
+      (cond
+        ;; Also while it is not joined, so that the job that is to start it
+        ;; has been told something and is not started again elsewhere.
+        [(and (process-link p) (link-tell (process-link p))) => (lambda (tell) (tell (frame frame-stop (bytevector))))]
+        [(process-link p) (queue-frame! p frame-stop (bytevector))]
+        [else (hang-up! p)])))
 
   ;; A held program's foreground group is its holder's to read, so its
   ;; answer comes later, through answer.

@@ -281,7 +281,7 @@
   (emit (guard (c [#t (failure c)]) (encode-document (car input) (cdr input)))))
 
 ;; It writes over nothing but the text last read or written, or what the
-;; user has allowed, so it does no harm late.
+;; user has allowed, so it does no harm late, or twice.
 (jobs:define-disk-worker (%saver name input emit)
   (may-run-late)
   (import (files disk))
@@ -898,19 +898,13 @@
            (run-job who path e (lambda (result) (record-save! e version result))
              (lambda (on-result on-end)
                ;; The second job starts as the first gives its bytes, not
-               ;; when the saving task resumes, which a cancel can end. It
-               ;; fails as a job only when what runs it on another computer
-               ;; ended, and is made once more, since saving twice does no
-               ;; harm.
+               ;; when the saving task resumes, which a cancel can end.
                (let ([bytes #f])
                  (jobs:start %encoder (cons (buffers:document b) (entry-format e))
                    (lambda (v) (set! bytes v))
                    (lambda (ended)
                      (cond
-                       [(bytevector? bytes)
-                        (let save ([again? (not (string=? (paths:computer path) "/"))])
-                          (jobs:start %saver path (list bytes expected allowed) on-result
-                            (lambda (ended) (if (and again? (condition? ended)) (save #f) (on-end ended)))))]
+                       [(bytevector? bytes) (jobs:start %saver path (list bytes expected allowed) on-result on-end)]
                        [else (when bytes (on-result bytes)) (on-end ended)])))))))))
 
   (define (forget-killed! buffer)

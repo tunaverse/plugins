@@ -49,17 +49,12 @@
                        (test-runner:wait-until (lambda () (equal? "box waiting" (shown b))))
                        (buffers:replace! b 1 1 "typed ")
                        (test-runner:join saving)))])
-      (check-equal? '("on ssh:box: Tuna's remote server there ended while this ran") (map condition-message reports)))
+      (check-equal? '() (map condition-message reports)))
     (check-equal? #t (string=? saved (remote-test:read-text (there "a name.txt"))))
     (check-equal? (list #t #t "box") (list (string=? (string-append "typed " saved) (text b)) (buffers:modified? b) (shown b)))))
 
-(test "a visit under way when the server ends says so, and the next one logs in again"
-  (let ([raised #f])
-    (test-runner:reports-during
-      (lambda ()
-        (remote-test:kill-server!)
-        (guard (c [#t (set! raised (condition-message c))]) (files:visit (path "a third.txt")))))
-    (check-equal? "on ssh:box: Tuna's remote server there ended while this ran" raised))
+(test "a visit under way when the server ends logs in again and opens the file"
+  (remote-test:kill-server!)
   (check-equal? (path "a third.txt") (files:path (files:visit (path "a third.txt")))))
 
 (jobs:define-disk-worker (raising name input emit)
@@ -108,13 +103,56 @@
   (check-equal? 'noted (jobs:call noter (path "notes") "c"))
   (check-equal? "ac" (noted)))
 
-(test "a server that ends with a job leaves it not known, and one asked of the server that ended is not done"
+(define (wait-until-logged-out!)
+  (test-runner:wait-until (lambda () (not (exists (lambda (p) (string=? "ssh" (car (processes:command-line p)))) (processes:all))))))
+
+(test "a server that ends with a job leaves it not known, and one asked of the server that ended is done by the next"
   (let ([outcome (outcome-of
                    (lambda ()
                      (spawn-task (lambda (restore) (test-runner:wait-until (lambda () (string=? "acd" (noted)))) (remote-test:kill-server!)))
                      (jobs:call slow-noter (path "notes") "d")))])
     (check-equal? '("on ssh:box: Tuna's remote server there ended, and whether this was done is not known" #t) outcome))
   (remote-test:kill-server!)
-  (test-runner:wait-until (lambda () (not (exists (lambda (p) (string=? "ssh" (car (processes:command-line p)))) (processes:all)))))
-  (check-equal? '("on ssh:box: not done: Tuna's remote server there had ended" #f) (outcome-of (lambda () (jobs:call noter (path "notes") "e"))))
-  (check-equal? "acd" (noted)))
+  (wait-until-logged-out!)
+  (check-equal? 'noted (jobs:call noter (path "notes") "e"))
+  (check-equal? "acde" (noted)))
+
+(test "a job that never reached the server that ended is not done when one before it is not known"
+  (let ([f #f] [g #f])
+    (test-runner:reports-during
+      (lambda ()
+        (define (told-to! set) (lambda (c) (set (condition-message c))))
+        (jobs:start slow-noter (path "notes") "f" void (told-to! (lambda (m) (set! f m))))
+        (test-runner:wait-until (lambda () (string=? "acdef" (noted))))
+        (remote-test:ssh-first! "sleep 2")
+        (remote-test:kill-server!)
+        (wait-until-logged-out!)
+        (jobs:start noter (path "notes") "g" void (told-to! (lambda (m) (set! g m))))
+        (test-runner:wait-until (lambda () (and f g)))))
+    (remote-test:ssh-first! ":")
+    (check-equal? "on ssh:box: Tuna's remote server there ended, and whether this was done is not known" f)
+    (check-equal? "on ssh:box: not done: Tuna's remote server there had ended" g)
+    (files:visit (path "a fifth.txt"))
+    (check-equal? "acdef" (noted))))
+
+(jobs:define-disk-worker (server-killer name input emit)
+  (may-run-late)
+  (call-with-output-file name (lambda (p) (put-string p input)) 'append)
+  ((foreign-procedure "kill" (int int) int) ((foreign-procedure "getpid" () int)) 9)
+  (sleep (make-time 'time-duration 0 30)))
+
+(test "a reading that ends each server it runs on is started again once"
+  (check-equal? '("on ssh:box: Tuna's remote server there ended while this ran" #t) (outcome-of (lambda () (jobs:call server-killer (path "kills") "k"))))
+  (files:visit (path "a sixth.txt"))
+  (check-equal? "kk" (remote-test:read-text (there "kills"))))
+
+(test "a reading that has said something is not started again when its server ends"
+  (let* ([told '()] [tell (lambda (v) (set! told (cons (if (condition? v) (condition-message v) v) told)))])
+    (let ([j (jobs:start echo (path "") #f tell tell)])
+      (jobs:send! j 'said)
+      (test-runner:wait-until (lambda () (pair? told)))
+      (test-runner:reports-during
+        (lambda ()
+          (remote-test:kill-server!)
+          (test-runner:wait-until (lambda () (pair? (cdr told)))))))
+    (check-equal? '("on ssh:box: Tuna's remote server there ended while this ran" said) told)))

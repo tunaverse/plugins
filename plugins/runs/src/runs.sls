@@ -1,6 +1,6 @@
 #!tuna
 (plugin runs)
-(import (paths) (plugins) (processes) (buffers) (document) (views) (layout) (ui) (modes) (keys) (commands) (faces) (ask) (files)
+(import (paths) (plugins) (jobs) (processes) (buffers) (document) (views) (layout) (ui) (modes) (keys) (commands) (faces) (ask) (files)
         (timers) (ansi-colors) (hooks) (options) (tables) (saved)
         (only (datetime) format-date-time instant->zoned-date-time make-instant local-time-zone))
 
@@ -34,7 +34,7 @@
   "Called with a run's buffer and the start and end of the text written, after each piece of output, with the buffer current.")
 
 (hooks:define-hook ended
-  "Called once per run with its buffer and its end: 0, stopped, an exit code, -n for signal n, or the condition that kept the program from starting.")
+  "Called once per run with its buffer and its end: 0, stopped, an exit code, -n for signal n, or the condition that kept the program from starting or lost it from sight.")
 
 (tables:define-table keymap "Keys in a run's buffer.")
 
@@ -100,7 +100,9 @@
     (fields number (mutable process) command mode directory environment query-on-exit? started
             (mutable offset) (mutable end) (mutable ended-at) (mutable line-start) (mutable cr?)
             (mutable filter) (mutable stretches) (mutable killed?)
-            (mutable awaited)))                 ; the id of the program while its computer has yet to answer
+            ;; The id of the program while its computer has yet to answer,
+            ;; and once an ended run was lost from sight, as it may go on.
+            (mutable awaited)))
 
   (define runs (make-weak-eq-hashtable))
 
@@ -159,7 +161,8 @@
           [(eqv? end 0)
            (format "Run ~a at ~a, after ~,2f s" words at (- (run-ended-at r) (run-started r)))]
           [(or (fixnum? end) (eq? end 'stopped)) (format "Run ~a at ~a" words at)]
-          [else (format "Run ~a: ~a" words (end-message end))])
+          [else (string-append (format "Run ~a: ~a" words (end-message end))
+                  (if (run-awaited r) "\nThe next start of Tuna asks again." ""))])
         words
         (cond [(eqv? end 0) faces:success] [(eq? end 'stopped) faces:warning] [else faces:error]))))
 
@@ -294,6 +297,25 @@
               (buffers:with-buffer b (ended b end))
               (ended b end))))))
 
+  ;; Whether END, of a program Tuna followed, says that it follows it no
+  ;; more, and not that it ended.
+  (define (out-of-sight? end) (and (jobs:unanswered? end) (not (processes:program-gone? end))))
+
+  (define (program-ended! b r end)
+    (let ([entry (and (out-of-sight? end) (entry-of b r))])
+      (when entry
+        (run-awaited-set! r (%entry-id entry))
+        (await-entries! (list entry)))
+      (end-run! b r end #t)))
+
+  ;; Once the buffer of a run lost from sight is killed or shows another.
+  ;; The program is left alone, since another Tuna may have it.
+  (define (forget-lost! r)
+    (when (and (run-awaited r) (not (going? r)))
+      (set! awaited-entries (remp (lambda (e) (string=? (%entry-id e) (run-awaited r))) awaited-entries))
+      (run-awaited-set! r #f)
+      (save-runs!)))
+
   (define (stop-run! b r footer?)
     (cond
       [(run-process r) => processes:stop!]
@@ -335,7 +357,7 @@
                       (lambda ()
                         (processes:start (car line) (cdr line)
                           (receiver b r)
-                          (lambda (status) (end-run! b r status #t))
+                          (lambda (status) (program-ended! b r status))
                           program-options)))])
             (run-process-set! r p)
             (processes:close-input! p)
@@ -360,6 +382,7 @@
         (receive bytes end))))
 
   (define (prepared-buffer! b name r)
+    (when (and b (run-of b)) (forget-lost! (run-of b)))
     (let ([b (if b
                  (begin
                    (buffers:splice! b 0 (document:length (buffers:document b))
@@ -375,20 +398,22 @@
         (modes:set-major-mode (run-mode r) b))
       b))
 
+  ;; What the next Tuna needs to find the going run R of B, or #f when it
+  ;; could not.
+  (define (entry-of b r)
+    (and (going? r) (run-process r) (processes:held? (run-process r)) (buffers:live? b)
+         (vector (buffers:name b) (processes:id (run-process r)) (run-command r) (run-directory r)
+                 (run-environment r) (run-query-on-exit? r) (run-mode r) (run-started r))))
+
   (define (save-runs!)
     (saved:set! %runs
       (append awaited-entries
         (filter values
-          (map (lambda (entry)
-                 (let ([b (car entry)] [r (cdr entry)])
-                   (and (going? r) (run-process r) (processes:held? (run-process r)) (buffers:live? b)
-                        (vector (buffers:name b) (processes:id (run-process r)) (run-command r) (run-directory r)
-                                (run-environment r) (run-query-on-exit? r) (run-mode r) (run-started r)))))
+          (map (lambda (shown) (entry-of (car shown) (cdr shown)))
                (let-values ([(bs rs) (hashtable-entries runs)])
                  (map cons (vector->list bs) (vector->list rs))))))))
 
-  ;; Those of the last Tuna whose computers have yet to say whether they
-  ;; still run.
+  ;; Those whose computers have yet to say whether they still run.
   (define awaited-entries '())
   (define (await-entries! entries) (set! awaited-entries (append awaited-entries entries)))
   (define (entry-answered! entry) (set! awaited-entries (remq entry awaited-entries)))
@@ -406,7 +431,7 @@
   (define (reattach-run! b r id)
     (let ([p (call-as-owner %self
                (lambda ()
-                 (processes:reattach id (receiver b r) (lambda (status) (end-run! b r status #t)) 0)))])
+                 (processes:reattach id (receiver b r) (lambda (status) (program-ended! b r status)) 0)))])
       (cond
         ;; Stopped, or its buffer killed, while its computer was asked.
         [(not (going? r)) (when p (processes:stop! p))]
@@ -423,7 +448,10 @@
     (let* ([remade (remake-run! entry)] [b (car remade)] [r (cdr remade)])
       (run-awaited-set! r (%entry-id entry))
       (buffers:with-buffer b (started b))
-      (let ([p (guard (c [(not (cancelled? c)) (run-awaited-set! r #f) (end-run! b r c #t) (raise c)])
+      (let ([p (guard (c [(not (cancelled? c))
+                           (when (processes:program-gone? c) (run-awaited-set! r #f))
+                           (end-run! b r c #t)
+                           (raise c)])
                  (reattach-run! b r (%entry-id entry)))])
         (run-awaited-set! r #f)
         p)))
@@ -432,6 +460,7 @@
     (let ([r (run-of b)])
       (when r
         (run-killed?-set! r #t)
+        (forget-lost! r)
         (when (going? r) (stop-run! b r #f))
         (eq-hashtable-delete! runs b))))
 

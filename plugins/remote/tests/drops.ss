@@ -6,8 +6,6 @@
 (define (there name) (string-append remote-test:box "/" name))
 (define (path name) (string-append "/ssh:box:" (there name)))
 
-(define ended "on ssh:box: Tuna's remote server there ended while this ran")
-
 (define (messages-during thunk) (map condition-message (test-runner:reports-during thunk)))
 
 (jobs:define-disk-worker (name-of name input emit)
@@ -51,7 +49,7 @@
   (let ([told '()])
     (set! at-server-end
       (lambda () (jobs:start name-of (path "later") #f (lambda (v) (set! told (cons v told))) (lambda (e) (set! told (cons e told))))))
-    (check-equal? (list ended) (messages-during (lambda () (remote-test:kill-server!) (check (saves? "1 ")))))
+    (check-equal? '() (messages-during (lambda () (remote-test:kill-server!) (check (saves? "1 ")))))
     (test-runner:wait-until (lambda () (= 2 (length told))))
     (check-equal? (list #f (there "later")) told)))
 
@@ -64,7 +62,7 @@
 (test "words of a login that came about, as after a mistyped password, are no refusal when its connection ends"
   (remote-test:ssh-first! "echo 'Permission denied, please try again.' >&2; echo 'cat: /etc/motd.d/x: Permission denied' >&2; echo 'x: Permission denied (publickey).' >&2")
   (messages-during (lambda () (remote-test:kill-server!) (check (saves? "3 "))))
-  (check-equal? (list ended) (messages-during (lambda () (remote-test:kill-server!) (check (saves? "4 "))))))
+  (check-equal? '() (messages-during (lambda () (remote-test:kill-server!) (check (saves? "4 "))))))
 
 (test "a login that asks the user waits for the answer, however long the logins before took"
   (remote-test:ssh-first! "\"$SSH_ASKPASS\" 'Password: ' > /dev/null || exit 255")

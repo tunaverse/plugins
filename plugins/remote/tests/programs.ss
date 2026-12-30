@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (options) (timers) (jobs) (processes) (runs) (buffers) (remote) (remote-test) (processes-test recorder) (processes-test family))
+(import (tuna) (test) (test-runner) (options) (timers) (jobs) (processes) (runs) (buffers) (files) (remote) (remote-test) (processes-test recorder) (processes-test family))
 
 (remote-test:set-up!)
 (remote-test:answer! (lambda () #t))
@@ -58,6 +58,32 @@
               ("on ssh:box: not done: the program never started" #f)
               ("on ssh:box: not done: Tuna's remote server there had ended" #f))))))
     '(0 .03 .07 .12 .2)))
+
+(define (wait-until-logged-out!)
+  (test-runner:wait-until (lambda () (not (exists (lambda (p) (string=? "ssh" (car (processes:command-line p)))) (processes:all))))))
+
+(define (started-while-away! name)
+  (runs:start "*away*" (format "echo ran >> '~a'" (there name)) (processes:options [directory folder])))
+
+(test "a build asked for after the server ended runs once on the next, and one stopped before that never does"
+  (define (without-server act)
+    (test-runner:wait-until (lambda () (not (exists processes:held? (processes:all)))))
+    (remote-test:ssh-first! "sleep 2")
+    (remote-test:kill-server!)
+    (wait-until-logged-out!)
+    (let* ([logins (remote-test:logins)] [result (act)])
+      (test-runner:wait-until (lambda () (> (remote-test:logins) logins)))
+      (remote-test:ssh-first! ":")
+      result))
+  (let ([b (without-server (lambda () (started-while-away! "kept")))])
+    (test-runner:wait-until (lambda () (runs:status b)))
+    (check-equal? '(0 "ran\n") (list (runs:status b) (remote-test:read-text (there "kept")))))
+  (test-runner:reports-during
+    (lambda ()
+      (without-server (lambda () (runs:stop (started-while-away! "dropped"))))
+      (files:visit (string-append folder "/after the stop.txt"))
+      (timers:sleep 2)))
+  (check-equal? #f (file-exists? (there "dropped"))))
 
 (test "a stop given while the connection is down is kept, and ends the build once the computer is reached"
   (let* ([pids-file (there "stopped")]

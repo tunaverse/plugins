@@ -61,9 +61,12 @@
   (fields name id lock jobs (mutable left) (mutable line) (mutable process) (mutable last-job) (mutable state) (mutable asking?)
           (mutable held) (mutable reason)))
 
+;; START is the message that starts the job and when it was asked for, while
+;; the job may be started again: once, and only before it has said or been
+;; sent anything, since another could not go on from there.
 (define-record-type %job
   (sealed #t)
-  (fields number may-run-late? on-message on-end))
+  (fields (mutable number) may-run-late? on-message on-end (mutable start)))
 
 (define %computers (make-hashtable string-hash string=?))
 
@@ -170,6 +173,44 @@
   (vector-for-each (lambda (j) (when (<= (%job-number j) last) (%end! c j (ended j))))
     (hashtable-values (%computer-jobs c))))
 
+(define (%next-number! c)
+  (let ([n (+ 1 (%computer-last-job c))])
+    (%computer-last-job-set! c n)
+    n))
+
+;; Under a number of its own, since the line may already have told of the
+;; end of another server, and of every job up to a number, before it hears
+;; of this.
+(define (%start-again! c j)
+  (let* ([start (%job-start j)] [message (vector-copy (car start))] [n (%next-number! c)])
+    (hashtable-delete! (%computer-jobs c) (%job-number j))
+    (hashtable-set! (%computer-jobs c) n j)
+    (%job-number-set! j n)
+    (%job-start-set! j #f)
+    (vector-set! message 1 n)
+    (%send! c message (cdr start))))
+
+;; The jobs up to LAST went with the server, and those of UNWRITTEN never
+;; reached it. What may run late does no harm twice. A command is started
+;; again only when none was lost and none went to the next server before
+;; it, since the order may matter, as of a commit and its staging.
+(define (%server-ended! c last unwritten)
+  (define (never-came? j) (memv (%job-number j) unwritten))
+  (let*-values ([(all) (vector->list (hashtable-values (%computer-jobs c)))]
+                [(lost later) (partition (lambda (j) (<= (%job-number j) last)) all)]
+                [(jobs) (list-sort (lambda (a b) (< (%job-number a) (%job-number b))) lost)]
+                [(commands?)
+                 (and (for-all %job-may-run-late? later)
+                      (for-all (lambda (j) (or (%job-may-run-late? j) (and (%job-start j) (never-came? j)))) jobs))])
+    (for-each
+      (lambda (j)
+        (cond
+          [(and (%job-start j) (or (%job-may-run-late? j) commands?)) (%start-again! c j)]
+          [(%job-may-run-late? j) (%end! c j (%unanswered "Tuna's remote server there ended while this ran"))]
+          [(never-came? j) (%end! c j (%failure "not done: Tuna's remote server there had ended"))]
+          [else (%end! c j (%unanswered "Tuna's remote server there ended, and whether this was done is not known"))]))
+      jobs)))
+
 (define (%refused-text c)
   (string-append "not connected: " (cdr (%computer-state c)) " (M-x remote:connect tries again)"))
 
@@ -201,13 +242,7 @@
          (let ([j (hashtable-ref (%computer-jobs c) (vector-ref (cdr action) 1) #f)])
            (when j (%end! c j (%failure "not done: it did not answer within 10 seconds")))))]
     [(unknown) (%tell-lost! c (cdr action) (jobs:loss not-known))]
-    [(new-server)
-     (%end-all! c (cadr action)
-       (lambda (j)
-         (cond
-           [(%job-may-run-late? j) (%unanswered "Tuna's remote server there ended while this ran")]
-           [(memv (%job-number j) (cddr action)) (%failure "not done: Tuna's remote server there had ended")]
-           [else (%unanswered "Tuna's remote server there ended, and whether this was done is not known")])))]
+    [(new-server) (%server-ended! c (cadr action) (cddr action))]
     [(failed)
      (%end-login! c)
      (%computer-state-set! c (cons 'refused (%computer-reason c)))
@@ -227,6 +262,7 @@
 (define (%hear! c message)
   (let ([j (hashtable-ref (%computer-jobs c) (vector-ref message 1) #f)])
     (when j
+      (%job-start-set! j #f)
       (case (vector-ref message 0)
         [(result) ((%job-on-message j) (vector-ref message 2))]
         [(end) (%end! c j (%ending (vector-ref message 2)))])))
@@ -469,10 +505,14 @@
 
 (define (%start-job name job on-message on-end)
   (let*-values ([(imports source names input may-run-late?) (apply values (vector->list job))]
-                [(c) (%computer-of name)] [(n) (+ 1 (%computer-last-job c))] [(j) (make-%job n may-run-late? on-message on-end)])
-    (define (running?) (eq? j (hashtable-ref (%computer-jobs c) n #f)))
+                [(c) (%computer-of name)] [(n) (%next-number! c)] [(message) (vector 'start n '() imports source names input)]
+                [(j) (make-%job n may-run-late? on-message on-end #f)])
+    (define (running?) (eq? j (hashtable-ref (%computer-jobs c) (%job-number j) #f)))
+    (define spoken-to? #f)
+    (define (speaks!)
+      (set! spoken-to? #t)
+      (%job-start-set! j #f))
     (define (end-soon! ended) (spawn-task (lambda (restore) (when (running?) (%end! c j ended)))))
-    (%computer-last-job-set! c n)
     (hashtable-set! (%computer-jobs c) n j)
     (cond
       [(pair? (%computer-state c)) (end-soon! ((%refused c (list n)) j))]
@@ -483,19 +523,24 @@
            [else
             (unless (or answer (%computer-asking? c)) (%ask! c))
             (%once-asked! c
-              (lambda () (%say! c (vector 'start n '() imports source names input) (and (not may-run-late?) (clock-with-sleep)))))]))])
+              (lambda ()
+                (let ([asked (and (not may-run-late?) (clock-with-sleep))])
+                  (unless spoken-to? (%job-start-set! j (cons message asked)))
+                  (%say! c message asked))))]))])
     (values
       (lambda (v age on-lost)
-        (let ([message (vector 'send n v)] [asked (and age (- (clock-with-sleep) age))])
+        (speaks!)
+        (let ([message (vector 'send (%job-number j) v)] [asked (and age (- (clock-with-sleep) age))])
           (cond
             [(and asked (not on-lost)) (%once-asked! c (lambda () (jobs:send! (%computer-line c) (vector 'say-or-drop message asked))))]
             [else
              (when on-lost (eq-hashtable-set! %on-lost message on-lost))
              (%send! c message asked)])))
       (lambda ()
-        (%send! c (vector 'stop n) #f)
+        (speaks!)
+        (%send! c (vector 'stop (%job-number j)) #f)
         (end-soon! 'stopped))
-      (lambda () (%once-asked! c (lambda () (jobs:send! (%computer-line c) (vector 'go-on n))))))))
+      (lambda () (%once-asked! c (lambda () (jobs:send! (%computer-line c) (vector 'go-on (%job-number j)))))))))
 
 (jobs:define-disk-worker (%greeter name input emit)
   (may-run-late)

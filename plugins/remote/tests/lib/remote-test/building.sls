@@ -1,6 +1,6 @@
 #!tuna
 (plugin (remote-test building))
-(import (test-runner) (buffers) (document) (processes) (runs) (remote-test))
+(import (test-runner) (buffers) (document) (processes) (runs) (remote-test) (processes-test holding))
 
 ;; A build of some seconds on the pretended computer.
 (define (start!)
@@ -38,3 +38,14 @@
 (define (shown)
   (let* ([text (%text)] [start (+ (%index text "; exit 3\n" 0) 9)])
     (substring text start (+ (%index text "\n\nRun " start) 1))))
+
+;; Its holder does not answer in time once its server has ended.
+(define (lose!)
+  (test-runner:wait-until (lambda () (holds? "line 5\n")))
+  (let* ([b (buffers:find "*build*")] [holder (processes-test/holding:parent (processes:pid (runs:process b)))])
+    (processes-test/holding:stop-until-continued! holder)
+    (test-runner:reports-during
+      (lambda ()
+        (remote-test:kill-server!)
+        (test-runner:wait-until (lambda () (runs:status b)))))
+    (processes-test/holding:continue! holder)))
