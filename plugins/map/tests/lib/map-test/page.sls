@@ -37,7 +37,7 @@
     [(first)
      (let ([page (test-browser:open (page-options [width 1000] [height 800] [color-scheme (color-scheme light)])
                                     (string-append first stand-in))])
-       (cdp page "Network.setBlockedURLs" (list (cons "urls" (vector "*openfreemap*"))))
+       (cdp page "Network.setBlockedURLs" (list (cons "urls" (vector "*openfreemap*" "*arcgisonline*"))))
        page)]))
 
 (define (cdp page method parameters)
@@ -60,7 +60,7 @@
 ;; background went, and its points stand where its camera puts them.
 (define (wait-for-maps page n)
   (wait page (format "[...document.querySelectorAll('tuna-map')].filter((h) => h.querySelector('.map-point')
-                        && (h.querySelector('.maplibregl-ctrl-attrib') || !h.hasAttribute('ground')
+                        && (h.querySelector('.maplibregl-ctrl-attrib') || !h.getAttribute('ground')
                             || !h.querySelector('.map-note').hidden)).length === ~a" n)))
 
 ;; Read from where the points of known longitude are drawn, since a page

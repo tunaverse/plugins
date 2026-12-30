@@ -51,19 +51,107 @@
   .map-point {
     box-sizing: border-box;
     min-inline-size: 1rem;
-    padding-inline: var(--tuna-space-1);
+    padding-inline: var(--tuna-space-2);
     border: var(--tuna-border-width) solid var(--map-track-color, var(--tuna-accent));
     border-radius: var(--tuna-radius-full);
     background-color: var(--map-casing-color, var(--tuna-surface));
     color: var(--tuna-text);
-    font-size: 0.625rem;
-    line-height: 0.875rem;
+    font-size: 0.6875rem;
+    font-variant-numeric: tabular-nums;
+    line-height: 0.9375rem;
     text-align: center;
     white-space: nowrap;
   }
 
-  .map-point[hidden] {
+  .map-point[data-map-point] {
+    cursor: pointer;
+  }
+
+  tuna-map .maplibregl-marker.map-point {
+    z-index: 2;
+  }
+
+  tuna-map .maplibregl-marker.map-point[data-dot]:not([data-pointed]) {
+    z-index: 1;
+    min-inline-size: 0;
+    inline-size: 0.5625rem;
+    block-size: 0.5625rem;
+    padding: 0;
+    font-size: 0;
+  }
+
+  tuna-map .maplibregl-marker.map-point[data-pointed] {
+    z-index: 3;
+    border-width: var(--tuna-border-width-2);
+    background-color: var(--tuna-control);
+  }
+
+  tuna-map .maplibregl-marker.map-point[data-current] {
+    z-index: 4;
+    background-color: var(--map-current-background, var(--tuna-accent));
+    color: var(--map-current-text, var(--tuna-on-accent));
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .map-switches {
+    position: absolute;
+    inset-block-start: var(--tuna-space-2);
+    inset-inline: var(--tuna-space-2);
+    z-index: 5;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: start;
+    gap: var(--tuna-space-2);
+    pointer-events: none;
+    font-size: var(--tuna-font-size-ui-small);
+    line-height: 1.6;
+  }
+
+  .map-switches[hidden] {
     display: none;
+  }
+
+  .map-switch-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--tuna-space-1);
+    padding: var(--tuna-space-1);
+    border: var(--tuna-border-width) solid var(--tuna-border);
+    border-radius: var(--tuna-control-radius);
+    background-color: var(--tuna-surface);
+    color: var(--tuna-text);
+    pointer-events: auto;
+  }
+
+  .map-switches button {
+    margin: 0;
+    padding-inline: var(--tuna-space-2);
+    border: 0;
+    border-radius: var(--tuna-control-radius);
+    font: inherit;
+    color: inherit;
+    background-color: transparent;
+    cursor: pointer;
+  }
+
+  .map-switches button[aria-pressed="true"] {
+    background-color: var(--tuna-selected, var(--tuna-control));
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .map-legend-entry {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--tuna-space-1);
+    padding-inline: var(--tuna-space-2);
+  }
+
+  .map-swatch {
+    inline-size: 0.7em;
+    block-size: 0.7em;
+    border-radius: var(--tuna-radius-1);
+    background-color: var(--map-swatch-color, transparent);
   }
 
   .map-marker {
@@ -87,15 +175,19 @@
     margin: 0 0 var(--tuna-space-3) var(--tuna-space-3);
     border-color: var(--tuna-text-muted);
     border-width: 0 var(--tuna-border-width) var(--tuna-border-width);
-    background: none;
     color: var(--tuna-text-muted);
     font: inherit;
+  }
+
+  /* Both lie over the ground, whose names would run into their text. */
+  tuna-map .maplibregl-ctrl.maplibregl-ctrl-scale,
+  tuna-map .maplibregl-ctrl.maplibregl-ctrl-attrib {
+    background-color: color-mix(in oklab, var(--map-land, light-dark(oklch(from var(--tuna-gray-9) 0.972 0.004 100), oklch(from var(--tuna-gray-9) 0.225 0.005 260))) 80%, transparent);
   }
 
   tuna-map .maplibregl-ctrl.maplibregl-ctrl-attrib {
     margin: 0;
     padding-inline: var(--tuna-space-2);
-    background-color: color-mix(in oklab, var(--map-land, light-dark(oklch(from var(--tuna-gray-9) 0.972 0.004 100), oklch(from var(--tuna-gray-9) 0.225 0.005 260))) 80%, transparent);
     color: var(--tuna-text-muted);
   }
 

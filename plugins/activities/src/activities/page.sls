@@ -439,7 +439,7 @@
          (map:set-tracks! m tracks)
          (map:set-points! m (reading-marks reading))
          (buffers:with-buffer b (options:set-local! map:units (activities/text:units)))
-         (map:set-ground! m (not (%virtual? (%page-activity p))))
+         (map:set-ground! m (and (not (%virtual? (%page-activity p))) 'streets))
          (unless (%page-map p)
            (%page-map-set! p m)
            (%place-map! b (list (map:atom m)))))]

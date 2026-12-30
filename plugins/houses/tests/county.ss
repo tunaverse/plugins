@@ -1,0 +1,165 @@
+#!tuna
+(import (tuna) (test) (test-runner) (houses county) (houses-test fixtures))
+
+(define file (houses-test/fixtures:path "All.ZIP"))
+
+(define property houses-test/fixtures:property)
+(define building houses-test/fixtures:building)
+(define dwelling houses-test/fixtures:dwelling)
+(define floor houses-test/fixtures:floor)
+(define value houses-test/fixtures:value)
+(define charge houses-test/fixtures:charge)
+(define sale houses-test/fixtures:sale)
+
+(define (county!)
+  (houses-test/fixtures:county! file "2026-12-01"
+    (list (property "A" "12 N BIRCH LN" "" "Spokane")
+          (property "D" "14 N BIRCH LN" "" "Spokane")
+          (property "B" "16 N BIRCH LN" "" "Spokane")
+          (property "N" "18 N BIRCH LN" "" "Spokane")
+          (property "C1" "5 E ALDER CT # 1" "1" "Spokane")
+          (property "C2" "5 E ALDER CT # 2" "2" "Spokane")
+          (property "T1" "7 W ELM ST" "" "Spokane")
+          (property "T2" "7 W ELM ST" "" "Spokane")
+          (property "R" "10-12 W ELM ST" "" "Spokane")
+          (property "V" "30 W ELM ST" "" "Spokane")
+          (property "L" "32 W ELM ST" "" "Spokane")
+          (property "S" "400 NORTH ST" "" "Spokane Valley")
+          (property "G1" "40 W ELM ST" "" "Spokane")
+          (property "G2" "42 W ELM ST" "" "Spokane")
+          (property "I" "34 W ELM ST" "" "Spokane" '(11 . "Inactive")))
+    (list (dwelling "A" '(21 . "1.5"))
+          (building "A" "R02" "ATTGAR" "400")
+          (building "A" "R03" "POLEBLDG" "576" '(5 . "General Purpose Bldg Wood Pole Frame"))
+          (building "A" "R04" "EFP" "98" '(5 . "EFP"))
+          (building "A" "R05" "Wd Deck" "120")
+          (dwelling "D" '(23 . "None") '(31 . "Central air"))
+          (building "D" "R02" "DETGAR" "300")
+          (building "D" "R03" "DETGAR" "200")
+          (dwelling "B")
+          (building "B" "R02" "ATTGAR" "400")
+          (building "B" "R03" "DETGAR" "600")
+          (dwelling "N")
+          (dwelling "C1")
+          (dwelling "C2")
+          (dwelling "T1")
+          (dwelling "T2")
+          (dwelling "R")
+          (building "V" "R01" "DETGAR" "600")
+          (building "L" "R01" "MHOME" "900")
+          (dwelling "S")
+          (dwelling "I")
+          (dwelling "G1")
+          (dwelling "G2")
+          (building "G2" "R02" "DETGAR" "300"))
+    (list (floor "A" "1st Floor" "1200" "1200")
+          (floor "A" "Basement" "1100" "600")
+          (floor "A" "2nd Floor" "500" "500")
+          (floor "D" "1st Floor" "1000" "1000"))
+    (list (value "A" "2026" "100000") (value "A" "2026" "200000") (value "A" "2025" "999999"))
+    (list (charge "A" "2026" "Tax Principal" "1000.50") (charge "A" "2026" "Fee Principal" "20.00")
+          (charge "A" "2026" "Tax Interest" "5.00") (charge "A" "2025" "Tax Principal" "1.00"))
+    (list (sale "A" "2001-05-04" "90000.00" "Statutory Warranty Deed") (sale "A" "2020-06-07" "0.00" "Quit Claim Deed"))
+    (houses-test/fixtures:feature "G1" "BGAR1C" "Basement garage - 1 car")
+    (houses-test/fixtures:feature "G1" "AUTOOPEN" "Automatic Garage Door Opener")
+    (houses-test/fixtures:feature "G2" "IGAR" "Integral garage")))
+
+(define (lookup line city)
+  (houses/county:call-with-lookup (lambda (lookup) (lookup line city))))
+
+(define (parcel line city)
+  (let ([facts (lookup line city)])
+    (if (houses/county:facts? facts) (houses/county:facts-parcel facts) facts)))
+
+(test "without a county file, every home says there is none"
+  (check-equal? 'no-file (lookup "12 N Birch Ln" "Spokane")))
+
+(test "a parcel's facts are read from the county's tables"
+  (houses/county:build! (county!))
+  (let ([facts (lookup "12 N Birch Ln" "Spokane")])
+    (check-equal? 'attached (houses/county:facts-garage facts))
+    (check-equal? '(400 #f) (list (houses/county:facts-attached-area facts) (houses/county:facts-detached-area facts)))
+    ;; A porch and a deck are no building beside the house.
+    (check-equal? '(("General Purpose Bldg Wood Pole Frame" . 576)) (houses/county:facts-other facts))
+    (check-equal? '(yes yes) (list (houses/county:facts-porch facts) (houses/county:facts-deck facts)))
+    (check-equal? '(1950 1975 #f 1.5 "46 Ranch")
+      (list (houses/county:facts-built facts) (houses/county:facts-effective-year facts)
+            (houses/county:facts-remodeled facts) (houses/county:facts-stories facts)
+            (houses/county:facts-house-type facts)))
+    (check-equal? '(2300 1100 600)
+      (list (houses/county:facts-finished facts) (houses/county:facts-basement facts)
+            (houses/county:facts-basement-finished facts)))
+    (check-equal? '("Forced hot air-gas" "None" "Gable, Comp sh" "Concrete" "Avg" "G")
+      (list (houses/county:facts-heating facts) (houses/county:facts-cooling facts) (houses/county:facts-roof facts)
+            (houses/county:facts-foundation facts) (houses/county:facts-quality facts)
+            (houses/county:facts-condition facts)))
+    (check-equal? '(6000 300000 1020.5)
+      (list (houses/county:facts-lot facts) (houses/county:facts-assessed facts) (houses/county:facts-tax facts)))
+    (check-equal? '(("2020-06-07" 0 "Quit Claim Deed") ("2001-05-04" 90000 "Statutory Warranty Deed"))
+      (houses/county:facts-sales facts))))
+
+(test "garages are detached, attached, both or none"
+  (let ([facts (lookup "14 N Birch Ln" "Spokane")])
+    (check-equal? 'detached (houses/county:facts-garage facts))
+    (check-equal? 500 (houses/county:facts-detached-area facts))
+    (check-equal? 0 (houses/county:facts-basement facts)))
+  (check-equal? 'both (houses/county:facts-garage (lookup "16 N Birch Ln" "Spokane")))
+  (check-equal? 'none (houses/county:facts-garage (lookup "18 N Birch Ln" "Spokane"))))
+
+(test "a basement or integral garage is attached, its area unknown"
+  (let ([garage (lambda (line)
+                  (let ([facts (lookup line "Spokane")])
+                    (list (houses/county:facts-garage facts) (houses/county:facts-attached-area facts)
+                          (houses/county:facts-detached-area facts))))])
+    (check-equal? '(attached #f #f) (garage "40 W Elm St"))
+    (check-equal? '(both #f 300) (garage "42 W Elm St"))))
+
+(test "an address matches however its direction and suffix are written"
+  (check-equal? "A" (parcel "12 North Birch Lane" "spokane"))
+  (check-equal? "A" (parcel "12 N. Birch Ln." "Spokane"))
+  (check-equal? "S" (parcel "400 North Street" "Spokane Valley"))
+  (check-equal? 'none (parcel "400 North Street" "Spokane"))
+  (check-equal? "L" (parcel "32 W Elm St" "Spokane")))
+
+(test "a unit matches its own parcel, and nothing else"
+  (check-equal? "C1" (parcel "5 E Alder Ct # 1" "Spokane"))
+  (check-equal? "C2" (parcel "5 E Alder Court Unit 2" "Spokane"))
+  (check-equal? "C2" (parcel "5 E Alder Ct APT #2" "Spokane"))
+  (check-equal? 'none (parcel "5 E Alder Ct # 3" "Spokane"))
+  (check-equal? 'ambiguous (parcel "5 E Alder Ct" "Spokane"))
+  (check-equal? 'none (parcel "12 N Birch Ln # 2" "Spokane")))
+
+(test "two parcels at one address are ambiguous, and a range or a bare lot is no match"
+  (check-equal? 'ambiguous (parcel "7 W Elm St" "Spokane"))
+  (check-equal? 'none (parcel "10 W Elm St" "Spokane"))
+  (check-equal? 'none (parcel "12 W Elm St" "Spokane"))
+  (check-equal? "R" (parcel "10-12 W Elm St" "Spokane"))
+  (check-equal? 'none (parcel "30 W Elm St" "Spokane"))
+  (check-equal? 'none (parcel "34 W Elm St" "Spokane")))
+
+(define (database)
+  (call-with-port (open-file-input-port (string-append (getenv "HOME") "/.local/share/tuna/houses/county.sqlite"))
+    get-bytevector-all))
+
+(define (holds? bytes text)
+  (let ([part (string->utf8 text)])
+    (let loop ([i 0] [j 0])
+      (cond
+        [(= j (bytevector-length part)) #t]
+        [(= (+ i j) (bytevector-length bytes)) #f]
+        [(= (bytevector-u8-ref bytes (+ i j)) (bytevector-u8-ref part j)) (loop i (+ j 1))]
+        [else (loop (+ i 1) 0)]))))
+
+(test "owners are not kept"
+  (check (holds? (database) "BIRCH LN"))
+  (check (not (holds? (database) "Invented Owner"))))
+
+(test "a file that cannot be read leaves the county file in use"
+  (let ([broken (houses-test/fixtures:path "broken.zip")])
+    (houses-test/fixtures:zip! broken '(("curr_year_info.txt" "2027") ("curr_date_info.txt" "x|2027-01-01 00:00:00")))
+    (check-raises error? (houses/county:build! broken))
+    (call-with-output-file broken (lambda (p) (put-string p "not a zip")) 'replace)
+    (check-raises error? (houses/county:build! broken))
+    (houses-test/fixtures:county! broken "2027-01-01" '() '() '() '() '() '())
+    (check-raises error? (houses/county:build! broken)))
+  (check-equal? "A" (parcel "12 N Birch Ln" "Spokane")))

@@ -1,6 +1,6 @@
 #!tuna
 (import (tuna) (test) (test-runner) (test-user) (web) (buffers) (document) (views) (layout) (keys) (editing) (json)
-        (map) (map-test))
+        (ask) (options) (map) (map-test))
 
 (define client (test-user:client))
 
@@ -60,19 +60,61 @@
     (check-equal? '#(#(9.97 50.0 "w") #(10.03 50.0 "e")) (json-of host "points"))
     (check-equal? '#() (json-of host "marker"))
     (check-equal? #t (field (camera) "fit"))
-    (check-equal? "" (attribute host "ground"))))
+    (check-equal? "streets" (attribute host "ground"))))
 
 (test "the marker and the ground are drawn as they are set, and taken away"
   (map:set-marker! m '(10 . 50))
   (map:set-ground! m #f)
   (test-user:settle)
   (check-equal? '#(10.0 50.0) (json-of (car (hosts)) "marker"))
-  (check-equal? #f (attribute (car (hosts)) "ground"))
+  (check-equal? "" (attribute (car (hosts)) "ground"))
   (map:set-marker! m #f)
-  (map:set-ground! m #t)
+  (map:set-ground! m 'aerial)
   (test-user:settle)
   (check-equal? '#() (json-of (car (hosts)) "marker"))
-  (check-equal? "" (attribute (car (hosts)) "ground")))
+  (check-equal? "aerial" (attribute (car (hosts)) "ground"))
+  (map:set-ground! m 'streets)
+  (test-user:settle))
+
+(test "a keyed point, the selected one and the layers are drawn as they are set"
+  (map:set-points! m '((9.97 50.0 "w" 7) (10.03 50.0 "e" "east")))
+  (map:select-point! m 7)
+  (map:set-layers! m
+    (list (map:layer 'water "Water" "/published/water" "Made up" "kind"
+            (list (map:paint 'blue 0.5 "rivers" '("river")) (map:paint 'green 0.25 #f #f))))
+    '((water . "Water  w") (aerial . "Aerial  a")))
+  (map:show-layers! m '(water))
+  (test-user:settle)
+  (let ([host (car (hosts))])
+    (check-equal? '#(#(9.97 50.0 "w" 7) #(10.03 50.0 "e" "east")) (json-of host "points"))
+    (check-equal? '#(7) (json-of host "selected"))
+    (check-equal? '#("water") (json-of host "shown"))
+    (let ([paint (vector-ref (field (vector-ref (json-of host "layers") 0) "paints") 0)])
+      (check-equal? '#("river") (field paint "values")))
+    (check-equal? '("Water  w  l 1" "Aerial  a  v" "Streets  v")
+      (map (lambda (name) (field (json-of host "titles") name)) '("water" "aerial" "streets"))))
+  (map:select-point! m #f)
+  (map:set-layers! m '())
+  (map:show-layers! m '())
+  (map:set-points! m '((9.97 50.0 "w") (10.03 50.0 "e")))
+  (test-user:settle))
+
+(test "v switches the ground of a map given layers, and l shows the layer chosen by number"
+  (map:set-layers! m
+    (list (map:layer 'water "Water" "/published/water" "Made up" "kind" (list (map:paint 'blue 0.5 #f #f)))))
+  (at-map!)
+  (test-user:press! "v")
+  (check-equal? "aerial" (attribute (car (hosts)) "ground"))
+  (test-user:press! "v")
+  (check-equal? "streets" (attribute (car (hosts)) "ground"))
+  (options:set! ask:multiple-choice-reader
+    (lambda (question options . default) (ask:option-value (car options))))
+  (test-user:press! "l")
+  (check-equal? '(water) (map:shown-layers m))
+  (test-user:press! "l")
+  (check-equal? '() (map:shown-layers m))
+  (map:set-layers! m '())
+  (check-equal? '((map:choose-layer! "this map has no layers")) (reported (lambda () (test-user:press! "l")))))
 
 (test "setting tracks withdraws the addresses of the ones before"
   (let ([old (vector-ref (json-of (car (hosts)) "tracks") 0)])
@@ -146,6 +188,11 @@
   (check-raises assertion-violation? (map:set-points! m '((10 50 7))))
   (check-raises assertion-violation? (map:set-marker! m '(10 50)))
   (check-raises assertion-violation? (map:set-ground! m "no"))
+  (check-raises assertion-violation? (map:set-ground! m #t))
+  (check-raises assertion-violation? (map:set-points! m '((10 50 "w" 1.5))))
+  (check-raises assertion-violation? (map:select-point! m '()))
+  (check-raises assertion-violation? (map:paint 'blue 2 #f #f))
+  (check-raises assertion-violation? (map:set-layers! m '(water)))
   (check-raises assertion-violation? (map:make "buffer"))
   (check-raises assertion-violation? (map:atom "map")))
 

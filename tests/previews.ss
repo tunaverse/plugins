@@ -14,7 +14,7 @@
         (git-changes) (git-clone) (git-commit) (git-diff) (git-dired) (git-file) (git-file-tree) (git-ignore)
         (git-links) (git-log) (git-mode) (git-notes) (git-patches) (git-remotes) (git-sequence) (git-sparse-checkout)
         (git-stash) (git-status) (git-submodules) (git-subtree) (git-tags) (git-worktrees) (gitattributes) (gitignore)
-        (go) (grep) (hcl) (header-line) (help) (hooks) (html) (icons) (indentation) (ini) (inter) (ion) (isearch)
+        (go) (grep) (hcl) (header-line) (help) (hooks) (houses) (html) (icons) (indentation) (ini) (inter) (ion) (isearch)
         (javascript) (jetbrains-mono) (jobs) (json-language) (jsonrpc) (jump-history) (kdl) (key-bar) (keys) (kill-ring)
         (languages) (layout) (layout-float) (layout-split) (layout-tabs) (layout-tree) (lilex) (line-picker) (lisp-indentation) (lossage)
         (lsp) (lua) (lucide) (machine) (mail) (makefile) (map) (markdown) (markdown-completion) (material-icons) (metrics)
@@ -79,7 +79,8 @@
      views:scroll-down git-blame:show-or-scroll-down git-diff:show-or-scroll-down git-sequence:todo-show-or-scroll-down
      git-stash:show-or-scroll-down compilation-errors:show-next-error compilation-errors:show-previous-error
      diagnostics-list:next-diagnostic diagnostics-list:previous-diagnostic occur:show-next occur:show-previous
-     outline-list:next-entry outline-list:previous-entry next-error:next-error next-error:previous-error)
+     outline-list:next-entry outline-list:previous-entry next-error:next-error next-error:previous-error
+     houses:next-home houses:previous-home)
     ("It goes to a place only the text's structure tells, often one not drawn."
      chat:next-message chat:previous-message mail:next-message mail:previous-message conflicts:next conflicts:previous conflicts:merge-next conflicts:merge-previous
      diff-mode:hunk-next diff-mode:hunk-previous git-blame:next-chunk git-blame:previous-chunk
@@ -98,7 +99,7 @@
      database/row:next-field database/row:previous-field database/row:act-on-rows database/arranging:next-choice database/arranging:previous-choice
      database/form:next-field database/form:previous-field database/form:choose-next database/form:choose-previous database/structure:next-line database/structure:previous-line
      database/editing:previous-choice database/editing:next-choice database/editing:move-left database/editing:move-right
-     database/editing:forward-delete database/editing:backward-delete)))
+     database/editing:forward-delete database/editing:backward-delete houses:column-left houses:column-right)))
 
 (define (by-name names) (list-sort (lambda (a b) (string<? (symbol->string a) (symbol->string b))) names))
 

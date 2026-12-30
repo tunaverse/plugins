@@ -1,0 +1,432 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  /* A list in half a window and one at a larger text scale lay out alike, so what follows the width is asked in the view's
+     own text. */
+  .view:has(> .view-lines > .houses-list),
+  .header-line:has(.houses-columns) {
+    container: houses-list / inline-size;
+  }
+
+  .houses-list,
+  .houses-bar,
+  .houses-terms,
+  .houses-columns {
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  /* The mark of the home at point covers columns past the view's edge too, of which many may be shown. */
+  .houses-list {
+    min-inline-size: min-content;
+  }
+
+  .houses-cell,
+  .houses-list > .houses-note,
+  .houses-list > .houses-empty,
+  .houses-terms,
+  .header-line .houses-columns {
+    contain: inline-size;
+  }
+
+  .houses-columns,
+  .houses-row > .line {
+    display: grid;
+    align-items: baseline;
+    column-gap: var(--tuna-space-3);
+    grid-template-columns: var(--houses-columns, none);
+    padding-inline: var(--tuna-space-3);
+  }
+
+  .houses-row {
+    padding-block: var(--tuna-space-1);
+    border-radius: var(--tuna-control-radius);
+    cursor: default;
+  }
+
+  .houses-row[aria-current="true"] {
+    background-color: var(--tuna-selected);
+    color: var(--tuna-on-selected, inherit);
+  }
+
+  .houses-row > .line > br {
+    display: none;
+  }
+
+  /* A node's span has no box, so the cell is the grid's item. */
+  .houses-cell {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .houses-cell[data-end] {
+    text-align: end;
+  }
+
+  .houses-cell[data-column="price"] {
+    font-weight: var(--tuna-font-weight-medium);
+  }
+
+  .houses-row [data-unknown],
+  .houses-row[data-gone],
+  .houses-comment,
+  .houses-was,
+  .houses-count,
+  .houses-list .houses-note,
+  .houses-empty {
+    color: var(--tuna-text-muted);
+  }
+
+  .houses-row[data-gone] [data-column="address"] {
+    text-decoration: line-through;
+  }
+
+  .houses-tag {
+    padding-inline: var(--tuna-space-2);
+    border-radius: var(--tuna-control-radius);
+    background-color: var(--tuna-control);
+    color: var(--tuna-text-muted);
+    font-size: var(--tuna-font-size-ui-small);
+  }
+
+  .houses-comment {
+    font-style: italic;
+  }
+
+  .houses-trend[data-trend="down"] {
+    color: var(--tuna-success);
+  }
+
+  .houses-trend[data-trend="up"] {
+    color: var(--tuna-error);
+  }
+
+  .houses-list .houses-note,
+  .houses-empty {
+    padding: var(--tuna-space-1) var(--tuna-space-3);
+    white-space: normal;
+  }
+
+  .houses-list .houses-note[data-problem] {
+    color: var(--tuna-error);
+  }
+
+  .houses-empty p {
+    margin-block: var(--tuna-space-4) var(--tuna-space-3);
+  }
+
+  .houses-terms {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--tuna-space-2);
+    padding: var(--tuna-space-1) var(--tuna-space-3);
+  }
+
+  .houses-terms[data-editing] {
+    flex-wrap: nowrap;
+    margin: var(--tuna-space-1) var(--tuna-space-2);
+    border-radius: var(--tuna-control-radius);
+    background-color: var(--tuna-control);
+    outline: var(--tuna-border-width) solid var(--tuna-focus);
+    outline-offset: calc(-1 * var(--tuna-border-width));
+  }
+
+  .houses-filter-field {
+    flex: 1;
+    min-inline-size: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--tuna-space-3);
+    font-family: var(--tuna-font-code);
+  }
+
+  .houses-filter-field > [data-icon-set] {
+    line-height: 0;
+  }
+
+  .houses-filter-field > .line {
+    flex: 1;
+    white-space: pre;
+    overflow: hidden;
+  }
+
+  .houses-filter-text-hidden {
+    display: none;
+  }
+
+  .houses-term {
+    display: inline-flex;
+    align-items: center;
+    border-radius: var(--tuna-control-radius);
+    background-color: var(--tuna-control);
+    font-family: var(--tuna-font-code);
+    font-size: var(--tuna-font-size-ui-small);
+  }
+
+  .houses-term > button,
+  .houses-filter-hint,
+  .houses-tab,
+  .houses-heading,
+  .houses-search {
+    margin: 0;
+    border: 0;
+    border-radius: var(--tuna-control-radius);
+    font: inherit;
+    color: inherit;
+    background-color: transparent;
+  }
+
+  .houses-term > button {
+    padding: var(--tuna-space-1) var(--tuna-space-2);
+  }
+
+  .houses-term > button + button {
+    --tuna-icon-size: 0.75rem;
+    padding-inline: var(--tuna-space-1);
+    color: var(--tuna-text-muted);
+  }
+
+  .houses-filter-hint {
+    padding: var(--tuna-space-1) var(--tuna-space-3);
+    color: var(--tuna-text-muted);
+  }
+
+  .houses-terms > .houses-count {
+    margin-inline-start: auto;
+    padding-inline-start: var(--tuna-space-3);
+  }
+
+  .houses-columns {
+    padding-block: var(--tuna-space-1);
+    border-block-end: var(--tuna-border-width) solid var(--tuna-border);
+    color: var(--tuna-text-muted);
+  }
+
+  /* Over the view the header line draws the rule between the parts. */
+  .header-line .houses-columns {
+    border-block-end: 0;
+  }
+
+  .header-line:has(.houses-terms) {
+    border-block-end: 0;
+  }
+
+  .header-line-segment:has(> .houses-terms),
+  .header-line-segment:has(> .houses-columns) {
+    flex: 1;
+    min-inline-size: 0;
+  }
+
+  .houses-heading {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 0;
+    text-align: start;
+    /* The columns' widths are told in their own font's figures, so only the names are smaller. */
+    font-size: var(--tuna-font-size-ui-small);
+  }
+
+  .houses-heading[data-end] {
+    text-align: end;
+  }
+
+  .houses-heading[aria-sort] {
+    color: var(--tuna-text);
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .houses-heading [data-icon-set] {
+    /* An icon's own text has no size, so a length in em would draw nothing. */
+    --tuna-icon-size: var(--tuna-font-size-ui-small);
+    line-height: 0;
+    margin-inline-start: var(--tuna-space-1);
+  }
+
+  .header-line-segment:has(> .houses-bar) {
+    flex: 1;
+    min-inline-size: 0;
+  }
+
+  /* The tabs and the buttons keep their width; a long search gives way first. */
+  .houses-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--tuna-space-1) var(--tuna-space-3);
+    padding-block: var(--tuna-space-1);
+  }
+
+  .houses-tabs,
+  .houses-bar-end {
+    display: flex;
+    align-items: center;
+    gap: var(--tuna-space-1);
+    min-inline-size: 0;
+  }
+
+  .houses-search {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: var(--tuna-space-1) var(--tuna-space-3);
+    color: var(--tuna-text-muted);
+  }
+
+  .houses-tab {
+    padding: var(--tuna-space-1) var(--tuna-space-3);
+  }
+
+  .houses-tab[aria-current="true"] {
+    background-color: var(--tuna-control);
+    color: var(--tuna-text);
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .houses-tab > .houses-count {
+    font-weight: var(--tuna-font-weight-regular);
+  }
+
+  /* A list beside the page is narrow. */
+  @container houses-list (max-width: 40em) {
+    .houses-list,
+    .houses-columns {
+      font-size: var(--tuna-font-size-ui-small);
+    }
+
+    .houses-columns,
+    .houses-row > .line {
+      column-gap: var(--tuna-space-2);
+      padding-inline: var(--tuna-space-2);
+    }
+  }
+
+  /* The address keeps its room: the later of the first columns are left to the page. */
+  @container houses-list (30em < inline-size <= 43em) {
+    .houses-columns,
+    .houses-row > .line {
+      grid-template-columns: var(--houses-columns-narrow, none);
+    }
+
+    .houses-list [data-column="other"],
+    .houses-columns [data-column="other"] {
+      display: none;
+    }
+  }
+
+  @container houses-list (30em < inline-size <= 38em) {
+    .houses-columns,
+    .houses-row > .line {
+      grid-template-columns: var(--houses-columns-narrower, none);
+    }
+
+    .houses-list [data-column="reduced"],
+    .houses-columns [data-column="reduced"] {
+      display: none;
+    }
+  }
+
+  /* A narrow view draws a home on two lines: what it costs and where, then its figures, each under its name. */
+  @container houses-list (max-width: 30em) {
+    .houses-list {
+      min-inline-size: 0;
+    }
+
+    .houses-row > .line {
+      display: flex;
+      flex-wrap: wrap;
+      column-gap: var(--tuna-space-3);
+    }
+
+    .houses-row {
+      padding-block: var(--tuna-space-3);
+      border-block-end: var(--tuna-border-width) solid var(--tuna-border);
+    }
+
+    .houses-row > .line::after {
+      content: "";
+      order: 1;
+      flex-basis: 100%;
+    }
+
+    .houses-cell {
+      contain: none;
+      order: 2;
+      font-size: var(--tuna-font-size-ui-small);
+    }
+
+    .houses-cell[data-column="price"] {
+      order: 0;
+      font-size: var(--tuna-font-size-ui);
+      font-weight: var(--tuna-font-weight-semibold);
+    }
+
+    .houses-cell[data-column="address"] {
+      order: 0;
+      flex: 1;
+      font-size: var(--tuna-font-size-ui);
+    }
+
+    .houses-cell:not([data-column="price"], [data-column="address"])::after {
+      content: " " attr(data-label);
+      color: var(--tuna-text-muted);
+    }
+
+    .houses-cell[data-unknown]:not([data-column="garage"]) {
+      display: none;
+    }
+
+    .houses-cell[data-column="built"]::before {
+      content: attr(data-label) " ";
+      color: var(--tuna-text-muted);
+    }
+
+    .houses-cell[data-column="built"]::after {
+      content: none;
+    }
+
+    .houses-columns {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--tuna-space-1) var(--tuna-space-4);
+    }
+
+    .houses-columns > .houses-heading {
+      flex: none;
+    }
+
+    /* The names wrap, so they give the header line its height, and no row scrolls sideways for them to follow. */
+    .header-line-content:has(.houses-columns) {
+      position: static;
+      animation: none;
+      flex: 1;
+      inline-size: auto;
+      min-inline-size: 0;
+    }
+  }
+
+  .view:has(> .view-lines > .houses-map) {
+    container: houses-map / size;
+    --views-scroll-bar-gutter: auto;
+    --views-padding-inline: 0px;
+  }
+
+  .houses-map {
+    --map-block-size: 100cqb;
+  }
+}
+
+@layer preferences {
+  @media (forced-colors: active) {
+    .houses-row[aria-current="true"] {
+      outline: 1px solid Highlight;
+      outline-offset: -1px;
+    }
+  }
+}

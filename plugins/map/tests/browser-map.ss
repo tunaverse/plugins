@@ -104,7 +104,7 @@
   (test-runner:wait-until
     (lambda () (equal? (land-colour page) (map-test/page:above page "w"))))
   (check-equal? 0 (js "window.groundAsked"))
-  (map:set-ground! m #t)
+  (map:set-ground! m 'streets)
   (buffers:insert! b 1 "b")
   (applied!)
   (wait "document.querySelector('.maplibregl-ctrl-attrib') !== null"))
@@ -115,7 +115,7 @@
   (applied!)
   (wait "document.querySelector('.maplibregl-ctrl-attrib') === null")
   (js "localStorage.setItem('ground', 'no-tiles'); true")
-  (map:set-ground! m #t)
+  (map:set-ground! m 'streets)
   (buffers:insert! b 1 "d")
   (applied!)
   (wait "document.querySelector('.map-note').textContent === 'No background map' && !document.querySelector('.map-note').hidden")
@@ -143,7 +143,7 @@
   (js (format "localStorage.setItem('ground', 'tiles'); localStorage.setItem('tile', '~a');
                window.warned = 0; const warn = console.warn; console.warn = (...a) => { window.warned++; warn(...a); }; true"
               (web:file-url 'tile)))
-  (map:set-ground! m #t)
+  (map:set-ground! m 'streets)
   (buffers:insert! b 1 "f")
   (applied!)
   (wait "window.warned > 0")
@@ -161,3 +161,10 @@
                     window.fetch = (address, options) =>
                       String(address).startsWith('/published/') ? Promise.reject(new TypeError('gone')) : fetched(address, options);")])
     (map-test/page:wait failing "document.querySelector('.map-note')?.textContent === 'The track could not be loaded' && !document.querySelector('.map-note').hidden")))
+
+(test "a map given no layers yet has the buttons of its ground, and one never given any has none"
+  (check-equal? #t (js "document.querySelector('.map-switches').hidden"))
+  (map:set-layers! m '())
+  (buffers:insert! b 1 "g")
+  (applied!)
+  (wait "!document.querySelector('.map-switches').hidden && document.querySelector('.map-switches button[data-ground=\"aerial\"]').title === 'Aerial  v'"))

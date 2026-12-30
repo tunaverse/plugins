@@ -1,0 +1,248 @@
+@layer defaults, themes, preferences;
+
+@layer defaults {
+  .view:has(> .view-lines > .houses-page) {
+    container: houses-page / inline-size;
+  }
+
+  .houses-page {
+    display: flex;
+    flex-direction: column;
+    gap: var(--tuna-space-3);
+    max-inline-size: 60em;
+    padding-block-end: var(--tuna-space-4);
+    padding-inline: var(--tuna-space-4);
+    font-family: var(--tuna-font-ui);
+    font-size: var(--tuna-font-size-ui);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+
+  /* The address and what to do with the home stay in sight however far its facts are scrolled. */
+  .houses-header {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--tuna-space-2);
+    padding-block: var(--tuna-space-2);
+    background-color: var(--tuna-surface);
+  }
+
+  .houses-name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--tuna-space-3);
+  }
+
+  .houses-address {
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .houses-place,
+  .houses-reason,
+  .houses-source,
+  .houses-when,
+  .houses-per {
+    color: var(--tuna-text-muted);
+  }
+
+  .houses-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--tuna-space-1);
+  }
+
+  .houses-actions .ui-button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--tuna-space-2);
+    padding-inline: var(--tuna-space-3);
+    text-decoration: none;
+  }
+
+  .houses-actions kbd,
+  .houses-empty kbd {
+    font: inherit;
+    color: var(--tuna-text-muted);
+  }
+
+  .houses-photos {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--tuna-space-2);
+  }
+
+  /* The text between the figures would take a row of its own. */
+  .houses-photos > :not(figure) {
+    display: none;
+  }
+
+  .houses-photos figure {
+    position: relative;
+    margin: 0;
+    aspect-ratio: 3 / 2;
+    overflow: hidden;
+    border-radius: var(--tuna-control-radius);
+    background-color: var(--tuna-control);
+  }
+
+  .houses-photo {
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
+    object-fit: cover;
+  }
+
+  /* The photos from above are laid as tiles around the home. */
+  .houses-aerial img,
+  .houses-ahead img {
+    position: absolute;
+    max-inline-size: none;
+    inline-size: 128px;
+    block-size: 128px;
+  }
+
+  /* It lies on a photo, which is neither light nor dark. */
+  .houses-aerial figcaption {
+    color-scheme: dark;
+    position: absolute;
+    inset: auto 0 0 auto;
+    padding-inline: var(--tuna-space-2);
+    border-start-start-radius: var(--tuna-control-radius);
+    background-color: color-mix(in oklab, var(--tuna-surface) 65%, transparent);
+    color: var(--tuna-text);
+    font-size: var(--tuna-font-size-ui-tiny);
+  }
+
+  .houses-ahead {
+    display: none;
+  }
+
+  .houses-figures {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--tuna-space-4);
+  }
+
+  .houses-figures .houses-price {
+    font-size: 1.35em;
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .houses-figures .houses-per {
+    margin-inline-start: auto;
+  }
+
+  .houses-figures[data-trend="down"] .houses-was {
+    color: var(--tuna-success);
+  }
+
+  .houses-figures[data-trend="up"] .houses-was {
+    color: var(--tuna-error);
+  }
+
+  .houses-figures > :not([class]) {
+    display: none;
+  }
+
+  .houses-gone {
+    color: var(--tuna-error);
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .houses-facts {
+    columns: 2 18em;
+    column-gap: var(--tuna-space-6, var(--tuna-space-5));
+    margin: 0;
+  }
+
+  .houses-fact {
+    display: grid;
+    grid-template-columns: 7em minmax(0, 1fr);
+    break-inside: avoid;
+    line-height: 1.45;
+  }
+
+  .houses-fact dt {
+    color: var(--tuna-text-muted);
+  }
+
+  .houses-fact dd {
+    margin: 0;
+  }
+
+  .houses-fact[data-key] dd {
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .houses-section h2 {
+    margin-block: var(--tuna-space-2) var(--tuna-space-2);
+    padding-block-end: var(--tuna-space-1);
+    border-block-end: var(--tuna-border-width) solid var(--tuna-border);
+    font-size: inherit;
+    font-weight: var(--tuna-font-weight-semibold);
+  }
+
+  .houses-section ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* A node's span has no box, so each part of an entry is the flex's item. */
+  .houses-entry > .line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--tuna-space-4);
+    padding-block: var(--tuna-space-1);
+    white-space: pre-wrap;
+  }
+
+  .houses-label,
+  .houses-when,
+  .houses-value,
+  .houses-note,
+  .houses-source {
+    min-inline-size: 0;
+  }
+
+  /* The text between the parts keeps them apart in a copy; the gap does it on the page. */
+  .houses-entry > .line > :not([class]) {
+    display: none;
+  }
+
+  .houses-label,
+  .houses-when {
+    flex: 0 0 9em;
+    color: var(--tuna-text-muted);
+  }
+
+  .houses-report {
+    margin: 0;
+    white-space: pre-wrap;
+    color: var(--tuna-text-muted);
+    font-size: var(--tuna-font-size-ui-small);
+  }
+
+  .houses-page-map {
+    --map-block-size: 18rem;
+  }
+
+  @container houses-page (max-width: 30em) {
+    .houses-label,
+    .houses-when {
+      flex-basis: 100%;
+    }
+
+    .houses-photos {
+      grid-template-columns: 1fr;
+    }
+  }
+}

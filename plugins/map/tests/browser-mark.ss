@@ -1,5 +1,5 @@
 #!tuna
-(import (tuna) (test) (test-runner) (test-browser) (cdp page) (web) (buffers) (options) (tables) (design-tokens) (map) (map-test) (map-test page))
+(import (tuna) (test) (test-runner) (test-browser) (cdp page) (web) (hooks) (buffers) (options) (tables) (design-tokens) (map) (map-test) (map-test page))
 
 ;; Before any page opens, since a change of scripts reloads the pages.
 (call-with-output-file (string-append (getenv "HOME") "/.config/tuna/marking.js")
@@ -88,8 +88,51 @@
   (test-browser:wait-for-applied page)
   (test-runner:wait-until (lambda () (or (ends-with? (scale-text) "ft") (ends-with? (scale-text) "mi")))))
 
-(test "points without room beside the others are left out until there is some"
+(test "a point without room for its label beside the others is a dot until there is some"
   (map:set-points! m '((9.97 50.0 "w") (10.03 50.0 "e") (10.0301 50.0 "too near")))
   (test-browser:wait-for-applied page)
   (map-test/page:wait page "document.querySelectorAll('.map-point').length === 3")
-  (check-equal? '#(#f #f #t) (map-test/page:js page "[...document.querySelectorAll('.map-point')].map((e) => e.hidden)")))
+  (check-equal? '#(#f #f #t) (map-test/page:js page "[...document.querySelectorAll('.map-point')].map((e) => e.hasAttribute('data-dot'))")))
+
+(define pressed '())
+
+(hooks:add! map:point-pressed (lambda (m key) (set! pressed (cons key pressed))))
+
+(define switched 0)
+
+(hooks:add! map:switched (lambda (m) (set! switched (+ switched 1))))
+
+(define (press! selector)
+  (let-values ([(x y) (map-test/page:centre page selector)])
+    (map-test/page:click! page x y)))
+
+(test "a pressed point says its key, and the selected one and one pointed at elsewhere on the page are marked"
+  (map:set-points! m '((9.97 50.0 "w" 1) (10.03 50.0 "e" "east")))
+  (map:select-point! m "east")
+  (test-browser:wait-for-applied page)
+  (map-test/page:wait page "document.querySelector('.map-point[data-current]')?.textContent === 'e'")
+  (press! ".map-point[data-map-point=\"1\"]")
+  (test-runner:wait-until (lambda () (equal? '(1) pressed)) (lambda () pressed))
+  (map-test/page:js page "const row = document.body.appendChild(document.createElement('div'));
+                          row.dataset.mapPoint = '1'; row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); true")
+  (check-equal? "w" (map-test/page:js page "document.querySelector('.map-point[data-pointed]')?.textContent ?? null"))
+  (map-test/page:js page "document.body.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); true")
+  (check-equal? #f (map-test/page:js page "document.querySelector('.map-point[data-pointed]') !== null")))
+
+(test "a layer's button shows it in its paints with its legend, and a ground's button changes the ground"
+  (let* ([square "{\"type\":\"Feature\",\"properties\":{\"kind\":\"field\"},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[9.99,49.99],[10.01,49.99],[10.01,50.01],[9.99,50.01],[9.99,49.99]]]}}"]
+         [path (web:publish! (string->utf8 square) "application/geo+json" #f)]
+         [plain (map-test/page:colour-at page 10.0 50.0)])
+    (map:set-layers! m (list (map:layer 'fields "Fields" path "Made up" "kind" (list (map:paint 'green 1 "grass" '("field"))))))
+    (test-browser:wait-for-applied page)
+    (map-test/page:wait page "document.querySelector('.map-switches button[data-layer=fields]') !== null")
+    (check-equal? plain (map-test/page:colour-at page 10.0 50.0))
+    (press! ".map-switches button[data-layer=fields]")
+    (test-runner:wait-until (lambda () (equal? '(fields) (map:shown-layers m))))
+    (test-runner:wait-until
+      (lambda () (equal? (map-test/page:colour page "var(--tuna-green-9)") (map-test/page:colour-at page 10.0 50.0))))
+    (check-equal? "grass" (map-test/page:js page "document.querySelector('.map-legend-entry')?.textContent ?? null"))
+    (press! ".map-switches button[data-ground=aerial]")
+    (test-runner:wait-until (lambda () (eq? 'aerial (map:ground m))))
+    (map-test/page:wait page "document.querySelector('.maplibregl-ctrl-attrib').textContent.includes('Esri')")
+    (check-equal? 2 switched)))

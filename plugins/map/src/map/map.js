@@ -1,7 +1,12 @@
 import { rocket } from "datastar";
-import { report } from "tuna";
+import { event as send, report } from "tuna";
 
-const ground = "https://tiles.openfreemap.org/styles/positron";
+const streets = "https://tiles.openfreemap.org/styles/positron";
+const imagery = {
+  tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+  attribution: "Esri, Vantor, Earthstar Geographics, GIS User Community",
+};
+const grounds = [["streets", "Streets"], ["aerial", "Aerial"]];
 // A press that moves further is the map's own drag, not a click.
 const clickDistance = 3;
 const pointerReach = 24;
@@ -21,8 +26,8 @@ function loadMapLibre() {
   return library;
 }
 
-const loadGround = () =>
-  fetch(ground).then((answer) => {
+const loadStreets = () =>
+  fetch(streets).then((answer) => {
     if (!answer.ok) throw new Error(`${answer.status}`);
     return answer.json();
   });
@@ -42,6 +47,11 @@ function ask(id, change) {
   else asked.delete(id);
   followers.get(id)?.(Object.keys(change));
 }
+
+const numberOf = (host) => Number(host.id.split("-").at(-1));
+
+document.addEventListener("map-point-press", (e) => send({ type: "map-point", map: numberOf(e.target), key: e.detail.key }));
+document.addEventListener("map-switch", (e) => send({ type: "map-switch", map: numberOf(e.target), ...e.detail }));
 
 // SURE is false for a place that is only the last one known.
 export function mark(id, place, sure = true) {
@@ -78,6 +88,9 @@ const tokens = {
   path: ["--map-path", tone("stone", [0.74, 0.03, 70], [0.46, 0.02, 70])],
   text: ["--map-text", "var(--tuna-text)"],
   quiet: ["--map-quiet", "var(--tuna-text-muted)"],
+  // Light on a dark halo in both themes, since imagery is neither.
+  aerialText: ["--map-aerial-text", "oklch(from var(--tuna-gray-9) 0.99 0 0)"],
+  aerialHalo: ["--map-aerial-halo", "oklch(from var(--tuna-gray-9) 0.2 0 0 / 0.75)"],
   halo: ["--map-halo", `var(--map-land, ${land})`],
   track: ["--map-track-color", "var(--tuna-accent)"],
   casing: ["--map-casing-color", "var(--tuna-surface)"],
@@ -93,6 +106,9 @@ function shadeOf(step) {
   const low = Math.min(ramp.length - 2, Math.floor(at));
   return `color-mix(in oklch, ${ramp[low + 1]} ${Math.round((at - low) * 100)}%, ${ramp[low]})`;
 }
+
+// A layer's colour is categorical, so a theme sets it apart by layer.
+const layerColour = (layer, hue) => `var(--map-layer-${layer}-${hue}-color, var(--tuna-${hue}-9))`;
 
 // MapLibre reads neither oklch() nor light-dark(), which the tokens
 // compute to, so a probe resolves each and a pixel gives it in sRGB.
@@ -114,6 +130,7 @@ function colourReader(host) {
   return () => ({
     ...Object.fromEntries(Object.entries(tokens).map(([name, [token, fallback]]) => [name, resolved(`var(${token}, ${fallback})`)])),
     shades: Array.from({ length: shades }, (_, step) => resolved(shadeOf(step))),
+    layer: (name, hue) => resolved(layerColour(name, hue)),
   });
 }
 
@@ -221,16 +238,41 @@ function linesOf(runs, from, to, shares, colours) {
   return collection(lines);
 }
 
-function styleOf(background, data, c, { shares, stretch }) {
+// What VALUE says of the paint a feature's property is among the values of,
+// else of the paint that takes the rest.
+function byProperty(layer, value, none) {
+  const rest = layer.paints.find((paint) => paint.values === null);
+  const cases = layer.paints.filter((paint) => paint.values !== null).flatMap((paint) => [paint.values, value(paint)]);
+  const other = rest ? value(rest) : none;
+  return cases.length ? ["match", ["get", layer.property], ...cases, other] : other;
+}
+
+const shapeOf = (layer, c) => ({
+  id: `map-layer-${layer.name}`,
+  type: "fill",
+  source: `map-layer-${layer.name}`,
+  paint: {
+    "fill-color": byProperty(layer, (paint) => c.layer(layer.name, paint.hue), "rgba(0, 0, 0, 0)"),
+    "fill-opacity": byProperty(layer, (paint) => paint.opacity, 0),
+  },
+});
+
+function styleOf(background, data, c, { shares, stretch }, ground = "", layers = []) {
   const colour = ["coalesce", ["get", "colour"], c.track];
   const clear = stretch ? 0.5 : 1;
   const source = (geojson) => ({ type: "geojson", data: geojson });
+  const aerial = ground === "aerial";
+  const under = background ? recoloured(background.layers, c) : [];
+  const names = under.filter((layer) => layer.type === "symbol");
   return {
     version: 8,
     ...(background?.glyphs ? { glyphs: background.glyphs } : {}),
     ...(background?.sprite ? { sprite: background.sprite } : {}),
     sources: {
       ...background?.sources,
+      ...(aerial ? { "map-imagery": { type: "raster", tileSize: 256, maxzoom: 19, ...imagery } } : {}),
+      // MapLibre's worker resolves no relative address.
+      ...Object.fromEntries(layers.map((layer) => [`map-layer-${layer.name}`, { ...source(new URL(layer.address, location.href).href), attribution: layer.credit }])),
       "map-lines": source(linesOf(data.runs, 0, Infinity, shares, c)),
       "map-stretch": source(stretch ? linesOf(data.runs, ...stretch, shares, c) : collection([])),
       "map-joins": source(data.joins),
@@ -238,7 +280,9 @@ function styleOf(background, data, c, { shares, stretch }) {
     },
     layers: [
       { id: "map-land", type: "background", paint: { "background-color": c.land } },
-      ...(background ? recoloured(background.layers, c) : []),
+      ...(aerial ? [{ id: "map-imagery", type: "raster", source: "map-imagery" }] : under.filter((layer) => layer.type !== "symbol")),
+      ...layers.map((layer) => shapeOf(layer, c)),
+      ...(aerial ? names.map((layer) => ({ ...layer, paint: { ...layer.paint, "text-color": c.aerialText, "text-halo-color": c.aerialHalo } })) : names),
       { id: "map-casing", type: "line", source: "map-lines", layout: round, paint: { "line-color": c.casing, "line-width": width(2.1), "line-opacity": clear } },
       { id: "map-joins", type: "line", source: "map-joins", paint: { "line-color": c.track, "line-width": width(0.6), "line-dasharray": [1.5, 2] } },
       { id: "map-track", type: "line", source: "map-lines", layout: round, paint: { "line-color": colour, "line-width": width(1.15), "line-opacity": clear } },
@@ -272,20 +316,26 @@ rocket("tuna-map", {
   ignoredByMorph: "children",
   renderOnPropChange: false,
   // Rocket reads "null" as {}, so what there is none of is [].
-  props: ({ json, bool, string }) => ({
+  props: ({ json, string }) => ({
     tracks: json.default(() => []),
     bounds: json.default(() => []),
     points: json.default(() => []),
+    selected: json.default(() => []),
     marker: json.default(() => []),
     camera: json.default(() => ({ n: 0, by: null, fit: true })),
-    ground: bool,
+    ground: string.default(""),
+    switches: string.default(""),
+    layers: json.default(() => []),
+    shown: json.default(() => []),
+    titles: json.default(() => ({})),
     units: string.default("metric"),
   }),
-  render: ({ html }) => html`<div class="map-canvas"></div><div class="map-note" role="status" hidden></div>`,
+  render: ({ html }) => html`<div class="map-canvas"></div><div class="map-switches" hidden></div><div class="map-note" role="status" hidden></div>`,
   onFirstRender: ({ host, props, observeProps, cleanup }) => {
     const canvas = host.querySelector(".map-canvas");
     const note = host.querySelector(".map-note");
-    const number = Number(host.id.split("-").at(-1));
+    const switches = host.querySelector(".map-switches");
+    const number = numberOf(host);
     // Not randomUUID, which a page served over plain HTTP lacks.
     const me = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     const read = colourReader(host);
@@ -323,8 +373,10 @@ rocket("tuna-map", {
 
     const wanted = () => asked.get(host.id) ?? {};
 
+    const shownLayers = () => props.layers.filter((layer) => props.shown.includes(layer.name));
+
     const paint = () => {
-      if (styleReady) map.setStyle(styleOf(background, data, colours, wanted()), { diff: true });
+      if (styleReady) map.setStyle(styleOf(background, data, colours, wanted(), props.ground, shownLayers()), { diff: true });
     };
 
     // A narrow map has room for its background's credits and no more.
@@ -337,10 +389,11 @@ rocket("tuna-map", {
     };
 
     const attribute = () => {
-      if (background && !attribution) {
+      const credited = background || props.ground === "aerial" || shownLayers().length > 0;
+      if (credited && !attribution) {
         attribution = new lib.AttributionControl({ compact: false });
         map.addControl(attribution, "bottom-right");
-      } else if (!background && attribution) {
+      } else if (!credited && attribution) {
         map.removeControl(attribution);
         attribution = null;
       }
@@ -355,6 +408,8 @@ rocket("tuna-map", {
       say();
     };
 
+    // Either ground takes the streets' style, for the names over the
+    // imagery too.
     const followGround = () => {
       if (!map) return;
       if (!props.ground) {
@@ -365,9 +420,11 @@ rocket("tuna-map", {
         say();
         return;
       }
+      paint();
+      attribute();
       if (backgroundState !== "off") return;
       backgroundState = "loading";
-      loadGround().then(
+      loadStreets().then(
         (style) => {
           if (disposed || !props.ground || backgroundState !== "loading") return;
           backgroundState = "shown";
@@ -455,30 +512,116 @@ rocket("tuna-map", {
       );
     };
 
+    let switched = null;
+    const followSwitches = () => {
+      const layers = props.layers;
+      const drawn = JSON.stringify([props.switches, layers, props.shown, props.ground, props.titles]);
+      if (drawn === switched) return;
+      switched = drawn;
+      switches.hidden = !props.switches;
+      const button = (data, label, name, pressed) => {
+        const b = Object.assign(document.createElement("button"), { type: "button", tabIndex: -1, textContent: label, title: props.titles[name] ?? label });
+        b.setAttribute("aria-pressed", String(pressed));
+        Object.assign(b.dataset, data);
+        return b;
+      };
+      const group = (...children) => {
+        const box = element("map-switch-group");
+        box.append(...children);
+        return box;
+      };
+      const entries = shownLayers()
+        .flatMap((layer) => layer.paints.filter((paint) => paint.legend !== null).map((paint) => [layer.name, paint]))
+        .map(([name, paint]) => {
+          const entry = element("map-legend-entry", paint.legend);
+          const swatch = element("map-swatch");
+          swatch.style.setProperty("--map-swatch-color", layerColour(name, paint.hue));
+          entry.prepend(swatch);
+          return entry;
+        });
+      switches.replaceChildren(
+        group(...grounds.map(([name, label]) => button({ ground: name }, label, name, props.ground === name))),
+        ...(layers.length ? [group(...layers.map((layer) => button({ layer: layer.name }, layer.label, layer.name, props.shown.includes(layer.name))))] : []),
+        ...(entries.length ? [group(...entries)] : []),
+      );
+    };
+    switches.addEventListener("click", (event) => {
+      const b = event.target.closest("button");
+      if (b) host.dispatchEvent(new CustomEvent("map-switch", { bubbles: true, detail: { ...b.dataset } }));
+    });
+
+    let selected = null;
+    const followSelected = () => {
+      const key = props.selected[0];
+      let chosen = null;
+      for (const marker of points) {
+        const current = key !== undefined && marker.key === key;
+        marker.getElement().toggleAttribute("data-current", current);
+        if (current) chosen = marker;
+      }
+      thin();
+      if (chosen && key !== selected && !map.getBounds().contains(chosen.getLngLat())) map.easeTo({ center: chosen.getLngLat(), duration: 250 }, notByHand);
+      selected = key;
+    };
+
+    // Rows elsewhere on the page name a point by data-map-point, so that
+    // one pointed at is outlined with its point, with no round trip to Tuna
+    // and nothing set on what the server drew.
+    const outlines = document.createElement("style");
+    host.append(outlines);
+    let outlined = null;
+    const outline = (key) => {
+      if (key === outlined) return;
+      outlined = key;
+      for (const marker of points) marker.getElement().toggleAttribute("data-pointed", key !== null && String(marker.key) === key);
+      outlines.textContent = key === null ? "" : `[data-map-point="${CSS.escape(key)}"]:not(.map-point, [aria-current]) { background-color: var(--map-pointed-background, color-mix(in oklab, var(--tuna-text) 9%, transparent)); }`;
+    };
+    const over = (event) => {
+      const key = (event.target instanceof Element && event.target.closest("[data-map-point]")?.dataset.mapPoint) || null;
+      outline(points.some((m) => String(m.key) === key) ? key : null);
+    };
+    document.addEventListener("mouseover", over);
+
     const followPoints = () => {
       const drawn = JSON.stringify(props.points);
       if (drawn === pointsDrawn) return;
       pointsDrawn = drawn;
-      for (const marker of points) marker.remove();
-      points = props.points.map(([longitude, latitude, text]) =>
-        new lib.Marker({ element: element("map-point", text) }).setLngLat([longitude, latitude]).addTo(map),
-      );
+      const old = Map.groupBy(points, (marker) => marker.point);
+      points = props.points.map((given) => {
+        const point = JSON.stringify(given);
+        const same = old.get(point)?.pop();
+        if (same) return same;
+        const [longitude, latitude, text, key] = given;
+        const label = element("map-point", text);
+        if (key !== undefined) label.dataset.mapPoint = key;
+        const marker = new lib.Marker({ element: label }).setLngLat([longitude, latitude]).addTo(map);
+        marker.point = point;
+        marker.key = key;
+        return marker;
+      });
+      for (const markers of old.values()) for (const marker of markers) marker.remove();
       thin();
     };
 
-    // On a way taken twice the points would lie over each other, so those
-    // without room at this zoom, beside a track's ends and the points
-    // before them, are left out.
+    // Labels would lie over each other, so one without room at this zoom,
+    // beside a track's ends and the labels before it, is drawn as a dot. The
+    // selected point's label comes first and always shows.
     const thin = () => {
-      const kept = data.corners.map((corner) => ({ at: map.project(corner), half: 5 }));
-      for (const marker of points) {
-        const box = marker.getElement();
-        box.hidden = false;
-        const at = map.project(marker.getLngLat());
-        const half = box.offsetWidth / 2;
-        const free = kept.every((other) => Math.abs(other.at.x - at.x) > other.half + half + 2 || Math.abs(other.at.y - at.y) > other.half + box.offsetHeight / 2 + 2);
-        box.hidden = !free;
-        if (free) kept.push({ at, half });
+      const kept = data.corners.map((corner) => ({ at: map.project(corner), half: 5, high: 5 }));
+      const boxes = points.map((marker) => marker.getElement());
+      // Every size is read before any label is made a dot, as a read after a
+      // write lays the page out again.
+      for (const box of boxes) box.removeAttribute("data-dot");
+      const sizes = boxes.map((box) => [box.offsetWidth / 2, box.offsetHeight / 2]);
+      const current = boxes.findIndex((box) => box.hasAttribute("data-current"));
+      const order = [...boxes.keys()];
+      if (current > 0) order.unshift(...order.splice(current, 1));
+      for (const i of order) {
+        const at = map.project(points[i].getLngLat());
+        const [half, high] = sizes[i];
+        const free = i === current || kept.every((other) => Math.abs(other.at.x - at.x) > other.half + half + 2 || Math.abs(other.at.y - at.y) > other.high + high + 2);
+        boxes[i].toggleAttribute("data-dot", !free);
+        if (free) kept.push({ at, half, high });
       }
     };
 
@@ -533,8 +676,10 @@ rocket("tuna-map", {
       followPoints();
       followMarker();
       followGround();
+      followSwitches();
       followScale();
       followCamera();
+      followSelected();
     };
 
     let queued = false;
@@ -552,9 +697,14 @@ rocket("tuna-map", {
       "tracks",
       "bounds",
       "points",
+      "selected",
       "marker",
       "camera",
       "ground",
+      "switches",
+      "layers",
+      "shown",
+      "titles",
       "units",
     );
 
@@ -616,6 +766,12 @@ rocket("tuna-map", {
       if (!event.isTrusted || event.detail !== 1 || !down) return;
       if (Math.hypot(event.clientX - down[0], event.clientY - down[1]) > clickDistance) return;
       if (event.target.closest("a, button, summary")) return;
+      const label = event.target.closest(".map-point[data-map-point]");
+      if (label) {
+        const key = points.find((marker) => marker.getElement() === label)?.key;
+        host.dispatchEvent(new CustomEvent("map-point-press", { bubbles: true, detail: { key } }));
+        return;
+      }
       const { clientX, clientY, screenX, screenY, ctrlKey, altKey, shiftKey, metaKey } = event;
       const press = { bubbles: true, cancelable: true, composed: true, view: window, detail: 1, button: 0,
                       clientX, clientY, screenX, screenY, ctrlKey, altKey, shiftKey, metaKey };
@@ -628,6 +784,7 @@ rocket("tuna-map", {
       scheme.removeEventListener("change", recolour);
       document.removeEventListener("load", loaded, true);
       window.removeEventListener("online", online);
+      document.removeEventListener("mouseover", over);
       followers.delete(host.id);
       map?.remove();
     });
