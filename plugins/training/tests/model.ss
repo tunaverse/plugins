@@ -1,5 +1,6 @@
 #!tuna
-(import (tuna) (test) (test-runner) (tables) (hooks) (activities store) (training model) (training figures))
+(import (tuna) (test) (test-runner) (tables) (hooks) (activities store) (training model) (training figures)
+        (plugins) (sqlite))
 
 ;; The made-up format .lst holds a recording as a datum.
 (tables:set! activities/store:formats "lst"
@@ -168,6 +169,68 @@
     (check-near 255.1946 (of id 'weighted-power))
     (check-near 34.73 (of id 'load))
     (training/model:remove-threshold! 'cycling 'power (date 8))))
+
+(test "the threshold changes told of before saving are those saving makes"
+  (let* ([loads (lambda () (map (lambda (w) (cons (cdr (assq 'id w)) (cdr (assq 'load w)))) (training/model:workouts)))]
+         [before (loads)]
+         [told (training/model:threshold-changes 'cycling 'power 250 (date 20))])
+    (check-equal? before (loads))
+    (after-change (lambda () (training/model:set-threshold! 'cycling 'power 250 (date 20))))
+    (check-equal? told (length (filter (lambda (now) (not (equal? (cdr now) (cdr (assv (car now) before))))) (loads))))
+    (check (> told 0))
+    (check-equal? 0 (training/model:threshold-changes 'cycling 'power 250 (date 20)))
+    (after-change (lambda () (training/model:remove-threshold! 'cycling 'power (date 20))))))
+
+(test "load by day and by week adds up what counts, by sport"
+  (let* ([from (date 40)] [to (date 0)]
+         [days (training/model:loads from to 'day)]
+         [weeks (training/model:loads from to 'week)]
+         [sum (lambda (periods) (fold-left (lambda (n p) (+ n (cdr (assq 'load p)))) 0 periods))]
+         [counted (remp (lambda (w) (cdr (assq 'replaced-by w))) (training/model:workouts from to))])
+    (check-equal? 41 (length days))
+    (check-near (fold-left (lambda (n w) (+ n (or (cdr (assq 'load w)) 0))) 0 counted) (sum days))
+    (check-near (sum days) (sum weeks))
+    (for-each (lambda (p) (check-near (cdr (assq 'load p)) (fold-left (lambda (n s) (+ n (cdr s))) 0 (cdr (assq 'sports p)))))
+      weeks)))
+
+(test "the workouts of a year are counted by the method of their load"
+  (let ([its (remp (lambda (w) (cdr (assq 'replaced-by w))) (training/model:workouts (date 364) (date 0)))]
+        [used (training/model:methods-used)])
+    (check-equal? '(power heart-rate pace effort none) (map car used))
+    (for-each (lambda (entry)
+                (check-equal? (length (filter (lambda (w) (eq? (or (cdr (assq 'method w)) 'none) (car entry))) its)) (cdr entry)))
+      used)))
+
+;; Seconds and metres a second of the work, in reach-windows.
+(define (work . watts) (map (lambda (w s) (and w (* w s))) watts reach-windows))
+
+(test "power is estimated from hard efforts of 3 to 20 minutes, never past 95% of the longest of them"
+  (check-near 190. (estimate-power (work 200. 200. 200. 200.)))
+  (check-near 247. (estimate-power (work 260. 260. #f #f)))
+  (check-near 220. (estimate-power (work 300. 260. #f #f)))
+  (check-near 247. (estimate-power (work 260. 260. 200. 150.)))
+  (check-equal? #f (estimate-power (work 300. #f #f #f))))
+
+(test "an effort is of one workout of its file, kept by the file's hash and the workout's place"
+  (let ([path (format "~a/two.lst" (getenv "HOME"))])
+    (call-with-output-file path
+      (lambda (p)
+        (write (map (lambda (start)
+                      `((sport . strength) (start . ,(+ (* 86400 (- today 9)) start)) (zone . "+00:00")
+                        (series (time . ,(list->vector (iota 601))))))
+                 '(3600 36000))
+          p))
+      'replace)
+    (let* ([two (activities/store:outcome-activities (activities/store:import-file! path))]
+           [first (car (sort (lambda (a b) (< (activities/store:activity-start a) (activities/store:activity-start b))) two))]
+           [second (car (remq first two))])
+      (read-all!)
+      (after-change (lambda () (training/model:set-effort! (activities/store:activity-id second) 4)))
+      (check-equal? '(#f 4) (list (of (activities/store:activity-id first) 'effort) (of (activities/store:activity-id second) 'effort)))
+      (let ([db (sqlite-open (string-append (plugins:data-folder) "/training/training.sqlite") (sqlite-open-options read-only))])
+        (check-equal? (vector (activities/store:activity-hash second) (activities/store:activity-place second) 4)
+          (sqlite-row db "select original, place, effort from effort where effort = 4"))
+        (sqlite-close db)))))
 
 (test "what cannot be set is refused"
   (check-raises assertion-violation? (training/model:set-threshold! 'any 'power 200 (date 0)))

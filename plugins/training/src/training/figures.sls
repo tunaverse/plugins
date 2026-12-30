@@ -1,15 +1,15 @@
 (library (training figures)
   (export summary-version summarize make-summary summary?
-          summary-power20 summary-heart20 summary-heart5 summary-reaches
+          summary-work summary-heart20 summary-heart5 summary-reaches
           summary-heart-low summary-heart-seconds reach-windows
           date->day day->date civil->day week-start weekdays quarter
-          power-load heart-load pace-load effort-load critical-speed fitness-and-fatigue
+          power-load heart-load pace-load effort-load critical-rate fitness-and-fatigue
           estimate-power estimate-heart
           default-resting-heart-rate least-highest-heart-rate least-threshold-share)
   (import (chezscheme))
 
   ;; Raised whenever summarize gives another result for the same samples.
-  (define summary-version 1)
+  (define summary-version 2)
 
   ;; GoldenCheetah's default for a new athlete.
   (define default-resting-heart-rate 60.0)
@@ -19,17 +19,36 @@
   (define least-highest-heart-rate 180.0)
   (define least-threshold-share 0.8)
 
-  (define (estimate-power best20) (* 0.95 best20))
   (define (estimate-heart best20) (* 0.98 best20))
 
   (define (known? x) (not (flnan? x)))
 
-  ;; The durations whose best distances critical speed is fitted to.
+  ;; The durations whose best distances and best work critical speed and
+  ;; critical power are fitted to.
   (define reach-windows '(180 360 720 1200))
 
+  ;; WORK is the most joules in each of reach-windows, or #f.
   (define-record-type summary
     (sealed #t)
-    (fields power20 heart20 heart5 reaches heart-low heart-seconds))
+    (fields work heart20 heart5 reaches heart-low heart-seconds))
+
+  ;; 95% of the best 20 minutes, or more where shorter efforts say so: the
+  ;; critical power of the fit over the best 3 and 6, or 3, 6 and 12 minutes,
+  ;; held to 95% of the longest of them. The fit takes each point for an
+  ;; all-out effort, which the points of one evenly ridden effort are not, so
+  ;; without that bound such an effort would be its own threshold. The fits
+  ;; are apart because a longer effort ridden easily lowers the slope, and the
+  ;; highest estimate is kept, as Intervals.icu keeps the effort that gives
+  ;; the highest FTP.
+  (define (estimate-power work)
+    (let ([points (filter cdr (map cons reach-windows work))])
+      (define (held seconds)
+        (let ([p (assv seconds points)]) (and p (* 0.95 (/ (cdr p) seconds)))))
+      (define (fitted to)
+        (let ([most (held to)] [fit (critical-rate (filter (lambda (p) (<= (car p) to)) points))])
+          (and most fit (min most fit))))
+      (let ([all (filter values (list (held 1200) (fitted 360) (fitted 720)))])
+        (and (pair? all) (apply max all)))))
 
   (define (stretch-at stretch i) (if stretch (flvector-ref stretch i) 0.0))
 
@@ -78,9 +97,10 @@
                       (loop (fx+ i 1) j k (if (and v (or (not most) (fl> v most))) v most)))))))))) 
 
   ;; A window with a pause in it counts the pause as no power.
-  (define (best-power time stretch power)
+  (define (best-work time stretch power)
     (let-values ([(sums covered) (running-sums time stretch power)])
-      (best time sums covered 1200 (lambda (s c span) (and (fl> c 0.0) (fl/ s span))))))
+      (map (lambda (seconds) (best time sums covered seconds (lambda (s c span) (and (fl> c 0.0) s))))
+        reach-windows)))
 
   (define (best-heart time stretch heart seconds share)
     (let-values ([(sums covered) (running-sums time stretch heart)])
@@ -135,16 +155,18 @@
                 (flvector-set! out i (vector-ref seconds (fx+ low i))))
               (values low out))))))
 
+  (define (none) (map (lambda (w) #f) reach-windows))
+
   (define (summarize time stretch distance heart power fastest)
     (if (and time (fx> (flvector-length time) 1))
         (let-values ([(low seconds) (if heart (heart-histogram time stretch heart) (values #f #f))])
           (make-summary
-            (and power (best-power time stretch power))
+            (if power (best-work time stretch power) (none))
             (and heart (best-heart time stretch heart 1200 0.9))
             (and heart (best-heart time stretch heart 5 0.8))
-            (if (and distance fastest) (reaches time stretch distance (inexact fastest)) (map (lambda (w) #f) reach-windows))
+            (if (and distance fastest) (reaches time stretch distance (inexact fastest)) (none))
             low seconds))
-        (make-summary #f #f #f (map (lambda (w) #f) reach-windows) #f #f)))
+        (make-summary (none) #f #f (none) #f #f)))
 
   ;; An hour at THRESHOLD is 100.
   (define (power-load seconds watts threshold)
@@ -173,9 +195,9 @@
   (define (effort-load seconds effort)
     (* (/ seconds 3600) (vector-ref effort-rates (- effort 1))))
 
-  ;; Distance = D' + critical speed × time, by least squares over POINTS, each
-  ;; (seconds . metres).
-  (define (critical-speed points)
+  ;; Distance = D' + critical speed × time, or work = W' + critical power ×
+  ;; time, by least squares over POINTS, each (seconds . metres or joules).
+  (define (critical-rate points)
     (and (fx>= (length points) 2)
          (let* ([n (length points)]
                 [t (/ (apply + (map car points)) n)]
