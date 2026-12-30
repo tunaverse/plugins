@@ -17,7 +17,8 @@
     %labels
     " reviewRequests(first: 10) { nodes { " %reviewer " } }
        latestOpinionatedReviews(first: 10) { nodes { state author { login } body submittedAt commit { oid } } }
-       rollup: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+       rollup: commits(last: 1) { nodes { commit { statusCheckRollup { state contexts {
+         checkRunCountsByState { state count } statusContextCountsByState { state count } } } } } }
      }"))
 
 ;; A pull request's state and an issue's are two types, which one response
@@ -333,16 +334,29 @@
 (define (%each node key proc)
   (and (%ref node key) (map proc (%nodes (%ref node key)))))
 
+(define (%check-counts rollup)
+  (let ([counts (append (vector->list (or (%ref rollup "contexts" "checkRunCountsByState") '#()))
+                        (vector->list (or (%ref rollup "contexts" "statusContextCountsByState") '#())))])
+    (define (count-of state)
+      (fold-left (lambda (n entry)
+                   (if (eq? (%word %check-states (%ref entry "state")) state) (+ n (%ref entry "count")) n))
+        0 counts))
+    (and (pair? counts)
+         (list (+ (count-of 'passed) (count-of 'neutral))
+               (count-of 'failed)
+               (- (fold-left (lambda (n entry) (+ n (%ref entry "count"))) 0 counts) (count-of 'skipped))))))
+
 (define (%pull node)
   (let ([rollup (let ([heads (%nodes (%ref node "rollup"))])
-                  (and (pair? heads) (%ref (car heads) "commit" "statusCheckRollup" "state")))])
+                  (and (pair? heads) (%ref (car heads) "commit" "statusCheckRollup")))])
     (git-forge/model:make-pull
       (%ref node "baseRefName") (%ref node "baseRefOid") (%ref node "headRefName") (%ref node "headRefOid")
       (%ref node "headRepository" "nameWithOwner") (and (%ref node "maintainerCanModify") #t)
       (%ref node "repository" "defaultBranchRef" "name")
       (%word %decisions (%ref node "reviewDecision")) (%word %mergeable (%ref node "mergeable"))
       (%ref node "additions") (%ref node "deletions") (%ref node "changedFiles")
-      (%word %check-states rollup)
+      (and rollup (%word %check-states (%ref rollup "state")))
+      (and rollup (%check-counts rollup))
       (or (%each node "reviewRequests" (lambda (r) (%login r "requestedReviewer"))) '())
       (or (%each node "latestOpinionatedReviews" %review) '())
       (%each node "reviewThreads" %thread-of)

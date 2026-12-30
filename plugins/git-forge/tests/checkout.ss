@@ -33,7 +33,7 @@
 (define (pull-request number branch head from edits? . state)
   (let ([repository (git-forge/model:make-repository (git-forge/model:make-host 'github "github.example") "octo" "widget")])
     (git-forge/model:make-topic repository number "A change" (if (pair? state) (car state) 'open) #f "grace" "" 0 0 "" '() '() 0
-      (git-forge/model:make-pull "main" start branch head from edits? "main" #f #f 1 0 1 #f '() '() #f #f #f)
+      (git-forge/model:make-pull "main" start branch head from edits? "main" #f #f 1 0 1 #f #f '() '() #f #f #f)
       #f)))
 
 (define clones 0)
@@ -318,6 +318,6 @@
         [elsewhere (git-forge/model:make-topic
                      (git-forge/model:make-repository (git-forge/model:make-host 'github "github.example") "other" "thing")
                      1 "A change" 'open #f "grace" "" 0 0 "" '() '() 0
-                     (git-forge/model:make-pull "main" start "x" start "other/thing" #f "main" #f #f 1 0 1 #f '() '() #f #f #f)
+                     (git-forge/model:make-pull "main" start "x" start "other/thing" #f "main" #f #f 1 0 1 #f #f '() '() #f #f #f)
                      #f)])
     (check (fails-with? "No remote of this repository is other/thing" (lambda () (git-forge:checkout r elsewhere))))))
