@@ -61,8 +61,9 @@
     (and followed (not (and (car followed) (file-watch:active? (car followed)))))))
 
 (define (%poll!)
-  (for-each (lambda (b) (when (%polled? b) (%check-soon! b)))
-            (vector->list (hashtable-keys %followed))))
+  (let-values ([(files others) (partition files:path (filter %polled? (vector->list (hashtable-keys %followed))))])
+    (for-each %check-soon! others)
+    (%poll-files! (remp %being-checked? files))))
 
 (define (%update-polling!)
   (let ([needed (exists %polled? (vector->list (hashtable-keys %followed)))])
@@ -117,18 +118,21 @@
   (ask:message (format "~a changed on disk; unsaved edits kept" (buffers:name b))))
 
 ;; So a view of a log being written follows it, as Emacs's does.
-(define (%check-file! b)
-  (let ([at-end (filter (lambda (v) (= (views:point v) (%end b))) (views:showing b))])
-    (let-values ([(reloaded left) (files:revert-changed-buffers (lambda (x) (eq? x b)))])
-      (cond
-        [(memq b left)
-         (unless (eq-hashtable-contains? %stale-marks b)
-           (eq-hashtable-set! %stale-marks b #t)
-           (%say-stale b))]
-        [(memq b reloaded)
-         (for-each (lambda (v) (when (eq? (views:buffer v) b) (views:set-point! v (%end b)))) at-end)
-         (when (verbose?) (ask:message (format "Reverted ~a" (buffers:name b))))]
-        [else (%clear-stale! b)]))))
+(define (%check-files! checked)
+  (let ([at-end (filter (lambda (v) (= (views:point v) (%end (views:buffer v)))) (apply append (map views:showing checked)))])
+    (let-values ([(reloaded left) (files:revert-changed-buffers (lambda (b) (memq b checked)))])
+      (for-each
+        (lambda (b)
+          (cond
+            [(memq b left)
+             (unless (eq-hashtable-contains? %stale-marks b)
+               (eq-hashtable-set! %stale-marks b #t)
+               (%say-stale b))]
+            [(memq b reloaded)
+             (for-each (lambda (v) (when (eq? (views:buffer v) b) (views:set-point! v (%end b)))) at-end)
+             (when (verbose?) (ask:message (format "Reverted ~a" (buffers:name b))))]
+            [else (%clear-stale! b)]))
+        checked))))
 
 (define (%tell-gone! b)
   (unless (eq-hashtable-contains? %told-gone b)
@@ -161,7 +165,7 @@
 
 (define (%check! b)
   (when (and (buffers:live? b) (eq-hashtable-contains? %followed b))
-    (if (files:path b) (%check-file! b) (%check-other! b))))
+    (if (files:path b) (%check-files! (list b)) (%check-other! b))))
 
 (define-record-type (%check %make-check %check?)
   (sealed #t)
@@ -172,7 +176,7 @@
   (let ([running (eq-hashtable-ref %checking b #f)])
     (cond
       [(and (not (files:path b)) (not (views:drawn? b))) (eq-hashtable-set! %unread b #t)]
-      [(and running (not (eq? (task-state (%check-task running)) 'done))) (%check-again?-set! running #t)]
+      [(and running (%running? (%check-task running))) (%check-again?-set! running #t)]
       [else
        (let ([check (%make-check #f #f)])
          (eq-hashtable-set! %checking b check)
@@ -186,6 +190,26 @@
                    (%check-again?-set! check #f)
                    (loop)))))))])))
 
+(define %polling #f)
+
+(define (%running? task) (not (eq? (task-state task) 'done)))
+
+(define (%being-checked? b)
+  (let ([check (eq-hashtable-ref %checking b #f)])
+    (and check (%running? (%check-task check)))))
+
+;; One job reads every file. Chez keeps 16 KB until its next full
+;; collection for each thread that made a call which lets others collect,
+;; so a job for each buffer held gigabytes after a night.
+(define (%poll-files! polled)
+  (unless (or (null? polled) (and %polling (%running? (cdr %polling))))
+    (set! %polling
+      (cons polled
+            (spawn-task
+              (lambda (restore)
+                (guard (c [(not (cancelled? c)) (report c)])
+                  (%check-files! polled))))))))
+
 (define (%read-drawn view b)
   (when (eq-hashtable-contains? %unread b)
     (eq-hashtable-delete! %unread b)
@@ -198,7 +222,11 @@
   (let ([check (eq-hashtable-ref %checking b #f)])
     (when check
       (eq-hashtable-delete! %checking b)
-      (cancel-task (%check-task check)))))
+      (cancel-task (%check-task check))))
+  ;; The next poll checks the others.
+  (when (and %polling (memq b (car %polling)))
+    (cancel-task (cdr %polling))
+    (set! %polling #f)))
 
 (define (check buffer)
   (unless (and (buffers:buffer? buffer) (buffers:live? buffer))

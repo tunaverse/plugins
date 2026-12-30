@@ -13,6 +13,19 @@
     (file-watch-test:write! "later/l.txt" "made later, changed\n")
     (auto-revert-test:wait-for-text later "made later, changed\n")))
 
+(test "polled buffers are checked together, and killing one leaves the others polled"
+  (let ([a (files:visit (home "none/a.txt"))] [b (files:visit (home "none/b.txt"))] [together? #f])
+    (define (note-checked revert-changed-buffers checked?)
+      (when (and (checked? a) (checked? b)) (set! together? #t))
+      (revert-changed-buffers checked?))
+    (advice-add! files:revert-changed-buffers note-checked)
+    (test-runner:wait-until (lambda () together?))
+    (advice-remove! files:revert-changed-buffers note-checked)
+    (buffers:kill! a)
+    (file-watch-test:folder! "none")
+    (file-watch-test:write! "none/b.txt" "b made\n")
+    (auto-revert-test:wait-for-text b "b made\n")))
+
 (test "with auto-revert:use-notify? false no buffer is watched, and every buffer is polled; set again, the buffers are watched and each checked once"
   (file-watch-test:write! "p.txt" "p\n")
   (let ([p (files:visit (home "p.txt"))])
