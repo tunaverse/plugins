@@ -2,32 +2,90 @@
 (plugin (git-forge text))
 (import (markdown) (rich-text))
 
-;; The forge hides an HTML comment, such as a template's instructions; inside
-;; a fenced block it is text.
-(define (%without-comments text)
-  (let ([n (string-length text)] [out (open-output-string)])
-    (define (at? i part)
-      (let ([m (string-length part)])
-        (and (fx<= (fx+ i m) n) (string=? part (substring text i (fx+ i m))))))
-    (define (after i part)
+;; The forge hides an HTML comment, such as a template's instructions; in
+;; code it is text.
+
+(define (%find s part from)
+  (let ([n (string-length s)] [m (string-length part)])
+    (let loop ([i from])
       (cond
-        [(fx>= i n) n]
-        [(at? i part) (fx+ i (string-length part))]
-        [else (after (fx+ i 1) part)]))
-    (let loop ([i 0] [line-start? #t] [fence #f])
+        [(fx> (fx+ i m) n) #f]
+        [(string=? part (substring s i (fx+ i m))) i]
+        [else (loop (fx+ i 1))]))))
+
+(define (%openers text from)
+  (let loop ([from from] [found '()])
+    (let ([i (%find text "<!--" from)])
+      (if i (loop (fx+ i 4) (cons i found)) (reverse found)))))
+
+;; Only the parser knows what is code, so it reads the text with the opener of
+;; each numbered, and the numbers it puts in code are read back.
+(define (%in-code text openers)
+  (let ([found (make-eqv-hashtable)]
+        [marked
+          (call-with-string-output-port
+            (lambda (port)
+              (let loop ([from 0] [rest openers] [n 0])
+                (if (null? rest)
+                    (put-string port (substring text from (string-length text)))
+                    (let ([end (fx+ (car rest) 4)])
+                      (put-string port (substring text from end))
+                      (put-char port #\x1)
+                      (put-datum port n)
+                      (put-char port #\x2)
+                      (loop end (cdr rest) (fx+ n 1)))))))])
+    (define (read-back s)
+      (let loop ([from 0])
+        (let ([i (%find s "\x1;" from)])
+          (when i
+            (let ([end (%find s "\x2;" i)])
+              (when end
+                (hashtable-set! found (string->number (substring s (fx+ i 1) end) 10) #t)
+                (loop end)))))))
+    (let walk ([datum (markdown:blocks marked)] [code? #f])
       (cond
-        [(fx>= i n) (get-output-string out)]
-        [(and line-start? (or (at? i "```") (at? i "~~~")))
-         (let ([mark (substring text i (fx+ i 3))])
-           (put-string out mark)
-           (loop (fx+ i 3) #f (cond [(not fence) mark] [(string=? mark fence) #f] [else fence])))]
-        [(and (not fence) (at? i "<!--")) (loop (after (fx+ i 4) "-->") #f fence)]
-        [else
-         (let ([c (string-ref text i)])
-           (unless (char=? c #\return)
-             (write-char c out))
-           ;; A fence may be indented.
-           (loop (fx+ i 1) (or (char=? c #\newline) (and line-start? (char=? c #\space))) fence))]))))
+        [(string? datum) (when code? (read-back datum))]
+        [(not (pair? datum)) (void)]
+        [(symbol? (car datum))
+         (let ([code? (or code? (and (memq (car datum) '(rich-text:code rich-text:code-block)) #t))])
+           (for-each (lambda (child) (walk child code?)) (cddr datum)))]
+        [else (for-each (lambda (child) (walk child code?)) datum)]))
+    found))
+
+(define (%line-start? text i)
+  (let loop ([j (fx- i 1)])
+    (cond
+      [(fx< j 0) #t]
+      [(char=? (string-ref text j) #\newline) #t]
+      [else (and (char=? (string-ref text j) #\space) (loop (fx- j 1)))])))
+
+;; An unclosed comment hides the rest only where it starts a line.
+(define (%without-comments text from)
+  (let* ([openers (%openers text from)]
+         [in-code (if (null? openers) (make-eqv-hashtable) (%in-code text openers))]
+         [n (string-length text)])
+    (let loop ([rest openers] [number 0] [kept '()] [start 0])
+      (define (joined tail) (apply string-append (reverse (cons tail kept))))
+      (if (null? rest)
+          (joined (substring text start n))
+          (let* ([at (car rest)]
+                 [close (and (fx>= at start) (not (hashtable-ref in-code number #f)) (%find text "-->" (fx+ at 2)))]
+                 [end (cond
+                        [(or (fx< at start) (hashtable-ref in-code number #f)) #f]
+                        [close (fx+ close 3)]
+                        [(%line-start? text at) n]
+                        [else #f])])
+            (cond
+              [(not end) (loop (cdr rest) (fx+ number 1) kept start)]
+              ;; A backtick or a fence in the comment paired with what follows
+              ;; it, so that is read again.
+              [(exists (lambda (c) (memv c '(#\` #\~))) (string->list (substring text at end)))
+               (let ([before (joined (substring text start at))])
+                 (%without-comments (string-append before (substring text end n)) (string-length before)))]
+              [else (loop (cdr rest) (fx+ number 1) (cons (substring text start at) kept) end)]))))))
+
+(define (%without-returns text)
+  (list->string (remv #\return (string->list text))))
 
 (define (%word-char? c) (or (char-alphabetic? c) (char-numeric? c) (char=? c #\_)))
 
@@ -110,7 +168,7 @@
   "Returns the blocks of TEXT, Markdown written on HOST about REPOSITORY, \"owner/name\", its #N and @name linked; REFERENCE makes the link to a #N from its attributes and label."
   (apply append
     (map (lambda (block) (%with-links block host repository reference))
-      (markdown:blocks (%without-comments text) #t))))
+      (markdown:blocks (%without-comments (%without-returns text) 0) #t))))
 
 (define (inline text host repository reference)
   "Returns TEXT, one line of plain words, with its #N and @name linked."
