@@ -99,12 +99,12 @@
 
 (define (%description topic reference)
   (let ([body (or (git-forge/model:topic-body topic) "")])
-    (part-section '((type . forge-description) (value . "description")) "Description"
-      (if (string=? body "")
-          (git-forge/rows:line (git-forge/rows:shadow "No description."))
-          (apply entry-section '((type . forge-body) (value . "body")) '()
-            (%blocks body (git-forge/model:topic-repository topic) reference)))
-      "")))
+    (apply part-section '((type . forge-description) (value . "description")) "Description"
+      (append
+        (if (string=? body "")
+            (list (git-forge/rows:line (git-forge/rows:shadow "No description.")))
+            (%blocks body (git-forge/model:topic-repository topic) reference))
+        '("")))))
 
 (define %check-order '(failed pending cancelled neutral skipped passed))
 
