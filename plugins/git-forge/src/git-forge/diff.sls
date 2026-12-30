@@ -16,8 +16,15 @@
 (define (%fetch! git-repository remote refspecs)
   (git:run git-repository (append (list "fetch" "--no-tags" remote) refspecs)))
 
-;; A ref for each head read keeps its commits after a force push, so what was
-;; read can still be compared.
+;; A ref for each head fetched keeps its commits after a force push: what was
+;; read can still be compared, and a branch that holds one is known to hold
+;; nothing of the user's.
+(define (keep-head! git-repository topic commit)
+  (git:run git-repository (list "update-ref" (string-append (%prefix topic) commit) commit)))
+
+(define (kept-head? git-repository topic commit)
+  (%have? git-repository (string-append (%prefix topic) commit)))
+
 (define (range git-repository remote topic head-ref)
   "Fetches what the pull request TOPIC changes from REMOTE, its repository, and returns the range of its diff, MERGE-BASE..HEAD."
   (let* ([pull (git-forge/model:topic-pull topic)]
@@ -37,7 +44,7 @@
     ;; Force-pushed since it was read.
     (unless (%have? git-repository head)
       (%fetch! git-repository remote (list head)))
-    (git:run git-repository (list "update-ref" (string-append prefix head) head))
+    (keep-head! git-repository topic head)
     (let ([base (%line (git:query git-repository
                          (list "merge-base" (if open? (string-append prefix "base") recorded) head)))])
       (unless base

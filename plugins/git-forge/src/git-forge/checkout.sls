@@ -1,9 +1,10 @@
 #!tuna
 (plugin (git-forge checkout))
-(import (git-forge failure) (git-forge model) (git-forge remote) (git))
+(import (git-forge failure) (git-forge model) (git-forge remote) (git-forge diff) (git))
 
-;; As `gh pr checkout`, with nothing forced: a branch only ever moves forward,
-;; no remote's configuration changes, and what Git refuses stays refused.
+;; As `gh pr checkout`, with nothing forced: a branch leaves a commit of the
+;; user's only forward, no remote's configuration changes, and what Git
+;; refuses stays refused.
 
 (define (%fail . parts) (git-forge/failure:fail 'checkout (apply string-append parts)))
 
@@ -53,6 +54,10 @@
 
 (define (%main-branch? name default) (and (member name (list default "main" "master")) #t))
 
+(define (%prefix? prefix s)
+  (let ([n (string-length prefix)])
+    (and (fx>= (string-length s) n) (string=? prefix (substring s 0 n)))))
+
 (define (%remote-repository git-repository setting)
   (and setting
        (git-forge/remote:parse
@@ -94,14 +99,41 @@
           (list head (string-append "pr-" (number->string number))))
         (find pulls-from? branches))))
 
+;; Whether what is committed on the branch may be pushed back to the pull
+;; request: not when it is closed, its repository is gone or bars edits, or
+;; its head is a branch of the repository that no checkout should write.
+(define (%pushable? topic)
+  (let ([pull (git-forge/model:topic-pull topic)]
+        [theirs (%head-repository topic)])
+    (and (eq? (git-forge/model:topic-state topic) 'open)
+         theirs
+         (if (git-forge/remote:same? theirs (git-forge/model:topic-repository topic))
+             (not (%main-branch? (git-forge/model:pull-head-branch pull) (git-forge/model:pull-default-branch pull)))
+             (git-forge/model:pull-maintainer-can-modify? pull)))))
+
+;; A branch of this name can be made beside those there are, and changes what
+;; no other name means, now or after a fetch: Git reads a branch before a
+;; remote's branch of the same words.
+(define (%free-name? git-repository name)
+  (let-values ([(status out) (git:try-query git-repository (list "rev-parse" "--verify" "--quiet" "--end-of-options" name))])
+    (and (not (eqv? status 0))
+         (not (exists (lambda (space) (%prefix? space name))
+                (append '("refs/" "heads/" "remotes/" "tags/")
+                        (map (lambda (remote) (string-append remote "/")) (git:remotes git-repository)))))
+         (not (exists (lambda (branch)
+                        (or (%prefix? (string-append name "/") branch) (%prefix? (string-append branch "/") name)))
+                (%branches git-repository))))))
+
 (define (%new-name git-repository topic)
-  (let* ([pull (git-forge/model:topic-pull topic)]
-         [head (git-forge/model:pull-head-branch pull)]
-         [numbered (string-append "pr-" (number->string (git-forge/model:topic-number topic)))])
+  (let ([head (git-forge/model:pull-head-branch (git-forge/model:topic-pull topic))]
+        [numbered (string-append "pr-" (number->string (git-forge/model:topic-number topic)))])
     (cond
-      [(not (or (%main-branch? head (git-forge/model:pull-default-branch pull)) (%branch-commit git-repository head))) head]
-      [(not (%branch-commit git-repository numbered)) numbered]
-      [else (%fail "The branches " head " and " numbered " are both something else already")])))
+      [(and (%pushable? topic)
+            (not (%main-branch? head (git-forge/model:pull-default-branch (git-forge/model:topic-pull topic))))
+            (%free-name? git-repository head))
+       head]
+      [(%free-name? git-repository numbered) numbered]
+      [else (%fail "Neither " head " nor " numbered " is free as a branch's name here")])))
 
 ;; P p takes a push remote's name to mean the branch's own name, which
 ;; would make that branch there; an address takes it to the merge ref. The
@@ -110,14 +142,17 @@
 (define (%by-address address merge)
   (list (cons "remote" address) (cons "pushRemote" address) (cons "merge" merge)))
 
+;; No remote has this name and Git reads it as no address, so it refuses a
+;; push there, under every push.default, in words that say why.
+(define %no-push "pull-request-cannot-be-pushed")
+
 (define (%fetch git-repository base-remote topic head-ref branch)
   (let* ([pull (git-forge/model:topic-pull topic)]
          [head (git-forge/model:pull-head-branch pull)]
          [base (git-forge/model:topic-repository topic)]
          [theirs (%head-repository topic)]
-         ;; A closed pull request's branch is likely gone.
-         [open? (eq? (git-forge/model:topic-state topic) 'open)]
-         [their-remote (and open? theirs
+         [pushable? (%pushable? topic)]
+         [their-remote (and pushable?
                             (if (git-forge/remote:same? theirs base)
                                 base-remote
                                 (git-forge/remote:named git-repository theirs)))])
@@ -127,80 +162,109 @@
           (git:run git-repository
             (list "fetch" "--no-tags" their-remote (string-append "+refs/heads/" head ":" tracking)))
           (values (%commit git-repository tracking)
-                  (if (string=? branch head)
-                      (list (cons "remote" their-remote) (cons "merge" merge))
-                      (%by-address (git-forge/remote:url git-repository their-remote) merge))))
+                  (cond
+                    [(not (string=? branch head))
+                     (%by-address (git-forge/remote:url git-repository their-remote) merge)]
+                    [(git-forge/remote:same? theirs base)
+                     (list (cons "remote" their-remote) (cons "merge" merge))]
+                    ;; remote.pushDefault would send a fork's branch elsewhere.
+                    [else
+                     (list (cons "remote" their-remote) (cons "pushRemote" their-remote) (cons "merge" merge))])))
         (let ([saved (string-append "refs/forge/" (git-forge/model:host-name (git-forge/model:repository-host base))
-                                    "/" (number->string (git-forge/model:topic-number topic)) "/head")]
-              [fork (and open? theirs (git-forge/model:pull-maintainer-can-modify? pull)
-                         (git-forge/remote:sibling-url git-repository base-remote theirs))])
+                                    "/" (number->string (git-forge/model:topic-number topic)) "/head")])
           (git:run git-repository (list "fetch" "--no-tags" base-remote (string-append "+" head-ref ":" saved)))
           (values (%commit git-repository saved)
-                  (%by-address (or fork (git-forge/remote:url git-repository base-remote))
-                    (if fork (string-append "refs/heads/" head) head-ref)))))))
+                  (if pushable?
+                      (%by-address (git-forge/remote:sibling-url git-repository base-remote theirs)
+                        (string-append "refs/heads/" head))
+                      (list (cons "remote" base-remote) (cons "pushRemote" %no-push) (cons "merge" head-ref))))))))
 
 (define (%set-up! git-repository branch settings topic)
   (for-each (lambda (entry)
               (git:set-config! git-repository (string-append "branch." branch "." (car entry)) (cdr entry)))
     (append settings (list (cons "forgePull" (%identity topic))))))
 
-(define (%behind? git-repository branch target)
+;; How BRANCH is brought to TARGET: not at all, forward, or over to what the
+;; author wrote in place of the head it holds.
+(define (%move git-repository topic branch target)
   (let ([old (%branch-commit git-repository branch)])
     (cond
+      [(string=? old target) #f]
+      [(%ancestor? git-repository old target) 'forward]
+      [(git-forge/diff:kept-head? git-repository topic old) 'rewritten]
       [(%ancestor? git-repository target old) #f]
-      [(%ancestor? git-repository old target) #t]
       [else (%fail "The branch " branch " has commits the pull request does not; it is left as it is")])))
 
-;; Without these, a setting of the user's could stash uncommitted work, and
-;; Git would write over an ignored file.
-(define (%forward! git-repository target)
-  (git:run git-repository (list "merge" "--ff-only" "--no-autostash" "--no-overwrite-ignore" target)))
+;; With submodule.recurse set, these would write over uncommitted work in a
+;; submodule.
+(define (%tree! git-repository . arguments)
+  (git:run git-repository (append '("-c" "submodule.recurse=false") arguments)))
 
-(define (%here git-repository branch existing target)
+;; Without these, a setting of the user's could stash uncommitted work, and
+;; Git would write over an ignored file, as `git reset --keep` does.
+(define (%move! git-repository branch move target)
+  (case move
+    [(forward) (%tree! git-repository "merge" "--ff-only" "--no-autostash" "--no-overwrite-ignore" target)]
+    [(rewritten) (%tree! git-repository "switch" "--no-overwrite-ignore" "-C" branch target)]))
+
+(define (%delete-branch! git-repository branch target)
+  (git:run git-repository (list "update-ref" "-d" (string-append "refs/heads/" branch) target)))
+
+(define (%here git-repository topic branch existing target)
   (let ([current (git:head-branch git-repository)]
         [root (%without-slash (git:repository-root git-repository))])
     (cond
       [(not existing)
-       (git:run git-repository (list "switch" "--no-overwrite-ignore" "--no-track" "-c" branch target))]
+       ;; A switch that makes the branch and then cannot has left the branch's
+       ;; files in the index, so the branch is made first.
+       (git:run git-repository (list "branch" "--no-track" branch target))
+       (guard (c [(git:failed-condition? c)
+                  (unless (equal? (git:head-branch git-repository) branch)
+                    (%delete-branch! git-repository branch target))
+                  (raise c)])
+         (%tree! git-repository "switch" "--no-overwrite-ignore" branch))]
       [(equal? current branch)
-       (when (%behind? git-repository branch target)
-         (%forward! git-repository target))]
+       (cond [(%move git-repository topic branch target)
+              => (lambda (move) (%move! git-repository branch move target))])]
       [else
-       (let ([behind? (%behind? git-repository branch target)]
+       (let ([move (%move git-repository topic branch target)]
              [elsewhere (%worktree-holding git-repository branch)]
              [before (%commit git-repository "HEAD")])
          (when elsewhere
            (%fail "The branch " branch " is checked out in " elsewhere))
-         (git:run git-repository (list "switch" "--no-overwrite-ignore" branch))
-         (when behind?
-           ;; A forward step Git refuses must not leave the user moved.
-           (guard (c [(git:failed-condition? c)
-                      (git:run git-repository
-                        (if current (list "switch" current) (list "switch" "--detach" before)))
-                      (raise c)])
-             (%forward! git-repository target))))])
+         (if (eq? move 'rewritten)
+             (%move! git-repository branch move target)
+             (begin
+               (%tree! git-repository "switch" "--no-overwrite-ignore" branch)
+               (when move
+                 ;; A forward step Git refuses must not leave the user moved.
+                 (guard (c [(git:failed-condition? c)
+                            (if current
+                                (%tree! git-repository "switch" current)
+                                (%tree! git-repository "switch" "--detach" before))
+                            (raise c)])
+                   (%move! git-repository branch move target))))))])
     root))
 
-(define (%in-worktree git-repository branch existing target folder)
+(define (%in-worktree git-repository topic branch existing target folder)
   (cond
     [(not existing)
      ;; Git makes the branch before it looks at the folder.
      (guard (c [(git:failed-condition? c)
                 (when (and (%branch-commit git-repository branch) (not (%worktree-holding git-repository branch)))
-                  (git:run git-repository (list "update-ref" "-d" (string-append "refs/heads/" branch) target)))
+                  (%delete-branch! git-repository branch target))
                 (raise c)])
-       (git:run git-repository (list "worktree" "add" "--no-track" "-b" branch folder target)))
+       (%tree! git-repository "worktree" "add" "--no-track" "-b" branch folder target))
      (%without-slash folder)]
     [else
-     (let ([behind? (%behind? git-repository branch target)]
+     (let ([move (%move git-repository topic branch target)]
            [held (%worktree-holding git-repository branch)])
+       (when (and held (not (file-directory? held)))
+         (%fail "The branch " branch " is checked out in " held ", which is not there"))
        (unless held
-         (git:run git-repository (list "worktree" "add" folder branch)))
-       (when behind?
-         (let ([there (git:find-repository (or held folder))])
-           (unless there
-             (%fail "The branch " branch " is checked out in " held ", which is not there"))
-           (%forward! there target)))
+         (%tree! git-repository "worktree" "add" folder branch))
+       (when move
+         (%move! (git:find-repository (or held folder)) branch move target))
        (%without-slash (or held folder)))]))
 
 (define (branch-for git-repository topic head-ref)
@@ -214,9 +278,10 @@
   (let* ([existing (%existing git-repository topic head-ref)]
          [branch (or existing (%new-name git-repository topic))])
     (let-values ([(target settings) (%fetch git-repository base-remote topic head-ref branch)])
+      (git-forge/diff:keep-head! git-repository topic target)
       (let ([where (if folder
-                        (%in-worktree git-repository branch existing target folder)
-                        (%here git-repository branch existing target))])
+                        (%in-worktree git-repository topic branch existing target folder)
+                        (%here git-repository topic branch existing target))])
         (unless existing
           (%set-up! git-repository branch settings topic))
         (values branch where)))))
